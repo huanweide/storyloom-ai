@@ -135,6 +135,12 @@ export interface GameActionInput {
    * 引擎据此跳过旧的关键词检定路径，避免前端跳过之后引擎又偷偷掷一次。
    */
   skipRoll?: boolean;
+  /**
+   * 轻判定认为「此事格外难办」的提示（2026-12-16 自由感改造）。
+   * 不再 409 拒绝玩家，改为注入正文「难度更高」——想做什么都能试，
+   * 难做的由骰子与世界的真实反应定代价。缺省＝无额外难度。
+   */
+  feasibilityHardship?: string;
   /** 两段式判定：前端已掷的骰（/api/game/roll），引擎直接采用不重掷（AI 只演不判） */
   preRolled?: {
     d100: number;
@@ -146,6 +152,17 @@ export interface GameActionInput {
     stages?: string[];
     /** 成败分别意味着什么 */
     stakes?: string;
+    /**
+     * 附加提示词层（2026-12-16）：判定结论作为**独立一层**进正文，
+     * 权重只决定这一层的措辞强度，原提示词一个字不改。
+     */
+    additionalHint?: string;
+    weight?: number;
+    mode?: "pure" | "assisted";
+    judgeMs?: number;
+    judgeSource?: "model" | "local";
+    rerollsLeft?: number;
+    rerollMax?: number;
   };
   /** 探查通道（人物卡：打量/打听/感知/追底细）——引擎据此注入「这一眼能看见什么」的硬规则 */
   inspectChannel?: "observe" | "inquire" | "sense" | "background";

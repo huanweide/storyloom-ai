@@ -74,6 +74,13 @@ interface Props {
   initialWith?: string;
   /** 当前正文回合：用来判"信到没到"（寄出的信要过两回合才送到） */
   currentRound?: number;
+  /**
+   * 此刻在场的人（Saga 详情算出的 scene.present，与引擎同口径）。
+   * 2026-12-16：未 resume 时 sessionId 为空、thread 接口拿不到 present，
+   * 于是侧栏说「在场」、聊天却要求先递名帖——两端口径打架。
+   * 这里把详情里的在场名单带进来，与 thread 的 present 合并，当场就能说话。
+   */
+  presentNames?: string[];
   onClose: () => void;
 }
 
@@ -120,7 +127,7 @@ function GroupAvatar({ members, sagaId, size = 34 }: { members: string[]; sagaId
   );
 }
 
-export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, onClose }: Props) {
+export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, presentNames, onClose }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -194,6 +201,16 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   useEffect(() => {
     if (!open || !sessionId) return;
     let alive = true;
+    /**
+     * 从「此地人物 · 交谈」带名字进来时必须把 active 切到这个人（2026-12-16）。
+     * 旧实现只 reload(initialWith)，active 仍是上次的值或空——
+     * 于是右列停在「左列挑一个人说话」，玩家看不到刚才点的人，交互像断了。
+     * setActive 会触发下面「切会话」effect 去拉这个人的完整记录。
+     */
+    if (initialWith) {
+      setActive(initialWith);
+      setMsg(null);
+    }
     setBusy("load");
     (async () => {
       try {
@@ -274,7 +291,11 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     () => doc?.kind === "group" || sessions.some((s) => s.title === active && s.kind === "group"),
     [doc?.kind, sessions, active]
   );
-  const coLocated = useMemo(() => (active ? present.includes(active) : false), [present, active]);
+  // 在场口径统一：thread 的 present（已 resume 时权威）+ Saga 详情的 presentNames（未 resume 时的真在场）
+  const coLocated = useMemo(() => {
+    if (!active) return false;
+    return present.includes(active) || (presentNames || []).includes(active);
+  }, [present, presentNames, active]);
   const needsAcquaint = !!active && !isGroupActive && !linked && !coLocated;
   const canWrite = !!active && !needsAcquaint;
 

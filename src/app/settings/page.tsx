@@ -7,6 +7,7 @@ import { ThemeToggle, THEMES, applyTheme, type ThemeId } from "@/components/ui/T
 import { Switch } from "@/components/ui/switch";
 import { loadCustomBannedWords, saveCustomBannedWords, DEFAULT_BANNED_WORDS } from "@/lib/banned-words";
 import { gameAudio, MUSIC_CATEGORIES, MUSIC_SONGS, type BgmLoopMode } from "@/components/game/saga/game-audio";
+import { readJudgeMode, saveJudgeMode, type JudgeMode } from "@/core/game/judge-mode";
 import { useShortcutHelp } from "@/components/ShortcutProvider";
 
 interface ProviderDef {
@@ -86,6 +87,13 @@ export default function SettingsPage() {
     const m = document.documentElement.className.match(/theme-[a-z]+/);
     if (m) setCurrentTheme(m[0] as ThemeId);
   }, []);
+  /** 跑团判定模式：默认 LLM 上下文加成；只在设置里切，投掷途中不撕口径 */
+  const [judgeMode, setJudgeModeState] = useState<JudgeMode>("assisted");
+  useEffect(() => { setJudgeModeState(readJudgeMode()); }, []);
+  const changeJudgeMode = (mode: JudgeMode) => {
+    setJudgeModeState(mode);
+    saveJudgeMode(mode);
+  };
   useEffect(() => {
     try {
       const v = localStorage.getItem("nf-postgen-mode");
@@ -569,6 +577,53 @@ export default function SettingsPage() {
           </div>
         </section>
 
+        {/* 跑团判定（2026-12-16）：模式只在这里切，骰卡上不再放开关 */}
+        <section>
+          <SectionHeader icon="target">
+            跑团 · 判定模式
+          </SectionHeader>
+          <div className="grid gap-2.5 md:grid-cols-2">
+            {([
+              {
+                id: "assisted" as const,
+                name: "LLM 上下文加成",
+                tag: "默认",
+                desc: "快模型短暂读上下文 + 角色卡背景，给成功率加成；900ms 硬上限，慢了就本地裁定。",
+              },
+              {
+                id: "pure" as const,
+                name: "真随机",
+                tag: "零等待",
+                desc: "不调模型、不分析，成功率固定 50；骰面停在哪就是什么，立刻进下一楼。",
+              },
+            ]).map((item) => {
+              const active = judgeMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => changeJudgeMode(item.id)}
+                  className={`nf-hover-lift rounded-xl border p-3.5 text-left transition-colors ${
+                    active
+                      ? "border-[var(--nv-creative)] bg-[var(--nv-creative)]/[0.08]"
+                      : "border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] hover:border-[var(--nv-creative)]/40"
+                  }`}
+                  aria-pressed={active}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-[12.5px] font-semibold text-[var(--nv-text-primary)]">{item.name}</span>
+                    <span className={`rounded-full px-1.5 py-0.5 text-[8.5px] ${active ? "bg-[var(--nv-creative)]/20 text-[var(--nv-creative)]" : "bg-[var(--nv-surface-2)] text-[var(--nv-text-muted)]"}`}>{item.tag}</span>
+                    {active ? <span className="ml-auto text-[10px] text-[var(--nv-creative)]">当前</span> : null}
+                  </span>
+                  <span className="mt-1.5 block text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">{item.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">
+            切换只影响下一次投掷：判定与骰盘动画并行，骰面落定即出结果并把「附加层」叠进下一楼，原文不改。
+          </p>
+        </section>
+
         {/* 检查更新 */}
         <section>
           <SectionHeader icon="refresh">
@@ -781,7 +836,7 @@ export default function SettingsPage() {
               {([
                 { key: "writer" as const, label: "写稿模型", desc: "生成正文 —— 用质量最好的模型", value: writerModel, set: setWriterModel, ph: "跟随默认" },
                 { key: "reviewer" as const, label: "审稿模型", desc: "审校 / 逻辑自查 —— 可与写稿不同", value: reviewerModel, set: setReviewerModel, ph: "跟随默认" },
-                { key: "summarize" as const, label: "摘要 / 填表模型", desc: "章节摘要、三卡抽取、填表等轻任务 —— 用快模型省钱提速", value: summarizeModel, set: setSummarizeModel, ph: "跟随默认" },
+                { key: "summarize" as const, label: "摘要 / 填表 / 快判模型", desc: "章节摘要、三卡抽取、填表，以及骰子快判 —— 这里单独填非推理快模型，判定不再排队等主模型", value: summarizeModel, set: setSummarizeModel, ph: "跟随默认" },
               ]).map((row) => (
                 <div key={row.key} className="flex items-start gap-2.5">
                   <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)] pt-2" title={row.desc}>

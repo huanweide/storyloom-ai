@@ -8,12 +8,26 @@
  * 3. AI 只裁难度不裁结果——骰子掷出后结果既定，叙事 AI 必须如实演绎（AI 只演不判不变）
  * 4. 防退化三件套：连胜骄敌（防无敌）/ 命运保底（防全败劝退）/ 重复惩罚（防卡 bug）
  *
- * 检定官 = 一次轻量 LLM 调用（disableThinking，~200 token，1-2s），
- * 输入角色能力要点+最近剧情+行动，输出基础成功率与透明理由。
+ * 检定官 = 一次 **JEV 式快判**（2026-12-16 改）：
+ *   ① State 压到 ≤600 字（不是把整个世界塞进去）
+ *   ② Question 是封闭字段，不是开放式作文
+ *   ③ 一次判定：temperature 0、maxTokens 200、关思考、1.5s 硬超时
+ *   ④ Harness 分流：超时/解析失败 → 本地规则兜底，判定层永不成为故障点
+ *
+ * 【为什么改】旧版注释自称「~200 token，1-2s」，实际调的是 architectModel、
+ * 800 token JSON、非流式等全量输出，服务端超时 300s 而前端只有 25s——
+ * 玩家看到的是「掷个骰子卡半分钟」。贵的那层只该写好看的，不该当裁判。
+ *
+ * 【分层依据】借鉴 DiceFrame 的「随机层只出骰值／规则层定骰制与成功等级／
+ * GM 只判要不要检定」，以及本项目 decision-model.ts 的 JEV 轻判定范式。
  */
 
-import { completeText } from "@/core/llm/client";
+import { createLLMClient, getEffectiveConfig } from "@/core/llm/client";
 import { safeParseAIJson } from "@/lib/json-parser";
+// d20 纯函数拆到零依赖模块，客户端才能安全引用（否则 better-sqlite3 被拖进浏览器 bundle）。
+// 这里转发导出，服务端既有调用与测试不用改。
+import { D20_MAX, judgeRoll, pickD100, rateToThreshold } from "./d20";
+export { D20_MAX, judgeRoll, pickD100, rateToThreshold } from "./d20";
 
 export interface RollContextInput {
   /** 行动文本 */
@@ -65,158 +79,202 @@ export interface RollVerdict {
   stages: string[];
   /** 成败分别意味着什么 */
   stakes?: string;
+  /** 这次判定耗时（毫秒），前端可显示「快判 320ms」 */
+  judgeMs?: number;
+  /** 判定来源：模型快判 / 本地规则兜底 */
+  judgeSource?: "model" | "local";
 }
 
-const ARBITER_SYSTEM = `你是这部互动小说的「事件裁决官」。玩家输入的是作者意图，不是既成事实。你要判断的是**整件事**，不是某个中间环节。
+/**
+ * 快判硬超时（2026-12-16 提速）：超过就当没判，走本地规则。
+ * 900ms 是用户要的「快速判定」——骰子还在滚时裁定已经并行回来，
+ * 真机上一次 1.5s 的等待全耗在模型超时上，缩到 900ms 不损失判定质量（本来就是兜底），只省时间。
+ */
+export const FAST_ARBITER_TIMEOUT_MS = 900;
 
-第一步 · 复述事件（eventGist）
-一句话说清：主角想让谁、做什么；阻力与变量在哪；牵涉哪些人。
-例：玩家说「让太监去跟父皇说我要换通关文书，还要赐一位三品以上的贵女」——
-eventGist =「九皇子托太监向父皇传话：更换通关文书，并求赐三品以上贵女」。
-不要把事件说成「太监会不会传话」——那是过程，不是事件本身。
+/** JEV 式紧凑指令：封闭字段、禁止展开。慢的是「写」，不是「判」。 */
+const FAST_ARBITER_SYSTEM = `你是跑团判定器。只输出一行紧凑 JSON，禁止解释、禁止 Markdown、禁止换行排版。
+字段（用不到就填 0 或空数组）：
+{"r":成功率整数20-95,"d":0或1,"l":下限整数或0,"u":上限整数或0,"g":"整件事一句话≤36字","s":["阶段≤8字"],"w":"成败代价≤24字","f":["身份硬事实≤16字"],"y":["理由≤14字"],"n":"裁定一句话≤28字"}
+d=0：日常寒暄、赶路、穿衣、吃饭、纯询问；或身份差距大到结果无可争议；或几乎必败且没有运气空间——正文直接推进，不检定。
+d=1：结果不确定且失败有代价；战斗未分胜负——检定。
+宁可不掷，也不要为仪式感投。身份、血脉、境界、官职是硬事实，不因不是常见身份就当普通人。`;
 
-第二步 · 决定这一轮要不要骰子（shouldRoll）
-- 日常寒暄、赶路、穿衣、吃饭、纯信息询问、没有真实阻力的流程 → false。
-- 身份/权势差距大到结果无可争议（皇子令平民让路、父皇给受宠皇子办一件小事）→ false，正文直接写顺。
-- 几乎必败且没有运气空间（凡人正面拦皇帝）→ false，正文直接写失败或不被理会。
-- 有真实不确定性、结果会改变后续走向（求人办事、说服、谈判、偷窃、潜入、战斗、赌命、当众对抗）→ true。
-- 战斗一律 true（除非已经分出胜负、只是收尾）。
-宁可不投，也不要为了仪式感投；普通推进轮次不该出现骰子。
+/**
+ * State 压扁：旧版把完整档案+500字章纲+400字digest+800字正文全塞进去，
+ * 光读 prompt 就要几秒。这里只留判一次需要的，总量封顶 900 字。
+ */
+export function buildFastArbiterPrompt(input: RollContextInput): string {
+  const cut = (v: string | undefined, n: number) => String(v || "").slice(0, n);
+  const adj = input.adjustments
+    .map((a) => `${a.reason}${a.value > 0 ? "+" : ""}${a.value}`)
+    .join("、")
+    .slice(0, 80);
+  return [
+    `档案：${cut(input.backgroundBrief || input.personaBrief, 160) || "无"}`,
+    input.targetBrief ? `对方：${cut(input.targetBrief, 80)}` : "",
+    `场景：${cut(input.sceneBrief, 80) || "无"}`,
+    `前情：${cut(input.chapterBrief, 180) || "无"}`,
+    `近况：${cut(input.recentActions, 120) || "无"}`,
+    `正文：${cut(input.recentNarrative, 200) || "无"}`,
+    `随身：${cut(input.itemsBrief, 60) || "无"}`,
+    adj ? `动态：${adj}` : "",
+    `玩家行动：${cut(input.actionText, 100) || "无"}`,
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 900);
+}
 
-第三步 · 若投骰，判的是「这件事的整体走向」
-- 不是「太监听不听话」，而是「这件事最终能不能办成、能办到哪一步、要付什么代价」。
-- successRate = 整件事走向顺利的概率（0-100）。
-- minRate / maxRate：只有事件级的不可置疑压制、或绝境，才给；否则 null。
-- 同一件事的后续阶段不要重复投骰：一次骰子定的是大方向。
+/**
+ * 本地兜底：快判超时/不通时，给出**字段完整**的裁定，游戏照常推进。
+ * 这是判定层的地板——不能因为模型没回，就让前端拿到一个空对象。
+ * 导出是为了让逻辑自测能直接验它，不必真跑模型。
+ */
+export function localFallbackVerdict(input: RollContextInput): RollVerdict {
+  const text = String(input.actionText || "");
+  const type = String(input.actionType || "custom");
+  const routine = /寒暄|问候|打招呼|吃饭|穿衣|赶路|走路|询问|查看|看一眼|来到|走向/.test(text);
+  const highStakes =
+    /战斗|攻击|刺杀|偷|潜入|说服|谈判|赌|对抗|追杀|搏|逃/.test(text) ||
+    ["battle", "attack", "stealth", "persuade", "negotiate", "theft"].includes(type);
+  const shouldRoll = highStakes || (!routine && type !== "daily" && type !== "chat");
+  const baseRate = highStakes ? 50 : 58;
+  const adjustTotal = input.adjustments.reduce((s, a) => s + a.value, 0);
+  return {
+    baseRate,
+    finalRate: Math.max(1, Math.min(99, baseRate + adjustTotal)),
+    shouldRoll,
+    reasons: ["快判未响应，按规则裁定"],
+    note: "按一般难度裁定",
+    eventGist: text.slice(0, 60) || "玩家采取行动",
+    stages: ["开始行动", "遭遇阻力", "结果落定"],
+    stakes: "成则推进，败则付出代价",
+    judgeMs: 0,
+    judgeSource: "local",
+  };
+}
 
-第四步 · 给出现实阶段（stages）
-把这件事拆成 2-5 个阶段。例：
-["太监传话", "父皇知悉并表态", "父皇决定是否同意/选人", "下旨或安排"]
-正文本轮只推进第一段，绝不能一步到位。
-
-身份与能力：
-- 身份、地位、势力、官职、种族、血脉、特殊能力、境界都是**硬事实**。不能因为不是常见身份（外星人、器灵、龙裔、AI、转世者……）就当普通人。
-- 事件性质决定权重：社交/权势/命令/谈判里身份权重最大；战斗里境界、招式、兵刃为主；偷窃/潜入/机关/追踪里身份基本不参与，看本事、工具、时机、情报。
-- 体质/精神/伤势只在战斗、逃亡、重伤硬扛时算；日常社交不拿血条当理由。
-- 不受待见/失势只减态度，不抹掉身份。
-
-输出 JSON：
-{"eventGist":"一句话","shouldRoll":true或false,"successRate":整数,"minRate":整数或null,"maxRate":整数或null,"stages":["阶段1","阶段2"],"stakes":"成了怎样／没成怎样","identityFacts":["身份/背景硬事实"],"reasons":["逐条理由±修正"],"note":"一句话裁定理由"}`;
+/** 同一次行动重复提问不重复烧模型（重骰会带不同 fingerprint，不受影响） */
+const fastCache = new Map<string, { verdict: RollVerdict; ms: number }>();
+const FAST_CACHE_MAX = 200;
 
 /**
  * 检定官：轻量 LLM 调用裁定基础成功率。
  * 任何异常（配置缺失/解析失败）→ 兜底 55%，不阻断游戏。
  */
-export async function arbitrateRoll(input: RollContextInput): Promise<RollVerdict> {
-  let baseRate = 55;
-  let reasons: string[] = [];
-  let note = "按一般难度裁定";
-  let floor: number | undefined;
-  let cap: number | undefined;
-  let identityFacts: string[] = [];
-  let shouldRoll = true;
-  let eventGist = String(input.actionText || "").slice(0, 120);
-  let stages: string[] = [];
-  let stakes: string | undefined;
+export async function arbitrateRoll(
+  input: RollContextInput,
+  externalSignal?: AbortSignal,
+): Promise<RollVerdict> {
+  const started = Date.now();
+  const cacheKey = [
+    input.actionType,
+    String(input.actionText || "").slice(0, 40),
+    input.target || "",
+    String(input.sceneBrief || "").slice(0, 30),
+  ].join("|");
+  const cached = fastCache.get(cacheKey);
+  if (cached) return { ...cached.verdict, judgeMs: cached.ms, judgeSource: "model" };
+
+  // 本地兜底作默认值；模型成功才覆盖。判定层永不因为模型不通而返回空。
+  let verdict = localFallbackVerdict(input);
+  let usedSource: "model" | "local" = "local";
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FAST_ARBITER_TIMEOUT_MS);
+  const onExternalAbort = () => ctrl.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) ctrl.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   try {
-    // 没有档案时不能默认「普通人」——那正是用户反对的。交给事件与常识判断。
-    const profile = input.backgroundBrief || input.personaBrief || "（角色卡没有提供背景，按行动本身与常识判断）";
-    const prompt = `【玩家完整档案（硬事实，优先于能力）】${profile}
-
-【目标背景】${input.targetBrief || "（没有可比的背景档案）"}
-
-【当前场景】${input.sceneBrief || "（未提供）"}
-
-【章节与前情】${input.chapterBrief || "（未提供）"}
-
-【最近几轮玩家的动作】${input.recentActions || "（无）"}
-
-【角色能力要点】${input.personaBrief || "（角色卡没有提供能力细节）"}
-
-【随身物品】${input.itemsBrief || "（无特殊装备）"}
-
-【最近正文】${input.recentNarrative.slice(-800)}
-
-【本轮作者意图】${input.actionText}${input.target ? `（涉及：${input.target}）` : ""}
-${input.adjustments.length > 0 ? `\n【已应用的动态调整】${input.adjustments.map((a) => `${a.reason}${a.value > 0 ? "+" : ""}${a.value}`).join("、")}` : ""}
-
-请先复述整件事，再决定这一轮要不要骰子；要投骰时裁的是这件事的整体走向。`;
-
-    const raw = await completeText(ARBITER_SYSTEM, prompt, {
-      maxTokens: 800,
-      temperature: 0.2,
+    const config = await getEffectiveConfig();
+    const client = createLLMClient(config);
+    // 真掐断，不用 Promise.race 假装超时——后者会让请求在后台继续烧 token。
+    const raw = await client.chat({
+      model: config.fastModel || config.extractorModel,
+      messages: [
+        { role: "system", content: FAST_ARBITER_SYSTEM },
+        { role: "user", content: buildFastArbiterPrompt(input) },
+      ],
+      temperature: 0,
+      maxTokens: 200,
       json: true,
-    });
-
-    // 复用章纲同款提取（json:true 下模型可能包 JSON 信封）
-    const parsed = safeParseAIJson(extractJson(raw));
+      thinking: { type: "disabled" },
+      role: "judge",
+      signal: ctrl.signal,
+    } as any);
+    const parsed = safeParseAIJson(extractJson(String((raw as any)?.content || "")));
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const rate = (parsed as any).successRate;
-      if (typeof rate === "number" && rate > 0 && rate < 100) baseRate = Math.round(rate);
-      if (Array.isArray((parsed as any).reasons)) {
-        reasons = (parsed as any).reasons.filter((r: any) => typeof r === "string").slice(0, 4);
-      }
-      if (Array.isArray((parsed as any).identityFacts)) {
-        identityFacts = (parsed as any).identityFacts
-          .filter((r: any) => typeof r === "string" && r.trim())
-          .slice(0, 4);
-      }
-      const minRate = (parsed as any).minRate;
-      if (typeof minRate === "number" && minRate >= 1 && minRate <= 99) floor = Math.round(minRate);
-      const maxRate = (parsed as any).maxRate;
-      if (typeof maxRate === "number" && maxRate >= 1 && maxRate <= 99) cap = Math.round(maxRate);
-      if (typeof (parsed as any).shouldRoll === "boolean") shouldRoll = (parsed as any).shouldRoll;
-      if (typeof (parsed as any).eventGist === "string" && (parsed as any).eventGist.trim()) {
-        eventGist = (parsed as any).eventGist.trim().slice(0, 120);
-      }
-      if (Array.isArray((parsed as any).stages)) {
-        stages = (parsed as any).stages
-          .filter((s: any) => typeof s === "string" && s.trim())
-          .map((s: string) => s.trim().slice(0, 40))
-          .slice(0, 5);
-      }
-      if (typeof (parsed as any).stakes === "string" && (parsed as any).stakes.trim()) {
-        stakes = (parsed as any).stakes.trim().slice(0, 120);
-      }
-      if (typeof (parsed as any).note === "string" && (parsed as any).note) {
-        note = (parsed as any).note.slice(0, 80);
-      }
+      const p = parsed as any;
+      const num = (v: unknown, lo: number, hi: number) => {
+        if (typeof v !== "number" && typeof v !== "string") return undefined;
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, Math.round(n))) : undefined;
+      };
+      const str = (v: unknown, n: number) =>
+        typeof v === "string" && v.trim() ? v.trim().slice(0, n) : "";
+      const arr = (v: unknown, n: number, len: number) =>
+        Array.isArray(v)
+          ? v
+              .filter((x) => typeof x === "string" && x.trim())
+              .map((x) => String(x).trim().slice(0, len))
+              .slice(0, n)
+          : [];
+      const d = p.d === 1 || p.d === "1" ? 1 : p.d === 0 || p.d === "0" ? 0 : undefined;
+      const rate = num(p.r, 20, 95);
+      const floor = num(p.l, 1, 99);
+      const cap = num(p.u, 1, 99);
+      verdict = {
+        ...verdict,
+        ...(rate !== undefined ? { baseRate: rate } : {}),
+        ...(d !== undefined ? { shouldRoll: d === 1 } : {}),
+        ...(floor !== undefined ? { floor } : {}),
+        ...(cap !== undefined ? { cap } : {}),
+        ...(str(p.g, 120) ? { eventGist: str(p.g, 120) } : {}),
+        ...(arr(p.s, 5, 40).length ? { stages: arr(p.s, 5, 40) } : {}),
+        ...(str(p.w, 120) ? { stakes: str(p.w, 120) } : {}),
+        ...(arr(p.f, 4, 30).length ? { identityFacts: arr(p.f, 4, 30) } : {}),
+        ...(arr(p.y, 4, 40).length ? { reasons: arr(p.y, 4, 40) } : {}),
+        ...(str(p.n, 80) ? { note: str(p.n, 80) } : {}),
+        judgeSource: "model",
+      };
+      usedSource = "model";
     }
   } catch {
-    // 检定官不可用 → 兜底 55%，游戏不中断
-    reasons = ["（检定官离线，按一般难度）"];
+    // 超时/网络/解析失败一律走本地规则——判定层不能成为新的故障点
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
   }
 
-  // 上下限由检定官按事件给；若模型自相矛盾（上限低于下限），上限作废，避免成功率被夹死
-  if (floor !== undefined && cap !== undefined && cap < floor) cap = undefined;
-
-  // 动态调整叠加，再应用检定官给的事件性上下限，最后收口 1-99
-  // （永远不出现绝对成败——骰子必须有意义）
+  const ms = Date.now() - started;
+  // 上下限自相矛盾时上限作废，避免成功率被夹死
+  if (verdict.floor !== undefined && verdict.cap !== undefined && verdict.cap < verdict.floor) {
+    verdict = { ...verdict, cap: undefined };
+  }
   const adjustTotal = input.adjustments.reduce((s, a) => s + a.value, 0);
-  let finalRate = baseRate + adjustTotal;
-  if (floor !== undefined) finalRate = Math.max(finalRate, floor);
-  if (cap !== undefined) finalRate = Math.min(finalRate, cap);
+  let finalRate = verdict.baseRate + adjustTotal;
+  if (verdict.floor !== undefined) finalRate = Math.max(finalRate, verdict.floor);
+  if (verdict.cap !== undefined) finalRate = Math.min(finalRate, verdict.cap);
   finalRate = Math.max(1, Math.min(99, finalRate));
-
-  // 身份硬事实是「玩家看得懂为什么」的一部分，放在理由最前面
-  if (identityFacts.length > 0) {
-    reasons = [`身份/背景硬事实：${identityFacts.join("；")}`, ...reasons];
-  }
-
-  return {
-    baseRate,
-    reasons,
+  const reasons = verdict.identityFacts?.length
+    ? [`身份/背景硬事实：${verdict.identityFacts.join("；")}`, ...verdict.reasons]
+    : verdict.reasons;
+  const result: RollVerdict = {
+    ...verdict,
     finalRate,
-    note,
-    shouldRoll,
-    eventGist,
-    stages,
-    ...(stakes ? { stakes } : {}),
-    ...(floor !== undefined ? { floor } : {}),
-    ...(cap !== undefined ? { cap } : {}),
-    ...(identityFacts.length > 0 ? { identityFacts } : {}),
+    reasons,
+    judgeMs: ms,
+    judgeSource: usedSource,
   };
+  if (usedSource === "model") {
+    if (fastCache.size >= FAST_CACHE_MAX) fastCache.clear();
+    fastCache.set(cacheKey, { verdict: result, ms });
+  }
+  return result;
 }
 
 /** json:true 输出可能包信封，剥出 JSON 主体（章纲 extractOutlineText 的姐妹逻辑） */
@@ -272,43 +330,6 @@ export function nextRollStats(prev: RollStats, actionKey: string, success: boole
     lastKey: actionKey,
     repeatCount: isRepeat ? prev.repeatCount + 1 : 0,
   };
-}
-
-/**
- * 生成这一次 d100。
- *
- * 2026-12-11：玩家可按停骰子，按停那一刻在**前端**掷出点数并随请求带回来（forcedD100）。
- * 服务端只认这个数，绝不再抽一次——否则玩家看到 37、判定按 82，等于造假。
- * 没有带点数时（正常自动落定）才在服务端掷，仍是本地规则层的事，与模型无关。
- */
-export function pickD100(forced?: unknown): number {
-  if (Number.isInteger(forced) && Number(forced) >= 1 && Number(forced) <= 100) return Number(forced);
-  return 1 + Math.floor(Math.random() * 100);
-}
-
-/** d100 + 最终成功率 → 五档结果（COC 式：骰值≤成功率成功；压线=勉强；≤5 或压极限=大成功） */
-export function judgeRoll(d100: number, finalRate: number): {
-  key: "critical_fail" | "fail" | "partial" | "success" | "critical_success";
-  label: string;
-  success: boolean;
-} {
-  // 高幸运保底（2026-12-05 用户令）：d100 1-10（10%）恒定判大成功，不再要求 ≤成功率。
-  // 哪怕实力极弱、成功率只有 1%，也保留这个「大幸运」窗口——作者意图可能撞上意外之喜。
-  if (d100 <= 10) {
-    return { key: "critical_success", label: "大成功", success: true };
-  }
-  if (d100 <= finalRate) {
-    // 压线成功（成功率-margin 内）→ 勉强成功带代价
-    if (finalRate - d100 <= 8) {
-      return { key: "partial", label: "勉强成功", success: true };
-    }
-    return { key: "success", label: "成功", success: true };
-  }
-  // 失败侧：骰值极高（≥96）且远超成功率 → 大失败（灾难性）
-  if (d100 >= 96 && d100 - finalRate >= 40) {
-    return { key: "critical_fail", label: "大失败", success: false };
-  }
-  return { key: "fail", label: "失败", success: false };
 }
 
 /** 成功率的中文梯度（注入 prompt 帮叙事 AI 理解难度语义） */

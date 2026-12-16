@@ -55,6 +55,8 @@ export async function POST(req: Request) {
       };
   const isPass = actionType === "pass";
   const intentText = isPass ? "" : (declareText || actionText || "");
+  /** 轻判定的「难办」提示：只加难度、不拦截（自由感铁律 2026-12-16） */
+  let feasibilityHardship: string | undefined;
   /**
    * 诊断一行（2026-11-28）。
    *
@@ -93,16 +95,13 @@ export async function POST(req: Request) {
         },
         intentText
       );
+      // 自由感铁律（2026-12-16 用户令「判定不限制玩家想做的事」）：
+      // 轻判定说「做不到」时不再 409 拒绝——玩家想做什么都能试，
+      // 难做的事交给骰子定代价、交给正文演世界的真实反应。
+      // 拒绝写在界面是死路；自由＝知道此刻能做什么，且想试的都能试。
+      // quick?.block 只作为「此事难度更高」的提示透传给引擎，不在这里拦截。
       if (quick?.block) {
-        return NextResponse.json(
-          {
-            ok: false,
-            code: "implausible",
-            reason: quick.reason || "眼下的条件做不到",
-            alternatives: ["换个做法", "先探清处境"],
-          },
-          { status: 409 }
-        );
+        feasibilityHardship = quick.reason || "此事在眼下条件里格外难办";
       }
     }
   }
@@ -136,6 +135,7 @@ export async function POST(req: Request) {
             target,
             preRolled,
             skipRoll,
+            feasibilityHardship,
             light,
             inspectChannel,
             worldOp,

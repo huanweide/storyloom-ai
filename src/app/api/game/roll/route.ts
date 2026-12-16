@@ -8,15 +8,19 @@
  * 上下文与正文模型看齐：章纲、本章已发生、最近几轮行动、在场人、地点、关系、角色卡。
  * 不生成叙事、不更新 rollStats（正式行动确认时才落）——支持前端重骰。
  *
- * 入参：{ sagaId, sessionId?, actionType, actionText, target?, isReroll?, forcedD100? }
- * forcedD100 = 玩家按停时前端已掷出的点数；服务端只裁定成功率与结论，绝不重掷。
- * 返回：{ ok, skipped?, d100, tier, label, successRate, reasons, eventGist, stages, stakes, rerollsLeft, rerollMax }
+ * 入参：{ sagaId, sessionId?, actionType, actionText, target?, isReroll?, forcedD100?, mode?, deferDice? }
+ *   forcedD100 = 老链路里前端已定的点数；服务端只裁定成功率，绝不重掷。
+ *   mode = "pure"（真随机，零 LLM）| "assisted"（上下文+角色卡加成，默认）
+ *   deferDice = true：新主链路用开源 3D 骰盘并行预取裁定，骰面还没停，
+ *                 所以这里只回裁定草稿（成功率/依据/整件事），不掷骰、不判断成败。
+ * 返回：常规 { d100, tier, label, ... }；预取 { deferred: true, successRate, reasons, ... }
  */
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { arbitrateRoll, computeAdjustments, judgeRoll, pickD100, type RollStats } from "@/core/game/roll-arbiter";
 import { sheetBrief } from "@/core/game/background-leverage";
+import { draftVerdictForMode } from "@/core/game/roll-handoff";
 
 /** 难度档 → 重骰上限（easy=Infinity 序列化用 -1 表示） */
 function rerollMaxOf(difficulty: string, custom: number | null): number {
@@ -30,7 +34,8 @@ const NO_ROLL_TYPES = new Set(["option", "observe", "rest", "pass"]);
 
 export async function POST(req: Request) {
   try {
-    const { sagaId, sessionId, actionType, actionText, target, isReroll, forcedD100 } = await req.json();
+    const { sagaId, sessionId, actionType, actionText, target, isReroll, forcedD100, mode, deferDice } = await req.json();
+    const judgeMode = mode === "pure" ? "pure" : "assisted";
     if (!sagaId) return NextResponse.json({ error: "缺少 sagaId" }, { status: 400 });
     if (NO_ROLL_TYPES.has(actionType || "")) {
       return NextResponse.json({ ok: true, skipped: true, reason: "日常推进不检定" });
@@ -182,7 +187,15 @@ export async function POST(req: Request) {
       ? Number((saga.relations as any)?.[targetName]?.level ?? 0)
       : 0;
 
-    const verdict = await arbitrateRoll({
+    /**
+     * 双模式（2026-12-16 用户令）：
+     * · 真随机：不调模型、不分析上下文与角色卡，成功率固定 50，骰面就是结论；
+     * · 上下文加成：沿用完整裁定官（章纲/近况/在场人/角色卡背景）。
+     */
+    const pureDraft = draftVerdictForMode(judgeMode, String(actionText || ""));
+    const verdict = pureDraft
+      ? { shouldRoll: true, finalRate: pureDraft.successRate, ...pureDraft }
+      : await arbitrateRoll({
       actionText: actionText || "",
       actionType: actionType || "custom",
       target: targetName || undefined,
@@ -199,7 +212,8 @@ export async function POST(req: Request) {
       recentNarrative: String(latestState?.narrative || "").slice(-800),
       itemsBrief,
       adjustments,
-    });
+      // 玩家关页/前端 25s 超时 → 真掐断服务端判定，不再后台空烧模型
+    }, req.signal);
 
     // 必成/必败/纯流程：不出骰子，让正文直接推进。
     // 重骰例外——已经投过的事件不能因为重问一次裁决官就变成「不用投」。
@@ -215,6 +229,29 @@ export async function POST(req: Request) {
       });
     }
 
+    /**
+     * 预取分支：开源 3D 骰盘还在物理翻滚，骰面没停。
+     * 这里先把裁定草稿交出去，让「骰面落定 → 立刻出结果 → 立刻流式下一楼」
+     * 不用再等一次 1.5s 的模型调用。点数与成败一概不在这里决定。
+     */
+    if (deferDice) {
+      return NextResponse.json({
+        ok: true,
+        deferred: true,
+        mode: judgeMode,
+        successRate: verdict.finalRate,
+        reasons: (verdict.reasons || []).slice(0, 8),
+        note: verdict.note,
+        eventGist: verdict.eventGist,
+        stages: verdict.stages,
+        stakes: verdict.stakes,
+        judgeMs: verdict.judgeMs ?? 0,
+        judgeSource: verdict.judgeSource ?? "local",
+        rerollsLeft,
+        rerollMax,
+      });
+    }
+
     // 成功率与事件性上下限都在检定官内部完成（它读的是完整事件，不是身份分类表）
     const finalRate = verdict.finalRate;
     // 玩家按停时点数已在前台落定，这里必须沿用；否则屏幕上显示的点数与成败判定不是同一次。
@@ -227,11 +264,14 @@ export async function POST(req: Request) {
       tier: judged.key,
       label: judged.label,
       successRate: finalRate,
-      reasons: verdict.reasons.slice(0, 8),
+      reasons: (verdict.reasons || []).slice(0, 8),
       note: verdict.note,
       eventGist: verdict.eventGist,
       stages: verdict.stages,
       stakes: verdict.stakes,
+      // 让前端能显示「快判 320ms / 本地兜底」，提速可观测而不是靠感觉
+      judgeMs: verdict.judgeMs ?? 0,
+      judgeSource: verdict.judgeSource ?? "local",
       rerollsLeft,
       rerollMax,
     });

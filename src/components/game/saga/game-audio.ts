@@ -164,6 +164,36 @@ const SFX_FILES: Record<SfxKind, { file: string; gain: number }> = {
   seal: { file: "/audio/sfx/verdict-seal.wav", gain: 0.55 },
 };
 
+/**
+ * 3 下弹跳撞击音的确定性规划（2026-12-16，供逻辑单测直接验证，不靠耳朵）。
+ *
+ * 设计口径（用户令「计划好投掷多少下、只跳 3 下、实时演算、不要吵」）：
+ *   · 序号 1/2/3 → 音高 420/320/230Hz、时长 75/65/55ms、基准音量 0.20/0.15/0.11：
+ *     越接近停稳越低、越短、越轻，听感就是“弹两下小、最后一下闷收尾”；
+ *   · 撞击速度 speed 实时缩放：speed/900 限幅到 0..1，音量 ×(0.55..1.15)、
+ *     音高 ×(0.92..1.12)——撞得狠就亮一点响一点，但永远压在防爆音上限内。
+ *   · 只有 3 下，无循环、无随机叠加——所以不吵。
+ */
+export interface ImpactPlan {
+  ordinal: number;
+  freq: number;
+  dur: number;
+  gain: number;
+}
+export function planImpact(ordinal: number, speed: number): ImpactPlan {
+  const n = Math.max(1, Math.min(3, Math.round(ordinal)));
+  const freq = [420, 320, 230][n - 1];
+  const dur = [0.075, 0.065, 0.055][n - 1];
+  const baseVol = [0.20, 0.15, 0.11][n - 1];
+  const v = Math.max(0, Math.min(1, speed / 900));
+  return {
+    ordinal: n,
+    freq: freq * (0.92 + 0.2 * v),
+    dur,
+    gain: baseVol * (0.55 + 0.6 * v),
+  };
+}
+
 export function resolveTrackId(raw: string | null | undefined): string {
   const key = (raw || "").trim();
   if (!key) return DEFAULT_TRACK;
@@ -640,66 +670,64 @@ class GameAudio {
     }
   }
 
+  /**
+   * 投掷起手：只压低 BGM + 一声很轻的“离手”音，不再开循环骰声。
+   *
+   * 2026-12-16 用户令「太吵了」：原来的 rollStart 会开 rollLoopEl（loop=true 的骰声
+   * 贯穿整个翻滚），叠上落定补声 + 结果音，一次投掷响三四层。改为：
+   *   · 离手只给一声克制的短音；
+   *   · 翻滚过程由骰盘的真实 collide 事件回调 rollImpact()，计划好只响 3 下；
+   *   · 落定由 rollReveal() 给结果音。三层变三层但每层只响一次、且音画同步。
+   */
   rollStart() {
     if (this.sfxMuted) return;
-    this.duckBgm(2000);
+    this.duckBgmx(1700);
+    this.stopRollLoop();
     const ctx = this.ensureCtx();
-    this.warmSfx();
-    if (DICE_SFX.length > 0) {
-      this.stopRollLoop();
-      const el = this.sfxEls.get(DICE_SFX[Math.floor(Math.random() * DICE_SFX.length)]);
-      if (el) {
-        try {
-          el.loop = true;
-          el.volume = Math.min(0.75, this.sfxVolume * 1.0);
-          el.currentTime = 0;
-          void el
-            .play()
-            .then(() => {
-              this.rollLoopEl = el;
-            })
-            .catch(() => {});
-        } catch {
-          /* ignore */
-        }
-      }
-    }
     if (!ctx) return;
     const t = ctx.currentTime;
-    this.wood(t, 190, 0.24, 0.34);
-    this.noise(t + 0.02, 0.2, 900, 0.14);
+    // 离手：一声短促、偏轻的“嗒”，不铺底噪、不循环。
+    this.wood(t, 300, 0.07, 0.12);
+  }
+
+  /**
+   * 弹跳撞击音（2026-12-16「实时演算 3 下」核心）。
+   *
+   * @param ordinal 第几下弹跳（1..3）。序号越大＝越接近停稳，音越低越短越轻。
+   * @param speed   这一下撞击的物理速度（cannon-es body.velocity.length()）。
+   *                速度实时决定音量与音高：撞得越狠越响越亮，越轻越闷。
+   * 全部 WebAudio 现场合成，零采样、零循环、零随机叠加——所以不吵，且音画同步。
+   */
+  rollImpact(ordinal: number, speed: number) {
+    if (this.sfxMuted) return;
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const plan = planImpact(ordinal, speed);
+    const now = ctx.currentTime;
+    this.wood(now, plan.freq, plan.dur, plan.gain);
+    // 只有第一下带一点点摩擦噪声，模拟骰子砸桌面的“沙”，后面两下纯木质脆响。
+    if (plan.ordinal === 1) this.noise(now, 0.045, 1600, 0.05);
+  }
+
+  /** duckBgm 的别名：语义化“投掷压低 BGM”，避免旧名字误导。 */
+  private duckBgmx(ms: number) {
+    this.duckBgm(ms);
   }
 
   rollTick() {
-    if (this.rollLoopEl || this.sfxMuted) return;
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    if (now - this.lastTickAt < 0.11) return;
-    this.lastTickAt = now;
-    this.wood(now, 520 + Math.random() * 260, 0.055, 0.12);
+    // 循环骰声已移除：保留空实现只为兼容旧调用方，不再发任何声音。
+    void this.lastTickAt;
   }
 
   rollReveal(label: string) {
+    // 2026-12-16：结果音不再叠放采样骰声（此前和 rollImpact 重复，是“吵”的一部分）。
+    // 落定只给一声合成的判定音，档位不同音色不同，干脆利落。
     this.stopRollLoop();
     if (this.sfxMuted) return;
     const ctx = this.ensureCtx();
-    if (DICE_SFX.length > 0) {
-      const el = this.sfxEls.get(DICE_SFX[Math.floor(Math.random() * DICE_SFX.length)]);
-      if (el) {
-        try {
-          el.loop = false;
-          el.volume = Math.min(0.8, this.sfxVolume * 1.1);
-          el.currentTime = 0;
-          void el.play().catch(() => {});
-        } catch {
-          /* ignore */
-        }
-      }
-    }
     if (!ctx) return;
-    const t = ctx.currentTime + 0.06;
-    this.duckBgm(1300);
+    const t = ctx.currentTime + 0.04;
+    this.duckBgm(900);
     if (label === "大成功") {
       this.gong(t, 2.1, 0.42);
       this.pluck(587.33, t + 0.02, 1.1, 0.22);

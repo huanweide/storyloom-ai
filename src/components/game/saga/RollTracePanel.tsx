@@ -44,7 +44,7 @@ export function RollTracePanel({ d100, successRate, label, reasons, actionText, 
         ))}
       </ol>
       <div className="rt-verdict">
-        <span className={trace.d100 <= trace.successRate ? "good" : "bad"}>{trace.verdict}</span>
+        <span className={trace.label === "成功" || trace.label === "勉强成功" || trace.label === "大成功" ? "good" : "bad"}>{trace.verdict}</span>
         <small>骰子只裁这一步顺不顺，不裁整件事成没成</small>
       </div>
     </div>

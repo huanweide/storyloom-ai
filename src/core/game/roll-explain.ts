@@ -1,39 +1,41 @@
 /**
- * 把一次 d100 判定翻译成玩家看得懂的一句话（2026-12-05）
+ * 把一次 d20 判定翻译成玩家看得懂的一句话（2026-12-05 建，2026-12-16 d20 化）
  *
  * 用户原话：「他投个 17，告诉我 55% 成功率成功了，就是看不太懂。」
  *
- * 规则（judgeRoll）：
- *   · d100 ≤ 10                → 大成功（天幸，恒定 10%）
- *   · d100 ≤ 成功率            → 成功；若离成功率只差 8 点以内 → 勉强成功（要付代价）
- *   · d100 > 成功率            → 失败
- *   · d100 ≥ 96 且超出 40 点   → 大失败
+ * 规则（judgeRoll，d20 值域 1-20，阈值 = 成功率×20/100）：
+ *   · nat20 = 20                → 大成功（D&D 味，恒定，不受难度影响）
+ *   · nat1  = 1                 → 大失败（唯一大失败档，失败也推进，不是原地不动）
+ *   · d20 ≤ 阈值                → 成功；离阈值 2 格内 → 勉强成功（要付代价）
+ *   · 其余                      → 失败
  *
  * 纯函数，零 LLM，可单测。
  */
 
+import { rateToThreshold } from "./d20";
+
 export function explainRoll(d100: number, successRate: number, label: string): string {
-  const rate = Math.round(successRate);
+  const d20 = Math.max(1, Math.min(20, Math.round(d100)));
+  const threshold = rateToThreshold(successRate);
   if (label === "大成功") {
-    return `掷出 ${d100}，落在 1–10 的幸运区间：无论这件事多难，这一掷都算大成功。`;
+    return `掷出 d20 = ${d20}，天生的 20——无论这件事多难，这一掷都算大成功。`;
   }
   if (label === "大失败") {
-    return `掷出 ${d100}，比目标 ${rate}% 高出 ${d100 - rate} 点，且已经到 96 以上——弄巧成拙，大失败。`;
+    return `掷出 d20 = ${d20}，天生的 1——弄巧成拙。但事情仍会往前走，只是要付代价。`;
   }
   if (label === "失败") {
-    return `掷出 ${d100}，大于目标 ${rate}%——这一步被挡了回来。`;
+    return `掷出 d20 = ${d20}，高于成功线 ${threshold}——这一步没成，局势因此改了走向。`;
   }
   if (label === "勉强成功") {
-    return `掷出 ${d100}，只比目标 ${rate}% 低 ${rate - d100} 点，压线过关——算成功，但要付代价。`;
+    return `掷出 d20 = ${d20}，压着成功线 ${threshold} 过关——算成，但要付代价。`;
   }
-  return `掷出 ${d100}，小于目标 ${rate}%，还留 ${rate - d100} 点余量——顺利成功。`;
+  return `掷出 d20 = ${d20}，低于成功线 ${threshold}——顺利成功。`;
 }
 
-/** 判定尺上的区域：1-10 天幸区、成功区、失败区 */
+/** 判定尺上的区域：金区 nat20（恒定大成功）/ 成功区到阈值 / 其余失败区 */
 export function rollZones(successRate: number): {
   luckyEnd: number;
   passEnd: number;
 } {
-  const rate = Math.max(1, Math.min(99, Math.round(successRate)));
-  return { luckyEnd: 10, passEnd: rate };
+  return { luckyEnd: 20, passEnd: rateToThreshold(successRate) };
 }

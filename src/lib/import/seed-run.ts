@@ -12,6 +12,7 @@
 import { extractAssets, summarizeAssets, type ExtractedAssets } from "./extract-assets";
 import { seedAssets, type SeedAssetsResult } from "./seed-assets";
 import type { ParsedChapter } from "./types";
+import { gateNames } from "@/core/cards/name-gate";
 
 /** 短篇的判定线：少于这么多章按短篇放宽（三章样章里名字常常只出现两三次） */
 export const SHORT_NOVEL_CHAPTERS = 20;
@@ -58,6 +59,21 @@ export async function extractAndSeedAssets(
     ...(options.maxCharacters ? { maxCharacters: options.maxCharacters } : {}),
     ...(options.maxLore ? { maxLore: options.maxLore } : {}),
   });
+
+  /**
+   * 人名闸门（2026-12-16 用户令）：静态表永远补不全（「书门」这类没列过），
+   * 在一处收口做 JEV 式轻量复核——只给名字、strict JSON yes/no、超时退回本地。
+   * 只挡候选，不改置信度、不写回卡片；闸门掉线时全部保留本地判定，导入不受阻。
+   */
+  {
+    const names = assets.characters.map((c) => c.name);
+    const verdicts = await gateNames(names);
+    const rejected = new Set(verdicts.filter((v) => !v.yes).map((v) => v.name));
+    if (rejected.size > 0) {
+      assets.characters = assets.characters.filter((c) => !rejected.has(c.name));
+    }
+  }
+
   const preview = summarizeAssets(assets);
 
   if (options.dryRun) {

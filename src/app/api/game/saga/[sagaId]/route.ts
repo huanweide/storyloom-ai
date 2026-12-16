@@ -15,6 +15,7 @@ import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { readNarrative } from "@/core/game/narrative/ledger";
 import { narrativeSummary } from "@/core/game/narrative/context";
 import { ensureImportedCards } from "@/lib/saga-card-pool";
+import { loadScene } from "@/lib/game-scene";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -151,6 +152,24 @@ export async function GET(_req: Request, { params }: Params) {
       .filter(Boolean);
   }
 
+  /**
+   * 「此地人物」真源（2026-12-16 用户令）：最近一局正文里确实出现过的人（loadScene().present），
+   * 与引擎在场判定同口径。绝不再拿全部角色卡名冒充「在场」——
+   * 否则列表里会出现「终前」「从那封信」这类从没在场的切分碎片。
+   * 未开局 / 场景判不出时为空，前端据此给「此刻身边没人」的空态。
+   */
+  let presentNames: string[] = [];
+  try {
+    const started = (saga.chapters || [])
+      .flatMap((ch: any) => (ch.sessions || []).map((s: any) => ({ ...s, chapterIndex: ch.index })))
+      .filter((s: any) => s.currentRound > 0)
+      .sort((a: any, b: any) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")))[0];
+    if (started?.id) {
+      const loaded = await loadScene(started.id);
+      presentNames = Array.isArray(loaded?.scene?.present) ? loaded.scene.present.filter(Boolean) : [];
+    }
+  } catch { /* 在场算不出来就留空——诚实胜过拿名册顶替 */ }
+
   return NextResponse.json({
     ok: true,
     saga: {
@@ -169,6 +188,8 @@ export async function GET(_req: Request, { params }: Params) {
           }))
         : [],
       hotspotNames,
+      /** 此刻真在场的人（最近正文出现过）——「此地人物」只认这个 */
+      presentNames,
       playAsCharacterId: saga.playAsCharacterId,
       playAsName,
       // 叙事视点：first 第二人称亲历 | third 第三人称小说镜头 | god 群像上帝/GM

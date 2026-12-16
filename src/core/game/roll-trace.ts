@@ -8,11 +8,13 @@
  * 抄的是这个**顺序**：条件逐条摆 → 最后落判定。
  * 不抄修仙数值，也不编造我们不掌握的数字：只把检定官已经给出的
  * `reasons[]` 逐条列出来，前面补上"自身条件 / 对方条件 / 情境"的归类，
- * 末尾放 d100 vs 成功率的结论。没有的理由就不写。
+ * 末尾放 d20 vs 成功线的结论。没有的理由就不写。
  *
- * 铁律：这是**展示层**，不重新判定。成败仍由 roll-arbiter + d100 决定，
+ * 铁律：这是**展示层**，不重新判定。成败仍由 roll-arbiter + d20 决定，
  * 这里只把已有的判定依据摊开给玩家看。
  */
+
+import { rateToThreshold } from "./d20";
 
 export type TraceStage = "self" | "target" | "situation" | "verdict";
 
@@ -76,14 +78,18 @@ export function composeRollTrace(input: {
   for (const r of reasons) {
     lines.push({ stage: stageOf(r), label: STAGE_LABEL[stageOf(r)], text: r, tone: toneOf(r) });
   }
+  // d20 口径（2026-12-16）：字段名 d100 兼容旧存档，实际是 d20 点数；
+  // 好坏判定按 judgeRoll 的阈值语义（d20 ≤ 成功率换算的阈值），不是拿点数直接比百分比。
+  const threshold = rateToThreshold(input.successRate);
+  const won = input.label === "大成功" || input.label === "勉强成功" || input.label === "成功";
   lines.push({
     stage: "verdict", label: "判定",
-    text: `掷 d100 = ${input.d100}，成功率 ${input.successRate}% → ${input.label}`,
-    tone: input.d100 <= input.successRate ? "plus" : "minus",
+    text: `掷 d20 = ${input.d100}，成功线 ≤${threshold}（成功率 ${input.successRate}%）→ ${input.label}`,
+    tone: won ? "plus" : "minus",
   });
   return {
     lines,
-    verdict: `${input.d100} / ${input.successRate}% · ${input.label}`,
+    verdict: `d20 ${input.d100} / ≤${threshold} · ${input.label}`,
     label: input.label,
     d100: input.d100,
     successRate: input.successRate,

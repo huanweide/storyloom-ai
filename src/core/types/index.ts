@@ -481,6 +481,10 @@ export interface LLMConfig {
   reviewerModel: string;          // Agent D 审校模型（推荐：deepseek-chat）
   summarizeModel: string;         // 摘要压缩模型（可用更便宜的）
   extractorModel: string;         // 三卡抽取模型（推荐非推理模型，快且稳）
+  /** L2 骰子快判专用模型（2026-12-16）。留空时继承 summarizeModel。
+   *  判据：骰子判定跟正文写作不是一个代价等级——正文可以慢，判定必须秒回。
+   *  这里只放非推理小模型：低温度、百 token、硬超时；绝不复用 architectModel。 */
+  fastModel?: string;
   baseURL: string;                // API地址
   apiKey: string;                 // API密钥（运行时从环境变量读取）
   defaultTemperature: number;     // 默认温度 (0.6-1.0)

@@ -1160,6 +1160,50 @@
   transition: background 0.18s ease, color 0.18s ease;
 }
 .dice-stop:hover { background: var(--zm-zhu, #9B3A2C); color: #F7EEDD; }
+
+/* 开源 3D 骰盘（2026-12-16）：投掷态放宽卡片，给物理动画留够画面 */
+.dice-card[data-tone="rolling"] { width: min(460px, 92vw); }
+.dice-3d-host {
+  position: relative;
+  /* 正方形画布：开源库按容器宽高生成四角抛掷向量，aspect=1 时落点围绕中心，
+     宽扁画布会让骰子停在左上角（真机抓到过），别改回宽度铺满。 */
+  width: min(300px, 100%); height: 300px; margin: 0 auto;
+  border-radius: 14px; overflow: hidden;
+  border: 1px solid rgba(155, 58, 44, 0.28);
+  background: radial-gradient(420px 260px at 50% 42%, #243044, #0f141d 72%);
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.42);
+}
+.dice-mode-switch {
+  display: flex; gap: 6px; align-items: center; justify-content: center;
+  font-family: var(--zm-kai); font-size: 10.5px; letter-spacing: 0.08em;
+}
+.dice-mode-switch button {
+  border: 1px solid rgba(155, 58, 44, 0.34); border-radius: 999px;
+  padding: 3px 10px; color: #8B7C64; background: transparent;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+.dice-mode-switch button[data-active="true"] {
+  color: #F7EEDD; background: var(--zm-zhu, #9B3A2C); border-color: var(--zm-zhu, #9B3A2C);
+}
+/* 落定后的骰面：用大号数字把「屏幕点数 = 判定点数」钉死 */
+.dice-face-big {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 86px; height: 86px; border-radius: 18px;
+  border: 1px solid rgba(155, 58, 44, 0.42);
+  background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.5), rgba(155, 58, 44, 0.06));
+  box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.45);
+}
+.dice-face-big span { font-family: var(--zm-song, serif); font-size: 42px; line-height: 1; font-weight: 700; }
+.dice-face-big small { font-family: var(--zm-kai); font-size: 10px; letter-spacing: 0.24em; color: #9B3A2C; }
+.dice-face-big.good span { color: #223B34; }
+.dice-face-big.mid span { color: #8A6A22; }
+.dice-face-big.bad span { color: #9B3A2C; }
+.dice-weighted-hint {
+  margin-top: 8px; padding: 8px 10px; border-left: 2px solid var(--zm-zhu, #9B3A2C);
+  background: rgba(155, 58, 44, 0.05); color: #6F614E;
+  font-family: var(--zm-kai); font-size: 10.5px; line-height: 1.65; text-align: left;
+}
+.dice-next-hint { font-family: var(--zm-kai); font-size: 10.5px; color: #8B7C64; letter-spacing: 0.06em; }
 .dice-verdict {
   font-family: var(--zm-song, serif); font-size: 24px; letter-spacing: 0.16em;
   padding: 2px 16px 4px; border: 2px solid currentColor; border-radius: 4px;
@@ -1465,6 +1509,20 @@
   letter-spacing: 0.06em;
   color: #9A8A70;
 }
+/* 判定来源与耗时（2026-12-16）：提速必须可观测，不能靠玩家「感觉快了」。
+   墨绿＝小模型快判；赭色＝本地规则兜底。一眼看出这轮是谁裁的。 */
+.dice-judge-meta {
+  margin: 1px 0 0;
+  font-family: var(--zm-kai);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #223B34;
+  opacity: 0.78;
+}
+.dice-judge-meta[data-source="local"] {
+  color: #9B3A2C;
+  opacity: 0.72;
+}
 
 /* 判定尺：金区 1-10 / 成功区到目标 / 失败区，指针就是掷出的数 */
 .dice-gauge { width: 100%; padding: 0 4px; }
@@ -1488,6 +1546,14 @@
   top: 0;
   bottom: 0;
   background: rgba(34, 59, 51, 0.34);
+}
+/* d20 金区 nat20：挪到判定尺最右一格（旧 d100 在最左）。用户要 D&D 味——掷满即大成功。 */
+.dice-gauge-gold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(90deg, rgba(228, 184, 99, 0.5), rgba(228, 184, 99, 0.95));
 }
 .dice-gauge-mark {
   position: absolute;
@@ -9074,3 +9140,193 @@ html.theme-yunbi .nf-card-glow { position: relative; }
   .yb-chip { animation: none !important; opacity: 1 !important; transform: none !important; }
   .yb-term, .yb-dial { transition: none !important; }
 }
+
+/* ────────────────────────────────────────────────────────────────
+   跑团骰盘（2026-12-16）
+   顶栏「骰盘」展开的本地骰式面板。与主 d100 裁决共用宣纸朱墨一套色，
+   但绝不共用链路——主判定是服务端快通道、要写战报；这里是随手掷，零网络。
+   无圆角：宣纸皮肤的整体判断是「切出来的纸」，不是浮起来的塑料卡片。
+   ──────────────────────────────────────────────────────────────── */
+.zm-dice-tray {
+  width: 268px;
+  padding: 11px 12px 12px;
+  border: 1px solid #C9B99B;
+  background: #F7F1E3;
+  box-shadow: 0 16px 32px -18px rgba(31, 27, 21, 0.45);
+  font-family: var(--zm-kai);
+}
+.zm-dice-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 7px;
+  border-bottom: 1px solid #D9CBB0;
+  color: #1F1B15;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+.zm-dice-tray-head button {
+  padding: 0 2px;
+  color: #8A7B62;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+.zm-dice-tray-head button:hover { color: #9B3A2C; }
+.zm-dice-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+}
+.zm-dice-quick button {
+  padding: 3px 7px;
+  border: 1px solid #D9CBB0;
+  color: #4A4030;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+.zm-dice-quick button:hover { border-color: #9B3A2C; color: #9B3A2C; }
+.zm-dice-input-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 9px;
+}
+.zm-dice-input-row input {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 7px;
+  border: 1px solid #D9CBB0;
+  background: #FFFCF4;
+  color: #1F1B15;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+.zm-dice-input-row button {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border: 1px solid #9B3A2C;
+  background: #9B3A2C;
+  color: #F7F1E3;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+.zm-dice-input-row button:hover { background: #7E2C21; }
+.zm-dice-input-row button:disabled { opacity: 0.55; }
+.zm-dice-out { margin-top: 10px; padding-top: 9px; border-top: 1px solid #D9CBB0; }
+.zm-dice-faces { display: flex; flex-wrap: wrap; gap: 5px; }
+.zm-dice-faces span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  border: 1px solid #223B34;
+  background: #223B34;
+  color: #F7F1E3;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  animation: dice-reveal 260ms both;
+}
+.zm-dice-faces span.is-dropped {
+  border-color: #C9B99B;
+  background: transparent;
+  color: #A99A80;
+  opacity: 0.7;
+}
+.zm-dice-out code {
+  display: block;
+  margin-top: 7px;
+  color: #6B5E48;
+  font-size: 10px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.zm-dice-err { margin-top: 8px; color: #9B3A2C; font-size: 10px; line-height: 1.5; }
+
+/* ── d20 动画演示页（/dice-demo）：放大画布，只作用于演示页容器 ── */
+.dice-demo-stage .dice-cubes3d,
+.dice-demo-stage .dice-cubes3d canvas { width: 420px !important; }
+.dice-demo-stage .dice-cubes3d { height: 320px !important; }
+.dice-demo-stage .dice-slot-labels { display: none; }
+
+/* ══════════════════════════════════════════════════════════════════
+   结算 · 精修（2026-12-16 用户令：美化结算前端 + 整体前端）
+   只加质感，不改布局与信息顺序：纸本卡更像一张盖了印的判词，
+   骰面/等式/附加层各自成层，正文区与背包小卡只做轻量提亮。
+   ══════════════════════════════════════════════════════════════════ */
+.dice-stage {
+  background:
+    radial-gradient(720px 460px at 50% 42%, rgba(239, 230, 211, 0.2), transparent 68%),
+    radial-gradient(420px 260px at 50% 110%, rgba(155, 58, 44, 0.14), transparent 70%),
+    rgba(16, 14, 11, 0.58);
+}
+.dice-card[data-tone]:not([data-tone="rolling"]) {
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 0 0 1px rgba(155, 58, 44, 0.07),
+    0 28px 76px -30px rgba(0, 0, 0, 0.62),
+    0 0 0 7px rgba(239, 230, 211, 0.06);
+}
+/* 骰面：落定章 + 内圈虚线，把「屏幕点数 = 判定点数」钉死 */
+.dice-face-big { position: relative; margin-top: 2px; }
+.dice-face-big::before {
+  content: "落 定";
+  position: absolute; top: -9px; left: 50%; transform: translateX(-50%);
+  padding: 1px 8px; border-radius: 999px;
+  background: var(--zm-zhu, #9B3A2C); color: #F7EEDD;
+  font-family: var(--zm-kai); font-size: 9px; letter-spacing: 0.2em; white-space: nowrap;
+}
+.dice-face-big::after {
+  content: ""; position: absolute; inset: 7px; border-radius: 12px;
+  border: 1px dashed rgba(155, 58, 44, 0.26); pointer-events: none;
+}
+.dice-face-big span { text-shadow: 0 7px 18px rgba(34, 30, 24, 0.12); }
+/* 等式：主数字更沉，比较符与目标值像两枚小签 */
+.dice-equation .eq { letter-spacing: 0.1em; }
+.dice-equation .cmp,
+.dice-equation .target {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 26px; height: 22px; padding: 0 6px; border-radius: 6px;
+  background: rgba(155, 58, 44, 0.06); border: 1px solid rgba(155, 58, 44, 0.12);
+}
+/* 判定印章：双层边 + 落影，像朱砂压在纸上 */
+.dice-verdict {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.4),
+    0 5px 0 -2px rgba(155, 58, 44, 0.12),
+    0 12px 22px -12px rgba(0, 0, 0, 0.35);
+}
+/* 附加层：独立批注条，不与判定依据混在一起 */
+.dice-weighted-hint {
+  width: 100%; border-radius: 10px;
+  border: 1px solid rgba(155, 58, 44, 0.16);
+  border-left: 3px solid var(--zm-zhu, #9B3A2C);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+.dice-foot {
+  width: 100%; padding-top: 9px;
+  border-top: 1px dashed rgba(155, 58, 44, 0.22);
+}
+.dice-next-hint { color: var(--zm-zhu, #9B3A2C); font-weight: 600; }
+/* 投掷台：暗底里一圈淡淡的骰线，画面不空 */
+.dice-3d-host::after {
+  content: ""; position: absolute; inset: 18px; border-radius: 50%;
+  border: 1px solid rgba(231, 214, 183, 0.08); pointer-events: none;
+}
+/* 整体前端：输入聚焦有回应，背包小卡有轻微抬升，滚条不抢戏 */
+.zm-input:focus {
+  border-color: rgba(155, 58, 44, 0.5) !important;
+  box-shadow: 0 0 0 2px rgba(155, 58, 44, 0.14) !important;
+}
+.bp-cell { transition: transform 0.18s ease, box-shadow 0.18s ease; }
+.bp-cell:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 9px 20px -13px rgba(0, 0, 0, 0.42);
+}
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-thumb {
+  background: rgba(155, 58, 44, 0.22); border-radius: 999px;
+  border: 2px solid transparent; background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(155, 58, 44, 0.38); background-clip: padding-box; }

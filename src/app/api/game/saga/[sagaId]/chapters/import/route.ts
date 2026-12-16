@@ -24,6 +24,7 @@ import { splitChapters } from "@/lib/import/splitter";
 import { normalizeProse } from "@/lib/import/normalize-prose";
 import { extractAssets, shouldKeepCharacter } from "@/lib/import/extract-assets";
 import { minCharacterMentionsFor } from "@/lib/import/seed-run";
+import { gateNames } from "@/core/cards/name-gate";
 import { cardsFromMaterials, mergeMaterials } from "@/core/game/materials";
 import { envelopeSeeds, readNarrative, writeEnvelope } from "@/core/game/narrative/ledger";
 import { isGenericName } from "@/core/game/sheet-autofill";
@@ -183,6 +184,11 @@ export async function POST(req: Request, { params }: Params) {
       // 每条都留原句（basis），界面上要能点开看凭什么。
       const anchors = buildWorldAnchors(worldCards);
 
+      // 人名闸门（2026-12-16 用户令）：只给名字、strict JSON yes/no、超时退回本地。
+      // 与小说导入同一判据，避免「书门/终前」这类碎片在游戏侧又建一遍卡。
+      const nameVerdicts = await gateNames(assets.characters.map((c) => c.name));
+      const rejectedNames = new Set(nameVerdicts.filter((v) => !v.yes).map((v) => v.name));
+
       // ── ③ 再建人卡（此时世界已经在手上，可以拿它剔碎片）──────────────
       //
       // 顺序的第二个收益：『青云门的长老说他不该走』会被称谓模式切成「云门」+「长老」，
@@ -192,6 +198,8 @@ export async function POST(req: Request, { params }: Params) {
         const name = String(c.name || "").trim();
         // 泛称不建卡：标注的是一个类型的人，不是某个具体的人（词表与引擎共用 isGenericName）
         if (!name || sheets[name] || isGenericName(name)) continue;
+        // 人名闸门：静态地板 + 轻量模型复核，挡掉非角色卡的索引
+        if (rejectedNames.has(name)) continue;
         // 置信度闸：宁可少几个人，也不要一册没有内容的空卡
         if (!shouldKeepCharacter(c)) continue;
         // 世界专名的碎片不建卡（云门 / 门主 / 云宗）

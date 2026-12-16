@@ -1,44 +1,42 @@
 import { describe, expect, it } from "vitest";
 import { explainRoll, rollZones } from "./roll-explain";
 
-describe("explainRoll —— 让玩家看懂这一掷", () => {
-  it("17 ≤ 55% 且余量充足 → 顺利成功", () => {
-    const s = explainRoll(17, 55, "成功");
-    expect(s).toContain("掷出 17");
-    expect(s).toContain("55%");
-    expect(s).toContain("38 点余量");
+describe("explainRoll —— 让玩家看懂这一掷（d20 化）", () => {
+  it("7 ≤ 成功线 11 且余量充足 → 顺利成功", () => {
+    const s = explainRoll(7, 55, "成功");
+    expect(s).toContain("d20 = 7");
+    expect(s).toContain("11");
     expect(s).toContain("成功");
   });
 
-  it("压线 8 点以内 → 勉强成功，要付代价", () => {
-    const s = explainRoll(48, 55, "勉强成功");
-    expect(s).toContain("7 点");
-    expect(s).toContain("压线");
+  it("压线 2 格内 → 勉强成功，要付代价", () => {
+    const s = explainRoll(10, 55, "勉强成功");
+    expect(s).toContain("压着成功线");
     expect(s).toContain("代价");
   });
 
-  it("失败：掷出大于目标", () => {
-    const s = explainRoll(63, 55, "失败");
-    expect(s).toContain("63");
-    expect(s).toContain("大于目标");
-    expect(s).toContain("挡了回来");
+  it("失败：掷出高于成功线，但写成局势改变而非原地不动", () => {
+    const s = explainRoll(15, 55, "失败");
+    expect(s).toContain("15");
+    expect(s).toContain("高于成功线");
+    expect(s).toContain("走向");
   });
 
-  it("大成功：1-10 天幸区，与成功率无关", () => {
-    const s = explainRoll(7, 5, "大成功");
-    expect(s).toContain("1–10");
+  it("大成功：nat20 与成功率无关", () => {
+    const s = explainRoll(20, 5, "大成功");
+    expect(s).toContain("20");
     expect(s).toContain("大成功");
   });
 
-  it("大失败：96 以上且超出 40 点", () => {
-    const s = explainRoll(98, 55, "大失败");
-    expect(s).toContain("43 点");
-    expect(s).toContain("大失败");
+  it("大失败：nat1，明说仍会推进", () => {
+    const s = explainRoll(1, 55, "大失败");
+    expect(s).toContain("1");
+    expect(s).toContain("往前走");
   });
 
-  it("判定尺：天幸区固定 1-10，成功区到成功率", () => {
-    expect(rollZones(55)).toEqual({ luckyEnd: 10, passEnd: 55 });
-    expect(rollZones(120)).toEqual({ luckyEnd: 10, passEnd: 99 });
-    expect(rollZones(0)).toEqual({ luckyEnd: 10, passEnd: 1 });
+  it("判定尺：金区固定 nat20，成功区到成功率阈值", () => {
+    expect(rollZones(55)).toEqual({ luckyEnd: 20, passEnd: 11 });
+    expect(rollZones(120)).toEqual({ luckyEnd: 20, passEnd: 19 });
+    expect(rollZones(0)).toEqual({ luckyEnd: 20, passEnd: 1 });
   });
 });

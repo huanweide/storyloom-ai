@@ -665,6 +665,9 @@ export async function getEffectiveConfig(overrides?: Partial<LLMConfig>): Promis
     reviewerModel: overrides?.reviewerModel || settings.reviewerModel || settings.model,
     summarizeModel: overrides?.summarizeModel || settings.summarizeModel || settings.model,
     extractorModel: overrides?.extractorModel || settings.summarizeModel || settings.model,
+    // 骰子快判：项目级可单独指定，未指定时继承「摘要/抽取」这一档廉价模型，
+    // 绝不落到 architectModel（那是写大纲的，拿它判骰子等于让教授去按门铃）。
+    fastModel: overrides?.fastModel || settings.summarizeModel || settings.model,
     baseURL: overrides?.baseURL || settings.baseUrl,
     apiKey: overrides?.apiKey || settings.apiKey,
     defaultTemperature: overrides?.defaultTemperature ?? 0.8,

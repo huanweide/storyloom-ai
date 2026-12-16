@@ -18,7 +18,7 @@ import { evaluateConfirmEligibility, applyConfirm } from "@/core/confirm-guard";
 import { STATUS_COMPLETED, STATUS_CONFIRMED, STATUS_DRAFTING } from "@/core/story-status";
 import { buildGameSystemPrompt, buildActionPrompt, buildPlayerActionGrounding, parseGameOutput, buildPersonaContract, buildPersonaRoundAnchor, buildDirectorContract, buildDirectorRoundAnchor, isConfrontationalAction } from "./game-prompts";
 import { combatConstraint } from "./combat";
-import { arbitrateRoll, computeAdjustments, nextRollStats, judgeRoll, rateLabel, type RollStats } from "./roll-arbiter";
+import { arbitrateRoll, computeAdjustments, nextRollStats, judgeRoll, pickD100, rateLabel, rateToThreshold, type RollStats } from "./roll-arbiter";
 import { sheetBrief } from "./background-leverage";
 import { readBattles } from "./battle-store";
 import { buildFallbackOptions } from "./fallback-options";
@@ -1182,6 +1182,10 @@ export async function* processGameTurn(input: GameActionInput, signal?: AbortSig
   label?: string;
   successRate?: number;
   reasons?: string[];
+  /** 判定结论的独立附加层（不改变原提示词，只叠加一层） */
+  additionalHint?: string;
+  weight?: number;
+  mode?: "pure" | "assisted";
   /** 文风监测（2026-12-11）：本轮**真的拼进提示词**的通道，不是配置回显 */
   channels?: string[];
   /** 叙事文风（小说模式移植）落在哪一档、几块、几字——0 块＝没设 */
@@ -1273,6 +1277,10 @@ async function* runLockedTurn(
   label?: string;
   successRate?: number;
   reasons?: string[];
+  /** 判定结论的独立附加层（不改变原提示词，只叠加一层） */
+  additionalHint?: string;
+  weight?: number;
+  mode?: "pure" | "assisted";
   /** 文风监测（2026-12-11）：本轮**真的拼进提示词**的通道，不是配置回显 */
   channels?: string[];
   /** 叙事文风（小说模式移植）落在哪一档、几块、几字——0 块＝没设 */
@@ -1570,6 +1578,10 @@ async function* runLockedTurn(
       let eventGist = String(input.actionText || "").slice(0, 120);
       let eventStages: string[] = [];
       let eventStakes = "";
+      // 附加提示词层：判定结论独立成层，原文不改（用户原话「之前提示词不变」）
+      let additionalHint = "";
+      let hintWeight = 0;
+      let hintMode: "pure" | "assisted" = "assisted";
 
       if (hasPreRoll) {
         // 两段式第二段：采用前端掷定的结果
@@ -1579,6 +1591,9 @@ async function* runLockedTurn(
         if (input.preRolled!.eventGist) eventGist = input.preRolled!.eventGist;
         if (Array.isArray(input.preRolled!.stages)) eventStages = input.preRolled!.stages;
         if (input.preRolled!.stakes) eventStakes = input.preRolled!.stakes;
+        if (input.preRolled!.additionalHint) additionalHint = input.preRolled!.additionalHint;
+        if (typeof input.preRolled!.weight === "number") hintWeight = input.preRolled!.weight;
+        if (input.preRolled!.mode) hintMode = input.preRolled!.mode;
       } else {
         // 旧路径（无预掷）：检定官在本请求内裁定+掷骰
         const adjustments = computeAdjustments(prevStats, actionKey);
@@ -1631,7 +1646,9 @@ async function* runLockedTurn(
           itemsBrief,
           adjustments,
         });
-        d100 = 1 + Math.floor(Math.random() * 100);
+        // d20 单骰：与前端 pickD100 同一个值域（1-20），字段名兼容旧存档。
+        // 绝不能在这里掷 1-100——judgeRoll 会把 >20 clamp 成 nat20，制造大量假大成功。
+        d100 = pickD100();
         // 成功率与事件性上下限都在检定官内部完成（按整件事判断，不按身份分类表）
         finalRate = verdict.finalRate;
         reasons = verdict.reasons;
@@ -1641,6 +1658,9 @@ async function* runLockedTurn(
       }
 
       const judged = judgeRoll(d100, finalRate);
+      // d20 口径：字段名 d100 兼容旧存档，实际值域 1-20；成功线按成功率换算
+      const d20 = Math.max(1, Math.min(20, Math.round(d100)));
+      const rollThreshold = rateToThreshold(finalRate);
       /**
        * 事件走向检定（2026-12-05 用户令）：
        * 骰子裁的是「这件事的大方向」，不是某一句台词、某一个环节。
@@ -1655,13 +1675,23 @@ async function* runLockedTurn(
             : judged.key === "fail"
               ? "这件事被挡了回来：对方不接、不办，或者条件谈不拢"
               : "这件事弄巧成拙，当场出现难堪或反噬";
+      // 自由感（2026-12-16）：轻判定说「难办」时，不拒绝、不写「你不能」，
+      // 只把难度交给骰子与世界的真实反应——玩家想做什么都能试。
+      const hardshipLine = input.feasibilityHardship
+        ? `\n【此事格外难办：${input.feasibilityHardship}】不许写「你不能/做不到」，要写主角照做、世界按处境给出真实阻力与代价。`
+        : "";
       rollBlock = [
         `\n\n【事件走向检定——判的是这件事的大方向，不是某句台词】`,
+        hardshipLine,
         eventGist ? `这件事是：${eventGist}` : ``,
         eventStages.length > 0 ? `现实阶段：${eventStages.join(" → ")}。本轮只推进到第一段，不许一步到位。` : `现实阶段：本轮只推进到第一个真实反应，不许一步到位。`,
-        `检定：d100=${d100}，整体成功率=${finalRate}%（${rateLabel(finalRate)}）→ ${judged.label}。`,
+        `检定：d20=${d20},成功线≤${rollThreshold}（整体成功率${finalRate}%，${rateLabel(finalRate)}）→ ${judged.label}。`,
         eventStakes ? `成败含义：${eventStakes}` : ``,
         reasons.length > 0 ? `判定依据：${reasons.join("；")}。` : ``,
+        // 独立一层，不改写上面任何一句原提示词；权重只在这一层里决定措辞强度。
+        additionalHint
+          ? `\n【附加提示词层 · ${hintMode === "pure" ? "真随机" : "上下文+角色卡加成"} · 权重${hintWeight}%｜以下内容叠加在上面原有要求之上，不替换、不删除任何原文】\n${additionalHint}`
+          : ``,
         `要求：${tierLine}。正文先写主角以什么身份、什么语气把意图说出来或做出来，再写对方按自己的立场、人设与利益如何回应（答应、犹豫、讨价还价、拒绝并给出理由），以及在场其他人的反应。**本轮不得宣布整件事办完**：上奏只写到父皇知悉并表态，求人只写到对方回应，提亲只写到对方家里接不接。后续阶段留给下一轮。`,
       ].filter(Boolean).join("\n");
 
@@ -1672,6 +1702,9 @@ async function* runLockedTurn(
         label: judged.label,
         successRate: finalRate,
         reasons,
+        additionalHint,
+        weight: hintWeight,
+        mode: hintMode,
       };
 
       // 更新动态状态（防退化三件套的记忆；重骰后的最终结果为准；保留重骰次数）

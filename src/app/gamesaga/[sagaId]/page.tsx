@@ -49,9 +49,19 @@ import { FloatingLayer } from "@/components/ui/floating-layer";
 import { confirmDialog, promptDialog, toastError, toastSuccess, toastInfo, toastSubtle } from "@/components/ui/toast";
 // 事件裁决交给检定官（/api/game/roll）：前端只排除「明显不是事件」的日常推进类型。
 import { gameAudio } from "@/components/game/saga/game-audio";
-import { DiceCubes3D } from "@/components/game/saga/DiceCubes3D";
+import { OpenSourceDiceBox } from "@/components/game/saga/OpenSourceDiceBox";
+import {
+  buildHandoff,
+  makePrefetchBody,
+  type PreRolledPayload,
+  type RolledResult,
+  type VerdictDraft,
+} from "@/core/game/roll-handoff";
+import { readJudgeMode, type JudgeMode } from "@/core/game/judge-mode";
 import { DiceGauge } from "@/components/game/saga/DiceToss";
+import FreeDiceTray from "@/components/game/saga/FreeDiceTray";
 import { explainRoll } from "@/core/game/roll-explain";
+import { rateToThreshold } from "@/core/game/d20";
 import { applyFrontendItemChanges, isLocalPlayerItem } from "@/core/game/reconcile";
 import { shouldEnterCompare } from "@/lib/compare-mode";
 import { normalizeClock, type WorldClock } from "@/core/game/world-clock";
@@ -67,6 +77,7 @@ import {
   HOTSPOT_LABEL,
   type HotspotKind,
 } from "@/core/game/hotspot-index";
+import { deriveHerePeople } from "@/core/cards/here-people";
 
 interface SagaChapter {
   id: string;
@@ -111,6 +122,8 @@ interface SagaDetail {
   }>;
   /** 热点名候选（P1）：项目/快照全部角色卡名——NE| 漏打时正文人名仍可点 */
   hotspotNames: string[];
+  /** 此刻真在场的人（最近正文出现过）——「此地人物」只认这个，不拿名册冒充 */
+  presentNames: string[];
   /** 别名定向索引：{name, aliases, background, notes}，只认显式证据，绝不靠字猜 */
   sheetAliases: Array<{ name: string; aliases?: string[]; background?: string; notes?: string }>;
   playAsCharacterId: string | null;
@@ -188,21 +201,7 @@ interface DiceState {
   earlyD100?: number | null;
   /** 裁决官超时：点数已定、成败未定，给「重新裁决」出口，不让玩家对着空骰盅干等 */
   error?: string;
-  result: {
-    d100: number;
-    label: string;
-    successRate: number;
-    reasons: string[];
-    rerollsLeft: number;
-    rerollMax: number;
-    /** 裁决官理解的整件事（不是某个中间环节） */
-    eventGist?: string;
-    /** 这件事的现实阶段：本轮只推进第一段 */
-    stages?: string[];
-    /** 成败分别意味着什么 */
-    stakes?: string;
-    note?: string;
-  } | null;
+  result: RolledResult | null;
 }
 
 /** 抽屉标题：每个书脊入口只回答一件事，目录不再混入事件、伏笔或世界。 */
@@ -567,10 +566,27 @@ function SagaDetailInner() {
     toastInfo("还没有战斗记录——正文里真打起来会自动接入战斗舞台");
   };
   const streamRef = useRef<AbortController | null>(null);
-  /** 本次骰子已掷出的点数：提交时随请求带走，按停只揭晓不重掷 */
-  const earlyD100Ref = useRef<number | null>(null);
-  /** 玩家是否已按停：裁决回来后立刻落定，不再补走动画等待 */
-  const stoppedRef = useRef(false);
+  /**
+   * 新链路（2026-12-16）：开源 3D 骰盘停稳才有点数；
+   * 骰子还在滚时并行向 /api/game/roll 预取裁定草稿，落定瞬间即可出结果并流式下一楼。
+   */
+  const verdictRef = useRef<VerdictDraft | null>(null);
+  /**
+   * 判定模式只在「设置 · 跑团判定」里切，这里挂载后读一次就锁定：
+   * 投掷途中改设置不会把同一次骰子撕成两套口径。
+   */
+  const judgeModeRef = useRef<JudgeMode>("assisted");
+  const activeModeRef = useRef<JudgeMode>("assisted");
+  const rollSeqRef = useRef(0);
+  const settledSeqRef = useRef(0);
+  const [rollToken, setRollToken] = useState(0);
+  /** 判定权重固定 60：不抢原提示词的主导地位，只明显推一把 */
+  const JUDGE_WEIGHT = 60;
+  useEffect(() => {
+    const mode = readJudgeMode();
+    judgeModeRef.current = mode;
+    activeModeRef.current = mode;
+  }, []);
   /** 输入法组合态（2026-11-28）：compositionstart→end 之间的 Enter 不是发送键 */
   const composingRef = useRef(false);
   /** 正文滚动容器：生成时不打扰，生成完只跳到新内容的开头 */
@@ -624,6 +640,8 @@ function SagaDetailInner() {
    * 不按配置猜：配置有、拼丢了才是真故障，界面必须看得出来。
    */
   const [showStyle, setShowStyle] = useState(false);
+  /** 跑团骰盘：本地掷骰玩具，与服务端 d100 判定完全隔离 */
+  const [showDiceTray, setShowDiceTray] = useState(false);
   const [styleApplied, setStyleApplied] = useState<string[]>([]);
   const [socialWith, setSocialWith] = useState<string | undefined>(undefined);
 
@@ -920,17 +938,18 @@ function SagaDetailInner() {
     if (typeof window === "undefined") return;
     const q = new URLSearchParams(window.location.search);
     if (q.get("demo") !== "dice") return;
-    setDice({
-      rolling: false,
-      result: {
-        d100: 27,
-        label: "成功",
+    const demo = buildHandoff({
+      mode: "assisted",
+      d20: 8,
+      verdict: {
         successRate: 65,
         reasons: ["序列 9 · 占卜家 · 灵性 +8", "夜色掩护 · +10", "对手已有戒备 · −15"],
+        note: "演示卡 · 判定口径与真实链路同源",
         rerollsLeft: 1,
         rerollMax: 2,
       },
     });
+    setDice({ rolling: false, result: demo.result });
   }, []);
 
   // 物品获得提示音：走统一音频引擎（同样受限频保护，不吵）
@@ -1311,8 +1330,15 @@ function SagaDetailInner() {
     const routine = actionType === "option" || actionType === "observe" || actionType === "rest" || actionType === "pass" || actionType === "declare";
     if (saga?.narrativeMode !== "god" && saga?.rollMode === "tabletop" && !routine) {
       pendingActionRef.current = { actionType, actionText, selectedOption, extra };
+      verdictRef.current = null;
+      activeModeRef.current = judgeModeRef.current;
+      rollSeqRef.current += 1;
+      settledSeqRef.current = 0;
       setDice({ rolling: true, result: null });
-      void doRoll(false);
+      // 骰盘动画与裁定并行：物理投掷由 rollToken 启动，裁定由预取请求负责。
+      // 两者谁先完成都不阻塞对方，骰面落定才落结果。
+      setRollToken((t) => t + 1);
+      void prefetchVerdict();
       return true;
     }
     return runAction(actionType, actionText, selectedOption, undefined, extra);
@@ -1365,73 +1391,48 @@ function SagaDetailInner() {
     }, 120);
   };
 
-  // ── 事件裁决（第一段）：/api/game/roll 先判「这件事值不值得投骰」，再给整体走向 ──
-  const doRoll = async (isReroll: boolean, keepD100 = false) => {
+  // ── 事件裁决（第一段）：与开源 3D 骰盘并行预取裁定草稿 ──
+  const prefetchVerdict = async () => {
     const p = pendingActionRef.current;
     if (!p) return;
-    const startedAt = Date.now();
-    // 点数在行动发出时就定好：按停只是提前揭开骰盅，不改变这一掷。
-    // 服务端也会收到同一个数（forcedD100），屏幕上的点数与成败判定必须是同一次。
-    if (!keepD100) {
-      earlyD100Ref.current = 1 + Math.floor(Math.random() * 100);
-      stoppedRef.current = false;
-    }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
-    gameAudio.rollStart();
-    // 没声音多半是总开关被关了（存本机）——掷骰时提醒一次，别让人对着哑巴界面猜
-    if (gameAudio.getMuted() && !mutedHintRef.current) {
-      mutedHintRef.current = true;
-      toastSubtle("没有声音：顶栏「乐 · 关」被关着，点一下就开");
-    }
+    const timeout = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch("/api/game/roll", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        // 点数还没出来（骰子在滚）：预取只要裁定草稿，不掷骰、不判断成败。
+        body: JSON.stringify(makePrefetchBody(activeModeRef.current, {
           sagaId,
           sessionId,
           actionType: p.actionType,
           actionText: p.actionText,
           target: p.extra?.target,
-          isReroll,
-          forcedD100: earlyD100Ref.current,
-        }),
+        })),
         signal: controller.signal,
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "掷骰失败");
+      if (!res.ok) throw new Error(data.error || "预取裁定失败");
       if (data.skipped) {
-        // 必成/必败/纯流程：裁决官判定不需要骰子，正文直接推进。
-        // 先释放占位，否则下一轮会被误判为“还有行动在掷骰”。
+        // 必成/必败/纯流程：不必检定，动画直接收起、正文直接推进。
         pendingActionRef.current = null;
         setDice(null);
         if (data.eventGist) toastInfo(`此事无需检定：${data.eventGist}`);
         await runAction(p.actionType, p.actionText, p.selectedOption, undefined, p.extra, true);
         return;
       }
-      // 滚动动画至少走一小段再定格；玩家已经按停就不再补等动画，裁决一到立刻落定。
-      const wait = stoppedRef.current ? 0 : Math.max(620, 950 - (Date.now() - startedAt));
-      setTimeout(() => {
-        gameAudio.rollReveal(String(data.label || ""));
-        setDice({
-          rolling: false,
-          earlyD100: null,
-          error: undefined,
-          result: {
-            d100: data.d100,
-            label: data.label,
-            successRate: data.successRate,
-            reasons: data.reasons || [],
-            rerollsLeft: data.rerollsLeft,
-            rerollMax: data.rerollMax,
-            eventGist: data.eventGist,
-            stages: Array.isArray(data.stages) ? data.stages : [],
-            stakes: data.stakes,
-            note: data.note,
-          },
-        });
-      }, wait);
+      verdictRef.current = {
+        successRate: Number(data.successRate) || 50,
+        reasons: Array.isArray(data.reasons) ? data.reasons : [],
+        eventGist: data.eventGist,
+        stages: Array.isArray(data.stages) ? data.stages : [],
+        stakes: data.stakes,
+        note: data.note,
+        judgeMs: data.judgeMs ?? 0,
+        judgeSource: data.judgeSource ?? "local",
+        rerollsLeft: data.rerollsLeft ?? 0,
+        rerollMax: data.rerollMax ?? 0,
+      };
     } catch (e: any) {
       if (isSessionEndedError(e?.message)) {
         pendingActionRef.current = null;
@@ -1439,68 +1440,60 @@ function SagaDetailInner() {
         toastSuccess("本章已收束——想接着走，点上方「去下一章」");
         return;
       }
-      // 按停之后点数已经落定：无论超时还是失败都留住骰卡，给「重新裁决」出口。
-      // 直接 setDice(null) 会让玩家白按一次，行动还留在待处理里，下一次点什么都会被它挡住。
-      if (stoppedRef.current && earlyD100Ref.current !== null) {
-        setDice({
-          rolling: false,
-          earlyD100: earlyD100Ref.current,
-          error: controller.signal.aborted
-            ? "裁决官没有按时回复。点数已经落定，重新裁决即可看到成败。"
-            : `裁决官没能给出结论：${e.message || "未知原因"}。点数已经落定，重新裁决即可。`,
-          result: null,
-        });
-        return;
-      }
-      toastError(e.message || "掷骰失败");
-      pendingActionRef.current = null;
-      setDice(null);
+      // 裁定没回来也不能让骰盘空转：落定按真随机口径，并在判定卡上如实说明。
+      verdictRef.current = {
+        successRate: 50,
+        reasons: [],
+        note: `裁定未响应（${e?.message || "未知原因"}），本次按真随机落定`,
+        judgeMs: 0,
+        judgeSource: "local",
+        rerollsLeft: 0,
+        rerollMax: 0,
+      };
     } finally {
       clearTimeout(timeout);
     }
   };
 
-  /** 按停骰子：停下动画、揭开已经掷好的点数；成败仍由裁决官核对 */
-  const stopDice = () => {
-    if (!dice?.rolling || earlyD100Ref.current === null) return;
-    stoppedRef.current = true;
-    setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
-  };
-
-  /** 重新裁决：沿用已经落定的点数，不重掷，胜负不由按键时机决定 */
-  const retryRoll = () => {
-    if (earlyD100Ref.current === null) return;
-    setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
-    void doRoll(false, true);
-  };
-
-  // ── 重骰：消耗次数重掷 ──
-  const reroll = async () => {
-    setDice({ rolling: true, result: null });
-    await doRoll(true);
-  };
-
-  // ── 继续（第二段）：带预掷结果生成叙事 ──
-  const continueAfterRoll = async () => {
+  /**
+   * 骰面落定 —— 三段工作一次做完，中间不等玩家点按钮：
+   *   骰面点数 → 判定卡（服务端成功率，单一口径）→ 带权重附加层 → 流式下一楼。
+   */
+  const settleRoll = (value: number) => {
+    const seq = rollSeqRef.current;
+    if (settledSeqRef.current >= seq) return; // 同一掷只结算一次
+    settledSeqRef.current = seq;
     const p = pendingActionRef.current;
-    const d = dice?.result;
-    if (!p || !d) return;
+    if (!p) return;
+    const verdict = verdictRef.current ?? {
+      successRate: 50,
+      reasons: [],
+      note: "裁定尚未返回，本次按真随机落定",
+      judgeMs: 0,
+      judgeSource: "local" as const,
+    };
+    const { result, preRolled } = buildHandoff({
+      mode: activeModeRef.current,
+      d20: value,
+      verdict,
+      weight: JUDGE_WEIGHT,
+    });
+    setDice({ rolling: false, result });
+    gameAudio.rollReveal(result.label);
+    void startNextFloor(preRolled);
+    // 判定卡停 1.6 秒给玩家看清，随后收起全屏浮层，让正在流的正文露出来。
+    window.setTimeout(() => {
+      if (settledSeqRef.current === seq) setDice(null);
+    }, 1600);
+  };
+
+  /** 落定即进下一楼：附加层随 preRolled 一起进正文提示词，原提示词不改 */
+  const startNextFloor = async (preRolled: PreRolledPayload) => {
+    const p = pendingActionRef.current;
+    if (!p) return;
     pendingActionRef.current = null;
-    setDice(null);
-    await runAction(
-      p.actionType,
-      p.actionText,
-      p.selectedOption,
-      {
-        d100: d.d100,
-        successRate: d.successRate,
-        reasons: d.reasons,
-        eventGist: d.eventGist,
-        stages: d.stages,
-        stakes: d.stakes,
-      },
-      p.extra,
-    );
+    verdictRef.current = null;
+    await runAction(p.actionType, p.actionText, p.selectedOption, preRolled, p.extra);
   };
 
   // ── 执行行动（第二段本体）──
@@ -1508,7 +1501,7 @@ function SagaDetailInner() {
     actionType: string,
     actionText: string,
     selectedOption: number | undefined,
-    preRolled: { d100: number; successRate: number; reasons?: string[]; eventGist?: string; stages?: string[]; stakes?: string } | undefined,
+    preRolled: PreRolledPayload | undefined,
     extra?: {
     target?: string;
     targetItem?: string;
@@ -3444,6 +3437,22 @@ function SagaDetailInner() {
                     <Icon name="palette" size={14} className="shrink-0" />
                     自定义
                   </Button>
+                  {/* 跑团骰盘（2026-12-16）：本地掷骰，零网络、不写存档，与主 d100 判定完全隔离。 */}
+                  <div className="relative">
+                    <Button
+                      onClick={() => setShowDiceTray((v) => !v)}
+                      className={`btn-ghost h-8 rounded-lg px-3.5 text-[13px]${showDiceTray ? " text-[var(--nv-creative)]" : ""}`}
+                      title="跑团骰盘：1d100、2d6、2d20kh1+3，本地即掷即出"
+                      aria-expanded={showDiceTray}
+                    >
+                      骰盘
+                    </Button>
+                    {showDiceTray ? (
+                      <div className="absolute right-0 top-9 z-30">
+                        <FreeDiceTray onClose={() => setShowDiceTray(false)} />
+                      </div>
+                    ) : null}
+                  </div>
                   {/* 阅读设置（第 23 项）：一颗「字」，开三档字号 / 三档行距。
                       只改正文排版，不动任何剧情逻辑；关掉即恢复默认。 */}
                   <div className="relative">
@@ -4038,42 +4047,62 @@ function SagaDetailInner() {
             </div>
           </div>
 
-          {/* 在场：不用翻目录就能看到「这会儿身边有谁」，点名字看卡、点说话直接开聊 */}
-          {(saga.hotspotNames || []).length > 0 && (
-            <>
-              <p className="zm-side-h">
-                此地人物 <span>{(saga.hotspotNames || []).length}</span>
-              </p>
-              <ul className="zm-side-list zm-side-cast">
-                {(saga.hotspotNames || []).filter((n: string) => n !== saga.playAsName).slice(0, 6).map((n: string) => (
-                  <li key={n}>
-                    <button
-                      onClick={() => { setSheetName(n); setSheetOpen(true); }}
-                      title={`打开 ${n} 的角色卡`}
-                    >
-                      <span className="zm-side-cast-ava">
-                        <Figure
-                          src={`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}`}
-                          name={n}
-                          shape="circle"
-                          size={10}
-                          imgClassName="h-full w-full object-cover object-top"
-                        />
-                      </span>
-                      <span className="truncate">{n}</span>
-                    </button>
-                    <button
-                      className="zm-side-act"
-                      onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setChatWith(n); setShowChat(true); }}
-                      title={`找 ${n} 说话`}
-                    >
-                      交谈
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+          {/* 在场（2026-12-16 用户令）：只列最近正文里确实出现过的人——
+              绝不再拿全部角色卡名冒充「此地人物」（否则「终前」「从那封信」这种碎片也混进来）。
+              点名字看卡、点「交谈」直接定向开聊；此处在场者在 ChatCenter 里天然 coLocated，不用先结识。 */}
+          {(() => {
+            const here = deriveHerePeople({
+              presentNames: saga.presentNames || [],
+              hotspotNames: saga.hotspotNames || [],
+              playAsName: saga.playAsName || undefined,
+            });
+            return (
+              <>
+                <p className="zm-side-h">
+                  此地人物 <span>{here.length}</span>
+                </p>
+                {here.length === 0 ? (
+                  <p className="zm-side-empty" title="最近正文还没写到身边的人。开局写几句，这里就会亮起来。">
+                    此刻身边没人 · 写一段正文就有了
+                  </p>
+                ) : (
+                  <ul className="zm-side-list zm-side-cast">
+                    {here.slice(0, 6).map((n: string) => (
+                      <li key={n}>
+                        <button
+                          onClick={() => { setSheetName(n); setSheetOpen(true); }}
+                          title={`打开 ${n} 的角色卡`}
+                        >
+                          <span className="zm-side-cast-ava">
+                            <Figure
+                              src={`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}`}
+                              name={n}
+                              shape="circle"
+                              size={10}
+                              imgClassName="h-full w-full object-cover object-top"
+                            />
+                          </span>
+                          <span className="truncate">{n}</span>
+                        </button>
+                        <button
+                          className="zm-side-act"
+                          onClick={() => {
+                            setShowRightDrawer(false);
+                            setShowPushDrawer(false);
+                            setChatWith(n);
+                            setShowChat(true);
+                          }}
+                          title={`找 ${n} 说话（此刻就在场，可直接说）`}
+                        >
+                          交谈
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            );
+          })()}
 
           <p className="zm-side-h">
             行囊 <span>{myItemsList.length}</span>
@@ -4624,9 +4653,8 @@ function SagaDetailInner() {
         </div>
       )}
 
-      {/* ── 检定 · 虚空投掷（2026-12-05 用户令）：
-          一劳永逸放在正中，是一件必须看的仪式。骰子滚 → 落定 → 盖印 → 继续。
-          体力/精神是权重，也是结果的一部分：卡里直接给出这一掷的消耗。 ── */}
+      {/* ── 检定 · 开源 3D d20（MIT dice-box-threejs）：
+          投掷 → 落定 → 判定 → 立刻流式下一楼。画面只响计划中的 3 下撞击。 ── */}
       {dice && (
         <div className="dice-stage" data-dice-state={dice.rolling ? "rolling" : "result"}>
           <div
@@ -4644,14 +4672,27 @@ function SagaDetailInner() {
           >
             <p className="dice-eyebrow">事 件 裁 决 · 命 运 投 掷</p>
             <p className={`dice-event${dice.result?.eventGist ? "" : " is-muted"}`}>
-              {dice.result?.eventGist || (dice.rolling ? "裁决官正在权衡此事的走向……" : "查看这一轮会怎么演")}
+              {dice.result?.eventGist || (dice.rolling ? "骰盘在转 · 裁定已并行发出……" : "查看这一轮会怎么演")}
             </p>
             {dice.rolling ? (
               <>
-                <DiceCubes3D rolling d100={0} />
-                <p className="dice-hint">两枚骰子正在骰盘里翻滚……</p>
-                <p className="dice-subhint">点数在投出时已经定下，按停可提前揭晓</p>
-                <button className="dice-stop" onClick={stopDice}>按停骰子</button>
+                <div className="dice-3d-host">
+                  <OpenSourceDiceBox
+                    rollToken={rollToken}
+                    colorset="starynight"
+                    onRollStart={() => {
+                      gameAudio.rollStart();
+                      if (gameAudio.getMuted() && !mutedHintRef.current) {
+                        mutedHintRef.current = true;
+                        toastSubtle("没有声音：顶栏「乐 · 关」被关着，点一下就开");
+                      }
+                    }}
+                    onImpact={(ordinal, speed) => gameAudio.rollImpact(ordinal, speed)}
+                    onRollDone={(v) => settleRoll(v)}
+                  />
+                </div>
+                <p className="dice-hint">一枚真实 d20 正在骰盘里翻滚……</p>
+                <p className="dice-subhint">只响计划中的 3 下撞击 · 停稳即出结果并流式下一楼</p>
               </>
             ) : dice.result ? (() => {
               const label = dice.result.label;
@@ -4659,21 +4700,36 @@ function SagaDetailInner() {
               const mid = label === "勉强成功";
               const tone = bad ? "bad" : mid ? "mid" : "good";
               const rate = dice.result.successRate ?? 55;
+              const rollThreshold = rateToThreshold(rate);
               const lucky = label === "大成功";
               const disaster = label === "大失败";
               return (
                 <>
-                  <DiceCubes3D rolling={false} d100={dice.result.d100} />
+                  <div className={`dice-face-big ${tone}`} aria-label={`d20 ${dice.result.d100}`}>
+                    <span>{dice.result.d100}</span>
+                    <small>d20</small>
+                  </div>
                   <div className={`dice-equation ${tone}`}>
-                    <span className="roll">{dice.result.d100 === 100 ? "00" : dice.result.d100}</span>
-                    <span className="cmp">{lucky ? "≤" : disaster ? "≥" : dice.result.d100 <= rate ? "≤" : ">"}</span>
-                    <span className="target">{lucky ? "10" : disaster ? "96" : `${rate}%`}</span>
-                    <span className={`eq ${tone}`}>{lucky ? "金区" : disaster ? "大凶" : dice.result.d100 <= rate ? "成功" : "失败"}</span>
+                    <span className="roll">d20 {dice.result.d100}</span>
+                    <span className="cmp">{lucky ? "=" : disaster ? "=" : dice.result.d100 <= rollThreshold ? "≤" : ">"}</span>
+                    <span className="target">{lucky ? "20" : disaster ? "1" : String(rollThreshold)}</span>
+                    <span className={`eq ${tone}`}>{lucky ? "天生大成功" : disaster ? "天生大失败" : dice.result.d100 <= rollThreshold ? "成功" : "失败"}</span>
                   </div>
                   <DiceGauge d100={dice.result.d100} successRate={rate} />
                   <p className="dice-rule-sentence">{explainRoll(dice.result.d100, rate, label)}</p>
+                  {dice.result.judgeMs !== undefined && dice.result.mode !== "pure" ? (
+                    <p
+                      className="dice-judge-meta"
+                      data-source={dice.result.judgeSource || "local"}
+                      title="骰子判定独立于正文生成：快模型只裁难度，正文另一次请求写"
+                    >
+                      {dice.result.judgeSource === "model"
+                        ? `快判 ${dice.result.judgeMs}ms · 小模型裁难度`
+                        : "本地规则裁定 · 快判未响应"}
+                    </p>
+                  ) : null}
                   <p className={`dice-verdict ${tone}`}>{label}</p>
-                  {dice.result.d100 === 100 ? <p className="dice-subhint">两骰 00 记作 100</p> : null}
+                  {dice.result.d100 === 20 ? <p className="dice-subhint">nat20 · 天生大成功</p> : dice.result.d100 === 1 ? <p className="dice-subhint">nat1 · 天生大失败</p> : null}
                   {/* 判定细节默认收起：想看再展开，不挡正文 */}
                   <details className="dice-more">
                     <summary>展开判定详情</summary>
@@ -4701,33 +4757,19 @@ function SagaDetailInner() {
                         reasons={dice.result.reasons}
                       />
                     </div>
+                    {dice.result.additionalHint ? (
+                      <p className="dice-weighted-hint">附加层 · 权重{dice.result.weight}%｜{dice.result.additionalHint}</p>
+                    ) : null}
                   </details>
                   <div className="dice-foot">
-                    {dice.result.rerollMax !== 0 && (dice.result.rerollMax === -1 || dice.result.rerollsLeft > 0) ? (
-                      <button onClick={reroll} className="dice-reroll" title="不服就再掷一次">
-                        重骰 {dice.result.rerollMax === -1 ? "∞" : `剩 ${dice.result.rerollsLeft}`}
-                      </button>
-                    ) : (
-                      <span className="dice-real">真实模式 · 骰出什么是什么</span>
-                    )}
-                    <Button onClick={continueAfterRoll} className="btn-primary h-8 rounded-lg px-4 text-xs">
-                      继续 <Icon name="arrowRight" size={11} />
-                    </Button>
+                    <span className="dice-real">
+                      {dice.result.mode === "pure" ? "真随机 · 骰面即结论" : "上下文+角色卡加成"}
+                    </span>
+                    <span className="dice-next-hint">判定已入下一楼 · 正在流式生成…</span>
                   </div>
                 </>
               );
-            })() : dice.earlyD100 ? (
-              <>
-                <DiceCubes3D rolling={false} d100={dice.earlyD100} />
-                <p className="dice-hint">两骰已经落定 · {dice.earlyD100 === 100 ? "00 记作 100" : dice.earlyD100}</p>
-                <p className="dice-subhint">
-                  {dice.error ?? "裁决官正在核对这一次的成功率与成败……"}
-                </p>
-                {dice.error ? (
-                  <button className="dice-stop" onClick={retryRoll}>重新裁决</button>
-                ) : null}
-              </>
-            ) : null}
+            })() : null}
           </div>
         </div>
       )}
@@ -4740,6 +4782,7 @@ function SagaDetailInner() {
         sagaId={sagaId}
         initialWith={chatWith}
         currentRound={round}
+        presentNames={saga?.presentNames || []}
         onClose={() => { setShowChat(false); setChatWith(undefined); }}
       />
 
