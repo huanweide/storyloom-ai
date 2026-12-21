@@ -17,6 +17,9 @@ import { Icon, type IconName } from "@/components/ui/icons";
 import { CharacterSheetPanel } from "@/components/game/saga/CharacterSheetPanel";
 import { GameAssistantPanel } from "@/components/game/saga/GameAssistantPanel";
 import { FreedomSection } from "@/components/game/saga/FreedomSection";
+import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
+import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
+import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
 import { PersonPanel } from "@/components/game/saga/PersonPanel";
 import { BattleStage } from "@/components/game/saga/BattleStage";
@@ -26,8 +29,10 @@ import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
 import { ChatCenter } from "@/components/game/saga/ChatCenter";
 import { SocialPanel } from "@/components/game/saga/SocialPanel";
 import { VoicePromptPanel } from "@/components/game/saga/VoicePromptPanel";
+import { GameStylePanel } from "@/components/game/saga/GameStylePanel";
 import { StoryWorkbench } from "@/components/game/saga/StoryWorkbench";
-import { WorldSummary, WorldWorkbench } from "@/components/game/saga/WorldWorkbench";
+import { CausalityDrawerPanel } from "@/components/game/saga/CausalityDrawerPanel";
+import { WorldWorkbench } from "@/components/game/saga/WorldWorkbench";
 import type { WorldCategory } from "@/lib/world-category-classifier";
 import { resolveClickTarget } from "@/core/game/card-target";
 import { parseDiscovery, staggerDelays, type DiscoveryKind } from "@/core/game/discovery-view";
@@ -40,18 +45,19 @@ import { ChapterExportCompare } from "@/components/game/saga/ChapterExportCompar
 import { Button } from "@/components/ui/button";
 import { LoadingDots } from "@/components/ui/States";
 import { Modal } from "@/components/ui/Modal";
+import { FloatingLayer } from "@/components/ui/floating-layer";
 import { confirmDialog, promptDialog, toastError, toastSuccess, toastInfo, toastSubtle } from "@/components/ui/toast";
 // 事件裁决交给检定官（/api/game/roll）：前端只排除「明显不是事件」的日常推进类型。
 import { gameAudio } from "@/components/game/saga/game-audio";
 import { DiceCubes3D } from "@/components/game/saga/DiceCubes3D";
 import { DiceGauge } from "@/components/game/saga/DiceToss";
 import { explainRoll } from "@/core/game/roll-explain";
-import { applyFrontendItemChanges } from "@/core/game/reconcile";
+import { applyFrontendItemChanges, isLocalPlayerItem } from "@/core/game/reconcile";
 import { shouldEnterCompare } from "@/lib/compare-mode";
 import { normalizeClock, type WorldClock } from "@/core/game/world-clock";
 import { WorldPushPanel } from "@/components/game/saga/WorldPushPanel";
 import { normalizePlaces, type PlaceState } from "@/core/game/place-ledger";
-import { isGenericName, looksLikePersonName } from "@/core/game/character-admission";
+import { isGenericName } from "@/core/game/character-admission";
 import { scanRepeatedAddresses, addressBrief } from "@/core/game/semantic-names";
 import { resolveSemanticTarget } from "@/core/game/semantic-alias";
 import { groupAddresses } from "@/core/game/semantic-identity";
@@ -131,6 +137,7 @@ interface SagaDetail {
   };
   /** 角色卡档案是否已填（false 时出发前把「调整角色卡」标出来） */
   hasCharacterSheets?: boolean;
+  myVitals?: { hp: number | null; spirit: number | null; injury?: string };
   playAsCandidates: Array<{ id: string | null; name: string; role: string; brief: string }>;
   chapters: SagaChapter[];
 }
@@ -173,6 +180,14 @@ interface TurnRec {
 /** 两段式骰子浮层状态 */
 interface DiceState {
   rolling: boolean;
+  /**
+   * 玩家按停时已经落定的点数（2026-12-11）。
+   * 点数在行动发出那一刻就掷好了，按停只是提前揭晓，不能重新掷——
+   * 否则「按停」就成了再抽一次，胜负由手速决定。
+   */
+  earlyD100?: number | null;
+  /** 裁决官超时：点数已定、成败未定，给「重新裁决」出口，不让玩家对着空骰盅干等 */
+  error?: string;
   result: {
     d100: number;
     label: string;
@@ -190,19 +205,18 @@ interface DiceState {
   } | null;
 }
 
-const LEFT_TABS = [
-  // 目录顶部只留「不常用」的五个面板（2026-12-05 用户令：
-  // 墨灵 / 人物 / 事件太挤，单独放到书脊；这里仍可进对应页，只是不占导航）。
-  { key: "toc", label: "目录", icon: "book" },
-  { key: "causality", label: "因果", icon: "link" },
-  { key: "story", label: "故事", icon: "gitBranch" },
-  { key: "freedom", label: "自由", icon: "pencil" },
-  { key: "lore", label: "世界", icon: "grid" },
-] as const;
+/** 抽屉标题：每个书脊入口只回答一件事，目录不再混入事件、伏笔或世界。 */
+const DRAWER_TITLES = {
+  toc: "章 目",
+  plot: "事 件",
+  causality: "伏 笔",
+  freedom: "自 在",
+} as const;
+type LeftTab = keyof typeof DRAWER_TITLES;
 const RIGHT_TABS = [
   { key: "text", label: "正文", icon: "file" },
   { key: "backpack", label: "背包", icon: "backpack" },
-  // 「本局」而不是「世界」：设定本身在左抽屉可改，这里只回答"这一局在讲什么"
+  // 「本局」而不是「世界」：设定本身在书脊「世」里改，这里只回答"这一局在讲什么"
   { key: "world", label: "本局", icon: "globe" },
   { key: "map", label: "地图", icon: "map" },
 ] as const;
@@ -436,9 +450,7 @@ function SagaDetailInner() {
   const autoEndRef = useRef<string | null>(null);
   /** 超字数提示：同一章只提醒一次，给玩家「为什么马上要收尾」的迹象 */
   const endHintRef = useRef<string | null>(null);
-  // BGM / 音效总开关（持久化在 gameAudio 里，设置页用同一个键）。
-  // 先 null、挂载后再读，避免 SSR 默认「开」把用户已关掉的设置覆盖回去。
-  const [audioOn, setAudioOn] = useState<boolean | null>(null);
+  const prevModalOpenRef = useRef(false);
   // ── 战斗 / 切磋模块（2026-12-05）：独立于正文流，结束后以卡片接在正文最后 ──
   const [battles, setBattles] = useState<BattleRecord[]>([]);
   const [activeBattle, setActiveBattle] = useState<BattleRecord | null>(null);
@@ -457,7 +469,7 @@ function SagaDetailInner() {
     } catch { /* 战斗记录读不到不影响正文 */ }
   }, [sagaId]);
   useEffect(() => { void loadBattles(); }, [loadBattles]);
-  const startBattle = async (rightName: string, opts?: { leftName?: string; openingNarrative?: string; triggerRound?: number }) => {
+  const startBattle = async (rightName: string, opts?: { leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar" }) => {
     const right = String(rightName || "").trim();
     if (!right) return;
     const left = String(opts?.leftName || saga?.playAsName || "").trim()
@@ -469,9 +481,10 @@ function SagaDetailInner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "start", sagaId, left: [left], right: [right], mode: "spar", hpPercent: 60,
+          action: "start", sagaId, left: [left], right: [right], mode: opts?.mode || "spar", hpPercent: 60,
           ...(opts?.openingNarrative ? { openingNarrative: opts.openingNarrative.slice(0, 3000) } : {}),
           ...(opts?.triggerRound != null ? { triggerRound: opts.triggerRound } : {}),
+          ...(opts?.sessionId || sessionId ? { sessionId: opts?.sessionId || sessionId } : {}),
         }),
       });
       const d = await res.json().catch(() => ({}));
@@ -523,7 +536,13 @@ function SagaDetailInner() {
       return;
     }
     toastInfo(`进入战斗：${pair.left} vs ${pair.right}`);
-    void startBattle(pair.right, { leftName: pair.left, openingNarrative: narrative, triggerRound: roundNo });
+    void startBattle(pair.right, {
+      leftName: pair.left,
+      openingNarrative: narrative,
+      triggerRound: roundNo,
+      sessionId: sessionId || undefined,
+      mode: /(切磋|比武|比试|过招|试招|拆招|点到为止)/.test(actionText) ? "spar" : "battle",
+    });
   };
 
   /**
@@ -534,15 +553,24 @@ function SagaDetailInner() {
   const openLastBattle = () => {
     // 有未收束的战斗先回战斗里——那是当前上下文，不能绕过去
     const live = battles.find((b) => b.status === "active");
-    if (live) { setActiveBattle(live); return; }
-    if (activeBattle) { setActiveBattle(activeBattle); return; }
-    if (battles.length > 0) {
-      setActiveBattle(battles[0]);
+    const target = live || (battles.length > 0 ? battles[0] : null);
+    if (target) {
+      setActiveBattle(target);
+      // 舞台内联在正文流里；只 setActiveBattle 不会移动视口，玩家会以为“战录”没反应。
+      window.setTimeout(() => {
+        const el = document.querySelector(`[data-battle-id="${CSS.escape(target.id)}"]`)
+          || document.querySelector("[data-battle-stage]");
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 120);
       return;
     }
     toastInfo("还没有战斗记录——正文里真打起来会自动接入战斗舞台");
   };
   const streamRef = useRef<AbortController | null>(null);
+  /** 本次骰子已掷出的点数：提交时随请求带走，按停只揭晓不重掷 */
+  const earlyD100Ref = useRef<number | null>(null);
+  /** 玩家是否已按停：裁决回来后立刻落定，不再补走动画等待 */
+  const stoppedRef = useRef(false);
   /** 输入法组合态（2026-11-28）：compositionstart→end 之间的 Enter 不是发送键 */
   const composingRef = useRef(false);
   /** 正文滚动容器：生成时不打扰，生成完只跳到新内容的开头 */
@@ -563,6 +591,10 @@ function SagaDetailInner() {
   const [storyTab, setStoryTab] = useState<"elements" | "causal">("elements");
   /** 世界卡工作台（2026-11-29）：同上，15 板块 + 卡片 + 编辑三栏装不进抽屉 */
   const [worldOpen, setWorldOpen] = useState(false);
+  /** 家庭/孕育/子嗣：从「自」或「互动」进入，复用同一面板。 */
+  const [familyOpen, setFamilyOpen] = useState(false);
+  /** 出生提醒：只提示，不自动跳章、不自动推进时间；刷新后仍可在家室账找到待起名孩子。 */
+  const [newbornNotice, setNewbornNotice] = useState<FamilyChild[]>([]);
   /** 从抽屉的板块速览点进来时带的路由（点「地理」就直接落在那一栏） */
   const [worldFocus, setWorldFocus] = useState<WorldCategory | null>(null);
   /** 从正文点进来的那个名字（2026-11-30）：有卡就展开，没卡就把新建摊开、标题填好 */
@@ -586,6 +618,13 @@ function SagaDetailInner() {
   const [showSocial, setShowSocial] = useState(false);
   // 说话方式 / 叙事语气：玩家可自定义，默认=我们的规则+那个人的人设
   const [showVoice, setShowVoice] = useState(false);
+  /**
+   * 攻防文风（2026-12-11）：四条通道的笔法。
+   * styleApplied 是引擎**真的拼进提示词**的那几段（SSE 回报），用来做监测显示——
+   * 不按配置猜：配置有、拼丢了才是真故障，界面必须看得出来。
+   */
+  const [showStyle, setShowStyle] = useState(false);
+  const [styleApplied, setStyleApplied] = useState<string[]>([]);
   const [socialWith, setSocialWith] = useState<string | undefined>(undefined);
 
   // 未读徽标：书口那个红点要真，不能靠"感觉有消息"。
@@ -700,7 +739,7 @@ function SagaDetailInner() {
   /** 真实世界时钟 / 地点账：从后端权威摘要恢复，刷新后不靠轮次取模猜 */
   const [clock, setClock] = useState<WorldClock>({ day: 1, period: 0 });
   const [places, setPlaces] = useState<PlaceState>({ current: "", known: [], visits: {} });
-  const [leftTab, setLeftTab] = useState<"toc" | "plot" | "characters" | "causality" | "story" | "lore" | "freedom">("toc");
+  const [leftTab, setLeftTab] = useState<LeftTab>("toc");
   const [rightTab, setRightTab] = useState<"text" | "backpack" | "world" | "map">("text");
 
   /**
@@ -858,22 +897,20 @@ function SagaDetailInner() {
     toastInfo("本章已超过 3000 字：再行动一轮会自动收尾归档，也可以点「结束本章」立即收尾");
   }, [status, totalWords, activeChapter]);
 
-  // 游戏页 BGM：进入时古风，战斗打开时切战鼓；离开页面停止
-  useEffect(() => {
-    gameAudio.arm();
-    gameAudio.start("game");
-    return () => gameAudio.stop();
-  }, []);
-  useEffect(() => {
-    setAudioOn(!gameAudio.getMuted());
-  }, []);
-  useEffect(() => {
-    if (audioOn === null) return;
-    gameAudio.setMuted(!audioOn);
-  }, [audioOn]);
+  // 战斗状态联动切曲：进入战斗切战鼓，退出回到常规曲目（全站音乐条接管播放，离开游戏不断歌）
   useEffect(() => {
     gameAudio.setMode(activeBattle ? "battle" : "game");
+    return () => {
+      gameAudio.setMode("game");
+    };
   }, [activeBattle]);
+  useEffect(() => {
+    const anyModal = showChat || showSocial || familyOpen;
+    if (anyModal && !prevModalOpenRef.current) {
+      gameAudio.playSfx("modal");
+    }
+    prevModalOpenRef.current = anyModal;
+  }, [showChat, showSocial, familyOpen]);
 
   /**
    * 视觉验收用：?demo=dice 直接摆一张落定的检定卡。
@@ -1081,6 +1118,8 @@ function SagaDetailInner() {
     let buffer = "";
     let streamedText = "";
     let done: any = null;
+    // 新一轮开始先清掉上一轮的文风回报：留着旧值，等于屏幕上说「本轮用了攻防」而其实没有
+    setStyleApplied([]);
     while (true) {
       const { done: eof, value } = await reader.read();
       if (eof) break;
@@ -1097,6 +1136,9 @@ function SagaDetailInner() {
             scanGameMarks(event.content || "");
           } else if (event.type === "roll") {
             setRollInfo({ d100: event.d100, label: event.label, successRate: event.successRate, reasons: event.reasons });
+          } else if (event.type === "style") {
+            // 引擎回报「真的拼进去了」的通道（不是配置回显）
+            setStyleApplied(Array.isArray(event.channels) ? event.channels : []);
           } else if (event.type === "start_done" || event.type === "game_done") {
             done = event;
           } else if (event.type === "error") {
@@ -1185,7 +1227,18 @@ function SagaDetailInner() {
         setItems(done.items ?? []);
         // 开场就把「我此刻在哪」落到书口：正文明写在哪儿，这里就该显示哪儿
         if (done.places) setPlaces(normalizePlaces(done.places));
+        if (Array.isArray(done.familyBirths) && done.familyBirths.length) {
+          void fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/family`, { cache: "no-store" })
+            .then((r) => r.ok ? r.json() : null)
+            .then((d) => {
+              const ids = new Set(done.familyBirths);
+              const fresh = (d?.family?.children || []).filter((c: FamilyChild) => !c.named && ids.has(c.id));
+              if (fresh.length) setNewbornNotice(fresh.slice(-3));
+            })
+            .catch(() => {});
+        }
         setTurns([{ round: 1, playerAction: "开始本章", narrative: done.narrative || "" }]);
+        gameAudio.playSfx("story");
         load(); // 刷新章节列表（会话状态）
       });
     } catch (e: any) {
@@ -1242,8 +1295,15 @@ function SagaDetailInner() {
     travelTo?: string;
     costPeriods?: number;
   }
-  ) => {
-    if (!sessionId || status !== "playing") return;
+  ): Promise<boolean> => {
+    // 掷骰请求与动画期间 status 仍是 playing；pending 占位是同步设置的第二道锁，
+    // 防止重复回车/连点把原行动覆盖掉。
+    if (!sessionId || status !== "playing" || pendingActionRef.current) return false;
+    const liveBattle = battles.find((b) => b.status === "active");
+    if (liveBattle) {
+      toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
+      return false;
+    }
     // 上帝/GM 视角不掷骰：没有"我在冒险"，编排里的成败由 AI 按戏剧性演（也避免上帝给自己作弊）
     // 日常推进（选项/观察/休息/空过）不送裁决；其余行动交给裁决官判断「这件事该不该有骰子」，
     // 不再用关键词表决定——「让太监去传话」这种不含打斗词的事件同样可能值得投。
@@ -1252,10 +1312,10 @@ function SagaDetailInner() {
     if (saga?.narrativeMode !== "god" && saga?.rollMode === "tabletop" && !routine) {
       pendingActionRef.current = { actionType, actionText, selectedOption, extra };
       setDice({ rolling: true, result: null });
-      await doRoll(false);
-      return;
+      void doRoll(false);
+      return true;
     }
-    await runAction(actionType, actionText, selectedOption, undefined, extra);
+    return runAction(actionType, actionText, selectedOption, undefined, extra);
   };
 
   /**
@@ -1274,15 +1334,50 @@ function SagaDetailInner() {
       if (v.reason) toastInfo(v.reason);
       return;
     }
-    void act("custom", v.text);
+    const sent = v.text;
     setCustomInput("");
+    void act("custom", sent).then((accepted) => {
+      // 被战斗闸门/地点可达性拦下时恢复原话；若玩家已经写了新草稿，绝不覆盖。
+      if (!accepted) setCustomInput((prev) => (prev.trim() ? prev : sent));
+    });
+  };
+
+  /** 书脊入口：换页不重新开窗；再点当前页则收起，和右上角 ✕ 等价。 */
+  const selectLeftTab = (tab: LeftTab) => {
+    if (showLeftDrawer && leftTab === tab) {
+      setShowLeftDrawer(false);
+      return;
+    }
+    setLeftTab(tab);
+    setShowLeftDrawer(true);
+    setShowRightDrawer(false);
+  };
+
+  /** 替代行动填回主输入框：抽屉必须让开，并把光标送到真正能发送的地方。 */
+  const focusCustomAction = () => {
+    setShowLeftDrawer(false);
+    window.setTimeout(() => {
+      const input = document.querySelector<HTMLTextAreaElement>("textarea.zm-input");
+      if (!input) return;
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    }, 120);
   };
 
   // ── 事件裁决（第一段）：/api/game/roll 先判「这件事值不值得投骰」，再给整体走向 ──
-  const doRoll = async (isReroll: boolean) => {
+  const doRoll = async (isReroll: boolean, keepD100 = false) => {
     const p = pendingActionRef.current;
     if (!p) return;
     const startedAt = Date.now();
+    // 点数在行动发出时就定好：按停只是提前揭开骰盅，不改变这一掷。
+    // 服务端也会收到同一个数（forcedD100），屏幕上的点数与成败判定必须是同一次。
+    if (!keepD100) {
+      earlyD100Ref.current = 1 + Math.floor(Math.random() * 100);
+      stoppedRef.current = false;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
     gameAudio.rollStart();
     // 没声音多半是总开关被关了（存本机）——掷骰时提醒一次，别让人对着哑巴界面猜
     if (gameAudio.getMuted() && !mutedHintRef.current) {
@@ -1300,24 +1395,29 @@ function SagaDetailInner() {
           actionText: p.actionText,
           target: p.extra?.target,
           isReroll,
+          forcedD100: earlyD100Ref.current,
         }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "掷骰失败");
       if (data.skipped) {
-        // 必成/必败/纯流程：裁决官判定不需要骰子，正文直接推进
+        // 必成/必败/纯流程：裁决官判定不需要骰子，正文直接推进。
+        // 先释放占位，否则下一轮会被误判为“还有行动在掷骰”。
+        pendingActionRef.current = null;
         setDice(null);
         if (data.eventGist) toastInfo(`此事无需检定：${data.eventGist}`);
         await runAction(p.actionType, p.actionText, p.selectedOption, undefined, p.extra, true);
         return;
       }
-      // 滚动动画至少走一小段再定格：请求本身已经耗时，不再死等 1.6 秒
-      // 抛入 + 翻滚一轮就落定：短、脆、快，不让人干等（请求耗时也算进去）
-      const wait = Math.max(620, 950 - (Date.now() - startedAt));
+      // 滚动动画至少走一小段再定格；玩家已经按停就不再补等动画，裁决一到立刻落定。
+      const wait = stoppedRef.current ? 0 : Math.max(620, 950 - (Date.now() - startedAt));
       setTimeout(() => {
         gameAudio.rollReveal(String(data.label || ""));
         setDice({
           rolling: false,
+          earlyD100: null,
+          error: undefined,
           result: {
             d100: data.d100,
             label: data.label,
@@ -1334,13 +1434,44 @@ function SagaDetailInner() {
       }, wait);
     } catch (e: any) {
       if (isSessionEndedError(e?.message)) {
+        pendingActionRef.current = null;
         void markSessionEnded();
         toastSuccess("本章已收束——想接着走，点上方「去下一章」");
         return;
       }
+      // 按停之后点数已经落定：无论超时还是失败都留住骰卡，给「重新裁决」出口。
+      // 直接 setDice(null) 会让玩家白按一次，行动还留在待处理里，下一次点什么都会被它挡住。
+      if (stoppedRef.current && earlyD100Ref.current !== null) {
+        setDice({
+          rolling: false,
+          earlyD100: earlyD100Ref.current,
+          error: controller.signal.aborted
+            ? "裁决官没有按时回复。点数已经落定，重新裁决即可看到成败。"
+            : `裁决官没能给出结论：${e.message || "未知原因"}。点数已经落定，重新裁决即可。`,
+          result: null,
+        });
+        return;
+      }
       toastError(e.message || "掷骰失败");
+      pendingActionRef.current = null;
       setDice(null);
+    } finally {
+      clearTimeout(timeout);
     }
+  };
+
+  /** 按停骰子：停下动画、揭开已经掷好的点数；成败仍由裁决官核对 */
+  const stopDice = () => {
+    if (!dice?.rolling || earlyD100Ref.current === null) return;
+    stoppedRef.current = true;
+    setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
+  };
+
+  /** 重新裁决：沿用已经落定的点数，不重掷，胜负不由按键时机决定 */
+  const retryRoll = () => {
+    if (earlyD100Ref.current === null) return;
+    setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
+    void doRoll(false, true);
   };
 
   // ── 重骰：消耗次数重掷 ──
@@ -1388,8 +1519,8 @@ function SagaDetailInner() {
   },
     /** 裁决官已判定无需投骰：告诉引擎不要再用关键词补掷一次 */
     skipRoll?: boolean,
-  ) => {
-    if (!sessionId || status !== "playing") return;
+  ): Promise<boolean> => {
+    if (!sessionId || status !== "playing") return false;
     /**
      * 战斗闸门（2026-12-05 用户令）：战斗是本程上下文的一部分，
      * 没收束（打完/停手并留下收手正文）就不许继续推正文——否则上下文会忘记战斗过程。
@@ -1398,8 +1529,9 @@ function SagaDetailInner() {
     if (liveBattle) {
       // 只拦「已确认进入、但还没收束」的战斗；不把人强拽进界面
       toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
-      return;
+      return false;
     }
+    let requestAccepted = false;
     setBlocked(null);
     setStatus("generating");
     setStreamed("");
@@ -1427,10 +1559,11 @@ function SagaDetailInner() {
             alternatives: Array.isArray((err as any).alternatives) ? (err as any).alternatives : [],
           });
           setStatus("playing");
-          return;
+          return false;
         }
         throw new Error(err.error || "行动失败");
       }
+      requestAccepted = true;
       await consumeSSE(res, (done) => {
         const newRound = round + 1;
         setStatus("playing");
@@ -1444,6 +1577,12 @@ function SagaDetailInner() {
         if (done.places) setPlaces(normalizePlaces(done.places));
         const nextWords = totalWords + (done.wordCount || 0);
         setTotalWords((w) => w + (done.wordCount || 0));
+        setActiveChapter((prev) => prev ? {
+          ...prev,
+          sessionRound: newRound,
+          sessionWords: nextWords,
+          wordCount: nextWords,
+        } : prev);
         /**
          * 3000 字自动收尾（2026-12-05 用户令）：
          * 「我都运行了 28 轮了，还是没有任何下一章或者停止的迹象」——
@@ -1484,6 +1623,17 @@ function SagaDetailInner() {
         }
         // 正文里已经打起来了 → 先问玩家要不要进入战斗推演（不硬拉）
         void maybeAutoBattle(done, newRound, actionType, actionText, extra);
+        // 本轮若有孩子出生，打开非阻断提醒；名字仍由玩家回家室面板确认。
+        void fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/family`, { cache: "no-store" })
+          .then((r) => r.ok ? r.json() : null)
+          .then((d) => {
+            const unnamed = (d?.family?.children || []).filter((c: FamilyChild) => !c.named);
+            const bornIds = new Set<string>((done as any)?.familyBirths || []);
+            const fresh = unnamed.filter((c: FamilyChild) => bornIds.has(c.id));
+            // 只在本轮确有出生时主动弹；旧的待起名孩子留在家庭面板，不每轮重复打扰。
+            if (fresh.length) setNewbornNotice(fresh.slice(-3));
+          })
+          .catch(() => {});
         setTurns((prev) => [...prev, {
           round: newRound,
           playerAction: actionText,
@@ -1507,8 +1657,10 @@ function SagaDetailInner() {
           const inView = r.top < window.innerHeight && r.bottom > 0;
           if (!inView) el.scrollIntoView({ behavior: "smooth", block: "start" });
         }, 80);
+        gameAudio.playSfx("story");
         load();
       });
+      return true;
     } catch (e: any) {
       setPendingTurn(null);
       if (e.name !== "AbortError" && isSessionEndedError(e?.message)) {
@@ -1516,10 +1668,13 @@ function SagaDetailInner() {
         // 不再裸报错：停到回看态，顶部横幅带「去下一章」按钮，toast 说人话。
         void markSessionEnded();
         toastSuccess("本章已收束——想接着走，点上方「去下一章」");
-        return;
+        return requestAccepted;
       }
       if (e.name !== "AbortError") toastError(e.message || "行动失败");
       setStatus("playing");
+      // 已收到成功响应后，流式中断不保留草稿，避免重发造成重复行动；
+      // 连接前就失败/被拒时返回 false，让玩家原话留在输入框里。
+      return requestAccepted;
     }
   };
 
@@ -1544,6 +1699,12 @@ function SagaDetailInner() {
       const sm = data.summary;
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
+      setActiveChapter((prev) => prev ? {
+        ...prev,
+        sessionRound: sm.currentRound || 0,
+        sessionWords: sm.totalWords || 0,
+        wordCount: sm.totalWords || 0,
+      } : prev);
       setPlotProgress(sm.plotProgress || 0);
       setClock(normalizeClock(sm.clock));
       setPlaces(normalizePlaces(sm.places));
@@ -1590,6 +1751,12 @@ function SagaDetailInner() {
       const sm = data.summary;
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
+      setActiveChapter((prev) => prev ? {
+        ...prev,
+        sessionRound: sm.currentRound || 0,
+        sessionWords: sm.totalWords || 0,
+        wordCount: sm.totalWords || 0,
+      } : prev);
       setPlotProgress(sm.plotProgress || 0);
       setClock(normalizeClock(sm.clock));
       setPlaces(normalizePlaces(sm.places));
@@ -1615,16 +1782,11 @@ function SagaDetailInner() {
   // 角色卡 / 个人界面
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetName, setSheetName] = useState<string | null>(null);
-  // 我的角色背包件数（左栏摘要）
-  const myItemCount = useMemo(() => {
-    const asName = saga?.playAsName || "主角";
-    return items.filter((i) => (i.owner || asName) === asName).length;
-  }, [items, saga?.playAsName]);
-  // 案头（2026-11-27）：电脑端右栏那一列要列出来的「我身上的东西」，与上面同一口径
-  const myItemsList = useMemo(() => {
-    const asName = saga?.playAsName || "主角";
-    return items.filter((i) => (i.owner || asName) === asName);
-  }, [items, saga?.playAsName]);
+  // 案头（2026-11-27）：电脑端右栏那一列要列出来的「我身上的东西」
+  const myItemsList = useMemo(
+    () => items.filter((i) => isLocalPlayerItem(i, saga?.playAsName)),
+    [items, saga?.playAsName],
+  );
   /**
    * 案头「人事」（2026-11-28）：好感账里够分量的几条，按亲疏绝对值排。
    *
@@ -1692,6 +1854,14 @@ function SagaDetailInner() {
       setSessionId(chapter.sessionId);
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
+      // 战录会直接补写 GameState/GameSession；resumeChapter 拉回权威字数后，
+      // 也要同步当前章对象，否则右栏仍读开战前的 activeChapter.sessionWords。
+      setActiveChapter((prev) => prev && prev.id === chapter.id ? {
+        ...prev,
+        sessionRound: sm.currentRound || 0,
+        sessionWords: sm.totalWords || 0,
+        wordCount: sm.totalWords || prev.wordCount,
+      } : prev);
       setPlotProgress(sm.plotProgress || 0);
       setNarrative(sm.narrative || "");
       setClock(normalizeClock(sm.clock));
@@ -1820,7 +1990,10 @@ function SagaDetailInner() {
       const res = await fetch(`/api/game/saga/${sagaId}/chapter`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({
+          currentIndex,
+          ...(activeChapter?.id ? { currentChapterId: activeChapter.id } : {}),
+        }),
       });
       if (res.ok) await load();
     } catch { /* 建章失败不挡收尾展示，玩家仍可手动去下一章 */ }
@@ -2473,28 +2646,6 @@ function SagaDetailInner() {
     return <div className="flex justify-center py-20"><LoadingDots label="加载游戏本" /></div>;
   }
 
-  // 实体 type 是英文枚举（character/faction/...），不是中文——此前用"角色"过滤永远为空
-  const charEntities = entities.filter((e) => e.type === "character");
-
-  // 名录唯一化（用户口径：点这个角色，跳出来的就是人物卡）：会话实体（模型吐过 CI 的）
-  // + 已知角色（前传快照/项目角色卡，确定性存在）合并。此前名录只靠实体——模型没吐
-  // 实体标记时名录空（实测踩坑），玩家明明知道有这个人却找不到入口开卡。
-  /**
-   * 「场景角色」只列出别人（2026-11-28 用户：「主角能交互自己」）。
-   *
-   * 主角本来就在正文里被叫到，语义检测会把他当实体扫出来，于是他自己也进了这张表，
-   * 点一下就是「对主角说话 / 偷主角的东西」。他是「我的角色」，不是场景里的人——
-   * 上面那张卡才是他，这里一律剔掉。
-   */
-  const rosterChars: Array<{ name: string; description: string }> = [
-    ...charEntities
-      .filter((e) => e.name && e.name !== saga?.playAsName && looksLikePersonName(e.name))
-      .map((e) => ({ name: e.name, description: e.description || "" })),
-    ...(saga?.playAsCandidates || [])
-      .filter((c) => c.name && c.name !== saga?.playAsName && !charEntities.some((e) => e.name === c.name))
-      .filter((c) => looksLikePersonName(c.name))
-      .map((c) => ({ name: c.name, description: c.brief || "" })),
-  ];
   const activeChapterOutline = activeChapter?.outline || null;
 
   return (
@@ -2538,7 +2689,7 @@ function SagaDetailInner() {
       )}
 
       {/* 顶栏：纸本薄条（不是暗色玻璃） */}
-      <div className="relative z-10 mb-0 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--nv-border-2)] px-4 py-1.5">
+      <div className="relative z-40 mb-0 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--nv-border-2)] px-4 py-1.5">
         <div className="flex min-w-0 items-center gap-3">
           {/* 退出游戏：用户反馈「进去退不出去」——从 16px 图标改为带文字的明显按钮 */}
           <button
@@ -2572,44 +2723,61 @@ function SagaDetailInner() {
           >
             <Icon name="map" size={13} /> 地图
           </button>
-          {/* 统一导入入口（2026-12-02）：与小说工作区同一个检测弹窗，导入后把新角色/设定同步进本游戏本 */}
-          {saga?.projectId && (
-            <>
-              <button
-                onClick={() => setShowImport(true)}
-                className="zm-topctl"
-                title="导入书稿：切章并检测角色、世界观；新增的角色与设定会同步进这个游戏本，已有内容不覆盖"
-              >
-                <Icon name="download" size={13} /> 导入
-              </button>
-              {showImport && (
-                <ImportWizard
-                  projectId={saga.projectId}
-                  existingNames={[
-                    ...(saga.hotspotNames ?? []),
-                    ...(saga.loreEntries ?? []).map((l) => l.title),
-                  ]}
-                  onClose={() => setShowImport(false)}
-                  onImported={async () => {
-                    setShowImport(false);
-                    try {
-                      const r = await fetch(`/api/game/saga/${sagaId}/sync-import`, { method: "POST" });
-                      const d = await r.json().catch(() => ({}));
-                      if (!r.ok) {
-                        toastError(d.error || "同步到游戏本失败");
-                      } else {
-                        toastSuccess(
-                          `已同步：角色 ${d.addedCharacters ?? 0} · 设定 ${d.addedLore ?? 0} · 世界卡 ${d.addedWorldCards ?? 0}`,
-                        );
-                        await load();
-                      }
-                    } catch {
-                      toastError("同步到游戏本失败（网络错误）");
-                    }
-                  }}
-                />
-              )}
-            </>
+          {/*
+            导入（2026-12-12 改）：
+            · 原来只有「派生自小说项目」的本才有导入按钮，从零开的局根本没有入口；
+            · 现在按钮常在。有关联项目 → 四档全开（抽卡同步进本，第四档落游戏章节）；
+              没有项目 → 只开「章节 · 逐章放入」，整本书按章直接进这一本。
+          */}
+          <button
+            onClick={() => setShowImport(true)}
+            className="zm-topctl"
+            title="导入书稿：按章切分后放进这一本；有小说项目时还能抽取角色与世界观并同步进来，已有内容不覆盖"
+          >
+            <Icon name="download" size={13} /> 导入
+          </button>
+          {showImport && (
+            <ImportWizard
+              projectId={saga?.projectId ?? sagaId}
+              initialMode={saga?.projectId ? "auto" : "chapters"}
+              allowedModes={saga?.projectId ? undefined : ["chapters"]}
+              existingNames={[
+                ...(saga?.hotspotNames ?? []),
+                ...(saga?.loreEntries ?? []).map((l) => l.title),
+              ]}
+              chapterApi={async (payload) => {
+                const r = await fetch(`/api/game/saga/${sagaId}/chapters/import`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ ...payload, title: saga?.title }),
+                });
+                const d = await r.json().catch(() => ({}));
+                return d && typeof d === "object" ? d : {};
+              }}
+              onClose={() => setShowImport(false)}
+              onImported={async () => {
+                setShowImport(false);
+                if (!saga?.projectId) {
+                  toastSuccess("章节已按序放进这一本");
+                  await load();
+                  return;
+                }
+                try {
+                  const r = await fetch(`/api/game/saga/${sagaId}/sync-import`, { method: "POST" });
+                  const d = await r.json().catch(() => ({}));
+                  if (!r.ok) {
+                    toastError(d.error || "同步到游戏本失败");
+                  } else {
+                    toastSuccess(
+                      `已同步：角色 ${d.addedCharacters ?? 0} · 设定 ${d.addedLore ?? 0} · 世界卡 ${d.addedWorldCards ?? 0}`,
+                    );
+                    await load();
+                  }
+                } catch {
+                  toastError("同步到游戏本失败（网络错误）");
+                }
+              }}
+            />
           )}
           <div className="min-w-0">
             {/* 用户反馈：原 text-lg 粗黑太大太丑——书名收成一行小楷（书脊口径），信息行缩到 10px */}
@@ -2633,7 +2801,7 @@ function SagaDetailInner() {
               >{saga.title}</h1>
             )}
             <p className="truncate text-[11px] leading-tight text-[var(--nv-text-tertiary)]">
-              {saga.sourceBookName ? `前传：《${saga.sourceBookName}》 · ` : ""}{saga.chapters.length} 章
+              {saga.sourceBookName ? `${saga.projectId ? "前传" : "世界书"}：《${saga.sourceBookName}》 · ` : ""}{saga.chapters.length} 章
               {saga.narrativeMode === "god"
                 ? " · 上帝视角（不扮演任何人）"
                 : saga.ensemble
@@ -2698,7 +2866,8 @@ function SagaDetailInner() {
                 });
                 if (!res.ok) throw new Error();
                 toastSuccess(mode === "tabletop" ? "跑团检定已开启：对抗行动将掷骰定结果" : "已切换为自由叙事模式");
-                load();
+                gameAudio.playSfx("story");
+        load();
               } catch {
                 toastError("切换失败");
               }
@@ -2709,21 +2878,6 @@ function SagaDetailInner() {
             <option value="free">自由叙事（无骰子）</option>
             <option value="tabletop">跑团检定（对抗掷骰）</option>
           </select>
-          {/* 古风 BGM / 音效开关（设置页也可调音量） */}
-          <button
-            onClick={async () => {
-              // 喇叭兼自检：点一下先开声音，再直接播一声；没声会说明原因
-              if (audioOn !== true) setAudioOn(true);
-              const r = await gameAudio.testSound();
-              if (r.ok) toastSuccess("已播放测试音——听到就说明声音正常");
-              else toastError(`没有声音：${r.reason || "音频未解锁"}`);
-            }}
-            className="zm-topctl"
-            aria-pressed={audioOn === true}
-            title="喇叭：点一下开声音并播放测试音；没声会告诉你原因（设置页可调音量）"
-          >
-            🔊 {audioOn === null ? "…" : audioOn ? "开" : "关"}
-          </button>
           {/* 战录：切磋入口在人物卡（⚔），正文打起来自动接战；这里只回看 */}
           <button
             onClick={openLastBattle}
@@ -2746,7 +2900,8 @@ function SagaDetailInner() {
                   if (!res.ok) throw new Error();
                   const label = e.target.value === "easy" ? "简单（无限重骰）" : e.target.value === "real" ? "真实（不可重骰）" : "困难（3 次重骰）";
                   toastSuccess(`难度已调为${label}`);
-                  load();
+                  gameAudio.playSfx("story");
+        load();
                 } catch {
                   toastError("切换失败");
                 }
@@ -2839,61 +2994,74 @@ function SagaDetailInner() {
           <div className="zm-spine-tools" role="navigation" aria-label="游戏本快捷入口">
             <button
               type="button"
-              className={assistantOpen ? "on" : ""}
-              onClick={() => setAssistantOpen(true)}
-              title="墨灵 · 游戏本管家"
-            >
-              灵
-            </button>
-            <button
-              type="button"
               className={showLeftDrawer && leftTab === "plot" ? "on" : ""}
-              onClick={() => { setLeftTab("plot"); setShowLeftDrawer(true); }}
-              title="事件 · 情节进度 / 暗线 / 行动记录"
+              onClick={() => selectLeftTab("plot")}
+              title="事 · 本轮进度 / 暗线 / 行动记录"
             >
               事
             </button>
             <button
               type="button"
-              onClick={() => { setSheetName(saga.playAsName || null); setSheetOpen(true); }}
-              title="角色卡 · 人物志"
+              className={sheetOpen ? "on" : ""}
+              onClick={() => { setShowLeftDrawer(false); setSheetName(saga.playAsName || null); setSheetOpen(true); }}
+              title="人 · 角色卡 / 人物志 / 背包"
             >
               人
             </button>
+            <button
+              type="button"
+              className={showLeftDrawer && leftTab === "causality" ? "on" : ""}
+              onClick={() => selectLeftTab("causality")}
+              title="伏 · 因果与伏笔：记录 / 了结 / 生成故事线"
+            >
+              伏
+            </button>
+            <button
+              type="button"
+              className={storyOpen ? "on" : ""}
+              onClick={() => { setShowLeftDrawer(false); setStoryTab("elements"); setStoryOpen(true); }}
+              title="线 · 故事线工作台：总纲 / 时间轴 / 线索"
+            >
+              线
+            </button>
+            <button
+              type="button"
+              className={worldOpen ? "on" : ""}
+              onClick={() => { setShowLeftDrawer(false); setWorldFocus(null); setWorldFocusName(null); setWorldOpen(true); }}
+              title="世 · 世界设定 / 世界卡工作台"
+            >
+              世
+            </button>
           </div>
-          <button className="zm-spine-btn" onClick={() => setShowLeftDrawer(true)} title="目录 · 章目 / 因果 / 故事 / 自由 / 世界">目</button>
-          <div className="zm-seal">{saga.narrativeMode === "god" ? "目送" : saga.narrativeMode === "third" ? "旁观" : "在此"}</div>
+          <button
+            className={`zm-spine-btn${showLeftDrawer && leftTab === "toc" ? " on" : ""}`}
+            onClick={() => selectLeftTab("toc")}
+            title="目 · 只看章节目录"
+          >
+            目
+          </button>
+          <button
+            type="button"
+            className={`zm-seal${showLeftDrawer && leftTab === "freedom" ? " on" : ""}`}
+            onClick={() => selectLeftTab("freedom")}
+            title="在此 · 打开当前处境、即时行动与自由目标"
+            aria-label="在此：打开当前处境与自由行动"
+            aria-expanded={showLeftDrawer && leftTab === "freedom"}
+          >
+            {saga.narrativeMode === "god" ? "目送" : saga.narrativeMode === "third" ? "旁观" : "在此"}
+          </button>
         </aside>
 
         {showLeftDrawer && (
-          <>
+          <FloatingLayer>
             <div className="zm-mask" onClick={() => setShowLeftDrawer(false)} />
             <div className="zm-drawer">
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--nv-border-2)] px-4 py-2.5">
                 <span className="text-[11px] tracking-[0.3em] text-[var(--nv-text-tertiary)]">
-                  {leftTab === "toc"
-                    ? "章 目"
-                    : leftTab === "plot"
-                      ? "事 件"
-                      : (LEFT_TABS.find((t) => t.key === leftTab)?.label ?? "章 目")}
+                  {DRAWER_TITLES[leftTab] || "章 目"}
                 </span>
-                <button onClick={() => setShowLeftDrawer(false)} className="text-sm text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-text-primary)]">✕</button>
+                <button onClick={() => setShowLeftDrawer(false)} className="text-sm text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-text-primary)]" aria-label="关闭侧栏">✕</button>
               </div>
-              {/* 目录上方的面板（2026-12-05 用户令）：人物 / 事件 / 因果 / 故事 / 自由 / 世界
-                  全部从这里进；目录页只保留章目，不再把入口混进章节列表。 */}
-              <nav className="zm-leftnav zm-leftnav-top">
-                {LEFT_TABS.map(({ key, label, icon }) => (
-                  <button
-                    key={key}
-                    onClick={() => setLeftTab(key)}
-                    className={leftTab === key ? "on" : ""}
-                    title={key === "toc" ? "章目目录" : `打开${label}面板`}
-                  >
-                    <Icon name={icon} size={11} />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </nav>
           {leftTab === "toc" && (
           <>
           {/* 章节目录（2026-11-29 重做）：从"每章一张卡片 + 一颗全宽按钮"压成一行一章。
@@ -3005,7 +3173,8 @@ function SagaDetailInner() {
                     <i style={{ width: `${plotProgress}%` }} />
                   </div>
                 </div>
-                {turns.length === 0 && <p className="mt-4 italic text-[var(--nv-text-muted)]">本章行动记录将显示于此</p>}
+                <p className="nv-sect-h mt-3">本章行动记录<span>{turns.length} 轮</span></p>
+                {turns.length === 0 && <p className="mt-2 italic text-[var(--nv-text-muted)]">你做过的事会按轮次列在这里；点一条可跳回正文。</p>}
                 {turns.map((t) => (
                   <button
                     key={t.round}
@@ -3019,132 +3188,54 @@ function SagaDetailInner() {
                 ))}
               </div>
             )}
-            {/* 人物：我的角色 + 场景角色。改名/删卡/改档案走角色卡面板。 */}
-            {leftTab === "characters" && (
-              <div>
-                {saga.narrativeMode !== "god" && (
-                  <>
-                    <p className="mb-2 font-medium text-[var(--nv-text-primary)]">我的角色</p>
-                    <button
-                      onClick={() => { setSheetName(saga.playAsName || null); setSheetOpen(true); }}
-                      title="打开我的人物志：个人状态 / 行装 / 能力 / 编辑"
-                      className="block w-full rounded-xl border border-[var(--nv-primary)]/30 bg-[var(--nv-primary)]/[0.07] px-2.5 py-2 text-left transition-colors hover:border-[var(--nv-primary)]/60"
-                    >
-                      <p className="flex items-center gap-1.5 text-[var(--nv-text-primary)]">
-                        <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--nv-primary)]/15 text-[10px] font-bold text-[var(--nv-primary)]">
-                          {(saga.playAsName || "主").slice(0, 1)}
-                        </span>
-                        <span className="truncate font-medium">{saga.playAsName || "主角"}</span>
-                        <span className="ml-auto shrink-0 rounded-full bg-[var(--nv-surface-3)] px-1.5 text-[9px] text-[var(--nv-text-tertiary)]">
-                          背包 {myItemCount}
-                        </span>
-                      </p>
-                      <p className="mt-1 text-[10px] text-[var(--nv-text-tertiary)]">点开个人界面 · 状态 / 背包 / 能力 / 编辑</p>
-                    </button>
-                  </>
-                )}
-                <p className="mb-2 mt-4 font-medium text-[var(--nv-text-primary)]">场景角色</p>
-                {rosterChars.length === 0 && <p className="italic text-[var(--nv-text-muted)]">剧情中出现的角色将显示于此</p>}
-                {rosterChars.map((e) => (
-                  <button
-                    key={e.name}
-                    onClick={() => { setSheetName(e.name); setSheetOpen(true); }}
-                    title={`打开${e.name}的角色卡`}
-                    className="mt-2 flex w-full items-start gap-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-2 py-1.5 text-left transition-colors hover:border-[var(--nv-creative-soft)]"
-                  >
-                    <span className="mt-0.5 h-[30px] w-[30px] shrink-0 overflow-hidden rounded-full border border-[var(--nv-border-2)]">
-                      <Figure
-                        src={`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(e.name)}`}
-                        name={e.name}
-                        shape="circle"
-                        size={12}
-                        imgClassName="h-full w-full object-cover object-top"
-                      />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 text-[var(--nv-text-primary)]">
-                        {e.name}
-                        {e.name === saga.playAsName && saga.narrativeMode !== "god" && <span className="rounded bg-[var(--nv-primary)]/12 px-1 text-[9px] text-[var(--nv-primary)]">你</span>}
-                      </p>
-                      <p className="mt-0.5 line-clamp-2 text-[var(--nv-text-muted)]">{e.description}</p>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {/* 因果脉络（伏笔）：2026-11-29 并进故事线工作台，这里只留统计与入口。
-                同一份数据原来在抽屉和工作台各画一遍，两处都只读——玩家记不了、也销不了账。 */}
+            {/* 人物不再复制一份名单在目录里：书脊「人」直达完整角色卡。 */}
+            {/* 伏笔在这里直接可记、可销、可生成线；完整归线与时间轴在「线」工作台。 */}
             {leftTab === "causality" && (
-              <div>
-                <p className="nv-stage-note">
-                  因果与伏笔于故事线工作台管理：可记录、标记已了，或生成故事线。
-                </p>
-                {(() => {
-                  const raw: any = (saga as any).causality;
-                  const seeds: any[] = Array.isArray(raw)
-                    ? raw
-                    : Array.isArray(raw?.causality)
-                      ? raw.causality
-                      : [];
-                  const open = seeds.filter((s) => s && !s.triggered).length;
-                  const done = seeds.length - open;
-                  return (
-                    <p className="nv-mat-kpi" style={{ display: "block", marginTop: 6 }}>
-                      {seeds.length === 0 ? "暂无因果记录" : `未了结 ${open} 条 · 已了结 ${done} 条`}
-                    </p>
-                  );
-                })()}
-                <button
-                  className="zm-wb-open"
-                  onClick={() => { setStoryTab("causal"); setStoryOpen(true); }}
-                >
-                  打开因果与伏笔
-                </button>
-                <p className="nv-hint">
-                  记录的因果按故事线分组进入提示词，用于约束 AI 在该线内收束。
-                </p>
-              </div>
-            )}
-            {/* 叙事系统移植：故事线/伏笔/世界线/6 阶段 —— 全部收在左抽屉，正文区一件 UI 都不加 */}
-            {leftTab === "story" && (
-              /* 2026-11-29：故事线搬进模态工作台（照小说模式）。
-                 抽屉只有 392px，一列塞不下「左树 + 右详情」——用户配图要的是两栏。 */
-              <div>
-                <p className="nv-stage-note">
-                  故事线于此管理：明线、暗线、玩家创建与 AI 生成。
-                </p>
-                <button className="zm-wb-open" onClick={() => { setStoryTab("elements"); setStoryOpen(true); }}>
-                  打开故事线工作台
-                </button>
-                <p className="nv-hint">
-                  工作台为整页视图：左栏为故事线列表，右栏为该线的总纲、时间轴、线索与因果。
-                </p>
-              </div>
-            )}
-            {/* 15 类世界卡：自动登记→待审→确认；确认后才注入 AI 上下文 */}
-            {/* 15 类世界卡：抽屉里只放摘要与入口，整页工作台在 WorldWorkbench */}
-            {leftTab === "lore" && (
-              <WorldSummary
+              <CausalityDrawerPanel
                 sagaId={sagaId}
                 refreshKey={round}
-                onOpen={(cat) => { setWorldFocus(cat ?? null); setWorldFocusName(null); setWorldOpen(true); }}
+                busyDisabled={status !== "playing"}
+                onChanged={() => void load()}
+                onPursue={(item) => {
+                  setShowLeftDrawer(false);
+                  void act("custom", `我想顺着「${item.subject}」这条线索继续查：${item.description}`);
+                }}
+                onOpenFullWorkbench={() => { setShowLeftDrawer(false); setStoryTab("causal"); setStoryOpen(true); }}
               />
             )}
-            {/* R9 自由：目标 / 声明事实 / 因果（声明会走一个 declare 回合，由引擎先入账再演绎） */}
+            {/* 世界不在这里复制摘要：书脊「世」直接打开可编辑的世界工作台。 */}
+            {/* 自在：此处 / 即时行动牌 / 自由输入 */}
             {leftTab === "freedom" && (
-              <FreedomSection
-                sessionId={sessionId}
-                round={round}
-                disabled={status !== "playing"}
-                onAct={(c) => act(c.actionType, c.actionText, undefined, { target: c.target, targetItem: c.targetItem })}
-                blocked={blocked}
-                onDismissBlocked={() => setBlocked(null)}
-                onPickAlternative={(t) => { setBlocked(null); setCustomInput(t); }}
-              />
+              <div className="space-y-4">
+                <FreedomSection
+                  sessionId={sessionId}
+                  round={round}
+                  disabled={status !== "playing"}
+                  onAct={(c) => { setShowLeftDrawer(false); return act(c.actionType, c.actionText, undefined, { target: c.target, targetItem: c.targetItem }); }}
+                  blocked={blocked}
+                  onDismissBlocked={() => setBlocked(null)}
+                  onPickAlternative={(t) => { setBlocked(null); setCustomInput(t); focusCustomAction(); toastInfo("已填进正文下方的行动框，补一句后按回车发送"); }}
+                />
+                <FreedomGoals
+                  sessionId={sessionId}
+                  round={round}
+                  disabled={status !== "playing"}
+                  onAct={(text) => { setShowLeftDrawer(false); void act("custom", text); }}
+                />
+                <FamilyPanel
+                  sagaId={sagaId}
+                  disabled={status !== "playing"}
+                  onChanged={() => void load()}
+                  onOpenCharacter={(name) => { setShowLeftDrawer(false); openSomeone(name); }}
+                  onOpenChat={(name) => { setShowLeftDrawer(false); setChatWith(name); setShowChat(true); }}
+                  onOpenSocial={(name) => { setShowLeftDrawer(false); setSocialWith(name || undefined); setShowSocial(true); }}
+                  onAct={(text) => { setShowLeftDrawer(false); return act("custom", text); }}
+                />
+              </div>
             )}
           </div>
             </div>
-          </>
+          </FloatingLayer>
         )}
 
         {/* 中栏：版心 */}
@@ -3247,17 +3338,7 @@ function SagaDetailInner() {
                         </button>
                       );
                     })}
-                    <button
-                      onClick={() => { setSheetName(saga.playAsName || null); setSheetOpen(true); }}
-                      className={`border px-2.5 py-1 text-[11px] transition-colors ${
-                        saga.hasCharacterSheets === false
-                          ? "border-[var(--nv-creative)] text-[var(--nv-creative)] hover:bg-[var(--nv-creative-soft)]"
-                          : "border-[var(--nv-border-2)] text-[var(--nv-text-tertiary)] hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
-                      }`}
-                      title="填写档案后，AI 将据此把握角色的身手、旧伤与性情"
-                    >
-                      {saga.hasCharacterSheets === false ? "人物志 · 未录" : "调整人物志"}
-                    </button>
+
                   </div>
                   <p className="mt-2 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
                     三档不是人称，是规则：同一句话，沉浸要掷骰，上帝直接成为事实。
@@ -3342,8 +3423,27 @@ function SagaDetailInner() {
                       : status === "idle" && sessionEnded
                         ? "本章已收束（会话已结束）· 这本书还没完"
                         : saga.narrativeMode === "god" ? "上帝视角 · 目送" : saga.narrativeMode === "third" ? "小说镜头 · 旁观" : "沉浸扮演 · 在此"}
+                    {styleApplied.length > 0 && (
+                      <span
+                        className="ml-2 text-[10px] tracking-[0.12em] text-[var(--nv-text-tertiary)]"
+                        title="引擎本轮真的拼进提示词的文风通道"
+                      >
+                        文风 · {styleApplied.map((c) => (c === "attack" ? "攻" : c === "defense" ? "守" : c === "dialogue" ? "对话" : "正文")).join(" / ")}
+                      </span>
+                    )}
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  {/* 自定义文风（2026-12-11）：攻 / 守 / 对话 / 正文四条笔法通道。
+                      攻防的落点是战斗推演那条独立链路——以前那里连 voicePrompt 都不读。 */}
+                  <Button
+                    onClick={() => setShowStyle(true)}
+                    className={`btn-ghost h-8 rounded-lg px-3.5 text-[13px] inline-flex items-center gap-1.5${showStyle ? " text-[var(--nv-creative)]" : ""}`}
+                    title="自定义文风：攻防、对话、正文的笔法"
+                    aria-expanded={showStyle}
+                  >
+                    <Icon name="palette" size={14} className="shrink-0" />
+                    自定义
+                  </Button>
                   {/* 阅读设置（第 23 项）：一颗「字」，开三档字号 / 三档行距。
                       只改正文排版，不动任何剧情逻辑；关掉即恢复默认。 */}
                   <div className="relative">
@@ -3647,14 +3747,17 @@ function SagaDetailInner() {
                         )}
                         {/* 战斗卡只跟着触发它的这一段正文，不再全堆到章末（2026-12-05 用户令） */}
                         {battles.filter((b) => b.triggerRound === t.round).map((b) => (
-                          <div key={b.id} className="mt-2.5">
+                          <div key={b.id} className="mt-2.5 scroll-mt-24" data-battle-id={b.id} data-battle-stage={activeBattle?.id === b.id ? "inline" : undefined}>
                             {activeBattle?.id === b.id ? (
                               <BattleStage
                                 inline
                                 sagaId={sagaId}
                                 battle={b}
                                 onClose={() => setActiveBattle(null)}
-                                onFinished={() => { void loadBattles(); }}
+                                onFinished={() => {
+                                  void loadBattles();
+                                  if (sessionId && activeChapter) void resumeChapter(activeChapter);
+                                }}
                               />
                             ) : (
                               <button
@@ -3725,15 +3828,19 @@ function SagaDetailInner() {
                 ) : null}
               </div>
 
-              {/* 旧记录没有触发轮次，不往正文里堆；只在你从「战录」点开时于此处内联展示 */}
-              {activeBattle && activeBattle.triggerRound == null && (
-                <div className="mt-3">
+              {/* 旧记录/跨章战录：触发轮次不属于当前章时，也在末尾提供可回看舞台。
+                  否则在第 2 章点第 1 章的「战录」，状态变了却没有任何可见内容。 */}
+              {activeBattle && !turns.some((t) => t.round === activeBattle.triggerRound) && (
+                <div className="mt-3 scroll-mt-24" data-battle-id={activeBattle.id} data-battle-stage="inline">
                   <BattleStage
                     inline
                     sagaId={sagaId}
                     battle={activeBattle}
                     onClose={() => setActiveBattle(null)}
-                    onFinished={() => { void loadBattles(); }}
+                    onFinished={() => {
+                      void loadBattles();
+                      if (sessionId && activeChapter) void resumeChapter(activeChapter);
+                    }}
                   />
                 </div>
               )}
@@ -3918,16 +4025,16 @@ function SagaDetailInner() {
 
           {/* 体力 / 精神（2026-12-05 用户令）：体力=相对血量，精神=压力与心境；
               两者都作为检定权重。这里只做「一眼能看见」的读数，细账在人物志。 */}
-          <div className="zm-vitals">
+          <div className="zm-vitals" title={saga.myVitals?.injury || "在人物志里填写体力/精神后，这里显示真实读数；未填写时为 —"}>
             <div className="zm-vital">
               <span className="zm-vital-k">体力</span>
-              <span className="zm-vital-bar"><i style={{ width: "82%" }} /></span>
-              <span className="zm-vital-n">82</span>
+              <span className="zm-vital-bar"><i style={{ width: `${saga.myVitals?.hp ?? 0}%` }} /></span>
+              <span className="zm-vital-n">{saga.myVitals?.hp ?? "—"}</span>
             </div>
             <div className="zm-vital">
               <span className="zm-vital-k">精神</span>
-              <span className="zm-vital-bar sp"><i style={{ width: "64%" }} /></span>
-              <span className="zm-vital-n">64</span>
+              <span className="zm-vital-bar sp"><i style={{ width: `${saga.myVitals?.spirit ?? 0}%` }} /></span>
+              <span className="zm-vital-n">{saga.myVitals?.spirit ?? "—"}</span>
             </div>
           </div>
 
@@ -4023,11 +4130,8 @@ function SagaDetailInner() {
             </ul>
           )}
 
-          {/* 底栏：人物志 + 结束本章（2026-12-05 用户令：收束入口放在人物志旁边） */}
+          {/* 底栏只保留章节收束；人物志统一由书脊「人」进入，避免同一功能两个入口。 */}
           <div className="zm-side-ops">
-            <button onClick={() => { setSheetName(saga.playAsName || null); setSheetOpen(true); }} title="我的人物志：状态 / 背包 / 能力">
-              人物志
-            </button>
             {status === "playing" ? (
               <button
                 onClick={() => void endChapter()}
@@ -4059,6 +4163,24 @@ function SagaDetailInner() {
           </div>
           <div className="zm-edge-track"><i style={{ height: `${Math.max(3, Math.min(100, plotProgress))}%` }} /></div>
           <div className="zm-edge-pg">{cnNum(Math.max(1, round))}</div>
+          <div className="zm-edge-group zm-edge-group-private" aria-label="关系与墨灵">
+            <button
+              type="button"
+              className={`zm-edge-btn zm-edge-btn-family${familyOpen ? " on" : ""}`}
+              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(true); }}
+              title="关系 · 家谱、亲密关系、个人关系与儿女"
+              aria-label="打开关系谱册"
+            ><small>关系</small></button>
+            <button
+              type="button"
+              className={`zm-edge-btn zm-edge-btn-spirit${assistantOpen ? " on" : ""}`}
+              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setFamilyOpen(false); setAssistantOpen((v) => !v); }}
+              title="墨灵 · 再点一次关闭"
+              aria-label="打开或关闭墨灵"
+              aria-expanded={assistantOpen}
+            ><small>墨灵</small></button>
+          </div>
+          <div className="zm-edge-sep" aria-hidden="true" />
           <button
             className="zm-edge-btn zm-edge-btn-chat"
             style={{ position: "relative" }}
@@ -4106,7 +4228,7 @@ function SagaDetailInner() {
 
         {/* 世界推演：单独的一扇窗。关掉时，页面上一点世界态都不剩。 */}
         {showPushDrawer && (
-          <>
+          <FloatingLayer>
             <div className="zm-mask" onClick={() => setShowPushDrawer(false)} />
             <div className="zm-drawer right wide">
               <WorldPushPanel
@@ -4118,11 +4240,11 @@ function SagaDetailInner() {
                 onClose={() => setShowPushDrawer(false)}
               />
             </div>
-          </>
+          </FloatingLayer>
         )}
 
         {showRightDrawer && (
-          <>
+          <FloatingLayer>
             <div className="zm-mask" onClick={() => setShowRightDrawer(false)} />
             <div className="zm-drawer right">
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--nv-border-2)] px-4 py-2.5">
@@ -4176,7 +4298,7 @@ function SagaDetailInner() {
                   <p className="flex items-center gap-1.5 font-medium text-[var(--nv-text-primary)]">
                     <Icon name="backpack" size={13} className="text-[var(--nv-creative)]" /> 我的背包
                     <span className="text-[10px] font-normal text-[var(--nv-text-tertiary)]">
-                      {items.filter((i) => !i.owner || i.owner === (saga.playAsName || "主角")).length} 件
+                      {items.filter((i) => isLocalPlayerItem(i, saga.playAsName)).length} 件
                     </span>
                   </p>
                   {/* 「别人的背包去他的角色卡里看」——2026-11-28 用户的定法：
@@ -4208,8 +4330,7 @@ function SagaDetailInner() {
                   /* 这一页只有我的东西（2026-11-28）。owner 空白的也算我的——
                      引擎给玩家入账时有时不写 owner，按「无主即玩家」的老口径接上，
                      否则刚捡的东西会忽然不在背包里。 */
-                  const me = saga.playAsName || "主角";
-                  const visibleItems = items.filter((i) => !i.owner || i.owner === me || i.owner === "主角");                  // 确定性操作：引擎先扣这一件，模型只写后果（不再靠它记不记得打 CI|）
+                  const visibleItems = items.filter((i) => isLocalPlayerItem(i, saga.playAsName));                  // 确定性操作：引擎先扣这一件，模型只写后果（不再靠它记不记得打 CI|）
                   const useItem = (i: GItem, verb: "使用" | "装备") =>
                     act("use_item", `${verb}：${i.name}`, undefined, {
                       worldOp: { kind: "use", item: i.name, owner: i.owner },
@@ -4394,7 +4515,7 @@ function SagaDetailInner() {
                     )}
                     {saga.loreEntries.length > 0 && (
                       <p className="text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">
-                        左抽屉「世界」里有 {saga.loreEntries.length} 条设定，可以逐条改。
+                        左侧书脊「世」里有 {saga.loreEntries.length} 条设定，可以逐条改。
                       </p>
                     )}
                   </div>
@@ -4403,7 +4524,7 @@ function SagaDetailInner() {
             )}
           </div>
             </div>
-          </>
+          </FloatingLayer>
         )}
       </div>
 
@@ -4529,7 +4650,8 @@ function SagaDetailInner() {
               <>
                 <DiceCubes3D rolling d100={0} />
                 <p className="dice-hint">两枚骰子正在骰盘里翻滚……</p>
-                <p className="dice-subhint">十位与个位落定，才揭晓这件事的走向</p>
+                <p className="dice-subhint">点数在投出时已经定下，按停可提前揭晓</p>
+                <button className="dice-stop" onClick={stopDice}>按停骰子</button>
               </>
             ) : dice.result ? (() => {
               const label = dice.result.label;
@@ -4594,7 +4716,18 @@ function SagaDetailInner() {
                   </div>
                 </>
               );
-            })() : null}
+            })() : dice.earlyD100 ? (
+              <>
+                <DiceCubes3D rolling={false} d100={dice.earlyD100} />
+                <p className="dice-hint">两骰已经落定 · {dice.earlyD100 === 100 ? "00 记作 100" : dice.earlyD100}</p>
+                <p className="dice-subhint">
+                  {dice.error ?? "裁决官正在核对这一次的成功率与成败……"}
+                </p>
+                {dice.error ? (
+                  <button className="dice-stop" onClick={retryRoll}>重新裁决</button>
+                ) : null}
+              </>
+            ) : null}
           </div>
         </div>
       )}
@@ -4617,6 +4750,7 @@ function SagaDetailInner() {
         sagaId={sagaId}
         initialWith={socialWith}
         onAct={(t) => { void act("custom", t); }}
+        onOpenFamily={() => { setShowSocial(false); setFamilyOpen(true); }}
         onOpenChat={(who) => { setShowSocial(false); setChatWith(who); setShowChat(true); }}
         onClose={() => { setShowSocial(false); setSocialWith(undefined); }}
       />
@@ -4627,6 +4761,14 @@ function SagaDetailInner() {
         sessionId={sessionId ?? ""}
         sagaId={sagaId}
         onClose={() => setShowVoice(false)}
+      />
+
+      {/* 自定义文风：叙事文风走小说模式同一份配置（模板/层级/工坊/笔记），战斗笔法管攻防 */}
+      <GameStylePanel
+        open={showStyle}
+        sessionId={sessionId ?? ""}
+        projectId={saga?.projectId ?? null}
+        onClose={() => setShowStyle(false)}
       />
 
       <PersonPanel
@@ -4649,7 +4791,7 @@ function SagaDetailInner() {
         onExtChange={setExtSlots}
         sessionId={sessionId}
         onOpenChat={(who) => { setInteractChar(null); setChatWith(who); setShowChat(true); }}
-        onSpar={(who) => { setInteractChar(null); void startBattle(who, { triggerRound: round }); }}
+        onSpar={(who) => { setInteractChar(null); void startBattle(who, { triggerRound: round, sessionId: sessionId || undefined }); }}
         onClose={() => setInteractChar(null)}
       />
 
@@ -4690,7 +4832,49 @@ function SagaDetailInner() {
         }}
         refreshKey={round}
         initialTab={storyTab}
+        pursueDisabled={status !== "playing"}
+        onPursueLine={(line) => {
+          setStoryOpen(false);
+          void act("custom", `我想顺着故事线「${line.title}」推进一步。请从当前地点和在场人物自然接下去，只推进一小步，不直接跳到结局。${line.description ? `这条线目前的情况：${line.description}` : ""}`);
+        }}
+        onDraftAction={(text) => {
+          setCustomInput(text);
+          focusCustomAction();
+          toastInfo("导演建议已填进行动框，可修改后再发送");
+        }}
       />
+      <Modal open={newbornNotice.length > 0} onClose={() => setNewbornNotice([])} bare labelledBy="newborn-title" panelClassName="nv-wb w-full max-w-[480px] p-5">
+        <h2 id="newborn-title" className="nv-wb-title"><Icon name="sparkles" size={17} /> 家中添丁</h2>
+        {newbornNotice.map((child) => (
+          <p key={child.id} className="mt-3 text-[13px] leading-relaxed text-[var(--nv-text-secondary)]">
+            {child.parents.join(" 与 ")}的{child.sex}孩已出生。出生记录已留下，还没有取名入卡；你可以现在取名，也可以稍后再到「自 · 家室」处理。
+          </p>
+        ))}
+        <div className="mt-5 flex justify-end gap-2">
+          <button className="btn-ghost px-4 py-2 text-xs" onClick={() => setNewbornNotice([])}>稍后</button>
+          <button className="btn-primary px-4 py-2 text-xs" onClick={() => { setNewbornNotice([]); setFamilyOpen(true); }}>去取名</button>
+        </div>
+      </Modal>
+
+      <Modal open={familyOpen} onClose={() => setFamilyOpen(false)} bare labelledBy="family-modal-title" panelClassName="nv-wb nv-family-modal w-full max-w-[900px] h-[88vh] flex flex-col overflow-hidden">
+        <div className="nv-wb-head shrink-0">
+          <h2 id="family-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 关系谱册</h2>
+          <button className="nv-wb-x" onClick={() => setFamilyOpen(false)} aria-label="关闭" title="关闭"><Icon name="x" size={15} /></button>
+        </div>
+        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <FamilyPanel
+            sagaId={sagaId}
+            wide
+            disabled={status !== "playing"}
+            onChanged={() => void load()}
+            onOpenCharacter={(name) => { setFamilyOpen(false); openSomeone(name); }}
+            onOpenChat={(name) => { setFamilyOpen(false); setChatWith(name); setShowChat(true); }}
+            onOpenSocial={(name) => { setFamilyOpen(false); setSocialWith(name || undefined); setShowSocial(true); }}
+            onAct={(text) => { setFamilyOpen(false); return act("custom", text); }}
+          />
+        </div>
+      </Modal>
+
       <WorldWorkbench
         sagaId={sagaId}
         open={worldOpen}
@@ -4755,8 +4939,8 @@ function SagaDetailInner() {
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">
                 <p className="text-xs font-medium text-[var(--nv-text-primary)]">面板速览</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：章节切换（章号）、此身所在、情节进度、遇到的人与势力。点「目」开全目录。</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口五格</span>：<b>传音</b> 找人说事（要先互加传音）· <b>语气</b> 提示词中心：给所有对话定调子 · <b>互动</b> 身边的人与走动 · <b>世情</b> 世界推演（谁在做什么，可看可不看）· <b>行装</b> 身上的东西（可一键「使用/装备」当成行动）。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：「目」只管章节；「事」看进度与行动记录；「人」打开角色卡；「伏」记伏笔；「线」打开故事线；「世」改世界设定。左下角「在此」统一打开处境、行动牌、自由目标与家室；右侧「墨灵」是唯一的管家入口，再点一次可关闭。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：上方 <b>家室</b> 打开道侣、儿女与成长时间线，<b>墨灵</b> 管理角色卡、世界卡与背包；中间 <b>传音</b> 找人说事（要先互加传音）、<b>互动</b> 身边的人与走动；下方 <b>语气</b> 给对话定调子、<b>世情</b> 看世界自行推演、<b>行装</b> 使用或装备身上的东西。</p>
                 <p className="text-xs">正文里带下划线的词都能点：<span className="text-[#9B3A2C]">朱红实线=人</span>、<span className="text-[#35506B]">黛蓝虚线=地点</span>、<span className="text-[#7F6126]">赭色点线=物品</span>、<span className="text-[#2F5D50]">墨绿波浪=势力</span>、灰=设定。</p>
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">

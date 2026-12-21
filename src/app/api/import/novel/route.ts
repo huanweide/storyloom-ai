@@ -17,11 +17,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { jsonError } from "@/lib/api-error";
 import { badRequest } from "@/lib/validators";
-import { parseToNovel } from "@/lib/import/parsers";
-import { checkHealth } from "@/lib/import/types";
+import { parseToNovel, splitChapters } from "@/lib/import/parsers";
+import { checkHealth, countWords } from "@/lib/import/types";
 import { commitImport } from "@/lib/import/commit";
 import { normalizeProse } from "@/lib/import/normalize-prose";
-import { extractAssets, summarizeAssets, type ExtractedAssets } from "@/lib/import/extract-assets";
+import { summarizeAssets, type ExtractedAssets } from "@/lib/import/extract-assets";
+import { extractAndSeedAssets } from "@/lib/import/seed-run";
 import { seedAssets } from "@/lib/import/seed-assets";
 
 export const maxDuration = 300;
@@ -32,7 +33,7 @@ const MAX_FILE = 50 * 1024 * 1024;
 export async function POST(request: Request) {
   try {
     const form = await request.formData();
-    const file = form.get("file");
+    const file = form.get("file") instanceof File ? (form.get("file") as File) : null;
     const projectId = String(form.get("projectId") ?? "");
     const mode = String(form.get("mode") ?? "preview");
     const encodingHint = form.get("encoding") ? String(form.get("encoding")) : undefined;
@@ -42,29 +43,58 @@ export async function POST(request: Request) {
     const wantExtract = mode === "commit" && extractFlag === "1";
     // 智能排版（默认开）：硬换行重接 + 段首缩进统一 + 空白折叠，纯本地零 LLM
     const wantNormalize = String(form.get("normalize") ?? "1") !== "0";
+    /**
+     * 粘贴文本入口（2026-12-12 用户令：导入模式第四种「识别章节 · 逐章放入」）。
+     *
+     * 原来这个接口只吃 File——写作区与游戏页的导入对话框是「粘贴文本」，
+     * 于是它们只能走 /api/import/parse（抽卡、不产章节），
+     * 「按章顺序整本导进去」这条现成的能力永远接不上。
+     * 现在 text 优先于 file，两条走同一个切章器、同一段落库、同一套幂等指纹。
+     */
+    const pasted = typeof form.get("text") === "string" ? String(form.get("text")) : "";
+    const hasPastedText = pasted.trim().length > 0;
+    const titleHint = String(form.get("title") ?? "").trim();
+    /**
+     * 只落这几章（逗号分隔的章节序号）。不传＝整本。
+     * 预览页允许作者移除不要的章节，后端必须尊重这个选择，否则
+     * 「我删了 300 章附录它还是全写进来了」。
+     */
+    const indexHint = String(form.get("chapters") ?? "").trim();
+    const chapterIndices = indexHint
+      ? indexHint
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isFinite(n))
+      : undefined;
 
     if (!projectId) return badRequest("缺少 projectId", "projectId");
 
-    if (!(file instanceof File)) {
-      return badRequest("请选择要导入的小说文件（支持 txt / markdown / epub / docx）", "file");
+    if (!hasPastedText && !(file instanceof File)) {
+      return badRequest("请选择要导入的小说文件，或直接粘贴正文（支持 txt / markdown / epub / docx）", "file");
     }
-    if (file.size === 0) return badRequest("文件是空的", "file");
-    if (file.size > MAX_FILE) {
+    if (file instanceof File && file.size === 0) return badRequest("文件是空的", "file");
+    if (file instanceof File && file.size > MAX_FILE) {
       return badRequest(
         `文件过大（${(file.size / 1024 / 1024).toFixed(1)}MB），单本导入上限 50MB`,
         "file",
       );
     }
 
-    const buf = Buffer.from(await file.arrayBuffer());
-    const fileName = file.name || "未命名";
+    const buf = file ? Buffer.from(await file.arrayBuffer()) : null;
+    const fileName = file?.name || (titleHint || "粘贴文本") + ".txt";
 
-    const novel = await parseToNovel(buf, {
-      fileName,
-      encoding: encodingHint,
-      chapterRegex: regexHint,
-      format: undefined,
-    });
+    const novel = buf
+      ? await parseToNovel(buf, {
+          fileName,
+          encoding: encodingHint,
+          chapterRegex: regexHint,
+          format: undefined,
+        })
+      : (() => {
+          const n = splitChapters(pasted, { chapterRegex: regexHint });
+          if (!n.title) n.title = titleHint || "粘贴文本";
+          return n;
+        })();
 
     if (novel.chapters.length === 0) {
       return NextResponse.json(
@@ -80,8 +110,6 @@ export async function POST(request: Request) {
       );
     }
 
-    const health = checkHealth(novel);
-
     // ─── 智能排版：切章后、落库/预览前统一规范化 ───
     let normalizeStats: { rejoinedLines: number; collapsedBlanks: number } | null = null;
     if (wantNormalize) {
@@ -91,12 +119,23 @@ export async function POST(request: Request) {
         if (!ch.content) continue;
         const r = normalizeProse(ch.content);
         ch.content = r.text;
-        ch.wordCount = r.text.length;
+        // 与 checkHealth / 落库同一口径：只算汉字与拉丁词，不把标点空白算成字
+        ch.wordCount = countWords(r.text);
         rejoined += r.rejoinedLines;
         collapsed += r.collapsedBlanks;
       }
       normalizeStats = { rejoinedLines: rejoined, collapsedBlanks: collapsed };
     }
+
+    /**
+     * 健康度必须**在排版之后**算（2026-12-12 修）。
+     *
+     * 原来它排在统计排版之前：normalizeProse 会重接硬换行、折叠空行，
+     * 每章字数随之变化，而 health 还是旧值——预览里就出现
+     * 「5 章 ×37 字，总字数 125」这种自相矛盾的数字（用户直接说"解析全是错的"）。
+     * 章数与字数是导入页唯一的量化凭据，对不上就等于整个预览不可信。
+     */
+    const health = checkHealth(novel);
 
     // ─── preview：只报告，不写库 ───
     if (mode !== "commit") {
@@ -120,12 +159,14 @@ export async function POST(request: Request) {
                 : "chapter",
         })),
         truncated: novel.chapters.length > 100,
+        // 全书章数：预览只回前 100 章，前端要靠这个数字告诉作者「库里会是几章」
+        totalChapters: novel.chapters.length,
         warnings: novel.warnings,
       });
     }
 
     // ─── commit：落库 ───
-    const result = await commitImport({ projectId, novel, fileName });
+    const result = await commitImport({ projectId, novel, fileName, chapterIndices });
     if (!result.ok) {
       return NextResponse.json(
         { ok: false, error: result.message, health: result.health },
@@ -142,13 +183,13 @@ export async function POST(request: Request) {
 
     if (wantExtract) {
       try {
-        const extracted = extractAssets(novel.chapters);
-        extractPreview = summarizeAssets(extracted);
-        assets = await seedAssets({
+        // 口径统一在 extractAndSeedAssets（短篇门槛、正文必传都在那一条路上）
+        const run = await extractAndSeedAssets(novel.chapters, {
           projectId,
-          assets: extracted,
           importSourceKey: result.sourceKey ?? null,
         });
+        extractPreview = run.preview;
+        assets = run.seeded;
       } catch (err) {
         extractWarnings.push(
           `前史资产提炼失败（正文已正常导入，不影响使用）：${err instanceof Error ? err.message : String(err)}`,

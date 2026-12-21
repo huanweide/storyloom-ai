@@ -18,6 +18,8 @@ import { NovelImportLauncher } from "@/components/import/NovelImportLauncher";
 import { Modal } from "@/components/ui/Modal";
 import { ImportDialog } from "@/components/workspace/ImportDialog";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { HomeHero } from "@/components/home/home-hero";
+import { LoomTerminal } from "@/components/home/loom-terminal";
 
 // ─── 类型 ────────────────────────────────────────────────────
 // ProjectSummary 统一从 @/lib/projects-service 导入（服务端取数与客户端共用同一份形状定义）。
@@ -111,11 +113,6 @@ function TypeIn({
   );
 }
 
-/**
- * Hero 右侧的「世界样本卡」（2026-12-05 用户令：
- * 空白处放一块契合的 UI，文字与图案渐进出现；整卡是最近世界的快捷入口）。
- * 有存档就用真实书名 / 章节 / 世界线数；没有就摆一份示例，不显示空状态。
- */
 function WorldSampleCard({
   pulse,
   href,
@@ -182,8 +179,26 @@ function WorldSampleCard({
   );
 }
 
+/** 相对时间：首页那张"最近在写"的卡只报一句人话，不摆时间戳 */
+function relativeFromNow(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diff)) return "刚刚";
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "刚刚";
+  if (min < 60) return `${min} 分钟前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} 小时前`;
+  const day = Math.floor(hr / 24);
+  if (day < 30) return `${day} 天前`;
+  return `${Math.floor(day / 30)} 个月前`;
+}
+
 export default function HomeDashboard({ initialProjects }: { initialProjects?: ProjectSummary[] }) {
   const [hasUpdate, setHasUpdate] = useState(false);
+  // 相对时间依赖 Date.now()：SSR 与 hydration 跨过分钟边界时文本会不一致（React #418）。
+  // 首帧一律给"刚刚"，挂载后再换成真实相对时间。
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
 
   // v3.1.135 零门槛引导：检测 AI 是否已配置。未配置时在 Hero 区引导访客先去
   // 「去 AI 味检测」（纯本地规则引擎，不需要 Key / 不联网 / 不上传）拿到一次真实体验，
@@ -437,154 +452,26 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
         </div>
       </header>
 
-      {/* ── Hero：一个世界，两道门 ──
-          以前这里是「构建你的小说宇宙」+ 三个小说 CTA，游戏模式要往下滚 600px 才见到一张等价小卡，
-          没进来的人根本发现不了还有第二种玩法（用户原话：别人都没进来，就完全发现不了）。
-          现在第一屏就是岔路口：左门是作者的活（重结构、可回头改），右门是玩家的活（重此刻、立刻能动手），
-          两门材质也不同——游戏门直接套纸本朱墨皮肤，免得进去之后突然变脸。 */}
-      <section aria-label="欢迎" className="relative z-10 overflow-hidden border-b border-[var(--nv-border-2)] bg-gradient-to-b from-[var(--nv-surface-1)] to-transparent">
-        <div className="relative mx-auto max-w-[1600px] px-8 py-16 md:py-24">
-          {/* 两栏（2026-12-05 用户令「空白处放一块契合的 UI」：
-              左是声明，右是世界样本卡；窄屏回落单列，卡排在门后）。 */}
-          <div className="grid items-start gap-12 lg:grid-cols-[minmax(0,1fr)_392px] lg:gap-16">
-          <div className="min-w-0">
-          <div className="nf-hero-rise inline-flex items-center gap-2 mb-7 px-4 py-1.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] text-[13px] text-[var(--nv-text-tertiary)]" style={{ animationDelay: "0ms" }}>
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--nv-accent)] glow-dot" /> AI 驱动的世界构建引擎
-          </div>
-          {/* 标题逐字落下（2026-12-05 用户令「刷新之后文字会一点点落下」）：
-              一个字一枚 span，像说书人把这句话一个字一个字放到纸上。 */}
-          <h2 aria-label="先造一个世界，再决定写成书，还是走进去。" className="nf-hero-title max-w-5xl text-5xl md:text-7xl font-bold tracking-tight text-foreground leading-[1.26]">
-            <TypeIn text="先造一个世界，" delay={180} step={28} />
-            <br className="hidden md:block" />
-            <TypeIn text="再决定" delay={520} step={28} />
-            <TypeIn text="写成书" delay={660} step={28} className="text-gradient" />
-            <TypeIn text="，" delay={760} step={28} />
-            <br className="hidden md:block" />
-            <TypeIn text="还是" delay={860} step={28} />
-            <TypeIn text="走进去。" delay={960} step={28} className="text-gradient" />
-          </h2>
-          <p
-            className="nf-hero-rise nf-hero-sub mt-8 max-w-3xl text-[21px] leading-[1.95] md:text-[23px]"
-            style={{ animationDelay: "240ms", fontFamily: "var(--zm-song, serif)" }}
-          >
-            <TypeIn
-              text="同一份人物、势力与力量体系。"
-              delay={520}
-              step={15}
-            />
-            <br className="hidden md:block" />
-            <TypeIn
-              text="写成书，是章纲与正文；走进去，是第一人称的后果。"
-              delay={760}
-              step={13}
-            />
-          </p>
-
-          <div className="nf-hero-rise mt-7 grid gap-4 md:grid-cols-2" style={{ animationDelay: "360ms" }}>
-            {/* 左门 · 写成一本书：作者站在世界外面，管结构 */}
-            <Link
-              href="/explore"
-              className="group flex flex-col rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-7 transition-all hover:border-[var(--nv-primary)]/50 hover:bg-[var(--nv-surface-2)]"
-            >
-              <span className="flex items-center gap-2.5">
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--nv-primary)]/12 text-[var(--nv-primary)]">
-                  <Icon name="book" size={21} />
-                </span>
-                <span className="text-xl font-semibold text-[var(--nv-text-primary)]">写成一本书</span>
-                <span className="ml-auto font-mono text-[11px] tracking-[0.14em] text-[var(--nv-text-muted)]">01 · 小说模式</span>
-              </span>
-              <span className="mt-4 block text-[15px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                世界观、主角、冲突、势力、地图——先聊透，再动笔。
-              </span>
-              {/* 目录式清单：作者关心的是结构，所以这里摆的是流程，不是场景 */}
-              <span className="mt-4 block flex-1 space-y-2 border-l border-[var(--nv-border-2)] pl-4 text-sm leading-relaxed text-[var(--nv-text-secondary)]">
-                <span className="block">章纲 · 先立结构</span>
-                <span className="block">正文 · 逐章推进</span>
-                <span className="block">成稿 · 审查后导出 EPUB / DOCX</span>
-              </span>
-              <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--nv-primary)]">
-                开始写 <Icon name="arrowRight" size={13} className="transition-[translate] group-hover:translate-x-0.5" />
-              </span>
-            </Link>
-
-            {/* 右门 · 走进一个世界：玩家站在世界里面，管此刻。
-                背景跟主题变量（2026-12-02 修复：曾写死 纸色底，
-                深色主题下这块是一张突兀的白补丁，浅字落在上面几乎看不见） */}
-            <div className="nf-hover-lift rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] hover:border-[var(--nv-creative)]/50">
-              <Link href="/gamesaga" className="group flex h-full flex-col p-7">
-                <span className="flex items-center gap-2.5">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--nv-creative)]/15 text-[var(--nv-creative)]">
-                    <Icon name="gamepad" size={21} />
-                  </span>
-                  <span className="text-xl font-semibold text-[var(--nv-text-primary)]">走进一个世界</span>
-                  <span className="ml-auto font-mono text-[11px] tracking-[0.14em] text-[var(--nv-text-muted)]">02 · 游戏模式</span>
-                </span>
-                {/* 一句第一人称的话比任何说明都快：一眼看出这不是写作工具 */}
-                <span
-                  className="mt-4 block border-l-2 border-[var(--nv-creative)]/45 pl-4 text-base leading-relaxed text-[var(--nv-text-secondary)]"
-                  style={{ fontFamily: "var(--zm-kai)" }}
-                >
-                  {sagaPulse
-                    ? `你上次停在《${sagaPulse.title}》${sagaPulse.chapter > 0 ? `第 ${sagaPulse.chapter} 章` : "还没开场"}${sagaPulse.playAs ? `，你扮演${sagaPulse.playAs}` : ""}。`
-                    : "「你站在乱葬岗旁，药铺的灯还亮着——掌柜的把账本推过来，等你写下名字。」"}
-                </span>
-                <span className="mt-4 block flex-1 text-[15px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                  {sagaPulse
-                    ? `${sagaPulse.count} 条世界线在等你；也可以新开一个世界。`
-                    : "先把规则、势力、你扮演谁聊清楚，再进去。"}
-                </span>
-                <span className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--nv-creative)]">
-                  {sagaPulse ? "接着玩" : "现在就进去"}
-                  <Icon name="arrowRight" size={13} className="transition-[translate] group-hover:translate-x-0.5" />
-                </span>
-              </Link>
-            </div>
-          </div>
-
-          {/* 次级入口：有稿子的人、想学结构的人——都归到小说这一边，不占门的位子 */}
-          <div className="nf-hero-rise mt-5 flex flex-wrap items-center gap-x-5 gap-y-2.5 text-sm text-[var(--nv-text-tertiary)]" style={{ animationDelay: "440ms" }}>
-            <span>有旧稿？</span>
-            <button
-              onClick={() => setNovelImportOpen(true)}
-              className="inline-flex items-center gap-1 font-medium text-[var(--nv-accent)] hover:underline"
-            >
-              <Icon name="upload" size={12} /> 导入续写
-            </button>
-            <span className="text-[var(--nv-text-muted)]" aria-hidden="true">·</span>
-            <Link href="/dissect" className="inline-flex items-center gap-1 font-medium text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]">
-              <Icon name="book" size={12} /> 拆书看结构
-            </Link>
-          </div>
-
-          {/* v3.1.135 零门槛试用引导：仅在 AI 未配置时出现，命中流失风险最高的访客 */}
-          {llmReady === false && (
-            <Link
-              href="/detector"
-              className="nf-hero-rise mt-8 flex flex-col gap-3 rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] p-4 transition-colors hover:border-[var(--nv-accent)] sm:flex-row sm:items-center sm:gap-4"
-              style={{ animationDelay: "480ms" }}
-            >
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--nv-accent-soft)] text-[var(--nv-accent)]">
-                <Icon name="shield" size={17} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-[var(--nv-text-primary)]">
-                  还没配 AI Key？先试这个 —— 完全不需要 Key
-                </span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-[var(--nv-text-tertiary)]">
-                  粘贴一段文字，30 秒看出它有多像 AI 写的。纯本地规则引擎：不联网、不上传、零成本。
-                </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--nv-accent)]">
-                立即试用 <Icon name="arrowRight" size={13} />
-              </span>
-            </Link>
-          )}
-          </div>
-
-          <WorldSampleCard pulse={sagaPulse} href={sagaShelf[0] ? `/gamesaga/${sagaShelf[0].id}` : "/gamesaga"} />
-          </div>
-        </div>
-      </section>
+            {/* 单一 Hero：结构、动效、位置不随主题变化，主题只换令牌 */}
+      <HomeHero
+        recent={
+          initialProjects && initialProjects.length > 0
+            ? (() => {
+                const latest = [...initialProjects].sort(
+                  (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+                )[0];
+                return {
+                  title: latest.name,
+                  chapters: latest._count.storyNodes,
+                  characters: latest._count.characters,
+                  lore: latest._count.lorebookEntries,
+                  updatedLabel: mounted ? relativeFromNow(latest.updatedAt) : "刚刚",
+                  href: `/workspace/${latest.id}`,
+                };
+              })()
+            : undefined
+        }
+      />
 
       {/* 模式选择已经并进 Hero 的两道门——同一页摆两处选模式，等于让人选两遍。 */}
 
@@ -730,29 +617,34 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
                 ))}
               </div>
             ) : (
-              /* 游戏页签：卡片风格与小说书架一致（不用 observer 动画——切页签直接可见，不再有空格子） */
-              <div className="nf-bookshelf grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {sagaShelf.map((g) => (
-                  <Link
-                    key={g.id}
-                    href={`/gamesaga/${g.id}`}
-                    className="nf-hover-lift group flex flex-col rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] p-5"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Icon name="gamepad" size={14} className="shrink-0 text-[var(--nv-creative)]" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--nv-text-primary)]">{g.title}</span>
-                      <span className="font-mono text-[10px] text-[var(--nv-text-muted)]">{g.chapterCount || 0} 章</span>
-                    </span>
-                    <span className="mt-2 text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                      {g.playAsName ? `你扮演${g.playAsName}` : "还没落角色"} · 点开接着玩
-                    </span>
-                  </Link>
-                ))}
-                {sagaShelf.length === 0 && (
-                  <div className="col-span-full rounded-2xl border border-dashed border-[var(--nv-border-2)] p-10 text-center text-xs text-[var(--nv-text-muted)]">
-                    还没有游戏世界——从探讨模式聊完设定点「以这本书开一局」，或在游戏门一句话开局
-                  </div>
-                )}
+              /* 游戏页签：与小说书架同一套「立着的书」外观（同一份 3D 规则） */
+              <div className="nf-bookshelf">
+                <div className="nf-shelf-row">
+                  {sagaShelf.map((g) => (
+                    <Link
+                      key={g.id}
+                      href={`/gamesaga/${g.id}`}
+                      style={{ "--spine": spineColor(g.title) } as React.CSSProperties}
+                      className="nf-book3d group flex min-h-[104px] flex-col justify-between rounded-2xl border border-[var(--nv-border-2)] p-5 pl-8"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon name="gamepad" size={14} className="shrink-0 text-[var(--nv-creative)]" />
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--nv-text-primary)]">{g.title}</span>
+                      </span>
+                      <span className="mt-2 flex items-end justify-between gap-2">
+                        <span className="min-w-0 truncate text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
+                          {g.playAsName ? `你扮演${g.playAsName}` : "还没落角色"} · 点开接着玩
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px] text-[var(--nv-text-muted)]">{g.chapterCount || 0} 章</span>
+                      </span>
+                    </Link>
+                  ))}
+                  {sagaShelf.length === 0 && (
+                    <div className="col-span-full rounded-2xl border border-dashed border-[var(--nv-border-2)] p-10 text-center text-xs text-[var(--nv-text-muted)]">
+                      还没有游戏世界——从探讨模式聊完设定点「以这本书开一局」，或在游戏门一句话开局
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </>
@@ -859,7 +751,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
       {/* 右下角署名：GitHub + 作者 */}
       <footer className="fixed bottom-3 right-4 z-20 text-[11px] text-[var(--nv-text-muted)]">
         <a
-          href="https://github.com/huanweide/novel-smith"
+          href="https://github.com/huanweide/storyloom-ai"
           target="_blank"
           rel="noreferrer"
           className="hover:text-[var(--nv-text-primary)] transition-colors"
@@ -1055,7 +947,8 @@ function ProjectCard({ project, onDelete, deletingId, onRenamed, index = 0 }: { 
     const timer = window.setInterval(update, 60000);
     return () => window.clearInterval(timer);
   }, [project.updatedAt]);
-  const spine = genreColor(project.genre);
+  // 没有题材就用名字哈希：否则一屏作品全同色，书架看着像色块阵列
+  const spine = project.genre && project.genre.length > 0 ? genreColor(project.genre) : spineColor(project.name);
   // 虚空特效位置随作品变化（每本书的悬浮"虚空"不同）
   const vx = 18 + (index * 37) % 64;
   const vy = 14 + (index * 53) % 70;
@@ -1095,7 +988,7 @@ function ProjectCard({ project, onDelete, deletingId, onRenamed, index = 0 }: { 
 
   return (
     <div
-      className="group nf-book3d rounded-2xl p-5 flex flex-col overflow-hidden"
+      className="group nf-book3d flex flex-col overflow-hidden rounded-2xl p-5 pl-8"
       style={{ "--spine": spine, "--vx": `${vx}%`, "--vy": `${vy}%` } as React.CSSProperties}
     >
       <span className="nf-void" aria-hidden="true" />
@@ -1363,4 +1256,26 @@ function genreColor(genre: string[]): string {
     }
   }
   return "oklch(0.62 0.19 270)";
+}
+
+/**
+ * 按名字取书脊色（2026-12-12）。
+ *
+ * 游戏本没有 genre 字段，`genreColor([])` 会一律返回同一个紫 —— 一屏游戏本
+ * 全是同色的书，等于没有书架。这里用名字哈希取固定五色：
+ * 同一本书永远同色（刷新不变），不同的书自然分开。
+ * 题材优先的 `genreColor` 仍是小说侧的首选，冲突时它胜出。
+ */
+const SPINE_PALETTE = [
+  "oklch(0.66 0.13 235)",
+  "oklch(0.68 0.14 32)",
+  "oklch(0.70 0.11 152)",
+  "oklch(0.68 0.13 300)",
+  "oklch(0.72 0.11 82)",
+];
+function spineColor(name: string): string {
+  let h = 0;
+  const s = String(name || "");
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return SPINE_PALETTE[Math.abs(h) % SPINE_PALETTE.length];
 }

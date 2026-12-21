@@ -16,13 +16,15 @@
  */
 
 import type { CausalitySeed, CausalityType, DeclaredFact, PlayerGoal } from "./types";
+import type { FamilyLedger } from "./narrative/types";
 import { CAUSALITY_TYPES } from "./causality-ledger";
+import { isGameStyleEmpty, normalizeGameStyle } from "./style-channels";
 import { normalizeClock, type WorldClock } from "./world-clock";
 import { normalizeAssets, type PlaceAsset } from "./world-places";
 import { normalizePlaces, type PlaceState } from "./place-ledger";
 import { normalizeWorldEvents, type WorldEvent } from "./world-events";
 import { EMPTY_SIM, type WorldSimState } from "./world-sim";
-import { normalizeThreads, type RemoteThread } from "./world-inbox";
+import { normalizeThreads, normalizePendingInbound, type RemoteThread, type PendingInboundMsg } from "./world-inbox";
 import {
   normalizeBudget, type AgentBudget, type NpcAgenda, AGENDA_KINDS,
 } from "./world-agents";
@@ -36,6 +38,10 @@ import { normalizeNpcEvents, type NpcEvent } from "./world-memory";
 import { normalizePromises, type ChatPromise } from "./world-promise";
 import { normalizeHeard, type HeardEntry } from "./world-heard";
 import { normalizeMoods, type MoodState } from "./chat-delta";
+import type { UndercurrentIntent } from "./world-chat-recall";
+import { normalizeOffers, type PendingOffer } from "./world-offer";
+import { normalizeRumors, type ItemRumor } from "./world-rumor";
+import { normalizeInteractScenes, type InteractScene } from "./world-interact";
 
 /**
  * 扩展态（与 schema.prisma 里 GameSession.extensions 的注释一一对应）
@@ -75,7 +81,7 @@ export interface GameExtensions {
    * 没有它的话，删掉 gameState 只能回滚正文与背包，时钟/地点却停在未来——
    * 玩家撤回一轮，书口还显示「第三日 · 暮」，就是记忆里挂账的那条假撤销。
    */
-  worldHistory?: Record<string, { clock?: WorldClock; places?: PlaceState }>;
+  worldHistory?: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger }>;
   /**
    * 世界事件簿：推演出来、**已经成真**的世界事实（notable 及以上）。
    * 2026-11-17 用户定调：推演的不是预言。宗门被屠光了，玩家走到那儿，正文必须知道。
@@ -139,6 +145,15 @@ export interface GameExtensions {
    */
   voicePrompt?: string;
   /**
+   * 攻防文风（2026-12-11）：四条通道各一段自定义笔法。
+   *
+   * 与 voicePrompt 的分工：voicePrompt 管「怎么说话」，这里管「怎么描写」——
+   * 战斗推演走的是独立链路（/api/game/battle），voicePrompt 到不了那里，
+   * 所以攻/防两段必须单独存、单独注入，否则界面上设了等于没设。
+   * 形状：{ narrative?: string; attack?: string; defense?: string; dialogue?: string }
+   */
+  gameStyle?: Record<string, string>;
+  /**
    * NPC 经历流（2026-11-23）：他经历过什么、谁对谁做了什么、谁知道。
    *
    * 与 chatMemos 的分工（别混）：
@@ -177,6 +192,18 @@ export interface GameExtensions {
    * 上限 30 条，一章的量级够用；跨章不继承（章纲已经把它记住了）。
    */
   overflow?: OverflowChange[];
+  /** 第 2 期：世界暗流意图账（仅进主回合参考，老存档无此键） */
+  undercurrents?: UndercurrentIntent[];
+  /** 第 5 期：赠送意图账（绝不直接改背包，正文交付后才置 fulfilled） */
+  offers?: PendingOffer[];
+  /** 第 6 期：物品传闻账（whisper -> established） */
+  itemRumors?: ItemRumor[];
+  /** 第 6 期：本章已升格传闻计数（安全阀 cap 2，跨章清零） */
+  rumorPromotedChapter?: number;
+  /** 懒生成待读主动消息队列（亮红点，点开才由 LLM 现写人话） */
+  pendingInbound?: PendingInboundMsg[];
+  /** LLM 推演互动场次（2026-12-08） */
+  interactScenes?: InteractScene[];
 }
 
 /** 装不进表的一条变更。只留读回提示词要用的四样，不带证据（章纲按摘要说话） */
@@ -199,6 +226,8 @@ export const EXT_CAPS = {
   agendas: 24,
   /** 表外变更上限：一章攒下来的量级，再多说明抽取在乱写 */
   overflow: 30,
+  offers: 12,
+  itemRumors: 12,
 } as const;
 
 export const EMPTY_EXTENSIONS: GameExtensions = {
@@ -359,8 +388,36 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const v = toStr((obj as any).voicePrompt, 1200);
     if (v) out.voicePrompt = v;
   }
+  if (Object.prototype.hasOwnProperty.call(obj, "gameStyle")) {
+    const gs = normalizeGameStyle((obj as any).gameStyle);
+    if (!isGameStyleEmpty(gs)) out.gameStyle = gs as Record<string, string>;
+  }
   if (Object.prototype.hasOwnProperty.call(obj, "overflow")) {
     out.overflow = normalizeOverflow((obj as any).overflow);
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "undercurrents")) {
+    const uc = normalizeUndercurrents((obj as any).undercurrents);
+    if (uc.length) out.undercurrents = uc;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "offers")) {
+    const ofrs = normalizeOffers((obj as any).offers);
+    if (ofrs.length) out.offers = ofrs;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "itemRumors")) {
+    const rms = normalizeRumors((obj as any).itemRumors);
+    if (rms.length) out.itemRumors = rms;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "rumorPromotedChapter")) {
+    const n = toInt((obj as any).rumorPromotedChapter, 0);
+    if (n > 0) out.rumorPromotedChapter = Math.min(20, n);
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "pendingInbound")) {
+    const inb = normalizePendingInbound((obj as any).pendingInbound);
+    if (inb.length) out.pendingInbound = inb;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "interactScenes")) {
+    const scenes = normalizeInteractScenes((obj as any).interactScenes);
+    if (scenes.length) out.interactScenes = scenes;
   }
   return out;
 }
@@ -369,6 +426,29 @@ export function parseExtensions(raw: unknown): GameExtensions {
  * 表外变更容错：缺字段的丢掉，不去补默认值。
  * 四条字段全空的条目本来就没有信息，留着只会让章纲读到一句空白。
  */
+function normalizeUndercurrents(raw: unknown): UndercurrentIntent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: UndercurrentIntent[] = [];
+  for (const x of raw.slice(-12)) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) continue;
+    const o = x as Record<string, unknown>;
+    const actor = toStr(o.actor, 30);
+    const target = toStr(o.target, 30);
+    const note = toStr(o.note, 100);
+    if (!actor || !note) continue;
+    const kind = o.kind === "hostile" || o.kind === "travel" || o.kind === "inquire" ? o.kind : "hostile";
+    out.push({
+      actor,
+      target,
+      kind,
+      note,
+      round: toInt(o.round, 0),
+      ...(o.staged === true ? { staged: true } : {}),
+    });
+  }
+  return out;
+}
+
 function normalizeOverflow(raw: unknown): OverflowChange[] {
   if (!Array.isArray(raw)) return [];
   const out: OverflowChange[] = [];
@@ -487,15 +567,16 @@ function normalizeSim(raw: unknown): WorldSimState {
   return { tick: Math.max(0, toInt(o.tick, 0)), factions, consequences, relations };
 }
 
-function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldClock; places?: PlaceState }> {
+function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger }> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, { clock?: WorldClock; places?: PlaceState }> = {};
+  const out: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger }> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(-200)) {
     if (!/^\d{1,5}$/.test(k) || !v || typeof v !== "object" || Array.isArray(v)) continue;
     const o = v as Record<string, unknown>;
     out[k] = {
       ...(o.clock !== undefined ? { clock: normalizeClock(o.clock) } : {}),
       ...(o.places !== undefined ? { places: normalizePlaces(o.places) } : {}),
+      ...(o.family !== undefined ? { family: o.family as FamilyLedger } : {}),
     };
   }
   return out;
@@ -554,8 +635,28 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.drives) out.drives = normalizeDrives(ext.drives);
   if (ext.socialLog) out.socialLog = normalizeSocialLog(ext.socialLog);
   if (ext.overflow) out.overflow = normalizeOverflow(ext.overflow);
+  if (Array.isArray(ext.undercurrents) && ext.undercurrents.length) {
+    out.undercurrents = ext.undercurrents.slice(-12);
+  }
+  if (Array.isArray(ext.offers) && ext.offers.length) {
+    out.offers = normalizeOffers(ext.offers);
+  }
+  if (Array.isArray(ext.itemRumors) && ext.itemRumors.length) {
+    out.itemRumors = normalizeRumors(ext.itemRumors);
+  }
+  if (typeof ext.rumorPromotedChapter === "number" && ext.rumorPromotedChapter > 0) {
+    out.rumorPromotedChapter = Math.min(20, Math.trunc(ext.rumorPromotedChapter));
+  }
+  if (Array.isArray(ext.pendingInbound) && ext.pendingInbound.length) {
+    out.pendingInbound = normalizePendingInbound(ext.pendingInbound);
+  }
+  if (Array.isArray(ext.interactScenes) && ext.interactScenes.length) {
+    out.interactScenes = normalizeInteractScenes(ext.interactScenes);
+  }
   const vp = toStr(ext.voicePrompt, 1200);
   if (vp) out.voicePrompt = vp;
+  const gs = normalizeGameStyle(ext.gameStyle);
+  if (!isGameStyleEmpty(gs)) out.gameStyle = gs as Record<string, string>;
   return out;
 }
 
@@ -591,8 +692,9 @@ export function mergeExtensions(latestRaw: unknown, patch: Partial<GameExtension
  * 说话方式」全存在 GameSession.extensions 里——换章就清零。玩家上一章跟老黄出生入死，
  * 下一章他像刚认识你；说好的话不算数；加过的传音也没了。
  *
- * 这里只搬「属于人、属于关系」的那部分；**不搬**地点账 / 世界推演态 / 本章因果种子
- * （那些是章节内的事，跨章搬会把上一章的位置和局势带歪）。
+ * 这里搬「属于人、属于关系」的部分、玩家目标/既定事实，以及时钟 / 地点等连续世界事实；
+ * **不搬**世界推演态 / 本章因果种子 / 按回合的 worldHistory（那些是章节内的事）。
+ * 因果种子走 GameSaga 总账继承，不能在这里再复制一份，否则下一章会重复注入。
  * 只从上一个会话读一次，之后两边各走各的。
  */
 export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions> {
@@ -610,10 +712,24 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     threads: tail(ext.threads, 20),
     // 传音关系是"人"的资产，不是本章的：不加回去，下一章连话都递不出去
     links: ext.links || [],
+    // 玩家亲自立下的目标与世界事实属于「这个人、这本书」，不是本章临时状态。
+    // 旧版漏带，导致换章后目标从界面和提示词里同时消失。
+    goals: ext.goals || [],
+    declaredFacts: ext.declaredFacts || [],
     // 玩家写的说话方式/叙事语气是全局偏好，必须跟着走
     ...(ext.voicePrompt ? { voicePrompt: ext.voicePrompt } : {}),
+    // 攻防文风同理：换章之后「打斗要怎么写」不该被重置（真机换章即丢过一次）
+    ...(!isGameStyleEmpty(ext.gameStyle) ? { gameStyle: ext.gameStyle } : {}),
     // 世界发生过的事（宗门被屠这种）跨章仍该被角色记得
     worldEvents: tail(ext.worldEvents, 60),
+    ...(ext.itemRumors?.length ? { itemRumors: tail(ext.itemRumors, 8) } : {}),
+    /**
+     * 时钟与地点是世界事实，不是“本章局势”（2026-12-06 QA-20）。
+     * 旧实现刻意不搬，导致第 2 章从第 1 日晨重新开始、地图只剩新开场的一棵树。
+     * 这里只搬当前值与长期地点档案；worldHistory 不搬——每章回退快照必须从自己的第 1 轮记。
+     */
+    ...(ext.clock ? { clock: normalizeClock(ext.clock) } : {}),
+    ...(ext.places ? { places: normalizePlaces(ext.places) } : {}),
   };
 }
 

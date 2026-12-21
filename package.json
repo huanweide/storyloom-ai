@@ -1,6 +1,6 @@
 {
   "name": "storyloom",
-  "version": "3.3.0",
+  "version": "3.5.14",
   "private": true,
   "main": "src-electron/main.js",
   "scripts": {
@@ -22,7 +22,9 @@
     "db:migrate-json": "node scripts/migrate-json-fields.mjs",
     "dist": "npm run build && node scripts/fetch-native.mjs electron && node scripts/deref-prisma-symlinks.mjs && electron-builder --win --publish never && node scripts/check-dist-version.mjs && node scripts/fetch-native.mjs node --abi=137",
     "rebuild:electron": "node scripts/fetch-native.mjs electron",
-    "rebuild:node": "node scripts/fetch-native.mjs node"
+    "rebuild:node": "node scripts/fetch-native.mjs node",
+    "audit:hover": "node tools/hover-geometry-check.mjs",
+    "audit:visual": "node tools/visual-audit.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -42,7 +44,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^1.72.0",
     "next": "^16.3.8",
-    "prisma": "^7.10.0",
+    "prisma": "^7.10.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
@@ -59,7 +61,7 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^26.6.4",
+    "@types/node": "^26.6.12",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/uuid": "^11.0.0",

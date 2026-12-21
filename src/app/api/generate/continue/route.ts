@@ -8,7 +8,8 @@ import { AgentOrchestrator } from "@/core/agents";
 import { applyRegexRules } from "@/core/post-process/regex";
 import { countTokens } from "@/core/assembly/tokenizer";
 import { collectForbiddenPatterns } from "@/lib/forbidden-checker";
-import { getTemplate } from "@/core/templates";
+import { injectStyleIntoContext, styleSourceFrom } from "@/core/agents/style-injection";
+import { normalizeCustomStyleEntries } from "@/core/style-spec";
 import {
   loadGenerationContext,
   handleNewCharacters,
@@ -130,10 +131,7 @@ export async function POST(request: Request) {
     // ── LLM 配置 ──
     const llmConfig = ((project.llmConfig || {}) as unknown as Record<string, unknown>);
     const effectiveStyleId = styleTemplateId || (llmConfig.styleTemplateId as string) || "";
-    const template = effectiveStyleId ? getTemplate(effectiveStyleId) : undefined;
     const customForbidden = (llmConfig.customForbiddenPatterns as string[]) || [];
-    const temperature = template?.temperature ?? 0.85;
-    const topP = template?.topP ?? 0.95;
 
     // ── 上下文窗口 ──
     const previousNodes = (allNodes as any[])
@@ -163,10 +161,28 @@ export async function POST(request: Request) {
       pendingCommitments: pendingCommitments as any[],
     });
 
+    // ── 真实注入文风（2026-12-11）：与预览路由共用同一函数 ──
+    // 必须在 assemblePrompt 之前改 PromptContext，晚一步就是改了个没人读的对象。
+    // 旧代码只取了模板的 temperature / topP / targetWords / 禁用词做检查，
+    // stylePrompt 从未进入生产提示词——预览说「已注入」，正文却没收到。
+    //
+    // 2026-12-12 补齐三样（用户令「完全同步」）：文风卡的十二项量化规格、
+    // 自定义提示词条目、战斗笔法。此前这三样只有游戏模式读，小说正文只吃模板那段散文。
+    // 文风卡本来就已经由 loadGenerationContext 读出来了（上面解构里的 styleCard），
+    // 只是注入时从没传进去——又一个「查了不传」的静默失效，不需要再查一次库。
+    const styleResult = injectStyleIntoContext(promptContext, styleSourceFrom({
+      llmConfig,
+      card: styleCard as any,
+      entries: normalizeCustomStyleEntries((llmConfig as any).customStyleEntries),
+      templateId: effectiveStyleId,
+    }));
+    const temperature = styleResult.effectiveTemp;
+    const topP = styleResult.effectiveTopP;
+
     // ── 撰写指令 ──
     const lastContent = currentNode.content || "";
     const lastParagraphs = lastContent.split("\n").slice(-6).join("\n");
-    const targetWords = template?.targetWordsPerSection || 1000;
+    const targetWords = styleResult.targetWords || 1000;
 
     const cardNotesText = cardNotes && typeof cardNotes === "object"
       ? Object.entries(cardNotes as Record<string, string>)
@@ -340,7 +356,7 @@ ${lastParagraphs}
             ? (nextNode.activeLoreIds as string[]) : [];
 
           const forbiddenPatterns = collectForbiddenPatterns(
-            template?.forbiddenPatterns || [], customForbidden,
+            styleResult.forbiddenPatterns, customForbidden,
           );
 
           let result: any = { nodeId: nextNode.id, status: "completed" };

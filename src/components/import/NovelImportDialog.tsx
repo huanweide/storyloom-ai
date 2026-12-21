@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Icon } from "@/components/ui/icons";
 import { toastError, toastSuccess } from "@/components/ui/toast";
@@ -45,6 +45,14 @@ interface PreviewResult {
   warnings: string[];
 }
 
+export interface ImportSummary {
+  chapters: number;
+  words: number;
+  characters: number;
+  lore: number;
+  duplicate: boolean;
+}
+
 interface SeededInfo {
   charactersCreated: number;
   charactersSkipped: number;
@@ -74,12 +82,27 @@ export function NovelImportDialog({
   projectId,
   onClose,
   onImported,
+  pastedText,
+  titleHint,
+  autoPreview,
 }: {
   open: boolean;
   projectId: string;
+  /** 粘贴进来的正文（首页「粘贴」入口用；与文件二选一） */
+  pastedText?: string;
+  /** 书名兜底（粘贴没有文件名，不能让书名变成「粘贴文本」） */
+  titleHint?: string;
+  /**
+   * 挂载后立刻开始预览分章（2026-12-12 真机）。
+   *
+   * 首页改成「先粘贴、后下一步」之后，对话框只剩文件选择，于是**用户粘的正文全丢**：
+   * 他看到的是一句「点击选择小说文件」，以为白粘了、以为导入没反应。
+   * 带正文进来时应当直接把预览跑出来，不让他再做一遍。
+   */
+  autoPreview?: boolean;
   onClose: () => void;
-  /** 落库成功后回调，参数为可跳转的续写锚点章节 id */
-  onImported?: (continueAnchorId: string | null) => void;
+  /** 落库成功后回调：续写锚点 + 这次到底导进来多少（完成页要用它报数） */
+  onImported?: (continueAnchorId: string | null, summary?: ImportSummary) => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [encoding, setEncoding] = useState("");
@@ -92,6 +115,8 @@ export function NovelImportDialog({
   const [wantExtract, setWantExtract] = useState(true);
   const [seeded, setSeeded] = useState<SeededInfo | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** 落库回执：有草稿时先审草稿再回调，所以把摘要存下来，交给完成页报数 */
+  const lastSummaryRef = useRef<{ anchorId: string | null; summary: ImportSummary } | null>(null);
 
   const reset = useCallback(() => {
     setFile(null);
@@ -102,22 +127,41 @@ export function NovelImportDialog({
     setRegex("");
   }, []);
 
-  /** 草稿处理完（采纳/丢弃）→ 才真正关闭并跳转 */
+  /**
+   * 草稿处理完（采纳/丢弃）→ 只把结果交上去，**不自己关窗**。
+   *
+   * 2026-12-12 真机：这里原本还会 `onClose()`，而宿主（首页的导入入口）的 onClose
+   * 会把整个弹窗卸载 —— 于是"导入完成 → 三个去处"那一页根本没机会出现，
+   * 用户看到的就是「点了确认、然后什么都没发生、书也不见了」。
+   * 关窗的时机属于宿主：它要先展示完成页，等用户选完去处再走。
+   */
   const finishAfterAssets = useCallback(() => {
     setSeeded(null);
-    onImported?.(null);
-    onClose();
-  }, [onImported, onClose]);
+    onImported?.(lastSummaryRef.current?.anchorId ?? null, lastSummaryRef.current?.summary);
+  }, [onImported]);
+
+  /** 内容来源：文件优先，其次粘贴正文；两个都没有就不发请求 */
+  const appendSource = (fd: FormData) => {
+    if (file) {
+      fd.append("file", file);
+      return true;
+    }
+    const text = (pastedText || "").trim();
+    if (!text) return false;
+    fd.append("text", text);
+    if (titleHint?.trim()) fd.append("title", titleHint.trim());
+    return true;
+  };
 
   const doPreview = useCallback(async () => {
-    if (!file) return;
+    if (!file && !(pastedText || "").trim()) return;
     setBusy("preview");
     setErr("");
     try {
       const fd = new FormData();
-      fd.append("file", file);
       fd.append("projectId", projectId);
       fd.append("mode", "preview");
+      appendSource(fd);
       if (encoding) fd.append("encoding", encoding);
       if (regex.trim()) fd.append("regex", regex.trim());
 
@@ -135,17 +179,31 @@ export function NovelImportDialog({
     } finally {
       setBusy(null);
     }
-  }, [file, projectId, encoding, regex]);
+  }, [file, projectId, encoding, regex, pastedText, titleHint]);
+
+  /**
+   * 带着粘贴正文进来时自动预览一次（只跑一次：autoStarted 挡住重复触发）。
+   *
+   * 为什么不做成「合成事件里顺手调用」：`next()` 是 await 建项目之后才切到本组件，
+   * 那一刻按钮的点击事件早已冒泡完毕；等到这里挂载时再发起，才是稳定时机。
+   */
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoPreview || autoStarted.current) return;
+    if (!(pastedText || "").trim()) return;
+    autoStarted.current = true;
+    void doPreview();
+  }, [autoPreview, pastedText, doPreview]);
 
   const doCommit = useCallback(async () => {
-    if (!file) return;
+    if (!file && !(pastedText || "").trim()) return;
     setBusy("commit");
     setErr("");
     try {
       const fd = new FormData();
-      fd.append("file", file);
       fd.append("projectId", projectId);
       fd.append("mode", "commit");
+      appendSource(fd);
       if (encoding) fd.append("encoding", encoding);
       if (regex.trim()) fd.append("regex", regex.trim());
       if (wantExtract) fd.append("extractAssets", "1");
@@ -172,22 +230,41 @@ export function NovelImportDialog({
       } else {
         toastSuccess(json.message ?? "导入完成");
       }
+      // 回执先存下来：有草稿时要在审完之后才回调，完成页靠它报「导进来多少」
+      const summary: ImportSummary = {
+        chapters:
+          (json.created?.frontmatter ?? 0) + (json.created?.volume ?? 0) + (json.created?.chapter ?? 0),
+        words: json.health?.totalWords ?? 0,
+        characters: json.assets?.charactersCreated ?? 0,
+        lore: json.assets?.loreCreated ?? 0,
+        duplicate: Boolean(json.duplicate),
+      };
+      lastSummaryRef.current = { anchorId: json.continueAnchorId ?? null, summary };
       if (hasDrafts) {
         reset();
         return; // 留在原地，让下面的草稿面板露出来
       }
-      onImported?.(json.continueAnchorId ?? null);
-      reset();
-      onClose();
+      /**
+       * 无草稿：走同一个出口 finishAfterAssets。
+       *
+       * 2026-12-12 真机：这里原本自己 `onClose()`，而宿主 onClose 会把整个弹窗卸载，
+       * 于是「导入完成 · 三个去处」永远不会出现——用户看到的只是弹窗消失、回到首页。
+       * 出口只留一个：交回宿主，由它决定什么时候关。
+       */
+      finishAfterAssets();
     } catch (e) {
       const f = describeStreamError(e);
       toastError(f ? `${f.title}：${f.description}` : "网络异常，导入失败");
     } finally {
       setBusy(null);
     }
-  }, [file, projectId, encoding, regex, wantExtract, onImported, onClose, reset]);
+  }, [file, projectId, encoding, regex, wantExtract, pastedText, titleHint, finishAfterAssets, reset]);
 
   const h = preview?.health;
+  /** 带进来的粘贴正文（首页「粘贴」入口）：要在界面上看得见，否则用户以为白粘了 */
+  const pasteText = (pastedText || "").trim();
+  const pasteLen = pasteText.length;
+  const showPasteInsteadOfFile = !file && pasteLen > 0;
   const needsEncodingHelp =
     !!preview &&
     preview.warnings.some((w) => w.includes("置信度低") || w.includes("手动指定编码"));
@@ -235,7 +312,7 @@ export function NovelImportDialog({
             <button
               type="button"
               onClick={doPreview}
-              disabled={!file || busy !== null}
+              disabled={(!file && !(pastedText || "").trim()) || busy !== null}
               className="rounded-lg border border-[var(--nv-border)] bg-[var(--nv-surface-2)] px-4 py-2 text-sm font-medium disabled:opacity-50"
             >
               {busy === "preview" ? "解析中…" : "解析并预览"}
@@ -249,7 +326,7 @@ export function NovelImportDialog({
             >
               {busy === "commit"
                 ? "导入中…"
-                : `确认导入 ${h?.chapterCount ?? 0} 个节点`}
+                : `确认导入 ${h?.chapterCount ?? 0} 章`}
             </button>
           ) : null}
         </>
@@ -278,6 +355,13 @@ export function NovelImportDialog({
                   {(file.size / 1024 / 1024).toFixed(2)} MB · 点击更换
                 </span>
               </>
+            ) : showPasteInsteadOfFile ? (
+              <>
+                <span className="text-sm font-medium">已带上你粘贴的正文</span>
+                <span className="text-xs text-[var(--nv-text-muted)]">
+                  {pasteLen.toLocaleString()} 字 · 正在按章切分；点这里可改为选文件
+                </span>
+              </>
             ) : (
               <>
                 <span className="text-sm">点击选择小说文件</span>
@@ -300,6 +384,7 @@ export function NovelImportDialog({
           </button>
           {showAdvanced && (
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
+              {file ? (
               <label className="block text-xs">
                 <span className="mb-1 block text-[var(--nv-text-secondary)]">文本编码</span>
                 <select
@@ -317,6 +402,7 @@ export function NovelImportDialog({
                   ))}
                 </select>
               </label>
+              ) : null}
               <label className="block text-xs">
                 <span className="mb-1 block text-[var(--nv-text-secondary)]">章节标题正则</span>
                 <input
@@ -361,20 +447,74 @@ export function NovelImportDialog({
           </div>
         )}
 
-        {/* ─── 预览报告 ─── */}
+        {/* ─── 预览报告（2026-12-12 重做：横向不溢出、术语说人话、可疑章点名）─── */}
         {preview && h && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Stat label="章节数" value={String(h.chapterCount)} />
+            {/* 三格统计：章 / 字 / 章均。编码只在真读了文件时才有意义 */}
+            <div className="grid grid-cols-3 gap-2">
+              <Stat label="章" value={String(h.chapterCount)} />
               <Stat label="总字数" value={h.totalWords.toLocaleString()} />
-              <Stat label="平均每章" value={h.avgWords.toLocaleString()} />
-              <Stat label="编码" value={preview.encoding ?? "—"} />
+              <Stat label="章均" value={h.avgWords.toLocaleString()} />
+            </div>
+            <div className="text-xs text-[var(--nv-text-muted)]">
+              {file ? `来源：${file.name}` : "来源：粘贴的正文"}
+              {preview.encoding ? ` · 编码 ${preview.encoding}` : ""}
             </div>
 
-            {preview.warnings.length > 0 && (
+            {/* 可疑章点名：不是"警告一堆"，而是直接说出哪几章可能没切对 */}
+            {(h.suspiciousShort.length > 0 || h.suspiciousLong.length > 0) && (
               <div className="rounded-lg border border-[var(--nv-warn)]/40 bg-[var(--nv-warn)]/5 p-3 text-xs">
-                <div className="mb-1 font-medium">解析提示</div>
-                <ul className="list-disc space-y-0.5 pl-4 text-[var(--nv-text-secondary)]">
+                <div className="mb-1 font-medium text-[var(--nv-text-secondary)]">这几章可能没切对</div>
+                <div className="space-y-0.5 text-[var(--nv-text-secondary)]">
+                  {h.suspiciousShort.length > 0 && (
+                    <div>
+                      偏短（可能是把正文当成了标题）：
+                      {h.suspiciousShort.slice(0, 8).map((i) => `第${i}章`).join("、")}
+                      {h.suspiciousShort.length > 8 ? ` 等 ${h.suspiciousShort.length} 章` : ""}
+                    </div>
+                  )}
+                  {h.suspiciousLong.length > 0 && (
+                    <div>
+                      偏长（可能是漏切了章节标题）：
+                      {h.suspiciousLong.slice(0, 8).map((i) => `第${i}章`).join("、")}
+                      {h.suspiciousLong.length > 8 ? ` 等 ${h.suspiciousLong.length} 章` : ""}
+                    </div>
+                  )}
+                </div>
+                <div className="mt-1 text-[var(--nv-text-muted)]">
+                  点下面「解析异常」可手动指定章节正则后重新解析；不改也能导入，只是这些章会按现状切。
+                </div>
+              </div>
+            )}
+
+            {/* 标题重复检测：真机上最常见的一种"切错"——同一章被切了两遍 */}
+            {(() => {
+              const seen = new Map<string, number>();
+              for (const c of preview.chapters) {
+                const k = (c.title || "").trim();
+                if (!k) continue;
+                seen.set(k, (seen.get(k) ?? 0) + 1);
+              }
+              const dups = [...seen.entries()].filter(([, n]) => n > 1);
+              if (dups.length === 0) return null;
+              return (
+                <div className="rounded-lg border border-[var(--nv-warn)]/40 bg-[var(--nv-warn)]/5 p-3 text-xs">
+                  <div className="mb-1 font-medium text-[var(--nv-text-secondary)]">有标题重复的章</div>
+                  <div className="text-[var(--nv-text-secondary)]">
+                    {dups.slice(0, 5).map(([t, n]) => `「${t}」×${n}`).join("、")}
+                    {dups.length > 5 ? ` 等 ${dups.length} 组` : ""}
+                  </div>
+                  <div className="mt-1 text-[var(--nv-text-muted)]">
+                    常见原因是同一章标题在正文里又被提到一次。导入后可在写作台删掉多余的那条，或改章节正则重解析。
+                  </div>
+                </div>
+              );
+            })()}
+
+            {preview.warnings.length > 0 && (
+              <div className="rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] p-3 text-xs">
+                <div className="mb-1 font-medium text-[var(--nv-text-secondary)]">解析提示</div>
+                <ul className="list-disc space-y-0.5 pl-4 text-[var(--nv-text-muted)]">
                   {preview.warnings.map((w, i) => (
                     <li key={i}>{w}</li>
                   ))}
@@ -382,41 +522,48 @@ export function NovelImportDialog({
               </div>
             )}
 
-            <div className="rounded-lg border border-[var(--nv-border)]">
-              <div className="max-h-72 overflow-y-auto text-sm">
-                <table className="w-full">
-                  <tbody>
-                    {preview.chapters.map((c) => (
-                      <tr key={c.index} className="border-b border-[var(--nv-border-2)] last:border-0">
-                        <td className="w-12 py-1.5 pl-3 align-top text-xs text-[var(--nv-text-muted)]">
-                          {c.index}
-                        </td>
-                        <td className="py-1.5 pr-2 align-top">
-                          <span className="font-medium">{c.title}</span>
+            {/* 章节清单：标题一行、摘录一行，字数靠右；不再用表格（横着撑爆） */}
+            <div className="rounded-lg border border-[var(--nv-border-2)]">
+              <div className="max-h-72 overflow-y-auto">
+                {preview.chapters.map((c) => {
+                  const short = h.suspiciousShort.includes(c.index);
+                  const long = h.suspiciousLong.includes(c.index);
+                  return (
+                    <div
+                      key={c.index}
+                      className="flex items-start gap-2 border-b border-[var(--nv-border-2)] px-3 py-2 last:border-0"
+                    >
+                      <span className="w-7 shrink-0 pt-0.5 text-right text-[11px] tabular-nums text-[var(--nv-text-muted)]">
+                        {c.index}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[13px] font-medium text-[var(--nv-text-primary)]">
+                            {c.title}
+                          </span>
                           {KIND_LABEL[c.kind] && (
-                            <span className="ml-2 rounded border border-[var(--nv-border)] px-1 text-[10px] text-[var(--nv-text-muted)]">
+                            <span className="shrink-0 rounded border border-[var(--nv-border-2)] px-1 text-[10px] text-[var(--nv-text-muted)]">
                               {KIND_LABEL[c.kind]}
                             </span>
                           )}
-                          <div className="mt-0.5 truncate text-xs text-[var(--nv-text-muted)]">
-                            {c.preview}
-                          </div>
-                        </td>
-                        <td className="w-20 py-1.5 pr-3 text-right align-top text-xs text-[var(--nv-text-muted)]">
-                          {h.suspiciousShort.includes(c.index)
-                            ? "⚠偏短"
-                            : h.suspiciousLong.includes(c.index)
-                              ? "⚠偏长"
-                              : `${c.wordCount} 字`}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                          {(short || long) && (
+                            <span className="shrink-0 rounded bg-[var(--nv-warn)]/15 px-1 text-[10px] text-[var(--nv-warn)]">
+                              {short ? "偏短" : "偏长"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-[var(--nv-text-muted)]">{c.preview}</div>
+                      </div>
+                      <span className="shrink-0 pt-0.5 text-[11px] tabular-nums text-[var(--nv-text-muted)]">
+                        {c.wordCount} 字
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               {preview.truncated && (
                 <div className="border-t border-[var(--nv-border-2)] px-3 py-1.5 text-xs text-[var(--nv-text-muted)]">
-                  仅预览前 100 章，全部 {h.chapterCount} 个节点都会导入
+                  只显示前 100 章，导入时仍是全部 {h.chapterCount} 章
                 </div>
               )}
             </div>
@@ -428,10 +575,14 @@ export function NovelImportDialog({
           <ImportAssetsPanel
             projectId={projectId}
             seeded={seeded}
-            onDone={() => {
-              setSeeded(null);
-              toastSuccess("前史草稿处理完毕");
-            }}
+            /**
+             * 采纳 / 丢弃 之后必须走 finishAfterAssets。
+             *
+             * 2026-12-12 真机（用户原话「点了采纳之后完全结束，没有之后了」）：
+             * 这里原本只 `setSeeded(null) + toast`，于是面板一消失、`onImported`
+             * 从未被调用，宿主永远拿不到「导入完成」，三个去处自然不出现。
+             */
+            onDone={() => finishAfterAssets()}
           />
         )}
       </div>

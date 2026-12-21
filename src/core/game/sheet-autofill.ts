@@ -248,12 +248,49 @@ export function indexBatch(raw: string, wanted: string[]): Record<string, Record
   return out;
 }
 
+/**
+ * 名册里「谁该补」——批量补全的判据，抽成纯函数好被测试钉住。
+ *
+ * 三条：名字得像个名字；不是玩家本人（玩家的人设由玩家自己写，不许模型长）；
+ * 还有空字段。`limit` 是防手滑的上限（一次补 200 人既慢又烧钱）。
+ */
+export function pickDeficient<T extends SheetLike>(
+  sheets: Record<string, T>,
+  opts: { playAs?: string; limit?: number } = {},
+): Array<{ name: string; sheet: T; empty: string[] }> {
+  const playAs = String(opts.playAs || "").trim();
+  const limit = Math.max(1, Math.min(200, opts.limit ?? 30));
+  const out: Array<{ name: string; sheet: T; empty: string[] }> = [];
+  for (const [rawName, sheet] of Object.entries(sheets || {})) {
+    const name = String(rawName || "").trim();
+    if (!name) continue;
+    if (playAs && name === playAs) continue;
+    if (!sheet || typeof sheet !== "object") continue;
+    const empty = emptyFields({ ...sheet, name });
+    if (empty.length === 0) continue;
+    out.push({ name, sheet, empty });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 /** 这个人值不值得建卡（泛称、路人、没描述的都不值得） */
-export function worthACard(name: string, hint?: string, type?: string): boolean {
-  const n = String(name || "").trim();
+/**
+ * 泛称判定（2026-12-12 抽出复用）：这些词指的是「一个人」而不是「某个人」。
+ * 规则提炼会把「老人」「少女」也当候选——直接建卡会得到一堆没有身份的壳。
+ * 游戏本导入与引擎建卡共用这一份词表，不各写一套。
+ */
+export const GENERIC_NAME_RE =
+  /^(他|她|那人|此人|有人|众人|旁人|路人|一名|一个|老者|老人|少年|少女|汉子|妇人|寡妇|鳏夫|老头|老妇|婢女|小厮|丫鬟|店小二|小二|掌柜|掌柜的|伙计|船夫|车夫|更夫|少年人|青年人|中年人|年轻人)$/;
+
+export function isGenericName(name: string): boolean {
+  return GENERIC_NAME_RE.test(String(name || "").trim());
+}
+
+export function worthACard(name: string, hint?: string, type?: string): boolean {  const n = String(name || "").trim();
   if (n.length < 2) return false;
   if (type && !/角色|人物|character|npc/i.test(type)) return false;
-  if (/^(他|她|那人|此人|有人|众人|旁人|路人|一名|一个|老者|少年|少女|汉子|妇人|寡妇|鳏夫|老头|老妇|婢女|小厮|丫鬟|店小二|小二|掌柜|掌柜的|伙计|船夫|车夫|更夫)$/.test(n)) return false;
+  if (isGenericName(n)) return false;
   // 有描述才建（一个名字不值得为它调模型）
   return String(hint || "").trim().length >= 4;
 }

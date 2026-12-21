@@ -6,7 +6,7 @@ import { Icon, type IconName } from "@/components/ui/icons";
 import { ThemeToggle, THEMES, applyTheme, type ThemeId } from "@/components/ui/ThemeToggle";
 import { Switch } from "@/components/ui/switch";
 import { loadCustomBannedWords, saveCustomBannedWords, DEFAULT_BANNED_WORDS } from "@/lib/banned-words";
-import { gameAudio, MUSIC_SONGS } from "@/components/game/saga/game-audio";
+import { gameAudio, MUSIC_CATEGORIES, MUSIC_SONGS, type BgmLoopMode } from "@/components/game/saga/game-audio";
 import { useShortcutHelp } from "@/components/ShortcutProvider";
 
 interface ProviderDef {
@@ -66,6 +66,9 @@ export default function SettingsPage() {
   const [writerModel, setWriterModel] = useState("");
   const [reviewerModel, setReviewerModel] = useState("");
   const [summarizeModel, setSummarizeModel] = useState("");
+  // 库中已生效的模型值（与输入框编辑态分离）：芯片高亮与「已生效」反馈以此为准
+  const [savedModels, setSavedModels] = useState({ llmModel: "", writerModel: "", reviewerModel: "", summarizeModel: "" });
+  const [modelSaveMsg, setModelSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // 生图（角色卡头像 AI 生成，2026-11-14）：服务与文本 LLM 分开配置；Key 留空=跟随文本 Key
   const [imageBaseUrl, setImageBaseUrl] = useState("");
   const [imageApiKey, setImageApiKey] = useState("");
@@ -89,26 +92,48 @@ export default function SettingsPage() {
       if (v === "auto" || v === "panel" || v === "silent") setPostGenMode(v);
     } catch { /* ignore */ }
   }, []);
-  // 声音（2026-12-05）：BGM 开关 / 音量 / 自动轮播或固定曲目，与游戏页共用同一份设置
+  // 声音（2026-12-08）：BGM 与交互音效完全独立开关 / 音量 / 分类循环或单曲循环
   const [bgmOn, setBgmOn] = useState(true);
-  const [bgmVolume, setBgmVolume] = useState(0.5);
-  const [bgmTrack, setBgmTrack] = useState("cycle");
+  const [sfxOn, setSfxOn] = useState(true);
+  const [bgmVolume, setBgmVolume] = useState(0.32);
+  const [sfxVolume, setSfxVolume] = useState(0.38);
+  const [bgmTrack, setBgmTrack] = useState("wuxia-moon");
+  const [bgmLoop, setBgmLoop] = useState<BgmLoopMode>("category");
   useEffect(() => {
-    setBgmOn(!gameAudio.getMuted());
-    setBgmVolume(gameAudio.getVolume());
-    setBgmTrack(gameAudio.getTrackChoice());
+    const sync = () => {
+      setBgmOn(!gameAudio.getBgmMuted());
+      setSfxOn(!gameAudio.getSfxMuted());
+      setBgmVolume(gameAudio.getBgmVolume());
+      setSfxVolume(gameAudio.getSfxVolume());
+      setBgmTrack(gameAudio.getTrackChoice());
+      setBgmLoop(gameAudio.getLoopMode());
+    };
+    sync();
+    return gameAudio.subscribe(sync);
   }, []);
   const changeBgmOn = (v: boolean) => {
     setBgmOn(v);
-    gameAudio.setMuted(!v);
+    gameAudio.setBgmMuted(!v);
+  };
+  const changeSfxOn = (v: boolean) => {
+    setSfxOn(v);
+    gameAudio.setSfxMuted(!v);
   };
   const changeBgmVolume = (v: number) => {
     setBgmVolume(v);
-    gameAudio.setVolume(v);
+    gameAudio.setBgmVolume(v);
+  };
+  const changeSfxVolume = (v: number) => {
+    setSfxVolume(v);
+    gameAudio.setSfxVolume(v);
   };
   const changeBgmTrack = (id: string) => {
     setBgmTrack(id);
     gameAudio.setTrackChoice(id);
+  };
+  const changeBgmLoop = (mode: BgmLoopMode) => {
+    setBgmLoop(mode);
+    gameAudio.setLoopMode(mode);
   };
   // FE-N7 违禁词自定义词库
   const [bannedWords, setBannedWords] = useState("");
@@ -176,6 +201,12 @@ export default function SettingsPage() {
         setWriterModel(s.writerModel || "");
         setReviewerModel(s.reviewerModel || "");
         setSummarizeModel(s.summarizeModel || "");
+        setSavedModels({
+          llmModel: s.llmModel || "",
+          writerModel: s.writerModel || "",
+          reviewerModel: s.reviewerModel || "",
+          summarizeModel: s.summarizeModel || "",
+        });
         setImageBaseUrl(s.imageBaseUrl || "");
         setImageModel(s.imageModel || "");
         // 缺字段按「开」——老库/老响应不该把默认开悄悄降级成关
@@ -229,6 +260,83 @@ export default function SettingsPage() {
     } finally {
       setModelsLoading(false);
     }
+  }
+
+  /**
+   * 点选模型芯片 = 切换 + 立即保存（2026-12-11）。
+   * 旧交互只有 datalist 填文本，必须滚到页底点「保存设置」才生效且全程无反馈，
+   * 用户体感「切换了但没保存住」。现在点一下即 PUT 单字段（绝不动 Key），
+   * 服务端 clearLLMCache 后下一次生成即用新模型；反馈就地显示，3 秒自动淡出。
+   */
+  async function pickModel(field: "llmModel" | "writerModel" | "reviewerModel" | "summarizeModel", value: string) {
+    const label: Record<string, string> = {
+      llmModel: "默认模型", writerModel: "写稿模型", reviewerModel: "审稿模型", summarizeModel: "摘要/填表模型",
+    };
+    setModelSaveMsg({ ok: true, text: `正在切换${label[field]}…` });
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        // 只发这一个字段：不带 llmApiKey / 其他编辑中的值，避免半成品状态被顺手保存
+        body: JSON.stringify({ [field]: value }),
+      });
+      if (res.ok) {
+        setSavedModels((prev) => ({ ...prev, [field]: value }));
+        if (field === "llmModel") setModel(value);
+        if (field === "writerModel") setWriterModel(value);
+        if (field === "reviewerModel") setReviewerModel(value);
+        if (field === "summarizeModel") setSummarizeModel(value);
+        setModelSaveMsg({ ok: true, text: `已生效：${label[field]} → ${value}` });
+      } else {
+        const d = await res.json().catch(() => ({}));
+        setModelSaveMsg({ ok: false, text: `切换失败：${d.error || "HTTP " + res.status}` });
+      }
+    } catch {
+      setModelSaveMsg({ ok: false, text: "网络错误，切换失败" });
+    }
+    setTimeout(() => setModelSaveMsg(null), 3000);
+  }
+
+  /** 模型芯片列表：点选即存；当前生效值高亮。手工输入的值不在列表里也补一个芯片。 */
+  function ModelChips({ field, editingValue, allowFollow }: { field: "llmModel" | "writerModel" | "reviewerModel" | "summarizeModel"; editingValue: string; allowFollow?: boolean }) {
+    const saved = savedModels[field];
+    const list = models.length > 0 ? models : saved ? [saved] : [];
+    const extra = editingValue && !list.includes(editingValue) ? [editingValue] : [];
+    const shown = [...extra, ...list].slice(0, 28);
+    if (shown.length === 0 && !(allowFollow && saved)) return null;
+    return (
+      <div className="flex flex-wrap gap-1.5 mt-2 max-h-32 overflow-y-auto pr-1">
+        {allowFollow && !!saved && (
+          <button
+            type="button"
+            onClick={() => pickModel(field, "")}
+            title="清空此分工模型，回到跟随默认模型"
+            className="px-2.5 py-1 rounded-lg text-[11px] border border-[var(--nv-border-2)] text-[var(--nv-text-muted)] hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)] transition-colors"
+          >
+            跟随默认
+          </button>
+        )}
+        {shown.map((m) => {
+          const active = m === saved;
+          return (
+            <button
+              key={m}
+              type="button"
+              onClick={() => pickModel(field, m)}
+              title={active ? "当前生效 · 点此重新确认" : "点击切换并立即保存"}
+              className={
+                "px-2.5 py-1 rounded-lg text-[11px] font-mono border transition-colors " +
+                (active
+                  ? "border-[var(--nv-accent)] bg-[var(--nv-accent)]/10 text-[var(--nv-accent)] font-semibold"
+                  : "border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:border-[var(--nv-accent)] hover:text-[var(--nv-accent)]")
+              }
+            >
+              {active ? "✓ " : ""}{m}
+            </button>
+          );
+        })}
+      </div>
+    );
   }
 
   function handleProviderChange(key: string) {
@@ -642,6 +750,14 @@ export default function SettingsPage() {
           <p className="text-xs text-[var(--nv-text-muted)] mt-2">
             切换提供商或点「检索模型」会自动拉取该服务商的可用模型列表（需已填 Key）。也可直接手动输入模型 ID。
           </p>
+          {/* 点选即存（2026-12-11）：旧 datalist 选中只是填文本，必须再点页底保存且无反馈，
+              用户体感「切换没保存住」。现在检索后点模型芯片=切换+立即保存+就地反馈。 */}
+          <ModelChips field="llmModel" editingValue={model} />
+          {modelSaveMsg && (
+            <p className={"text-xs mt-2 font-medium " + (modelSaveMsg.ok ? "text-[var(--nv-accent)]" : "text-danger")}>
+              {modelSaveMsg.ok ? "✓ " : "✕ "}{modelSaveMsg.text}
+            </p>
+          )}
           {/* 思考模式开关：GLM/Qwen3 等混合推理模型默认先思考再输出，首字可达 2 分钟；关闭后秒级出字。
               统一复用 Switch 组件——这里手写过 absolute+translate，Tailwind v4 下过渡属性错配（动画失效）。 */}
           <div className="flex items-center gap-3 mt-4 select-none group">
@@ -663,28 +779,31 @@ export default function SettingsPage() {
             </p>
             <div className="space-y-2.5">
               {([
-                { key: "writer", label: "写稿模型", desc: "生成正文 —— 用质量最好的模型", value: writerModel, set: setWriterModel, ph: "跟随默认" },
-                { key: "reviewer", label: "审稿模型", desc: "审校 / 逻辑自查 —— 可与写稿不同", value: reviewerModel, set: setReviewerModel, ph: "跟随默认" },
-                { key: "summarize", label: "摘要 / 填表模型", desc: "章节摘要、三卡抽取、填表等轻任务 —— 用快模型省钱提速", value: summarizeModel, set: setSummarizeModel, ph: "跟随默认" },
-              ] as const).map((row) => (
-                <div key={row.key} className="flex items-center gap-2.5">
-                  <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)]" title={row.desc}>
+                { key: "writer" as const, label: "写稿模型", desc: "生成正文 —— 用质量最好的模型", value: writerModel, set: setWriterModel, ph: "跟随默认" },
+                { key: "reviewer" as const, label: "审稿模型", desc: "审校 / 逻辑自查 —— 可与写稿不同", value: reviewerModel, set: setReviewerModel, ph: "跟随默认" },
+                { key: "summarize" as const, label: "摘要 / 填表模型", desc: "章节摘要、三卡抽取、填表等轻任务 —— 用快模型省钱提速", value: summarizeModel, set: setSummarizeModel, ph: "跟随默认" },
+              ]).map((row) => (
+                <div key={row.key} className="flex items-start gap-2.5">
+                  <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)] pt-2" title={row.desc}>
                     {row.label}
                   </span>
-                  <input
-                    list="model-list"
-                    type="text"
-                    value={row.value}
-                    onChange={(e) => row.set(e.target.value)}
-                    placeholder={row.ph}
-                    aria-label={row.label}
-                    className="input-glass flex-1 min-w-0 rounded-lg px-3 py-1.5 text-xs font-mono"
-                  />
+                  <div className="flex-1 min-w-0">
+                    <input
+                      list="model-list"
+                      type="text"
+                      value={row.value}
+                      onChange={(e) => row.set(e.target.value)}
+                      placeholder={row.ph}
+                      aria-label={row.label}
+                      className="input-glass w-full rounded-lg px-3 py-1.5 text-xs font-mono"
+                    />
+                    <ModelChips field={row.key === "writer" ? "writerModel" : row.key === "reviewer" ? "reviewerModel" : "summarizeModel"} editingValue={row.value} allowFollow />
+                  </div>
                 </div>
               ))}
             </div>
             <p className="text-[10px] text-[var(--nv-text-muted)] mt-2">
-              想省钱提速：写稿用大模型，摘要/填表用 Flash 类小模型。改完记得点下方「保存设置」。
+              点模型芯片即切换并立即生效（打 ✓ 的是当前生效值）；手动输入后请点下方「保存设置」。
             </p>
           </div>
         </section>
@@ -740,73 +859,130 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* 声音与氛围（2026-12-05）：BGM 开关 / 音量 / 轮播或固定曲目 */}
+        {/* 声音与氛围（2026-12-08）：BGM 与交互音效独立静音/音量 + 分类曲库 */}
         <section>
           <SectionHeader icon="radio">声音与氛围</SectionHeader>
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-4 py-3.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-[var(--nv-text-primary)]">背景音乐与音效</div>
-                <div className="mt-1 text-xs leading-relaxed text-[var(--nv-text-tertiary)]">
-                  写作与游戏时播放古风 BGM；投骰子会自动压低 BGM，让骰声更清楚；战斗切换剑声与战鼓，发现物品/线索只给很轻的一声，不会频繁响。
+            <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-4 py-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-[var(--nv-text-primary)]">背景音乐（BGM）</div>
+                  <div className="mt-0.5 text-xs text-[var(--nv-text-tertiary)]">
+                    武侠古风、仙侠（仙剑风）、修仙、白噪（纯音乐）、轻流行与战意六类曲库；白噪为实时合成的环境声，不占磁盘。投骰子时自动压低背景音量。
+                  </div>
                 </div>
+                <Switch checked={bgmOn} onCheckedChange={changeBgmOn} size="md" className="shrink-0" />
               </div>
-              <Switch checked={bgmOn} onCheckedChange={changeBgmOn} size="md" className="shrink-0" />
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-[var(--nv-text-secondary)] shrink-0">音乐音量</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(bgmVolume * 100)}
+                  onChange={(e) => changeBgmVolume(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--nv-primary)]"
+                  aria-label="背景音乐音量"
+                />
+                <span className="w-9 text-right text-xs tabular-nums text-[var(--nv-text-tertiary)]">
+                  {Math.round(bgmVolume * 100)}%
+                </span>
+              </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--nv-border-2)] px-4 py-3.5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-medium text-[var(--nv-text-primary)]">音量</span>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => { gameAudio.arm(); void gameAudio.testSound(); }}
-                    className="rounded-lg border border-[var(--nv-border-2)] px-2.5 py-1 text-[11px] text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)]"
-                    title="点一下确认扬声器与音量是否正常"
-                  >
-                    试听
-                  </button>
-                  <span className="text-xs tabular-nums text-[var(--nv-text-tertiary)]">{Math.round(bgmVolume * 100)}%</span>
+            <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-4 py-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-[var(--nv-text-primary)]">交互音效（SFX）</div>
+                  <div className="mt-0.5 text-xs text-[var(--nv-text-tertiary)]">
+                    涵盖正文推演落定、弹窗轻开、传音回复、互动落定盖章与骰声，克制不吵闹，可单独静音。
+                  </div>
                 </div>
+                <Switch checked={sfxOn} onCheckedChange={changeSfxOn} size="md" className="shrink-0" />
               </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(bgmVolume * 100)}
-                onChange={(e) => changeBgmVolume(Number(e.target.value) / 100)}
-                className="mt-3 w-full accent-[var(--nv-primary)]"
-                aria-label="背景音乐音量"
-              />
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-[var(--nv-text-secondary)] shrink-0">音效音量</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(sfxVolume * 100)}
+                  onChange={(e) => changeSfxVolume(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--nv-primary)]"
+                  aria-label="交互音效音量"
+                />
+                <button
+                  type="button"
+                  onClick={() => { gameAudio.arm(); void gameAudio.testSound(); }}
+                  className="rounded-lg border border-[var(--nv-border-2)] px-2.5 py-1 text-[11px] text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)] shrink-0"
+                >
+                  试听
+                </button>
+                <span className="w-9 text-right text-xs tabular-nums text-[var(--nv-text-tertiary)]">
+                  {Math.round(sfxVolume * 100)}%
+                </span>
+              </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--nv-border-2)] px-4 py-3.5">
-              <div className="text-sm font-medium text-[var(--nv-text-primary)]">曲目</div>
-              <div className="mt-1 text-xs leading-relaxed text-[var(--nv-text-tertiary)]">
-                默认一首约 48 秒，播完自动换下一首；也可以固定一首循环。战斗时会自动切到剑鸣与战鼓。
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {[{ id: "cycle", title: "自动轮播" }, ...MUSIC_SONGS].map((t) => {
-                  const active = bgmTrack === t.id;
-                  return (
+            <div className="rounded-xl border border-[var(--nv-border-2)] px-4 py-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-medium text-[var(--nv-text-primary)]">曲目与循环方式</div>
+                  <div className="mt-0.5 text-xs text-[var(--nv-text-tertiary)]">
+                    默认「同类循环」（播完自动切同风格下一首），也可固定「单曲循环」。
+                  </div>
+                </div>
+                <div className="flex gap-1.5">
+                  {([
+                    { id: "category", label: "同类循环" },
+                    { id: "single", label: "单曲循环" },
+                  ] as const).map((m) => (
                     <button
-                      key={t.id}
+                      key={m.id}
                       type="button"
-                      onClick={() => changeBgmTrack(t.id)}
-                      aria-pressed={active}
-                      className={`rounded-lg border px-3 py-1.5 text-xs transition-colors ${
-                        active
+                      onClick={() => changeBgmLoop(m.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                        bgmLoop === m.id
                           ? "border-[var(--nv-primary)] bg-[var(--nv-primary-soft)] text-[var(--nv-text-primary)]"
-                          : "border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)]"
+                          : "border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] text-[var(--nv-text-secondary)]"
                       }`}
                     >
-                      {active ? "✓ " : ""}{t.title}
+                      {bgmLoop === m.id ? "✓ " : ""}{m.label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
-              <p className="mt-3 text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                曲牌为内置合成（古筝拨弦 / 长笛 / 低音 / 战鼓）：无需联网、没有版权问题，Electron 离线也能播。
+
+              <div className="space-y-2.5 pt-1">
+                {MUSIC_CATEGORIES.map((cat) => (
+                  <div key={cat.id} className="flex flex-wrap items-center gap-2">
+                    <span className="w-16 text-xs font-medium text-[var(--nv-text-secondary)]">{cat.label}</span>
+                    <div className="flex flex-wrap gap-2">
+                      {MUSIC_SONGS.filter((t) => t.category === cat.id).map((t) => {
+                        const active = bgmTrack === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => changeBgmTrack(t.id)}
+                            aria-pressed={active}
+                            title={t.desc}
+                            className={`rounded-lg border px-3 py-1.5 text-xs transition-colors ${
+                              active
+                                ? "border-[var(--nv-primary)] bg-[var(--nv-primary-soft)] text-[var(--nv-text-primary)]"
+                                : "border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)]"
+                            }`}
+                          >
+                            {active ? "✓ " : ""}{t.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">
+                曲目与音效均来自 GitHub CC0 1.0 开源公共领域曲库，已本地离线化，无需联网、无版权风险。
               </p>
             </div>
           </div>

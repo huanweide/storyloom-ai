@@ -1,10 +1,10 @@
 <!-- badges -->
 
-[![License](https://img.shields.io/github/license/huanweide/novel-smith)](LICENSE)
-[![CI](https://github.com/huanweide/novel-smith/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/novel-smith/actions/workflows/ci.yml)
-[![Stars](https://img.shields.io/github/stars/huanweide/novel-smith)](https://github.com/huanweide/novel-smith/stargazers)
-[![官网 · 说书人](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-%E8%AF%B4%E4%B9%A6%E4%BA%BA-C8442B)](https://huanweide.github.io/novel-smith/site/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/huanweide/novel-smith/pulls)
+[![License](https://img.shields.io/github/license/huanweide/storyloom-ai)](LICENSE)
+[![CI](https://github.com/huanweide/storyloom-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/storyloom-ai/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/huanweide/storyloom-ai)](https://github.com/huanweide/storyloom-ai/stargazers)
+[![官网 · 说书人](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-%E8%AF%B4%E4%B9%A6%E4%BA%BA-C8442B)](https://huanweide.github.io/storyloom-ai/site/)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/huanweide/storyloom-ai/pulls)
 
 <!-- /badges -->
 
@@ -14,13 +14,13 @@
 
 <h1>说书人 Storyloom</h1>
 
-<p><strong>你说，它讲；一章一章，把百万字长篇说完整。</strong><br>
-本地优先的 AI 长篇写作工坊：写到第 100 章人设不崩、伏笔不忘，写完还能走进你自己写的那本书。</p>
+<p><strong>本地写百万字长篇不崩人设，写完还能亲自走进去——自带分层记忆与活人江湖的开源 AI 写作工坊。</strong><br>
+单文件 SQLite 零上传，自带「小说写作」与「第一人称游戏本」双模式：写到第 100 章伏笔不忘，走进书里还能和 NPC 微信传音、多轮对手戏过招。</p>
 
 <p>
-  <a href="https://huanweide.github.io/novel-smith/site/"><b>官网</b></a>
+  <a href="https://huanweide.github.io/storyloom-ai/site/"><b>官网</b></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/huanweide/novel-smith/releases/latest"><b>桌面版下载</b></a>
+  <a href="https://github.com/huanweide/storyloom-ai/releases/latest"><b>桌面版下载</b></a>
   &nbsp;·&nbsp;
   <a href="#快速开始"><b>快速开始</b></a>
   &nbsp;·&nbsp;
@@ -29,9 +29,35 @@
   <a href="README_EN.md">English</a>
 </p>
 
-<img src="docs/assets/hero-zh.png" alt="说书人 Storyloom：左侧品牌与四个卖点，右侧三张倾斜的真实截图——首页两道门、小说工作台、游戏本" width="100%">
+<img src="docs/assets/hero-zh.png" alt="说书人 Storyloom 三张真实截图：首页（鼠标悬停时卡片随指针做 3D 倾斜）、探讨模式、第一人称传音江湖" width="100%">
+
+<p>
+  <a href="https://github.com/huanweide/storyloom-ai/stargazers"><img src="https://img.shields.io/badge/⭐_Star-让别人也能找到它-1f2937?style=for-the-badge" alt="Star 这个项目"></a>
+  &nbsp;
+  <a href="https://huanweide.github.io/storyloom-ai/"><img src="https://img.shields.io/badge/在线预览-不用装就能看-8b5cf6?style=for-the-badge" alt="在线预览"></a>
+</p>
 
 </div>
+
+### 为什么值得一个 Star
+
+- **它不是"又一个 AI 写小说壳子"**：分层记忆 + 全书跨章互审，是为"写到第 100 章还认得第 3 章"设计的，不是把提示词包一层。
+- **本地优先，稿件零上传**：单文件 SQLite，无账号、无云、无遥测；模型用你自己的 Key。
+- **写完还能走进去**：同一份人物与势力，切到第一人称游戏本，微信式传音、关系网裂变、多轮对手戏。
+- **可验证的工程**：5100+ 测试、CI 全绿、几何级截图验收（连"会不会真的动"都有回归门）。
+
+> 如果它帮你省下一个通宵，点个 ⭐ 就是最实在的支持。
+
+---
+
+## 你是谁 · 3 秒选入口
+
+| 你想做什么 | 怎么进说书人 | 你会得到什么 |
+|---|---|---|
+| **写百万字长篇网文** | 首页进「小说模式」或「探讨模式」 | 分层记忆引擎（近章全文+远章压缩）+ 全书跨章互审 + 15 类世界书自动建档 |
+| **走进自己的小说当主角** | 首页进「游戏本」或从成书一键转换 | 分区嵌套地图 + 纯净微信传音（6 期关系网裂变）+ LLM 多轮对手戏互动 + 纯净关系谱册 |
+| **借原作世界写同人** | 首页进「同人小说」独立入口 | 贴原作即抽人设与世界卡（不改原剧情）、自带《诡秘之主》示例与蝴蝶效应规则 |
+| **本地隐私 / 离线配乐党** | 一行 `npm run dev:db` 或桌面安装包 | 本地单一 SQLite 零上传 + 全站 CC0 开源离线 BGM（武侠古风 / 轻流行）+ BGM/SFX 独立静音 |
 
 ---
 
@@ -45,7 +71,8 @@
 | 人设 / 伏笔 / 世界观 | ❌ 你自己拿小本本记 | ⚠️ 部分支持 | ✅ 每章自动抽取建档，角色卡 + 世界书 15 类自动生长 |
 | 未发表稿件归属 | ⚠️ 看平台条款 | ❌ 存在别人服务器上 | ✅ 本地单一 SQLite 文件，一个字节不上传 |
 | 用谁的模型、花多少钱 | 平台说了算 | 订阅制 | ✅ 带你自己的 Key，DeepSeek / OpenAI / 任意兼容服务 |
-| 二次创作自由 | — | — | ✅ 游戏本模式：把写好的书变成第一人称世界走进去 |
+| 二次创作与活人交互 | — | — | ✅ 微信传音（关系网裂变）+ LLM 多轮对手戏互动 + 纯净关系谱册 |
+| 沉浸氛围 | — | — | ✅ 全站 CC0 开源离线配乐（武侠/轻流行）+ 交互轻音效（独立静音） |
 
 > **一句话**：它不替你写书，它把「写长篇时所有记不住、对不上、管不了」的活接走，让你只管创意和拍板。
 
@@ -64,8 +91,12 @@
 - 🤖 **用 AI 写完整长篇** —— 从灵感、世界观、章纲到逐章正文，AI 起草、你拍板；内置「创意工坊」预设市场，文风 / 世界观 / 角色卡 / 世界书模板一键套用，新手立刻上手。
 - 🧠 **写再长也不崩人设** —— 「分层记忆引擎」：最近几章看全文、稍远的看摘要、再远的让 AI 压成要点，永远带着上下文写；再加「**全书互审**」兜底——全部设定事实跨章 LLM 互审，能抓出「账册第 3 章送人了、第 9 章又回到抽屉」这种每一单章看都合理、只有跨章对比才暴露的漂移。这是它和普通「让 AI 帮你写」最大的区别。
 - 📋 **设定自己长出来** —— 每章写完自动抽取人物 / 地点 / 势力，建成角色卡和世界书（15 类自动分类），关系图一键可看，不用你拿小本本记。
-- 🎨 **五档界面主题，全端统一切换** —— 宣纸朱墨 / GitHub 晴白 / Notion 文稿 / 柔和深夜 / 墨金书房，一处切换全站生效；所有主题配色过 WCAG 对比度守卫，暗肤不糊字、浅肤不刺眼。
+- 🎨 **六档界面主题，全端统一切换** —— 宣纸朱墨 / GitHub 晴白 / Notion 文稿 / 柔和深夜 / 墨金书房 / 云笔星夜，一处切换全站生效；首页 Hero 只有一套结构，颜色全部走主题令牌，鼠标移到哪张卡就往哪边做 3D 倾斜；所有主题配色过 WCAG 对比度守卫。
 - 🗺️ **游戏本模式：走进你自己的小说** —— 把写好的书一键变成第一人称互动世界：**分区嵌套地图**按「世界 › 域 › 州 › 城 › 处」组织，点别处是走一趟、点脚下是进去看，每个地点可由 AI 生成一幅画像；人物卡照《鬼谷八荒》的样式看信息对人动手；**选一个动作只是「试着去做」**——得手与否由正文落笔，没落定下一轮还能挽回；探查分「打量 / 打听 / 感知 / 追底细」四层，修为只有你更高时才探得出。
+- 💬 **纯净微信传音 + 6 期关系网裂变** —— 传音不再是无门槛邮箱：陌生人须「设法结识」由 LLM 按剧情推演通过；聊天采用服务端后台并发（切人/关窗不断流），聊完即时进入主线正文记忆；NPC 间会私下递话、恩怨随性格沿关系网裂变，传闻甚至能在后续正文里兑现成真实物品。
+- 🎭 **LLM 多轮对手戏互动（告别死板按钮）** —— 切磋、赠礼、求拜师/结道侣、了断恩怨不再是点按钮过条件：先和对方按人设真实过招搭话，最终结果由「过程表现 + 双方条件」共同判定并落账；支持对方拍板、玩家确认落定、没耐心直接退出后台自动判三轨收口。
+- 📜 **纯净关系谱册** —— 统一收口「家谱（按辈分分层）」「亲密关系」「个人关系（师徒/结义/同门/盟友/仇敌）」「儿女与孕育」，纯览不杂糅，点开人名直达人物卡。
+- 🎵 **全站 CC0 开源离线配乐 + 克制音效** —— 顶栏全站统一固定音乐条，切页（小说/探讨/阅读/游戏）不断歌；内置 GitHub CC0 开源武侠古风、轻流行、战意曲库，支持同类循环 / 单曲循环与 BGM / 交互音效独立静音（涵盖正文推演、弹窗、传音与落定盖章）。
 - 🌍 **游戏模式先设定世界，再进去扮演** —— 在专属「世界设定」页和 AI 聊出基调、规则、地理、势力、你扮演谁和一段旧事；每一步都说明「为什么聊、对后面的故事有什么用」，聊出能用的东西出候选卡，点一下收下。设定够了才开局。
 - 💬 **探讨模式：把一句话聊成完整世界观** —— 先聊明白再收卡；Agent 记得你选过谁、还缺什么，收卡不跳步，旧卡也能讨论后迭代覆盖。聊出的角色 / 物品 / 世界规则自动成卡，右栏按类型筛选。
 - 🖌️ **画图中心：一处生成所有图** —— 地点 / 角色 / 物品三栏勾选，一键生图、一键重 roll，配图按名字哈希落盘（改名不重画）；自动生图按类别开关，角色有默认外貌先推演再画。
@@ -88,25 +119,25 @@
 - **五档主题** → 全端统一切换，配色过对比度守卫；
 - **一键导出** → TXT / Markdown / HTML / EPUB / DOCX。
 
-先不装，**打开[在线体验站](https://wbapp-fhrzoayg7znry5aqqsyov8.app.workbuddy.host/?sharecode=BU3MJIO66W)**看界面和完整流程：建项目、导设定、跑本地规则都能操作；**AI 生成正文需要你在「设置」里填自己的 API Key**。这是共用演示实例，数据不保证长期保存——要留住私密稿件，按「免费云端部署」自建实例，或一行命令本地跑。
+先不装，**[打开静态界面预览](https://huanweide.github.io/storyloom-ai/)**：首页两道门、小说工作台、第一人称游戏本、微信式传音都能点着看，人物剧情为内置示例，不调 AI、不保存输入；**[产品官网](https://huanweide.github.io/storyloom-ai/site/)**有完整介绍与真实截图。完整写作与 AI 生成请下载桌面版或本地运行。
 
 **全程你的文字归你**：本地跑一个字节不出本机；云端部署时数据在你自己的 Turso 库里。
 
-**当前版本：v3.3.0** · 本地 SQLite 零配置 · 4826 个测试用例 · 17 个内置示范预设 · 5 档界面主题 · MIT 开源
+**当前版本：v3.5.14** · 本地 SQLite 零配置 · 5176 个测试用例 · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
 
-> 最近几个版本重点打磨：**说书人 Storyloom 品牌与官网** · **探讨模式自由引导 + 旧卡迭代** · **同人小说独立入口** · **五档主题全端切换** · **分区嵌套地图 + 地点 AI 画像** —— 都跑在本地、稿件零上传。
+> 最近几个版本重点打磨：**首页 3D 悬浮终端（鼠标跟随倾斜 + 最近在写的那本书直连）** · **云笔星夜主题** · **导入提炼收成一个入口** · **游戏本连续游玩修复** · **同人小说独立入口** —— 都跑在本地、稿件零上传。
 
 ---
 
 ## 界面一览
 
-真实运行截图，不是概念图。**[在线体验站](https://wbapp-fhrzoayg7znry5aqqsyov8.app.workbuddy.host/?sharecode=BU3MJIO66W)**里可以直接玩到同样的界面（AI 生成需自填 Key）。
+真实运行截图，不是概念图。**[官网界面廊](https://huanweide.github.io/storyloom-ai/site/)**还有更多页面；所有截图都来自本地实际运行的版本。
 
 ### 门口先分岔：写成一本书，还是走进一个世界
 
 世界只造一次——同一份人物、势力、地理与力量体系。写成书，它变成章纲和正文；走进去，它变成第一视角和后果。两条路各有各的节奏，不用为了另一种玩法再学一遍：
 
-![首页两道门 · 写成一本书 / 走进一个世界](docs/site/screenshots/home.png)
+![首页 · 云笔星夜主题：可拧终端与六大核心能力](docs/site/screenshots/home.png)
 
 ### 小说工作台 · 章纲、正文、审稿、人物在同一张桌
 
@@ -126,15 +157,15 @@
 
 ![游戏本 · 走进你写的世界](docs/site/screenshots/saga.png)
 
-传音是微信式的：会话、联络人、递名帖分列，能选人开群；遇到要赌一把的关头，正中的「命运投掷」会替你掷 d100——骰环、落定、朱印、体力与精神的代价，一眼看清这一掷的输赢：
+传音是微信式的：会话、联络人、递名帖分列，陌生人先走结识推演，切人不中断；遇到要赌一把的关头，正中的「命运投掷」会替你掷 d100——骰环、落定、朱印、体力与精神的代价，一眼看清这一掷的输赢：
 
 <table>
 <tr>
-<td width="50%"><img src="docs/site/screenshots/game-chat.png" alt="传音：会话、联络人与群聊"></td>
+<td width="50%"><img src="docs/site/screenshots/game-chat.png" alt="传音：微信式会话与联络人"></td>
 <td width="50%"><img src="docs/site/screenshots/game-dice.png" alt="检定：命运投掷"></td>
 </tr>
 <tr>
-<td align="center"><sub>传音 · 会话、联络人与群聊</sub></td>
+<td align="center"><sub>传音 · 微信式会话、结识门禁与关系网</sub></td>
 <td align="center"><sub>检定 · 命运投掷，骰出什么是什么</sub></td>
 </tr>
 </table>
@@ -145,7 +176,7 @@
 
 ![说书人桌面版窗口](docs/assets/desktop-window.png)
 
-### 五档主题 · 全端统一切换
+### 六档主题 · 全端统一切换（新增云笔星夜）
 
 `宣纸朱墨` · `GitHub 晴白` · `Notion 文稿` · `柔和深夜` · `墨金书房`
 
@@ -164,7 +195,7 @@
 | 写长也不崩人设、不丢伏笔 | 分层记忆引擎：近 4 章全文 + 近 3 章摘要 + 远楼层压缩，写 100 章不降智 |
 | 写了几十章，怕前后矛盾 | 全书互审：全部设定事实跨章 LLM 互审，抓出「物品凭空移动」「时间线断裂」类漂移，带章号锚点与误报抑制 |
 | 不想拿小本本记设定 | 自动填表管线：每章抽人物 / 地点 / 势力 → 角色卡 + 世界书（15 类自动分类） |
-| 界面看着舒服再写 | 五档主题全端切换：宣纸朱墨 / GitHub 晴白 / Notion 文稿 / 柔和深夜 / 墨金书房 |
+| 界面看着舒服再写 | 六档主题全端切换：宣纸朱墨 / GitHub 晴白 / Notion 文稿 / 柔和深夜 / 墨金书房 / 云笔星夜 |
 | 给世界和人物配上图 | 画图中心三栏勾选一键生图；地点 / 角色 / 物品可开自动配图 |
 | （可选）降低稿子的机器味 | 本地过审自检：12 条规则逐句标「为什么像 AI、怎么改」，不联网不花钱 |
 | 稿件别传上云 | 本地 SQLite 单文件库：无账号、无云、无遥测，一个字节不上传 |
@@ -183,7 +214,7 @@
   Round 6  一键导出     → TXT / Markdown / HTML / EPUB / DOCX
 ```
 
-**生成正文、拆书、角色与世界书管理要写数据库文件**：本地跑写你电脑上的 SQLite；云端部署写你自己的 Turso 库（见「免费云端部署」）。[在线体验站](https://wbapp-fhrzoayg7znry5aqqsyov8.app.workbuddy.host/?sharecode=BU3MJIO66W)是共用演示实例：可建项目、可走流程，但 AI 生成需自填 Key，数据也不保证保存——别把私密稿件留在那。
+**生成正文、拆书、角色与世界书管理要写数据库文件**：本地跑写你电脑上的 SQLite；云端部署写你自己的 Turso 库（见「免费云端部署」）。不要把未发表稿件放进任何公共演示实例——本地运行或部署到你自己的库，数据才在你手里。
 
 ### 哪些功能不需要 API Key
 
@@ -201,7 +232,7 @@
 - 🤖 **AI 写作引擎（核心）** —— 从灵感、世界观、章纲到逐章正文，AI 帮你起草；内置「创意工坊」预设市场。实现见 `src/app/workshop`、`src/core/write-generation.ts`。
 - 🧠 **分层记忆引擎（默认）** —— 近 4 章全文 + 近 3 章摘要 + 远楼层 AI 压缩三层装配，配 S/A/B/C 四级事件衰减（S 级永久、C 级 5 章后清理），写 100 章人设/伏笔/设定不丢。实现见 `src/lib/memory-decay.ts`、`src/core/memory/`。
 - 🔍 **全书一致性互审（默认）** —— 单章检测抓不到跨章累积矛盾。把全部设定事实交给 LLM 跨章互审，自带误报抑制三准则（悬念反转 / 状态演进 / 行动方式变化不算矛盾）与「凑数过滤」，矛盾带章号锚点。实现见 `src/core/consistency/detectConflicts.ts`。
-- 🎨 **五档主题系统** —— CSS 变量驱动、一处切换全站生效（`nf-themechange` 事件广播）；防闪烁脚本开机前定主题；全部主题配色过 WCAG 对比度守卫（静态解析 hex，muted 文字全表面 ≥4.5:1）。实现见 `src/components/ui/ThemeToggle.tsx`、`src/hooks/use-theme-link.ts`、`src/lib/theme-palette.ts`。
+- 🎨 **六档主题系统** —— CSS 变量驱动、一处切换全站生效（`nf-themechange` 事件广播）；防闪烁脚本开机前定主题；全部主题配色过 WCAG 对比度守卫（静态解析 hex，muted 文字全表面 ≥4.5:1）。实现见 `src/components/ui/ThemeToggle.tsx`、`src/hooks/use-theme-link.ts`、`src/lib/theme-palette.ts`。
 - 📚 **同人小说生产线** —— 原作只收人设与世界卡（角色 / 地点 / 势力 / 力量体系 / 蝴蝶效应规则），剧情正文不碰；内置示例预设与自导入原作走同一套装配，角色进角色卡、世界进世界书，开局章标与世界线隔离，一个入口分叉小说 / 游戏双模式。实现见 `src/app/fanfic/page.tsx`、`src/lib/fanfic/`。
 - 🗺️ **分区嵌套地图** —— 游戏模式地图按行政层级分区归块（zone 横带 + 嵌套名牌），点选取景自动对焦；地点画像按名字哈希落盘，改名不重画。实现见 `src/core/game/map-view.ts`、`src/components/game/saga/SagaMapFull.tsx`、`src/app/api/game/places/image/route.ts`。
 - 🖌️ **画图中心** —— 地点 / 角色 / 物品三栏勾选、全选、一键生图 / 一键重 roll，生成前有确认态；自动生图按类别开关（地点 / 角色 / 物品独立控制）。入口见 `src/app/api/game/figure/route.ts`。
@@ -222,7 +253,7 @@
 
 > 不想装 Node、不想敲命令？直接下桌面版，双击就开。
 
-- **下载地址**：[GitHub Releases · 最新版](https://github.com/huanweide/novel-smith/releases/latest)
+- **下载地址**：[GitHub Releases · 最新版](https://github.com/huanweide/storyloom-ai/releases/latest)
 - 两个包任选：
   - `Storyloom-<版本>-setup.exe`（安装版）—— 双击安装，自动建桌面 / 开始菜单快捷方式，**装完自动更新**（推荐）。
   - `Storyloom-<版本>.zip`（便携版）—— **解压即用、免安装**，可以放 U 盘随身带；代价是收不到自动更新，想升级时下载新 zip 覆盖即可。
@@ -246,7 +277,7 @@ npm run dev:db     # 生成 .env → 建本地数据库表 → 启动
 ### 手动分步
 
 ```bash
-git clone https://github.com/huanweide/novel-smith.git
+git clone https://github.com/huanweide/storyloom-ai.git
 cd novel-smith
 cp .env.example .env          # 默认即用本地 SQLite，无需手改
 npm install                   # 安装依赖（含 better-sqlite3 原生模块）
@@ -362,7 +393,7 @@ $ npm run dev:db
 | 世界书分类器 | `src/lib/world-category-classifier.ts` | 15 类确定性路由，单一权威源派生标签 |
 | 写作规则引擎 | `src/core/rules.ts` | 6 档作用域权重 + 冲突裁决 |
 | 一致性检查（双层） | `src/core/consistency/detectConflicts.ts` | 单章抽取→冲突检测；全书基线 LLM 互审抓跨章累积矛盾 |
-| 主题系统 | `src/components/ui/ThemeToggle.tsx` | 五档主题、CSS 变量驱动、WCAG 守卫 |
+| 主题系统 | `src/components/ui/ThemeToggle.tsx` | 六档主题、CSS 变量驱动、WCAG 守卫 |
 | 游戏地图视图 | `src/core/game/map-view.ts` | 分区归块、取景对焦、嵌套层级 |
 | 伏笔追踪 | `src/core/foreshadowing.ts` | 埋了没收的自动提醒 |
 | 故事线推进 | `src/core/storyline/generate.ts`、`execute-task.ts` | 主线/支线七要素 + 缝合怪推进 |
@@ -403,14 +434,14 @@ export function detectNegativeParallel(text: string, offset = 0): AiTraceHit[] {
 export const PARAGRAPH_RULES = [/* ...既有规则, */ detectNegativeParallel] as const;
 ```
 
-规则写好后 `npm test` 会跑全部 4826 个用例守住既有行为。模板类扩展（大纲 / 风格卡 / 角色卡）直接往 `templates/` 目录提即可。
+规则写好后 `npm test` 会跑全部 4962 个用例守住既有行为。模板类扩展（大纲 / 风格卡 / 角色卡）直接往 `templates/` 目录提即可。
 
 ---
 
 ## 路线图
 
 - [x] 本地 SQLite 单文件架构（零配置、无需 Docker）
-- [x] 在线体验站零门槛试用（免安装；AI 生成需自填 Key）
+- [x] 官网产品介绍 + 真实截图廊 + 纯静态本地规则演示（GitHub Pages，零成本、不上传稿件）
 - [x] 分层记忆引擎 + 事件分级衰减
 - [x] 自动填表管线 + 世界书 15 类分类器
 - [x] 批量写作两段流（先章纲后正文）
@@ -418,7 +449,7 @@ export const PARAGRAPH_RULES = [/* ...既有规则, */ detectNegativeParallel] a
 - [x] `/api/*` 访问控制与三种信任模式
 - [x] 全书一致性互审（跨章累积矛盾检测）
 - [x] 游戏本模式：分区嵌套地图 + 地点 AI 画像 + 画图中心
-- [x] 五档主题 + 全端统一切换 + WCAG 对比度守卫
+- [x] 六档主题 + 全端统一切换 + WCAG 对比度守卫
 - [ ] 清理 ESLint 存量技术债（1134 errors，多为历史 `no-explicit-any`），解除豁免转为硬门禁
 - [ ] 预设社区化：内置示范预设的导入/导出与分享闭环
 - [ ] 更多内置示范预设与题材开局
@@ -531,8 +562,8 @@ MIT License — 详见 [LICENSE](LICENSE)
 
 🔨 如果这个工坊帮你把故事写了出来，**点个 Star** 让更多写长篇的人看见它。
 
-[![Star](https://img.shields.io/github/stars/huanweide/novel-smith?style=social)](https://github.com/huanweide/novel-smith/stargazers)
+[![Star](https://img.shields.io/github/stars/huanweide/storyloom-ai?style=social)](https://github.com/huanweide/storyloom-ai/stargazers)
 
-[![Star History Chart](https://api.star-history.com/svg?repos=huanweide/novel-smith&type=Date)](https://star-history.com/#huanweide/novel-smith&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=huanweide/storyloom-ai&type=Date)](https://star-history.com/#huanweide/storyloom-ai&Date)
 
 > 说书人 Storyloom · AI 长篇写作工坊 · 本地优先 · 数据自有

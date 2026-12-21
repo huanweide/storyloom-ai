@@ -37,6 +37,7 @@ import { toastError, toastSubtle, confirmDialog } from "@/components/ui/toast";
 import { CharacterSheetView } from "./CharacterSheetView";
 import { Figure, NameGlyph } from "@/components/game/NameGlyph";
 import { looksLikePersonName } from "@/core/game/character-admission";
+import { isLocalPlayerItem } from "@/core/game/reconcile";
 
 export interface CharacterSheet {
   /**
@@ -48,6 +49,8 @@ export interface CharacterSheet {
   role?: string;
   title?: string;
   age?: string;
+  /** 性别由玩家明确填写；用于双修资格、孕育与亲属称谓，不按名字猜测。 */
+  gender?: string;
   appearance?: string;
   personality?: string;
   /** 说话方式：他开口时的语气/用词/习惯（如「短句、爱反问、从不叫全名」），聊天与正文共用 */
@@ -72,6 +75,8 @@ export interface CharacterSheet {
   /** 境界 / 修为 / 官阶（2026-11-27）：这个世界怎么衡量强弱 */
   realm?: string;
   relations?: Array<{ name: string; relation: string; level?: number; kind?: "kin" | "close" | "other" }>;
+  /** 家庭系统写入的只读关联与当前立绘阶段。 */
+  family?: { childId?: string; parents?: string[]; birthDay?: number; stage?: string; age?: number; avatarKey?: string; avatarVersion?: number };
   notes?: string;
   isPlayer?: boolean;
   /** 头像版本号（导入或 AI 生成后 +1，前端用它做图片缓存失效；图片本体在 data/avatars/） */
@@ -225,7 +230,12 @@ export function CharacterSheetPanel({
       (sheets[name]?.revealed?.inventory || []).map((x) => String(x?.name || "").trim()).filter(Boolean)
     );
     return items.filter((it) => {
-      if ((it.owner || playAsName || "主角") !== name) return false;
+      // 玩家自己的档案要接受“主角/玩家/你”这些历史占位 owner；
+      // 看 NPC 时仍按真实姓名过滤，不能把主角的东西算到 NPC 头上。
+      const owns = isSelf
+        ? isLocalPlayerItem(it, playAsName)
+        : !!it.owner && it.owner === name;
+      if (!owns) return false;
       if (isSelf) return true;
       return !it.hidden || revealedNames.has(it.name);
     });
@@ -363,6 +373,42 @@ export function CharacterSheetPanel({
    * 玩家再改。**只补空白，不覆盖已经写下的。**
    */
   const [autofilling, setAutofilling] = useState(false);
+  /**
+   * 补全整个名册（2026-12-12 用户令「游戏模式也要一键补充填表」）。
+   *
+   * 单卡补全是「我想给这个人补」，名册补全是「这一本里缺角的都补上」——
+   * 后者不该让人一张张点。判据在后端与引擎同源（emptyFields），这里只管发起与回执。
+   */
+  const [bulkFilling, setBulkFilling] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState("");
+  const bulkFill = async () => {
+    if (bulkFilling) return;
+    setBulkFilling(true);
+    setBulkMsg("正在按批次补全缺角档案…");
+    try {
+      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/autofill-all`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...(playAsName ? { playAs: playAsName } : {}) }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "批量补全失败");
+      setBulkMsg(String(data.message || "完成"));
+      toastSubtle(String(data.message || "完成"));
+      // 名单变了才重拉，避免把玩家正在编辑的表单冲掉
+      const r = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`);
+      if (r.ok) {
+        const d = await r.json();
+        if (d?.sheets) setSheets(d.sheets);
+      }
+      onRosterChanged?.();
+    } catch (e: any) {
+      setBulkMsg("");
+      toastError(e?.message || "批量补全失败");
+    } finally {
+      setBulkFilling(false);
+    }
+  };
   const autofill = async (hint?: string) => {
     if (!name || autofilling) return;
     setAutofilling(true);
@@ -400,6 +446,7 @@ export function CharacterSheetPanel({
     { key: "role", label: "身份" },
     { key: "title", label: "称谓" },
     { key: "age", label: "年龄" },
+    { key: "gender", label: "性别" },
     { key: "faction", label: "势力" },
     { key: "realm", label: "境界" },
     { key: "appearance", label: "外貌" },
@@ -715,9 +762,14 @@ export function CharacterSheetPanel({
                 disabled={avatarBusy || !name}
                 className="min-w-0 flex-1 rounded border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[11.5px] text-[var(--nv-text-tertiary)] hover:border-[var(--nv-creative)]/50 hover:text-[var(--nv-creative)] disabled:opacity-50"
               >
-                {avatarBusy ? "绘制中…" : sheet?.avatarVersion ? "重绘" : "绘立绘"}
+                {avatarBusy ? "绘制中…" : sheet?.family?.childId ? "绘当前年龄阶段" : sheet?.avatarVersion ? "重绘" : "绘立绘"}
               </button>
             </div>
+            {sheet?.family?.childId && (
+              <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--nv-text-tertiary)]">
+                {sheet.family.age ?? sheet.age} 岁 · {sheet.family.stage === "adult" ? "成年" : sheet.family.stage === "youth" ? "少年" : "幼年"}阶段。每个年龄阶段单独保存，长大不会覆盖旧立绘。
+              </p>
+            )}
             {promptOpen && (
               <div className="mt-1 flex items-center gap-1">
                 <input
@@ -796,14 +848,27 @@ export function CharacterSheetPanel({
             <div className="mt-3 border-t border-[var(--nv-border-2)] pt-2">
               <div className="mb-1.5 flex items-center justify-between">
                 <p className="text-[11px] tracking-[0.18em] text-[var(--nv-text-muted)]">人物</p>
-                <button
-                  onClick={() => setAddOpen((v) => !v)}
-                  className="text-[11px] text-[var(--nv-text-muted)] transition-colors hover:text-[var(--nv-creative)]"
-                  title="新录一个人物：给个名字，剩下的交给他自己长"
-                >
-                  + 新录
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void bulkFill()}
+                    disabled={bulkFilling}
+                    className="text-[11px] text-[var(--nv-text-muted)] transition-colors hover:text-[var(--nv-creative)] disabled:opacity-50"
+                    title="把名册里缺角的档案按每批 5 人补齐：只补空白，已写的与玩家本人的都不动"
+                  >
+                    {bulkFilling ? "补全中…" : "补全名册"}
+                  </button>
+                  <button
+                    onClick={() => setAddOpen((v) => !v)}
+                    className="text-[11px] text-[var(--nv-text-muted)] transition-colors hover:text-[var(--nv-creative)]"
+                    title="新录一个人物：给个名字，剩下的交给他自己长"
+                  >
+                    + 新录
+                  </button>
+                </div>
               </div>
+              {bulkMsg && (
+                <p className="mb-1 text-[11px] text-[var(--nv-creative)]">{bulkMsg}</p>
+              )}
 
               {roster.length > 2 && (
                 <input
@@ -1097,6 +1162,13 @@ function EditForm({ form, setForm, saving, onSave, onCancel }: {
           <input value={form.title || ""} onChange={(e) => set({ title: e.target.value })} className={inputCls} placeholder="如：青云宗外门弟子" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">年龄</span>
           <input value={form.age || ""} onChange={(e) => set({ age: e.target.value })} className={inputCls} placeholder="如：19" /></label>
+        <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">性别（双修与孕育判断用）</span>
+          <select value={form.gender || ""} onChange={(e) => set({ gender: e.target.value })} className={inputCls}>
+            <option value="">未填写</option>
+            <option value="男">男</option>
+            <option value="女">女</option>
+            <option value="其他">其他</option>
+          </select></label>
         {/* 势力与境界（2026-11-27）：他是哪一边的人、这个世界怎么量他的强弱 */}
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">势力 / 门派</span>
           <input value={form.faction || ""} onChange={(e) => set({ faction: e.target.value })} className={inputCls} placeholder="如：漕帮 / 青云宗 / 无门无派" /></label>
