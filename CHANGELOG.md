@@ -1,5 +1,46 @@
 # 更新日志
 
+## v3.62.0 · 2026-12-22
+
+**市道开市 · 通用动词渐进解锁 · 灵石会说话**
+
+斯瑞（m04139）：「开局可选，但是内部可能动态变化，可以内置检测函数，如果检测到玩家开始财富大量增值，一个限度，那么动态调整商品质量+价格+全区域人的灵石工资等（隐藏函数，调整，为了防止玩家太早拥有大量钱财通关即可）开始做……交互是通用的，重新设计角色卡内置交互，交互内部交互都通用，但是设计进入渐进式引入」。
+
+### 一、市道（`src/core/game/market-ledger.ts` · 纯函数）
+
+- **开局锁卷**：三档年景——丰岁清平（H=×0.90）／平世常市（×1.00）／紧市荒年（×1.15）；`startMarket` 只认第一次，开市后改年景一律无效（接口回 409）。新盘缠告示写 `OPENING_PURSE=120` 灵石，老存档沿用原钱囊（试玩本 464）。
+- **价梯铁律**：品级每阶约四倍（凡品×0.25、下品×1、中品×4、上品×16、极品×64、仙品×256）；底价 `B = round(A×G×T)`，A：灵材药草 8／丹药 12／符箓 16／法器兵刃 200／法衣护具 160／功法玉简丹方 120；品相 T 夹在 0.6–2.4。`quoteFor`：买入渠道（零售×1.0、铺子进货×0.6）向上取整，卖出渠道（本行回收×0.5、死当×0.4、活当×0.35、黑市×0.3）向下取整，最低 1，**不吃铺风系数**。铺风只作用于玩家自营店零售价（薄利×0.95／公道×1.0／精明×1.08），所以同城永远有一家最便宜——玩家只能靠铺风抢客，不能改行情。活当 `pawnTicket(B,H)`：借 35%、手续费 10%、赎金=本金+手续费；黑市只收赃物（文案与系数在告示里写明）。
+- **破境物另论**：筑基丹 1200、结金丹 8000、化婴果 40000 起，按 `breakthroughPrice(base,H)=ceil(base×H)`，稀缺不随铺风。
+- **明面行情 H 每旬（10 日）只按公开事件表变一次**：大熟 −0.10／小丰 −0.05／太平 0／小灾 +0.05／大灾 +0.10／兵祸 +0.15；`clampH` 夹 0.85–1.30，20 分一档。认不出的字眼忽略；不到一旬不重开市；`buildingNotice` 开市告示逐条写明，并写死「谁也不能花钱改行情」。
+- **暗处财富检测（隐藏函数）**：`detectWealthSurge(anchor, anchorDay, day, wealth)`——财富=钱囊余额+名下物价合计（`holdingsValueOf` 只认物品自带 price/value/spiritStones，不猜价）。窗口 ≤3 天且增益 ≥400 且倍数 ≥2.2，或倍数 ≥4 且增益 ≥800 → `surged`。每触发一次 `level+1`（最多 3 档），`H=clampH(H+0.05)`、`rollItemQuality` 成色系数上移（基础 0.85+每档 0.28，加 roll 偏差 ±0.25）、`wageIndex = round(H×(1+0.12×level),2)` 全街工钱同涨同落（`monthlyWage` 五灵石取整、`dailyWage` 按 30 日）；重置财富锚点，绝不改玩家余额。到顶后不再升温，notes 换成「涨到顶」；告示不给检测阈值，只有街面热闹、成色、工钱三件事的自然反馈。
+- **事实板 `buildMarketBoard`**：给主提示词的是公开行情、钱囊、工钱指数/月俸、成色区间与「不得改价/不得赊账」，不是隐藏等级。
+- API `src/app/api/game/world/market/route.ts`：`GET ?sessionId=` 取 view；`POST {sessionId, action:"start", preset}`、`action:"tick", day?, events?[]`。状态写 `extensions.market`，与 `extensions.economy.wallet` 互不覆盖；`session-extensions.ts` 的 `parseExtensions/serializeExtensions` 白名单与跨章继承补上 `market`、`verbs` 两个键，否则合并时会丢。
+
+### 二、通用交互（`src/core/game/verb-core.ts` · 纯函数）
+
+- **对象 → 动词 → 后果**：角色卡/AI 引擎不再各写一套。`TargetInfo{kind:"npc"|"item"|"place", alive, present, alone, privatePlace, trust, fear, power, hasItems, money, tell, takeable, adult}`；`VerbContext{actor{name,power}, target, stage, privateWith, hasGift, attempts}`。
+- **渐进式菜单**：`stageFromAttempts(n)=clamp(1+floor(n/3),1,4)`。初见（1）：看/说/走；搭上话（2）：加打听、赠予、触碰；有来往（3）：加邀请、偷窃、威胁、羁留、越界（灰显可见并写明还差什么）；熟络（4）。未到阶段完全不出现；条件不足 `enabled:false + reason`，`greyCount` 统计极端类；`fresh` 标新出现。目标为物：看/拿/走；目标为地：看/走。
+- **条件**：邀请需有基本信任（12）；触碰私密处需独处且信任 ≥20；羁留/越界需独处且信任 ≥30（否则灰显写明「先邀请她换个清静的地方」「她还不够信你」）；不把强迫写成顺从——文本写「按她的意愿与性子演，不许写成勉强或强迫」。
+- **确定性结算 `resolveVerb`**：观察给人物线索（trust 0、计 1 次）；交谈 trust+1 给 intent；打听 trust+1；赠予 trust+6 且 `itemMoved`；触碰人前被躲开 trust−2，独处但交情浅被挡 trust−1，独处且信任够 trust+3 并开 intent；邀请 trust+1 置 `privateWith`；偷窃失手率 `stealCaughtChance(actor,target)`：修为不如对方 0.9，否则 `clamp(0.35−(差)/200,0.05,0.9)`，失手 `status:"caught" trust−20`，得手 `moneyDelta=target.money`；威胁 `threatSucceeds` 需修为≥对方×1.1，压不住反结怨 trust−8，压住 fear+10 trust−4；羁留/越界 `status:"opened"`，只给主叙事的 intent，不直接写正文；离开断开独处、不计次。
+- **写回 `applyVerbOutcome`**：`attempts` 只加 `countsAttempt` 的；`stage` 只升不降；trust 夹 ±100；`facts` 只留最近 60 条 `WorldFact{kind:"verb",actor,verb,targetId,targetName,summary,day,witnesses}`；`privateWith` 跟 outcome 走。`normalizeVerbState` 吃老档/垃圾不崩。
+- API `src/app/api/game/world/verbs/route.ts`：`GET ?sessionId=&target=` 取菜单（信任=人物关系累计+ saga.relations×2）；`POST {sessionId,target,verb,itemName?,roll?}` 结算并写 `extensions.verbs`、偷窃得钱同步进 `economy.wallet`、赠予成功把最新一轮背包快照那件东西真的减 1；物品/地点另走 kind。不认识的动词回 400。
+
+### 三、前端（`MarketVerbPanel.tsx` + `InteractionHub.tsx` + `globals.css`）
+
+- 互动抽屉顾砚页在「衣装／钱囊」旁新增 **🏮 市道** 按钮；浮层 940 宽（`createPortal` 到 body，不随抽屉 `transform` 被压窄），右侧 440 宽互动抽屉仍整条可见；1440×900 实测 panel `[0,0,940,900]`、drawer `[944,10,440,880]`、无横向滚动、无 pageError。
+- 左半市道：未开市显示三张年景卡+开市告示+「就这样开市」；已开市显示今日行情/钱囊/工钱指数/新货成色四格、街市热闹小公告、盘点市面、开市告示、各工种月俸、今日价梯表与买卖公式说明。
+- 右半通用交互：档位条（第 n 档 · 渐进式 · n 次来往）、对象线索（👁 tell）、信任/修为粗分/人前或独处；按 交流/行动/极端/离开 分组渲染动词；灰显按钮 disabled 并在按钮内含原因；新出现动词带「新」；「赠予」可下拉选择行囊物品；结果卡显示 成了／没成／被识破／已打开这一拍 与信任/畏惧/钱财/物品变化，有 intent 时给「把这一步交给故事演下去」按钮（点后 `onAct(intent)` 交给主叙事并关面板）。
+- 无障碍：按钮 `<button type="button">`，禁用原因写进 title 与按钮内文本；面板 role="dialog" aria-label；结果 role="status"；错误 role="alert"。
+- 修复调试中发现的真问题：CSS 固定定位受祖先 transform 影响被压成 438 宽 → 改 `createPortal(..., document.body)`；`resolveVerb` 邀请 alive 判断 `!t.alive === true` 恒假 → `t.alive === false`；`serializeExtensions` 白名单漏 `market/verbs` 导致写回丢失 → 补上；packet 信任重复叠加 → 拆 `baseTrust + stored`。
+
+### 四、验证
+
+- `npx tsc --noEmit` 0 错；`npx vitest run src/core/game/v3620-market-verbs.test.ts` 30 passed（纯函数 26 + 接线/存档 4）；`changelog-meta.test.ts` 3 passed；全量 `npx vitest run` exit 0 → Test Files **476 passed | 1 skipped（477 files）**、Tests **6429 passed | 7 skipped（6436 tests）**，日志 `storyloom-upgrade\vitest-v3620.log`。
+- 真机 API（会话 `cmxvmxu470001wwslgd4mexvf`，主角阮白，对象顾砚）：开市紧市荒年 H1.15 → 再开被拒 409；`tick day=4800 events=["兵祸"]` H→1.30；清空还原后平世常市 → `tick day1` 锚定 → `economy adjust +700` → `tick day2` H 1.00→1.05、工钱指数 1.12/月俸 200→235、成色 0.73–0.98→1.00–1.25、钱囊仍 1164 未被拿走；观察 9 次 stage 1→4；赠予 4 次 trust 12→36、行囊件数 12→10、事实记录为可读中文；邀请 → 私密独处、越界解禁并回 `已打开这一拍`。
+- 浏览器截图（`storyloom-upgrade\ui-gate-selftest\v3620\`）：01 市道与满档动词、02 观察结果、03 邀请“成了”、04 越界“已打开这一拍”；逐张看过，中文无乱码、面板 940 与抽屉 944–1384 并排、0 pageError。
+
+**验收**：tsc 0；全量 476 passed | 1 skipped（477 files）、6429 passed | 7 skipped（6436 tests）；dev health v3.62.0，`/changelog` 含 v3.62.0；试玩本已还原到测试前；临时脚本与快照已删；留在分支 `feat/commercial-street`，未合入主干。
+
 ## v3.60.1 · 2026-12-21
 
 **衣装面板收窄 · 右边不再被挡住，互动抽屉整条露出来**

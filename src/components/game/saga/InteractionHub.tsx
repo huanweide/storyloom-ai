@@ -19,6 +19,7 @@ import { InteractionTalk } from "./InteractionTalk";
 import { DetailedInteraction } from "./DetailedInteraction";
 import { AttirePanel } from "./AttirePanel";
 import { MoneyPanel } from "./MoneyPanel";
+import { MarketVerbPanel } from "./MarketVerbPanel";
 import { BODY_MODELS, type BodyGender, type BodySide } from "./body-model-data";
 import {
   BODY_PINS,
@@ -134,9 +135,12 @@ export function InteractionHub({
   const [attireOpen, setAttireOpen] = useState(false);
   // v3.49.0：钱囊 · 行商店铺浮层
   const [moneyOpen, setMoneyOpen] = useState(false);
+  // v3.62.0：市道 × 通用交互（渐进式动词）
+  const [marketOpen, setMarketOpen] = useState(false);
   useEffect(() => { setDetailOpen(false); }, [activeName]);
   useEffect(() => { setAttireOpen(false); }, [activeName]);
   useEffect(() => { setMoneyOpen(false); }, [activeName]);
+  useEffect(() => { setMarketOpen(false); }, [activeName]);
   const [genderBusy, setGenderBusy] = useState(false);
   const [genderErr, setGenderErr] = useState("");
 
@@ -572,6 +576,14 @@ export function InteractionHub({
               >
                 💰 钱囊
               </button>
+              <button
+                type="button"
+                className="ih-detail-btn mv-open-btn"
+                onClick={() => setMarketOpen(true)}
+                title="市道与通用交互：开市年景、今日行情与工钱、对这个人可以尝试的动词（渐进式）"
+              >
+                🏮 市道
+              </button>
             </div>
 
             {/* 面对面 · 说话（v3.32.0）：互动本身是面对面——右边说的话与身体互动一样，推演全部演在正文；远程才用「传音」 */}
@@ -874,6 +886,9 @@ export function InteractionHub({
         )}
         {moneyOpen && sessionId && (
           <MoneyPanel sessionId={sessionId} meName={selfName} onClose={() => setMoneyOpen(false)} />
+        )}
+        {marketOpen && sessionId && activeName && (
+          <MarketVerbPanel sessionId={sessionId} targetName={activeName} onClose={() => setMarketOpen(false)} onIntent={(text) => onAct(text)} />
         )}
 
       </aside>

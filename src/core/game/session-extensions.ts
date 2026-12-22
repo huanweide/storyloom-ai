@@ -56,6 +56,8 @@ import { normalizeFactionLore, type FactionLore } from "./faction-lore";
 import { normalizeFaceTalk, type FaceInteraction } from "./face-talk";
 import { normalizePromptOverrides, type PromptOverrides } from "./prompt-studio";
 import { normalizeEconomy, type EconomyState } from "./economy";
+import { normalizeMarketState, type MarketState } from "./market-ledger";
+import { normalizeVerbState, type VerbState } from "./verb-core";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -262,6 +264,10 @@ export interface GameExtensions {
   faceTalk?: FaceInteraction[];
   /** 经济账（v3.49.0 P5）：单主货币钱包 + 物价系数 + 行商店铺账 */
   economy?: EconomyState;
+  /** 市道（v3.62.0）：开市年景、公开行情 H、暗处市面温度与财富锚点 */
+  market?: MarketState;
+  /** 通用交互（v3.62.0）：渐进阶段、交互次数、对每个人的信任、独处状态与世界事实 */
+  verbs?: VerbState;
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
   promptOverrides?: PromptOverrides;
 }
@@ -529,6 +535,12 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if (obj.economy && typeof obj.economy === "object") {
     out.economy = normalizeEconomy(obj.economy);
+  }
+  if (obj.market && typeof obj.market === "object") {
+    out.market = normalizeMarketState(obj.market);
+  }
+  if (obj.verbs && typeof obj.verbs === "object") {
+    out.verbs = normalizeVerbState(obj.verbs);
   }
   if (obj.promptOverrides && typeof obj.promptOverrides === "object") {
     const po = normalizePromptOverrides(obj.promptOverrides);
@@ -824,6 +836,12 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.economy && typeof ext.economy === "object") {
     out.economy = normalizeEconomy(ext.economy);
   }
+  if (ext.market && typeof ext.market === "object") {
+    out.market = normalizeMarketState(ext.market);
+  }
+  if (ext.verbs && typeof ext.verbs === "object") {
+    out.verbs = normalizeVerbState(ext.verbs);
+  }
   if (ext.promptOverrides && typeof ext.promptOverrides === "object") {
     const po = normalizePromptOverrides(ext.promptOverrides);
     if (Object.keys(po).length) out.promptOverrides = po;
@@ -933,6 +951,9 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.faceTalk?.length ? { faceTalk: normalizeFaceTalk(ext.faceTalk).slice(-2) } : {}),
     // v3.49.0：钱囊与店铺账跟着人走，换章不清空
     ...(ext.economy ? { economy: normalizeEconomy(ext.economy) } : {}),
+    // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空
+    ...(ext.market ? { market: normalizeMarketState(ext.market) } : {}),
+    ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
   };
