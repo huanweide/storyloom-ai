@@ -67,12 +67,13 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     expect(p.match(/labelledBy="chronicle-modal-title"/g)?.length).toBe(1);
   });
 
-  it("角色卡内的交互按键只做旧系统的补充：去重、精挑、统一，不重复说话/赠送/离开", () => {
+  it("角色卡内的交互按键：v3.67.0 起赠送也并入这里，由后端 LLM 当场回话", () => {
     const v = verbPanel();
-    expect(v).toContain('export const INLINE_VERBS = ["look", "ask", "touch", "invite", "steal", "threaten", "detain", "crossline"] as const');
-    expect(v).toContain("原有互动之外的几样");
-    expect(v).toContain("原有当面互动（说话 / 切磋 / 杀死 / 赠送 / 交易）的补充");
-    // 旧的五页签仍由 InteractionTalk 保留，来往条只是附加上去
+    expect(v).toContain("export const INLINE_VERBS");
+    for (const k of ['"look"', '"ask"', '"gift"', '"touch"', '"invite"', '"steal"', '"threaten"', '"detain"', '"crossline"']) expect(v).toContain(k);
+    expect(v).toContain("点一下，她当场回应");
+    expect(v).toContain("mvi-outcome");
+    // 旧的当面互动（说话/切磋/杀死/交易）仍由 InteractionTalk 保留，来往条只是附加上去
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("<MarketVerbPanel");
     expect(hub).toContain("InteractionTalk");

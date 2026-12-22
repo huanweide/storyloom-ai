@@ -2,7 +2,8 @@
 
 /**
  * MoneyPanel —— 「钱囊 · 行商」浮层（v3.49.0 P5+P6）
- *  - 钱囊（v3.66.0 左转）：只留余额、赠银、行商街入口；物价系数与锚价表收回幕后，玩家不碰
+ *  - 钱囊（v3.67.0）：只留余额与行商街入口；物价系数与锚价表收回幕后，玩家不碰。
+ *    赠银已并入角色卡里的通用「赠送」动词（可送礼、垫灵石、附言，收下才扣），这里不再单独摆一套。
  *  - 行商店铺：开店、本期 10 件想进货→买进库、上架/下架/退掉（回收三成）、每轮到店 5 件、
  *    店长特惠气运（全店八折 / 一折，12 章）—— 店长情愿给你的，才是这价。
  * 纯展示 + 调接口；账本在 extensions.economy，走 /api/game/world/economy 与 /api/game/world/shop。
@@ -20,9 +21,6 @@ interface Shop {
   discount?: { factor: number; untilChapter: number } | null;
   incoming?: Incoming[];
 }
-interface Contact { name: string; bond: string; score: number; title?: string }
-interface GiftResult { to: string; amount: number; currency: string; accepted: boolean; mood: string; say: string; body: string; warmth: number; warmthLine: string; tierLabel: string }
-
 export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; meName?: string; onClose: () => void }) {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
@@ -33,13 +31,6 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
   const [newName, setNewName] = useState("");
   const [selShop, setSelShop] = useState<string>("");
   const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
-  // v3.50.0 赠银 · 钱的回声：把钱递到具体的人手里，由她决定收不收
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [giftTo, setGiftTo] = useState("");
-  const [giftAmount, setGiftAmount] = useState("");
-  const [giftNote, setGiftNote] = useState("");
-  const [giftBusy, setGiftBusy] = useState(false);
-  const [giftRes, setGiftRes] = useState<GiftResult | null>(null);
   // v3.61.0：行商街——推门进街，逛每位 NPC 掌柜自己的铺子
   const [merchantOpen, setMerchantOpen] = useState(false);
 
@@ -57,9 +48,6 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
       ]);
       if (e?.ok) {
         setWallet(e.wallet);
-        const cs: Contact[] = Array.isArray(e.contacts) ? e.contacts : [];
-        setContacts(cs);
-        setGiftTo((prev) => prev || cs[0]?.name || "");
       }
       if (s?.ok) {
         setShops(s.shops || []);
@@ -80,29 +68,6 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
       if (r.wallet) setWallet(r.wallet);
       await load();
     } catch { setErr("网络不稳。"); } finally { setBusy(""); }
-  }
-
-  async function sendGift() {
-    if (!giftTo) { setErr("先选一个人。"); return; }
-    const amt = Number(giftAmount);
-    if (!Number.isFinite(amt) || amt <= 0) { setErr("先填一个数目（至少 1）。"); return; }
-    setGiftBusy(true); setErr(""); setMsg(""); setGiftRes(null);
-    try {
-      const r = await fetch("/api/game/world/gift", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, to: giftTo, amount: amt, note: giftNote.trim() }),
-      }).then((x) => x.json());
-      if (!r?.ok) { setErr(r?.error || "没递出去"); return; }
-      if (r.wallet) setWallet(r.wallet);
-      setGiftRes({
-        to: giftTo, amount: r.amount, currency: r.currency || cur, accepted: !!r.accepted,
-        mood: r.reaction?.mood || "", say: r.reaction?.npcSay || "", body: r.reaction?.npcBody || "",
-        warmth: Number(r.reaction?.warmth) || 0, warmthLine: r.warmthLine || "", tierLabel: r.tier?.label || "",
-      });
-      setMsg(r.msg || "递过去了");
-      setGiftAmount(""); setGiftNote("");
-      await load();
-    } catch { setErr("网络不稳。"); } finally { setGiftBusy(false); }
   }
 
   const shop = shops.find((s) => s.id === selShop) || null;
@@ -133,41 +98,6 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
         <section className="ec-sec" aria-label="钱囊">
           <p className="ft-sec-h">钱囊</p>
           <p className="ec-wallet" data-wallet><b>{wallet ? `${wallet.amount} ${cur}` : "…"}</b><span className="ec-wallet-sub">主币：{cur}（按世界设定认）</span></p>
-        </section>
-
-        <section className="ec-sec ec-gift" aria-label="赠银">
-          <p className="ft-sec-h">赠银 · 钱的回声</p>
-          <p className="at-note">把钱递到具体的人手里，可以附一句话。她按自己的性子、本性倾向与你们的关系当场决定收不收——收下才扣钱、记一笔人情；推回来分文不取，但会记住你递过。</p>
-          {!contacts.length && <p className="at-note">人物卡里还没有相识的人。</p>}
-          {contacts.length > 0 && (
-            <>
-              <div className="ec-contacts" role="group" aria-label="递给谁">
-                {contacts.map((c) => (
-                  <button key={c.name} type="button" className={`ec-contact-chip${giftTo === c.name ? " is-on" : ""}`} data-who={c.name} disabled={giftBusy} onClick={() => { setGiftTo(c.name); setGiftRes(null); }}>
-                    {c.name}<span className="ec-contact-bond">{c.bond}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="ec-gift-row">
-                <input className="ft-input ec-gift-amt" aria-label="赠银金额" placeholder={`数目（你有 ${wallet?.amount ?? "…"}）`} inputMode="numeric" value={giftAmount} onChange={(e) => setGiftAmount(e.target.value.replace(/[^\d]/g, ""))} maxLength={7} />
-                <button type="button" className="ec-btn" disabled={giftBusy} onClick={() => setGiftAmount(String(Math.floor((wallet?.amount || 0) / 10) || 1))}>一成身家</button>
-                <button type="button" className="ec-btn" disabled={giftBusy} onClick={() => setGiftAmount(String(50))}>50</button>
-                <button type="button" className="ec-btn" disabled={giftBusy} onClick={() => setGiftAmount(String(300))}>300</button>
-              </div>
-              <div className="ec-gift-row">
-                <input className="ft-input ec-gift-note" aria-label="附言" placeholder="附一句话（可不填）：拿去买件好看的衣裳穿给我看…" value={giftNote} onChange={(e) => setGiftNote(e.target.value.slice(0, 40))} maxLength={40} />
-                <button type="button" className="ec-btn ec-primary ec-gift-send" disabled={giftBusy || !giftTo || !giftAmount} onClick={() => void sendGift()}>{giftBusy ? "递钱中…（她在想）" : "把钱递过去"}</button>
-              </div>
-              {giftRes && (
-                <div className={`ec-gift-card${giftRes.accepted ? " is-accepted" : " is-refused"}`} data-accepted={giftRes.accepted ? "1" : "0"} role="status">
-                  <p className="ec-gift-head"><b>{giftRes.to}</b><span className="ec-gift-mood">{giftRes.mood}</span><span className="ec-gift-tag">{giftRes.accepted ? `收下了 ${giftRes.amount} ${giftRes.currency} · ${giftRes.tierLabel}` : "推了回来 · 分文未取"}</span></p>
-                  <p className="ec-gift-say">{giftRes.say}</p>
-                  <p className="ec-gift-body">{giftRes.body}</p>
-                  <p className="ec-gift-warm">{giftRes.warmthLine}</p>
-                </div>
-              )}
-            </>
-          )}
         </section>
 
         <section className="ec-sec" aria-label="行商店铺">

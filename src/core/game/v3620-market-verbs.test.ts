@@ -327,11 +327,11 @@ describe("通用交互 · 确定性后果结算", () => {
     const deep = ctxOf({ stage: 3, privateWith: "青鸾" }, { trust: 30 });
     const detain = resolveVerb({ verb: "detain", ctx: deep });
     expect(detain.status).toBe("opened");
-    expect(detain.intent).toContain("羁留");
-    expect(detain.intent).toContain("不许写成勉强");
+    expect(detain.intent).toContain("拦住青鸾");
+    expect(detain.intent).not.toMatch(/不许写成|按她的性子/);
     const cross = resolveVerb({ verb: "crossline", ctx: deep });
     expect(cross.status).toBe("opened");
-    expect(cross.intent).toContain("越界");
+    expect(cross.intent).toContain("靠近青鸾");
     expect(cross.line).toContain("她自己的选择");
   });
 

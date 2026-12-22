@@ -118,6 +118,6 @@ describe("WorldFeed · 右侧整栏重做（v3.34.0）", () => {
 
   it("页面接线：WorldFeed 在别的大抽屉开着时让位；互动/此身/世情/传音/群像任一打开都不与它叠在一起", () => {
     const page = readFileSync(join(process.cwd(), "src/app/gamesaga/[sagaId]/page.tsx"), "utf8");
-    expect(page).toContain("hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || showSocialLegacy}");
+      expect(page).toContain("hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || tasksOpen || showSocialLegacy}");
   });
 });

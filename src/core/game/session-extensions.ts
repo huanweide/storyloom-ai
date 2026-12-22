@@ -58,6 +58,7 @@ import { normalizePromptOverrides, type PromptOverrides } from "./prompt-studio"
 import { normalizeEconomy, type EconomyState } from "./economy";
 import { normalizeMarketState, type MarketState } from "./market-ledger";
 import { normalizeVerbState, type VerbState } from "./verb-core";
+import { normalizeTaskState, type TaskState } from "./task-core";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -268,6 +269,8 @@ export interface GameExtensions {
   market?: MarketState;
   /** 通用交互（v3.62.0）：渐进阶段、交互次数、对每个人的信任、独处状态与世界事实 */
   verbs?: VerbState;
+  /** 任务区（v3.67.0）：悬赏与短工——谈价中的草稿、手上待动身/进行中的事、已了结的活计 */
+  tasks?: TaskState;
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
   promptOverrides?: PromptOverrides;
 }
@@ -541,6 +544,9 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if (obj.verbs && typeof obj.verbs === "object") {
     out.verbs = normalizeVerbState(obj.verbs);
+  }
+  if (obj.tasks && typeof obj.tasks === "object") {
+    out.tasks = normalizeTaskState(obj.tasks);
   }
   if (obj.promptOverrides && typeof obj.promptOverrides === "object") {
     const po = normalizePromptOverrides(obj.promptOverrides);
@@ -842,6 +848,9 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.verbs && typeof ext.verbs === "object") {
     out.verbs = normalizeVerbState(ext.verbs);
   }
+  if (ext.tasks && typeof ext.tasks === "object") {
+    out.tasks = normalizeTaskState(ext.tasks);
+  }
   if (ext.promptOverrides && typeof ext.promptOverrides === "object") {
     const po = normalizePromptOverrides(ext.promptOverrides);
     if (Object.keys(po).length) out.promptOverrides = po;
@@ -954,6 +963,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空
     ...(ext.market ? { market: normalizeMarketState(ext.market) } : {}),
     ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
+    ...(ext.tasks ? { tasks: normalizeTaskState(ext.tasks) } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
   };

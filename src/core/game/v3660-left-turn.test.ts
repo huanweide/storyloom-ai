@@ -132,11 +132,12 @@ describe("v3.66.0 · 左转：收回上帝之手，市道回到幕后", () => {
     expect(s).toContain("contacts");
   });
 
-  it("钱囊面板：余额、真实流水、赠银、行商街仍在；物价系数与锚价表收回幕后", () => {
+  it("钱囊面板：余额、真实流水、行商街仍在；赠银并入通用赠送，物价系数与锚价表收回幕后", () => {
     const s = read("src/components/game/saga/MoneyPanel.tsx");
     expect(s).toContain("/api/game/world/economy");
     expect(s).toContain("行商街");
-    expect(s).toContain("赠银");
+    expect(s).not.toContain("赠银 · 钱的回声");
+    expect(s).not.toContain("/api/game/world/gift");
     expect(s).toContain("ec-wallet");
     for (const gone of ["setScale", "ec-scale", "ec-anchors", "一界物价", "锚价是"]) {
       expect(s).not.toContain(gone);

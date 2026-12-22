@@ -1,25 +1,37 @@
 /**
  * 通用交互（v3.62.0）· 角色卡内置的「对象→动词→后果」
  *   GET  /api/game/world/verbs?sessionId=…&target=青鸾   取该对象的渐进式动词菜单
- *   POST { sessionId, target, verb, itemName? }   服务端掷骰、结算并写回 extensions.verbs
- *   v3.66.0：骰子只在服务端掷；请求体里夹带的 roll 一律无视（客户端不能「先看点数再出招」）。
- * 后果只落在 extensions.verbs（阶段/次数/信任/独处/事实）与必要的钱财上；叙事由前端 onAct 带回主引擎演。
+ *   POST { sessionId, target, verb, itemName?, money?, words? }   服务端掷骰、结算并写回 extensions.verbs
+ *
+ * v3.66.0：骰子只在服务端掷；请求体里夹带的 roll 一律无视。
+ * v3.67.0：交互变成后端 LLM 驱动的瞬时回应——
+ *   - 点一下动作，服务端当场结算并请模型以她的身份回一句台词 + 动作（瞬时结果卡就地出现，不露内部推演稿）；
+ *   - 「赠送」覆盖原赠银：可以送物件、垫灵石，或两样一起，递过去时能带一句话；收下才扣钱扣物、记 notable 的 gift 事件；
+ *   - 模型失败时退回确定性文案或保底，不吞玩家的钱物，也不空回执。
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { completeText } from "@/core/llm/client";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
-import { normalizeEconomy } from "@/core/game/economy";
+import { applyMoneyChanges, formatMoney, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { findLink } from "@/core/game/world-contacts";
-import { resolveTies, type ResolvedTies } from "@/core/game/interaction-context";
+import { resolveTies } from "@/core/game/interaction-context";
+import { normalizePromptOverrides } from "@/core/game/prompt-studio";
+import {
+  buildPresentPrompt, giftAmountWarn, giftTier, parseGiftAmount, parseGiftReaction, stockPresentReaction, warmthLine,
+  type GiftReaction, type GiftTier,
+} from "@/core/game/gift";
+import { buildVerbReactionPrompt, parseVerbReaction, type VerbReaction } from "@/core/game/verb-react";
 import { loadScene } from "@/lib/game-scene";
 import {
   buildVerbMenu, resolveVerb, normalizeVerbState, applyVerbOutcome, isPrivate, VERB_STAGES, VERB_DEFS,
   depthFromFacts, trustBaseFromFacts, verbEventFor,
-  type VerbContext, type VerbId, type VerbState, type TargetInfo,
+  type VerbContext, type VerbId, type VerbState, type TargetInfo, type VerbOutcome,
 } from "@/core/game/verb-core";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
 function num(v: unknown, d = 0): number {
   const n = Number(v);
@@ -51,6 +63,14 @@ function giftItemsOf(items: unknown): string[] {
   return Array.from(new Set(out)).slice(0, 30);
 }
 
+function personaOf(sheet: any): string {
+  if (!sheet) return "";
+  const bits = [sheet.title, sheet.role, sheet.personality, String(sheet.background || "").slice(0, 110)]
+    .filter((x) => typeof x === "string" && x.trim())
+    .map((x) => String(x).trim());
+  return Array.from(new Set(bits)).join(" · ").slice(0, 260);
+}
+
 /** 世界快照 characters[] → 按名字索引（关系栏里的「阮白的护卫」之类原话要读它）。 */
 function snapshotPeople(raw: unknown): Record<string, any> {
   try {
@@ -73,12 +93,14 @@ type Loaded = {
   giftItems: string[];
   baseTrust: number;
   latestStateId: string | null;
+  latestItems: any[];
   /** v3.63：从已有的 links / npcEvents / relations / 人物卡关系栏收拢出的关系事实 */
   link: any;
   targetSheet: any;
   targetSnapshot: any;
   sagaRelations: any;
   events: any[];
+  relationLabel: string;
 };
 
 async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: true; data: Loaded } | { ok: false; error: string; status: number }> {
@@ -99,8 +121,9 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   const sheet = sheets[target] || {};
   const mySheet = sheets[me] || {};
   const verbState = normalizeVerbState(ext.verbs);
-  const items = Array.isArray((session.states?.[0] as any)?.items) ? ((session.states?.[0] as any).items as unknown[]) : [];
-  const giftItems = giftItemsOf(items);
+  const latestItems = Array.isArray((session.states?.[0] as any)?.items) ? ((session.states?.[0] as any).items as any[]) : [];
+  const giftItems = giftItemsOf(latestItems);
+  const econ = normalizeEconomy(ext.economy, "");
   const priv = verbState.privateWith && verbState.privateWith === target;
   const sagaRelations = (session.saga as any)?.relations || null;
   const events: any[] = Array.isArray(ext.npcEvents) ? ext.npcEvents : [];
@@ -139,7 +162,8 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     stage: depth.stage,
     dark: true,
     privateWith: verbState.privateWith ?? null,
-    hasGift: giftItems.length > 0,
+    // 行囊里有物件，或钱囊里有钱，都算「拿得出礼」
+    hasGift: giftItems.length > 0 || econ.wallet.amount > 0,
     attempts: verbState.attempts,
   };
   return {
@@ -147,7 +171,9 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     data: {
       session, ext, verbState, me, target, ctx, giftItems, baseTrust,
       latestStateId: (session.states?.[0] as any)?.id || null,
+      latestItems,
       link, targetSheet: sheet, targetSnapshot, sagaRelations, events,
+      relationLabel: ties.label || "未识",
     },
   };
 }
@@ -170,6 +196,8 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
     ...data.ctx, stage: depth.stage, dark: true, privateWith: verbState.privateWith ?? null, attempts: verbState.attempts,
     target: { ...data.ctx.target, trust: trustNow, alone: verbState.privateWith === data.target },
   };
+  const econNow = normalizeEconomy(data.ext.economy, "");
+  const wallet = { currency: econNow.wallet.currency || "灵石", amount: econNow.wallet.amount };
   return {
     ok: true,
     me: data.me,
@@ -184,6 +212,7 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
     privateWith: verbState.privateWith ?? null,
     isPrivate: isPrivate(nextCtx),
     giftItems: data.giftItems,
+    wallet,
     menu: buildVerbMenu(nextCtx),
     recentFacts: verbState.facts.slice(-6).map((f) => f.summary),
     ...extra,
@@ -200,6 +229,147 @@ export async function GET(req: Request) {
   return NextResponse.json(packet(loaded.data, loaded.data.verbState));
 }
 
+/** 赠送（原赠银并入）：物件与灵石可单选或一起，外带一句话。收下才扣钱扣物、记 gift；被拒分文不取。 */
+async function presentGift(sessionId: string, data: Loaded, body: any, words: string): Promise<Response> {
+  const { me, target, ctx } = data;
+  const t = ctx.target;
+  if (t.alive === false || t.present === false) {
+    const outcome: VerbOutcome = {
+      verb: "gift", status: "refused", line: t.alive === false ? "她已经不在了。" : "她不在这处，够不着。",
+      trustDelta: 0, fearDelta: 0, moneyDelta: 0, countsAttempt: false, facts: [],
+    };
+    return NextResponse.json(packet(data, data.verbState, { outcome }));
+  }
+  const econ = normalizeEconomy(data.ext.economy, "");
+  const amount = parseGiftAmount(body?.money ?? body?.amount ?? 0);
+  const itemName = typeof body?.itemName === "string" ? body.itemName.trim().slice(0, 60) : "";
+  if (!amount && !itemName) return NextResponse.json({ ok: false, error: "挑一件要送的物件，或添些灵石。" }, { status: 400 });
+  if (itemName && !data.giftItems.includes(itemName)) {
+    return NextResponse.json({ ok: false, error: "行囊里没有这件东西。" }, { status: 400 });
+  }
+  const warn = giftAmountWarn(amount, econ.wallet.amount);
+  if (amount > econ.wallet.amount) {
+    return NextResponse.json({ ok: false, error: warn || `钱不够：你只有 ${econ.wallet.amount}。` }, { status: 400 });
+  }
+  if (!itemName && amount <= 0) return NextResponse.json({ ok: false, error: "数目得是正整数。" }, { status: 400 });
+
+  const currency = econ.wallet.currency || "灵石";
+  const round = data.session.currentRound || 0;
+  const tier: GiftTier = amount > 0
+    ? giftTier(amount, econ.priceScale)
+    : { id: "favor", label: "一份心意", hint: `一件「${itemName}」，不算买卖，是一份心意` };
+  const promptOvs = normalizePromptOverrides(data.ext.promptOverrides);
+  const pr = buildPresentPrompt({
+    me, target, amount, itemName, currency, note: words,
+    persona: personaOf(data.targetSheet),
+    bondLabel: data.relationLabel,
+    round,
+    systemOverride: promptOvs.gift_reaction,
+  });
+  let reaction: GiftReaction | null = null;
+  try {
+    const raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 280, json: true }).catch((e: any) => {
+      console.error("[verbs/gift] llm failed:", e?.message || e);
+      return "";
+    });
+    reaction = parseGiftReaction(String(raw || ""));
+  } catch (e: any) {
+    console.error("[verbs/gift] reaction error:", e?.message || e);
+  }
+  if (!reaction) reaction = stockPresentReaction(tier, target, itemName || undefined);
+
+  const accepted = reaction.accepted === true;
+  const what: string[] = [];
+  if (itemName) what.push(`「${itemName}」`);
+  if (amount > 0) what.push(`${amount} ${currency}`);
+  const giftDesc = what.join("和") || "一份心意";
+  const evLine = `${me}向${target}递出${giftDesc}${words ? `，附一句「${words}」` : ""}，${accepted ? `${target}收下了。` : "被推了回来。"}`;
+
+  let nextWallet = econ.wallet;
+  let nextItems = data.latestItems;
+  let tookItem = false;
+  const patches: Record<string, unknown> = {};
+  let nextEvents = data.events;
+
+  if (accepted) {
+    if (amount > 0) {
+      const paid = applyMoneyChanges(econ.wallet, [{ who: "主角", delta: -amount, reason: `赠送 ${target}` }]);
+      if (paid.rejected.length) return NextResponse.json({ ok: false, error: paid.rejected[0].why }, { status: 400 });
+      nextWallet = paid.next;
+      const nextEcon = { ...econ, wallet: nextWallet };
+      patches.economy = nextEcon;
+      data.ext = { ...data.ext, economy: nextEcon };
+    }
+    if (itemName) {
+      // 行囊里那件东西真的减一件（最新一轮的背包快照）
+      const built: any[] = [];
+      let took = false;
+      for (const it of data.latestItems) {
+        if (!took && it && typeof it === "object" && String((it as any).name || "") === itemName) {
+          const q = Math.max(1, Math.trunc(num((it as any).qty ?? (it as any).count ?? 1, 1))) - 1;
+          took = true;
+          tookItem = true;
+          if (q > 0) built.push({ ...(it as any), qty: q });
+        } else built.push(it);
+      }
+      nextItems = built;
+      if (took && data.latestStateId) {
+        await prisma.gameState.update({ where: { id: data.latestStateId }, data: { items: built as any } });
+        data.giftItems = giftItemsOf(built);
+        data.latestItems = built;
+      }
+    }
+    nextEvents = appendEvent(data.events, {
+      line: evLine, kind: "gift", who: [me, target], knownBy: [me, target], round, weight: "notable",
+    });
+  } else {
+    nextEvents = appendEvent(data.events, {
+      line: evLine, kind: "talk", who: [me, target], knownBy: [me, target], round, weight: "minor",
+    });
+  }
+
+  const outcome: VerbOutcome = {
+    verb: "gift",
+    status: accepted ? "done" : "refused",
+    line: accepted ? `你把${giftDesc}递给${target}。她收下了。` : `${target}没有收你的${giftDesc}。`,
+    trustDelta: accepted ? Math.max(-6, Math.min(8, Math.round(reaction.warmth))) : Math.min(0, Math.round(reaction.warmth)),
+    fearDelta: 0,
+    moneyDelta: 0,
+    ...(accepted && itemName ? { itemMoved: itemName } : {}),
+    countsAttempt: true,
+    intent: accepted
+      ? `${me}把${giftDesc}递给${target}${words ? `，说：「${words}」` : ""}。${target}收下了：${reaction.npcBody}${reaction.npcSay ? `“${reaction.npcSay}”` : ""}`
+      : `${me}把${giftDesc}递给${target}${words ? `，说：「${words}」` : ""}，${target}没有收：${reaction.npcBody}${reaction.npcSay ? `“${reaction.npcSay}”` : ""}`,
+    facts: [{
+      kind: "verb", actor: me, verb: "gift", targetId: target, targetName: target,
+      summary: accepted ? `赠送${giftDesc}${words ? `，附言「${words}」` : ""}` : `赠送${giftDesc}被婉拒`,
+      day: round,
+    }],
+  };
+  const nextState = applyVerbOutcome(data.verbState, target, outcome);
+  patches.verbs = nextState;
+  if (nextEvents !== data.events) patches.npcEvents = nextEvents;
+  const nextExt = mergeExtensions(data.session.extensions, patches);
+  await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+  data.events = nextEvents;
+
+  const reactionOut = {
+    npcSay: reaction.npcSay,
+    npcBody: reaction.npcBody,
+    mood: reaction.mood,
+    accepted,
+    warmth: reaction.warmth,
+    warmthLine: warmthLine(reaction.warmth, accepted),
+  };
+  return NextResponse.json(packet(data, nextState, {
+    outcome: { ...outcome, reaction: reactionOut },
+    walletLine: formatMoney(nextWallet.amount, nextWallet.currency),
+  }));
+}
+
+/** 需要她当场回话的动词；观察/离开/拿取等没她的事，不白花模型调用。 */
+const REACTIVE_VERBS = new Set<VerbId>(["talk", "ask", "touch", "invite", "steal", "threaten", "detain", "crossline"]);
+
 export async function POST(req: Request) {
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: "请求格式不对" }, { status: 400 }); }
@@ -210,15 +380,46 @@ export async function POST(req: Request) {
   const loaded = await loadCtx(sessionId, String(body?.target || ""));
   if (!loaded.ok) return NextResponse.json({ ok: false, error: loaded.error }, { status: loaded.status });
   const data = loaded.data;
+  const wordsRaw = typeof body?.words === "string" ? body.words : typeof body?.note === "string" ? body.note : "";
+  const words = wordsRaw.replace(/\s+/g, " ").trim().slice(0, 200);
+
+  // 赠送走自己的整条：先由 LLM 决定收不收，收下才入账。
+  if (verb === "gift") return presentGift(sessionId, data, body, words);
+
   // v3.66.0 左转：掷骰归服务端。请求里夹带的点数不再参与任何计算。
   const roll = Math.random();
-  const outcome = resolveVerb({
+  const outcome: VerbOutcome = resolveVerb({
     verb,
     ctx: data.ctx,
     roll,
     itemName: typeof body?.itemName === "string" ? body.itemName.slice(0, 60) : undefined,
     day: data.session.currentRound || 0,
   });
+  // 递交给主叙事的 intent 是玩家在正文里看到的那句行动，只写人话；规则说明与推演口吻不进正文。
+  if (verb === "talk") outcome.intent = words ? `对${data.target}说：「${words}」` : `与${data.target}搭话。`;
+  if (verb === "ask" && words) outcome.intent = `向${data.target}打听：「${words}」`;
+
+  // 后端 LLM 瞬时回话：成功/被拒/被识破都按规则层已经定下的结果演，不让模型翻成败。
+  let reaction: VerbReaction | null = null;
+  if (REACTIVE_VERBS.has(verb) && (outcome.countsAttempt || outcome.status === "caught")) {
+    try {
+      const pr = buildVerbReactionPrompt({
+        verb, actor: data.me, target: data.target,
+        persona: personaOf(data.targetSheet),
+        relation: data.relationLabel,
+        words, outcome,
+        round: data.session.currentRound || 0,
+      });
+      const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 260, json: true }).catch((e: any) => {
+        console.error("[verbs] llm failed:", e?.message || e);
+        return "";
+      });
+      reaction = parseVerbReaction(String(raw || ""));
+    } catch (e: any) {
+      console.error("[verbs] reaction error:", e?.message || e);
+    }
+  }
+
   const nextState = applyVerbOutcome(data.verbState, data.target, outcome);
   const patches: Record<string, unknown> = { verbs: nextState };
   // v3.63：把真发生过的来往写进已有的 npcEvents（主叙事 / bondBoard / 意愿系统本来就会读它），
@@ -232,26 +433,14 @@ export async function POST(req: Request) {
   if (nextEvents !== data.events) patches.npcEvents = nextEvents;
   if (outcome.moneyDelta > 0) {
     const econ = normalizeEconomy(data.ext.economy, "");
-    patches.economy = { ...econ, wallet: { ...econ.wallet, amount: econ.wallet.amount + outcome.moneyDelta } };
+    const nextEcon = { ...econ, wallet: { ...econ.wallet, amount: econ.wallet.amount + outcome.moneyDelta } };
+    patches.economy = nextEcon;
+    data.ext = { ...data.ext, economy: nextEcon };
   }
   if (Object.keys(patches).length) {
     const nextExt = mergeExtensions(data.session.extensions, patches);
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
   }
   data.events = nextEvents;
-  // 赠予成功：把行囊里那件东西真的减一件（最新一轮的背包快照）；别的物品挪动仍交主叙事回执。
-  if (verb === "gift" && outcome.status === "done" && outcome.itemMoved && data.latestStateId) {
-    const rawItems = Array.isArray((data.session.states?.[0] as any)?.items) ? ((data.session.states?.[0] as any).items as any[]) : [];
-    let took = false;
-    const nextItems: any[] = [];
-    for (const it of rawItems) {
-      if (!took && it && typeof it === "object" && String(it.name || "") === outcome.itemMoved) {
-        const q = Math.max(1, Math.trunc(num(it.qty ?? it.count ?? 1, 1))) - 1;
-        took = true;
-        if (q > 0) nextItems.push({ ...it, qty: q });
-      } else nextItems.push(it);
-    }
-    if (took) await prisma.gameState.update({ where: { id: data.latestStateId }, data: { items: nextItems as any } });
-  }
-  return NextResponse.json(packet(data, nextState, { outcome }));
+  return NextResponse.json(packet(data, nextState, { outcome: { ...outcome, reaction } }));
 }

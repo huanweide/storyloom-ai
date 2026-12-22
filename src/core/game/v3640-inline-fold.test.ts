@@ -21,13 +21,13 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     expect(s).toContain('"行动": "来往"');
     expect(s).toContain('"极端": "恶意"');
     expect(s).toContain('useState<string>("交流")');
-    expect(s).toContain("onClick={() => setOpenCat((v) => (v === c ? \"\" : c))}");
+    expect(s).toContain('onClick={() => { setOpenCat((v) => (v === c ? "" : c)); setPicked(null); setActErr(""); }}');
     expect(s).toContain("{openCat && (");
   });
 
   it("点「恶意」才看得到侵犯等：顶层不直接列极端动词；未到时机本地占位也全灰", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    expect(s).toContain('const VERB_LABEL: Record<string, string> = { crossline: "侵犯" }');
+    expect(s).toContain('const VERB_LABEL: Record<string, string> = { crossline: "侵犯", gift: "赠送" }');
     const block = s.slice(s.indexOf("const FALLBACK_EXTREME"), s.indexOf("export function MarketVerbPanel"));
     for (const id of ["steal", "threaten", "detain", "crossline"]) expect(block).toContain(`id: "${id}"`);
     expect(block.match(/enabled: false/g)?.length).toBe(4);

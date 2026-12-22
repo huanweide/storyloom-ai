@@ -155,13 +155,15 @@ describe("v3.50.0 · 赠银 · 钱的回声", () => {
     expect(route).toContain("amount > econ.wallet.amount");
   });
 
-  it("接线：钱囊面板有赠银区、对象 chips、金额与附言输入、结果卡", () => {
+  it("接线：v3.67.0 起赠银并入通用「赠送」——钱囊面板不再有独立赠银区", () => {
     const panel = fs.readFileSync(path.join(process.cwd(), "src/components/game/saga/MoneyPanel.tsx"), "utf8");
-    for (const k of [
-      "赠银 · 钱的回声", "/api/game/world/gift", 'aria-label="赠银金额"', 'aria-label="附言"',
-      "ec-contact-chip", "ec-gift-card", "ec-gift-say", "ec-gift-body", "ec-gift-warm", "把钱递过去",
-      "sendGift", "setGiftRes", "warmthLine",
-    ]) expect(panel).toContain(k);
+    for (const gone of ["赠银 · 钱的回声", "/api/game/world/gift", 'aria-label="赠银金额"', "ec-gift-card", "sendGift", "setGiftRes"]) {
+      expect(panel).not.toContain(gone);
+    }
+    const verb = fs.readFileSync(path.join(process.cwd(), "src/components/game/saga/MarketVerbPanel.tsx"), "utf8");
+    expect(verb).toContain("递过去时想说点什么");
+    expect(verb).toContain("添些灵石");
+    expect(verb).toContain("顺着这一步往下");
   });
 
   it("接线：economy GET 返回可赠银的联系人（按情分排序）", () => {

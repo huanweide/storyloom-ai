@@ -90,6 +90,7 @@ import { resolveTies } from "./interaction-context";
 import { findLink } from "./world-contacts";
 import { playerRelationships } from "./bond-stage";
 import { buildEconomyBoard, normalizeEconomy, settleMoneyReceipt } from "./economy";
+import { buildTaskBoard, normalizeTaskState } from "./task-core";
 import { faceTalkDigest } from "./face-talk";
 import { attireOfSheetGendered, buildAttireContext } from "./attire";
 import { advancePlots, buildPlotsContext, normalizePlots, plotsTargeting, upsertPlot } from "./world-plots";
@@ -1512,6 +1513,8 @@ worldStateInjected?: boolean;
             shopNames: Object.values(econPreview.shops || {}).map((s) => s.name).slice(0, 6),
           });
         }
+        // v3.67.0：任务区——主角接下的悬赏/短工与已了结的活计，必须被正文读到（不然「打了工」只停在面板上）。
+        ctx.taskBoard = buildTaskBoard(normalizeTaskState((extParsed as any).tasks), { who });
         const sagaRepute = session.sagaId ? await prisma.gameSaga.findUnique({ where: { id: session.sagaId }, select: { characterSheets: true, relations: true, sourceSnapshot: true } }) : null;
         ctx.reputeBoard = buildReputeContext(
           seedTendencyBook(extParsed.repute, (sagaRepute?.characterSheets as Record<string, unknown> | null) || null),

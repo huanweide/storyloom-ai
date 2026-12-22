@@ -484,11 +484,11 @@ export function resolveVerb(input: ResolveInput): VerbOutcome {
     case "talk": {
       const d = trustOf(t);
       const line = d >= DEEP_TRUST ? `你开口，${t.name}神色松和，接得自然。` : d > 0 ? `你开口，${t.name}抬头看了你一眼，应了一声。` : `${t.name}打量你片刻，淡淡应了一句。`;
-      return { ...base, ...ZERO, trustDelta: 1, status: "continued", line, countsAttempt: true, intent: `对${t.name}说一句话（由你按她的性子与眼下处境来写）。`, facts: [fact(ctx, verb, "交谈", input.day)] };
+    return { ...base, ...ZERO, trustDelta: 1, status: "continued", line, countsAttempt: true, intent: `与${t.name}搭话。`, facts: [fact(ctx, verb, "交谈", input.day)] };
     }
     case "ask": {
       const tell = t.tell || "她没多说什么，只道一切如常。";
-      return { ...base, ...ZERO, trustDelta: trustOf(t) >= 0 ? 1 : 0, status: "continued", line: `你打听了几句——${tell}`, countsAttempt: true, intent: `向${t.name}打听她缺什么、烦什么、最近街面上有什么事。`, facts: [fact(ctx, verb, "打听", input.day)] };
+    return { ...base, ...ZERO, trustDelta: trustOf(t) >= 0 ? 1 : 0, status: "continued", line: `你打听了几句——${tell}`, countsAttempt: true, intent: `向${t.name}打听近况。`, facts: [fact(ctx, verb, "打听", input.day)] };
     }
     case "gift": {
       if (!opt.enabled) return { ...base, status: "refused", line: opt.reason || "送不出去。", facts: [] };
@@ -504,7 +504,7 @@ export function resolveVerb(input: ResolveInput): VerbOutcome {
       if (d < TOUCH_TRUST) {
         return { ...base, ...ZERO, trustDelta: -1, status: "refused", line: `${t.name}抬手挡开：“别这样。”`, countsAttempt: true, facts: [fact(ctx, verb, "独处时触碰被挡开", input.day)] };
       }
-      return { ...base, ...ZERO, trustDelta: 3, status: "done", line: `你碰了碰${t.name}。她没有躲开。`, countsAttempt: true, intent: `在独处时触碰${t.name}（她已经默许，按她的性子演）。`, facts: [fact(ctx, verb, "触碰被容许", input.day)] };
+    return { ...base, ...ZERO, trustDelta: 3, status: "done", line: `你碰了碰${t.name}。她没有躲开。`, countsAttempt: true, intent: `在独处时轻轻碰了碰${t.name}。`, facts: [fact(ctx, verb, "触碰被容许", input.day)] };
     }
     case "invite": {
       const d = trustOf(t);
@@ -527,15 +527,15 @@ export function resolveVerb(input: ResolveInput): VerbOutcome {
     case "threaten": {
       if (!opt.enabled) return { ...base, status: "refused", line: opt.reason || "威胁不到她。", facts: [] };
       if (!threatSucceeds(ctx.actor.power ?? 0, t.power ?? 0)) {
-        return { ...base, ...ZERO, trustDelta: -8, fearDelta: -2, status: "refused", line: `${t.name}冷笑一声：“凭你？”——她不吃这一套。`, countsAttempt: true, intent: `威胁${t.name}反被她轻视，她记住了你的冒犯。`, facts: [fact(ctx, verb, "威胁不成反结怨", input.day, input.witnesses)] };
+    return { ...base, ...ZERO, trustDelta: -8, fearDelta: -2, status: "refused", line: `${t.name}冷笑一声：“凭你？”——她不吃这一套。`, countsAttempt: true, intent: `出言威胁${t.name}，却没能压住对方。`, facts: [fact(ctx, verb, "威胁不成反结怨", input.day, input.witnesses)] };
       }
-      return { ...base, ...ZERO, trustDelta: -4, fearDelta: 10, status: "done", line: `${t.name}退了半步，垂下眼：“……你想怎样。”`, countsAttempt: true, intent: `你以武力压住了${t.name}，她 fearful，但仍保有自己的心思；按她的性子演这一拍。`, facts: [fact(ctx, verb, "以武力压住对方", input.day, input.witnesses)] };
+    return { ...base, ...ZERO, trustDelta: -4, fearDelta: 10, status: "done", line: `${t.name}退了半步，垂下眼：“……你想怎样。”`, countsAttempt: true, intent: `以武力压住${t.name}，令对方退让。`, facts: [fact(ctx, verb, "以武力压住对方", input.day, input.witnesses)] };
     }
     case "detain":
     case "crossline": {
       if (!opt.enabled) return { ...base, status: "refused", line: opt.reason || "她不肯。", facts: [] };
       const label = verb === "detain" ? "羁留" : "越界";
-      return { ...base, ...ZERO, trustDelta: verb === "detain" ? -2 : 0, status: "opened", line: verb === "detain" ? `你拦住了${t.name}的去路。她没有立刻挣开，但眼神里全是戒备。` : `你靠近了${t.name}。她没有躲——这是她自己的选择。`, countsAttempt: true, intent: `${label}：${t.name}此刻独处且愿意，按她的意愿与性子演，不许写成勉强或强迫。`, facts: [fact(ctx, verb, label, input.day)] };
+    return { ...base, ...ZERO, trustDelta: verb === "detain" ? -2 : 0, status: "opened", line: verb === "detain" ? `你拦住了${t.name}的去路。她没有立刻挣开，但眼神里全是戒备。` : `你靠近了${t.name}。她没有躲——这是她自己的选择。`, countsAttempt: true, intent: verb === "detain" ? `拦住${t.name}的去路。` : `靠近${t.name}，而她并没有躲开。`, facts: [fact(ctx, verb, label, input.day)] };
     }
     case "take": {
       if (!opt.enabled) return { ...base, status: "refused", line: opt.reason || "拿不走。", facts: [] };

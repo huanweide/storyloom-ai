@@ -137,6 +137,100 @@ export function buildGiftPrompt(input: GiftPromptInput): { system: string; user:
   return { system, user: lines.join("\n") };
 }
 
+/* ───────────── v3.67.0 · 统一赠送（赠银并入「赠送」动词） ───────────── */
+
+const ITEM_GIFT_TEMPLATE = [
+  "你正在扮演「{{target}}」，不是你自己的助手或旁白。这一场只写你自己（{{target}}）的第一人称反应，绝不替{{me}}说话或决定{{me}}的下一步。",
+  "必须只输出一个 JSON 对象，不要 markdown 围栏、不要多余文字，字段：",
+  '{"npcSay":"你此刻说的话（第一人称，必须非空）","npcBody":"你此刻的动作、神态、身体反应（第三人称写自己，一句）","mood":"你此刻的心情/态度（四到八个字）","accepted":true 或 false,"warmth":-6 到 8 的整数}',
+  "规则：",
+  "1. accepted 只能是你真的收下（true）或婉拒/推回（false）；不要一边说「不要」一边写 true。",
+  "2. 收下还是推回，由你的身份、性格、本性倾向、与对方的关系、这份礼的分量与是不是投你所好共同决定；清高或不需要的人可以推回。",
+  "3. 收下不等于倾心：warmth 只记这一下让你对他心软或动容的一点点变化。",
+  "4. 对方递东西时说的话要当回事——按你的性子与当下关系接住它，可以打趣、可以拒、可以反将一军。",
+  "5. 衣着、姿态、痕迹以给出的处境为准，不许凭空添衣裳、绳索、旁人。",
+  "6. 绝不要写出任何模型、回合、数值、系统、提示词之类的词。",
+].join("\n");
+
+export interface PresentPromptInput {
+  me: string;
+  target: string;
+  /** 垫在下面的灵石；只送物件时为 0 */
+  amount?: number;
+  /** 送出的物件名；只送钱时为空 */
+  itemName?: string;
+  currency: string;
+  note?: string;
+  persona?: string;
+  tendencyLine?: string;
+  bondLabel?: string;
+  attireTarget?: string;
+  attireMe?: string;
+  round?: number;
+  /** 提示词工坊里玩家改过的模板（赠银与赠物共用这一条） */
+  systemOverride?: string;
+}
+
+/**
+ * 统一赠送这一幕的提示词：对方递来的是物件、灵石，或两样一起，外带一句人话。
+ * 收不收、怎么回，由 LLM 扮演的她定；钱货扣减与记录由规则层在收下之后才做。
+ */
+export function buildPresentPrompt(input: PresentPromptInput): { system: string; user: string } {
+  const { me, target, currency } = input;
+  const amount = Math.max(0, Math.trunc(Number(input.amount) || 0));
+  const itemName = String(input.itemName || "").trim().slice(0, 60);
+  const note = String(input.note || "").trim().slice(0, 120);
+  const tier = amount > 0
+    ? giftTier(amount, 1)
+    : { id: "favor" as GiftTierId, label: "一份心意", hint: `一件「${itemName || "随身小物"}」，不算买卖，是一份心意` };
+  const override = input.systemOverride?.trim();
+  const tpl = override || (amount > 0 ? templateOf("gift_reaction").defaultText : ITEM_GIFT_TEMPLATE);
+  let system = fillPromptTemplate(tpl, {
+    me, target, amount: String(amount), currency, note,
+    tierLabel: tier.label, tierHint: tier.hint,
+    persona: input.persona || "", tendencyLine: input.tendencyLine || "", bondLabel: input.bondLabel || "",
+    attireTarget: input.attireTarget || "", attireMe: input.attireMe || "", round: input.round ?? 1,
+  });
+  if (itemName && amount > 0) {
+    // 物件和灵石是同一次递出的一整份：规则层按 accepted 一次性收/退，不能让模型演成「只收一样」。
+    system += "\n\n【这一份怎么算】对方递来的是「物件和灵石」合成的一份心意：accepted=true 只表示你两样都收下；只要物件或灵石有一样不想收，就写 accepted=false，并说明两样都不收（不要把物件收下、把钱说成先放对方那儿，也不要只收钱退回物件）。";
+  }
+  const lines: string[] = [];
+  const what: string[] = [];
+  if (itemName) what.push(`「${itemName}」`);
+  if (amount > 0) what.push(`${amount} ${currency}`);
+  lines.push(`【此刻】第 ${input.round ?? 1} 轮 · ${me} 把 ${what.join("和") || "一份心意"}递到${target}面前（${tier.label}：${tier.hint}）。`);
+  const att: string[] = [];
+  if (input.bondLabel) att.push(`你们的关系：${input.bondLabel}`);
+  if (input.persona) att.push(`你的身份/性子：${input.persona}`);
+  if (input.tendencyLine) att.push(`你的声望与本性：${input.tendencyLine}`);
+  if (att.length) lines.push("【你是谁】" + att.join("｜"));
+  if (input.attireTarget) lines.push("【你此刻的样子】" + input.attireTarget);
+  if (input.attireMe) lines.push("【递东西的那个人此刻的样子】" + input.attireMe);
+  lines.push(
+    note
+      ? `【${me}递过去时说的话】「${note}」`
+      : `【${me}什么也没说，只是把${what.join("和") || "心意"}递了过去。】`,
+  );
+  lines.push("现在写你的回应：先想清楚收不收（accepted），再说话、再做动作。只输出 JSON。");
+  return { system, user: lines.join("\n") };
+}
+
+/** 送礼反应走模型失败时的保底：钱照收（不吞玩家东西）；件数/金额由调用方决定入账。 */
+export function stockPresentReaction(tier: GiftTier, target: string, itemName?: string): GiftReaction {
+  const item = String(itemName || "").trim();
+  if (item) {
+    return {
+      npcSay: "这东西……是给我的？难为你还想着。",
+      npcBody: `${target}接过「${item}」，在手里看了看，神色缓和了些。`,
+      mood: "略有动容",
+      accepted: true,
+      warmth: 2,
+    };
+  }
+  return stockGiftReaction(tier, target);
+}
+
 /** 从模型文本里抠出第一个 JSON 对象（宽容围栏与前后废话） */
 function extractJson(raw: string): Record<string, unknown> | null {
   const text = String(raw || "");

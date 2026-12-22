@@ -14,6 +14,8 @@ import { useCallback, useEffect, useState } from "react";
 type Props = {
   sessionId: string | null;
   onChanged?: () => void;
+  /** v3.67.0：短笺上的活计点了就去任务区找对接人谈（任务区由页面宿主打开） */
+  onGoTasks?: (taskId?: string) => void;
 };
 
 type StreetTag = { name: string; unit: string; grade: string; price: number; line: string };
@@ -29,7 +31,7 @@ type StreetView = {
   gossip: string[];
 };
 
-export function MarketPanel({ sessionId }: Props) {
+export function MarketPanel({ sessionId, onGoTasks }: Props) {
   const [view, setView] = useState<StreetView | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -101,11 +103,19 @@ export function MarketPanel({ sessionId }: Props) {
                       <span className="mk-job-pay">{j.pay} {view.currency}</span>
                     </div>
                     <p>{j.line}</p>
+                    {onGoTasks && (
+                      <button type="button" className="mk-job-go" onClick={() => onGoTasks(`work:${j.id}`)}>
+                        去打工 <span aria-hidden="true">›</span>
+                      </button>
+                    )}
                   </article>
                 ))}
               </div>
             )}
-            <p className="mk-foot">想接哪份活，直接对身边的人说一声「去问问」就行。</p>
+            <p className="mk-foot">想接哪份活，点「去打工」到任务区和对接人当面谈；街口悬赏也在任务区。</p>
+            {onGoTasks && (
+              <button type="button" className="mk-tasks-go" onClick={() => onGoTasks()}>去任务区看看悬赏 <span aria-hidden="true">›</span></button>
+            )}
           </section>
 
           <section className="mk-sec" aria-label="街口闲话">

@@ -29,11 +29,11 @@ const baseProps = {
 const kindBtn = (label: string) =>
   Array.from(document.querySelectorAll(".it-kind")).find((b) => b.textContent === label) as HTMLButtonElement;
 
-describe("InteractionTalk · 五种互动方式（v3.33.0）", () => {
-  it("默认是「说话」，切换出五种方式：说话 / 切磋 / 杀死 / 赠送 / 交易", () => {
+describe("InteractionTalk · v3.67.0 起赠送并入通用动词，页签只剩四种", () => {
+  it("默认是「说话」，页签：说话 / 切磋 / 杀死 / 交易（不再有单独的赠送）", () => {
     render(<InteractionTalk {...baseProps} onSpeak={vi.fn()} />);
     const labels = Array.from(document.querySelectorAll(".it-kind")).map((b) => b.textContent);
-    expect(labels).toEqual(["说话", "切磋", "杀死", "赠送", "交易"]);
+    expect(labels).toEqual(["说话", "切磋", "杀死", "交易"]);
     expect(document.querySelector(".it-kind.is-on")?.textContent).toBe("说话");
     expect(kindBtn("交易").getAttribute("aria-selected")).toBe("false");
   });
@@ -69,23 +69,17 @@ describe("InteractionTalk · 五种互动方式（v3.33.0）", () => {
     expect(document.querySelector(".it-send")?.textContent).toContain("出手");
   });
 
-  it("赠送：不勾物品也不写字时不能送出；勾选物品后预览含礼物名，未收下不算已给", () => {
-    const onSpeak = vi.fn();
-    render(<InteractionTalk {...baseProps} onSpeak={onSpeak} />);
-    fireEvent.click(kindBtn("赠送"));
-    const send = document.querySelector(".it-send") as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
-    const chips = Array.from(document.querySelectorAll(".it-item")) as HTMLButtonElement[];
-    expect(chips.map((c) => c.textContent)).toEqual(["半包药材", "玉简"]);
-    fireEvent.click(chips[1]);
-    expect(chips[1].getAttribute("aria-pressed")).toBe("true");
-    const preview = document.querySelector(".it-preview-text")?.textContent || "";
-    expect(preview).toContain("【赠送 · 推演意图");
-    expect(preview).toContain("玉简");
-    expect(preview).toContain("未收下之前不算已给");
-    expect(send.disabled).toBe(false);
-    fireEvent.click(send);
-    expect(onSpeak.mock.calls[0][0]).toContain("玉简");
+  it("赠送旧页签已撤；赠银/赠礼统一在角色卡内嵌的赠送里，钱囊不再单独摆一套", () => {
+    render(<InteractionTalk {...baseProps} onSpeak={vi.fn()} />);
+    expect(kindBtn("赠送")).toBeUndefined();
+    const money = read("src/components/game/saga/MoneyPanel.tsx");
+    expect(money).not.toContain("赠银 · 钱的回声");
+    expect(money).not.toContain("sendGift");
+    expect(money).not.toContain("ec-gift-card");
+    const verb = read("src/components/game/saga/MarketVerbPanel.tsx");
+    expect(verb).toContain('gift: "赠送"');
+    expect(verb).toContain("递过去时想说点什么");
+    expect(verb).toContain("添些灵石");
   });
 
   it("交易：点开我的背包勾筹码、点开她的背包勾想要的 + 写附加条件（分号拆成多条）+ 选地点「神君门口」→ 预览含报价、条件、玩家选择的地点；送出的是交易开口，未成交不算成交", () => {

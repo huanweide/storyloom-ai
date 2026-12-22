@@ -286,6 +286,8 @@ export interface GameSessionContext {
   attireBoard?: string;
   /** v3.49.0 P5：银钱与物价（主币、钱囊余额、锚价表、物价系数、店铺） */
   economyBoard?: string;
+  /** v3.67.0：任务区（主角亲手接下的短工与悬赏、已了结的活计——正文必须认得） */
+  taskBoard?: string;
   /** 势力与身份（v3.39.0） */
   factionsBoard?: string;
   /** 此刻：时间 / 位置 / 刚被确定性用掉的物品。三件都是逻辑事，不是世界常识 */

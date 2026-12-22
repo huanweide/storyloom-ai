@@ -127,7 +127,8 @@ describe("v3.63.0 · 常驻菜单不再摆出极端项", () => {
   it("极端动词在自由输入/旧接口里仍可被结算：熟络独处时 resolveVerb 能打开这一拍；不因菜单藏起就变成拒绝", () => {
     const out = resolveVerb({ verb: "crossline", ctx: ctx({ dark: true }) });
     expect(out.status).toBe("opened");
-    expect(out.intent).toMatch(/她的意愿|不许写成强迫/);
+    expect(out.intent).toContain("靠近");
+    expect(out.intent).not.toMatch(/不许写成|按她的性子/);
   });
 
   it("她不在场：只留观察与离开，“交谈”灰掉且结算也真的拦下（与互动抽屉同一口径）", () => {

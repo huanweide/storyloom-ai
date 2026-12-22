@@ -177,7 +177,8 @@ export function InteractionTalk({
       </div>
 
       <div className="it-kinds" role="tablist" aria-label="互动方式">
-        {SOCIAL_KINDS.map((k) => (
+        {/* v3.67.0：赠银并入通用「赠送」动词，页签只留 说话 / 切磋 / 杀死 / 交易。 */}
+        {SOCIAL_KINDS.filter((k) => k !== "gift").map((k) => (
           <button
             type="button"
             role="tab"
