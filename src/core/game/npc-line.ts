@@ -23,6 +23,7 @@
 
 import type { GameItem } from "./types";
 import type { SagaLineStyle } from "./narrative/types";
+import { DEFAULT_BIOGRAPHY_SETTINGS, normalizeBiographySettings, type BiographySettings } from "./biography";
 
 export type PursuitCategory = "equipment" | "quest" | "consumable" | "currency";
 
@@ -321,6 +322,12 @@ export interface WorldSettings {
    */
   semanticExtract: boolean;
   /**
+   * 信息裂变（2026-12-20 斯瑞定）：NPC 自发四处传音、传话变形（世界动静 0–3 条 + 怨气传话至多 4 路 + 聊天时顺嘴向第三人透露）。
+   * 每一拍都要额外喂人物卡/正文/记忆给模型，极费 token，而且会让「世情」被传音长谈刷屏。
+   * **默认关**：关着时 NPC 不主动传音；玩家想打听，用「托ta传音打听」（每轮至多 1 次，走玩家主动的小请求）。
+   */
+  infoFission: boolean;
+  /**
    * 物品词条（2026-11-30）：拿到一件**有分量的具名物品**时，让 LLM 判一次
    * 「值不值得建词条 + 长什么样 + 要不要画图」，然后写进世界卡的物品板块。
    *
@@ -328,6 +335,12 @@ export interface WorldSettings {
    * 默认开——用户要的是「关键物品 LLM 自行预设」；不想要的人自己关。
    */
   itemCards: boolean;
+  /**
+   * 个人传记（v3.38.0 用户定）：传音短期记忆默认覆盖 3 章，每 3 章（或每 3 个故事月）
+   * 替每个人总结一次「有价值的」传音与交互，写成第一人称自传存进角色卡；传记最多留 20 条
+   * （20 × 3 章 ≈ 60 章的个人史）；最老的被新总结挤出。
+   */
+  biography: BiographySettings;
 }
 
 export type ChapterTitleStyle = "classic" | "plain" | "suspense" | "off";
@@ -345,7 +358,9 @@ export const DEFAULT_WORLD_SETTINGS: WorldSettings = {
   // 默认核心主线：先把故事讲清楚；多线交汇是玩家主动选的口味，不是默认塞给他的。
   lineStyle: "core",
   semanticExtract: true,
+  infoFission: false,
   itemCards: true,
+  biography: { ...DEFAULT_BIOGRAPHY_SETTINGS },
 };
 
 export function normalizeWorldSettings(raw: unknown): WorldSettings {
@@ -368,8 +383,11 @@ export function normalizeWorldSettings(raw: unknown): WorldSettings {
       typeof o.semanticExtract === "boolean"
         ? o.semanticExtract
         : DEFAULT_WORLD_SETTINGS.semanticExtract,
+    infoFission:
+      typeof o.infoFission === "boolean" ? o.infoFission : DEFAULT_WORLD_SETTINGS.infoFission,
     itemCards:
       typeof o.itemCards === "boolean" ? o.itemCards : DEFAULT_WORLD_SETTINGS.itemCards,
+    biography: normalizeBiographySettings(o.biography),
   };
 }
 

@@ -35,6 +35,10 @@ import { useGamePage } from "@/components/game/page/useGamePage";
 import type { GameState, TurnRecord } from "@/components/game/page/types";
 import { QUICK_ACTIONS, LEFT_TABS, RIGHT_TABS, isSceneEntity, entityTypeLabel } from "@/components/game/page/constants";
 import { buildIntentDeck } from "@/core/game/intent-deck";
+import { AttemptReceipt } from "@/components/game/saga/AttemptReceipt";
+import { isEditableTarget } from "@/core/game/option-hotkeys";
+import { optionCursorHint, resolveOptionKey } from "@/core/game/option-cursor";
+import { browserDraftStorage, loadActionDraft, saveActionDraft } from "@/core/game/action-draft";
 
 export default function GamePage() {
   const { params, router, projectId, nodeId, state, setState, customInput, setCustomInput, turns, setTurns, rightTab, setRightTab, leftTab, setLeftTab, endingNarrative, setEndingNarrative, showOutlineEditor, setShowOutlineEditor, nodeOutline, setNodeOutline, chapterBrief, showTutorial, setShowTutorial, lorebook, setLorebook, gameCharacters, actionTarget, setActionTarget, customActions, addCustomAction, removeCustomAction, showEndConfirm, setShowEndConfirm, autoConfirmEnabled, setAutoConfirmEnabled, leftDrawerOpen, setLeftDrawerOpen, rightDrawerOpen, setRightDrawerOpen, leftDrawerRef, rightDrawerRef, leftDrawerTitleId, rightDrawerTitleId, streamRef, autoAdvance, setAutoAdvance, autoAdvanceRef, autoTimerRef, statusRef, particlesRef, discoveryIdRef, discoveries, setDiscoveries, concept, setConcept, conceptLoading, setConceptLoading, conceptError, setConceptError, gameTheme, denoise, setDenoise, paused, setPaused, newItemKeys, setNewItemKeys, newItemKeysRef, trades, setTrades, tradeIdRef, audioCtxRef, backpackFilter, setBackpackFilter, playItemChime, flagNewItems, flagTrades, initGame, fireDiscoveries, handleConcept, handleStart, reconcileWithBackend, handleAction, handleStop, handleEnd, handleBack, compareState, compareBusy, handleCompareKeep, closeCompare, showStartScreen } = useGamePage();
@@ -54,6 +58,70 @@ export default function GamePage() {
   // 自定义语义输入（跑团化：玩家自定义快捷动作 chips）
   const [showCustomActionInput, setShowCustomActionInput] = useState(false);
   const [customActionDraft, setCustomActionDraft] = useState("");
+
+  // ── 键盘游标 / 行动草稿（v3.28.0：与游戏本页同步）────────────────────────
+  // W/S（↑/↓）移动高亮，D/Enter/空格 确认，A/Esc 收起，1–9 直达；焦点在输入框/弹层开着时不抢键。
+  const [optionCursor, setOptionCursor] = useState<number | null>(null);
+  const overlayOpen =
+    showStylePanel || showOutlineEditor || showTutorial || showEndConfirm || showTargetPicker ||
+    compareState != null || rightDrawerOpen || leftDrawerOpen;
+  const handleActionRef = useRef(handleAction);
+  useEffect(() => {
+    handleActionRef.current = handleAction; // 每次渲染后同步最新闭包（含 actionTarget / state）
+  });
+  useEffect(() => {
+    setOptionCursor(null);
+  }, [state.options, state.status]);
+  useEffect(() => {
+    if (state.status !== "playing" || state.options.length === 0) return;
+    const onOptionKey = (e: KeyboardEvent) => {
+      if (overlayOpen || isEditableTarget(e.target)) return;
+      if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return;
+      const action = resolveOptionKey(e, { count: state.options.length, cursor: optionCursor });
+      if (action.kind === "none") return;
+      if (action.kind === "jump" || action.kind === "confirm") {
+        const opt = state.options[action.index];
+        if (!opt) return;
+        e.preventDefault();
+        setOptionCursor(null);
+        void handleActionRef.current("option", `选择：${opt.text}`, opt.index, actionTarget || undefined);
+        return;
+      }
+      if (action.kind === "move") {
+        e.preventDefault();
+        setOptionCursor(action.cursor);
+        return;
+      }
+      e.preventDefault();
+      setOptionCursor(null);
+    };
+    window.addEventListener("keydown", onOptionKey);
+    return () => window.removeEventListener("keydown", onOptionKey);
+  }, [state.status, state.options, optionCursor, overlayOpen, actionTarget]);
+  useEffect(() => {
+    if (optionCursor == null) return;
+    const el = document.querySelector<HTMLElement>(`[data-nv-opt="${optionCursor}"]`);
+    if (!el) return;
+    try {
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      el.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+    } catch {
+      /* ignore */
+    }
+  }, [optionCursor]);
+  // 行动草稿：按会话保存；换会话时先恢复该存档的草稿再开始保存（别把上一份残稿写进新键）
+  const draftSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!state.sessionId) return;
+    const storage = browserDraftStorage();
+    if (draftSessionRef.current !== state.sessionId) {
+      draftSessionRef.current = state.sessionId;
+      setCustomInput(loadActionDraft(storage, state.sessionId));
+      return;
+    }
+    saveActionDraft(storage, state.sessionId, customInput);
+  }, [customInput, state.sessionId, setCustomInput]);
+  const lastReceiptTurn = turns.length > 0 ? turns[turns.length - 1] : null;
 
   /**
    * 六张牌（2026-11-27 从游戏本抄过来）：把"此刻能做什么"具象成能点的牌。
@@ -643,6 +711,19 @@ onClick={() => setShowOutlineEditor(!showOutlineEditor)}
                   entities={state.entities}
                   items={state.items}
                 />
+                {/* v3.28.0：判定回执条（与游戏本页同步）——贴在最新一回合下方，点开看依据与下一步 */}
+                {lastReceiptTurn?.attemptLabel && (
+                  <div className="mx-auto max-w-[42rem]">
+                    <AttemptReceipt
+                      key={lastReceiptTurn.round}
+                      outcome={lastReceiptTurn.attemptOutcome}
+                      label={lastReceiptTurn.attemptLabel}
+                      note={lastReceiptTurn.attemptNote}
+                      hint={lastReceiptTurn.attemptHint}
+                      source={lastReceiptTurn.attemptSource}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* 选项区 */}
@@ -655,15 +736,26 @@ onClick={() => setShowOutlineEditor(!showOutlineEditor)}
                     点一个选项，或在下面直接写你想做的事——两种都算你的行动。
                   </p>
                 )}
+                {/* v3.28.0：键盘可用提示（W/S 选 · D/Enter 确认 · A/Esc 取消 · 数字 1–9 直达），点击照旧 */}
+                <p className="mx-auto mb-2 flex max-w-[42rem] flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-5 text-[var(--nv-text-muted)]" aria-live="polite">
+                  <span className="mr-1 rounded-full border border-[var(--nv-creative-soft)] bg-[var(--nv-creative-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--nv-creative)]">键盘</span>
+                  <span>{optionCursorHint(state.options.length, optionCursor)}</span>
+                </p>
                 <div className="mx-auto grid max-w-[42rem] grid-cols-2 gap-3">
-                  {state.options.map((opt) => (
+                  {state.options.map((opt, oi) => (
                     <PointerGlow key={opt.index} className="rounded-xl">
                       <button
                         key={opt.index}
                         onClick={() =>
                           handleAction("option", `选择：${opt.text}`, opt.index, actionTarget || undefined)
                         }
-                        className="group flex h-full w-full items-start gap-2.5 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-4 py-3 text-left text-sm text-[var(--nv-text-secondary)] transition-all hover:border-[var(--nv-creative-soft)] hover:bg-[var(--nv-creative-soft)] hover:text-[var(--nv-text-primary)] active:scale-[0.98]"
+                        data-nv-opt={oi}
+                        aria-keyshortcuts={String(oi + 1)}
+                        aria-current={optionCursor === oi ? "true" : undefined}
+                        onMouseEnter={() => {
+                          if (optionCursor != null && optionCursor !== oi) setOptionCursor(oi);
+                        }}
+                        className={`nv-opt group flex h-full w-full items-start gap-2.5 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-4 py-3 text-left text-sm text-[var(--nv-text-secondary)] transition-all hover:border-[var(--nv-creative-soft)] hover:bg-[var(--nv-creative-soft)] hover:text-[var(--nv-text-primary)] active:scale-[0.98]${optionCursor === oi ? " is-cursor" : ""}`}
                       >
                         {/* 汉字序号（纸本定稿：编号是"一、二、三"，不是"1."）——等宽栈在宋体旁太机械 */}
                         <span className="shrink-0 text-[var(--nv-creative)] [font-family:var(--zm-kai,var(--nv-prose-font))]">

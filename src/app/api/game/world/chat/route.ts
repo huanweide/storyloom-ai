@@ -29,14 +29,16 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
 import { parseExtensions, serializeExtensions, mergeExtensions, type GameExtensions } from "@/core/game/session-extensions";
-import { normalizeThreads, openThread, pushOutgoing, appendNpcReply, advanceThreads, speakingAvailability, type RemoteThread } from "@/core/game/world-inbox";
+import { normalizeThreads, repairDmPeers, openThread, pushOutgoing, appendNpcReply, advanceThreads, speakingAvailability, type RemoteThread } from "@/core/game/world-inbox";
 import { pickGroupResponders, groupMemosByNpc, memoFromDelta, mergeMemos, type ChatMemo } from "@/core/game/world-chat";
 import { appendEvent, buildMemoryBlock } from "@/core/game/world-memory";
 import { applyNpcMessages } from "@/core/game/world-relay";
+import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { expireOffers, normalizeOffers, offersWith, type PendingOffer } from "@/core/game/world-offer";
 import { normalizeRumors, type ItemRumor } from "@/core/game/world-rumor";
 import type { GameItem } from "@/core/game/types";
 import { buildChatVoiceBlock, deriveCoreFallback } from "@/core/game/role-voice";
+import { attireOfSheetGendered, buildAttireContext, gagBlocksChat, gagOf } from "@/core/game/attire";
 import { canChat, type ContactLink } from "@/core/game/world-contacts";
 import { BOND_LABEL, detectBond, friendList } from "@/core/game/world-social";
 import { selectKnownEvents, normalizeWorldEvents } from "@/core/game/world-events";
@@ -55,6 +57,14 @@ import {
 } from "@/core/game/world-heard";
 import { createLLMClient, getEffectiveConfig, completeText } from "@/core/llm/client";
 import { loadScene } from "@/lib/game-scene";
+// v3.38.0 相识账（认识只认来往与证据）+ 传音 · 个人短期记忆（谈长了才落成事件）
+import {
+  deriveAcquaintanceEdges, isAcquainted, mergeAcquaintanceEdges, normalizeAcquaintances,
+} from "@/core/game/world-acquaintance";
+import {
+  advanceChatMemory, normalizeChatMemory, renderChatMemoryForPrompt, type ChatMemoryItem,
+} from "@/core/game/world-chat-memory";
+import { biographyToPromptText } from "@/core/game/biography";
 
 function stableSeed(s: string): number {
   let h = 0x811c9dc5;
@@ -122,15 +132,23 @@ export async function POST(req: NextRequest) {
     where: { id: sessionId },
     select: {
       id: true, sagaId: true, projectId: true, currentRound: true, extensions: true,
-      saga: { select: { playAsName: true, characterSheets: true, relations: true } },
+      saga: { select: { playAsName: true, characterSheets: true, relations: true, sourceSnapshot: true, worldSettings: true } },
     },
   });
   if (!session) return json({ ok: false, error: "找不到这个会话" }, 404);
 
+  // v3.45.0 v2：口塞会封锁传音/说话（hard/sealed 直接拦截，soft 由叙事层降级）
+  const selfName0 = session.saga?.playAsName?.trim() || "你";
+  const meSheet0 = ((session.saga?.characterSheets || {}) as Record<string, any>)[selfName0] as Record<string, any> | undefined;
+  const selfGag = gagOf(attireOfSheetGendered(meSheet0));
+  const chatBlockReason = gagBlocksChat(selfGag);
+  if (chatBlockReason) return json({ ok: false, error: chatBlockReason }, 403);
+
   const ext = parseExtensions(session.extensions);
+  const infoFissionOn = normalizeWorldSettings((session.saga as any)?.worldSettings).infoFission;
   const customVoice = ext.voicePrompt || "";
   const links = (ext.links || []) as ContactLink[];
-  const threads = normalizeThreads(ext.threads);
+  const threads = repairDmPeers(normalizeThreads(ext.threads), session.saga?.playAsName?.trim() || "你");
   const me = session.saga?.playAsName?.trim() || "你";
   const round = session.currentRound || 0;
   const seed = stableSeed(session.id);
@@ -157,6 +175,28 @@ export async function POST(req: NextRequest) {
   } catch {
     coLocated = false;
   }
+  /**
+   * 相识账（v3.38.0）：旧实现把 characterSheets 全部名字 + 他处已知 + 地图上的人
+   * 都当成「相识」——全天下都认识主角、都能给主角传音。现在只认证据：
+   * 开局快照写明的背景关系、这一拍在跟前（scene.present）、真说过话的传音线程、
+   * 同过事的当事人、打过交道的名帖/流水，以及存档里的底账。听闻/名册/别处名单不算。
+   */
+  const presentNames: string[] = Array.from(
+    new Set(((sceneRes as any)?.scene?.present || []).map((n: unknown) => String(n || "").trim()).filter(Boolean))
+  );
+  const requestAcqEdges = mergeAcquaintanceEdges(
+    normalizeAcquaintances(ext.acquaintances),
+    deriveAcquaintanceEdges({
+      playerName: me,
+      round,
+      present: presentNames,
+      threads,
+      events: ext.npcEvents,
+      socialLog: ext.socialLog,
+      links: ext.links,
+      setup: session.saga?.sourceSnapshot,
+    })
+  );
   /**
    * 他"亲眼所见"的最近正文：玩家刚经历的事，他也在场就该记得。
    * 只取最近 3 轮、截到 1100 字——聊天是即时对话，不是把整章塞进去。
@@ -206,13 +246,13 @@ export async function POST(req: NextRequest) {
    */
   let letterArrives = false;
   if (!isGroup) {
-    const gate = canChat(links, me, peer);
-    if (!gate.allowed && !coLocated) {
+    // v3.38.0 传音认识论：只认「真见过、真来往」的人——名册上有名字、听人提起、他处列出，都不算相识。
+    // 认识即可传音（不必先递帖/互加）；他回不回、理不理，由模型按他的性子与立场决定。
+    if (!isAcquainted(requestAcqEdges, me, peer)) {
       return json(
         {
           ok: false,
-          needAcquaint: true,
-          error: `你们还未互通传音（与${peer}还不认识），请先设法结识。`,
+          error: `你与${peer}并不相识——没见过、没共处过、也没有往来的人，传不了音。先在故事里真的遇见他吧。`,
         },
         403
       );
@@ -245,6 +285,8 @@ export async function POST(req: NextRequest) {
       offers: PendingOffer[];
       itemRumors: ItemRumor[];
       socialLog: NonNullable<GameExtensions["socialLog"]>;
+      acquaintances: NonNullable<GameExtensions["acquaintances"]>;
+      chatMemory: ChatMemoryItem[];
     }) => Partial<GameExtensions>
   ) => {
     const fresh = await prisma.gameSession.findUnique({
@@ -262,6 +304,8 @@ export async function POST(req: NextRequest) {
           offers: normalizeOffers(latest.offers),
           itemRumors: normalizeRumors(latest.itemRumors),
           socialLog: latest.socialLog || [],
+          acquaintances: latest.acquaintances || [],
+          chatMemory: normalizeChatMemory(latest.chatMemory),
         })
       : {};
     const next = mergeExtensions(raw, { threads: list, ...patch });
@@ -349,6 +393,10 @@ export async function POST(req: NextRequest) {
     const moodNow = activeMood(moodList, speaker, round);
     const heatNow = activeHeat(moodList, speaker, round);
     const persona = withCore && moodNow ? { ...withCore, mood: moodNow } : withCore;
+    // v3.37.0：不熟、或有旧怨的人也能给你传音——回不回、给不给好脸色，由你自己定。
+    const attitudePrompt = heatNow <= 0 && !link
+      ? "你与对方未必熟络，甚至可能心里有旧怨：不必有问必答、不必给好脸色——可以冷淡敷衍、可以压根不理（在尾巴里写 silent 并给一句简短理由），也可以记恨、出言不逊或存着日后算账的心思。别替自己找'先认识一下'之类的台阶。"
+      : "";
     const angerPrompt = heatNow > 0
       ? `你此刻气极了（怒气 ${heatNow}/10）${heatNow >= 8 ? "——回复惜字如金，不超过两句，或直接输出 <<DELTA>>{\"mood\":\"冷漠\",\"toward\":-3,\"silent\":true} 冷处理不回。" : "——语气带着火气，别轻易陪笑。"}`
       : "";
@@ -356,7 +404,7 @@ export async function POST(req: NextRequest) {
     // 这是"是他本人"和"token 可控"的统一解——不是全塞，是按这段对话筛。
     const memBlock = buildMemoryBlock({
       events: ext.npcEvents,
-      longTerm: sheets[speaker]?.memory,
+      longTerm: biographyToPromptText((sheets[speaker] as { biography?: unknown } | undefined)?.biography, 3) || sheets[speaker]?.memory,
       name: speaker,
       viewer: me,
       present: isGroup ? (base.members || []) : [me, peer],
@@ -382,8 +430,43 @@ export async function POST(req: NextRequest) {
         mine.slice(0, 4).map((m) => `· 第${m.round}轮：${m.fact}`).join("\n")
       }`;
     })();
+    /**
+     * 传音 · 个人短期记忆（v3.38.0）：他最近在传音里自己说过、听过的话。
+     * 只是零碎的只言片语，不算已经发生的大事；谈长了才落进「经历」（见 world-chat-memory）。
+     */
+    const shortMemoryBlock = renderChatMemoryForPrompt(ext.chatMemory, speaker, {
+      with: isGroup ? undefined : me,
+      limit: 6,
+    });
+    // v3.47.0：衣着要进对话推演——至少说话人自己此刻穿没穿要当真；当面/群聊时在场的人也要带进去
+    const attireBlock = (() => {
+      try {
+        const rows: Array<{ name: string; attire: ReturnType<typeof attireOfSheetGendered> }> = [];
+        const speakerSheet = sheets[speaker] || (speaker === me ? meSheet0 : undefined);
+        if (speaker === me) rows.push({ name: me, attire: attireOfSheetGendered(meSheet0) });
+        else rows.push({ name: speaker, attire: attireOfSheetGendered(speakerSheet) });
+        if (!isGroup && speaker !== me) rows.push({ name: me, attire: attireOfSheetGendered(sheets[me] || meSheet0) });
+        if (isGroup) {
+          for (const n of base.members || []) {
+            if (!n || rows.some((r) => r.name === n)) continue;
+            rows.push({ name: n, attire: attireOfSheetGendered(sheets[n]) });
+          }
+        }
+        const board = buildAttireContext({ present: rows });
+        if (!board) return "";
+        const head = isGroup || coLocated
+          ? "【此刻各人身上的衣着 · 必须当真】"
+          : "【衣着 · 传音里看不见对方，但你自己的身子你知道】";
+        return `${head}\n${board}\n（写着「已脱」「没穿」就是真没穿；若你身上衣不蔽体、或你正面对着衣不蔽体的对方——你的语气、神态与回话要按你的性子与关系如实带上这份感受，不能当作没这回事。）`;
+      } catch { return ""; }
+    })();
     return [
       `你在扮演「${speaker}」，正在跟${me}用${setting}的方式聊天。${others}`,
+      ...(attireBlock ? [attireBlock] : []),
+      // v3.45.0 v2：自己(玩家主角)嘴里有口塞时，说话被降级——模型要把「我方来话」处理为闷响
+      ...(selfGag !== "none"
+        ? [`【收到的传音异常】${selfName0}此刻嘴里被塞着东西——只能发出含混的呜咽，说不出整话。你收到的是闷响与手势，凭语气猜测意思；回复照常，但开头用半句描写察觉对方的异常（如「见你半晌挤不出一句整话」）。`]
+        : []),
       buildChatVoiceBlock({ persona, customVoicePrompt: customVoice }),
       `你们的关系：${bond ? BOND_LABEL[bond] : "相识"}${level ? `，好感 ${level}` : ""}${
         link?.status === "accepted" ? "，已经互通传音" : ""
@@ -401,7 +484,9 @@ export async function POST(req: NextRequest) {
       ...(promiseBlock ? [promiseBlock] : []),
       ...(heardBlock ? [heardBlock] : []),
       ...(memoBlock ? [memoBlock] : []),
-      ...(angerPrompt ? [angerPrompt] : []),
+      ...(shortMemoryBlock ? [shortMemoryBlock] : []),
+    ...(angerPrompt ? [angerPrompt] : []),
+    ...(attitudePrompt ? [attitudePrompt] : []),
       // 尾巴记录：位置放最后，权重最高，且它永远不进玩家视野（流式就被切掉）
       buildDeltaInstruction(),
     ].join("\n");
@@ -634,7 +719,7 @@ export async function POST(req: NextRequest) {
               writtenMemo = m.fact;
             }
             if (r.toward) towardBy[d.speaker] = (towardBy[d.speaker] || 0) + r.toward;
-            if (r.confides?.length) {
+            if (infoFissionOn && r.confides?.length) {
               const relayed = applyNpcMessages({
                 messages: r.confides.map((c) => ({
                   from: d.speaker,
@@ -693,10 +778,32 @@ export async function POST(req: NextRequest) {
             seed,
           });
 
+          // ④ v3.38.0 传音 · 个人短期记忆：这一轮谈的每一句按分量记进双方各自的短期记忆；
+          //    同一条线未落账的权重合计够了（谈长了）才落成 notable 经历——那才是长期记忆的原料。
+          const memStep = advanceChatMemory({
+            memory: latest.chatMemory,
+            events,
+            threads: nextThreads,
+            round,
+            seed,
+          });
+          events = memStep.events;
+          for (const line of memStep.fresh) notes.push(line);
+
+          // ⑤ v3.38.0 相识账：谈过话，彼此就算打过交道
+          const talkedPersons = Array.from(new Set(talkedWith.filter((n) => n && n !== me)));
+          const talkEdges = (isGroup ? talkedPersons : [peer]).map((n) => ({
+            a: me, b: n, round, from: "talk" as const,
+          }));
+          const acqNext = mergeAcquaintanceEdges(latest.acquaintances, requestAcqEdges, talkEdges);
+
           promisesAfter = promises;
           heardAfter = heard;
           offersAfter = offers;
-          return { npcEvents: events, moods, promises, heard, chatMemos, offers, itemRumors };
+          return {
+            npcEvents: events, moods, promises, heard, chatMemos, offers, itemRumors,
+            acquaintances: acqNext, chatMemory: memStep.memory,
+          };
         });
 
         // 听闻 → 人物卡（2026-11-23 用户改口径：没有英雄名册，都是角色卡）。

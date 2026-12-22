@@ -35,7 +35,7 @@ describe("动机派生：说不出理由就不动", () => {
     expect(drives).toHaveLength(0);
   });
 
-  it("有亲缘 → 动机是「亲缘」，没通传音时这一步只能是递帖", () => {
+  it("有亲缘 → 动机是「亲缘」；v3.37.0 起相识即可传音，不再降级成递帖", () => {
     const drives = deriveDrives({
       people: [A],
       playerName: ME,
@@ -44,8 +44,8 @@ describe("动机派生：说不出理由就不动", () => {
     });
     expect(drives).toHaveLength(1);
     expect(drives[0].motive).toBe("kin");
-    expect(drives[0].verb).toBe("befriend");
-    expect(drives[0].reason).toContain("先递帖");
+    expect(drives[0].verb).toBe("talk");
+    expect(drives[0].reason).not.toContain("递帖");
     expect(drives[0].target).toBe(ME);
   });
 
@@ -124,30 +124,31 @@ describe("动机派生：说不出理由就不动", () => {
 });
 
 describe("默认流程与降级", () => {
-  it("要传音的动词、没通 → 一律降级成递帖（不可跳）", () => {
+  it("要传音的动词、没通 → 照样原样（相识即可传音，不再降级成递帖）", () => {
     const r = resolveVerb({
       want: "ally", motive: "ally", actor: A, target: ME, why: "想拉他入伙",
       links: [], round: 3,
     });
-    expect(r.verb).toBe("befriend");
-    expect(r.reason).toContain("先递帖");
+    expect(r.verb).toBe("ally");
+    expect(r.reason).toContain("想拉他入伙");
   });
 
-  it("帖已递出、还没应 → 还是递帖，理由换成「等他应」", () => {
+  it("旧档里还挂着没应的帖 → 也不影响传音", () => {
     const { links } = requestLink([], { from: A, to: ME, round: 2 });
     const r = resolveVerb({
       want: "talk", motive: "kin", actor: A, target: ME, why: "该有来往", links, round: 3,
     });
-    expect(r.verb).toBe("befriend");
-    expect(r.reason).toContain("等他应");
+    expect(r.verb).toBe("talk");
+    expect(r.reason).toContain("该有来往");
   });
 
-  it("当面类动作、人不在跟前 → 降级（没通递帖，通了递话）", () => {
+  it("当面类动作、人不在跟前 → 一律改成传音递话（不必先递帖）", () => {
     const away = resolveVerb({
       want: "teach", motive: "master", actor: A, target: ME, why: "要教他一手",
       links: [], round: 3, coLocated: false,
     });
-    expect(away.verb).toBe("befriend");
+    expect(away.verb).toBe("talk");
+    expect(away.reason).toContain("递话");
 
     const awayButFriends = resolveVerb({
       want: "teach", motive: "master", actor: A, target: ME, why: "要教他一手",
@@ -233,22 +234,23 @@ describe("一轮结算：NPC 真的动起来，而且和玩家用同一批函数
     placeOf: (n: string) => (n === A || n === ME ? "清河渡" : ""),
   };
 
-  it("亲属 NPC 这一步是「给玩家递帖」，并出现在冲玩家来的清单里", () => {
+  it("亲属 NPC 这一步是「给玩家传音」，并出现在冲玩家来的清单里", () => {
     const r = runSocialRound({ ...base, bonds: [{ a: A, b: ME, bond: "kin" }], links: [] });
     expect(r.towardPlayer.length).toBe(1);
     expect(r.towardPlayer[0].actor).toBe(A);
-    expect(r.towardPlayer[0].verb).toBe("befriend");
-    expect(r.links.some((l) => l.status === "pending" && (l.a === ME || l.b === ME))).toBe(true);
+    expect(r.towardPlayer[0].verb).toBe("talk");
+    // 不再递名帖：账上不会多出一张等玩家点头的 pending 帖
+    expect(r.links.some((l) => l.status === "pending" && (l.a === ME || l.b === ME))).toBe(false);
   });
 
-  it("不替玩家点头：玩家没收的帖一直挂着（下一轮也不会自动应）", () => {
+  it("删了递帖：两轮下来都不会有 pending 名帖挂着", () => {
     const first = runSocialRound({ ...base, bonds: [{ a: A, b: ME, bond: "kin" }], links: [] });
     const pending = first.links.filter((l) => l.status === "pending");
     const second = runSocialRound({
       ...base, round: 4, bonds: [{ a: A, b: ME, bond: "kin" }], links: first.links,
     });
-    expect(pending).toHaveLength(1);
-    expect(second.links.filter((l) => l.status === "pending")).toHaveLength(1);
+    expect(pending).toHaveLength(0);
+    expect(second.links.filter((l) => l.status === "pending")).toHaveLength(0);
   });
 
   it("NPC 之间的帖，由收帖那位自己处置（不必玩家点）", () => {
@@ -321,14 +323,14 @@ describe("NPC 自由交往：有名分的人隔着城也递得上话", () => {
     expect(mine.every((l) => l.outcome === "blocked")).toBe(true);
   });
 
-  it("同一对 NPC、同样的距离：给不给这把钥匙，结果正好相反", () => {
+  it("同一对 NPC、隔城也能传音：不再看有没有名分钥匙", () => {
     const common = {
       verb: "talk" as const, actor: A, target: B, round: 6, seed: 11,
       // 没有这一句，「空话递不出去」——那和通道无关，是另一道门
       subject: "渡口那批货的事",
       state: { links: [], coLocated: false, known: true },
     };
-    expect(runSocialCall(common).ok).toBe(false);
+    expect(runSocialCall(common).ok).toBe(true);
     expect(runSocialCall({ ...common, state: { ...common.state, npcBond: true } }).ok).toBe(true);
   });
 });

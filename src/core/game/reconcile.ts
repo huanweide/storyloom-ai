@@ -12,7 +12,18 @@ export interface BackendGameSummary {
   entities?: GameEntity[];
   narrative?: string;          // 拼接后的全文
   options?: GameOption[];      // 兼容别名
-  turns?: Array<{ round: number; playerAction: string; narrative: string; options?: GameOption[] }>;
+  turns?: Array<{
+    round: number;
+    playerAction: string;
+    narrative: string;
+    options?: GameOption[];
+    // v3.28.0：判定回执（与游戏本页同步）——摘要恢复/刷新后回执条仍在
+    attemptOutcome?: string;
+    attemptLabel?: string;
+    attemptNote?: string;
+    attemptHint?: string;
+    attemptSource?: string;
+  }>;
   allNarrative?: string;       // GameSessionSummary 全量字段
   lastOptions?: GameOption[];  // GameSessionSummary 全量字段
 }
@@ -25,7 +36,16 @@ export interface ReconciledGameState {
   items: GameItem[];
   entities: GameEntity[];
   options: GameOption[];
-  turns: Array<{ round: number; playerAction: string; narrative: string }>;
+  turns: Array<{
+    round: number;
+    playerAction: string;
+    narrative: string;
+    attemptOutcome?: string;
+    attemptLabel?: string;
+    attemptNote?: string;
+    attemptHint?: string;
+    attemptSource?: string;
+  }>;
 }
 
 /**
@@ -218,6 +238,11 @@ export function reconcileFromSummary(summary: BackendGameSummary): ReconciledGam
       round: t.round,
       playerAction: t.playerAction,
       narrative: t.narrative,
+      ...(t.attemptOutcome ? { attemptOutcome: t.attemptOutcome } : {}),
+      ...(t.attemptLabel ? { attemptLabel: t.attemptLabel } : {}),
+      ...(t.attemptNote ? { attemptNote: t.attemptNote } : {}),
+      ...(t.attemptHint ? { attemptHint: t.attemptHint } : {}),
+      ...(t.attemptSource ? { attemptSource: t.attemptSource } : {}),
     })),
   };
 }

@@ -171,3 +171,13 @@ This version has breaking changes — APIs, conventions, and file structure may 
 - 本机已装全局 `commit-msg` 检查（git 全局 `core.hooksPath`），带 AI 署名的提交会被自动拦下。**不要用 `--no-verify` 绕过**——绕过等于把这条规矩废掉。
 - 依据：主流高 star 项目（rust-lang/rust、containers/libkrun、psf/requests、Docker/Moby）都不把 AI 列为 commit 作者；`Co-authored-by` 隐含著作权归属，AI 在版权意义上不构成作者。
 <!-- END:novel-forge-rules -->
+
+<!-- BEGIN:devkit-rules (2026-12-20 复盘固化) -->
+## 开发提速 · 先看 `scripts/devkit.mjs`（别再临时写探针）
+
+- `node scripts/devkit.mjs status`：端口 / health / 版本对齐 / 日志尾行，一条命令看清"dev 是不是旧进程"。
+- `node scripts/devkit.mjs restart [--clean]`：杀 3001 监听 → 起 next dev → 等 health 200（别手拼 cmd 重定向）。
+- `node scripts/devkit.mjs probe <sessionId> [--save=f] [--restore=f]`：看/存/还原试玩本（衣着、藏衣名单、声望本性、最近事件）。真机改数据前先 `--save`，测完 `--restore`。
+- `node scripts/devkit.mjs verify [--full] [测试文件…]`：tsc 0 + vitest；改逻辑只跑定向文件，收尾才全量。
+- 写测试：断言行为与关键接线串（函数名/字段/接口路径），别对整段中文提示词做精确匹配（中文一改就红，浪费时间）。
+<!-- END:devkit-rules -->

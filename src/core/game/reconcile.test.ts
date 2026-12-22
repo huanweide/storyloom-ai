@@ -205,4 +205,30 @@ describe("reconcileFromSummary —— 断网/停止后回拉对账", () => {
     expect(r.totalWords).toBe(1200);
     expect(r.plotProgress).toBe(60);
   });
+
+  it("v3.28.0：turns 映射保留判定回执（工作台游戏模式刷新/对账后回执条仍在）", () => {
+    const r = reconcileFromSummary({
+      ...base,
+      turns: [
+        {
+          round: 2,
+          playerAction: "推门",
+          narrative: "第二段",
+          attemptOutcome: "costly",
+          attemptLabel: "到手了，但有代价",
+          attemptNote: "note",
+          attemptHint: "hint",
+          attemptSource: "result_line",
+        },
+      ],
+    });
+    expect(r.turns[0]).toMatchObject({
+      round: 2,
+      attemptOutcome: "costly",
+      attemptLabel: "到手了，但有代价",
+      attemptNote: "note",
+      attemptHint: "hint",
+      attemptSource: "result_line",
+    });
+  });
 });

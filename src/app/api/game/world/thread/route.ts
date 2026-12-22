@@ -30,7 +30,7 @@ import { parseExtensions, serializeExtensions, mergeExtensions } from "@/core/ga
 import { normalizePlaces } from "@/core/game/place-ledger";
 import { resolveSkin } from "@/core/game/world-simulation";
 import {
-  advanceThreads, appendNpcReply, describeThread, inboundThread, normalizePendingInbound, normalizeThreads,
+  advanceThreads, appendNpcReply, describeThread, inboundThread, normalizePendingInbound, normalizeThreads, repairDmPeers,
   openThread, pushOutgoing, skipReply, speakingAvailability,
   type PendingInboundMsg, type RemoteThread, type ThreadIntent,
 } from "@/core/game/world-inbox";
@@ -50,6 +50,7 @@ import { normalizeActions, pendingOnly, planAction, type PendingAction } from "@
 import { appendEvents, normalizeWorldEvents, type WorldEvent } from "@/core/game/world-events";
 import { markFromScheme, normalizeMarks, type WorldMark } from "@/core/game/npc-marks";
 import { decideLink } from "@/core/game/world-drive";
+import { attireOfSheetGendered, gagBlocksChat, gagOf } from "@/core/game/attire";
 import { activeMood, normalizeMoods } from "@/core/game/chat-delta";
 import {
   describePromise, normalizePromises, promisesWith, type ChatPromise,
@@ -58,6 +59,10 @@ import {
   heardBy, normalizeHeard, type HeardEntry,
 } from "@/core/game/world-heard";
 import { loadScene } from "@/lib/game-scene";
+// v3.38.0 相识账：传音名册只列「真见过、真来往」的人——不是名册上有名字、别处列过就算
+import {
+  acquaintancesOf, deriveAcquaintanceEdges, mergeAcquaintanceEdges, normalizeAcquaintances,
+} from "@/core/game/world-acquaintance";
 
 function stableSeed(s: string): number {
   let h = 0x811c9dc5;
@@ -107,7 +112,7 @@ async function loadSession(sessionId: string) {
   const saga = session.sagaId
     ? await prisma.gameSaga.findUnique({
         where: { id: session.sagaId },
-        select: { characterSheets: true, playAsName: true, relations: true },
+        select: { characterSheets: true, playAsName: true, relations: true, sourceSnapshot: true },
       })
     : null;
   const sheets = (saga?.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets))
@@ -141,7 +146,24 @@ async function loadSession(sessionId: string) {
     if (k && Number.isFinite(n)) relations[k] = n;
   }
 
-  return { session, ext, places, known: Array.from(names), present, player, relations, sheets };
+  // v3.38.0：能传音的人 = 与玩家有相识证据的人（见 world-acquaintance）。
+  // 旧口径把实体表/人物卡键名/他处已知/地图上的人都塞进 known——全天下都认得主角，不算。
+  const acqThreads = repairDmPeers(normalizeThreads(ext.threads), player || "你");
+  const acqEdges = mergeAcquaintanceEdges(
+    normalizeAcquaintances(ext.acquaintances),
+    deriveAcquaintanceEdges({
+      playerName: player || "你",
+      round: session.currentRound || 0,
+      present,
+      threads: acqThreads,
+      events: ext.npcEvents,
+      socialLog: ext.socialLog,
+      links: ext.links,
+      setup: (saga as { sourceSnapshot?: unknown } | null)?.sourceSnapshot,
+    })
+  );
+  const known = acquaintancesOf(acqEdges, player || "你");
+  return { session, ext, places, known, present, player, relations, sheets };
 }
 
 export async function GET(req: NextRequest) {
@@ -156,7 +178,7 @@ export async function GET(req: NextRequest) {
     const skin = resolveSkin(undefined);
     const round = loaded.session.currentRound || 0;
     const me = loaded.player || "你";
-    const threads = normalizeThreads(ext.threads);
+    const threads = repairDmPeers(normalizeThreads(ext.threads), loaded.player || "你");
     const links = (ext.links || []) as ContactLink[];
     const memos = (ext.chatMemos || []) as ChatMemo[];
     const read = (ext.chatRead || {}) as Record<string, number>;
@@ -247,7 +269,15 @@ export async function POST(req: NextRequest) {
     const skin = resolveSkin(undefined);
     const action = body.action || "send";
 
-    let threads = normalizeThreads(ext.threads);
+    // v3.45.0 v2：口塞封锁传音（hard/sealed 级直接拦截；soft 级由对话生成端降级）
+    if (action === "send") {
+      const selfSheet = loaded.sheets?.[me] as Record<string, unknown> | undefined;
+      const selfGag = gagOf(attireOfSheetGendered(selfSheet));
+      const blockReason = gagBlocksChat(selfGag);
+      if (blockReason) return NextResponse.json({ ok: false, error: blockReason }, { status: 403 });
+    }
+
+    let threads = repairDmPeers(normalizeThreads(ext.threads), me);
     let links = (ext.links || []) as ContactLink[];
     let memos = (ext.chatMemos || []) as ChatMemo[];
     let agendas = (ext.agendas || []) as NpcAgenda[];
@@ -520,20 +550,14 @@ export async function POST(req: NextRequest) {
 
       if (kind === "dm") {
         if (!who) return NextResponse.json({ ok: false, error: "要指定发给谁" }, { status: 400 });
-        // 铁律：没互加就发不出去（单向递帖 ≠ 通了）
-        const gate = canChat(links, me, who);
-        if (!gate.allowed) return NextResponse.json({ ok: false, error: gate.reason }, { status: 409 });
+        // v3.37.0：删掉「先递帖 / 互加」这道门——相识即可传音。
+        if (!loaded.known.includes(who)) {
+          return NextResponse.json({ ok: false, error: `你与${who}尚不相识——先在故事里遇见，或听人提起。` }, { status: 409 });
+        }
       } else {
         groupMembers = [me, ...(body.members || []).filter((m) => loaded.known.includes(m))];
-        const notYet = (body.members || []).filter((m) => !canChat(links, me, m).allowed);
         if (groupMembers.length < 3) {
-          return NextResponse.json({ ok: false, error: "群聊至少要有三个人" }, { status: 409 });
-        }
-        if (notYet.length) {
-          return NextResponse.json(
-            { ok: false, error: `群里还有没互加的人：${notYet.join("、")}。先递名帖` },
-            { status: 409 }
-          );
+          return NextResponse.json({ ok: false, error: "群聊至少要有三个人，且都得是相识的人" }, { status: 409 });
         }
       }
 

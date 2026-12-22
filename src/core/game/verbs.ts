@@ -15,8 +15,8 @@
 
 import type { GameActionType } from "./types";
 
-/** 基础动词 + 论交三件（切磋/论道/教诲）+ 一个永远存在的自由描述 */
-export type BaseVerb = "gift" | "talk" | "steal" | "kill" | "spar" | "discuss" | "teach" | "describe";
+/** 基础动词 + 论交三件（切磋/论道/教诲）+ 双修 + 一个永远存在的自由描述 */
+export type BaseVerb = "gift" | "talk" | "steal" | "kill" | "spar" | "discuss" | "teach" | "dual" | "describe";
 
 export interface VerbSpec {
   key: BaseVerb;
@@ -127,6 +127,21 @@ export const BASE_VERBS: Record<BaseVerb, VerbSpec> = {
     relationCost: 0,
     relationFail: -2, // 对方不领情（嫌你摆架子）
   },
+  // 双修（2026-12-19 用户点名的前端自主性入口）：以身为炉、以气为引的亲密修炼。
+  // 与其它动词的关系后果同口径，但额外联动身体流（body-flow.ts）：
+  // 成了灵力互惠、气血有耗；不成徒耗气血。产物归属正文与尝试律，本表只管代价刻度。
+  dual: {
+    key: "dual",
+    label: "双修",
+    actionType: "custom",
+    costPeriods: 2, // 一场双修是半日功夫，不是聊天
+    risk: true,
+    difficulty: -5, // 需要对方愿意——有基础则不难，没基础则难看
+    phrase: (t) => (t ? `邀${t}双修，行阴阳周天之礼` : "寻一处清净，双修一回"),
+    relationSuccess: 6, // 肌肤相亲且气机相融，亲密质变
+    relationCost: 2,
+    relationFail: -4, // 遭到拒绝/气场不合，气氛僵住
+  },
   describe: {
     key: "describe",
     label: "描述",
@@ -141,7 +156,7 @@ export const BASE_VERBS: Record<BaseVerb, VerbSpec> = {
   },
 };
 
-export const BASE_VERB_KEYS: BaseVerb[] = ["gift", "talk", "steal", "kill"];
+export const BASE_VERB_KEYS: BaseVerb[] = ["gift", "talk", "steal", "kill", "dual"];
 
 // ─── 扩展动作（玩家自定义的 6 格）─────────────────────────────
 
@@ -196,12 +211,14 @@ export function specForExtended(a: ExtendedAction): VerbSpec {
 /** 从行动类型/文本猜出用的是哪个基础动词（只用于记好感，不用于拦人） */
 export function inferVerb(actionType: string, actionText: string): BaseVerb {
   const t = actionText || "";
+  if (actionType === "dual") return "dual";
   if (actionType === "combat") return "kill";
   if (actionType === "dialogue") return "talk";
   if (/(切磋|比试|过招|拆招|比划|讨教几手)/.test(t)) return "spar";
   if (/(论道|辩道|谈经|论法|参悟)/.test(t)) return "discuss";
   // 「教」单字太宽（请教/求教是求人不是教人），只认施教侧的明确词
   if (/(指点|传授|教导|教诲|授业|指点他|开课)/.test(t)) return "teach";
+  if (/(双修|合籍|阴阳合|周天之礼|采补|共修炉鼎)/.test(t)) return "dual";
   if (/(送|赠|给|递|塞给|交给|献给|献上)/.test(t)) return "gift";
   if (/(偷|盗|摸走|顺走|扒|窃)/.test(t)) return "steal";
   if (/(杀|砍|捅|刺|勒|掐死)/.test(t)) return "kill";

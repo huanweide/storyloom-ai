@@ -133,3 +133,49 @@ export function attemptHint(a: AttemptOutcome): string {
       ? "没夺物、没定生死；被拦下不等于结案，还能换个法子。"
       : "";
 }
+
+/** 回执条的语气：只供界面着色，不改动任何结算语义。 */
+export type AttemptTone = "neutral" | "good" | "mixed" | "blocked" | "grim";
+
+export function attemptTone(a: AttemptOutcome): AttemptTone {
+  return a === "gained" ? "good"
+    : a === "costly" ? "mixed"
+    : a === "blocked" ? "blocked"
+    : a === "fatal" ? "grim"
+    : "neutral";
+}
+
+/**
+ * Fail forward（失败也推进）：这一档之后，玩家下一步可以往哪儿走。
+ * 不是替玩家选，而是把「路还在」说清楚——未定不等于什么都没发生。
+ */
+export function attemptNextStep(a: AttemptOutcome): string {
+  return a === "gained"
+    ? "这一步到手了——趁势定下一步：拿它做什么、守住什么。"
+    : a === "costly"
+      ? "到手了，代价也记下了——先看看身上少了什么、谁记了这笔。"
+      : a === "blocked"
+        ? "被拦下不等于结案——换个做法、换个人来说，或先退一步摸清处境再试。"
+        : a === "fatal"
+          ? "有人没能站起来——接下来是收场、善后，还是被这件事追上来。"
+          : "事情还在走——换个对象、换个法子，或先攒一点条件再试。";
+}
+
+/**
+ * 判定可读化（XAI）：这一档结果是**从哪儿读出来的**——让玩家知道判定不是黑箱。
+ * 四个来源与 AttemptResult.source 一一对应。
+ */
+export function attemptSourceLabel(source: AttemptResult["source"]): string {
+  return source === "result_line"
+    ? "正文里的 RESULT 结果行"
+    : source === "god_mode"
+      ? "上帝视角：编排即成事实"
+      : source === "item_evidence"
+        ? "正文里记下的到手物品"
+        : "模型没写结果行，按默认未定处理";
+}
+
+/** 回执条展开时显示：来源是否可信、是哪一类证据。 */
+export function isAttemptSource(v: unknown): v is AttemptResult["source"] {
+  return v === "result_line" || v === "god_mode" || v === "item_evidence" || v === "default";
+}

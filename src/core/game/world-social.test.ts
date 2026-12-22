@@ -85,17 +85,15 @@ describe("关系性质（亲疏）与通道分开", () => {
   });
 });
 
-describe("默认流程：先递帖，通了才能传音", () => {
-  it("没通就传音 → 拦下，并说清「还没互加」", () => {
+describe("默认流程：相识即可传音（v3.37.0 起不再递帖、不再互加）", () => {
+  it("没通传音也能直接传——不再拦「还没互加」", () => {
     const g = gateSocial("talk", { me: A, target: B, round: 3, links: [], coLocated: false });
-    expect(g.allowed).toBe(false);
-    expect(g.reason).toContain("互加");
+    expect(g.allowed).toBe(true);
   });
 
-  it("递了帖还不算通（pending ≠ 通了）", () => {
+  it("旧档里挂着的 pending 帖也不拦传音", () => {
     const { links } = requestLink([], { from: A, to: B, round: 3 });
-    expect(gateSocial("talk", { me: A, target: B, round: 3, links, coLocated: false }).allowed).toBe(false);
-    expect(gateSocial("talk", { me: A, target: B, round: 3, links, coLocated: false }).reason).toContain("等苏绾应下");
+    expect(gateSocial("talk", { me: A, target: B, round: 3, links, coLocated: false }).allowed).toBe(true);
   });
 
   it("应下之后两边都能传音，也能真的递出一句话", () => {
@@ -234,22 +232,22 @@ describe("动作表：全部动词都在，不能点也要给理由", () => {
     expect(player.thread?.members).toEqual(expect.arrayContaining([A, B, C]));
   });
 
-  it("群里拉不进没通传音的人", () => {
+  it("群里也能拉进没通过传音的人（相识即可传音）", () => {
     const links = accepted(A, B);
     const r = runSocialCall({
       verb: "group", actor: A, target: B, round: 1, seed: 2,
       members: [B, C], state: { links, byPlayer: true },
     });
-    expect(r.ok).toBe(false);
-    expect(r.reason).toContain(C);
+    expect(r.ok).toBe(true);
+    expect(r.note).toContain("开了");
   });
 });
 
 describe("流水与读档", () => {
   it("被拦下的也要留痕（「我想过」是信息，不是错误日志）", () => {
     const res = runSocialCall({
-      verb: "talk", actor: A, target: B, round: 4, seed: 1,
-      subject: "在吗", state: { links: [], byPlayer: true },
+      verb: "sever", actor: A, target: B, round: 4, seed: 1,
+      subject: "断了吧", state: { links: [], byPlayer: true },
     });
     expect(res.ok).toBe(false);
     expect(res.log.outcome).toBe("blocked");
@@ -375,12 +373,11 @@ describe("NPC 自有门路：有名分的人不必等玩家发传音符", () => 
     expect(g.allowed).toBe(true);
   });
 
-  it("同样的距离，玩家没有这把钥匙：没通传音就是递不出去", () => {
+  it("同样的距离，玩家没有这把钥匙也能传音（相识即可）", () => {
     const g = gateSocial("talk", {
       me: "沈观澜", target: "陆沉舟", round: 16, links: [], coLocated: false, known: true,
     });
-    expect(g.allowed).toBe(false);
-    expect(g.reason).toContain("互加");
+    expect(g.allowed).toBe(true);
   });
 
   it("当面说话本来就不看通道：npcBond 不是「万能通行证」", () => {

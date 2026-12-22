@@ -33,7 +33,14 @@ export const DEFAULT_FAMILY_SETTINGS: FamilySettings = {
   autoAgeEnabled: true,
   autoBirthEnabled: true,
   autoAvatarEnabled: false,
+  /** v3.37.0 魔丸降世（天生异象）概率：默认 3%。 */
+  omenChance: 0.03,
 };
+
+/** v3.37.0 教养方向：孩子每受一次教导，对应方向 +1；同一方向满 3 次化为一门天资。 */
+export const NURTURE_TRACKS = ["武艺", "道法", "医术", "经世", "艺文"] as const;
+export type NurtureTrack = (typeof NURTURE_TRACKS)[number];
+export const NURTURE_MASTERY_AT = 3;
 
 export const CHAPTERS_WITHOUT_TIME_FOR_GROWTH = 3;
 export const DAYS_PER_YEAR = 360;
@@ -89,6 +96,7 @@ function normalizeSettings(raw: unknown): FamilySettings {
     autoAgeEnabled: typeof raw.autoAgeEnabled === "boolean" ? raw.autoAgeEnabled : DEFAULT_FAMILY_SETTINGS.autoAgeEnabled,
     autoBirthEnabled: typeof raw.autoBirthEnabled === "boolean" ? raw.autoBirthEnabled : DEFAULT_FAMILY_SETTINGS.autoBirthEnabled,
     autoAvatarEnabled: typeof raw.autoAvatarEnabled === "boolean" ? raw.autoAvatarEnabled : DEFAULT_FAMILY_SETTINGS.autoAvatarEnabled,
+    omenChance: Math.max(0, Math.min(0.5, num(raw.omenChance, DEFAULT_FAMILY_SETTINGS.omenChance ?? 0.03))),
   };
 }
 
@@ -113,7 +121,7 @@ function event(raw: unknown): FamilyEvent | null {
   const id = str(raw.id, 100);
   const text = str(raw.text, 300);
   const type = str(raw.type, 20);
-  if (!id || !text || !["attempt", "pregnancy", "birth", "naming", "stage", "year", "companion"].includes(type)) return null;
+  if (!id || !text || !["attempt", "pregnancy", "birth", "naming", "stage", "year", "companion", "nurture", "omen"].includes(type)) return null;
   const year = num(raw.year, 0);
   return {
     id,
@@ -144,7 +152,13 @@ export function mergeFamilyLedgers(latestRaw: unknown, turnRaw: unknown): Family
   const pregnancies = new Map<string, Pregnancy>();
   for (const p of [...latest.pregnancies, ...turn.pregnancies]) {
     const old = pregnancies.get(p.id);
-    pregnancies.set(p.id, old?.status === "born" || p.status === "born" ? { ...p, status: "born" } : (p || old!));
+    const merged: Pregnancy = {
+      ...(old || p),
+      ...p,
+      ...(p.fatherKnown === false || old?.fatherKnown === false ? { fatherKnown: false } : {}),
+      ...(p.fatherCandidates || old?.fatherCandidates ? { fatherCandidates: p.fatherCandidates || old?.fatherCandidates } : {}),
+    };
+    pregnancies.set(p.id, old?.status === "born" || p.status === "born" ? { ...merged, status: "born" } : merged);
   }
   const children = new Map<string, FamilyChild>();
   for (const c of [...latest.children, ...turn.children]) {
@@ -160,6 +174,11 @@ export function mergeFamilyLedgers(latestRaw: unknown, turnRaw: unknown): Family
       bonusYears: Math.max(old.bonusYears || 0, c.bonusYears || 0),
       stage: stageForAge(Math.max(old.age, c.age)),
       ...(c.omen || old.omen ? { omen: true } : {}),
+      ...(c.fatherKnown === false || old.fatherKnown === false ? { fatherKnown: false } : {}),
+      ...(c.fatherCandidates || old.fatherCandidates ? { fatherCandidates: c.fatherCandidates || old.fatherCandidates } : {}),
+      ...(c.talents || old.talents ? { talents: Array.from(new Set([...(old.talents || []), ...(c.talents || [])])) } : {}),
+      ...(c.nurture || old.nurture ? { nurture: mergeNurture(old.nurture, c.nurture) } : {}),
+      ...(c.fate || old.fate ? { fate: c.fate || old.fate } : {}),
     });
   }
   const events = new Map<string, FamilyEvent>();
@@ -189,6 +208,8 @@ export function normalizeFamily(raw: unknown): FamilyLedger {
       day: Math.max(1, Math.trunc(num(a.day, 1))),
       checkAfterRound: Math.max(1, Math.trunc(num(a.checkAfterRound, 1))),
       status: (["pending", "conceived", "none"].includes(String(a.status)) ? a.status : "pending") as "pending" | "conceived" | "none",
+      ...(typeof a.chance === "number" && Number.isFinite(a.chance) ? { chance: Math.max(0, Math.min(1, a.chance)) } : {}),
+      ...(a.unknownFather === true ? { unknownFather: true } : {}),
     };
   }).filter(Boolean) as FamilyLedger["attempts"] : [];
 
@@ -203,6 +224,10 @@ export function normalizeFamily(raw: unknown): FamilyLedger {
       conceivedDay: Math.max(1, Math.trunc(num(p.conceivedDay, 1))),
       dueDay: Math.max(1, Math.trunc(num(p.dueDay, 1))),
       status: p.status === "born" ? "born" as const : "active" as const,
+      ...(p.fatherKnown === false ? { fatherKnown: false } : {}),
+      ...(Array.isArray(p.fatherCandidates) && p.fatherCandidates.length
+        ? { fatherCandidates: p.fatherCandidates.map((n) => str(n, 60)).filter(Boolean).slice(0, 8) }
+        : {}),
     } satisfies Pregnancy;
   }).filter(Boolean) as Pregnancy[] : [];
 
@@ -228,6 +253,15 @@ export function normalizeFamily(raw: unknown): FamilyLedger {
       cardCreated: !!c.cardCreated,
       bonusYears: Math.max(0, Math.trunc(num(c.bonusYears, 0))),
       ...(c.omen === true ? { omen: true } : {}),
+      ...(c.fatherKnown === false ? { fatherKnown: false } : {}),
+      ...(Array.isArray(c.fatherCandidates) && c.fatherCandidates.length
+        ? { fatherCandidates: c.fatherCandidates.map((n) => str(n, 60)).filter(Boolean).slice(0, 8) }
+        : {}),
+      ...(Array.isArray(c.talents) && c.talents.length
+        ? { talents: Array.from(new Set(c.talents.map((t) => str(t, 24)).filter(Boolean))).slice(0, 10) }
+        : {}),
+      ...(isObj(c.nurture) ? { nurture: mergeNurture(undefined, c.nurture) } : {}),
+      ...(str(c.fate, 24) ? { fate: str(c.fate, 24) } : {}),
     } satisfies FamilyChild;
   }).filter(Boolean) as FamilyChild[] : [];
 
@@ -356,12 +390,14 @@ export interface AdvanceFamilyInput {
   sexForChild?: (parents: [string, string], mother: string) => "男" | "女";
   /** 出生时是否有异象/意外等特殊事件，由剧情层决定。 */
   omenForBirth?: (parents: [string, string], mother: string) => boolean;
+  /** v3.37.0：孩子出生时从父母身上继承（随机取）的天资；omen=true 时调用方应加入「魔丸」。 */
+  talentsForChild?: (parents: [string, string], mother: string, sex: "男" | "女", omen: boolean) => string[];
 }
 
 /** 记录一次已被正文确认的双修；round+父母决定幂等键，重复解析同一轮不会重复抽签。 */
 export function recordDualAttempt(
   family: FamilyLedger,
-  input: { parents: [string, string]; mother: string; round: number; day: number; chance?: number },
+  input: { parents: [string, string]; mother: string; round: number; day: number; chance?: number; unknownFather?: boolean },
 ): { family: FamilyLedger; attempt: FamilyAttempt | null; created: boolean } {
   const next = normalizeFamily(family);
   const id = `fa_${input.round}_${input.parents.slice().sort().join("_")}`.slice(0, 100);
@@ -375,6 +411,8 @@ export function recordDualAttempt(
     day: Math.max(1, input.day),
     checkAfterRound: Math.max(1, input.round + next.settings.conceptionCheckRounds),
     status: "pending",
+    ...(typeof input.chance === "number" && Number.isFinite(input.chance) ? { chance: Math.max(0, Math.min(1, input.chance)) } : {}),
+    ...(input.unknownFather ? { unknownFather: true } : {}),
   };
   next.attempts.push(attempt);
   appendEvent(next.events, {
@@ -395,10 +433,20 @@ export function resolveConceptions(
   for (const attempt of next.attempts) {
     if (attempt.status !== "pending" || input.round < attempt.checkAfterRound) continue;
     const busy = next.pregnancies.some((p) => p.status === "active" && p.mother === attempt.mother);
-    const lucky = input.random(attempt.id) < next.settings.conceptionChance;
+    const chance = typeof attempt.chance === "number" ? attempt.chance : next.settings.conceptionChance;
+    const lucky = input.random(attempt.id) < chance;
     if (!busy && lucky) {
       const id = `p_${attempt.id}`;
       if (!next.pregnancies.some((p) => p.id === id)) {
+        // v3.37.0 血脉存疑：同一段受孕窗口（前后 20 日）里母亲身边出现过别的男人，或本就说不清是谁 → 生父记「？？」。
+        const candidates = new Set<string>([attempt.parents[0], attempt.parents[1]].filter((n) => n && n !== attempt.mother));
+        for (const other of next.attempts) {
+          if (other.id === attempt.id || other.mother !== attempt.mother || other.status === "none") continue;
+          if (Math.abs(other.day - attempt.day) > 20) continue;
+          const man = other.parents.find((n) => n && n !== other.mother);
+          if (man) candidates.add(man);
+        }
+        const uncertain = attempt.unknownFather === true || candidates.size > 1;
         const pregnancy: Pregnancy = {
           id,
           mother: attempt.mother,
@@ -407,12 +455,13 @@ export function resolveConceptions(
           conceivedDay: attempt.day,
           dueDay: attempt.day + next.settings.pregnancyDays,
           status: "active",
+          ...(uncertain ? { fatherKnown: false, fatherCandidates: [...candidates].slice(0, 4) } : {}),
         };
         next.pregnancies.push(pregnancy);
         conceived.push(pregnancy);
         appendEvent(next.events, {
           id: `preg_${id}`, type: "pregnancy", day: input.day, chapter: input.chapter, round: input.round,
-          text: `${attempt.mother} 有孕，预计第 ${input.day + next.settings.pregnancyDays} 日生产`,
+          text: `${attempt.mother} 有孕，预计第 ${input.day + next.settings.pregnancyDays} 日生产${uncertain ? "（孩子的生父是谁，却一时说不清）" : ""}`,
         }, id);
       }
       attempt.status = "conceived";
@@ -518,6 +567,9 @@ export function advanceFamilyTime(input: AdvanceFamilyInput): AdvanceFamilyResul
       const sex = input.sexForChild?.(pregnancy.parents, pregnancy.mother) || "女";
       const id = `fc_${pregnancy.id}`;
       if (!family.children.some((c) => c.id === id)) {
+        const omen = !!input.omenForBirth?.(pregnancy.parents, pregnancy.mother);
+        const inherited = input.talentsForChild ? input.talentsForChild(pregnancy.parents, pregnancy.mother, sex, omen) : [];
+        const talents = Array.from(new Set([...inherited, ...(omen ? ["魔丸"] : [])])).slice(0, 8);
         const child: FamilyChild = {
           id,
           name: null,
@@ -531,7 +583,11 @@ export function advanceFamilyTime(input: AdvanceFamilyInput): AdvanceFamilyResul
           stage: "child",
           named: false,
           cardCreated: false,
-          ...(input.omenForBirth ? { omen: !!input.omenForBirth(pregnancy.parents, pregnancy.mother) } : {}),
+          ...(omen ? { omen: true, fate: "魔丸降世" } : {}),
+          ...(pregnancy.fatherKnown === false
+            ? { fatherKnown: false, ...(pregnancy.fatherCandidates ? { fatherCandidates: pregnancy.fatherCandidates } : {}) }
+            : {}),
+          ...(talents.length ? { talents } : {}),
         };
         family.children.push(child);
         births.push(child);
@@ -542,9 +598,9 @@ export function advanceFamilyTime(input: AdvanceFamilyInput): AdvanceFamilyResul
           chapter: input.chapter,
           round: input.round,
           childId: id,
-          text: `${pregnancy.mother}生下一个${sex === "男" ? "男孩" : "女孩"}，尚未取名`,
+          text: `${pregnancy.mother}生下一个${sex === "男" ? "男孩" : "女孩"}${omen ? "，那一夜天生异象——魔丸降世" : ""}，尚未取名`,
         }, id);
-        discoveries.push(`家中添丁：${pregnancy.mother}生下一个${sex === "男" ? "男孩" : "女孩"}，该取名了`);
+        discoveries.push(`家中添丁：${pregnancy.mother}生下一个${sex === "男" ? "男孩" : "女孩"}${omen ? "（天生异象：魔丸降世）" : ""}，该取名了`);
       }
       pregnancy.status = "born";
     }
@@ -639,4 +695,115 @@ export function pregnancyProgress(p: Pregnancy, day: number, totalDays: number):
   const total = Math.max(1, totalDays);
   const elapsed = Math.max(0, Math.min(total, day - p.conceivedDay));
   return { elapsed, total, percent: Math.round((elapsed / total) * 100), remaining: Math.max(0, p.dueDay - day) };
+}
+
+/* ───────────────────────── v3.37.0 家事玩法：血脉 · 继承 · 教养 ───────────────────────── */
+
+/** 教养账合并：同一方向取较大值（回合快照与旧账不会互相抹掉）。 */
+function mergeNurture(a: unknown, b: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const src of [a, b]) {
+    if (!isObj(src)) continue;
+    for (const k of NURTURE_TRACKS) {
+      const v = Math.max(0, Math.min(99, Math.trunc(num((src as Record<string, unknown>)[k], 0))));
+      if (v > 0) out[k] = Math.max(v, out[k] || 0);
+    }
+  }
+  return out;
+}
+
+/** 从一张人物卡上读得出「可被孩子继承的天资」：本事/称号/身份，最多两条，短而具体。 */
+export interface TalentSource {
+  name?: string;
+  role?: string;
+  title?: string;
+  abilities?: unknown;
+  tags?: unknown;
+}
+export function parentTalentSigns(src?: TalentSource | null): string[] {
+  const raw: unknown[] = [];
+  if (Array.isArray(src?.abilities)) raw.push(...src!.abilities);
+  else if (typeof src?.abilities === "string") raw.push(...String(src.abilities).split(/[、，,；;\/]/));
+  if (Array.isArray(src?.tags)) raw.push(...src!.tags);
+  raw.push(src?.title, src?.role);
+  const out: string[] = [];
+  for (const v of raw) {
+    const s = String(v ?? "").split(/[：:（(，,。；;\n]/)[0].trim();
+    if (!s || s.length > 8) continue;
+    if (/^(无|普通人|路人|村民|凡人|孩子)$/.test(s)) continue;
+    if (!out.includes(s)) out.push(s);
+    if (out.length >= 2) break;
+  }
+  if (!out.length) out.push("根骨清奇");
+  return out;
+}
+
+/**
+ * 孩子出生时从父母各取一份天资：从父方/母方的「可继承项」里按注入的随机数挑一份。
+ * omen=true（魔丸降世）时另加「魔丸」。
+ */
+export function inheritTalents(
+  father: TalentSource | null | undefined,
+  mother: TalentSource | null | undefined,
+  random: () => number,
+  omen = false,
+): string[] {
+  const out: string[] = [];
+  const pick = (arr: string[], r: number) => {
+    const idx = Math.min(arr.length - 1, Math.floor(Math.max(0, Math.min(0.9999, r)) * arr.length));
+    const s = arr[idx];
+    if (s && !out.includes(s)) out.push(s);
+  };
+  pick(parentTalentSigns(father), random());
+  pick(parentTalentSigns(mother), random());
+  if (omen && !out.includes("魔丸")) out.push("魔丸");
+  return out.slice(0, 6);
+}
+
+export interface NurtureResult {
+  family: FamilyLedger;
+  child: FamilyChild | null;
+  gained?: string;
+  reason?: string;
+}
+
+/** 亲自教养一次：方向 +1；同一方向满 3 次化为一门天资（「武艺·小成」等），一方向最多 9 次。 */
+export function nurtureChild(
+  family: FamilyLedger,
+  input: { childId: string; track: string; day: number; chapter: number; round: number },
+): NurtureResult {
+  const next = normalizeFamily(family);
+  const child = next.children.find((c) => c.id === input.childId);
+  if (!child) return { family: next, child: null, reason: "找不到这个孩子" };
+  if (!child.named) return { family: next, child, reason: "先给孩子取名，再谈教养" };
+  const track = NURTURE_TRACKS.find((t) => t === input.track);
+  if (!track) return { family: next, child, reason: "没有这个教养方向" };
+  const counts = { ...(child.nurture || {}) };
+  const before = counts[track] || 0;
+  if (before >= 9) return { family: next, child, reason: `${child.name}在「${track}」上已学有所成，不必再催` };
+  counts[track] = before + 1;
+  child.nurture = counts;
+  let gained: string | undefined;
+  if (counts[track] >= NURTURE_MASTERY_AT) {
+    const label = `${track}·小成`;
+    const talents = [...(child.talents || [])];
+    if (!talents.includes(label)) {
+      talents.push(label);
+      child.talents = talents;
+      gained = label;
+    }
+  }
+  const day = Math.max(1, Math.trunc(input.day) || 1);
+  appendEvent(next.events, {
+    id: `nurture_${child.id}_${day}_${counts[track]}`,
+    type: "nurture",
+    day,
+    chapter: Math.max(0, Math.trunc(input.chapter) || 0),
+    round: Math.max(0, Math.trunc(input.round) || 0),
+    childId: child.id,
+    text: gained
+      ? `${child.name}在「${track}」上受了第 ${counts[track]} 番教导，习得「${gained}」`
+      : `${child.name}在「${track}」上受了第 ${counts[track]} 番教导`,
+  }, track);
+  return { family: next, child, ...(gained ? { gained } : {}) };
 }

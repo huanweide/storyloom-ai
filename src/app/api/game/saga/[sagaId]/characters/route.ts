@@ -60,10 +60,17 @@ export interface CharacterSheet {
   status?: {
     hp?: number;          // 体力 0-100
     spirit?: number;      // 精神 0-100
+    desire?: number;      // 欲念 0-100（身体流 · 2026-12-19）
     injury?: string;      // 伤势描述
     mood?: string;        // 当前情绪
     location?: string;    // 所在位置
   };
+  /** 身体剪影模型（身体触摸面板 · 2026-12-19）：男女两套部位、自定义部位名/语义、缺失状态 */
+  body?: unknown;
+  /** 身体自定义互动（触摸/击打/摧毁之外的玩家自定义行为） */
+  bodyInteractions?: unknown[];
+  /** 是否已被禁锢：没禁锢不能摧毁（砍断）部位 */
+  restrained?: boolean;
   /**
    * 关系（2026-11-27 分类）：
    *   kind = kin   家族（父/母/兄/姐/子/女/叔伯）
@@ -367,7 +374,9 @@ export async function PATCH(req: Request, { params }: Params) {
       // 家庭关联由家庭账维护；普通编辑必须原样保留，否则头像会退化为普通角色名存储。
       "family",
       // 换视角时旧好感账归档到这张卡（2026-11-26）：{ [viewer]: RelationMap }
-      "viewRelations"];
+      "viewRelations",
+      // 身体触摸面板（2026-12-19）：剪影部位模型、自定义互动、禁锢状态
+      "body", "bodyInteractions", "restrained"];
     const cleaned: any = { name: nextName, updatedAt: new Date().toISOString() };
     for (const k of allowed) if (next[k] !== undefined) cleaned[k] = next[k];
     all[nextName] = cleaned;

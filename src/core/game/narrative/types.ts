@@ -282,6 +282,10 @@ export interface FamilyAttempt {
   day: number;
   checkAfterRound: number;
   status: "pending" | "conceived" | "none";
+  /** 本场受孕概率（0~1）；不填就按家庭设置里的基础概率。 */
+  chance?: number;
+  /** v3.37.0：有一方说不清是谁（多人同夜/不详）→ 生父存疑，血脉显示「？？」。 */
+  unknownFather?: boolean;
 }
 
 export interface Pregnancy {
@@ -291,6 +295,10 @@ export interface Pregnancy {
   conceivedDay: number;
   dueDay: number;
   status: "active" | "born";
+  /** v3.37.0：只记「存疑」——false 表示生父分不清（多人/不详），界面显示「？？」。 */
+  fatherKnown?: boolean;
+  /** 存疑时可能的人选（可以一个都没有：就是不知道）。 */
+  fatherCandidates?: string[];
 }
 
 export interface FamilyChild {
@@ -308,13 +316,22 @@ export interface FamilyChild {
   named: boolean;
   cardCreated: boolean;
   omen?: boolean;
+  /** 血脉存疑：生父分不清时显示「？？」。 */
+  fatherKnown?: boolean;
+  fatherCandidates?: string[];
+  /** 继承自父母或后天习得的天资（如：剑骨、丹心、魔丸）。 */
+  talents?: string[];
+  /** 教养投入：方向 → 次数。 */
+  nurture?: Record<string, number>;
+  /** 命格异象（如：魔丸降世）。 */
+  fate?: string;
   /** 三章停滞保底额外加的岁；与游戏日折算分开，避免重复计算。 */
   bonusYears?: number;
 }
 
 export interface FamilyEvent {
   id: string;
-  type: "attempt" | "pregnancy" | "birth" | "naming" | "stage" | "year" | "companion";
+  type: "attempt" | "pregnancy" | "birth" | "naming" | "stage" | "year" | "companion" | "nurture" | "omen";
   day: number;
   chapter: number;
   round: number;
@@ -356,6 +373,8 @@ export interface FamilySettings {
   autoAgeEnabled: boolean;
   autoBirthEnabled: boolean;
   autoAvatarEnabled: boolean;
+  /** v3.37.0：魔丸降世（异象）概率 0~0.5，默认 0.03。 */
+  omenChance?: number;
 }
 
 export interface FamilyLedger {

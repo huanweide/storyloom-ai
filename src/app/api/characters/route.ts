@@ -9,6 +9,24 @@ import {
   asStrOrNull,
 } from "@/lib/validators";
 
+// GET /api/characters?projectId=xxx —— 列出项目下的角色卡（酒馆工作室导出下拉用）
+export async function GET(request: Request) {
+  try {
+    const projectId = new URL(request.url).searchParams.get("projectId")?.trim() || "";
+    if (!projectId) {
+      return NextResponse.json({ error: "缺少 projectId" }, { status: 400 });
+    }
+    const list = await prisma.characterCard.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, name: true, tags: true, gender: true, age: true },
+    });
+    return NextResponse.json(list);
+  } catch (err) {
+    return jsonError(err);
+  }
+}
+
 // POST /api/characters
 export async function POST(request: Request) {
   try {

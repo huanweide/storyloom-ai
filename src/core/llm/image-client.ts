@@ -99,6 +99,91 @@ export async function generateImage(
   }
 }
 
+export const IMAGE_EDIT_DEFAULT_MODEL = "Qwen/Qwen-Image-Edit-2509";
+
+/**
+ * 以一张参考图（如人物现存头像）为底做图像编辑 / 图生图（v3.48.0）。
+ *
+ * 用途：主角头像是参考图 → 按此刻衣着与姿态画出全身立绘（「画像 · 外化描述」）。
+ * 实测 SiliconFlow 的 Qwen/Qwen-Image-Edit-2509 吃 { model, prompt, image: dataURL, image_size }，
+ * 返回 images[0].url（临时 CDN，要立刻下载落地）；约 37 秒。
+ *   铁律同 generateImage：失败不炸卡，返回 {ok:false,error}。
+ */
+export async function generateImageWithReference(
+  cfg: ImageClientConfig,
+  prompt: string,
+  reference: { bytes: Buffer; mime: string },
+  size: string
+): Promise<GenerateImageResult> {
+  const base = (cfg.baseUrl || IMAGE_DEFAULTS.baseUrl).replace(/\/+$/, "");
+  // 只有玩家在设置里明确填了编辑类模型才用它；默认 Kolors 之类文生图模型不能吃参考图
+  const model = cfg.model && /edit/i.test(cfg.model) ? cfg.model : IMAGE_EDIT_DEFAULT_MODEL;
+  // 服务方要求标准 data URL（data:image/png;base64,…）；只写 "png" 会被当成文件路径去读 → 400 LoadImage
+  const rawMime = String(reference.mime || "").toLowerCase();
+  const mime = rawMime.startsWith("image/")
+    ? rawMime
+    : rawMime === "jpg" || rawMime === "jpeg"
+      ? "image/jpeg"
+      : rawMime === "webp"
+        ? "image/webp"
+        : "image/png";
+  const dataUrl = `data:${mime};base64,${reference.bytes.toString("base64")}`;
+  const call = async (withSize: boolean): Promise<Response | { error: string }> => {
+    const body: Record<string, unknown> = { model, prompt, image: dataUrl, ...(withSize ? { image_size: size } : {}) };
+    try {
+      return await fetch(`${base}/images/generations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(150_000),
+      });
+    } catch (e: any) {
+      return { error: `连不上生图服务：${e?.message || e}` };
+    }
+  };
+
+  let res = await call(true);
+  if ("error" in res) return { ok: false, error: res.error };
+  if (!res.ok) {
+    const text = (await res.text().catch(() => "")).slice(0, 300);
+    // 有的模型/渠道不认 image_size：去掉尺寸再试一次
+    if (res.status === 400 && /size|尺寸|resolution/i.test(text)) {
+      res = await call(false);
+      if ("error" in res) return { ok: false, error: res.error };
+    } else {
+      return { ok: false, error: `生图服务返回 ${res.status}${text ? `：${text}` : ""}` };
+    }
+  }
+  if (!res.ok) {
+    const text = (await res.text().catch(() => "")).slice(0, 300);
+    return { ok: false, error: `生图服务返回 ${res.status}${text ? `：${text}` : ""}` };
+  }
+
+  let payload: unknown;
+  try {
+    payload = await res.json();
+  } catch {
+    return { ok: false, error: "生图响应不是 JSON" };
+  }
+  const p = payload as any;
+  const item = (Array.isArray(p?.data) && p.data[0]) || (Array.isArray(p?.images) && p.images[0]) || null;
+  if (!item) return { ok: false, error: "生图响应里没有图片项" };
+  if (typeof item.b64_json === "string" && item.b64_json) {
+    const bytes = Buffer.from(item.b64_json, "base64");
+    return { ok: true, bytes, mime: sniffMime(undefined, bytes) };
+  }
+  const url = typeof item.url === "string" ? item.url : typeof item.image_url === "string" ? item.image_url : "";
+  if (!url) return { ok: false, error: "图片项里既没有 url 也没有 b64_json" };
+  try {
+    const img = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+    if (!img.ok) return { ok: false, error: `图片下载失败 ${img.status}` };
+    const bytes = Buffer.from(await img.arrayBuffer());
+    return { ok: true, bytes, mime: sniffMime(undefined, bytes) };
+  } catch (e: any) {
+    return { ok: false, error: `图片下载失败：${e?.message || e}` };
+  }
+}
+
 /** 魔数嗅探：PNG / JPEG / WEBP，其余按 png 存（服务方说是什么不重要） */
 export function sniffMime(_b64?: string, bytes?: Buffer): "png" | "jpeg" | "webp" {
   const b = bytes || Buffer.from(_b64 || "", "base64");

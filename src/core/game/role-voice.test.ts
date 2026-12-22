@@ -76,7 +76,10 @@ describe("玩家自定义：追加、最高优先级、不删默认与人设", (
   it("超长自定义被截到 1200 字（防提示词预算爆炸）", () => {
     const long = "长".repeat(2000);
     const b = buildChatVoiceBlock({ customVoicePrompt: long });
-    expect(b.length).toBeLessThan(1500);
+    // v3.34.0：默认说话规则加长（更像真人、去人机腔），上限只盯「自定义段≤1200 字」——基线 600 以内 + 1200 应 < 1900
+    expect(b).toContain("长".repeat(1200));
+    expect(b).not.toContain("长".repeat(1201));
+    expect(b.length).toBeLessThan(1900);
   });
 });
 

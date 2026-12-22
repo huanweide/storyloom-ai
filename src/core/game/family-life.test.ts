@@ -3,9 +3,12 @@ import {
   advanceFamilyTime,
   ageOnDay,
   gateDualCultivation,
+  inheritTalents,
   markChildNamed,
   mergeFamilyLedgers,
   normalizeFamily,
+  nurtureChild,
+  parentTalentSigns,
   parseAge,
   parentRelationFor,
   recordDualAttempt,
@@ -270,5 +273,128 @@ describe("账本兼容", () => {
     });
     const merged = mergeFamilyLedgers(latest, old);
     expect(merged.children[0]).toMatchObject({ id: "fc1", name: "沈念", named: true, cardCreated: true });
+  });
+});
+
+describe("家事玩法 v3.37.0：怀孕概率 · 血脉存疑 · 魔丸 · 天资继承 · 教养", () => {
+  it("recordDualAttempt 的 chance 覆盖默认概率：chance=1 必怀、chance=0 永不怀", () => {
+    const base = normalizeFamily(null);
+    const sure = recordDualAttempt(base, { parents: ["沈", "苏"], mother: "苏", round: 2, day: 5, chance: 1 });
+    const yes = resolveConceptions(sure.family, { round: 6, day: 6, chapter: 1, random: () => 0.99 });
+    expect(yes.conceived).toHaveLength(1);
+    const never = recordDualAttempt(base, { parents: ["沈", "苏"], mother: "苏", round: 2, day: 5, chance: 0 });
+    const no = resolveConceptions(never.family, { round: 6, day: 6, chapter: 1, random: () => 0 });
+    expect(no.conceived).toHaveLength(0);
+  });
+
+  it("生父存疑（unknownFather）：孕期记 fatherKnown=false 并列出可能的生父", () => {
+    const base = normalizeFamily(null);
+    const a = recordDualAttempt(base, { parents: ["苏", "沈"], mother: "苏", round: 2, day: 5, chance: 1, unknownFather: true });
+    const b = recordDualAttempt(a.family, { parents: ["苏", "顾"], mother: "苏", round: 3, day: 6, chance: 1, unknownFather: true });
+    const res = resolveConceptions(b.family, { round: 6, day: 7, chapter: 1, random: () => 0 });
+    expect(res.conceived).toHaveLength(1);
+    const p = res.family.pregnancies.find((x) => x.status === "active")!;
+    expect(p.fatherKnown).toBe(false);
+    expect(p.fatherCandidates).toEqual(expect.arrayContaining(["沈", "顾"]));
+  });
+
+  it("单一生父且无多人：fatherKnown=true", () => {
+    const base = normalizeFamily(null);
+    const a = recordDualAttempt(base, { parents: ["沈", "苏"], mother: "苏", round: 2, day: 5, chance: 1 });
+    const res = resolveConceptions(a.family, { round: 6, day: 6, chapter: 1, random: () => 0 });
+    const p = res.family.pregnancies.find((x) => x.status === "active")!;
+    expect(p.fatherKnown).not.toBe(false);
+    expect(p.fatherCandidates).toBeUndefined();
+  });
+
+  it("parentTalentSigns：从本事/称号里取短而具体的两条；空则给「根骨清奇」", () => {
+    expect(parentTalentSigns({ abilities: ["太虚剑诀：已至第七重", "炼丹"], title: "清虚真人" })).toEqual(["太虚剑诀", "炼丹"]);
+    expect(parentTalentSigns({ role: "普通人" })).toEqual(["根骨清奇"]);
+    expect(parentTalentSigns(null)).toEqual(["根骨清奇"]);
+  });
+
+  it("inheritTalents：父母各取一份，偶有重复只留一份；魔丸降世另加「魔丸」", () => {
+    const father = { abilities: ["剑术"] };
+    const mother = { abilities: ["医术"] };
+    expect(inheritTalents(father, mother, () => 0)).toEqual(["剑术", "医术"]);
+    expect(inheritTalents(father, mother, () => 0, true)).toEqual(["剑术", "医术", "魔丸"]);
+    expect(inheritTalents({ abilities: ["剑术"] }, { abilities: ["剑术"] }, () => 0)).toEqual(["剑术"]);
+  });
+
+  it("出生：omenForBirth 命中 → omen/fate=魔丸降世 并发 omen 事件；talentsForChild 写入孩子天资", () => {
+    const preg = withPregnancy(10);
+    preg.settings.autoAvatarEnabled = false;
+    const res = advanceFamilyTime({
+      ledger: preg, day: 10, chapter: 1, round: 1, allowBirth: true,
+      sexForChild: () => "男",
+      omenForBirth: () => true,
+      talentsForChild: () => ["剑术", "魔丸"],
+    });
+    expect(res.births).toHaveLength(1);
+    const child = res.births[0];
+    expect(child.omen).toBe(true);
+    expect(child.fate).toBe("魔丸降世");
+    expect(child.talents).toEqual(["剑术", "魔丸"]);
+    expect(res.family.events.some((e) => e.type === "birth" && e.text.includes("魔丸降世"))).toBe(true);
+    expect(res.discoveries.some((d) => d.includes("魔丸降世"))).toBe(true);
+  });
+
+  it("出生未命中 omen 时不带异象；默认天资为空", () => {
+    const preg = withPregnancy(10);
+    preg.settings.autoAvatarEnabled = false;
+    const res = advanceFamilyTime({ ledger: preg, day: 10, chapter: 1, round: 1, allowBirth: true, omenForBirth: () => false });
+    expect(res.births[0].omen).toBeUndefined();
+    expect(res.births[0].fate).toBeUndefined();
+  });
+
+  it("nurtureChild：未取名拒绝；每个方向累计；满 3 次化为「X·小成」且只给一次；满 9 次不再长", () => {
+    const preg = withPregnancy(10);
+    preg.settings.autoAvatarEnabled = false;
+    const born = advanceFamilyTime({ ledger: preg, day: 10, chapter: 1, round: 1, allowBirth: true });
+    const childId = born.births[0].id;
+    let family = born.family;
+
+    const unnamed = nurtureChild(family, { childId, track: "武艺", day: 11, chapter: 1, round: 2 });
+    expect(unnamed.reason).toContain("先给孩子取名");
+    expect(unnamed.family.children[0].nurture).toBeUndefined();
+
+    family = markChildNamed(family, childId, "阿团", true);
+    const bad = nurtureChild(family, { childId, track: "绣花", day: 11, chapter: 1, round: 2 });
+    expect(bad.reason).toContain("没有这个教养方向");
+
+    let gainedAt = 0;
+    for (let i = 1; i <= 3; i++) {
+      const r = nurtureChild(family, { childId, track: "武艺", day: 11 + i, chapter: 1, round: 2 + i });
+      family = r.family;
+      if (r.gained) gainedAt = i;
+      if (i === 2) expect(r.gained).toBeUndefined();
+    }
+    expect(gainedAt).toBe(3);
+    const child = family.children.find((c) => c.id === childId)!;
+    expect(child.nurture?.["武艺"]).toBe(3);
+    expect(child.talents).toContain("武艺·小成");
+    expect(family.events.some((e) => e.type === "nurture" && e.text.includes("习得「武艺·小成」"))).toBe(true);
+
+    let last = family;
+    for (let i = 4; i <= 9; i++) last = nurtureChild(last, { childId, track: "武艺", day: 20 + i, chapter: 2, round: 3 + i }).family;
+    const capped = nurtureChild(last, { childId, track: "武艺", day: 40, chapter: 2, round: 20 });
+    expect(capped.reason).toContain("不必再催");
+    expect(capped.family.children.find((c) => c.id === childId)?.nurture?.["武艺"]).toBe(9);
+    expect(capped.family.children.find((c) => c.id === childId)?.talents?.filter((t) => t === "武艺·小成")).toHaveLength(1);
+  });
+
+  it("normalizeFamily 读得回 omenChance / 孩子天资 / 教养账 / 血脉存疑", () => {
+    const raw = {
+      settings: { omenChance: 0.12 },
+      children: [{ id: "c1", name: "阿团", mother: "苏", parents: ["苏", "沈"], sex: "男", age: 1, stage: "infant", bornDay: 1, bornChapter: 1, named: true, fatherKnown: false, fatherCandidates: ["沈", "顾"], talents: ["剑术", "魔丸"], omen: true, fate: "魔丸降世", nurture: { 武艺: 2 } }],
+    };
+    const f = normalizeFamily(raw);
+    expect(f.settings.omenChance).toBe(0.12);
+    expect(f.children[0].talents).toEqual(["剑术", "魔丸"]);
+    expect(f.children[0].nurture?.["武艺"]).toBe(2);
+    expect(f.children[0].fatherKnown).toBe(false);
+    expect(f.children[0].fatherCandidates).toEqual(["沈", "顾"]);
+    expect(f.settings.omenChance).toBeLessThanOrEqual(0.5);
+    expect(normalizeFamily({ settings: { omenChance: 9 } }).settings.omenChance).toBe(0.5);
   });
 });

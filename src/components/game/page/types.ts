@@ -28,4 +28,10 @@ export interface TurnRecord {
   narrative: string;
   actionType?: string; // 操作类型徽标（开始/观察/对话/战斗/探索/使用物品/休息/选项/自定义）
   target?: string;     // 行动目标（目标指定：本次行动针对的角色/物品名，阿游 R-目标）
+  // v3.28.0：判定回执（与游戏本页同步）——这一拍到哪儿了、依据与下一步
+  attemptOutcome?: string;
+  attemptLabel?: string;
+  attemptNote?: string;
+  attemptHint?: string;
+  attemptSource?: string;
 }

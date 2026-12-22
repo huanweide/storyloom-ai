@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
 import {
+  NURTURE_MASTERY_AT,
+  NURTURE_TRACKS,
   pregnancyProgress,
   STAGE_AGE_LABEL,
   STAGE_LABEL,
@@ -147,7 +149,7 @@ export function FamilyPanel({
   const [nameValue, setNameValue] = useState("");
   const [nameCandidates, setNameCandidates] = useState<string[]>([]);
   const [nameLoading, setNameLoading] = useState(false);
-  const [settingOpen, setSettingOpen] = useState(false);
+  const [settingOpen, setSettingOpen] = useState(true);
   const [timelineFilter, setTimelineFilter] = useState<"family" | "chapter">("family");
 
   const load = useCallback(async () => {
@@ -239,6 +241,14 @@ export function FamilyPanel({
       setNote(`「${name}」已写入人物卡与双亲关系`);
       setNameChild(null);
       setNameValue("");
+    }
+  };
+
+  /** v3.37.0：亲自教养孩子一次（方向 +1；同方向满 3 次化为一门天资）。 */
+  const teachChild = async (child: FamilyChild, track: string) => {
+    const json = await patch({ action: "nurture", childId: child.id, track }, `nurture:${child.id}:${track}`);
+    if (json) {
+      setNote(json.gained ? `${child.name}在「${track}」上习得「${json.gained}」` : `${child.name}在「${track}」上又进了一步`);
     }
   };
 
@@ -437,7 +447,7 @@ export function FamilyPanel({
     return (
       <div className="nv-family-loading">
         <span />
-        正在翻开关系谱册…
+        正在翻开家事面板…
       </div>
     );
   }
@@ -483,13 +493,13 @@ export function FamilyPanel({
 
   return (
     <div className={`nv-family${wide ? " wide" : ""}`}>
-      <header className="nv-family-head">
+      <div className="nv-family-head">
         <div>
-          <p className="nv-family-eyebrow">关 系 谱 册</p>
-          <h3>家族脉络，尘世交游</h3>
+          <p className="nv-family-eyebrow">家 事 面 板</p>
+          <h3>血脉、姻缘、教养与里短</h3>
           <p className="nv-family-clock">
-            第 {clock.day} 日 · {data.chapter ? `第 ${data.chapter} 章` : "尚未开章"} · 血亲 {kinList.length} · 亲密{" "}
-            {intimateList.length} · 个人 {personalList.length}
+            第 {clock.day} 日 · {data.chapter ? `第 ${data.chapter} 章` : "尚未开章"} · 血亲 {kinList.length} · 姻缘{" "}
+            {intimateList.length} · 人情 {personalList.length} · 儿女 {children.length}
           </p>
         </div>
         <button
@@ -498,9 +508,9 @@ export function FamilyPanel({
           onClick={() => setSettingOpen((v) => !v)}
           aria-expanded={settingOpen}
         >
-          {settingOpen ? "收起设置" : "成长设置"}
+          {settingOpen ? "收起家事设置" : "家事与孕育设置"}
         </button>
-      </header>
+      </div>
 
       {error && (
         <p className="nv-freedom-error" role="alert">
@@ -529,7 +539,7 @@ export function FamilyPanel({
             />
           </label>
           <label>
-            基础怀孕概率（0–1）
+            ♥ 怀孕概率（每场 0–1）
             <input
               type="number"
               min={0}
@@ -540,6 +550,21 @@ export function FamilyPanel({
                 const n = Number(e.target.value);
                 if (Number.isFinite(n) && n !== family.settings.conceptionChance)
                   void patch({ action: "settings", conceptionChance: n }, "chance");
+              }}
+            />
+          </label>
+          <label>
+            魔丸降世概率（0–0.5）
+            <input
+              type="number"
+              min={0}
+              max={0.5}
+              step={0.01}
+              defaultValue={family.settings.omenChance ?? 0.03}
+              onBlur={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isFinite(n) && n !== (family.settings.omenChance ?? 0.03))
+                  void patch({ action: "settings", omenChance: n }, "omen");
               }}
             />
           </label>
@@ -573,7 +598,11 @@ export function FamilyPanel({
             />
             随游戏日与年度时间线成长
           </label>
-          <p>默认孕期 280 日，可按世界观修改；连续三章无时间推进时会在第三章收束自动给孩子长 1 岁保底。</p>
+          <p>
+            无防护（没戴套、没吃药）· 射在体内 · 尽兴的一场亲密，会按上面的怀孕概率结算一次；可能怀上的是成年的女性参与者——对方，或你扮演的主角本人。
+            孩子出生时从父母各继承一份天资；同一教养方向满 {NURTURE_MASTERY_AT} 次化为一门天资；出生时还有概率天生异象「魔丸降世」。
+            默认孕期 280 日，可按世界观修改；连续三章无时间推进时会在第三章收束自动给孩子长 1 岁保底。
+          </p>
         </section>
       )}
 
@@ -593,16 +622,16 @@ export function FamilyPanel({
 
       <nav className="nv-rel-tabs" role="tablist" aria-label="关系分类">
         <button type="button" role="tab" aria-selected={tab === "kin"} className={`nv-rel-tab${tab === "kin" ? " on" : ""}`} onClick={() => setTab("kin")}>
-          家谱 <em>{kinList.length}</em>
+          血脉 <em>{kinList.length}</em>
         </button>
         <button type="button" role="tab" aria-selected={tab === "intimate"} className={`nv-rel-tab${tab === "intimate" ? " on" : ""}`} onClick={() => setTab("intimate")}>
-          亲密关系 <em>{intimateList.length}</em>
+          姻缘 <em>{intimateList.length}</em>
         </button>
         <button type="button" role="tab" aria-selected={tab === "personal"} className={`nv-rel-tab${tab === "personal" ? " on" : ""}`} onClick={() => setTab("personal")}>
-          个人关系 <em>{personalList.length}</em>
+          人情 <em>{personalList.length}</em>
         </button>
         <button type="button" role="tab" aria-selected={tab === "children"} className={`nv-rel-tab${tab === "children" ? " on" : ""}`} onClick={() => setTab("children")}>
-          儿女与孕育 <em>{childCards.length + activePregnancies.length}</em>
+          儿女 · 教养 <em>{childCards.length + activePregnancies.length}</em>
         </button>
       </nav>
 
@@ -696,6 +725,62 @@ export function FamilyPanel({
             </section>
           )}
 
+          {children.length > 0 && (
+            <section className="nv-family-section nv-family-nurture" aria-label="亲自教养孩子">
+              <div className="nv-family-section-head">
+                <h4>亲自教养</h4>
+                <span>{children.length} 个孩子 · 同一方向满 {NURTURE_MASTERY_AT} 次化为天资</span>
+              </div>
+              {children.map((child) => {
+                const talents = child.talents || [];
+                const counts = child.nurture || {};
+                const siblings = child.parents.filter((n) => n !== child.mother);
+                const fatherUnknown = child.fatherKnown === false;
+                const fatherLabel = fatherUnknown ? "？？" : siblings[0] || "？？";
+                return (
+                  <div className="nv-family-nurture-card" key={child.id}>
+                    <div className="nv-family-nurture-top">
+                      <b>{child.name}</b>
+                      <span>
+                        {child.age} 岁 · {STAGE_LABEL[child.stage]}
+                        {child.fate ? ` · ${child.fate}` : ""}
+                      </span>
+                    </div>
+                    <p className="nv-family-nurture-line">
+                      父：{fatherLabel} · 母：{child.mother}
+                      {fatherUnknown && child.fatherCandidates && child.fatherCandidates.length > 0
+                        ? `（血脉存疑：可能是 ${child.fatherCandidates.join(" / ")}）`
+                        : fatherUnknown
+                          ? "（血脉存疑：说不清是谁的）"
+                          : ""}
+                    </p>
+                    <p className="nv-family-nurture-line">
+                      天资：{talents.length > 0 ? talents.join("、") : "尚未显露"}
+                      {child.omen ? " · 命格：魔丸降世" : ""}
+                    </p>
+                    <p className="nv-family-nurture-line">
+                      教养：{NURTURE_TRACKS.map((t) => `${t} ${counts[t] || 0}`).join(" · ")}
+                    </p>
+                    <div className="nv-family-nurture-row">
+                      {NURTURE_TRACKS.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          className="nv-family-text-btn"
+                          disabled={busy === `nurture:${child.id}:${t}` || (counts[t] || 0) >= 9}
+                          onClick={() => void teachChild(child, t)}
+                          title={`教${child.name}「${t}」一次`}
+                        >
+                          {t} +1
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
           {activePregnancies.length > 0 && (
             <section className="nv-family-section">
               <div className="nv-family-section-head">
@@ -711,7 +796,11 @@ export function FamilyPanel({
                       <span>{progress.remaining > 0 ? `还有 ${progress.remaining} 日` : "已到预产期"}</span>
                     </div>
                     <p>
-                      {p.parents.join(" 与 ")} · 第 {p.conceivedDay} 日有孕
+                      {p.fatherKnown === false
+                        ? `${p.mother} 与 ？？ · 第 ${p.conceivedDay} 日有孕${
+                            p.fatherCandidates && p.fatherCandidates.length > 0 ? `（生父存疑：可能是 ${p.fatherCandidates.join(" / ")}）` : "（生父是谁，说不清）"
+                          }`
+                        : `${p.parents.join(" 与 ")} · 第 ${p.conceivedDay} 日有孕`}
                     </p>
                     <div className="nv-family-bar">
                       <i style={{ width: `${progress.percent}%` }} />

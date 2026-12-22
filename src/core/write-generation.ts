@@ -41,6 +41,9 @@ import { resolveWritingParams } from "@/core/quality/writing-optimizer";
 import { computeLiveMetrics } from "@/core/quality/live-metrics";
 import { computeRecallEffectiveness } from "@/core/babylore/recall-effectiveness";
 import { DEFAULT_BUDGET } from "@/lib/memory-injector";
+import { buildChapterIntent, decideRevision, saveChapterRecordPart } from "@/core/pipeline/chapter-records";
+import { buildEvidenceBoundObservation } from "@/core/pipeline/chapter-review";
+import { buildLengthReport } from "@/core/pipeline/length-governance";
 
 export type WriteSend = (obj: object) => void;
 
@@ -183,6 +186,25 @@ export async function runWriteGeneration(
     pendingCommitments: codex.commitments as any,
     memoryBudget: effectiveMemoryBudget, // R4'：真实作用于记忆注入，不只是 SSE 里好看
   });
+
+  // ── W13（2026-12-19）：章节流水线记录（意图 + 上下文痕迹）── 只写各自那一列；失败只告警，不影响正文。
+  const chapterNumber = Math.max(1, (data.currentNode?.order ?? 0) + 1);
+  try {
+    await saveChapterRecordPart({ projectId, chapter: chapterNumber, nodeId }, "intent", buildChapterIntent({
+      chapter: chapterNumber,
+      title: data.currentNode.title || null,
+      mustKeep: data.currentNode.outline ? [String(data.currentNode.outline).slice(0, 500)] : [],
+      mustAvoid: [],
+      goals: authorNote?.trim() ? [String(authorNote).trim().slice(0, 300)] : [],
+      targetWords: targetWordCount,
+    }));
+    await saveChapterRecordPart({ projectId, chapter: chapterNumber, nodeId }, "contextTrace", {
+      memoryTrace: (promptContext as any)?.memoryTrace ?? null,
+      codex: codex.stats ?? null,
+    });
+  } catch (e) {
+    console.warn("[pipeline] 章节意图/上下文痕迹写入失败（不影响正文）", e instanceof Error ? e.message : e);
+  }
 
   // ── 7. 撰写指令（rules 已通过 systemPrompt 注入，这里只用原始 authorNote）──
   const cleanAuthorNote = authorNote?.trim();
@@ -572,6 +594,39 @@ export async function runWriteGeneration(
     } catch (e) {
       console.error("后处理管线失败（已降级为仅生成）:", e instanceof Error ? e.message : e);
       send({ type: "postprocess_skip", content: e instanceof Error ? e.message : "后处理跳过" });
+    }
+
+    // ── W13（2026-12-19）：章节流水线记录 —— 证据化审校观察 + 修订决定 + 字数三段账 ──
+    // 只记账，不改正文完成态；失败只告警，不挡交付。
+    try {
+      const rawIssues = Array.isArray(result?.reviewLog?.issues) ? result.reviewLog.issues : [];
+      const observation = buildEvidenceBoundObservation({ chapterText: fullContent, issues: rawIssues });
+      const length = buildLengthReport({
+        writerText: fullContent,
+        postReviseText: null,
+        finalText: fullContent,
+        targetWords: targetWordCount,
+      });
+      await saveChapterRecordPart({ projectId, chapter: chapterNumber, nodeId }, "observation", { ...observation, length });
+      const decision = decideRevision(observation, { alreadyAttempted: 0, maxRounds: 1 });
+      await saveChapterRecordPart({ projectId, chapter: chapterNumber, nodeId }, "revision", {
+        attempted: false,
+        shouldRevise: decision.shouldRevise,
+        reason: decision.reason,
+        ...(decision.shouldRevise ? { instruction: decision.instruction } : {}),
+        applied: false,
+        length,
+      });
+      send({
+        type: "chapter_pipeline",
+        chapter: chapterNumber,
+        observationPassed: observation.passed,
+        evidenceStats: observation.evidenceStats,
+        shouldRevise: decision.shouldRevise,
+        length,
+      });
+    } catch (e) {
+      console.warn("[pipeline] 章节流水线记录写入失败（不影响正文）", e instanceof Error ? e.message : e);
     }
 
     // ── 确认流程：自动填表已移至「确认通过」后触发（见 /api/story/nodes/[id] PATCH action=confirm）──

@@ -47,6 +47,7 @@ export type BondKind =
   | "peer"       // 同门（师兄/师弟/师姐/师妹）
   | "comrade"    // 战友/同袍
   | "lover"      // 道侣/情人
+  | "spouse"     // 夫妻（道侣再次结缘；只有夫妻能洞房大婚）——v3.43.0
   | "ally"       // 盟友
   | "rival"      // 对手
   | "enemy"      // 仇敌
@@ -485,7 +486,7 @@ export function otherSide(link: ContactLink, me: string): string {
 export function normalizeLinks(raw: unknown): ContactLink[] {
   if (!Array.isArray(raw)) return [];
   const bonds = new Set<string>([
-    "kin", "sworn", "master", "disciple", "peer", "comrade", "lover", "ally", "rival", "enemy", "acquaintance",
+    "kin", "sworn", "master", "disciple", "peer", "comrade", "lover", "spouse", "ally", "rival", "enemy", "acquaintance",
   ]);
   const out: ContactLink[] = [];
   const seen = new Set<string>();

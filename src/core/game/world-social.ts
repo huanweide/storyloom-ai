@@ -65,6 +65,7 @@ export const BOND_LABEL: Record<BondKind, string> = {
   peer: "同门",
   comrade: "战友",
   lover: "道侣",
+  spouse: "夫妻",
   ally: "盟友",
   rival: "对手",
   enemy: "仇敌",
@@ -435,15 +436,8 @@ export function gateSocial(id: SocialVerbId, ctx: SocialContext): VerbAvailabili
   const here = ctx.coLocated === true;
   if (verb.where === "here" && !here) return fail(`${target}不在这儿，这事得当面`);
 
-  // 远程（含 either 里人不在跟前的情况）都要已通传音
-  const remote = !here;
-  if (remote && verb.needsFriend && !ctx.npcBond) {
-    const gate = canChat(ctx.links, me, target);
-    if (!gate.allowed) {
-      // canChat 的理由已经够具体（等应/被拒/已销毁），直接用
-      return fail(gate.reason);
-    }
-  }
+  // v3.37.0：相识即可传音——不再要求「先递帖、对方应下、互加」。
+  // 传出去之后对方回不回、理不理、记不记恨，由推演正文与聊天模型按他的性子决定。
   if (id === "befriend") {
     // 递帖有自己一套更严的门：已通、已递、刚被销毁都要挡。
     // 复用 requestGuard，避免"门"和"写入"两处各判一遍、迟早不一致。

@@ -13,9 +13,11 @@ import { prisma } from "@/lib/prisma";
 import { envelopeSeeds, readNarrative, writeEnvelope } from "@/core/game/narrative/ledger";
 import {
   advanceFamilyTime,
+  inheritTalents,
   markChildNamed,
   normalizeFamily,
   normalizeGender,
+  nurtureChild,
   parseAge,
   parentRelationFor,
   childRelationFor,
@@ -179,6 +181,23 @@ export async function PATCH(req: Request, { params }: Params) {
     if (typeof body.autoAgeEnabled === "boolean") family.settings.autoAgeEnabled = body.autoAgeEnabled;
     if (typeof body.autoBirthEnabled === "boolean") family.settings.autoBirthEnabled = body.autoBirthEnabled;
     if (typeof body.autoAvatarEnabled === "boolean") family.settings.autoAvatarEnabled = body.autoAvatarEnabled;
+    if (typeof body.omenChance === "number") family.settings.omenChance = Math.max(0, Math.min(0.5, body.omenChance));
+  } else if (action === "nurture") {
+    // v3.37.0：亲自教养孩子一次（方向由玩家选）；同一方向满 3 次化为一门天资。
+    const res = nurtureChild(family, {
+      childId: String(body.childId || ""),
+      track: String(body.track || ""),
+      day,
+      chapter,
+      round,
+    });
+    if (!res.child) return NextResponse.json({ error: res.reason || "找不到这个孩子" }, { status: 404 });
+    if (res.reason) return NextResponse.json({ error: res.reason }, { status: 409 });
+    const nextLedger = { ...ledger, family: res.family };
+    const envelope = writeEnvelope(saga.causality, envelopeSeeds(saga.causality), nextLedger);
+    const conflict = await commit({ causality: envelope as any });
+    if (conflict) return conflict;
+    return NextResponse.json({ ok: true, family: res.family, child: res.child, gained: res.gained || null });
   } else if (action === "nameChild") {
     const childId = String(body.childId || "");
     const name = String(body.name || "").trim();
@@ -293,6 +312,18 @@ export async function PATCH(req: Request, { params }: Params) {
       day, chapter, round,
       allowBirth: true,
       sexForChild: () => requestedSex || (sexSeed % 2 === 0 ? "男" : "女"),
+      // v3.37.0：手动补记出生也走同一套掷骰（魔丸降世 / 父母天资继承）。
+      omenForBirth: () => ((sexSeed >>> 3) % 1000) / 1000 < (family.settings.omenChance ?? 0.03),
+      talentsForChild: (parents, _mother, _sex, omen) => {
+        const [p1, p2] = parents;
+        const p1Female = normalizeGender(sheets[p1]?.gender || sheets[p1]?.sex) === "女";
+        let n = 0;
+        const rnd = () => {
+          n += 1;
+          return ((sexSeed + n * 2654435761) >>> 0) / 4294967296;
+        };
+        return inheritTalents(sheets[p1Female ? p2 : p1], sheets[p1Female ? p1 : p2], rnd, omen);
+      },
     });
     family.children = advanced.family.children;
     family.events = advanced.family.events;

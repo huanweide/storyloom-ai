@@ -264,16 +264,19 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(chars).toContain("created: !existed");
   });
 
-  it("㉗ 传音认识门禁（第 3 期）：未通传音且不在场拦截并引导设法结识", () => {
+  it("㉗ 传音门禁：v3.37 去掉「先递帖/互加」；v3.38 只认相识账（有来往才算相识），相识即可传音、回不回由对方决定", () => {
     const chat = read("src/app/api/game/world/chat/route.ts");
-    expect(chat).toContain("needAcquaint: true");
-    expect(chat).toContain("canChat(links, me, peer)");
-    const thread = read("src/app/api/game/world/thread/route.ts");
-    expect(thread).toContain('action === "acquaint"');
-    expect(thread).toContain("recordAcquaintResult");
+    expect(chat).not.toContain("needAcquaint: true");
+    expect(chat).not.toContain("canChat(links, me, peer)");
+    // v3.38：不再用「角色卡名册 + 别处见过名单」当相识；改为相识账 + 明确拒绝不相识的人
+    expect(chat).not.toContain("const knownSet = new Set");
+    expect(chat).toContain("const requestAcqEdges = mergeAcquaintanceEdges(");
+    expect(chat).toContain("if (!isAcquainted(requestAcqEdges, me, peer)) {");
+    expect(chat).toContain("传不了音");
     const center = read("src/components/game/saga/ChatCenter.tsx");
-    expect(center).toContain("设法结识");
-    expect(center).toContain("needsAcquaint");
+    expect(center).not.toContain("设法结识");
+    expect(center).not.toContain("needsAcquaint");
+    expect(center).toContain("在故事里真正见过、共处过、有过来往的，才算相识");
   });
 
   it("㉘ 背包改网格：类别筛选 + 一格一件 + 数量角标 + 悬停操作", () => {

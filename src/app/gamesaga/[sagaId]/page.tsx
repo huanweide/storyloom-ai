@@ -19,14 +19,23 @@ import { GameAssistantPanel } from "@/components/game/saga/GameAssistantPanel";
 import { FreedomSection } from "@/components/game/saga/FreedomSection";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
+import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
 import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
+// v3.43.0：每章目标字数——默认 6000，出发前可自定义（1500–30000）
+import { CHAPTER_WORD_PRESETS, DEFAULT_CHAPTER_WORDS, clampChapterWords } from "@/core/game/chapter-words";
 import { PersonPanel } from "@/components/game/saga/PersonPanel";
 import { BattleStage } from "@/components/game/saga/BattleStage";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { detectAutoBattle } from "@/core/game/battle-auto";
 import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
 import { ChatCenter } from "@/components/game/saga/ChatCenter";
+import { AttemptReceipt } from "@/components/game/saga/AttemptReceipt";
+import { WorldHudPanel } from "@/components/game/saga/WorldHudPanel";
+import { InteractionHub } from "@/components/game/saga/InteractionHub";
+  import { isEditableTarget } from "@/core/game/option-hotkeys";
+  import { optionCursorHint, resolveOptionKey } from "@/core/game/option-cursor";
+import { appendActionDraft, browserDraftStorage, loadActionDraft, saveActionDraft } from "@/core/game/action-draft";
 import { SocialPanel } from "@/components/game/saga/SocialPanel";
 import { VoicePromptPanel } from "@/components/game/saga/VoicePromptPanel";
 import { GameStylePanel } from "@/components/game/saga/GameStylePanel";
@@ -50,7 +59,9 @@ import { confirmDialog, promptDialog, toastError, toastSuccess, toastInfo, toast
 // 事件裁决交给检定官（/api/game/roll）：前端只排除「明显不是事件」的日常推进类型。
 import { gameAudio } from "@/components/game/saga/game-audio";
 import { DiceCubes3D } from "@/components/game/saga/DiceCubes3D";
+import { RollingDiceBox } from "@/components/game/saga/RollingDiceBox";
 import { DiceGauge } from "@/components/game/saga/DiceToss";
+import { WorldFeed } from "@/components/game/saga/WorldFeed";
 import { explainRoll } from "@/core/game/roll-explain";
 import { applyFrontendItemChanges, isLocalPlayerItem } from "@/core/game/reconcile";
 import { shouldEnterCompare } from "@/lib/compare-mode";
@@ -108,6 +119,9 @@ interface SagaDetail {
     aliases?: string[];
     avatarVersion?: number;
     cardId?: string;
+    /** 物品卡上的「气运/禁忌」一句话（v3.29.0）：让背包与互动坞能直接显示气运 */
+    aura?: string;
+    bound?: string;
   }>;
   /** 热点名候选（P1）：项目/快照全部角色卡名——NE| 漏打时正文人名仍可点 */
   hotspotNames: string[];
@@ -153,6 +167,12 @@ interface GItem {
   damaged?: boolean; // P1：受损（仍存在，可修复/藏内情）
   /** 第几轮到手（0 = 上一章留存）。章末回顾靠它分出「本程新增」 */
   acquiredRound?: number;
+  /** 气运/禁忌（v3.29.0）：引擎在物品入账或判物时写下的气运一句话与「不可丢弃」类禁忌 */
+  aura?: string;
+  bound?: string;
+  /** 机械战力/防御加成（v3.29.0 起在详情里给人看） */
+  effect?: { atk?: number; def?: number };
+  description?: string;
 }
 /** 场景实体（角色/势力/地点/生物） */
 interface GEntity { name: string; type: string; description: string; }
@@ -161,6 +181,9 @@ interface TurnRec {
   playerAction: string;
   narrative: string;
   /** 尝试律回执：本轮结算档位（未定＝好感/物品/生死都没动），贴在正文下给玩家看 */
+  attemptOutcome?: string;
+  /** 判定来源（XAI）：result_line / god_mode / item_evidence / default */
+  attemptSource?: string;
   attemptLabel?: string;
   attemptNote?: string;
   attemptHint?: string;
@@ -387,6 +410,29 @@ function SagaDetailInner() {
   const [detectedNames, setDetectedNames] = useState<string[]>([]);
   const [options, setOptions] = useState<GameOption[]>([]);
   const [customInput, setCustomInput] = useState("");
+  // v3.22.0 游玩体验：① 本轮世界变动回执（模型提的改动是否被采用）；② 行动草稿自动保存。
+  const [worldNote, setWorldNote] = useState<string | null>(null);
+  // v3.23.0 键盘游标：WASD / 方向键移动高亮的那条路（null = 还没高亮）。
+  const [optionCursor, setOptionCursor] = useState<number | null>(null);
+  // v3.24.0 早揭示：流式正文刚结束时引擎先发来的「已定下来」的判定回执与选项（落定前的预览）。
+  const [turnPreview, setTurnPreview] = useState<any | null>(null);
+  const draftSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    // 预览只在「正在生成」时存在：一旦落定（playing）或回到空闲，立刻让位给正式回合。
+    if (status !== "generating") setTurnPreview(null);
+  }, [status]);
+  useEffect(() => {
+    if (!sessionId) return;
+    const storage = browserDraftStorage();
+    if (draftSessionRef.current !== sessionId) {
+      // 换了会话：先恢复这一份存档的草稿（没写完的话不丢），别把上一份的残稿写进新键。
+      draftSessionRef.current = sessionId;
+      const saved = loadActionDraft(storage, sessionId);
+      setCustomInput(saved);
+      return;
+    }
+    saveActionDraft(storage, sessionId, customInput);
+  }, [customInput, sessionId]);
   // 从地图独立页「前往」回来：目的地（含提示词）填回输入框（2026-12-02）。
   // 发送仍由玩家按回车——回合机器（掷骰/演算/回执）只此一家，不从 URL 里偷偷发。
   // 用完即清 URL：刷新、分享链接都不会再带着这个动作。
@@ -593,6 +639,7 @@ function SagaDetailInner() {
   const [worldOpen, setWorldOpen] = useState(false);
   /** 家庭/孕育/子嗣：从「自」或「互动」进入，复用同一面板。 */
   const [familyOpen, setFamilyOpen] = useState(false);
+  const [playbookOpen, setPlaybookOpen] = useState(false);
   /** 出生提醒：只提示，不自动跳章、不自动推进时间；刷新后仍可在家室账找到待起名孩子。 */
   const [newbornNotice, setNewbornNotice] = useState<FamilyChild[]>([]);
   /** 从抽屉的板块速览点进来时带的路由（点「地理」就直接落在那一栏） */
@@ -616,8 +663,18 @@ function SagaDetailInner() {
   const [chatBadge, setChatBadge] = useState(0);
   // 交互（动作页）：战斗/切磋/递帖/销毁与 NPC 自主行动共用同一批函数
   const [showSocial, setShowSocial] = useState(false);
+  const [showSocialLegacy, setShowSocialLegacy] = useState(false);
   // 说话方式 / 叙事语气：玩家可自定义，默认=我们的规则+那个人的人设
   const [showVoice, setShowVoice] = useState(false);
+  /**
+   * 2026-12-19（v3.31.1 复盘）：互动抽屉与其它大抽屉互斥。
+   * 实测截图里：开着互动时再开「行装 / 世情 / 传音 / 语气 / 关系」，两扇窗叠在一起（就算互动是不透明的，
+   * 底下还压着一整扇抽屉也很闹）。谁后开谁在前：别的抽屉一开，互动就自动收起。
+   */
+  useEffect(() => {
+    if (!showSocial) return;
+    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen) setShowSocial(false);
+  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen]);
   /**
    * 攻防文风（2026-12-11）：四条通道的笔法。
    * styleApplied 是引擎**真的拼进提示词**的那几段（SSE 回报），用来做监测显示——
@@ -732,6 +789,10 @@ function SagaDetailInner() {
   // ── 游戏面板状态（移植自旧游戏模式，数据源 = 同一引擎的 SSE 事件）──
   const [round, setRound] = useState(0);
   const [totalWords, setTotalWords] = useState(0);
+  // v3.43.0：每章目标字数——默认 6000（斯瑞：3000/4500 太少），出发前可自己改
+  const [wordTarget, setWordTarget] = useState<number>(DEFAULT_CHAPTER_WORDS);
+  const [wordTargetDraft, setWordTargetDraft] = useState(String(DEFAULT_CHAPTER_WORDS));
+  useEffect(() => { setWordTargetDraft(String(wordTarget)); }, [wordTarget]);
   const [plotProgress, setPlotProgress] = useState(0);
   const [entities, setEntities] = useState<GEntity[]>([]);
   const [items, setItems] = useState<GItem[]>([]);
@@ -888,14 +949,14 @@ function SagaDetailInner() {
     return () => clearInterval(t);
   }, [dice?.rolling]);
 
-  // 已超 3000 字：进入/刷新时给一次明确提示（下一轮行动会自动收尾）
-  useEffect(() => {
-    if (status !== "playing" || !activeChapter) return;
-    const key = activeChapter.id;
-    if (totalWords < 3000 || endHintRef.current === key) return;
-    endHintRef.current = key;
-    toastInfo("本章已超过 3000 字：再行动一轮会自动收尾归档，也可以点「结束本章」立即收尾");
-  }, [status, totalWords, activeChapter]);
+// 已到每章目标字数：进入/刷新时给一次明确提示（下一轮行动会自动收尾）
+useEffect(() => {
+  if (status !== "playing" || !activeChapter) return;
+  const key = activeChapter.id;
+  if (totalWords < wordTarget || endHintRef.current === key) return;
+  endHintRef.current = key;
+  toastInfo(`本章已到 ${wordTarget} 字目标：再行动一轮会自动收尾归档，也可以点「结束本章」立即收尾`);
+}, [status, totalWords, activeChapter, wordTarget]);
 
   // 战斗状态联动切曲：进入战斗切战鼓，退出回到常规曲目（全站音乐条接管播放，离开游戏不断歌）
   useEffect(() => {
@@ -1120,6 +1181,8 @@ function SagaDetailInner() {
     let done: any = null;
     // 新一轮开始先清掉上一轮的文风回报：留着旧值，等于屏幕上说「本轮用了攻防」而其实没有
     setStyleApplied([]);
+    // 新一轮开始先清掉上一轮的早揭示预览（start 流程不会发 preview）。
+    setTurnPreview(null);
     while (true) {
       const { done: eof, value } = await reader.read();
       if (eof) break;
@@ -1139,6 +1202,9 @@ function SagaDetailInner() {
           } else if (event.type === "style") {
             // 引擎回报「真的拼进去了」的通道（不是配置回显）
             setStyleApplied(Array.isArray(event.channels) ? event.channels : []);
+          } else if (event.type === "preview") {
+            // v3.24.0 早揭示：正文刚流完就到的判定 + 选项预览（落定以 game_done 为准）。
+            setTurnPreview(event);
           } else if (event.type === "start_done" || event.type === "game_done") {
             done = event;
           } else if (event.type === "error") {
@@ -1196,6 +1262,8 @@ function SagaDetailInner() {
         body: JSON.stringify({
           sagaId,
           sagaChapterId: chapter.id,
+          // v3.43.0：这一章写多少字算够——玩家在出发前自己定，默认 6000
+          maxWords: wordTarget,
           // 出发前写的那句开场：引擎会并进开局票据（决定取哪几条世界设定），
           // 不写就按章纲与世界观自己开。
           ...(concept && concept.trim() ? { concept: concept.trim() } : {}),
@@ -1222,6 +1290,7 @@ function SagaDetailInner() {
         setStreamed("");
         setRound(done.currentRound || 1);
         setTotalWords(done.totalWords || 0);
+        if (typeof done.maxWords === "number" && done.maxWords > 0) setWordTarget(clampChapterWords(done.maxWords));
         setPlotProgress(done.plotProgress || 0);
         setEntities(done.newEntities || []);
         setItems(done.items ?? []);
@@ -1364,6 +1433,62 @@ function SagaDetailInner() {
       input.setSelectionRange(end, end);
     }, 120);
   };
+
+  // 键盘选路（v3.22.0 数字直达 → v3.23.0 加 WASD/方向键游标）：
+  // 焦点不在输入框、没有弹层挡着时——W/S（↑/↓）移动高亮，D/Enter/空格 确认，A/Esc 收起，1–9 直达。
+  // 一切确认都走同一个 act("option", …)——掷骰 / 占位锁 / 战斗闸门 / 选项映射都还在。
+  const optionOverlayOpen =
+    showLeftDrawer || showRightDrawer || showPushDrawer || showChat || showSocial || showVoice || showStyle ||
+    showIndex || showReading || showImport || showNewChapter || showRollTrace || familyOpen || storyOpen ||
+    worldOpen || showQuickBar || showTutorial || assistantOpen || itemDetail != null;
+  const actRef = useRef(act);
+  useEffect(() => {
+    actRef.current = act;
+  });
+  // 新选项出现 / 离开可操作状态：收回到「还没有高亮」。
+  useEffect(() => {
+    setOptionCursor(null);
+  }, [options, status]);
+  useEffect(() => {
+    if (status !== "playing" || options.length === 0) return;
+    const onOptionKey = (e: KeyboardEvent) => {
+      if (optionOverlayOpen || isEditableTarget(e.target)) return;
+      if (document.querySelector('[aria-modal="true"], [role="dialog"]')) return;
+      const action = resolveOptionKey(e, { count: options.length, cursor: optionCursor });
+      if (action.kind === "none") return;
+      if (action.kind === "jump" || action.kind === "confirm") {
+        const opt = options[action.index];
+        if (!opt) return;
+        e.preventDefault();
+        setOptionCursor(null);
+        void actRef.current("option", `选择：${opt.text}`, opt.index);
+        return;
+      }
+      if (action.kind === "move") {
+        e.preventDefault();
+        if (optionCursor !== action.cursor) gameAudio.playSfx("click");
+        setOptionCursor(action.cursor);
+        return;
+      }
+      // cancel：收起高亮，不代玩家做任何选择
+      e.preventDefault();
+      setOptionCursor(null);
+    };
+    window.addEventListener("keydown", onOptionKey);
+    return () => window.removeEventListener("keydown", onOptionKey);
+  }, [status, options, optionOverlayOpen, optionCursor]);
+  // 游标移动时把高亮项平滑滚进视野（尊重「减少动态」偏好）。
+  useEffect(() => {
+    if (optionCursor == null) return;
+    const el = document.querySelector<HTMLElement>(`[data-zm-opt="${optionCursor}"]`);
+    if (!el) return;
+    try {
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      el.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+    } catch {
+      /* ignore */
+    }
+  }, [optionCursor]);
 
   // ── 事件裁决（第一段）：/api/game/roll 先判「这件事值不值得投骰」，再给整体走向 ──
   const doRoll = async (isReroll: boolean, keepD100 = false) => {
@@ -1531,10 +1656,11 @@ function SagaDetailInner() {
       toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
       return false;
     }
-    let requestAccepted = false;
-    setBlocked(null);
-    setStatus("generating");
-    setStreamed("");
+  let requestAccepted = false;
+  setBlocked(null);
+  setStatus("generating");
+  setStreamed("");
+  setWorldNote(null);
     // 选择先行：玩家按下行动的这一刻就把"你的选择"钉在正文里，
     // 后面的流式正文挂在它下面——视口结构从一开始就定好，不再二次重排。
     setPendingTurn({ round: round + 1, playerAction: actionText });
@@ -1584,16 +1710,17 @@ function SagaDetailInner() {
           wordCount: nextWords,
         } : prev);
         /**
-         * 3000 字自动收尾（2026-12-05 用户令）：
+ * 每章目标字数自动收尾（2026-12-05 用户令；v3.43.0 起目标改为可设，默认 6000）：
          * 「我都运行了 28 轮了，还是没有任何下一章或者停止的迹象」——
          * 到线就不再多写：自动写收尾、归档、起章名，然后引导去下一章。
          */
         const chapterKey = activeChapter?.id || "session";
-        if (nextWords >= 3000 && autoEndRef.current !== chapterKey) {
+        if (nextWords >= wordTarget && autoEndRef.current !== chapterKey) {
           autoEndRef.current = chapterKey;
-          toastInfo("本章已到 3000 字——自动收尾归档，起好章名后去下一章");
+          toastInfo(`本章已到 ${wordTarget} 字——自动收尾归档，起好章名后去下一章`);
           window.setTimeout(() => { void endChapter(true); }, 800);
         }
+        if (typeof done.maxWords === "number" && done.maxWords > 0) setWordTarget(clampChapterWords(done.maxWords));
         if (done.plotProgress) setPlotProgress(done.plotProgress);
         // 实体合并去重（与旧游戏模式同逻辑）
         setEntities((prev) => {
@@ -1637,10 +1764,12 @@ function SagaDetailInner() {
         setTurns((prev) => [...prev, {
           round: newRound,
           playerAction: actionText,
-          narrative: done.narrative || "",
-          attemptLabel: done.attemptLabel,
-          attemptNote: done.attemptNote,
-          attemptHint: done.attemptHint,
+    narrative: done.narrative || "",
+    attemptOutcome: done.attemptOutcome,
+    attemptSource: done.attemptSource,
+    attemptLabel: done.attemptLabel,
+    attemptNote: done.attemptNote,
+    attemptHint: done.attemptHint,
           inspectBrief: done.inspectBrief,
           youLines: done.youLines,
           worldLines: done.worldLines,
@@ -1656,10 +1785,21 @@ function SagaDetailInner() {
           const r = el.getBoundingClientRect();
           const inView = r.top < window.innerHeight && r.bottom > 0;
           if (!inView) el.scrollIntoView({ behavior: "smooth", block: "start" });
-        }, 80);
-        gameAudio.playSfx("story");
-        load();
-      });
+    }, 80);
+    gameAudio.playSfx("story");
+    // 回执落定的一声轻响：按档位不同音色（得手/有代价/受阻/丧命/未定），很小声不压 BGM。
+  gameAudio.attemptReveal(String(done.attemptOutcome || "undecided"));
+  // v3.22.0：把「模型提的世界变动有没有被采用」写给玩家看（校验未过也照实说，不装作没发生）。
+  const wm = done.worldMutation as { applied?: boolean; summary?: string; reason?: string } | undefined;
+  setWorldNote(
+    wm
+      ? wm.applied
+        ? `本轮世界变动已记下${wm.summary ? `：${wm.summary}` : ""}`
+        : `本轮世界变动未采用（${wm.reason || "校验未过"}）——世界状态保持上一版`
+      : null,
+  );
+  load();
+    });
       return true;
     } catch (e: any) {
       setPendingTurn(null);
@@ -1699,6 +1839,7 @@ function SagaDetailInner() {
       const sm = data.summary;
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
+            if (typeof sm.maxWords === "number" && sm.maxWords > 0) setWordTarget(clampChapterWords(sm.maxWords));
       setActiveChapter((prev) => prev ? {
         ...prev,
         sessionRound: sm.currentRound || 0,
@@ -1751,6 +1892,7 @@ function SagaDetailInner() {
       const sm = data.summary;
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
+            if (typeof sm.maxWords === "number" && sm.maxWords > 0) setWordTarget(clampChapterWords(sm.maxWords));
       setActiveChapter((prev) => prev ? {
         ...prev,
         sessionRound: sm.currentRound || 0,
@@ -1823,6 +1965,7 @@ function SagaDetailInner() {
       if (!res.ok || !data.ok) throw new Error(data.error || "保存失败");
       const sm = data.summary;
       setTotalWords(sm.totalWords || 0);
+            if (typeof sm.maxWords === "number" && sm.maxWords > 0) setWordTarget(clampChapterWords(sm.maxWords));
       setNarrative(sm.narrative || "");
       setItems((sm.items || []) as GItem[]);
       setEntities((sm.entities || []) as GEntity[]);
@@ -1854,6 +1997,7 @@ function SagaDetailInner() {
       setSessionId(chapter.sessionId);
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
+            if (typeof sm.maxWords === "number" && sm.maxWords > 0) setWordTarget(clampChapterWords(sm.maxWords));
       // 战录会直接补写 GameState/GameSession；resumeChapter 拉回权威字数后，
       // 也要同步当前章对象，否则右栏仍读开战前的 activeChapter.sessionWords。
       setActiveChapter((prev) => prev && prev.id === chapter.id ? {
@@ -1871,8 +2015,8 @@ function SagaDetailInner() {
       setOptions((sm.options || []) as GameOption[]);
       setTurns((sm.turns || []).map((t: any) => ({
         round: t.round, playerAction: t.playerAction, narrative: t.narrative || "",
-        attemptLabel: t.attemptLabel, attemptNote: t.attemptNote,
-        attemptHint: t.attemptHint, inspectBrief: t.inspectBrief,
+  attemptLabel: t.attemptLabel, attemptNote: t.attemptNote,
+  attemptHint: t.attemptHint, attemptOutcome: t.attemptOutcome, attemptSource: t.attemptSource, inspectBrief: t.inspectBrief,
         youLines: t.youLines, worldLines: t.worldLines, worldBeat: t.worldBeat, timeLine: t.timeLine,
       })));
       /**
@@ -2538,6 +2682,7 @@ function SagaDetailInner() {
     }
     return m;
   }, [saga?.cardIndex]);
+
 
   /**
    * 物品外观图（2026-11-30）。
@@ -3228,7 +3373,7 @@ function SagaDetailInner() {
                   onChanged={() => void load()}
                   onOpenCharacter={(name) => { setShowLeftDrawer(false); openSomeone(name); }}
                   onOpenChat={(name) => { setShowLeftDrawer(false); setChatWith(name); setShowChat(true); }}
-                  onOpenSocial={(name) => { setShowLeftDrawer(false); setSocialWith(name || undefined); setShowSocial(true); }}
+                  onOpenSocial={(name) => { setShowLeftDrawer(false); setSocialWith(name || undefined); setShowSocial(true); setShowSocialLegacy(false); }}
                   onAct={(text) => { setShowLeftDrawer(false); return act("custom", text); }}
                 />
               </div>
@@ -3373,6 +3518,44 @@ function SagaDetailInner() {
                 </section>
               </div>
 
+              {/* v3.43.0 每章目标字数：默认 6000，出发前可自己改（1500–30000） */}
+              <div className="mt-6 sg-wordtarget">
+                <label htmlFor="saga-word-target" className="font-serif text-[13px] font-medium text-[var(--nv-text-primary)]">
+                  每章目标字数
+                  <span className="ml-2 font-sans font-normal text-[var(--nv-text-muted)]">默认 {DEFAULT_CHAPTER_WORDS} 字 · 写满自动收尾</span>
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {CHAPTER_WORD_PRESETS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={wordTarget === n}
+                      onClick={() => setWordTarget(n)}
+                      className={`sg-word-preset${wordTarget === n ? " is-on" : ""}`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                  <input
+                    id="saga-word-target"
+                    type="number"
+                    min={1500}
+                    max={30000}
+                    step={500}
+                    value={wordTargetDraft}
+                    aria-label="自定义每章目标字数"
+                    onChange={(e) => setWordTargetDraft(e.target.value)}
+                    onBlur={() => { const v = clampChapterWords(wordTargetDraft); setWordTarget(v); setWordTargetDraft(String(v)); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { const v = clampChapterWords(wordTargetDraft); setWordTarget(v); setWordTargetDraft(String(v)); } }}
+                    className="sg-word-input"
+                  />
+                  <span className="text-[11px] text-[var(--nv-text-muted)]">字 / 章（1500–30000，可自己填）</span>
+                </div>
+                <p className="mt-1 text-[11px] text-[var(--nv-text-muted)]">
+                  本章写到这个字数会提示并自动收尾归档。只影响这一章的目标，下一章出发前还可以再改。
+                </p>
+              </div>
+
               <div className="mt-6">
                 <label htmlFor="saga-opening-idea" className="font-serif text-[13px] font-medium text-[var(--nv-text-primary)]">
                   开场方式
@@ -3382,6 +3565,7 @@ function SagaDetailInner() {
                   id="saga-opening-idea"
                   value={openingIdea}
                   onChange={(e) => setOpeningIdea(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void startChapter(activeChapter, openingIdea); } }}
                   rows={3}
                   maxLength={200}
                   placeholder="例如：从打烊后有人拍门、抬进来一个还有气的人写起。留空就按章纲与世界观自己开。"
@@ -3389,7 +3573,7 @@ function SagaDetailInner() {
                 />
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-[11px] text-[var(--nv-text-muted)]">
-                    写一句会改变开场取哪几条世界设定
+                    写一句会改变开场取哪几条世界设定 · Enter 直接开写（Shift+Enter 换行）
                   </p>
                   <button
                     onClick={() => void startChapter(activeChapter, openingIdea)}
@@ -3650,6 +3834,9 @@ function SagaDetailInner() {
                   </button>
                 </div>
               )}
+              {/* W11（2026-12-19）：世界状态三区（此刻 / 此时在场 / 手边的东西）——读每回合结算后落库的世界图投影。
+                  默认收起只占一行；还没结算过（404）时整块不显示。 */}
+                <WorldHudPanel sagaId={sagaId} sessionId={sessionId} refreshKey={turns.length} note={worldNote} defaultOpen />
               <div ref={narrativeRef} className="zm-bod">
                 {turns.length > 0 ? (
                   <div className="space-y-5">
@@ -3701,11 +3888,19 @@ function SagaDetailInner() {
                               className="zm-turn zm-prose nv-turn-enter"
                               style={{ animationDelay: `${Math.min(t.round - 1, 6) * 45}ms` }}
                             >
-                              {t.narrative.split(/\n+/).filter(Boolean).map((para, pi) => (
-                                <p key={pi}>{renderHotspots(para, hotspotIndex, pickHotspot)}</p>
-                              ))}
-                            </div>
-                            {/* 与此同时：世界自己在动的那一拍。
+        {t.narrative.split(/\n+/).filter(Boolean).map((para, pi) => (
+          <p key={pi}>{renderHotspots(para, hotspotIndex, pickHotspot)}</p>
+        ))}
+      </div>
+      <AttemptReceipt
+        outcome={t.attemptOutcome}
+        label={t.attemptLabel}
+        note={t.attemptNote}
+        hint={t.attemptHint}
+        source={t.attemptSource}
+        animate={t.round === turns[turns.length - 1]?.round}
+      />
+      {/* 与此同时：世界自己在动的那一拍。
                                 它是内容不是结算单，所以留在正文侧——楷体 + 一道界栏与正文分开，
                                 读起来像旁白，不像系统提示。每轮最多一条，没有就不占位。 */}
                             {t.worldBeat && t.worldBeat.length > 0 && (
@@ -3805,6 +4000,34 @@ function SagaDetailInner() {
                             ));
                           })()}
                         </div>
+                        {turnPreview && (
+                          <div className="mt-3" aria-live="polite">
+                            <AttemptReceipt
+                              outcome={turnPreview.attemptOutcome}
+                              label={turnPreview.attemptLabel}
+                              note={turnPreview.attemptNote}
+                              hint={turnPreview.attemptHint}
+                            />
+                            {Array.isArray(turnPreview.options) && turnPreview.options.length > 0 && (
+                              <div className="zm-walk opacity-70">
+                                <div className="zm-walk-h">
+                                  <span>可 往 之 处</span>
+                                  <i />
+                                  <span className="zm-opt-keys">落定中…</span>
+                                  <em>{String(turnPreview.options.length).padStart(2, "0")}</em>
+                                </div>
+                                {turnPreview.options.map((opt: { index?: number; text?: string }, oi: number) => (
+                                  <div key={opt.index ?? oi} className="zm-opt is-preview" aria-disabled="true">
+                                    <div className="zm-opt-row">
+                                      <span className="zm-opt-n">{cnNum(oi + 1)}</span>
+                                      <span className="zm-opt-m">{opt.text}</span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3855,13 +4078,21 @@ function SagaDetailInner() {
                       <div className="zm-walk-h">
                         <span>可 往 之 处</span>
                         <i />
+                        <span className="zm-opt-keys" aria-live="polite">键盘 · {optionCursorHint(options.length, optionCursor)}</span>
                         <em>{String(options.length).padStart(2, "0")}</em>
                       </div>
                       {options.map((opt, oi) => (
                         <button
                           key={opt.index}
                           onClick={() => act("option", `选择：${opt.text}`, opt.index)}
-                          className="zm-opt"
+                          className={`zm-opt${optionCursor === oi ? " is-cursor" : ""}`}
+                          aria-keyshortcuts={String(oi + 1)}
+                          aria-current={optionCursor === oi ? "true" : undefined}
+                          data-zm-opt={oi}
+                          onMouseEnter={() => {
+                            // 键盘高亮在时，鼠标移过去就跟着落在那一条上（同一份高亮，不出现两个焦点）。
+                            if (optionCursor != null && optionCursor !== oi) setOptionCursor(oi);
+                          }}
                         >
                           <div className="zm-opt-row">
                             <span className="zm-opt-n">{cnNum(oi + 1)}</span>
@@ -3881,7 +4112,7 @@ function SagaDetailInner() {
                     <span>空过，让剧情自己往下走</span>
                     <span className="ml-auto font-sans text-[9px] not-italic opacity-60">AI 按局势自行推进</span>
                   </button>
-                  {/* 快捷条：上帝视角=导演编排（点击填入半成品，补完再发），其余=角色行动（点了即发） */}
+                                    {/* 快捷条：上帝视角=导演编排（点击填入半成品，补完再发），其余=角色行动（点了即发） */}
                   <div className="flex items-end gap-2">
                     {/* 行动框（2026-11-28）：input → textarea。
                         两件事：① 组合态的 Enter 不再是发送（打「（」不会把半个括号发出去）；
@@ -4163,14 +4394,21 @@ function SagaDetailInner() {
           </div>
           <div className="zm-edge-track"><i style={{ height: `${Math.max(3, Math.min(100, plotProgress))}%` }} /></div>
           <div className="zm-edge-pg">{cnNum(Math.max(1, round))}</div>
-          <div className="zm-edge-group zm-edge-group-private" aria-label="关系与墨灵">
+          <div className="zm-edge-group zm-edge-group-private" aria-label="家事与墨灵">
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-family${familyOpen ? " on" : ""}`}
               onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(true); }}
-              title="关系 · 家谱、亲密关系、个人关系与儿女"
-              aria-label="打开关系谱册"
-            ><small>关系</small></button>
+              title="家事 · 血脉、姻缘、人情、儿女教养与孕育设置"
+              aria-label="打开家事面板"
+            ><small>家事</small></button>
+            <button
+              type="button"
+              className={`zm-edge-btn zm-edge-btn-playbook${playbookOpen ? " on" : ""}`}
+              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setPlaybookOpen(true); }}
+              title="心事 · 心愿板、因果账、暗中图谋与气运、闭关"
+              aria-label="打开心事面板"
+            ><small>心事</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-spirit${assistantOpen ? " on" : ""}`}
@@ -4185,7 +4423,7 @@ function SagaDetailInner() {
             className="zm-edge-btn zm-edge-btn-chat"
             style={{ position: "relative" }}
             onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setChatWith(undefined); setShowChat(true); }}
-            title="传音：需要互加传音才能交谈。点人物志里的人可直接找他聊。"
+            title="传音：相识即可传音——回不回、理不理，由对方自己定。"
           >
             <small>传音</small>            {chatBadge > 0 && (
               <i
@@ -4209,7 +4447,7 @@ function SagaDetailInner() {
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-social"
-            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setSocialWith(undefined); setShowSocial(true); }}
+            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowVoice(false); setFamilyOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false); }}
             title="互动：递帖、切磋、结盟、赠礼。NPC 依自身动机行动，并非原地等待指令。"
           >
             <small>互动</small>
@@ -4373,7 +4611,7 @@ function SagaDetailInner() {
                               onClick={() => setItemDetail(i)}
                               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setItemDetail(i); } }}
                               className={`bp-cell bp-${cat}${newItemKeys.has(`${i.name}|${i.owner || "主角"}`) ? " bp-new" : ""}`}
-                              title={`${i.name}${i.source ? `\n${i.source}` : ""}${i.owner && i.owner !== "主角" ? `\n归属：${i.owner}` : ""}\n点开看详情`}
+                              title={`${i.name}${i.source ? `\n${i.source}` : ""}${i.owner && i.owner !== "主角" ? `\n归属：${i.owner}` : ""}${(i.aura || itemCard?.aura) ? `\n气运：${i.aura || itemCard?.aura}` : ""}\n点开看详情`}
                             >
                               {/* 有外观图就显示图（2026-11-30 用户：「物品栏同样显示」）；
                                   没有才回退到一个字——格网要的是一眼扫过去的形。 */}
@@ -4386,6 +4624,7 @@ function SagaDetailInner() {
                               )}
                               {i.damaged && <em className="bp-bad" title="已损坏——可能影响使用，也可能藏着内情">损</em>}
                               {i.equipped && <em className="bp-eq" title="已装备">着</em>}
+                              {(i.aura || itemCard?.aura) && <em className="bp-aura" title={`气运：${i.aura || itemCard?.aura}`}>气</em>}
                               {i.quantity > 1 && <i className="bp-qty">{i.quantity}</i>}
                               <div className="bp-ops">
                                 {action && (
@@ -4566,6 +4805,25 @@ function SagaDetailInner() {
               <div><dt>归属</dt><dd>{detailItem.owner || "主角"}</dd></div>
               {detailItem.source && <div><dt>来历</dt><dd>{detailItem.source}</dd></div>}
               <div><dt>状态</dt><dd>{detailItem.damaged ? "已损坏" : detailItem.equipped ? "已装备" : "完好"}</dd></div>
+              {(detailItem.aura || detailItem.bound || detailItemCard?.aura || detailItemCard?.bound) && (
+                <div>
+                  <dt>气运</dt>
+                  <dd>
+                    {detailItem.aura || detailItemCard?.aura || "—"}
+                    {(detailItem.bound || detailItemCard?.bound) ? ` · 禁忌：${detailItem.bound || detailItemCard?.bound}` : ""}
+                  </dd>
+                </div>
+              )}
+              {(detailItem.effect?.atk || detailItem.effect?.def) ? (
+                <div>
+                  <dt>加成</dt>
+                  <dd>
+                    {detailItem.effect?.atk ? `攻 +${detailItem.effect.atk}` : ""}
+                    {detailItem.effect?.atk && detailItem.effect?.def ? " · " : ""}
+                    {detailItem.effect?.def ? `防 +${detailItem.effect.def}` : ""}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
             <footer className="bp-detail-ops">
               {/*
@@ -4648,7 +4906,8 @@ function SagaDetailInner() {
             </p>
             {dice.rolling ? (
               <>
-                <DiceCubes3D rolling d100={0} />
+                {/* v3.35.0：翻滚中改用开源 @3d-dice/dice-box（MIT）做真物理骰子动画；落定仍由 DiceCubes3D 摆出精确点数 */}
+                <RollingDiceBox />
                 <p className="dice-hint">两枚骰子正在骰盘里翻滚……</p>
                 <p className="dice-subhint">点数在投出时已经定下，按停可提前揭晓</p>
                 <button className="dice-stop" onClick={stopDice}>按停骰子</button>
@@ -4663,7 +4922,7 @@ function SagaDetailInner() {
               const disaster = label === "大失败";
               return (
                 <>
-                  <DiceCubes3D rolling={false} d100={dice.result.d100} />
+                <DiceCubes3D rolling={false} d100={dice.result.d100} successRate={dice.result.successRate ?? 55} />
                   <div className={`dice-equation ${tone}`}>
                     <span className="roll">{dice.result.d100 === 100 ? "00" : dice.result.d100}</span>
                     <span className="cmp">{lucky ? "≤" : disaster ? "≥" : dice.result.d100 <= rate ? "≤" : ">"}</span>
@@ -4741,17 +5000,36 @@ function SagaDetailInner() {
         initialWith={chatWith}
         currentRound={round}
         onClose={() => { setShowChat(false); setChatWith(undefined); }}
+        onOpenInteract={(who) => { setShowChat(false); setChatWith(undefined); setSocialWith(who); setShowSocial(true); }}
       />
 
       {/* 交互：动作页。与往来分开——传音只是其中一个动词，战斗/切磋/递帖/销毁同在这一页 */}
       <SocialPanel
-        open={showSocial}
+        open={showSocialLegacy}
         sessionId={sessionId}
         sagaId={sagaId}
         initialWith={socialWith}
         onAct={(t) => { void act("custom", t); }}
         onOpenFamily={() => { setShowSocial(false); setFamilyOpen(true); }}
         onOpenChat={(who) => { setShowSocial(false); setChatWith(who); setShowChat(true); }}
+        onClose={() => { setShowSocial(false); setSocialWith(undefined); }}
+      />
+
+      {/* 互动抽屉（v3.31.0）：角色卡 → 互动页（身体 · 提示词 · 物品 → 推演意图）；挂在右侧，可边聊边用 */}
+      <InteractionHub
+        open={showSocial}
+        sessionId={sessionId}
+        sagaId={sagaId}
+                initialWith={socialWith}
+                meName={saga?.playAsName || ""}
+                items={items}
+                places={[places.current || "", ...(places.known || [])].filter(Boolean)}
+                placeLabel={places.current || ""}
+        timeLabel={`第${clock.day}日·${["晨", "午", "暮", "夜"][clock.period] || "晨"}`}
+        disabled={status !== "playing"}
+        onAct={(t) => { void act("custom", t); }}
+        onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); setChatWith(who); setShowChat(true); }}
+        onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); setShowSocialLegacy(true); }}
         onClose={() => { setShowSocial(false); setSocialWith(undefined); }}
       />
 
@@ -4858,7 +5136,7 @@ function SagaDetailInner() {
 
       <Modal open={familyOpen} onClose={() => setFamilyOpen(false)} bare labelledBy="family-modal-title" panelClassName="nv-wb nv-family-modal w-full max-w-[900px] h-[88vh] flex flex-col overflow-hidden">
         <div className="nv-wb-head shrink-0">
-          <h2 id="family-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 关系谱册</h2>
+          <h2 id="family-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 家事</h2>
           <button className="nv-wb-x" onClick={() => setFamilyOpen(false)} aria-label="关闭" title="关闭"><Icon name="x" size={15} /></button>
         </div>
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
@@ -4869,8 +5147,22 @@ function SagaDetailInner() {
             onChanged={() => void load()}
             onOpenCharacter={(name) => { setFamilyOpen(false); openSomeone(name); }}
             onOpenChat={(name) => { setFamilyOpen(false); setChatWith(name); setShowChat(true); }}
-            onOpenSocial={(name) => { setFamilyOpen(false); setSocialWith(name || undefined); setShowSocial(true); }}
+            onOpenSocial={(name) => { setFamilyOpen(false); setSocialWith(name || undefined); setShowSocial(true); setShowSocialLegacy(false); }}
             onAct={(text) => { setFamilyOpen(false); return act("custom", text); }}
+          />
+        </div>
+      </Modal>
+
+      <Modal open={playbookOpen} onClose={() => setPlaybookOpen(false)} bare labelledBy="playbook-modal-title" panelClassName="nv-wb w-full max-w-[780px] h-[86vh] flex flex-col overflow-hidden">
+        <div className="nv-wb-head shrink-0">
+          <h2 id="playbook-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 心事 · 后台</h2>
+          <button className="nv-wb-x" onClick={() => setPlaybookOpen(false)} aria-label="关闭" title="关闭"><Icon name="x" size={15} /></button>
+        </div>
+        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <PlaybookPanel
+            sessionId={sessionId}
+            disabled={status !== "playing"}
+            onChanged={() => void load()}
           />
         </div>
       </Modal>
@@ -4966,8 +5258,22 @@ function SagaDetailInner() {
               明白了
             </button>
           </div>
-        </Modal>
+      </Modal>
       )}
+      {/* v3.33.0 传音 · 世界动静：右侧窄栏（最近传音/世事/交易记录可展开看对话 + 联系人卡；不挡书脊、抽屉打开时让位） */}
+      <WorldFeed
+        sagaId={sagaId}
+        sessionId={sessionId}
+        refreshKey={turns.length}
+        hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || showSocialLegacy}
+        onOpenChat={(name) => {
+          setShowRightDrawer(false);
+          setShowPushDrawer(false);
+          setShowSocial(false);
+          setChatWith(name);
+          setShowChat(true);
+        }}
+      />
     </div>
   );
 }

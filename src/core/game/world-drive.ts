@@ -155,6 +155,7 @@ const BOND_MOTIVE: Record<BondKind, MotiveKind | null> = {
   peer: "peer",
   comrade: "comrade",
   lover: "kin",
+  spouse: "kin",
   rival: "rival",
   enemy: "grudge",
   ally: "ally",
@@ -344,31 +345,12 @@ export function resolveVerb(input: {
   const verb = SOCIAL_VERBS[input.want];
   if (!verb) return { verb: "talk", reason: input.why };
 
-  const friends = friendState(input.links, input.actor, input.target).state === "friends";
-  // 当面类动作：人不在跟前，这一步做不成——不是取消，而是换成"先搭线/先递话"
+  // v3.37.0：删掉「递帖 / 互加 / 冷期」这一套——只要认识就能传音。
+  // 人不在跟前：当面类动作改成传音递话；要不要回、给不给好脸色、记不记仇，由对方自己定。
   if (verb.where === "here" && input.coLocated !== true) {
-    return friends
-      ? { verb: "talk", reason: `${input.why}；人不在跟前，只能先递话` }
-      : { verb: "befriend", reason: `${input.why}；人不在跟前，先搭上线` };
+    return { verb: "talk", reason: `${input.why}；人不在跟前，只能传音递话` };
   }
-  if (!verb.needsFriend) return { verb: input.want, reason: input.why };
-  if (ACT_WITHOUT_FRIENDSHIP.includes(input.motive)) return { verb: input.want, reason: input.why };
-
-  const st = friendState(input.links, input.actor, input.target);
-  if (st.state === "friends") return { verb: input.want, reason: input.why };
-  if (st.state === "pending-out") {
-    return { verb: "befriend", reason: `${input.why}；帖已经递出去了，等他应` };
-  }
-  if (st.state === "pending-in") {
-    return { verb: "befriend", reason: `${input.why}；他递了帖，得先应下才谈得上` };
-  }
-  if (st.state === "severed") {
-    const wait = (Number(st.link?.severedRound) || 0) + 3 - input.round;
-    if (wait > 0) {
-      return { verb: "befriend", reason: `${input.why}；传音符刚被销毁，得等冷期（还差 ${wait} 轮）` };
-    }
-  }
-  return { verb: "befriend", reason: `${input.why}；还没通传音，先递帖` };
+  return { verb: input.want, reason: input.why };
 }
 
 // ── 配额：与 world-agents 同口径，不许一回合全场一起动 ─────────────────────

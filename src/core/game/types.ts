@@ -87,6 +87,14 @@ export interface GameItem {
   effect?: { atk?: number; def?: number };
   /** 第 6 期：气运禁忌标记（如 "不可丢弃"） */
   bound?: string;
+  /** AI 创造/剧情里新编出来的物品（2026-12-19）：可被玩家在修改器里改名、换图标、写描述、定价 */
+  custom?: boolean;
+  /** 自定义图标（itemGlyph 的 key 或 emoji；空则用默认宝盒） */
+  icon?: string;
+  /** 自定义描述/作用说明 */
+  description?: string;
+  /** 自定义价格（文末是「两」/灵石由世界观定） */
+  price?: number;
 }
 
 // ─── 物品变动记录 ─────────────────────────────────────────────
@@ -192,6 +200,8 @@ export interface GameSessionContext {
     relationReason?: string;
     /** 玩家自定义关系（人物卡「定义关系」，如"我的同门师妹"）——AI 必须按此演 */
     relationNote?: string;
+    /** 身体状态（身体流 · 2026-12-19）：让 AI 知道此刻气血/灵力/欲念/伤势，演得出身体反应 */
+    status?: { hp?: number; spirit?: number; desire?: number; injury?: string };
   }>;
   worldLore: Array<{
     title: string;
@@ -228,6 +238,10 @@ export interface GameSessionContext {
   playAsName?: string | null; // first/third 的镜头角色
   // 暗账（表层/真相分层，P1）：仅注入 prompt 给 AI，UI 不显示（god 模式例外：上帝本就全知）
   secretLedger?: Array<{ name: string; owner: string; truth: string; round: number }>;
+  /** 世界图投影 brief（W12 · 2026-12-19）：上一轮结算后落库的此刻/在场/持有/状态/关系/证据/时间，喂给模型当现状 */
+  worldStateBrief?: string;
+  /** 亲密记忆段（v3.26.0）：之前发生过的亲密事件——带参与者、动作、体位、防护、尽兴与怀孕可能；引擎每轮注入 */
+  intimacySection?: string;
   // R9 自由度扩展：从会话/游戏本持久态读取，注入 prompt 让 AI 围绕其创作
   causalitySeeds?: CausalitySeed[]; // 未了因果种子库（鬼谷八荒式因果链）
   declaredFacts?: DeclaredFact[];   // 玩家既定事实（FATE Core 式共享叙事权威）
@@ -254,6 +268,26 @@ export interface GameSessionContext {
   chatRecall?: string;
   /** 世界暗流：未了意图/赶路/赠送意愿（<=200字，可选演出素材） */
   undercurrents?: string;
+  /** 心愿板（v3.39.0）：玩家想做成的事、进度、期限 */
+  wishBoard?: string;
+  /** 因果账（v3.39.0）：谁欠谁、谁记恨谁、到期旧账 */
+  karmaBoard?: string;
+  /** 暗中图谋（v3.39.0）：背地里对着主角定下、会真的执行的事 */
+  plotsBoard?: string;
+  /** 气运 buff（v3.39.0）：层叠的气运与来处 */
+  auraBoard?: string;
+  /** 关系阶 · 修罗场（v3.39.0） */
+  bondBoard?: string;
+  /** 声望（知名度）· 堕落（女性淫乱值）· 双修人物统计（v3.44.0） */
+  reputeBoard?: string;
+  /** v3.45.0：刚才与人当面相谈的近况（拉锯摘要） */
+  faceBoard?: string;
+  /** v3.45.0 P3：在场人物的衣装与可见性 */
+  attireBoard?: string;
+  /** v3.49.0 P5：银钱与物价（主币、钱囊余额、锚价表、物价系数、店铺） */
+  economyBoard?: string;
+  /** 势力与身份（v3.39.0） */
+  factionsBoard?: string;
   /** 此刻：时间 / 位置 / 刚被确定性用掉的物品。三件都是逻辑事，不是世界常识 */
   worldNow?: {    clock: string;
     place: string;

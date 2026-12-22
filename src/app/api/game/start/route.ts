@@ -9,12 +9,15 @@
  */
 import { NextResponse } from "next/server";
 import { processGameStart } from "@/core/game/game-engine";
+import { clampChapterWords } from "@/core/game/chapter-words";
 import { safeJson } from "@/lib/api-body";
 
 export async function POST(req: Request) {
   const r = await safeJson(req);
   if (!r.ok) return r.response;
-  const { projectId, nodeId, sagaId, sagaChapterId, concept } = r.body;
+  const { projectId, nodeId, sagaId, sagaChapterId, concept, maxWords } = r.body;
+  // v3.43.0：每章目标字数——默认 6000（clampChapterWords 兜底），玩家可在出发前自定义
+  const targetWords = clampChapterWords(maxWords);
   // 双模式：小说章节（projectId+nodeId）或游戏本章节（sagaId+sagaChapterId）二选一
   if (sagaId && sagaChapterId) {
     // saga 模式，参数齐备
@@ -40,7 +43,9 @@ export async function POST(req: Request) {
 
       try {
         const gen = processGameStart(
-          sagaId && sagaChapterId ? { sagaId, sagaChapterId, concept } : { projectId, nodeId, concept },
+          sagaId && sagaChapterId
+            ? { sagaId, sagaChapterId, concept, maxWords: targetWords }
+            : { projectId, nodeId, concept, maxWords: targetWords },
           ac.signal
         );
         for await (const event of gen) {

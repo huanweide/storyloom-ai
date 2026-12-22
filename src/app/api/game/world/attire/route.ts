@@ -1,0 +1,665 @@
+/**
+ * 衣装与可见性（v3.45.0 P3 v2 · 玩法规则升级）
+ *
+ *   GET  /api/game/world/attire?sessionId=…&with=某人
+ *     → 衣装视图 + 对此人可做什么的权限 + 口塞状态 + 我的背包（可穿上身的）
+ *   POST { sessionId, with, action, slot?, name?, state?, where?, restrained? }
+ *     action: wear | state | remove | insert | pullout
+ *
+ * 斯瑞规则：
+ *   - 不俘获（不满足关系/制服前提）不能动别人的衣装，顶多只能看着；
+ *   - 扒下来的衣服就是我们的（进背包，来源标记原主）；
+ *   - 不同人衣服不同（男女默认衣装区分）；
+ *   - 衣装即装备界面（手持武器、从背包穿上）；
+ *   - 塞入口中就说不了话（gag 分级，传音/当面说话都受影响）。
+ *
+ * 衣装存在人物卡 sheet.attire（跨章持久）；对他人衣装的改动记成 notable 事件。
+ */
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { completeText } from "@/core/llm/client";
+import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
+import { appendEvent } from "@/core/game/world-memory";
+import { findLink } from "@/core/game/world-contacts";
+import { playerRelationships } from "@/core/game/bond-stage";
+import { buildNpcKnowledge, resolveTies, type ResolvedTies } from "@/core/game/interaction-context";
+import { normalizeReputeBook, reputeLine, reputeOf } from "@/core/game/reputation";
+import { seedTendencyBook, tendencyOfEntry } from "@/core/game/tendency";
+import {
+  effectiveAttirePermission,
+  occasionFromPresent,
+  willingnessFor,
+  willingnessActing,
+  willingnessSnapshot,
+  withWillingnessTarget,
+  type WillingnessOccasion,
+  type WillingnessVerdict,
+} from "@/core/game/willingness";
+import { loadScene } from "@/lib/game-scene";
+import { splitBags } from "@/core/game/trade-bag";
+import { buildWardrobeView, mergeWardrobeOwned } from "@/core/game/wardrobe";
+import {
+  ATTIRE_INSERTABLE_MAX,
+  ATTIRE_STATE_LABEL,
+  ATTIRE_SLOT_IDS,
+  ATTIRE_SLOTS,
+  ATTIRE_LOOK_ONLY_MSG,
+  ATTIRE_PERMISSION_LABEL,
+  INSERT_WHERE_LABEL,
+  attireContextLine,
+  attireExposureOf,
+  attireOfSheetGendered,
+  attirePermissionFor,
+  attireSpoil,
+  buildAttireRefusalPrompt,
+  buildAttireReactionPrompt,
+  buildAttireSettlePrompt,
+  stockAttireSettlement,
+  WARDROBE_LIBRARY,
+  WARDROBE_KIND_LABEL,
+  canTouchInsertables,
+  canTouchSlot,
+  gagBlocksChat,
+  gagOf,
+  genderOfSheet,
+  insertItem,
+  parseAttireReaction,
+  slotLabel,
+  pulloutItem,
+  removeSlot,
+  setSlotState,
+  stockAttireReaction,
+  wearItem,
+  type AttireInsertable,
+  type AttireReaction,
+  type AttireSlot,
+  type AttireStateV,
+} from "@/core/game/attire";
+
+export const dynamic = "force-dynamic";
+
+type AnyRec = Record<string, any>;
+
+const VALID_SLOTS = new Set<string>(ATTIRE_SLOT_IDS);
+const VALID_STATES = new Set<string>(["worn", "loose", "half", "off"]);
+const VALID_WHERE = new Set<string>(["rear", "front", "mouth"]);
+
+function loadSession(sessionId: string) {
+  return prisma.gameSession.findUnique({
+    where: { id: sessionId },
+    select: {
+      id: true,
+      currentRound: true,
+      extensions: true,
+      saga: { select: { id: true, characterSheets: true, playAsName: true, relations: true, sourceSnapshot: true } },
+    },
+  });
+}
+
+/** 最近一轮 GameState 的物品（背包） */
+async function latestItems(sessionId: string): Promise<AnyRec[]> {
+  const gs = await prisma.gameState.findFirst({
+    where: { sessionId },
+    orderBy: { round: "desc" },
+    select: { items: true },
+  });
+  const items = (gs?.items as unknown) ?? [];
+  return Array.isArray(items) ? (items as AnyRec[]) : [];
+}
+
+async function permissionFor(session: NonNullable<Awaited<ReturnType<typeof loadSession>>>, me: string, target: string, sheets: AnyRec, restrained: boolean) {
+  const ext = parseExtensions(session.extensions);
+  const isSelf = target === me;
+  const link = findLink(ext.links, me, target);
+  const rows = playerRelationships({ playerName: me, links: ext.links, events: ext.npcEvents });
+  const row = rows.find((r) => r.name === target);
+  const perm = attirePermissionFor({
+    isSelf,
+    restrained,
+    bondKind: link?.bond ?? null,
+    stage: row?.stage ?? null,
+    score: row?.score ?? 0,
+  });
+  return { perm, ext, link, row, isSelf };
+}
+
+/** v3.59.0：此刻的场合——靠场景层的在场名单推（拿不到就按「不辨场合」，绝不误判成独处） */
+async function occasionFor(sessionId: string, me: string, target: string): Promise<WillingnessOccasion> {
+  try {
+    const { scene } = await loadScene(sessionId);
+    return occasionFromPresent((scene?.present || []) as string[], me, target);
+  } catch {
+    return "unknown";
+  }
+}
+
+/** v3.59.1：世界快照里的人物（按名取）——补人物卡的来历、以及「她与玩家」的关系栏原话 */
+function snapshotPeople(raw: unknown): Record<string, AnyRec> {
+  try {
+    const snap = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const chars = (snap as AnyRec)?.characters;
+    if (!Array.isArray(chars)) return {};
+    const out: Record<string, AnyRec> = {};
+    for (const c of chars) if (c && typeof c === "object" && (c as AnyRec).name) out[String((c as AnyRec).name)] = c as AnyRec;
+    return out;
+  } catch { return {}; }
+}
+
+/** v3.59.0：她的意愿 = 情分（名分 / 阶段 / 累计分） × 本性（声望簿，没回执的从人物卡初判） × 场合
+ *  v3.59.1：情分改由 resolveTies 收拢——人物卡写明的名分（护卫 / 挚友 / 夫妻…）、没有 link 但真有过往的来往折算、聊出来的好感都算数，不再一律当「未识」。 */
+function willingnessOf(input: {
+  isSelf: boolean;
+  restrained: boolean;
+  ties: ResolvedTies;
+  ext: AnyRec;
+  sheets: AnyRec;
+  target: string;
+  occasion: WillingnessOccasion;
+}): WillingnessVerdict {
+  let tendency: ReturnType<typeof tendencyOfEntry> | undefined;
+  try {
+    const book = seedTendencyBook(normalizeReputeBook(input.ext?.repute), input.sheets);
+    tendency = tendencyOfEntry(reputeOf(book, input.target));
+  } catch { /* 本性拿不到就按中性算，不拖垮操作 */ }
+  return willingnessFor({
+    isSelf: input.isSelf,
+    restrained: input.restrained,
+    bondKind: input.ties.bondKind,
+    stage: input.ties.stage,
+    score: input.ties.score,
+    affinity: input.ties.affinity,
+    tendency,
+    occasion: input.occasion,
+  });
+}
+
+/** 身上已捆着（绳缚 / 枷 / 镣铐等）—— 与 body 传来的 restrained 一起算「被制住」 */
+function boundByRestraints(attire: AnyRec | undefined | null): boolean {
+  return Array.isArray(attire?.restraints) && attire.restraints.length > 0;
+}
+
+// v3.59.1：关系口径改由 resolveTies / RELATION_LABEL 统一给出（含护卫 / 挚友 / 主仆），不再在路由里另抄一份映射
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const sessionId = (url.searchParams.get("sessionId") || "").trim();
+  const target = (url.searchParams.get("with") || "").trim();
+  if (!sessionId || !target) return NextResponse.json({ ok: false, error: "缺少 sessionId 或 with" }, { status: 400 });
+  const session = await loadSession(sessionId);
+  if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
+  const me = ((session.saga?.playAsName || "主角") as string).trim();
+  const sheets = (session.saga?.characterSheets || {}) as AnyRec;
+  const targetSheet = sheets[target] as AnyRec | undefined;
+  if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
+
+  const attire = attireOfSheetGendered(targetSheet);
+  const gender = genderOfSheet(targetSheet);
+  const { perm, ext: extGet, link: linkGet, row: rowGet } = await permissionFor(session, me, target, sheets, false);
+  // v3.59.0 · 意愿层次：她此刻肯不肯（抗拒 / 半推半就 / 主动）——不再只有一个「只能看」的硬锁
+  const occasionGet = await occasionFor(sessionId, me, target);
+  const snapPeopleGet = snapshotPeople(session.saga?.sourceSnapshot);
+  const tiesGet = resolveTies({
+    me, target,
+    link: linkGet as AnyRec | null | undefined,
+    row: rowGet as AnyRec | undefined,
+    events: (extGet as AnyRec).npcEvents as never,
+    targetSheet: targetSheet as AnyRec,
+    targetSnapshot: snapPeopleGet[target] || null,
+    sagaRelations: ((session.saga as AnyRec)?.relations || null) as AnyRec | null,
+  });
+  const willGet = willingnessOf({
+    isSelf: target === me,
+    restrained: boundByRestraints(attire as AnyRec),
+    ties: tiesGet,
+    ext: extGet as AnyRec,
+    sheets,
+    target,
+    occasion: occasionGet,
+  });
+  const effectivePermGet = effectiveAttirePermission(perm, willGet);
+  const gag = gagOf(attire);
+  const items = await latestItems(sessionId);
+  // 可穿上身的背包物品（衣物/装备/武器，未隐藏的）
+  const wearable = items
+    .filter((it) => it && !it.hidden && ["clothing", "weapon", "equipment", "armor", "accessory"].includes(String(it.category || "")))
+    .map((it) => ({ name: String(it.name || ""), category: String(it.category || ""), quantity: Number(it.quantity) || 1 }));
+
+  // v3.48.0 · 衣橱 · 藏衣阁：自带 ∪ 行囊里对得上衣橱库的 ∪ 此刻身上穿着/脱下的；没得手的压暗标「未得」
+  let collection: ReturnType<typeof buildWardrobeView> | null = null;
+  try {
+    const { mine } = splitBags(items as never[], [me, "主角", "我", "自己"], "");
+    const meSheet = sheets[me] as AnyRec | undefined;
+    const ownedRaw = Array.isArray(meSheet?.wardrobeOwned) ? (meSheet!.wardrobeOwned as unknown[]).map((x) => String(x || "")) : [];
+    // v3.48.0 补录：老档没有 wardrobeOwned——把自己此刻穿着/脱下的、以及经历里「自己穿过的」衣裳都并进收藏（只增不减）
+    const backfill: string[] = [];
+    try {
+      const ownSheet = sheets[me] as AnyRec | undefined;
+      if (ownSheet) {
+        const myAttire = attireOfSheetGendered(ownSheet);
+        for (const sid of ATTIRE_SLOT_IDS) {
+          const w = (myAttire.worn as AnyRec)[sid];
+          if (w && w.state !== "off" && w.name) backfill.push(String(w.name));
+          if (myAttire.off[sid]) backfill.push(String(myAttire.off[sid]));
+        }
+      }
+      const extAll = parseExtensions(session.extensions);
+      for (const ev of (extAll.npcEvents || []) as AnyRec[]) {
+        const line = String((ev && (ev as AnyRec).line) || "");
+        if (!me || !line.includes(me)) continue;
+        for (const m of line.matchAll(/「([^」]{1,24})」/g)) backfill.push(m[1]);
+      }
+    } catch { /* 补录失败不阻断衣橱 */ }
+    const ownedMerged = mergeWardrobeOwned(ownedRaw, backfill);
+    if (ownedMerged.length !== ownedRaw.length && meSheet && session.saga?.id) {
+      try {
+        const nextSheets = { ...sheets, [me]: { ...meSheet, wardrobeOwned: ownedMerged } };
+        await prisma.gameSaga.update({ where: { id: session.saga.id }, data: { characterSheets: nextSheets as any } });
+      } catch (e: any) {
+        console.error("[attire] wardrobe backfill write failed:", e?.message || e);
+      }
+    }
+    collection = buildWardrobeView({
+      bag: (mine as Array<{ name?: string; source?: string; quantity?: number }>).map((b) => ({ name: String(b.name || ""), source: typeof b.source === "string" ? b.source : undefined, quantity: Number(b.quantity) || 1 })),
+      attire,
+      ownedNames: ownedMerged,
+    });
+  } catch (e: any) {
+    console.error("[attire] wardrobe view failed:", e?.message || e);
+  }
+
+  return NextResponse.json({
+    ok: true,
+    me,
+    round: session.currentRound || 0,
+    target: {
+      name: target,
+      gender,
+      attire,
+      context: attireContextLine(target, attire),
+    },
+    permission: perm,
+    permissionLabel: ATTIRE_PERMISSION_LABEL[perm],
+    lookOnly: perm === "look" && target !== me,
+    effectivePermission: effectivePermGet,
+    willingness: willingnessSnapshot(willGet),
+    gag: { level: gag, talk: GAG_TALK_NOTE_SAFE(gag), chatBlocked: gagBlocksChat(gag) },
+    wearable,
+    wardrobe: WARDROBE_LIBRARY,
+    wardrobeKinds: WARDROBE_KIND_LABEL,
+    exposure: attireExposureOf(attire),
+    collection,
+  });
+}
+
+function GAG_TALK_NOTE_SAFE(level: string): string {
+  // 避免 UI 侧再引一份映射；直接同步 attire.ts 的档位文案
+  const notes: Record<string, string> = {
+    none: "",
+    soft: "嘴里塞着布团，说不出整话——只能发出含混的呜咽，点头或摇头；传音也会变成闷响。",
+    hard: "嘴被物件堵死，完全说不了话；传音灵力凝不成音节，无法发出。",
+    sealed: "喉间被符法镇住，彻底失声；传音信道被物理切断，任何人都联络不上此人。",
+  };
+  return notes[level] || "";
+}
+
+export async function POST(req: Request) {
+  const body = await req.json().catch(() => null);
+  const sessionId = String(body?.sessionId || "").trim();
+  const target = String(body?.with || body?.target || "").trim();
+  const action = String(body?.action || "").trim();
+  const restrained = body?.restrained === true;
+  if (!sessionId || !target || !action) return NextResponse.json({ ok: false, error: "缺少 sessionId / with / action" }, { status: 400 });
+
+  const session = await loadSession(sessionId);
+  if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
+  const me = ((session.saga?.playAsName || "主角") as string).trim();
+  const sheets = { ...((session.saga?.characterSheets || {}) as AnyRec) };
+  const targetSheet = sheets[target] as AnyRec | undefined;
+  if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
+
+  const isSelf = target === me;
+  const attire = attireOfSheetGendered(targetSheet);
+  const roundNum = session.currentRound || 0;
+  // v3.59.0：被制住不再只看 body.restrained——身上真捆着（绳缚/枷等）也算
+  const isBound = restrained || boundByRestraints(attire as AnyRec);
+  const { perm, ext: extLatest, link: linkLatest, row: rowLatest } = await permissionFor(session, me, target, sheets, isBound);
+  // v3.59.0 · 意愿层次：她此刻肯不肯（情分 × 本性 × 场合）；被制住是「拦不住」，不是「肯了」
+  const occasion = await occasionFor(sessionId, me, target);
+  // v3.59.1：先把「你与她的关系」收拢（名分 / 来往 / 好感），再把「她该知道的事」备好喂给提示词
+  const snapPeople = snapshotPeople(session.saga?.sourceSnapshot);
+  const sagaRel = ((session.saga as AnyRec)?.relations || null) as AnyRec | null;
+  const ties = resolveTies({
+    me, target,
+    link: linkLatest as AnyRec | null | undefined,
+    row: rowLatest as AnyRec | undefined,
+    events: (extLatest as AnyRec).npcEvents as never,
+    targetSheet: targetSheet as AnyRec,
+    targetSnapshot: snapPeople[target] || null,
+    sagaRelations: sagaRel,
+  });
+  const knowledge = target === me ? null : buildNpcKnowledge({
+    me, target,
+    meSheet: sheets[me] as AnyRec | undefined,
+    targetSheet: targetSheet as AnyRec,
+    meSnapshot: snapPeople[me] || null,
+    targetSnapshot: snapPeople[target] || null,
+    ties,
+    events: (extLatest as AnyRec).npcEvents as never,
+  });
+  const knowledgeFields = knowledge
+    ? { personaLine: knowledge.personaLine, playerLine: knowledge.playerLine, relationNote: knowledge.relationNote, historyLine: knowledge.historyLine, stranger: knowledge.stranger }
+    : {};
+  const will = willingnessOf({
+    isSelf,
+    restrained: isBound,
+    ties,
+    ext: extLatest as AnyRec,
+    sheets,
+    target,
+    occasion,
+  });
+  const effPerm = effectiveAttirePermission(perm, will);
+  const willLine = withWillingnessTarget(will, target);
+  const actingLine = isSelf ? "" : willingnessActing(will.level, target);
+  const bondLabelPost = ties.label;
+  let next = attire;
+  let changeLine = "";
+  let speechNote = "";
+  const slotArg = String(body?.slot || "") || undefined;
+
+  /** 她不肯（或还没肯到那一步）：给一句她自己的回绝，不落任何改动、不记事件 */
+  const refuse = async (attemptLine: string, note: string): Promise<NextResponse> => {
+    let reaction: AttireReaction | null = null;
+    try {
+      const pr = buildAttireRefusalPrompt({
+        me, target, bondLabel: bondLabelPost, willingnessLine: willLine,
+        attemptLine, attireLine: attireContextLine(target, attire), round: roundNum,
+        ...knowledgeFields,
+      });
+      const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 220, json: true }).catch((e) => {
+        console.error("[attire/refuse] completeText failed:", e?.message || e);
+        return "";
+      });
+      reaction = parseAttireReaction(raw);
+    } catch (e: any) { console.error("[attire/refuse] threw:", e?.message || e); }
+    if (!reaction) reaction = stockAttireReaction("look", target, attemptLine, will.level, !!knowledgeFields.stranger);
+    return NextResponse.json({
+      ok: true,
+      refused: true,
+      refusedBy: will.level,
+      note,
+      help: ATTIRE_LOOK_ONLY_MSG,
+      change: "",
+      reaction,
+      willingness: willingnessSnapshot(will),
+    });
+  };
+
+  // 意愿门槛（v3.59.0）：按「有效权限」放行——effPerm 已把她的意愿算进去。
+  // full 都可动；adjust 只到日常衣物（外/上/下/袜/鞋/饰/手持），贴身与体内还不行；look 什么都不能动。
+  // 不肯或还没肯到那一步：不是冷冰冰的 403，而是她当面回绝（refuse），改动不发生。
+  const slotGuard = (slot: string): { attempt: string; note: string } | null => {
+    if (effPerm === "full") return null;
+    if (canTouchSlot(effPerm, slot as AttireSlot)) return null;
+    const attempt = `${me}伸手想动${target}身上的${slotLabel(slot)}`;
+    if (effPerm === "look") {
+      return { attempt, note: `${target}此刻不肯——${will.reason}。先处好情分，或另想办法制住她。` };
+    }
+    return { attempt, note: `${target}只肯让你理到外衣这一档——${slotLabel(slot)}还碰不得（${will.reason}）。` };
+  };
+
+  switch (action) {
+    case "settle": {
+      // v3.47.0：把这一批改动（脱光再结算 / 只脱内裤就结算）交给 LLM 做一次综合结算。
+      // 主角自己也一样要结算——按自己的人设给心声与身体反应（会害羞、会觉得不知廉耻……）。
+      const rawChanges = Array.isArray(body?.changes) ? (body.changes as unknown[]) : [];
+      const changes = rawChanges.map((c) => String(c || "").trim().slice(0, 120)).filter(Boolean).slice(0, 20);
+      if (!changes.length) return NextResponse.json({ ok: false, error: "还没有改动可以结算——先穿或脱点什么，再点结算。" }, { status: 400 });
+      const freshAtt = attireOfSheetGendered(sheets[target]);
+      const expo = attireExposureOf(freshAtt);
+      const bondLabel = bondLabelPost;
+      let tendencyLine = "";
+      try {
+        if (isSelf) {
+          const rb = normalizeReputeBook((extLatest as AnyRec)?.repute);
+          const entry = reputeOf(rb, me);
+          tendencyLine = reputeLine(entry, { isFemale: (n) => n === me ? genderOfSheet(targetSheet) === "female" : false });
+        }
+      } catch { /* ignore */ }
+      const personaParts = [targetSheet.title ? `称号：${String(targetSheet.title)}` : "", targetSheet.role ? `身份：${String(targetSheet.role)}` : "", targetSheet.background ? String(targetSheet.background) : "", targetSheet.personality ? `性子：${typeof targetSheet.personality === "string" ? targetSheet.personality : JSON.stringify(targetSheet.personality)}` : ""].filter(Boolean);
+      let settlement: AttireReaction | null = null;
+      try {
+        const pr = buildAttireSettlePrompt({
+          me, target, isSelf, bondLabel,
+          changes,
+          attireLine: attireContextLine(target, freshAtt),
+          round: roundNum,
+          persona: personaParts.join("；").slice(0, 500),
+          ...(tendencyLine ? { tendencyLine } : {}),
+          ...(isSelf ? {} : { willingnessLine: willLine, actingLine, stranger: knowledgeFields.stranger }),
+          ...(isSelf ? {} : { playerLine: knowledgeFields.playerLine, relationNote: knowledgeFields.relationNote, historyLine: knowledgeFields.historyLine }),
+        });
+        const rawSettle = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 360, json: true }).catch((e) => { console.error("[attire/settle] completeText failed:", e?.message || e); return ""; });
+        settlement = parseAttireReaction(rawSettle);
+      } catch (e: any) { console.error("[attire/settle] threw:", e?.message || e); }
+      if (!settlement) {
+        settlement = stockAttireSettlement({ me, target, isSelf, changes, naked: expo.naked, perm: effPerm });
+      }
+      // 记事件：自结算也记（只自己知道），让他人/正文记得这一场
+      try {
+        const sess2 = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true, currentRound: true } });
+        if (sess2) {
+          const extPatch: Partial<GameExtensions> = {};
+          extPatch.npcEvents = appendEvent((parseExt(sess2.extensions)).npcEvents as any, {
+            line: isSelf ? `${me}${changes.join("；")}。` : `${me}对${target}${changes.join("；")}。`,
+            kind: "meet",
+            who: isSelf ? [me] : [me, target],
+            knownBy: isSelf ? [me] : [me, target],
+            round: sess2.currentRound || 0,
+            weight: "notable",
+          });
+          await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(sess2.extensions, extPatch) as any } });
+        }
+      } catch { /* 记事件失败不阻断结算 */ }
+      return NextResponse.json({
+        ok: true,
+        settlement: { reaction: settlement, changes, exposed: expo, at: Date.now() },
+        reaction: settlement,
+        willingness: willingnessSnapshot(will),
+      });
+    }
+    case "wear": {
+      const slot = String(body?.slot || "") as AttireSlot;
+      const name = String(body?.name || "").trim();
+      if (!ATTIRE_SLOT_IDS.includes(slot)) return NextResponse.json({ ok: false, error: "未知槽位" }, { status: 400 });
+      const g = slotGuard(slot);
+      if (g) return refuse(g.attempt, g.note);
+      next = wearItem(attire, slot, name || DEFAULT_HINT[slot] || slotLabel(slot));
+      changeLine = `${isSelf ? "" : "为对方"}穿上了${slotLabel(slot)}「${next.worn[slot]?.name}」`;
+      break;
+    }
+    case "state": {
+      const slot = String(body?.slot || "") as AttireSlot;
+      const state = String(body?.state || "") as AttireStateV;
+      if (!VALID_SLOTS.has(slot)) return NextResponse.json({ ok: false, error: "未知槽位" }, { status: 400 });
+      if (!VALID_STATES.has(state)) return NextResponse.json({ ok: false, error: "未知状态" }, { status: 400 });
+      const g = slotGuard(slot);
+      if (g) return refuse(g.attempt, g.note);
+      if (!next.worn[slot]) return NextResponse.json({ ok: false, error: `该槽位没有穿着的衣物。` }, { status: 400 });
+      next = setSlotState(next, slot, state);
+      if (state === "off") {
+        changeLine = `脱下了${slotLabel(slot)}「${next.off[slot] || ""}」`;
+      } else {
+        changeLine = `将${slotLabel(slot)}${ATTIRE_STATE_LABEL[state]}`;
+      }
+      break;
+    }
+    case "remove": {
+      const slot = String(body?.slot || "") as AttireSlot;
+      if (!ATTIRE_SLOT_IDS.includes(slot)) return NextResponse.json({ ok: false, error: "未知槽位" }, { status: 400 });
+      const g = slotGuard(slot);
+      if (g) return refuse(g.attempt, g.note);
+      if (!next.worn[slot]) return NextResponse.json({ ok: false, error: `该槽位没有穿着的衣物。` }, { status: 400 });
+      const removedName = next.worn[slot]?.name || "";
+      next = removeSlot(next, slot);
+      changeLine = `脱下了${slotLabel(slot)}「${removedName}」`;
+      break;
+    }
+    case "insert": {
+      const name = String(body?.name || "").trim();
+      const whereRaw = String(body?.where || "");
+      if (!VALID_WHERE.has(whereRaw)) return NextResponse.json({ ok: false, error: "未知部位" }, { status: 400 });
+      if (!name) return NextResponse.json({ ok: false, error: "缺少物品名" }, { status: 400 });
+      if (!isSelf && !canTouchInsertables(effPerm)) {
+        return refuse(
+          `${me}伸手想把「${name}」塞进${target}的${INSERT_WHERE_LABEL[whereRaw as AttireInsertable["where"]]}`,
+          `${target}还不肯让你碰到那一处——${will.reason}。`,
+        );
+      }
+      next = insertItem(attire, name, whereRaw as AttireInsertable["where"]);
+      if (next.insertables.length > ATTIRE_INSERTABLE_MAX) {
+        return NextResponse.json({ ok: false, error: `体内物品最多 ${ATTIRE_INSERTABLE_MAX} 件。` }, { status: 400 });
+      }
+      changeLine = `将「${name}」塞入${INSERT_WHERE_LABEL[whereRaw as AttireInsertable["where"]]}`;
+      if (whereRaw === "mouth") speechNote = GAG_TALK_NOTE_SAFE(gagOf(next)) || GAG_TALK_NOTE_SAFE("soft");
+      break;
+    }
+    case "pullout": {
+      const whereRaw = String(body?.where || "");
+      const name = String(body?.name || "").trim();
+      if (!whereRaw && !name) return NextResponse.json({ ok: false, error: "缺少 where 或 name" }, { status: 400 });
+      if (!isSelf && !canTouchInsertables(effPerm)) {
+        return refuse(`${me}伸手想从${target}体内取出东西`, `${target}还不肯让你碰到那一处——${will.reason}。`);
+      }
+      const before = next.insertables.length;
+      next = pulloutItem(next, VALID_WHERE.has(whereRaw) ? (whereRaw as AttireInsertable["where"]) : undefined, name || undefined);
+      if (next.insertables.length === before) return NextResponse.json({ ok: false, error: "没有找到对应的体内物品。" }, { status: 400 });
+      const pulled = attire.insertables.find((i) => (!whereRaw || i.where === whereRaw) && (!name || i.name === name));
+      changeLine = `取出了${pulled ? INSERT_WHERE_LABEL[pulled.where] + "的" : ""}「${pulled?.name || name || "体内物品"}」`;
+      break;
+    }
+    default:
+      return NextResponse.json({ ok: false, error: "没有这种操作" }, { status: 400 });
+  }
+
+  // 落库：更新人物卡 attire
+  sheets[target] = { ...targetSheet, attire: next, updatedAt: new Date().toISOString() };
+  // v3.48.0：衣橱收藏 —— 你穿过的、给别人换上的，都留在藏衣阁里（换下来不会变回「未得」）
+  try {
+    const add: string[] = [];
+    const named = String(body?.name || "").trim();
+    if (action === "wear" && named) add.push(named);
+    if (isSelf) {
+      // 动作前与动作后的自己都算：直接换甲会把旧甲从 worn 顶掉，不快照就丢了
+      for (const snap of [attire, next]) {
+        const wornSnap = snap.worn as AnyRec;
+        for (const sid of ATTIRE_SLOT_IDS) {
+          const w = wornSnap[sid];
+          if (w && w.state !== "off" && w.name) add.push(String(w.name));
+          if (snap.off[sid]) add.push(String(snap.off[sid]));
+        }
+      }
+    }
+    const ownerBefore = (sheets[me] as AnyRec | undefined) || {};
+    const prevList = Array.isArray(ownerBefore.wardrobeOwned) ? (ownerBefore.wardrobeOwned as unknown[]) : [];
+    const mergedList = mergeWardrobeOwned(prevList, add);
+    if (mergedList.length !== prevList.length) sheets[me] = { ...ownerBefore, wardrobeOwned: mergedList };
+  } catch { /* 收藏名单不阻断穿脱本身 */ }
+  await prisma.gameSaga.update({ where: { id: session.saga?.id }, data: { characterSheets: sheets as any } });
+
+  // 对他人的改动记成事件；扒下来的衣物进我的背包
+  if (target !== me) {
+    const sess = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true, currentRound: true } });
+    if (sess) {
+      const ext: Partial<GameExtensions> = {};
+      ext.npcEvents = appendEvent((parseExt(sess.extensions)).npcEvents as any, {
+        line: `${me}对${target}${changeLine}。`,
+        kind: "meet",
+        who: [me, target],
+        knownBy: [me, target],
+        round: sess.currentRound || 0,
+        weight: "notable",
+      });
+      await prisma.gameSession.update({
+        where: { id: sessionId },
+        data: { extensions: mergeExtensions(sess.extensions, ext) as any },
+      });
+      // 扒下的衣物 → 背包：「扒下来就是我们的获取了」
+      const removedSlot = String(body?.slot || "");
+      const removedName = String(body?.removedName || (attire.worn as AnyRec)[removedSlot]?.name || "");
+      if (action === "remove" && removedName) {
+        const gs = await prisma.gameState.findFirst({
+          where: { sessionId },
+          orderBy: { round: "desc" },
+          select: { id: true, items: true },
+        });
+        if (gs) {
+          const items = ((gs.items as unknown) ?? []) as AnyRec[];
+          items.push(attireSpoil(removedName, me, target, sess.currentRound || 0));
+          await prisma.gameState.update({ where: { id: gs.id }, data: { items: items as any } });
+        }
+      }
+    }
+  }
+
+  const fresh = await loadSession(sessionId);
+  const freshSheets = (((fresh?.saga?.characterSheets || sheets) as AnyRec)[target]) as AnyRec | undefined;
+  const freshAttire = attireOfSheetGendered(freshSheets);
+  const freshGag = gagOf(freshAttire);
+
+  // v3.45.0 v2：对他人衣装的每一笔改动，都让对方真实回应（LLM推演）——不能无反馈
+  let reaction: AttireReaction | null = null;
+  if (target !== me) {
+    const bondLabel = bondLabelPost;
+    try {
+      const pr = buildAttireReactionPrompt({
+        me, target, bondLabel, perm: effPerm,
+        changeLine: `${me}对${target}${changeLine}`,
+        action, ...(slotArg ? { slot: slotArg } : {}),
+        attireLine: attireContextLine(target, next),
+        round: roundNum,
+        willingnessLine: willLine,
+        actingLine,
+        ...knowledgeFields,
+      });
+      const rawReaction = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 220, json: true }).catch((e) => { console.error("[attire/reaction] completeText failed:", e?.message || e); return ""; });
+      reaction = parseAttireReaction(rawReaction);
+      if (!reaction && rawReaction) console.error("[attire/reaction] parse failed, raw head:", rawReaction.slice(0, 160));
+    } catch (e: any) { console.error("[attire/reaction] threw:", e?.message || e); /* 反应生成失败时用保底 */ }
+    if (!reaction) {
+      reaction = stockAttireReaction(effPerm, target, changeLine, will.level, !!knowledgeFields.stranger);
+    }
+  }
+
+  return NextResponse.json({
+    ok: true,
+    change: changeLine,
+    target: { name: target, attire: freshAttire },
+    gag: { level: freshGag, talk: GAG_TALK_NOTE_SAFE(freshGag), chatBlocked: gagBlocksChat(freshGag) },
+    ...(speechNote ? { speechNote } : {}),
+    ...(reaction ? { reaction: reaction } : {}),
+    willingness: willingnessSnapshot(will),
+  });
+}
+
+const DEFAULT_HINT: Record<string, string> = {
+  armor: "玄铁软甲",
+  outer: "素色外袍",
+  top: "月白束袖上衣",
+  bottom: "同色下裙",
+  intimate: "素布里衣",
+  underwear: "素白亵裤",
+  hosiery: "白绫袜",
+  shoes: "绣鞋",
+  accessory: "配饰",
+  held: "手持物",
+};
+
+function parseExt(raw: unknown): { npcEvents: unknown[] } {
+  try {
+    const obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return { npcEvents: (obj as any)?.npcEvents || [] };
+  } catch {
+    return { npcEvents: [] };
+  }
+}

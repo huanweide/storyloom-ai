@@ -369,6 +369,10 @@ model ConsistencyFact {
   value      String // 事实值
   source     String @default("") // 来源（章节标题 / 角色卡 / 世界书）
   confidence Float  @default(1.0)
+  // W3 · Runtime State 有效期三元组（InkOS state-reducer 语义）：从第几章起有效、到第几章为止（null=至今）、来源章
+  validFromChapter  Int  @default(0)
+  validUntilChapter Int?
+  sourceChapter     Int  @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1046,4 +1050,137 @@ model PublishLog {
 
   @@index([taskId])
   @@index([createdAt])
+}
+
+// ─── W7 · 游戏尾账 Outbox（幂等补账）──────────────────────────
+// 一轮里可以晚点再做的补账项（语义抽取 / relay 改写 / 目击者 / 家谱 / 词条 / 旁白同步…）
+// 以 (sagaId, round, kind) 唯一：同一轮同一种补账重复入队只保留一条；done 的不再重做。
+model GameOutbox {
+  id        String   @id @default(cuid())
+  sagaId    String
+  sessionId String
+  round     Int
+  kind      String // semantic | relay | npc-witness | family | lorebook | narrative-sync | avatar ...
+  payload   Json     @default(dbgenerated("'{}'"))
+  status    String   @default("pending") // pending | done | failed
+  attempts  Int      @default(0)
+  lastError String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sagaId, round, kind])
+  @@index([status])
+  @@index([sagaId, round])
+}
+
+// ─── W3 · Runtime State 快照（每章/每轮一份，不可变，可回溯）────────────
+// snapshot 形状：{ runtime: RuntimeStateSnapshot, commitmentHookIds: Record<string,string> }（见 runtime-state-store.ts）
+model RuntimeStateSnapshot {
+  id        String   @id @default(cuid())
+  projectId String? // 从零新建的游戏本没有小说项目（null）；不强制归属项目
+  sagaId    String?
+  chapter   Int
+  snapshot  Json     @default(dbgenerated("'{}'"))
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+  @@index([sagaId, chapter])
+}
+
+// ─── W10 · 回合遥测（一回合五个数字：首字延迟 / 尾账时长 / prompt tokens / completion tokens / outbox 延迟）──
+model TurnMetric {
+  id               String   @id @default(cuid())
+  traceId          String   @unique
+  projectId        String?
+  sagaId           String?
+  sessionId        String?
+  round            Int
+  firstTokenMs     Int?
+  tailMs           Int?
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  outboxLagMs      Int?
+  createdAt        DateTime @default(now())
+
+  @@index([sagaId, round])
+  @@index([sessionId])
+  @@index([createdAt])
+}
+
+// ─── W6 · 小说章节流水线五份记录（一章一行：intent / contextTrace / observation / revision / settledDelta）──
+model ChapterPipelineRecord {
+  id           String   @id @default(cuid())
+  projectId    String
+  nodeId       String?
+  chapter      Int
+  traceId      String?
+  intent       Json?
+  contextTrace Json?
+  observation  Json?
+  revision     Json?
+  settledDelta Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([projectId, chapter])
+  @@index([projectId])
+  @@index([nodeId])
+}
+
+// W10b 玩家行为遥测（2026-12-19）：系统性能之外，记录玩家这一轮「怎么选的、选了什么类型、结果如何」。
+// 不记玩家原文（只记长度与类型）——行为统计够用，私事不外泄。
+model PlayerActionLog {
+  id              String   @id @default(cuid())
+  projectId       String?
+  sagaId          String?
+  sessionId       String
+  round           Int
+  actionType      String
+  selectedOption  Int?
+  isCustom        Boolean  @default(false)
+  isPass          Boolean  @default(false)
+  inputLength     Int      @default(0)
+  light           Boolean  @default(false)
+  outcome         String?
+  relationChanges Int      @default(0)
+  optionsCount    Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  @@index([sagaId])
+  @@index([sessionId])
+  @@index([createdAt])
+}
+
+// W11 世界图快照（2026-12-19 · 借鉴 InkOS Play 的时态图）：一回合一图，由权威事实确定性重建。
+// entities / edges(带有效期) / slots / events 全在 graph JSON 里；投影（我面对的/我握有的/状态）读时现算。
+model GameWorldGraph {
+  id        String   @id @default(cuid())
+  sagaId    String
+  sessionId String
+  round     Int
+  graph     Json     @default(dbgenerated("'{}'"))
+  createdAt DateTime @default(now())
+
+  @@unique([sessionId, round])
+  @@index([sagaId])
+}
+
+// W14 剧情推演（2026-12-19 · 借鉴 InkOS forecast）：非正史的候选未来，只存这张表，不改正典。
+// payload 是完整的 NarrativeForecastData（分支/节拍/风险/不确定性/意图理由）；
+// status: active | stale（正典指纹变了就过期，读时自动标记）。
+model NarrativeForecast {
+  id                 String   @id @default(cuid())
+  forecastId         String   @unique
+  projectId          String
+  nodeId             String?
+  baseChapter        Int      @default(0)
+  horizon            Int      @default(5)
+  divergence         String
+  contextFingerprint String
+  status             String   @default("active")
+  payload            Json     @default(dbgenerated("'{}'"))
+  createdAt          DateTime @default(now())
+
+  @@index([projectId])
+  @@index([nodeId])
 }

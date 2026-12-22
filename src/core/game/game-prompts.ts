@@ -11,6 +11,7 @@
 import type { GameSessionContext, GameActionInput } from "./types";
 import { ACTION_LABELS } from "./types";
 import { buildCausalityContext } from "./causality-ledger";
+import { buildPlayerFreedomGuide } from "./player-actions";
 import { buildDeclaredFactsContext } from "./declare-fact";
 import { buildGoalsContext } from "./goals";
 import { resolveAttempt, type AttemptResult } from "./attempt";
@@ -203,16 +204,16 @@ export function buildPersonaContract(p: PersonaInfo): string {
 ▶ AI 扮演：世界环境、旁白叙事，以及**除 ${p.name} 外的一切角色**（${othersLine}）。
 
 铁律：
-1. 玩家的每一次输入都是给 ${p.name} 的 **作者指令**——作者希望这一轮发生什么；正文要把这条指令演出来一次，但不保证成功，也不在后续重复。
-2. 不得替 ${p.name} 自由行动、说话或做决定；${p.name} 只能做玩家输入过的事，或按其既定性格做出最小合理延伸。
-3. 你写 ${p.name} 时，把作者指令的内容在本轮正文落地一次；后续只依据已经写出的正文推进，不要重演上一轮的指令。
+1. 玩家的每一次输入都是给 ${p.name} 的 **作者指令**——是作者希望这一轮去尝试的意图与推演建议，不是已经发生的事实，也不是要逐字照搬的台词；正文要把这条指令的意图演成一次尝试（细节可合理补全），但不保证成功，也不在后续重复。
+2. 不得替 ${p.name} 自由行动、说话或做决定；${p.name} 只能朝玩家写下的意图去做（可合理补全细节与衔接），或按其既定性格做出最小合理延伸——不得改掉玩家的对象与意图。
+3. 你写 ${p.name} 时，把作者指令的意图在本轮正文里演成一次尝试；写进正文的只有经过推演的过程与结果，不是把玩家原话当成既定事实照抄。后续只依据已经写出的正文推进，不要重演上一轮的指令。
 4. 其他角色对你（${p.name}）的态度、称呼、记忆，都按「眼前站着的是 ${p.name}」来演。${personRule}
 ═══════════════════════════════════════`.trim();
 }
 
 /** 每轮重申的视角锚（防长上下文漂移，三重契约之②） */
 export function buildPersonaRoundAnchor(name: string): string {
-  return `（本轮视角提醒：玩家继续扮演 ${name}；除 ${name} 外的所有角色由你扮演。玩家输入 = 给 ${name} 的本轮作者指令：在本轮正文里兑现一次，后续不重复。）`;
+  return `（本轮视角提醒：玩家继续扮演 ${name}；除 ${name} 外的所有角色由你扮演。玩家输入 = 给 ${name} 的本轮作者指令：在本轮正文里兑现一次——当成一次尝试来推演，可扩写细节但不得违背意图；提示词不是既定事实、不是要照抄的台词；失败只算这一步没得手，意图仍在；后续不重复。）`;
 }
 
 /** 视角契约·上帝/GM 版：玩家不扮演任何人，输入是导演编排 */
@@ -227,7 +228,7 @@ export function buildDirectorContract(characterNames: string[]): string {
 ▶ AI 扮演：世界本身，以及**全部角色**（${cast}）——每个角色按自己的目的、性格与处境独立行动。
 
 铁律：
-1. 玩家的输入是**导演编排**，不是某个角色的言行：安排谁做什么、发生什么、镜头切到哪，一律视为既成事实，必须演出，不得拒绝、不得改写成别的走向。
+1. 玩家的输入是**导演编排**，不是某个角色的言行：安排谁做什么、发生什么、镜头切到哪，是你必须顺着演出的编排，不得拒绝、不得改写成别的走向；但编排原文只是推演建议，不是要照抄的既定事实——正文要把过程演出来，不能跳过过程直接宣布结果，也不能把玩家原话当事实照抄。
 2. 全知视角：可以写任何角色看到的、想到的、暗中正在做的事，包括他们彼此不知道的秘密；**不设「你」**。
 3. 编排之外的空隙由你按各自性格补足——角色可以误解、抵触、反噬，但不能推翻玩家明确安排的结果。
 4. 暗线真相对玩家公开：你可以让玩家看见伪装背后的实情，也可以故意留白吊着。
@@ -304,7 +305,7 @@ const GAME_SYSTEM_PROMPT = `你是一位资深互动小说大师，正在与用�
    2. 选项二
    3. 选项三
    4. 选项四
-4. 选项要求：3-4 个方向要真的不同，**允许「平缓推进」型选项**（继续修炼／继续赶路／再探一处／找人闲聊／先做准备），也允许风险型与信息型；不要求每个选项都推动主线大跨步。
+4. 选项要求：3-4 个方向要真的不同，**允许「平缓推进」型选项**（继续修炼／继续赶路／再探一处／找人闲聊／先做准备），也允许风险型与信息型；也允许亲密/双修型选项（两人情分到了、时机合适就写，不必回避）；不要求每个选项都推动主线大跨步。
 5. 选项避免：重复历史行动、完全等价的废话选项、偏离主线太远的支线
 6. **实体表（必写，不是可选）**：本轮正文里出现任何**有名有姓（或有固定称呼）的角色 / 地点 / 势力 / 功法 / 生物**，就在选项之后单独一段输出实体表。这一段是"正文里的人名能不能点开、角色卡有没有内容"的**唯一数据来源**——漏了，玩家就点不了他，这一轮写的人等于白写。
    不只列新出现的：**老角色每轮出场每轮都要列**（例如"苏问渠"这一轮说话了，就再列一遍）。
@@ -379,11 +380,33 @@ const GAME_SYSTEM_PROMPT = `你是一位资深互动小说大师，正在与用�
    只说这一轮**发生了什么**（「夜探北门城楼，撞见换防」「替苏问渠挡了一刀」），
    不写评价、不写「接下来要」，也不要在这里剧透还没发生的事。
    它是给故事线时间轴记账用的凭据，正文里不要复述这一行，也不要向玩家解释它。
-17. 若本轮确实写到成年道侣双方自愿完成双修，另写一行 FAMILY|dual|completed|对方名字；
+17. 若本轮确实写到成年双方自愿完成的亲密（双修/床笫之事，不限道侣），另写一行 FAMILY|dual|completed|对方名字（对方是成年女性；不止一位就各写一行）；
    若被拒绝、打断、尚未发生或一方不自愿，写 FAMILY|dual|blocked|对方名字。
-   没有亲密互动就完全不写这行。不要写怀孕、生产或孩子年龄等 FAMILY 结果，那些由系统按时间结算。
-18. 亲密边界高于剧情：任何亲密或性化内容只能发生在明确成年的角色之间；未成年人不得有任何亲密、性化或身体隐私描写。
-   亲密场景一律含蓄留白，不写露骨性行为或身体隐私细节。
+   用了避孕套/避孕药、或只在体外结束，就别写 completed（写 INTIMACY 回执即可）。
+   没有亲密互动就完全不写这行。不要写怀孕、生产或孩子年龄等 FAMILY 结果，那些由系统按日子与概率结算。
+19. **世界变动（可选；涉及所在、持有、人物状态或证据推进时尽量写）**：在选项之后另起一行写段头 ===世界变动===，下一行写 WG| 加一行 JSON，形如：
+WG|{"summary":"这一拍世界变了什么（一句话）","entities":{"upsert":[{"id":"actor:掌柜","kind":"actor","label":"掌柜"}]},"edges":{"upsert":[{"fromId":"actor_player","type":"at","toId":"loc:临江渡酒馆","value":{"role":"placement"}}],"expire":[]},"stateSlots":{"upsert":[]},"evidence":{"transitions":[{"entityId":"evidence:城南旧案","to":"seen"}]}}
+- id 约定：玩家 actor_player；角色 actor:名字；地点 loc:地名；物品 item:名；证据 evidence:名（证据类 kind 可为 evidence / clue / claim / proof_chain）。
+- 边的 value.role 只有两种：placement（from 在哪 to）、holding（from 持有 to）；结束一条边把它的 id 放进 expire（id 形如 edge:at:actor_player->loc:地名、edge:holding:actor_player->item:名）。
+- 位置 / 持有连续性：结束一条位置或持有边时，必须在同一次变动里给出新去向，或给该实体写一条新的 status（如 损毁 / 交出 / 消耗），否则整次变动不会被采用。
+- 证据阶梯只能前进：unknown → hinted → seen → collected → verified → weaponized → exposed → exhausted；to 只能取这些词。
+- 这次变动校验通过才被采用；写错不会影响正文。没有变化就整段省略。
+
+{playerFreedomGuide}
+
+21. **亲密回执（发生了亲密/性事就必写；没发生就整段省略）**：在选项之后另起一行写段头 ===亲密回执===，下一行写 INTIMACY| 加一行 JSON，形如：
+INTIMACY|{"partners":["柳如烟"],"acts":["kiss","foreplay","vaginal"],"positions":["传教士"],"protection":"none","ejaculation":"inside","climax":true,"exposure":"secret","summary":"两人在厢房缠了一场，都很尽兴"}
+- partners：参与者的名字（群交就把所有人都列上，用字符串数组）；acts：至少一个——kiss 亲吻 / foreplay 爱抚前戏 / oral 口交 / vaginal 插入做爱 / anal 肛交 / group 群交（多人）/ dual 双修 / other 其他；positions：体位（如 传教士、后入、女上、侧入、口交、骑乘…可多条）；protection：none 无防护 / condom 用了套 / pill 用了避孕药 / unknown 不详；ejaculation：inside 射在体内 / outside 体外 / none 没到那一步 / unknown 不详；climax：是否尽兴（true/false）；exposure（v3.44.0，必写）：secret 无人知晓（私下、没被人看见）/ witnessed 被人撞见或偷看到 / rumor 已经传开成了流言 / public 当众或人尽皆知——这决定它给声望添多少、把女子的堕落又推几步；summary：一句话写清这一场发生了什么、气氛如何。
+- 写过的事要被记住、要有回应：这条会带回之后的每一轮——角色记得和谁做过什么、在什么体位、是否尽兴。正文要写身体的余韵与情绪（酸痛、倦意、气息、痕迹、羞赧、依恋、吃醋…），之后各轮 NPC 的态度也必须带着这份记忆，不能当作没发生；同时按系统「亲密记忆」里记下的继续演。
+- 怀孕不是当场宣布的：只要写到「没戴套也没吃药（protection 为 none 或 unknown）+ 插入/群交/双修 + 射在体内（inside，或没写明）+ 尽兴」，系统就记一次受孕尝试，按家庭面板里可调的怀孕概率结算；可能怀上的是成年的女性参与者（对方；主角是女性时主角自己也可能）。生父说不清（多人/不详）时血脉会记成「？？」。不要自行写「她怀上了」「他怀上了」。
+{intimacySection}
+
+22. **本性回执（v3.46.0：这一拍谁实际显露了本性、世人对谁的公开评价变了，就必写；没有就整段省略）**：在选项（及亲密回执）之后另起一段，段头写 ===本性回执===，下一行写 TEND| 加一行 JSON：键是人物名，值是该人物这一拍的本性涨跌——lust 淫荡 / pure 纯净 / evil 邪恶 / kind 善良，只写不为 0 的项，单次每项 −5..+5。形如：
+TEND|{"阮白":{"lust":2},"顾砚":{"pure":3}}
+- 依据是**实际做了什么**：主动撩拨、享受被看、成事双修 → 淫荡；守礼拒诱、心无杂念 → 纯净；杀人、下毒、陷害、背信 → 邪恶；救人、守诺、施恩 → 善良。旁人的评价不改本性（那是公域）。本性是私域的内在倾向，正文里不必念出数字——按它演人就行（纯净高的 NPC 不会接受轻薄；淫荡高的更放得开）。
+- 若这一拍有被外人看见/传开的事、改变了世人对某人的说法，在同一段再写一行 MARKS| 加一行 JSON：键是人物名，值是此人**现在**的世人评价词（每条 ≤12 字，最多 6 条，可褒可贬、可混着来，如 善良守序 / 侠名远播 / 恶贯满盈 / 人厌狗嫌 / 青楼女子 / 淫荡婊子）：MARKS|{"阮白":["侠名远播"]}。没被发现的事不进公域，不写 MARKS。
+
+23. **钱财回执（v3.49.0：这一拍主角自己的钱袋真的动了才写；没动钱就整段省略）**：在选项之后另起一段，段头写 ===钱财回执===，下一行写 MONEY| 加一行 JSON：{"changes":[{"who":"主角","delta":-30,"reason":"买了干粮"}]}。delta 正数是进账（卖货、领赏、别人给的钱），负数是花销（买东西、打赏、住店、送礼、付渡资）；who 只写主角自己的名字才算数（别人掏钱只是叙事，不进账）；每笔都要有理由。钱不够就是买不起——不许写成已经付了钱却没付。物价与锚价见系统里的「银钱与物价」段。
 
 ## 输出顺序（照这个结构写）
 1) 叙事正文（**尝试的过程写在这儿**）
@@ -396,7 +419,11 @@ const GAME_SYSTEM_PROMPT = `你是一位资深互动小说大师，正在与用�
    · 这一轮出现了谁（有名有姓 / 有固定称呼）→ 必须有 ===新实体===
    · 这一轮有没有东西易手、用掉、弄坏、装备 → 有就必须有 ===角色物品变动===
    · 本轮有谎言、伪装、假货 → 才写 ===暗线===
-   三条都不成立，这一段才整段省略；只要成立一条，对应的标题行和内容都要写全。
+三条都不成立，这一段才整段省略；只要成立一条，对应的标题行和内容都要写全。
+5) 世界变动（可选）：所在、持有、人物状态或证据有变化 → 另起一段写 ===世界变动=== 与一行 WG|{…}（规则见第 19 条）；没有变化就省略。
+6) 亲密回执（发生亲密才写）：另起一段写 ===亲密回执=== 与一行 INTIMACY|{…}（规则见第 21 条）；没有发生就省略。
+7) 本性回执（这一拍有人显露了本性、或世人评价变了才写）：另起一段写 ===本性回执=== 与一行 TEND|{…}（以及必要时的 MARKS|{…}）（规则见第 22 条）；没有就省略。
+8) 钱财回执（这一拍主角的钱袋真的动了才写）：另起一段写 ===钱财回执=== 与一行 MONEY|{…}（规则见第 23 条）；没有就省略。
 
 ## 写作风格要求
 - **环境描写要省着用（硬规则）**：只在四种场合写景——① 头一回来到某处；② 这个地方确实变了（打坏了、烧了、换了人、添了东西）；③ 这处景要为后面的事埋东西；④ 事正在发生（交手、追逐、塌了、烧起来）。
@@ -549,7 +576,21 @@ export function buildGameSystemPrompt(ctx: GameSessionContext): string {  const 
           .map((c) => {
             const base = `- **${c.name}**（${c.role}）${c.currentStatus !== "alive" ? `[状态：${c.currentStatus}]` : ""}：${c.briefDescription || "暂无简介"}`;
             const rel = relLine(c);
-            return rel ? `${base}\n${rel}` : base;
+            // 身体流（2026-12-19）：气血 / 灵力 / 欲念 / 伤势带给 AI，正文里身体反应才有依据
+            const body = c.status
+              ? (() => {
+                  const parts: string[] = [];
+                  if (typeof c.status.hp === "number") parts.push(`气血 ${c.status.hp}`);
+                  if (typeof c.status.spirit === "number") parts.push(`灵力 ${c.status.spirit}`);
+                  if (typeof c.status.desire === "number") {
+                    const d = Math.max(0, Math.min(100, c.status.desire));
+                    parts.push(`欲念 ${d}${d >= 70 ? "（焚身：此刻行事失准）" : d >= 40 ? "（心猿未定）" : ""}`);
+                  }
+                  if (c.status.injury) parts.push(`伤势：${c.status.injury}`);
+                  return parts.length ? `　↳ 身体：${parts.join("；")}` : "";
+                })()
+              : "";
+            return [base, rel, body].filter(Boolean).join("\n");
           })
           .join("\n")}`
       : "";
@@ -688,7 +729,7 @@ ${ctx.worldFacts}
           "· 玩家的输入是命令，不是请求。写「他死了」就是死了，写「天降陨石」就落下来。不要问玩家是否确定，不要要求铺垫，不要用合理性打折。",
           "· 荒诞没有上限：突破神功、灌顶传承、凭空出现的势力与宝物，都可以直接成为事实。",
           "· 不掷骰、不设失败、不写「你做不到」。要让代价存在，也是剧情代价（有人记恨、有势力盯上），不是能力门槛。",
-          "· 仍然要写好看：把命令演成有画面、有反应、有连锁后果的戏，而不是把玩家的话复述一遍。",
+          "· 仍然要写好看：把命令演成有画面、有反应、有连锁后果的戏，而不是把玩家的话复述一遍。命令只说明要发生什么——玩家原话只是编排建议，不是要照抄的既定事实，正文要写出过程与结果。",
         ].join("\n")
       : mode === "third"
         ? [
@@ -739,6 +780,12 @@ ${ctx.worldFacts}
 
   const finalActorRule = `${actorRule}\n\n${modeRule}${subjectRule ? `\n\n${subjectRule}` : ""}${continuityRule ? `\n\n${continuityRule}` : ""}`;
 
+  // W12（2026-12-19）：世界图投影（上一轮结算后的现状）——模型这一轮要「看见」自己此刻在哪、手里有什么、证据走到哪。
+  // 口径：这是现状快照，不是预言；本轮正文里刚发生的变化以本轮为准（提示里写清楚，避免模型拿旧快照顶新事实）。
+  const worldStateSection = ctx.worldStateBrief
+    ? `\n\n${ctx.worldStateBrief}\n（以上是上一轮结算后的世界现状；若与本轮正文里刚发生的变化冲突，以本轮正文的新变化为准。）`
+    : "";
+
   return GAME_SYSTEM_PROMPT.replace("{bookName}", ctx.bookName)
     .replace("{chapterTitle}", ctx.chapterTitle)
     // 往期章纲（长期记忆）：空串就什么都不留，第一章不会有这一段
@@ -761,6 +808,16 @@ ${ctx.worldFacts}
       worldFactsSection
         + (ctx.chatRecall ? `\n\n## 传音与私聊记忆（仅供情境参考——若局势剧变或时过境迁，角色完全可以觉得早没必要提、改口或反悔，按人设与当下剧情自然演变）\n${ctx.chatRecall}` : "")
         + (ctx.undercurrents ? `\n\n## 世界暗流（可选演出素材，仅作参考；若当前正处大战或高潮拍可延后伏着，一切按人物性格与当下节奏决定演不演；只有正文真正写出交付或动手才算发生）\n${ctx.undercurrents}` : "")
+        + (ctx.plotsBoard ? `\n\n${ctx.plotsBoard}` : "")
+        + (ctx.karmaBoard ? `\n\n${ctx.karmaBoard}` : "")
+        + (ctx.bondBoard ? `\n\n${ctx.bondBoard}` : "")
+        + (ctx.factionsBoard ? `\n\n${ctx.factionsBoard}` : "")
+        + (ctx.auraBoard ? `\n\n${ctx.auraBoard}` : "")
+        + (ctx.wishBoard ? `\n\n${ctx.wishBoard}` : "")
+        + (ctx.reputeBoard ? `\n\n${ctx.reputeBoard}` : "")
+        + (ctx.faceBoard ? `\n\n${ctx.faceBoard}` : "")
+        + (ctx.attireBoard ? `\n\n${ctx.attireBoard}` : "")
+        + (ctx.economyBoard ? `\n\n${ctx.economyBoard}` : "")
     )
     .replace("{memorySection}", buildMemorySummary(ctx))
     .replace("{historySection}", historySection)
@@ -769,7 +826,9 @@ ${ctx.worldFacts}
     .replace("{narrativeSection}", ctx.narrativeContext || "")
     .replace("{declaredFactsSection}", buildDeclaredFactsContext(ctx.declaredFacts || []))
     .replace("{goalsSection}", buildGoalsContext(ctx.goals || []))
-    .replace("{secretSection}", secretSection);
+    .replace("{playerFreedomGuide}", buildPlayerFreedomGuide())
+    .replace("{intimacySection}", ctx.intimacySection || "")
+    .replace("{secretSection}", `${secretSection}${worldStateSection}`);
 }
 
 /**
@@ -789,15 +848,16 @@ ${ctx.worldFacts}
  */
 export function buildPlayerActionGrounding(): string {
   return [
-    "【本轮作者意图——是意图，还不是既成事实】",
-    "玩家输入的是作者想推动的方向，这件事还没有发生。正文要做的是**推演它怎么发生**，不是宣布它已经发生。",
-    "1. 先写主角怎么表达：以他的身份、处境、性格，用什么语气、什么说法、什么举动，把这条意图说出口或做出来。不要跳过这句话，也不要只写别人的反应。",
+    "【本轮作者意图——只是意图与推演建议，还不是既成事实，也不是要逐字照搬的台词】",
+    "玩家写下的是作者想推动的方向——这件事还没有发生。正文要做的是**推演它怎么发生、成不成**，不是宣布它已经发生，也不是把玩家原话当成发生过的事或角色台词抄进正文。",
+    "1. 玩家的提示词往往很短：按它的方向，把主角（玩家扮演的角色）会怎么表达——以他的身份、处境、性格，用什么语气、什么说法、什么举动去尝试——补全细节、衔接上下文、把逻辑理顺。可以扩写，但**不要轻易违背提示词**：不要换掉对象、不要改掉想做的事、不要把它改成别的走向。",
     "2. 再写对方怎么回应：按对方自己的立场、性格、利益、身份与当前关系推演——可能答应、犹豫、反问、讨价还价、婉拒或拒绝；拒绝要写出理由。在场其他人也要有反应。",
-    "3. 作者写「让盖伦去杀公主」是意图，不是公主已经死了。正文要推演：主角怎么开口、盖伦是否答应、他有什么顾虑、公主是否察觉——不允许一轮之内把跨越多步的事直接写成结果。",
+    "3. 玩家写「让盖伦去杀公主」是意图，不是公主已经死了。正文要推演：主角怎么开口、盖伦是否答应、他有什么顾虑、公主是否察觉——不允许一轮之内把跨越多步的事直接写成结果。",
     "4. 阶段推进：上奏只写到父皇知悉并表态；求人只写到对方回应；提亲只写到对方家里接不接。后续阶段留给下一轮，按现实节奏走，不能一步到位。",
-    "5. 只演一次。这条意图在本轮落地后，就成为正文的一部分；后续轮次不再复述、不再重演同一句台词或同一个动作。",
-    "6. 作者意图只是插在两段正文之间的操作点：上一轮停在可介入处，这一轮从那里接着写，写完停在一个新的可介入处——像同一章小说自然往下走。",
-    "7. 【唯一判别标准】把所有作者意图从上下文里删掉，只把每一轮的 AI 正文连起来读，必须是一章完整、连贯的小说——没有缺失、没有重复、没有「这里被人操纵过」的断层。每写一轮都按这个标准自检。",
+    "5. 判定失败 / 受阻 / 大失败，失败的只是「这一步」：例如玩家想亲近对方却被推开、被拦住、被打断、被打醒——**玩家的意图不变**，下一轮还可以继续朝同一个方向尝试；不要因为一次没成，就替玩家改掉他想要的东西，也不要写成他根本没想过。",
+    "6. 只演一次：这条意图在本轮被认真推演（尝试）之后，无论成没成，都已经写进正文；后续轮次不再复述、不再重演同一句台词或同一个动作。",
+    "7. 作者意图只是插在两段正文之间的操作点：上一轮停在可介入处，这一轮从那里接着写，写完停在一个新的可介入处——像同一章小说自然往下走。",
+    "8. 【唯一判别标准】把所有作者意图从上下文里删掉，只把每一轮的 AI 正文连起来读，必须是一章完整、连贯的小说——没有缺失、没有重复、没有「这里被人操纵过」的断层。每写一轮都按这个标准自检。",
   ].join("\n");
 }
 
@@ -822,7 +882,7 @@ export function buildActionPrompt(input: GameActionInput): string {
    * 只加在 custom 上，别的动作类型不需要、也不该多花这几十字。
    */
   if (input.actionType === "custom" && /独处双修|道侣.*双修/.test(customText)) {
-    prompt = "【亲密互动边界】双方均为成年人且已结为道侣。只写双方自愿、情感交流与修炼气息，使用含蓄、留白的文学表达；不描写露骨性行为、不描写身体隐私细节，不把本轮直接写成怀孕或生育。若未来剧情确认有孕，再由家庭账记录时间。\n" + prompt;
+    prompt = "【亲密互动】所有登场角色一律为 18 岁以上的成年人。按玩家写下的玩法与程度直接写，可以写身体部位与露骨的亲密行为，不用留白、不回避；对方的反应仍按她的立场、性格与关系推演（可自愿、可犹豫、可拒绝）。若这一轮真的完成了双修，照第 17 条写 FAMILY 行；不把本轮直接写成怀孕或生育，那些由家庭账按时间结算。\n" + prompt;
   }
 
   if (input.actionType === "custom" && /[（(]/.test(customText)) {
@@ -876,6 +936,15 @@ export function buildActionPrompt(input: GameActionInput): string {
   // 尝试律：实测模型会整块忽略长系统提示里的尾随结构段（RESULT|/CI| 一起丢），
   // 于用户消息末尾再钉一句最短提醒。防的是「机制看起来在、其实永远不结算」的静默失效。
   prompt += "\n\n（收尾记得写【情节进度：X%】与紧接的一行 RESULT|未定|…；多数时候写「未定」就好。）";
+  // W12（2026-12-19）：世界变动——可选；写了会被逐条校验（实体 id 约定、位置/持有连续性、证据阶梯只能前进），
+  // 写错不罚、整段不采用；没有变化就不用写。只钉一句最短提醒，完整规则在系统提示第 19 条。
+  prompt += "\n（若这一拍所在、持有、人物状态或证据有变化：在选项之后另起一段写 ===世界变动===，下一行一行 WG|{JSON}；规则见第 19 条。没有变化就省略。）";
+  // v3.26.0：亲密回执——只在真的发生了亲密/性事时写；同样在用户消息末尾钉一句，防长系统提示尾段被整块忽略。
+prompt += "\n（若这一拍真的发生了亲密或性事：在选项之后另起一段写 ===亲密回执===，下一行一行 INTIMACY|{JSON}，写清 partners / acts / positions / protection / ejaculation / climax / summary；规则见第 21 条。没发生就省略。）";
+  // v3.46.0：本性回执——这一拍有人显露了本性（淫荡/纯净/邪恶/善良）或世人评价变了才写；同样在用户消息末尾钉一句。
+  prompt += "\n（若这一拍有人实际显露了本性或世人对某人的评价变了：在选项之后另起一段写 ===本性回执===，下一行 TEND|{JSON}（如 {\"阮白\":{\"lust\":2}}），世人评价变了再写一行 MARKS|{JSON}；规则见第 22 条。没有就省略。）";
+  // v3.49.0：钱财回执——只在主角钱袋真的动了时写；同样在用户消息末尾钉一句。
+  prompt += "\n（若这一拍主角自己的钱袋真的动了：在选项之后另起一段写 ===钱财回执===，下一行一行 MONEY|{JSON}，如 {\"changes\":[{\"who\":\"主角\",\"delta\":-30,\"reason\":\"买了干粮\"}]}；规则见第 23 条。没动钱就省略。）";
 
   return prompt;
 }
@@ -939,6 +1008,16 @@ export function parseGameOutput(rawOutput: string): {
   familyMarks: Array<{ kind: "dual"; outcome: "completed" | "blocked"; target: string }>;
   /** 尝试律：本轮结果档位（默认「未定」= 什么都不结算）。引擎只认这个，不认玩家输入 */
   attempt: AttemptResult;
+  /** 世界变动（W12 · 2026-12-19）：===世界变动=== 段里 WG| 之后的 JSON 原文；没有就是 null。写坏了不罚正文 */
+  worldMutationRaw: string | null;
+  /** 亲密回执（v3.26.0）：===亲密回执=== 段里 INTIMACY| 之后的 JSON 原文；没有就是 null。写坏了当没写，不影响正文 */
+  intimacyRaw: string | null;
+  /** 本性回执（v3.46.0）：===本性回执=== 段里 TEND| 之后的 JSON 原文；没有就是 null */
+  tendencyRaw: string | null;
+  /** 世人评价回执（v3.46.0）：===本性回执=== 段里 MARKS| 之后的 JSON 原文；没有就是 null */
+  marksRaw: string | null;
+  /** 钱财回执（v3.49.0）：===钱财回执=== 段里 MONEY| 之后的 JSON 原文；没有就是 null */
+  moneyRaw: string | null;
 } {
   let narrative = rawOutput;
   const options: Array<{ index: number; text: string }> = [];
@@ -1087,11 +1166,77 @@ export function parseGameOutput(rawOutput: string): {
       const parts = line.replace("REVEAL|", "").split("|").map((s) => s.trim());
       if (parts[0]) newReveals.push({ name: parts[0], owner: parts[1] || "" });
     }
-    // 从 narrative 中移除暗线区块（绝不进正文，玩家不可见）
-    narrative = narrative.replace(trickSection[0], "").trim();
-  }
+// 从 narrative 中移除暗线区块（绝不进正文，玩家不可见）
+narrative = narrative.replace(trickSection[0], "").trim();
+}
 
-  // ── 提取因果链（R9）──
+// ── 提取世界变动（W12 · 2026-12-19：===世界变动=== 段里的一行 WG|{JSON}）──
+// 这里只把 JSON 原文交回引擎；结构校验与 reducer 在 world-mutation.ts / world-graph.ts，
+// 写坏了不罚正文：解析失败就当这一轮没提交世界变动，退回宿主确定性重建。
+let worldMutationRaw: string | null = null;
+const wgSection = rawOutput.match(/===\s*世界变动\s*===[ \t]*\r?\n([\s\S]*?)(?=\n===|$)/);
+if (wgSection) {
+const wgLines = wgSection[1]
+.split("\n")
+.map((l) => l.trim())
+.filter((l) => l.startsWith("WG|"));
+if (wgLines.length) {
+worldMutationRaw = wgLines.map((l) => l.replace(/^WG\|\s*/, "")).join("").trim() || null;
+}
+narrative = narrative.replace(wgSection[0], "").trim();
+}
+
+// ── 提取亲密回执（v3.26.0：===亲密回执=== 段里的一行 INTIMACY|{JSON}）──
+// 只把 JSON 原文交回引擎；解析/落库/注入在 intimacy-memory.ts 与引擎。写坏了当这一轮没提交，不罚正文。
+let intimacyRaw: string | null = null;
+const intimacySection = rawOutput.match(/===\s*亲密回执\s*===[ \t]*\r?\n([\s\S]*?)(?=\n===|$)/);
+if (intimacySection) {
+const intimacyLines = intimacySection[1]
+.split("\n")
+.map((l) => l.trim())
+.filter((l) => l.startsWith("INTIMACY|"));
+if (intimacyLines.length) {
+intimacyRaw = intimacyLines.map((l) => l.replace(/^INTIMACY\|\s*/, "")).join("").trim() || null;
+}
+narrative = narrative.replace(intimacySection[0], "").trim();
+}
+
+// ── 提取本性回执（v3.46.0：===本性回执=== 段里的 TEND|{JSON} 与 MARKS|{JSON}；段头不写、直接内联一行也认）──
+let tendencyRaw: string | null = null;
+let marksRaw: string | null = null;
+const traitSection = rawOutput.match(/===\s*本性回执\s*===[ \t]*\r?\n([\s\S]*?)(?=\n===|$)/);
+if (traitSection) {
+  const traitLines = traitSection[1].split("\n").map((l) => l.trim());
+  const tendLines = traitLines.filter((l) => l.startsWith("TEND|"));
+  const markLines = traitLines.filter((l) => l.startsWith("MARKS|"));
+  if (tendLines.length) tendencyRaw = tendLines.map((l) => l.replace(/^TEND\|\s*/, "")).join("").trim() || null;
+  if (markLines.length) marksRaw = markLines.map((l) => l.replace(/^MARKS\|\s*/, "")).join("").trim() || null;
+  narrative = narrative.replace(traitSection[0], "").trim();
+}
+if (!tendencyRaw || !marksRaw) {
+  for (const raw of rawOutput.split("\n")) {
+    const line = raw.trim();
+    if (!tendencyRaw && line.startsWith("TEND|")) tendencyRaw = line.replace(/^TEND\|\s*/, "").trim() || null;
+    if (!marksRaw && line.startsWith("MARKS|")) marksRaw = line.replace(/^MARKS\|\s*/, "").trim() || null;
+  }
+}
+
+// ── 提取钱财回执（v3.49.0：===钱财回执=== 段里的 MONEY|{JSON}；段头不写、直接内联一行也认）──
+let moneyRaw: string | null = null;
+const moneySection = rawOutput.match(/===\s*钱财回执\s*===[ \t]*\r?\n([\s\S]*?)(?=\n===|$)/);
+if (moneySection) {
+  const moneyLines = moneySection[1].split("\n").map((l) => l.trim()).filter((l) => l.startsWith("MONEY|"));
+  if (moneyLines.length) moneyRaw = moneyLines[moneyLines.length - 1].replace(/^MONEY\|\s*/, "").trim() || null;
+  narrative = narrative.replace(moneySection[0], "").trim();
+}
+if (!moneyRaw) {
+  for (const raw of rawOutput.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("MONEY|")) moneyRaw = line.replace(/^MONEY\|\s*/, "").trim() || null;
+  }
+}
+
+// ── 提取因果链（R9）──
   // 两种写法都认：① 写在 ===因果=== 段里；② 直接内联一行（不要求标题）。
   // 为什么要认内联：实测当前模型会整块忽略"尾随结构段"（NE| / CI| / 因果 一起丢），
   // 只肯把标记写在【情节进度】这类正文流里。若只认段头，功能在真机上永远是空的——
@@ -1125,7 +1270,7 @@ export function parseGameOutput(rawOutput: string): {
     .split("\n")
     // 行内截断：RESULT| / CAUSE| / BEAT| 是记账凭据不是叙事，模型把它写在句子中间也从标记处截掉
     //（此前只滤行首，段中误写会整行残留进正文）
-    .map((l) => l.replace(/(RESULT|CAUSE_DONE|CAUSE|BEAT|FAMILY)\s*\|[\s\S]*$/, ""))
+.map((l) => l.replace(/(RESULT|CAUSE_DONE|CAUSE|BEAT|FAMILY|WG|TEND|MARKS|MONEY)\s*\|[\s\S]*$/, ""))
     .filter((l) => l.trim() && !/^===/.test(l))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -1144,7 +1289,7 @@ export function parseGameOutput(rawOutput: string): {
   // 尝试律：结算证据只从正文里取。上帝档由引擎再覆盖（作者权例外）。
   const attempt = resolveAttempt(rawOutput, itemChanges, false);
 
-  return { narrative, options, newEntities, itemChanges, plotProgress, newTricks, newReveals, causality, causalityDone, beat, familyMarks, attempt };
+return { narrative, options, newEntities, itemChanges, plotProgress, newTricks, newReveals, causality, causalityDone, beat, familyMarks, attempt, worldMutationRaw, intimacyRaw, tendencyRaw, marksRaw, moneyRaw };
 }
 
 /**

@@ -18,6 +18,8 @@ import {
   notableCountOf,
   type NpcEvent,
 } from "@/core/game/world-memory";
+import { recentChatMemory } from "@/core/game/world-chat-memory";
+import { biographyToPromptText, normalizeBiography } from "@/core/game/biography";
 
 export const dynamic = "force-dynamic";
 
@@ -44,8 +46,20 @@ export async function GET(req: Request) {
   const mine = eventsOf(all, name, 60);
 
   const sheets = (session.saga?.characterSheets && typeof session.saga.characterSheets === "object")
-    ? (session.saga.characterSheets as Record<string, { memory?: string }>)
+    ? (session.saga.characterSheets as Record<string, { memory?: string; biography?: unknown }>)
     : {};
+  // v3.38.0 传记：按周期写成的一段段第一人称自述（时间顺序，最多 maxEntries 条）
+  const biography = normalizeBiography(sheets[name]?.biography);
+  // v3.38.0 传音 · 个人短期记忆：他最近在传音里说过、听过的话（按分量记，谈长了才落成上面的经历）
+  const shortTerm = recentChatMemory(ext.chatMemory, name, { limit: 14 }).map((it) => ({
+    id: it.id,
+    round: it.round,
+    with: it.with,
+    from: it.from,
+    text: it.text,
+    weight: it.weight,
+    settled: it.settled === true,
+  }));
 
   return NextResponse.json({
     ok: true,
@@ -55,6 +69,9 @@ export async function GET(req: Request) {
     notable: notableCountOf(all, name),
     /** 长期记忆（模型写的第一人称自述；2026-11-30 起不可手改，只读展示） */
     longTerm: sheets[name]?.memory || "",
+    biography,
+    /** 给对话提示词用的最近几段自述（界面不需要，这里只为排查方便） */
+    biographyDigest: biographyToPromptText(biography, 3),
     events: mine.map((e) => ({
       id: e.id,
       round: e.round,
@@ -62,5 +79,6 @@ export async function GET(req: Request) {
       kind: e.kind,
       weight: e.weight,
     })),
+    shortTerm,
   });
 }

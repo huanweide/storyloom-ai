@@ -602,6 +602,12 @@ export function useGamePage() {
           actionType,
           narrative: doneData.narrative,
           target: target?.trim() || undefined,
+          // v3.28.0：把判定回执带进回合记录（工作台游戏模式与游戏本页同步）
+          ...(doneData.attemptOutcome ? { attemptOutcome: doneData.attemptOutcome } : {}),
+          ...(doneData.attemptLabel ? { attemptLabel: doneData.attemptLabel } : {}),
+          ...(doneData.attemptNote ? { attemptNote: doneData.attemptNote } : {}),
+          ...(doneData.attemptHint ? { attemptHint: doneData.attemptHint } : {}),
+          ...(doneData.attemptSource ? { attemptSource: doneData.attemptSource } : {}),
         },
       ]);
 

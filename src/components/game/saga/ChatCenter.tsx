@@ -75,6 +75,8 @@ interface Props {
   /** 当前正文回合：用来判"信到没到"（寄出的信要过两回合才送到） */
   currentRound?: number;
   onClose: () => void;
+  /** v3.43.0：从传音直接跳去他的互动页（详细互动在互动页里）——传音与互动互通 */
+  onOpenInteract?: (who: string) => void;
 }
 
 interface InFlightChat {
@@ -120,7 +122,7 @@ function GroupAvatar({ members, sagaId, size = 34 }: { members: string[]; sagaId
   );
 }
 
-export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, onClose }: Props) {
+export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, onClose, onOpenInteract }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -137,6 +139,13 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<null | "send" | "pull" | "skip" | "link" | "load">(null);
   const [msg, setMsg] = useState<string | null>(null);
+  /** v3.58.0 托人传音打听：托当前对话的人向另一位相识的人传音问一句，每轮至多 1 次 */
+  const [askOpen, setAskOpen] = useState(false);
+  const [askTo, setAskTo] = useState("");
+  const [askQ, setAskQ] = useState("");
+  const [askBusy, setAskBusy] = useState(false);
+  const [askRes, setAskRes] = useState<null | { via: string; to: string; ask: string; answer: string; question: string }>(null);
+  const [askErr, setAskErr] = useState("");
   /** 建群：选人 → 说第一句 → 群聊直接开张（2026-12-05 用户：传音要像微信/QQ） */
   const [showGroup, setShowGroup] = useState(false);
   const [groupPick, setGroupPick] = useState<string[]>([]);
@@ -156,6 +165,26 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     return () => { FLIGHT_SUBS.delete(cb); };
   }, []);
 
+  useEffect(() => {
+    setAskOpen(false); setAskTo(""); setAskQ(""); setAskRes(null); setAskErr("");
+  }, [active]);
+
+  const sendAsk = async () => {
+    const q = askQ.trim();
+    if (!q || !askTo || askBusy || !active) return;
+    setAskBusy(true); setAskErr(""); setAskRes(null);
+    try {
+      const r = await fetch("/api/game/world/relay-ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, via: active, to: askTo, question: q }),
+      }).then((x) => x.json());
+      if (!r?.ok) { setAskErr(r?.error || "没递出去"); return; }
+      setAskRes({ via: r.via, to: r.to, ask: r.ask, answer: r.answer, question: r.question });
+      setAskQ("");
+    } catch { setAskErr("网络不稳，传音没递出去。"); } finally { setAskBusy(false); }
+  };
+
   const reload = async (withName?: string) => {
     if (!sessionId) return;
     const q = withName ? `&with=${encodeURIComponent(withName)}` : "";
@@ -172,6 +201,9 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     setTicketLabel(d.labels?.ticket || "传音符");
     setPendingFrom((d.pendingFrom || []) as string[]);
     if (withName) {
+      // v3.37.0：从别处（传音栏/人物卡）点「查看完整传音」进来时，选中的会话也要跟着换，
+      // 否则 active 还停在上一处，下面第二个 effect 又会把 doc 拉回旧的那个人。
+      setActive(withName);
       const list = (d.detail || []) as Doc[];
       setDoc(list[0] || null);
       const t = (d.sessions || []).find((s: Session) => s.title === withName);
@@ -266,17 +298,19 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   };
 
   const linked = useMemo(() => (active ? contacts.includes(active) : false), [contacts, active]);
-  const pendingFromMe = useMemo(
-    () => incoming.some((x) => x.from === active),
-    [incoming, active]
+  /** v3.37.0 相识即可传音：删掉「递帖/互加」这道门 */
+  const knownSet = useMemo(
+    () => new Set((known || []).map((n) => String(n || "").trim()).filter(Boolean)),
+    [known]
   );
   const isGroupActive = useMemo(
     () => doc?.kind === "group" || sessions.some((s) => s.title === active && s.kind === "group"),
     [doc?.kind, sessions, active]
   );
   const coLocated = useMemo(() => (active ? present.includes(active) : false), [present, active]);
-  const needsAcquaint = !!active && !isGroupActive && !linked && !coLocated;
-  const canWrite = !!active && !needsAcquaint;
+  const acquainted = !!active && (linked || coLocated || knownSet.has(active));
+  // v3.37.0：不再拿「互加 / 递帖 / 当面」当写字的门槛——能打开这个会话，就能回一句；回不回由对方定。
+  const canWrite = !!active && (isGroupActive || acquainted || !!doc || sessions.some((s) => s.title === active));
 
   const activeFlight = sessionId && active ? IN_FLIGHT.get(flightKey(sessionId, active)) : undefined;
   const activeSending = !!activeFlight;
@@ -382,34 +416,6 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     }
   };
 
-  const askAcquaint = async (who: string) => {
-    if (!who || busy) return;
-    setBusy("link");
-    setMsg(null);
-    try {
-      const d = await post({ action: "acquaint", with: who, reason: acquaintReason.trim() });
-      if (d) {
-        setAcquaintReason("");
-        setMsg(d.accepted ? `结识成功：${d.reason || "彼此留了传音"}` : `未能结识：${d.reason || "对方婉拒了"}`);
-        await reload(active || who);
-      }
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const askLinkTo = async (who: string) => {
-    if (!who || busy) return;
-    setBusy("link");
-    try {
-      const d = await post({ action: "request", with: who });
-      if (d) { setMsg(d.note || "递出去了。"); await reload(active || who); }
-    } finally {
-      setBusy(null);
-    }
-  };
-  const askLink = () => (active ? askLinkTo(active) : Promise.resolve());
-
   /** 建群：后端 send(kind=group) 一次完成「建线程 + 第一句」，至少三个人（我 + 两位） */
   const createGroup = async () => {
     if (groupPick.length < 2 || busy) return;
@@ -436,16 +442,6 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     }
   };
 
-  const respond = async (from: string, accept: boolean) => {
-    setBusy("link");
-    try {
-      const d = await post({ action: "respond", with: from, accept });
-      if (d) { setMsg(d.note || ""); await reload(active || from); }
-    } finally {
-      setBusy(null);
-    }
-  };
-
   /**
    * 只要选定一个人就能写（2026-11-26）：聊天不锁窗，寄信也不需要先通传音。
    *
@@ -454,18 +450,15 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
    */
   // 群聊/同地/门禁状态已在上方 early return 前计算完毕（避免 React #310 Hook 顺序错乱）
 
-  /** 左列：已通但还没单开会话的人（像微信通讯录，点开就能说） */
+  /** 左列：相识但还没单开会话的人（像微信通讯录，点开就能说——不必先递帖） */
   const norm = (s: string) => s.replace(/\s+/g, "");
   const sessionNames = new Set(
     sessions.flatMap((s) => [s.title, s.partner || ""]).filter(Boolean).map(norm)
   );
-  const contactNames = new Set(contacts.filter(Boolean).map(norm));
-  const freshContacts = contacts.filter((n) => n !== me && !sessionNames.has(norm(n)));
-  /** 还没通、可以递名帖的人（已通、已在会话、已递过都排除，左列不留重复行） */
-  const unlinked = known
-    .filter((n) => n !== me && !contactNames.has(norm(n)) && !sessionNames.has(norm(n)) && !incoming.some((x) => norm(x.from) === norm(n)))
-    .slice(0, 24);
-  const groupCandidates = contacts.filter((n) => n !== me);
+  const freshContacts = known
+    .filter((n) => !!n && n !== me && !sessionNames.has(norm(n)))
+    .slice(0, 40);
+  const groupCandidates = known.filter((n) => !!n && n !== me).slice(0, 40);
 
   return (
     <div className="zc-mask" onClick={onClose}>
@@ -474,7 +467,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
           <div className="min-w-0">
             <p className="zc-title">传 音</p>
             <p className="zc-sub">
-              私聊 · 群聊 · 结识；未通{ticketLabel}需先设法结识，当面可直接说话
+              私聊 · 群聊；相识即可传音——回不回、理不理，由对方自己定
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -490,7 +483,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
             <div className="zc-pop" onClick={(e) => e.stopPropagation()}>
               <div className="zc-pop-h">
                 <p className="zc-pop-t">开一个群聊</p>
-                <p className="zc-pop-s">只列已通{ticketLabel}的人；至少选两位，第一句发出即开张。</p>
+                <p className="zc-pop-s">只列相识的人；至少选两位，第一句发出即开张。</p>
               </div>
               <div className="zc-pop-grid">
                 {groupCandidates.map((n) => {
@@ -510,12 +503,12 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                     );
                   })}
                 {groupCandidates.length === 0 && (
-                  <p className="zc-empty">还没有通了{ticketLabel}的人。先在左边递一份名帖。</p>
+                  <p className="zc-empty">还没有相识的人。</p>
                 )}
               </div>
               {groupCandidates.length > 0 && groupCandidates.length < 2 && (
                 <p className="zc-pop-note">
-                  群聊至少要两位已通{ticketLabel}的人。先在左边给其余人递名帖，等对方应下再来。
+                  群聊至少要两位相识的人；先在故事里多遇见几个人吧。
                 </p>
               )}
               <div className="zc-pop-foot">
@@ -538,22 +531,6 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
         <div className="zc-body">
           {/* 左：会话 + 通讯录（微信式：永远有人可点，不做空盒子） */}
           <aside className="zc-list">
-            {incoming.length > 0 && (
-              <div className="zc-sec">
-                <p className="zc-sec-h">待回应</p>
-                {incoming.map((r) => (
-                  <div key={r.id} className="zc-req">
-                    <Avatar name={r.from} sagaId={sagaId} size={26} />
-                    <span className="min-w-0 flex-1 truncate">
-                      <b>{r.from}</b> 递来{r.ticket}
-                    </span>
-                    <button className="zc-mini" disabled={!!busy} onClick={() => void respond(r.from, true)}>应</button>
-                    <button className="zc-mini" disabled={!!busy} onClick={() => void respond(r.from, false)}>不应</button>
-                  </div>
-                ))}
-              </div>
-            )}
-
             {sessions.length > 0 && (
               <div className="zc-sec">
                 <p className="zc-sec-h">会话</p>
@@ -587,54 +564,28 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
               </div>
             )}
 
-            {(freshContacts.length > 0 || (sessions.length === 0 && incoming.length === 0)) && (
+            {(freshContacts.length > 0 || sessions.length === 0) && (
             <div className="zc-sec">
-              <p className="zc-sec-h">联络人 · {freshContacts.length}</p>
+              <p className="zc-sec-h">相识 · {freshContacts.length}</p>
               {freshContacts.map((n) => (
                 <button
                   key={n}
                   className={`zc-row${active === n ? " on" : ""}`}
                   onClick={() => { setActive(n); setMsg(null); }}
-                  title={`和 ${n} 说话`}
+                  title={`给 ${n} 传音`}
                 >
                   <Avatar name={n} sagaId={sagaId} />
                   <span className="zc-row-main">
                     <span className="zc-row-top"><b className="truncate">{n}</b></span>
-                    <span className="zc-row-last">{pendingFrom.includes(n) ? "发来一条新消息" : "已通 · 点开说话"}</span>
+                    <span className="zc-row-last">{pendingFrom.includes(n) ? "发来一条新消息" : "点开说话"}</span>
                   </span>
-                  {pendingFrom.includes(n) ? <b className="zc-dot">1</b> : <span className="zc-on">通</span>}
+                  {pendingFrom.includes(n) ? <b className="zc-dot">1</b> : <span className="zc-on">识</span>}
                 </button>
               ))}
-              {freshContacts.length === 0 && sessions.length === 0 && incoming.length === 0 && (
-                <p className="zc-empty">还没有通了{ticketLabel}的人。<br />从下面挑一位，先递名帖。</p>
+              {freshContacts.length === 0 && sessions.length === 0 && (
+                <p className="zc-empty">还没有相识的人。<br />在故事里真正见过、共处过、有过来往的，才算相识。</p>
               )}
             </div>
-            )}
-
-            {unlinked.length > 0 && (
-              <div className="zc-sec">
-                <p className="zc-sec-h">未结识</p>
-                {unlinked.map((n) => (
-                  <button
-                    key={n}
-                    className={`zc-row zc-row-dim${active === n ? " on" : ""}`}
-                    onClick={() => { setActive(n); setMsg(null); }}
-                    title={present.includes(n) ? `与 ${n} 当面交谈` : `设法结识 ${n}`}
-                  >
-                    <Avatar name={n} sagaId={sagaId} />
-                    <span className="zc-row-main">
-                      <span className="zc-row-top"><b className="truncate">{n}</b></span>
-                      <span className="zc-row-last">
-                        {present.includes(n)
-                          ? "在场 · 点开当面聊"
-                          : cooldowns[n]
-                            ? `冷却中 · 第 ${cooldowns[n]} 轮后`
-                            : "未通 · 点开设法结识"}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
             )}
           </aside>
 
@@ -670,25 +621,70 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                   <div className="min-w-0 flex-1">
                     <p className="zc-chat-name">{active}</p>
                     <p className="zc-chat-sub">
-                      {linked ? "已通" : coLocated ? "当面" : pendingFromMe ? "对方已递名帖，待回应" : "未结识"}
+                      {linked ? "旧识" : coLocated ? "当面" : acquainted ? "相识 · 可直接传音" : "未识"}
                     </p>
                   </div>
-                  {pendingFromMe && (
-                    <button className="zc-btn on" disabled={!!busy} onClick={() => void respond(active, true)}>
-                      应下
+                  {!isGroupActive && contacts.some((n) => n && n !== active) && (
+                    <button
+                      type="button"
+                      className="zc-chat-act"
+                      onClick={() => { setAskOpen((v) => !v); setAskErr(""); }}
+                      title={`托${active}传音向另一位相识的人打听消息（每轮至多 1 次）`}
+                    >
+                      托打听
+                    </button>
+                  )}
+                  {!isGroupActive && onOpenInteract && (
+                    <button
+                      type="button"
+                      className="zc-chat-act"
+                      onClick={() => onOpenInteract(active)}
+                      title={`对${active}打开互动：双修、结缘、论道提升、索要、洞房大婚`}
+                    >
+                      互动 ›
                     </button>
                   )}
                 </div>
 
+                {askOpen && !isGroupActive && (
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, padding: "6px 10px", borderBottom: "1px solid var(--nv-border-2)" }}>
+                    <span style={{ fontSize: 11.5, color: "var(--nv-text-muted)" }}>托{active}传音问</span>
+                    <select
+                      aria-label="传音打听的对象"
+                      value={askTo}
+                      onChange={(e) => setAskTo(e.target.value)}
+                      className="zc-field"
+                      style={{ width: "auto", flex: "0 0 auto", padding: "3px 6px" }}
+                    >
+                      <option value="">选一个人…</option>
+                      {contacts.filter((n) => n && n !== active).map((n) => (
+                        <option key={n} value={n}>{n}</option>
+                      ))}
+                    </select>
+                    <input
+                      className="zc-field"
+                      aria-label="要打听什么"
+                      value={askQ}
+                      maxLength={60}
+                      placeholder="要打听什么（60 字内）"
+                      style={{ flex: 1, minWidth: 140 }}
+                      onChange={(e) => setAskQ(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter" && !askBusy) void sendAsk(); }}
+                    />
+                    <button className="zc-send" disabled={askBusy || !askTo || !askQ.trim()} onClick={() => void sendAsk()}>
+                      {askBusy ? "…" : "托问"}
+                    </button>
+                    {askRes && (
+                      <p className="zc-msg" style={{ flexBasis: "100%", margin: 0 }}>
+                        {askRes.via}替你传音问{askRes.to}：「{askRes.ask}」——{askRes.to}答：「{askRes.answer}」（每轮至多 1 次，本轮已用）
+                      </p>
+                    )}
+                    {askErr && <p className="zc-msg" style={{ flexBasis: "100%", margin: 0 }}>{askErr}</p>}
+                  </div>
+                )}
+
                 <div className="zc-scroll" ref={scrollRef}>
-                  {!doc && linked && <p className="zc-empty">还没说过话。</p>}
-                  {!doc && !linked && (
-                    <p className="zc-empty">
-                      {pendingFromMe
-                        ? `他递了${ticketLabel}过来。应下就能说话。`
-                        : `还没和${active}通${ticketLabel}——先递一份，等他应。`}
-                    </p>
-                  )}
+                  {!doc && <p className="zc-empty">还没说过话。直接说第一句吧。</p>}
                   {(doc?.messages || []).map((m) => (
                     <div key={m.id} className={`zc-m${m.by === "player" ? " me" : ""}`}>
                       {m.by !== "player" && <Avatar name={m.from} sagaId={sagaId} size={26} />}
@@ -736,69 +732,34 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                 </div>
 
                 <div className="zc-input">
-                  {needsAcquaint ? (
-                    <div className="rounded-lg border border-zinc-300/60 bg-zinc-50/70 p-2.5 text-xs text-zinc-700 space-y-2">
-                      <p className="font-medium">
-                        {pendingFromMe
-                          ? `${active}给你递了${ticketLabel}，点上方「应下」即可互通。`
-                          : `你们还不认识（未通${ticketLabel}且不在一处），先设法结识。`}
-                      </p>
-                      {cooldowns[active] ? (
-                        <p className="text-amber-700">刚被婉拒过，需等到第 {cooldowns[active]} 轮后再试。</p>
-                      ) : null}
-                      {!pendingFromMe && (
-                        <div className="flex items-center gap-2">
-                          <input
-                            className="zc-field flex-1"
-                            value={acquaintReason}
-                            placeholder="附一句结识由头（可选，如：刚才渡口见过一面）"
-                            maxLength={100}
-                            disabled={!!busy}
-                            onChange={(e) => setAcquaintReason(e.target.value)}
-                          />
-                          <button
-                            className="zc-btn on"
-                            disabled={!!busy || !!cooldowns[active]}
-                            onClick={() => void askAcquaint(active)}
-                          >
-                            {busy === "link" ? "推演中…" : "设法结识"}
-                          </button>
-                        </div>
-                      )}
-                      {msg && <p className="zc-msg">{msg}</p>}
-                    </div>
-                  ) : (
-                    <>
-                      <div className="zc-input-row">
-                        <input
-                          className="zc-field"
-                          value={text}
-                          placeholder={canWrite ? `对${active}说……` : `先跟${active}通了${ticketLabel}才能说`}
-                          maxLength={200}
-                          disabled={!canWrite || activeSending || busy === "link"}
-                          onChange={(e) => setText(e.target.value)}
-                          onCompositionStart={() => { composingRef.current = true; }}
-                          onCompositionEnd={() => { composingRef.current = false; }}
-                          onKeyDown={(e) => {
-                            // 组合态里的 Enter 是"上屏"（打括号最常撞的就是它），不发
-                            if (shouldSendOnKey(e, composingRef.current) === "send") {
-                              e.preventDefault();
-                              void send();
-                            }
-                          }}
-                        />
-                        <button className="zc-send" disabled={!canWrite || !text.trim() || activeSending || busy === "link"} onClick={() => void send()}>
-                          {activeSending ? "…" : "发送"}
-                        </button>
-                      </div>
-                      <div className="zc-foot">
-                        <span className="zc-hint">
-                          发出即会收到回复；对方若不愿接话，会给出理由。
-                        </span>
-                      </div>
-                      {msg && <p className="zc-msg">{msg}</p>}
-                    </>
-                  )}
+                  <div className="zc-input-row">
+                    <input
+                      className="zc-field"
+                      value={text}
+                      placeholder={canWrite ? `对${active}说……` : `先点开一位相识的人`}
+                      maxLength={200}
+                      disabled={!canWrite || activeSending}
+                      onChange={(e) => setText(e.target.value)}
+                      onCompositionStart={() => { composingRef.current = true; }}
+                      onCompositionEnd={() => { composingRef.current = false; }}
+                      onKeyDown={(e) => {
+                        // 组合态里的 Enter 是"上屏"（打括号最常撞的就是它），不发
+                        if (shouldSendOnKey(e, composingRef.current) === "send") {
+                          e.preventDefault();
+                          void send();
+                        }
+                      }}
+                    />
+                    <button className="zc-send" disabled={!canWrite || !text.trim() || activeSending} onClick={() => void send()}>
+                      {activeSending ? "…" : "发送"}
+                    </button>
+                  </div>
+                  <div className="zc-foot">
+                    <span className="zc-hint">
+                      相识即可传音；发出后对方按自己的性子回应：可能回、可能不理，甚至记恨。{" "}
+                    </span>
+                  </div>
+                  {msg && <p className="zc-msg">{msg}</p>}
                 </div>
               </>
             )}

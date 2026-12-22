@@ -760,3 +760,24 @@ export function normalizePendingInbound(raw: unknown): PendingInboundMsg[] {
   }
   return out.slice(-12);
 }
+
+/**
+ * v3.37.0：修旧档里「NPC 给玩家传音，线程却记在玩家名下（with=玩家）」的会话。
+ * 当时写入时把收信人当成了对话人，玩家回过去等于对自己说。这里按成员/最后一位非玩家发话人
+ * 把对话人纠正成对方；新写入已在 mergeNpcDramaIntoThreads 里改对，这里只管旧数据与读侧兜底。
+ */
+export function repairDmPeers(threads: RemoteThread[], me: string): RemoteThread[] {
+  const m = (me || "").trim();
+  if (!m) return threads;
+  let changed = false;
+  const out = threads.map((t) => {
+    if (t.kind !== "dm" || t.with !== m) return t;
+    const other =
+      (t.members || []).find((x) => x && x !== m) ||
+      [...t.messages].reverse().find((msg) => msg.by !== "player" && msg.from && msg.from !== m)?.from;
+    if (!other) return t;
+    changed = true;
+    return { ...t, with: other, members: Array.from(new Set([m, other, ...(t.members || [])])).slice(0, 12) };
+  });
+  return changed ? out : threads;
+}

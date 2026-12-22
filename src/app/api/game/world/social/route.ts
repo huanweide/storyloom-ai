@@ -27,7 +27,7 @@ import { classifyError } from "@/lib/api-error";
 import { parseExtensions, serializeExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { normalizePlaces } from "@/core/game/place-ledger";
 import { resolveSkin } from "@/core/game/world-simulation";
-import { normalizeThreads } from "@/core/game/world-inbox";
+import { normalizeThreads, repairDmPeers } from "@/core/game/world-inbox";
 import { normalizeActions } from "@/core/game/world-actions";
 import { normalizeWorldEvents } from "@/core/game/world-events";
 import type { RemoteThread } from "@/core/game/world-inbox";
@@ -357,7 +357,7 @@ export async function POST(req: NextRequest) {
     const target = String(body.with || "").trim();
 
     let links = C.links;
-    let threads = normalizeThreads(C.ext.threads);
+    let threads = repairDmPeers(normalizeThreads(C.ext.threads), me);
     let actions = normalizeActions(C.ext.actions);
     let log = normalizeSocialLog(C.ext.socialLog);
     let events = normalizeWorldEvents(C.ext.worldEvents);

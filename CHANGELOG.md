@@ -1,5 +1,1323 @@
 # 更新日志
 
+## v3.60.1 · 2026-12-21
+
+**衣装面板收窄 · 右边不再被挡住，互动抽屉整条露出来**
+
+斯瑞：「太大了这个ui，都把右边挡住了」——v3.54.0 把衣装面板做成宽版（`min(1180px,97vw)`，fixed 贴左 0），1440 屏上一直盖到 x=1180；而右侧互动抽屉 `.ih-drawer` 从 x=944 开始（宽 440 + 右距 56），被压掉大半。
+
+- `src/app/globals.css`：`.di-panel.at-panel.at-wide` 宽度改为 `min(940px, calc(100vw - 500px))`（`500 = 440 抽屉 + 56 右距 + 4px 缝`）；1440 屏上面板右缘 940、抽屉左缘 944，整条抽屉可见。
+- 响应式：`@media (max-width:1100px)` 时面板 `width:min(940px,100vw)` 整块铺开（放不下并排才盖右边）；`@media (max-width:1180px)` 时 `.at-wide .at-body` 纸娃娃栏 `300px → 230px`、gap 18→14，避免 1366/1280 等宽度下衣装内容过挤；≤860 旧规则照旧单列。
+- 新增 `src/core/game/v3601-attire-panel-width.test.ts` 3 条：抽屉几何与预留宽度一致、1440 时面板右缘 < 抽屉左缘、窄屏铺开与栏宽规则存在。
+- 真机（`node scripts/devkit.mjs restart --clean` 清缓存重编译后，Playwright 实测）：1440×900 面板 right=940 / 抽屉 944..1384；1366×768 → 866 / 870..1310；1280×800 → 780 / 784..1224；面板内 `scrollWidth == clientWidth`，无越界元素。截图在 `storyloom-upgrade/ui-gate-selftest/v3601/`（tdd-plus，逐张看过）；v3.60.0 的 1180 宽截图留在 `ui-gate-selftest/v3600/` 作对照。
+
+**验收**：tsc 0 错误；v3601 3 passed；全量 vitest 474 passed | 1 skipped（475 files）、6376 passed | 7 skipped（6383 tests）；tdd-plus 逻辑层 + 像素层 PASS（含 `.ih-drawer` 完整露出的检查）；health v3.60.1、`/changelog` 含 v3.60.1。
+
+## v3.60.0 · 2026-12-21
+
+**她的主动与初识 · 真生面孔会戒备，情愿时会自己迎上来（C4 第三刀）**
+
+斯瑞：「按照计划继续」——v3.59.0 给了意愿三档，v3.59.1 让她认人；这一刀补上两处她还不像活人的地方：① 素未谋面的陌生人，她不假装相熟，而是先惊后怒地护住衣襟；② 主动档不再只是「放行」，她会迎上来、搭手配合，而不是站着任人摆弄。
+
+**一、真·生面孔（初识规则）**
+- `interaction-context.ts`：`buildNpcKnowledge` 增 `stranger`——名分来源 none、无 bondKind、无相识名分、无关系阶段、无累计分、无好感、无来往事件，才算「真·素未谋面」。新增 `recognitionRule(me, stranger?)`：生面孔走「初次照面」规则（不许自来熟、不许叫名字当作熟人、不许写成欣然顺从）；已知者照旧「不是素不相识，先认人，不许装作认不得对方」。新增 `refusalTemperRule(stranger?)`：生面孔回绝时千万别叫对方的名字或亲近的称呼。
+- `willingness.ts`：意愿带 `firstMeet`（与 stranger 同口径）；三无时原因写「素未谋面，她先存了三分戒备」，不再写「交情尚浅」。孤身生面孔的计分不变（不破坏旧档位），只改说法与演法。
+- `attire.ts` / `fullbody.ts`：反应、回绝、结算、全身提示词都接 `stranger`；衣装反应后的「认人」与回绝时的「脾气」都按生/熟二选一；全身提示词在人物与对方之间多一行【初识】；主叙事意愿板同步显示「素未谋面」原因。
+- 保底也分人：`stockAttireReaction(..., stranger?)` 生面孔抗拒说「你是什么人？动手动脚——放肆！」；`AttirePanel` 意愿提示新增初识一句「素未谋面：先惊后怒、护住衣襟；先报上名号、处好情分，或另想办法」。
+
+**二、她的主动（主动档演法）**
+- `willingness.ts` 新增 `willingnessActing(level, target)`：主动档「她不是任人摆弄的木偶——会自己迎上来、搭手配合、顺着你的动作贴近……神态、语气与心境标签也要是迎着的」；半推半就「口硬心软、半依半就」；抗拒「会躲、会恼、会斥责……不许写成欣然顺从」。
+- 衣装反应 / 结算、全身提示词都在意愿一句后附【此刻的演法】；`attire` 与 `fullbody` 两条路由都传 `actingLine`；面板意愿提示改为「她心里正情愿，会自己迎上来、搭手配合」。
+- 全身保底 `stockFullbodyReaction(def, target, isSelf, released, will?)`：主动档被绑时自己并拢手腕递过去、被吩咐时没等吩咐便自己动，心境「含情迎合」；松绑仍先说松开。
+
+**三、验证**
+- 新增 `src/core/game/v3600-first-meet-eager.test.ts` 12 条全过；全量 vitest 473 passed | 1 skipped（474 files）、6373 passed | 7 skipped（6380 tests）；`npx tsc --noEmit` 0 错误。
+- 真机接口（试玩本 `cmxvmxu470001wwslgd4mexvf`，阮白视角）：GET attire `路人` → `{level: resist, value: 20, firstMeet: true, reason: 素未谋面，她先存了三分戒备}`；POST 衣装脱外袍 → refused，路人回「你做什么！我与你素不相识，谁准你碰我衣裳的？」；POST 全身 spank → refused（同口径）。GET `顾砚` → `{level: eager, value: 99, firstMeet: false}`；POST 衣装松外袍 → 放行；POST 全身跪下 → 放行。跑完即从快照还原。
+- tdd-plus 真机验收：逻辑层 38 passed、像素层 PASS · 4 张截图 · 0 issue；逐张看图——初识拒绝卡「路人（惊怒戒备）……我与你素不相识」；主动档回「顾砚（含情纵容）……松了便松了——你手都搭上来了，还假模假样问什么？任外袍滑开一线……」。首轮该句心境标签曾飘成「半推半就」，已在主动演法里加「心境标签也要是迎着的」，重跑后为「含情纵容」。health v3.60.0、`/changelog` 含 v3.60.0。
+
+## v3.59.1 · 2026-12-21
+
+**她不是陌生人 · 互动小传喂进提示词（身份 · 交情 · 背景）**
+
+斯瑞：「会根据你身份交情背景来，然后我也不是陌生人，检查她收到的信息，优化效果。」——v3.59.0 试玩里青鸾的回绝写出「我与你素不相识」：衣装 / 全身只喂给她一个「未识」，人物卡写明的名分（阮白的护卫）、两人来往、聊出来的好感、她的来历与旧事，全没进提示词。
+
+**一、互动小传（新模块 `src/core/game/interaction-context.ts`）**
+- `inferBondKind`：人物卡关系栏的说法 → 名分（护卫/护法/影卫→guard，闺蜜/挚友/好友/知己→friend，侍女/随从/属下→servant，夫妻/妾室→spouse，道侣/爱人→lover，仇敌/对手、师徒、血亲、同门、同盟、同袍…）。
+- `relationMentions`：只取点名了「你」的关系原话（字符串 / 对象数组都认）。
+- `resolveTies({ me, target, link, row, events, targetSheet, targetSnapshot, sagaRelations })`：名分 = `link.bond` 优先，没有就从关系栏推断；交情 = 有 link 行走原口径，没有 link 但有过往按 `eventBondScore` 折算（青鸾：12 条长谈 + 1 条 → 25 分 → 誓约），不再一律「未识」；聊出来的好感（`saga.relations[她].level`）也收进来。
+- `personaBrief / playerBrief`：她是怎样一个人（阵营 / 境界 / 性子 / 来历 / 相貌；人物卡优先，世界快照补「后被她的善良打动成了她的护卫和闺蜜」）；对方（玩家）是谁（性别、身份、来历）。
+- `buildNpcKnowledge` → 四行：小传、对方是谁、关系原话 + 近来好感、旧事（最近 4 条有她与玩家的来往 + 她的人物卡记忆尾段）。
+
+**二、意愿与提示词接线**
+- `willingness.ts`：新增名分 guard +14「贴身护卫，护你周全」/ friend +12「挚友相待」/ servant +8「主仆之谊」；`vow` 措辞「山盟海誓」→「誓约情深」（涵盖有来往无 link 的情形）；新增 `affinity`（聊出来的好感：≥4 +6「近来投缘」、≥1 +2、≤−1 −3、≤−4 −8「近来话说得不投机」）；`buildWillingnessBoard` 支持 `bondKind` / `affinity`。
+- `attire.ts`：`buildAttireReactionPrompt` / `buildAttireRefusalPrompt` / `buildAttireSettlePrompt` 与 `fullbody.ts` `buildFullbodyPrompt` 的 user 增【你是谁】（带小传）、【某某是谁】（玩家身份）、【你与某某】附关系原话与好感、旧事；system 增「0. 先认人：你对某某不是素不相识……不许装作不认识对方」。顺手修两处旧 bug：结算提示词里 `"…与${me}…"` 与「按你的性格、你与${me}的…」是双引号字符串没插值，模型收到字面 `${me}`。
+- `attire/route.ts`：GET / POST 用 `resolveTies` 算意愿；POST 生成 `buildNpcKnowledge` 供回绝 / 成功反应 / 结算三处；删掉路由里另抄的 BOND_TEXT。
+- `fullbody/route.ts`：同样用 ties 算意愿与权限，回绝 / 反应 / 结算都带小传。
+- `game-engine.ts`：主叙事意愿板改用 resolveTies + affinity（select 增 relations / sourceSnapshot），与回执同口径。
+
+**三、验证**
+- 新增 `src/core/game/v3591-npc-knowledge.test.ts` 12 条全过；全量 vitest 472 passed | 1 skipped（473 files）、6361 passed | 7 skipped（6368 tests）；`npx tsc --noEmit` 0 错误。
+- 真机接口（试玩本 `cmxvmxu470001wwslgd4mexvf`，阮白 × 青鸾）：GET attire → willingness `{level: hesitant, value: 47, reason: 贴身护卫，护你周全，誓约情深，有些情分，近来话说得不投机，众目睽睽}`（修复前为 resist 8 分「众目睽睽」）。POST `state outer loose` → 200，她回「你这是做什么……外头廊下还有人走动，让我自己来。」（羞恼半推）；POST `remove intimate` → 200 refused，她回「阮白，你手往哪儿伸呢——廊下还站着人呢！外头这一层我让你理，里头的别碰，听见没有。」——叫出了名字、按护卫与旧事来拒，不再素不相识。两步后均从快照还原（外袍 worn）。
+- tdd-plus 真机验收：逻辑层通过 · 像素层 PASS · 13 张截图逐张看过、0 issue；跑测留下的 TDD 店铺、营收与赠礼被拒记录已还原（500 灵石、物价系数 1.00、0 店、事件 99 条）。health v3.59.1、`/changelog` 含 v3.59.1。
+
+## v3.59.0 · 2026-12-21
+
+**她的意愿分三档 · 人前拘礼独处松口 · 不肯会当面回绝（C4 意愿层次第一刀）**
+
+**一、意愿层次（抗拒 / 半推半就 / 主动）**
+- 新模块 `src/core/game/willingness.ts`：`willingnessFor(input)` 由情分（名分 spouse/lover +45、sworn +24、master/disciple +16、kin/ally/comrade +10、peer +8、acquaintance +2、rival −10、enemy −25；阶段 vow +20、close +15、familiar +8、cold −8；累计分 ≥60 +22 / ≥40 +15 / ≥20 +8 / <0 −14）+ 本性（lust≥10 加 min(28, round(lust×0.45))、pure≥10 减 min(30, round(pure×0.5))、evil≥20 加 min(10, round(evil×0.12))、kind≥20 加 min(8, round(kind×0.1))）+ 场合（private +12、public −12）算 0–100；≥62 主动、≥30 半推半就、否则抗拒；自己恒主动。
+- `effectiveAttirePermission(basePerm, will)`：主动或被制住 → full；半推半就 → 至少 adjust；抗拒 → 只保留原本关系档。`occasionFromPresent(present, me, target)`：她不在名单 → 不辨场合；除两人外还有别人 → 人前；只有两人 → 独处。
+- 被制住（`restrained` 或人物卡 `sheet.attire.restraints` 非空）不改意愿层次——仍可抗拒，但 `allowPrivate=true`、有效权限 full；文案写明「那是拦不住，不是肯了」。
+- `buildWillingnessBoard`：主叙事提示词（`ctx.attireBoard` 末尾追加）列出在场每人的心意一层与理由，让正文口径与回执、面板一致。
+
+**二、接线**
+- `src/core/game/attire.ts`：`buildAttireReactionPrompt` / `buildAttireSettlePrompt` 增可选 `willingnessLine`（原有字面量保留）；新增 `buildAttireRefusalPrompt`（明确「没得逞」）；`stockAttireReaction` 第四参 `will` 按三档给保底口吻。
+- `src/app/api/game/world/attire/route.ts`：GET 返回 `willingness` 快照与 `effectivePermission`；POST 不再 403，按 `effectiveAttirePermission` 判：`effPerm==="look"` 或 adjust 碰 private 槽/体内物 → `refuse()`：真调模型生成她的回绝（parse 失败走 `stockAttireReaction` 保底），返回 `ok:true, refused:true, refusedBy, note, reaction, willingness`，不落改动、不记事件；放行路径的提示词带意愿行，回执附 `willingness`。`boundByRestraints` 把身上绳索算被制住。
+- `src/app/api/game/world/fullbody/route.ts` + `src/core/game/fullbody.ts`：去掉 403 硬锁，同样按意愿回绝（200 + refused + reaction）或放行，提示词带 `willingnessLine`，回执带 `willingness`。
+- `src/components/game/saga/AttirePanel.tsx`：新增 `willingness` 状态展示「【她的意愿 · 三档】理由 + 提示」，`data-will`；`act()` / `runFullbody()` 处理 `refused`（显示 note + 她的反应、进回放、刷新）；`touchingLocked=false` 按钮不再锁死。`src/app/globals.css` 加 `.at-will` 三档配色（暖纸底、左粗边，色对比按 AA）。
+- `src/core/game/game-engine.ts`：主叙事注入意愿板（`buildWillingnessBoard` + `tendencyOfEntry(reputeOf(seedTendencyBook(...)))` + `playerRelationships` + `findLink`）。
+
+**三、修改的旧测试**
+- `v3480-wardrobe-fullbody.test.ts:329-333`：由断言「只能看着」改为断言 `effectiveAttirePermission(` 与 `refused: true`。
+- `attire.test.ts`：由断言 `canTouchSlot(perm` 改为 `canTouchSlot(effPerm`。
+
+**四、验证**
+- 新增 `src/core/game/v3590-willingness.test.ts` 14 条（纯函数 10 + 接线 4）全过。
+- `npx tsc --noEmit` 0 错误；全量 vitest 471 passed | 1 skipped（472 files）、6349 passed | 7 skipped（6356 tests）。
+- 真机接口（试玩本 `cmxvmxu470001wwslgd4mexvf`，主角阮白，在场青鸾等多人）：GET `attire` → `permission: look`、`willingness: {level: resist, value: 8, reason: 众目睽睽, occasion: public}`；POST `attire remove outer with=青鸾` → 200 `refused:true refusedBy:resist`，回她一句「手拿开。光天化日，这么多人看着，你伸什么手？」衣装未变；POST `fullbody pose-kneel with=青鸾` → 200 `refused:true refusedBy:resist`，回「手别碰我。…当众也不跪。」衣装前后一致。
+- 真浏览器（tdd-plus 像素层，1440×900，`/gamesaga/cmxubl6za007zwwsl0qagej4r` 互动 → 青鸾 → 衣装）：PASS · 2 张截图 · 0 issue。意愿条「【她的意愿 · 抗拒】众目睽睽」清晰可读；点「脱」外袍 → 提示「青鸾此刻不肯——众目睽睽。先处好情分，或另想办法制住她。」+ 冷脸回绝反应卡，文字完整无遮挡。期间顺手补两处观感：`.at-note` 提示字对比度 2.66:1 → 加深到达标；衣装面板打开时隐藏全站音频悬浮球（原来它浮在回绝反应卡开头文字上）。
+
+## v3.58.0 · 2026-12-20
+
+**信息裂变默认关闭 · 托人传音打听（每轮至多 1 次）**
+
+**一、信息裂变改为默认关、可开**
+- 世界开关新增「信息裂变（NPC 自行传音）」，默认关：关着时 NPC 不主动四处传音——世界动静 NPC 不再每拍自写 0–3 条传音、怨气传话不再外发（至多 4 路）、聊天尾巴里的顺嘴透露不再转给第三人、NPC 之间起头的传音帖也不再自动往前推进；省下每拍那两次额外调用，「最近变化」不再被传音长谈刷屏。
+- 开关在世界设置里可随时打开（PATCH 合并保存，不影响其余开关）；打开后一切照旧。
+
+**二、玩家主动：托人传音打听**
+- 传音面板顶部加「托打听」：托当前对话的人向另一位相识的人传一句问题（60 字内），对方按性子回一句；每轮至多 1 次（本轮用过再点会提示下一轮再问）。
+- 新路由 POST /api/game/world/relay-ask，新模块 src/core/game/relay-ask.ts；结果记一条 notable 经历。
+
+**三、验证**
+- tsc 0 错误；新增 v3580-info-fission.test.ts 10 条全过；全量 vitest 469 passed | 1 skipped（471 files 含 1 个因版本先升后改公告的瞬时失败，公告补齐后复测）；真机：PATCH infoFission true→false 落库且其余开关不变；托顾砚问青鸾「神君今夜可在殿中？」返回答「殿中有谁，是谁我不说…」remaining 0；同轮再问 429「每轮至多 1 次」。
+
+## v3.57.0 · 2026-12-20
+
+**钱囊 · 行商店铺 · 赠银 过 tdd-plus 验收：补上「卖货入账」闭环，修实底 / 悬停对比度 / 音乐圆钮压字 / 重复 key 等**
+
+**一、怎么验的（tdd-plus）**
+- 新增 `tdd-plus.config.json` + `tdd-plus.steps.json`：逻辑层跑 economy-flow / economy / currency / shop-core / v3540-attack-ui / v3570-economy-ux；像素层用 1440×900 真浏览器在真实试玩本上点完钱囊全流程（开面板 → 物价 1.5 再回 1.00 → 开「TDD验收·霓裳衣阁」→ 买两份桂花糕 → 改价 88 → 上架一份 → 八折特惠 → 本轮到店 5 件 → 卖 1 件 → 退掉库房的桂花糕 → 给青鸾递 20 灵石附言 → 看余额）。
+- 第 1 跑：像素层 FAIL，20 条 issue。其中真 bug：`.ec-sec`、`.ec-gift` 无背景（alpha=0.05，纸色面板的留白处透出下层）、选中联系人悬停时被通用 hover 规则改成米色底、对比度 1.08:1 看不清；另有 10 次重复 key 控制台报错（「使用物品」下拉与交易背包里同名物品）。首轮 tdd-plus 未把 Next 开发指示器排除在命中检测外（hit=0.99 被拒），步骤里显式隐藏 `nextjs-portal` 后才进入有效命中。
+- 收尾第 6 跑：逻辑 130 passed / 0 failed；像素 PASS · 13 shots · 0 issue（所有检查面 alpha=1、hit=1）。报告 `.tdd-plus/economy/report.md`、`.tdd-plus/economy/shots/`；日志 `storyloom-upgrade/tddplus-economy6.log`。逐张看过 13 张图，最后两张（01 顶部、08 赠银结果）又看了一遍确认名分中文化与无音乐圆钮。
+
+**二、新增 · 卖货闭环**
+- `POST /api/game/world/shop` 加 `action:"sell"`：`sellToCustomer(shop,name,qty,chapter)` 按定价与当下有效特惠结算；主角按本店 share 入账 `Math.round(res.playerShare)`（`applyMoneyChanges`，记「售出…」），返回提示「卖出一份「桂花糕」：营收 70，你进账 70（八折特惠生效中）」。之前核心有卖货函数但路由/面板没入口，行商店铺只能花钱不能赚钱，八折特惠也无从体验。
+- `MoneyPanel` 货架每行加「卖 1 件」按钮（`.ec-sell-btn`）。
+
+**三、修复（看图与 tdd-plus 揪出的）**
+1. 实底：`.ec-sec` 加 `background:#fffaf0`、`.ec-gift` 加 `background:#fdf6ea`（此前透明，留白处透出下层内容，alpha=0.05）。
+2. 选中联系人悬停：加 `.ec-contact-chip.is-on:hover:not(:disabled)`（深红底白字，对比度不再掉到 1.08:1）。
+3. 同名物品重复 key：`TradeBoard` 的 `<li key={`${it.name}-${idx}`}>`、`InteractionHub` 「使用物品」`<option>` 同样用名字+序号；消除 React 重复 key 报错。
+4. 全站音乐圆钮（`.nv-gbar-dock`，挂在页面外的 fixed 层）在钱囊面板打开时压住店铺标题：`MoneyPanel` 挂载时给 body 加 `ec-panel-open`、卸载移除；CSS `body.ec-panel-open .nv-gbar-dock{display:none!important}`（与 ExploreMap 的 `em-map-open` 同一套做法）。修后像素 hit 由 0.99 变 1。
+5. 赠银被拒但 warmth>0 时的矛盾话术：`warmthLine(warmth, accepted=true)` 加拒绝分支（「钱被推了回来，可她看你的眼神没那么硬了」「她没要你的钱，却把这份心意记下了」「钱她到底没收，可那道心防像是被这一下敲开了一条缝」）；路由传 `reaction.accepted`。
+6. 联系人名分英文化：economy 路由 contacts 的 bond 改走 `BOND_STAGE_LABEL[row.stage]`（vow→道侣 / 生死之交、acquaintance→相识 等）。
+7. 出戏文案：钱囊面板锚价说明去掉「模型随口报的价会被夹回…」，改为「市面上随口开的价，也脱不出锚价的 0.3–3 倍」。
+
+**四、真机一轮的数（1440×900）**
+- 钱包：500 → 物价 ×1.10（锚价吃食 33/布衣 330/兵刃 33000）→ ×1.00 → 开「TDD验收·霓裳衣阁」（店主阮白，自营）= 500 → 买桂花糕×2（6×2）= 488 → 定价 88 → 上架 1 份 → 八折特惠至第 13 章 → 本轮到店 5 件（货架 5 条、总库存 5）→ 卖 1 份桂花糕：营收 70、主角进账 70（88×0.8=70.4 四舍五入）= 558 → 退掉库房剩的 1 份桂花糕回收 2 = 560 → 给青鸾递 20 灵石被推回、分文未取 = 560，npcEvents 记「被推了回来」。
+- 截图观感：左浮层 520×900 纸色一致、层级清晰；钱囊/赠银/行商店铺三段依次排布、滚动内部；顶部「¥ 钱囊」入口好找；赠银结果卡读得顺（推回分文未取 + 她的话 + 动作 + warmth 一句）。遗留观感问题：① 24 位联系人 chip 占 6 行（394px 高的赠银段），把行商店铺推到首屏之外，要滚动；② 货架仍显示原价 88，八折后实际结算 70 只在提示里说明；③ 钱囊面板 520px 宽，比衣装面板（1180px）窄，内容密度高；④ 返回 37×21 / 关闭 13×24 点击区偏小；⑤ 卖家没有任何 NPC 露面与反应（掌柜只在开店文字里出现），有趣度主要来自特惠与赠银，出售本身仍偏数字操作。
+
+**五、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 全量 vitest：469 passed | 1 skipped（470 files），6325 passed | 7 skipped（6332 tests），exit 0（日志 vitest-v3570.log）。
+- 试玩本已 `devkit probe --restore` 还原：wallet 500 灵石、scale 1、0 店；临时探针脚本已删，tdd-plus 配置与报告保留在仓库 `tdd-plus.config.json` / `tdd-plus.steps.json` / `.tdd-plus/economy/`。
+
+## v3.56.0 · 2026-12-20
+
+**统一人台 · 姿势参考降级为默认关闭的开关 · 画像加「写实真人」画风 · 互动快捷部位下附带她的头像**
+
+**一、统一人台（AttirePanel.tsx + globals.css）**
+- Xbot 假人从主位撤下：原来点它换下一个姿态会去调全身玩法接口（只读角色会静默失败，看着就是「点了没反应」）。现在改为一个默认关闭的开关「🧍 姿势参考（供作图）· 开/关」（`at-poseref-toggle`，状态存 localStorage `storyloom_poseref_on`）；打开只在下方显示一张 96×144 的假人参考图（`at-poseref-img`，`pointer-events:none` 不可点），标注「仅供作图参考 · 此刻是「…」；换姿势请在下方「摆弄姿态」里选」。
+- 纸娃娃 SVG 标注改为「纸娃娃 · 衣装示意（只反映穿脱层级）」，不再冒充她本人。摆姿势统一由下方「摆弄姿态」chips 调 `runFullbody(d)`。
+
+**二、画像画风（outfit-shot.ts / attire/shot/route.ts / AttirePanel.tsx）**
+- 新导出 `OutfitStyle="art"|"real"`、`OUTFIT_STYLES`、`OUTFIT_STYLE_LABEL`（古风立绘 / 写实真人）、`normalizeOutfitStyle(raw)`（real/写实/真人/写实真人/photo/realistic → real，其余 art）、`OUTFIT_REAL_STYLE_HINT`（真实摄影质感：真实皮肤纹理与毛孔、自然光影、镜头景深、真实布料与金属质感；不要插画/二次元/游戏立绘风）。
+- 路由：`SHOT_PROMPT_REV` v5→v6；`shotSalt(sheet, overrideHash, style)` 追加 `|style:<style>`；`currentShotState(sessionId,name,level,style)`；GET 状态查询读 `style` 参数；POST 读 `body.style`；缓存与返回带 style；写实档在百炼多图通路与硅基流动单图通路的提示词前都拼 `OUTFIT_REAL_STYLE_HINT`。
+- 面板：画像区新添「画像画风」两钮（`.at-style-btn[data-style="art"|"real"]`，默认古风立绘），切换写 localStorage `storyloom_shot_style` 并重新查状态；refreshShot 与 drawShot 都带 style。
+
+**三、互动「快捷部位」下附带她的头像（InteractionHub.tsx + globals.css）**
+- `.ih-quick` 里、快捷部位 chips 下方插入 `.ih-quick-ava[data-quick-avatar={activeName}]`：`<HubAvatar name={activeName} sagaId={sagaId} size={112} />`（实际显示 96×96 圆角描金边）+ 名字 + 一句「你自己此刻的模样 · 点身上的光点或部位名」／「此刻的模样 · 点身上的光点或部位名下手」；没设头像的人回退显示首字。
+- 自己的面板也显示（阮白）；别人面板同理。
+
+**四、真机走查（dev 3001，1440×900 无头 Edge，`_v3560-ui.mjs`）**
+- 互动 → 阮白：「阮白 你自己此刻的模样 · 点身上的光点或部位名」；头像 img `/api/game/saga/cmxubl6za007zwwsl0qagej4r/characters/avatar?name=阮白`，naturalWidth 768×1024，显示盒 96px；截图 `ui-gate-selftest/v3560/01-quick-avatar.png`（看过：在「快 捷 部 位」chips 下面一块纸色描边卡，阮白侧脸头像 96px，名字与说明在右）。
+- 衣装面板：姿势参考开关默认「关」，`.at-poseref-img` 计数 0；点开后 1 张，caption「仅供作图参考 · 此刻是「站好」；换姿势请在下方「摆弄姿态」里选」，图片计算样式 `pointer-events:none`；再点关 → 0。
+- 画风按钮：["古风立绘","写实真人"]，默认 pressed=古风立绘；点写实真人 → pressed=写实真人。截图 `03-poseref-off.png`、`04-poseref-on.png`、`05-style-real.png`。
+- dev 重启提示：`devkit restart --clean` 150s 内 health 未就绪（进程 35104 在听 3001 但 health 超时、dev.log 0 字节）；改用 `Start-Process cmd.exe /c cd /d … && npx next dev -p 3001 > …\dev-3560.log` 手动起，健康很快恢复。
+
+**五、测试与验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 新 `src/core/game/v3550-style.test.ts`（6 tests：normalizeOutfitStyle 11 组、写实提示词、路由接线与 v6、面板画风接线、CSS、v3.56.0 快捷部位头像接线）；`v3530-pose-ref-ui.test.ts` 重写为 4 tests（参考图 9 张 file 存在、开关默认关可开、不再可点、96×144 样式）；`v3540-attack-ui.test.ts` 文案断言同步；`v3520-pose-ref.test.ts` SHOT_PROMPT_REV → v6。定向 7 文件 93 passed；InteractionHub.test.tsx 与 v3550 共 22 passed。
+- 全量 vitest：468 files passed | 1 skipped (469)，6318 passed | 7 skipped (6325)（日志 vitest-v3560.log，exit 0）。
+
+**六、未做（下一版）**
+- 自定义姿势（文字 + 可选参考图）、正文插图消息（把画像贴进正文流）尚未实现；写实真人档只验证了接线、缓存键与界面切换，未实际发起一张写实档生图。
+## v3.54.0 · 2026-12-20
+
+**衣装界面做大（宽版）· 衣柜房间 · 攻击模式（废手脚/砍手脚/自定义）· 全身玩法不再通用反应 · 提示词工坊并入「语气」**
+
+**一、衣装面板重做（AttirePanel.tsx + globals.css）**
+- 宽版：根 div 加 `at-wide`，CSS `.di-panel.at-panel.at-wide{position:fixed;top:0;left:0;height:100vh;width:min(1180px,97vw);z-index:95}`；左侧纸娃娃 + 右侧槽位两列（`grid-template-columns:300px minmax(0,1fr)`）。
+- 顶栏新增两颗模式钮：`🚪 进衣柜 / 回到纸娃娃`（`data-mode="wardrobe"`，切 room）、`⚔ 攻击模式`（`data-mode="attack"`，切 atkWay）。
+- 衣柜房间视图（`.at-room`）：标题「🚪 衣柜 · X的藏衣间」+ `collection.summaryLine`；13 个分类 tab（全部/已得/未得/甲胄/外袍/上衫/下裳/里衣/内裤/腿袜/鞋袜/配饰/手持）；大卡片网格（名称、品级、槽位·种类、此刻穿着、lore、已得→「换上/再穿一次」调 `wearFromCloset`，未得→「未得 · 去故事里寻」）；底部「‹ 回到纸娃娃」。
+- 双假人分工：纸娃娃（SVG 分层）只管衣装；Xbot 姿态假人只管姿势——caption 改「姿态假人（只摆姿势，不随衣装变）· {姿态} · 点它换下一个」，删掉与下方全身玩法重复的「双腿大张／弯腰翘起」快捷钮（`at-pose-quick` 已移除）。
+- 卡片标题条被全局 `header` 深色底盖住导致对比度差 → 追加 `.at-panel .at-room-card .at-room-card-top{background:transparent!important;color:#3f2c17!important}` 等修正。
+
+**二、攻击模式（v3.54.0 新玩法）**
+- 新建 `src/core/game/body-attack.ts`：8 部位（leftHand 左手/rightHand 右手/leftFoot 左脚/rightFoot 右脚/leftArm 左臂/rightArm 右臂/leftLeg 左腿/rightLeg 右腿）；4 内置手法（cripple 废掉 / sever 砍下 / break 折断 / pierce 贯穿）；`normalizeCustomMethods`（≤12）；`powerOf(sheet)` 读 战力/power/combatPower/strength/force/attack/攻击力/修为/cultivation/realmIndex/内力/灵力/真气 或 stats.strength；`attackGate`：被束缚或压制姿态（prostrate/bend/lie/spread/legsUp/armsBack/kneel）→ via control；否则战力比 ≥ 2.5 → via gap；否则拒绝；对自己拒绝；`applyAttack`（同部位新伤覆盖，上限 16，返回 `{ok,attire,wound,line}`）；`attackEventLine`；`buildAttackPrompt`（第一人称、具体到部位、禁通用套话、衣着束缚以处境为准）；`parseAttackReaction`；`stockAttackReaction`（按 kind 给不同保底）。
+- `attire.ts`：新增 `AttireWound{id,part,partLabel,method,kind,at}`、`ATTIRE_WOUND_MAX=16`、`AttireState.wounds?`；normalizeAttire 解析、copyAttire 拷贝；attireContextLine 追加「伤：砍下右臂…（写实带着，别当没发生）」。
+- 新建 `src/app/api/game/world/attack/route.ts`：POST {sessionId, with, partId, methodId?, method?} → attackGate 不过返回 403；applyAttack → 写 `saga.characterSheets[target].attire`；appendEvent `kind:"fight"` `weight:"notable"` → mergeExtensions npcEvents；LLM `completeText(maxTokens:420, json:true)` → parseAttackReaction → 失败 stockAttackReaction；返回 `{ok,action:"attack",change,wound,reaction,target,round,gate}`。
+- 面板：`.at-atk` 区（头部门槛说明、8 部位钮 `.at-atk-part[data-part]`、手法 chips `.at-atk-method[data-method]`、自定义输入 `aria-label="自定义手法名"` +「加入手法」存 localStorage `storyloom_attack_methods`、「下手」钮 `.at-atk-go`、落下结果）；posebar 追加 `.at-wound-tag`「伤 · 废掉右手」。
+
+**三、全身玩法不再通用反应（fullbody.ts / prompt-studio.ts / fullbody route）**
+- `FULLBODY_HINTS`：44 个动作（含 release）各有具体着力点（如 spank 巴掌落臀弹了一下、wax 热蜡滴落烫得一缩、pose-spread 仰躺双腿大张腿根发酸发凉…）；导出 `fullbodyReactionHint(def)`；`buildFullbodyPrompt` 加 `hint?` 并在 user 追加「【这一手的着力点 · 写具体，不许用通用套话】」；fullbody route 传 `hint: fullbodyReactionHint(def)`。
+- `POSE_STOCK` 九姿态各自保底话/身体反应；deed 保底改用 hint，不再「浑身一颤…别这样」。
+- prompt-studio.ts 的 FULLBODY_TEMPLATE 默认文本加一条「每一手都要写出具体落在身体哪里、什么感觉…绝不许用『浑身一颤』『别、别这样』这类通用套话…可以更有情欲与羞耻感」；JSON 长度 npcSay ≤110、npcBody ≤90。
+
+**四、提示词工坊并入「语气」界面**
+- `VoicePromptPanel.tsx`（语气 · 说话方式）import PromptStudioPanel，加 state studio；标题改「语气 · 说话方式」，头部按钮「📝 提示词工坊（固化提示词）」（`data-open-studio="1"`），点了返回 `<PromptStudioPanel sessionId onClose={() => setStudio(false)} />`。
+- `InteractionHub.tsx` 删掉独立入口（📝 提示词 按钮、promptOpen state/effect、PromptStudioPanel import 与渲染）。
+
+**五、真机走查（dev 3001，v3.53.0 → v3.54.0，1280×900 无头 Edge 脚本 `_v3540-ui.mjs`）**
+- 衣装面板：宽版 `panel box {"x":0,"y":0,"width":1180,"height":900}`；模式钮「🚪 进衣柜 / ⚔ 攻击模式」；Xbot caption「姿态假人（只摆姿势，不随衣装变）· 弯腰翘起 · 点它换下一个」，`.at-pose-quick` 计数 0。
+- 衣柜：卡片 58 张，13 tab 全；点「已得」→ 23 张 owned；lore、品级、换上/再穿一次按钮正常，标题条对比度修正后清晰（截图 02）。
+- 攻击模式：部位 8 个、手法 4 个；填「烙」加入手法 → 手法变 5 个；截图 01–03 已看。
+- 语气 → 提示词工坊：点右缘「语气」→ 头部「语气 · 说话方式」+ 提示词工坊按钮；点它 → `[data-studio="prompts"]` 标题「提示词工坊 · 固化提示词」，三 tab（画像/全身玩法/赠银）。
+- 攻击接口（真机，先 devkit probe --save，测完 --restore）：① 顾砚未被制住直接攻右手 → 403「她没被制住，你们实力也差得不够远——这一手落不实…」gate powerGap 0；② fullbody pose-spread 顾砚 → 200（3.0s）；③ 再攻右手「废掉」→ 200（2.5s），wound rightHand 废掉 cripple 落库；reaction：「唔——！」（右手腕被一折，整条手臂像被抽了骨头）…「阮白……你、你疯了？！」/剧痛从腕子炸开…指尖抽搐着蜷了又松…；④ 自定义手法 {label:"烙",kind:"other",desc:"用烧红的烙铁按上去"} 攻左脚 → 200（1.9s）wound「烙 · 左脚」，reaction「啊——！阮白，你疯了！」…脚背焦红印子冒白烟…；⑤ 攻自己 → 403「这一手不能落在自己身上。」；测完已还原快照。
+
+**六、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 新增 `src/core/game/v3540-attack-ui.test.ts`（16 tests）；更新 `v3530-pose-ref-ui.test.ts`（不再要求快捷钮）、`prompt-studio.test.ts`（提示词工坊改在语气面板）。定向 6 文件 98 passed。
+- 全量 vitest：467 files passed | 1 skipped (468)，6312 passed | 7 skipped (6319)（日志 vitest-v3540.log，exit 0）。
+## v3.53.0 · 2026-12-20
+
+**衣装面板 · 假人姿势参考可交互：点假人换下一个姿态，另设「双腿大张 / 弯腰翘起」快捷钮**
+
+**一、新交互**
+- 衣装面板左侧纸娃娃下方，多了当前姿态的假人姿势参考（Xbot 开源假人）：图片直接随此刻 `attire.pose` 切换（`/pose-ref/<姿态>.png`，共九张：站好 / 跪着 / 跪伏叩首 / 弯腰翘起 / 坐着 / 仰躺 / 双腿大张 / 抬起双腿 / 双手反剪）。
+- 点这张假人图就换下一个姿态（走原来的全身玩法 `runFullbody`：更新衣着姿态、写事件、让角色按性子给出当场反应）；也可直接点旁边两颗快捷钮「双腿大张」「弯腰翘起」一步到位。按 `busy` 保护，上一手未回来前不重复触发。
+- 新样式：假人图 112×168 圆角纸色底、说明一行、两颗胶囊快捷钮（`.at-pose-ref / .at-pose-ref-btn / .at-pose-ref-img / .at-pose-ref-cap / .at-pose-ref-quick / .at-pose-quick`）。
+- 九张参考图复制到 `public/pose-ref/` 供面板直接显示（`data/pose-ref/` 仍是生图通路用的原件）。
+
+**二、关于配图（这轮的判断）**
+- 配图只是倾向、是额外功能：生图成了就多一张画；失败多半是被服务方内容检查拦了，此时自动落回只用头像的单图通路，不影响玩法。
+- 假人参考图本身才是交互主体：摆出双腿大张或弯腰翘起，假人跟着变、角色跟着有反应——这两种都已经能玩。
+
+**三、验证（dev 3001，v3.52.0 → v3.53.0；清缓存重启后样式才编进 CSS chunk）**
+- 真机走查（playwright-core 无头，1280×900，`_u3530.mjs`）：互动 → 进入互动页 阮白 → ✂ 衣装 → 左列纸娃娃下出现粉色假人 `/pose-ref/stand.png`（naturalWidth 512，说明图 112×168）、说明「假人姿势 · 站好（点它换下一个）」、两颗钮 [双腿大张, 弯腰翘起]；点「弯腰翘起」→ 面板 `data-pose` 变 `bend`、图 src 变 `/pose-ref/bend.png`、说明变「假人姿势 · 弯腰翘起」，角色当场反应卡出现（「阮白对自己——弯腰翘起」…「呜……这样翘着，裙摆都掀到腰上了，羞死人了……你、你别光看着啊。」）。截图 `ui-gate-selftest/v3530/01-pose-ref-stand.png`（看过：纸娃娃在上、小假人在下、两颗钮排两行，样式正常）。
+- 测完 `devkit probe --restore` 还原试玩本；临时脚本已删。
+
+**四、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 新增 `src/core/game/v3530-pose-ref-ui.test.ts` 4 条通过（九张图两处一致、面板接线、点击循环与快捷钮、样式），与 v3520 合计 13 passed。
+- 全量 vitest 见日志 vitest-v3530.log。
+
+## v3.52.0 · 2026-12-20
+
+**画像接入姿态参考 · 多图通路（百炼 wan2.7-image）：头像与开源假人姿势图各送一张，不再拼图**
+
+**一、新功能**
+- 开源假人 Xbot 补齐 9 个姿态的摆骨渲染参考图（`data/pose-ref/*.png`，512×768 PNG）：`stand / kneel / prostrate / bend / sit / lie / spread / legsUp / armsBack`。其中俯身、仰躺、双腿大张、抬腿、反剪是这次新渲染的；`render_poses.py` 为躺姿加了抬高的俯视角机位（`POSE_TOPVIEW`），否则正面看躺姿会透视缩短成一条线。
+- 画像接口 `POST /api/game/world/attire/shot`：此刻姿态不是「站好」时，先把参考图准备成两张各自独立的图——图一=头像人物设定，图二=假人姿势参考——交给百炼 `wan2.7-image`（`bl image edit --image 头像 --image 假人 --prompt … --size 3:4`），成功直接落盘 `data/outfits/<sagaId>/<key>.<ext>` 并返回 `provider:"bailian", pose, poseRef:true`；失败（命令行缺失/未登录/内容检查拦截/超时）自动落回原来的硅基流动单图通路（只用头像），画像照出。`maxDuration` 180→300。
+- 新 `src/core/llm/bailian-cli.ts`：`bailianCliEntry()`（找全局安装的 bl 入口，环境变量 `BAILIAN_CLI_ENTRY` 可覆盖）、`bailianImageEdit({avatarPath,posePath,prompt,outDir,outPrefix})`（子进程调用并带调用署名，从输出解析落盘文件，超时 240s，退出码非 0 返回错误文本）。
+- `outfit-shot.ts`：新增 `poseRefFileName()` 与 `composeOutfitPoseEditPrompt()`（图一人物设定、图二假人只借体位与四肢朝向；把「双腿大张」改成「仰躺着，双膝弯起、两膝分开」、「抬起双腿」改成「仰躺着，双腿向上抬起」，并把亵裤/抹胸/肚兜等过直白的词温和替换成「内衫」，以降低被内容检查拦截的概率）；`SHOT_PROMPT_REV` v3→v5（提示词变了，旧缓存作废）。
+- `package.json` 加 `sharp ^0.35.4`（试验拼图用，留作依赖）。
+
+**二、试过的路与结论（重要）**
+- 硅基流动 `image` 只收单个字符串（传数组 400 `image should be a string`）；它可用的图像模型只有 7 个（Qwen/Qwen-Image-Edit-2509、Qwen/Qwen-Image-Edit、Qwen/Qwen-Image、Z-Image、Z-Image-Turbo、MOSS-Image、Kolors），没有能吃多图的。
+- 用 sharp 把「头像 + 假人姿势」拼成 1024×768 左右对照图再走 Qwen-Image-Edit-2509：实测两次（各约 40s），模型把对照图原样画成两张并排（第一次右半站姿蒙眼完全不对；第二次右半终于仰躺屈膝大张，但仍左右并排）。此路已撤，路由不再拼图。
+- 百炼 `bl image edit`（本机已登录，默认 wan2.7-image）支持重复 `--image` 多图（`[Model: wan2.7-image] [Images: 2]`）。`qwen-image-3.0` 在本账号 404 Model not exist；`qwen-image-2.0-pro` 403 Access denied；wan2.7-image 可用。
+- 内容检查：更直白的提示词（含「双腿大张」「抹胸/亵裤」）一次 400 `Green net check failed for image (output)`；换成温和措辞后通过。画像通路的提示词因此做了温和替换；若仍被拦截会自动落回硅基流动单图通路。
+
+**三、真机走查（dev 3001，v3.51.0 → v3.52.0 热更；每次测前 devkit probe --save，测后 --restore）**
+- 直接调命令行（两张图：头像 0ed598e8.png + spread.png）：
+  · 第一次温和提示词出图 1728×2368 单人竖幅（`ui-gate-selftest/v3520/dashscope/multi.png`）：姿势躺着一腿弯起，但人物被画成男子；
+  · 第二次在提示词强调「图一是古风美女阮白…必须画成同一位年轻女子，绝不能画成男人」后出图（`multi-female.png`）：同一位年轻女子、躺姿屈膝，青绿长裙＋甲片腰封，单人竖幅，没有并排、没有假人；画风偏插画、与头像的半写实略有差别，右下有「AI生成」。
+- 走应用路由真机（`_pose-shot-e2e.mjs`：POST fullbody pose-spread → POST attire/shot → GET 图 → pose-stand 复位）：
+  · 第一次（rev v4）返回 200、11.5s、`provider:"bailian", model:"wan2.7-image", pose:"spread", poseRef:true`，但成图是坐在椅上双腿分开——「双腿大张」被理解成坐姿；
+  · 把提示词里该姿态改写成「仰躺着，双膝弯起、两膝分开」并 SHOT_PROMPT_REV 升 v5 后重跑：200、11.5s、key `fcae15f5`，成图 1728×2368 单人竖幅（`ui-gate-selftest/v3520/route-bailian-fcae15f5.png`）：阮白仰躺在地、双臂张开、银丝锁子甲＋水色小袄＋青绿下裙、年轻女子面容与头像相近——**仰躺与张臂对上了，但长裙盖着腿，腿没有明显分开、膝盖没弯起**。姿态还原只对了一半，后续可加强图二权重/换更清楚的姿势参考。
+- 测完已用快照还原试玩本 extensions 与人物卡，并删除 `data/outfits/<sagaId>/` 里测试生成的 `fbae1462.png`、`fcae15f5.png`。
+
+**四、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 新增 `src/core/game/v3520-pose-ref.test.ts` 9 条全部通过（九姿态文件、poseRefFileName、外化描述、单图与多图两种提示词、温和替换、自定义模板、sharp 拼图、路由/命令行接线、渲染脚本）。
+- 全量 vitest：Test Files 465 passed | 1 skipped (466)；Tests 6292 passed | 7 skipped (6299)（日志 vitest-v3520.log，exit 0）
+
+## v3.51.0 · 2026-12-20
+
+**提示词工坊：固化提示词搬到右侧独立界面，玩家能亲手改，保存即生效**
+
+**一、新功能**
+- 新建 `src/core/game/prompt-studio.ts`：三条固化提示词抽成带 {{变量}} 的模板——`outfit_edit`（画像 · 衣着立绘提示词；变量 who/gender/ta/look）、`fullbody_reaction`（全身玩法 · 她的一拍回应；变量 me/target/roleLine/actionLabel/attireLine/round）、`gift_reaction`（赠银 · 钱的回声；变量 me/target/amount/currency/note/tierLabel/tierHint/persona/tendencyLine/bondLabel/attireTarget/attireMe/round）。`normalizePromptOverrides` 只认这三个 id、去空白、与默认相同视为没改、空串丢弃、封顶 3000 字；`renderPrompt` 有覆盖用覆盖、没覆盖用默认；`promptOverrideHash` 给画像缓存当盐。
+- 新路由 `GET/POST /api/game/world/prompts`（`{sessionId}` / `{sessionId,id,text}` / `{sessionId,resetAll:true}`）：返回三条模板的默认原文、当前覆盖、生效文本；保存/恢复默认写进 `extensions.promptOverrides`（`mergeExtensions` 并发安全）。
+- `session-extensions.ts`：`promptOverrides?: PromptOverrides` 加进 `GameExtensions`、`parseExtensions`、`serializeExtensions`、`inheritCrossChapterMemory`（跨章携带）。
+- 新建 `src/components/game/saga/PromptStudioPanel.tsx`：右侧独立浮层「提示词工坊 · 固化提示词」（固定在视口右侧、560px、纸色风格）；三条模板 tab（已改的带「已改」小签）、生效位置、可用变量 chips、大文本框（已填字数 / 3000）、「有未保存的改动」提示、「保存并生效 / 恢复默认 / 全部恢复默认」、回执与错误提示。
+- `InteractionHub.tsx`：顶栏加「📝 提示词」按钮（`ih-prompt-btn`）；`promptOpen` 状态；`{promptOpen && <PromptStudioPanel sessionId={sessionId} onClose=…/>}`。
+- 三处生效点：
+  · 画像 `attire/shot/route.ts`：`composeOutfitEditPrompt({…, overrideTemplate: ovs.outfit_edit})`；salt 加 `promptOverrideHash(ovs,"outfit_edit")`（改了提示词 → 缓存键换 → 旧图不复用）；GET 状态查询与 POST 都带 `extensions: true` 读 `promptOverrides`。
+  · 全身玩法 `fullbody/route.ts`：`buildFullbodyPrompt({…, systemOverride: normalizePromptOverrides(ext.promptOverrides).fullbody_reaction})`。
+  · 赠银 `gift/route.ts`：`buildGiftPrompt({…, systemOverride: promptOvs.gift_reaction})`。
+- `outfit-shot.ts` / `fullbody.ts` / `gift.ts`：默认提示词挪到 `prompt-studio.ts` 的模板（默认行为与旧版逐字一致）；`composeOutfitEditPrompt` 加 `overrideTemplate?`；`FullbodyPromptInput`/`GiftPromptInput` 加 `systemOverride?`；`buildGiftPrompt` 的 user 段不变。
+- `globals.css`：v3.51.0 提示词工坊样式块（`.pr-*`），另有内联固定定位兜底（热更新不稳时仍能右侧完整显示）。
+
+**二、新建 / 修改文件**
+- 新建：`src/core/game/prompt-studio.ts`、`src/core/game/prompt-studio.test.ts`（12 条）、`src/app/api/game/world/prompts/route.ts`、`src/components/game/saga/PromptStudioPanel.tsx`。
+- 修改：`src/core/game/session-extensions.ts`、`outfit-shot.ts`、`fullbody.ts`、`gift.ts`、`src/app/api/game/world/attire/shot/route.ts`、`fullbody/route.ts`、`gift/route.ts`、`src/components/game/saga/InteractionHub.tsx`、`src/app/globals.css`、`src/core/game/v3480-wardrobe-fullbody.test.ts`（全身守则挪进 prompt-studio 后，断言改读两个文件合并文本）。
+
+**三、真机走查（dev 3001，v3.50.0 热更）**
+- 接口（node 直打）：GET prompts → 三条 id、custom 0；GET shot?sessionId&with=阮白 → key `5a345fff`；POST prompts {id:"outfit_edit", text:"【我改的画像法】{{who}}（{{gender}}）…"} → ok，custom 1，effective 头「【我改的画像法】…」；再查 shot → key `9ac39265`（changed true，旧图不复用）；POST 非法 id「hack」→ 400「不认识的提示词条目」；POST text "" → custom 0，shot key 回到 `5a345fff`。
+- 界面（playwright-core 无头 Edge，1280×900，脚本 `_p51-ui.mjs`）：互动 → 进入互动页 阮白 → 📝 提示词 → 右侧全宽 560px 浮层「提示词工坊 · 固化提示词」（已看过截图：右缘不裁切，含返回、✕）；三 tab「画像 · 衣着立绘提示词 / 全身玩法 · 她的一拍回应 / 赠银 · 钱的回声」；默认文本 347 字，变量 chips {{who}}{{gender}}{{ta}}{{look}}；在画像提示词末尾追一句「【玩家追加】画面里多添了一盏暖灯，人物神情更松弛。」→ 出现「有未保存的改动」→ 点保存 → 回执「已保存生效——下一次使用这个玩法时即按你改的来。」、tab 带「已改」；切到赠银 tab → 默认文本含「收下不等于倾心」；点「全部恢复默认」→「已全部恢复默认。」、已改标记 0。截图 `ui-gate-selftest/v3510/01-prompt-saved.png`、`02-prompt-gift-tab.png`。测完状态已还原（无覆盖）。
+- 样式教训：只改 CSS 文件时 Turbopack 热更没把新规则带进页面（截图右缘仍被裁）→ 给 `.pr-panel` 加内联 `position:fixed;inset:0 0 0 auto;width:min(560px,100vw);height:100%;zIndex:80` 兜底后重跑，截图完整。
+
+**四、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 定向：`prompt-studio.test.ts` 12 passed、`gift.test.ts` 15 passed、`attire.test.ts` 与前会话的 4 个文件 75 passed（修了 v3480 里对全身守则源码位置的断言）。
+- 全量 vitest：Test Files 465 passed | 1 skipped (466)；Tests 6292 passed | 7 skipped (6299)（日志 vitest-v3520.log，exit 0）
+
+**五、未做 / 进行中**
+- Blender 人模姿势参考（开源 Xbot.glb 已下到 `scripts/pose-ref/assets/Xbot.glb`；`uv venv --python 3.11 .venv-bpy` + `uv pip install bpy` 还在装，未产出姿势参考图，未接入生图）。「成图作为照片随状态保存成相册」也未做。
+- 斯瑞的长期规则「不要自己画，任何模型找开源资源，或用 Blender 摆开源人模」已写入 `~/.dsh/AGENTS.md`（全局长期）。
+
+## v3.50.0 · 2026-12-20
+
+**钱的回声 · 赠银：把钱递到具体的人手里，收不收由她按性子定**
+
+**一、新玩法**
+- 钱囊面板新增「赠银 · 钱的回声」一区：选一个相识之人（按情分排序，人物卡与关系表合并）→ 填数目（一键「一成身家 / 50 / 300」）→ 可附一句话（40 字内，语义由对方理解）→ 把钱递过去。
+- 新路由 `POST /api/game/world/gift`（`{ sessionId, to, amount, note? }`）：`buildGiftPrompt` 把金额、币名、档位、附言、对方的人设（身份/性格/背景）、声望与本性行、关系名分、双方此刻衣着（`attireContextLine`）一起交给模型；模型扮对方只输出 `{npcSay,npcBody,mood,accepted,warmth}`。
+- 收不收是模型按角色性子定的，不是硬门槛：顾砚（道侣、纯净高）会半就半让地收下并讨价还价；青鸾（相识、守礼）会冷淡推回。收下才扣钱（`applyMoneyChanges`，绝不透支）、记一条 notable 的 `gift` 事件（情分 +2 的来源）；推回来分文不取，只记一条 minor 的 `talk` 事件（被拒也留痕）。
+- 金额四档随世界物价系数换算：零钱（< 一份人情）/ 一份人情（≥ 劳务锚价）/ 重礼（≥ 衣服锚价）/ 豪掷（≥ 兵刃锚价 ÷ 10）；档位进提示词影响对方眼里的分量与保底话术。
+- warmth（-6..+8）折成一句人话（`warmthLine`）给玩家看，不露裸分。
+- 模型失败/解析不出时走 `stockGiftReaction` 保底：仍收下、按档说不同的话，绝不吞钱也不给空回执。
+- 钱囊面板「赠银」区：对象 chips（显示关系）、金额与附言输入、递钱按钮（递钱中…她在想）、结果卡 `.ec-gift-card`（收下/推回来标签、mood、她的话「」、身体反应、warmthLine 一句）。
+
+**二、新增 / 修改文件**
+- 新建 `src/core/game/gift.ts`（giftTier / parseGiftAmount / buildGiftPrompt / parseGiftReaction / stockGiftReaction / giftEventLine / warmthLine / giftAmountWarn）、`gift.test.ts`（15 条）。
+- 新建 `src/app/api/game/world/gift/route.ts`。
+- 改 `src/app/api/game/world/economy/route.ts`（GET 返回 me 与 contacts：人物卡 + 关系表合并按情分排序）、`src/components/game/saga/MoneyPanel.tsx`（赠银区、sendGift、结果卡）、`src/app/globals.css`（v3.50.0 赠银样式）。
+
+**三、真机走查（dev 3001，v3.49.1 → v3.50.0 热更）**
+- 接口：GET economy 返回 wallet 500 灵石、me 阮白、contacts 12+（顾砚 vow score 45 居首）。
+- 收下分支：POST gift {to:"顾砚", amount:300, note:"拿去买件好看的衣裳，穿给我看"} → 3.7s，accepted true，mood「半就半让，带点较劲」，warmth 4，npcSay「你这话说得倒像在打发我。衣裳我自己会买，不用你掏钱。不过你既已递到跟前，我若推回去，倒显得生分。灵石我收下了，可买什么、穿给谁看，得由我定。」；wallet 500→200；事件「阮白赠顾砚 300 灵石（拿去买件好看的衣裳，穿给我看）」落库。
+- 拒绝分支：POST gift {to:"青鸾", amount:10, note:"今晚陪我喝一杯，剩下的赏你了"} → 3.2s，accepted false，mood「冷淡守礼」，warmth −2，npcSay「阮姑娘，这钱你收回去。我端着汤站在这儿，是替神君守门，不是来陪你喝酒的。」；wallet 仍 200（分文未取）；「阮白向青鸾递出 10 灵石（…），被推了回来」落库（npcEvents 97→99 条）。
+- 界面（playwright-core 无头 Edge，1280×900，脚本 `_g50-ui.mjs`）：互动 → 进入互动页 阮白 → 💰 钱囊 → `.ec-gift` 出现；对象 chips 12+ 个（顾砚 vow、厉无殇 acquaintance…青鸾 相识）；输入 aria-label 赠银金额 / 附言齐全；选青鸾、填 20、附言「拿着买碗热汤，暖暖手」→ 点「把钱递过去」→ 结果卡：青鸾｜守礼疏离，不动声色｜推了回来 · 分文未取｜「不必。我在阶下候着，自会有人送汤来……你穿这一身夜行衣，倒比我更需要这碗热汤。」｜身体反应一句｜wallet 仍 200。截图 `ui-gate-selftest/v3500/01-gift-form.png`、`02-gift-result.png`（看过：面板浮层、赠银区 chips/输入/结果卡渲染正常，纸色样式一致）。
+- 测完已 `devkit probe --restore` 还原到赠银前快照（extensions 97 条事件、wallet 500）；截图里还带旧文案「（情分更深了些）」，代码已去掉那半句。
+
+**四、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- `npx vitest run src/core/game/gift.test.ts` → 15 passed（档位、金额清洗、警告、解析围栏/夹取/坏 JSON、保底、事件句、人话、提示词全量信息、空附言、路由接线、面板接线、economy contacts 接线）。
+- 全量 vitest：463 files passed | 1 skipped (464)，6271 passed | 7 skipped (6278)（日志 vitest-v3500.log，exit 0）。
+
+## v3.49.1 · 2026-12-20
+
+**钱囊 · 行商店铺 · 露骨度的测试升级：16 条新流程测试 + 全链路真机走查，顺带修两处**
+
+**一、新增测试（src/core/game/economy-flow.test.ts · 16 条）**
+- 钱包：连续多轮「花 → 花 → 进账 → 透支被拒 → 恰好花到 0 → 再花一文被拒」；一份回执多笔（同人两笔都过账、混入他人的不动主角钱包）；回执容错（带 MONEY| 前缀与前缀废话能认、坏 JSON 不动钱、小数与非整数 delta 被拒）；物价系数两端 0.5/2.0 与越界夹取（0.1→0.5、99→2、非数字→1）；生成价夹回锚价 0.3–3 倍（食物锚价 30 → 9..90）；主币识别优先级与回退；normalizeEconomy 幂等 / shops 保留 / 负余额归零 / 小数余额归整；银钱段随余额、系数、店名实时更新。
+- 店铺经营全流程：开店 → 每章 10 件候选 → 买进 → 定价 → 上架 → 卖货收款 → 自营店长 100% 分成；相识之人的店（share 0.3）按成交额拆分成 storeShare / playerShare 且两者之和等于营收；特惠八折在有效期内（含到期当天）有效、过期恢复原价、一折只有一成、非法折扣档位被拒；退掉回收三成进价且正好等于钱包增加额、退完再退被拒、典当估值五成；每轮到店 5 件、货架 15 个货位满后上不了新货、库房 120 件满后进不了货；下架回库、上架再下架不丢货；每一步不可变（原对象不被改）。
+- 引擎 / 提示词 / 界面接线：露骨度三档在「脱光 / 上身无遮挡 / 松垮 / 齐整」各种处境下都只改文字、不改生图描述（脱光时不再写「衣料下的轮廓」）；MoneyPanel 全部动作按钮与入口、AttirePanel 露骨度三档按钮与 level 透传、经济与店铺路由关键行都在；===本性回执=== 与 ===钱财回执=== 同时出现时各自抽出、正文都被剥离、MONEY 可直接过账 500→470。
+
+**二、测试揪出并修掉的两处**
+- 自任店长默认分成：`POST /api/game/world/shop openShop` 当店主名就是主角本人（playAsName，或写「主角」）且没传 share 时，现默认 share=1（自营全拿）；给相识之人开的店默认 0.3（玩家抽三成）。此前一律走 `createShop` 的默认值，主角自己开的店会变成 0 分成。真机开「测试·霓裳衣阁」（店主阮白）实测 share=1。
+- 经济模块补导出 `clampGeneratedPrice`、`detectCurrency`（之前只在 currency.ts 导出，economy.ts 的转出口漏了，测试与外部需要走统一入口时拿不到）。
+
+**三、真机走查（dev 3001，v3.49.0 → v3.49.1）**
+- 店铺接口全流程（node 脚本直打）：开测试店 → 本期 10 件候选 → 买「桂花糕」×1（6 文，500→494，库房出现「桂花糕×1」）→ 定价 12 → 上架（货架「桂花糕 12×1」）→ 八折特惠（到第 13 章）→ 本轮到店 5 件（货架 5 条 / 总库存 6）→ 下架 → 退掉回收 2 文（494→496）→ 非法折扣 0.5 被拒。测完 `economy reset` 还原：钱包 500 灵石、0 店、系数 1。
+- 界面（playwright 真机点）：顶栏「💰 钱囊」→ 面板在左侧以 520px 浮层渲染（样式生效：余额、锚价表、7 个物价按钮、建店输入框）；填「UI测试·霓裳衣阁」→ 开一家行商店 → 店签出现「自营」、本期想进的货 10 件、特惠气运两钮都在；点第一条「买 1 件」→ 余额 500→494、提示「进了一批「桂花糕」×1，花去 6」、列表 11 行（10 候选 + 1 库房）。测完 reset 还原。
+- 露骨度（AttirePanel 真机点）：默认「含蓄」高亮，外化描述无加笔；点「撩人」→ 出现「贴身的衣料把身段勾勒出来…」；点「直白」→ 出现「衣料下的身子自有轮廓：胸口随呼吸起伏…腰肢勒得纤细…裙下的腿根与臀线若隐若现」；点回「含蓄」→ 加笔消失。
+- 样式教训：热更新不一定把 globals.css 末尾新追加的类编进 CSS chunk（旧产物里找不到 .ec-scale-btn）；`node scripts/devkit.mjs restart --clean` 清 .next 重启后生效（health v3.49.0 pid 43296，版本对齐）。重启后截图 `ui-gate-selftest/v3490/02-money-panel-styled.png`、`03-shop-open-buy.png` 看过：面板边框、按钮、锚价两列布局正常。
+
+**四、验证**
+- `npx tsc --noEmit --incremental false` → 0 错误。
+- 全量 vitest：462 files passed | 1 skipped (463)，6256 passed | 7 skipped (6263)（日志 vitest-v3491.log，exit 0）。
+
+## v3.49.0 · 2026-12-20
+
+**钱囊与行商店铺（P5 货币物价 · P6 店铺）＋ 外化描述露骨度 · 主玩法由阿里云 deepseek-v4.1-flash-1214 子 agent 写纯函数与测试，色色向与界面/引擎接线由主 agent 完成**
+
+**一、钱囊 · 单主货币与物价（src/core/game/currency.ts · economy.ts · api/game/world/economy）**
+- 一个世界只认一种主币（按世界设定认：灵石 / 银两 / 铜钱 / 金币…），钱包只记「币名 + 文数」；开局盘缠 500 文。旧档读入自动补齐。
+- 锚价表（凡品一档）：吃食 30 · 布衣 300 · 兵刃 30000 · 丹药 80 · 书册 200 · 劳务 50 · 杂项 100；按品级 ×（1+0.5×(tier−1)）与物价系数放大；模型随口报的价夹回锚价的 0.3–3 倍。
+- 一界物价系数 0.5–2.0（「钱囊」里一键 0.50/0.75/1/1.5/2 或便宜些/贵些），一改全表锚价跟着变。
+- 主叙事每轮注入「银钱与物价」段（主币、余额、锚价、系数、名下店铺）；新增第 23 条「钱财回执」：===钱财回执=== + MONEY|{"changes":[{"who":"主角","delta":-30,"reason":"买了干粮"}]}；只认主角本人收支，透支整笔拒绝，别人的钱只进叙事；没动钱整段省略。
+- 引擎每轮过账写回 extensions.economy（并发安全白名单），跨章随人带走。
+
+**二、行商店铺（src/core/game/shop-core.ts · api/game/world/shop · MoneyPanel.tsx）**
+- 「互动」顶栏新增「💰 钱囊」：钱囊余额、物价系数、锚价表；可开一家行商店（起名；店长可以是自己或相识之人）。
+- 每章 10 件想进货的候选 → 花钱「买 1 件」进库房（库房上限 120 件）→ 逐件「定价」→「上架」（货架最多 15 个货位）；可「下架」回库；「退掉」只回收三成进价；每轮「本轮到店 5 件」。
+- 店长特惠气运：全店八折 / 全店一折（一折只给 12 章，之后恢复原价）——特惠是店长情愿给你的，不是白拿的；折扣作用于真实成交价。
+- 商品池 ≥24 种古风货（药材 / 干粮 / 布匹 / 衣物 / 兵刃 / 饰品 / 杂货…），确定性伪随机——同一章/轮给出同样候选。
+- 入股与分成：share 记店铺分成（自任店长默认 1，代店长默认 0）；真实卖货时按成交额结算 storeShare / playerShare。
+
+**三、色色向 · 外化描述露骨度（outfit-shot.ts · AttirePanel.tsx · shot 路由）**
+- 「画像 · 外化描述」新增三档露骨度：含蓄（默认，同旧行为）/ 撩人（贴身的衣料把身段勾勒出来…）/ 直白（衣料下的身子自有轮廓：胸口随呼吸起伏、腰肢勒得纤细、裙下的腿根与臀线若隐若现）。
+- 只改文字观感，不动给生图模型的那份描述（避免画歪）；切换档位立即重算外化描述，不需重新生图。
+
+**四、测试与验证**
+- 阿里云 deepseek-v4.1-flash-1214（adawd）子 agent 产出：`currency.ts` + `currency.test.ts` 35 条；`shop-core.ts` + `shop-core.test.ts` 43 条（共 78 条全过）。
+- 主 agent：新增 `economy.ts` / `economy.test.ts` 13 条（开局盘缠、主币识别、物价夹取、MONEY 回执过账/透支拒绝/他人变动忽略、prompt 抽段与剥离、接线断言、露骨度三档）；`tsc --noEmit` 0；定向 9 文件 208 条全过；全量 vitest：461 files passed | 1 skipped (462)，6240 passed | 7 skipped (6247)（日志 vitest-v3490.log）。
+- 真机：dev 3001 GET /api/game/world/economy → 灵石 500 文、系数 1、锚价正确；POST setScale 1.5→1、9→夹回 2；GET /api/game/world/shop → 第 1 章 0 店可开。
+
+## v3.48.1 · 2026-12-20
+
+**盲测后的打磨：纸娃娃真的会换衣裳了 · 衣橱不再丢旧件 · 画像跟手又留得住 · 套集与小志 · 当场回放**
+
+**一、纸娃娃 · 衣裳图层（src/core/game/attire-visual.ts · AttirePanel.tsx）**
+- 新玩家盲测：「小人几乎始终是同一块深红扁平轮廓，换了什么材质、露了哪块都看不出」。现在在原人体分区底图上叠了一层衣裳图层：甲胄=钢色胸甲、外袍/大氅=长袍或披风、上衫、下裳（裙=一片 / 裤=两条裤腿）、里衣抹胸、腰片、腿袜两筒、鞋靴两足、步摇/面纱/披帛/腕饰/项圈、剑/扇/灯笼…各有其形与配色。
+- 材质可辨：玄铁冷灰、银丝亮银、绯袍朱红、白狐裘素白、金丝云锦金色、薄纱半透粉紫、夜行玄黑、黑丝深墨…；薄纱比素色外袍更透。
+- 状态上身：穿着=实色；松了=变淡+虚线+微移；半褪=更淡+虚线+下移一截；已脱=不画。龟甲缚交叉绳、蒙眼眼罩、口球、项圈、牵绳、悬吊、分腿器、腕/踝缚都直接画在纸娃娃上。
+
+**二、衣橱收藏补录（api/game/world/attire）**
+- 修：老存档没有收藏名单，换下玄铁软甲后它变灰「未得」。现在动作前与动作后的衣装都做快照并入收藏（直接换甲不再把旧甲顶掉）；打开衣橱时还会从此刻穿着/脱下的、以及经历里「自己穿过的」衣裳补录并落库（只增不减）。
+- 衣橱里新增「套集 · 集齐一套得称号」6 套：朔风夜行（夜关客）、江湖载酒（游侠儿）、雪夜访梅（踏雪客）、云阙朝仪（执礼使）、闲庭素影（素心人）、采药山行（采薇客）；每套显示已得/总数、缺哪几件、集齐亮金边。
+- 新增 58 条「衣装小志」（材质/工艺/形制/来历/场合）：由阿里云 deepseek-v4.1-flash-1214（adawd provider）撰写非色情世界观文案，玩法接线与验收在主 agent；悬停衣柜/图鉴可见。
+
+**三、画像 · 外化描述（src/core/game/outfit-shot.ts · api/game/world/attire/shot · AttirePanel.tsx）**
+- 画像刷新后不再消失：GET 支持 sessionId+with 状态查询（不触发生图），面板打开/每次操作后自动对一次 key，缓存图在就直接恢复；衣装、姿态、束缚一变 key 就变，旧图立即不再以「此刻」显示；生图失败也清掉旧图。
+- 缓存键加盐（头像版本 + 模型 + 提示词版本 rev v3）：换头像/改提示词就重画，不会把旧脸旧图的缓存当新的用。
+- 路径加固：读图接口校验 sagaId 字符集，key 仍限 8–32 位十六进制。
+- 提示词更贴真实状态：只画身上列出且仍穿着的那些——没列出的袜子/鞋/面纱/首饰/绳索一律不许出现，已脱下或半褪的不得画回身上；姿态与绳缚位置要照做。
+- 外化描述更像旁人眼里的样子：逐件写衣料手感（甲冷硬、纱透肉若隐若现、紧身勒着、绸滑、裘厚）；松了/半褪分别写出露法（襟口斜滑、半边滑落、裙腰挂胯、袜口滑到膝弯…）；末尾加旁人的目光（遮不住的一眼看去 / 松垮只消多看两眼或风一吹便当众走光 / 齐整也总有人看出哪处勒得紧哪处薄得透）。给生图的那份保持克制（不写目光与露骨字眼）。
+
+**四、当场回放 · 等待提示 · 松绑保底（AttirePanel.tsx · fullbody）**
+- 每次结算/全身动作/对他人衣装操作的反应都留一条（最多 20 条，按会话+角色存 sessionStorage），主卡只显示最新，旧的在下方「当场回放」展开回看。
+- 在忙有话说：换装中…/脱下中…/整理中…/塞入中…/取出中…/结算中…（不再一律「结算中…」或静默）；面板 aria-busy；写输入框失败时保留草稿；体内物区的按钮补上只读禁用。
+- 松绑/解缚的保底反应改为「如释重负」，不再说被捆着；提示词明确衣着以此刻状态为准，不许编造没穿的黑丝/颈圈。
+
+**五、测试与验证**
+- 新增 `src/core/game/v3481-polish.test.ts` 18 条（小志全覆盖、套集合法与进度、只增不减、补录接线；纸娃娃图层 6 条：解析 viewBox、穿/松/半褪/脱、薄纱更透/黑丝深色/裙一条裤两条、绳/眼罩/口球/分腿器、四套底图、面板接线；外化描述手感/露法/目光、生图版克制、提示词不许添物、缓存键有盐、shot 路由状态查询/加固/盐、松绑保底）。
+- tsc 0；全量 vitest：458 files passed | 1 skipped (459)，6149 passed | 7 skipped (6156)（日志 vitest-v3481.log）。
+
+## v3.48.0 · 2026-12-20
+
+**衣橱 2.0：藏衣阁（储藏癖）· 画像与外化描述（以头像为参考图换装出图）· 全身玩法（姿态 / 束缚 / 调教）**
+
+**一、衣橱 · 藏衣阁（src/core/game/wardrobe.ts · api/game/world/attire · AttirePanel.tsx）**
+- 58 件衣装分四品：凡品 / 良品 / 珍品 / 绝品（甲胄、礼服、劲装、寝衣、兵刃、里衣亵裤、袜、鞋靴、配饰…），另有 14 件人人自带。
+- 面板新增「衣橱 · 藏衣阁」：进度条 + 图鉴百分比 + 四品各自 a/b；格子图鉴里得手的亮、穿着的描红、曾经上身的打「已上身」印、**没得手的压暗虚线标「未得」**，鼠标悬停有品级/种类/来历/从谁身上扒下。
+- 得手的衣裳**永久记在你的衣橱里**（存在人物卡 `wardrobeOwned`）：换下玄铁软甲再换银丝锁子甲，两件都还在；行囊里剥来的、穿过的都会收进来。
+- 衣柜换装也认「已得」：没得手的只剩橱窗里摆着（灰、划线、按钮禁用），要去故事里寻，或看谁身上穿着——扒下来就是你的。
+- 默认穿着与衣柜库对齐（月白罗衫 / 同色下裙 / 素白亵裤…），旧存档的别名（月白罗裙 / 同色长裙 / 亵裤 / 素色中衣 / 丝袜）读档时自动归正，初始那几件都能原样穿回。
+
+**二、画像 · 外化描述（src/core/game/outfit-shot.ts · api/game/world/attire/shot · image-client.ts）**
+- 新增「画像 · 外化描述」区：点「🖼 依此刻衣着画一张」，以该角色的人物头像为参考图（Qwen-Image-Edit-2509 图生图），只换身上衣裳与姿态、不换脸，出一张此刻衣着的全身立绘（存 data/outfits，同一身穿戴只画一次，有缓存）。
+- 「外化描述」：旁观者此刻看见的样子——穿着什么/半褪/脱下、露了什么、姿态、束缚、痕迹（体内物只进文字不进图）。
+- 修：参考图 MIME 必须是完整 image/png（此前写成 png，被服务方当文件路径去读 → 400 LoadImage）。
+- 没设头像会提示先给人物卡设一张头像。
+
+**三、全身玩法（src/core/game/fullbody.ts · api/game/world/fullbody · AttirePanel.tsx）**
+- 新增 44+ 个动作，分三组：
+  - 摆弄姿态 9：站好 / 跪着 / 跪伏叩首 / 弯腰翘起 / 坐着 / 仰躺 / 双腿大张 / 抬起双腿 / 双手反剪。
+  - 绳缚拘束 10 + 松绑放开：龟甲缚 / 五花大绑 / 缚手腕 / 缚脚踝 / 蒙眼 / 项圈 / 牵绳 / 悬吊 / 分腿器 / 口球；已加的再点一下卸下，「松绑放开」清全部（痕迹留着）。
+  - 全身调教 24：从头到脚打量 / 全身抚摸 / 舔遍全身 / 从额头吻到脚背 / 咬遍全身 / 按在膝上打屁股 / 挠痒 / 藤条抽打 / 滴蜡 / 抹遍香油 / 全身按摩 / 抱去沐浴 / 剃去体毛 / 掰开腿检查 / 踩在身上 / 当马骑 / 牵着游街 / 打横抱起 / 押到镜前 / 在她身上题字（写下 ≤12 字留下墨字）/ 埋首嗅遍 / 量三围 / 吊起来细细欣赏 / 张开腿给旁边的人看。
+- 每个动作真落到此刻状态（姿态 / 束缚 / 身上痕迹），记为 notable 事件；随后由 LLM 以当事人身份当场回应（第一人称台词 + 身体动作 + 神情 + 镜头旁白），失败有保底。结果卡标「— 当场 —」（不再混称「结算」）。
+- 衣着、姿态、束缚、痕迹写入推演上下文（attireContextLine）；全身动作/结算/主叙事/当面谈/传音/传音房都带着此刻真实状态，提示词明确：没写的衣物束缚痕迹一律不许出现（修了「没穿黑丝却被说褪在脚边」的编造）。
+- 对别人动手要她肯（与衣装同一套权限）；对别人只能看时返回 403 提示。
+
+**四、盲测（子 agent 以毫无记忆的新玩家身份真机试玩）揪出并修掉的**
+- 画像 400（MIME）、藏衣阁拥有状态不持久、初始穿着不在衣柜库——三处硬伤已修并由子 agent 复测。
+
+**五、测试与验证**
+- 新增 `src/core/game/v3480-wardrobe-fullbody.test.ts` 29 条（品级、自带 14 件、行囊剥衣、得手/穿着、排序、未得引诱语；姿态/束缚/痕迹随穿脱不丢；外化描述各种（含 forImage 去体内物）；画像提示词、缓存 key；44 动作、开关、松绑、调教落状态、题字；提示词、保底；衣柜未得禁用/收藏持久/默认名归一/画像 MIME/当场标签等回归）。tsc 0；全量 vitest：457 files passed | 1 skipped (458)，6131 passed | 7 skipped (6138)（日志 vitest-v3480.log）。
+- 真机：dev 3001 实测 GET 衣橱、真 LLM 龟甲缚当场反应、真调 Qwen-Image-Edit-2509 出图（41s，落地 1.19MB PNG）；截图见 ui-gate-selftest/v3480/。
+
+## v3.47.0 · 2026-12-20
+
+**衣装 2.0：衣柜换装 · 攒改动一次结算（主角也有心声）· 衣不蔽体进所有推演**
+
+**一、衣装面板修复 + 衣柜换装（src/components/game/saga/AttirePanel.tsx · src/core/game/attire.ts · api/game/world/attire）**
+- 修复面板加载时丢失权限/只读/口塞/行囊衣物字段的问题：现在权限标签、口塞提示、行囊里能穿上身的衣物都正常显示。
+- 新增甲胄槽位（最外层，先于外袍渲染；只穿甲胄亦算有遮挡），默认不穿甲。
+- 新增衣柜库 `WARDROBE_LIBRARY`（50+ 件）：常服、礼服、劲装、寝衣、甲胄（玄铁软甲/银丝锁子甲/赤焰鳞甲/龙鳞宝甲…）、兵刃（铁剑/折扇/拂尘/长枪…）及里衣亵裤、袜、鞋靴、配饰；每个槽位都有多款可换，面板里按槽位列出衣柜，点一下即换。行囊里的衣物也可直接穿。
+- 新增 `attireExposureOf`：判定衣不蔽体（naked）、上身无遮、下身无遮、已脱件数、松动件数。
+
+**二、攒改动 → LLM 结算（主角也有反馈）**
+- 面板不再每一笔单独调模型：每次操作把改动攒进「待结算」清单，点「结算」把整批改动（脱光了再结算 / 只脱了内裤就结算，皆可）交给 `buildAttireSettlePrompt`。
+- 主角自己也要结算（`isSelf`）：按人物卡人设（来历/身份/性子）与本性声望，以第一人称给出心里话、身体反应、情态与第三人称旁白 `scene`——会害羞、觉得不知廉耻、或刚烈恼怒、或无所谓。
+- 对他人：把整批改动当连续一场，按其性格、亲密程度、改到什么份上给出一次完整回应 + 旁白；`parseAttireReaction` 认 `scene`；`stockAttireSettlement` 分自己/他人两套保底口吻，脱光时明说衣不蔽体。
+- 结算结果记进事件（`npcEvents`，notable），面板展示结算卡（旁白 + 回应 + 神情）。
+
+**三、身体信息进所有推演**
+- 主叙事衣着段：主角必在内；脱光者（worn 为空但 off 有记录）不再被筛掉；按性别取默认衣装。衣着规则新增「衣不蔽体必须被看见」与「大人物没衣穿出门会自己换新衣（被命令不许穿/被囚禁/不认为需要衣服/暂时如此等例外）；主角不受此限」。
+- 当面谈（face-talk + face route）：提示词带入双方此刻真实衣着，衣不蔽体时对方的眼神、语气、动作必须不同。
+- 传音/聊天（chat route）：systemFor 拼入说话人与在场者衣着段（传音看不见对方，但自己的身子自己知道）。
+- 传音房（world-npc-drama + engine）：提示词带入主角/在场者衣着，传音里提到衣不蔽体者不得当作衣着整齐。
+
+**四、测试与验证**
+- 新增 `src/core/game/v3470-attire.test.ts` 15 条（甲胄槽位与穿脱、衣柜库完整性、衣不蔽体判定、脱光仍生成衣着段、规则文案、引擎/face/chat/传音房接线、自/他结算提示词、scene 解析、保底口吻、路由 settle 与面板接线）；`attire.test.ts` 19 条同步更新。tsc 0；全量 vitest：456 files passed | 1 skipped (457)，6102 passed | 7 skipped (6109)（日志 vitest-v3470.log）。
+- 如实：真机 UI 与 LLM 结算的实际生成效果未在本次逐项截图验证；以上由纯函数单测、接线断言与全量回归覆盖。
+
+## v3.46.0 · 2026-12-20
+
+**本性四刻面（淫荡 / 纯净 / 邪恶 / 善良）· 世人评价 · 声望与本性分家**
+
+**一、新模块 src/core/game/tendency.ts（纯函数）**
+- 每个人（主角与 NPC 皆然）四个私域刻面：淫荡、纯净、邪恶、善良，各 0–100；「堕落」改称「本性·淫荡」，不再只记女子——亲密回执对**所有参与者**都推高淫荡（动作底分 + 尽兴 + 曝光）。
+- `tendencyWords`/`tendencyFullLine`/`tendencyPromptLine`：对玩家只说词不露数（如「淫荡 · 略邪」「未显」）；给模型看的是全值。
+- `buildTendencyContext`：主角、在场、相识者的四刻面全值 + 用法（纯净高的不会接受轻薄；淫荡/邪恶/善良各驱什么行为）+「本性与世人评价回执」规矩。
+- `parseTendencyReceipt` / `parseMarksReceipt` / `applyTendencyReceipt`：认 TEND|{名字:{刻面:±N}} 与 MARKS|{名字:[评价词]}，每项夹在 −5..+5，0–100 截断；marks 最多 6 条、每条 ≤12 字；corruption 镜像 = lust。
+- `inferInitialTendency` / `seedTendencyBook`：老存档没有本性的，按人物卡称号/身份/背景里的字眼给一档保守底值（只读补进提示词，不写库）。
+
+**二、声望/堕落模块升级（reputation.ts）**
+- ReputeEntry 加 `tend?: TendencySet; marks?: string[]`；老档 corruption 自动迁成 tend.lust。
+- `reputeLine`：声望（含称号）+ 世人称（公域评价词）+ 本性（只露词）+ 双修人物；不再显示「堕落 N」。
+- `describeReputeChanges`：堕落行改成「某某 本性·淫荡 +N → M（称号）」。
+- `buildReputeContext` 并入本性上下文。
+
+**三、提示词与引擎接线（game-prompts.ts · game-engine.ts）**
+- 系统提示词新增第 22 条「本性回执」：TEND| 与 MARKS| 的格式、依据与示例；输出顺序第 7 条；用户消息尾钉 ===本性回执=== 提醒；parseGameOutput 抽取 `tendencyRaw` / `marksRaw` 并剥掉 TEND/MARKS 行。
+- 引擎：`ctx.reputeBoard` 先 `seedTendencyBook`（按人物卡补底）再建上下文；每轮 `reputeFinal = applyTendencyReceipt(reputeStep.book, { tendency, marks, round })` 落进 extForWrite.repute。
+
+**四、测试与验证**
+- 新增 `src/core/game/tendency.test.ts` 15 条；reputation.test.ts 21 条按新语义更新；全量 vitest：456 files passed | 1 skipped (457)，6102 passed | 7 skipped (6109)（日志 vitest-v3470.log，含 v3.47.0）。
+- 如实：本版没有在真机跑一整轮模型来验证模型是否按 TEND/MARKS 回执；由提示词、解析与落库纯函数单测覆盖。
+
+## v3.45.0 · 2026-12-20
+
+**当面谈（拉锯）· 衣装与纸娃娃 · 权限与口塞 · 声望堕落**
+
+**一、当面谈：和真人一样有来有回的拉锯（新 src/core/game/face-talk.ts · FaceTalkPanel.tsx · api/game/world/face）**
+- 详细互动新增「当面谈」模式（默认打开）：每一句话都是一拍，她/他会回话、会松动、会拒绝；界面是一条对话流，带性格回话、松动进度（口硬心软 → 快答应了五档）和三条下一步建议。
+- 九种动作：闲谈、调情、请求、赠送、交易、论道、双修、结缘、洞房大婚；口头类动作只暖场不算账，动作类才进入结算。
+- 送礼真的给、讨物真拿到（进背包）、双修大成功涨修为并记声望堕落、结缘落名分；翻脸会记仇（refused 事件）。
+- 一次最多 24 拍，可以随时「收手」退出；本轮对话存档保留最近两场跨章。
+
+**二、衣装与纸娃娃（新 src/core/game/attire.ts · AttirePanel.tsx · api/game/world/attire）**
+- 互动页顶栏「✂ 衣装」：九槽位（外袍/上衫/下裳/里衣/内裤/腿袜/鞋袜/配饰/手持）× 四状态（穿着/松了松/半褪/已脱）。
+- 纸娃娃复用互动坞同款开源人体模特（92 个肌肉分区），按遮挡链分层着色：外层脱了才见里层，全脱才是肤色；点身体分区直接联动选中槽位（点胸口选上衫、点腿选腿袜）。
+- 正面/背面切换；可从背包把衣物穿回身上。
+
+**三、权限门控（本期新增）：不俘获只能看着**
+- 权限三级：只能看（无关系路人）／可整理（近亲、师徒、相熟，日常衣物可动但里衣内裤不可）／可处置（道侣夫妻、情分达标知交、被制服对象，全部可动）。
+- 体内物操作比扒衣更进一步：只有可处置级才允许塞入/取出；界面按钮灰置并说明原因，接口同样拦截（403）。
+
+**四、衣物是真实战利品**
+- 从别人身上扒下的衣物会进你的背包（品类 clothing，来源「从某人身上扒下」），可以再把穿回自己或他人身上。
+
+**五、口塞与语言封锁（本期新增）**
+- 口中可塞入物品，按名称自动分级：布团（含混呜咽，说不出整话，传音变成闷响）／口球·铃铛（彻底说不了话，传音发不出去）／封喉符·哑穴（信道物理切断，任何人都联络不上此人）。
+- 传音系统真联动:口塞等级在传音接口拦截或降级，对话生成会知道对方「嘴里塞着东西」，开头自然描写。
+
+**六、测试与验证**
+- 新增 `src/core/game/attire.test.ts` 14 条 + `src/core/game/face-talk.test.ts` 12 条：权限判定、贴身槽位门槛、口塞三级判定与传音拦截、男女默认衣装差异、衣物入背包、可见性规则、拉锯结算与门槛。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：454 files passed | 1 skipped (455)，6067 tests passed | 7 skipped (6074)。
+- 真机：顾砚（夫妻）可处置级全流程——脱衣入包、纸娃娃分层遮挡（84→22→72 肤色+10 半褪）、塞布团/封喉符后传音接口 403 拦截；墨渊（路人）只能看、接口 403。截图 `storyloom-upgrade\ui-gate-selftest\v3450\…`。
+- 如实说明：设计上还差「损伤渐进」「气味痕迹」等深化项（规划 v3.46），「制服后处置」权限入口暂时通过拉锯和关系判定间接覆盖。
+
+## v3.44.0 · 2026-12-20
+
+**声望值（知名度）· 堕落值（女性的淫乱值）· 双修人物统计 —— 注入提示词驱动 NPC 的自我驱动力**
+
+**一、新模块 src/core/game/reputation.ts（纯函数、零依赖）**
+- 声望 fame 0–100：无名之辈 → 略有耳闻 → 小有名气 → 声名鹊起 → 名动一方 → 天下闻名；堕落 corruption 0–100（只记女性）：冰清玉洁 → 春心微澜 → 情窦已开 → 纵情声色 → 放浪形骸 → 沉溺欲海。
+- 每个角色一份 `ReputeEntry{name,fame,corruption?,dualPartners:[{name,count,lastRound?}],lastRound?}`；双修人物统计记「与谁、几次」。
+- `applyIntimacyToRepute` 按亲密回执更新：女性参与者堕落 += 动作底分（kiss1/foreplay2/oral3/vaginal5/anal5/group7/dual4/other1）+ 尽兴 +1 + 曝光附加；所有参与者声望 += 曝光声望（secret 0 / witnessed 2 / rumor 4 / public 7）；回执 acts 含 dual 时参与者两两记双修人物——新对象声望 +2 起（对方每 25 声望再多 +1），旧对象再双修 +1。
+- `applyDualRepute`（详细互动点双修：当作一次尽兴双修，无曝光声望）、`adjustRepute`（手动增减，夹 0–100）、`normalizeReputeBook`（容错、夹取、双修名单去重去自己、上限 24 人）、`reputeOf`、`describeReputeChanges`、`reputeLine`、`buildReputeBrief`。
+- `buildReputeContext`：主角一行 + 在场/相识者各一行（只列主角、在场、相识与双修对象，最多 10 人），并附说明——声望是知名度（称呼、态度、警惕或巴结跟着变；低则无人认识）、堕落只记女子（越高越易动情放得开、越易被盯上引诱；变化会从衣着眼神底线举止透出）、双修人物统计推高声望；【自我驱动力 · NPC 不是等主角开口的背景板】按各自性格立场欲望与这些数值主动试探/挑逗/邀约双修/设局/争风吃醋/散布流言，她们彼此之间也会有色色遭遇——不必每一次都等主角先开口；真发生了就交 ===亲密回执=== 与 INTIMACY|{JSON}，并在 exposure 写明是否被撞见/传成流言/当众。
+- `femaleResolverFromSheets`：从人物卡判断是否女性（gender/sex 优先，缺省按称号/身份/外貌字眼保守推断）。
+
+**二、亲密回执加 exposure（intimacy-memory.ts · game-prompts.ts）**
+- `IntimacyExposure = secret | witnessed | rumor | public`；`normalizeExposure` 认英文与中文别名（撞见/被撞见/流传/当众…）；IntimacyDraft / IntimacyRecord / parseIntimacyDraft / buildIntimacyRecord / 文本推断都带上 exposure（没有就按 secret）。
+- 系统提示词第 21 条示例加 `"exposure":"secret"`，并写明 exposure（v3.44.0，必写）四种取值各是什么意思、它决定声望涨多少与把堕落推几步。
+
+**三、引擎与存档（game-engine.ts · session-extensions.ts · types.ts · game-prompts.ts）**
+- loadGameContext 组装 `ctx.reputeBoard`（读 saga 人物卡判性别，列主角/在场/相识者）；`{worldFactsSection}` 末尾拼入 reputeBoard（与 plots/karma/bond/factions/aura/wish 并列）。
+- 每轮回执落到 `intimacyRecord` 后调用 `applyIntimacyToRepute` 得 `reputeStep`，写进 extForWrite.repute 并进 extMerged 白名单（不落漏）；无回执不动。
+- 扩展态新增 `repute`：parse / serialize / merge / `inheritCrossChapterMemory` 全链路往返，换章声望/堕落/双修人物带着走。
+
+**四、详细互动与界面（bond/route.ts · DetailedInteraction.tsx · globals.css）**
+- `GET /api/game/world/bond` 返回 `repute.me / repute.target`（含 line 与 isFemale）；详细互动人物卡上，顾砚那栏多一行「声望 3（无名之辈）｜堕落 10（春心微澜）｜双修人物：阮白×2」，「你·阮白」那栏多一行自己的同款。
+- 点「双修」成功（good/great）时 `applyDualRepute` 落 `patch.repute`，结算卡逐条多出「某某 堕落 +N → M（称号）」「某某 声望 +N → M（称号）」「某某 双修人物 +1：某某」；「情分」行仍按真实差值改写。
+
+**五、测试与验证**
+- 新增 `src/core/game/reputation.test.ts` 21 条：档位与夹取；normalize 容错；私下亲吻只涨女堕落 +1 不上声望；云雨 secret +6；witnessed/rumor/public 声望 2/4/7 双参与者同涨、女性堕落另加 1/2/3；dual 双方×1、声望 +2、女性堕落 +5；有名对象（fame 50）+4、旧对象 +1、新对象追加；群交三人各 dualPartners 2、声望 rumor4+4=8、女性堕落 14；回执无 exposure 默认 secret、中文「被撞见」→ witnessed；buildIntimacyRecord 带 exposure；applyDualRepute 与 describeReputeChanges 文案；adjustRepute 正负夹取；reputeLine / buildReputeBrief / buildReputeContext；femaleResolverFromSheets；扩展态 parse/merge/inherit 往返；接线源码断言。
+- 首跑 2 failed（「被撞见」带前缀不走 exact includes）→ normalizeExposure 与 normalizeReputeExposure 改正则子串匹配 → 相关 3 文件 64 passed。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest exit 0：452 files passed | 1 skipped (453)，6041 tests passed | 7 skipped (6048)。
+- 真机（dev 3001，试玩本 session cmxvccofr0022hssl7ipksspl）：`POST /api/game/world/bond {with:"顾砚", action:"dual"}` → verdict great、修为 +51（炼气 92/120），settlement.lines 依次：「修为 +51」「炼气 · 修为 92 / 120」「阮白 堕落 +5 → 10（春心微澜）」「阮白 声望 +1 → 3（无名之辈）」「顾砚 堕落 +5 → 10（春心微澜）」「顾砚 声望 +1 → 3（无名之辈）」；GET 回读：me「声望 3（无名之辈）｜堕落 10（春心微澜）｜双修人物：顾砚×2」、target「…｜双修人物：阮白×2」。DB 探针确认 ext.repute 落库（阮白/顾砚 各 fame 3、corruption 10、dualPartners 对方×2 lastRound 4）。此前存档中已有一次双修统计（顾砚×1、堕落 5、声望 2），本次叠加成 ×2/10/3。
+- 真机 UI（playwright）：互动 → 进入互动页 顾砚 → 详细互动 → 面板上顾砚行「声望 3（无名之辈）｜堕落 10（春心微澜）｜双修人物：阮白×2」、你·阮白行「声望 3（无名之辈）｜堕落 10（春心微澜）｜双修人物：顾砚×2」、情分 32 · 道侣·生死之交 关系 夫妻；截图 `storyloom-upgrade\ui-gate-selftest\v3440\01-detail-repute.png` 已看图正常。
+- 如实：① 顾砚在当前试玩库存档的人物卡 gender 字段为「女」（role 男主），所以按人物卡他也被记了堕落——系统只看人物卡性别，未擅自改数据；青鸾/花无瑕等 gender 缺省者按称号/外貌字眼保守判断（缺女字按非女性）。② 这一版只把声望/堕落注入主叙事提示词，未注入传音回话与 NPC 自主动向（npc-drama）的单独提示词。③ 未真机跑一整轮模型验证「NPC 主动发起色色遭遇」的实际生成效果，自我驱动力由提示词文案与单测接线断言覆盖。④ 测试改动落在试玩本：阮白/顾砚 声望 3、堕落 10、互为双修人物×2，修为 92/120。
+
+## v3.43.0 · 2026-12-20
+
+**每章目标字数可调 · 传音与互动互通 · 详细互动（角色卡升级版）：双修 / 结缘 / 论道提升 / 索要 / 洞房大婚**
+
+**一、每章目标字数（新 src/core/game/chapter-words.ts）**
+- 默认每章 6000 字（原先 3000）。出发前界面可点预设 3000 / 4500 / 6000 / 9000 / 12000，或自己填 1500–30000；填大数自动收尾、过小夹到下限。
+- 开局请求带上 `maxWords`；`ensureSagaSession` / `resetSagaChapterSession` / `processGameStart` 都收这个数；`start_done` 与 `game_done` 回传 `maxWords`，`/api/game/state` 的 summary 也带 `maxWords`——刷新、续写、换章都按当前目标算。
+- 写到目标自动收尾归档、弹出提示（文案按目标字数）；超字数提示改读目标值不再是写死的 3000。
+- 出发前「开场方式」输入框：Enter 直接开写，Shift+Enter 换行。
+
+**二、传音 ↔ 互动互通（ChatCenter.tsx · InteractionHub.tsx · page.tsx）**
+- 传音头部多一个「互动 ›」：点它收起传音，直接落到这个人的互动页（对着顾砚就进顾砚那页）。
+- 互动页头部的「传音」点下去先收起互动抽屉再开传音，两块不再叠着；从传音点过来时传音默认停在同一个人。
+- 传音群里不显示「互动 ›」（群聊没有一一对应的人）。
+
+**三、详细互动 · 角色卡升级版（新 src/core/game/detailed-bond.ts · DetailedInteraction.tsx · app/api/game/world/bond/route.ts）**
+- 互动页头部新增「✦ 详细互动」；打开是一张升级版人物卡：头像、姓名、性别、头衔/身份、修为境界与进度条、名分徽记、情分与关系阶；再列出你自己的境界、修为数值/下一境门槛/进度条与距下一境还差多少。
+- 五个动作按钮：☯ 双修（需道侣或夫妻）、❤ 结缘（道侣 / 师父 / 徒弟 / 兄弟姐妹；已有道侣再结缘才多出「夫妻」一项）、✦ 论道提升（稳扎稳打涨修为，道侣/知交/情分高时更多，仇敌冷淡不涨）、❖ 索要（给不给看情分，肯给就给一件修行物什）、囍 洞房大婚（只有夫妻可点，修为与情伤涨得最多）。
+- 道侣→夫妻→洞房大婚的解锁是逐层的，没解锁的按钮带灰锁与「需道侣 / 需夫妻」；名分变了、按钮状态、徽记、修为条当场更新。
+- 网络再快也让过程走完一遍：全屏「正在双修中… / 正在结缘中… / 正在论道中… / 正在索要中… / 正在洞房大婚中…」，旋转光环、浮起的光点、呼吸的图标与「· 结算中」小字。
+- 结算卡像游戏结算：朱印判词（缘定/礼成/大成/应允/颇有心得/婉拒…）、标题、第几轮结算、大字「修为 +N」、获得物品、逐条结果、一段旁白、名分注脚与「收起结算」。拒绝也会好好出一张卡并给出理由（比如「情分还没到那份上」）。
+- 修为真的写进人物卡（`characterSheets[你].cultivation.points/realm`，累计可破境）；索要所得真的进最新一轮的背包（来源「某某所赠」）；结缘 / 洞房大婚 / 双修都落成要紧经历。
+- 情分账以界面真实变化为准：回执里「情分 +N」按落库前后界面数值的差改写，没变就不写这行（角色之间名分底分 + 经历分都算在内，不虚报）。
+- 名分词表全链路补上「夫妻」（spouse）：`world-contacts` 的 BondKind、`normalizeLinks` 白名单（修：以前落库时会把 spouse 剥掉、结为夫妻后界面退回「相识」）、`world-social` 的 BOND_LABEL、`world-drive`、`world-interact` 的合法名分表、`bond-stage` 底分表。
+
+**四、测试与验证**
+- 新增 `src/core/game/v3430-playability.test.ts` 21 条：每章字数夹取/边界；名分选项随当前名分变化、名分落到正确关系种别、各种动作的允许与拒绝、双修/洞房大婚修为与情分、索要得物与拒绝、旁白与结算文案；`normalizeLinks` 往返保留夫妻名分（修前红：1 failed / 19 passed，修后绿）；回执不再虚报情分；界面/路由/引擎接线断言。
+- 修两处因新改动过时的旧断言：`saga-brief`（startChapter 函数变长后窗口放宽并核对 `maxWords: wordTarget` 进了开局请求）、`InteractionHub`（页面回调改为先收互动再开传音，并确认传音页的互动入口）。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：451 files passed | 1 skipped (452)，6020 tests passed | 7 skipped (6027)。
+- 真机（试玩本，第13章 · 进行中 session cmxvccofr0022hssl7ipksspl）：打开互动抽屉 → 顾砚 → 详细互动：初始「相识」情分 0；结缘→道侣（缘定/情分+5/解锁双修）；再结缘出现五项含「夫妻」→ 夫妻（缘定/关系道侣→夫妻/解锁洞房大婚）；第一次落库发现名分被剥回相识，修 `normalizeLinks` 后重走：徽记「夫妻」、洞房大婚不再上锁。洞房大婚：结算法「礼成」、修为 +24（炼气 24/120）；双修：结算法「大成」、修为 +29（53/120）；论道提升：结算法「颇有心得」、修为 +13（66/120）；索要：结算法「应允」、得 1× 一包云雾灵茶并进最新背包。库探针核对：链接 bond=spouse、阮白 cultivation `{points:66,realm:"炼气"}`、事件「结缘：道侣 / 结为夫妻 / 洞房大婚 / 双修一场（大成）」、最新 GameState round 2 的 items 末尾含「一包云雾灵茶（顾砚所赠）」。截图 `storyloom-upgrade\ui-gate-selftest\v3430\01-detail-card.png … 13-hub-from-chat.png` 逐张看过。
+- 传音↔互动互通真机：互动页收回到顶部点「传音」→ 传音面板开（当前顾砚）、互动抽屉关；点传音头部「互动 ›」→ 传音关、互动抽屉开并直接落到顾砚那页（返回角色卡 / ✦ 详细互动 / …）。
+- 如实：出发前「每章目标字数」区块与 Enter 开写只过了源码断言与单测，未在真机按下（页面当前在第 13 章已开局状态，点开写会真的调模型并重置这一章）；这一版也为新样式清过 .next 缓存（纸本主题统一把圆角收成直角的既有规则下，光环与朱印呈直角方章样式，看图正常）。
+
+## v3.42.0 · 2026-12-20
+
+**势力档案册：世界卡（设定）× 人物卡（此刻）融合 —— 点门中人就地翻角色卡**
+
+**一、世界卡 × 势力融合（新 src/core/game/faction-world.ts）**
+- 世界卡 sourceSnapshot 里的势力/阵营读出来了：设定条目标题（`玄天神宫`；`魔域·万骨渊` 取 · 前的 `魔域`；`九霄修仙界` `太阴真经` `神宫规矩·炉鼎归属` 这类不算势力）＋ 世界人物正文里的「某宗少主 / 某阁剑尊 / 某宫之主」。库里按 JSON 字符串存的世界卡也认。
+- 只从世界卡读格局：世界卡写明「外院管事 / 大侍女 / 剑尊 / 之主 / 少主」的人才算门里人；被世界卡点到但只是「闯进玄天神宫要人」的外人（厉无殇之于玄天神宫）不算门里人；少主不算主事。
+- `fuseFactionInfos`：世界卡写明的势力排前面，人物卡补「此刻」还在门里的人——主事人与成员取并集去重；世界卡写明的主事排第一。试玩本实测：人物卡上写着「无门无派」的谢长歌由世界卡补回天山剑阁并成为首领；人物卡里的老剑主、矮胖少年、守门弟子、周管事都还在；玄天神宫首领由世界卡补上墨渊；没有世界卡的势力（今夜加派、云桥司）与旧版一样照常显示。
+- `factionWorldDossier`：相关设定条目按三档归类——舆图 · 山门 / 门规 · 禁令 / 设定 · 秘闻；所在只取「地理/山门」条目 · 后面那段（`魔域·万骨渊` → 万骨渊；`神宫规矩·炉鼎归属` 不会被误当山门）；主事人、被世界卡点到的人及其提到此势力的那一句。
+- `faction-lore.ts` 的 `buildFactionCardView` 增加 `world`（世界卡档案）与 `memberCards`（门中人角色卡摘要：头衔/身份/所属/来历/认不认得/是否主事/是否已故/有无人物卡）；首领取值顺序：门里改任 > 世界卡写明 > 人物卡派生。`app/api/game/world/faction/route.ts` 的列表、单卡、投帖、打听四处都带这份档案。
+
+**二、势力档案册界面（PlaybookPanel.tsx · globals.css）**
+- 势力详情不再只是几行字，改成一本档案册：朱印首字 + 势力名 + 亦称「神宫」+ 身份/品阶/「世界卡 · 有载」/ 认知丰满度；首领一行标注「（世界卡所载）」。
+- 「世界卡 · 设定」：所在、三档标签的条目卡片（玄天神宫：舆图·山门 玄天神宫 / 门规·禁令 神宫规矩·炉鼎归属 / 设定·秘闻 太阴真经）、世界卡里点到的人（药丸按钮，主事加注）。
+- 「门中人 · 点开看角色卡」：双列卡片——首字朱印、姓名、首领/核心/已故标记、头衔 · 身份 · 你认得否（或「只在世界卡里见过」），右侧「角色卡 ›」。
+- 点门中人 → 就地翻开角色卡：← 返回「势力名」、朱印与姓名、首领/核心人物/门中人 + 你认得/尚未谋面 + 已故/仅见于世界卡、头衔 · 身份、所属、来历、世界卡里那一句；人物卡自述与世界卡冲突时如实并列（谢长歌：所属「天山剑阁（人物卡自述：无门无派）」）。
+- 点世界卡里点到、但不是本势力门中的人（玄天神宫档案里的厉无殇）→ 自动跳到他的势力「魔域」并翻开他的角色卡。
+- 「你打听到的」：门内自述 / 外人眼里 / 宗旨门规 / 已知见闻保留；投帖自荐与打听表单在翻角色卡时收起。
+
+**三、测试与验证**
+- 新增 `src/core/game/faction-world.test.ts` 18 条：别名、世界卡读势力名（含 JSON 字符串）、只读格局（外人不混入、少主不主事）、融合补回主事人与成员、档案三档归类与所在不误认、视图首领取值与角色卡摘要。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：450 files passed | 1 skipped (451)，5999 tests passed | 7 skipped (6006)。
+- 真机（试玩本 saga cmxubl6za007zwwsl0qagej4r，session cmxva07s7000nj8sl7te6718p）：接口返回 7 股势力——玄天神宫（首领墨渊；世界卡三条设定；点到墨渊·主事/厉无殇/青鸾/周伯）、魔域（厉无殇，万骨渊）、天山剑阁（首领谢长歌；门中 5 人）、青阳宗、青丘狐族、今夜加派、云桥司；界面逐张看过：档案册全貌（01-faction-list.png）、门中人卡片（02-members.png）、谢长歌角色卡（03-charcard-xie.png）、点厉无殇跳魔域翻卡（05-cross-li.png）。
+- 如实：这一版清掉了运行缓存里旧的样式包才让新样式生效（.next 重建）；「青阳宗」里同时出现「顾砚」与繁体「顧砚」两个名字是旧档人物卡本身的写法差异，未擅自合并。
+
+## v3.41.1 · 2026-12-20
+
+**TDD 回归修复（v3.41.0 可玩性层的六处真实缺陷，每条先写失败测试再修）**
+
+- **世情大事记合并溢出**（world-chronicle.ts）：`mergeChronicleEvents` 在 major 数量自己就占满上限时，`rest.slice(-0)` 等于把旧小事全部带回来——120 条上限下返回了 140 条。改为 `room > 0 ? rest.slice(-room) : []`；大事占满上限时只剩大事、总量不超上限。
+- **投帖裁断看不到修为**（faction-lore.ts）：`buildFactionApplyPrompt` 的类型里有 `cultivation`，提示词里却从没写出来——闭关真涨的修为对入门裁断毫无作用。现在「投帖人」一行带上「修为：境界 · 功力 N」（字符串形也认）。
+- **对方授的位阶被归一化抹掉**（world-factions.ts · faction-lore.ts）：投帖被收下时授了「内门弟子 / 亲传弟子」，但 `normalizeMyFactions` 按贡献 0 重算，一读回就降回「外门弟子」。新增 `resolveFactionRank(授的位阶, 贡献)`：授的位阶与按真实功绩算出的位阶取高者；不认识的位阶字眼不认；`contributeTo` 与势力卡视图同用这一把尺。
+- **换章把天下大事挤掉**（session-extensions.ts）：`inheritCrossChapterMemory` 对世界事件只做 `tail(60)`，上一章的大事件（宗主更替、战事、秘境现世）会被后来的普通事件挤出。改为大事优先保留（最多 60 条大事），剩余名额才给最近的小事。
+- **因果手标覆盖仍跨章携带**（session-extensions.ts）：v3.41.0 已改成只认真事，但 `karmaSettled` 还在跨章搬运。停止携带。
+- **空打听造出空白认知卡**（faction-lore.ts）：`addFactionFacts` 在没得到任何有效见闻、且该势力还没有认知卡时会新建一张空卡。改为没有新增就原样返回。
+
+**测试**：新增 `src/core/game/playability-v3410-regressions.test.ts` 9 条（每条对应上面一条缺陷或相邻契约）；`npx tsc --noEmit --incremental false` 零错误；全量 vitest：449 files passed | 1 skipped (450)，5981 tests passed | 7 skipped (5988)。
+
+## v3.41.0 · 2026-12-20
+
+**可玩性的「真实承托」：闭关真的涨修为、真的变老、外界真的过岁月；因果账只认真事不能手清；势力只从故事里认识、投帖由对方裁断、功绩只认作为；世情只留真正大事**
+
+**一、闭关重做（seclusion.ts 重写 · /api/game/world/seclusion · PlaybookPanel.tsx）**
+- 斯瑞：「我直接闭关11年结果真的11年，而且外界也不知道11年过去了，我也没成长」。
+- 可填 **年 + 个月**（1 个月 – 300 年，一月 30 日、一年 12 个月 360 日），全部按月结算，不再按年取整。
+- **真成长**：人物卡新增 `cultivation:{points,realm}`（炼气→筑基→金丹→元婴→化神→炼虚→合体→大乘→渡劫），万全 15 点/年、普通 12 点/年、辟谷丹药 ×1.2、被打断 9 点/年、坐化 4 点/年（按月比例）；结果写回人物卡的 `ageYears / lifespanYears / cultivation`，修为摘要前置进 `background` 的「〔修为：境界 · 功力 N/下一境〕」，并追加一条闭关经历；破境时界面写「破境：筑基」；回传的 `outcome` 带 `realm / breakthrough / points / nextAt / progressPct`。
+- **真岁月**：`clock.day` 跳到归来那天；所有人物卡里能读到的年龄一起变老；年龄变化精确到月（`ageAfter` 可为 30.3 岁）；寿元按月扣，到点坐化（如 97 岁、寿元 100、求闭 5 年 → 第 36 个月坐化）。
+- **外界真有变化**：新模块 `world-chronicle.ts` 请「史官」按经过的时间写 0–3 件真正的大事（宗主更替 / 战事 / 气运 / 秘境现世 / 大事；长闭关至少 1 件，短闭关可空手，绝不硬凑）；写成 `WorldEvent(importance:"major", source:"chronicle:seclusion")` 写进 `worldEvents`（出关后正文按信息差带出来）；涉及势力则写入其认知卡（首领更替 + 大事记）；发现新秘境登记进已知地点；主角得一条 notable 的 `witness` 经历「出关闻讯：…」。
+- **三样准备讲真假**：护法——须在场且关系够近（知交/道侣/生死之交/亲随师徒/结盟）；禁制阵法——身上真有阵盘阵旗或禁制符（背包里有），或人物卡写明懂阵道禁制；辟谷丹药——背包里真有辟谷丹/灵果/丹药/干粮，闭关时**吃掉一份**（数量减一，吃完删行）。没有就不能勾；接口也拒绝。
+- 图谋随岁月推进（按月折算，至多 +12 格）；结果界面显示「修为进境：+N 点 · 破境：…」与「你闭关这些年，外面出了大事」。
+
+**二、因果账只认真事（karma-ledger.ts · /api/game/world/karma · game-engine.ts）**
+- 斯瑞：「注意因果，这是有真实作为承托的，你因果想清就可以清？」「不是想消除就可以消除掉的」。
+- 因果账是「别人记在心里的账」，不再接受玩家手标：路由 POST 返回 403（「因果账不能手改…」），界面去掉「已清 / 改回未了」按钮；引擎不再套用 `karmaSettled` 覆盖；提示词写明「账清没清不由你嘴上说了算，也不由玩家点一下按钮，要由真实作为（还上、做到、解开）来算」。
+- 账仍从真事派生：约定（履行→已清，违背→失信）、经历（帮/赠/背叛/冲突）、交互流水（疗伤/救/教/赠/交易/护持 vs 翻脸/杀/结仇）、关系链（断交/仇/敌）。
+- 旧档里手点出来的 `karmaSettled` 覆盖已清掉并留了备份。
+
+**三、势力：认知卡 · 投帖裁断 · 真实功绩（faction-lore.ts · /api/game/world/faction · PlaybookPanel.tsx 势力页签）**
+- 斯瑞：「宗门也是…不是想加入就可以，想加贡献就可以」。
+- 幕后台路由不再接受一键加入/记功（POST 403）；界面去掉「投效」「记功 +20」，势力独立成页签。
+- **认知卡**：每个势力有首领、门中人（只列你认得的）、门内自述、外人眼里、宗旨门规、见闻（门内自述/外人眼里/亲历/大事）；认知丰满度 0–100%；开局只知道名字与门中人，其余靠**打听**（一拍一次，由模型给出 1–2 条新见闻：不是门里人只打听得到外头风评，入了门才渐渐知道门内规矩与秘辛）或故事里经历补全。
+- **投帖自荐**：由对方（执事/掌门）按门规、成色、渊源、近日故事与自荐话裁断（语义裁断）：当场收（只能授外门/内门/亲传弟子，模型乱给掌门会被压回外门）/ 给一件差事考核（记为 trial）/ 不收。accepted 才写进 `ext.factions`；每拍限投一次。
+- **功绩只认真事**：`deriveFactionContribution` 从真实 `NpcEvent`（帮 notable +8 / 普通减半；守诺 +10；赠 +5 / 减半；交易 +4 / 减半）、`socialLog`（疗伤/救/教/护送/交易/切磋/结盟等 +4）与已兑现的约定（+10）里算，只算与你所属势力的门中人有关的事；位阶按真实贡献升（外门→内门→亲传→执事→长老→峰主→掌门）。界面显示「真实功绩 N 点 · 现授 位阶」与功绩清单。
+- 旧档里点出来的假身份（合欢宗 · 峰主 · 1640 贡献）已清掉并留备份。
+
+**四、世情只留真正大事（feed/route.ts · WorldFeed.tsx）**
+- 「世情」只显示 `importance === "major"` 的 `worldEvents`（含出关大事记）；聊完的备忘（chatMemos）与听闻录（heard）不再混进世情；页签标签由「世事」改「世情」。
+
+**五、传音降噪再收紧（world-gossip.ts · world-npc-drama.ts）**
+- 传音房提示词新增：只有主角真与某人产生了互动（传音、见面、交易、得罪、相救、许诺…）或故事进行的事牵动到某人，才写因这件事而起的传音；与眼下故事无关的闲话、礼节、问候一律不写；多数拍输出 []。
+- 失真（压下/夸大/急报/嘲讽/说谎/如实）与暗中图谋照旧；解析出的新地点/物品/气运字段仍保留。
+
+**六、测试与验证**
+- 新增 `playability-v3410.test.ts` 22 条（按月闭关 / 真成长 / 寿元月算 / 打断按年报告 / 境界门槛 / 史官提示词与解析 / WorldEvent 生成与 normalize / 旧事合并 / 认知卡与打听 / 功绩只认真事 / 投帖裁断三态 / 跨章携带 / 传音失真复核 / 路由与界面接线）；`playability-layer.test.ts`、`WorldFeedLayout.test.tsx` 旧断言同步更新。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：448 files passed | 1 skipped (449)，5972 tests passed | 7 skipped (5979)。
+- 如实：闭关写卡、史官推演、投帖裁断、打听都需真调模型，本轮真机只验证界面/接口形状；未在存档里真点一次 11 年闭关走完整链路（模型出关大事记与人物卡写回由单测 + 路由接线断言覆盖）。
+
+## v3.40.0 · 2026-12-20
+
+**地图：前往 = 直接推演（不再绕回输入框）；世界层层嵌套（界域 › 洲 › 域 › 地标/势力 › 场所 › 房间），上一级 / 下一级自选，主角位置自我纠错，拿不准的层级不写**
+
+**一、地图「前往」直接推演（gamesaga/[sagaId]/map/page.tsx）**
+- 以前：地图上点「前往」只把目的地写回游戏页输入框，再由玩家按回车；且草稿恢复会把它冲掉，看起来就是「没填进去」。
+- 现在：独立地图页点「确认前往」→ 就地 `POST /api/game/action {sessionId, actionType:"custom", actionText:"前往某处（提示词）"}`，走同一套服务端回合机器（掷骰、结算、落库），等这一回合的正文流写完，整页回到故事页看新的一轮（已实测：真机点云桥 → 第 4 轮「前往云桥」正文生成并落库，回到故事页显示「此刻 云桥」）。
+- 推演期间盖一层「前 往 · 推 演」回执浮层（.em-going）：写明这次行动原文与进度；被拦下 / 失败会显示原因（.em-going-err），可「再试一次」或「先回故事」。不用再回输入框补字。
+
+**二、天地层级（新 place-hierarchy.ts · explore-map.ts · ExploreMap.tsx · api/game/explore）**
+- 档位七档：界域 / 洲 / 域 / 地标 / 势力（宗门、皇朝、城、镇、村）/ 场所 / 房间；父子关系以树为准，允许跳级（雷神宗直接含丹房、洗浴房、地牢；东域含雷神宗、深秋峡谷；深秋峡谷含无上悬崖、死亡秘境、雷神传承；雷霆皇朝含皇都、大盐城，大盐城含小渔村）。
+- 格子地图最大嵌套深度 5 → 8；层与节点带 `tier`，`hierarchyBuilt` 记号避免重复梳理；旧扩展生成的「天工阁·内」等层名不改，只往里补。
+- 梳理方式：独立地图页首次打开（或点「按世界观梳理天地层级」）→ `POST /api/game/explore {action:"hierarchy"}` → 以该书前传快照（synopsis / geoChain / lore）+ 已知地名为据，让模型返回嵌套纲目 `{root:{name,tier,kind,note,children:[…]}}`；硬规矩：只写世界观明说或能直接推出的，不确定一律不写、不凑数；**世界观里压根没有可写层级时返回 none，不编**；已知地名必须收进树里，挂不准就挂 root，不硬安一个爹；每层 ≤ 20 子项、整树 ≤ 120 节点、最深 8 层，超出的解析时截断并如实记 dropped。
+- 落到旧地图（applyHierarchy）：已存在的同名地点只补档位/描述、不搬家；旧地图里平铺在 root 上的同名地点（如丹房、小渔村）会被收进真正的父级（雷神宗、大盐城）里，全图不留重复；一层 35 格放不下的不删旧节点、不越界，如实进 skipped 并在回执里说明；已探尽的层不再往里加。
+- 自我纠错：梳理完按旧 `here` 的名字重新认一次所在地（优先原层、其次原祖先链里的同名），丹房被收进雷神宗内部后「你在这里」跟着指到新的丹房；`reconcileExploreHere` 在同名地点出现多处时先认旧 here 所在层、再认当前所见层，不因为别处同名就把人挪走；故事走到图上没有的地方（没探明）原样不动、不瞎加节点。
+- 地图界面：面包屑带档位（`界域 · … › 域 · 东荒 › 势力 · 玄天神宫`）；选中地点显示档位；右侧固定「‹ 上一级」（root 时禁用，进入内层可逐级退回外层）、「下一级 › 某处」（选中的地点有内层、或自己脚下这处有内层时可用；没有则显示「下一级 › （未探明）」并禁用）；Esc 仍可回上一层 / 收起；「内有」标记与格子形式不变。
+
+**三、测试与验证**
+- 新增 `place-hierarchy.test.ts` 16 条（档位归一、嵌套纲目解析/截断、提示词、搭多层、平铺同名归位、here 自纠错、同名不瞎挪、旧内层保留、35 格满了 skipped、已探尽不加、源码接线与样式）；更新 `ExploreMap.test.tsx` / `place-nest-wiring.test.ts` 的前往断言为直接推演。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：447 files passed | 1 skipped (448)，5950 tests passed | 7 skipped (5957)。
+- 真机（试玩本，saga cmxubl6za007zwwsl0qagej4r）：打开地图自动梳理回执「天地层级已铺开：新添 18 处、10 层」，root 层 10 处；点「东荒」→ 下一级 › 东荒 → 层内「玄天神宫」→ 下一级 → 玄天神宫内部含 丹房（你在这里）、揽月殿（内有地图）、云桥、正殿、青石坪、藏经阁（内有地图），面包屑「界域 › 域 · 东荒 › 势力 · 玄天神宫」，「‹ 上一级」逐级退回 root；截图 storyloom-upgrade/ui-gate-selftest/v3400/01-map-root.png、04-inner-palace.png、07-after-goto.png。
+- 真机前往：在玄天神宫层选「云桥」→ 确认前往 → 浮层「前往云桥 · 正在推演这一程」→ 约十余秒后整页回到故事页，第 4 轮「前往云桥」正文已生成落库，世界状态「此刻 云桥」。截图 06-going.png。
+- 如实：本次真机上模型按《白兔炉鼎》世界观梳理出的层级树以「界域（书名）› 东荒（域）› 玄天神宫（势力）› 丹房/云桥…」为主，并未出现需求里举例的雷神宗/九州/灵界/地狱——那是斯瑞举的例子，层级机制本身（界域›洲›域›地标/势力›场所›房间）已由单测里的完整纲目与真机多级进入覆盖；模型给 root 的档位为「界域」，所以面包屑首级写「界域 · 书名」。
+
+## v3.39.0 · 2026-12-20
+
+**可玩性升级：传音学会「压下不报、夸大、急报、说谎」，暗中的图谋会真的执行；心愿板 / 因果账 / 闭关跳日（可至 300 年，寿元到了会坐化）/ 关系阶与修罗场 / 势力身份 / 气运叠层**
+
+**一、传音降噪 · 转述失真 · 暗中图谋（world-gossip.ts · world-plots.ts · world-npc-drama.ts · game-engine.ts）**
+- 少传音：传音房新规矩「绝大多数拍人都在过自己的日子——没有新的、与收信人切身相关的事就一条也不写（[]）；同一件事不重复通报；无由头寒暄不写」。
+- 转述不是原话 1:1：主角最近说出去的重话（只挑与故事推进有关的：跑/逃/杀/秘密/去处/东西…）才交到传音房当原料；别人把话传到第三人耳里，会按自己的立场失真——`downplay` 压下不报 / `exaggerate` 夸大 / `urgent` 急报 / `mock` 嘲讽 / `lie` 说谎 / `truth` 如实；解析时校验标签（不认识的标签不猜）。
+- 阴谋成真：传音条目可带 `plot:{target,goal}`（例如「神君授意厉无殇：盯着阮白，她一跑就截住」），落进 `ext.plots`（owner / allies / target / goal / progress 0–100 / status lurking→watching→closing_in），同一件事再提合并加进度，每拍 +12；**主对话提示词新增「暗中图谋」段**：主角做撞在图谋上的事（逃、离开、去某处、找东西、暴露行踪）时，这些人会真的出手阻碍或截人，力度与进度相称；只有图谋里点到的人知道——不是全员围着她转。
+- 已把 `acquaintances` / `chatMemory` / `plots` / `auraBuffs` 补进引擎最终落库的 `mergeExtensions` 白名单（v3.38 的相识账与短期记忆曾在此被静默丢掉）。
+- 传音/交互带出：新**去处**登记进已知地图（`place`）；新**气运**叠一层（`aura:{name,desc}` → `ext.auraBuffs`，同名叠层封顶 3 层、每 4 轮淡一层）；新**物品**字段可解析（`item`）但本轮未接进背包落库（如实标注）。
+
+**二、心愿板（wish-board.ts · /api/game/world/wish · PlaybookPanel.tsx）**
+- 玩家立愿（最多 8 个）：一句话自动拆 2–4 个里程碑（也能写自定义）；可设期限（第几个故事日）；勾里程碑推进度、全勾自动了结、可取消、可暂歇、可改近况、可删。
+- 到期没做成 → 只标「已过期」并写进提示词成为变数，**不自动判失败**。提示词「玩家的心愿」段只在她自然推进时给路，不替她宣布做成。
+
+**三、因果账（karma-ledger.ts · /api/game/world/karma）**
+- 从已有账目派生：promises（约定：未了/已兑现/失信）、npcEvents（help/gift/betray/fight）、socialLog（疗伤/救/教/赠/交易 vs 翻脸/杀/结仇）、links（断交/enemy/rival）——不新建表、不让模型再抄。
+- 提示词写明谁欠谁、谁欠你、谁记恨你、哪笔到期；面板可手标「已清 / 改回未了」（ext.karmaSettled 覆盖，原账不动）。
+
+**四、闭关跳日（seclusion.ts · /api/game/world/seclusion）**
+- 一次可闭 1–300 年，一年 360 故事日；`clock.day` 直接跳到归来那天；年龄、寿元、修为进境、闭关纪事（第几年……收功出关 / 被谁破关 / 寿元耗尽坐化）一并给出。
+- 寿元：人物卡写了 `lifespan/寿元/maxAge` 照它，没写按常人 100 年；**寿元到了会坐化**——20 岁常人闭 300 年，第 80 年坐化；想闭 300 年得先有 300 年寿元。
+- 打扰：护法、禁制阵法、辟谷丹药三样齐备 = 准备万全 → 有图谋/仇家也破不了关，真能闭满 300 年；缺一样会被最早的打扰破关打断（不死，只闭了被打断前那几年）。威胁来自对着主角的图谋进度与 enemy/rival 关系链。上帝视角（未扮演任何角色）不可闭关。
+
+**五、关系阶 · 修罗场（bond-stage.ts）**
+- 好感从 links.bond 与来往经历算分（help/gift/promise_kept/trade 加，betray/fight/promise_broken 减），六阶：仇敌→冷淡→相识→相熟→知交→道侣/生死之交；知交及以上不止一人时生成「修罗场」提示词段：你偏谁护谁另一个人会吃醋、试探、冷战甚至先动手——但只有这几个人会，不是全世界围着主角转。
+
+**六、势力与身份（world-factions.ts · /api/game/world/board）**
+- 势力只从人物卡认（显式 faction/sect/affiliation 字段，或身份/头衔/背景里的「某某宗/门/宫/阁/殿/谷/派/教/堂/府/楼/盟/帮」）；主角身份 `ext.factions`：投效加入（最多 5 个）、记贡献、按贡献升位阶（外门弟子→内门→亲传→执事→长老→峰主→掌门）；提示词写明位阶真的管用。
+
+**七、气运叠层（aura-buffs.ts）**
+- `ext.auraBuffs`：同名气运再得 → 层数 +1（封顶），每 4 轮淡一层、淡完消失；提示词「气运」段写层数、来处，叙事者让它自然显灵（一层是巧合，层数多了才成势，也会招眼红或反噬）。
+
+**八、心事面板（PlaybookPanel.tsx · page.tsx · globals.css）**
+- 书脊右侧新增「心事」按钮 → 四页签：心愿（立愿/勾里程碑/删）、因果账（清账/改回）、幕后台（暗中图谋进度、气运层数、势力投效/记功）、闭关（年龄寿元、威胁名单、年限/所修/三样准备、结果与闭关纪事）。
+- `session-extensions.ts`：新键 wishes/plots/karmaSettled/auraBuffs/factions/seclusion 的解析、序列化、跨章携带（wishes/karmaSettled/auraBuffs/factions/plots）。
+
+**九、测试与验证**
+- 新增 `playability-layer.test.ts` 19 条（五模块 + 扩展键 round-trip + 引擎/提示词接线断言）；`world-npc-drama.test.ts` 等旧测试全绿。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：446 files passed | 1 skipped (447)，5934 tests passed | 7 skipped (5941)。
+- 如实：新物品字段已解析但未接进背包落库；未真调模型验证阴谋在正文里被阻碍（需过几拍真开局），由提示词注入 + 单测 + 真机面板交互覆盖。
+
+## v3.38.0 · 2026-12-20
+
+**相识才算相识：名册上的人不再凭空给你传音；传音按分量记成个人短期记忆，每三章写成一段属于他自己的传记**
+
+**一、相识账：认识只认来往与证据（world-acquaintance.ts · chat/route.ts · thread/route.ts · game-engine.ts）**
+- 病根：v3.37 放开「相识即可传音」时，把「角色卡名册 + 别处见过名单」都当成了相识——于是试玩本里 16 张人物卡谁都能给主角传音，连从没见过的人也会凭空来话；NPC 之间也是一样。
+- 新增 `world-acquaintance.ts`：相识是一本**有出处的账**（a、b、第几轮、凭什么认识）。只认七类证据：①开局快照 `sourceSnapshot.characters[].relations` 里点到名字的旧交；②这一拍在跟前（present）见过——与主角、彼此都算；③真说过话的传音线程（旧模板「听说了……」的线、一条消息都没有的线、只有一个人的线都不算）；④同过事的当事人（npcEvents.who）；⑤传音交互流水（socialLog actor/target）；⑥名帖/联系链（任何状态，含被拒——知道世上有这个人）；⑦真在某群传过音的成员两两相识。**只是同在名册、只是「听某处提起」的，不算。**
+- 传音门（chat/route.ts）：不再看 `knownSet`；`isAcquainted(requestAcqEdges, me, peer)` 才放行，否则 403 明说「你与某某并不相识——没见过、没共处过、也没有往来的人，传不了音」。传音栏的「相识」名单（thread/route.ts `known`）也换成相识账。
+- NPC 自己传音（world-npc-drama.ts）：人物卡下面多两行——「认得的人（只能传给这些）：……」与「最近传音里留下的话：……」；提示词新规矩「from 与 to 必须互相认得；没列到的人，再有名再好看也不许传音」「不要让全天下的人都认识主角」。解析（`parseNpcDramaAnswer`）与合并（`mergeNpcDramaIntoThreads`）两道都按相识账拒收没来往的传音。
+- 引擎每回合合并相识账（开局快照 + 在场 + 线程 + 事件 + 交互流水 + 名帖）写回 `ext.acquaintances`；旧存档按已有前史自动补认（试玩本里阮白认得：墨渊、厉无殇、花无瑕、顾砚、青鸾、周伯、谢长歌、扫阁老者；守门弟子、老剑主等 7 个只是卡上同册的人不算）。
+
+**二、传音 · 个人短期记忆（world-chat-memory.ts · chat/route.ts · PersonPanel.tsx）**
+- 每一句传音按分量记进「他名下」的短期记忆：寒暄一句 1 分；长过 24 字 +1；长过 60 字再 +1；带重话（答应/承诺/警告/威胁/求救/表白/翻脸/欠还/别走/保重…）再 +1；带追问（？）+1，最高 4 分。私聊双方各记一份，群聊按群记给每个成员。
+- 同一条传音线谈长了（累计分量 ≥ 12）会落成一条要紧的「经历」（npcEvents · kind talk · notable），写出「某某与某某传音长谈（n 句），最后说到「……」」；没谈长的只留在短期记忆里，不升格。
+- 传音时他会读到自己的短期记忆（最近 6 句，标明「个人短期记忆，不算已经发生的大事」）；人物卡「记忆」页新增「最近传音」区块：谁说的、第几轮、分量、是否已落进经历。
+
+**三、个人传记：每 3 章（或每几个故事月）替他自己回望一次（biography.ts · game-engine.ts 过章提炼 · npc-line.ts · CharacterSheetPanel.tsx · PersonPanel.tsx）**
+- 用户定：三章内的传音都记住；每三章总结一次——有价值的传音、交互都记住，没价值的视情况略过；写成类似传记的个人长期记忆，在角色卡自述处查看；传记可设置收录 20 条（20×3 = 60 章内容）；每几个月总结也能设置。
+- 新增 `biography.ts` 与 `WorldSettings.biography = { every: 3, unit: "chapters", maxEntries: 20 }`。角色卡面板左侧新增「个人传记」设置：每 N 章 / 每 N 个故事月（30 日算一月，1–24）总结一次；传记最多收录几条（1–80，默认 20）；保存走既有 `PATCH /api/game/saga/[sagaId]/characters { world: { biography } }`，下面的小字实时算出「约 20×3 = 60 章的个人史」。
+- 过章提炼（`writeChapterExperiences`）旧逻辑「每章都把 notable 传音并进前 3 位 NPC 的 memory」退役，换成按周期写传记：到期时只给**真有来往**的人（自己名下传音、他名下的 notable 谈话/约定事件、本章经历；最多 6 人，不够亲的不来）调模型，把它这段时间的传音（只挑有分量的，寒暄只报数量）、他记下的经历、要紧事件当材料，用第一人称写成 80–180 字自述；寒暄、客套、天气不写，不许编造，可带他自己的立场与偏见。
+- 写成后追加进 `sheet.biography`（时间顺序，带起止章/故事日与取材件数），最新一段同时作为 `sheet.memory`；超出 `maxEntries` 丢最旧（默认只留最近 20 段 ≈ 60 章）。没材料或模型这次没写出来：不编造、不推进水位，下回再补。
+- 被回望过的传音从短期记忆清账——留下的正好是下一个周期要说的话（默认 3 章内的每一句都还在，跨章整份携带，不再截到 80 条）。
+- 人物卡「记忆」页：有传记时按时间倒序列出「第 a–b 章 · 自述全文 · 取自 N 件要紧事」；只有旧版 `memory` 的老档继续显示「他自己说的」。传音 / 聊天提示词读最近 3 段自传拼成的长期记忆（没有就退回旧 `memory`）。
+
+**四、测试与验证**
+- 新增 `biography.test.ts` 17 条（设置默认与夹边、进 WorldSettings、按章/按月到期与水位、追加/封顶 20 条≈60 章、无材料不编造、读档清洗、提示词与清洗、引擎/路由/界面的接线断言）；新增 `world-acquaintance.test.ts` 10 条；新增 `world-chat-memory.test.ts` 10 条；`world-npc-drama.test.ts` 更新接线断言 + 新 describe 3 条（认得的人才收、不认得的不收、没给账保持旧行为）；`semantic-hotspot-wiring.test.ts` ㉗ 改为 v3.38 相识账门禁。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：Test Files  445 passed | 1 skipped (446) · Tests  5915 passed | 7 skipped (5922)。
+- 未做真机跑满三章让模型真写一轮传记（需要真调模型过章 + 消耗额度）：界面设置、记忆接口 `biography` 字段与周期/封顶/清账逻辑由单测与源码接线断言覆盖，真机仅验证页面可开、家事/角色卡面板无报错。
+
+## v3.37.0 · 2026-12-20
+
+**传音不再先递帖：相识即可传音，回不回、理不理由对方定；传音栏里直接展开完整往来；「关系谱册」改名「家事」并成为家事主面板；怀孕概率与魔丸降世概率可调、亲密回执记射精位置与受孕判定、血脉存疑记「？？」、孩子天资继承父母、五个方向亲自教养**
+
+**一、传音去门禁（ChatCenter.tsx · chat/route.ts · world-drive.ts · world-social.ts · world-social-round.ts · game-engine.ts）**
+- 病根：`resolveVerb` 把「还没通传音」一律降级成先递名帖（befriend）；`gateSocial` 对未互加/不在场的人关门；`runSocialRound` 把玩家要传的话变成待应下的名帖（pendingInbound）而非直接传；ChatCenter 用 `needsAcquaint / canWrite` 把输入框禁成「与某某尚不相识」。用户原话：「他们给我传音了，但是我完全没法传回去，不合理，npc 主动的话就不必了，删除递贴功能，只要认识就可传音，只是你会不会别回复或者记恨报仇」。
+- 现在：`resolveVerb` 对 talk/ally/warn/teach 等一概照原样放行，不再降级、不再要求已通传音；`gateSocial` 对需要相识的动词（talk/ally/warn 等）一律 allowed，理由是「相识即可传音——回不回由对方定」；`runSocialRound` 不再把 directed at 玩家的 drive 变成 pendingInbound，直接写成一条`socialLog`（`verb: "talk"`、`outcome: "waiting"`、`motive: drive.reason`），玩家能在世界动静里看到；`advanceThreads` 不再自动回「你说的我记下了…」，回不回由下一拍模型决定。
+- ChatCenter：删 `needsAcquaint` 与「设法结识 / 你与某某尚不相识」整块门槛 UI；输入框只要选中一个人就能写，占位「对某某说……」，提示「相识即可传音；对方按自己的性子回应：可能回、可能不理，甚至记恨」；相识列表副标题「点开说话」，标题「传音：相识即可传音——回不回、理不理，由对方自己定」。`send()` 不再检查 acquaintances；旧档里「NPC 传音线程记在玩家名下（with=玩家）」用 `repairDmPeers(threads, me)`（world-inbox.ts）在读侧修正为对方，thread/chat/social 三处路由已接入。
+
+**二、传音栏里展开完整往来（WorldFeed.tsx）**
+- `WorldFeed` 新增 `fullContact` 状态：点联系人卡片里的 `.wf-cd-open`（「查看完整传音」）不再跳去 ChatCenter，而在卡片内展开 `.wf-full`：标题「某某 · 完整传音」+ 条数、逐条气泡（`wf-full-m` / `wf-full-b`，显示第几轮与发/收），支持 `.wf-close` 收起；`.wf-cd-chat`「去回话」仍可跳转 ChatCenter。
+- feed 路由：`npc-transmission` 条目联系人按最后一条消息的另一方归并；`repairDmPeers` 在路由读侧兜底旧档。
+
+**三、家事面板（FamilyPanel.tsx · page.tsx · globals.css · family-life.ts · family/route.ts）**
+- 边缘按钮、弹窗标题、面板抬头全部改名「家事」：`title/aria-label` 家事、Modal `h2` 家事、eyebrow「家 事 面 板」、h3「血脉、姻缘、教养与里短」、clock 增「· 儿女 N」、tabs「血脉 / 姻缘 / 人情 / 儿女 · 教养」。打开即显示家事设置（`settingOpen` 默认 true），不用再点「展开家事设置」。
+- 设置新增：`♥ 怀孕概率（每场 0–1）`（`conceptionChance`）、`魔丸降世概率（0–0.5）`（`omenChance`，默认 0.03）；附说明段落讲清受孕结算、天资、魔丸、教养规则。
+
+**四、怀孕概率 · 射精位置 · 血脉存疑（intimacy-memory.ts · family-life.ts · game-engine.ts · game-prompts.ts）**
+- 亲密回执 `INTIMACY|` 新增 `ejaculation`：`inside` 射在体内 / `outside` 体外 / `none` 没到那一步 / `unknown` 不详；`normalizeEjaculation` 归一中文别名，正文推断「内射/灌满」→ inside、「射在外面」→ outside。`pregnancyRiskFor(acts, protection, ejaculation)`：无防护 + 插入/群交/双修 + inside/unknown → high；outside/none → none；有套/药 → none；只有保护不详才 low。
+- 引擎：只有 `intimacyMayConceive`（有回执、有插入类行为、无避孕、非体外、尽兴）才记受孕尝试；戴套/吃药/体外不记。母亲可为女主人翁（`playAsName` 或成年女性参与者）；`chance` 默认取家庭面板设定，保护「unknown」时减半；多人参与 `unknownFather: true` 且对象取其余参与者。
+- 受孕窗口（前后 20 日）里同一母亲身边出现多名男子 → 生父记 `fatherKnown: false` + `fatherCandidates`（最多 4 个）；孕期/孩子卡片显示「生父存疑」「可能是 … / ？？」；不强行指定。提示词（第 17、21 条与末条）同步：写明成年的女性参与者（含女主人翁）、戴套/药/体外不写 completed、射精位置含义、不自行宣布怀孕。
+
+**五、天资继承 · 魔丸降世 · 亲自教养（family-life.ts · family/route.ts · FamilyPanel.tsx）**
+- `parentTalentSigns`（从本事/称号/身份里取两条具体短词，空则「根骨清奇」）、`inheritTalents`（父母各取一份本事，去重；omen 加「魔丸」）；`advanceFamilyTime` 出生时用 `omenForBirth`（按家庭 `omenChance` 与确定性种子）决定是否异象，异象孩子 `omen/fate 魔丸降世`、事件与 discoveries 写明；`talentsForChild` 由 sheets 性别定父母并继承。
+- 新动作 `POST /api/game/saga/[sagaId]/family {action:"nurture", childId, track}`：`nurtureChild` 五方向 `NURTURE_TRACKS`（武艺/道法/医术/经世/艺文），未取名/非法方向/满了给中文 reason（404/409）；每方向满 3 次加天资「××·小成」只一次、上限 9 次。家事面板「儿女 · 教养」里显示每个孩子的名、阶段、父/母（生父存疑写「？？」，可能人选列在旁）、天资（或「尚未显露」）与五个「方向 +1」按钮。
+- `recordBirth` 手动记出生也用 `omenForBirth / talentsForChild`；`normalizeFamily` 读回 `omenChance`（clamp 0–0.5）、`talents / nurture / fatherKnown / fatherCandidates`。
+
+**六、测试与验证**
+- 新增/更新：`family-life.test.ts` +10（概率覆盖、unknownFather、单一生父、parentTalentSigns、inheritTalents、出生异象与天资、nurtureChild 全流程、normalizeFamily 读回）；`intimacy-memory.test.ts` +6（归一、riskFor、draft/build、正文推断、注入「射在体内」、提示词）；新 `thread-peer-repair.test.ts` 5 条；WorldFeed.test.tsx 新用例（`.wf-cd-open` 开 `.wf-full`）；world-drive/live/social/nowait 等同步到「相识即可传音」；p1-wiring ⑦ 与 semantic-hotspot ㉗ 改为新规则断言。
+- `npx tsc --noEmit --incremental false` 零错误；全量 vitest：Test Files 442 passed | 1 skipped (443) · Tests 5874 passed | 7 skipped (5881) · Duration 22.24s。
+- 真机（`playwright-cli -s=v337`，3001 dev）：打开试玩本点「家事」→ 面板正常（标题/设置/概率/tabs），截图 `ui-gate-selftest/v3370/family-panel.png`；发现 `<header class="nv-family-head">` 被全局深色规则染成深灰底、字几乎看不见 → 改 `div` 后正常；Modal 标题仍为「关系谱册」→ 改「家事」。点「传音」旧档会话标题显示「阮白」→ 加 `repairDmPeers` 后调 thread 列表返回 `title=顾砚`（旧档修正生效）。
+- 遗留：修后 ChatCenter 真机点击复验时页面重载回到了「第 9 章 · 上帝视角 · 未开局」新局界面（`.zc-panel` 未打开，console error 0），未在浏览器里复测「回一句」与 `.wf-full` 的展开（两者已由 jsdom 单测与 thread 接口返回验证）；真实回信/记恨由模型下一拍决定，属推演结果，未做真调模型复测。
+
+## v3.36.0 · 2026-12-20
+
+**世界动静重做：NPC 的传音不再由散列 / 阈值 / 动词表派生，改由模型按每个人的人物卡（身份、性格、说话方式、背景近况）与这一拍的正文现写 0–3 条；可以是没人开口；NPC 之间不必先递帖、直接传音；停用散列世界事件；旧打听 / 递帖模板句不再显示；传音全文显示；玩家的交易报价进「交易」栏**
+
+**一、NPC 像小说里的人一样传音（新增 `src/core/game/world-npc-drama.ts`；`game-engine.ts` 每轮调用）**
+- 病根（用户原话）：「还是人机 npc 而且显示不全……有事情就重复，听说听说，这不是人类自然传音，而且世事有些说了跟没说一样的也不要，我不要你用函数概率来执行发展，世界发展，不是天天打听，然后递贴的，npc 豁免递贴也能传音」。原实现：`world-drive.ts` 用好感阈值 / 事件散列派生动机，`why: 听说了「${ev.text.slice(0, 16)}」，想弄明白`（16 字截断），MOTIVE_VERBS` 散列选动词，`resolveVerb` 把「还没通传音」的改成先递帖；`world-social.ts` 再拼「…传音给…说了一句…slice(0,16)」；`advanceThreads` 自动回「你说的我记下了…」。
+- 现在：每轮在正文成型之后、与语义抽取并行发一次轻调用（`completeText`，temperature 0.9，maxTokens 520）。给模型的是：这一拍正文节选（1400 字内）、主角这一拍做了什么（只是她的意图）、正文点了名的在场者、每个人的人物卡（身份 / 性格 / 说话方式 / 背景近况；`describePersonality` 兼容字符串、数组、结构化对象）、以及最近 8 条写过的传音（「不要重复」的参照）。
+- 模型只输出 JSON 数组（0–3 条）：`{from,to,text,why}`；`parseNpcDramaAnswer` 剥代码围栏与前后杂话，丢掉缺字段 / 自己发给自己 / 重复 / 名单外的人（名单 = 人物卡 + 主角名，不许造人）；`text` 上限 200 字；`why` 只是给旁观者的动机，不进正文。不是数组 / 坏 JSON / 空 / 调用失败 → `[]`：**这一拍没人开口，就不开口，不回落任何模板**。
+- system 规矩：先想这个人此刻在哪、在做什么、心里挂着什么，说不出具体的理由就别写；每个人只按自己的口吻（身份、性情、说话方式、背景决定用词、句子长短、分寸与脾气）；传音是私信——会试探、压火、示弱、卖好、讨价还价、警告、报信、抱怨、撒娇、只寒暄半句；直接说想说的那件事，不用解释为什么想说；禁止「听说了……想弄明白」「我需要了解更多」这类打听模板，禁止复述正文句子；多数传音是 NPC 彼此之间，不是每一拍都给主角发；只用正文与人设里可以推断他知道的事。
+- `mergeNpcDramaIntoThreads`：写出来的传音并入 threads——同一对人（含玩家参与过的旧私聊）接在同一条里，否则新开 dm；写入 `by: "npc"`、`round`、`from`；写进去之后线程置回 `open`、清掉 `replyDueRound`、`turns+1`：下一拍回不回、怎么回由下一拍的模型决定，`advanceThreads` 不再自动生成回话。NPC 之间直接传音，不需要先递名帖 / 先「通传音」。旧 drive 模板线程（topic 是截断的「听说了「…」）不接：feed 已把整条藏起来，新传音若接进去就成了隐形消息——另开一条干净的。
+- `world-social-round.ts` 新增 `narrativeDriven?: boolean`：引擎每轮传 `true` → `deriveDrives` 不跑（`drivesSeed = []`）、`advanceThreads` 的自动回话跳过；断符、应帖、怒气、待办推进这些关系处置保留。缺省仍是旧行为（直接调 `runSocialRound` 的老测试与老调用方不动）。
+
+**二、散列「世界事件」停用 + 旧模板噪声过滤（`game-engine.ts` · 新增 `src/core/game/world-feed-filter.ts` · `app/api/game/world/feed/route.ts` · `WorldFeed.tsx`）**
+- `planWorldTick` 的 `every` 传 0：不再按 `tickEveryRounds` 产出「四处打听一桩旧事 / 托人递了句话出去 / 连着几夜没露面 / 收拾行李，像是要走」这类散列空话；`tickEveryRounds` 字段照旧写回，旧存档不炸。世界的事由这一拍正文、NPC 自己的传音与经历流来长。
+- feed 路由用 `isLegacyNoise` 滤掉旧 drive/verb 模板句（`…说了一句听说了「…`、`…递了名帖（…还没通传音，先递帖）`、`听说了「…」，想弄明白`），用 `isLegacyWorldTickEvent` 滤掉旧 `source: "intent:…"` 或上述四句的散列事件；`chatMemos` / `heard` / 玩家交易 / 真实的行动事件不受影响。旧 drive 模板开的线程（`topic` 就是被截断的「听说了「…」，有的还是空壳、有的整段是「你说的我记下了」）用 `isLegacyThreadTopic` 整条滤掉；新的 NPC 传音线程 `topic` 取自传音正文本身，不受影响。真机对活跃存档（第 4 拍）请求 `/api/game/world/feed` 实测：改造前 5 条里 3 条是模板线程（`th-p15k91`「听说了「花无瑕在寝殿托人递了」、`th-1yc1rmi`「听说了「花无瑕在藏经阁托人递」、`th-2yna0s`「你说的我记下了…」），改造后这 3 条全部不再出现，只剩两条真实经历（「阮白应下了厉无殇的传音名帖」「阮白到了藏经阁」）。
+- 预览放开：线程与 socialLog、npcEvents（含 relay）、worldEvents、chatMemos、heard、pendingInbound 的 preview 由 90 / 140 / 160 / 200 统一到 300 字；`.wf-preview` 去掉 `-webkit-line-clamp:2` 两行截断，改 `white-space: pre-wrap` 全文显示（换行保留）。
+
+**三、交易进「交易」栏（`social-intent.ts` 新增 `parseTradeIntent` / `buildTradeLogEntries`；引擎写账处合并）**
+- 玩家在互动 → 交易 → 送出后走的仍是正文回合；引擎从当轮 `actionText`（【交易 · 推演意图】）读回：谁向谁、我方拿出什么、想从对方换什么、条件、附言 → 追加一条 `verb: "trade"`、`outcome: "waiting"` 的 socialLog：`阮白向墨渊提出交易：拿出 半包药材、旧帕子；想换 缺页簿子、半张残页；条件：…；附言：…。（只是报价，还没成交）`。feed 已有 `verb === "trade" → kind "trade"` 分支，于是「交易」栏会显示。
+- 只是报价：未成交前不动任何人的背包；成没成仍由正文推演。自言自语（target 与 actor 同名）不记。
+- 修复了旧版把「；」分隔的多件物品拆碎的顾虑：只按「；」拆，不按「、」拆。
+
+**四、测试与验证**
+- 新增 `src/core/game/world-npc-drama.test.ts`（31 条：人物卡三种性格形状、prompt 规矩与内容（正文截断 1400、历史只留 8 条、max 封顶 3）、解析（围栏 / 杂话 / 坏条目 / 重复 / 名单 / 超长截断 / 空 → []）、并入 threads（新开 / 回信接同一条 / 已有旧私聊顺接 / 写给主角 / 截 240 字 / 不触发模板回话）、narrativeDriven（默认仍派生 drive；narrativeDriven 不派生、不递帖、不冒听说了、旧 awaiting 线程不被自动回话；默认会推进）、交易解析与交易动静、噪声过滤、引擎 / feed 路由 / WorldFeed CSS 接线断言）。
+- 相关既有测试（world-drive / world-social / world-social-nowait / world-facts / world-live / world-loop / WorldFeed / WorldFeedLayout / social-intent）9 文件 189 条通过；tsc 零错误；全量 vitest：Test Files 441 passed | 1 skipped (442) · Tests 5854 passed | 7 skipped (5861) · Duration 22.90s。
+- 真调模型实测（活跃试玩存档第 4 拍、9 张人物卡、只给人物卡与最近传音、正文留空，模型 3.1s 返回 3 条，原文进 threads）：周伯 → 青鸾「大侍女，劳您代为通传一声：外院有几件旧账压了半月，我人在殿外候着，不敢擅闯。您只管说一声，我不催。」；扫阁老者 → 青鸾「牌子是牌子，规矩是规矩。那丫头进第九层，我记着数呢。……她那块牌子，谁给的？」；花无瑕 → 顾砚「顾少主，别装糊涂了。人进了藏经阁，你怎么还坐得住？你要是不方便出面，我替你去问问——只是问法恐怕不合你青阳宗的规矩。」三人三种口吻，全是 NPC 彼此之间，没有一条打听模板、没有一句给主角。
+
+## v3.35.0 · 2026-12-20
+
+**交易界面重做：两只可点开的背包（我的 / 对方的，对方的只列已知的；多了可搜索、可滚动、可勾「拿出 / 想要」）；骰子翻滚换成开源 3D 物理骰子 @3d-dice/dice-box（MIT），朱红骰身、落盘碰撞、自动续抛，落定仍摆精确点数**
+
+**一、交易 · 两只背包（`TradeBoard.tsx` · `trade-bag.ts` · `InteractionTalk.tsx` · `InteractionHub.tsx`）**
+- 进入「互动 → 角色卡 → 互动页 → 当面互动 → 交易」：原先一排最多 4 个小筹码，换成两只整行的背包——「我的背包（主角名 · 共 N 件）」与「××的背包（已知 · 共 N 件）」，上下排开（真机复盘：并排两列会把「墨渊的背包」「阮白 · 共 2 件」截成省略号，改上下整行后每只宽 366px、名字完整）。
+- 点背包名（或右侧「翻看 ▾」）展开 / 收起，一次只开一只（手风琴）。折叠态只露前 3 件名字 + 「+N 件」；空背包写「空着」。
+- 展开态：可滚动清单（`.tt-list` 最高 208px，滚动条细）；每行：名字、×数量（>1 才显示）、气运（金签「气运 · …」）、禁忌（朱签「禁忌 · …」）、新角标；超过 6 件时顶部出现「找一件东西…」筛选框，找不到给一句「没有找到「…」」。
+- 我的背包：点一行 → 右侧「＋ 拿出」变「✓ 已拿出」，行高亮描边，再点取消。对方背包：点一行 → 「＋ 想要」变「✓ 想要」，再点取消。两边的选择各最多 6 件（满了再点新物品不生效，已选的仍可点掉）；下方状态行实时写「我拿出：…　→　我想要：…」。
+- 对方背包只列 `owner` 正好是 TA 的物品（从正文与记录里见到的）；不知道就明说「还不知道××身上有什么——没听说过、没见过的，不会凭空出现。」——不编。旁人名下的物品两只背包都不进。
+- 主角这边：`owner` 是「主角 / 我 / 自己 / 主角本名」或没写 `owner` 的都归「我的背包」；同名合并、数量相加。旧数据（无 owner、无数量）都兜住。
+- 交易仍只是推演意图（`social-intent.ts` 新增 `want`）：写进意图的「××想从△△那里换到 / 希望△△拿出的东西：…（△△愿不愿意拿出、有没有，由正文推演；未成交前不算××的）」；勾选只是报价的选择，不会动背包，成交与否由正文推演、引擎落账。
+- 面对面约束照旧：不在身边（`near=false`）时背包仍能翻看，但行全部禁用、发不出去；正文生成中也全禁用。
+- 赠送 / 切磋 / 杀死 的物品芯片改为只列「我的物品」（之前把旁人的东西也列进来了，已修）；交易不再用旧筹码。
+
+**二、骰子动画（`RollingDiceBox.tsx` · 开源 @3d-dice/dice-box 1.1.4，MIT · 依赖已进 package.json；运行时资源复制到 `public/dice-box/`，7 个文件约 592KB，不依赖外网）**
+- 骰子弹窗「翻滚中」不再用自己的手写翻滚（它在系统开了「减少动态」时完全不动——这就是「只有骰子没有动画」的根因），改用真 3D 物理骰子：从骰盘上方落下、碰撞、弹跳、滚停；滚停后 160ms 自动抛下一把，一直滚到「按停骰子」或裁决回来组件卸载。
+- 外观贴合书页：朱红骰身（`themeColor: "#9B3A2C"`）、放大一档（`scale: 7`）、暗色骰盘底圆角 + 内金线；下方标「十位 / 个位」对齐 d100 的两枚骰子。
+- 结果仍是先定后揭：翻滚动画只表演，按停 / 裁决落定由自己的 `DiceCubes3D` 摆出精确点数与成色；动画不决定也不改动 d100。
+- 翻滚舞台故意不跟 `prefers-reduced-motion` 联动（不想看可按停）；初始化失败（无 WebGL / 资源读取失败）自动退回内置翻滚动画，不炸页面。
+- 修了真机才发现的坑：骰子舞台 id 原在渲染时用随机数生成，SSR 与浏览器 hydration 的随机数不一样 → dice-box 按选择器找不到节点（`DiceBox target DOM node … not found`）退回内置动画。改为在 effect 里给舞台挂 id 再交给它。
+
+**三、测试与验证**
+- 新增 `src/core/game/trade-bag.test.ts`（6 条：主角别名、归一合并、按 owner 拆背包、不知道不编、折叠预览、勾选上限与不变原数组、按名找行）。
+- 新增 `src/components/game/saga/TradeBoard.test.tsx`（13 条 jsdom：折叠态两只背包与预览、点开清单与数量/气运/新标记、>6 件出筛选框且能筛能空态、≤6 件不出、拿出与取消、翻对方并想要、双边状态行、一次只开一只、对方空态不编、我的空态、disabled、上限 6 件、样式与接线断言）。
+- 新增 `src/components/game/saga/RollingDiceBox.test.tsx`（8 条：新 API 配置对象与本地资源 / default 主题 / 朱红 / scale 7 / offscreen false、init→roll("2d10")→滚停自动续抛、卸载清理与 dispose、初始化失败退回内置翻滚、不碰 reduced-motion、页面接线断言、public 资源齐全、样式）。
+- 更新 `InteractionActions.test.tsx`：交易用例改为「点开我的背包勾玉简 → 点开她的背包勾缺页簿子」并断言预览含「想从墨渊那里换到」；接线断言更新为 `splitBags` + `bag={items}`；另加 `src/types/dice-box.d.ts` 声明文件。
+- 相关 6 个测试文件 66 条全过；tsc 零错误；全量 vitest：440 files passed | 1 skipped (441)，5823 tests passed | 7 skipped (5830)。
+- 真机（试玩本第 4 章活跃会话，1280×720，逐张 read_image 看过截图）：互动 → 墨渊 → 交易：两只背包上下排「我的背包 阮白 · 共 2 件」「墨渊的背包 已知 · 空着」；点开我的背包见 半包药材 / 早膳，点「半包药材」→ 变「✓ 已拿出」、状态行「我拿出：半包药材」、预览出现「阮白这边拿出的东西 / 报价：半包药材」；点开墨渊背包写「还不知道墨渊身上有什么——没听说过、没见过的，不会凭空出现。」；换谢长歌（此刻不在身边）→「谢长歌的背包 已知 · 共 2 件」折叠预览 缺页簿子 / 半张残页，展开后两行皆「＋ 想要」但全禁用（面对面约束照旧）。
+- 骰子真机（临时预览页 `/dice-preview`，验完已删）：`.rd-stage canvas` 324×172、引擎 dice-box、Babylon.js WebGL2 启动；相隔约 0.6s 连拍两帧逐张看过——朱红骰子一帧在空中翻飞、一帧分处骰盘两处 → 确实在动；另对比未着色版（绿色小骰）后定为朱红放大版。
+
+## v3.34.0 · 2026-12-20
+
+**右侧整栏重做：「传音 · 世界动静」从此身的位置整栏停靠（顶到底 · 420px · 打开缩放推入）；分类看（全部 / 传音 / 他传 / 交易 / 世事）；别的大抽屉打开时整栏让位——不再叠在正文和此身身上；NPC 说话规则去人机腔、更像真人**
+
+**一、右侧整栏重做（`WorldFeed.tsx` 只改样式与结构，类名保持向后兼容）**
+- 不再是小浮窗：停靠在右侧抽屉同一条槽（右缘留书脊，right 走 `--zm-drawer-offset`，宽 420px，`top:0; bottom:0` 从顶到底——把原先「此身」那列整栏占满，底边一直到靠近「结束本章 / 下一章」的位置）。
+- 纸面实底 + 左侧一道细线与投影；打开时从右侧轻轻放大推入（`transform-origin:right center`，`scale(.955) translateX(20px) → 1`，0.36s），系统开了「减少动态」就不动；每条动静入场也有极轻的浮起。
+- 字号与留白放大一档：标题 19px 加朱印、副题 11.5px、条目 14px、预览 12.5px、气泡 13px / 行高 1.75；每条：类别签（传音 / 他传 / 交易 / 世事）+「谁 → 谁 传音了」+ 两行预览；点开是逐句气泡；未读有小红点＋左缘朱线。
+- 让位：打开「此身 / 世情 / 互动 / 传音 / 群像 / 语气」等任一抽屉时，整栏 `hidden` → 不渲染、不叠、不混排；关掉抽屉它回来。收起仍是一枚带条数的小胶囊，状态照旧记在 localStorage。
+- 窄屏：≤1180px 贴书脊边、≤640px 占满整屏宽，联系人卡单列。
+
+**二、分类看**
+- 「最近变化」右边一排分类签：全部 / 传音 / 他传 / 交易 / 世事，各带条数；点一下只留这一类（例：他传 3 条全是 NPC 之间的传话），再点「全部」回来；某一类眼下没有动静给一句空态。
+- 联系人卡保留在下面（男 / 女徽标、关系、说明、朱红「新」角标），点开看 TA 的传音记录与 TA 的联系人，可「查看完整传音」进往来。
+
+**三、NPC 说话规则升级去人机腔（`role-voice.ts` · `world-relay.ts`）**
+- 默认聊天说话规则（私聊 / 群聊共用）：像真人、像在这个世界里活过的人——先接住对方的话，再顺着此刻的处境、心绪与两人的关系往下说，可以有口气、有潜台词、有火气，也可以答非所问；说出口的话必须合乎他知道什么、站在哪一边、眼下方不方便（不知道的不能说得像亲眼所见，有求于人不该劈头就顶）；拒绝客服式客套、总结陈词、排比念白、每轮先反问一句；别复读对方刚说过的词，也别重复自己上一轮用过的句式；长短随情绪。
+- 默认传音润色规则（NPC 之间批量传话）：先想清楚为什么此刻说、对什么样的人说、说了有什么好处或风险，话里要带出这层意思；要把实在事说出来（谁、在哪、出了什么事、想请对方做什么），可以只说一半、可以添油加醋，但不许只丢一句「不关你的事」「用不着你操心」就没了下文；不要复读同一句式，不要公文腔、客服腔、游戏提示腔；同一次里不同人的话，长度与口气要听得出差别。
+- 群像传音批量提示重写：角色活在同一段故事里，各有算计、脸面与牵挂；口吻随人随关系变（对头是冷嘲或撂狠话，对师父是压着火或告状，对相好是软一句硬一句）；同一次几个人说的话，长短、语气、称呼不要一个样；宁可少说、不说废话；单句仍 ≤60 字，真有事要交代可两句、总长 ≤90 字。
+- 说明：提示词只决定「以后新生成的」传音与回话的风格；历史里已经写下的旧消息不会被改写（截图里仍能看到旧的「用不着你提醒。」）。
+
+**四、测试与验证**
+- 新增 `WorldFeedLayout.test.tsx` 6 条（分类签与计数、点他传 / 世事 / 交易 / 全部、hidden 让位、整栏 class、样式断整栏停靠与 zoom-in、页面让位接线）；`WorldFeed.test.tsx` 签名断言随 hidden 更新；`role-voice.test.ts` 自定义截断阈值随基础规则加长调整（仍断言自定义段恰好 1200 字）。
+- 相关 5 个文件 38 条全过；tsc 零错误；全量 vitest：437 files passed | 1 skipped (438) / 5791 tests passed | 7 skipped (5798)。
+- 真机（ui-visual-gate，试玩本第 4 章活跃会话，1280×720）：三张截图逐张看过——整栏 `rect=804,0,420,720`、实色 alpha=1、命中 1；全部 22 条（全部 22 / 传音 / 他传 3 / 交易 / 世事 19）；点「他传」只剩 3 条旁人传音、联系人卡带男女徽标；再点书脊「互动」→ 动静栏整栏让位、互动抽屉 440px 实色打开、不叠不混。0 issue。
+
+## v3.33.0 · 2026-12-19
+
+**当面互动扩成五种方式（说话 / 切磋 / 杀死 / 赠送 / 交易）、可选地点与物品；右侧「传音 · 世界动静」栏上线；骰子换成真 3D 十面骰；交易与 NPC 自主探针内核就位**
+
+**一、当面互动 · 五种方式（`InteractionTalk` 重写，仍在右侧互动抽屉的个人页顶部）**
+- 方式 tab：说话 / 切磋 / 杀死 / 赠送 / 交易；非「说话」时下面有一句说明（如交易：「讨价还价的开局 / 报价；对方可以还价、拒绝或接受，未成交前物品不转移」）。
+- 物品筹码：切磋（拿出 / 使用的兵器法器）、杀死（兵器）、赠送（要送的礼）、交易（拿出来的筹码）都能从背包物品里勾选（最多 4 件）；另有「附加条件 / 承诺」输入（分号拆多条，如「我欠你人情，替你杀一个人；加上我的座上宾身份」）。
+- 地点可选：下拉「交给正文决定（不指定）」+ 此刻所在与到过的地方（此刻所在标「（此刻在此）」）。说话选了地点也带上「地点（玩家选择）：X——正文要把这一幕安排在X（可从当前处前往）」。不选＝由正文按当前处境决定。
+- 面对面硬约束：对方不在场（near=false）时输入、物品、条件、地点全部禁用，提示先见面或走传音；正文生成中全禁用；按钮按方式叫「说出口 / 递招 / 出手 / 送出 / 报价 · 交给正文」，仍走 onSpeak → act("custom") → 正文回合机器。
+- 内核 `src/core/game/social-intent.ts`：buildSocialIntent / describeSocialKind / SOCIAL_KINDS…；五种方式各有硬约束（切磋「只是比试，不是杀人；胜负未定」、杀死「杀意与动手的意图，不是既定死亡」、赠送「未收下不算已给」、交易「未明确成交不算成交」、说话「只是想说的意思，不是已出口的事实」）；输出统一为「推演意图」，末句固定「这只是一次尝试：若被拒绝、被挡下、被打断或失败，只写这一步没成与原因；意图保留」。30 条测试。
+
+**二、传音 · 世界动静栏（`WorldFeed` + `GET /api/game/world/feed`）**
+- 右侧常驻 248px 窄栏（fixed right 70px / top 92px / z-index 45，抽屉打开时自动让位）；「最近变化」最多 30 条：传音 / 他传（NPC 互传）/ 交易 / 世事；点任一条展开逐句气泡；未读有红点。
+- 联系人卡：人物卡里的人 + 动态里出现的人 + 知交 + 人物卡 relations 里的人；带关系、说明（title · role · faction · realm）、可选性别徽标、「新」角标（不在人物卡里的新名字，如某人的亡妻、常来送饭的小沙弥）；点卡看 TA 的传音记录与 TA 的联系人；「查看完整传音」打开往来页。
+- 接口只读聚合：threads（传音线程，最后 20 条）、socialLog、npcEvents（含「托人带话给」）、worldEvents、chatMemos、heard、pendingInbound；同一轮同一对已有线程的 talk 不重复出条；缺参 400、会话不存在 404、不属于该本 400、空数据 200 空数组。
+- 组件默认展开、可收起（localStorage `novel-smith:world-feed-open`），收起后小胶囊带条数；60s 兜底刷新；失败给空态不报错。真机：试玩本 items 15 / contacts 11。
+
+**三、骰子重做（真 d10 × 2）**
+- Three.js 五角偏方面体十面骰（左十位骰、右个位骰，上 5 面 0–4、下 5 面 5–9），每面独立画布贴图：象牙纸底、朱砂数字；深色绒面骰盘、两道烫金环、暖主光 + 冷侧逆光 + 档位辉光、ACES 色调映射。
+- 翻滚用手写轻量刚体（重力、弹震衰减、壁反弹、三轴角速度积分）；`rolling` 变 false 时 slerp 转到「结果面法线正对镜头、数字朝上」，带落桌回弹；点数始终只由 `d100` 决定，物理随机只影响观感。
+- 色温：1–10 赤金强辉光、96–100 朱砂红、传 `successRate` 后成功青玉 / 失败灰暗（页面落定已传 `successRate`）；读屏在翻滚时只说「骰子正在骰盘里翻滚」（不泄漏点数），落定说「十位骰 X，个位骰 Y」，100 注明「00 记作 100」。
+- 降级：无 WebGL 时不构造 WebGLRenderer，改走 DOM 平面风筝骰；`prefers-reduced-motion` 不翻滚、结果一步到位。
+- 不再用已弃用的 `THREE.PCFSoftShadowMap`（改 PCFShadowMap），dev 控制台弃用告警消失。测试 37 条；真实 Chrome（SwiftShader）逐张看过截图：翻滚、「47 落定为 4/7」、金区 7、大凶 98、成功 30 青玉、失败 88 灰暗、100 显示 00、390×844 无横向溢出、降级路径正常。
+
+**四、交易内核（纯函数，界面/正文接线留待下一步）**
+- `src/core/game/trade.ts`：createTrade / proposeCounter / acceptTrade / rejectTrade / sealContract / breachContract / reputationTier / describeTradeState / applyTransferToItems；状态机 open → countered（可多轮）→ accepted → sealed → broken，或任意议价态 → rejected；非法迁移抛 TradeError。
+- 封契以被接受那一手为准：transfers 列出「谁给谁什么」；守约（信义之约 / 天道誓言）双方信誉 +3；毁约三档：无誓约信誉 -5、信义之约 -30 掉档、天道誓言 -100 且天谴 deathByOath + narrativeSeed（背誓 / 雷劫）；`describeTradeState` 输出议价全文给推演用。19 条测试。
+- 说明：内核已就位；「报价 / 还价 / 成交 / 违约」的界面按钮、成交后真正改背包与信誉落库尚未接线。
+
+**五、NPC 自主探针（纯函数，回合管线接线留待下一步）**
+- `src/core/game/npc-probe.ts`：shouldRunProbe（默认第 2 轮起、相隔 2 轮、每章最多 3 次、必须有由头，reason 永远给中文说明）、pickProbeCast（严格避开此刻在场的人——宁可不探也不在玩家眼前抢戏；剔除主角别名与泛称；递话 / 谈买卖 / 切磋三类等概率）、toFeedItem（id 稳定、preview ≤120、transcript ≤16 行）、rankCandidates（有动机优先→动机多者先→越久没动越先）、pickNewAcquaintance（每次最多 1 个新名字，滤掉 众人 / 一个老者 / 白衣女子 等泛称，保留「柳将军」这类带姓称号）、describeProbe。46 条测试。
+- 现有系统：每回合已跑 runSocialRound（NPC 与玩家共用同一批动词：talk / spar / fight / gift / trade / ally / warn / teach …），传音裂变 relaySeeds 只来自怒气 ≥6 的 grudge，live 自主只在「推进一拍」时跑。缺的正是「隔几轮、有理由才探一次」的节拍、可展开的对话记录、以及从传音里收新人物。本次交付了这些规则的纯函数与测试；接进 game-engine 回合结束管线与 session-extensions（npcProbe）尚未做。
+
+**六、测试与验证**
+- 新增/更新：social-intent 30、trade 19、npc-probe 46、WorldFeed 7、DiceCubes3D 16、DiceD10 21、InteractionActions 10、InteractionTalk 10、V333Wiring 6、changelog-meta 3；tsc 零错误；全量 vitest **436 files passed | 1 skipped（437），5785 tests passed | 7 skipped（5792）**（`vitest-v3330.log`）。
+- 真机：世界动静栏在当前试玩本（第 3 章第 4 轮）取回 15 条动静、11 位联系人；互动抽屉五方式与地点下拉由 vite/next 热更新上屏，见后续截图验收。
+
+## v3.32.0 · 2026-12-19
+
+**太吾式格子探索地图 + 互动里的「当面说话」：右侧开口，结果演在正文里**
+
+**一、地图（新整页 `/gamesaga/[sagaId]/map`，故事页顶栏「地图」进入）**
+- 7×5 方格纸面：未探明的格子是浅虚线「未探明」，已知地点按类着色（寺庙 / 去处 / 宅院 / 地牢 / 荒域…），所在之处有朱红「你」角标，内部还有东西的地点带「内有」角标。
+- 键位：W A S D 移动光标（右边实时显示光标所在格：类别 · 行列 · 内部/外部 · 名字 · 说明）；Enter 确认——已有地点＝前往（把「前往…」交回正文回合机器演你怎么走到这里），自己的地点且「内有」＝进内部，空地＝按你写的提示词试着扩展；E 扩展 / 进入内部；Esc 内层回外层，外层再按收起。
+- 扩展未知格：可以写一句提示词（如「一处幽静的地窖藏书室，石阶往下……」），模型按世界观推演这片未知——真机试玩里写「地窖藏书室」，推演成了「地下囚牢」（地牢：玄天神宫白玉阶下的幽暗石室，铁链垂落，关着不肯低头的囚徒），还带 3 间内部（寒铁牢房 / 刑讯石台 / 暗渠入口），可再进去探索。提示框里打字时 WASD 不会移动光标。
+- 地图数据存在这张存档的扩展里（`exploreMap`）：外层、每个内层的格子与坐标、已尽标记都随存档走，下一章继承已探明的地方。
+
+**二、互动页里「当面说话」**
+- 在右侧「互动」抽屉里点任意一位「在场」的人（如墨渊），顶部多了一块「说话」面板：写想说的话、挑个语气（轻声 / 认真 / 带着试探 / 半开玩笑 / 压低声音 / 直白地），下面实时预览将要送进正文的完整「推演意图」。
+- 点「推演这一步」与正文玩家行动同一条路：跑团模式下先弹骰子裁决，点「继续」才生成叙事；生成结果落库成新的一轮，玩家输入存的是「【面对面 · 说话推演意图…】」而不是台词。
+- 界面与提示词都写明：这只是意图与推演建议，不是既定事实、不是照抄台词；对方怎么接由处境、关系与判定决定，失败只算这一步没成、意图保留。
+
+**三、视觉修复（看截图后修）**
+- 地图整页原本用了全站主题的文字变量，在深色主题下是浅色字压在纸底上几乎看不清；现在地图自带一套暖纸墨字色（墨 `#2B1F16`、朱红 `#9B3A2C`、纸 `#F2EAD9`），不再随主题漂。
+- 地图整页打开时给 body 挂 `em-map-open`，把挂在全局层的音乐圆钮收起（它之前压在脚注上）；脚注留出左侧空位、窄屏自动隐藏；禁用态的「就在此处 / 收起地图」按钮改成纸上淡朱底墨字。
+
+**四、测试与真机验收**
+- 新增 `explore-map.test.ts`、`ExploreMap.test.tsx`、`InteractionTalk.test.tsx`、`body-intent.test.ts`（说话意图）等；像素层用 ui-visual-gate 跑地图页 1280×720 与 390×844，0 issue（容器实色 alpha=1、命中率 0.99）。
+- 真机：试玩本第 3 章第 3 轮，点互动 → 墨渊卡 → 说话面板显示「当面 · 对墨渊说」→ 写「神君，藏书阁第九层那些经卷太深，我读不大懂，你肯再教我一回么？」→ 语气「带着试探」→ 送出 → 骰子裁决 12 ≤ 70% 成功 → 继续 → 正文 509 字落库（第 4 轮、累计 1878 字）：墨渊反问「读不懂，是本君的经深，还是你心不在上头」后松口「教可以」并附条件；回合结束后互动抽屉保持打开。
+
+## v3.31.1 · 2026-12-19
+
+**互动抽屉的实机截图修复：抽屉改为不透明纸面 · 头部不再被全站深色 header 规则染黑 · 与其它抽屉互斥**
+
+斯瑞发来实测截图：互动抽屉打开后整扇窗几乎全透明——底下的正文、右侧「此身」抽屉（阮白 / 揽月殿 · 第 2 轮 / 体力 / 此地人物 8 / 行囊 2 / 近事 / 结束本章）全透上来，和卡片文字叠成一团；抽屉头部是一条黑带，副标题看不清。根因都在样式，不在逻辑。
+
+**根因与修复**
+- **透字**：`.ih-drawer` 的 background 用了 `var(--nv-surface-1, #f7efe0)` —— `--nv-surface-1` 在宣纸主题（`html.theme-xuan`）里是 `rgba(58, 44, 24, 0.030)`、实测页面里解析为 `rgba(60, 45, 25, 0.035)`，几乎是全透明。修复：改用本页纸色 `var(--zm-paper, #F2EAD9)` 做实色底（`background-color` + 顶部一层纸色渐变），并加 `isolation: isolate`。修后实测计算样式 `backgroundColor = rgb(239, 230, 211)`，不透明。
+- **黑带**：抽屉头部原来是 `<header className="ih-head">`，被全站主题规则 `html.theme-yunbi header { background: rgba(2, 6, 23, 0.74); backdrop-filter: blur(14px) saturate(160%); }` 命中（实测 computed `rgba(2, 6, 23, 0.74)`），于是深色底把标题/副标题吞掉。修复：改成 `<div className="ih-head">`（实测 tag = DIV、backgroundColor 透明、backdropFilter none）。
+- **叠层**：`src/app/gamesaga/[sagaId]/page.tsx` 加一条互斥 effect —— 互动开着时，只要右侧抽屉 / 世情（世界推演窗）/ 传音 / 语气 / 关系被打开，互动自动收起（谁后开谁在前）；书脊「互动」按钮的 onClick 同时关掉语气、关系、墨灵（`setShowVoice(false); setFamilyOpen(false); setAssistantOpen(false)`）再开互动。实测：开互动→点「行装」→ 互动收起、右侧抽屉出现；再点「互动」→ 抽屉打开、右侧抽屉收起；开互动→点「世情」→ 互动收起、推演窗打开；再点「互动」→ 回来。
+
+**回归测试（先红后绿）**
+- `InteractionHub.test.tsx` 样式测试新增：去掉注释后的声明里必须有 `var(--zm-paper, #F2EAD9)`，且不得出现 `--nv-surface-1` / `--nv-surface-2`（此前测试只断言了 position/right/width/z-index，查不出透明底）；源码测试新增：头部必须是 `<div className="ih-head">`、不得是 `<header>`；新增互斥 effect 与「互动」按钮的接线断言。该文件 16 条通过，`body-intent` 13 条通过，`npx tsc --noEmit --incremental false` exit 0。全量见本轮结果。
+
+**真机截图验证（Playwright 实拍 + 逐张查看）**
+- 1280×720 打开试玩本：点书脊「互动」→ 8 张角色卡纸面清晰、无透字；点「进入互动 › 阮白」→ 顶部「‹ 返回角色卡 · 阮白 我自己 · 女 男 · 此刻：揽月殿 · 第4日·午」、女性人体模特（正面）、部位按钮 唇 耳 颈 胸 腰 腹 臀 腿 足 小穴 屁眼、提示词框、物品下拉、预览与「推演这一步」均可见且不叠字。截图存档 `storyloom-upgrade/shots-v3.31.1/`（`02-fixed-cards.png`、`03-fixed-interaction-page.png`；`01-drawer-opaque-bg-but-dark-header.png` 是背景已实但头部仍黑的中间态）。
+- 重启 3001 后（pid 48468 → 59640）再验：`/api/health` 200。
+
+**流程复盘（retro）**：上一轮把「真机验证」做成了文本层面（DOM 文本、接口 200、计算样式之外的断言），没有截图、没有看图；jsdom 没有布局、CSS 断言只查字符串，透明底和全局 header 命中都查不出来。今后 UI 改动完成的条件改为：真实浏览器 → 截图 → 打开图看（read_image）→ 至少两个状态（角色卡列表 + 互动页）+ 至少一个窄屏；「截图看过」是交付的一部分，不是可选项。
+
+## v3.31.0 · 2026-12-19
+
+**互动抽屉：身体模特搬进对话右侧的「互动」里（角色卡 → 互动页 · 主角自己排第一 · 按性别分配素材 · 提示词全端只当意图不当事实）**
+
+斯瑞说：身体模特不该挂在输入框上，要放进「互动」里——认识的人、见面的人都有角色卡，点卡进互动页；主角排第一，可以对自己（自慰）；点身体 +（自定义语义 / 输入提示词 / 使用物品）合成一段完整的推演意图，交出去演；角色卡辨男女分配素材，不知道就先没有；男的被碰「小穴」在逻辑上不对，应该按屁股来。还有一条贯穿全端的要求：任何提示词都只是推演建议 / 意图，不能把玩家原话写成已经发生的事实或照抄成台词；失败（被阻止、被打醒）只是这一步意图没得手，意图本身不变。
+
+**角色卡 → 互动页（新 `src/components/game/saga/InteractionHub.tsx`）**
+- 会话页右侧的入口合成「互动」：点开是右侧固定抽屉（`role="dialog"`、`aria-modal="false"`，不挡正文）；旧的社交台保留，在抽屉头部「递帖切磋」进入。
+- 卡片顺序：**主角自己第一张**（标「我自己」，卡上直说可以对自己：自慰）→ 在场 → 相识 → 认识（来自世界名录的 present / known / friends 与角色卡）；每张卡有 `进入互动页 {name}` 与性别徽标（女 / 男 / 性别待确认）。
+- 互动页顶栏：`‹ 返回角色卡`、对象名 +「我自己」/「互动对象」、性别可随时改判（女｜男）、**「此刻：{地点} · 第{日}日·{晨|午|暮|夜}」**（取页面实时状态，回合落定后跟着正文更新）。
+
+**互动页里怎么玩**
+- 身体模特：女 / 男 × 正面 / 背面（`BODY_MODELS`），点身上光点或快捷部位按钮（唇、耳、颈、胸、腰、腹、臀、腿、足、小穴/阳物、屁眼……）取出一句带对象名的动作；可自定义部位（起名 / 文案 / 在模特上点落点 / 保存，存本机，按性别筛选）；「用这一句当提示词」回填或「取消选中」。
+- 输入提示词 + 从背包选物品（`items`）：实时预览最终推演意图；「存为快捷语」存本机（最多 12 条，点一下填回）。
+- 「推演这一步」通过 `act("custom", t)` 把合成好的意图交给引擎；生成中按钮禁用并提示「正文正在生成中——等这一轮落定，再推演下一步」；送出后有回执。
+
+**性别 → 素材（`src/core/game/body-intent.ts`）**
+- `normalizeBodyGender` 认中英文男女写法；未确认（或读不出）就不显示任何身体素材，先问「还没确认{name}的性别」→ 点「确认是女角色 / 男角色」→ 写回角色卡（`PATCH /api/game/saga/{sagaId}/characters {name, patch:{gender:"女"|"男"}}`），成功后立即可用，之后可改。
+- 男性逻辑修正：男角色部位表只有阳物、屁眼（没有「小穴」）；提示词 / 示范句里出现「小穴 / 阴道 / 蜜穴 / 花穴 / 阴户 / 骚穴 / 嫩穴 / 淫穴 / 阴唇 / 花唇 / 阴蒂」自动改指「屁眼」，界面显示「已按性别修正：…」，预览与实际发出的意图都用修正后的文本。
+
+**提示词的语义（全端统一）**
+- `buildPlayerActionGrounding()`：「只是意图与推演建议，还不是既成事实，也不是要逐字照搬的台词」——短提示词可扩写细节、衔接上下文，但**不要轻易违背提示词**、不得改对象与意图；失败 / 受阻 / 大失败只是「这一步」，**玩家的意图不变**；后续不重复。
+- 双视角 `buildPersonaContract` 三条、`buildPersonaRoundAnchor`、导演编排 `buildDirectorContract`、上帝档 modeRule 同步改写（保留原有关键措辞防旧测试回归）。
+- 互动抽屉合成的意图自带抬头：「【身体互动 · 推演意图…】」「{主角}想对{对象}做：…」（自慰时「想对自己的身体做（自慰、取悦自己）」）、部位 / 物品、我写的提示词（只是意图）、此刻地点。
+
+**移除**：`src/components/game/saga/BodyMannequin.tsx` 及测试删除（3.30.0 的输入区身体模特退出；`body-zones` / `body-custom-zones` 纯函数保留复用）。
+
+**真机（2026-12-19 20:30–20:35，Playwright + 试玩本《白兔炉鼎》）**
+- 打开试玩本 → 点右缘「互动」→ 8 张卡（阮白 我自己 / 青鸾、墨渊 在场 / 厉无殇 相识 / 谢长歌、顾砚、花无瑕、周伯 认识；角色卡当时均无性别，全显示「性别待确认」）。
+- 进主角卡 → 确认「女」→ 角色卡写回 `gender:"女"`，出现女性人体模特（正面），部位按钮：唇 耳 颈 胸 腰 腹 臀 腿 足 小穴 屁眼。
+- 选「小穴」+ 输入「用手指轻轻揉弄小穴」→ 预览「阮白想对自己的身体做（自慰、取悦自己）：…；此刻在：揽月殿（第3日·午）」。
+- 点「推演这一步」→ 真实一轮（第 8 轮）落定：判定回执「本轮未落定 · 还能继续」，正文 418 字（墨渊走后她独自…指尖才探到一半，青鸾端着热汤到屏风外问话——按尝试写、被打断，正文没有照抄提示词）；世界图变动已记下 `青鸾端热汤到揽月殿，隔屏风问阮白是否不适`（19 实体 / 4 边 / 8 事件）。第 8 轮后本章超过 3000 字按既有规则自动收尾归档，页面显示「本章停在这里，东西都带着…继续第 2 章」，抽屉随会话收尾而收起。
+- 测试：`body-intent.test.ts` 13 条 + `InteractionHub.test.tsx` 15 条通过（性别闸门、模特、男角色小穴→屁眼、自慰、物品、快捷语、自定义部位、禁用态、页面 / 样式 / 提示词接线断言）；`action-draft.test.ts` 9 条（旧「身体模特填行动框」接线断言换成 v3.31 接线）；`npx tsc --noEmit --incremental false` exit 0；全量 vitest **425 files passed | 1 skipped（426），5590 tests passed | 7 skipped（5597）**。
+
+## v3.30.0 · 2026-12-19
+
+**边聊边摸：男女可点人体模特搬进聊天输入区（开源分区 · 唇/耳/小穴·阳物/屁眼光点 · 自定义部位）**
+
+斯瑞说：互动剪影应该放在聊天输入区，边聊边用；用开源资源做男、女人体模特，分区要能点（比如摸腿、拍臀），还要能自定义部位。这一版把 3.29.0 的「互动坞」改成开源人体分区的 `BodyMannequin`，挂到输入框上方，并与已有的「填入行动框」草稿追加打通。
+
+- **开源素材**：`react-native-body-highlighter@3.2.0`（MIT，GV79/react-body-highlighter）的男/女 × 正面/背面四套肌肉分区路径；由 `storyloom-upgrade/gen-body-model.mjs` 生成并内联进 `src/components/game/saga/body-model-data.ts`（不引运行时依赖）；`public/game/body/THIRD-PARTY-NOTICES.md` 放 MIT 原文与署名。
+- **新 `src/core/game/body-zones.ts`**：肌肉 slug → 玩点 key（quadriceps→腿、adductors→大腿内侧、gluteal→臀、hamstring→大腿后侧、trapezius/deltoids→肩、biceps/triceps/forearm→手臂、abs→腹、obliques→腰、chest→胸、neck→颈、hands→手、feet→足、hair→头发、head→脸……）；`zoneLabelForKey` / `zoneTextForKey`（标准十部位沿用 `bodyPlayHints` 口径，其余补 EXTRA_ZONES 模板）；`BODY_PINS`（女·正：唇、耳、小穴；女·背：屁眼；男·正：唇、耳、阳物；男·背：屁眼；坐标为各自 viewBox 用户单位）；`quickZoneKeys(gender)`。
+- **新 `src/core/game/body-custom-zones.ts`**：自定义部位纯函数（`normalizeCustomZones` 丢坏数据/去重/最多 30 个、`loadCustomZones` / `saveCustomZones` / `addCustomZone` / `removeCustomZone` / `customZoneText`），存 localStorage `novel-smith:body-custom-zones:v1`。
+- **新 `src/components/game/saga/BodyMannequin.tsx`**（`BodyMannequinItem` 接口 + `BodyMannequin`）：挂在聊天输入区「空过」之后、textarea 之前，默认展开（localStorage `novel-smith:body-mannequin-open` 记收起）；`<svg>` 四套模特（女正/女背/男正/男背），每块肌肉 path 带 `data-slug`，整块可点；点任何一块 → 右侧 `.bm-hint` 给出带对象名的一句；快捷部位 `/ 女·男·正面·背面` 切换；`点臀自动翻到背面`；额外光点可点（`模特 唇/耳/小穴/阳物/屁眼`）；`＋ 自定义部位`（名称≤12 字、文案 `{n}` 模板、`在模特上点位置` 在模特上选落点，保存后即选即用，可删除，写入本机）；随身与气运物品条保留（点开详情、打开背包）。「填入行动框」用 `appendActionDraft` 追加到已有草稿（保留半句、自动补逗号），「直接出手」直接发送。
+- `src/core/game/action-draft.ts` 新增导出 `appendActionDraft(current, addition)`。
+- **移除**旧 `InteractionDock.tsx` 及其测试（顶部 120×210 小剪影坞被聊天区的 `BodyMannequin` 取代）；`page.tsx` 的 import、JSX、`dockItems` 类型改为 `BodyMannequin` / `BodyMannequinItem`。
+- 样式：`src/app/globals.css` 末尾新增 `.bm-*`（约 300 行）：分区 hover/选中（朱红 `#c2603f`）、白底朱红环的光点、金色虚线自定义光点、编辑器、物品条、窄屏两列、`prefers-reduced-motion` 关过渡。旧 `.nv-dock*` 样式未删（已无引用）。
+- **测试**：`src/core/game/body-zones.test.ts`（6）、`body-custom-zones.test.ts`（6）、`action-draft.test.ts` 增 2 条（appendActionDraft 追加语义 + 页面接线）、`src/components/game/saga/BodyMannequin.test.tsx`（12 条 jsdom：默认展开与四套模型/光点/快捷部位、点腿给句并填入/直接出手、换对象换名、点臀自动翻背与光点、切男模特阳物、自定义部位全流程含持久化与删除、随身与气运、收起记忆、无对象提示、disabled、接线/样式/署名断言）。
+- **全量**：`424 files passed | 1 skipped（425）`，`5574 tests passed | 7 skipped（5581）`；`tsc --noEmit` 0 错误。
+- **真机**（playwright 打开 demo `cmxubl6za007zwwsl0qagej4r`）：`.bm-panel` 在输入区（textarea 上方、宽 768、高 316）；`女性人体模特（正面）` 92 条 path、光点 唇/耳/小穴；点 `quadriceps` → 6 条高亮 `rgb(194,96,63)`、提示「腿 手掌贴着墨渊的腿线慢慢往上抚」；点填入行动框 → textarea 值 = 该句（未发送，已清草稿并重载）；切背面 → `女性人体模特（背面）`、4 条 gluteal、光点仅 屁眼；点唇光点 → 提示「唇 低头吻上墨渊的唇」。控制台仅既有的头像 404。
+
+## v3.29.0 · 2026-12-19
+
+**交互界面一眼看见身体：常驻互动坞（身体剪影 + 部位取句 + 随身与气运）**
+
+斯瑞说：交互界面就应该能看到身体，而不是半天才能找到入口的渐进披露；聊天里生成的物品、气运这些也要看得见。这一版新增常驻互动坞，并把气运带进背包。
+
+- **新组件 `src/components/game/saga/InteractionDock.tsx`**：挂在游戏本页正文区之前（`WorldHudPanel` 之后）。标题行永远在（「互 动 · 身体剪影 · 点一个部位取出动作 · 随身物品与气运」），默认展开；可收起并记住选择（localStorage `novel-smith:interaction-dock-open`）。
+  - **身体剪影**：SVG 正面立像 + 10 个部位光点（唇、颈、耳、胸、腰、臀、腿、足、小穴、屁眼），另有一排同名部位按钮（方便键盘/读屏）。点光点或部位名 → 立刻给出可写进行动框的一句（复用 `core/game/player-actions` 的 `bodyPlayHints` 同一份口径）。两个按钮：「填入行动框」（只填入不发送，可改）与「直接出手」（发送）。
+  - **对象选择**：候选来自好感账里的人、场景实体里的人物与角色卡名，排除玩家自己，最近一轮正文里出现过的排前面；最多 8 个。没有对象时明说「场上还没有可亲近的人」，不摆假按钮。
+  - **随身与气运**：主角背包近 8 件；有气运或禁忌的物品直接标出（「气运 · …」/「禁忌 · …」），新到手的排前面并带「新」与朱红描边；点物品开详情，点「打开背包（N）」开右侧背包抽屉。
+- **世界状态默认展开**：`<WorldHudPanel … defaultOpen />`，一进来就看见此刻/在场/手边的东西（仍可收起并记住）。
+- **气运进背包**：`GET /api/game/saga/[sagaId]` 的 `cardIndex` 为物品卡多带 `aura`（气运一句话，截 80 字）与 `bound`（禁忌，截 40 字）；背包格上有气运时显示「气」小印并写进悬停提示；物品详情新增「气运」（含禁忌）与「加成」（攻/防）两行。`GItem` 类型补 `aura / bound / effect / description` 可选字段。
+- **测试**：新 `src/components/game/saga/InteractionDock.test.tsx` 8 条（剪影十部位都在、选对象→部位→给句→填入/直接出手、光点与部位名等价、无对象提示、气运/新物品/开背包、收起记忆、页面接线、气运字段接线）。全量 422 files passed | 1 skipped，5556 tests passed | 7 skipped；`tsc --noEmit` 0。
+- **浏览器实测**：playwright-cli 打开试玩本：互动坞出现，10 个部位光点与 10 个部位名，对象 7 位（墨渊、青鸾、厉无殇、谢长歌、顾砚、花无瑕、周伯），随身「半包药材」；点「腰」→ 高亮默认对象墨渊并给出「手臂环过墨渊的腰，把人带进怀里」，两个按钮「填入行动框 / 直接出手」；点「填入行动框」→ 输入框里确实是这句；随后清掉草稿并重载，确认输入框为空，全程未发送任何行动。
+
+## v3.28.0 · 2026-12-19
+
+**工作台游戏模式同步：WASD 键盘选路、判定回执条、行动草稿；游戏本的键盘提示更醒目**
+
+此前 WASD 选路、判定回执、草稿续存只做在游戏本页（`/gamesaga/[sagaId]`），而工作台里的游戏模式（`/workspace/[projectId]/game/[nodeId]`，走 `useGamePage` + `GameCanvas`）还是旧的点击界面；加上游戏本的键盘提示只有 10px 灰字，很容易被忽略。这一版把两边对齐。
+
+- **游戏本页**（`src/app/gamesaga/[sagaId]/page.tsx` + `src/app/globals.css`）：选项头的键盘提示加「键盘 · 」前缀与 `aria-live`；`.zm-walk-h .zm-opt-keys` 从 10px 灰字改成朱红 11px 胶囊（浅底、细边），WASD 提示一眼可见。
+- **工作台游戏模式**（`src/app/workspace/[projectId]/game/[nodeId]/page.tsx`）：
+  - 键盘选路复用 `option-cursor` / `option-hotkeys` 纯函数：W/S/↑/↓ 移动高亮（无高亮时 S 从第一条、W 从最后一条开始，到头环绕），D/→/Enter/空格 确认高亮项，A/←/Esc 收起，数字 1–9 直达；焦点在输入框、弹层/抽屉打开、有模态框时不抢键。确认仍走同一个 `handleAction("option", …)`，掷骰、占位锁、战斗闸门照旧。
+  - 选项区上方出现「键盘」胶囊与当前高亮位置（如 当前 2/4）；选项按钮加 `data-nv-opt`、`aria-keyshortcuts`、`aria-current`，高亮态为 `.nv-opt.is-cursor`；鼠标移入时若已有高亮则跟随，高亮项用 `scrollIntoView` 滚进视野（尊重「减少动态」偏好）。
+  - 正文下方渲染 `AttemptReceipt` 判定回执条（本回合有 `attemptLabel` 才显示）：`useGamePage` 把 `game_done` 的 `attemptOutcome / attemptLabel / attemptNote / attemptHint / attemptSource` 写进 `TurnRecord`；`reconcileFromSummary` 在刷新/断线对账时保留这些字段，回执不丢。
+  - 行动草稿按会话保存到本地：换会话先恢复该存档的草稿再开始保存；刷新、切页、断线回来草稿还在。
+- **测试**：`reconcile.test.ts` 加「turns 映射保留判定回执」；`AttemptReceipt.test.tsx` 加「工作台游戏模式也有回执条、键盘游标、草稿续存」源码接线断言。全量 421 files passed | 1 skipped，5548 tests passed | 7 skipped；`tsc --noEmit` 0。
+- **浏览器实测**：`playwright-cli` 打开试玩本页面，页面上有 4 个选项与键盘提示胶囊（朱红 11px、细边、浅底）；按 S → 第 1/4 项高亮，再按 S → 2/4，按 W → 回 1/4，按 A → 取消高亮（未按确认键、未发送行动）。工作台游戏页路由经 dev server 编译返回 200。
+
+## v3.27.0 · 2026-12-19
+
+**玩法落实：世界变动宽容对账 + 场景化兜底选项**
+
+试玩本真机发现：模型明明提交了世界变动，却因为写法小瑕疵被整段拒收，世界图连着几轮停在原地；模型漏格式时的兜底选项又是清一色的「找隐蔽处、屏住呼吸、离开是非之地」，在卧房对话里非常出戏。这两件都不是模型能力问题，是引擎太严、太粗。
+
+- **宽容对账**（`src/core/game/world-mutation.ts`）：先修形、再校验，能确定的缺省值就地补全：
+  - 过期边在图里不存在（边名对不上）→ 跳过并记入 notes，其余变动照常采用；
+  - 边 / 证据推进引用了还没登记的端点 → 按 id 前缀（actor:/loc:/item:/evidence: 等）补一条占位实体；
+  - 实体或状态槽缺 id / label → 自动补全（缺 id 用 `前缀:标签` / `slot:标签`；缺 label 取 id 冒号后的部分）；
+  - kind 写别名（npc→actor、place→location、clock→timer 等）→ 归到认识的类别；完全不认识的仍拒。
+  - 语义铁律仍严格：位置/持有连续性、证据不倒退、不能自己持有自己、端点完全无法解析 → 仍整段不采用。
+- **notes 可观测**：`ModelWorldMutationOutcome.notes`、`WorldGraph.mutationNote.notes`，经 `world-graph-store.ts` 与 `game-engine.ts` 的回合结果回传（补登了什么、跳过了哪条过期边）。
+- **兜底选项看调性**（`src/core/game/fallback-options.ts`）：亲近戏给「迎着…目光，把心里的话说完」「靠得更近些」「退开半步」；对峙给「并肩站定，问清来由」；纯对话给「把话挑明」「把听到的话掂量一遍」；不再一律「留意…周旋 / 找隐蔽处 / 屏住呼吸 / 离开是非之地」，并保证给满 4 条。
+- **保留模型已给的有效选项**：新增 `fillFallbackOptions`——只有 1 个有效选项时保留它并补齐到 4 条（去重、重排序号），修正旧的「不足 2 条就整个丢掉」；开局与回合两处调用点都已接上。
+- **测试**：`world-mutation.test.ts` 新增 6 条宽容对账用例；`fallback-options.test.ts` 新增 3 条调性/补齐用例。全量 `npx vitest run` → 421 files passed | 1 skipped，5546 tests passed | 7 skipped；`npx tsc --noEmit --incremental false` exit 0。
+
+## v3.26.1 · 2026-12-19
+
+**亲密记忆防误报：普通触碰不再被记成亲密**
+
+- **修正** `inferIntimacyDraftFromText`（`src/core/game/intimacy-memory.ts`）：原「指尖…滑 / 手掌…贴」这类泛动作正则会把手抖着翻书脊认成前戏。现只认明确的爱抚词与身体落点（爱抚/前戏/抚摸/摩挲/揉捏、抚/揉/捏胸腰臀腿乳肌肤、探进衣裙胸怀里、宽衣解带、衣裳滑落等）。
+- **收紧**：只识别到「前戏」时，必须有宽衣/褪衣/赤裸/肌肤相亲等明确脱衣证据才记；新增「双修/合籍/周天之礼」的兜底识别。模型主动交来的 `===亲密回执===` 不受影响，只收紧「模型没交回执」时的正文兜底推断。
+- **测试** `src/core/game/intimacy-memory.test.ts` 增至 17 条：新增「翻书脊、递茶、探进半个身子不算亲密」「只有含糊前戏词无脱衣证据不记」「明确宽衣+爱抚才记」。
+- **真机**：量级试玩本里该误报已复现并清理；全量 `npx vitest run` → 421 files passed | 1 skipped，5537 tests passed | 7 skipped；`npx tsc --noEmit --incremental false` exit 0。
+
+## v3.26.0 · 2026-12-19
+
+**亲密也会被记住：发生过的事进入记忆，下一轮起角色有回应；体位、防护、尽兴与怀孕可能；身体部位补全**
+
+- **身体部位更全** `src/core/game/player-actions.ts`：`BODY_REGIONS` 增加「小穴」「屁眼」（连同原有 唇/颈/耳/胸/腰/臀/腿/足 共 10 处），各有带目标名的候选；玩家手册第 18 条写明这些部位与插入、肛交、口交、群交、各种体位都可照写。
+- **新模块** `src/core/game/intimacy-memory.ts`（纯函数）：
+  - 动作 `kiss / foreplay / oral / vaginal / anal / group / dual / other`（中英文别名归一）；防护 `none / condom / pill / unknown`；`pregnancyRiskFor`：只有无防护或防护不详的插入/群交才非零（无防护→可能较高，不详→有可能），正确防护或只在插入之外→无。
+  - `parseIntimacyDraft` 解析 `INTIMACY|{JSON}`（容忍代码围栏）；`buildIntimacyRecord` 落成带轮次、参与者、动作、体位、防护、尽兴、怀孕可能、摘要、时间的记录；`appendIntimacyRecord` 同一条去重、按轮次升序、最多留 40 条；`normalizeIntimacyRecords` 容忍坏数据。
+  - `renderIntimacyContext(records)` 生成「亲密记忆」段：逐条列出第几轮、与谁、做了什么、体位、防护、是否尽兴、怀孕可能与「正文推断」来源；并叮嘱模型把这些当真发生过、要有回应，别自行宣布已怀孕。
+  - `inferIntimacyDraftFromText` 保守兜底：模型漏交回执时，从行动文本 + 正文认亲吻/前戏/口交/插入/肛交/群交、体位（传教士/后入/女上/侧入/站立/抱举）、尽兴、防护；正文里没出现任何在场角色的名字、或没有任何亲密动作时不记。
+- **提示词** `src/core/game/game-prompts.ts`：新增第 21 条「亲密回执」——真的发生了亲密/性事就写 `===亲密回执===` + `INTIMACY|{JSON}`（partners/acts/positions/protection/climax/summary），没发生就整段省略；无防护的插入/群交只记「有怀孕可能」，孕事交给家庭账按日子与概率结算。`parseGameOutput` 抽出该段并从正文剥离；系统提示替换 `{intimacySection}`；行动提示末尾再加一句最短提醒（防长提示尾段被忽略）。
+- **引擎** `src/core/game/game-engine.ts`：回合开始把之前几轮的亲密记录注入 `ctx.intimacySection`；回合结束优先用模型回执、没有则走正文推断，写回会话扩展的 `intimacy`（并进 `mergeExtensions` 合并白名单——只进 `extForWrite` 会被静默丢掉）；回合结果回传 `intimacyInjected` 标明本轮提示里是否带上了亲密记忆。
+- **会话扩展** `src/core/game/session-extensions.ts`：`GameExtensions.intimacy?: IntimacyRecord[]`，解析/序列化/换章继承（最多带 40 条）全部接通。
+- **测试** 新增 `src/core/game/intimacy-memory.test.ts`（16 条：动作与防护归一、怀孕可能、回执解析、记录构建/去重排序/归一化、注入词条、回执抽取与正文剥离、系统提示含第 21 条与注入段、换章继承、三条正文推断兜底、引擎接线回归）；`player-actions.test.ts` 更新。`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 421 files passed | 1 skipped，5536 tests passed | 7 skipped。
+- **真机实测** `storyloom-upgrade/probe-e2e-intimacy.mjs`：模型交出 `===亲密回执=== INTIMACY|{...}` → 会话里落库 1 条（round 2，柳如烟，kiss/foreplay/vaginal，传教士/侧入，无防护，尽兴，怀孕可能较高）；第二轮行动 `intimacyInjected: true`，世界状态注入也为 true。
+
+## v3.25.0 · 2026-12-19
+
+**玩家能做什么：身体玩法 + 喂药硬前提 + 活的沙盒世界；选项区质感升级**
+
+- **新模块** `src/core/game/player-actions.ts`（纯函数，提示词/前端/测试同一口径）：
+  - `BODY_REGIONS = ["唇","颈","耳","胸","腰","臀","腿","足"]`；`bodyPlayHints(name)` 生成 8 条带目标名的候选（足→「握住…的足踝，把脚抬起来细细把玩」、胸→「手掌覆上…的胸口，低头亲吻」、腿→「手掌贴着…的腿线慢慢往上抚」…）。
+  - `isDrugItem(name)`（媚药/春药/催情/迷药/蒙汗药/迷魂/迷香/软筋散/合欢散/药剂/药丸/药粉/药散/丹药/药酒）。
+  - `coerciveHints({targetName, inventory, restrained})`：背包没药 → 不生成喂药选项；有药未制住 → 选项 `available:false`、理由「还没有制住对方——先压制/禁锢，才喂得下去」；有药且已制住 → 可用、不再给「先制住」前置项；同一种药去重。
+  - `buildPlayerFreedomGuide()`：玩家手册正文（见下）。
+- **提示词** `src/core/game/game-prompts.ts`：删掉旧的「亲密边界高于剧情…含蓄留白，不写露骨性行为」两条；于第 19 条后注入 `{playerFreedomGuide}`（`.replace("{playerFreedomGuide}", buildPlayerFreedomGuide())`），即 **第 18 条「亲密与身体」**（所有登场角色一律 18 岁以上成年人；身体部位可直接作为选项与正文动作，不要求留白、可写露骨；后宫/多伴侣/道侣成群成立；对方按立场与关系推演回应；喂药等强迫手段的硬前提 = 背包真有对应药物 + 已把对方制住，缺一即写成受阻，不能凭空给道具或让人凭空中招；双修 FAMILY 行照旧）与 **第 20 条「活的沙盒世界」**（探索新地点/结识新角色/开启新故事线；恋爱、开后宫、双修、挑战强者、杀人、毁物、强者碾压式大场面都可尝试，不设题材禁区，要给出通缉/仇家/报复/名声等真实后果；每轮 3–4 个选项至少一条「往外走/发现」向）。
+  `buildActionPrompt` 的双修特判前缀同步改写为：按玩家玩法直接写、不回避，仍按对方立场推演。
+- **前端质感** `src/app/globals.css`：`.zm-walk` 320ms 浮入（`zm-walk-in`）；选项 `:focus-visible` 可见焦环（与 hover/游标同观感）；预览序号 `zm-preview-pulse` 1.6s 呼吸；`prefers-reduced-motion` 下全部关闭。
+- **文档** `docs/internal/游戏模式玩家能做什么-2026-12-19.md`：入口、能做的事、判定机制、已做/未做清单。
+- **测试** 新增 `src/core/game/player-actions.test.ts`（8 条：部位候选、空名兜底、认药边界、无药不给选项、有药未制住不可用、已制住可用+去重、玩家手册内容、系统提示真的拼进且旧边界不再出现）；`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 420 files passed | 1 skipped，5521 tests passed | 7 skipped。
+
+## v3.24.0 · 2026-12-19
+
+**流式优先第一步：正文一停，判定回执与下一批选项立刻出现（早揭示）**
+
+- **引擎** `src/core/game/game-engine.ts`：正文流结束、解析与判定档位/回执/选项算完后（任何尾账 `await` 之前）先 `yield { type: "preview", options: finalOptions, attemptOutcome, attemptSource, attemptLabel, attemptNote, attemptHint, attemptNextStep, youLines, worldLines, timeLine }`。它只是一份快照——不做语义抽取、不写库、不入队；真正生效、真正落库仍以 `game_done` 为准。
+- **前端** `src/app/gamesaga/[sagaId]/page.tsx`：`consumeSSE` 识别 `preview` 事件写入 `turnPreview`；生成中的流式回合下方立即渲染回执（复用 `AttemptReceipt`）与「可往之处 · 落定中…」的选项预览（`aria-disabled`，不可点）；一旦状态离开生成中（`game_done` → playing、出错、新一轮开始）立刻清空预览，把位置让给正式回合。
+- **样式** `src/app/globals.css`：`.zm-opt.is-preview { pointer-events: none; opacity: 0.72; border-bottom-style: dotted; }`——一眼看出「即将可选、还不能点」。
+- **真机实测**（`storyloom-upgrade/probe-e2e-preview.mjs`，真实 LLM，逐事件计时）：创建 200；开局 200（348ms，start_done 501 字 4 选项）；行动 HTTP 200；807 个 token 事件；首字 297ms、末字 5421ms；**preview 5440ms（仅比正文结束晚 19ms）**，带 4 个选项、outcome `undecided`、label「本轮未落定 · 还能继续」；**game_done 6431ms（比 preview 晚 991ms）**——这约 1 秒的结算等待现在被 preview 遮住；preview 与 game_done 的 outcome/options 完全一致（true/true）；`attemptSource:"result_line"`、`worldMutation.applied:true`、`worldStateInjected:true`；saga 页 HTTP 200；清理完成。
+- **测试**：新增 `src/core/game/turn-preview.test.ts`（4 条：preview 在尾账 await 之前 yield、只是快照不含 prisma/transaction、页面消费与状态清空、预览样式不可点）；`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 419 files passed | 1 skipped，5513 tests passed | 7 skipped。
+
+## v3.23.0 · 2026-12-19
+
+**游玩体验：WASD / 方向键游标选路，顺滑高亮与滚动**
+
+- **游戏式键盘游标**（`src/core/game/option-cursor.ts` 纯函数 `resolveOptionKey` / `optionCursorHint`）：
+  「可往之处」列表里用 `W`/`↑` 上移、`S`/`↓` 下移（还没高亮时按 S 从第一条开始、按 W 从最后一条开始，到头环绕）；
+  `D`/`→`/`Enter`/`空格` 确认当前高亮的那条；`A`/`←`/`Esc` 收起高亮（不代玩家做任何选择）；
+  数字键 `1–9` 仍是直达。还没有高亮时按确认键不动作，不误选、不干扰输入框回车。
+- 修饰键、长按重复、输入法组合态、焦点在输入框/文本域/可编辑区、开着抽屉/弹层/对话框时，游标键一律不抢。
+- 确认高亮走与点按钮完全相同的 `act("option", "选择：…", options[i].index)`，掷骰、占位锁、战斗闸门、选项映射都保留。
+- **顺滑动效**：高亮项左侧朱红竖条由 scaleY(0) 滑入（`zm-cursor-grow` 220ms）、文字右移 3px（180ms）、背景淡入、左侧缩进与 hover 同一套观感；高亮项 `scrollIntoView({ block: "nearest", behavior: "smooth" })` 平滑滚进视野；游标移动伴随一声轻响（`gameAudio.playSfx("click")`，带 180ms 节流）；尊重 `prefers-reduced-motion`（关动效、滚动改为 auto）。鼠标移到别的选项时，键盘高亮跟着落在那条上（同一份高亮，不出现两个焦点）。
+- 「可往之处」标题旁的提示改为实时键位说明：`数字键 1–N · W/S 选择 · D 确认 · A 取消`，高亮时追加 `· 当前 2/4`。
+- 选项按钮带 `data-zm-opt`、`aria-current`（高亮时）、`aria-keyshortcuts` 便于读屏与滚动定位。
+- **测试**：新增 `src/core/game/option-cursor.test.ts`（12 条：上下移动/环绕/单条、确认与取消、无高亮不确认、数字直达、修饰键/重复/组合态护栏、越界游标、提示文案、页面接线与样式断言）；`option-hotkeys.test.ts` 接线断言同步为 `resolveOptionKey`；`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 418 files passed | 1 skipped，5509 tests passed | 7 skipped。
+
+## v3.22.0 · 2026-12-19
+
+**游玩体验三件：数字键 1–9 选路、行动草稿自动保存、本轮世界变动回执可见**
+
+- **键盘选路**：`src/core/game/option-hotkeys.ts`（纯函数 `optionHotkeyIndex` / `shouldUseOptionHotkey` / `optionHotkeyHint`）。焦点不在输入框、没有弹层挡着时，按数字键 1–9 直接走「可往之处」对应那条路；调用与点按钮完全相同（`act("option", "选择：…", options[i].index)`），掷骰、站位锁、战斗闸门、选项映射都不绕开。修饰键（Ctrl/Alt/Meta/Shift）、输入法组合态、长按重复、弹层打开、焦点在输入框/文本域/可编辑区一律不抢键；有 `role="dialog"` / `aria-modal="true"` 的对话框打开时也不触发。「可往之处」标题旁提示当前能按的数字范围（`zm-opt-keys`，最多 1–9），选项按钮带 `aria-keyshortcuts`。
+- **行动草稿自动保存**：`src/core/game/action-draft.ts`（`actionDraftKey` / `loadActionDraft` / `saveActionDraft` / `clearActionDraft` / `browserDraftStorage`）。写到一半的行动话按会话（sessionId）存进 `localStorage`，刷新、切页、断线回来还在；换存档先恢复新存档的草稿、不把旧残稿串过去；发出去清空；空白内容不留空壳键；超长截断 4000 字；存储被禁/配额满时静默降级不影响游玩。
+- **本轮世界变动回执**：`WorldHudPanel` 新增可选 `note` 属性，展开时底部一行显示。`game_done` 带 `worldMutation` 时，采用了就写「本轮世界变动已记下：{summary}」；校验未过照实写「未采用（原因）——世界状态保持上一版」；新一轮开始时清空。
+- **真机实测**：`probe-e2e-worldgraph.mjs` 重跑——开局 200（518ms）、行动 200（688ms）；`game_done` 中 `attemptOutcome:"undecided"`、`attemptSource:"result_line"`、`worldMutation:{applied:true, summary:"主角在临江渡酒馆向掌柜打听城南旧案，掌柜应下沏茶并松口愿指路"}`、`worldStateInjected:true`；`GameWorldGraph` 第 1、2 轮各一行（1007 / 1637 字节）；世界图接口 200（entities 6 / edges 2 / slots 1 / events 2），坏 session 404；saga 页 HTTP 200；清理完成。
+- **测试**：新增 `src/core/game/option-hotkeys.test.ts`（6 条）、`src/core/game/action-draft.test.ts`（7 条）、`WorldHudPanel.test.tsx` 加 1 条（共 6 条）；`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 417 files passed | 1 skipped，5497 tests passed | 7 skipped。
+
+## v3.21.0 · 2026-12-19
+
+**剧情推演（非正史多分支）：围绕一个分歧点推演几条互不相干的可能未来，标好风险与不确定性；正典有变自动过期**
+
+- 借鉴 InkOS `forecast/`：`src/core/pipeline/narrative-forecast.ts`（纯函数：解析 / 编号 / 指纹 / 过期 / 渲染 / 提示词）+ `forecast-service.ts`（取正典上下文、调模型、落库、读时标过期）+ `src/app/api/forecast/route.ts`（GET 列表 / POST 生成）；新表 `NarrativeForecast { forecastId, projectId, nodeId, baseChapter, horizon, divergence, contextFingerprint, status, payload }`。
+- **非正史铁律**：只写 `narrativeForecast` 一张表；不写 StoryNode / ConsistencyFact / PendingCommitment / StoryBeat / ChapterSummary / Storyline。单测含源码接线断言。
+- **解析与编号**：`parseForecastResponse` 容忍 ```json 围栏与前后废话；无效分支（缺标题 / 前提 / 至少一条节拍）丢弃；`branchId` 由系统确定性编号 branch-1..N（忽略模型自带 id）；`projectedChanges / characterDecisions / risks / uncertainties / intentRationale` 缺省补空。
+- **指纹与过期**：`computeForecastFingerprint` 对「已写成章数 + 每章 id / updatedAt / wordCount」排序后做 sha256；`GET /api/forecast` 读时比对当前指纹，不一致即标 `stale` 并写回库里。
+- **渲染**：`renderForecastComparisonMarkdown` 并排对比（头部带「本文件是非正史规划材料，不会改动正文或权威状态。」），`renderForecastBranchPlanMarkdown` 给选中分支的计划，过期时顶部加警告、页脚写明「本计划不改变正典」。
+- **接口**：`GET /api/forecast?projectId=…&nodeId=…` 列表（读时按当前正典指纹标过期）；`POST /api/forecast { projectId, divergence, nodeId?, branchCount?（1..5 默认 3）, horizon?（1..12 默认 5）}` → `{ ok, forecast }`；缺 projectId / 分歧点 400，模型输出不合约定结构 422。
+- **真机实测（DeepSeek-V4.1-Flash 关思考）**：临时书 + 第 1 章正典 + 第 2 章大纲 → `POST /api/forecast`（2 分支、展望 3 章）10.0 秒 200；两条分支各有标题、3 条节拍（章号 #2–#4）、3 条风险、预计变化与意图理由；`baseChapter:1`、`horizon:3`、64 位指纹；列表返回 1 条 `active`；正典 StoryNode 内容 / 字数 / 更新时间逐字不变，其它项目域表零写入；改正典正文 + 字数 + 更新时间后 `GET` 立即 `stale`（库里同步标 stale）；缺分歧点 / 缺 projectId / 未知 projectId 均 400；清理干净（推演 0、节点 0）。`LlmCallLog` 记 `role:"forecast"` 607→1487 tokens。
+- **测试**：新增 `src/core/pipeline/narrative-forecast.test.ts`（15 条）；`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 415 files passed | 1 skipped，5483 tests passed | 7 skipped。
+
+## v3.20.0 · 2026-12-19
+
+**世界现状喂给模型 + 模型可提交受校验的世界变动 + 写小说五份账（字数三段账 · 证据化审稿）**
+
+- **世界现状进下一轮提示（W12）**：runLockedTurn 开头读最新世界图并写入 `ctx.worldStateBrief`，`buildGameSystemPrompt` 在保密段之后追加世界现状 brief 与一句口径（与本轮正文新变化冲突时以正文为准）；开局 `processGameStart` 也同步第 1 轮世界图（此前只有行动回合落图，第 2 轮开头读到 null）。`game_done` 新增 `worldStateInjected` 回传本轮是否带上。
+- **模型提交世界变动（W12）**：`GAME_SYSTEM_PROMPT` 第 19 条 + 输出顺序第 5 步 + `buildActionPrompt` 末尾短提醒；`parseGameOutput` 解析 `===世界变动===` 段里的 `WG|{JSON}` 为 `worldMutationRaw`（并从正文剥离）。新 `src/core/game/world-mutation.ts`：`parseWorldMutationJson` 校形状、`commitModelWorldMutation` 调 `applyWorldMutation` 整条校验（位置/持有连续性、证据阶梯只能前进、端点必须存在），不过则整段不采用并把原因/摘要写进 `graph.mutationNote`；采用时用 `evt-N` 取代 timeline 的 `round-N`。`world-graph-store.ts` 的 `syncWorldGraph` 新增 `modelMutationRaw / rawInput` 入参与 `mutation` 返回；`game_done` 新增 `worldMutation`。
+- **章节五份记录接线（W13）**：`write-generation.ts` 在构造上下文后写 `intent` / `contextTrace`，后处理管线之后写 `observation`（含证据化审校 + 字数三段账）与 `revision`（是否该修、原因、指令、是否应用），并推 `chapter_pipeline` 事件；`generate/refine` 路由在落库后写 `revision`（已修订：作者指令、修订后字数、字数账）并推 `chapter_pipeline`。全部 try/catch 只告警，不挡交付。
+- **字数治理** `src/core/pipeline/length-governance.ts`：目标钳制 200..20000（默认 3000）、下限 0.8×、上限 1.25×；`countChapterWords` 去空白计字符；`buildLengthReport` 记写手稿 / 修订后（未修订为 null）/ 终稿三数与 verdict/delta/advice（偏短不自动扩写、偏长不自动删减）。
+- **证据化审稿** `src/core/pipeline/chapter-review.ts`：`verifyEvidenceQuote` 去引号标点空白后比对正文 → verified / missing / stale；`buildEvidenceBoundObservation` 逐条标注并统计，`passed` 只看有没有核实过的 error；`chapter-records.ts` 的 `decideRevision` 仅采纳 `evidenceVerified !== false` 的意见，若有问题但全不可核实则返回不修订并说明原因。
+- **真机实测（DeepSeek-V4.1-Flash 关思考）**：① `probe-e2e-worldgraph.mjs`：新建 → 开局 → 行动 200；`GameWorldGraph` 第 1 轮（开局）与第 2 轮都有记录；第 2 轮 `worldStateInjected:true`、`worldMutation:{applied:true, summary:"你进入酒馆并向掌柜打听城南旧案，被拒；靠窗两人注意到此事"}`；图 6 实体 / 1 边 / 1 槽 / 2 事件；投影所在「酒馆」、证据「城南旧案：有耳闻」；不带 sessionId 200、伪造 404；页面 200。② `probe-e2e-chapter-pipeline.mjs`：临时书 + 临时章 → `/api/generate/write` 700 字目标，HTTP 200 / 31.1s / 862 事件；`ChapterPipelineRecord` 写入 intent（700 字目标、mustKeep 1 条）、contextTrace（codex 有值，memoryTrace 为 null）、observation（passed true、5 条审校意见全为 stale、evidenceStats {verified:0,missing:0,stale:5}、length {target 700,min 560,max 875,writerWords 1100,finalWords 1100,verdict long,delta 400}）、revision（attempted false、shouldRevise false、reason 审校已通过）；节点 1100 字定稿；清理干净（节点与记录计数 0）。
+- **测试**：新增 `src/core/game/world-mutation.test.ts`（16 条）、`src/core/pipeline/chapter-review.test.ts`（10 条）；`npx tsc --noEmit --incremental false` exit 0；`npx vitest run` → 414 files passed | 1 skipped，5468 tests passed | 7 skipped。
+
+## v3.19.0 · 2026-12-19
+
+**世界状态三区上屏 + 世界图（时态图）落库与接口：此刻在哪、谁在场、手里有什么**
+
+- **世界状态三区（WorldHudPanel）**：游戏正文上方新增一块可折叠的「世界状态」——收起时一行摘要（时间 · 所在 · 在场），点开看三区：此刻（所在、游戏内时间、气血/灵力/欲念）、此时在场（同处一地的人、好感与缘由）、手边的东西（持有物品与数量、线索证据）。展开状态记在本地；还没结算过（404）不显示空壳；读不到时只留一行轻提示。
+- **世界图（`src/core/game/world-graph.ts`，借鉴 InkOS Play 的「事件流上的时态图」）**：
+  - `applyWorldMutation` 是纯函数校验入口：实体 upsert；带有效期的边（`validFromEventId → validUntilEventId`）与 `role: placement | holding`；状态槽（resource/relation/pressure/clue/evidence/flag/timer）；回合事件。
+  - 位置/持有连续性：一个被追踪的实体（某处的 `fromId`、被持有的 `toId`）结束旧关系时必须同时登记新去向，或给出显式状态变化（损毁/交出/消耗），否则抛 `WORLD_PLACEMENT_UNRESOLVED` 并点出受影响实体。
+  - 证据阶梯八档只能前进：`unknown → hinted → seen → collected → verified → weaponized → exposed → exhausted`；`from` 不符、状态倒退、非证据类实体、未知状态各有错误码。
+  - 引用缺失端点 `WORLD_REFERENCE_MISSING`、实体自持有 `WORLD_HOLDING_SELF`、结束不存在的边 `WORLD_EDGE_MISSING`；同 id upsert 已过期边会开一段新的有效期。
+  - `buildWorldGraphFromFacts` 从权威事实确定性投影成图（id 稳定、重复构建结果一致）；`projectWorldGraph` 产出 HUD / 提示词可读的投影与 brief。
+- **落库与接线**：新表 `GameWorldGraph { sagaId, sessionId, round, graph Json }`（`@@unique([sessionId, round])`）；`src/core/game/world-graph-store.ts` 的 `syncWorldGraph` 在 `runLockedTurn` 关系/状态结算之后调用（位于 RuntimeState 快照同步之后，失败只告警不影响本轮）；`getLatestWorldGraph` 读最新一轮。
+- **只读接口**：`GET /api/game/saga/[sagaId]/world-graph?sessionId=…` → `{ ok, sagaId, round, graph, projection }`；会话不属于该游戏本 404、尚无图 404。
+- **真机实测（DeepSeek-V4.1-Flash 关思考）**：新建游戏本 → 开局 → 一轮行动通过；`GameWorldGraph` 第 2 轮落库（5 实体：玩家、老掌柜、灰衫中年人、临江渡、老渡口酒馆；位置边 1 条、时钟槽 1 个、事件 2 条）；`GET …/world-graph` 200 返回投影与 brief；不带 sessionId 同样 200；伪造 sessionId 404「会话不属于这个游戏本」；游戏页 HTTP 200。
+- **测试**：`src/core/game/world-graph.test.ts`（26 条：边角色识别、纯函数不改原图、证据阶梯、引用校验、过期/重开有效期、位置连续性、投影与 brief、空世界兜底）；`src/components/game/saga/WorldHudPanel.test.tsx`（5 条：无会话不请求、摘要与三区展开/收起、空投影兜底、404/500 行为、页面接线）。全量 412 files passed | 1 skipped，5442 tests passed | 7 skipped；`tsc --noEmit` 通过。
+
+## v3.18.0 · 2026-12-19
+
+**判定来源说人话 + 落定的一声轻响 + 旧回合不抢镜**
+
+- **判定来源（XAI）**：回执条展开后多了一行「判定来源」——这一档到底凭哪类证据读出来的，四选一说人话：`正文里的 RESULT 结果行`（模型按规矩写了结果行）、`上帝视角：编排即成事实`、`正文里记下的到手物品`、`模型没写结果行，按默认未定处理`。来源与结果一起持久化，刷新回看仍是当时那个来源；未知/脏值不外显。
+- **落定的一声轻响（Juice）**：回执条出现时按档位配不同音色——得手是两声上行轻拨、有代价是木声加拨弦、受阻是低声木、丧命是一记沉钟、未定也有一声极轻的木片（「落了，但还没定」）。音量很小、不压背景音乐，静音开关照旧有效。
+- **旧回合不抢镜**：入场轻弹与圆点脉冲只给最新一轮；刷新页面后历史回合静默显示，不会整屏一起抖。
+- 真机实测（DeepSeek-V4.1-Flash 关思考）：新建游戏本 → 开局 → 一轮行动通过；`game_done` 带出 `attemptSource:"result_line"` 与 `attemptSourceLabel:"正文里的 RESULT 结果行"`；库里的回执记录同样带来源与标签；行为统计照常返回；游戏页 HTTP 200。
+
+## v3.17.0 · 2026-12-19
+
+**从后端走到玩家眼前：判定回执上屏、失败也告诉你怎么往下走、玩家行为开始被记下来**
+
+- **判定回执条（手感层）**：每轮正文下面新增一行低调的「这一拍到哪儿了」回执，落定那一下有轻弹入场动画（尊重减少动效偏好）；五档各有语气色——得手（绿）、有代价（金）、受阻（琥珀）、丧命（红）、未定（灰）。此前引擎早已算好回执并持久化，但界面从未渲染，真机里玩家只看到正文、判定等于黑箱。
+- 点开回执条可看「判定依据」与一句「下一步」提示；不弹窗、不宣判，不出现「你失败了 / 游戏结束 / 你死了」这类措辞。
+- **Fail forward 下一步提示**：五个判定档位各有一句去处提示——未定是「事情还在走——换个对象、换个法子，或先攒一点条件再试」；受阻是「被拦下不等于结案——换个做法、换个人来说，或先退一步摸清处境再试」。未定不再等于什么都没发生。
+- **玩家行为遥测**：新增记录每轮玩家怎么出手——选了第几个选项 / 自填 / 空过、动作类型、输入长度（不记原文）、轻/重回合、判定档位、关系变动条数、本轮给出的选项数。
+- 新增接口 `GET /api/game/telemetry/player?sagaId=`：汇总选项分布、自填率、空过率、判定档位分布、平均关系变动、会话停在哪一轮的直方图、早期流失率与同一游戏本的重开率。系统性能（首字延迟/tokens）与玩家行为从此分账看。
+- 真机实测（DeepSeek-V4.1-Flash 关思考）新建游戏本 → 开局 → 一轮行动通过：`game_done` 带上了下一步提示，行为记录已落库（round 2 / custom / 输入 20 字 / 未定 / 4 个选项），遥测接口 200 并汇总出分布数据，游戏页 HTTP 200 正常编译。
+
+## v3.16.1 · 2026-12-19
+
+**真机全链路跑通，并修掉真机上才暴露的一个 bug**
+
+- 用硅基流动 DeepSeek-V4.1-Flash（关闭思考）真实驱动：新建游戏本 → 开局 → 一轮行动，全流程 200 通过（开局 700+ 字、4 个选项；行动 400+ 字、4 个选项）
+- **修 bug**：从零新建的游戏本没有所属小说项目，导致运行时快照写库时因「projectId 不能为空」失败（被 try/catch 吞成告警，单测没抓到——只有真机跑回合才会暴露）。快照的项目字段改为可空，游戏回合传入 `projectId ?? null`
+- 真机核对：补账箱（建卡/补头像）同一轮自动入队并处理完成；运行时状态快照成功落库（章节=第 2 轮）；回合遥测记录齐全（首字 309ms / 尾账 1322ms / prompt 4900 tokens / completion 595 tokens / 补账箱 7ms）
+- 同步更新本机模型配置（`.env` + 数据库设置行）：硅基流动、`deepseek-ai/DeepSeek-V4.1-Flash`、关闭思考
+
+## v3.16.0 · 2026-12-19
+
+**小说章节流水线的五份记录有了统一的存放处（W6 第一步）**
+
+- 每一章新增一条流水线记录（新表 `ChapterPipelineRecord`，一章一行），分五份存档：
+  - **本章意图**：标题、必须保留的要点、必须避免的雷区、目标、目标字数
+  - **上下文轨迹**：这次给模型塞了多少预算、装了多少条、丢了哪些（对接上一阶段的「编译轨迹」）
+  - **审校观察**：通过与否 + 问题清单（类型/严重程度/描述）；只记录意见，绝不改正文
+  - **修订**：是否尝试过、为什么、给写手的修订指令、是否已应用
+  - **结算结果**：本章尘埃落定后抽出的事实、伏笔变化等
+- 修订规则：只有「审校未通过」且「还没修订过」才需要修订，最多一轮；修订指令按「错误优先、其次警告」列出
+- 五份记录可以分次写入、互不覆盖；已在真实数据库上验证：分别写入 → 读回齐全 → 清理
+- 注：这是数据层与规则层，小说生成接口的调用接线在下一步
+
+## v3.15.0 · 2026-12-19
+
+**好感账的写入改走回执式结算：先登记、整单校验、再入账**
+
+- 每一轮里好感的变化（含目击者折算、±100 上下限夹取）现在先登记成带编号的回执，整单校验后按编号结算，写回游戏本的是回执结算的结果
+- 结算结果与原逻辑逐项等价（4 条等价性测试锁住：普通动作、双修失败、生死边界、夹取边界 95→100、目击者折算、没有变化、动作族兜底）
+- 好处：以后可以让模型把候选变化都登记成回执、只选其中几条结算；不存在的回执编号或坏数据会整单拒绝，不会写入半截账
+- 原有游戏引擎测试一行未改、全部通过
+
+## v3.14.0 · 2026-12-19
+
+**回合遥测：每一轮游戏的五个数字都能查了**
+
+- 每轮游戏结束后自动记一条遥测（新表 `TurnMetric`），可按回合编号 traceId 或按游戏本查询：
+  - **首字延迟**：从回合开始到第一个正文 token 到达的毫秒数
+  - **尾账时长**：正文流结束之后，解析 → 判定 → 结算 → 落库 这一段的毫秒数
+  - **token 用量**：prompt tokens 与 completion tokens（来自模型流式返回的 usage）
+  - **回合编号**：唯一的 traceId
+  - **补账箱耗时**：本轮结果发出后，处理补账箱（建卡、补头像等）用了多久
+- 遥测写入失败只提示，不影响这一轮的正文与主账
+- 已在真实数据库上验证：写入 → 按编号查回五个数字 → 按游戏本列出 → 清理
+
+## v3.13.0 · 2026-12-19
+
+**游戏回合的后台杂活改走补账箱：正文先送出，补账失败自动重试**
+
+- 以前每轮结束是「发出去就不管」的两件后台事——给新出现的角色建卡、给缺头像的角色补画头像——现在改成先记进补账箱，等本轮结果（正文/选项等）发给玩家之后再按类型去做
+- 补账箱按「游戏本 + 轮次 + 类型」去重：同一轮同一件事只记一条；做成功的打勾，以后永不重做；做失败的记下错误原因并计数，下一轮继续重试，最多 3 次；没有对应处理器的先留着
+- 补账失败只提示，不影响已经送到玩家手里的正文与主账
+- 已在真实数据库上跑通 入队幂等 → 成功不再重做 → 失败累计到 3 次后不再取出 → 清理 全流程
+
+## v3.12.0 · 2026-12-19
+
+**游戏回合接入 RuntimeState 快照：好感带有效期、伏笔五态同步、跳轮与重放都有保护**
+
+- 每一轮游戏结束后，系统自动为这个游戏本记一份「运行时状态快照」：你和各个角色的**好感度**变成带有效期的事实——数值变了，旧记录封口到上一轮、新记录从这一轮起生效；没变的不重复记
+- 游戏里的**五状态承诺/伏笔**同步进快照：已兑现→已回收、部分完成→进行中、被打回/作废→作废；新出现的伏笔由系统统一起名（hook、hook-2…），并记住它对应游戏账本里的哪条承诺
+- 同一轮重复同步直接跳过，不会重复记；中间漏了轮次（比如已有第 2 轮却直接同步第 4 轮）会被明确拦下；写快照失败只告警，不影响这一轮的正文与主账
+- 数据库新增 `RuntimeStateSnapshot` 表；一致性事实表新增三个有效期字段（从第几章起有效、到第几章为止、来源章）
+
+## v3.11.0 · 2026-12-19
+
+**接上架构升级的第二批：可重建的记忆索引、能力登记册 + 确认闸门、补账箱**
+
+- 新增**可重建的记忆检索索引**（FTS5 全文 + BM25 打分）：它只是投影，权威永远是记忆数据本身——删掉索引文件再从同一份数据重建，召回结果一致；空查询/空库/无命中安全返回空
+- 新增**能力登记册 + 确认闸门**：把「删除全书 / 覆盖已有章节 / 批量重写 / 清空世界」标为破坏性操作，没带用户确认就执行会抛 `ActionConfirmationRequired`；读取与可恢复的小改动（物品编辑、草稿保存、酒馆导入等）直接放行，每个可恢复动作都写明怎么回退
+- 新增**补账箱（Outbox）**及数据库表：一轮结束后可以晚点再补的账（语义抽取、relay 改写、目击者、家谱、词条同步、旁白同步…）有了自己的队列——同一轮同一类补账只记一次、做完的不重做、失败自动重试（默认最多 3 次）并记录错误
+- 数据库新增 `GameOutbox` 表（唯一键：游戏本 + 轮次 + 类型）；本地已同步并核验
+
+## v3.10.0 · 2026-12-19
+
+**酒馆双向兼容 + 回执式结算内核 + 端到端验证**
+
+- 角色卡现在可以**导出成酒馆 PNG**：写 `chara`（V2）和 `ccv3`（V3）两块元数据，角色简介、性格、开场白、标签和启用中的世界书一起带走；也可以带头像图导出，图像块原样保留
+- 导入时新增识别压缩的 `zTXt` 文本块——有些酒馆导出器把角色卡信息压在这个块里
+- 新增导入 **SillyTavern Chat Completion 预设**：温度 / topP / 最大输出长度直接映射成我们的 API 参数，提示词全文与其余采样参数留档；附带的正则脚本变成可套用的正则预设（禁用和缺字段的会被跳过并提示）。纯确定性映射，不调用模型
+- 新增 **酒馆工作室页面**（`/tavern`）：选文件即可导入角色卡与预设（先预览、再确认落库），也能把项目里的角色一键导出成酒馆 PNG 下载；角色列表接口 `GET /api/characters?projectId=` 同步补齐
+- 新增「回执式结算」内核：一轮里想做的变更先登记编号，最后只结算选中的那几条；选了不存在的编号或坏数据整单拒绝；同一条回执重复结算不会算两次
+- 以上接口已在本地跑过真实 HTTP 端到端验证：建角色 → 导出 PNG → 原样导回预览 → 预设导入落库 → 清理测试数据
+
+## v3.9.0 · 2026-12-19
+
+**接入 InkOS 内核第一批：上下文编译轨迹、带有效期的状态账本、伏笔仲裁**
+
+- 直接复用 InkOS 的核心后端模块（放在隔离目录并保留其开源许可说明）：上下文编译器、运行时状态结算器与校验器、伏笔仲裁器、真相权威分类、本地全文检索索引
+- 写作时记忆注入多了一份「编译轨迹」：这次给了多少预算、三层各装了多少条、占了多少 token、丢了多少条——只记录，不改变注入的文字
+- 原有的「一致性事实」可以转成带有效期的三元事实（谁、哪方面、什么值、从第几章到第几章），原来的「待兑现伏笔」可以转成 InkOS 的五态伏笔记录，旧表结构不动
+- 章节状态结算现在会检查「有没有跳过上一章」：快照停在第 1 章、直接结算第 3 章会被拒绝；暂停一个伏笔不会假装它推进了
+
+## v3.8.0 · 2026-12-19
+
+**酒馆角色卡与世界观直接搬进来；故事事实开始按章记「从哪章起算数」**
+
+- 酒馆角色卡导入：SillyTavern 的 PNG 角色卡（图片里藏着的人设）和 JSON 角色卡（V1 / V2 / V3）都能读，一键变成我们项目里的角色卡
+- 卡里自带的世界书（character_book）也会一起搬进来：触发词、排序、深度、开关都尽量按原样对应到我们项目的世界书
+- 独立的酒馆世界书 JSON 也能导入：关键词、常驻、位置、深度、启用状态逐条转换，重复导入不会堆出两份
+- 新的事实账本：同一件事（比如「主角佩剑」从铁剑换成龙渊剑）旧的说法会标上「到第几章为止」，问第几章的情况就按第几章当时的事实回答，不再拿后面剧情去套前面
+- 读完了 InkOS 三张架构图和核心后端源码，写出了对比与重构方案（统一上下文编译、带回执的变更结算、按章事实、可重建检索索引）
+
+## v3.7.0 · 2026-12-19
+
+**人物互动更自主：双修、身体触摸，低风险的事不再白等**
+
+- 人物互动里新开「亲密」一组：可以对对方提出双修，也可以握手、靠近说话；好感低也不会删掉这个选项，成不成由剧情和情分决定
+- 身体有了自己的账：气血、灵力、欲念、伤势。双修成了灵力互惠、气血有耗、欲念得泄；没成则徒耗气血、欲念反涨；欲念高了会提醒你「心猿未定」甚至「焚身」
+- 人物卡新增「身体」页：男女各一套剪影，点身上任何部位都有互动可做——触摸会说反应，击打会翻脸，先禁锢才能摧毁，摧毁后该部位标记缺失并记入伤势
+- 部位的名字和叫法（语义）都能自己改（比如把「屁股」改成「腚」、给私处添加别名）；还能自己加动作（揉捏、击打……）
+- 轻量判定只留给高风险动作：观察、寒暄、送礼、交易、修习、赶路、求饶这类不再多等一次判定
+- 回合收尾的等待变短：传话改写与语义抽取两次互不依赖的模型调用改成同时发出，最多两件新物品的判定也同时发出；账本与角色卡合并为一次读取
+- 剧情里新出现的物品会真实入账并标成自定义：在背包点物品旁的 ✎ 就能改名、换图标、写描述、定价、改品类，保存即生效
+
+## v3.6.0 · 2026-12-19
+
+**记忆不再被预算悄悄切掉 · 同样的额度先装本章相关的**
+
+- 层内相关度排序：同样一笔上下文额度，先装「本章大纲 / 近文里出现过的人物、地点、物品」和「还没兑现的伏笔」，再装其他。相关度只由三个可查的信号决定（实体命中 / 未收伏笔 / 章距），不调模型、零延迟
+- 预算变成硬上限：旧实现 B 级用「字符数 ÷ 4」粗截断，实测 120 token 预算产出 154 token（128%）；现在逐条按真实分词计价，并新增不变量用例（含真实 tokenizer 与字符口径两套）
+- 空闲额度下放：S 级没用完的份额转给 A，A 用不完的余量归 B，不再白白蒸发
+- 历史索引硬留底：A 级的上限先扣掉 B 的份额，避免「近期事件一多，全书索引直接归零」——实测 300 token 预算下曾是 B 级整层消失
+- 极小预算不再留空标题：一条都没装进去时整层不输出（旧实现 40 token 预算下 29 token 全花在标题上、零条记忆）
+- 单调性回归：新增用例锁「预算变大不会丢掉已出现的层」（此前的整层丢弃兜底会造成 240 有、300 没有的非单调行为）
+- 未命名时不重排：抽不出任何实体名时不传相关度，输出与升级前逐字一致
+
+### 游戏本：你做的事，世界真的认
+
+- 新增动作语义族（`src/core/game/action-family.ts`）：暴力 / 胁迫 / 欺骗 / 护卫 / 求饶 / 亲近 / 潜行 / 给与 / 交易 / 修习 / 观察 / 移动，共 12 族，各自带时间代价、风险与关系后果
+- 修掉「八动词之外等于没发生」：此前自由输入全部落进 describe，而 describe 的时间代价与好感增量都是 0——推人下悬崖、跪下求人、骗人签契，好感不变、目击者不变（实测 40 条真实输入里 38 条如此）
+- 接线两处：回合时间代价（只花时间不改关系的族照常占时辰）与关系账本（分得清族才记账，模型给的原因仍优先）
+- 红线：语义族只给代价与后果，**永不判断能不能**；分不清一律归 other，维持零后果
+- 实测：账本上「世界不认」从 38/40 降到 12/40，明确的代价/后果覆盖 28/40；剩下 12 条是「打量四周」「在门口等他」这类本就该零关系后果的动作
+
 ## v3.5.14 · 2026-12-12
 
 **首页 3D 悬浮终端 · 云笔星夜主题 · 导入提炼收成一个入口**

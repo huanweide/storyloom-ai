@@ -165,11 +165,22 @@ export function CharacterSheetPanel({
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<CharacterSheet | null>(null);
   /** 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子 */
-  const [world, setWorld] = useState<{ allLive: boolean; chaptersPerRound: number }>({
+  const [world, setWorld] = useState<{
+    allLive: boolean;
+    chaptersPerRound: number;
+    infoFission?: boolean;
+    biography?: { every: number; unit: "chapters" | "months"; maxEntries: number };
+  }>({
     allLive: true,
     chaptersPerRound: 3,
+    infoFission: false,
   });
   const [worldSaving, setWorldSaving] = useState(false);
+  /** v3.38.0 个人传记设置（草稿）：每 N 章/月总结一次 · 传记最多留几条 */
+  const [bioEvery, setBioEvery] = useState("3");
+  const [bioUnit, setBioUnit] = useState<"chapters" | "months">("chapters");
+  const [bioMax, setBioMax] = useState("20");
+  const [bioSaving, setBioSaving] = useState(false);
   /** 名录的筛与分：把小说侧 CharacterList 那套（搜索 / 定位筛选 / 分组）搬过来。
       游戏本没有「主角/重要/配角/龙套」这种定位字段——role 是身份（铁匠、探子），
       所以筛的是更贴游戏的三件事：我 / 活着的人 / 已殁 / 手上有事。 */
@@ -201,7 +212,15 @@ export function CharacterSheetPanel({
           (n) => !!n && !!bag[n as string]
         );
         if (prefer) setName(prefer as string);
-        if (data.world) setWorld(data.world);
+        if (data.world) {
+          setWorld(data.world);
+          const bio = data.world.biography;
+          if (bio) {
+            setBioEvery(String(bio.every ?? 3));
+            setBioUnit(bio.unit === "months" ? "months" : "chapters");
+            setBioMax(String(bio.maxEntries ?? 20));
+          }
+        }
       } catch (e: any) {
         toastError(e.message || "读取角色卡失败");
       } finally {
@@ -533,6 +552,69 @@ export function CharacterSheetPanel({
       toastError(e.message || "没改上");
     } finally {
       setWorldSaving(false);
+    }
+  };
+
+  /**
+   * 信息裂变（v3.58.0 斯瑞定）：默认关——NPC 不主动四处传音；
+   * 开着才让世界动静 NPC 每拍自写 0–3 条传音、怨气传话至多 4 路、聊天时顺嘴向第三人透露。
+   * 关着时玩家仍可「托ta传音打听」（每轮至多 1 次，见 ChatCenter）。
+   */
+  const toggleFission = async (next: boolean) => {
+    if (worldSaving) return;
+    setWorldSaving(true);
+    const prevWorld = world;
+    const optimistic = { ...world, infoFission: next };
+    setWorld(optimistic);
+    try {
+      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ world: optimistic }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "没改上");
+      if (data.world) setWorld(data.world);
+      toastSubtle(next
+        ? "信息裂变已开：NPC 会自发四处传音、传话（每拍额外调用，费 token）。"
+        : "信息裂变已关：NPC 不再主动传音。");
+    } catch (e: any) {
+      setWorld(prevWorld);
+      toastError(e.message || "没改上");
+    } finally {
+      setWorldSaving(false);
+    }
+  };
+
+  /**
+   * 个人传记设置（v3.38.0 用户定）：
+   * 「三章内传音都记住，每三章总结一次；传记收录 20 条 = 20×3 = 60 章内容；每几个月总结也可以设置」。
+   */
+  const saveBiography = async () => {
+    if (bioSaving) return;
+    const every = Math.max(1, Math.min(24, Math.floor(Number(bioEvery)) || 3));
+    const maxEntries = Math.max(1, Math.min(80, Math.floor(Number(bioMax)) || 20));
+    setBioSaving(true);
+    const prevWorld = world;
+    const optimistic = { ...world, biography: { every, unit: bioUnit, maxEntries } };
+    setWorld(optimistic);
+    try {
+      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ world: optimistic }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "没改上");
+      if (data.world) setWorld(data.world);
+      setBioEvery(String(every));
+      setBioMax(String(maxEntries));
+      toastSubtle(`传记设置已保存：每 ${every} ${bioUnit === "months" ? "个故事月" : "章"}总结一次，最多收录 ${maxEntries} 条`);
+    } catch (e: any) {
+      setWorld(prevWorld);
+      toastError(e.message || "没改上");
+    } finally {
+      setBioSaving(false);
     }
   };
 
@@ -991,6 +1073,65 @@ export function CharacterSheetPanel({
               <p className="text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
                 {world.allLive ? "角色卡上的每个人都在办自己的事" : "只有开了「他自己会动」的人才动"}
               </p>
+              <label className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[var(--nv-text-secondary)]">
+                <input
+                  type="checkbox"
+                  className="mt-[2px] shrink-0"
+                  checked={!!world.infoFission}
+                  disabled={worldSaving}
+                  onChange={(e) => void toggleFission(e.target.checked)}
+                />
+                <span>信息裂变（NPC 自行传音）</span>
+              </label>
+              <p className="text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+                {world.infoFission
+                  ? "开着：NPC 每拍会自发写 0–3 条传音、至多 4 路传话；很费 token。"
+                  : "默认关：NPC 不主动四处传音。想打听事，去传音里「托打听」（每轮至多 1 次）。"}
+              </p>
+              {/* v3.38.0 个人传记：传音短期记忆覆盖这个周期，到期由他自己总结成自传 */}
+              <div className="space-y-1 rounded border border-[var(--nv-border-2)] p-1.5 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+                <p className="font-medium text-[var(--nv-text-secondary)]">个人传记</p>
+                <div className="flex flex-wrap items-center gap-1">
+                  <span>每</span>
+                  <input
+                    value={bioEvery}
+                    onChange={(e) => setBioEvery(e.target.value.replace(/[^\d]/g, ""))}
+                    inputMode="numeric"
+                    aria-label="每隔几个周期总结一次"
+                    className="w-9 rounded border border-[var(--nv-border-2)] bg-transparent px-1 py-0.5 text-center text-[11px] text-[var(--nv-text-primary)]"
+                  />
+                  <select
+                    value={bioUnit}
+                    onChange={(e) => setBioUnit(e.target.value === "months" ? "months" : "chapters")}
+                    className="rounded border border-[var(--nv-border-2)] bg-[var(--nv-bg-2)] px-0.5 py-0.5 text-[11px] text-[var(--nv-text-primary)]"
+                  >
+                    <option value="chapters">章</option>
+                    <option value="months">个故事月</option>
+                  </select>
+                  <span>总结一次</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <span>传记最多</span>
+                  <input
+                    value={bioMax}
+                    onChange={(e) => setBioMax(e.target.value.replace(/[^\d]/g, ""))}
+                    inputMode="numeric"
+                    aria-label="传记最多收录几条"
+                    className="w-9 rounded border border-[var(--nv-border-2)] bg-transparent px-1 py-0.5 text-center text-[11px] text-[var(--nv-text-primary)]"
+                  />
+                  <span>条</span>
+                  <button
+                    onClick={() => void saveBiography()}
+                    disabled={bioSaving}
+                    className="ml-auto rounded border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[11px] hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)] disabled:opacity-50"
+                  >
+                    {bioSaving ? "保存中…" : "保存"}
+                  </button>
+                </div>
+                <p className="text-[10.5px] leading-relaxed">
+                  {`约 ${(Math.max(1, Math.min(24, Math.floor(Number(bioEvery)) || 3))) * (Math.max(1, Math.min(80, Math.floor(Number(bioMax)) || 20)))} ${bioUnit === "months" ? "个故事月" : "章"}的个人史；这段日子里的传音逐句记着，到期由他自己挑要紧的写成自传，最旧的会被新总结挤出。`}
+                </p>
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   onClick={exportCards}

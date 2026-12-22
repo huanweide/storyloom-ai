@@ -281,6 +281,13 @@ export async function GET(_req: Request, { params }: Params) {
               ...(Number(c.avatarVersion || 0) > 0 ? { avatarVersion: Number(c.avatarVersion) } : {}),
               /** 物品卡的真 id：图片接口按它取文件，不靠标题（改名不失效） */
               ...(c.category === "item" ? { cardId: String(c.id || "") } : {}),
+              /** 气运/禁忌一句话（v3.29.0）：背包详情与互动坞直接显示气运，不用再翻世界卡 */
+              ...(typeof (c as any).aura === "string" && String((c as any).aura).trim()
+                ? { aura: String((c as any).aura).trim().slice(0, 80) }
+                : {}),
+              ...(typeof (c as any).bound === "string" && String((c as any).bound).trim()
+                ? { bound: String((c as any).bound).trim().slice(0, 40) }
+                : {}),
             }))
             .filter((c) => c.title && c.category),
         };

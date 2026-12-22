@@ -34,6 +34,8 @@ import {
 } from "@/core/pipeline";
 import { buildRecallBlock, safeFillAfterWriting } from "@/core/babylore/loop";
 import { triggerForeshadowDetect } from "@/core/confirm-guard";
+import { saveChapterRecordPart } from "@/core/pipeline/chapter-records";
+import { buildLengthReport } from "@/core/pipeline/length-governance";
 
 export async function POST(request: Request) {
   // L2-001：生成微调限流（1 分钟 10 次），业务 LLM 调用前拦截
@@ -451,7 +453,31 @@ ${selectedText.trim()}
             projectLlmConfig: projLlm as unknown as Record<string, unknown> | null,
           });
 
-          const tokenCount = countTokens(newContent);
+// ── W13（2026-12-19）：章节流水线记录（修订路由侧）── 修订已落库；记下修订决定、指令与字数三段账。
+// 只写 revision 那一列；失败只告警，不影响交付。
+try {
+const chapterNumber = Math.max(1, (data.currentNode?.order ?? 0) + 1);
+const length = buildLengthReport({
+writerText: hasContent ? existingContent : newContent,
+postReviseText: hasContent ? newContent : null,
+finalText: newContent,
+targetWords,
+});
+await saveChapterRecordPart({ projectId, chapter: chapterNumber, nodeId }, "revision", {
+attempted: true,
+applied: true,
+shouldRevise: true,
+reason: hasContent ? "按作者指令精修" : "按作者指令从零撰写",
+instruction: refineInstruction,
+revisedWordCount: length.finalWords,
+length,
+});
+send({ type: "chapter_pipeline", chapter: chapterNumber, revisionApplied: true, length });
+} catch (e) {
+console.warn("[pipeline] 修订记录写入失败（不影响正文）", e instanceof Error ? e.message : e);
+}
+
+const tokenCount = countTokens(newContent);
           send({
             type: "done", content: streamingOut ? "" : newContent, nodeId: result?.nodeId || nodeId, status: result?.status || "completed",
             mode: hasContent ? "refine" : "write", wordCount: newContent.length,

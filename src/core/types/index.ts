@@ -242,6 +242,8 @@ export interface PromptContext {
   characters?: CharacterCard[];   // 角色列表（用于角色重叠检索和弧光追踪）
   storylines?: Storyline[];       // 故事线列表（用于活跃故事线追踪）
   pendingCommitments?: PendingCommitment[]; // 伏笔列表（用于S级记忆注入）
+  /** W2 上下文编译 trace（吸收 InkOS CompiledContextTrace）：本次记忆注入的预算/占用/丢弃，只读旁路 */
+  memoryTrace?: import("@/lib/memory-injector").MemoryInjectionTrace | null;
 }
 
 export interface GlobalMemory {

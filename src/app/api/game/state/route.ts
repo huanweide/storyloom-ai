@@ -52,6 +52,7 @@ export async function PATCH(req: NextRequest) {
         sessionId,
         currentRound: summary.currentRound,
         totalWords: summary.totalWords,
+        maxWords: summary.maxWords,
         plotProgress: summary.plotProgress,
         // 刷新/重进章节时前端靠这两个字段恢复世界层；漏传会把已抵达的位置重置成“所在未详”。
         clock: summary.clock,
