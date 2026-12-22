@@ -10,6 +10,8 @@
  *  - LLM 永远不裁定结果：本文件的 resolveVerb 是确定性的，只把「怎么演」交给叙事。
  */
 
+import { eventBondScore } from "./bond-stage";
+
 export type FocusKind = "npc" | "item" | "place";
 export type VerbGroup = "交流" | "行动" | "极端" | "离开";
 
@@ -29,8 +31,8 @@ export type VerbDef = {
 export const VERB_STAGES = [
   { stage: 1, name: "初见", desc: "只能看、问、走；世界先让你活下来。" },
   { stage: 2, name: "搭上话", desc: "可以送东西、打听、碰一碰；她会按自己的性子回应。" },
-  { stage: 3, name: "有来往", desc: "邀请、偷、威胁这些动词出现了；越界类先灰着，看得见、够不着。" },
-  { stage: 4, name: "熟络", desc: "该出现的都出现；能不能成，仍由她此刻的事实与意愿决定。" },
+  { stage: 3, name: "有来往", desc: "她肯应你的邀，换个清静地方说话了；再深的亲近仍要她点头。" },
+  { stage: 4, name: "熟络", desc: "该有的亲近都摆在明面；能不能成，仍由她此刻的事实与意愿决定。" },
 ] as const;
 
 /** 每成功/尝试过多少次交互升一档（三次 → 下一档） */
@@ -93,6 +95,12 @@ export type VerbContext = {
   target: TargetInfo;
   /** 渐进阶段 1–4 */
   stage: number;
+  /**
+   * 是否把「极端」组（偷窃/威胁/羁留/越界）摆进常驻菜单。
+   * 缺省 true 是 v3.62 的旧行为；角色互动面板显式传 false ——
+   * 那些事不是初见或普通来往里的“选项”，玩家真要做得自己开口（自由输入交给主叙事）。
+   */
+  dark?: boolean;
   /** 已成功邀请到清静之处：此刻与你独处的对象 id */
   privateWith?: string | null;
   /** 行囊里有没有能送的东西 */
@@ -140,6 +148,199 @@ export function stageFromAttempts(attempts: number): number {
   return clampStage(1 + Math.floor(n / VERB_ATTEMPTS_PER_STAGE));
 }
 
+/* ───────────── 事实长出的渐进（v3.63：读已有的 links / npcEvents / saga.relations，不另建一套账） ───────────── */
+
+export type FactDepthInput = {
+  /** 名分：来自 ext.links.bond 或人物卡关系栏推断 */
+  bondKind?: string | null;
+  /** 关系阶段：resolveTies 折算出的 acquaintance / familiar / close / vow … */
+  bondStage?: string | null;
+  /** 聊出来的好感（saga.relations[她].level） */
+  affinity?: number;
+  /** 两人之间的往来折算分 */
+  eventScore?: number;
+  /** v3.62 旧档留下的信任增量（没有事件可读时的退路） */
+  trustStored?: number;
+  me?: string;
+  target?: string;
+  /** 已有的 npcEvents；只看双方同时在场的事 */
+  events?: Array<{ kind?: string; weight?: string; who?: string[]; line?: string }> | null;
+};
+
+export type FactDepth = { stage: number; why: string[]; relationLabel: string };
+
+const DEEP_KIND = ["spouse", "lover", "sworn"];
+const MID_KIND = ["guard", "friend", "master", "disciple", "kin", "ally", "comrade"];
+const SOFT_KIND = ["servant", "peer", "acquaintance"];
+const KIND_LABEL: Record<string, string> = {
+  spouse: "夫妻", lover: "道侣", sworn: "结义", kin: "血亲", master: "师徒", disciple: "师徒", peer: "同门",
+  ally: "同盟", comrade: "同袍", acquaintance: "相识", rival: "对手", enemy: "仇敌", guard: "贴身护卫",
+  friend: "挚友", servant: "主仆", familiar: "熟稔", close: "亲近", vow: "誓约", cold: "生分",
+};
+
+/**
+ * 阶段 = 关系事实的质变，不是点几下。
+ * 读的是系统里本来就在记的东西：名分（links/关系栏）× 来往事件（npcEvents 的 kind/weight）× 聊出来的好感。
+ * 返回的 why 是给玩家看的「为什么是这一档」。
+ */
+export function depthFromFacts(input: FactDepthInput): FactDepth {
+  const why: string[] = [];
+  const kind = String(input.bondKind || "");
+  const stage = String(input.bondStage || "");
+  const relWord = KIND_LABEL[kind] || KIND_LABEL[stage] || "";
+  let depth = 1;
+
+  if (kind === "enemy" || stage === "enemy") {
+    why.push("眼下是仇敌，面子上只剩冷脸");
+  } else if (kind === "rival") {
+    why.push("是对手，彼此都提着防");
+  } else if (DEEP_KIND.includes(kind)) {
+    depth = Math.max(depth, 4);
+    why.push(`你们的名分是${KIND_LABEL[kind]}，早不是外人`);
+  } else if (MID_KIND.includes(kind)) {
+    depth = Math.max(depth, 3);
+    why.push(`你们的名分是${KIND_LABEL[kind]}，是有来往的人`);
+  } else if (SOFT_KIND.includes(kind)) {
+    depth = Math.max(depth, 2);
+    why.push(`你们是${KIND_LABEL[kind]}，能说上话`);
+  }
+
+  if (stage === "vow" || stage === "close") {
+    depth = Math.max(depth, 4);
+    why.push(stage === "vow" ? "交情已到誓约 / 生死之交" : "交情已到知交");
+  } else if (stage === "familiar") {
+    depth = Math.max(depth, 3);
+    why.push("你们已经相熟");
+  } else if (stage === "acquaintance") {
+    depth = Math.max(depth, 2);
+    why.push("你们已经相识");
+  } else if (stage === "cold") {
+    why.push("近来生分，话不投机");
+  }
+
+  const aff = Number.isFinite(Number(input.affinity)) ? Number(input.affinity) : 0;
+  if (aff >= 4) {
+    depth = Math.max(depth, 3);
+    why.push("近来聊得投缘");
+  } else if (aff >= 1) {
+    depth = Math.max(depth, 2);
+    why.push("有过几句投缘的话");
+  } else if (aff <= -4) {
+    why.push("近来话说得不投机");
+  }
+
+  const evs = Array.isArray(input.events) ? input.events : [];
+  const me = String(input.me || "");
+  const target = String(input.target || "");
+  const ownScore = me && target ? eventBondScore(evs as any, me, target) : 0;
+  const score = Number.isFinite(Number(input.eventScore)) && input.eventScore !== undefined ? Number(input.eventScore) : ownScore;
+  if (score >= 7) {
+    depth = Math.max(depth, 4);
+    why.push("来来往往的事已经攒下分量");
+  } else if (score >= 3) {
+    depth = Math.max(depth, 3);
+    why.push("之间已经有过实在的来往");
+  } else if (score >= 1) {
+    depth = Math.max(depth, 2);
+    why.push("总算搭上了话");
+  }
+
+  const ours = evs.filter((e) => e && Array.isArray(e.who) && (!me || e.who.includes(me)) && (!target || e.who.includes(target)));
+  const hasGift = ours.some((e) => e.kind === "gift");
+  const hasHelp = ours.some((e) => e.kind === "help" || e.kind === "promise_kept");
+  const hasInvite = ours.some((e) => e.kind === "talk" && e.weight === "notable" && /清静|独处/.test(String(e.line || "")));
+  if (hasGift) {
+    depth = Math.max(depth, 2);
+    why.push("收下过你送的东西");
+  }
+  if (hasHelp) {
+    depth = Math.max(depth, 3);
+    why.push("一起经过事，或应下过彼此的约定");
+  }
+  if (hasInvite) {
+    depth = Math.max(depth, 3);
+    why.push("肯跟你换个清静地方独处");
+  }
+  if (hasGift && hasInvite) {
+    depth = Math.max(depth, 4);
+    why.push("收过礼，也应过你的邀");
+  }
+
+  const trustStored = Number.isFinite(Number(input.trustStored)) ? Number(input.trustStored) : 0;
+  if (trustStored >= 24) {
+    depth = Math.max(depth, 3);
+    why.push("攒下的信任已经够深");
+  } else if (trustStored >= 6) {
+    depth = Math.max(depth, 2);
+    why.push("攒下了一点信任");
+  }
+
+  depth = clampStage(depth);
+  if (kind === "enemy" || stage === "enemy") depth = 1;
+  if (!why.length) why.push("还没真正打过交道——她只把你当生人");
+  return { stage: depth, why: Array.from(new Set(why)).slice(0, 4), relationLabel: relWord };
+}
+
+/**
+ * 信任基线也从同一批事实读，不再只认聊天好感：
+ * 夫妻/道侣/誓约/贴身护卫本来就会更信你，仇敌/对手则先防三分。旧 verbState.trust 的增减照叠。
+ */
+export function trustBaseFromFacts(input: { bondKind?: string | null; bondStage?: string | null; affinity?: number }): number {
+  const KIND_TRUST: Record<string, number> = {
+    spouse: 28, lover: 26, sworn: 22, guard: 16, friend: 14, kin: 14, master: 10, disciple: 10,
+    servant: 8, ally: 8, comrade: 8, peer: 4, acquaintance: 2, rival: -8, enemy: -18,
+  };
+  const STAGE_TRUST: Record<string, number> = { vow: 18, close: 12, familiar: 6, acquaintance: 1, cold: -4, enemy: -10 };
+  const aff = Number.isFinite(Number(input.affinity)) ? Number(input.affinity) : 0;
+  const raw = Math.round(aff * 2 + (KIND_TRUST[String(input.bondKind || "")] || 0) + (STAGE_TRUST[String(input.bondStage || "")] || 0));
+  return Math.max(-40, Math.min(60, raw));
+}
+
+/** 把一次通用交互的结果写成已有的 npcEvents（供 bondStage / 主叙事 / 记忆直接读，不再多一套账）。 */
+export type VerbEventDraft = { kind: "talk" | "gift" | "fight" | "betray"; weight: "minor" | "notable"; line: string; who: string[] };
+
+export function verbEventFor(input: {
+  outcome: VerbOutcome;
+  actor: string;
+  target: string;
+  targetName?: string;
+  events?: Array<{ kind?: string; who?: string[]; line?: string }> | null;
+}): VerbEventDraft | null {
+  const { outcome, actor, target } = input;
+  const tn = input.targetName || target;
+  if (outcome.status === "refused" && outcome.verb !== "threaten") return null;
+  switch (outcome.verb) {
+    case "talk": {
+      if (outcome.status !== "continued") return null;
+      const already = (input.events || []).some((e) => e && e.kind === "talk" && Array.isArray(e.who) && e.who.includes(actor) && e.who.includes(target));
+      if (already) return null; // 头一回搭话才算新事；反复点“交谈”不能刷成老熟人
+      return { kind: "talk", weight: "minor", line: `${actor}与${tn}头一回搭上了话，交谈了几句。`, who: [actor, target] };
+    }
+    case "gift": {
+      if (outcome.status !== "done") return null;
+      return { kind: "gift", weight: "notable", line: `${actor}赠予${tn}「${outcome.itemMoved || "一件小物"}」，${tn}收下了。`, who: [actor, target] };
+    }
+    case "invite": {
+      if (outcome.status !== "done") return null;
+      return { kind: "talk", weight: "notable", line: `${actor}约${tn}到清静处独处，${tn}答应了。`, who: [actor, target] };
+    }
+    case "steal": {
+      if (outcome.status !== "caught") return null;
+      return { kind: "betray", weight: "notable", line: `${actor}偷窃${tn}被当场识破。`, who: [actor, target] };
+    }
+    case "threaten": {
+      return {
+        kind: "fight",
+        weight: "notable",
+        line: outcome.status === "done" ? `${actor}以武力逼${tn}让步，${tn}退了半步。` : `${actor}出言威胁${tn}，反被${tn}轻视。`,
+        who: [actor, target],
+      };
+    }
+    default:
+      return null;
+  }
+}
+
 export function isPrivate(ctx: Pick<VerbContext, "privateWith" | "target">): boolean {
   if (ctx.privateWith && ctx.privateWith === ctx.target.id) return true;
   return !!ctx.target.privatePlace && !!ctx.target.alone;
@@ -180,6 +381,7 @@ export function buildVerbMenu(ctx: VerbContext): VerbMenu {
     const verbs: VerbOption[] = [];
     for (const def of VERB_DEFS) {
       if (def.group !== g) continue;
+      if (g === "极端" && ctx.dark === false) continue;
       if (!def.kinds.includes(t.kind)) continue;
       if (def.minStage > stage) continue;
       // 物品/地点只保留它们有的动词
@@ -269,6 +471,9 @@ export function resolveVerb(input: ResolveInput): VerbOutcome {
   const opt = men.groups.flatMap((g) => g.verbs).find((v) => v.id === verb);
   if (!opt) {
     return { ...base, status: "refused", line: "这一步还做不到——眼下没有这个由头。", facts: [] };
+  }
+  if (!opt.enabled && verb !== "leave") {
+    return { ...base, status: "refused", line: opt.reason || "这一步眼下一时做不成。", facts: [] };
   }
 
   switch (verb) {

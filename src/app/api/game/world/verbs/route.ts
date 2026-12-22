@@ -8,8 +8,13 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { normalizeEconomy } from "@/core/game/economy";
+import { appendEvent } from "@/core/game/world-memory";
+import { findLink } from "@/core/game/world-contacts";
+import { resolveTies, type ResolvedTies } from "@/core/game/interaction-context";
+import { loadScene } from "@/lib/game-scene";
 import {
   buildVerbMenu, resolveVerb, normalizeVerbState, applyVerbOutcome, isPrivate, VERB_STAGES, VERB_DEFS,
+  depthFromFacts, trustBaseFromFacts, verbEventFor,
   type VerbContext, type VerbId, type VerbState, type TargetInfo,
 } from "@/core/game/verb-core";
 
@@ -45,6 +50,18 @@ function giftItemsOf(items: unknown): string[] {
   return Array.from(new Set(out)).slice(0, 30);
 }
 
+/** 世界快照 characters[] → 按名字索引（关系栏里的「阮白的护卫」之类原话要读它）。 */
+function snapshotPeople(raw: unknown): Record<string, any> {
+  try {
+    const snap = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const chars = (snap as any)?.characters;
+    if (!Array.isArray(chars)) return {};
+    const out: Record<string, any> = {};
+    for (const c of chars) if (c && typeof c === "object" && c.name) out[String(c.name)] = c;
+    return out;
+  } catch { return {}; }
+}
+
 type Loaded = {
   session: any;
   ext: Record<string, any>;
@@ -55,6 +72,12 @@ type Loaded = {
   giftItems: string[];
   baseTrust: number;
   latestStateId: string | null;
+  /** v3.63：从已有的 links / npcEvents / relations / 人物卡关系栏收拢出的关系事实 */
+  link: any;
+  targetSheet: any;
+  targetSnapshot: any;
+  sagaRelations: any;
+  events: any[];
 };
 
 async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: true; data: Loaded } | { ok: false; error: string; status: number }> {
@@ -64,7 +87,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     where: { id: sessionId },
     select: {
       id: true, extensions: true, currentRound: true, sagaId: true,
-      saga: { select: { characterSheets: true, playAsName: true, relations: true } },
+      saga: { select: { characterSheets: true, playAsName: true, relations: true, sourceSnapshot: true } },
       states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
     },
   });
@@ -78,14 +101,30 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   const items = Array.isArray((session.states?.[0] as any)?.items) ? ((session.states?.[0] as any).items as unknown[]) : [];
   const giftItems = giftItemsOf(items);
   const priv = verbState.privateWith && verbState.privateWith === target;
-  const baseTrust = Math.round(num((session.saga as any)?.relations?.[target]?.level, 0) * 2);
+  const sagaRelations = (session.saga as any)?.relations || null;
+  const events: any[] = Array.isArray(ext.npcEvents) ? ext.npcEvents : [];
+  const link = findLink(Array.isArray(ext.links) ? ext.links : undefined, me, target) || null;
+  const targetSnapshot = snapshotPeople((session.saga as any)?.sourceSnapshot)?.[target] || null;
+  const ties = resolveTies({ me, target, link: link as any, events, targetSheet: sheet, targetSnapshot, sagaRelations });
+  const storedTrust = Math.round(num(verbState.trust[target], 0));
+  const baseTrust = trustBaseFromFacts({ bondKind: ties.bondKind, bondStage: ties.stage, affinity: ties.affinity });
+  const depth = depthFromFacts({
+    bondKind: ties.bondKind, bondStage: ties.stage, affinity: ties.affinity, eventScore: ties.eventScore,
+    trustStored: storedTrust, me, target, events,
+  });
+  // 在不在场以当前场景为准（与互动抽屉同一口径）；读不到场景时保守按在场处理。
+  let isPresent = true;
+  try {
+    const { scene } = await loadScene(sessionId);
+    if (Array.isArray(scene?.present)) isPresent = (scene.present as string[]).includes(target);
+  } catch { /* 场景读不到时不改旧行为 */ }
   const targetInfo: TargetInfo = {
     id: target, name: target, kind: "npc",
     alive: !(Array.isArray(ext.deaths) && ext.deaths.includes(target)),
-    present: true,
+    present: isPresent,
     alone: !!priv,
     privatePlace: false,
-    trust: Math.max(-100, Math.min(100, baseTrust + Math.round(num(verbState.trust[target], 0)))),
+    trust: Math.max(-100, Math.min(100, baseTrust + storedTrust)),
     fear: 0,
     power: powerOf(sheet.realm),
     hasItems: true,
@@ -96,24 +135,50 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   const ctx: VerbContext = {
     actor: { name: me, power: powerOf(mySheet.realm) || 40 },
     target: targetInfo,
-    stage: verbState.stage,
+    stage: depth.stage,
+    dark: false,
     privateWith: verbState.privateWith ?? null,
     hasGift: giftItems.length > 0,
     attempts: verbState.attempts,
   };
-  return { ok: true, data: { session, ext, verbState, me, target, ctx, giftItems, baseTrust, latestStateId: (session.states?.[0] as any)?.id || null } };
+  return {
+    ok: true,
+    data: {
+      session, ext, verbState, me, target, ctx, giftItems, baseTrust,
+      latestStateId: (session.states?.[0] as any)?.id || null,
+      link, targetSheet: sheet, targetSnapshot, sagaRelations, events,
+    },
+  };
 }
 
 function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknown> = {}) {
-  const trustNow = Math.max(-100, Math.min(100, data.baseTrust + Math.round(num(verbState.trust[data.target], 0))));
-  const nextCtx: VerbContext = { ...data.ctx, stage: verbState.stage, privateWith: verbState.privateWith ?? null, attempts: verbState.attempts, target: { ...data.ctx.target, trust: trustNow, alone: verbState.privateWith === data.target } };
+  const eventsNow = data.events || [];
+  // 每次出包都按最新事实重算关系：POST 刚写进 npcEvents 的那件事，下一张菜单立刻认。
+  const tiesNow = resolveTies({
+    me: data.me, target: data.target, link: data.link, events: eventsNow,
+    targetSheet: data.targetSheet, targetSnapshot: data.targetSnapshot, sagaRelations: data.sagaRelations,
+  });
+  const storedTrust = Math.round(num(verbState.trust[data.target], 0));
+  const baseTrust = trustBaseFromFacts({ bondKind: tiesNow.bondKind, bondStage: tiesNow.stage, affinity: tiesNow.affinity });
+  const trustNow = Math.max(-100, Math.min(100, baseTrust + storedTrust));
+  const depth = depthFromFacts({
+    bondKind: tiesNow.bondKind, bondStage: tiesNow.stage, affinity: tiesNow.affinity, eventScore: tiesNow.eventScore,
+    trustStored: storedTrust, me: data.me, target: data.target, events: eventsNow,
+  });
+  const nextCtx: VerbContext = {
+    ...data.ctx, stage: depth.stage, dark: false, privateWith: verbState.privateWith ?? null, attempts: verbState.attempts,
+    target: { ...data.ctx.target, trust: trustNow, alone: verbState.privateWith === data.target },
+  };
   return {
     ok: true,
     me: data.me,
-    target: { id: data.target, name: data.target, power: data.ctx.target.power, trust: nextCtx.target.trust, money: data.ctx.target.money, tell: data.ctx.target.tell },
-    stage: verbState.stage,
-    stageName: (VERB_STAGES[verbState.stage - 1] || VERB_STAGES[0]).name,
-    stageDesc: (VERB_STAGES[verbState.stage - 1] || VERB_STAGES[0]).desc,
+    target: { id: data.target, name: data.target, power: data.ctx.target.power, trust: trustNow, money: data.ctx.target.money, tell: data.ctx.target.tell, relation: tiesNow.label, present: data.ctx.target.present !== false },
+    stage: depth.stage,
+    stageName: (VERB_STAGES[depth.stage - 1] || VERB_STAGES[0]).name,
+    stageDesc: (VERB_STAGES[depth.stage - 1] || VERB_STAGES[0]).desc,
+    /** 这一档是从哪些事实上读出来的（名分 / 来往 / 好感） */
+    stageWhy: depth.why,
+    relationLabel: tiesNow.label,
     attempts: verbState.attempts,
     privateWith: verbState.privateWith ?? null,
     isPrivate: isPrivate(nextCtx),
@@ -154,6 +219,15 @@ export async function POST(req: Request) {
   });
   const nextState = applyVerbOutcome(data.verbState, data.target, outcome);
   const patches: Record<string, unknown> = { verbs: nextState };
+  // v3.63：把真发生过的来往写进已有的 npcEvents（主叙事 / bondBoard / 意愿系统本来就会读它），
+  // 不另建一套朋友圈账本；appendEvent 自己按 id 去重。
+  let nextEvents = data.events;
+  const draft = verbEventFor({ outcome, actor: data.me, target: data.target, targetName: data.target, events: data.events });
+  if (draft) {
+    const grown = appendEvent(data.events as any, { ...draft, round: data.session.currentRound || 0, seed: 31 });
+    if (grown.length !== data.events.length || grown !== (data.events as any)) nextEvents = grown as any[];
+  }
+  if (nextEvents !== data.events) patches.npcEvents = nextEvents;
   if (outcome.moneyDelta > 0) {
     const econ = normalizeEconomy(data.ext.economy, "");
     patches.economy = { ...econ, wallet: { ...econ.wallet, amount: econ.wallet.amount + outcome.moneyDelta } };
@@ -162,6 +236,7 @@ export async function POST(req: Request) {
     const nextExt = mergeExtensions(data.session.extensions, patches);
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
   }
+  data.events = nextEvents;
   // 赠予成功：把行囊里那件东西真的减一件（最新一轮的背包快照）；别的物品挪动仍交主叙事回执。
   if (verb === "gift" && outcome.status === "done" && outcome.itemMoved && data.latestStateId) {
     const rawItems = Array.isArray((data.session.states?.[0] as any)?.items) ? ((data.session.states?.[0] as any).items as any[]) : [];

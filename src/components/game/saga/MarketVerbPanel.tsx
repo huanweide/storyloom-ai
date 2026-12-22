@@ -25,8 +25,9 @@ type MarketView = {
 type VerbOpt = { id: string; label: string; group: string; enabled: boolean; reason?: string; fresh?: boolean; hint: string; needsItem?: boolean };
 type Packet = {
   ok: boolean; error?: string; me: string; stage: number; stageName: string; stageDesc: string; attempts: number;
+  stageWhy?: string[]; relationLabel?: string;
   isPrivate: boolean; giftItems: string[]; recentFacts: string[];
-  target: { id: string; name: string; power: number; trust: number; money: number; tell: string };
+  target: { id: string; name: string; power: number; trust: number; money: number; tell: string; relation?: string };
   menu: { groups: Array<{ name: string; verbs: VerbOpt[] }>; greyCount: number };
   outcome?: { verb: string; status: string; line: string; intent?: string; trustDelta: number; fearDelta: number; moneyDelta: number; itemMoved?: string };
 };
@@ -174,8 +175,9 @@ export function MarketVerbPanel({ sessionId, targetName, onClose, onIntent }: Pr
           {packet?.ok && (
             <>
               <div className="mv-stage">
-                <div className="mv-stage-top"><b>{packet.stageName}</b><span>第 {packet.stage} 档 · 渐进式</span><em>{packet.attempts} 次来往</em></div>
+                <div className="mv-stage-top"><b>{packet.stageName}</b><span>第 {packet.stage} 档 · 随来往渐进</span><em>{packet.target.relation || packet.relationLabel || "相识未深"}</em></div>
                 <p className="mv-dim">{packet.stageDesc}</p>
+                {Array.isArray(packet.stageWhy) && packet.stageWhy.length > 0 && <p className="mv-dim">为什么是这一档：{packet.stageWhy.join("；")}</p>}
                 <p className="mv-tell">👁 {packet.target.tell}</p>
                 <p className="mv-dim">她对你的信任 {packet.target.trust} · 修为粗分 {packet.target.power} · {packet.isPrivate ? "此刻与你独处" : "此刻在人前"}</p>
               </div>
