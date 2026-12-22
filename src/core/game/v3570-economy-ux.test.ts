@@ -77,7 +77,8 @@ describe("v3.57.0 · 经济面板 tdd-plus 验收修复", () => {
   it("钱囊面板不再对玩家提「模型」；联系人名分用中文（vow→道侣 / 生死之交、acquaintance→相识）", () => {
     const panel = read("src/components/game/saga/MoneyPanel.tsx");
     expect(panel).not.toContain("模型随口报的价");
-    expect(panel).toContain("市面上随口开的价");
+    // v3.66.0 左转：锚价表与物价系数整块收回幕后，面板不再解释它们
+    expect(panel).not.toContain("一界物价");
     const route = read("src/app/api/game/world/economy/route.ts");
     expect(route).toContain("BOND_STAGE_LABEL[row.stage as BondStage]");
     expect(route).not.toContain("bond: row?.stage ? String(row.stage)");

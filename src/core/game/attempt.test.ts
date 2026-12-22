@@ -75,10 +75,10 @@ describe("尝试律 · 结算只认正文证据，不认玩家输入", () => {
     expect(r.outcome).toBe("undecided");
   });
 
-  it("上帝档是作者权例外：编排即成事实", () => {
+  it("v3.66 左转：上帝镜头不再豁免判定——没有 RESULT 证据的编排不算得手", () => {
     const r = resolveAttempt("天降陨石，落在院中。", [], true);
-    expect(r.outcome).toBe("gained");
-    expect(r.source).toBe("god_mode");
+    expect(r.outcome).toBe("undecided");
+    expect(r.source).not.toBe("god_mode");
   });
 
   it("RESULT| 优先级高于一切兜底（模型说了受阻就不能按 CI 算得手）", () => {

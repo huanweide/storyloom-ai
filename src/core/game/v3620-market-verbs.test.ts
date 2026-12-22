@@ -381,13 +381,16 @@ describe("v3.62.0 · v3.62 接线与存档往返", () => {
     expect(back.economy?.wallet.amount).toBe(464);
   });
 
-  it("市道路由：开市即锁、按旬重算行情、只写 extensions 不动钱囊", () => {
+  it("市道路由（v3.66 左转）：只读街面、幕后代开代推、没有任何改行情的 POST", () => {
     const s = read("src/app/api/game/world/market/route.ts");
-    expect(s).toContain('action === "start"');
-    expect(s).toContain("已经开市");
-    expect(s).toContain("tickMarket(bits.market");
-    expect(s).toContain("mergeExtensions(session.extensions, { market: next })");
+    expect(s).toContain("autoOpenMarket(bits.market, sessionId)");
+    expect(s).toContain("tickMarket(market, {");
+    expect(s).toContain("marketStreetScene(market, {");
+    expect(s).toContain("mergeExtensions(session.extensions, { market })");
     expect(s).toContain("wallet: econ.wallet.amount");
+    expect(s).not.toContain("export async function POST");
+    expect(s).not.toContain('action === "start"');
+    expect(s).not.toContain("presetLabel");
     expect(s).not.toContain("wallet.amount =");
   });
 
@@ -405,7 +408,10 @@ describe("v3.62.0 · v3.62 接线与存档往返", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(s).not.toContain("createPortal(");
     expect(s).not.toContain("就这样开市");
-    expect(read("src/components/game/saga/MarketPanel.tsx")).toContain("就这样开市");
+    const mk = read("src/components/game/saga/MarketPanel.tsx");
+    expect(mk).toContain("今日赶集");
+    expect(mk).toContain("街边招工短笺");
+    expect(mk).not.toContain("就这样开市");
     expect(s).toContain("mv-panel");
     expect(s).toContain("mv-inline");
     expect(s).toContain("顺着这一步往下");

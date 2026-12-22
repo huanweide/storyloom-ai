@@ -56,9 +56,13 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     for (const gone of ["/api/game/world/market", "mvi-marketbtn", "就这样开市", "showMarket", "presetPick"]) expect(s).not.toContain(gone);
     const market = read("src/components/game/saga/MarketPanel.tsx");
     expect(market).toContain("/api/game/world/market");
-    expect(market).toContain("就这样开市");
-    expect(market).toContain("各行事工钱");
-    expect(market).toContain("万物价梯");
+    // v3.66.0 左转：坊市面板只剩玩家看得见的街面
+    expect(market).toContain("摊上今日的价");
+    expect(market).toContain("街边招工短笺");
+    expect(market).toContain("街口闲话");
+    expect(market).not.toContain("就这样开市");
+    expect(market).not.toContain("各行事工钱");
+    expect(market).not.toContain("万物价梯");
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     expect(page).toContain("<MarketPanel");
     expect(page).toContain('aria-label="打开坊市面板"');

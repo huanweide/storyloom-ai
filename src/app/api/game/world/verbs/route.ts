@@ -1,7 +1,8 @@
-﻿/**
+/**
  * 通用交互（v3.62.0）· 角色卡内置的「对象→动词→后果」
  *   GET  /api/game/world/verbs?sessionId=…&target=青鸾   取该对象的渐进式动词菜单
- *   POST { sessionId, target, verb, itemName?, roll? }   确定性结算并写回 extensions.verbs
+ *   POST { sessionId, target, verb, itemName? }   服务端掷骰、结算并写回 extensions.verbs
+ *   v3.66.0：骰子只在服务端掷；请求体里夹带的 roll 一律无视（客户端不能「先看点数再出招」）。
  * 后果只落在 extensions.verbs（阶段/次数/信任/独处/事实）与必要的钱财上；叙事由前端 onAct 带回主引擎演。
  */
 import { NextResponse } from "next/server";
@@ -209,7 +210,8 @@ export async function POST(req: Request) {
   const loaded = await loadCtx(sessionId, String(body?.target || ""));
   if (!loaded.ok) return NextResponse.json({ ok: false, error: loaded.error }, { status: loaded.status });
   const data = loaded.data;
-  const roll = Number.isFinite(Number(body?.roll)) ? Number(body.roll) : Math.random();
+  // v3.66.0 左转：掷骰归服务端。请求里夹带的点数不再参与任何计算。
+  const roll = Math.random();
   const outcome = resolveVerb({
     verb,
     ctx: data.ctx,

@@ -69,19 +69,17 @@ export interface ItemEvidence {
  *
  * @param raw        LLM 原始输出（含结构行）
  * @param itemChanges 已解析的 CI| 变动（AI 自己记的账，可作为到手的证据）
- * @param godMode    上帝档：玩家输入是导演编排，仍按既成事实处理（作者权例外）
+ * @param _godMode    旧参数，保留只为兼容调用签名。
+ *                   v3.66.0 左转起：上帝只是镜头，不再豁免判定——写「他死了」「东西到手了」
+ *                   不会自动算成 gained；结果只认正文里的 RESULT 行或真实到手的证据。
  */
 export function resolveAttempt(
   raw: string,
   itemChanges: ItemEvidence[] = [],
-  godMode = false
+  _godMode = false
 ): AttemptResult {
   const explicit = parseAttemptLine(raw);
   if (explicit) return explicit;
-
-  if (godMode) {
-    return { outcome: "gained", note: "上帝视角：编排即成事实。", source: "god_mode" };
-  }
 
   // AI 在正文里自己打了「获得/转移」的账——到手是他写下来的，不是玩家点出来的。
   // 注意：只认获取类；消耗/丢弃/损坏不构成「本轮动作得手」。

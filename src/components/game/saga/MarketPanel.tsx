@@ -1,8 +1,13 @@
 "use client";
 /**
- * 坊市（v3.65.0）· 右侧书口独立入口，只此一处。
- * 定年景开市、看今日行情与工钱、盘点每旬涨落、查价梯。
- * 不再藏在互动抽屉里，也不在任何角色卡内出现。
+ * 坊市街面（v3.66.0 · 左转）· 右侧书口独立入口，只此一处。
+ *
+ * 玩家看到的只有街面上真有的东西：
+ *   - 摊上今日的价签（货名、品级、整数单价、掌柜一句）
+ *   - 街边招工短笺（活计、工钱、找谁）
+ *   - 街口闲话（听来的、真发生的）
+ * 幕后那些系数与开关都不出现在这里：没有选年景的卡，
+ * 没有「开市」「盘点」按钮，没有价梯表与指数。
  */
 import { useCallback, useEffect, useState } from "react";
 
@@ -11,138 +16,104 @@ type Props = {
   onChanged?: () => void;
 };
 
-type Wage = { id: string; label: string; monthly: number; daily: number };
-type MarketView = {
-  started: boolean; preset: string; presetLabel: string; H: number; round: number; wallet: number; currency: string;
-  walletLine: string; wageIndex: number; warmth: string; qualityHint: string; wages: Wage[];
-  bulletin: string[]; notice: string[]; ladder: Array<{ category: string; unit: string; cells: string[] }>;
-  presets: Array<{ id: string; label: string; H: number; desc: string }>; openingPurse: number; lastTickDay: number;
+type StreetTag = { name: string; unit: string; grade: string; price: number; line: string };
+type StreetJob = { id: string; title: string; pay: number; line: string; intent: string };
+type StreetView = {
+  started: boolean;
+  day: number;
+  wallet: number;
+  currency: string;
+  walletLine: string;
+  tags: StreetTag[];
+  jobs: StreetJob[];
+  gossip: string[];
 };
 
-export function MarketPanel({ sessionId, onChanged }: Props) {
-  const [view, setView] = useState<MarketView | null>(null);
+export function MarketPanel({ sessionId }: Props) {
+  const [view, setView] = useState<StreetView | null>(null);
   const [err, setErr] = useState("");
-  const [presetPick, setPresetPick] = useState("normal");
-  const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [showNotice, setShowNotice] = useState(false);
 
   const load = useCallback(async () => {
     if (!sessionId) return;
     try {
       const r = await fetch(`/api/game/world/market?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" }).then((x) => x.json());
       if (r?.ok) { setView(r.view); setErr(""); } else setErr(String(r?.error || "坊市还没开门"));
-    } catch { setErr("坊市没取到——稍后再看"); }
+    } catch { setErr("街上没取到——稍后再看"); }
   }, [sessionId]);
 
   useEffect(() => { void load(); }, [load]);
 
-  const startMarket = async () => {
-    if (!sessionId || starting) return;
-    setStarting(true);
-    try {
-      const r = await fetch("/api/game/world/market", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, action: "start", preset: presetPick }) }).then((x) => x.json());
-      if (r?.ok) { setView(r.view); setErr(""); onChanged?.(); } else setErr(String(r?.error || "开市没成"));
-    } catch { setErr("开市没成——再试一次"); } finally { setStarting(false); }
-  };
-
-  const tickMarket = async () => {
-    if (!sessionId || !view || busy) return;
+  const lookAround = async () => {
+    if (busy) return;
     setBusy(true);
-    try {
-      const r = await fetch("/api/game/world/market", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, action: "tick", day: view.round || 1 }) }).then((x) => x.json());
-      if (r?.ok) { setView(r.view); setErr(""); onChanged?.(); } else setErr(String(r?.error || "盘点没成"));
-    } catch { setErr("盘点没成——再试一次"); } finally { setBusy(false); }
+    await load();
+    setBusy(false);
   };
-
-  if (!sessionId) return <div className="mk-root"><p className="mk-dim">还没有进行中的故事——先开一局再来逛坊市。</p></div>;
 
   return (
-    <div className="mk-root" data-testid="market-panel">
+    <div className="mk-root" role="dialog" aria-label="坊市街面" data-testid="market-panel">
+      <div className="mk-head">
+        <div>
+          <p className="mk-kicker">坊市 · 街面</p>
+          <h3 className="mk-title">今日赶集</h3>
+        </div>
+        <button type="button" className="mk-refresh" disabled={busy} onClick={() => void lookAround()}>
+          {busy ? "……" : "四处看看"}
+        </button>
+      </div>
+
       {err && <p className="mk-err" role="alert">{err}</p>}
-      {!view && !err && <p className="mk-dim">正在翻坊市的牌价册…</p>}
+      {!view && !err && <p className="mk-dim">正在赶集…</p>}
 
       {view && (
         <>
-          <section className="mk-hero">
-            <div className="mk-hero-copy">
-              <span className="mk-eyebrow">灵石明码实价</span>
-              <h3>{view.started ? `${view.presetLabel} · 今日行情 ×${view.H.toFixed(2)}` : "开市：先定这一年的年景"}</h3>
-              <p>{view.started ? `今天是第 ${view.round || 1} 日；每旬十日随世道起落一次。` : "年景一经选定即锁卷；此后行情只按告示上的世道事件每旬变动，谁也不能花钱改价。"}</p>
-            </div>
-            <div className="mk-wallet" aria-label="你的钱囊">
-              <span>你的钱囊</span>
-              <b>{view.wallet}<small> 灵石</small></b>
-            </div>
+          <p className="mk-purse">
+            钱囊 <b>{view.wallet} {view.currency}</b>
+            <span>第 {view.day} 日</span>
+          </p>
+
+          <section className="mk-sec" aria-label="摊货">
+            <h4>摊上今日的价</h4>
+            <ul className="mk-tags">
+              {view.tags.map((t) => (
+                <li key={t.name} className="mk-tag">
+                  <span className="mk-tag-name">{t.name}</span>
+                  <span className="mk-tag-grade">{t.grade}</span>
+                  <b className="mk-tag-price">{t.price}<small> {view.currency}/{t.unit}</small></b>
+                  <span className="mk-tag-line">{t.line}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mk-foot">价签写多少就是多少——掌柜不还价，谁也改不了价。</p>
           </section>
 
-          {!view.started && (
-            <section className="mk-open">
-              <div className="mk-presets">
-                {view.presets.map((p) => (
-                  <button key={p.id} type="button" className={`mk-preset${presetPick === p.id ? " is-on" : ""}`} aria-pressed={presetPick === p.id} onClick={() => setPresetPick(p.id)}>
-                    <b>{p.label}</b>
-                    <span className="mk-preset-x">行情 ×{p.H.toFixed(2)}</span>
-                    <em>{p.desc}</em>
-                  </button>
+          <section className="mk-sec" aria-label="招工短笺">
+            <h4>街边招工短笺</h4>
+            {view.jobs.length === 0 ? (
+              <p className="mk-dim">今天招工的告示都揭走了，明日请早。</p>
+            ) : (
+              <div className="mk-jobs">
+                {view.jobs.map((j) => (
+                  <article key={j.id} className="mk-job" data-intent={j.intent}>
+                    <div className="mk-job-head">
+                      <b>{j.title}</b>
+                      <span className="mk-job-pay">{j.pay} {view.currency}</span>
+                    </div>
+                    <p>{j.line}</p>
+                  </article>
                 ))}
               </div>
-              <div className="mk-actions">
-                <button type="button" className="mk-primary" disabled={starting} onClick={() => void startMarket()}>{starting ? "正在开市…" : "就这样开市"}</button>
-                <button type="button" className="mk-ghost" onClick={() => setShowNotice((s) => !s)} aria-expanded={showNotice}>{showNotice ? "收起告示" : "看开市告示"}</button>
-                <span className="mk-hint">开市盘缠 {view.openingPurse} 灵石 · 老存档沿用原钱囊</span>
-              </div>
-              {showNotice && <ul className="mk-notice">{view.notice.map((l, i) => <li key={i}>{l}</li>)}</ul>}
-            </section>
-          )}
+            )}
+            <p className="mk-foot">想接哪份活，直接对身边的人说一声「去问问」就行。</p>
+          </section>
 
-          {view.started && (
-            <section className="mk-live">
-              <div className="mk-stats">
-                <div><span>今日行情</span><b>×{view.H.toFixed(2)}</b><em>{view.presetLabel}</em></div>
-                <div><span>钱囊</span><b>{view.wallet} 灵石</b><em>不可透支</em></div>
-                <div><span>工钱指数</span><b>×{view.wageIndex.toFixed(2)}</b><em>市面{view.warmth}</em></div>
-                <div><span>新货成色</span><b>{view.qualityHint}</b><em>品相系数</em></div>
-              </div>
-
-              {view.bulletin.length > 0 && (
-                <div className="mk-bulletin" role="status">
-                  <b>坊市告示</b>
-                  {view.bulletin.map((b, i) => <p key={i}>{b}</p>)}
-                </div>
-              )}
-
-              <div className="mk-actions">
-                <button type="button" className="mk-ghost" disabled={busy} onClick={() => void tickMarket()}>{busy ? "盘点中…" : "盘点市面"}</button>
-                <button type="button" className="mk-ghost" onClick={() => setShowNotice((s) => !s)} aria-expanded={showNotice}>{showNotice ? "收起告示" : "看开市告示"}</button>
-                <span className="mk-hint">上次盘点：第 {view.lastTickDay} 日</span>
-              </div>
-              {showNotice && <ul className="mk-notice">{view.notice.map((l, i) => <li key={i}>{l}</li>)}</ul>}
-
-              <details className="mk-more" open>
-                <summary>各行事工钱</summary>
-                <div className="mk-wages">
-                  {view.wages.map((w) => (
-                    <div key={w.id} className="mk-wage"><span>{w.label}</span><b>月 {w.monthly}</b><em>日 {w.daily}</em></div>
-                  ))}
-                </div>
-              </details>
-
-              <details className="mk-more">
-                <summary>万物价梯（每样货的凡品到仙品）</summary>
-                <div className="mk-table-wrap">
-                  <table className="mk-table">
-                    <thead><tr><th>类别</th><th>凡品</th><th>下品</th><th>中品</th><th>上品</th><th>极品</th><th>仙品</th></tr></thead>
-                    <tbody>
-                      {view.ladder.map((row) => (
-                        <tr key={row.category}><td>{row.category}<small>/{row.unit}</small></td>{row.cells.map((c, i) => <td key={i}>{c}</td>)}</tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            </section>
-          )}
+          <section className="mk-sec" aria-label="街口闲话">
+            <h4>街口闲话</h4>
+            <ul className="mk-gossip">
+              {view.gossip.map((g, i) => <li key={i}>{g}</li>)}
+            </ul>
+          </section>
         </>
       )}
     </div>

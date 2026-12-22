@@ -402,10 +402,12 @@ describe("三档模式提示词 —— 各有专属规则块，互不串味", ()
   const third = buildGameSystemPrompt({ ...base, narrativeMode: "third" } as any);
   const first = buildGameSystemPrompt({ ...base, narrativeMode: "first" } as any);
 
-  it("上帝：命令即事实、荒诞无上限、不掷骰", () => {
-    expect(god).toContain("【本档规则 · 上帝】");
-    expect(god).toContain("命令，不是请求");
-    expect(god).toContain("不掷骰");
+  it("上帝镜头（v3.66 左转）：全知群像，但镜头不等于豁免——仍走规则与骰子", () => {
+    expect(god).toContain("【本档规则 · 上帝镜头（全知群像）】");
+    expect(god).toContain("镜头不等于豁免");
+    expect(god).toContain("要顺着演，但不能直接宣布结果");
+    expect(god).not.toContain("荒诞没有上限");
+    expect(god).not.toContain("不掷骰");
     expect(god).not.toContain("【本档规则 · 沉浸】");
   });
 

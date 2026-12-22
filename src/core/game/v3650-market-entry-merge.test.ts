@@ -36,21 +36,16 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     expect(hub).not.toContain("市道");
   });
 
-  it("独立坊市面板：年景三选一、开市锁卷、今日行情/钱囊/工钱/成色四格、告示与价梯、盘点每旬", () => {
+  it("独立坊市面板（v3.66 左转）：只给摊货价签、招工短笺、街口闲话——没有年景、开市、行情、工钱指数、盘点", () => {
     const m = marketPanel();
     expect(m).toContain('data-testid="market-panel"');
     expect(m).toContain("/api/game/world/market");
-    expect(m).toContain('action: "start"');
-    expect(m).toContain('action: "tick"');
-    expect(m).toContain("就这样开市");
-    expect(m).toContain("年景一经选定即锁卷");
-    expect(m).toContain("今日行情");
-    expect(m).toContain("工钱指数");
-    expect(m).toContain("新货成色");
-    expect(m).toContain("各行事工钱");
-    expect(m).toContain("万物价梯");
-    expect(m).toContain("盘点市面");
-    expect(m).toContain("看开市告示");
+    expect(m).toContain("摊上今日的价");
+    expect(m).toContain("街边招工短笺");
+    expect(m).toContain("街口闲话");
+    for (const gone of ['action: "start"', 'action: "tick"', "就这样开市", "年景一经选定即锁卷", "今日行情", "工钱指数", "新货成色", "各行事工钱", "万物价梯", "盘点市面", "看开市告示"]) {
+      expect(m).not.toContain(gone);
+    }
   });
 
   it("心事与家事合并成「纪事」一个模块：一枚入口、一扇弹窗、页内两枚分页", () => {
@@ -90,10 +85,13 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     expect(css).toContain(".ch-tabs{");
     expect(css).toContain(".ch-tab.is-on{");
     expect(css).toContain(".mk-root{");
-    expect(css).toContain(".mk-preset.is-on{");
-    expect(css).toContain(".mk-stats{");
+    expect(css).toContain(".mk-tags{");
+    expect(css).toContain(".mk-job{");
+    expect(css).toContain(".mk-gossip{");
     expect(css).toContain("@media (max-width:720px){");
-    expect(css).toContain(".mk-presets{grid-template-columns:1fr}");
+    expect(css).toContain(".mk-tags{grid-template-columns:1fr}");
+    expect(css).not.toContain(".mk-preset.is-on{");
+    expect(css).not.toContain(".mk-stats{");
     expect(verbPanel()).toContain("mvi-addon");
     expect(css).toContain(".mvi-addon{");
   });

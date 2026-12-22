@@ -143,7 +143,7 @@ import {
 } from "./inspect";
 // 尝试律：结算只认正文证据（RESULT|），不认玩家输入的动作文本
 import {
-  resolveAttempt, toRelationOutcome, itemSettlementAllowed,
+  toRelationOutcome, itemSettlementAllowed,
   deathSettlementAllowed, attemptLabel, attemptHint, attemptNextStep, attemptSourceLabel,
 } from "./attempt";
 import { appendIntimacyRecord, buildIntimacyRecord, inferIntimacyDraftFromText, parseIntimacyDraft, renderIntimacyContext } from "./intimacy-memory";
@@ -1757,7 +1757,8 @@ worldStateInjected?: boolean;
      * 到引擎这里会被当成普通行动，骰子白投、正文也不知道大方向。
      */
     const hasPreRoll = !!(input.preRolled && typeof input.preRolled.d100 === "number" && typeof input.preRolled.successRate === "number");
-    if (narrativeMode !== "god" && sagaRoll?.rollMode === "tabletop" && !input.skipRoll && (hasPreRoll || isConfrontationalAction(input.actionType, input.actionText))) {
+    // v3.66.0 左转：上帝镜头不再跳过骰子——拿镜头的人也要过同一道检定。
+    if (sagaRoll?.rollMode === "tabletop" && !input.skipRoll && (hasPreRoll || isConfrontationalAction(input.actionType, input.actionText))) {
       // 行动指纹（重复检测）
       const actionKey = `${input.actionType}|${(input.actionText || "").slice(0, 40)}|${input.target ?? ""}`;
       const prevStats: RollStats = (sagaRoll.rollStats as any) || { winStreak: 0, loseStreak: 0, lastKey: "", repeatCount: 0 };
@@ -2044,12 +2045,9 @@ worldStateInjected?: boolean;
     : null;
   const wordCount = parsed.narrative.length;
 
-  // 尝试律：本轮结果档位。上帝档是作者权例外（编排即成事实），但模型明写的
-  // RESULT| 行优先级最高——它自己判了受阻，就不能被档位覆盖成得手。
-  const attempt =
-    narrativeMode === "god" && parsed.attempt.source !== "result_line"
-      ? resolveAttempt(fullResponse, parsed.itemChanges, true)
-      : parsed.attempt;
+  // 尝试律：本轮结果档位。v3.66.0 左转后上帝只是镜头，不再是「编排即成事实」的作者权例外：
+  // 无论哪种视点，得手都要正文里明写的 RESULT 行或真实到手的证据（parseGameOutput 已按同一把尺解析）。
+  const attempt = parsed.attempt;
 
   let finalOptions = parsed.options;
 

@@ -2,7 +2,7 @@
 
 /**
  * MoneyPanel —— 「钱囊 · 行商」浮层（v3.49.0 P5+P6）
- *  - 钱囊：单主货币余额 + 锚价表 + 物价系数（0.5–2.0，一界贵贱的宏观旋钮）
+ *  - 钱囊（v3.66.0 左转）：只留余额、赠银、行商街入口；物价系数与锚价表收回幕后，玩家不碰
  *  - 行商店铺：开店、本期 10 件想进货→买进库、上架/下架/退掉（回收三成）、每轮到店 5 件、
  *    店长特惠气运（全店八折 / 一折，12 章）—— 店长情愿给你的，才是这价。
  * 纯展示 + 调接口；账本在 extensions.economy，走 /api/game/world/economy 与 /api/game/world/shop。
@@ -11,7 +11,6 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { MerchantPanel } from "./MerchantPanel";
 
-interface Anchors { kind: string; label: string; price: number }
 interface Wallet { currency: string; amount: number }
 interface Incoming { name: string; kind: string; cost: number }
 interface Goods { name: string; kind: string; cost?: number; price: number; stock: number }
@@ -26,8 +25,6 @@ interface GiftResult { to: string; amount: number; currency: string; accepted: b
 
 export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; meName?: string; onClose: () => void }) {
   const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [scale, setScale] = useState(1);
-  const [anchors, setAnchors] = useState<Anchors[]>([]);
   const [shops, setShops] = useState<Shop[]>([]);
   const [chapter, setChapter] = useState(1);
   const [busy, setBusy] = useState("");
@@ -59,7 +56,7 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
         fetch(`/api/game/world/shop?sessionId=${encodeURIComponent(sessionId)}`).then((r) => r.json()),
       ]);
       if (e?.ok) {
-        setWallet(e.wallet); setScale(e.priceScale); setAnchors(e.anchors || []);
+        setWallet(e.wallet);
         const cs: Contact[] = Array.isArray(e.contacts) ? e.contacts : [];
         setContacts(cs);
         setGiftTo((prev) => prev || cs[0]?.name || "");
@@ -73,15 +70,6 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
   }, [sessionId]);
 
   useEffect(() => { void load(); }, [load]);
-
-  async function postEco(body: Record<string, unknown>, label: string) {
-    setBusy(label); setErr(""); setMsg("");
-    try {
-      const r = await fetch("/api/game/world/economy", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, ...body }) }).then((x) => x.json());
-      if (!r?.ok) { setErr(r?.error || "没成功"); return; }
-      await load();
-    } catch { setErr("网络不稳。"); } finally { setBusy(""); }
-  }
 
   async function postShop(body: Record<string, unknown>, label: string) {
     setBusy(label); setErr(""); setMsg("");
@@ -145,18 +133,6 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
         <section className="ec-sec" aria-label="钱囊">
           <p className="ft-sec-h">钱囊</p>
           <p className="ec-wallet" data-wallet><b>{wallet ? `${wallet.amount} ${cur}` : "…"}</b><span className="ec-wallet-sub">主币：{cur}（按世界设定认）</span></p>
-          <div className="ec-scale">
-            <span className="ec-scale-k">一界物价 ×{scale.toFixed(2)}</span>
-            {[0.5, 0.75, 1, 1.5, 2].map((v) => (
-              <button key={v} type="button" className={`ec-scale-btn${Math.abs(scale - v) < 0.005 ? " is-on" : ""}`} disabled={!!busy} onClick={() => void postEco({ action: "setScale", scale: v }, "价")}>{v.toFixed(2)}</button>
-            ))}
-            <button type="button" className="ec-scale-btn" disabled={!!busy} onClick={() => void postEco({ action: "setScale", scale: Number((scale * 0.9).toFixed(2)) }, "价")} title="降一成（清苦之地）">便宜些</button>
-            <button type="button" className="ec-scale-btn" disabled={!!busy} onClick={() => void postEco({ action: "setScale", scale: Number((scale * 1.1).toFixed(2)) }, "价")} title="涨一成（黑市横行）">贵些</button>
-          </div>
-          <ul className="ec-anchors">
-            {anchors.map((a) => <li key={a.kind}><span>{a.label}</span><b>{a.price}</b></li>)}
-          </ul>
-            <p className="at-note">锚价是凡品一档的底价：吃食约 30、衣裳约 300、兵刃约 30000，再乘上面的物价系数。市面上随口开的价，也脱不出锚价的 0.3–3 倍。</p>
         </section>
 
         <section className="ec-sec ec-gift" aria-label="赠银">

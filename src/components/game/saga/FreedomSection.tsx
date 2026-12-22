@@ -124,7 +124,7 @@ export function FreedomSection({
     );
   }
 
-  const modeLabel = mode === "god" ? "上帝" : mode === "third" ? "小说" : "沉浸";
+  const modeLabel = mode === "god" ? "上帝镜头" : mode === "third" ? "小说" : "沉浸";
   const where = [scene.time, scene.place].filter(Boolean).join(" · ");
 
   return (
@@ -158,7 +158,7 @@ export function FreedomSection({
 
       {mode === "god" && (
         <p className="px-0.5 font-serif text-[10px] leading-snug text-[var(--nv-text-tertiary)]">
-          你在高处看着这一切。写下什么，它就发生。
+          你在高处看着这一切，镜头随你调度；但谁的得失、生死与成败，仍由他们自己与世间规则决定。
         </p>
       )}
 

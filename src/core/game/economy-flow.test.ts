@@ -267,7 +267,7 @@ describe("v3.49.1 · 引擎 / 提示词 / 界面接线", () => {
     expect(normalizeExplicitLevel("EXPLICIT")).toBe("soft");
   });
 
-  it("面板与路由：钱囊入口、露骨度三档按钮、POST/GET 参数、店铺动作齐全", () => {
+  it("面板与路由：钱囊入口、露骨度三档按钮、钱囊只读（v3.66 左转）、店铺动作齐全", () => {
     const hub = read("components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("MoneyPanel");
     expect(hub).toContain("💰 钱囊");
@@ -282,8 +282,12 @@ describe("v3.49.1 · 引擎 / 提示词 / 界面接线", () => {
     expect(attire).toContain("level: levelRef.current");
     expect(attire).toContain("&level=${levelRef.current}");
     const eco = read("app/api/game/world/economy/route.ts");
-    expect(eco).toContain("applyMoneyChanges");
-    expect(eco).toContain('action === "reset"');
+    expect(eco).not.toContain("applyMoneyChanges");
+    expect(eco).not.toContain('action === "reset"');
+    expect(eco).not.toContain("export async function POST");
+    expect(panel).not.toContain("一界物价");
+    expect(panel).not.toContain("ec-scale");
+    expect(panel).not.toContain("ec-anchors");
     const shopRoute = read("app/api/game/world/shop/route.ts");
     expect(shopRoute).toContain("applyMoneyChanges(econ.wallet, [{ who: \"主角\", delta: -cost");
     expect(shopRoute).toContain("res.refund > 0");

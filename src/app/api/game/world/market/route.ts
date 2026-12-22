@@ -1,7 +1,12 @@
 /**
- * 市道（v3.62.0）· 灵石物价与暗处财富检测的会话接口
- *   GET  /api/game/world/market?sessionId=…
- *   POST { sessionId, action: "start" | "tick", preset?, day?, events?[] }
+ * 坊市街面（v3.66.0 · 左转）
+ *   GET /api/game/world/market?sessionId=…
+ *
+ * 只有一只「看街」的手：GET 返回玩家看得见的东西——摊货的明码实价、招工短笺、街口闲话。
+ * 年景、行情 H、工钱指数、成色系数、市面温度全留在服务端：
+ *   - 未开市：按会话种子在幕后定下年景（autoOpenMarket），不询问玩家；
+ *   - 每次读街：服务端用当前回合当作日子跑一次 tickMarket（满旬按世道事件变 H，财富暴涨则悄悄升温）；
+ *   - 没有 POST：玩家不能选年景、不能改行情、不能按「盘点」按钮、不能递事件进去。
  * 只写 extensions.market；余额仍归 extensions.economy.wallet，互不覆盖。
  */
 import { NextResponse } from "next/server";
@@ -9,14 +14,11 @@ import { prisma } from "@/lib/prisma";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { normalizeEconomy, formatMoney } from "@/core/game/economy";
 import {
-  MARKET_PRESETS, createMarketState, startMarket, tickMarket, normalizeMarketState,
-  buildingNotice, priceLadderRows, monthlyWage, dailyWage, wageIndex, rollItemQuality, WAGE_BASES,
-  OPENING_PURSE, holdingsValueOf, type MarketPreset, type MarketState,
+  autoOpenMarket, tickMarket, normalizeMarketState, holdingsValueOf, marketStreetScene,
+  type MarketState,
 } from "@/core/game/market-ledger";
 
 export const dynamic = "force-dynamic";
-
-type WorldBits = { wallet: number; currency: string; round: number; holdingsValue: number; market: MarketState };
 
 async function loadBits(sessionId: string) {
   const session = await prisma.gameSession.findUnique({
@@ -32,33 +34,15 @@ async function loadBits(sessionId: string) {
   const econ = normalizeEconomy(ext.economy, String((session.saga as any)?.sourceSnapshot || ""));
   const holdingsValue = holdingsValueOf((session.states?.[0] as any)?.items);
   const market = normalizeMarketState(ext.market);
-  return { session, ext, econ, bits: { wallet: econ.wallet.amount, currency: econ.wallet.currency || "灵石", round: session.currentRound || 0, holdingsValue, market } as WorldBits };
-}
-
-function viewOf(bits: WorldBits, notes: string[] = []) {
-  const m = bits.market;
-  const preset = MARKET_PRESETS[m.preset] || MARKET_PRESETS.normal;
-  const warmth = m.level >= 3 ? "滚烫" : m.level === 2 ? "偏热" : m.level === 1 ? "微热" : "平和";
   return {
-    started: m.started,
-    preset: m.preset,
-    presetLabel: preset.label,
-    H: m.H,
-    round: bits.round,
-    wallet: bits.wallet,
-    currency: bits.currency,
-    walletLine: formatMoney(bits.wallet, bits.currency),
-    holdingsValue: bits.holdingsValue,
-    wageIndex: wageIndex(m),
-    warmth,
-    qualityHint: `${rollItemQuality(m, 0.25).toFixed(2)}–${rollItemQuality(m, 0.75).toFixed(2)}`,
-    wages: WAGE_BASES.map((w) => ({ ...w, monthly: monthlyWage(w.monthly, m), daily: dailyWage(w.monthly, m) })),
-    bulletin: notes.length ? notes : m.bulletin,
-    notice: buildingNotice(m.preset),
-    ladder: priceLadderRows(),
-    presets: (Object.keys(MARKET_PRESETS) as MarketPreset[]).map((id) => ({ id, ...MARKET_PRESETS[id] })),
-    openingPurse: OPENING_PURSE,
-    lastTickDay: m.lastTickDay,
+    session, ext, econ,
+    bits: {
+      wallet: econ.wallet.amount,
+      currency: econ.wallet.currency || "灵石",
+      round: session.currentRound || 0,
+      holdingsValue,
+      market,
+    } as { wallet: number; currency: string; round: number; holdingsValue: number; market: MarketState },
   };
 }
 
@@ -67,46 +51,35 @@ export async function GET(req: Request) {
   if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
   const data = await loadBits(sessionId);
   if (!data) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
-  return NextResponse.json({ ok: true, view: viewOf(data.bits) });
-}
+  const { session, bits } = data;
 
-export async function POST(req: Request) {
-  let body: any;
-  try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: "请求格式不对" }, { status: 400 }); }
-  const sessionId = String(body?.sessionId || "").trim();
-  if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
-  const data = await loadBits(sessionId);
-  if (!data) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
-  const { session, ext } = data;
-  const bits = data.bits;
-  const action = String(body?.action || "");
-  let notes: string[] = [];
+  // 幕后：第一次看街时由种子定下年景；此后沿用存档里的，不因请求参数改变。
+  const opened = autoOpenMarket(bits.market, sessionId);
+  let market = opened;
+  let changed = opened !== bits.market;
 
-  if (action === "start") {
-    if (bits.market.started) return NextResponse.json({ ok: false, error: "已经开市——年景一经选定不可更改。", view: viewOf(bits) }, { status: 409 });
-    const preset = (String(body?.preset || "normal") as MarketPreset);
-    if (!(preset in MARKET_PRESETS)) return NextResponse.json({ ok: false, error: "不认识的年景" }, { status: 400 });
-    const next = startMarket(createMarketState(preset), preset);
-    notes = next.bulletin;
-    bits.market = next;
-    const nextExt = mergeExtensions(session.extensions, { market: next });
+  // 幕后：把当前回合当作日子推进市面（每旬起伏 + 财富暴涨时的温度调整）。
+  const ticked = tickMarket(market, {
+    day: bits.round,
+    wallet: bits.wallet,
+    holdingsValue: bits.holdingsValue,
+    events: [],
+  });
+  if (ticked.changed) {
+    market = ticked.state;
+    changed = true;
+  }
+  if (changed) {
+    const nextExt = mergeExtensions(session.extensions, { market });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: true, view: viewOf(bits, notes) });
   }
 
-  if (action === "tick") {
-    if (!bits.market.started) return NextResponse.json({ ok: false, error: "还没开市——先在开场选年景。" }, { status: 409 });
-    const day = Number.isFinite(Number(body?.day)) ? Math.trunc(Number(body.day)) : bits.round;
-    const events = Array.isArray(body?.events) ? body.events.map(String).slice(0, 4) : [];
-    const res = tickMarket(bits.market, { day, wallet: bits.wallet, holdingsValue: bits.holdingsValue, events });
-    notes = res.notes;
-    bits.market = res.state;
-    if (res.changed) {
-      const nextExt = mergeExtensions(session.extensions, { market: res.state });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    }
-    return NextResponse.json({ ok: true, changed: res.changed, view: viewOf(bits, notes) });
-  }
-
-  return NextResponse.json({ ok: false, error: "不认识的动作（start / tick）" }, { status: 400 });
+  // 明面：只给玩家街面可感知的东西，不给任何幕后系数。
+  const view = marketStreetScene(market, {
+    wallet: bits.wallet,
+    currency: bits.currency,
+    walletLine: formatMoney(bits.wallet, bits.currency),
+    day: bits.round,
+  });
+  return NextResponse.json({ ok: true, view });
 }

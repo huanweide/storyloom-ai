@@ -349,7 +349,9 @@ describe("互动抽屉：接线（v3.31.0）", () => {
     expect(prompts).toContain("当成一次尝试来推演，可扩写细节但不得违背意图");
     expect(prompts).not.toContain("作者希望这一轮发生什么");
     expect(prompts).not.toContain("把作者指令的内容在本轮正文落地一次");
-    // 导演编排也必须演过程、不照抄
-    expect(prompts).toContain("但编排原文只是推演建议，不是要照抄的既定事实");
+    // 导演编排（v3.66 左转后叫「上帝镜头」）也只是方向：要演过程，结果不由编排直接决定
+    expect(prompts).toContain("但编排只是方向，**不是已经发生的结果**");
+    expect(prompts).toContain("镜头不等于规则");
+    expect(prompts).not.toContain("是你必须顺着演出的编排");
   });
 });

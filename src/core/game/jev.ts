@@ -25,8 +25,9 @@ export type NarrativeMode = "first" | "third" | "god";
 
 /**
  * 三档模式对"世界限制"的严格度——这是三档真正的区别，不是人称：
- *   god（上帝）：命令即事实。玩家说成，就是成；连"没这个东西"都可以凭空出现。
- *               → 一律不拦（strictness 0）
+ *   god（上帝镜头，v3.66.0 左转）：只是全知群像的镜头，不再豁免规则。
+ *               硬事实照拦（没有的东西不能凭空送出去）——与小说档同一把尺（strictness 1）；
+ *               风险动作照样交给骰子，成败不因「谁拿镜头」而改变。
  *   third（小说）：镜头跟随，偏剧情。硬事实要拦（没有的东西不能送），
  *               但"人不在"这种可以演成"跑空了"的波折，不必挡在门口。
  *               → 只拦硬事实（strictness 1）
@@ -34,8 +35,9 @@ export type NarrativeMode = "first" | "third" | "god";
  *               → 全拦（strictness 2）
  */
 export function modeStrictness(mode?: NarrativeMode): 0 | 1 | 2 {
-  if (mode === "god") return 0;
+  // v3.66.0：god 不再返回 0（0 只留给历史数据/未来可能的真·旁观，不再有玩法入口）。
   if (mode === "third") return 1;
+  if (mode === "god") return 1;
   return 2;
 }
 
@@ -130,7 +132,7 @@ export function verifyIntent(
     knownPlaces?: string[];
   } = {}
 ): Verdict {
-  // 上帝模式不设限：玩家写什么就是什么，连"手里没东西"都能凭空发生
+  // 上帝镜头不设「免费通行」：仍走同一把尺（硬事实要真）。
   const strict = modeStrictness(opts.mode);
   if (strict === 0) return { ok: true };
 
@@ -242,9 +244,8 @@ export function decideAct(
   if (!v.ok) {
     return { choice: "block", confidence: 0.95, code: v.code, reason: v.reason, alternatives: v.alternatives, weight };
   }
-  // 上帝模式不掷骰：编排里的成败由人定，不交给骰子
-  const godMode = modeStrictness(opts.mode) === 0;
-  if (!godMode && opts.allowRoll !== false && weight === "scene" && RISK_WORDS.test(intent.actionText || "")) {
+  // v3.66.0：拿镜头的人也要掷骰——god 不再跳过判定。
+  if (opts.allowRoll !== false && weight === "scene" && RISK_WORDS.test(intent.actionText || "")) {
     return { choice: "roll", confidence: 0.6, weight };
   }
   return { choice: "act", confidence: weight === "light" ? 0.9 : 0.75, weight };

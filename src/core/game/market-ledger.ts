@@ -417,3 +417,108 @@ export function buildMarketBoard(state: MarketState, wallet: number): string {
   if (state.bulletin.length) lines.push(`- 最近市面消息：${state.bulletin.slice(-3).join(" ")}`);
   return lines.join("\n");
 }
+
+// ─────────────────────────────────────────────────────────────
+// v3.66.0 · 左转：市道回到幕后
+// 玩家不选年景、不看行情倍率、不按「盘点」按钮；年景由世界种子在幕后定下，
+// 每旬的起伏与财富暴涨检测由服务端随剧情推进自己跑。玩家只看见街面上的东西：
+// 摊货的明码实价、招工短笺、街口闲话。
+// ─────────────────────────────────────────────────────────────
+
+/** 幕后年景：由世界种子稳定决定，玩家看不见也改不了。 */
+export function hiddenPresetFor(seed: string): MarketPreset {
+  let h = 0;
+  const s = String(seed || "");
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  const r = (h % 100) / 100;
+  if (r < 0.28) return "bountiful";
+  if (r < 0.82) return "normal";
+  return "tight";
+}
+
+/** 幕后代开：未开市就按种子定下年景；已经开市的旧存档原样沿用。 */
+export function autoOpenMarket(state: MarketState, seed: string): MarketState {
+  if (state.started) return state;
+  const preset = hiddenPresetFor(seed);
+  return startMarket(createMarketState(preset), preset);
+}
+
+export type StreetTag = { name: string; unit: string; grade: string; price: number; line: string };
+export type StreetJob = { id: string; title: string; pay: number; line: string; intent: string };
+export type StreetScene = {
+  started: boolean;
+  day: number;
+  wallet: number;
+  currency: string;
+  walletLine: string;
+  tags: StreetTag[];
+  jobs: StreetJob[];
+  gossip: string[];
+};
+
+const STREET_GOODS: Array<{ name: string; category: ItemCategory; grade: Grade; unit: string }> = [
+  { name: "止血草", category: "herb", grade: "mortal", unit: "份" },
+  { name: "灵谷米", category: "herb", grade: "low", unit: "份" },
+  { name: "回春散", category: "pill", grade: "low", unit: "枚" },
+  { name: "聚气丹", category: "pill", grade: "mid", unit: "枚" },
+  { name: "青黛符", category: "talisman", grade: "low", unit: "张" },
+  { name: "桃木剑", category: "weapon", grade: "mortal", unit: "件" },
+  { name: "流云靴", category: "robe", grade: "mortal", unit: "件" },
+  { name: "引气诀玉简", category: "manual", grade: "low", unit: "门" },
+];
+
+/**
+ * 街面玩家视图：只给具体货名、品级、单价和看得见的人话。
+ * 不包含 H / 年景 / 工钱指数 / 成色系数 / 市面温度 / 档位 —— 那些是幕后的事。
+ */
+export function marketStreetScene(
+  state: MarketState,
+  input: { wallet: number; currency: string; walletLine: string; day: number },
+): StreetScene {
+  const H = clampH(state.H);
+  const sellerLine =
+    H <= 0.94 ? "年成好，价松了些。" : H >= 1.07 ? "近来进货不易，就这个数。" : "明码标价，不还价。";
+  const tags: StreetTag[] = STREET_GOODS.map((g) => ({
+    name: g.name,
+    unit: g.unit,
+    grade: gradeLabel(g.grade),
+    price: quoteFor(itemBaseValue(g.category, g.grade, 1), H, "retail"),
+    line: sellerLine,
+  }));
+
+  const halfDay = Math.max(1, Math.round(dailyWage(200, state) / 2));
+  const oneDay = Math.max(1, dailyWage(200, state));
+  const guardDay = Math.max(1, dailyWage(280, state));
+  const jobs: StreetJob[] =
+    state.level >= 3
+      ? []
+      : [
+          { id: "dock", title: "码头卸灵谷 · 半日", pay: halfDay, line: "城南码头缺两个有力气的，卸完当场结钱。", intent: "我去城南码头问问卸灵谷的短工：怎么算钱、找谁领。" },
+          { id: "apothecary", title: "药铺拣药 · 一日", pay: oneDay, line: "回春堂要人把新到的药材分拣上架，管一顿午饭。", intent: "我去回春堂问问拣药的短工，今天还缺不缺人。" },
+          { id: "guard_scribe", title: "卫所抄牌 · 一日", pay: guardDay, line: "巡守卫所要人抄一夜符牌，认字的优先。", intent: "我去巡守卫所问问抄符牌的短工，报酬几何、要抄多久。" },
+        ];
+
+  const talk =
+    H <= 0.94
+      ? ["卖米的阿婆说今年年成好，灵谷压了些价。", "街上人多买了几样，米行伙计笑得合不拢嘴。"]
+      : H >= 1.07
+        ? ["米行门口排起了队，伙计说近日拿货贵。", "巷口有人低声念叨：手头的钱越来越不经花了。"]
+        : ["茶摊上有人说，近来的价跟开春差不多。", "布庄伙计在门口晒太阳：这阵子生意不咸不淡。"];
+  // 告示里的开市注记带年景名与行情倍率（那是幕后账簿的话），不往街口闲话里送；
+  // 只把真正会发生的事（街面忽然热闹起来／世道消息）当闲话讲。
+  const heard = state.bulletin.filter(
+    (n) => !n.includes("开市：") && !n.includes("×") && !n.includes("风平浪静") && !n.includes("涨到顶"),
+  );
+  const gossip = [...talk, ...heard.slice(-2)];
+
+  return {
+    started: state.started,
+    day: Math.max(0, Math.trunc(input.day)),
+    wallet: input.wallet,
+    currency: input.currency,
+    walletLine: input.walletLine,
+    tags,
+    jobs,
+    gossip,
+  };
+}

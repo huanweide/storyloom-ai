@@ -198,15 +198,15 @@ describe("三模式 —— 差别是规则，不是人称", () => {
   const giftNoItem = { actionType: "use_item", actionText: "把玉佩送给陈老伯", target: "陈老伯", targetItem: "玉佩" };
   const talkAbsent = { actionType: "dialogue", actionText: "对李四说：好久不见", target: "李四" };
 
-  it("严格度：上帝 0 / 小说 1 / 沉浸 2（默认）", () => {
-    expect(modeStrictness("god")).toBe(0);
+  it("严格度：上帝镜头=小说=1（不豁免硬事实）/ 沉浸 2（默认）", () => {
+    expect(modeStrictness("god")).toBe(1);
     expect(modeStrictness("third")).toBe(1);
     expect(modeStrictness("first")).toBe(2);
     expect(modeStrictness(undefined)).toBe(2);
   });
 
-  it("上帝：一律不拦（写什么就是什么）", () => {
-    expect(verifyIntent(giftToAbsent, scene, { mode: "god" }).ok).toBe(true);
+  it("上帝镜头：不豁免硬事实（没有的物送不出去），人不在可演成扑空", () => {
+    expect(verifyIntent(giftNoItem, scene, { mode: "god" }).ok).toBe(false);
     expect(verifyIntent(talkAbsent, scene, { mode: "god" }).ok).toBe(true);
   });
 
@@ -220,9 +220,9 @@ describe("三模式 —— 差别是规则，不是人称", () => {
     expect(verifyIntent(talkAbsent, scene, { mode: "third" }).ok).toBe(true);
   });
 
-  it("上帝不掷骰，其余两档照掷", () => {
+  it("三档都要掷骰：拿镜头的人也不豁免", () => {
     const risky = { actionType: "custom", actionText: "我拔刀砍他" };
-    expect(decideAct(risky, scene, { mode: "god" }).choice).toBe("act");
+    expect(decideAct(risky, scene, { mode: "god" }).choice).toBe("roll");
     expect(decideAct(risky, scene, { mode: "first" }).choice).toBe("roll");
   });
 

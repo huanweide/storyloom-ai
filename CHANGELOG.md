@@ -1,5 +1,50 @@
 # 更新日志
 
+## v3.66.0 · 2026-12-22
+
+**上帝镜头不再豁免规则 · 市道回到幕后 · 坊市只留看得见的街面**
+
+斯瑞（m05346）指出：上帝模式只是大范围视角，并不是全能的；市道里加的那只「上帝之手」不该放在玩家手边；文字冒险里的输入、工钱、短工只是设计的一角，应由大模型在正文里自然炸出玩法（输入去打工，正文里就自然出现一段打工的经过、随机事件引出下一步），不能把玩法局限成几个固定按钮。本版先把伸到明面上的手收回，把上帝镜头与市道各自摆正。大模型驱动的打工/随机事件正文玩法是下一步（见交接第 5.3 节）。
+
+### 一、市道回到幕后：玩家再也不能自己开市、改行情、改价钱
+
+- 坊市不再是三张年景卡 +「就这样开市」+「盘点市面」；玩家推门只见街面。
+- 进街时，幕后按会话种子悄悄定下年景（丰岁清平 0.90 / 平世常市 1.00 / 紧市荒年 1.15 之一），此后照旧每旬按世道事件加减行情；财富暴涨仍会触发暗中调节（新货成色、工钱、行情同抬，最多三档）。旧存档已经开过市的原样沿用，不改写。
+- 行情倍率、年景名、工钱指数、成色系数、开市告示、价梯表不再出现在界面上；价签只写一个整数：止血草 2 灵石/份、灵谷米 8 灵石/份、回春散 12 灵石/枚、聚气丹 48 灵石/枚、青黛符 16 灵石/张、桃木剑 50 灵石/件、流云靴 40 灵石/件、引气诀玉简 120 灵石/门。
+- `src/core/game/market-ledger.ts` 新增纯函数：`hiddenPresetFor(seed)`（字符串哈希三选一）、`autoOpenMarket(state, seed)`（已开市原样返回；未开市代为开市，不收 preset 入参）、`marketStreetScene(state, input)`（只输出玩家看得见的街面）。类型 `StreetTag / StreetJob / StreetScene`。
+- 幕后调节从不改玩家余额：`tickMarket` 照旧只写 `ext.market`。`GET /api/game/world/market` 变为只读街面：`autoOpenMarket` → `tickMarket(day=round, events=[])` → `marketStreetScene` → 有变化才 `mergeExtensions(..., { market })`；返回 `view` 只有 `started/day/wallet/currency/walletLine/tags/jobs/gossip`。原 `POST`（action start/tick）已撤。
+
+### 二、坊市面板重写成「街面」三件事
+
+- `src/components/game/saga/MarketPanel.tsx` 整页重写：抬头「坊市 · 街面 / 今日赶集」+「四处看看」，一条钱囊（当前余额、第 N 日）。
+- **摊上今日的价**：八样日常货，各写品名、品级、单位、整数单价与掌柜一句（随行市冷暖换话）：「明码标价，不还价。」；底下写「价签写多少就是多少——掌柜不还价，谁也改不了价。」
+- **街边招工短笺**：码头卸灵谷·半日 4 灵石 / 药铺拣药·一日 7 灵石 / 卫所抄牌·一日 9 灵石（由 `dailyWage` 按日工钱推出，随行市与财势浮动）；每张写明去哪问、找谁、怎么算钱、管不管饭。想接活，对着街口的人问一声就行——每张短笺的隐含来意只放在条目的 `data-intent` 里，不把内心话摆在脸上。市面热到顶时短笺收走。
+- **街口闲话**：两段随行情档位变化的街谈 + 最近真实发生的市面消息（如「街面忽然热闹起来……」）。开市时的告示注记带有年景名与「×倍率」，属于幕后账簿，已过滤，不再漏进闲话。
+- `globals.css`：旧 `.mk-hero/.mk-wallet/.mk-preset/.mk-stats/.mk-table` 等整段撤掉，换成暖纸街面的 `.mk-head/.mk-tags/.mk-tag/.mk-job/.mk-gossip` 等；窄屏价签单列。
+
+### 三、钱囊只读：不再让玩家拨物价
+
+- `MoneyPanel.tsx` 撤掉「一界物价」滑杆、锚价表、「加钱/重置」按钮与相关请求；钱囊里只看余额、联系人名分、赠银·钱的回声。
+- `/api/game/world/economy` 只保留 `GET`：`{ ok, round, wallet, walletLine, me, contacts }`；原 `POST`（setScale / adjust / reset）已撤。
+- 行商街入口、赠银·钱的回声、开行商店铺等原功能未动；玩家余额只由故事内正当买卖、赠银、短工进账等途径变动。
+
+### 四、上帝镜头：同一套规则，同一副骰子
+
+- 说法统一：三档为「沉浸 / 小说 / 镜头」（原上帝模式）；顶部、世界状态、世情页、教程都叫「上帝镜头」「上帝镜头 · 全知」。
+- 上帝镜头=拿镜头的人：全知群像、可调度镜头与情境，但镜头不等于豁免——谁得谁失、谁生谁死仍由规则与骰子裁决；没有 `RESULT` 证据的「得手 / 死亡」不落定；凭空拿出的物、不在场却送出的东西等硬事实照拦；风险动作三档一律掷骰。
+- `src/core/game/attempt.ts`：`resolveAttempt` 去掉 godMode 直接 gained 的分支（第三参仅保留签名兼容）；`src/core/game/jev.ts`：`modeStrictness("god")` 由 0 改 1，`decideAct` 不再为 god 跳过，风险动作照掷，`verifyIntent` 硬事实照拦；`game-engine.ts` 与 `page.tsx` 去掉两处 god 旁路，三档走同一条投骰/尝试律。
+- `game-prompts.ts`：导演契约改为「镜头调度与情境编排」「镜头不等于规则」「没有 RESULT 证据的得手或死亡不落定」；轮锚、例外句、`actorRule / narrativeRule / modeRule` 全改口径；删除「必须顺着演出」「命令即事实」「荒诞没有上限」「不掷骰」「输入即编排必须执行」等句子；`modeRule("god")` 改题「【本档规则 · 上帝镜头（全知群像）】」。`FreedomSection.tsx`、`page.tsx` 的说明文案同步。
+- 通用交互 `verbs` 路由的掷骰改为服务端 `const roll = Math.random();`，请求里夹带的点数不再参与任何计算。
+
+### 五、验证
+
+- `npx tsc --noEmit --incremental false` 0 错误。
+- 全量 vitest：480 passed | 1 skipped（481 files）、6474 passed | 7 skipped（6481 tests），日志 `storyloom-upgrade/vitest-v3660.log`。
+- 新增 `src/core/game/v3660-left-turn.test.ts` 15 条；同步更新 `attempt.test / scene.test / economy.test / economy-flow.test / freedom.test / v3570-economy-ux.test / v3620-market-verbs.test / v3640-inline-fold.test / v3650-market-entry-merge.test / InteractionHub.test.tsx` 的旧断言。
+- 真机（试玩本）：`GET /api/game/world/market` 200，`view` 仅街面八键；`POST` market / economy 均 405；返回文本扫描不含 H/preset/wageIndex/qualityHint/level/warmth/ladder/bulletin 等幕后字段；`GET /api/game/world/economy` 200 返回余额与联系人。证据 `storyloom-upgrade/verify-3660-api.json`。
+- 1440×900 真浏览器：主界面三档为「沉浸 小说 镜头」（镜头选中，标题「上帝镜头 · 全知」）；坊市窗 810 宽、价签 8 张 / 招工短笺 3 张 / 闲话 2 条、无横向溢出、无脚本报错；钱囊窗仍见 464 灵石、行商街、赠银，无物价系数与锚价表。截图 `storyloom-upgrade/ui-gate-selftest/v3660/`（00-saga-main、01-drawer-with-inline-verbs、02-market-street、02b-market-street-bottom、03-money-no-scales）。
+- 试玩本测后已还原至 `v3660-before.json` 快照。
+
 ## v3.65.0 · 2026-12-22
 
 **坊市挪到右侧书口单独一扇窗 · 家事与心事合成「纪事」· 角色卡只添精挑细选的补充**

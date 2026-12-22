@@ -1377,12 +1377,13 @@ useEffect(() => {
       toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
       return false;
     }
-    // 上帝/GM 视角不掷骰：没有"我在冒险"，编排里的成败由 AI 按戏剧性演（也避免上帝给自己作弊）
+    // （历史注释，已作废）旧版上帝视角不掷骰；v3.66.0 左转后改为下面这行：拿镜头也要投骰。
     // 日常推进（选项/观察/休息/空过）不送裁决；其余行动交给裁决官判断「这件事该不该有骰子」，
     // 不再用关键词表决定——「让太监去传话」这种不含打斗词的事件同样可能值得投。
     // declare=作者权声明事实，不可被骰子否定；其余日常推进也不送裁决
     const routine = actionType === "option" || actionType === "observe" || actionType === "rest" || actionType === "pass" || actionType === "declare";
-    if (saga?.narrativeMode !== "god" && saga?.rollMode === "tabletop" && !routine) {
+    // v3.66.0 左转：上帝镜头也要投骰——拿镜头的人不免检定。
+    if (saga?.rollMode === "tabletop" && !routine) {
       pendingActionRef.current = { actionType, actionText, selectedOption, extra };
       setDice({ rolling: true, result: null });
       void doRoll(false);
@@ -2494,7 +2495,7 @@ useEffect(() => {
         body: JSON.stringify({ narrativeMode: mode }),
       });
       if (!res.ok) throw new Error("切换失败");
-      const label = mode === "god" ? "上帝：写什么就成为事实，荒诞无上限" : mode === "third" ? "小说：镜头跟随，不合剧情时转成波折" : "沉浸：受距离与条件约束，成败真算";
+      const label = mode === "god" ? "上帝镜头：全知群像，镜头自由；规则照旧" : mode === "third" ? "小说：镜头跟随，不合剧情时转成波折" : "沉浸：受距离与条件约束，成败真算";
       if (mode === "god") setLeftTab("plot"); // 暗线账本在「情节」页，切过去就能看见
       toastSuccess(label);
       load();
@@ -2952,7 +2953,7 @@ useEffect(() => {
             <p className="truncate text-[11px] leading-tight text-[var(--nv-text-tertiary)]">
               {saga.sourceBookName ? `${saga.projectId ? "前传" : "世界书"}：《${saga.sourceBookName}》 · ` : ""}{saga.chapters.length} 章
               {saga.narrativeMode === "god"
-                ? " · 上帝视角（不扮演任何人）"
+                ? " · 上帝镜头（全知群像）"
                 : saga.ensemble
                   ? ` · 群像多视角${saga.playAsName ? ` · 跟随 ${saga.playAsName}` : ""}`
                   : saga.playAsName
@@ -2972,12 +2973,12 @@ useEffect(() => {
               老本开着群像又停在沉浸档的，小说档亮着（引擎已映射为小说演）。 */}
           <div
             className="zm-seg"
-            title="沉浸（推荐）：以角色身份行动，受距离与条件约束，成败据实结算；小说：第三人称镜头，不合剧情时转为波折而非拒绝；上帝：不扮演任何角色，所述即为事实"
+            title="沉浸（推荐）：以角色身份行动，受距离与条件约束，成败据实结算；小说：第三人称镜头，不合剧情时转为波折而非拒绝；上帝镜头：全知群像、不扮演单一角色，但成败生死仍走规则与骰子"
           >
             {([
               ...(saga.ensemble ? [] : [{ v: "first", label: "沉浸", icon: "user" }] as const),
               { v: "third", label: "小说", icon: "book" },
-              { v: "god", label: "上帝", icon: "eye" },
+              { v: "god", label: "镜头", icon: "eye" },
             ] as const).map((m) => {
               const on = (saga.narrativeMode || "first") === m.v || (saga.ensemble && m.v === "third" && (saga.narrativeMode || "first") === "first");
               return (
@@ -3299,7 +3300,7 @@ useEffect(() => {
                   <div className="mb-3 rounded-xl border border-[var(--nv-creative)]/25 bg-[var(--nv-creative-soft)]/40 p-2">
                     <p className="mb-1 flex items-center gap-1.5 font-medium text-[var(--nv-text-primary)]">
                       <Icon name="eye" size={12} className="text-[var(--nv-creative)]" /> 暗线账本
-                      <span className="rounded-full bg-[var(--nv-creative-soft)] px-1.5 text-[9px] text-[var(--nv-creative)]">上帝可见</span>
+                      <span className="rounded-full bg-[var(--nv-creative-soft)] px-1.5 text-[9px] text-[var(--nv-creative)]">全知镜头可见</span>
                     </p>
                     {saga.secretLedger.length === 0 && (
                       <p className="italic text-[var(--nv-text-muted)]">还没有埋设中的暗线——AI 藏起来的伪装与真相会记在这里</p>
@@ -3438,7 +3439,7 @@ useEffect(() => {
               </div>
               <h1 className="zm-h1">{activeChapter.title}</h1>
               <div className="zm-chead-sub mb-1">
-                {saga.narrativeMode === "god" ? "上帝视角 · 目送" : saga.narrativeMode === "third" ? "小说镜头 · 旁观" : "沉浸扮演 · 在此"}
+                {saga.narrativeMode === "god" ? "上帝镜头 · 全知" : saga.narrativeMode === "third" ? "小说镜头 · 旁观" : "沉浸扮演 · 在此"}
               </div>
               <div className="zm-zhu-rule" />
 
@@ -3451,7 +3452,7 @@ useEffect(() => {
                   <h2 className="mb-2.5 font-serif text-[13px] font-semibold tracking-[0.1em] text-[var(--nv-text-primary)]">当前角色</h2>
                   <p className="text-[13px] leading-relaxed text-[var(--nv-text-secondary)]">
                     {saga.narrativeMode === "god" ? (
-                      <>不扮演任何角色。玩家以导演身份编排，所述即为事实。</>
+                      <>不扮演任何单一角色。你是拿着镜头的人：可以调度镜头与情境；谁成谁败、谁生谁死、东西到没到手，仍按世界规则与骰子算。</>
                     ) : (
                       <>
                         扮演
@@ -3469,7 +3470,7 @@ useEffect(() => {
                     {([
                       { v: "first", label: "沉浸", hint: "受距离与条件约束，成败真算" },
                       { v: "third", label: "小说", hint: "镜头跟随，不合剧情时转成波折" },
-                      { v: "god", label: "上帝", hint: "写什么就成为事实，荒诞无上限" },
+                      { v: "god", label: "上帝镜头", hint: "全知群像、镜头自由；成败生死仍按规则与骰子" },
                     ] as const).map((m) => {
                       const on = (saga.narrativeMode || "first") === m.v;
                       return (
@@ -3490,7 +3491,7 @@ useEffect(() => {
 
                   </div>
                   <p className="mt-2 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
-                    三档不是人称，是规则：同一句话，沉浸要掷骰，上帝直接成为事实。
+                    三种只是镜头与口吻：沉浸、小说、上帝镜头共用同一套规则与骰子——拿镜头的人也不能一句话改成败生死。
                   </p>
                 </section>
 
@@ -3610,7 +3611,7 @@ useEffect(() => {
                       ? "本章已收束 · 正文含 AI 收尾"
                       : status === "idle" && sessionEnded
                         ? "本章已收束（会话已结束）· 这本书还没完"
-                        : saga.narrativeMode === "god" ? "上帝视角 · 目送" : saga.narrativeMode === "third" ? "小说镜头 · 旁观" : "沉浸扮演 · 在此"}
+                      : saga.narrativeMode === "god" ? "上帝镜头 · 全知" : saga.narrativeMode === "third" ? "小说镜头 · 旁观" : "沉浸扮演 · 在此"}
                     {styleApplied.length > 0 && (
                       <span
                         className="ml-2 text-[10px] tracking-[0.12em] text-[var(--nv-text-tertiary)]"
@@ -5241,7 +5242,7 @@ useEffect(() => {
                 <p className="text-xs font-medium text-[var(--nv-text-primary)]">三种叙事视点（顶栏「视角」随时切换）</p>
                 <p className="text-xs"><span className="text-[var(--nv-text-primary)]">第一人称·亲历</span>：你就是你的角色，正文用「你」写；你只知道 TA 能感知到的。</p>
                 <p className="text-xs"><span className="text-[var(--nv-text-primary)]">第三人称·小说</span>：你替角色做决定，正文用名字/他/她写 TA，镜头跟着 TA 走，像读小说，悬念不提前揭。</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">上帝·群像编排</span>：不扮演任何人。你的输入是导演编排（安排谁做什么、镜头切到哪、发生什么），AI 必须照演；快捷条变成「推进时间 / 切镜头 / 制造意外 / 旁人视角 / 多线并行」，左栏还会显示 AI 藏起来的暗线真相。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">上帝镜头·全知群像</span>：不扮演单一角色，你拿的是镜头（切给谁、时间推进到哪、让谁出场、抛一个变故）。快捷条变成「推进时间 / 切镜头 / 制造意外 / 旁人视角 / 多线并行」，左栏还会显示暗线真相；但镜头不等于豁免——生死、得失、成败仍走同一套规则与骰子。</p>
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">
                 <p className="text-xs font-medium text-[var(--nv-text-primary)]">面板速览</p>
