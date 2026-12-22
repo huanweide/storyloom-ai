@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 通用交互（v3.62.0）· 角色卡内置的「对象→动词→后果」
  *   GET  /api/game/world/verbs?sessionId=…&target=青鸾   取该对象的渐进式动词菜单
  *   POST { sessionId, target, verb, itemName?, roll? }   确定性结算并写回 extensions.verbs
@@ -136,7 +136,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     actor: { name: me, power: powerOf(mySheet.realm) || 40 },
     target: targetInfo,
     stage: depth.stage,
-    dark: false,
+    dark: true,
     privateWith: verbState.privateWith ?? null,
     hasGift: giftItems.length > 0,
     attempts: verbState.attempts,
@@ -166,7 +166,7 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
     trustStored: storedTrust, me: data.me, target: data.target, events: eventsNow,
   });
   const nextCtx: VerbContext = {
-    ...data.ctx, stage: depth.stage, dark: false, privateWith: verbState.privateWith ?? null, attempts: verbState.attempts,
+    ...data.ctx, stage: depth.stage, dark: true, privateWith: verbState.privateWith ?? null, attempts: verbState.attempts,
     target: { ...data.ctx.target, trust: trustNow, alone: verbState.privateWith === data.target },
   };
   return {

@@ -135,12 +135,9 @@ export function InteractionHub({
   const [attireOpen, setAttireOpen] = useState(false);
   // v3.49.0：钱囊 · 行商店铺浮层
   const [moneyOpen, setMoneyOpen] = useState(false);
-  // v3.62.0：市道 × 通用交互（渐进式动词）
-  const [marketOpen, setMarketOpen] = useState(false);
   useEffect(() => { setDetailOpen(false); }, [activeName]);
   useEffect(() => { setAttireOpen(false); }, [activeName]);
   useEffect(() => { setMoneyOpen(false); }, [activeName]);
-  useEffect(() => { setMarketOpen(false); }, [activeName]);
   const [genderBusy, setGenderBusy] = useState(false);
   const [genderErr, setGenderErr] = useState("");
 
@@ -454,7 +451,7 @@ export function InteractionHub({
         <div className="min-w-0">
           <p className="ih-title">互 动</p>
           <p className="ih-sub">
-            {activeName ? "点身体 · 写提示词 · 用物品 → 一起推演" : "选一个人，点角色卡进互动页（你自己在最上面）"}
+            {activeName ? "点身体 · 写一句话 · 用物品 → 一起往下演" : "选一个人，点角色卡进互动页（你自己在最上面）"}
           </p>
         </div>
         <div className="ih-head-tools">
@@ -576,15 +573,16 @@ export function InteractionHub({
               >
                 💰 钱囊
               </button>
-              <button
-                type="button"
-                className="ih-detail-btn mv-open-btn"
-                onClick={() => setMarketOpen(true)}
-                title="市道与通用交互：开市年景、今日行情与工钱、对这个人可以尝试的动词（渐进式）"
-              >
-                🏮 市道
-              </button>
             </div>
+
+            {/* v3.64.0：来往就贴在角色卡旁（内嵌抽屉，不再另开大浮层）；分类收着，点开才展开 */}
+            {!isSelf && (
+              <MarketVerbPanel
+                sessionId={sessionId}
+                targetName={activeName}
+                onIntent={(text) => onAct(text)}
+              />
+            )}
 
             {/* 面对面 · 说话（v3.32.0）：互动本身是面对面——右边说的话与身体互动一样，推演全部演在正文；远程才用「传音」 */}
             {!isSelf && (
@@ -747,7 +745,7 @@ export function InteractionHub({
                     <p>{adjustedHint}</p>
                     <div className="bm-actions">
                       <button type="button" className="bm-go bm-go-ghost" onClick={() => setCustomText(adjustedHint || "")}>
-                        用这一句当提示词
+                        就这么说
                       </button>
                       <button type="button" className="bm-link" onClick={() => { setZone(null); setCustomId(null); }}>
                         取消选中
@@ -755,7 +753,7 @@ export function InteractionHub({
                     </div>
                   </div>
                 ) : (
-                  <p className="ih-note">点模特身上任意一块、一个光点，或点上面的部位名——先选个落点；也可以直接在下面写提示词。</p>
+                  <p className="ih-note">点模特身上任意一块、一个光点，或点上面的部位名——先选个落点；也可以直接在下面写一句。</p>
                 )}
 
                 {/* 自定义部位编辑器 */}
@@ -804,14 +802,14 @@ export function InteractionHub({
                 {/* 提示词 + 物品 + 推演 */}
                 <div className="ih-composer">
                   <label className="ih-field">
-                    <span className="bm-label">输入提示词（短句也行——会按你的意思扩写，但不会改掉你的意图）</span>
+                    <span className="bm-label">想做些什么（写一句短句也行）</span>
                     <textarea
                       aria-label="输入提示词"
                       rows={2}
                       maxLength={400}
                       value={customText}
                       onChange={(e) => setCustomText(e.target.value)}
-                      placeholder={isSelf ? "例如：手指顺着大腿内侧滑进去…" : "例如：塞入小穴 / 吻住她的唇…"}
+                      placeholder="说一句，或写下此刻想做的事…"
                     />
                   </label>
                   {gender === "male" && /小穴|阴道|蜜穴|花穴|阴户|骚穴|嫩穴|淫穴|阴唇|花唇|阴蒂/.test(customText) && (
@@ -848,7 +846,8 @@ export function InteractionHub({
                       ))}
                     </div>
                   )}
-                  <div className="ih-preview">
+                  {/* v3.64.0：内心里的推演稿不给人看——保留节点只为旧测试取文本，界面上隐藏 */}
+                  <div className="ih-preview" hidden aria-hidden="true">
                     <div className="bm-label">将交给推演的一段话（只是意图，不是既定事实）</div>
                     <p className="ih-preview-text">{intent || "（先点一个部位，或写一句提示词，或选一件物品，才能推演）"}</p>
                   </div>
@@ -887,10 +886,6 @@ export function InteractionHub({
         {moneyOpen && sessionId && (
           <MoneyPanel sessionId={sessionId} meName={selfName} onClose={() => setMoneyOpen(false)} />
         )}
-        {marketOpen && sessionId && activeName && (
-          <MarketVerbPanel sessionId={sessionId} targetName={activeName} onClose={() => setMarketOpen(false)} onIntent={(text) => onAct(text)} />
-        )}
-
       </aside>
   );
 }

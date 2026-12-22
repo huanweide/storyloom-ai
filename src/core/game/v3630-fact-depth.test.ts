@@ -144,21 +144,22 @@ describe("v3.63.0 · 常驻菜单不再摆出极端项", () => {
 });
 
 describe("v3.63.0 · 路由接线（读事实、写旧账）", () => {
-  it("verbs 路由：resolveTies + depthFromFacts + trustBaseFromFacts + dark:false；事件写进 npcEvents", () => {
+  it("verbs 路由：resolveTies + depthFromFacts + trustBaseFromFacts + dark:true（恶意分类由界面收着）；事件写进 npcEvents", () => {
     const s = read("src/app/api/game/world/verbs/route.ts");
     expect(s).toContain("resolveTies(");
     expect(s).toContain("depthFromFacts(");
     expect(s).toContain("trustBaseFromFacts(");
-    expect(s).toContain("dark: false");
+    expect(s).toContain("dark: true");
     expect(s).toContain("verbEventFor(");
     expect(s).toContain("appendEvent(");
     expect(s).toContain("patches.npcEvents = nextEvents");
     expect(s).toContain("buildVerbMenu(nextCtx)");
   });
-  it("面板显示事实理由与关系口径（不再只报点击次数）", () => {
+  it("面板把事实理由收进内里：界面上不写「为什么是这一档」，关系只作短标签", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    expect(s).toContain("stageWhy");
-    expect(s).toContain("packet.target.relation || packet.relationLabel");
-    expect(s).toContain("为什么是这一档");
+    expect(s).toContain("packet?.target?.relation || packet?.relationLabel");
+    expect(s).not.toContain("为什么是这一档");
+    expect(s).not.toContain("stageWhy.join");
+    expect(s).not.toContain("packet.recentFacts.join");
   });
 });
