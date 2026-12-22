@@ -401,10 +401,11 @@ describe("v3.62.0 · v3.62 接线与存档往返", () => {
     expect(s).toContain("prisma.gameState.update");
   });
 
-  it("互动面板：内嵌在角色卡旁（不传送、不再盖住半屏）、开市选年景与结果卡都在", () => {
+  it("互动面板：内嵌在角色卡旁（不传送、不再盖住半屏）；开市已拆去右侧书口的独立坊市入口，结果卡仍在", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(s).not.toContain("createPortal(");
-    expect(s).toContain("就这样开市");
+    expect(s).not.toContain("就这样开市");
+    expect(read("src/components/game/saga/MarketPanel.tsx")).toContain("就这样开市");
     expect(s).toContain("mv-panel");
     expect(s).toContain("mv-inline");
     expect(s).toContain("顺着这一步往下");

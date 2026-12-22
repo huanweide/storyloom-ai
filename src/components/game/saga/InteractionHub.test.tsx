@@ -319,10 +319,10 @@ describe("互动抽屉：接线（v3.31.0）", () => {
 
   it("v3.31.1 复盘：互动抽屉与其它大抽屉互斥（别的抽屉后开，互动自动收起；点互动会把别的都关了）", () => {
     expect(page).toContain(
-      "if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen) setShowSocial(false);"
+      "if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen) setShowSocial(false);"
     );
     expect(page).toContain(
-      "setShowVoice(false); setFamilyOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true);"
+      "setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true);"
     );
   });
 

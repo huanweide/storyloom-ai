@@ -20,6 +20,7 @@ import { FreedomSection } from "@/components/game/saga/FreedomSection";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
+import { MarketPanel } from "@/components/game/saga/MarketPanel";
 import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
 // v3.43.0：每章目标字数——默认 6000，出发前可自定义（1500–30000）
@@ -639,7 +640,10 @@ function SagaDetailInner() {
   const [worldOpen, setWorldOpen] = useState(false);
   /** 家庭/孕育/子嗣：从「自」或「互动」进入，复用同一面板。 */
   const [familyOpen, setFamilyOpen] = useState(false);
-  const [playbookOpen, setPlaybookOpen] = useState(false);
+  /** 纪事合并面板里当前看哪一页：家事（血脉/姻缘/人情/儿女教养）或心事（心愿/因果账/幕后台/势力/闭关）。 */
+  const [chronicleTab, setChronicleTab] = useState<"family" | "heart">("family");
+  /** 坊市：右侧书口独立入口，只此一处；不再藏在互动抽屉或角色卡里。 */
+  const [marketOpen, setMarketOpen] = useState(false);
   /** 出生提醒：只提示，不自动跳章、不自动推进时间；刷新后仍可在家室账找到待起名孩子。 */
   const [newbornNotice, setNewbornNotice] = useState<FamilyChild[]>([]);
   /** 从抽屉的板块速览点进来时带的路由（点「地理」就直接落在那一栏） */
@@ -673,8 +677,8 @@ function SagaDetailInner() {
    */
   useEffect(() => {
     if (!showSocial) return;
-    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen) setShowSocial(false);
-  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen]);
+    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen) setShowSocial(false);
+  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen, marketOpen]);
   /**
    * 攻防文风（2026-12-11）：四条通道的笔法。
    * styleApplied 是引擎**真的拼进提示词**的那几段（SSE 回报），用来做监测显示——
@@ -966,12 +970,12 @@ useEffect(() => {
     };
   }, [activeBattle]);
   useEffect(() => {
-    const anyModal = showChat || showSocial || familyOpen;
+    const anyModal = showChat || showSocial || familyOpen || marketOpen;
     if (anyModal && !prevModalOpenRef.current) {
       gameAudio.playSfx("modal");
     }
     prevModalOpenRef.current = anyModal;
-  }, [showChat, showSocial, familyOpen]);
+  }, [showChat, showSocial, familyOpen, marketOpen]);
 
   /**
    * 视觉验收用：?demo=dice 直接摆一张落定的检定卡。
@@ -1439,7 +1443,7 @@ useEffect(() => {
   // 一切确认都走同一个 act("option", …)——掷骰 / 占位锁 / 战斗闸门 / 选项映射都还在。
   const optionOverlayOpen =
     showLeftDrawer || showRightDrawer || showPushDrawer || showChat || showSocial || showVoice || showStyle ||
-    showIndex || showReading || showImport || showNewChapter || showRollTrace || familyOpen || storyOpen ||
+    showIndex || showReading || showImport || showNewChapter || showRollTrace || familyOpen || marketOpen || storyOpen ||
     worldOpen || showQuickBar || showTutorial || assistantOpen || itemDetail != null;
   const actRef = useRef(act);
   useEffect(() => {
@@ -4394,25 +4398,27 @@ useEffect(() => {
           </div>
           <div className="zm-edge-track"><i style={{ height: `${Math.max(3, Math.min(100, plotProgress))}%` }} /></div>
           <div className="zm-edge-pg">{cnNum(Math.max(1, round))}</div>
-          <div className="zm-edge-group zm-edge-group-private" aria-label="家事与墨灵">
+          <div className="zm-edge-group zm-edge-group-private" aria-label="坊市、纪事与墨灵">
             <button
               type="button"
-              className={`zm-edge-btn zm-edge-btn-family${familyOpen ? " on" : ""}`}
-              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(true); }}
-              title="家事 · 血脉、姻缘、人情、儿女教养与孕育设置"
-              aria-label="打开家事面板"
-            ><small>家事</small></button>
+              className={`zm-edge-btn zm-edge-btn-market${marketOpen ? " on" : ""}`}
+              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setMarketOpen(true); }}
+              title="坊市 · 开市年景、今日行情、工钱与价梯（独立入口）"
+              aria-label="打开坊市面板"
+              aria-expanded={marketOpen}
+            ><small>坊市</small></button>
             <button
               type="button"
-              className={`zm-edge-btn zm-edge-btn-playbook${playbookOpen ? " on" : ""}`}
-              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setPlaybookOpen(true); }}
-              title="心事 · 心愿板、因果账、暗中图谋与气运、闭关"
-              aria-label="打开心事面板"
-            ><small>心事</small></button>
+              className={`zm-edge-btn zm-edge-btn-chronicle${familyOpen ? " on" : ""}`}
+              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setMarketOpen(false); setChronicleTab("family"); setFamilyOpen(true); }}
+              title="纪事 · 家事与心事：血脉、姻缘、人情、儿女教养；心愿、因果账、幕后台、势力、闭关"
+              aria-label="打开纪事面板"
+              aria-expanded={familyOpen}
+            ><small>纪事</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-spirit${assistantOpen ? " on" : ""}`}
-              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setFamilyOpen(false); setAssistantOpen((v) => !v); }}
+              onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setMarketOpen(false); setFamilyOpen(false); setAssistantOpen((v) => !v); }}
               title="墨灵 · 再点一次关闭"
               aria-label="打开或关闭墨灵"
               aria-expanded={assistantOpen}
@@ -4422,7 +4428,7 @@ useEffect(() => {
           <button
             className="zm-edge-btn zm-edge-btn-chat"
             style={{ position: "relative" }}
-            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setChatWith(undefined); setShowChat(true); }}
+            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setMarketOpen(false); setChatWith(undefined); setShowChat(true); }}
             title="传音：相识即可传音——回不回、理不理，由对方自己定。"
           >
             <small>传音</small>            {chatBadge > 0 && (
@@ -4440,26 +4446,26 @@ useEffect(() => {
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-voice"
-            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setShowVoice(true); }}
+            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setMarketOpen(false); setShowVoice(true); }}
             title="语气 · 提示词中心：给所有对话与正文定调子（默认＝本世界的规则+那个人的人设）。改完全站生效。"
           >
             <small>语气</small>
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-social"
-            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowVoice(false); setFamilyOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false); }}
+            onClick={() => { setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false); }}
             title="互动：递帖、切磋、结盟、赠礼。NPC 依自身动机行动，并非原地等待指令。"
           >
             <small>互动</small>
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-world"
-            onClick={() => { setShowRightDrawer(false); setShowPushDrawer((v) => !v); }}
+            onClick={() => { setShowRightDrawer(false); setMarketOpen(false); setShowPushDrawer((v) => !v); }}
             title="世情：NPC 自行推进、势力消长、大事件。可看可不看，不打扰扮演。"
           ><small>世情</small></button>
           <button
             className="zm-edge-btn zm-edge-btn-menu"
-            onClick={() => { setShowPushDrawer(false); setShowRightDrawer(true); }}
+            onClick={() => { setShowPushDrawer(false); setMarketOpen(false); setShowRightDrawer(true); }}
             title="背包 · 世界设定 · 地图 · 正文：这一局攒下的东西都在这里。"
           ><small>行装</small></button>
         </aside>
@@ -5010,7 +5016,7 @@ useEffect(() => {
         sagaId={sagaId}
         initialWith={socialWith}
         onAct={(t) => { void act("custom", t); }}
-        onOpenFamily={() => { setShowSocial(false); setFamilyOpen(true); }}
+        onOpenFamily={() => { setShowSocial(false); setChronicleTab("family"); setFamilyOpen(true); }}
         onOpenChat={(who) => { setShowSocial(false); setChatWith(who); setShowChat(true); }}
         onClose={() => { setShowSocial(false); setSocialWith(undefined); }}
       />
@@ -5130,40 +5136,48 @@ useEffect(() => {
         ))}
         <div className="mt-5 flex justify-end gap-2">
           <button className="btn-ghost px-4 py-2 text-xs" onClick={() => setNewbornNotice([])}>稍后</button>
-          <button className="btn-primary px-4 py-2 text-xs" onClick={() => { setNewbornNotice([]); setFamilyOpen(true); }}>去取名</button>
+          <button className="btn-primary px-4 py-2 text-xs" onClick={() => { setNewbornNotice([]); setChronicleTab("family"); setFamilyOpen(true); }}>去取名</button>
         </div>
       </Modal>
 
-      <Modal open={familyOpen} onClose={() => setFamilyOpen(false)} bare labelledBy="family-modal-title" panelClassName="nv-wb nv-family-modal w-full max-w-[900px] h-[88vh] flex flex-col overflow-hidden">
+      <Modal open={familyOpen} onClose={() => setFamilyOpen(false)} bare labelledBy="chronicle-modal-title" panelClassName="nv-wb nv-family-modal nv-chronicle-modal w-full max-w-[900px] h-[88vh] flex flex-col overflow-hidden">
         <div className="nv-wb-head shrink-0">
-          <h2 id="family-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 家事</h2>
+          <h2 id="chronicle-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 纪事</h2>
+          <div className="ch-tabs" role="tablist" aria-label="纪事分类">
+            <button type="button" role="tab" aria-selected={chronicleTab === "family"} className={`ch-tab${chronicleTab === "family" ? " is-on" : ""}`} onClick={() => setChronicleTab("family")}>家事</button>
+            <button type="button" role="tab" aria-selected={chronicleTab === "heart"} className={`ch-tab${chronicleTab === "heart" ? " is-on" : ""}`} onClick={() => setChronicleTab("heart")}>心事</button>
+          </div>
           <button className="nv-wb-x" onClick={() => setFamilyOpen(false)} aria-label="关闭" title="关闭"><Icon name="x" size={15} /></button>
         </div>
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <FamilyPanel
-            sagaId={sagaId}
-            wide
-            disabled={status !== "playing"}
-            onChanged={() => void load()}
-            onOpenCharacter={(name) => { setFamilyOpen(false); openSomeone(name); }}
-            onOpenChat={(name) => { setFamilyOpen(false); setChatWith(name); setShowChat(true); }}
-            onOpenSocial={(name) => { setFamilyOpen(false); setSocialWith(name || undefined); setShowSocial(true); setShowSocialLegacy(false); }}
-            onAct={(text) => { setFamilyOpen(false); return act("custom", text); }}
-          />
+          {chronicleTab === "family" ? (
+            <FamilyPanel
+              sagaId={sagaId}
+              wide
+              disabled={status !== "playing"}
+              onChanged={() => void load()}
+              onOpenCharacter={(name) => { setFamilyOpen(false); openSomeone(name); }}
+              onOpenChat={(name) => { setFamilyOpen(false); setChatWith(name); setShowChat(true); }}
+              onOpenSocial={(name) => { setFamilyOpen(false); setSocialWith(name || undefined); setShowSocial(true); setShowSocialLegacy(false); }}
+              onAct={(text) => { setFamilyOpen(false); return act("custom", text); }}
+            />
+          ) : (
+            <PlaybookPanel
+              sessionId={sessionId}
+              disabled={status !== "playing"}
+              onChanged={() => void load()}
+            />
+          )}
         </div>
       </Modal>
 
-      <Modal open={playbookOpen} onClose={() => setPlaybookOpen(false)} bare labelledBy="playbook-modal-title" panelClassName="nv-wb w-full max-w-[780px] h-[86vh] flex flex-col overflow-hidden">
+      <Modal open={marketOpen} onClose={() => setMarketOpen(false)} bare labelledBy="market-modal-title" panelClassName="nv-wb nv-market-modal w-full max-w-[860px] max-h-[88vh] flex flex-col overflow-hidden">
         <div className="nv-wb-head shrink-0">
-          <h2 id="playbook-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 心事 · 后台</h2>
-          <button className="nv-wb-x" onClick={() => setPlaybookOpen(false)} aria-label="关闭" title="关闭"><Icon name="x" size={15} /></button>
+          <h2 id="market-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 坊市</h2>
+          <button className="nv-wb-x" onClick={() => setMarketOpen(false)} aria-label="关闭坊市" title="关闭"><Icon name="x" size={15} /></button>
         </div>
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <PlaybookPanel
-            sessionId={sessionId}
-            disabled={status !== "playing"}
-            onChanged={() => void load()}
-          />
+          <MarketPanel sessionId={sessionId} onChanged={() => void load()} />
         </div>
       </Modal>
 
@@ -5265,7 +5279,7 @@ useEffect(() => {
         sagaId={sagaId}
         sessionId={sessionId}
         refreshKey={turns.length}
-        hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || showSocialLegacy}
+        hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || showSocialLegacy}
         onOpenChat={(name) => {
           setShowRightDrawer(false);
           setShowPushDrawer(false);

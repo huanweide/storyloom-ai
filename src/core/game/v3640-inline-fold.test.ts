@@ -15,7 +15,7 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     expect(hub.indexOf("<MarketVerbPanel")).toBeLessThan(hub.indexOf("onSpeak={(intent)"));
   });
 
-  it("顶层分类固定都在：交流 / 来往（行动）/ 恶意（极端）+ 离开；默认展开交流，其余收起", () => {
+  it("顶层分类固定都在：交流 / 来往（行动）/ 恶意（极端）；默认展开交流，其余收起", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(s).toContain('const CAT_ORDER = ["交流", "行动", "极端"] as const');
     expect(s).toContain('"行动": "来往"');
@@ -38,7 +38,8 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(s).toContain("const activeVerbs = openCat ? verbsFor(openCat) : [];");
     expect(s).toContain("{activeVerbs.map((v) => {");
-    expect(s).toContain('const hasGiftInOpen = openCat === "行动"');
+    expect(s).not.toContain("hasGiftInOpen");
+    expect(s).toContain("INLINE_VERBS");
   });
 
   it("不向玩家露出内心推演：不显示为什么是这一档、记忆列表、档位与数值、提示词原文", () => {
@@ -50,13 +51,17 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     expect(s).not.toContain("outcome.intent as string}>\n");
   });
 
-  it("市道摘要收在「坊市」按钮里，默认只露一行；展开才是开市、行情、工钱与价梯", () => {
+  it("v3.65：坊市不再出现在角色卡来往条里——它是右侧书口的独立入口", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    expect(s).toContain("useState(false)");
-    expect(s).toContain("{showMarket && (");
-    expect(s).toContain('aria-expanded={showMarket}');
-    expect(s).toContain("就这样开市");
-    expect(s).toContain("<summary>工钱与价梯</summary>");
+    for (const gone of ["/api/game/world/market", "mvi-marketbtn", "就这样开市", "showMarket", "presetPick"]) expect(s).not.toContain(gone);
+    const market = read("src/components/game/saga/MarketPanel.tsx");
+    expect(market).toContain("/api/game/world/market");
+    expect(market).toContain("就这样开市");
+    expect(market).toContain("各行事工钱");
+    expect(market).toContain("万物价梯");
+    const page = read("src/app/gamesaga/[sagaId]/page.tsx");
+    expect(page).toContain("<MarketPanel");
+    expect(page).toContain('aria-label="打开坊市面板"');
   });
 
   it("路由放开极端组，让界面按分类收着而不是从数据里抹掉", () => {
