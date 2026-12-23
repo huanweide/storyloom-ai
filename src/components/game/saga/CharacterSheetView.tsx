@@ -63,6 +63,7 @@ export interface SheetLike {
   role?: string;
   title?: string;
   age?: string;
+  gender?: string;
   faction?: string;
   realm?: string;
   appearance?: string;
@@ -328,8 +329,9 @@ export function CharacterSheetView({
       {tab === "attr" && (
         <>
           <Frame title="名牒">
-            {sheet.faction || sheet.realm || sheet.role || sheet.title || sheet.age ? (
+            {sheet.gender || sheet.faction || sheet.realm || sheet.role || sheet.title || sheet.age ? (
               <>
+                <Row k="性别" v={sheet.gender || "待确认"} />
                 <Row k="势力" v={sheet.faction} />
                 <Row
                   k="境界"

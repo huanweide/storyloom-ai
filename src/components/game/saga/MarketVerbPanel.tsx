@@ -4,21 +4,27 @@
  * - 贴着角色卡内嵌，宽度随抽屉；顶层只露 交流 / 来往 / 恶意 三枚，点哪类才展开哪类。
  * - 点一个动词：服务端当场结算成败与代价，并请模型以「她」的身份回一句台词 + 动作，结果显示在下方；
  *   不用先看内部稿，也不用等一整轮正文。
- * - 「赠送」就是赠礼：可挑行囊里的一件东西、垫些灵石，或两样一起，还能附一句人话；她收下才扣，推回来分文不取。
+ * - v3.70.0（斯瑞改版）：赠送已全部合并成「赠送」交互行为，放进「当面互动」的交互按钮里与其他交互并行；
+ *   这里不再另设赠送入口（后端通用 verbs 的 gift 仍保留给接口与账本测试）。
  * - 不向玩家展示档位、理由、数值、记忆列表或任何内部稿。
  */
 import { useCallback, useEffect, useState } from "react";
+import { RoleCardIndex, sheetToRoleCard, type RoleCardData, type RoleCardSheet } from "./RoleCard";
 
 type Props = {
   sessionId: string;
   targetName: string;
+  sagaId?: string;
+  /** 当前角色卡档案（由互动抽屉载入）；索引打开外部角色卡，档案暂时缺失时作兜底 */
+  sheet?: RoleCardSheet;
   onIntent?: (text: string) => void;
 };
 
 type VerbOpt = { id: string; label: string; group: string; enabled: boolean; reason?: string; fresh?: boolean; hint: string };
 type Reaction = { npcSay?: string; npcBody?: string; say?: string; body?: string; mood?: string; accepted?: boolean };
 type Packet = {
-  ok: boolean; error?: string; me: string; relationLabel?: string; target: { id: string; name: string; relation?: string };
+  ok: boolean; error?: string; me: string; relationLabel?: string; stageName?: string;
+  target: { id: string; name: string; relation?: string; power?: number; trust?: number; money?: number; tell?: string; present?: boolean };
   giftItems?: string[];
   wallet?: { currency: string; amount: number };
   menu: { groups: Array<{ name: string; verbs: VerbOpt[] }>; greyCount: number };
@@ -42,7 +48,7 @@ const FALLBACK_EXTREME: VerbOpt[] = [
   { id: "crossline", label: "侵犯", group: "极端", enabled: false, reason: "时机未到", hint: "" },
 ];
 
-export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
+export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent }: Props) {
   const [packet, setPacket] = useState<Packet | null>(null);
   const [err, setErr] = useState("");
   const [actErr, setActErr] = useState("");
@@ -50,8 +56,6 @@ export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
   const [openCat, setOpenCat] = useState<string>("交流");
   const [picked, setPicked] = useState<VerbOpt | null>(null);
   const [words, setWords] = useState("");
-  const [itemName, setItemName] = useState("");
-  const [money, setMoney] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -61,13 +65,14 @@ export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
   }, [sessionId, targetName]);
 
   useEffect(() => {
-    setPacket(null); setOpenCat("交流"); setErr(""); setActErr(""); setPicked(null); setWords(""); setItemName(""); setMoney("");
+    setPacket(null); setOpenCat("交流"); setErr(""); setActErr(""); setPicked(null); setWords("");
     void load();
   }, [load]);
 
   const verbsFor = useCallback((name: string): VerbOpt[] => {
     const g = packet?.ok ? packet.menu.groups.find((x) => x.name === name) : undefined;
-    if (g) return g.verbs.filter((v) => (INLINE_VERBS as readonly string[]).includes(v.id));
+    // 赠送不在这里出现：它只作为「当面互动」交互按钮行里的「赠送」一枚，与说话/切磋/杀死/交易并行
+    if (g) return g.verbs.filter((v) => v.id !== "gift" && (INLINE_VERBS as readonly string[]).includes(v.id));
     return name === "极端" ? FALLBACK_EXTREME : [];
   }, [packet]);
 
@@ -77,13 +82,9 @@ export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
     try {
       const payload: Record<string, unknown> = { sessionId, target: targetName, verb: v.id };
       if (withWords && words.trim()) payload.words = words.trim();
-      if (v.id === "gift") {
-        if (itemName) payload.itemName = itemName;
-        if (money && Number(money) > 0) payload.money = Number(money);
-      }
       const r = await fetch("/api/game/world/verbs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then((x) => x.json());
       if (r?.ok) {
-        setPacket(r); setErr(""); setPicked(null); setWords(""); setMoney(""); setItemName("");
+        setPacket(r); setErr(""); setPicked(null); setWords("");
       } else setActErr(String(r?.error || "这一步没走通"));
     } catch { setActErr("这一步没走通——再试一次"); } finally { setBusy(""); }
   };
@@ -92,7 +93,7 @@ export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
     if (!v.enabled || busy) return;
     setActErr("");
     if (v.id === "look") { void submit(v, false); return; }
-    setPicked(v); setWords(""); setItemName(""); setMoney("");
+    setPicked(v); setWords("");
   };
 
   const outcome = packet?.outcome;
@@ -101,16 +102,19 @@ export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
   const body = rx?.npcBody || rx?.body || "";
   const relation = packet?.target?.relation || packet?.relationLabel || "";
   const activeVerbs = openCat ? verbsFor(openCat) : [];
-  const giftItems = packet?.giftItems || [];
-  const wallet = packet?.wallet || { currency: "灵石", amount: 0 };
-  const moneyNum = Number(money) || 0;
-  const giftReady = !!itemName || (moneyNum > 0 && moneyNum <= wallet.amount);
+  const roleCard: RoleCardData = sheetToRoleCard(targetName, sheet || null, {
+    name: targetName,
+    relation: relation || undefined,
+    power: packet?.target?.power,
+    trust: packet?.target?.trust,
+  });
+  if (!roleCard.personality && packet?.target?.tell) roleCard.personality = packet.target.tell;
 
   return (
     <section className="mv-panel mv-inline mvi" aria-label={`与${targetName}来往的补充方式`}>
       <div className="mvi-top">
         <div className="mvi-who">
-          <b>{targetName}</b>
+          <RoleCardIndex card={roleCard} sagaId={sagaId} fallbackSheet={sheet || null} size={30} showSub={false} />
           {relation && relation !== "未识" && <span className="mvi-rel">{relation}</span>}
         </div>
         <span className="mvi-addon">点一下，她当场回应</span>
@@ -158,58 +162,7 @@ export function MarketVerbPanel({ sessionId, targetName, onIntent }: Props) {
                 })}
               </div>
 
-              {picked && picked.id === "gift" && (
-                <div className="mvi-act" aria-label={`赠送${targetName}`}>
-                  <p className="mvi-acttitle">挑一样递给{targetName}</p>
-                  {giftItems.length > 0 ? (
-                    <div className="mvi-picks" role="group" aria-label="从行囊里挑一样">
-                      {giftItems.map((name) => (
-                        <button
-                          key={name}
-                          type="button"
-                          className={`mvi-pick${itemName === name ? " is-on" : ""}`}
-                          aria-pressed={itemName === name}
-                          onClick={() => setItemName((cur) => (cur === name ? "" : name))}
-                        >
-                          {name}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="mvi-actnote">行囊里没有可送的物件，添些灵石也行。</p>
-                  )}
-                  <div className="mvi-moneyrow">
-                    <label className="mvi-lab" htmlFor="mvi-gift-money">或添些灵石</label>
-                    <input
-                      id="mvi-gift-money"
-                      className="mvi-input mvi-money"
-                      aria-label="添些灵石"
-                      placeholder={`钱囊 ${wallet.amount}`}
-                      inputMode="numeric"
-                      value={money}
-                      onChange={(e) => setMoney(e.target.value.replace(/[^\d]/g, "").slice(0, 7))}
-                    />
-                    <span className="mvi-coin">{wallet.currency}</span>
-                    {moneyNum > wallet.amount && <small className="mvi-warn" role="alert">钱囊里没有这么多。</small>}
-                  </div>
-                  <textarea
-                    className="mvi-input mvi-words"
-                    aria-label="赠送时说的话"
-                    placeholder="递过去时想说点什么（可以不写）"
-                    value={words}
-                    maxLength={200}
-                    onChange={(e) => setWords(e.target.value)}
-                  />
-                  <div className="mvi-actions">
-                    <button type="button" className="mvi-send" disabled={!!busy || !giftReady} onClick={() => void submit(picked, true)}>
-                      {busy === "gift" ? "递过去中……" : "递过去"}
-                    </button>
-                    <button type="button" className="mvi-cancel" disabled={!!busy} onClick={() => { setPicked(null); setActErr(""); }}>先不送</button>
-                  </div>
-                </div>
-              )}
-
-              {picked && picked.id !== "gift" && (
+              {picked && (
                 <div className="mvi-act" aria-label={`${picked.label}${targetName}`}>
                   <textarea
                     className="mvi-input mvi-words"

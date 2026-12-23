@@ -10181,7 +10181,8 @@ html.theme-yunbi .nf-card-glow { position: relative; }
   border: 0;
   border-radius: 999px;
   padding: 6px 16px;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--nv-creative) 88%, #fff), var(--nv-creative));
+  background-color: var(--nv-creative, #8A3125);
+  background-image: linear-gradient(180deg, color-mix(in oklab, var(--nv-creative) 88%, #fff), var(--nv-creative));
   color: #fff;
   font-size: 12.5px;
   font-weight: 600;
@@ -10206,7 +10207,7 @@ body.em-map-open .nv-gbar-dock { display: none !important; }
 .it-items { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 2px 0; }
 .it-items-label { font-size: 11px; color: var(--nv-text-tertiary, #7F6C58); }
 .it-item { font-size: 11px; padding: 1px 9px; border-radius: 999px; border: 1px dashed rgba(120, 84, 44, 0.4); background: transparent; color: var(--nv-text-primary, #2B1F16); cursor: pointer; }
-.it-item.is-on { background: rgba(155, 58, 44, 0.12); border-style: solid; border-color: rgba(155, 58, 44, 0.55); color: var(--nv-creative, #9B3A2C); }
+.it-item.is-on { background: #f3e6de; border-style: solid; border-color: rgba(155, 58, 44, 0.55); color: var(--nv-creative, #9B3A2C); }
 .it-terms { width: 100%; box-sizing: border-box; font-size: 12px; padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(120, 84, 44, 0.28); background: var(--nv-surface-1, #fff); color: var(--nv-text-primary, #2B1F16); }
 .it-places { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--nv-text-secondary, #5A4635); }
 .it-place { flex: 1; min-width: 0; font-size: 12px; padding: 3px 6px; border-radius: 8px; border: 1px solid rgba(120, 84, 44, 0.28); background: var(--nv-surface-1, #fff); color: var(--nv-text-primary, #2B1F16); }
@@ -11905,3 +11906,36 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
   .tk-nego-head{flex-direction:column;gap:6px}
   .tk-quote{align-items:flex-start;border-left:none;border-top:1px solid #dcc8ab;padding:6px 0 0;width:100%}
 }
+
+/* ── v3.68.0 角色卡索引：头像 / 名字 / 「角色卡」小签，点一处就进同一个人的卡 ── */
+.rc-ava{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:50%;overflow:hidden;background:#f2e4cf;border:1px solid #d9c2a0;color:#6d3b25;font-family:var(--zm-kai,"Kaiti SC","KaiTi",serif);font-weight:700;line-height:1;user-select:none}
+.rc-ava-img img{display:block;width:100%;height:100%;object-fit:cover}
+.rc-index{appearance:none;display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;padding:2px 7px 2px 3px;border:1px solid #e0ceb2;border-radius:999px;background:#fffaf0;color:#5a2a14;font-family:inherit;font-size:12px;line-height:1.35;cursor:pointer;text-align:left;vertical-align:middle;transition:background .15s,border-color .15s,box-shadow .15s}
+.rc-index:hover{border-color:#b98d5f;background:#f9e9d2}
+.rc-index:hover .rc-index-tag{background:#8a3a24;border-color:#6a2716;color:#ffe8c2}
+.rc-index:focus-visible{outline:2px solid #9B3A2C;outline-offset:1px}
+.rc-index-txt{display:flex;align-items:baseline;gap:4px;min-width:0;white-space:nowrap}
+.rc-index-txt b{font-size:12.5px;font-weight:700;color:#4a2412;overflow:hidden;text-overflow:ellipsis}
+.rc-index-txt small{font-size:10.5px;font-weight:400;color:#7a6a55;overflow:hidden;text-overflow:ellipsis;max-width:118px}
+.rc-index-tag{flex:none;padding:0 5px;border-radius:999px;background:#f2e4cf;border:1px solid #e0ceb2;color:#7a5c3e;font-size:9.5px;line-height:1.5;letter-spacing:.02em;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+
+/* 任务区：告示卡 / 手上的事 / 谈判头 / 消息说话人 / 已了结，都是可点的角色卡索引 */
+.tk-meta-card{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;line-height:1.4}
+.tk-meta-card .tk-loc{font-size:11.5px;color:#7a6a55}
+.tk-nego-who{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+.tk-nego-who .rc-index{padding:3px 10px 3px 4px;gap:7px}
+.tk-nego-who .rc-index-txt b{font-size:17px;letter-spacing:.02em}
+.tk-nego-who .rc-index-txt small{font-size:11.5px;max-width:none}
+.tk-nego-who .rc-index-tag{font-size:10px;padding:1px 7px}
+.tk-who-btn{appearance:none;display:inline-flex;align-items:center;gap:4px;padding:0 4px 0 0;border:none;background:transparent;color:inherit;font:inherit;cursor:pointer;border-radius:999px;transition:color .15s}
+.tk-who-btn:hover{color:#8a3a24}
+.tk-who-btn:focus-visible{outline:2px solid #9B3A2C;outline-offset:1px}
+.tk-history em.tk-history-by{display:inline-flex;align-items:center;gap:4px;min-width:0}
+.tk-history-by .rc-index{padding:1px 5px 1px 2px;border-color:transparent;background:transparent}
+.tk-history-by .rc-index:hover{border-color:#e0ceb2;background:#f9e9d2}
+
+/* 角色卡内嵌互动 / 当面互动：顶部本来就有她，头像与「角色卡」入口贴着名字长 */
+.mvi-who{align-items:center;gap:6px;flex-wrap:wrap}
+.mvi-who .rc-index{padding:2px 7px 2px 2px;background:#fff8ec}
+.mvi-who .rc-index-txt b{font-size:14px}
+.it-head .rc-index{margin-left:auto;align-self:center;flex:none}

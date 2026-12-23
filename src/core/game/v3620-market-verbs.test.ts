@@ -394,14 +394,19 @@ describe("v3.62.0 · v3.62 接线与存档往返", () => {
     expect(s).not.toContain("wallet.amount =");
   });
 
-  it("交互路由：渐进菜单、确定性结算、写回 verbs、赠予减行囊", () => {
+  it("交互路由（v3.70.0 起走 stateWriter）：渐进菜单、确定性结算、写回 verbs、赠予减行囊", () => {
     const s = read("src/app/api/game/world/verbs/route.ts");
     expect(s).toContain("buildVerbMenu(nextCtx)");
     expect(s).toContain("resolveVerb({");
-    expect(s).toContain("applyVerbOutcome(data.verbState, data.target, outcome)");
+    // v3.70.0 候选1：队列里重读最新会话再结算，不再用开局读到的 data.verbState
+    expect(s).toContain("applyVerbOutcome(verbState, data.target, outcome)");
+    expect(s).not.toContain("applyVerbOutcome(data.verbState");
     expect(s).toContain("{ verbs: nextState }");
     expect(s).toContain("verb === \"gift\"");
-    expect(s).toContain("prisma.gameState.update");
+    expect(s).toContain("stateWriter.updateSession(");
+    expect(s).not.toContain("prisma.gameState.update");
+    expect(s).not.toContain("prisma.gameSession.update");
+    expect(s).not.toContain("mergeExtensions");
   });
 
   it("互动面板：内嵌在角色卡旁（不传送、不再盖住半屏）；开市已拆去右侧书口的独立坊市入口，结果卡仍在", () => {

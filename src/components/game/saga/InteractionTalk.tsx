@@ -22,6 +22,7 @@ import { useMemo, useState } from "react";
 import { buildSpeechIntent } from "@/core/game/body-intent";
 import { isSelfOwner, type BagItemLike } from "@/core/game/trade-bag";
 import { TradeBoard } from "./TradeBoard";
+import { RoleCardIndex, sheetToRoleCard } from "./RoleCard";
 import {
   buildSocialIntent,
   describeSocialKind,
@@ -35,6 +36,10 @@ export interface InteractionTalkProps {
   actorName: string;
   /** 互动对象（当前角色） */
   targetName: string;
+  /** 当前世界 id：用来取头像、展示角色卡 */
+  sagaId?: string;
+  /** 当前角色卡档案；点开角色卡索引时显其小传 */
+  sheet?: Record<string, unknown> | null;
   /** 此刻是否在身边（面对面）——一切对别人的互动都要求先见到面 */
   near: boolean;
   placeLabel?: string;
@@ -81,6 +86,8 @@ const TERMS_PLACEHOLDER = "附加条件 / 承诺（可空，用分号隔开）�
 export function InteractionTalk({
   actorName,
   targetName,
+  sagaId,
+  sheet,
   near,
   placeLabel = "",
   timeLabel = "",
@@ -161,6 +168,7 @@ export function InteractionTalk({
 
   const dim = disabled || !near;
   const label = SOCIAL_KIND_LABEL[kind];
+  const roleCard = sheetToRoleCard(targetName, sheet || null);
 
   return (
     <section
@@ -174,11 +182,12 @@ export function InteractionTalk({
         <span className="it-sub">
           {near ? (kind === "speak" ? `当面 · 对${targetName}说` : `当面 · 对${targetName}${label}`) : `${targetName}此刻不在身边 · 面对面做不了`}
         </span>
+        <RoleCardIndex card={roleCard} sagaId={sagaId} fallbackSheet={sheet || null} size={22} showSub={false} />
       </div>
 
       <div className="it-kinds" role="tablist" aria-label="互动方式">
-        {/* v3.67.0：赠银并入通用「赠送」动词，页签只留 说话 / 切磋 / 杀死 / 交易。 */}
-        {SOCIAL_KINDS.filter((k) => k !== "gift").map((k) => (
+        {/* v3.70.0（斯瑞改版）：赠送全部合并成「赠送」这一交互行为，回到交互按钮里与说话 / 切磋 / 杀死 / 交易并行。 */}
+        {SOCIAL_KINDS.map((k) => (
           <button
             type="button"
             role="tab"

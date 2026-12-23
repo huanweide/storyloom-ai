@@ -7,9 +7,12 @@
  *      → 办完点「已办完 · 交差」，酬劳入钱囊，活计进了正文记忆。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RoleCardIndex, RoleCardPortrait, roleCardToSheetData, type RoleCardData } from "./RoleCard";
+import { requestCharacterCard } from "@/core/game/character-card-bus";
 
 type Props = {
   sessionId: string | null;
+  sagaId?: string;
   initialTaskId?: string | null;
   onClose?: () => void;
   onAct?: (text: string) => void;
@@ -22,6 +25,11 @@ type OfferView = {
   currentPay?: number; taskId?: string;
 };
 type NegView = { currentPay: number; revealed: string[]; messages: Array<{ role: "player" | "contact"; text: string }>; lastMood?: string };
+type ContactView = {
+  name: string; title?: string; gender?: string; location?: string;
+  temperament?: string; appearance?: string; speech?: string; cares?: string; background?: string; attitude?: string; tip?: string;
+  hasAvatar?: boolean;
+};
 type TaskView = {
   id: string; offerId: string; kind: "work" | "bounty"; title: string; giver: string; location: string; summary: string;
   pay: number; currency: string; details: string[]; stage: "accepted" | "active" | "done";
@@ -29,10 +37,11 @@ type TaskView = {
 };
 type View = {
   ok: boolean; day: number; wallet: { currency: string; amount: number };
+  sagaId?: string; contacts?: Record<string, ContactView>;
   offers: OfferView[]; negotiations: Record<string, NegView>; active: TaskView[]; history: TaskView[];
 };
 
-export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
+export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: Props) {
   const [view, setView] = useState<View | null>(null);
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
@@ -120,6 +129,34 @@ export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
   const openOffer = view && openId ? view.offers.find((o) => o.id === openId) || null : null;
   const nego = openOffer && view ? view.negotiations[openOffer.id] || null : null;
   const cur = view?.wallet.currency || "灵石";
+  const roleSagaId = sagaId || view?.sagaId || "";
+
+  /** 对接人的角色卡：优先后端发来的小传；没登记的新对接人只显示告示上已有的一项身份与落脚处。 */
+  const cardFor = (name: string): RoleCardData => {
+    const c = view?.contacts?.[name];
+    const o = view?.offers.find((x) => x.giver === name);
+    const t = [...(view?.active || []), ...(view?.history || [])].find((x) => x.giver === name);
+    const title = c?.title || o?.giverTitle || "对接人";
+    const location = c?.location || o?.location || t?.location || "";
+    if (c) {
+      return {
+        name: c.name || name,
+        title,
+        gender: c.gender,
+        location,
+        personality: c.temperament,
+        appearance: c.appearance,
+        speech: c.speech,
+        cares: c.cares,
+        background: c.background,
+        attitude: c.attitude,
+        tip: c.tip,
+        hasAvatar: c.hasAvatar,
+      };
+    }
+    return { name, title, location, hasAvatar: false };
+  };
+  const openCard = (name: string) => requestCharacterCard(name, roleCardToSheetData(cardFor(name)));
 
   return (
     <div className="tk-root" data-testid="task-panel" role="dialog" aria-label="任务区">
@@ -149,7 +186,11 @@ export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
                   <b>{t.title}</b>
                   <span className="tk-pay">{t.pay} {t.currency}</span>
                 </div>
-                <p className="tk-meta">对接人 {t.giver} · {t.location} · {t.stage === "accepted" ? "已接下，尚未动身" : "进行中，正办着"}</p>
+                <div className="tk-meta tk-meta-card">
+                  <span>对接人</span>
+                  <RoleCardIndex card={cardFor(t.giver)} sagaId={roleSagaId} size={22} />
+                  <span className="tk-loc">{t.location} · {t.stage === "accepted" ? "已接下，尚未动身" : "进行中，正办着"}</span>
+                </div>
                 {t.details.length > 0 && <p className="tk-detail">{t.details.join("；")}</p>}
                 {t.stage === "accepted" && (
                   <button type="button" className="tk-go tk-start" disabled={!!busy} onClick={() => void start(t)}>
@@ -182,7 +223,10 @@ export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
                   <b>{o.title}</b>
                   <span className="tk-pay">{o.basePay} 起</span>
                 </div>
-                <p className="tk-meta">{o.giverTitle} {o.giver} · {o.location}</p>
+                <div className="tk-meta tk-meta-card">
+                  <RoleCardIndex card={cardFor(o.giver)} sagaId={roleSagaId} size={24} />
+                  <span className="tk-loc">{o.location}</span>
+                </div>
                 <p className="tk-sum">{o.summary}</p>
                 {o.state === "negotiating" && typeof o.currentPay === "number" && (
                   <p className="tk-flag">正在谈 · 对方现报 {o.currentPay} {cur}</p>
@@ -210,9 +254,9 @@ export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
           ) : (
             <>
               <div className="tk-nego-head">
-                <div>
+                <div className="tk-nego-who">
                   <p className="tk-kicker">正在谈 · {openOffer.location}</p>
-                  <b>{openOffer.giver} <small>{openOffer.giverTitle}</small></b>
+                  <RoleCardIndex card={cardFor(openOffer.giver)} sagaId={roleSagaId} size={42} />
                 </div>
                 <div className="tk-quote">
                   <span>对方开的价</span>
@@ -222,7 +266,20 @@ export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
               <div className="tk-msgs" role="log" aria-live="polite">
                 {nego.messages.map((m, i) => (
                   <div key={i} className={`tk-msg is-${m.role}`}>
-                    <span className="tk-who">{m.role === "player" ? "你" : openOffer.giver}</span>
+                    <span className="tk-who">
+                      {m.role === "player" ? "你" : (
+                        <button
+                          type="button"
+                          className="tk-who-btn"
+                          onClick={() => openCard(openOffer.giver)}
+                          aria-label={`查看${openOffer.giver}的角色卡`}
+                          title={`查看${openOffer.giver}的角色卡`}
+                        >
+                          <RoleCardPortrait name={openOffer.giver} sagaId={roleSagaId} hasAvatar={cardFor(openOffer.giver).hasAvatar} size={18} />
+                          <span>{openOffer.giver}</span>
+                        </button>
+                      )}
+                    </span>
                     <p>{m.text}</p>
                   </div>
                 ))}
@@ -278,12 +335,17 @@ export function TaskPanel({ sessionId, initialTaskId, onClose, onAct }: Props) {
             {view.history.slice(-6).reverse().map((h) => (
               <li key={`${h.id}-${h.completedRound ?? 0}`}>
                 <span className={`tk-kind is-${h.kind}`}>{h.kind === "bounty" ? "悬赏" : "短工"}</span>
-                {h.title}<em>{h.giver}处交差 · 实得 {h.pay} {h.currency}</em>
+                {h.title}
+                <em className="tk-history-by">
+                  <RoleCardIndex card={cardFor(h.giver)} sagaId={roleSagaId} size={18} showSub={false} showTag={false} />
+                  <span>处交差 · 实得 {h.pay} {h.currency}</span>
+                </em>
               </li>
             ))}
           </ul>
         </section>
       )}
+
     </div>
   );
 }

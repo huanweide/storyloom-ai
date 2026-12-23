@@ -20,6 +20,7 @@ import { admissionReason, looksLikePersonName, shouldAdmitCard, sortRoster } fro
 import { dedupeRoster } from "@/core/game/semantic-identity";
 import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
+import { buildCharacterSheetWrite } from "@/core/game/character-sheet-write";
 import { normalizeFamily } from "@/core/game/family-life";
 
 type Params = { params: Promise<{ sagaId: string }> };
@@ -281,8 +282,12 @@ export async function PATCH(req: Request, { params }: Params) {
     let snapshot: any = {};
     try { snapshot = JSON.parse(saga.sourceSnapshot || "{}"); } catch { /* 坏数据按空处理 */ }
 
-    const nextName = renameTo && renameTo !== name ? renameTo : name;
-    if (nextName !== name) {
+const nextName = renameTo && renameTo !== name ? renameTo : name;
+// 改名会先删 all[name]；先把原档案留一份，后面的白名单合并才能保住引擎写的 witnessed/experiences/attire 等字段。
+const originalSheet: Record<string, any> | null =
+  all[name] && typeof all[name] === "object" ? { ...all[name] }
+    : all[nextName] && typeof all[nextName] === "object" ? { ...all[nextName] } : null;
+if (nextName !== name) {
       // 概念词/应答词不允许变成人名（「规矩」「明白了」这类）
       if (!looksLikePersonName(nextName)) {
         return NextResponse.json({ error: "这个名字不像人物名，换一个吧" }, { status: 400 });
@@ -305,8 +310,8 @@ export async function PATCH(req: Request, { params }: Params) {
 
     // 这张卡此前存在吗？前端据此决定要不要立刻给它做「初步档案」（新卡才预设一次），
     // 已经存在的卡不重复烧模型。
-    const existed = !!all[nextName];
-    const prev = all[nextName] || { name: nextName };
+const existed = !!originalSheet;
+const prev: Record<string, any> = originalSheet ? { ...originalSheet, name: nextName } : { name: nextName };
     // 深合并 status / relations 之外的浅字段；abilities 整体替换（表单提交数组）
     const next: any = { ...prev, ...patch, name: nextName };
     // 孩子改名后同步家庭账；信封与角色卡在下面同一次 update 写入，避免两次写同一行互相覆盖。
@@ -377,8 +382,9 @@ export async function PATCH(req: Request, { params }: Params) {
       "viewRelations",
       // 身体触摸面板（2026-12-19）：剪影部位模型、自定义互动、禁锢状态
       "body", "bodyInteractions", "restrained"];
-    const cleaned: any = { name: nextName, updatedAt: new Date().toISOString() };
-    for (const k of allowed) if (next[k] !== undefined) cleaned[k] = next[k];
+// 白名单只限制「这次前端能改哪些字段」；prev 里引擎写的其它字段（经历、旁白、小传、衣装等）必须原样留下，
+// 否则只改一个性别或只改一个头衔，就会把它们整批抹掉（v3.69.0 真机踩到：改性别丢了周伯的 witnessed）。
+const cleaned: any = buildCharacterSheetWrite(prev, next, nextName, allowed);
     all[nextName] = cleaned;
 
     const updated = await prisma.gameSaga.update({

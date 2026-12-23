@@ -46,6 +46,7 @@ import {
   normalizeBodyGender,
   type IntentGender,
 } from "@/core/game/body-intent";
+import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
 
 export interface HubItem {
   name: string;
@@ -62,6 +63,7 @@ interface SheetLite {
   gender?: string;
   role?: string;
   title?: string;
+  [key: string]: unknown;
 }
 
 interface Props {
@@ -140,6 +142,9 @@ export function InteractionHub({
   useEffect(() => { setMoneyOpen(false); }, [activeName]);
   const [genderBusy, setGenderBusy] = useState(false);
   const [genderErr, setGenderErr] = useState("");
+  /** v3.69.0：进入一张没写性别的卡时，后端依档案自动核对一次；低置信/未知才停在手动确认 */
+  const [genderProbing, setGenderProbing] = useState(false);
+  const genderTriedRef = useRef<Set<string>>(new Set());
 
   const [side, setSide] = useState<BodySide>("front");
   const [zone, setZone] = useState<string | null>(null);
@@ -247,6 +252,32 @@ export function InteractionHub({
   const targetName = active?.name || "";
   const isSelf = !!active?.isSelf;
   const gender = activeName ? genderOf(activeName) : null;
+
+  // 打开一位尚未确认性别的角色：与角色卡同一套后端核对（POST .../characters/gender）。
+  // 高/中置信、有原文依据 男/女 才写回；手选仍可改；玩家先点了按钮的，自动结果绝不覆盖。
+  useEffect(() => {
+    if (!open || !activeName || gender) return;
+    if (!sheets[activeName]) return;
+    const key = `${sagaId}:${activeName}`;
+    if (genderTriedRef.current.has(key)) return;
+    genderTriedRef.current.add(key);
+    setGenderProbing(true);
+    void ensureCharacterGender(sagaId, activeName)
+      .then((data) => {
+        // v3.70.0：没问成不记成「问过了」，下次打开还能再问
+        if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }
+        if (!data.ok || !data.gender) return;
+        const g = normalizeBodyGender(data.gender);
+        if (!g) return;
+        setSheets((prev) => {
+          const cur = prev[activeName];
+          if (cur && normalizeBodyGender(cur.gender)) return prev; // 手动确认/角色卡先写清了，不回退
+          return { ...prev, [activeName]: { ...(cur || { name: activeName }), ...(data.sheet || {}), name: activeName, gender: data.gender } };
+        });
+      })
+      .catch(() => { genderTriedRef.current.delete(key); /* 核对失败保留手选按钮，下次还能再问 */ })
+      .finally(() => setGenderProbing(false));
+  }, [open, activeName, gender, sheets, sagaId]);
 
   const model = gender ? BODY_MODELS[gender][side] : null;
   const pins = gender ? BODY_PINS[gender][side] : [];
@@ -580,6 +611,8 @@ export function InteractionHub({
               <MarketVerbPanel
                 sessionId={sessionId}
                 targetName={activeName}
+                sagaId={sagaId}
+                sheet={sheets[activeName] || null}
                 onIntent={(text) => onAct(text)}
               />
             )}
@@ -589,6 +622,8 @@ export function InteractionHub({
               <InteractionTalk
                 actorName={selfName}
                 targetName={activeName}
+                sagaId={sagaId}
+                sheet={sheets[activeName] || null}
                 near={present.includes(activeName)}
                 placeLabel={placeLabel}
                 timeLabel={timeLabel}
@@ -608,7 +643,11 @@ export function InteractionHub({
             {!gender && (
               <div className="ih-gate">
                 <p className="ih-gate-title">还没确认{activeName}的性别</p>
-                <p className="ih-gate-sub">角色卡上还没写清性别——不知道就先不显示身体素材；确认之后就会出现对应的模特，之后还能再改。</p>
+                <p className="ih-gate-sub">
+                  {genderProbing
+                    ? "正在据角色档案核对性别……核对不出来时，点下面任一按钮手动确认。"
+                    : "角色卡上还没写清性别——不知道就先不显示身体素材；确认之后就会出现对应的模特，之后还能再改。"}
+                </p>
                 <div className="ih-gate-btns">
                   <button type="button" disabled={genderBusy} onClick={() => void confirmGender("female")}>确认是女角色</button>
                   <button type="button" disabled={genderBusy} onClick={() => void confirmGender("male")}>确认是男角色</button>

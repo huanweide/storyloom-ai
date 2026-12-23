@@ -22,6 +22,8 @@ import { parseExtensions, serializeExtensions } from "./session-extensions";
 import { tierHint, tierOf } from "./place-grammar";
 import { generateImage, IMAGE_DEFAULTS, sniffMime } from "@/core/llm/image-client";
 import { completeText } from "@/core/llm/client";
+import { acceptedGender, normalizeGender } from "./character-gender";
+import { inferCharacterGender } from "./gender-infer";
 
 export interface AvatarResult {
   ok: boolean;
@@ -29,6 +31,9 @@ export interface AvatarResult {
   avatarVersion?: number;
   /** 实际用的提示词（面板上要给玩家看、要能改） */
   prompt?: string;
+  /** v3.69.0：生图时顺带核对/写回的性别（档案本来已写清时原样返回） */
+  gender?: string;
+  genderInferred?: boolean;
 }
 
 function avatarsDir(sagaId: string): string {
@@ -88,6 +93,11 @@ export async function generateAvatarFor(input: {
   const apiKey = settings?.imageApiKey || settings?.llmApiKey || "";
   if (!apiKey) return { ok: false, error: "还没配置生图 API Key——设置里填一个（或直接用文本 Key）" };
 
+  // v3.69.0：档案没写性别时，与生图并行做一次轻核对；图片落盘后再决定是否写回（不阻断出图）
+  const genderGuess = !normalizeGender(sheet.gender)
+    ? inferCharacterGender(sheet).catch(() => null)
+    : Promise.resolve(null);
+
   // 世界观一句话：画面上该有什么样的天光、屋宇
   let synopsis = "";
   if (saga.projectId) {
@@ -124,6 +134,7 @@ export async function generateAvatarFor(input: {
   }
   const bytes: Buffer = result.bytes;
   const mime = result.mime || sniffMime(undefined, bytes);
+  const inferredGender = acceptedGender(await genderGuess);
 
   const dir = avatarsDir(input.sagaId);
   await mkdir(dir, { recursive: true });
@@ -136,22 +147,39 @@ export async function generateAvatarFor(input: {
     }
   }
 
-  const prevVersion = Number(sheet.avatarVersion || 0);
+  // 写回前重读：生图这几秒里主流程/批量补全可能已经改了这张卡，只贴自己的字段
+  const latestSaga = await prisma.gameSaga.findUnique({
+    where: { id: input.sagaId },
+    select: { characterSheets: true },
+  });
+  const current: Record<string, any> =
+    latestSaga?.characterSheets && typeof latestSaga.characterSheets === "object" && !Array.isArray(latestSaga.characterSheets)
+      ? { ...(latestSaga.characterSheets as Record<string, any>) }
+      : { ...all };
+  const freshSheet = current[name] && typeof current[name] === "object" ? current[name] : sheet;
+  const prevVersion = Number(freshSheet.avatarVersion || 0);
   const nextVersion = prevVersion + 1;
-  all[name] = {
-    ...sheet,
+  const writeGender = !normalizeGender(freshSheet.gender) && inferredGender ? inferredGender : "";
+  const savedSheet = {
+    ...freshSheet,
     name,
     avatarVersion: nextVersion,
+    ...(writeGender ? { gender: writeGender } : {}),
     // 玩家自己写的提示词记下来：重 roll 时以它为准，别每次都变
     ...(custom ? { avatarPrompt: custom.slice(0, 300) } : {}),
     updatedAt: new Date().toISOString(),
   };
+  current[name] = savedSheet;
   await prisma.gameSaga.update({
     where: { id: input.sagaId },
-    data: { characterSheets: all },
+    data: { characterSheets: current },
   });
 
-  return { ok: true, avatarVersion: nextVersion, prompt };
+  return {
+    ok: true, avatarVersion: nextVersion, prompt,
+    gender: normalizeGender(savedSheet.gender) || undefined,
+    genderInferred: !!writeGender,
+  };
 }
 
 /**

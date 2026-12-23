@@ -38,6 +38,8 @@ import { CharacterSheetView } from "./CharacterSheetView";
 import { Figure, NameGlyph } from "@/components/game/NameGlyph";
 import { looksLikePersonName } from "@/core/game/character-admission";
 import { isLocalPlayerItem } from "@/core/game/reconcile";
+import { normalizeGender } from "@/core/game/character-gender";
+import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
 
 export interface CharacterSheet {
   /**
@@ -49,7 +51,7 @@ export interface CharacterSheet {
   role?: string;
   title?: string;
   age?: string;
-  /** 性别由玩家明确填写；用于双修资格、孕育与亲属称谓，不按名字猜测。 */
+  /** 性别：优先读取已确认的值；未写时由后端依档案/立绘核对写回（高/中置信才落账），玩家随时可改。 */
   gender?: string;
   appearance?: string;
   personality?: string;
@@ -143,11 +145,16 @@ interface Props {
   onUseItem?: (itemName: string) => void;
   /** 移出人物后通知父级重拉（名录/此身人物一起刷新） */
   onRosterChanged?: () => void;
+  /**
+   * 角色卡总线的兜底档案（v3.68.0）：任务区/互动面板点开一个还没入库的对接人时，
+   * 用它先展示这个人的卡，**绝不回退到别人的卡**；已入库的档案永远优先。保存后走原有 PATCH 入库。
+   */
+  fallbackSheet?: Record<string, unknown> | null;
 }
 
 export function CharacterSheetPanel({
   sagaId, open, initialName, isPlayerView, items, onClose, onUseItem,
-  protagonistDead, onDeathChoice, onRosterChanged,
+  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet,
 }: Props) {
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
@@ -164,6 +171,10 @@ export function CharacterSheetPanel({
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<CharacterSheet | null>(null);
+  // v3.69.0：性别可直接在角色卡上确认/修改；缺失时后端依档案自动核对一次
+  const [genderSaving, setGenderSaving] = useState(false);
+  const [genderProbingName, setGenderProbingName] = useState<string | null>(null);
+  const genderTriedRef = useRef<Set<string>>(new Set());
   /** 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子 */
   const [world, setWorld] = useState<{
     allLive: boolean;
@@ -199,7 +210,14 @@ export function CharacterSheetPanel({
         const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "读取角色卡失败");
-        setSheets(data.sheets || {});
+        const fetched = (data.sheets || {}) as Record<string, CharacterSheet>;
+        const fb = fallbackSheet && typeof fallbackSheet === "object" ? fallbackSheet : null;
+        const fbName = String(fb?.name || "").trim();
+        const merged: Record<string, CharacterSheet> =
+          fbName && initialName === fbName && !fetched[fbName]
+            ? { ...fetched, [fbName]: { ...(fb as Partial<CharacterSheet>), name: fbName } }
+            : fetched;
+        setSheets(merged);
         setPlayAsName(data.playAsName || null);
         /**
          * 默认选中谁（2026-11-27 走查）：点「角色卡」进来是**空白**的——
@@ -207,7 +225,7 @@ export function CharacterSheetPanel({
          * `sheets["主角"]` 不存在，于是面板说"从上方选一个"。
          * 现在按「传进来的 → 当前扮演者 → 卡上一张」依次找一个**真实存在**的卡。
          */
-        const bag = (data.sheets || {}) as Record<string, unknown>;
+        const bag = merged as Record<string, unknown>;
         const prefer = [initialName, data.playAsName, ...Object.keys(bag)].find(
           (n) => !!n && !!bag[n as string]
         );
@@ -227,13 +245,42 @@ export function CharacterSheetPanel({
         setLoading(false);
       }
     })();
-  }, [open, initialName, sagaId]);
+  }, [open, initialName, sagaId, fallbackSheet]);
 
   useEffect(() => {
-    if (!open) { setEditing(false); setForm(null); }
+    if (!open) {
+      setEditing(false); setForm(null);
+      setGenderProbingName(null); genderTriedRef.current.clear();
+    }
   }, [open]);
 
   const sheet: CharacterSheet | null = name ? sheets[name] || { name } : null;
+
+  // 打开一张没写性别的卡：让后端依据已有档案核对一次；高/中置信且有依据才写回。
+  // 低置信/未知保持手动确认按钮；玩家已经选了或填写了的绝不被覆盖。
+  useEffect(() => {
+    if (!open || !name || editing) return;
+    const sh = sheets[name];
+    if (!sh || normalizeGender(sh.gender)) return;
+    const key = `${sagaId}:${name}`;
+    if (genderTriedRef.current.has(key)) return;
+    genderTriedRef.current.add(key);
+    setGenderProbingName(name);
+    void ensureCharacterGender(sagaId, name)
+      .then((data) => {
+        // v3.70.0：没问成（失败/回话读不懂/摘句对不上原文）不记成「问过了」，下次打开还能再问
+        if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }
+        if (!data.ok || !data.gender || !normalizeGender(data.gender)) return;
+        setSheets((prev) => {
+          const cur = prev[name];
+          if (cur && normalizeGender(cur.gender)) return prev; // 玩家/绘图已先写清，不回退
+          const fresh = data.sheet && typeof data.sheet === "object" ? (data.sheet as Partial<CharacterSheet>) : {};
+          return { ...prev, [name]: { ...(cur || { name }), ...fresh, name, gender: data.gender } };
+        });
+      })
+      .catch(() => { genderTriedRef.current.delete(key); /* 核对失败不算错：保留手动确认，下次还能再问 */ })
+      .finally(() => setGenderProbingName((cur) => (cur === name ? null : cur)));
+  }, [open, name, sagaId, sheets, editing]);
 
   /**
    * 个人背包：owner 匹配（空 owner 视为玩家）；货币单独归组。
@@ -317,6 +364,33 @@ export function CharacterSheetPanel({
       toastError(e.message || "保存失败");
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** 角色卡上的性别一键确认/修改：与「编辑档案」走同一个 PATCH，后续正文/立绘/互动模特读同一份档案。 */
+  const saveGender = async (g: "女" | "男") => {
+    if (!name || genderSaving) return;
+    const curSh = sheets[name];
+    if (normalizeGender(curSh?.gender) === g) return;
+    const had = normalizeGender(curSh?.gender);
+    setGenderSaving(true);
+    try {
+      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, patch: { gender: g } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "性别没改上");
+      setSheets((prev) => ({
+        ...prev,
+        [name]: { ...(prev[name] || { name }), ...(data.sheet || {}), name, gender: g },
+      }));
+      toastSubtle(had ? `已把${name}的性别改为${g}。` : `已确认${name}是${g}角色；人体模特随之切换，之后仍可修改。`);
+    } catch (e: any) {
+      toastError(e.message || "性别没改上");
+    } finally {
+      setGenderSaving(false);
     }
   };
 
@@ -479,6 +553,7 @@ export function CharacterSheetPanel({
     return afFieldsRef.current
       .filter((f) => {
         const v = sh[f.key];
+        if (f.key === "gender") return !normalizeGender(v);
         return !v || (typeof v === "string" && !v.trim());
       })
       .map((f) => f.label);
@@ -503,9 +578,16 @@ export function CharacterSheetPanel({
       if (!res.ok) throw new Error(data.error || "画不出来");
       setSheets((prev) => ({
         ...prev,
-        [name]: { ...(prev[name] || { name }), avatarVersion: data.avatarVersion },
+        [name]: {
+          ...(prev[name] || { name }),
+          avatarVersion: data.avatarVersion,
+          // v3.69.0：生图时若后端依档案确认了性别，一并写回本卡状态（互动假人立刻可用）
+          ...(data.gender ? { gender: String(data.gender) } : {}),
+        },
       }));
-      toastSubtle("画好了");
+      toastSubtle(data.genderInferred
+        ? `画好了 · 已按档案确认为${data.gender}角色（可随时修改）`
+        : "画好了");
       // 画完顺手把「写一句」面板弹出来（2026-12-02 用户令：写一句不该是并排的
       // 第二个莫名按钮，而是画完之后想调整时的那一步——不满意就写一句再重 roll）
       setPromptOpen(true);
@@ -766,6 +848,44 @@ export function CharacterSheetPanel({
           {sheet?.dead && (
             <span className="shrink-0 rounded-full bg-[var(--nv-danger)]/12 px-2 py-0.5 text-[11.5px] text-[var(--nv-danger)]">
               已殁
+            </span>
+          )}
+          {sheet && !editing && (
+            <span
+              role="group"
+              aria-label="角色卡性别（可改）"
+              data-testid="sheet-gender-quick"
+              title="点「女」或「男」直接确认/修改；互动人体模特与后续叙事读的都是这份档案"
+              className="ml-1 flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/70 p-0.5 text-[11.5px]"
+            >
+              <span className="px-1.5 text-[var(--nv-text-tertiary)]">性别</span>
+              {(["女", "男"] as const).map((g) => {
+                const on = normalizeGender(sheet.gender) === g;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={genderSaving}
+                    onClick={() => void saveGender(g)}
+                    className={`rounded-full px-2 py-0.5 font-medium transition-colors disabled:opacity-60 ${
+                      on
+                        ? "bg-[var(--nv-primary)] text-[var(--nv-on-primary,#fff)] shadow-sm"
+                        : "text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-3)]"
+                    }`}
+                  >
+                    {g}
+                  </button>
+                );
+              })}
+              {!normalizeGender(sheet.gender) && (
+                <span className="px-1 text-[var(--nv-text-tertiary)]">
+                  {genderProbingName === name ? "核对中…" : "待确认"}
+                </span>
+              )}
+              {normalizeGender(sheet.gender) === "其他" && (
+                <span className="px-1 text-[var(--nv-text-tertiary)]">其他</span>
+              )}
             </span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">

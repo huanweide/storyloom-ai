@@ -497,3 +497,133 @@ export function stockNegotiationReply(offer: TaskOffer, negotiation: Negotiation
   }
   return { say: `嗯，${offer.kind === "bounty" ? "这桩活计" : "这份短工"}就在这儿，${offer.basePay} 枚灵石起。你想问什么、觉得价不合适，都可以直说。`, mood: "不紧不慢" };
 }
+
+/**
+ * 任务对接人的人物小传（v3.68.0）。
+ * 任务区的对接人不该只是告示上的一个名字：点名字、点头像或点「角色卡」都能看到这个人。
+ * 小传只写已定下的身份、性子与做事习惯；谈价还价、透露底细仍由 task-core 的规则与即时回话负责。
+ */
+export type TaskContactCard = {
+  name: string;
+  title: string;
+  gender: string;
+  location: string;
+  temperament: string;
+  appearance: string;
+  speech: string;
+  cares: string;
+  background: string;
+  attitude: string;
+  tip: string;
+};
+
+export const TASK_CONTACTS: Record<string, TaskContactCard> = {
+  "老秦头": {
+    name: "老秦头", title: "城南码头脚行管事", gender: "男", location: "城南码头",
+    temperament: "嗓门大、性子急，嘴上凶，心里只认干实事的人。",
+    appearance: "背微驼，肩胛仍宽，旧短褂上搭一条汗巾；站着就爱叉腰。",
+    speech: "粗声粗气，爱说「画卯」「扣半日钱」，却从不赖工钱。",
+    cares: "灵谷袋别受潮，人手要实在；最烦细胳膊细腿还想混工钱。",
+    background: "在城南码头扛了半辈子麻袋，脚行的规矩和话事人都服他。",
+    attitude: "看力气也看态度——先把袖子挽起来，别急着讲条件。",
+    tip: "到棚子里先画卯，再问半日怎么结钱。",
+  },
+  "苏娘子": {
+    name: "苏娘子", title: "回春堂掌柜", gender: "女", location: "回春堂",
+    temperament: "说话温软，心里有一本明账；对药材比对人还上心。",
+    appearance: "一身洗得发白的青布衫，袖口挽到小臂，指尖常带药汁的青黄。",
+    speech: "慢条斯理，先讲手上的讲究，再谈钱；不刻薄，也不松口。",
+    cares: "手要稳、眼要细，根叶花别混；午饭管饱，账从不欠。",
+    background: "独自撑起回春堂的柜台，城里药铺的行情、药材成色都瞒不过她。",
+    attitude: "把活干在手上，比把话说在嘴上管用。",
+    tip: "先问清怎么拣药、有什么好处，再谈酬劳。",
+  },
+  "陈录": {
+    name: "陈录", title: "巡守卫所书吏", gender: "男", location: "巡守卫所",
+    temperament: "谨慎、慢条斯理，怕抄错一个字胜过怕熬夜。",
+    appearance: "清瘦，一身半旧的青袍，袖口和指节留着洗不净的墨痕。",
+    speech: "用词讲究，爱说「按规矩」，答应前总要先翻一翻簿册。",
+    cares: "符牌抄得工整、对得上号；夜班清苦，最看重靠得住。",
+    background: "在卫所誊抄文书多年，各房的印信、牌票从四面八方经他的手。",
+    attitude: "你认字、坐得住，他才肯把夜里的差事交给你。",
+    tip: "先问是坐夜还是白班、抄错了怎么算。",
+  },
+  "周捕头": {
+    name: "周捕头", title: "巡守卫所捕头", gender: "男", location: "巡守卫所 · 悬赏墙",
+    temperament: "雷厉风行，公事公办；不爱听穿靴戴帽的客套。",
+    appearance: "脸膛黝黑，腰挎一把旧捕刀，站在那儿肩背笔直。",
+    speech: "话短，干脆，案子怎么办、要什么凭据，一句一句说清楚。",
+    cares: "黑风岭药贼劫道抢药，坏了官道上的太平；活的、死的都要有个交代。",
+    background: "在巡守卫所办过不少硬案，与各城门、各镖行都打过交道。",
+    attitude: "看你有没有真本事；没本事别揭榜，有本事就按规矩来。",
+    tip: "先问清药贼的落脚处和凭据怎么验，再做打算。",
+  },
+  "沈老板": {
+    name: "沈老板", title: "济世堂东家", gender: "男", location: "济世堂",
+    temperament: "精明、爱面子，赔了钱要念叨，丢了方子却真急眼。",
+    appearance: "身形微胖，身着半新的绸衫，手里总盘着一把算珠。",
+    speech: "客客气气，三句话里两句半带着盘算，紧要处会压低了声音。",
+    cares: "失窃的《回春丹方》是济世堂的根，最怕落到外行人手里；赏钱不能白花。",
+    background: "把济世堂从一间小药铺经营到城里有名号的字号，账本和丹方从不离身。",
+    attitude: "拿得出线索才配谈价，空口白牙他理都不理。",
+    tip: "问清丹方长什么样、内贼往哪去了，再还价。",
+  },
+  "罗镖头": {
+    name: "罗镖头", title: "万安镖行镖头", gender: "男", location: "万安镖行",
+    temperament: "豪爽里带着谨慎，喝了酒能笑，上路时眼里不揉沙子。",
+    appearance: "肩宽背厚，小臂上一道旧伤，绑腿扎得利落，风尘仆仆。",
+    speech: "嗓门亮，一半是和气一半是试探；讲镖行的规矩，先小人后君子。",
+    cares: "一批安神草要平安送进济世堂；镖行接了的货，不能折在路上。",
+    background: "押过南来北往的货，黑风岭哪段路有匪、哪家客栈不干净，心里有数。",
+    attitude: "先看你靠不靠得住，再谈价钱；半路腿软的，给多少都嫌多。",
+    tip: "问清走哪条道、货怎么分、出事怎么算。",
+  },
+};
+
+/** 取一个对接人的角色卡；未登记的新对接人也能拿到一张只含公开告示信息的基础卡。 */
+export function taskContactCard(
+  name: string,
+  fallback?: { giverTitle?: string; location?: string },
+): TaskContactCard {
+  const key = String(name || "").trim();
+  const known = TASK_CONTACTS[key];
+  if (known) return { ...known };
+  return {
+    name: key || "对接人",
+    title: String(fallback?.giverTitle || "对接人"),
+    gender: "不详",
+    location: String(fallback?.location || ""),
+    temperament: "",
+    appearance: "",
+    speech: "",
+    cares: "",
+    background: "",
+    attitude: "",
+    tip: "",
+  };
+}
+
+/**
+ * 对接人的公开小传 → 既有 saga 角色卡档案（characterSheets[name]）。
+ * 任务区、外部角色卡（CharacterSheetPanel）、互动名录从此共用同一份人；
+ * 已存在的档案不被覆盖，只给还没有卡的人落一份初始档案。
+ */
+export function taskContactToSheet(card: TaskContactCard): Record<string, unknown> {
+  const notes = [
+    card.cares ? `在意：${card.cares}` : "",
+    card.attitude ? `对你：${card.attitude}` : "",
+    card.tip ? `提醒：${card.tip}` : "",
+  ].filter(Boolean).join("\n");
+  const gender = card.gender && card.gender !== "不详" ? card.gender : "";
+  return {
+    name: card.name,
+    role: card.title || undefined,
+    gender: gender || undefined,
+    personality: card.temperament || undefined,
+    appearance: card.appearance || undefined,
+    speech: card.speech || undefined,
+    background: card.background || undefined,
+    notes: notes || undefined,
+    status: card.location ? { location: card.location } : undefined,
+  };
+}

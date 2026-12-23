@@ -12,7 +12,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/client";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
+import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { applyMoneyChanges, formatMoney, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { findLink } from "@/core/game/world-contacts";
@@ -244,127 +245,135 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
   const amount = parseGiftAmount(body?.money ?? body?.amount ?? 0);
   const itemName = typeof body?.itemName === "string" ? body.itemName.trim().slice(0, 60) : "";
   if (!amount && !itemName) return NextResponse.json({ ok: false, error: "挑一件要送的物件，或添些灵石。" }, { status: 400 });
-  if (itemName && !data.giftItems.includes(itemName)) {
-    return NextResponse.json({ ok: false, error: "行囊里没有这件东西。" }, { status: 400 });
-  }
-  const warn = giftAmountWarn(amount, econ.wallet.amount);
-  if (amount > econ.wallet.amount) {
-    return NextResponse.json({ ok: false, error: warn || `钱不够：你只有 ${econ.wallet.amount}。` }, { status: 400 });
-  }
   if (!itemName && amount <= 0) return NextResponse.json({ ok: false, error: "数目得是正整数。" }, { status: 400 });
 
-  const currency = econ.wallet.currency || "灵石";
-  const round = data.session.currentRound || 0;
-  const tier: GiftTier = amount > 0
-    ? giftTier(amount, econ.priceScale)
-    : { id: "favor", label: "一份心意", hint: `一件「${itemName}」，不算买卖，是一份心意` };
-  const promptOvs = normalizePromptOverrides(data.ext.promptOverrides);
-  const pr = buildPresentPrompt({
-    me, target, amount, itemName, currency, note: words,
-    persona: personaOf(data.targetSheet),
-    bondLabel: data.relationLabel,
-    round,
-    systemOverride: promptOvs.gift_reaction,
-  });
-  let reaction: GiftReaction | null = null;
+  // 候选 3：一份礼从「核对钱物 → 问对方收不收 → 收下才扣」全在同一个门里；
+  // 核对与落定都看队列里重读的最新状态，物件、钱财、往来事件同一次提交，要么都成、要么都不成。
   try {
-    const raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 280, json: true }).catch((e: any) => {
-      console.error("[verbs/gift] llm failed:", e?.message || e);
-      return "";
+    const wrote = await stateWriter.updateSession(sessionId, async (fresh) => {
+      const extNow = fresh.ext;
+      const econNow = normalizeEconomy(extNow.economy, "");
+      const itemsNow = Array.isArray(fresh.items) ? fresh.items : [];
+      if (itemName && !giftItemsOf(itemsNow).includes(itemName)) throw new StateWriteError("行囊里没有这件东西。", 400);
+      const warn = giftAmountWarn(amount, econNow.wallet.amount);
+      if (amount > econNow.wallet.amount) throw new StateWriteError(warn || `钱不够：你只有 ${econNow.wallet.amount}。`, 400);
+
+      const currency = econNow.wallet.currency || "灵石";
+      const round = fresh.round || data.session.currentRound || 0;
+      const tier: GiftTier = amount > 0
+        ? giftTier(amount, econNow.priceScale)
+        : { id: "favor", label: "一份心意", hint: `一件「${itemName}」，不算买卖，是一份心意` };
+      const promptOvs = normalizePromptOverrides(extNow.promptOverrides);
+      const pr = buildPresentPrompt({
+        me, target, amount, itemName, currency, note: words,
+        persona: personaOf(data.targetSheet),
+        bondLabel: data.relationLabel,
+        round,
+        systemOverride: promptOvs.gift_reaction,
+      });
+      let reaction: GiftReaction | null = null;
+      try {
+        const raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 280, json: true }).catch((e: any) => {
+          console.error("[verbs/gift] llm failed:", e?.message || e);
+          return "";
+        });
+        reaction = parseGiftReaction(String(raw || ""));
+      } catch (e: any) {
+        console.error("[verbs/gift] reaction error:", e?.message || e);
+      }
+      if (!reaction) reaction = stockPresentReaction(tier, target, itemName || undefined);
+
+      const accepted = reaction.accepted === true;
+      const what: string[] = [];
+      if (itemName) what.push(`「${itemName}」`);
+      if (amount > 0) what.push(`${amount} ${currency}`);
+      const giftDesc = what.join("和") || "一份心意";
+      const evLine = `${me}向${target}递出${giftDesc}${words ? `，附一句「${words}」` : ""}，${accepted ? `${target}收下了。` : "被推了回来。"}`;
+
+      let nextWallet = econNow.wallet;
+      const patch: Record<string, unknown> = {};
+      const stateWrites: Array<{ id: string; items: any[] }> = [];
+      let builtItems: any[] | null = null;
+      const baseEvents: any[] = Array.isArray(extNow.npcEvents) ? extNow.npcEvents : [];
+      let nextEvents: any[] = baseEvents;
+
+      if (accepted) {
+        if (amount > 0) {
+          const paid = applyMoneyChanges(econNow.wallet, [{ who: "主角", delta: -amount, reason: `赠送 ${target}` }]);
+          if (paid.rejected.length) throw new StateWriteError(paid.rejected[0].why, 400);
+          nextWallet = paid.next;
+          patch.economy = { ...econNow, wallet: nextWallet };
+        }
+        if (itemName) {
+          const built: any[] = [];
+          let took = false;
+          for (const it of itemsNow) {
+            if (!took && it && typeof it === "object" && String((it as any).name || "") === itemName) {
+              const q = Math.max(1, Math.trunc(num((it as any).qty ?? (it as any).count ?? 1, 1))) - 1;
+              took = true;
+              if (q > 0) built.push({ ...(it as any), qty: q });
+            } else built.push(it);
+          }
+          if (took && fresh.stateId) {
+            builtItems = built;
+            stateWrites.push({ id: fresh.stateId, items: built });
+          }
+        }
+        nextEvents = appendEvent(baseEvents, {
+          line: evLine, kind: "gift", who: [me, target], knownBy: [me, target], round, weight: "notable",
+        }) as any[];
+      } else {
+        nextEvents = appendEvent(baseEvents, {
+          line: evLine, kind: "talk", who: [me, target], knownBy: [me, target], round, weight: "minor",
+        }) as any[];
+      }
+
+      const outcome: VerbOutcome = {
+        verb: "gift",
+        status: accepted ? "done" : "refused",
+        line: accepted ? `你把${giftDesc}递给${target}。她收下了。` : `${target}没有收你的${giftDesc}。`,
+        trustDelta: accepted ? Math.max(-6, Math.min(8, Math.round(reaction.warmth))) : Math.min(0, Math.round(reaction.warmth)),
+        fearDelta: 0,
+        moneyDelta: 0,
+        ...(accepted && itemName ? { itemMoved: itemName } : {}),
+        countsAttempt: true,
+        intent: accepted
+          ? `${me}把${giftDesc}递给${target}${words ? `，说：「${words}」` : ""}。${target}收下了：${reaction.npcBody}${reaction.npcSay ? `“${reaction.npcSay}”` : ""}`
+          : `${me}把${giftDesc}递给${target}${words ? `，说：「${words}」` : ""}，${target}没有收：${reaction.npcBody}${reaction.npcSay ? `“${reaction.npcSay}”` : ""}`,
+        facts: [{
+          kind: "verb", actor: me, verb: "gift", targetId: target, targetName: target,
+          summary: accepted ? `赠送${giftDesc}${words ? `，附言「${words}」` : ""}` : `赠送${giftDesc}被婉拒`,
+          day: round,
+        }],
+      };
+      const nextState = applyVerbOutcome(normalizeVerbState(extNow.verbs), target, outcome);
+      patch.verbs = nextState;
+      if (nextEvents !== baseEvents) patch.npcEvents = nextEvents;
+      const reactionOut = {
+        npcSay: reaction.npcSay,
+        npcBody: reaction.npcBody,
+        mood: reaction.mood,
+        accepted,
+        warmth: reaction.warmth,
+        warmthLine: warmthLine(reaction.warmth, accepted),
+      };
+      return { patch, stateWrites, result: { outcome, nextState, nextEvents, wallet: nextWallet, builtItems, reactionOut } };
     });
-    reaction = parseGiftReaction(String(raw || ""));
+
+    const r = wrote.result;
+    data.ext = wrote.ext;
+    data.events = r.nextEvents;
+    data.verbState = r.nextState;
+    if (r.builtItems) { data.latestItems = r.builtItems; data.giftItems = giftItemsOf(r.builtItems); }
+    return NextResponse.json(packet(data, r.nextState, {
+      outcome: { ...r.outcome, reaction: r.reactionOut },
+      walletLine: formatMoney(r.wallet.amount, r.wallet.currency),
+    }));
   } catch (e: any) {
-    console.error("[verbs/gift] reaction error:", e?.message || e);
+    if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
+    console.error("[verbs/gift] commit failed:", e?.message || e);
+    return NextResponse.json({ ok: false, error: "这一份礼没递成，钱和物件都还在你手里。" }, { status: 500 });
   }
-  if (!reaction) reaction = stockPresentReaction(tier, target, itemName || undefined);
-
-  const accepted = reaction.accepted === true;
-  const what: string[] = [];
-  if (itemName) what.push(`「${itemName}」`);
-  if (amount > 0) what.push(`${amount} ${currency}`);
-  const giftDesc = what.join("和") || "一份心意";
-  const evLine = `${me}向${target}递出${giftDesc}${words ? `，附一句「${words}」` : ""}，${accepted ? `${target}收下了。` : "被推了回来。"}`;
-
-  let nextWallet = econ.wallet;
-  let nextItems = data.latestItems;
-  let tookItem = false;
-  const patches: Record<string, unknown> = {};
-  let nextEvents = data.events;
-
-  if (accepted) {
-    if (amount > 0) {
-      const paid = applyMoneyChanges(econ.wallet, [{ who: "主角", delta: -amount, reason: `赠送 ${target}` }]);
-      if (paid.rejected.length) return NextResponse.json({ ok: false, error: paid.rejected[0].why }, { status: 400 });
-      nextWallet = paid.next;
-      const nextEcon = { ...econ, wallet: nextWallet };
-      patches.economy = nextEcon;
-      data.ext = { ...data.ext, economy: nextEcon };
-    }
-    if (itemName) {
-      // 行囊里那件东西真的减一件（最新一轮的背包快照）
-      const built: any[] = [];
-      let took = false;
-      for (const it of data.latestItems) {
-        if (!took && it && typeof it === "object" && String((it as any).name || "") === itemName) {
-          const q = Math.max(1, Math.trunc(num((it as any).qty ?? (it as any).count ?? 1, 1))) - 1;
-          took = true;
-          tookItem = true;
-          if (q > 0) built.push({ ...(it as any), qty: q });
-        } else built.push(it);
-      }
-      nextItems = built;
-      if (took && data.latestStateId) {
-        await prisma.gameState.update({ where: { id: data.latestStateId }, data: { items: built as any } });
-        data.giftItems = giftItemsOf(built);
-        data.latestItems = built;
-      }
-    }
-    nextEvents = appendEvent(data.events, {
-      line: evLine, kind: "gift", who: [me, target], knownBy: [me, target], round, weight: "notable",
-    });
-  } else {
-    nextEvents = appendEvent(data.events, {
-      line: evLine, kind: "talk", who: [me, target], knownBy: [me, target], round, weight: "minor",
-    });
-  }
-
-  const outcome: VerbOutcome = {
-    verb: "gift",
-    status: accepted ? "done" : "refused",
-    line: accepted ? `你把${giftDesc}递给${target}。她收下了。` : `${target}没有收你的${giftDesc}。`,
-    trustDelta: accepted ? Math.max(-6, Math.min(8, Math.round(reaction.warmth))) : Math.min(0, Math.round(reaction.warmth)),
-    fearDelta: 0,
-    moneyDelta: 0,
-    ...(accepted && itemName ? { itemMoved: itemName } : {}),
-    countsAttempt: true,
-    intent: accepted
-      ? `${me}把${giftDesc}递给${target}${words ? `，说：「${words}」` : ""}。${target}收下了：${reaction.npcBody}${reaction.npcSay ? `“${reaction.npcSay}”` : ""}`
-      : `${me}把${giftDesc}递给${target}${words ? `，说：「${words}」` : ""}，${target}没有收：${reaction.npcBody}${reaction.npcSay ? `“${reaction.npcSay}”` : ""}`,
-    facts: [{
-      kind: "verb", actor: me, verb: "gift", targetId: target, targetName: target,
-      summary: accepted ? `赠送${giftDesc}${words ? `，附言「${words}」` : ""}` : `赠送${giftDesc}被婉拒`,
-      day: round,
-    }],
-  };
-  const nextState = applyVerbOutcome(data.verbState, target, outcome);
-  patches.verbs = nextState;
-  if (nextEvents !== data.events) patches.npcEvents = nextEvents;
-  const nextExt = mergeExtensions(data.session.extensions, patches);
-  await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-  data.events = nextEvents;
-
-  const reactionOut = {
-    npcSay: reaction.npcSay,
-    npcBody: reaction.npcBody,
-    mood: reaction.mood,
-    accepted,
-    warmth: reaction.warmth,
-    warmthLine: warmthLine(reaction.warmth, accepted),
-  };
-  return NextResponse.json(packet(data, nextState, {
-    outcome: { ...outcome, reaction: reactionOut },
-    walletLine: formatMoney(nextWallet.amount, nextWallet.currency),
-  }));
 }
 
 /** 需要她当场回话的动词；观察/离开/拿取等没她的事，不白花模型调用。 */
@@ -386,61 +395,82 @@ export async function POST(req: Request) {
   // 赠送走自己的整条：先由 LLM 决定收不收，收下才入账。
   if (verb === "gift") return presentGift(sessionId, data, body, words);
 
-  // v3.66.0 左转：掷骰归服务端。请求里夹带的点数不再参与任何计算。
-  const roll = Math.random();
-  const outcome: VerbOutcome = resolveVerb({
-    verb,
-    ctx: data.ctx,
-    roll,
-    itemName: typeof body?.itemName === "string" ? body.itemName.slice(0, 60) : undefined,
-    day: data.session.currentRound || 0,
-  });
-  // 递交给主叙事的 intent 是玩家在正文里看到的那句行动，只写人话；规则说明与推演口吻不进正文。
-  if (verb === "talk") outcome.intent = words ? `对${data.target}说：「${words}」` : `与${data.target}搭话。`;
-  if (verb === "ask" && words) outcome.intent = `向${data.target}打听：「${words}」`;
-
-  // 后端 LLM 瞬时回话：成功/被拒/被识破都按规则层已经定下的结果演，不让模型翻成败。
-  let reaction: VerbReaction | null = null;
-  if (REACTIVE_VERBS.has(verb) && (outcome.countsAttempt || outcome.status === "caught")) {
-    try {
-      const pr = buildVerbReactionPrompt({
-        verb, actor: data.me, target: data.target,
-        persona: personaOf(data.targetSheet),
-        relation: data.relationLabel,
-        words, outcome,
-        round: data.session.currentRound || 0,
+  // 候选 1：判定、等回话、落定都在同一个会话队列里完成；排队时别人先写的，这一笔重读最新后再改自己那点。
+  try {
+    const wrote = await stateWriter.updateSession(sessionId, async (fresh) => {
+      const extNow = fresh.ext;
+      const verbState = normalizeVerbState(extNow.verbs);
+      const econNow = normalizeEconomy(extNow.economy, "");
+      const ctxNow: VerbContext = { ...data.ctx, hasGift: fresh.items.length > 0 || econNow.wallet.amount > 0 };
+      const round = fresh.round || data.session.currentRound || 0;
+      // v3.66.0 左转：掷骰归服务端。请求里夹带的点数不再参与任何计算。
+      const roll = Math.random();
+      const outcome: VerbOutcome = resolveVerb({
+        verb,
+        ctx: ctxNow,
+        roll,
+        itemName: typeof body?.itemName === "string" ? body.itemName.slice(0, 60) : undefined,
+        day: round,
       });
-      const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 260, json: true }).catch((e: any) => {
-        console.error("[verbs] llm failed:", e?.message || e);
-        return "";
-      });
-      reaction = parseVerbReaction(String(raw || ""));
-    } catch (e: any) {
-      console.error("[verbs] reaction error:", e?.message || e);
-    }
-  }
+      // 递交给主叙事的 intent 是玩家在正文里看到的那句行动，只写人话；规则说明与推演口吻不进正文。
+      if (verb === "talk") outcome.intent = words ? `对${data.target}说：「${words}」` : `与${data.target}搭话。`;
+      if (verb === "ask" && words) outcome.intent = `向${data.target}打听：「${words}」`;
 
-  const nextState = applyVerbOutcome(data.verbState, data.target, outcome);
-  const patches: Record<string, unknown> = { verbs: nextState };
-  // v3.63：把真发生过的来往写进已有的 npcEvents（主叙事 / bondBoard / 意愿系统本来就会读它），
-  // 不另建一套朋友圈账本；appendEvent 自己按 id 去重。
-  let nextEvents = data.events;
-  const draft = verbEventFor({ outcome, actor: data.me, target: data.target, targetName: data.target, events: data.events });
-  if (draft) {
-    const grown = appendEvent(data.events as any, { ...draft, round: data.session.currentRound || 0, seed: 31 });
-    if (grown.length !== data.events.length || grown !== (data.events as any)) nextEvents = grown as any[];
+      // 后端 LLM 瞬时回话：成功/被拒/被识破都按规则层已经定下的结果演，不让模型翻成败。
+      let reaction: VerbReaction | null = null;
+      if (REACTIVE_VERBS.has(verb) && (outcome.countsAttempt || outcome.status === "caught")) {
+        try {
+          const pr = buildVerbReactionPrompt({
+            verb, actor: data.me, target: data.target,
+            persona: personaOf(data.targetSheet),
+            relation: data.relationLabel,
+            words, outcome,
+            round,
+          });
+          const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 260, json: true }).catch((e: any) => {
+            console.error("[verbs] llm failed:", e?.message || e);
+            return "";
+          });
+          reaction = parseVerbReaction(String(raw || ""));
+        } catch (e: any) {
+          console.error("[verbs] reaction error:", e?.message || e);
+        }
+      }
+
+      const nextState = applyVerbOutcome(verbState, data.target, outcome);
+      const patch: Record<string, unknown> = { verbs: nextState };
+      // v3.63：把真发生过的来往写进已有的 npcEvents（主叙事 / bondBoard / 意愿系统本来就会读它），
+      // 不另建一套朋友圈账本；appendEvent 自己按 id 去重。
+      const baseEvents: any[] = Array.isArray(extNow.npcEvents) ? extNow.npcEvents : [];
+      let nextEvents: any[] = baseEvents;
+      const draft = verbEventFor({ outcome, actor: data.me, target: data.target, targetName: data.target, events: baseEvents });
+      if (draft) {
+        const grown = appendEvent(baseEvents as any, { ...draft, round, seed: 31 }) as any[];
+        if (grown.length !== baseEvents.length || grown !== baseEvents) nextEvents = grown;
+      }
+      if (nextEvents !== baseEvents) patch.npcEvents = nextEvents;
+      // 候选 5：普通动词的正向进账也走账本 applyMoneyChanges（查上限、拒非法金额、留得下由头），路由不再自己动钱包数值。
+      if (outcome.moneyDelta > 0) {
+        const paid = applyMoneyChanges(econNow.wallet, [{ who: "主角", delta: outcome.moneyDelta, reason: `来往所得 · ${data.target}` }]);
+        if (paid.rejected.length) {
+          console.error("[verbs] ledger rejected:", paid.rejected[0]?.why);
+          outcome.moneyDelta = 0;
+          outcome.line = `${outcome.line}（这笔进账没能记上：${paid.rejected[0]?.why || "账本拒收"}）`;
+        } else {
+          patch.economy = { ...econNow, wallet: paid.next };
+        }
+      }
+      return { patch, result: { nextState, nextEvents, outcome, reaction } };
+    });
+
+    const r = wrote.result;
+    data.ext = wrote.ext;
+    data.events = r.nextEvents;
+    data.verbState = r.nextState;
+    return NextResponse.json(packet(data, r.nextState, { outcome: { ...r.outcome, reaction: r.reaction } }));
+  } catch (e: any) {
+    if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
+    console.error("[verbs] commit failed:", e?.message || e);
+    return NextResponse.json({ ok: false, error: "这一步没走通，再试一次。" }, { status: 500 });
   }
-  if (nextEvents !== data.events) patches.npcEvents = nextEvents;
-  if (outcome.moneyDelta > 0) {
-    const econ = normalizeEconomy(data.ext.economy, "");
-    const nextEcon = { ...econ, wallet: { ...econ.wallet, amount: econ.wallet.amount + outcome.moneyDelta } };
-    patches.economy = nextEcon;
-    data.ext = { ...data.ext, economy: nextEcon };
-  }
-  if (Object.keys(patches).length) {
-    const nextExt = mergeExtensions(data.session.extensions, patches);
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-  }
-  data.events = nextEvents;
-  return NextResponse.json(packet(data, nextState, { outcome: { ...outcome, reaction } }));
 }

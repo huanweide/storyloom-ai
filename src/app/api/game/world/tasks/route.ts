@@ -17,10 +17,13 @@ import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions
 import { applyMoneyChanges, normalizeEconomy, type EconomyState } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { normalizeMarketState, wageIndex } from "@/core/game/market-ledger";
+import { avatarFileHash } from "@/core/game/avatar";
+import { existsSync } from "fs";
+import path from "path";
 import {
   buildNegotiationPrompt, buildTaskOffers, ensureNegotiation, applyNegotiationTurn, acceptNegotiation,
   startTask, completeTask, normalizeTaskState, offerOf, parseNegotiationReply, stockNegotiationReply,
-  taskKindLabel, type TaskOffer, type TaskState, type Negotiation, type ActiveTask,
+  taskKindLabel, taskContactCard, type TaskOffer, type TaskState, type Negotiation, type ActiveTask, type TaskContactCard,
 } from "@/core/game/task-core";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +31,36 @@ export const maxDuration = 120;
 
 type ExtRec = Record<string, any>;
 
-function buildView(ext: ExtRec, state: TaskState, offers: TaskOffer[], round: number) {
+export type TaskContactView = TaskContactCard & { hasAvatar: boolean };
+
+/** 有立绘就显头像；没立绘的记录为 false，前端直接显姓名首字，不白发一次 404。 */
+function hasPortrait(sagaId: string, name: string): boolean {
+  if (!sagaId || !name) return false;
+  const dir = path.join(process.cwd(), "data", "avatars", sagaId);
+  const hash = avatarFileHash(name);
+  return ["png", "jpeg", "webp"].some((ext) => existsSync(path.join(dir, `${hash}.${ext}`)));
+}
+
+function buildContacts(offers: TaskOffer[], state: TaskState, sagaId: string): Record<string, TaskContactView> {
+  const out: Record<string, TaskContactView> = {};
+  const add = (name: string, fallback?: { giverTitle?: string; location?: string }) => {
+    if (!name || out[name]) return;
+    out[name] = { ...taskContactCard(name, fallback), hasAvatar: hasPortrait(sagaId, name) };
+  };
+  for (const o of offers) add(o.giver, { giverTitle: o.giverTitle, location: o.location });
+  for (const t of [...state.active, ...state.history]) add(t.giver, { location: t.location });
+  return out;
+}
+
+/**
+ * v3.70.0（候选 2 · 斯瑞改版）：任务区只读，永远不在这里写角色卡。
+ * 以前打开任务区 / 谈一句就把六位对接人整包写进游戏本的角色簿（看一眼角色表 29 → 35）。
+ * 现在对接人只作为「告示上的临时小传」随 view.contacts 发出：看榜、点角色卡索引、谈价与聊天
+ * （buildNegotiationPrompt 只读告示上的对接人信息）照样可用，不占人物池。
+ * 真正的角色卡等正文里这个人出现后，由叙事角色建档流程按同一份正文写出来。
+ */
+
+function buildView(ext: ExtRec, state: TaskState, offers: TaskOffer[], round: number, sagaId: string = "") {
   const econ = normalizeEconomy(ext.economy, "");
   const n = normalizeTaskState(state);
   const wallet = { currency: econ.wallet.currency || "灵石", amount: econ.wallet.amount };
@@ -63,6 +95,9 @@ function buildView(ext: ExtRec, state: TaskState, offers: TaskOffer[], round: nu
     ok: true,
     day: round,
     wallet,
+    sagaId,
+    /** 每位对接人的角色卡（含「有没有立绘」）；前端用头像 / 名字索引进入，不把暗价与底细带出去。 */
+    contacts: buildContacts(offers, n, sagaId),
     offers: viewOffers,
     negotiations,
     active: n.active,
@@ -81,14 +116,14 @@ export async function GET(req: Request) {
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
     const session = await prisma.gameSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, extensions: true, currentRound: true },
+      select: { id: true, extensions: true, currentRound: true, sagaId: true },
     });
     if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
     const ext = parseExtensions(session.extensions) as ExtRec;
     const state = normalizeTaskState(ext.tasks);
     const w = wageIndex(normalizeMarketState(ext.market));
     const offers = buildTaskOffers(w);
-    return NextResponse.json(buildView(ext, state, offers, session.currentRound || 0));
+    return NextResponse.json(buildView(ext, state, offers, session.currentRound || 0, session.sagaId || ""));
   } catch (e: any) {
     console.error("[tasks GET] error:", e?.message || e);
     return NextResponse.json({ ok: false, error: e?.message || "任务区没开张" }, { status: 500 });
@@ -114,7 +149,7 @@ export async function POST(req: Request) {
     const session = await prisma.gameSession.findUnique({
       where: { id: sessionId },
       select: {
-        id: true, extensions: true, currentRound: true,
+        id: true, extensions: true, currentRound: true, sagaId: true,
         saga: { select: { playAsName: true } },
       },
     });
@@ -127,8 +162,9 @@ export async function POST(req: Request) {
     const econ = normalizeEconomy(ext.economy, "") as EconomyState;
     const currency = econ.wallet.currency || "灵石";
     const offers = buildTaskOffers(wageIndex(normalizeMarketState(ext.market)));
+    const sagaId = session.sagaId || "";
     const offer = offerOf(offers, taskId);
-    const viewNow = (nextState: TaskState, nextExt: ExtRec = ext) => buildView(nextExt, nextState, offers, round);
+    const viewNow = (nextState: TaskState, nextExt: ExtRec = ext) => buildView(nextExt, nextState, offers, round, sagaId);
 
     if (action === "approach") {
       if (!offer) return NextResponse.json({ ok: false, error: "任务区没有这桩事。" }, { status: 404 });
@@ -208,7 +244,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ok: true, task: { ...t, stage: "done" }, paid: t.pay, wallet: paid.next,
         msg: `「${t.title}」交差了，${t.pay} ${t.currency}入账。`,
-        view: buildView({ ...ext, economy: nextEcon }, res.state, offers, round),
+      view: buildView({ ...ext, economy: nextEcon }, res.state, offers, round, sagaId),
       });
     }
 

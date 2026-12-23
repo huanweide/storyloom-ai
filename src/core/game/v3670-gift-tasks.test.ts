@@ -266,19 +266,28 @@ describe("v3.67.0 · 接线（前后端 + 正文）", () => {
     expect(x).toContain("tasks: normalizeTaskState(ext.tasks)");
   });
 
-  it("角色卡互动面板：内嵌不传送、只点开分类；赠送可挑物件/垫灵石/带话；结果显示她的话", () => {
+  it("角色卡补充动作面板：内嵌不传送、只点开分类；不再另设赠送入口；结果显示她的话", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    for (const k of ["gift: \"赠送\"", "点一下，她当场回应", "mvi-picks", "赠送时说的话", "添些灵石", "她没收——东西和灵石都还在你手里。", "mvi-say", "mvi-body", "递过去", "mvi-catbar", "FALLBACK_EXTREME"]) expect(s).toContain(k);
+    for (const k of ["点一下，她当场回应", "mvi-say", "mvi-body", "mvi-catbar", "FALLBACK_EXTREME", 'v.id !== "gift"']) expect(s).toContain(k);
+    for (const gone of ["mvi-picks", "赠送时说的话", "添些灵石", "递过去时想说点什么", "GIFT_OPT", '"赠送": "赠送"']) expect(s).not.toContain(gone);
     expect(s).not.toContain("createPortal");
     expect(s).not.toContain("提示词");
     expect(s).toContain("顺着这一步往下");
+    // 赠送全部合并成「赠送」交互行为，放在当面互动的交互按钮行里与说话 / 切磋 / 杀死 / 交易并行
+    const talk = read("src/components/game/saga/InteractionTalk.tsx");
+    expect(talk).not.toContain('k !== "gift"');
+    expect(talk).toContain("SOCIAL_KINDS.map((k) => (");
+    for (const k of ["要送的礼", "送出 · 交给正文", "礼在下面勾选物品"]) expect(talk).toContain(k);
+    const social = read("src/core/game/social-intent.ts");
+    expect(social).toContain("gift: \"递出某物送人；对方可以收、不收或回礼，未收下不算已给。\"");
   });
 
-  it("钱囊去赠银、当面旧页签去赠送；坊市短笺点去打工 → 任务区；页面有任务入口与任务弹层", () => {
+  it("钱囊去赠银、赠送回到当面交互按钮；坊市短笺点去打工 → 任务区；页面有任务入口与任务弹层", () => {
     const money = read("src/components/game/saga/MoneyPanel.tsx");
     expect(money).not.toContain("ec-gift");
     const talk = read("src/components/game/saga/InteractionTalk.tsx");
-    expect(talk).toContain('SOCIAL_KINDS.filter((k) => k !== "gift")');
+    expect(talk).not.toContain('SOCIAL_KINDS.filter((k) => k !== "gift")');
+    expect(talk).toContain("SOCIAL_KINDS.map");
     const market = read("src/components/game/saga/MarketPanel.tsx");
     for (const k of ["onGoTasks", "去打工", "去任务区看看悬赏", "onGoTasks(`work:${j.id}`)"]) expect(market).toContain(k);
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");

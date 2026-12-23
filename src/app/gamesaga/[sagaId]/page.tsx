@@ -22,6 +22,7 @@ import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
 import { MarketPanel } from "@/components/game/saga/MarketPanel";
 import { TaskPanel } from "@/components/game/saga/TaskPanel";
+import { OPEN_CHARACTER_CARD_EVENT } from "@/core/game/character-card-bus";
 import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
 // v3.43.0：每章目标字数——默认 6000，出发前可自定义（1500–30000）
@@ -1940,6 +1941,32 @@ useEffect(() => {
   // 角色卡 / 个人界面
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetName, setSheetName] = useState<string | null>(null);
+  /** 角色卡总线的兜底档案（v3.68.0）：互动界面点开一个尚未入库的人时先展示此卡，绝不回退到别人。 */
+  const [sheetFallback, setSheetFallback] = useState<Record<string, unknown> | null>(null);
+  /**
+   * 角色卡总线（v3.68.0）：任务区、内嵌动词面板、当面互动里的头像/名字/「角色卡」索引都只发这个事件。
+   * 真正的角色卡只有一张——下面已挂载的既有 CharacterSheetPanel。这里统一收起会挡路的弹层（任务、坊市、传音…），
+   * 但保留右侧互动抽屉：从抽屉点开看完，关掉角色卡还能回到刚才的互动。任务区的谈判进度落在后端，收起后再开仍在。
+   */
+  useEffect(() => {
+    const onCardRequest = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      const nm = String(detail?.name || "").trim();
+      if (!nm) return;
+      setSheetFallback(detail?.sheet && typeof detail.sheet === "object" ? detail.sheet : null);
+      setShowPushDrawer(false);
+      setShowChat(false);
+      setShowSocialLegacy(false);
+      setAssistantOpen(false);
+      setFamilyOpen(false);
+      setMarketOpen(false);
+      setTasksOpen(false);
+      setSheetName(nm);
+      setSheetOpen(true);
+    };
+    window.addEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
+    return () => window.removeEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
+  }, []);
   // 案头（2026-11-27）：电脑端右栏那一列要列出来的「我身上的东西」
   const myItemsList = useMemo(
     () => items.filter((i) => isLocalPlayerItem(i, saga?.playAsName)),
@@ -5106,9 +5133,10 @@ useEffect(() => {
         sagaId={sagaId}
         open={sheetOpen}
         initialName={sheetName}
+        fallbackSheet={sheetFallback}
         isPlayerView
         items={items.map((i) => ({ name: i.name, category: i.category, owner: i.owner, broken: i.damaged, effect: i.source, hidden: (i as any).hidden }))}
-        onClose={() => setSheetOpen(false)}
+        onClose={() => { setSheetOpen(false); setSheetFallback(null); }}
         onPlayAsChanged={() => { void load(); }}
         onRosterChanged={() => { void load(); }}
         protagonistDead={protagonistDead}
@@ -5207,10 +5235,11 @@ useEffect(() => {
           <button className="nv-wb-x" onClick={closeTaskDesk} aria-label="关闭任务区" title="关闭"><Icon name="x" size={15} /></button>
         </div>
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <TaskPanel
-            sessionId={sessionId}
-            initialTaskId={taskFocus}
-            onClose={closeTaskDesk}
+                <TaskPanel
+                  sessionId={sessionId}
+                  sagaId={sagaId}
+                  initialTaskId={taskFocus}
+                  onClose={closeTaskDesk}
             onAct={(text) => { void act("custom", text); }}
           />
         </div>

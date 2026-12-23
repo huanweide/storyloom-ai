@@ -160,10 +160,14 @@ describe("v3.50.0 · 赠银 · 钱的回声", () => {
     for (const gone of ["赠银 · 钱的回声", "/api/game/world/gift", 'aria-label="赠银金额"', "ec-gift-card", "sendGift", "setGiftRes"]) {
       expect(panel).not.toContain(gone);
     }
+    // v3.70.0（斯瑞改版）：赠送全部合并成「赠送」交互行为，回到当面互动的交互按钮行里；角色卡旁补充动作条不再另设赠送
+    const talk = fs.readFileSync(path.join(process.cwd(), "src/components/game/saga/InteractionTalk.tsx"), "utf8");
+    expect(talk).toContain("要送的礼");
+    expect(talk).toContain("送出 · 交给正文");
+    expect(talk).toContain("SOCIAL_KINDS.map");
     const verb = fs.readFileSync(path.join(process.cwd(), "src/components/game/saga/MarketVerbPanel.tsx"), "utf8");
-    expect(verb).toContain("递过去时想说点什么");
-    expect(verb).toContain("添些灵石");
     expect(verb).toContain("顺着这一步往下");
+    expect(verb).not.toContain("添些灵石");
   });
 
   it("接线：economy GET 返回可赠银的联系人（按情分排序）", () => {

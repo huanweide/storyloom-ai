@@ -15,10 +15,11 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     expect(hub.indexOf("<MarketVerbPanel")).toBeLessThan(hub.indexOf("onSpeak={(intent)"));
   });
 
-  it("顶层分类固定都在：交流 / 来往（行动）/ 恶意（极端）；默认展开交流，其余收起", () => {
+  it("顶层分类只有交流 / 来往（行动）/ 恶意（极端）；赠送不在这里另设入口（v3.70.0 斯瑞改版：赠送回到当面互动的交互按钮行）", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(s).toContain('const CAT_ORDER = ["交流", "行动", "极端"] as const');
     expect(s).toContain('"行动": "来往"');
+    expect(s).not.toContain('"赠送": "赠送"');
     expect(s).toContain('"极端": "恶意"');
     expect(s).toContain('useState<string>("交流")');
     expect(s).toContain('onClick={() => { setOpenCat((v) => (v === c ? "" : c)); setPicked(null); setActErr(""); }}');

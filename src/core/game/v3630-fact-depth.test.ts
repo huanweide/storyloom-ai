@@ -153,7 +153,8 @@ describe("v3.63.0 · 路由接线（读事实、写旧账）", () => {
     expect(s).toContain("dark: true");
     expect(s).toContain("verbEventFor(");
     expect(s).toContain("appendEvent(");
-    expect(s).toContain("patches.npcEvents = nextEvents");
+    // v3.70.0 候选1：改在队列里重读后的最新扩展上（patch），由 stateWriter 与状态字一次合并写回
+    expect(s).toContain("if (nextEvents !== baseEvents) patch.npcEvents = nextEvents;");
     expect(s).toContain("buildVerbMenu(nextCtx)");
   });
   it("面板把事实理由收进内里：界面上不写「为什么是这一档」，关系只作短标签", () => {
