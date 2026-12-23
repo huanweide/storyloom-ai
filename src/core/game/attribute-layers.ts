@@ -39,7 +39,7 @@ export interface AttributeLayer {
 }
 
 export interface AttributeInputs {
-  status?: { hp?: number; spirit?: number; injury?: string; mood?: string; location?: string };
+  status?: { hp?: number; spirit?: number; desire?: number; injury?: string; mood?: string; location?: string };
   abilities?: string[];
   personality?: string;
   core?: { want?: string; fear?: string; toward?: string };
@@ -77,6 +77,15 @@ export function buildAttributeLayers(input: AttributeInputs): AttributeLayer[] {
     survival.push({
       label: "精神", value: String(st.spirit),
       warning: st.spirit <= 20 ? "恍惚——审时度势会慢半拍" : st.spirit <= 40 ? "心浮，论道易落了下风" : undefined,
+    });
+  }
+  // 身体流 · 欲念（2026-12-19）：双修/暧昧升温则涨，得泄则退；高了行事失准。
+  // 只有状态里真的记了 desire 才显示（老档没有此键，不凭空造一行）。
+  if (typeof st.desire === "number" && Number.isFinite(st.desire)) {
+    const d = Math.max(0, Math.min(100, st.desire));
+    survival.push({
+      label: "欲念", value: String(d),
+      warning: d >= 70 ? "焚身——此刻行任何需要脑子的事都要吃亏" : d >= 40 ? "心猿未定——注意别被情绪牵着走" : undefined,
     });
   }
   survival.push(...trimList([st.injury ? `伤势：${st.injury}` : undefined, st.mood ? `心情：${st.mood}` : undefined]));

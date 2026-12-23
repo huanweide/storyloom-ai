@@ -140,12 +140,12 @@ describe("寄信：断联之后唯一还能到的方式", () => {
 });
 
 describe("传音与发帖", () => {
-  it("断联时传音被拦（只能寄信）", () => {
+  it("断联后照样能传音——v3.37.0 起不再有「没通就递不出去」这道门，回不回由对方定", () => {
     const r = runSocialCall({
       verb: "talk", actor: ME, target: HIM, round: 4, seed: 5, subject: "在吗",
       state: state({ coLocated: false, links: [link(ME, HIM, "sworn", "severed")] }),
     });
-    expect(r.ok).toBe(false);
+    expect(r.ok).toBe(true);
   });
 
   it("同地说话不看通道", () => {

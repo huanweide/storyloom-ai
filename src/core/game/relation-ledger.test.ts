@@ -13,8 +13,8 @@ import {
 import { BASE_VERBS, BASE_VERB_KEYS, EXTENDED_SLOT_COUNT, DEFAULT_EXTENDED, composeAction, inferVerb, specForExtended } from "./verbs";
 
 describe("四动词表", () => {
-  it("四个基础动词齐全，且都带代价与风险标记", () => {
-    expect(BASE_VERB_KEYS).toHaveLength(4);
+  it("基础动词齐全，且都带代价与风险标记（含新增的双修）", () => {
+    expect(BASE_VERB_KEYS).toHaveLength(5);
     for (const k of BASE_VERB_KEYS) {
       const spec = BASE_VERBS[k];
       expect(spec.label.length).toBeGreaterThan(0);
@@ -30,6 +30,15 @@ describe("四动词表", () => {
     expect(BASE_VERBS.kill.difficulty).toBeLessThan(BASE_VERBS.steal.difficulty);
     expect(BASE_VERBS.gift.difficulty).toBeGreaterThanOrEqual(0);
     expect(BASE_VERBS.talk.difficulty).toBeGreaterThanOrEqual(0);
+  });
+
+  it("双修作为前端一等动词：可从自由输入识别，代价与好感成档", () => {
+    expect(inferVerb("custom", "邀苏绾双修，行阴阳周天之礼")).toBe("dual");
+    expect(BASE_VERBS.dual.costPeriods).toBeGreaterThan(0);
+    expect(BASE_VERBS.dual.relationSuccess).toBeGreaterThan(0);
+    const d = deltasFor({ verb: "dual", outcome: "success", target: "苏绾" });
+    expect(d[0].delta).toBeGreaterThan(0);
+    expect(d[0].reason).toBeTruthy();
   });
 
   it("扩展动作固定 6 格，默认值可直接用", () => {

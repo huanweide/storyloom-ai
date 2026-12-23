@@ -716,6 +716,31 @@ class GameAudio {
     }
   }
 
+  /**
+   * 尝试回执落定的一声轻响（2026-12-19）：按判定档位给不同音色。
+   * 不是战利品音效、不喧宾夺主——很小声，不压 BGM，只为让「这一拍落了」被听见。
+   * 未定也有极轻的一声木片：落了，但还没定，事情还在走。
+   */
+  attemptReveal(outcome: string) {
+    if (this.sfxMuted) return;
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.02;
+    if (outcome === "gained") {
+      this.pluck(587.33, t, 0.55, 0.13);
+      this.pluck(783.99, t + 0.06, 0.6, 0.09);
+    } else if (outcome === "costly") {
+      this.wood(t, 260, 0.2, 0.16);
+      this.pluck(392.0, t + 0.03, 0.5, 0.1);
+    } else if (outcome === "blocked") {
+      this.wood(t, 170, 0.26, 0.18);
+    } else if (outcome === "fatal") {
+      this.gong(t, 1.4, 0.2, true);
+    } else {
+      this.wood(t, 320, 0.12, 0.1);
+    }
+  }
+
   clash(intensity: number) {
     if (this.sfxMuted) return;
     const ctx = this.ensureCtx();

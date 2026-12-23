@@ -62,6 +62,7 @@ const VALID_BONDS = new Set<BondKind>([
   "peer",
   "comrade",
   "lover",
+  "spouse",
   "ally",
   "rival",
   "enemy",

@@ -130,7 +130,7 @@ describe("sheet-autofill · 容错与搬进搬出", () => {
  */
 describe("sheet-autofill · 批量补全挑人", () => {
   const full = {
-    name: "沈观澜", role: "刀客", title: "无名客", age: "二十六", faction: "无门无派",
+    name: "沈观澜", role: "刀客", title: "无名客", age: "二十六", gender: "男", faction: "无门无派",
     realm: "后天", appearance: "瘦，左眉有疤", personality: "冷硬",
     background: "他是从北边逃下来的，身上还带着旧案的牵连。",
     abilities: ["听风刀"], weapons: ["断水"], moves: ["回身斩"],

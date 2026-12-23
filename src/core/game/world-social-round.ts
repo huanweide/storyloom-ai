@@ -54,6 +54,14 @@ export interface SocialRoundInput {
   budget?: Partial<AgentBudget> | null;
   /** 这轮不准动（比如玩家刚开局、或推演关闭） */
   frozen?: boolean;
+  /**
+   * v3.36.0 叙事驱动模式（引擎每回合传 true）：
+   * 世界里的往来不再由散列/阈值/动词表派 drive（那会产出「听说了……想弄明白」「先递帖」的模板），
+   * 改由 `world-npc-drama` 让模型按人物卡与正文现写传音；这里只保留关系处置（断符 / 应帖 / 怒气 / 待办推进）。
+   */
+  narrativeDriven?: boolean;
+  /** v3.58.0 信息裂变关着时：NPC 之间已经起头的传音帖也不再自动往前推（不新增世情） */
+  freezeNpcThreads?: boolean;
   /** 手上有东西吗（送礼要） */
   hasItem?: boolean;
   /** 第 2 期：怒气热度 >= 6 的 NPC 列表 */
@@ -159,20 +167,22 @@ export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
   }
 
   // ── ② 悬着的帖：轮到收帖的人处置 ──────────────────────────────────────
-  const drivesSeed = deriveDrives({
-    people: [...people, player].filter(Boolean),
-    playerName: player,
-    bonds: input.bonds,
-    relations,
-    links,
-    events: input.events,
-    npcEvents: input.npcEvents,
-    here: input.here,
-    round: round + 1,
-    seed,
-    // 同处 = 同一个地方且不是空；空地方的两条人命不该被判成"当面"
-    samePlace: (a, b) => !!placeOf(a) && placeOf(a) === placeOf(b),
-  });
+  const drivesSeed = input.narrativeDriven
+    ? []
+    : deriveDrives({
+        people: [...people, player].filter(Boolean),
+        playerName: player,
+        bonds: input.bonds,
+        relations,
+        links,
+        events: input.events,
+        npcEvents: input.npcEvents,
+        here: input.here,
+        round: round + 1,
+        seed,
+        // 同处 = 同一个地方且不是空；空地方的两条人命不该被判成"当面"
+        samePlace: (a, b) => !!placeOf(a) && placeOf(a) === placeOf(b),
+      });
   const motiveOf = (npc: string) =>
     drivesSeed.find((d) => d.actor === npc)?.motive;
 
@@ -417,7 +427,7 @@ export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
   // 引擎替他回话等于替他答应事情（这条已经踩过，不能再踩）。
   const npcOnly = threads.filter((t) => !(t.members || []).includes(player));
   const due = npcOnly.filter((t) => t.status === "awaiting" && (t.replyDueRound ?? Infinity) <= round + 1);
-  if (due.length) {
+  if (due.length && !input.narrativeDriven && !input.freezeNpcThreads) {
     const adv = advanceThreads(threads, {
       round: round + 1,
       seed,

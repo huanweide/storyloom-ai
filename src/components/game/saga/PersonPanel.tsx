@@ -47,6 +47,8 @@ import { semanticBrief } from "@/core/game/play-switch";
 import { INSPECT_CHANNELS, type InspectChannel } from "@/core/game/inspect";
 import type { ExtendedAction } from "@/core/game/verbs";
 import type { CharacterSheet } from "./CharacterSheetPanel";
+import { BodyTouchPanel } from "./BodyTouchPanel";
+import { ItemEditor, type EditableItem } from "./ItemEditor";
 import { SocialActions } from "./SocialPanel";
 import { AttributeLayersPanel } from "./AttributeLayersPanel";
 import { Figure } from "@/components/game/NameGlyph";
@@ -72,10 +74,16 @@ interface SheetItem {
   equipped?: boolean;
   /** 藏着的：别人看不见，探查过才知道（2026-11-27） */
   hidden?: boolean;
+  /** AI/剧情创造或玩家自造（2026-12-19）：可在物品修改器里改名、换图标、写描述、定价 */
+  custom?: boolean;
+  icon?: string;
+  description?: string;
+  price?: number;
+  effect?: { atk?: number; def?: number };
 }
 
 /** 档案页签：概览=状态速览；底细；背包；关系；往来=他跟谁做过什么；本事；记忆=他经历过什么（可查看）；交互=对这个人做事 */
-type Tab = "overview" | "detail" | "carry" | "relations" | "trace" | "skills" | "memory" | "talk";
+type Tab = "overview" | "detail" | "carry" | "relations" | "trace" | "skills" | "memory" | "talk" | "body";
 
 const TABS: Array<{ key: Tab; label: string }> = [
   { key: "overview", label: "概览" },
@@ -94,6 +102,7 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: "skills", label: "本事" },
   { key: "memory", label: "记忆" },
   { key: "talk", label: "交互" },
+  { key: "body", label: "身体" },
 ];
 
 /** 可请求的关系：标签是"这个动作叫什么"，不是"结果叫什么" */
@@ -236,6 +245,9 @@ export function PersonPanel({
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
   const [sheet, setSheet] = useState<CharacterSheet | null>(null);
+  /** 自定义物品修改器（2026-12-19）：正在编辑的物品；保存后先本地覆盖显示，库里同时已落盘 */
+  const [editingItem, setEditingItem] = useState<SheetItem | null>(null);
+  const [itemOverlay, setItemOverlay] = useState<Record<string, Partial<SheetItem>>>({});
   const [tab, setTab] = useState<Tab>("overview");
   /** 「记忆」页签的数据（只读：看记忆不该花钱，所以不调模型） */
   const [memory, setMemory] = useState<null | {
@@ -243,6 +255,10 @@ export function PersonPanel({
     notable: number;
     longTerm: string;
     events: Array<{ id: string; round: number; line: string; kind: string; weight: string }>;
+    /** v3.38.0 传音 · 个人短期记忆：他最近在传音里说过、听过的话（谈长了才落成上面的经历） */
+    shortTerm?: Array<{ id: string; round: number; with: string; from: string; text: string; weight: number; settled?: boolean }>;
+    /** v3.38.0 个人传记：每 3 章（或每几个故事月）由他自己回望写下一段，时间顺序，最多 20 条 */
+    biography?: Array<{ id: string; fromChapter: number; toChapter: number; fromDay?: number; toDay?: number; text: string; sources: number; at: string }>;
   }>(null);
   const [memoryBusy, setMemoryBusy] = useState(false);
   /** 「往来」页签：他跟谁、做过什么（只读：和记忆同一条纪律，看档案不花钱） */
@@ -606,12 +622,14 @@ export function PersonPanel({
    * 要探查过、或者有人点破，才知道他怀里有这么一件。
    * 看自己全看得见（自己怀里有什么，自己清楚）。
    */
-  const theirs = items.filter((i) => {
+  /** 物品修改器保存后先把新字段叠上去，不必等整页刷新 */
+  const itemsView = items.map((i) => (itemOverlay[i.name] ? { ...i, ...itemOverlay[i.name] } : i));
+  const theirs = itemsView.filter((i) => {
     if ((i.owner || "主角") !== (self ? "主角" : name)) return false;
     if (self) return true;
     return !i.hidden || revealedNames.has(i.name);
   });
-  const mine = items.filter((i) => (i.owner || "主角") === "主角");
+  const mine = itemsView.filter((i) => (i.owner || "主角") === "主角");
   const knownNames = new Set(theirs.map((i) => i.name));
   const extraSeen = seenInv.filter((i) => i?.name && !knownNames.has(i.name));
   // 语义降级（2026-11-26）：点开还没建卡的角色不报错、不给空壳——
@@ -1096,11 +1114,26 @@ export function PersonPanel({
                   ) : (
                     <div className="zp-chips">
                       {theirs.map((i, idx) => (
-                        <span key={idx} className="zp-chip">
+                        <span
+                          key={idx}
+                          className="zp-chip"
+                          title={[i.description, typeof i.price === "number" ? `价 ${i.price}` : ""].filter(Boolean).join(" · ") || undefined}
+                        >
+                          {i.icon ? `${i.icon} ` : ""}
                           {i.name}
                           {i.quantity > 1 && <em>×{i.quantity}</em>}
                           {i.damaged && <s>损</s>}
                           {i.equipped && <s className="eq">用</s>}
+                          {self && (
+                            <button
+                              type="button"
+                              title="修改这件物品（名称/图标/描述/价格）"
+                              onClick={() => setEditingItem(i)}
+                              style={{ marginLeft: 5, border: "none", background: "transparent", cursor: "pointer", fontSize: 11, color: "#a09280", padding: 0 }}
+                            >
+                              ✎
+                            </button>
+                          )}
                         </span>
                       ))}
                       {extraSeen.map((i, idx) => (
@@ -1549,11 +1582,53 @@ export function PersonPanel({
                     <p className="zp-empty">还没有可看的记录（这一局里他还没什么值得记的事）。</p>
                   )}
 
-                  {!memoryBusy && memory && memory.events.length === 0 && !memory.longTerm && (
+                  {!memoryBusy && memory && memory.events.length === 0 && !memory.longTerm && !(memory.shortTerm?.length) && !(memory.biography?.length) && (
                     <p className="zp-empty">他还没有值得记的事。有些人不记事，也不是坏事。</p>
                   )}
 
-                  {memory?.longTerm && (
+                  {!!memory?.shortTerm?.length && (
+                    <>
+                      <p className="zp-sect-h" style={{ marginTop: 10 }}>
+                        最近传音<span>　个人短期记忆 · 他听过、说过的话；谈长了才落成经历</span>
+                      </p>
+                      <div className="zp-thread">
+                        {memory.shortTerm.slice().reverse().map((s) => (
+                          <p key={s.id} className="zp-thread-l">
+                            <span className="zp-thread-who">第 {s.round} 轮</span>
+                            <span className="zp-thread-t">
+                              {s.from === name ? "他说" : `${s.from}说`}：「{s.text}」
+                              <em className="zp-mem-key">
+                                　分量 {s.weight}{s.settled ? " · 已落进经历" : ""}
+                              </em>
+                            </span>
+                          </p>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  {!!memory?.biography?.length && (
+                    <>
+                      <p className="zp-sect-h" style={{ marginTop: 10 }}>
+                        传记<span>　个人长期记忆 · 他自己回望写下的，按时间顺序；旧条目不占新位置</span>
+                      </p>
+                      <div className="zp-thread">
+                        {memory.biography.slice().reverse().map((b) => (
+                          <p key={b.id} className="zp-thread-l">
+                            <span className="zp-thread-who">
+                              {b.fromChapter === b.toChapter ? `第 ${b.toChapter} 章` : `第 ${b.fromChapter}–${b.toChapter} 章`}
+                            </span>
+                            <span className="zp-thread-t">
+                              {b.text}
+                              {b.sources > 0 && <em className="zp-mem-key">　取自 {b.sources} 件要紧事</em>}
+                            </span>
+                          </p>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  {memory?.longTerm && !(memory.biography?.length) && (
                     <>
                       <p className="zp-sect-h" style={{ marginTop: 10 }}>他自己说的<span>　长期记忆（模型写的，不手改）</span></p>
                       <p className="zp-para">{memory.longTerm}</p>
@@ -1611,6 +1686,23 @@ export function PersonPanel({
                   )}
                 </div>
               )}
+
+              {/* ── 身体（2026-12-19）：剪影点部位 → 触摸/击打/摧毁/自定义互动；
+                  摧毁要先禁锢；部位名与语义、自定义互动都落在角色卡上。 ── */}
+              {tab === "body" && (
+                <div className="zp-sect">
+                  <p className="zp-sect-h">
+                    身体<span>　点一下身上的部位，看{name}怎么反应</span>
+                  </p>
+                  <BodyTouchPanel
+                    name={name}
+                    sheet={sheet as unknown as React.ComponentProps<typeof BodyTouchPanel>["sheet"]}
+                    disabled={disabled}
+                    onPatch={patchSheet}
+                    onAct={onAct}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1647,6 +1739,29 @@ export function PersonPanel({
           {riskLabel("deadly") === "必翻脸" ? "动作标「必翻脸」的，做完他会记着。" : ""}
         </p>
       </aside>
+
+      {/* 自定义物品修改器（2026-12-19）：点背包里物品旁的 ✎ 打开，改完即落库 */}
+      {editingItem && (
+        <ItemEditor
+          sagaId={sagaId}
+          sessionId={sessionId || null}
+          item={editingItem as unknown as EditableItem}
+          onSaved={(updated, originalName) => {
+            if (!updated) return;
+            setItemOverlay((prev) => ({
+              ...prev,
+              [originalName]: {
+                name: updated.name,
+                icon: updated.icon,
+                description: updated.description,
+                price: updated.price,
+                category: updated.category,
+              },
+            }));
+          }}
+          onClose={() => setEditingItem(null)}
+        />
+      )}
     </>
   );
 }

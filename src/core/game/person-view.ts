@@ -57,7 +57,7 @@ export const MASK_TEXT = "▨▨▨▨";
 
 // ─── 动作分组 ────────────────────────────────────────────────
 
-export type ActionTone = "soft" | "probe" | "hard" | "deal";
+export type ActionTone = "soft" | "probe" | "hard" | "deal" | "intimate";
 
 export interface PersonAction {
   /** 按钮上的字，短 */
@@ -128,6 +128,18 @@ export function actionGroupsFor(name: string): ActionGroup[] {
         { label: "交易", text: `想同${n}谈一笔交易`, cost: "半日", risk: "safe" },
         { label: "讨要", text: `想向${n}开口讨一件东西`, cost: "一刻", risk: "risky" },
         { label: "请他帮忙", text: `想请${n}帮个忙`, cost: "半日", risk: "risky" },
+      ],
+    },
+    {
+      // 亲密（2026-12-19 用户点名：前端选项之一"双修"）：
+      // 与其它组同权——不因好感低而消失（铁律：好感只改难度，不删选项）。
+      // 成不成由正文与尝试律裁决：按钮只是"想这么做"。
+      tone: "intimate",
+      label: "亲密",
+      actions: [
+        { label: "双修", text: `想邀${n}双修，行阴阳周天之礼`, cost: "半日", risk: "risky", verb: "dual" },
+        { label: "握住他的手", text: `想握住${n}的手，看看他会不会躲`, cost: "一刻", risk: "safe" },
+        { label: "靠近一些", text: `想往${n}身边再靠近半步，压低声音说话`, cost: "一刻", risk: "safe" },
       ],
     },
   ];

@@ -1,0 +1,930 @@
+"use client";
+
+/**
+ * InteractionHub —— 「互动」抽屉（v3.31.0，取代 v3.30 挂在输入框上方的 BodyMannequin）
+ *
+ * 斯瑞的要求（2026-12-19）：
+ *   · 身体模特放进「互动」里头；认识的人、见过面的人，在互动里都有自己的角色卡；角色卡里也能进互动页。
+ *   · 互动最顶部是自己（主角排第一张卡）——可以对自己身体交互（自慰）。
+ *   · 点身体后：快捷语义 / 输入提示词 / 使用物品 + 自定义语义 → 合成一段更完整的「推演意图」交给引擎。
+ *   · 互动在对话右侧，可以同时进行（不遮住正文，聊天照常可点）。
+ *   · 角色卡分清男女来分配素材；性别不明先不显示素材，确认后才能改。男角色被写成「小穴」→ 自动改指屁眼。
+ *   · 推演实时带上此刻位置。
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
+import { InteractionTalk } from "./InteractionTalk";
+// v3.43.0：详细互动（角色卡升级版）——双修 / 结缘 / 论道提升 / 索要 / 洞房大婚，结算式渲染
+import { DetailedInteraction } from "./DetailedInteraction";
+import { AttirePanel } from "./AttirePanel";
+import { MoneyPanel } from "./MoneyPanel";
+import { MarketVerbPanel } from "./MarketVerbPanel";
+import { BODY_MODELS, type BodyGender, type BodySide } from "./body-model-data";
+import {
+  BODY_PINS,
+  quickZoneKeys,
+  zoneHintForKey,
+  zoneKeyForSlug,
+  zoneLabelForKey,
+  type BodyZoneHint,
+} from "@/core/game/body-zones";
+import {
+  addCustomZone,
+  customZoneText,
+  loadCustomZones,
+  removeCustomZone,
+  saveCustomZones,
+  type BodyCustomZone,
+} from "@/core/game/body-custom-zones";
+import { browserDraftStorage } from "@/core/game/action-draft";
+import { splitBags } from "@/core/game/trade-bag";
+import {
+  adaptBodyTextForGender,
+  bodyGenderLabel,
+  buildBodyIntent,
+  normalizeBodyGender,
+  type IntentGender,
+} from "@/core/game/body-intent";
+import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
+
+export interface HubItem {
+  name: string;
+  quantity?: number;
+  /** 物品归属（引擎按 name+owner 隔离）：主角 / 某人物名；v3.35.0 起交易界面按它拆背包 */
+  owner?: string | null;
+  aura?: string | null;
+  bound?: string | null;
+  isNew?: boolean;
+}
+
+interface SheetLite {
+  name?: string;
+  gender?: string;
+  role?: string;
+  title?: string;
+  [key: string]: unknown;
+}
+
+interface Props {
+  open: boolean;
+  sessionId: string | null;
+  sagaId: string;
+  initialWith?: string;
+  /** 主角名（页面 saga.playAsName，先顶着；social 接口回来后用接口的 me） */
+  meName?: string;
+  /** 主角背包（页面 items） */
+  items?: HubItem[];
+  /** 可选地点（此刻已知的地方，给「地点（可选）」用；不选＝交给正文决定） */
+  places?: string[];
+  /** 此刻所在（实时） */
+  placeLabel?: string;
+  /** 此刻时间（可选） */
+  timeLabel?: string;
+  disabled?: boolean;
+  onAct: (text: string) => void;
+  onOpenChat?: (name: string) => void;
+  /** 旧的「递帖 · 切磋」社交互动面板入口（保留） */
+  onOpenLegacy?: () => void;
+  onClose: () => void;
+}
+
+const QUICK_TEXT_KEY = "novel-smith:body-quick-semantics:v1";
+const QUICK_TEXT_MAX = 12;
+
+function HubAvatar({ name, sagaId, size = 34 }: { name: string; sagaId: string; size?: number }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [name]);
+  const url = `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`;
+  return (
+    <span className="ih-ava" style={{ width: size, height: size }} aria-hidden="true">
+      {failed || !name ? (
+        <span className="ih-ava-f">{(name || "？").slice(0, 1)}</span>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" onError={() => setFailed(true)} />
+      )}
+    </span>
+  );
+}
+
+export function InteractionHub({
+  open,
+  sessionId,
+  sagaId,
+  initialWith,
+  meName,
+  items = [],
+  places = [],
+  placeLabel = "",
+  timeLabel = "",
+  disabled,
+  onAct,
+  onOpenChat,
+  onOpenLegacy,
+  onClose,
+}: Props) {
+  const [me, setMe] = useState("");
+  const [present, setPresent] = useState<string[]>([]);
+  const [known, setKnown] = useState<string[]>([]);
+  const [friends, setFriends] = useState<string[]>([]);
+  const [sheets, setSheets] = useState<Record<string, SheetLite>>({});
+  const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState("");
+  const [activeName, setActiveName] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  // v3.45.0 P3：衣装 · 纸娃娃面板（自己也可以换装）
+  const [attireOpen, setAttireOpen] = useState(false);
+  // v3.49.0：钱囊 · 行商店铺浮层
+  const [moneyOpen, setMoneyOpen] = useState(false);
+  useEffect(() => { setDetailOpen(false); }, [activeName]);
+  useEffect(() => { setAttireOpen(false); }, [activeName]);
+  useEffect(() => { setMoneyOpen(false); }, [activeName]);
+  const [genderBusy, setGenderBusy] = useState(false);
+  const [genderErr, setGenderErr] = useState("");
+  /** v3.69.0：进入一张没写性别的卡时，后端依档案自动核对一次；低置信/未知才停在手动确认 */
+  const [genderProbing, setGenderProbing] = useState(false);
+  const genderTriedRef = useRef<Set<string>>(new Set());
+
+  const [side, setSide] = useState<BodySide>("front");
+  const [zone, setZone] = useState<string | null>(null);
+  const [customId, setCustomId] = useState<string | null>(null);
+  const [customText, setCustomText] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [customZones, setCustomZones] = useState<BodyCustomZone[]>([]);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [draftText, setDraftText] = useState("");
+  const [draftPos, setDraftPos] = useState<{ x: number; y: number; gender: BodyGender; side: BodySide } | null>(null);
+  const [pickMode, setPickMode] = useState(false);
+  const [editorErr, setEditorErr] = useState("");
+  const [quickTexts, setQuickTexts] = useState<string[]>([]);
+  const [sent, setSent] = useState("");
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  // ── 载入：社交名录（me / present / friends / known）+ 角色卡（性别等） ──
+  useEffect(() => {
+    if (!open || !sessionId) return;
+    let alive = true;
+    setLoading(true);
+    setLoadErr("");
+    (async () => {
+      try {
+        const [sr, cr] = await Promise.all([
+          fetch(`/api/game/world/social?sessionId=${encodeURIComponent(sessionId)}`)
+            .then((r) => r.json())
+            .catch(() => null),
+          fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`)
+            .then((r) => r.json())
+            .catch(() => null),
+        ]);
+        if (!alive) return;
+        if (sr?.ok) {
+          setMe(String(sr.me || ""));
+          setKnown(Array.isArray(sr.known) ? sr.known.filter((x: unknown) => typeof x === "string") : []);
+          setPresent(Array.isArray(sr.present) ? sr.present.filter((x: unknown) => typeof x === "string") : []);
+          setFriends(
+            Array.isArray(sr.friends)
+              ? sr.friends
+                  .map((f: unknown) => (typeof f === "string" ? f : (f as { name?: string })?.name || ""))
+                  .filter(Boolean)
+              : [],
+          );
+        }
+        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
+          setSheets(cr.sheets as Record<string, SheetLite>);
+          if (!sr?.me && cr.playAsName) setMe(String(cr.playAsName));
+        }
+        if (!sr?.ok && !cr?.ok) setLoadErr("名录没取到——关掉再打开一次试试。");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [open, sessionId, sagaId]);
+
+  useEffect(() => {
+    if (open) setActiveName(initialWith || null);
+  }, [open, initialWith]);
+
+  useEffect(() => {
+    setCustomZones(loadCustomZones(browserDraftStorage()));
+    try {
+      const raw = window.localStorage.getItem(QUICK_TEXT_KEY);
+      const arr: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr)) setQuickTexts(arr.filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, QUICK_TEXT_MAX));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    setSent("");
+  }, [zone, customId, customText, itemName, activeName]);
+
+  const selfName = (me || meName || "").trim() || "我自己";
+
+  const cards = useMemo(() => {
+    const out: Array<{ name: string; isSelf: boolean; tag: string }> = [];
+    const seen = new Set<string>();
+    const push = (raw: string, tag: string, isSelf = false) => {
+      const n = (raw || "").trim();
+      if (!n || seen.has(n)) return;
+      if (!isSelf && n === selfName) return;
+      seen.add(n);
+      out.push({ name: n, isSelf, tag });
+    };
+    push(selfName, "我自己", true);
+    for (const n of present) push(n, "在场");
+    for (const n of friends) push(n, "相识");
+    for (const n of known) push(n, "认识");
+    return out;
+  }, [present, friends, known, selfName]);
+
+  const genderOf = useCallback(
+    (name: string): IntentGender | null => normalizeBodyGender(sheets[name]?.gender),
+    [sheets],
+  );
+
+  const active = activeName ? cards.find((c) => c.name === activeName) || { name: activeName, isSelf: activeName === selfName, tag: "" } : null;
+  const targetName = active?.name || "";
+  const isSelf = !!active?.isSelf;
+  const gender = activeName ? genderOf(activeName) : null;
+
+  // 打开一位尚未确认性别的角色：与角色卡同一套后端核对（POST .../characters/gender）。
+  // 高/中置信、有原文依据 男/女 才写回；手选仍可改；玩家先点了按钮的，自动结果绝不覆盖。
+  useEffect(() => {
+    if (!open || !activeName || gender) return;
+    if (!sheets[activeName]) return;
+    const key = `${sagaId}:${activeName}`;
+    if (genderTriedRef.current.has(key)) return;
+    genderTriedRef.current.add(key);
+    setGenderProbing(true);
+    void ensureCharacterGender(sagaId, activeName)
+      .then((data) => {
+        // v3.70.0：没问成不记成「问过了」，下次打开还能再问
+        if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }
+        if (!data.ok || !data.gender) return;
+        const g = normalizeBodyGender(data.gender);
+        if (!g) return;
+        setSheets((prev) => {
+          const cur = prev[activeName];
+          if (cur && normalizeBodyGender(cur.gender)) return prev; // 手动确认/角色卡先写清了，不回退
+          return { ...prev, [activeName]: { ...(cur || { name: activeName }), ...(data.sheet || {}), name: activeName, gender: data.gender } };
+        });
+      })
+      .catch(() => { genderTriedRef.current.delete(key); /* 核对失败保留手选按钮，下次还能再问 */ })
+      .finally(() => setGenderProbing(false));
+  }, [open, activeName, gender, sheets, sagaId]);
+
+  const model = gender ? BODY_MODELS[gender][side] : null;
+  const pins = gender ? BODY_PINS[gender][side] : [];
+  const quickKeys = gender ? quickZoneKeys(gender) : [];
+  const customForGender = gender ? customZones.filter((z) => z.gender === gender) : [];
+  const customOnView = customForGender.filter((z) => z.side === side);
+  const selectedKey = customId ? null : zone;
+
+  const selHint: BodyZoneHint | null = useMemo(() => {
+    if (!gender || !activeName) return null;
+    if (customId) {
+      const z = customZones.find((c) => c.id === customId);
+      if (!z) return null;
+      return { key: `custom:${z.id}`, label: z.name, text: customZoneText(z, targetName) };
+    }
+    if (zone) return zoneHintForKey(zone, targetName);
+    return null;
+  }, [gender, activeName, customId, zone, customZones, targetName]);
+
+  const adjustedHint = selHint ? adaptBodyTextForGender(selHint.text, gender) : null;
+  const intent = useMemo(() => {
+    if (!activeName) return null;
+    return buildBodyIntent({
+      actorName: selfName,
+      targetName,
+      isSelf,
+      zoneLabel: selHint?.label,
+      zoneText: selHint?.text,
+      customText,
+      itemName,
+      gender,
+      placeLabel,
+      timeLabel,
+    });
+  }, [activeName, selfName, targetName, isSelf, selHint, customText, itemName, gender, placeLabel, timeLabel]);
+
+  const openCard = (name: string) => {
+    setActiveName(name);
+    setSide("front");
+    setZone(null);
+    setCustomId(null);
+    setCustomText("");
+    setItemName("");
+    setEditorOpen(false);
+    setPickMode(false);
+    setDraftPos(null);
+    setDraftName("");
+    setDraftText("");
+    setEditorErr("");
+    setGenderErr("");
+    setSent("");
+  };
+
+  const confirmGender = async (g: BodyGender) => {
+    const name = activeName;
+    if (!name) return;
+    setGenderBusy(true);
+    setGenderErr("");
+    const label = g === "male" ? "男" : "女";
+    try {
+      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, patch: { gender: label } }),
+      });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.ok) {
+        setSheets((prev) => ({ ...prev, [name]: { ...(prev[name] || {}), ...(d.sheet || {}), name, gender: label } }));
+        setZone(null);
+        setCustomId(null);
+        setCustomText("");
+        setItemName("");
+        setSide("front");
+        setGenderErr("");
+      } else {
+        setGenderErr(d?.error || "没保存上，再试一次");
+      }
+    } catch {
+      setGenderErr("没保存上，再试一次");
+    } finally {
+      setGenderBusy(false);
+    }
+  };
+
+  const hasKeyOn = (key: string, g: BodyGender, s: BodySide): boolean =>
+    BODY_MODELS[g][s].parts.some((p) => zoneKeyForSlug(p.slug) === key) || BODY_PINS[g][s].some((p) => p.key === key);
+
+  const pickZone = (key: string) => {
+    if (!gender) return;
+    setZone(key);
+    setCustomId(null);
+    if (!hasKeyOn(key, gender, side)) {
+      const other: BodySide = side === "front" ? "back" : "front";
+      if (hasKeyOn(key, gender, other)) setSide(other);
+    }
+  };
+
+  const onSvgClick = (e: ReactMouseEvent<SVGSVGElement>) => {
+    if (!gender) return;
+    if (pickMode) {
+      const svg = svgRef.current;
+      let vb: { x: number; y: number } | null = null;
+      try {
+        const ctm = svg && typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null;
+        if (svg && ctm && typeof svg.createSVGPoint === "function") {
+          const pt = svg.createSVGPoint();
+          pt.x = e.clientX;
+          pt.y = e.clientY;
+          const p = pt.matrixTransform(ctm.inverse());
+          vb = { x: p.x, y: p.y };
+        }
+      } catch {
+        vb = null;
+      }
+      if (!vb) return;
+      setDraftPos({ x: Math.round(vb.x), y: Math.round(vb.y), gender, side });
+      setPickMode(false);
+      setEditorErr("");
+      return;
+    }
+    const el = e.target as Element | null;
+    const slug = el && typeof el.getAttribute === "function" ? el.getAttribute("data-slug") || "" : "";
+    if (slug) pickZone(zoneKeyForSlug(slug));
+  };
+
+  const openEditor = () => {
+    setEditorOpen((v) => !v);
+    setEditorErr("");
+    setPickMode(false);
+  };
+
+  const saveEditor = () => {
+    if (!gender) return;
+    const name = draftName.trim();
+    if (!name) {
+      setEditorErr("先给这个部位起个名字");
+      return;
+    }
+    if (!draftPos) {
+      setEditorErr("先在模特上点一个落点（点「在模特上点位置」，再点模特）");
+      return;
+    }
+    const res = addCustomZone(customZones, {
+      name,
+      text: draftText,
+      gender: draftPos.gender,
+      side: draftPos.side,
+      x: draftPos.x,
+      y: draftPos.y,
+    });
+    if (!res.added) {
+      setEditorErr("名字或位置不合法，再来一次");
+      return;
+    }
+    setCustomZones(res.zones);
+    saveCustomZones(browserDraftStorage(), res.zones);
+    setSide(res.added.side);
+    setCustomId(res.added.id);
+    setZone(null);
+    setEditorOpen(false);
+    setDraftName("");
+    setDraftText("");
+    setDraftPos(null);
+    setPickMode(false);
+    setEditorErr("");
+  };
+
+  const deleteCustom = (id: string) => {
+    const next = removeCustomZone(customZones, id);
+    setCustomZones(next);
+    saveCustomZones(browserDraftStorage(), next);
+    if (customId === id) setCustomId(null);
+  };
+
+  const saveQuickText = () => {
+    const t = customText.trim();
+    if (!t) return;
+    setQuickTexts((prev) => {
+      const next = [t, ...prev.filter((x) => x !== t)].slice(0, QUICK_TEXT_MAX);
+      try {
+        window.localStorage.setItem(QUICK_TEXT_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const submit = () => {
+    if (!intent || disabled) return;
+    onAct(intent);
+    setSent("已送出推演——正文会接着演，你可以在右边继续点下一步。");
+  };
+
+  if (!open || !sessionId) return null;
+
+  return (
+    <aside className="ih-drawer" role="dialog" aria-label="互动" aria-modal="false">
+      {/* 2026-12-19（v3.31.1 复盘）：这里原来是 <header>——被 html.theme-yunbi header 的全局规则
+          （rgba(2,6,23,0.74) 深色底 + blur）命中，抽屉头部变成一条黑带、副标题看不清。改用 div。 */}
+      <div className="ih-head">
+        <div className="min-w-0">
+          <p className="ih-title">互 动</p>
+          <p className="ih-sub">
+            {activeName ? "点身体 · 写一句话 · 用物品 → 一起往下演" : "选一个人，点角色卡进互动页（你自己在最上面）"}
+          </p>
+        </div>
+        <div className="ih-head-tools">
+          {activeName && onOpenChat && activeName !== selfName && (
+            <button type="button" className="ih-x ih-x-text" onClick={() => onOpenChat(activeName)} title="找 TA 传音">
+              传音
+            </button>
+          )}
+          {onOpenLegacy && (
+            <button type="button" className="ih-x ih-x-text" onClick={onOpenLegacy} title="递帖、切磋、结盟、赠礼——旧的社交互动台">
+              递帖切磋
+            </button>
+          )}
+          <button type="button" className="ih-x" onClick={onClose} aria-label="收起互动">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <div className="ih-body custom-scrollbar">
+        {/* ─────────── ① 角色卡列表 ─────────── */}
+        {!activeName && (
+          <>
+            {loading && <p className="ih-note">正在翻名录…</p>}
+            {loadErr && <p className="ih-err" role="alert">{loadErr}</p>}
+            <div className="ih-cards">
+              {cards.map((c, idx) => {
+                const g = genderOf(c.name);
+                return (
+                  <div key={c.name} className={`ih-card${idx === 0 ? " is-self" : ""}`} data-self={c.isSelf ? "1" : undefined}>
+                    <HubAvatar name={c.name} sagaId={sagaId} />
+                    <div className="ih-card-main">
+                      <div className="ih-card-top">
+                        <b className="ih-card-name">{c.name}</b>
+                        <span className={`ih-gender${g ? " is-known" : ""}`}>{bodyGenderLabel(g)}</span>
+                        <span className="ih-tag">{c.tag}</span>
+                      </div>
+                      <div className="ih-card-sub">
+                        {c.isSelf
+                          ? "你自己——可以对自己身体做任何事（自慰也在内）"
+                          : sheets[c.name]?.title || sheets[c.name]?.role || "点进去，看看 TA 的身体"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="ih-enter"
+                      aria-label={`进入互动页 ${c.name}`}
+                      onClick={() => openCard(c.name)}
+                    >
+                      进入互动 ›
+                    </button>
+                  </div>
+                );
+              })}
+              {!loading && cards.length <= 1 && (
+                <p className="ih-note">名录里暂时只有你自己——再走一段、遇见新的人，他们就会出现在这里。</p>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ─────────── ② 互动页 ─────────── */}
+        {activeName && active && (
+          <>
+            <div className="ih-topbar">
+              <button type="button" className="ih-back" onClick={() => { setActiveName(null); setGenderErr(""); setSent(""); }}>
+                ‹ 返回角色卡
+              </button>
+              <div className="ih-who">
+                <b>{activeName}</b>
+                <span className="ih-who-tag">{isSelf ? "我自己" : "互动对象"}</span>
+                {gender && (
+                  <span className="ih-gender-toggle" role="group" aria-label="确认或修改性别">
+                    <button
+                      type="button"
+                      aria-pressed={gender === "female"}
+                      className={gender === "female" ? "is-on" : ""}
+                      disabled={genderBusy}
+                      onClick={() => { if (gender !== "female") void confirmGender("female"); }}
+                    >
+                      女
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={gender === "male"}
+                      className={gender === "male" ? "is-on" : ""}
+                      disabled={genderBusy}
+                      onClick={() => { if (gender !== "male") void confirmGender("male"); }}
+                    >
+                      男
+                    </button>
+                  </span>
+                )}
+              </div>
+            <div className="ih-where">此刻：{placeLabel || "所在未详"}{timeLabel ? ` · ${timeLabel}` : ""}</div>
+              {!isSelf && (
+                <button
+                  type="button"
+                  className="ih-detail-btn"
+                  onClick={() => setDetailOpen(true)}
+                  title="详细互动：双修、结缘（道侣/师父/徒弟/兄弟姐妹/夫妻）、论道提升、索要、洞房大婚"
+                >
+                  ✦ 详细互动
+                </button>
+              )}
+              <button
+                type="button"
+                className="ih-detail-btn"
+                onClick={() => setAttireOpen(true)}
+                title="衣装：逐件穿脱、松紧、塞入或取出体内物"
+              >
+                ✂ 衣装
+              </button>
+              <button
+                type="button"
+                className="ih-detail-btn ih-money-btn"
+                onClick={() => setMoneyOpen(true)}
+                title="钱囊与行商店铺：主币余额、物价、开店、进货、定价、上架、特惠"
+              >
+                💰 钱囊
+              </button>
+            </div>
+
+            {/* v3.64.0：来往就贴在角色卡旁（内嵌抽屉，不再另开大浮层）；分类收着，点开才展开 */}
+            {!isSelf && (
+              <MarketVerbPanel
+                sessionId={sessionId}
+                targetName={activeName}
+                sagaId={sagaId}
+                sheet={sheets[activeName] || null}
+                onIntent={(text) => onAct(text)}
+              />
+            )}
+
+            {/* 面对面 · 说话（v3.32.0）：互动本身是面对面——右边说的话与身体互动一样，推演全部演在正文；远程才用「传音」 */}
+            {!isSelf && (
+              <InteractionTalk
+                actorName={selfName}
+                targetName={activeName}
+                sagaId={sagaId}
+                sheet={sheets[activeName] || null}
+                near={present.includes(activeName)}
+                placeLabel={placeLabel}
+                timeLabel={timeLabel}
+        items={splitBags(items, [selfName, meName || ""], activeName).mine.map((it) => it.name)}
+        bag={items}
+        places={places}
+                disabled={!!disabled}
+                onSpeak={(intent) => {
+                  onAct(intent);
+                }}
+                onOpenRemote={onOpenChat ? () => onOpenChat(activeName) : undefined}
+              />
+            )}
+
+            {genderErr && <p className="ih-err" role="alert">{genderErr}</p>}
+
+            {!gender && (
+              <div className="ih-gate">
+                <p className="ih-gate-title">还没确认{activeName}的性别</p>
+                <p className="ih-gate-sub">
+                  {genderProbing
+                    ? "正在据角色档案核对性别……核对不出来时，点下面任一按钮手动确认。"
+                    : "角色卡上还没写清性别——不知道就先不显示身体素材；确认之后就会出现对应的模特，之后还能再改。"}
+                </p>
+                <div className="ih-gate-btns">
+                  <button type="button" disabled={genderBusy} onClick={() => void confirmGender("female")}>确认是女角色</button>
+                  <button type="button" disabled={genderBusy} onClick={() => void confirmGender("male")}>确认是男角色</button>
+                </div>
+              </div>
+            )}
+
+            {gender && model && (
+              <>
+                <div className="ih-figrow">
+                  <div className="ih-figcol">
+                    <div className="ih-fig-tools">
+                      <div className="bm-seg" role="group" aria-label="模特朝向">
+                        <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
+                        <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
+                      </div>
+                    </div>
+                    <div className={`bm-stage${pickMode ? " is-picking" : ""}`}>
+                      <svg
+                        ref={svgRef}
+                        viewBox={model.viewBox}
+                        className="bm-svg"
+                        role="img"
+                        aria-label={`${gender === "female" ? "女性" : "男性"}人体模特（${side === "front" ? "正面" : "背面"}）`}
+                        onClick={onSvgClick}
+                      >
+                        {model.parts.map((part) =>
+                          part.paths.map((d, i) => (
+                            <path
+                              key={`${part.slug}-${i}`}
+                              d={d}
+                              data-slug={part.slug}
+                              className={`bm-part${selectedKey === zoneKeyForSlug(part.slug) ? " is-on" : ""}`}
+                            />
+                          )),
+                        )}
+                        {pins.map((pin) => (
+                          <g
+                            key={pin.key}
+                            className={`bm-pin${selectedKey === pin.key ? " is-on" : ""}`}
+                            role="button"
+                            aria-label={`模特 ${pin.label}`}
+                            onClick={(ev) => {
+                              if (pickMode) return;
+                              ev.stopPropagation();
+                              pickZone(pin.key);
+                            }}
+                          >
+                            <circle cx={pin.x} cy={pin.y} r={26} />
+                            <title>{pin.label}</title>
+                          </g>
+                        ))}
+                        {customOnView.map((z) => (
+                          <g
+                            key={z.id}
+                            className={`bm-pin bm-pin-custom${customId === z.id ? " is-on" : ""}`}
+                            role="button"
+                            aria-label={`自定义 ${z.name}`}
+                            onClick={(ev) => {
+                              if (pickMode) return;
+                              ev.stopPropagation();
+                              setCustomId(z.id);
+                              setZone(null);
+                            }}
+                          >
+                            <circle cx={z.x} cy={z.y} r={24} />
+                            <title>{z.name}</title>
+                          </g>
+                        ))}
+                        {pickMode && draftPos && <circle cx={draftPos.x} cy={draftPos.y} r={22} className="bm-pick-preview" />}
+                      </svg>
+                    </div>
+                    <div className="bm-cap">{pickMode ? "现在点模特身上的任意一处…" : isSelf ? "点自己身上的任意位置" : `点${activeName}身上的任意位置`}</div>
+                  </div>
+
+                  <div className="ih-quick">
+                    <div className="bm-label">快 捷 部 位</div>
+                    <div className="bm-row">
+                      {quickKeys.map((k) => (
+                        <button
+                          type="button"
+                          key={k}
+                          className={`bm-chip${zone === k ? " is-on" : ""}`}
+                          aria-label={`部位 ${zoneLabelForKey(k)}`}
+                          aria-pressed={zone === k}
+                          onClick={() => pickZone(k)}
+                        >
+                          {zoneLabelForKey(k)}
+                        </button>
+                      ))}
+                    </div>
+                    {activeName && (
+                      <div className="ih-quick-ava" data-quick-avatar={activeName}>
+                        <HubAvatar name={activeName} sagaId={sagaId} size={112} />
+                        <div className="ih-quick-ava-meta">
+                          <span className="ih-quick-ava-name">{activeName}</span>
+                          <span className="ih-quick-ava-cap">{isSelf ? "你自己此刻的模样 · 点身上的光点或部位名" : "此刻的模样 · 点身上的光点或部位名下手"}</span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="ih-tip">
+                      {gender === "male"
+                        ? "他是男角色：没有「小穴」这个概念——碰那里按「屁眼」来写；提示词里写成「小穴」的也会自动改指后庭。"
+                        : "她是女角色：小穴、屁眼都在——点身上的光点或上面的部位名。"}
+                    </div>
+                    {customForGender.length > 0 && (
+                      <>
+                        <div className="bm-label ih-mt">我 的 自 定 义</div>
+                        <div className="bm-row">
+                          {customForGender.map((z) => (
+                            <span key={z.id} className="ih-czwrap">
+                              <button
+                                type="button"
+                                className={`bm-chip${customId === z.id ? " is-on" : ""}`}
+                                onClick={() => { setSide(z.side); setCustomId(z.id); setZone(null); }}
+                              >
+                                {z.name}
+                              </button>
+                              <button type="button" className="bm-custom-del" aria-label={`删除自定义部位 ${z.name}`} onClick={() => deleteCustom(z.id)}>
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* 选中后的一句 / 快捷语义 */}
+                {selHint ? (
+                  <div className="bm-hint" role="status">
+                    <div className="bm-hint-label">{selHint.label}</div>
+                    <p>{adjustedHint}</p>
+                    <div className="bm-actions">
+                      <button type="button" className="bm-go bm-go-ghost" onClick={() => setCustomText(adjustedHint || "")}>
+                        就这么说
+                      </button>
+                      <button type="button" className="bm-link" onClick={() => { setZone(null); setCustomId(null); }}>
+                        取消选中
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="ih-note">点模特身上任意一块、一个光点，或点上面的部位名——先选个落点；也可以直接在下面写一句。</p>
+                )}
+
+                {/* 自定义部位编辑器 */}
+                <div className="bm-custom">
+                  <div className="bm-custom-head">
+                    <span className="bm-label">自 定 义 部 位</span>
+                    <button type="button" className="bm-link" onClick={openEditor} aria-expanded={editorOpen}>
+                      {editorOpen ? "收起" : "＋ 自定义部位"}
+                    </button>
+                  </div>
+                  {editorOpen && (
+                    <div className="bm-editor">
+                      <div className="bm-editor-row">
+                        <input
+                          type="text"
+                          aria-label="自定义部位名称"
+                          placeholder="起个名字（如：后颈）"
+                          maxLength={12}
+                          value={draftName}
+                          onChange={(e) => setDraftName(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className={`bm-pickbtn${pickMode ? " is-on" : ""}`}
+                          onClick={() => { setPickMode((v) => !v); setEditorErr(""); }}
+                        >
+                          {pickMode ? "现在点模特…" : draftPos ? "重新点位置" : "在模特上点位置"}
+                        </button>
+                      </div>
+                      <textarea
+                        aria-label="自定义部位文案"
+                        placeholder="要对 {n} 做什么（可留空，用默认句）"
+                        maxLength={160}
+                        value={draftText}
+                        onChange={(e) => setDraftText(e.target.value)}
+                      />
+                      <div className="bm-editor-foot">
+                        <span className="bm-pos-note">{draftPos ? `落点：${draftPos.side === "front" ? "正面" : "背面"}（${draftPos.x}, ${draftPos.y}）` : "还没选落点"}</span>
+                        <button type="button" className="bm-link" onClick={saveEditor}>保存部位</button>
+                      </div>
+                      {editorErr && <p className="bm-err">{editorErr}</p>}
+                    </div>
+                  )}
+                </div>
+
+                {/* 提示词 + 物品 + 推演 */}
+                <div className="ih-composer">
+                  <label className="ih-field">
+                    <span className="bm-label">想做些什么（写一句短句也行）</span>
+                    <textarea
+                      aria-label="输入提示词"
+                      rows={2}
+                      maxLength={400}
+                      value={customText}
+                      onChange={(e) => setCustomText(e.target.value)}
+                      placeholder="说一句，或写下此刻想做的事…"
+                    />
+                  </label>
+                  {gender === "male" && /小穴|阴道|蜜穴|花穴|阴户|骚穴|嫩穴|淫穴|阴唇|花唇|阴蒂/.test(customText) && (
+                    <p className="ih-fix">已按性别修正：{adaptBodyTextForGender(customText, gender)}</p>
+                  )}
+                  <div className="ih-row2">
+                    <label className="ih-field ih-itemfield">
+                      <span className="bm-label">使用物品（可选）</span>
+                      <select aria-label="使用物品" value={itemName} onChange={(e) => setItemName(e.target.value)}>
+                        <option value="">— 不用物品 —</option>
+                      {items.filter((it) => it && it.name).map((it, idx) => (
+                        <option key={`${it.name}-${idx}`} value={it.name}>
+                            {it.name}{it.quantity && it.quantity > 1 ? ` ×${it.quantity}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" className="bm-link ih-savequick" onClick={saveQuickText} disabled={!customText.trim()}>
+                      存为快捷语
+                    </button>
+                  </div>
+                  {quickTexts.length > 0 && (
+                    <div className="bm-row ih-quicktexts" aria-label="快捷语义">
+                      {quickTexts.map((t) => (
+                        <button
+                          type="button"
+                          key={t}
+                          className={`ih-qchip${customText === t ? " is-on" : ""}`}
+                          title={t}
+                          onClick={() => setCustomText(t)}
+                        >
+                          {t.length > 12 ? `${t.slice(0, 12)}…` : t}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {/* v3.64.0：内心里的推演稿不给人看——保留节点只为旧测试取文本，界面上隐藏 */}
+                  <div className="ih-preview" hidden aria-hidden="true">
+                    <div className="bm-label">将交给推演的一段话（只是意图，不是既定事实）</div>
+                    <p className="ih-preview-text">{intent || "（先点一个部位，或写一句提示词，或选一件物品，才能推演）"}</p>
+                  </div>
+                  <p className="ih-note">推演会带上此刻所在：{placeLabel || "所在未详"}{timeLabel ? ` · ${timeLabel}` : ""}（跟着正文实时更新）。</p>
+                  <div className="bm-actions">
+                    <button type="button" className="bm-go ih-submit" disabled={!intent || !!disabled} onClick={submit}>
+                      推演这一步
+                    </button>
+                    {sent && <span className="ih-sent" role="status">{sent}</span>}
+                  </div>
+                  {disabled && <p className="ih-note">正文正在生成中——等这一轮落定，再推演下一步。</p>}
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+        {detailOpen && activeName && !isSelf && (
+          <DetailedInteraction
+            sessionId={sessionId}
+            sagaId={sagaId}
+            targetName={activeName}
+            onClose={() => setDetailOpen(false)}
+          />
+        )}
+        {attireOpen && activeName && (
+          <AttirePanel
+            sessionId={sessionId}
+            sagaId={sagaId}
+            targetName={activeName}
+            gender={gender || "female"}
+            isSelf={isSelf}
+            onClose={() => setAttireOpen(false)}
+          />
+        )}
+        {moneyOpen && sessionId && (
+          <MoneyPanel sessionId={sessionId} meName={selfName} onClose={() => setMoneyOpen(false)} />
+        )}
+      </aside>
+  );
+}

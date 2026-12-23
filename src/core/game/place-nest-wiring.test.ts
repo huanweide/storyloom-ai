@@ -261,9 +261,11 @@ describe("地图独立页：外接前端入口（2026-12-02 用户令「外接�
     expect(page).toContain('live.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))[0]');
   });
 
-  it("「前往」不在这一页发正文：目的地填回游戏页输入框（回合机器只此一家，不从地图偷偷发）", () => {
-    expect(page).toContain("goto: text");
-    expect(page).not.toMatch(/\bact\(/);
+  it("「前往」在地图页直接推演（v3.40.0）：POST /api/game/action，回合机器仍是服务端同一套；不再把目的地填回输入框", () => {
+    expect(page).toContain('fetch("/api/game/action"');
+    expect(page).toContain('actionType: "custom"');
+    expect(page).toContain("actionText: text");
+    expect(page).not.toContain("goto: text");
   });
 
   it("游戏页接住：顶栏有直达按钮；URL 的 goto 只填输入框、用完即清，不偷偷发", () => {

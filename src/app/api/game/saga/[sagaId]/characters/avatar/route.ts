@@ -24,6 +24,8 @@ import {
 import { generateImage, IMAGE_DEFAULTS, sniffMime } from "@/core/llm/image-client";
 import { refinePortraitPrompt } from "@/core/llm/portrait";
 import { familyAvatarName, familyStagePrompt } from "@/core/game/family-avatar";
+import { acceptedGender, normalizeGender } from "@/core/game/character-gender";
+import { inferCharacterGender } from "@/core/game/gender-infer";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -105,6 +107,7 @@ export async function POST(req: Request, { params }: Params) {
 
     let bytes: Buffer;
     let mime: "png" | "jpeg" | "webp";
+    let inferredGender: "男" | "女" | "" = "";
 
     if (body.generate) {
       // ── AI 生成：设置里解析生图配置（Key 留空=跟随文本 Key） ──
@@ -127,6 +130,11 @@ export async function POST(req: Request, { params }: Params) {
       const custom = String(body.prompt || "").trim();
       const family = sheet?.family;
       const minor = !!family?.childId && (Number(family.age ?? sheet.age ?? 0) || 0) < 18;
+      // v3.69.0：档案没写性别时，生图同时从已有档案核对一次；成功且高/中置信才在落盘后写回。
+      // 不阻断生图：核对失败/低置信只返回图片，性别仍留给角色卡手动确认。
+      const genderGuess = !normalizeGender(sheet.gender) && !family?.childId
+        ? inferCharacterGender(sheet).catch(() => null)
+        : Promise.resolve(null);
       // 未成年人不允许用玩家自定义提示词绕过安全边界，只使用固定的年龄阶段描述。
       let prompt = custom && !minor
         ? custom.slice(0, 500)
@@ -157,6 +165,7 @@ export async function POST(req: Request, { params }: Params) {
       if (!result.ok || !result.bytes) {
         return NextResponse.json({ error: result.error || "生成失败" }, { status: 502 });
       }
+      inferredGender = acceptedGender(await genderGuess);
       bytes = result.bytes;
       mime = result.mime || sniffMime(undefined, bytes);
     } else {
@@ -184,24 +193,40 @@ export async function POST(req: Request, { params }: Params) {
       }
     }
 
-    const prevVersion = Number(sheet.avatarVersion || 0);
-    const family = sheet?.family
-      ? { ...sheet.family, avatarKey: storageName, avatarVersion: prevVersion + 1 }
+    // 写回前重读：生图几秒内若主流程/补全/玩家已改过这张卡，不能拿旧快照把新字段盖掉
+    const latestSaga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
+    const current: Record<string, any> =
+      latestSaga?.characterSheets && typeof latestSaga.characterSheets === "object" && !Array.isArray(latestSaga.characterSheets)
+        ? { ...(latestSaga.characterSheets as Record<string, any>) }
+        : { ...all };
+    const freshSheet = current[name] && typeof current[name] === "object" ? current[name] : sheet;
+    const prevVersion = Number(freshSheet.avatarVersion || 0);
+    const family = freshSheet?.family
+      ? { ...freshSheet.family, avatarKey: storageName, avatarVersion: prevVersion + 1 }
       : undefined;
-    all[name] = {
-      ...sheet,
+    const writeGender = !normalizeGender(freshSheet.gender) && inferredGender ? inferredGender : "";
+    const savedSheet = {
+      ...freshSheet,
       name,
       avatarVersion: prevVersion + 1,
+      ...(writeGender ? { gender: writeGender } : {}),
       ...(family ? { family } : {}),
       updatedAt: new Date().toISOString(),
     };
+    current[name] = savedSheet;
     await prisma.gameSaga.update({
       where: { id: sagaId },
-      data: { characterSheets: all },
+      data: { characterSheets: current },
       select: { characterSheets: true },
     });
 
-    return NextResponse.json({ ok: true, avatarVersion: prevVersion + 1, avatarKey: storageName });
+    return NextResponse.json({
+      ok: true,
+      avatarVersion: prevVersion + 1,
+      avatarKey: storageName,
+      gender: normalizeGender(savedSheet.gender) || null,
+      genderInferred: !!writeGender,
+    });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "头像保存失败" }, { status: 500 });
   }

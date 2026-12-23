@@ -204,7 +204,7 @@ describe("gateLivePlans —— 七道门", () => {
   });
 });
 
-describe("motiveForVerb —— 让「不熟就先递帖」在 live 通道里也生效", () => {
+describe("motiveForVerb —— live 通道里也不再「不熟就先递帖」（v3.37.0 相识即可传音）", () => {
   it("按动作反推动机", () => {
     expect(motiveForVerb("fight")).toBe("rival");
     expect(motiveForVerb("spar")).toBe("rival");
@@ -214,14 +214,15 @@ describe("motiveForVerb —— 让「不熟就先递帖」在 live 通道里也�
     expect(motiveForVerb("talk")).toBe("peer");
   });
 
-  it("模型让他传音，但两人没通过传音 → 降级成递帖（真机就是这样空过一拍的）", () => {
+  it("模型让他传音，两人没通过传音 → 照样传音，不再降级成递帖", () => {
     const r = resolveVerb({
       want: "talk", motive: motiveForVerb("talk"),
       actor: "苏绾", target: "林舟", why: "渡口的事要问清",
       links: [], round: 3, coLocated: false,
     });
-    expect(r.verb).toBe("befriend");
-    expect(r.reason).toMatch(/先递帖|先搭上线/);
+    expect(r.verb).toBe("talk");
+    expect(r.reason).toContain("渡口的事要问清");
+    expect(r.reason).not.toMatch(/递帖|搭上线/);
   });
 });
 

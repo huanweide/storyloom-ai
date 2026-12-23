@@ -26,7 +26,8 @@ import { matchLoreEntries } from "@/core/assembly/trigger";
 import {  safeJoin, asArray } from "@/lib/utils";
 import { countTokens } from "@/core/assembly/tokenizer";
 import { scoreAndClassifyEvents, classifyEventCategory } from "@/core/distillation";
-import { injectOptimizedMemory, DEFAULT_BUDGET } from "@/lib/memory-injector";
+import { injectOptimizedMemory, traceMemoryInjection, DEFAULT_BUDGET, type MemoryInjectionTrace } from "@/lib/memory-injector";
+import { buildMemoryKeywords } from "@/lib/memory-relevance";
 import type { TieredMemory } from "@/lib/memory-classifier";
 import { formatStorylines, filterActiveStorylines } from "@/core/pipeline/outline-context";
 import { safeParseAIJson } from "@/lib/json-parser";
@@ -182,6 +183,8 @@ export function buildPromptContext(params: {
 
   // ═══ S/A/B 三级记忆注入（Token 优化五策略） ═══
   let memoryBlock = "";
+  // W2 上下文编译 trace（吸收 InkOS）：记录这次记忆注入的预算、各层占用与丢弃 —— 只读旁路，不改注入文本
+  let memoryTrace: MemoryInjectionTrace | null = null;
   if (tieredMemory && (tieredMemory.sTier.length > 0 || tieredMemory.aTier.length > 0 || tieredMemory.bTier.length > 0)) {
     // 构建去重上下文：当前大纲 + 最近章摘要 + 最近节点内容
     const dedupContext = [
@@ -193,7 +196,24 @@ export function buildPromptContext(params: {
       const budget = typeof memoryBudget === "number" && memoryBudget > 0
         ? { ...DEFAULT_BUDGET, maxTokens: Math.floor(memoryBudget) }
         : DEFAULT_BUDGET;
-      memoryBlock = injectOptimizedMemory(tieredMemory, dedupContext, budget, countTokens);
+      // 层内相关度排序：预算固定时，先装「本章名字出现过的」与「没收的伏笔」，
+      // 而不是「碰巧排在后面就被丢掉」的那些。关键词表来自角色名 + 当前大纲/近文实体；
+      // 抽不出任何名字时不传 relevance —— 行为与改动前逐字一致。
+      const keywords = buildMemoryKeywords({
+        names: (characters || []).slice(0, 12).flatMap((c) => [c?.name, ...(Array.isArray(c?.aliases) ? c.aliases : [])]),
+        texts: [
+          currentNode.outline || "",
+          ...previousNodes.slice(-1).map((n) => (n.content || "").slice(0, 2000)),
+        ],
+        limit: 12,
+      });
+      const currentChapter =
+        typeof (currentNode as { order?: number }).order === "number"
+          ? (currentNode as { order?: number }).order! + 1
+          : undefined;
+      const relevance = keywords.length > 0 ? { keywords, currentChapter } : undefined;
+      memoryBlock = injectOptimizedMemory(tieredMemory, dedupContext, budget, countTokens, relevance);
+      memoryTrace = traceMemoryInjection(tieredMemory, dedupContext, budget, countTokens, relevance);
     } catch (_) {
       // 记忆注入异常静默降级——不影响正文生成
     }
@@ -1055,6 +1075,7 @@ AI高频特征词：与……保持一致、至关重要、深入探讨、强调
     authorNote: authorNote || null,
     characters,
     storylines,
+    memoryTrace,
     pendingCommitments: pendingCommitments.length > 0 ? pendingCommitments : undefined,
   };
 }

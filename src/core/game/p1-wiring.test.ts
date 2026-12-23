@@ -77,8 +77,9 @@ describe("聊天抽取的四个接线点", () => {
     expect(ui).not.toMatch(/提过 \{/);
     // 2026-12-08：ChatCenter 重构成纯微信式对话流（气泡 + 结识门禁 + 后台续流），
     // 旧的「zc-know 约定/心情侧条」已随界面重构移除；约定与心情改由人物卡/关系谱册呈现。
-    // 这里改钉新的必备能力：结识推演入口（未结识不能发）与消息气泡流。
-    expect(ui).toContain("设法结识");
+    // v3.37.0：删掉结识门禁（相识即可传音，回不回由对方决定），只钉「相识即可传音」的说明与消息气泡流。
+    expect(ui).not.toContain("设法结识");
+    expect(ui).toContain("相识即可传音");
     expect(ui).toContain("zc-bub");
   });
 });

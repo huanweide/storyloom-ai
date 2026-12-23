@@ -11,6 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { FloatingLayer } from "@/components/ui/floating-layer";
+import { PromptStudioPanel } from "./PromptStudioPanel";
 import {
   DEFAULT_CHAT_VOICE_RULES, buildPersonaBlock,
 } from "@/core/game/role-voice";
@@ -30,6 +31,8 @@ export function VoicePromptPanel({ open, sessionId, sagaId, sheets: sheetsProp, 
   const [msg, setMsg] = useState("");
 
   const [localSheets, setLocalSheets] = useState<Record<string, any>>({});
+  /** v3.54.0：提示词工坊并入「语气」——点一下就在这扇窗里换成固化提示词界面 */
+  const [studio, setStudio] = useState(false);
 
   useEffect(() => {
     if (!open || !sessionId) return;
@@ -53,6 +56,7 @@ export function VoicePromptPanel({ open, sessionId, sagaId, sheets: sheetsProp, 
   }, [open, sessionId, sagaId]);
 
   if (!open) return null;
+  if (studio && sessionId) return <PromptStudioPanel sessionId={sessionId} onClose={() => setStudio(false)} />;
 
   const save = async () => {
     setBusy(true);
@@ -95,7 +99,15 @@ export function VoicePromptPanel({ open, sessionId, sagaId, sheets: sheetsProp, 
       <div className="zm-mask" onClick={onClose} />
       <div className="zm-drawer right" style={{ width: "min(520px, 92vw)" }}>
         <div className="zc-head">
-          <h3 style={{ margin: 0, fontSize: 14 }}>说话方式</h3>
+          <h3 style={{ margin: 0, fontSize: 14 }}>语气 · 说话方式</h3>
+          <button
+            type="button"
+            className="vp-studio-btn"
+            data-open-studio="1"
+            onClick={() => setStudio(true)}
+            title="提示词工坊：改画像 / 全身玩法 / 赠银 / 攻击的固化提示词，保存即生效"
+            style={{ marginLeft: "auto", marginRight: 10, fontSize: 12, padding: "4px 10px", borderRadius: 999, border: "1px solid var(--nv-border-2)", background: "var(--nv-surface-2)", cursor: "pointer" }}
+          >📝 提示词工坊（固化提示词）</button>
           <button onClick={onClose} aria-label="关闭" style={{ background: "none", border: 0, cursor: "pointer", fontSize: 14 }}>✕</button>
         </div>
         <div className="zm-drawer-body" style={{ padding: 16, overflowY: "auto" }}>

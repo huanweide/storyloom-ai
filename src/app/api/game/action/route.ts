@@ -15,7 +15,21 @@ import { verifyIntent, weighIntent } from "@/core/game/jev";
 import { toSnapshot } from "@/core/game/scene";
 import { loadScene } from "@/lib/game-scene";
 import { askFeasibility } from "@/core/game/decision-model";
+import { classifyActionFamily } from "@/core/game/action-family";
 import { sseError } from "@/lib/sse-error";
+
+/**
+ * 需要 LLM 轻判定的动作族（高风险才值得花一次停顿）。
+ * 观察/求饶/亲近/送礼/交易/修习/移动/其它 → 直接放行，交给正文与世界演成败。
+ */
+const FEASIBILITY_FAMILIES = new Set([
+  "violence",
+  "coercion",
+  "deceive",
+  "stealth",
+  "guard",
+  "dual",
+]);
 
 export async function POST(req: Request) {
   const body = await req.json();
@@ -83,26 +97,34 @@ export async function POST(req: Request) {
     // ── JEV · 轻判定（仿 JEV 的 Choice）：只在一句话说不清的自由输入上启用 ──
     // 规则管不到的（抵押换消息、拿身份压人）交给一次单字母判定；
     // 超时/低把握直接放过——判定层不能成为新的卡点。
+    //
+    // 速度优化（2026-12-19）：轻判定只对**高风险动作族**启用。
+    // 观察/寒暄/送礼/赶路/打坐/求饶这类低风险输入，无论处境如何都轮不到
+    // "做不到"——此前一律等一次最多 1.2s 的判定，纯属白等的停顿。
+    // 归族用零成本的 action-family 关键词表；重族清单与各族风险一致。
     if ((actionType || "custom") === "custom" && intentText.trim().length >= 10) {
-      const quick = await askFeasibility(
-        {
-          place: loaded.scene.place || (typeof scene?.place === "string" ? scene.place : undefined),
-          time: loaded.scene.time || (typeof scene?.time === "string" ? scene.time : undefined),
-          present: sceneSnap.presentNames,
-          items: sceneSnap.items,
-        },
-        intentText
-      );
-      if (quick?.block) {
-        return NextResponse.json(
+      const family = classifyActionFamily(intentText, actionType || "custom");
+      if (FEASIBILITY_FAMILIES.has(family)) {
+        const quick = await askFeasibility(
           {
-            ok: false,
-            code: "implausible",
-            reason: quick.reason || "眼下的条件做不到",
-            alternatives: ["换个做法", "先探清处境"],
+            place: loaded.scene.place || (typeof scene?.place === "string" ? scene.place : undefined),
+            time: loaded.scene.time || (typeof scene?.time === "string" ? scene.time : undefined),
+            present: sceneSnap.presentNames,
+            items: sceneSnap.items,
           },
-          { status: 409 }
+          intentText
         );
+        if (quick?.block) {
+          return NextResponse.json(
+            {
+              ok: false,
+              code: "implausible",
+              reason: quick.reason || "眼下的条件做不到",
+              alternatives: ["换个做法", "先探清处境"],
+            },
+            { status: 409 }
+          );
+        }
       }
     }
   }

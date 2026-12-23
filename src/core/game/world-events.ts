@@ -64,6 +64,20 @@ export interface WorldEvent {
    * 这两件事分开，才不会让"作者种了一个远方的灭门"变成"角色凭空全知"。
    */
   authored?: boolean;
+  /**
+   * v3.41.0 世情大事记：这条 major 事件的来龙去脉（史官产出）。
+   * 只有真正的天下大事才有——宗主更替 / 战争 / 气运 / 秘境现世 / 其他。
+   */
+  chronicle?: {
+    kind: string;
+    title: string;
+    detail: string;
+    scale?: number;
+    faction?: string;
+    newLeader?: string;
+    newPlace?: string;
+    day?: number;
+  };
 }
 
 /** 分级判据需要的世界资产索引（全部来自已声明的实体与档案，不含常识）。 */
@@ -484,6 +498,20 @@ export function normalizeWorldEvents(raw: unknown): WorldEvent[] {
       ...(effects?.length ? { effects } : {}),
       source: typeof o.source === "string" ? o.source.slice(0, 80) : "unknown",
       ...(o.authored === true ? { authored: true } : {}),
+      ...(o.chronicle && typeof o.chronicle === "object"
+        ? {
+            chronicle: {
+              kind: String((o.chronicle as any).kind || "other").slice(0, 16),
+              title: String((o.chronicle as any).title || "").slice(0, 40),
+              detail: String((o.chronicle as any).detail || "").slice(0, 140),
+              ...(typeof (o.chronicle as any).scale === "number" ? { scale: (o.chronicle as any).scale } : {}),
+              ...(typeof (o.chronicle as any).faction === "string" ? { faction: (o.chronicle as any).faction.slice(0, 24) } : {}),
+              ...(typeof (o.chronicle as any).newLeader === "string" ? { newLeader: (o.chronicle as any).newLeader.slice(0, 24) } : {}),
+              ...(typeof (o.chronicle as any).newPlace === "string" ? { newPlace: (o.chronicle as any).newPlace.slice(0, 24) } : {}),
+              ...(typeof (o.chronicle as any).day === "number" ? { day: (o.chronicle as any).day } : {}),
+            },
+          }
+        : {}),
     });
   }
   // 上限：事件簿是提示词与存档的预算，不是无限档案。超了保留「重要 + 新」的。

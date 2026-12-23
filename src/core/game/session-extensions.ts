@@ -22,6 +22,7 @@ import { isGameStyleEmpty, normalizeGameStyle } from "./style-channels";
 import { normalizeClock, type WorldClock } from "./world-clock";
 import { normalizeAssets, type PlaceAsset } from "./world-places";
 import { normalizePlaces, type PlaceState } from "./place-ledger";
+import { normalizeExploreMap, type ExploreMapState } from "./explore-map";
 import { normalizeWorldEvents, type WorldEvent } from "./world-events";
 import { EMPTY_SIM, type WorldSimState } from "./world-sim";
 import { normalizeThreads, normalizePendingInbound, type RemoteThread, type PendingInboundMsg } from "./world-inbox";
@@ -42,6 +43,32 @@ import type { UndercurrentIntent } from "./world-chat-recall";
 import { normalizeOffers, type PendingOffer } from "./world-offer";
 import { normalizeRumors, type ItemRumor } from "./world-rumor";
 import { normalizeInteractScenes, type InteractScene } from "./world-interact";
+import { normalizeIntimacyRecords, type IntimacyRecord } from "./intimacy-memory";
+import { normalizeAcquaintances, type AcquaintanceEdge } from "./world-acquaintance";
+import { normalizeChatMemory, type ChatMemoryItem } from "./world-chat-memory";
+import { normalizeWishes, type Wish } from "./wish-board";
+import { normalizePlots, type NpcPlot } from "./world-plots";
+import { normalizeReputeBook, type ReputeBook } from "./reputation";
+import { normalizeKarmaSettled } from "./karma-ledger";
+import { normalizeAuraBuffs, type AuraBuff } from "./aura-buffs";
+import { normalizeMyFactions, type MyFaction } from "./world-factions";
+import { normalizeFactionLore, type FactionLore } from "./faction-lore";
+import { normalizeFaceTalk, type FaceInteraction } from "./face-talk";
+import { normalizePromptOverrides, type PromptOverrides } from "./prompt-studio";
+import { normalizeEconomy, type EconomyState } from "./economy";
+import { normalizeMarketState, type MarketState } from "./market-ledger";
+import { normalizeVerbState, type VerbState } from "./verb-core";
+import { normalizeTaskState, type TaskState } from "./task-core";
+
+/** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
+export interface SeclusionRecord {
+  at: string;
+  years: number;
+  kind: "completed" | "interrupted" | "died";
+  reason: string;
+  diary: string[];
+  newDay: number;
+}
 
 /**
  * 扩展态（与 schema.prisma 里 GameSession.extensions 的注释一一对应）
@@ -61,6 +88,8 @@ export interface GameExtensions {
   clock?: WorldClock;
   /** 地点账：此刻在哪、已知可去哪些、去过几次 */
   places?: PlaceState;
+  /** 太吾式格子探索地图（v3.32.0）：外部大地图 + 层层嵌套的内部地图，按世界观推演扩展新区域 */
+  exploreMap?: ExploreMapState;
   /**
    * 地点资产（P3，2026-11-23）：这里有什么、探到第几段、谁占了它。
    * 与 `places` 分开：`places` 是"去过哪"的流水，这一栏是"那地方本身"——
@@ -76,6 +105,8 @@ export interface GameExtensions {
   worldMarks?: WorldMark[];
   /** 按轮次存的回执（attempts[round] = { attemptLabel, ..., youLines, worldLines, timeLine }） */
   attempts?: Record<string, Record<string, unknown>>;
+  /** 亲密记忆（v3.26.0）：真的发生过的亲密事件，带参与者、动作、体位、防护、尽兴与怀孕可能；后续每轮注入提示词 */
+  intimacy?: IntimacyRecord[];
   /**
    * 每轮一份世界层快照，专供「撤回」真回退。
    * 没有它的话，删掉 gameState 只能回滚正文与背包，时钟/地点却停在未来——
@@ -204,6 +235,44 @@ export interface GameExtensions {
   pendingInbound?: PendingInboundMsg[];
   /** LLM 推演互动场次（2026-12-08） */
   interactScenes?: InteractScene[];
+  /**
+   * 相识账（v3.38.0）：见过、共处过、有过来往才算相识——不是名册上有名字就认识。
+   * 读的时候还会与 threads / npcEvents / links / 开局快照等证据合并，这里存的是见过的底账。
+   */
+  acquaintances?: AcquaintanceEdge[];
+  /**
+   * 传音 · 个人短期记忆（v3.38.0）：每条传音按分量记进双方各自的短期记忆；
+   * 同一条线累积够分量（谈长了）才落成 NpcEvent（notable）——那才算长期记忆的原料。
+   */
+  chatMemory?: ChatMemoryItem[];
+  /** 心愿板（v3.39.0）：玩家立的愿、里程碑与期限 */
+  wishes?: Wish[];
+  /** 暗中图谋账（v3.39.0）：NPC 背地里定下、会真的执行的事 */
+  plots?: NpcPlot[];
+  /** v3.44.0：声望（知名度）/ 堕落（女性淫乱值）/ 双修人物统计 */
+  repute?: ReputeBook;
+  /** 因果账上手标的覆盖状态（v3.39.0）：id → open/settled/broken/festering */
+  karmaSettled?: Record<string, string>;
+  /** 气运 buff（v3.39.0）：同名叠加层数、会淡 */
+  auraBuffs?: AuraBuff[];
+  /** 主角的势力身份（v3.39.0）：加入的势力、贡献、位阶 */
+  factions?: MyFaction[];
+  /** 上一次闭关/跳日的记录 */
+  seclusion?: SeclusionRecord;
+  /** 势力认知卡（v3.41.0）：玩家对各个势力的了解（自称、外人眼里、门规、见闻）与投帖记录 */
+  factionLore?: FactionLore[];
+  /** 当面交互 · 拉锯（v3.45.0）：面对面的多轮谈话（不进传音、不占正文轮次），只留最近若干场 */
+  faceTalk?: FaceInteraction[];
+  /** 经济账（v3.49.0 P5）：单主货币钱包 + 物价系数 + 行商店铺账 */
+  economy?: EconomyState;
+  /** 市道（v3.62.0）：开市年景、公开行情 H、暗处市面温度与财富锚点 */
+  market?: MarketState;
+  /** 通用交互（v3.62.0）：渐进阶段、交互次数、对每个人的信任、独处状态与世界事实 */
+  verbs?: VerbState;
+  /** 任务区（v3.67.0）：悬赏与短工——谈价中的草稿、手上待动身/进行中的事、已了结的活计 */
+  tasks?: TaskState;
+  /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
+  promptOverrides?: PromptOverrides;
 }
 
 /** 装不进表的一条变更。只留读回提示词要用的四样，不带证据（章纲按摘要说话） */
@@ -360,10 +429,18 @@ export function parseExtensions(raw: unknown): GameExtensions {
   // 世界层四键：老存档没有就完全不带，保证 parseExtensions(null) === emptyExtensions()
   if (Object.prototype.hasOwnProperty.call(obj, "clock")) out.clock = normalizeClock((obj as any).clock);
   if (Object.prototype.hasOwnProperty.call(obj, "places")) out.places = normalizePlaces((obj as any).places);
+  if (Object.prototype.hasOwnProperty.call(obj, "exploreMap")) {
+    const em = normalizeExploreMap((obj as any).exploreMap);
+    if (em) out.exploreMap = em;
+  }
   if (Object.prototype.hasOwnProperty.call(obj, "placeAssets")) out.placeAssets = normalizeAssets((obj as any).placeAssets);
   if (Object.prototype.hasOwnProperty.call(obj, "worldLog")) out.worldLog = normalizeWorldLog((obj as any).worldLog);
   if (Object.prototype.hasOwnProperty.call(obj, "worldMarks")) out.worldMarks = normalizeMarks((obj as any).worldMarks);
   if (Object.prototype.hasOwnProperty.call(obj, "attempts")) out.attempts = normalizeAttempts((obj as any).attempts);
+  if (Array.isArray((obj as any).intimacy)) {
+    const recs = normalizeIntimacyRecords((obj as any).intimacy);
+    if (recs.length) out.intimacy = recs;
+  }
   if (Object.prototype.hasOwnProperty.call(obj, "worldHistory")) out.worldHistory = normalizeWorldHistory((obj as any).worldHistory);
   if (Object.prototype.hasOwnProperty.call(obj, "worldEvents")) out.worldEvents = normalizeWorldEvents((obj as any).worldEvents);
   if (Object.prototype.hasOwnProperty.call(obj, "sim")) out.sim = normalizeSim((obj as any).sim);
@@ -418,6 +495,75 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (Object.prototype.hasOwnProperty.call(obj, "interactScenes")) {
     const scenes = normalizeInteractScenes((obj as any).interactScenes);
     if (scenes.length) out.interactScenes = scenes;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "acquaintances")) {
+    const acq = normalizeAcquaintances((obj as any).acquaintances);
+    if (acq.length) out.acquaintances = acq;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "chatMemory")) {
+    const cm = normalizeChatMemory((obj as any).chatMemory);
+    if (cm.length) out.chatMemory = cm;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "wishes")) {
+    const ws = normalizeWishes((obj as any).wishes);
+    if (ws.length) out.wishes = ws;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "plots")) {
+    const ps = normalizePlots((obj as any).plots);
+    if (ps.length) out.plots = ps;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "karmaSettled")) {
+    const ks = normalizeKarmaSettled((obj as any).karmaSettled);
+    if (Object.keys(ks).length) out.karmaSettled = ks;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "auraBuffs")) {
+    const ab = normalizeAuraBuffs((obj as any).auraBuffs);
+    if (ab.length) out.auraBuffs = ab;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "factions")) {
+    const fs = normalizeMyFactions((obj as any).factions);
+    if (fs.length) out.factions = fs;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "factionLore")) {
+    const fl = normalizeFactionLore((obj as any).factionLore);
+    if (fl.length) out.factionLore = fl;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "repute")) {
+    const rb = normalizeReputeBook((obj as any).repute);
+    if (Object.keys(rb.chars).length) out.repute = rb;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "faceTalk")) {
+    const ft = normalizeFaceTalk((obj as any).faceTalk);
+    if (ft.length) out.faceTalk = ft;
+  }
+  if (obj.economy && typeof obj.economy === "object") {
+    out.economy = normalizeEconomy(obj.economy);
+  }
+  if (obj.market && typeof obj.market === "object") {
+    out.market = normalizeMarketState(obj.market);
+  }
+  if (obj.verbs && typeof obj.verbs === "object") {
+    out.verbs = normalizeVerbState(obj.verbs);
+  }
+  if (obj.tasks && typeof obj.tasks === "object") {
+    out.tasks = normalizeTaskState(obj.tasks);
+  }
+  if (obj.promptOverrides && typeof obj.promptOverrides === "object") {
+    const po = normalizePromptOverrides(obj.promptOverrides);
+    if (Object.keys(po).length) out.promptOverrides = po;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "seclusion")) {
+    const sc = (obj as any).seclusion;
+    if (sc && typeof sc === "object" && typeof sc.reason === "string") {
+      out.seclusion = {
+        at: String(sc.at || ""),
+        years: Math.max(0, Math.trunc(Number(sc.years) || 0)),
+        kind: sc.kind === "died" || sc.kind === "interrupted" ? sc.kind : "completed",
+        reason: String(sc.reason || "").slice(0, 200),
+        diary: Array.isArray(sc.diary) ? sc.diary.map((d: unknown) => String(d).slice(0, 160)).slice(-20) : [],
+        newDay: Math.max(1, Math.trunc(Number(sc.newDay) || 1)),
+      };
+    }
   }
   return out;
 }
@@ -613,10 +759,15 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   };
   if (ext.clock) out.clock = normalizeClock(ext.clock);
   if (ext.places) out.places = normalizePlaces(ext.places);
+  if (ext.exploreMap) {
+    const em = normalizeExploreMap(ext.exploreMap);
+    if (em) out.exploreMap = em;
+  }
   if (ext.placeAssets) out.placeAssets = normalizeAssets(ext.placeAssets);
   if (ext.worldLog) out.worldLog = normalizeWorldLog(ext.worldLog);
   if (ext.worldMarks) out.worldMarks = normalizeMarks(ext.worldMarks);
   if (ext.attempts) out.attempts = normalizeAttempts(ext.attempts);
+  if (Array.isArray(ext.intimacy) && ext.intimacy.length) out.intimacy = normalizeIntimacyRecords(ext.intimacy);
   if (ext.worldHistory) out.worldHistory = normalizeWorldHistory(ext.worldHistory);
   if (ext.worldEvents) out.worldEvents = normalizeWorldEvents(ext.worldEvents);
   if (ext.sim) out.sim = normalizeSim(ext.sim);
@@ -652,6 +803,57 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   }
   if (Array.isArray(ext.interactScenes) && ext.interactScenes.length) {
     out.interactScenes = normalizeInteractScenes(ext.interactScenes);
+  }
+  if (Array.isArray(ext.acquaintances) && ext.acquaintances.length) {
+    out.acquaintances = normalizeAcquaintances(ext.acquaintances);
+  }
+  if (Array.isArray(ext.chatMemory) && ext.chatMemory.length) {
+    out.chatMemory = normalizeChatMemory(ext.chatMemory);
+  }
+  if (Array.isArray(ext.wishes) && ext.wishes.length) {
+    out.wishes = normalizeWishes(ext.wishes);
+  }
+  if (Array.isArray(ext.plots) && ext.plots.length) {
+    out.plots = normalizePlots(ext.plots);
+  }
+  if (ext.karmaSettled && Object.keys(normalizeKarmaSettled(ext.karmaSettled)).length) {
+    out.karmaSettled = normalizeKarmaSettled(ext.karmaSettled);
+  }
+  if (Array.isArray(ext.auraBuffs) && ext.auraBuffs.length) {
+    out.auraBuffs = normalizeAuraBuffs(ext.auraBuffs);
+  }
+  if (Array.isArray(ext.factions) && ext.factions.length) {
+    out.factions = normalizeMyFactions(ext.factions);
+  }
+  if (ext.seclusion) {
+    out.seclusion = ext.seclusion;
+  }
+  if (Array.isArray(ext.factionLore) && ext.factionLore.length) {
+    out.factionLore = normalizeFactionLore(ext.factionLore);
+  }
+  if (ext.repute && typeof ext.repute === "object") {
+    const rb = normalizeReputeBook(ext.repute);
+    if (Object.keys(rb.chars).length) out.repute = rb;
+  }
+  if (Array.isArray(ext.faceTalk) && ext.faceTalk.length) {
+    const ft = normalizeFaceTalk(ext.faceTalk);
+    if (ft.length) out.faceTalk = ft;
+  }
+  if (ext.economy && typeof ext.economy === "object") {
+    out.economy = normalizeEconomy(ext.economy);
+  }
+  if (ext.market && typeof ext.market === "object") {
+    out.market = normalizeMarketState(ext.market);
+  }
+  if (ext.verbs && typeof ext.verbs === "object") {
+    out.verbs = normalizeVerbState(ext.verbs);
+  }
+  if (ext.tasks && typeof ext.tasks === "object") {
+    out.tasks = normalizeTaskState(ext.tasks);
+  }
+  if (ext.promptOverrides && typeof ext.promptOverrides === "object") {
+    const po = normalizePromptOverrides(ext.promptOverrides);
+    if (Object.keys(po).length) out.promptOverrides = po;
   }
   const vp = toStr(ext.voicePrompt, 1200);
   if (vp) out.voicePrompt = vp;
@@ -700,6 +902,16 @@ export function mergeExtensions(latestRaw: unknown, patch: Partial<GameExtension
 export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions> {
   const ext = parseExtensions(raw);
   const tail = <T>(arr: T[] | undefined, n: number): T[] => (arr || []).slice(-n);
+  // v3.41.1：世界事件只带 60 条，但真正的大事（major，如出关时的宗主更替/战事）不能被后来的小事挤掉
+  const keepWorldEvents = (evs: NonNullable<GameExtensions["worldEvents"]> | undefined, n: number) => {
+    const list = evs || [];
+    if (list.length <= n) return list;
+    const major = list.filter((e) => e.importance === "major").slice(-n);
+    const rest = list.filter((e) => e.importance !== "major");
+    const room = Math.max(0, n - major.length);
+    const keepRest = room > 0 ? rest.slice(-room) : [];
+    return [...keepRest, ...major].sort((a, b) => (a.round || 0) - (b.round || 0));
+  };
   return {
     // 人物经历：只带最近 80 条（够"他记得你"，又不至于把新章 prompt 撑爆）
     npcEvents: tail(ext.npcEvents, 80),
@@ -721,7 +933,9 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     // 攻防文风同理：换章之后「打斗要怎么写」不该被重置（真机换章即丢过一次）
     ...(!isGameStyleEmpty(ext.gameStyle) ? { gameStyle: ext.gameStyle } : {}),
     // 世界发生过的事（宗门被屠这种）跨章仍该被角色记得
-    worldEvents: tail(ext.worldEvents, 60),
+    worldEvents: keepWorldEvents(ext.worldEvents, 60),
+    // 亲密记忆是「这两个人之间发生过的事」，换章也得带着走（角色不会睡一觉就忘了）
+    ...(ext.intimacy?.length ? { intimacy: tail(ext.intimacy, 40) } : {}),
     ...(ext.itemRumors?.length ? { itemRumors: tail(ext.itemRumors, 8) } : {}),
     /**
      * 时钟与地点是世界事实，不是“本章局势”（2026-12-06 QA-20）。
@@ -730,6 +944,28 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
      */
     ...(ext.clock ? { clock: normalizeClock(ext.clock) } : {}),
     ...(ext.places ? { places: normalizePlaces(ext.places) } : {}),
+    // 相识与传音短期记忆属于「人」的经验：换章也带着走
+    ...(ext.acquaintances?.length ? { acquaintances: normalizeAcquaintances(ext.acquaintances) } : {}),
+    ...(ext.chatMemory?.length ? { chatMemory: normalizeChatMemory(ext.chatMemory) } : {}),
+    // v3.39.0：心愿、气运、势力身份、未收网的图谋都跨章带着走
+    // v3.41.1：因果账只认真事，v3.39 残留的手标覆盖（karmaSettled）不再跨章携带
+    ...(ext.wishes?.length ? { wishes: normalizeWishes(ext.wishes) } : {}),
+    ...(ext.auraBuffs?.length ? { auraBuffs: normalizeAuraBuffs(ext.auraBuffs) } : {}),
+    ...(ext.factions?.length ? { factions: normalizeMyFactions(ext.factions) } : {}),
+    ...(ext.factionLore?.length ? { factionLore: normalizeFactionLore(ext.factionLore) } : {}),
+    ...(ext.plots?.length ? { plots: normalizePlots(ext.plots) } : {}),
+    // v3.44.0：声望 / 堕落 / 双修人物统计是「人」的名声，换章也带着走
+    ...(ext.repute && Object.keys(normalizeReputeBook(ext.repute).chars).length ? { repute: normalizeReputeBook(ext.repute) } : {}),
+    // v3.45.0：当面谈的话，换章也记得（还留着的最近几场）
+    ...(ext.faceTalk?.length ? { faceTalk: normalizeFaceTalk(ext.faceTalk).slice(-2) } : {}),
+    // v3.49.0：钱囊与店铺账跟着人走，换章不清空
+    ...(ext.economy ? { economy: normalizeEconomy(ext.economy) } : {}),
+    // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空
+    ...(ext.market ? { market: normalizeMarketState(ext.market) } : {}),
+    ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
+    ...(ext.tasks ? { tasks: normalizeTaskState(ext.tasks) } : {}),
+    // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
+    ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
   };
 }
 

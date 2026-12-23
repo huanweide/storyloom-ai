@@ -38,8 +38,8 @@ describe("person-view · 看得到多少", () => {
 describe("person-view · 能做什么", () => {
   const groups = actionGroupsFor("陈伯");
 
-  it("四组都在，顺序是「越往下越难收场」", () => {
-    expect(groups.map((g) => g.label)).toEqual(["温和", "试探", "强硬", "事务"]);
+  it("五组都在，顺序是「越往下越难收场」，亲密组压轴", () => {
+    expect(groups.map((g) => g.label)).toEqual(["温和", "试探", "强硬", "事务", "亲密"]);
   });
 
   it("每个动作都带上了人名，且不带「TA」这种占位", () => {
@@ -76,5 +76,21 @@ describe("person-view · 能做什么", () => {
     expect(riskLabel("risky")).toBe("有险");
     expect(riskLabel("safe")).toBe("稳妥");
     expect(riskLabel(undefined)).toBe("稳妥");
+  });
+
+  it("亲密组是前端一等选项：双修在列、挂到 dual 动词、带风险刻度", () => {
+    const intimate = groups.find((g) => g.tone === "intimate")!;
+    expect(intimate).toBeTruthy();
+    const dual = intimate.actions.find((a) => a.label === "双修")!;
+    expect(dual.verb).toBe("dual");
+    expect(dual.risk).toBe("risky");
+    expect(dual.text).toContain("陈伯");
+    expect(dual.text).toContain("双修");
+  });
+
+  it("好感低也不删双修选项（铁律：只改难度不删选项）", () => {
+    const cold = actionGroupsFor("陌生人");
+    const intimate = cold.find((g) => g.tone === "intimate")!;
+    expect(intimate.actions.some((a) => a.verb === "dual")).toBe(true);
   });
 });

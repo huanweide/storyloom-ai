@@ -25,7 +25,9 @@ describe("游戏本 · 出发前", () => {
   it("开场意图真的传进开局接口（不是写了个输入框没人读）", () => {
     const start = page.slice(page.indexOf("const startChapter = async"));
     expect(start.slice(0, 600)).toContain("concept?: string");
-    expect(start.slice(0, 1200)).toContain("...(concept && concept.trim() ? { concept: concept.trim() } : {}),");
+    // v3.43.0：开局请求多了 maxWords，函数头变长——窗口放宽，并核对目标字数确实随请求发出
+    expect(start.slice(0, 1200)).toContain("maxWords: wordTarget");
+    expect(start.slice(0, 1800)).toContain("...(concept && concept.trim() ? { concept: concept.trim() } : {}),");
     expect(page).toContain("void startChapter(activeChapter, openingIdea)");
   });
 

@@ -16,6 +16,7 @@
  */
 
 import { BASE_VERBS, type BaseVerb } from "./verbs";
+import { profileForDescribe } from "./action-family";
 
 export interface RelationEntry {
   /** -100 ~ +100，负数=敌意 */
@@ -38,6 +39,16 @@ export interface RelationInput {
   witnesses?: string[];
   /** 模型给的一句话原因；空则用默认文案 */
   reason?: string;
+  /**
+   * 玩家这一轮的原话（可选）。
+   *
+   * 只在 verb==="describe" 时用到：八动词认领不了的动作都落到 describe，
+   * 而 describe 原本一律零变化——「推下悬崖」「跪下求他」在账本上等于没发生。
+   * 传了原话就交给 action-family 归族，按族给后果；分不清族仍然零变化。
+   */
+  actionText?: string;
+  /** 引擎侧的 actionType（`combat` 直接归 violence） */
+  actionType?: string;
 }
 
 export interface RelationChange {
@@ -75,6 +86,9 @@ const DEFAULT_REASON: Record<string, string> = {
   "teach:success": "对方受了你的指点，记下这份传道之谊",
   "teach:cost": "他听了，未必服",
   "teach:fail": "你端着架子开讲，他不领情",
+  "dual:success": "阴阳交泰，气机相融，你们的关系越过了一道坎",
+  "dual:cost": "双修勉强功成，彼此都有些疲惫，却也更贴近了些",
+  "dual:fail": "气机不合，中途而止，两人都有些尴尬",
   "describe:success": "他看在眼里",
   "describe:cost": "他看在眼里，没说什么",
   "describe:fail": "他看在眼里",
@@ -91,6 +105,22 @@ export function baseDelta(verb: BaseVerb, outcome: Outcome): number {
   if (outcome === "success") return spec.relationSuccess;
   if (outcome === "cost") return spec.relationCost;
   return spec.relationFail;
+}
+
+/**
+ * describe 档的族兜底：返回族给出的变化值与原因；分不清族返回 null。
+ * 抽成纯函数便于单测——这是「八动词之外的动作有没有后果」的唯一判据。
+ */
+export function describeFamilyDelta(
+  actionText: string | undefined,
+  actionType: string | undefined,
+  outcome: Outcome,
+): { delta: number; reason: string } | null {
+  const p = profileForDescribe(actionText || "", actionType);
+  if (!p) return null;
+  if (outcome === "success") return { delta: p.relationSuccess, reason: p.reason };
+  if (outcome === "cost") return { delta: p.relationCost, reason: p.reason };
+  return { delta: p.relationFail, reason: p.reason };
 }
 
 /** 取当前等级（没有这个人就当 0） */
@@ -123,10 +153,20 @@ export function relationTier(level: number): string {
 /** 把一条输入算成若干条变化（当事人 + 目击者） */
 export function deltasFor(input: RelationInput): Array<{ name: string; delta: number; reason: string }> {
   const target = (input.target || "").trim();
-  if (!target || input.verb === "describe") return [];
-  const base = baseDelta(input.verb, input.outcome);
+  if (!target) return [];
+
+  // describe 档：先问族有没有话要说，没有就维持原来的「零变化」
+  const family = input.verb === "describe"
+    ? describeFamilyDelta(input.actionText, input.actionType, input.outcome)
+    : null;
+  if (input.verb === "describe" && !family) return [];
+
+  const base = family ? family.delta : baseDelta(input.verb, input.outcome);
   const reason =
-    (input.reason || "").trim() || DEFAULT_REASON[`${input.verb}:${input.outcome}`] || "情形变了";
+    (input.reason || "").trim() ||
+    family?.reason ||
+    DEFAULT_REASON[`${input.verb}:${input.outcome}`] ||
+    "情形变了";
 
   const out: Array<{ name: string; delta: number; reason: string }> = [];
   if (base !== 0) out.push({ name: target, delta: base, reason });

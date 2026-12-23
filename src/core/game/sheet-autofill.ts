@@ -17,10 +17,11 @@
  */
 
 import type { GameItem } from "./types";
+import { normalizeGender } from "./character-gender";
 
 /** 一给人看的字段顺序（面板按这个排） */
 export const AUTOFILL_FIELD_ORDER = [
-  "role", "title", "age", "faction", "realm", "appearance", "personality", "background",
+  "role", "title", "age", "gender", "faction", "realm", "appearance", "personality", "background",
 ] as const;
 
 export interface SheetLike {
@@ -28,6 +29,7 @@ export interface SheetLike {
   role?: string;
   title?: string;
   age?: string;
+  gender?: string;
   faction?: string;
   realm?: string;
   appearance?: string;
@@ -68,6 +70,7 @@ const FIELD_DESC: Record<string, string> = {
   role: "身份/职业（如：落魄书生、江湖游医、没落世家次子）",
   title: "头衔/称号（如：青云弟子、镇北将军；没有就写「无」）",
   age: "年龄（如：二十四岁）",
+  gender: "性别（只写「男」「女」或「其他」；只依据已有来历、经历与称呼，不确定写「未知」，不许凭名字读音猜）",
   faction: "势力/门派/阵营（他在哪一边；散人写「无门无派」；不超过 12 字）",
   realm: "境界/修为/官阶（按这个世界怎么衡量强弱来定；武侠「后天／先天」，修仙「炼气三层」，官场「从六品」，没有就写「凡人」）",
   appearance: "外貌（2-3句：身形、面貌特征、着装气质）",
@@ -98,6 +101,7 @@ export function buildOnePrompt(input: {
 - 已有身份：${s.role || "无"}
 - 已有头衔：${s.title || "无"}
 - 已有年龄：${s.age || "无"}
+- 已有性别：${normalizeGender(s.gender) || "未填写"}
 - 已有势力：${s.faction || "无"}
 - 已有境界：${s.realm || "无"}
 - 已有外貌：${s.appearance || "无"}
@@ -116,7 +120,7 @@ ${fields}
 ${input.custom ? `\n【玩家要求（优先满足，但不能编造与已有信息冲突的事实）】\n${input.custom}\n` : ""}
 【输出】严格输出JSON，键名对应上述字段名：
 {
-  "role": "...", "title": "...", "age": "...", "faction": "...", "realm": "...",
+  "role": "...", "title": "...", "age": "...", "gender": "男|女|其他", "faction": "...", "realm": "...",
   "appearance": "...", "personality": "...", "background": "...", "abilities": ["..."],
   "weapons": ["..."], "moves": ["..."],
   "relations": [{"name":"...","relation":"...","kind":"kin|close|other"}], "notes": "..."
@@ -155,7 +159,7 @@ ${String(input.synopsis || "").slice(0, 500)}
 ${String(input.globalPrompt || "").slice(0, 800)}
 
 【每个人要给】
-role（身份/职业）、faction（势力/门派，散人写「无门无派」，≤12 字）、
+ role（身份/职业）、gender（性别：男/女/其他；只依据已有名字、称谓与描述，不确定写「未知」）、faction（势力/门派，散人写「无门无派」，≤12 字）、
 realm（这个世界的强弱刻度；没有就写「凡人」）、
 appearance（1-2 句）、personality（1 句）、
 background（2-3 句，他的来历）、
@@ -163,7 +167,7 @@ abilities（3-6 项能力）、weapons（0-3 件兵刃/法宝）、moves（0-4 �
 relations（1-3 条，格式 {"name":"...","relation":"...","kind":"kin|close|other"}）
 
 【输出】只输出 JSON 数组，不要任何解释：
-[{"name":"...","role":"...","faction":"...","realm":"...","appearance":"...","personality":"...","background":"...","abilities":["..."],"weapons":["..."],"moves":["..."],"relations":[...]}]
+[{"name":"...","role":"...","gender":"男|女|其他","faction":"...","realm":"...","appearance":"...","personality":"...","background":"...","abilities":["..."],"weapons":["..."],"moves":["..."],"relations":[...]}]
 
 【硬约束】
 1. 只写这 ${Math.min(5, input.people.length)} 个人，不要多加。
@@ -202,10 +206,16 @@ export function pickFilled(obj: Record<string, any> | null, empty: string[]): Re
 export function mergeFilled(sheet: SheetLike, filled: Record<string, any>): SheetLike {
   const next: SheetLike = { ...sheet };
   for (const k of AUTOFILL_FIELD_ORDER) {
+    if (k === "gender") continue; // 性别单独归一，不直接贴模型/导入的原字符串
     if (filled[k] == null) continue;
     if (!isEmpty((next as any)[k])) continue; // 已填的不覆盖
     const v = String(filled[k]).trim();
     if (v) (next as any)[k] = v;
+  }
+  // 性别归一：只认 男/女/其他，且只补空白；旧值写法不规范也视为未确认
+  if (!normalizeGender((next as any).gender)) {
+    const g = normalizeGender((filled as any).gender);
+    if (g) (next as any).gender = g;
   }
   for (const key of ["abilities", "weapons", "moves"] as const) {
     const arr = filled[key];
@@ -308,7 +318,7 @@ export function peopleFromNarrative(
 /** 给打包用：只导出"人看得懂"的字段（内部字段不带走） */
 export function exportableSheet(sheet: SheetLike): Record<string, unknown> {
   const keys = [
-    "name", "role", "title", "age", "faction", "realm", "appearance", "personality",
+    "name", "role", "title", "age", "gender", "faction", "realm", "appearance", "personality",
     "speech", "background", "abilities", "weapons", "moves", "relations", "notes",
   ];
   const out: Record<string, unknown> = {};
@@ -344,11 +354,13 @@ export function normalizeImportedSheet(raw: unknown): SheetLike | null {
         .filter((r) => r.name && r.relation)
         .slice(0, 20)
     : undefined;
+  const importedGender = normalizeGender(o.gender);
   return {
     name,
     ...(pickStr("role", 40) ? { role: pickStr("role", 40) } : {}),
     ...(pickStr("title", 40) ? { title: pickStr("title", 40) } : {}),
     ...(pickStr("age", 20) ? { age: pickStr("age", 20) } : {}),
+    ...(importedGender ? { gender: importedGender } : {}),
     ...(pickStr("faction", 40) ? { faction: pickStr("faction", 40) } : {}),
     ...(pickStr("realm", 40) ? { realm: pickStr("realm", 40) } : {}),
     ...(pickStr("appearance") ? { appearance: pickStr("appearance") } : {}),

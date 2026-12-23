@@ -16,6 +16,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { normalizeGender } from "@/core/game/character-gender";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -64,6 +65,8 @@ export async function POST(req: Request, { params }: Params) {
     if (!sheet.role || !sheet.role.trim()) empty.push("role");
     if (!sheet.title || !sheet.title.trim()) empty.push("title");
     if (!sheet.age || !sheet.age.trim()) empty.push("age");
+    // v3.69.0：角色卡上一直列着「性别」，后端补全清单以前漏了它——补全按钮永远补不掉这一项
+    if (!normalizeGender((sheet as any).gender)) empty.push("gender");
     // 2026-11-27：势力与境界是"他站在世界哪一格"的两条硬信息，原来根本没有
     if (!(sheet as any).faction || !String((sheet as any).faction).trim()) empty.push("faction");
     if (!(sheet as any).realm || !String((sheet as any).realm).trim()) empty.push("realm");
@@ -118,6 +121,10 @@ export async function POST(req: Request, { params }: Params) {
     for (const k of ["role", "title", "age", "faction", "realm", "appearance", "personality", "background", "notes"]) {
       if (filled[k] != null && String(filled[k]).trim()) merged[k] = filled[k];
     }
+    if (!normalizeGender(merged.gender)) {
+      const g = normalizeGender(filled.gender);
+      if (g) merged.gender = g;
+    }
     if (Array.isArray(filled.abilities) && filled.abilities.length) {
       merged.abilities = filled.abilities.map((x: any) => String(x)).filter(Boolean);
     }
@@ -169,6 +176,7 @@ function buildPrompt(
     role: "身份/职业（如：落魄书生、江湖游医、没落世家次子）",
     title: "头衔/称号（如：青云弟子、镇北将军、无名客）",
     age: "年龄（如：二十四岁、外表三十实则百岁）",
+    gender: "性别（只写「男」「女」或「其他」；依据已有来历、经历与称呼，不确定写「未知」，不许凭名字读音猜）",
     faction: "势力/门派/阵营（他在哪一边；散人写「无门无派」；不超过 12 字）",
     realm: "境界/修为/官阶（按这个世界怎么衡量强弱来定；武侠写「后天／先天」，修仙写「炼气三层」，官场写「从六品」，没有就写「凡人」）",
     appearance: "外貌（2-3句：身形、面貌特征、着装气质）",
@@ -186,6 +194,7 @@ function buildPrompt(
 - 已有身份：${sheet.role || "无"}
 - 已有头衔：${sheet.title || "无"}
 - 已有年龄：${sheet.age || "无"}
+- 已有性别：${normalizeGender((sheet as any).gender) || "未填写"}
 - 已有势力：${(sheet as any).faction || "无"}
 - 已有境界：${(sheet as any).realm || "无"}
 - 已有外貌：${sheet.appearance || "无"}
@@ -202,7 +211,7 @@ ${fields}
 ${custom ? `\n【玩家要求（优先满足，但不能编造与已有信息冲突的事实）】\n${custom}\n` : ""}
 【输出】严格输出JSON，键名对应上述字段名：
 {
-  "role": "...", "title": "...", "age": "...", "faction": "...", "realm": "...",
+  "role": "...", "title": "...", "age": "...", "gender": "男|女|其他", "faction": "...", "realm": "...",
   "appearance": "...", "personality": "...", "background": "...", "abilities": ["...","..."],
   "relations": [{"name":"...","relation":"...","kind":"kin|close|other"}], "notes": "..."
 }
