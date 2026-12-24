@@ -290,6 +290,8 @@ export interface GameSessionContext {
   faceBoard?: string;
 /** v3.45.0 P3：在场人物的衣装与可见性 */
 attireBoard?: string;
+/** v3.96.0：主角个人调教规矩 + 此刻状态（最高优先级；钉在用户消息最末尾，见 personal-rules.ts） */
+  personalRulesBlock?: string;
 /** v3.77.0：在场人物的关系此刻（说服/囚禁/四轴/最近变化）——主叙事要接着演、也要把相处记回去 */
   relationBoard?: string;
   /** v3.82：面板行动已写入世界事实层、等待这一拍正文消费的事件（turnId=null） */

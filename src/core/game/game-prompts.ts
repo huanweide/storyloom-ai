@@ -596,9 +596,9 @@ export function buildGameSystemPrompt(ctx: GameSessionContext): string {  const 
               : "";
             const customRules = Array.isArray(c.customRules) ? c.customRules.map((r) => String(r || "").trim()).filter(Boolean) : [];
             const ruleLine = customRules.length
-              ? `　↳ 自定规矩（有意识）：${customRules.map((r) => `「${r}」`).join("、")}。${
+              ? `　↳ 自定规矩（必须遵守，不是可选表演）：${customRules.map((r) => `「${r}」`).join("、")}。${
                   c.name === ctx.playAsName
-                    ? `必须让她/他在言行里守规矩；若因为害羞、抗拒、忘记而违反，正文要明确写出${c.name}的自我认知与惭愧（例如心里想“好害羞，不想自称……”），不许装作没这回事，并让违约带来实际后果。`
+                    ? `${c.name}说出口的每一句话（含对话、独白、心声、选项文案）都要照这些规矩做：不许只写过一次就改回原样，不许装忘，不许只在心里想却不照做。若被外力逼得真违反了，正文要写出${c.name}的挣扎与自责并带来实际后果，不许装作没这回事。`
                     : `${c.name}对这些规矩有意识；若违反，正文要写出${c.name}自知违背了哪条规矩。`
                 }`
               : "";

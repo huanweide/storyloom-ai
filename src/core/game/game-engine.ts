@@ -116,6 +116,7 @@ import { deltaWords } from "./relation-state";
 import { stateWriter } from "./state-write";
 import { normalizeTrainingState } from "./training-buttons";
 import { applyCustomRulePenalty, detectCustomRuleViolation } from "./training-rules";
+import { buildPersonalRulesBlock } from "./personal-rules";
 import { faceTalkDigest } from "./face-talk";
 import { attireOfSheetGendered, buildAttireContext } from "./attire";
 import {
@@ -825,6 +826,46 @@ function attachRelations<T extends { name: string }>(
 }
 
 /**
+ * v3.96.0：把人物卡（saga.characterSheets）并进角色列表——主推演与开篇共用同一套口径。
+ *   · 同名的卡：身份取卡上 role/title，简介取卡上 background + 称号（没写就保留原值）；
+ *   · 玩家卡即使不在项目角色列表里也补进来（否则正文推演根本「看不见」主角）；
+ *   · 开篇流过去没走这一步：开篇的 LLM 拿到的角色卡要么缺主角、要么只有前传旧简介（截到 100 字）。
+ */
+function mergeCharactersWithSheets<
+  T extends { name: string; role?: string; currentStatus?: string; background?: string },
+>(base: T[], sheets: Record<string, any>, playAsName?: string | null): Array<T & { role: string; currentStatus: string; background?: string; isPlayer?: boolean }> {
+  const roleOf = (s: any, fallback = ""): string => {
+    const raw = String(s?.role || "").trim();
+    if (raw && !/^(玩家扮演|玩家|主角|角色|人物|protagonist)$/i.test(raw)) return raw;
+    return String(s?.title || "").trim() || raw || fallback;
+  };
+  const list: Array<T & { role: string; currentStatus: string; background?: string; isPlayer?: boolean }> = base.map((c) => {
+    const s = sheets[c?.name];
+    if (!s || typeof s !== "object") return { ...c, role: String(c.role || ""), currentStatus: String(c.currentStatus || "alive") };
+    return {
+      ...c,
+      role: roleOf(s, c.role),
+      currentStatus: String(c.currentStatus || "alive"),
+      background: [s.background, s.title ? `称号：${s.title}` : ""].filter(Boolean).join("；") || c.background,
+    };
+  });
+  for (const [name, s] of Object.entries(sheets)) {
+    if (!s || typeof s !== "object") continue;
+    if (list.some((c) => c?.name === name)) continue;
+    const isPlayer = name === playAsName || !!(s as any).isPlayer;
+    if (!isPlayer) continue;
+    list.push({
+      name,
+      role: roleOf(s, "主角"),
+      currentStatus: "alive",
+      background: [(s as any).background, (s as any).title ? `称号：${(s as any).title}` : ""].filter(Boolean).join("；"),
+      isPlayer: true,
+    } as any);
+  }
+  return list;
+}
+
+/**
  * 游戏本的世界卡池 —— **唯一**的世界设定来源（2026-11-28）。
  *
  * 判据不是"账本里有几张卡"，而是"素材搬过没有"（有没有 `source: "import"` 的卡）。
@@ -981,34 +1022,9 @@ async function loadGameContext(session: any): Promise<GameSessionContext> {
       saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets)
         ? (saga.characterSheets as Record<string, any>)
         : {};
+    // v3.96.0：人物卡并进角色列表（同名卡的身份/称号/简介以卡为准；玩家卡即使在项目角色列表里没有也补进来）
     // role 可能只写着「玩家扮演/主角」——那不是身份，称号才是。身份必须能被叙事模型看见。
-    const roleOf = (s: any, fallback = ""): string => {
-      const raw = String(s?.role || "").trim();
-      if (raw && !/^(玩家扮演|玩家|主角|角色|人物|protagonist)$/i.test(raw)) return raw;
-      return String(s?.title || "").trim() || raw || fallback;
-    };
-    const charsWithSheets = characters.map((c: any) => {
-      const s = sagaSheets[c?.name];
-      if (!s || typeof s !== "object") return c;
-      return {
-        ...c,
-        role: roleOf(s, c.role),
-        background: [s.background, s.title ? `称号：${s.title}` : ""].filter(Boolean).join("；") || c.background,
-      };
-    });
-    for (const [name, s] of Object.entries(sagaSheets)) {
-      if (!s || typeof s !== "object") continue;
-      if (charsWithSheets.some((c: any) => c?.name === name)) continue;
-      const isPlayer = name === saga.playAsName || (s as any).isPlayer;
-      if (!isPlayer) continue;
-      charsWithSheets.push({
-        name,
-        role: roleOf(s, "主角"),
-        currentStatus: "alive",
-        background: [(s as any).background, (s as any).title ? `称号：${(s as any).title}` : ""].filter(Boolean).join("；"),
-        isPlayer: true,
-      });
-    }
+    const charsWithSheets = mergeCharactersWithSheets(characters, sagaSheets, saga.playAsName);
 
     /**
      * 世界设定只有**一条**来源：账本里的世界卡（玩家在「世界」面板看到、能改的那批）。
@@ -1639,6 +1655,11 @@ worldStateInjected?: boolean;
           if (selfAwareBlock) {
             ctx.attireBoard = `${ctx.attireBoard || ""}${ctx.attireBoard ? "\n\n" : ""}${selfAwareBlock}\n\n${buildWorldPatchInstruction()}`;
           }
+          // v3.96.0：主角个人调教规矩 + 此刻状态（最高优先级）——钉在用户消息最末尾，不再只埋在长 system 的角色列表里
+          if (selfSheet) {
+            const personalBlock = buildPersonalRulesBlock(who, selfSheet);
+            if (personalBlock) ctx.personalRulesBlock = personalBlock;
+          }
           // v3.91：城镇公开处 vs 隐秘地下处常识与现任掌柜（正文与城镇同一份事实）
           const townLore = buildTownLoreBoard((extParsed as Record<string, any>).shopRegistry, attireSheets, who);
           if (townLore) {
@@ -2165,7 +2186,8 @@ worldStateInjected?: boolean;
    * 攻防笔法始终放在最后：它比总体文风更具体，离生成最近。
    * 真机教训（尝试律那条）：模型会整块忽略长 system prompt 的尾随段。
    */
-  const userPrompt = narrativeAction + (styleBlock.text ? `\n\n${styleBlock.text}` : "");
+  // v3.96.0：主角个人规矩 + 此刻状态压到用户消息最末尾（离生成最近）；文风块之后再钉，优先级最高
+  const userPrompt = narrativeAction + (styleBlock.text ? `\n\n${styleBlock.text}` : "") + (ctx.personalRulesBlock ? `\n\n${ctx.personalRulesBlock}` : "");
 
   /**
    * 监测（2026-12-11）：把**真的拼进去了**的通道与层级报给前端。
@@ -5270,19 +5292,32 @@ export async function* processGameStart(
       }
     }
   }
+  // v3.96.0 开篇修复：与主线共用同一套「人物卡并入角色列表」口径（补主角、以卡上身份/称号/简介为准）。
+  // 过去开篇只列 characters，主角卡不一定在里面，也没有任何个人状态——开篇 LLM 根本不知道她此刻的规矩与身体。
+  const openingSheets: Record<string, any> =
+    isSaga && sagaSheetsSrc && typeof sagaSheetsSrc === "object" && !Array.isArray(sagaSheetsSrc)
+      ? (sagaSheetsSrc as Record<string, any>)
+      : {};
+  const openingMeName = String(sagaPlayAs?.playAsName || "").trim();
+  const openingMeSheet = openingMeName ? openingSheets[openingMeName] : undefined;
+  const openingAwareBlock = openingMeSheet
+    ? buildSelfAwarenessContext(openingMeName, attireOfSheetGendered(openingMeSheet), openingMeSheet.worldStats, deriveArousalSnapshot(openingMeSheet), String(openingMeSheet.gender || ""))
+    : "";
+  const openingPersonalBlock = openingMeSheet ? buildPersonalRulesBlock(openingMeName, openingMeSheet) : "";
+  const openingChars = mergeCharactersWithSheets(characters, openingSheets, sagaPlayAs?.playAsName ?? null);
   const ctx = {
     bookName,
     chapterTitle,
     outline: chapterOutline,
     existingContent: existingContent || null,
     characters: attachRelations(
-      characters.map((c: { name: string; role: string; currentStatus: string; background?: string }) => ({
+      openingChars.map((c) => ({
         name: c.name,
         role: c.role,
         currentStatus: c.currentStatus,
-        briefDescription: c.background?.slice(0, 100) || "",
-        ...(Array.isArray((sagaSheetsSrc as any)?.[c.name]?.trainingState?.customRules)
-          ? { customRules: ((sagaSheetsSrc as any)[c.name].trainingState.customRules as unknown[]).map((x) => String(x ?? "").trim().slice(0, 24)).filter(Boolean).slice(0, 8) }
+        briefDescription: c.background?.slice(0, 200) || "",
+        ...(Array.isArray(openingSheets?.[c.name]?.trainingState?.customRules)
+          ? { customRules: (openingSheets[c.name].trainingState.customRules as unknown[]).map((x) => String(x ?? "").trim().slice(0, 24)).filter(Boolean).slice(0, 8) }
           : {}),
       })),
       sagaRelSrc,
@@ -5306,6 +5341,8 @@ export async function* processGameStart(
     narrativeMode: sagaNarrativeMode,
     ensemble: sagaEnsemble,
     playAsName: sagaPlayAs?.playAsName ?? null,
+    // v3.96.0：开篇也把主角此刻身体限制 + 回写协议交给 LLM（过去只有主线回合才有）
+    ...(openingAwareBlock ? { attireBoard: `${openingAwareBlock}\n\n${buildWorldPatchInstruction()}` } : {}),
     // 因果种子走 GameSaga 总账；目标与玩家声明事实随上一章继承。
     causalitySeeds: openingCausalitySeeds,
     narrativeContext: openingNarrativeContext,
@@ -5440,7 +5477,8 @@ export async function* processGameStart(
   const client = createLLMClient(llmConfig);
   const messages = [
     { role: "system" as const, content: openingSystem },
-    { role: "user" as const, content: openingUserFinal },
+    // v3.96.0：开篇同样把主角个人规矩与此刻状态钉在用户消息最末尾（在文风注入之后，最高优先级）
+    { role: "user" as const, content: `${openingUserFinal}${openingPersonalBlock ? `\n\n${openingPersonalBlock}` : ""}` },
   ];
 
   let fullResponse = "";

@@ -215,7 +215,9 @@ export function deriveArousalSnapshot(sheet: unknown): ArousalSnapshot {
   const tr = o.trainingState && typeof o.trainingState === "object" ? o.trainingState : null;
   const rel = o.relationState && typeof o.relationState === "object" ? o.relationState : null;
   const gaugeRaw = tr ? Number(tr.climaxGauge) : NaN;
-  const desireRaw = rel ? Number(rel.desire) : NaN;
+  // v3.96.0：真实存档的 desire 在 relationState.axes.desire（顶层没有）——旧写法恒取到 0，
+  // 主角「此刻性欲」因此从没进过正文 prompt。两处都认，取到真有值的那一份。
+  const desireRaw = rel ? Number((rel as any).desire ?? (rel as any).axes?.desire) : NaN;
   const raw = Number.isFinite(gaugeRaw) && gaugeRaw > 0
     ? gaugeRaw
     : Number.isFinite(desireRaw) && desireRaw > 0
