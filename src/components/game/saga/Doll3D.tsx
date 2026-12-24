@@ -132,6 +132,8 @@ export function Doll3D({
     applyWear: (next: WearState) => void;
     applyPinkLayers: (next: PinkShowcaseLayers) => void;
     setYaw: (yaw: number) => void;
+    zoomFoot: () => void;
+    resetView: () => void;
   } | null>(null);
   const animRef = useRef<DollAnim>(anim);
   const wearRef = useRef<WearState>(wear);
@@ -190,9 +192,12 @@ export function Doll3D({
         const camBasePos = camera.position.clone();
         const camBaseTarget = isPink ? new THREE.Vector3(0, 0.80, 0) : new THREE.Vector3(0, 0.93, 0);
         let camZoom = 1;
+        // v23: 可移动的注视点 —— 滚轮以光标所指的 3D 点为中心等比放大（足部/胸部/头部任意一处），不再只绕模型中心
+        const camDir = camBasePos.clone().sub(camBaseTarget);
+        const camTarget = camBaseTarget.clone();
         const applyCamZoom = () => {
-          camera.position.copy(camBaseTarget).addScaledVector(camBasePos.clone().sub(camBaseTarget), 1 / camZoom);
-          camera.lookAt(camBaseTarget);
+          camera.position.copy(camTarget).addScaledVector(camDir, 1 / camZoom);
+          camera.lookAt(camTarget);
           camera.updateProjectionMatrix();
           mount.dataset.dollZoom = camZoom.toFixed(2);
         };
@@ -1742,6 +1747,7 @@ const applyMalePose = (t: number, clip: string) => {
         const skinMats: Array<{ mat: SkinMat; orig: unknown }> = [];
         const jadeFeetMats: Array<{ mat: SkinMat; orig: unknown }> = [];
         const shoeMeshes: Object3D[] = [];
+        const footFillMeshes: Object3D[] = [];
         if (isPink) {
           // 新粉偶：GLTFLoader 把多材质网格拆成子 Mesh，按材质名收集皮肤 / 玉足 / 鞋
           root.traverse((o) => {
@@ -1753,6 +1759,11 @@ const applyMalePose = (t: number, clip: string) => {
               if (nm.includes("Body_00_SKIN") && !skinMats.some((x) => x.mat === mat)) skinMats.push({ mat, orig: mat.map });
               if (nm.includes("JadeFeet_SKIN") && !jadeFeetMats.some((x) => x.mat === mat)) jadeFeetMats.push({ mat, orig: mat.map });
               if (nm.includes("Shoes_01_CLOTH") && !shoeMeshes.includes(o)) shoeMeshes.push(o);
+              // v23: 穿鞋时的原脚/脚踝填充（原 VRoid 脚，与鞋 100% 适配）；裸足时隐藏，改显 JadeFeet
+              if (nm.includes("FootFill_SKIN")) {
+                if (!footFillMeshes.includes(o)) footFillMeshes.push(o);
+                if (!skinMats.some((x) => x.mat === mat)) skinMats.push({ mat, orig: mat.map });
+              }
             }
           });
         } else {
@@ -1807,6 +1818,7 @@ const applyMalePose = (t: number, clip: string) => {
           const clipNode = findNode(root, "ClawClip");
           if (clipNode) clipNode.visible = true;
           for (const o of shoeMeshes) o.visible = next.shoes;
+          for (const o of footFillMeshes) o.visible = next.shoes;
           toggle("JadeFeet", !next.shoes);
           toggle("JadeFeetNails", !next.shoes);
           if (jewelry) jewelry.visible = next.accessory;
@@ -1874,17 +1886,53 @@ const applyMalePose = (t: number, clip: string) => {
         };
         dom.style.cursor = "grab";
         dom.style.touchAction = "pan-y";
+        const resetView = () => {
+          camZoom = 1;
+          camTarget.copy(camBaseTarget);
+          applyCamZoom();
+        };
+        const zoomFoot = () => {
+          // 足部特写：注视点移到脚踝/脚背（x=0,y≈0.105），放大到看清鞋袜与脚踝衔接
+          camTarget.set(0, 0.105, 0.02);
+          camZoom = 5.2;
+          applyCamZoom();
+        };
         const onWheel = (e: WheelEvent) => {
           e.preventDefault();
           e.stopPropagation();
           const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
-          camZoom = Math.max(0.55, Math.min(3.2, camZoom * Math.exp(-e.deltaY * unit * 0.0014)));
+          const next = Math.max(0.55, Math.min(6.5, camZoom * Math.exp(-e.deltaY * unit * 0.0014)));
+          if (next === camZoom) return;
+          const rect = dom.getBoundingClientRect();
+          const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+          const ny = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+          // 光标射线与"过注视点、垂直视轴"的平面求交；放大时注视点向该点移动，使光标下的部位留在光标下
+          camera.updateMatrixWorld();
+          const dir = camTarget.clone().sub(camera.position);
+          const dist = dir.length();
+          if (dist > 1e-4) {
+            const n = dir.clone().normalize();
+            const ray = new THREE.Vector3(nx, ny, 0.5).unproject(camera).sub(camera.position).normalize();
+            const denom = ray.dot(n);
+            if (Math.abs(denom) > 1e-5) {
+              const hit = camera.position.clone().addScaledVector(ray, dist / denom);
+              const f = next / camZoom;
+              if (f > 1) {
+                camTarget.addScaledVector(hit.clone().sub(camTarget), 1 - 1 / f);
+                camTarget.x = Math.max(-0.55, Math.min(0.55, camTarget.x));
+                camTarget.y = Math.max(0.02, Math.min(1.6, camTarget.y));
+                camTarget.z = Math.max(-0.2, Math.min(0.3, camTarget.z));
+              } else if (next <= 1.0001) {
+                camTarget.lerp(camBaseTarget, 0.35);
+              }
+            }
+          }
+          camZoom = next;
           applyCamZoom();
         };
         const onDblClick = (e: MouseEvent) => {
           e.preventDefault();
-          camZoom = 1;
-          applyCamZoom();
+          resetView();
         };
         applyCamZoom();
         dom.addEventListener("pointerdown", onDown);
@@ -1984,7 +2032,7 @@ const applyMalePose = (t: number, clip: string) => {
         };
         tick();
 
-        apiRef.current = { play, applyWear, applyPinkLayers, setYaw };
+        apiRef.current = { play, applyWear, applyPinkLayers, setYaw, zoomFoot, resetView };
         if (!disposed) {
           setNudeReady(Boolean(nudeTex));
           setLoading(false);
@@ -2096,7 +2144,13 @@ const applyMalePose = (t: number, clip: string) => {
           </button>
         )}
         {!failed && (
-          <div className="at-d3-zoomtip" aria-hidden="true">滚轮缩放 · 双击复位</div>
+          <>
+            <div className="at-d3-zoomtip" aria-hidden="true">滚轮按光标放大 · 双击复位</div>
+            <div className="at-d3-viewbtns" role="group" aria-label="布偶视角">
+              <button type="button" className="at-d3-viewbtn" data-doll-view="foot" onClick={() => apiRef.current?.zoomFoot()}>足部放大</button>
+              <button type="button" className="at-d3-viewbtn" data-doll-view="reset" onClick={() => apiRef.current?.resetView()}>整体复位</button>
+            </div>
+          </>
         )}
         {isFemale && !loading && !failed && stage !== "dungeon" && (
           <>

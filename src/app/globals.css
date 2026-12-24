@@ -12328,6 +12328,12 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
 /* v3.99 · 布偶/裸模全界面滚轮缩放提示 */
 .at-d3-zoomtip{position:absolute;right:10px;bottom:8px;z-index:5;padding:2px 8px;border-radius:999px;background:rgba(24,18,20,.46);color:rgba(255,244,236,.88);font-size:10px;line-height:1.6;letter-spacing:.04em;pointer-events:none;user-select:none;backdrop-filter:blur(4px)}
 .bm3-doll .at-d3-zoomtip{display:none}
+/* v23: 布偶视角按钮（足部放大 / 整体复位）+ 滚轮按光标等比放大 */
+.at-d3-viewbtns{position:absolute;right:10px;bottom:34px;z-index:6;display:flex;gap:6px}
+.at-d3-viewbtn{appearance:none;border:1px solid rgba(214,164,110,.68);border-radius:999px;background:rgba(255,248,240,.93);color:#7a4a30;font-size:11px;line-height:1.5;padding:3px 10px;cursor:pointer;box-shadow:0 2px 8px rgba(120,70,40,.14);white-space:nowrap}
+.at-d3-viewbtn:hover{background:#fff;border-color:#b7794a}
+.at-d3-viewbtn:active{transform:translateY(1px)}
+.bm3-doll .at-d3-viewbtns{display:none}
 
 /* ===== v3.79 · 粉偶展位（PINK CLAW 展位牌 + 衣层联动状态） ===== */
 .at-panel.at-wide .at-d3-badge{position:absolute;left:10px;top:10px;z-index:4;display:flex;flex-direction:column;gap:1px;padding:6px 10px 7px;border-radius:10px;border:1px solid rgba(214,164,110,.55);background:linear-gradient(135deg,rgba(255,250,244,.94),rgba(255,238,229,.88));box-shadow:0 4px 14px rgba(154,98,58,.12);pointer-events:none}
