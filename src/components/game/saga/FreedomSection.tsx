@@ -38,6 +38,11 @@ interface Props {
   round: number;
   disabled?: boolean;
   onAct: (card: ActInput) => void | Promise<boolean>;
+  /**
+   * v3.80.0 声明构造器：给了这个回调，点牌只把牌面的话填进正文下的行动框（可改再发），不直接推进。
+   * 不传则保持旧行为（点了就走）——别的调用方不受影响。
+   */
+  onFill?: (text: string, card: ActInput) => void;
   /** 被拦下：原因 + 可点的替代做法 */
   blocked?: { reason: string; alternatives: string[] } | null;
   onDismissBlocked?: () => void;
@@ -67,6 +72,7 @@ export function FreedomSection({
   round,
   disabled,
   onAct,
+  onFill,
   blocked,
   onDismissBlocked,
   onPickAlternative,
@@ -162,7 +168,7 @@ export function FreedomSection({
         </p>
       )}
 
-      {/* ── 牌：点一下就推进，不必想 ── */}
+      {/* ── 牌：在当前写法里，点一下只是把这句话填进行动框（可改再发）；没给 onFill 才直接推进 ── */}
       {!loaded ? (
         <p className="text-[10px] text-[var(--nv-text-tertiary)]">正在看四周…</p>
       ) : (
@@ -170,9 +176,11 @@ export function FreedomSection({
           {deck.map((c) => (
             <button
               key={c.id}
-              onClick={() =>
-                send({ actionType: c.actionType, actionText: c.actionText, target: c.target, targetItem: c.targetItem })
-              }
+              onClick={() => {
+                const card = { actionType: c.actionType, actionText: c.actionText, target: c.target, targetItem: c.targetItem };
+                if (onFill && c.actionText) onFill(c.actionText, card);
+                else send(card);
+              }}
               disabled={disabled}
               title={c.actionText}
               className="group flex min-h-[52px] flex-col justify-between rounded-xl bg-[var(--nv-surface-2)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--nv-surface-3)] disabled:opacity-50"

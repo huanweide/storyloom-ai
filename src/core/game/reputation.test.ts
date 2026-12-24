@@ -303,7 +303,7 @@ describe("v3.44.0 · 存档往返与接线", () => {
   });
 
   it("接线：引擎按回执更新并进落库白名单；提示词带 reputeBoard；亲密回执要求写 exposure；详细互动结算带声望/堕落行", () => {
-    const engine = read("src/core/game/game-engine.ts");
+    const engine = read("src/core/game/game-engine.ts").replace(/\r\n/g, "\n");
     expect(engine).toContain("ctx.reputeBoard = buildReputeContext(\n          seedTendencyBook(extParsed.repute, (sagaRepute?.characterSheets as Record<string, unknown> | null) || null),");
     expect(engine).toContain("const reputeStep = intimacyRecord");
     expect(engine).toContain("applyIntimacyToRepute(normalizeReputeBook(rawExt.repute), {");

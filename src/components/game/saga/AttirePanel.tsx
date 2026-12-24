@@ -10,11 +10,19 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BODY_MODELS } from "./body-model-data";
-import { ATTIRE_POSE_LABEL, ATTIRE_RESTRAINT_LABEL, type AttirePose, type AttireRestraint } from "@/core/game/attire";
-import { FULLBODY_ACTIONS, FULLBODY_GROUP_LABEL, type FullbodyGroup } from "@/core/game/fullbody";
+import { ATTIRE_POSE_LABEL, ATTIRE_RESTRAINT_LABEL, attireExposureOf, type AttirePose, type AttireRestraint, type AttireState } from "@/core/game/attire";
+import { FULLBODY_ACTIONS, FULLBODY_GROUP_LABEL, applyFullbody, type FullbodyGroup } from "@/core/game/fullbody";
+import { optimisticAttire, suggestFullbody } from "@/core/game/attire-live";
 import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABEL, poseRefFileName, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
+import { Doll3D } from "./Doll3D";
+import { LimbFigure } from "./LimbFigure";
+import { RelationDesk } from "./RelationDesk";
+import { AttireStatusBar } from "./AttireStatusBar";
+import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import type { RelationView } from "@/core/game/relation-state";
+import { sceneKindLabel } from "@/core/game/relation-scene";
 
 type SlotId = "armor" | "outer" | "top" | "bottom" | "intimate" | "underwear" | "hosiery" | "shoes" | "accessory" | "held";
 type StateV = "worn" | "loose" | "half" | "off";
@@ -52,8 +60,11 @@ interface Collection {
   summaryLine: string;
 }
 
-interface Reaction { npcSay: string; npcBody: string; mood: string; scene?: string }
-interface HistEntry { id: string; at: number; kind: "settle" | "now" | "act"; title: string; reaction: Reaction }
+interface Reaction { npcSay: string; npcBody: string; mood: string; scene?: string; beats?: string[]; cause?: string; effect?: string; more?: boolean }
+interface HistEntry {
+  id: string; at: number; kind: "settle" | "now" | "act" | "chat"; title: string; reaction: Reaction;
+  prompt?: string; outcome?: string; exported?: boolean;
+}
 
 const SLOT_DEFS: Array<{ id: SlotId; label: string }> = [
   { id: "armor", label: "甲胄" },
@@ -69,6 +80,21 @@ const SLOT_DEFS: Array<{ id: SlotId; label: string }> = [
 ];
 
 const STATE_LABEL: Record<StateV, string> = { worn: "穿着", loose: "松了松", half: "半褪", off: "已脱" };
+/** v3.71.0：包围在人物两侧的槽位分组（仍是同一份 SLOT_DEFS，只决定摆在哪边） */
+const RAIL_TOP: SlotId[] = ["armor", "outer", "top", "intimate", "accessory"];
+const RAIL_BOTTOM: SlotId[] = ["bottom", "underwear", "hosiery", "shoes", "held"];
+type ConsoleTab = "wardrobe" | "look" | "body" | "log";
+const CARE_TABS: Array<{ g: FullbodyGroup; label: string }> = [
+  { g: "deed", label: "调教" },
+  { g: "pose", label: "姿态" },
+  { g: "bind", label: "束缚" },
+];
+const CONSOLE_TABS: Array<{ id: ConsoleTab; label: string }> = [
+  { id: "wardrobe", label: "衣袍" },
+  { id: "look", label: "画像" },
+  { id: "body", label: "体内" },
+    { id: "log", label: "推演" },
+];
 const WHERE_LABEL: Record<Insert["where"], string> = { rear: "后穴", front: "前穴", mouth: "口中" };
 const KIND_LABEL: Record<string, string> = {
   cloth: "常服", formal: "礼服", martial: "劲装", nightwear: "寝衣", armor: "甲胄",
@@ -118,6 +144,7 @@ export function AttirePanel({
   targetName,
   gender = "female",
   isSelf,
+  onAct,
   onClose,
 }: {
   sessionId: string;
@@ -125,6 +152,8 @@ export function AttirePanel({
   targetName: string;
   gender?: "female" | "male";
   isSelf: boolean;
+  /** v3.83：把待消费事件直接交回正文入口推演（可选；不传则只读历史） */
+  onAct?: (text: string) => void;
   onClose: () => void;
 }) {
   const [data, setData] = useState<{
@@ -149,8 +178,20 @@ export function AttirePanel({
     wardrobe?: WardrobeItem[];
     exposure?: Exposure;
     collection?: Collection | null;
+    /** v3.82：世界内前提（与正文同一判定） */
+    near?: boolean;
+    presenceReason?: string;
+    preconditions?: {
+      attack?: { allowed: boolean; code?: string; reason: string };
+      train?: { allowed: boolean; code?: string; reason: string };
+      attire?: { allowed: boolean; code?: string; reason: string };
+    };
   } | null>(null);
   const [reaction, setReaction] = useState<{ npcSay: string; npcBody: string; mood: string; scene?: string } | null>(null);
+  /** v3.74.0：她此刻的关系状态（好感/信任/情动/畏惧、说服或囚禁、下一步、外界压力） */
+  const [relView, setRelView] = useState<RelationView | null>(null);
+  /** v3.74.0：最近一次衣装/调教/结算的当场回应，直接落进右下角的对话流 */
+  const [liveLine, setLiveLine] = useState<{ id: string; text: string } | null>(null);
   const [isSettled, setIsSettled] = useState(false);
   /** v3.48.0：反应卡是哪一种 —— settle 结算 / now 全身玩法当场 / 空 单笔衣装操作 */
   const [reactTag, setReactTag] = useState<"" | "settle" | "now">("");
@@ -167,6 +208,20 @@ export function AttirePanel({
   const [showCloset, setShowCloset] = useState(false);
   /** v3.54.0：衣装面板做大 —— 主界面 / 衣柜（房间）；攻击模式 */
   const [room, setRoom] = useState<"main" | "wardrobe">("main");
+  /** v3.72.0：平面纸娃娃 / 3D 布偶（CC0 合成模型） */
+  const [dollMode, setDollMode] = useState(false);
+  /** v3.76.0：默认先看无衣肢体结构图（六张独立 PNG 拼成素体）；布偶 3D 与旧平面 SVG 都还在。 */
+  const [limbMode, setLimbMode] = useState(true);
+  const toggleDollMode = useCallback((on: boolean) => {
+    setDollMode(on);
+    setLimbMode(!on);
+    try { localStorage.setItem("storyloom_attire_doll3d", on ? "1" : "0"); } catch { /* 无存储 */ }
+  }, []);
+  useEffect(() => {
+    try {
+    if (localStorage.getItem("storyloom_attire_doll3d") === "1") { setDollMode(true); setLimbMode(false); }
+    } catch { /* 无存储 */ }
+  }, []);
   const [roomTab, setRoomTab] = useState("全部");
   const [atkWay, setAtkWay] = useState(false);
   const [atkPart, setAtkPart] = useState("leftHand");
@@ -200,12 +255,21 @@ export function AttirePanel({
   const [fbText, setFbText] = useState("");
   /** v3.48.1：正在做什么（换装中/结算中/推演中…）——不让慢请求静默吞操作 */
   const [busyLabel, setBusyLabel] = useState("");
-  /** v3.48.1：当场回放 —— 每次结算/全身动作的反应都留一条（最多 20 条，按会话+角色存 sessionStorage） */
+  /** v3.48.1 / v3.82：当场回放 —— 反应由世界事件层记住，刷新后从 /api/game/world/attire 的 panelEvents 恢复。 */
   const [history, setHistory] = useState<HistEntry[]>([]);
-  const [histOpen, setHistOpen] = useState(false);
+  /** v3.71.0：中央「调教」坞可收起；右栏四签（衣袍 / 画像 / 体内 / 回放） */
+  const [careOpen, setCareOpen] = useState(false);
+  const [careTab, setCareTab] = useState<FullbodyGroup>("deed");
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>("wardrobe");
   const reactRef = useRef<HTMLDivElement | null>(null);
 
   const aliveRef = { current: true } as { current: boolean };
+  /** v3.74.0：把这一场她的原话放进右下角对话流；没有话就不占地方。 */
+  const rememberLine = useCallback((r?: { npcSay?: string; npcBody?: string } | null) => {
+    const line = [r?.npcSay, r?.npcBody].filter((x) => typeof x === "string" && x.trim()).join(" ");
+    if (!line) return;
+    setLiveLine({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: line });
+  }, []);
 
   /** v3.48.1 · 画像状态（不触发付费生图）：刷新后能直接恢复已画好的那张；衣装一动 key 变了，旧图就不再显示 */
   const refreshShot = useCallback(async () => {
@@ -216,12 +280,50 @@ export function AttirePanel({
     } catch { /* 状态查询失败不打扰 */ }
   }, [sessionId, targetName]);
 
-  const pushHistory = useCallback((kind: HistEntry["kind"], title: string, r: Reaction) => {
+  /** v3.82：面板不再有自己的记忆——当场显示靠即时状态，刷新后由 GET 从世界事件层恢复。 */
+  const pushHistory = useCallback((kind: HistEntry["kind"], title: string, r: Reaction, extra?: { prompt?: string; outcome?: string }) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setHistory((prev) => {
-      const next = [...prev, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), kind, title, reaction: r }].slice(-20);
-      try { sessionStorage.setItem(`at-history:${sessionId}:${targetName}`, JSON.stringify(next)); } catch { /* 无存储 */ }
+      const next = [...prev, { id, at: Date.now(), kind, title, reaction: r, ...(extra?.prompt ? { prompt: extra.prompt } : {}), ...(extra?.outcome ? { outcome: extra.outcome } : {}) }].slice(-20);
       return next;
     });
+    return id;
+  }, []);
+
+  /** v3.71.0：手里的动作先落到眼前。本地写 attire + 重算遮挡；服务端回包再覆盖成权威值。 */
+  const applyAttireLocal = useCallback((next: AttireState | Attire | null) => {
+    if (!next) return;
+    setData((prev) => (prev ? {
+      ...prev,
+      attire: next as unknown as Attire,
+      exposure: attireExposureOf(next as AttireState) as Exposure,
+    } : prev));
+  }, []);
+
+  const mergeAuthority = useCallback((res: {
+    target?: { attire?: Attire };
+    willingness?: NonNullable<NonNullable<typeof data>["willingness"]>;
+    gag?: NonNullable<NonNullable<typeof data>["gag"]>;
+  }) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      const nextAttire = res.target?.attire;
+      return {
+        ...prev,
+        ...(nextAttire ? { attire: nextAttire, exposure: attireExposureOf(nextAttire as unknown as AttireState) as Exposure } : {}),
+        ...(res.willingness ? { willingness: res.willingness } : {}),
+        ...(res.gag ? { gag: res.gag } : {}),
+      };
+    });
+    notifyLedgerChanged("attire");
+  }, []);
+
+  /** v3.74.0：她此刻的关系台（读不到不影响衣装，关系台自己显示加载/重试态）。 */
+  const loadRelation = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/game/world/relation?sessionId=${encodeURIComponent(sessionId)}&with=${encodeURIComponent(targetName)}`).then((res) => res.json());
+      if (r?.ok && r.view) setRelView(r.view as RelationView);
+    } catch { /* 关系台读不到时保持空态，不打断衣装 */ }
   }, [sessionId, targetName]);
 
   const load = useCallback(async () => {
@@ -239,33 +341,84 @@ export function AttirePanel({
         wardrobe: res.wardrobe || [],
         exposure: res.exposure,
         collection: res.collection || null,
+        near: res.near !== false,
+        presenceReason: res.presenceReason || "",
+        ...(res.preconditions ? { preconditions: res.preconditions } : {}),
       });
+      // v3.82：历史从世界事件层恢复（数据库），刷新不丢；不需要玩家手点「记忆」。
+      try {
+        const evs = Array.isArray(res.panelEvents) ? res.panelEvents : [];
+        setHistory(evs.map((e: any): HistEntry => {
+          const act = String(e.action || "panel");
+          const kind: HistEntry["kind"] = act === "attack" ? "act" : act === "attire" ? "settle" : "now";
+          return {
+            id: String(e.id || `${e.at || Date.now()}`), at: Number(e.at) || Date.now(), kind,
+            title: `${act}${e.outcome ? ` · ${e.outcome}` : ""}`,
+            reaction: e.reaction || { npcSay: "", npcBody: "", mood: "" },
+            prompt: String(e.line || ""), outcome: String(e.line || ""),
+            exported: e.consumed === true,
+          };
+        }).slice(-20));
+      } catch { setHistory([]); }
       setErr("");
+      notifyLedgerChanged("attire", targetName);
     } catch { setErr("网络不稳。"); }
   }, [sessionId, targetName]);
 
   useEffect(() => {
     setData(null); setErr(""); setSel("outer"); setInsName(""); setMsg(""); setPending([]); setReaction(null); setIsSettled(false); setReactTag("");
-    setShowCloset(false); setShot({ busy: false }); setFbBusy(null); setFbText(""); setBusyLabel(""); setHistOpen(false);
-    try {
-      const raw = sessionStorage.getItem(`at-history:${sessionId}:${targetName}`);
-      const arr = raw ? JSON.parse(raw) : [];
-      setHistory(Array.isArray(arr) ? arr.slice(-20) : []);
-    } catch { setHistory([]); }
+    setRelView(null); setLiveLine(null);
+    setShowCloset(false); setShot({ busy: false }); setFbBusy(null); setFbText(""); setBusyLabel("");
+    setCareTab("deed"); setConsoleTab("wardrobe");
+    try { setCareOpen(localStorage.getItem("storyloom_care_open") === "1"); } catch { setCareOpen(false); }
+    setHistory([]);
     void load();
+    void loadRelation();
     void refreshShot();
-  }, [load, refreshShot, sessionId, targetName]);
+  }, [load, loadRelation, refreshShot, sessionId, targetName]);
 
-  /** 新反应来了就滚到看得见——别让反应卡藏在面板底下 */
+  /** 新反应来了：只在气泡被挤出视野时才滚动，平时安静地出现在人物下方。 */
   useEffect(() => {
     if (!reaction || !reactRef.current) return;
-    const t = setTimeout(() => reactRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 80);
+    const t = setTimeout(() => {
+      const el = reactRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, 80);
     return () => clearTimeout(t);
   }, [reaction]);
 
+  /** v3.74.0：衣装落定后，把这一下换装/松褪的关系回声记到人物卡（成功才记；失败/拒绝不动）。 */
+  async function syncAttireRelation(payload: Record<string, unknown>): Promise<string> {
+    const action = String(payload.action || "");
+    if (action !== "wear" && action !== "remove" && action !== "state") return "";
+    const nextState = action === "state" ? String(payload.state || "") : action === "wear" ? "worn" : "off";
+    try {
+      const r = await fetch("/api/game/world/relation", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, with: targetName, action: "attire", cmd: { action, slot: payload.slot != null ? String(payload.slot) : void 0, nextState } }),
+      }).then((res) => res.json());
+      if (r?.ok && r.view) setRelView(r.view as RelationView);
+      return String(r?.note || "");
+    } catch { /* 关系回声没记上也别回滚已经穿好的衣裳 */ }
+    return "";
+  }
+
   async function act(payload: Record<string, unknown>): Promise<boolean> {
-    if (busy) { setMsg("上一手还在路上，稍等片刻……"); return false; }
+    if (busy || !!fbBusy || atkBusy) { setMsg("稍等。"); return false; }
     const actWord = payload.action === "wear" ? "换装中…" : payload.action === "remove" ? "脱下中…" : payload.action === "state" ? "整理中…" : payload.action === "insert" ? "塞入中…" : payload.action === "pullout" ? "取出中…" : "换装中…";
+    const before = data?.attire ? (data.attire as unknown as AttireState) : null;
+    const optimistic = before
+      ? optimisticAttire(before, {
+        action: String(payload.action || ""),
+        slot: payload.slot != null ? String(payload.slot) : void 0,
+        name: payload.name != null ? String(payload.name) : void 0,
+        state: payload.state != null ? String(payload.state) : void 0,
+        where: payload.where != null ? String(payload.where) : void 0,
+      })
+      : null;
+    if (optimistic) applyAttireLocal(optimistic);
     setBusy(true); setBusyLabel(actWord); setMsg(""); setErr("");
     try {
       const res = await fetch("/api/game/world/attire", {
@@ -273,29 +426,39 @@ export function AttirePanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId, with: targetName, ...payload }),
       }).then((r) => r.json());
-      if (!res?.ok) { setErr(res?.error || "操作失败。"); return false; }
+      if (!res?.ok) {
+        if (optimistic) applyAttireLocal(before);
+        setErr(res?.error || "操作失败。");
+        return false;
+      }
       if (res.refused) {
         // v3.59.0：她不肯——不是系统报错，是她这个人当面回绝；不改动、不进待结算，只把她的反应摆出来
+        if (optimistic) applyAttireLocal(before);
+        mergeAuthority(res);
         setMsg(String(res.note || "她没肯。"));
-        if (res.reaction) { setReaction(res.reaction); pushHistory("act", String(res.note || "她没肯"), res.reaction); }
-        await load();
+        if (res.reaction) { setReaction(res.reaction); rememberLine(res.reaction); pushHistory("act", String(res.note || "她没肯"), res.reaction, { prompt: `你伸手动她的衣装：${String(payload.action || "")} ${String(payload.slot || "")}`.trim(), outcome: String(res.note || "她没肯。") }); }
         return false;
       }
       setMsg(res.change || "");
-    if (res.change) { setPending((p) => [...p, String(res.change)].slice(-20)); setIsSettled(false); setReactTag(""); }
-      if (res.reaction) { setReaction(res.reaction); pushHistory("act", String(res.change || actWord), res.reaction); }
+      if (res.change) { setPending((p) => [...p, String(res.change)].slice(-20)); setIsSettled(false); setReactTag(""); }
+      if (res.reaction) pushHistory("act", String(res.change || actWord), res.reaction, { prompt: `你伸手动她的衣装：${String(payload.action || "")} ${String(payload.slot || "")}`.trim(), outcome: String(res.change || actWord) });
+      mergeAuthority(res);
+      void syncAttireRelation(payload);
       if (res.gag && res.gag.level !== "none") {
         setErr(res.gag.talk || "");
       }
-      await load();
       return true;
-    } catch { setErr("网络不稳，操作失败。"); return false; }
+    } catch {
+      if (optimistic) applyAttireLocal(before);
+      setErr("网络不稳，操作失败。");
+      return false;
+    }
     finally { if (aliveRef.current) { setBusy(false); setBusyLabel(""); } void refreshShot(); }
   }
 
   /** v3.47.0：把这一批操作（脱光再结算 / 只脱内裤就结算）交给 LLM 做一次综合结算 */
   async function settle() {
-    if (busy || pending.length === 0) return;
+    if (busy || pending.length === 0 || !!fbBusy || atkBusy || shot.busy) return;
     const batch = pending.length;
     setBusy(true); setBusyLabel("结算中…"); setMsg(""); setErr("");
     try {
@@ -306,7 +469,7 @@ export function AttirePanel({
       }).then((r) => r.json());
       if (!res?.ok) { setErr(res?.error || "结算失败。"); return; }
       const r = res.settlement?.reaction || res.reaction;
-      if (r) { setReaction(r); setIsSettled(true); setReactTag("settle"); pushHistory("settle", `结算 · ${batch} 笔改动`, r); }
+    if (r) { setReaction(r); rememberLine(r); setIsSettled(true); setReactTag("settle"); pushHistory("settle", `结算 · ${batch} 笔改动`, r, { prompt: `你让她把这一场落定：${pending.join("、") || "此刻这一身"}`, outcome: "这一场攒下的改动全部落定，她整场回应的样子留在回放里。" }); }
       setPending([]);
       setMsg(res.settlement?.exposed?.naked ? "结算完成 · 此刻衣不蔽体" : "结算完成");
       await load();
@@ -343,7 +506,18 @@ export function AttirePanel({
 
   /** v3.48.0：全身玩法 —— 摆姿态 / 绳缚开关 / 调教动作；真落状态，真调 LLM 给反应 */
   async function runFullbody(def: (typeof FULLBODY_ACTIONS)[number]) {
-    if (fbBusy || busy) return;
+    if (fbBusy || busy || atkBusy || shot.busy) return;
+    if (data?.near === false) { setErr(data.presenceReason || `${targetName}此刻不在你身边。`); return; }
+    // v3.74.0：调教组要过关系门槛（已被说服并记住，或囚禁中）；姿态与束缚不走这道门。后端同样把关。
+    const relationGateBlocked = def.group === "deed" && relView && !relView.gate.allowed;
+    if (!isSelf && (relationGateBlocked || (data?.preconditions?.train && !data.preconditions.train.allowed))) {
+      setMsg(""); setErr(data?.preconditions?.train?.reason || relView?.gate.reason || "她不会让你这样做。");
+      return;
+    }
+    const before = data?.attire ? (data.attire as unknown as AttireState) : null;
+    const optimistic = before ? applyFullbody(before, def.id, fbText.trim()) : null;
+    if (optimistic && !optimistic.ok) { setErr(optimistic.error || "这一手没使出来。"); return; }
+    if (optimistic?.ok) applyAttireLocal(optimistic.attire);
     setFbBusy(def.id); setMsg(""); setErr("");
     try {
       const res = await fetch("/api/game/world/fullbody", {
@@ -351,18 +525,28 @@ export function AttirePanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId, with: targetName, act: def.id, text: fbText.trim() }),
       }).then((r) => r.json());
-      if (!res?.ok) { setErr(res?.error || "这一手没使出来。"); return; }
-      if (res.refused) {
-        // v3.59.0：她此刻不肯（或只肯到整理外衣那一档）——全身这一手没得逞，只听她回绝
-        setMsg(String(res.note || "她没肯。"));
-        if (res.reaction) { setReaction(res.reaction); setIsSettled(false); setReactTag("now"); pushHistory("now", String(res.note || "她没肯"), res.reaction); }
-        await load();
+      if (!res?.ok) {
+        if (optimistic?.ok) applyAttireLocal(before);
+        setErr(res?.error || "这一手没使出来。");
         return;
       }
-      if (res.reaction) { setReaction(res.reaction); setIsSettled(false); setReactTag("now"); pushHistory("now", String(res.change || def.label), res.reaction); }
+      if (res.refused) {
+        // v3.59.0：她此刻不肯（或只肯到整理外衣那一档）——全身这一手没得逞，只听她回绝
+        if (optimistic?.ok) applyAttireLocal(before);
+        mergeAuthority(res);
+        if (res.relation) setRelView(res.relation as RelationView);
+        setMsg(String(res.note || "她没肯。"));
+        if (res.reaction) { setReaction(res.reaction); rememberLine(res.reaction); setIsSettled(false); setReactTag("now"); pushHistory("now", String(res.note || "她没肯"), res.reaction, { prompt: `你：${def.label}${fbText.trim() ? ` · ${fbText.trim()}` : ""}`, outcome: String(res.note || "她没肯。") }); }
+        return;
+      }
+      if (res.reaction) { setReaction(res.reaction); rememberLine(res.reaction); setIsSettled(false); setReactTag("now"); pushHistory("now", String(res.change || def.label), res.reaction, { prompt: `你：${def.label}${fbText.trim() ? ` · ${fbText.trim()}` : ""}`, outcome: String(res.relationNote || res.change || def.label) }); }
       if (res.change) setMsg(String(res.change));
-      await load();
-    } catch { setErr("网络不稳，这一手没使出来。"); }
+      mergeAuthority(res);
+      if (res.relation) setRelView(res.relation as RelationView);
+    } catch {
+      if (optimistic?.ok) applyAttireLocal(before);
+      setErr("网络不稳，这一手没使出来。");
+    }
     finally { setFbBusy(null); void refreshShot(); }
   }
 
@@ -378,7 +562,9 @@ export function AttirePanel({
     setAtkCustomLabel("");
   }
   async function runAttack() {
-    if (atkBusy || busy) return;
+    if (atkBusy || busy || fbBusy || shot.busy) return;
+    if (data?.near === false) { setErr(data.presenceReason || `${targetName}此刻不在你身边。`); return; }
+    if (!isSelf && data?.preconditions?.attack && !data.preconditions.attack.allowed) { setErr(data.preconditions.attack.reason || "这一手没有前提，落不下去。"); return; }
     const m = [...ATTACK_METHODS, ...customMethods].find((x) => x.id === atkMethod);
     if (!m) { setErr("先选一种手法。"); return; }
     setAtkBusy(true); setMsg(""); setErr("");
@@ -391,7 +577,7 @@ export function AttirePanel({
       if (!res?.ok) { setErr(res?.error || "这一手落不实。"); return; }
       if (res.reaction) {
         setReaction(res.reaction); setIsSettled(false); setReactTag("now");
-        pushHistory("now", String(res.change || "攻击"), res.reaction);
+        pushHistory("now", String(res.change || "攻击"), res.reaction, { prompt: `你：${m.label}（${m.desc}）`, outcome: String(res.change || "这一手落在她身上。") });
       }
       setAtkWound(res.wound || null);
       if (res.change) setMsg(String(res.change));
@@ -405,7 +591,11 @@ export function AttirePanel({
   const insertables = attire.insertables || [];
   const model = BODY_MODELS[gender || "female"][side];
   // v3.59.0 · 意愿层次：不再拿「只能看」把整面板按钮锁死——谁都可以伸手去试，肯不肯由后端按她的意愿当场回（refused 或放行）。
-  const touchingLocked = false;
+  const nearBlocked = data?.near === false;
+  const attackBlocked = nearBlocked || (!isSelf && !!data?.preconditions?.attack && !data.preconditions.attack.allowed);
+  const attackGateReason = data?.preconditions?.attack?.reason || (nearBlocked ? data?.presenceReason : "") || "";
+  const deedServerLocked = careTab === "deed" && !isSelf && !!data?.preconditions?.train && !data.preconditions.train.allowed;
+  const touchingLocked = nearBlocked;
   const will = data?.willingness;
   const willHint = !will
     ? ""
@@ -427,39 +617,83 @@ export function AttirePanel({
   const restraintList = Array.isArray(attire.restraints) ? attire.restraints : [];
   const restLabels = restraintList.map((r) => (ATTIRE_RESTRAINT_LABEL as Record<string, string>)[r] || r);
   const marksList = Array.isArray(attire.marks) ? attire.marks : [];
+  /** v3.71.0：顺手的下一步 / 调教坞摘要 / 两侧槽位 */
+  const suggestions = suggestFullbody(attire as unknown as AttireState);
+  /** v3.74.0：调教要过关系门槛；门没到时只给原因与两条路，不摆一屏点不动的按钮。 */
+  const deedGate = isSelf ? null : relView?.gate || null;
+  const deedLocked = (careTab === "deed" && !!deedGate && !deedGate.allowed) || deedServerLocked;
+  const careSummary = [`姿态 · ${poseLabel || "站好"}`, ...restLabels, marksList.length ? `痕 ×${marksList.length}` : ""].filter(Boolean).join(" · ");
+  const slotDef = (id: SlotId) => SLOT_DEFS.find((s) => s.id === id)!;
+  const toggleCare = () => {
+    setCareOpen((v) => {
+      const next = !v;
+      try { localStorage.setItem("storyloom_care_open", next ? "1" : "0"); } catch { /* 无存储 */ }
+      return next;
+    });
+  };
+  const working = busy || !!fbBusy || shot.busy || atkBusy;
+  const waitLine = atkBusy ? "下手…" : busyLabel || (fbBusy ? "调教中…" : shot.busy ? "作画中…" : "");
 
   const zoneClass = (slug: string) => `at-z-${zoneVisual(slug, worn)}`;
   const slotOfSlug = (slug: string): SlotId | null => SLUG_PRIMARY[slug] ?? null;
+  const renderSlot = (id: SlotId) => {
+    const s = slotDef(id);
+    const w = worn[s.id];
+    return (
+      <div key={s.id} className={`at-slot-row${sel === s.id ? " is-sel" : ""}`} data-slot={s.id} data-state={w?.state || "off"}>
+        <button type="button" className="at-slot-main" onClick={() => setSel(s.id)} aria-pressed={sel === s.id}>
+          <span className="at-slot-label">{s.label}</span>
+          <span className={`at-slot-state at-st-${w?.state || "off"}`}>{w ? STATE_LABEL[w.state] : "空"}</span>
+          <span className="at-slot-item">{w ? w.name : (attire.off[s.id] ? `已脱 · ${attire.off[s.id]}` : "—")}</span>
+        </button>
+        {w && (
+          <div className="at-slot-acts">
+            {w.state !== "worn" && <button type="button" disabled={working || touchingLocked} onClick={() => void act({ action: "state", slot: s.id, state: "worn" })}>穿好</button>}
+            {w.state === "worn" && <button type="button" disabled={working || touchingLocked} onClick={() => void act({ action: "state", slot: s.id, state: "loose" })}>松</button>}
+            {(w.state === "worn" || w.state === "loose") && <button type="button" disabled={working || touchingLocked} onClick={() => void act({ action: "state", slot: s.id, state: "half" })}>半褪</button>}
+            <button type="button" disabled={working || touchingLocked} onClick={() => void act({ action: "remove", slot: s.id, removedName: w.name })}>脱</button>
+          </div>
+        )}
+        {!w && (
+          <div className="at-slot-acts">
+            <button type="button" disabled={working || touchingLocked} onClick={() => void act({ action: "wear", slot: s.id, name: attire.off?.[s.id] || "" })}>穿上</button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="di-panel at-panel at-wide" data-target={targetName} role="dialog" aria-label={`衣装 ${targetName}`} aria-busy={busy || !!fbBusy || shot.busy || atkBusy}>
-      <div className="di-top at-top">
-        <button type="button" className="di-back" onClick={onClose}>‹ 返回互动</button>
-        <span className="di-title">衣装 · {targetName}{isSelf ? "（我自己）" : ""}</span>
-        <button type="button" className={`at-mode-btn${room === "wardrobe" ? " is-on" : ""}`} data-mode="wardrobe" onClick={() => setRoom((r) => (r === "wardrobe" ? "main" : "wardrobe"))}>
-          🚪 {room === "wardrobe" ? "回到纸娃娃" : "进衣柜"}
-        </button>
-        <button type="button" className={`at-mode-btn atk${atkWay ? " is-on" : ""}`} data-mode="attack" aria-pressed={atkWay} onClick={() => setAtkWay((v) => !v)}>
-          ⚔ 攻击模式{atkWay ? " · 开" : ""}
-        </button>
-        <button type="button" className="di-x" onClick={onClose} aria-label="收起衣装面板">✕</button>
-      </div>
-      {err && <p className="di-err" role="alert">{err}</p>}
-      {will && !isSelf && (
-        <p className={`at-perm at-will at-will-${will.level}`} data-perm={will.label} data-will={will.level}>
-          <b>【她的意愿 · {will.label}】</b>{will.reason}
-          <span className="at-will-hint">{willHint}</span>
-        </p>
+    <div className="di-panel at-panel at-wide" data-target={targetName} role="dialog" aria-label={`衣装 ${targetName}`} aria-busy={working}>
+      <header className="di-top at-top">
+        <button type="button" className="di-back" onClick={onClose}>‹ 互动</button>
+        <span className="at-top-kicker">妆阁</span>
+        <span className="di-title">衣装 · {targetName}{isSelf ? "（我）" : ""}</span>
+        <div className="at-top-ops">
+          <button type="button" className={`at-mode-btn${room === "wardrobe" ? " is-on" : ""}`} data-mode="wardrobe" onClick={() => setRoom((r) => (r === "wardrobe" ? "main" : "wardrobe"))}>
+            {room === "wardrobe" ? "回妆阁" : "衣柜"}
+          </button>
+          <button type="button" className={`at-mode-btn atk${atkWay ? " is-on" : ""}`} data-mode="attack" aria-pressed={atkWay} disabled={attackBlocked} title={attackBlocked ? attackGateReason : "攻击模式（需对方在场，且被制住或实力差距极大）"} onClick={() => setAtkWay((v) => !v)}>
+            攻击
+          </button>
+          <button type="button" className="di-x" onClick={onClose} aria-label="收起衣装面板">✕</button>
+        </div>
+      </header>
+      {err && <p className="di-err at-err" role="alert">{err}</p>}
+      {data && nearBlocked && (
+        <p className="di-err at-err at-presence-gate" role="status">⛔ {data.presenceReason || `${targetName}此刻不在你身边。`}（只能远观，伸手的动作都已关闭；用正文追过去或先移动场景。）</p>
       )}
-      {data?.gag && data.gag.level !== "none" && (
-        <p className="at-gag" data-gag={data.gag.level}>【口中之物】{data.gag.talk}{blockedOnes ? `（${blockedOnes}）` : ""}</p>
+      {data && !isSelf && data.preconditions?.attack && data.preconditions.attack.allowed === false && atkWay && (
+        <p className="at-note at-gate-reason" role="note">{data.preconditions.attack.reason}</p>
       )}
-      {data?.exposure?.naked && <p className="at-naked" data-naked="1">此刻{targetName}身上已没一件蔽体的衣物。</p>}
       {!data && !err && <p className="di-loading">正在看看 {targetName} 穿着什么…</p>}
-      {data && room === "wardrobe" && (
+      {data && (
+        <div className="at-main">
+          <div className={`at-body${room === "wardrobe" ? " at-body-wardrobe" : ""}`}>
+      {room === "wardrobe" && (
         <div className="at-room custom-scrollbar" data-room="wardrobe">
           <div className="at-room-head">
-            <h4 className="at-room-title">🚪 衣柜 · {targetName}的藏衣间</h4>
+            <h4 className="at-room-title">衣柜 · {targetName}的藏衣间</h4>
             <span className="at-room-sum">{collection?.summaryLine || "——"}</span>
           </div>
           <div className="at-room-tabs" role="tablist" aria-label="衣柜分类">
@@ -479,471 +713,571 @@ export function AttirePanel({
                   <p className="at-room-meta">{it.slotLabel} · {it.kindLabel}{it.worn ? " · 此刻穿着" : ""}</p>
                   <p className="at-room-lore">{it.lore || it.note || "——"}</p>
                   {it.owned
-                    ? <button type="button" className="at-room-wear" disabled={!!busy} onClick={() => void wearFromCloset(it)}>{it.worn ? "再穿一次" : "换上"}</button>
-                    : <span className="at-room-lock">未得 · 去故事里寻一件</span>}
+                    ? <button type="button" className="at-room-wear" disabled={working} onClick={() => void wearFromCloset(it)}>{it.worn ? "再穿一次" : "换上"}</button>
+                    : <span className="at-room-lock">未得</span>}
                 </article>
               ))}
           </div>
           {collection && !(collection.items || []).some((it) => roomTab === "全部" || (roomTab === "已得" && it.owned) || (roomTab === "未得" && !it.owned) || roomTab === it.slotLabel) && <p className="at-note">这一格还空着。</p>}
-          <button type="button" className="at-room-back" onClick={() => setRoom("main")}>‹ 回到纸娃娃（衣装 / 姿态 / 画像）</button>
+          <button type="button" className="at-room-back" onClick={() => setRoom("main")}>‹ 回妆阁</button>
         </div>
       )}
-      {data && room === "main" && (
-        <div className="di-scroll custom-scrollbar">
-          <div className="at-body">
-            {/* 纸娃娃：互动坞同款人体模特，按衣装层级着色，点分区选槽位 */}
-            <div className="at-dollcol">
-              <div className="bm-seg at-side" role="group" aria-label="模特朝向">
-                <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
-                <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
-              </div>
-              <svg className="at-doll" viewBox={model.viewBox} aria-label={`${targetName}衣装示意图`}>
-                {model.parts.map((part) =>
-                  part.paths.map((d, i) => (
-                    <path
-                      key={`${part.slug}-${i}`}
-                      d={d}
-                      data-slug={part.slug}
-                      className={`at-part ${zoneClass(part.slug)}${slotOfSlug(part.slug) === sel ? " is-sel" : ""}`}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`分区 ${part.slug}`}
-                      onClick={() => { const s = slotOfSlug(part.slug); if (s) setSel(s); }}
-                      onKeyDown={(e) => { if (e.key === "Enter") { const s = slotOfSlug(part.slug); if (s) setSel(s); } }}
-                    ><title>{part.slug}</title></path>
-                  )),
-                )}
-                {/* v3.48.1：衣裳图层 —— 按槽位叠出甲/袍/衫/裙/裤/袜/鞋/配饰/手持与绳缚，随穿脱·松紧·半褪实时变化 */}
-                {garmentPaths(attire, model.viewBox).map((g, i) => (
-                  <path
-                    key={`garb-${g.slot}-${g.name}-${i}`}
-                    d={g.d}
-                    className={`at-garb at-garb-${g.slot}${g.slot === "bind" ? " at-garb-bind" : ""}`}
-                    data-garb={g.slot}
-                    data-garb-name={g.name}
-                    fill={g.fill}
-                    fillOpacity={g.fill === "none" ? 0 : g.opacity}
-                    stroke={g.stroke}
-                    strokeOpacity={Math.min(1, g.opacity + 0.2)}
-                    strokeWidth={g.width ?? 1.1}
-                    strokeDasharray={g.dash}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    pointerEvents="none"
-                  ><title>{g.label}</title></path>
-                ))}
-              </svg>
+      {room === "main" && (
+        <>
+            {/* 上身槽位：贴在人物左侧 */}
+            <aside className="at-rail at-rail-top" aria-label="上身衣装">
+              <p className="at-rail-head">上身</p>
+              {RAIL_TOP.map((id) => renderSlot(id))}
+            </aside>
 
-              {/* v3.55.0 · 统一人台：真人画像为主，纸娃娃只作衣装示意；Xbot 降级为默认关闭的「姿势参考」小图，不再可点 */}
-              <div className="at-poseref">
-                <button
-                  type="button"
-                  className={`at-poseref-toggle${showPoseRef ? " is-on" : ""}`}
-                  data-poseref-toggle="1"
-                  aria-pressed={showPoseRef}
-                  title="开/关：只给生图模型看的假人姿势参考；要摆她的姿势，请用下方「摆弄姿态」"
-                  onClick={() => {
-                    const next = !showPoseRef;
-                    setShowPoseRef(next);
-                    try { localStorage.setItem("storyloom_poseref_on", next ? "1" : "0"); } catch { /* 无存储 */ }
-                  }}
-                >
-                  🧍 姿势参考（供作图）· {showPoseRef ? "开" : "关"}
-                </button>
-                {showPoseRef && (
-                  <figure className="at-poseref-box" data-pose={attire.pose || "stand"}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      className="at-poseref-img"
-                      src={`/pose-ref/${poseRefFileName(attire.pose || "stand") || "stand.png"}`}
-                      alt={`姿势参考：${poseLabel || "站好"}`}
-                      data-pose-ref={attire.pose || "stand"}
-                    />
-                    <figcaption className="at-poseref-cap">仅供作图参考 · 此刻是「{poseLabel || "站好"}」；换姿势请在下方「摆弄姿态」里选</figcaption>
-                  </figure>
-                )}
-                <p className="at-doll-cap">纸娃娃 · 衣装示意（只反映穿脱层级）</p>
-              </div>
-            </div>
-
-            {/* 槽位操作 */}
-            <div className="at-slots">
-              {SLOT_DEFS.map((s) => {
-                const w = worn[s.id];
-                return (
-                  <div key={s.id} className={`at-slot-row${sel === s.id ? " is-sel" : ""}`} data-slot={s.id} data-state={w?.state || "off"}>
-                    <button type="button" className="at-slot-main" onClick={() => setSel(s.id)}>
-                      <span className="at-slot-label">{s.label}</span>
-                      <span className="at-slot-item">{w ? w.name : (attire.off[s.id] ? `已脱：${attire.off[s.id]}` : "——")}</span>
-                      <span className={`at-slot-state at-st-${w?.state || "off"}`}>{w ? STATE_LABEL[w.state] : "空"}</span>
-                    </button>
-                    {w && (
-                      <div className="at-slot-acts">
-                        {w.state !== "worn" && <button type="button" disabled={busy || touchingLocked} onClick={() => void act({ action: "state", slot: s.id, state: "worn" })}>穿好</button>}
-                        {w.state === "worn" && <button type="button" disabled={busy || touchingLocked} onClick={() => void act({ action: "state", slot: s.id, state: "loose" })}>松</button>}
-                        {(w.state === "worn" || w.state === "loose") && <button type="button" disabled={busy || touchingLocked} onClick={() => void act({ action: "state", slot: s.id, state: "half" })}>半褪</button>}
-                        <button type="button" disabled={busy || touchingLocked} onClick={() => void act({ action: "remove", slot: s.id, removedName: w.name })}>脱</button>
-                      </div>
-                    )}
-                    {!w && (
-                      <div className="at-slot-acts">
-                        <button type="button" disabled={busy || touchingLocked} onClick={() => void act({ action: "wear", slot: s.id, name: attire.off?.[s.id] || "" })}>穿上</button>
-                      </div>
-                    )}
+            {/* 中央：人物 + 反应气泡 + 调教坞 */}
+            <section className="at-dollcol" aria-label={`${targetName}此刻模样`}>
+              <div className="at-stage" data-side={side}>
+                <div className="at-stage-top">
+                  <div className="at-stage-who"><b>{targetName}</b><span>{isSelf ? "你自己" : "此刻"}</span></div>
+                  <div className="at-stage-tools">
+                    <div className="bm-seg at-side" role="group" aria-label="衣装视图">
+                      <button type="button" aria-pressed={limbMode && !dollMode} className={limbMode && !dollMode ? "is-on" : ""} onClick={() => toggleDollMode(false)}>肢体</button>
+                      <button type="button" aria-pressed={dollMode} className={dollMode ? "is-on" : ""} onClick={() => toggleDollMode(true)}>布偶</button>
+                    </div>
+                    <div className="bm-seg at-side" role="group" aria-label="模特朝向">
+                      <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
+                      <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
+                    </div>
+                    {/* v3.75.0：姿势参考挪到顶栏，和平面/布偶、正面/背面排在一起，不再压在人偶身上 */}
+                    <div className="at-poseref">
+                      <button
+                        type="button"
+                        className={`at-poseref-toggle${showPoseRef ? " is-on" : ""}`}
+                        data-poseref-toggle="1"
+                        aria-pressed={showPoseRef}
+                        title="只给画师做姿势参考"
+                        onClick={() => {
+                          const next = !showPoseRef;
+                          setShowPoseRef(next);
+                          try { localStorage.setItem("storyloom_poseref_on", next ? "1" : "0"); } catch { /* 无存储 */ }
+                        }}
+                      >
+                        姿势参考 · {showPoseRef ? "开" : "关"}
+                      </button>
+                      {showPoseRef && (
+                        <figure className="at-poseref-box" data-pose={attire.pose || "stand"}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            className="at-poseref-img"
+                            src={`/pose-ref/${poseRefFileName(attire.pose || "stand") || "stand.png"}`}
+                            alt={`姿势参考：${poseLabel || "站好"}`}
+                            data-pose-ref={attire.pose || "stand"}
+                          />
+                          <figcaption className="at-poseref-cap">仅供作图参考</figcaption>
+                        </figure>
+                      )}
+                    </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {atkWay && (
-            <section className="at-atk" aria-label="攻击模式">
-              <div className="at-atk-head">
-                <strong>⚔ 攻击模式 · 对谁下手、落在哪里</strong>
-                <span className="at-atk-gate">门槛：她被制住（束缚／被压制的姿态）→ 落得实；或你战力 ≥ 她的 2.5 倍 → 硬来。否则这一手落不实。</span>
-              </div>
-              <div className="at-atk-row" role="group" aria-label="身体部位">
-                {BODY_PARTS.map((p) => (
-                  <button key={p.id} type="button" className={`at-atk-part${atkPart === p.id ? " is-on" : ""}`} data-part={p.id} aria-pressed={atkPart === p.id} onClick={() => setAtkPart(p.id)}>{p.label}</button>
-                ))}
-              </div>
-              <div className="at-atk-row" role="group" aria-label="攻击手法">
-                {[...ATTACK_METHODS, ...customMethods].map((m) => (
-                  <button key={m.id} type="button" className={`at-atk-method${atkMethod === m.id ? " is-on" : ""}`} data-method={m.id} aria-pressed={atkMethod === m.id} title={m.desc} onClick={() => setAtkMethod(m.id)}>{m.label}</button>
-                ))}
-              </div>
-              <div className="at-atk-custom">
-                <input className="at-atk-input" aria-label="自定义手法名" placeholder="自定义手法，如「烙」" maxLength={10} value={atkCustomLabel} onChange={(e) => setAtkCustomLabel(e.target.value)} />
-                <button type="button" className="at-atk-add" onClick={addCustomMethod} disabled={!atkCustomLabel.trim()}>加入手法</button>
-              </div>
-              <button type="button" className="at-atk-go" disabled={atkBusy || busy} onClick={() => void runAttack()}>
-                {atkBusy ? "下手…" : `对${targetName}下手 · ${BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}`}
-              </button>
-              {atkWound && <p className="at-atk-done" role="status">落下去了：{atkWound.method}·{atkWound.partLabel}</p>}
-            </section>
-          )}
-
-          {(poseLabel || restLabels.length > 0 || marksList.length > 0 || (attire.wounds || []).length > 0) && (
-            <p className="at-posebar" data-pose={attire.pose || "stand"}>
-              {poseLabel && <span className="at-pose-tag">姿态 · {poseLabel}</span>}
-              {restLabels.map((r) => <span key={r} className="at-restraint-tag">⛓ {r}</span>)}
-              {marksList.map((m, i) => <span key={`${m.label}-${i}`} className="at-mark-tag">痕 · {m.label}</span>)}
-              {(attire.wounds || []).length > 0 && (attire.wounds || []).map((w) => <span key={w.id} className="at-wound-tag" data-wound-part={w.part}>伤 · {w.method}{w.partLabel}</span>)}
-            </p>
-          )}
-
-          {/* v3.47.0：衣柜 —— 选一个槽位，从库里挑一件换上（常服/礼服/劲装/寝衣/甲胄/兵刃） */}
-          <section className="at-wardrobe" aria-label="衣柜换装">
-            <p className="ft-sec-h">衣柜 · 给「{selLabel}」换一件</p>
-            {slotWardrobe.length === 0 && wearables.length === 0 && <p className="pb-empty">这个槽位还没有得手的衣裳——去故事里寻一件，或看谁身上穿着：扒下来就是你的。</p>}
-            <div className="at-wardrobe-list">
-              {slotWardrobe.map((it) => {
-                const on = worn[sel]?.name === it.name;
-                const owned = ownedNames.has(it.name);
-                return (
-                  <button
-                    key={it.id}
-                    type="button"
-                    className={`at-wardrobe-item at-kind-${it.kind}${on ? " is-on" : ""}${owned ? "" : " is-locked"}`}
-                    data-slot={it.slot}
-                    data-kind={it.kind}
-                    data-owned={owned ? "1" : "0"}
-                    title={owned ? `${it.note}${loreByName.get(it.name) ? `　—— ${loreByName.get(it.name)}` : ""}` : `「${it.name}」还没有——去故事里寻一件，或看谁身上穿着：扒下来就是你的。`}
-                    disabled={busy || touchingLocked || !owned}
-                    onClick={() => void act({ action: "wear", slot: sel, name: it.name })}
-                  >
-                    <span className="at-wk-kind">{owned ? (KIND_LABEL[it.kind] || it.kind) : "未得"}</span>
-                    <span className="at-wk-name">{it.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {wearables.length > 0 && (
-              <>
-                <p className="ft-sec-h at-wearbag-h">行囊里能穿上身的</p>
-                <div className="at-wardrobe-list">
-                  {wearables.map((it, i) => (
-                    <button
-                      key={`${it.name}-${i}`}
-                      type="button"
-                      className={`at-wardrobe-item at-wk-bag at-kind-${it.category === "armor" ? "armor" : "cloth"}`}
-                      title={`行囊中的${it.name}`}
-                      disabled={busy || touchingLocked}
-                      onClick={() => void act({ action: "wear", slot: sel, name: it.name })}
-                    >
-                      <span className="at-wk-kind">行囊</span>
-                      <span className="at-wk-name">{it.name}{it.quantity > 1 ? ` ×${it.quantity}` : ""}</span>
-                    </button>
-                  ))}
                 </div>
-              </>
-            )}
-          </section>
 
-          {/* v3.48.0：衣橱 · 藏衣阁 —— 储藏癖/收集癖：全库永远摆在橱窗里，得手的亮、不得手的压暗标「未得」 */}
-          <section className="at-closet" aria-label="藏衣阁">
-            <button type="button" className="at-closet-toggle" aria-expanded={showCloset} onClick={() => setShowCloset((v) => !v)}>
-              <span className="ft-sec-h">衣橱 · 藏衣阁</span>
-              <span className="at-closet-sum">{collection ? collection.summaryLine : "——"}</span>
-              <span className="at-closet-arrow">{showCloset ? "收起 ▴" : "打开图鉴 ▾"}</span>
-            </button>
-            {collection && (
-              <>
-                <div className="at-closet-bar" aria-hidden="true"><span style={{ width: `${collection.pct}%` }} /></div>
-                <p className="at-closet-sub">
-                  图鉴 {collection.pct}% · 凡品 {collection.rarity.common?.owned ?? 0}/{collection.rarity.common?.total ?? 0} · 良品 {collection.rarity.fine?.owned ?? 0}/{collection.rarity.fine?.total ?? 0} · 珍品 {collection.rarity.rare?.owned ?? 0}/{collection.rarity.rare?.total ?? 0} · 绝品 {collection.rarity.legend?.owned ?? 0}/{collection.rarity.legend?.total ?? 0}
+                <p className="at-posebar" data-pose={attire.pose || "stand"}>
+                  <span className="at-pose-tag">姿态 · {poseLabel || "站好"}</span>
+                  {restLabels.map((r) => <span key={r} className="at-restraint-tag">⛓ {r}</span>)}
+                  {marksList.map((m, i) => <span key={`${m.label}-${i}`} className="at-mark-tag">痕 · {m.label}</span>)}
+                  {(attire.wounds || []).map((w) => <span key={w.id} className="at-wound-tag" data-wound-part={w.part}>伤 · {w.method}{w.partLabel}</span>)}
                 </p>
-                {showCloset && (
-                  <div className="at-closet-grid" role="list">
-                    {collection.items.map((it) => (
-                      <button
-                        key={it.id}
-                        type="button"
-                        role="listitem"
-                        className={`at-closet-item at-rar-${it.rarity}${it.owned ? " is-owned" : " is-locked"}${it.worn ? " is-worn" : ""}${it.everWorn ? " is-ever" : ""}`}
-                        data-closet={it.name}
-                        data-slot={it.slot}
-                        data-rarity={it.rarity}
-                        data-owned={it.owned ? "1" : "0"}
-                        disabled={!it.owned || busy || touchingLocked}
-                        title={it.owned ? `${it.rarityLabel} · ${it.kindLabel} · ${it.note}${it.lore ? `　—— ${it.lore}` : ""}${it.source === "bag" && it.sourceNote ? `（${it.sourceNote}）` : ""}` : `「${it.name}」还没有——去故事里寻一件，或看谁身上穿着：扒下来就是你的。`}
-                        onClick={() => void wearFromCloset(it)}
-                      >
-                        <span className="at-ci-rar">{it.rarityLabel}</span>
-                        <span className="at-ci-name">{it.name}</span>
-                        <span className="at-ci-meta">{it.slotLabel}{it.worn ? " · 穿着" : it.owned ? (it.everWorn ? " · 已上身" : " · 已得") : " · 未得"}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {showCloset && (collection.sets?.length ?? 0) > 0 && (
-                  <div className="at-sets" aria-label="套集收集">
-                    <p className="at-sets-h">套集 · 集齐一套得称号</p>
-                    {(collection.sets || []).map((s) => (
-                      <div key={s.id} className={`at-set${s.complete ? " is-complete" : ""}`} data-set={s.id} data-complete={s.complete ? "1" : "0"}>
-                        <div className="at-set-head">
-                          <span className="at-set-name">{s.name}</span>
-                          <span className="at-set-title">{s.complete ? `已集齐 · 称号「${s.title}」` : `称号「${s.title}」`}</span>
-                          <span className="at-set-prog">{s.owned}/{s.total}</span>
+
+                <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
+                  {dollMode ? (
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} />
+                  ) : (
+                    <LimbFigure
+                      gender={gender}
+                      side={side}
+                      wounds={attire.wounds || []}
+                      attackMode={atkWay}
+                      attackPart={atkPart}
+                      methods={[...ATTACK_METHODS, ...customMethods]}
+                      methodId={atkMethod}
+                      busy={atkBusy || busy}
+          onPickPart={(id) => { if (!attackBlocked) { setAtkWay(true); setAtkPart(id); } }}
+                      onPickMethod={(id) => setAtkMethod(id)}
+                      onAttack={() => void runAttack()}
+                    />
+                  )}
+                </div>
+
+                <p className="at-doll-cap">{dollMode ? "拖动转身" : "衣装示意"}</p>
+                {!dollMode && <p className="at-limb-cap">{atkWay ? "点手脚、胳膊或腿选部位 · 选手法直接下手（砍下会从图上消失）" : "可互动 · 点手脚、胳膊或腿这里就能砍下 / 废掉 / 折断 / 贯穿"}</p>}
+              </div>
+
+              {reaction ? (
+                <div ref={reactRef} className={`at-reaction at-live-bubble${isSettled ? " at-settle-card" : ""}`} data-mood={reaction.mood} data-settled={isSettled ? "1" : "0"} role="status" aria-live="polite">
+                  {isSettled && <p className="at-settle-tag">— 结算 —</p>}
+                {!isSettled && reactTag === "now" && <p className="at-settle-tag">— 推演 —</p>}
+                  {reaction.scene && <p className="at-reaction-scene">{reaction.scene}</p>}
+                  <p className="at-reaction-head"><b>{targetName}</b>{reaction.mood ? `（${reaction.mood}）` : ""}：</p>
+                  <p className="at-reaction-say">{reaction.npcSay}</p>
+                  {reaction.npcBody && <p className="at-reaction-body">{reaction.npcBody}</p>}
+                </div>
+              ) : waitLine ? (
+                <div className="at-reaction at-live-bubble at-typing" role="status" aria-live="polite">
+                  <span className="at-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                  <span>{waitLine}</span>
+                </div>
+              ) : null}
+
+              {/* v3.48.0 → v3.70.0：调教坞，贴着人物；可收起，三签切换，动作即时落到她身上 */}
+              <section className="at-fullbody at-care" aria-label="全身玩法" data-care-open={careOpen ? "1" : "0"}>
+                <button type="button" className="at-care-toggle" aria-expanded={careOpen} onClick={toggleCare}>
+                  <span className="at-care-title">调教</span>
+                  <span className="at-care-sum">{careSummary}</span>
+                  <span className="at-care-hint">{careOpen ? "收起" : "展开"}</span>
+                </button>
+                {careOpen && (
+                  <div className="at-care-body">
+                    <div className="at-care-tabs" role="tablist" aria-label="调教分组">
+                      {CARE_TABS.map((t) => (
+                        <button
+                          key={t.g}
+                          type="button"
+                          role="tab"
+                          aria-selected={careTab === t.g}
+                          className={`at-care-tab${careTab === t.g ? " is-on" : ""}`}
+                          data-care-tab={t.g}
+                          onClick={() => setCareTab(t.g)}
+                        >
+                          {t.label}<span className="at-care-count">{FULLBODY_ACTIONS.filter((d) => d.group === t.g).length}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {careTab === "deed" && suggestions.length > 0 && !deedLocked && (
+                      <div className="at-suggest" aria-label="顺手">
+                        <span className="at-suggest-k">顺手</span>
+                        {suggestions.map((sg) => {
+                          const def = FULLBODY_ACTIONS.find((d) => d.id === sg.id);
+                          if (!def) return null;
+                          return (
+                            <button key={sg.id} type="button" className="at-suggest-chip" data-suggest={sg.id} title={sg.why} disabled={working || touchingLocked} onClick={() => void runFullbody(def)}>
+                              <span aria-hidden="true">{sg.icon}</span>{sg.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {([careTab] as FullbodyGroup[]).map((g) => (
+                      <div key={g} className="at-fb-group" data-group={g} aria-label={FULLBODY_GROUP_LABEL[g]}>
+                        {g === "deed" && deedLocked && (
+                          <div className="at-care-lock" role="note" data-locked="1">
+                            <b>调教还没解锁</b>
+                            <p>{deedGate?.reason}</p>
+                            <p className="at-care-lock-way">先看右下角关系台：把话说开，或者另走一路。</p>
+                          </div>
+                        )}
+                        {g === "deed" && !deedLocked && (
+                          <input
+                            className="ft-input at-fb-text"
+                            aria-label="题字内容"
+                            placeholder="题字内容"
+                            maxLength={12}
+                            value={fbText}
+                            onChange={(e) => setFbText(e.target.value)}
+                            disabled={!!fbBusy}
+                          />
+                        )}
+                        <div className="at-fb-chips" hidden={deedLocked}>
+                          {FULLBODY_ACTIONS.filter((d) => d.group === g).map((d) => {
+                            const on = g === "bind" && !!d.restraint && restraintList.includes(d.restraint);
+                            const busyNow = fbBusy === d.id;
+                            return (
+                              <button
+                                key={d.id}
+                                type="button"
+                                className={`at-fb-chip at-fb-${d.group}${on ? " is-on" : ""}${d.release ? " at-fb-release" : ""}`}
+                                data-act={d.id}
+                                title={d.hint}
+                                aria-pressed={on}
+                                disabled={!!fbBusy || busy || atkBusy || touchingLocked || deedLocked}
+                                onClick={() => void runFullbody(d)}
+                              >
+                                <span className="at-fb-icon" aria-hidden="true">{d.icon}</span>
+                                <span className="at-fb-label">{d.label}{busyNow ? "…" : ""}</span>
+                              </button>
+                            );
+                          })}
                         </div>
-                        <p className="at-set-line">{s.line}</p>
-                        <p className="at-set-items">
-                          {s.items.map((x) => <span key={x.name} className={`at-set-item${x.owned ? " is-on" : ""}`}>{x.name}</span>)}
-                        </p>
+                        {g === "bind" && <p className="at-note">再点一次取下；「松绑放开」解开全部。</p>}
+                        {g === "deed" && !deedLocked && <p className="at-note">每次动作都落在她身上，并当场回应。</p>}
                       </div>
                     ))}
                   </div>
                 )}
-              </>
-            )}
-          </section>
+              </section>
+            </section>
 
-          {/* v3.48.0：全身玩法 —— 摆姿态 / 绳缚开关 / 全身调教（都真调 LLM 给第一人称反应） */}
-          <section className="at-fullbody" aria-label="全身玩法">
-            <p className="ft-sec-h">全身玩法 <span className="at-fb-title-sub">姿态 · 束缚 · 调教</span></p>
-            {(["pose", "bind", "deed"] as FullbodyGroup[]).map((g) => (
-              <div key={g} className="at-fb-group" data-group={g}>
-                <p className="at-fb-h">{FULLBODY_GROUP_LABEL[g]}</p>
-                {g === "deed" && (
-                  <input
-                    className="ft-input at-fb-text"
-                    aria-label="题字内容"
-                    placeholder="题字：先写上要题的几个字，再点「在她身上题字」"
-                    maxLength={12}
-                    value={fbText}
-                    onChange={(e) => setFbText(e.target.value)}
-                    disabled={!!fbBusy}
-                  />
+            {/* 下身槽位：贴在人物右侧 */}
+            <aside className="at-rail at-rail-bottom" aria-label="下身衣装">
+              <p className="at-rail-head">下身</p>
+              {RAIL_BOTTOM.map((id) => renderSlot(id))}
+            </aside>
+        </>
+      )}
+
+            {/* 右栏：她的状态 + 衣袍 / 画像 / 体内 / 回放 + 结算 */}
+            <aside className="at-console" aria-label="衣装侧栏">
+              <div className="at-console-status">
+                {will && !isSelf && (
+                  <p className={`at-perm at-will at-will-${will.level}`} data-perm={will.label} data-will={will.level} title={`${will.reason} ${willHint}`}>
+                    <b>意愿 · {will.label}</b><span className="at-will-reason">{will.reason}</span>
+                    <span className="at-will-hint">{willHint}</span>
+                  </p>
                 )}
-                <div className="at-fb-chips">
-                  {FULLBODY_ACTIONS.filter((d) => d.group === g).map((d) => {
-                    const on = g === "bind" && !!d.restraint && restraintList.includes(d.restraint);
-                    const busyNow = fbBusy === d.id;
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        className={`at-fb-chip at-fb-${d.group}${on ? " is-on" : ""}${d.release ? " at-fb-release" : ""}`}
-                        data-act={d.id}
-                        title={d.hint}
-                        disabled={!!fbBusy || busy || touchingLocked}
-                        onClick={() => void runFullbody(d)}
-                      >
-                        <span className="at-fb-icon" aria-hidden="true">{d.icon}</span>
-                        <span className="at-fb-label">{d.label}{busyNow ? "…" : ""}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {g === "bind" && <p className="at-note">已加上的束缚再点一下即可取下；「松绑放开」一次解开全部（痕迹留着）。</p>}
-                {g === "deed" && <p className="at-note">每个动作都真实落到她此刻的状态里，并让她当场给出反应——打屁股留掌印、鞭打留鞭痕、题字留墨字。</p>}
+                {data?.gag && data.gag.level !== "none" && (
+                  <p className="at-gag" data-gag={data.gag.level}>口中 · {data.gag.talk}{blockedOnes ? `（${blockedOnes}）` : ""}</p>
+                )}
+                {data?.exposure?.naked && <p className="at-naked" data-naked="1">一览无余。</p>}
+                <AttireStatusBar attire={data?.attire} />
               </div>
-            ))}
-          </section>
 
-          {/* v3.48.0：画像 · 外化描述 —— 以她的头像为参考图，按此刻衣着画一张全身立绘；旁边是外化描述 */}
-          <section className="at-shot" aria-label="画像与外化描述">
-            <p className="ft-sec-h">画像 · 外化描述</p>
-            <p className="at-note">以{targetName}的头像为参考图，只换衣裳与姿态、不换脸；同一身穿戴只画一次。</p>
-            <div className="at-look-levels" role="group" aria-label="外化描述露骨度">
-              <span className="at-look-levels-k">外化露骨度</span>
-              {EXPLICIT_LEVELS.map((lv) => (
-                <button
-                  key={lv}
-                  type="button"
-                  className={`at-look-level${level === lv ? " is-on" : ""}`}
-                  aria-pressed={level === lv}
-                  data-level={lv}
-                  onClick={() => {
-                    setLevel(lv);
-                    levelRef.current = lv;
-                    void fetch(`/api/game/world/attire/shot?sessionId=${encodeURIComponent(sessionId)}&with=${encodeURIComponent(targetName)}&level=${lv}`)
-                      .then((r) => r.json())
-                      .then((r) => { if (r?.ok) setShot((prev) => ({ ...prev, busy: false, look: r.look, key: r.key, ...(r.url ? { url: r.url } : {}) })); })
-                      .catch(() => {});
-                  }}
-                  title={lv === "soft" ? "含蓄：只写衣着与露了什么" : lv === "sensual" ? "撩人：添贴身、勾勒身段的观感" : "直白：直写衣料下的身体轮廓与招人看的部位"}
-                >
-                  {EXPLICIT_LEVEL_LABEL[lv]}
-                </button>
-              ))}
-            </div>
-            <div className="at-look-levels at-style-row" role="group" aria-label="画像风格">
-              <span className="at-look-levels-k">画像画风</span>
-              {OUTFIT_STYLES.map((sv) => (
-                <button
-                  key={sv}
-                  type="button"
-                  className={`at-look-level at-style-btn${shotStyle === sv ? " is-on" : ""}`}
-                  aria-pressed={shotStyle === sv}
-                  data-style={sv}
-                  title={sv === "real" ? "写实真人：真实摄影质感、真实皮肤与自然光、镜头景深" : "古风立绘：工笔/插画质感（默认）"}
-                  onClick={() => {
-                    setShotStyle(sv);
-                    shotStyleRef.current = sv;
-                    try { localStorage.setItem("storyloom_shot_style", sv); } catch { /* 无存储 */ }
-                    void fetch(`/api/game/world/attire/shot?sessionId=${encodeURIComponent(sessionId)}&with=${encodeURIComponent(targetName)}&level=${levelRef.current}&style=${sv}`)
-                      .then((r) => r.json())
-                      .then((r) => { if (r?.ok) setShot((prev) => ({ ...prev, busy: false, look: r.look, key: r.key, ...(r.url ? { url: r.url } : {}) })); })
-                      .catch(() => {});
-                  }}
-                >
-                  {OUTFIT_STYLE_LABEL[sv]}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="at-shot-btn" disabled={shot.busy} onClick={() => void drawShot()}>
-              {shot.busy ? "正在以头像为参考，给此刻的衣裳画一张像…（约半分钟）" : "🖼 依此刻衣着画一张"}
-            </button>
-            {shot.err && <p className="di-err at-shot-err" role="alert">{shot.err}</p>}
-            <div className="at-look">
-              <p className="at-look-h">外化描述 · 旁观者此刻看见的{isSelf ? "你" : `她`}</p>
-              <p className="at-look-text" data-look={shot.look ? "1" : "0"}>
-                {shot.look || (poseLabel || restLabels.length || marksList.length || insertables.length || Object.values(worn).some((w) => w && w.state !== "off")
-                  ? `（点上面「依此刻衣着画一张」，这里会写出旁人眼里此刻的${targetName}：穿戴着什么、露了什么、什么姿态、身上留着什么痕迹。）`
-                  : `（点上面「依此刻衣着画一张」，这里会写出旁人眼里此刻的${targetName}。）`)}
-              </p>
-            </div>
-            {shot.url && (
-              <figure className="at-shot-fig">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className="at-shot-img" src={shot.url} alt={`${targetName}此刻衣着的全身立绘`} />
-                <figcaption>此刻衣着画像 · 以{targetName}的头像为参考</figcaption>
-              </figure>
-            )}
-          </section>
-
-          <section className="at-insert">
-            <p className="ft-sec-h">体内物</p>
-            {insertables.length === 0 && <p className="pb-empty">没有塞入体内的东西。</p>}
-            {insertables.map((i, idx) => (
-              <div key={idx} className="at-ins-row" data-where={i.where}>
-                <span className="at-ins-where">{WHERE_LABEL[i.where]}</span>
-                <span className="at-ins-name">{i.name}</span>
-                <button type="button" disabled={busy || touchingLocked} onClick={() => void act({ action: "pullout", where: i.where, name: i.name })}>取出</button>
-              </div>
-            ))}
-            <div className="at-ins-form">
-              <input
-                className="ft-input at-ins-input"
-                aria-label="塞入体内的物品名"
-                placeholder="塞入体内的东西…如：玉塞"
-                maxLength={24}
-                value={insName}
-                onChange={(e) => setInsName(e.target.value)}
-                disabled={busy || touchingLocked}
-              />
-              <div className="at-ins-where-pick">
-                {(["rear", "front", "mouth"] as const).map((w) => (
-                  <button key={w} type="button" className={`ft-bond-opt at-ins-opt${insWhere === w ? " is-on" : ""}`} disabled={busy || touchingLocked} onClick={() => setInsWhere(w)}>
-                    <b>{WHERE_LABEL[w]}</b>
+              <div className="at-console-tabs" role="tablist" aria-label="衣装侧栏">
+                {CONSOLE_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={consoleTab === t.id}
+                    className={`at-console-tab${consoleTab === t.id ? " is-on" : ""}`}
+                    data-console-tab={t.id}
+                    onClick={() => setConsoleTab(t.id)}
+                  >
+                    {t.label}{t.id === "log" && history.length > 0 ? <span className="at-console-count">{history.length}</span> : null}
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                className="ft-send at-ins-btn"
-                disabled={busy || touchingLocked || !insName.trim()}
-                onClick={() => { void act({ action: "insert", name: insName.trim(), where: insWhere }).then((ok) => { if (ok) setInsName(""); }); }}
-              >
-                塞入
-              </button>
-            </div>
-            <p className="at-note" aria-hidden="true">改动他人衣装/体内物会写进事件，被对方与在场者记住；正文按真实遮挡描写谁看得见什么。</p>
-          </section>
 
-          {msg && <p className="ft-delta at-msg">{msg}</p>}
+              <div className="at-console-body custom-scrollbar">
+                {msg && <p className="ft-delta at-msg" role="status">{msg}</p>}
 
-          {/* v3.47.0：这一批改动 → 点结算，LLM 做一次综合推演（脱光了再结算 / 只脱内裤就结算，都行） */}
-          <section className="at-settlebar" aria-label="衣装结算">
-            {pending.length > 0 && (
-              <ul className="at-pending">
-                {pending.map((p, i) => <li key={i}>{p}</li>)}
-              </ul>
-            )}
-            <button type="button" className="ft-send at-settle-btn" disabled={busy || pending.length === 0} onClick={() => void settle()}>
-              {busy ? (busyLabel || "处理中…") : pending.length > 1 ? `结算这 ${pending.length} 笔改动` : "结算"}
-            </button>
-            <p className="at-note" aria-hidden="true">
-              {isSelf
-                ? "主角也有自己的性子与羞耻心：点结算，她会对自己此刻的模样说出心里话。"
-                : `攒到你觉得够了再点结算：${targetName}会对这一整场给出一次完整回应与旁白。`}
-            </p>
-          </section>
+                {atkWay && (
+                  <section className="at-atk" aria-label="攻击模式">
+                    <div className="at-atk-head">
+                      <strong>攻击</strong>
+                      <span className="at-atk-gate">被制住，或战力 ≥ 她的 2.5 倍，才落得实。</span>
+                    </div>
+                    <div className="at-atk-row" role="group" aria-label="身体部位">
+                      {BODY_PARTS.map((p) => (
+                        <button key={p.id} type="button" className={`at-atk-part${atkPart === p.id ? " is-on" : ""}`} data-part={p.id} aria-pressed={atkPart === p.id} onClick={() => setAtkPart(p.id)}>{p.label}</button>
+                      ))}
+                    </div>
+                    <div className="at-atk-row" role="group" aria-label="攻击手法">
+                      {[...ATTACK_METHODS, ...customMethods].map((m) => (
+                        <button key={m.id} type="button" className={`at-atk-method${atkMethod === m.id ? " is-on" : ""}`} data-method={m.id} aria-pressed={atkMethod === m.id} title={m.desc} onClick={() => setAtkMethod(m.id)}>{m.label}</button>
+                      ))}
+                    </div>
+                    <div className="at-atk-custom">
+                      <input className="at-atk-input" aria-label="自定义手法名" placeholder="自定义手法" maxLength={10} value={atkCustomLabel} onChange={(e) => setAtkCustomLabel(e.target.value)} />
+                      <button type="button" className="at-atk-add" onClick={addCustomMethod} disabled={!atkCustomLabel.trim()}>加入</button>
+                    </div>
+              <button type="button" className="at-atk-go" disabled={atkBusy || busy || attackBlocked} {...(attackBlocked ? { title: attackGateReason } : {})} onClick={() => void runAttack()}>
+                      {atkBusy ? "下手…" : `对${targetName}下手 · ${BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}`}
+                    </button>
+                    {atkWound && <p className="at-atk-done" role="status">落下去了：{atkWound.method}·{atkWound.partLabel}</p>}
+                  </section>
+                )}
 
-          {reaction && (
-            <div ref={reactRef} className={`at-reaction${isSettled ? " at-settle-card" : ""}`} data-mood={reaction.mood} data-settled={isSettled ? "1" : "0"}>
-              {isSettled && <p className="at-settle-tag">— 结算 —</p>}
-              {!isSettled && reactTag === "now" && <p className="at-settle-tag">— 当场 —</p>}
-              {reaction.scene && <p className="at-reaction-scene">{reaction.scene}</p>}
-              <p className="at-reaction-head"><b>{targetName}</b>{reaction.mood ? `（${reaction.mood}）` : ""}：</p>
-              <p className="at-reaction-say">{reaction.npcSay}</p>
-              {reaction.npcBody && <p className="at-reaction-body">{reaction.npcBody}</p>}
-            </div>
-          )}
+                {consoleTab === "wardrobe" && (
+                  <>
+                    <section className="at-wardrobe" aria-label="衣柜换装">
+                      <p className="ft-sec-h">衣柜 · 给「{selLabel}」换一件</p>
+                      {slotWardrobe.length === 0 && wearables.length === 0 && <p className="pb-empty">这个槽位还没有衣裳。</p>}
+                      <div className="at-wardrobe-list">
+                        {slotWardrobe.map((it) => {
+                          const on = worn[sel]?.name === it.name;
+                          const owned = ownedNames.has(it.name);
+                          return (
+                            <button
+                              key={it.id}
+                              type="button"
+                              className={`at-wardrobe-item at-kind-${it.kind}${on ? " is-on" : ""}${owned ? "" : " is-locked"}`}
+                              data-slot={it.slot}
+                              data-kind={it.kind}
+                              data-owned={owned ? "1" : "0"}
+                              title={owned ? `${it.note}${loreByName.get(it.name) ? `　—— ${loreByName.get(it.name)}` : ""}` : `「${it.name}」还没有——去故事里寻一件，或看谁身上穿着：扒下来就是你的。`}
+                              disabled={working || touchingLocked || !owned}
+                              onClick={() => void act({ action: "wear", slot: sel, name: it.name })}
+                            >
+                              <span className="at-wk-kind">{owned ? (KIND_LABEL[it.kind] || it.kind) : "未得"}</span>
+                              <span className="at-wk-name">{it.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {wearables.length > 0 && (
+                        <>
+                          <p className="ft-sec-h at-wearbag-h">行囊</p>
+                          <div className="at-wardrobe-list">
+                            {wearables.map((it, i) => (
+                              <button
+                                key={`${it.name}-${i}`}
+                                type="button"
+                                className={`at-wardrobe-item at-wk-bag at-kind-${it.category === "armor" ? "armor" : "cloth"}`}
+                                title={`行囊中的${it.name}`}
+                                disabled={working || touchingLocked}
+                                onClick={() => void act({ action: "wear", slot: sel, name: it.name })}
+                              >
+                                <span className="at-wk-kind">行囊</span>
+                                <span className="at-wk-name">{it.name}{it.quantity > 1 ? ` ×${it.quantity}` : ""}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </section>
 
-          {/* v3.48.1：当场回放 —— 每次结算/全身动作只留最新一条当主卡，旧的全部进这里，可展开回看 */}
-          {history.length > 0 && (
-            <section className="at-hist" aria-label="当场回放">
-              <button type="button" className="at-hist-toggle" aria-expanded={histOpen} onClick={() => setHistOpen((v) => !v)}>
-                <span className="ft-sec-h">当场回放</span>
-                <span className="at-hist-sum">共 {history.length} 条 · 最新在上</span>
-                <span className="at-closet-arrow">{histOpen ? "收起 ▴" : "展开 ▾"}</span>
-              </button>
-              {histOpen && (
-                <ul className="at-hist-list">
-                  {history.slice().reverse().map((h) => (
-                    <li key={h.id} className="at-hist-item" data-kind={h.kind}>
-                      <p className="at-hist-head">{h.kind === "settle" ? "结算" : h.kind === "now" ? "当场" : "衣装"} · {h.title}</p>
-                      {h.reaction.scene && <p className="at-hist-scene">{h.reaction.scene}</p>}
-                      <p className="at-hist-say"><b>{targetName}</b>{h.reaction.mood ? `（${h.reaction.mood}）` : ""}：{h.reaction.npcSay}</p>
-                      {h.reaction.npcBody && <p className="at-hist-body">{h.reaction.npcBody}</p>}
-                    </li>
-                  ))}
-                </ul>
+                    {/* v3.48.0：衣橱 · 藏衣阁 */}
+                    <section className="at-closet" aria-label="藏衣阁">
+                      <button type="button" className="at-closet-toggle" aria-expanded={showCloset} onClick={() => setShowCloset((v) => !v)}>
+                        <span className="ft-sec-h">衣橱 · 藏衣阁</span>
+                        <span className="at-closet-sum">{collection ? collection.summaryLine : "——"}</span>
+                        <span className="at-closet-arrow">{showCloset ? "收起" : "图鉴"}</span>
+                      </button>
+                      {collection && (
+                        <>
+                          <div className="at-closet-bar" aria-hidden="true"><span style={{ width: `${collection.pct}%` }} /></div>
+                          <p className="at-closet-sub">
+                            图鉴 {collection.pct}% · 凡 {collection.rarity.common?.owned ?? 0}/{collection.rarity.common?.total ?? 0} · 良 {collection.rarity.fine?.owned ?? 0}/{collection.rarity.fine?.total ?? 0} · 珍 {collection.rarity.rare?.owned ?? 0}/{collection.rarity.rare?.total ?? 0} · 绝 {collection.rarity.legend?.owned ?? 0}/{collection.rarity.legend?.total ?? 0}
+                          </p>
+                          {showCloset && (
+                            <div className="at-closet-grid" role="list">
+                              {collection.items.map((it) => (
+                                <button
+                                  key={it.id}
+                                  type="button"
+                                  role="listitem"
+                                  className={`at-closet-item at-rar-${it.rarity}${it.owned ? " is-owned" : " is-locked"}${it.worn ? " is-worn" : ""}${it.everWorn ? " is-ever" : ""}`}
+                                  data-closet={it.name}
+                                  data-slot={it.slot}
+                                  data-rarity={it.rarity}
+                                  data-owned={it.owned ? "1" : "0"}
+                                  disabled={!it.owned || working || touchingLocked}
+                                  title={it.owned ? `${it.rarityLabel} · ${it.kindLabel} · ${it.note}${it.lore ? `　—— ${it.lore}` : ""}${it.source === "bag" && it.sourceNote ? `（${it.sourceNote}）` : ""}` : `「${it.name}」还没有——去故事里寻一件，或看谁身上穿着：扒下来就是你的。`}
+                                  onClick={() => void wearFromCloset(it)}
+                                >
+                                  <span className="at-ci-rar">{it.rarityLabel}</span>
+                                  <span className="at-ci-name">{it.name}</span>
+                                  <span className="at-ci-meta">{it.slotLabel}{it.worn ? " · 穿着" : it.owned ? (it.everWorn ? " · 已上身" : " · 已得") : " · 未得"}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {showCloset && (collection.sets?.length ?? 0) > 0 && (
+                            <div className="at-sets" aria-label="套集收集">
+                              <p className="at-sets-h">套集 · 集齐一套得称号</p>
+                              {(collection.sets || []).map((s) => (
+                                <div key={s.id} className={`at-set${s.complete ? " is-complete" : ""}`} data-set={s.id} data-complete={s.complete ? "1" : "0"}>
+                                  <div className="at-set-head">
+                                    <span className="at-set-name">{s.name}</span>
+                                    <span className="at-set-title">{s.complete ? `已集齐 · 称号「${s.title}」` : `称号「${s.title}」`}</span>
+                                    <span className="at-set-prog">{s.owned}/{s.total}</span>
+                                  </div>
+                                  <p className="at-set-line">{s.line}</p>
+                                  <p className="at-set-items">
+                                    {s.items.map((x) => <span key={x.name} className={`at-set-item${x.owned ? " is-on" : ""}`}>{x.name}</span>)}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  </>
+                )}
+
+                {consoleTab === "look" && (
+                  <section className="at-shot" aria-label="画像与外化描述">
+                    <p className="ft-sec-h">画像 · 外化描述</p>
+                    <p className="at-note">以头像为参考，不换脸；同一身穿戴只画一次。</p>
+                    <div className="at-look-levels" role="group" aria-label="外化描述露骨度">
+                      <span className="at-look-levels-k">露骨度</span>
+                      {EXPLICIT_LEVELS.map((lv) => (
+                        <button
+                          key={lv}
+                          type="button"
+                          className={`at-look-level${level === lv ? " is-on" : ""}`}
+                          aria-pressed={level === lv}
+                          data-level={lv}
+                          onClick={() => {
+                            setLevel(lv);
+                            levelRef.current = lv;
+                            void fetch(`/api/game/world/attire/shot?sessionId=${encodeURIComponent(sessionId)}&with=${encodeURIComponent(targetName)}&level=${lv}`)
+                              .then((r) => r.json())
+                              .then((r) => { if (r?.ok) setShot((prev) => ({ ...prev, busy: false, look: r.look, key: r.key, ...(r.url ? { url: r.url } : {}) })); })
+                              .catch(() => {});
+                          }}
+                          title={lv === "soft" ? "含蓄：只写衣着与露了什么" : lv === "sensual" ? "撩人：添贴身、勾勒身段的观感" : "直白：直写衣料下的身体轮廓与招人看的部位"}
+                        >
+                          {EXPLICIT_LEVEL_LABEL[lv]}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="at-look-levels at-style-row" role="group" aria-label="画像风格">
+                      <span className="at-look-levels-k">画风</span>
+                      {OUTFIT_STYLES.map((sv) => (
+                        <button
+                          key={sv}
+                          type="button"
+                          className={`at-look-level at-style-btn${shotStyle === sv ? " is-on" : ""}`}
+                          aria-pressed={shotStyle === sv}
+                          data-style={sv}
+                          title={sv === "real" ? "写实真人：真实摄影质感、真实皮肤与自然光、镜头景深" : "古风立绘：工笔/插画质感（默认）"}
+                          onClick={() => {
+                            setShotStyle(sv);
+                            shotStyleRef.current = sv;
+                            try { localStorage.setItem("storyloom_shot_style", sv); } catch { /* 无存储 */ }
+                            void fetch(`/api/game/world/attire/shot?sessionId=${encodeURIComponent(sessionId)}&with=${encodeURIComponent(targetName)}&level=${levelRef.current}&style=${sv}`)
+                              .then((r) => r.json())
+                              .then((r) => { if (r?.ok) setShot((prev) => ({ ...prev, busy: false, look: r.look, key: r.key, ...(r.url ? { url: r.url } : {}) })); })
+                              .catch(() => {});
+                          }}
+                        >
+                          {OUTFIT_STYLE_LABEL[sv]}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" className="at-shot-btn" disabled={shot.busy} onClick={() => void drawShot()}>
+                      {shot.busy ? "正在作画…" : "🖼 依此刻衣着画一张"}
+                    </button>
+                    {shot.err && <p className="di-err at-shot-err" role="alert">{shot.err}</p>}
+                    <div className="at-look">
+                      <p className="at-look-h">外化描述</p>
+                      <p className="at-look-text" data-look={shot.look ? "1" : "0"}>
+                        {shot.look || `点「依此刻衣着画一张」，看看旁人眼里的${targetName}。`}
+                      </p>
+                    </div>
+                    {shot.url && (
+                      <figure className="at-shot-fig">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img className="at-shot-img" src={shot.url} alt={`${targetName}此刻衣着的全身立绘`} />
+                        <figcaption>此刻衣着画像 · 以{targetName}的头像为参考</figcaption>
+                      </figure>
+                    )}
+                  </section>
+                )}
+
+                {consoleTab === "body" && (
+                  <section className="at-insert">
+                    <p className="ft-sec-h">体内物</p>
+                    {insertables.length === 0 && <p className="pb-empty">还没有塞入体内的东西。</p>}
+                    {insertables.map((i, idx) => (
+                      <div key={idx} className="at-ins-row" data-where={i.where}>
+                        <span className="at-ins-where">{WHERE_LABEL[i.where]}</span>
+                        <span className="at-ins-name">{i.name}</span>
+                        <button type="button" disabled={working || touchingLocked} onClick={() => void act({ action: "pullout", where: i.where, name: i.name })}>取出</button>
+                      </div>
+                    ))}
+                    <div className="at-ins-form">
+                      <input
+                        className="ft-input at-ins-input"
+                        aria-label="塞入体内的物品名"
+                        placeholder="塞入体内的东西…如：玉塞"
+                        maxLength={24}
+                        value={insName}
+                        onChange={(e) => setInsName(e.target.value)}
+                        disabled={working || touchingLocked}
+                      />
+                      <div className="at-ins-where-pick">
+                        {(["rear", "front", "mouth"] as const).map((w) => (
+                          <button key={w} type="button" className={`ft-bond-opt at-ins-opt${insWhere === w ? " is-on" : ""}`} disabled={working || touchingLocked} onClick={() => setInsWhere(w)}>
+                            <b>{WHERE_LABEL[w]}</b>
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="ft-send at-ins-btn"
+                        disabled={working || touchingLocked || !insName.trim()}
+                        onClick={() => { void act({ action: "insert", name: insName.trim(), where: insWhere }).then((ok) => { if (ok) setInsName(""); }); }}
+                      >
+                        塞入
+                      </button>
+                    </div>
+                    <p className="at-note" aria-hidden="true">改动会写进事件，被在场者记住。</p>
+                  </section>
+                )}
+
+                {consoleTab === "log" && (
+                  <section className="at-hist at-replay" aria-label="推演">
+                    <p className="ft-sec-h">推演 <span className="at-hist-sum">共 {history.length} 条 · 聊天也在这里</span></p>
+                    {history.length === 0 ? (
+                      <p className="pb-empty">还没有推演。说句话，或在她身上做些什么。</p>
+                    ) : (
+                      <ul className="at-hist-list">
+                        {history.slice().reverse().map((h) => (
+                          <li key={h.id} className="at-hist-item" data-kind={h.kind}>
+                            <div className="at-hist-top">
+                              <p className="at-hist-head">{sceneKindLabel(h.kind)} · {h.title}</p>
+                              <span className={`at-hist-mem${h.exported ? " is-on" : ""}`} title="已写入世界事件层：下一主回合自动注入正文并标为已消费，不再需要手点「记忆」">
+                                {h.exported ? "已自然进正文" : "待下一回合入正文"}
+                              </span>
+                            </div>
+                            <p className="at-hist-cause"><span>前因</span>{h.prompt || `${targetName}就在你面前。`}</p>
+                            {h.reaction.scene && <p className="at-hist-scene">{h.reaction.scene}</p>}
+                            {h.reaction.beats && h.reaction.beats.length > 0 && (
+                              <div className="at-hist-beats" data-beats={h.reaction.beats.length}>
+                                {h.reaction.beats.map((b, bi) => (
+                                  <p key={bi} className="at-hist-beat"><span>续 {bi + 1}</span>{b}</p>
+                                ))}
+                              </div>
+                            )}
+                            <p className="at-hist-say"><b>{targetName}</b>{h.reaction.mood ? `（${h.reaction.mood}）` : ""}：{h.reaction.npcSay}</p>
+                            {h.reaction.npcBody && <p className="at-hist-body">{h.reaction.npcBody}</p>}
+                            {h.reaction.cause && <p className="at-hist-cause2"><span>前因</span>{h.reaction.cause}</p>}
+                            {h.reaction.effect && <p className="at-hist-effect"><span>后果</span>{h.reaction.effect}</p>}
+                            <p className="at-hist-outcome"><span>结果</span>{h.outcome || "这一下已经落定，留在她身上。"}</p>
+                            {!h.exported && onAct && (
+                              <button
+                                type="button"
+                                className="at-hist-trigger"
+                                data-trigger-deduce={h.id}
+                                onClick={() => onAct(`（妆阁推演）接着刚才发生在${targetName}身上的事往下演：${h.prompt || h.title}。按此刻真实的状态、伤势与关系自然推进，写清前因、经过与后果。`)}
+                                title="把这件已发生的世界事实交给下一回合正文直接推演（不会丢失或重复记忆）"
+                              >
+                                ▶ 让正文接着推演
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+              </div>
+
+              {/* v3.74.0：关系台 + 实时对话——固定在右下角，和人偶只隔一条衣袍栏 */}
+              {!isSelf && (
+                <RelationDesk
+                  sessionId={sessionId}
+                  targetName={targetName}
+                  view={relView}
+                  liveLine={liveLine}
+                  onView={(v) => setRelView(v)}
+                  onScene={(s) => { pushHistory("chat", s.title, s.reaction, { prompt: s.prompt, outcome: s.outcome }); }}
+                />
               )}
-            </section>
-          )}
+
+              {/* v3.47.0：这一批改动 → 点结算，LLM 做一次综合推演 */}
+              <section className="at-settlebar" aria-label="衣装结算">
+                {pending.length > 0 && (
+                  <ul className="at-pending">
+                    {pending.map((p, i) => <li key={i}>{p}</li>)}
+                  </ul>
+                )}
+                <button type="button" className="ft-send at-settle-btn" disabled={working || pending.length === 0} onClick={() => void settle()}>
+                  {busy ? (busyLabel || "处理中…") : pending.length > 1 ? `结算 · ${pending.length} 笔` : "结算"}
+                </button>
+                <p className="at-note" aria-hidden="true">
+                  {isSelf ? "她会对自己此刻的模样说心里话。" : `攒够了再结算，${targetName}会对这一整场回应。`}
+                </p>
+              </section>
+            </aside>
+          </div>
         </div>
       )}
     </div>

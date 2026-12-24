@@ -20,6 +20,10 @@ import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/client";
 import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { appendEvent } from "@/core/game/world-memory";
+import { stateWriter } from "@/core/game/state-write";
+import { canExecuteWorldAction } from "@/core/game/world-action";
+import { continueReactionSegments } from "@/core/game/reaction-continuity";
+import { applyRelationDelta, attireRelationDelta, normalizeRelationState, relationView, seedRelationState } from "@/core/game/relation-state";
 import { findLink } from "@/core/game/world-contacts";
 import { playerRelationships } from "@/core/game/bond-stage";
 import { buildNpcKnowledge, resolveTies, type ResolvedTies } from "@/core/game/interaction-context";
@@ -47,6 +51,7 @@ import {
   ATTIRE_PERMISSION_LABEL,
   INSERT_WHERE_LABEL,
   attireContextLine,
+  attireContinuitySnapshot,
   attireExposureOf,
   attireOfSheetGendered,
   attirePermissionFor,
@@ -252,8 +257,13 @@ export async function GET(req: Request) {
     const ownedMerged = mergeWardrobeOwned(ownedRaw, backfill);
     if (ownedMerged.length !== ownedRaw.length && meSheet && session.saga?.id) {
       try {
-        const nextSheets = { ...sheets, [me]: { ...meSheet, wardrobeOwned: ownedMerged } };
-        await prisma.gameSaga.update({ where: { id: session.saga.id }, data: { characterSheets: nextSheets as any } });
+        // v3.82：只合并我的 wardrobeOwned（stateWriter 队列内重读最新，不整份覆盖）。
+        await stateWriter.updateSheets(session.saga.id, (ctx) => {
+          const curMe = (ctx.sheets[me] as AnyRec | undefined) || meSheet;
+          const curOwned = Array.isArray(curMe?.wardrobeOwned) ? (curMe.wardrobeOwned as unknown[]).map((x) => String(x || "")) : [];
+          const merged = mergeWardrobeOwned(curOwned, backfill);
+          return { sheets: { ...ctx.sheets, [me]: { ...curMe, wardrobeOwned: merged } } };
+        });
       } catch (e: any) {
         console.error("[attire] wardrobe backfill write failed:", e?.message || e);
       }
@@ -267,6 +277,13 @@ export async function GET(req: Request) {
     console.error("[attire] wardrobe view failed:", e?.message || e);
   }
 
+  // v3.82：面板与主正文同一前提——此刻她在不在眼前、攻击/调教/衣装能不能发起，和正文用同一句世界内理由。
+  let sceneGet: { present?: unknown; place?: string } = {};
+  try { sceneGet = (await loadScene(sessionId)).scene || {}; } catch { /* 退回人物卡位置 */ }
+  const ctxPreGet = { me, sheets, ext: extGet as AnyRec, round: session.currentRound || 0, scenePresent: sceneGet.present, scenePlace: sceneGet.place };
+  const preAttackGet = canExecuteWorldAction({ verb: "attack", target }, ctxPreGet);
+  const preTrainGet = canExecuteWorldAction({ verb: "train", target }, ctxPreGet);
+  const preAttireGet = canExecuteWorldAction({ verb: "attire", target }, ctxPreGet);
   return NextResponse.json({
     ok: true,
     me,
@@ -288,6 +305,24 @@ export async function GET(req: Request) {
     wardrobeKinds: WARDROBE_KIND_LABEL,
     exposure: attireExposureOf(attire),
     collection,
+    near: preAttireGet.presence.present,
+    presenceReason: preAttireGet.presence.reason,
+    location: preAttireGet.presence.place || preAttireGet.presence.currentPlace || "",
+    place: preAttireGet.presence.currentPlace || sceneGet.place || "",
+    preconditions: {
+      attack: { allowed: preAttackGet.allowed, code: preAttackGet.code, reason: preAttackGet.reason, gate: preAttackGet.attack || null },
+      train: { allowed: preTrainGet.allowed, code: preTrainGet.code, reason: preTrainGet.reason, gate: preTrainGet.relation || null },
+      attire: { allowed: preAttireGet.allowed, code: preAttireGet.code, reason: preAttireGet.reason },
+    },
+    // v3.82：面板历史改从世界事件层读（不再 sessionStorage）——刷新后仍在，标出哪条已进正文。
+    panelEvents: ((extGet as AnyRec).npcEvents || [])
+      .filter((e: AnyRec) => e && e.source === "panel" && (e.target === target || (Array.isArray(e.who) && e.who.includes(target))))
+      .slice(-30)
+      .map((e: AnyRec) => ({
+        id: String(e.id || ""), line: String(e.line || ""), action: String(e.action || e.kind || ""), outcome: String(e.outcome || ""),
+        target: String(e.target || ""), at: Number(e.at || 0), round: Number(e.round || 0), turnId: e.turnId === null ? null : (typeof e.turnId === "number" ? e.turnId : null),
+        reaction: e.reaction || null, effects: e.effects || null, consumed: typeof e.turnId === "number",
+      })),
   });
 }
 
@@ -323,6 +358,13 @@ export async function POST(req: Request) {
   // v3.59.0：被制住不再只看 body.restrained——身上真捆着（绳缚/枷等）也算
   const isBound = restrained || boundByRestraints(attire as AnyRec);
   const { perm, ext: extLatest, link: linkLatest, row: rowLatest } = await permissionFor(session, me, target, sheets, isBound);
+  // v3.82 共享前提：不在眼前的人不能伸手（主引擎当前场景 + 人物卡位置）；与正文同一句世界内理由。
+  let scenePost: { present?: unknown; place?: string } = {};
+  try { scenePost = (await loadScene(sessionId)).scene || {}; } catch { /* 判不出场景 → 退回人物卡位置 */ }
+  const prePost = canExecuteWorldAction({ verb: "attire", target }, { me, sheets, ext: extLatest as AnyRec, round: roundNum, scenePresent: scenePost.present, scenePlace: scenePost.place });
+  if (prePost.code === "ABSENT" || prePost.code === "MISSING_TARGET") {
+    return NextResponse.json({ ok: false, code: prePost.code, error: prePost.reason, precondition: prePost }, { status: 409 });
+  }
   // v3.59.0 · 意愿层次：她此刻肯不肯（情分 × 本性 × 场合）；被制住是「拦不住」，不是「肯了」
   const occasion = await occasionFor(sessionId, me, target);
   // v3.59.1：先把「你与她的关系」收拢（名分 / 来往 / 好感），再把「她该知道的事」备好喂给提示词
@@ -439,27 +481,37 @@ export async function POST(req: Request) {
           ...(isSelf ? {} : { willingnessLine: willLine, actingLine, stranger: knowledgeFields.stranger }),
           ...(isSelf ? {} : { playerLine: knowledgeFields.playerLine, relationNote: knowledgeFields.relationNote, historyLine: knowledgeFields.historyLine }),
         });
-        const rawSettle = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 360, json: true }).catch((e) => { console.error("[attire/settle] completeText failed:", e?.message || e); return ""; });
+        const rawSettle = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 720, json: true }).catch((e) => { console.error("[attire/settle] completeText failed:", e?.message || e); return ""; });
         settlement = parseAttireReaction(rawSettle);
       } catch (e: any) { console.error("[attire/settle] threw:", e?.message || e); }
       if (!settlement) {
         settlement = stockAttireSettlement({ me, target, isSelf, changes, naked: expo.naked, perm: effPerm });
       }
+      if (settlement?.more) settlement = await continueReactionSegments(settlement, { temperature: 0.85 });
       // 记事件：自结算也记（只自己知道），让他人/正文记得这一场
       try {
-        const sess2 = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true, currentRound: true } });
-        if (sess2) {
-          const extPatch: Partial<GameExtensions> = {};
-          extPatch.npcEvents = appendEvent((parseExt(sess2.extensions)).npcEvents as any, {
+        const settleSeed = (Math.floor(Math.random() * 0x7fffffff) ^ Date.now()) >>> 0;
+        await stateWriter.updateSession(sessionId, ({ ext: rawExt, round: latestRound }) => {
+          const latestEvents = parseExtensions(rawExt).npcEvents;
+          const nextEvents = appendEvent(latestEvents, {
             line: isSelf ? `${me}${changes.join("；")}。` : `${me}对${target}${changes.join("；")}。`,
-            kind: "meet",
+            kind: "attire",
             who: isSelf ? [me] : [me, target],
             knownBy: isSelf ? [me] : [me, target],
-            round: sess2.currentRound || 0,
+            round: latestRound || roundNum,
             weight: "notable",
+            seed: settleSeed,
+            turnId: null,
+            source: "panel",
+            action: "attire",
+            target,
+            outcome: "settle",
+            reaction: settlement,
+            effects: { attire: "settle", ...attireContinuitySnapshot(freshAtt) },
+            at: Date.now(),
           });
-          await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(sess2.extensions, extPatch) as any } });
-        }
+          return { patch: { npcEvents: nextEvents } };
+        });
       } catch { /* 记事件失败不阻断结算 */ }
       return NextResponse.json({
         ok: true,
@@ -542,65 +594,54 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "没有这种操作" }, { status: 400 });
   }
 
-  // 落库：更新人物卡 attire
-  sheets[target] = { ...targetSheet, attire: next, updatedAt: new Date().toISOString() };
-  // v3.48.0：衣橱收藏 —— 你穿过的、给别人换上的，都留在藏衣阁里（换下来不会变回「未得」）
-  try {
-    const add: string[] = [];
-    const named = String(body?.name || "").trim();
-    if (action === "wear" && named) add.push(named);
-    if (isSelf) {
-      // 动作前与动作后的自己都算：直接换甲会把旧甲从 worn 顶掉，不快照就丢了
-      for (const snap of [attire, next]) {
-        const wornSnap = snap.worn as AnyRec;
-        for (const sid of ATTIRE_SLOT_IDS) {
-          const w = wornSnap[sid];
-          if (w && w.state !== "off" && w.name) add.push(String(w.name));
-          if (snap.off[sid]) add.push(String(snap.off[sid]));
-        }
+  // 落库（v3.82）：目标衣装 + 关系后果（脱衣/穿衣写情动·羞耻·信任）+ 我的衣橱收藏，全部走 stateWriter 字段级合并。
+  let relationAfter: ReturnType<typeof normalizeRelationState> | null = null;
+  let relationChangedOut: Record<string, number> = {};
+  let relationNoteOut = "";
+  await stateWriter.updateSheets(session.saga!.id, (ctx) => {
+    const curTarget = (ctx.sheets[target] as AnyRec | undefined) || targetSheet;
+    const nextSheets: Record<string, any> = { ...ctx.sheets };
+    if (!isSelf) {
+      const curRel = seedRelationState({ existing: curTarget.relationState });
+      const shift = attireRelationDelta(curRel, { action, nextState: String(body?.state || ""), slot: String(body?.slot || ""), where: String(body?.where || "") });
+      if (Object.keys(shift.delta).length) {
+        const st = applyRelationDelta(curRel, shift.delta, shift.note, { kind: "attire" });
+        relationAfter = st.next;
+        relationChangedOut = st.changed as Record<string, number>;
+        relationNoteOut = shift.note;
+      } else {
+        relationAfter = curRel;
       }
     }
-    const ownerBefore = (sheets[me] as AnyRec | undefined) || {};
-    const prevList = Array.isArray(ownerBefore.wardrobeOwned) ? (ownerBefore.wardrobeOwned as unknown[]) : [];
-    const mergedList = mergeWardrobeOwned(prevList, add);
-    if (mergedList.length !== prevList.length) sheets[me] = { ...ownerBefore, wardrobeOwned: mergedList };
-  } catch { /* 收藏名单不阻断穿脱本身 */ }
-  await prisma.gameSaga.update({ where: { id: session.saga?.id }, data: { characterSheets: sheets as any } });
-
-  // 对他人的改动记成事件；扒下来的衣物进我的背包
-  if (target !== me) {
-    const sess = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true, currentRound: true } });
-    if (sess) {
-      const ext: Partial<GameExtensions> = {};
-      ext.npcEvents = appendEvent((parseExt(sess.extensions)).npcEvents as any, {
-        line: `${me}对${target}${changeLine}。`,
-        kind: "meet",
-        who: [me, target],
-        knownBy: [me, target],
-        round: sess.currentRound || 0,
-        weight: "notable",
-      });
-      await prisma.gameSession.update({
-        where: { id: sessionId },
-        data: { extensions: mergeExtensions(sess.extensions, ext) as any },
-      });
-      // 扒下的衣物 → 背包：「扒下来就是我们的获取了」
-      const removedSlot = String(body?.slot || "");
-      const removedName = String(body?.removedName || (attire.worn as AnyRec)[removedSlot]?.name || "");
-      if (action === "remove" && removedName) {
-        const gs = await prisma.gameState.findFirst({
-          where: { sessionId },
-          orderBy: { round: "desc" },
-          select: { id: true, items: true },
-        });
-        if (gs) {
-          const items = ((gs.items as unknown) ?? []) as AnyRec[];
-          items.push(attireSpoil(removedName, me, target, sess.currentRound || 0));
-          await prisma.gameState.update({ where: { id: gs.id }, data: { items: items as any } });
+    nextSheets[target] = {
+      ...curTarget,
+      attire: next,
+      updatedAt: new Date().toISOString(),
+      ...(relationAfter ? { relationState: relationAfter } : {}),
+    };
+    // v3.48.0：衣橱收藏 —— 你穿过的、给别人换上的，都留在藏衣阁里（换下来不会变回「未得」）
+    try {
+      const add: string[] = [];
+      const named = String(body?.name || "").trim();
+      if (action === "wear" && named) add.push(named);
+      if (isSelf) {
+        // 动作前与动作后的自己都算：直接换甲会把旧甲从 worn 顶掉，不快照就丢了
+        for (const snap of [attire, next]) {
+          const wornSnap = snap.worn as AnyRec;
+          for (const sid of ATTIRE_SLOT_IDS) {
+            const w = wornSnap[sid];
+            if (w && w.state !== "off" && w.name) add.push(String(w.name));
+            if (snap.off[sid]) add.push(String(snap.off[sid]));
+          }
         }
       }
-    }
-  }
+      const ownerBefore = ((ctx.sheets[me] as AnyRec | undefined) || {}) as AnyRec;
+      const prevList = Array.isArray(ownerBefore.wardrobeOwned) ? (ownerBefore.wardrobeOwned as unknown[]) : [];
+      const mergedList = mergeWardrobeOwned(prevList, add);
+      if (mergedList.length !== prevList.length) nextSheets[me] = { ...ownerBefore, wardrobeOwned: mergedList };
+    } catch { /* 收藏名单不阻断穿脱本身 */ }
+    return { sheets: nextSheets };
+  });
 
   const fresh = await loadSession(sessionId);
   const freshSheets = (((fresh?.saga?.characterSheets || sheets) as AnyRec)[target]) as AnyRec | undefined;
@@ -622,14 +663,57 @@ export async function POST(req: Request) {
         actingLine,
         ...knowledgeFields,
       });
-      const rawReaction = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 220, json: true }).catch((e) => { console.error("[attire/reaction] completeText failed:", e?.message || e); return ""; });
+      const rawReaction = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 520, json: true }).catch((e) => { console.error("[attire/reaction] completeText failed:", e?.message || e); return ""; });
       reaction = parseAttireReaction(rawReaction);
       if (!reaction && rawReaction) console.error("[attire/reaction] parse failed, raw head:", rawReaction.slice(0, 160));
     } catch (e: any) { console.error("[attire/reaction] threw:", e?.message || e); /* 反应生成失败时用保底 */ }
     if (!reaction) {
       reaction = stockAttireReaction(effPerm, target, changeLine, will.level, !!knowledgeFields.stranger);
     }
+    if (reaction?.more) reaction = await continueReactionSegments(reaction, { temperature: 0.8 });
   }
+
+  // v3.82 统一世界事件（turnId=null 待下一主回合消费）+ 扒下的衣物进背包；同一 stateWriter 事务。
+  let eventId = "";
+  try {
+    const eventSeed = (Math.floor(Math.random() * 0x7fffffff) ^ Date.now()) >>> 0;
+    const removedSlot = String(body?.slot || "");
+    const removedName = String(body?.removedName || (attire.worn as AnyRec)[removedSlot]?.name || "");
+    const evOut = await stateWriter.updateSession<string>(sessionId, ({ ext: rawExt, round: latestRound, items, stateId }) => {
+      const latestEvents = parseExtensions(rawExt).npcEvents;
+      const nextEvents = appendEvent(latestEvents, {
+        line: `${me}对${target}${changeLine}。`,
+        kind: "attire",
+        who: [me, target],
+        knownBy: [me, target],
+        round: latestRound || roundNum,
+        weight: "notable",
+        seed: eventSeed,
+        turnId: null,
+        source: "panel",
+        action: target === me ? "attire" : "attire",
+        target,
+        outcome: action,
+        ...(reaction ? { reaction } : {}),
+        effects: {
+          attire: changeLine,
+          ...attireContinuitySnapshot(next),
+          ...(Object.keys(relationChangedOut).length ? { relationChanged: relationChangedOut, relationNote: relationNoteOut } : {}),
+          wounds: Array.isArray((next as AnyRec).wounds) ? (next as AnyRec).wounds.map((w: AnyRec) => `${w.method}${w.partLabel}`) : [],
+        },
+        at: Date.now(),
+      });
+      const added = nextEvents[nextEvents.length - 1];
+      const stateWrites: Array<{ id: string; items: any[] }> = [];
+      // 扒下的衣物 → 背包：「扒下来就是我们的获取了」
+      if (target !== me && action === "remove" && removedName && stateId) {
+        const nextItems = [...items, attireSpoil(removedName, me, target, latestRound || roundNum)];
+        stateWrites.push({ id: stateId, items: nextItems });
+      }
+      return { patch: { npcEvents: nextEvents }, stateWrites, result: added?.id || "" };
+    });
+    eventId = evOut.result;
+  } catch (e: any) { console.error("[attire] event write failed:", e?.message || e); }
 
   return NextResponse.json({
     ok: true,
@@ -639,6 +723,9 @@ export async function POST(req: Request) {
     ...(speechNote ? { speechNote } : {}),
     ...(reaction ? { reaction: reaction } : {}),
     willingness: willingnessSnapshot(will),
+    ...(relationAfter && !isSelf ? { relation: relationView(relationAfter, { occasion }), relationNote: relationNoteOut, relationChanged: relationChangedOut } : {}),
+    eventId,
+    pending: true,
   });
 }
 

@@ -282,12 +282,18 @@ export interface GameSessionContext {
   reputeBoard?: string;
   /** v3.45.0：刚才与人当面相谈的近况（拉锯摘要） */
   faceBoard?: string;
-  /** v3.45.0 P3：在场人物的衣装与可见性 */
-  attireBoard?: string;
-  /** v3.49.0 P5：银钱与物价（主币、钱囊余额、锚价表、物价系数、店铺） */
-  economyBoard?: string;
+/** v3.45.0 P3：在场人物的衣装与可见性 */
+attireBoard?: string;
+/** v3.77.0：在场人物的关系此刻（说服/囚禁/四轴/最近变化）——主叙事要接着演、也要把相处记回去 */
+  relationBoard?: string;
+  /** v3.82：面板行动已写入世界事实层、等待这一拍正文消费的事件（turnId=null） */
+  pendingEventsBoard?: string;
+/** v3.49.0 P5：银钱与物价（主币、钱囊余额、锚价表、物价系数、店铺） */
+economyBoard?: string;
   /** v3.67.0：任务区（主角亲手接下的短工与悬赏、已了结的活计——正文必须认得） */
   taskBoard?: string;
+  /** v3.82.0：世界态度与在场者信息差（只演氛围，不播数值；未送达的不能提前知道） */
+  consequenceBoard?: string;
   /** 势力与身份（v3.39.0） */
   factionsBoard?: string;
   /** 此刻：时间 / 位置 / 刚被确定性用掉的物品。三件都是逻辑事，不是世界常识 */

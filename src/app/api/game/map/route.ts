@@ -1,30 +1,35 @@
 /**
- * GET /api/game/map?sessionId=xxx
+ * /api/game/map —— 单数据源嵌套树地图接口（方案 A 重构 · 2026-12-24）
  *
- * 全屏嵌套地图的数据源（2026-12-02）——**一次请求换回整棵树**：
- * 前端切层不再逐层请求（旧 scene 接口每次 focus 都要一趟），本地随点随渲染。
+ * GET  /api/game/map?sessionId=xxx
+ *   · 单趟查询（原来串行查 4 遍 gameSession + 3 次 JSON.parse(sourceSnapshot) + 8 轮 gameState）
+ *   · 零首屏 LLM（目标 <50ms 秒开）
+ *   · 数据源合一：extensions.places + sourceSnapshot.geoChain + 世界书 geography
+ *     + saga.knownLocations + 旧存档 extensions.exploreMap 只读迁移（不丢玩家探索记录）
+ *   · 清洗闸门：剥「地理据点 ·」前缀、拆「魔域·万骨渊」建立父子、拦人名与头衔（如「魔尊」）
+ *   · 语义增强：每个节点带 isContainer / travelable（界/域级容器禁直接落脚）/ distance（路程预估）
  *
- * 数据从 loadScene 来（与意图盘/判定层同一入口，口径必须一致）：
- *   · 地名库 = 世界书 geography + knownLocations + places.known（已去重、已滤书名）
- *   · 分量与正文 = placeMeta（世界书 content 前 300 字）
- *   · 当前所在 = 结构化位置优先，回溯只作兜底
- *   · 世界名 = 前传快照 bookName（面包屑最外层）
- *
- * 树由 buildPlaceTree 建（纯函数、零模型）——新地名不管从世界书、正文还是
- * 玩家嘴里来，只要进了地名库就自动归位：字面包含 → 融进子集；包含已知地名 →
- * 成为父集；都攀不上 → 自己立一个根。这就是「新出现的东西智能识别进入」。
- *
- * 地图不画人（2026-11-29 口径）：一张图不该同时当户口册。
+ * POST /api/game/map  { sessionId, action: "enrich" }
+ *   · 仅玩家手动点「补全层级」时触发的慢操作；
+ *   · 根据世界书推演地名归属，直接写回同一个 extensions.places（known + parents），绝不再写 exploreMap。
  */
 import { NextRequest, NextResponse } from "next/server";
 import { classifyError } from "@/lib/api-error";
-import { loadScene } from "@/lib/game-scene";
 import { prisma } from "@/lib/prisma";
-import { parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { buildPlaceTree, type PlaceTree } from "@/core/game/place-tree";
-import { tierOf, TIER_LABEL } from "@/core/game/place-grammar";
+import { TIER_LABEL } from "@/core/game/place-grammar";
 import { isNameablePlace } from "@/core/game/world-places";
 import { placeImageEnabled } from "@/core/game/avatar-service";
+import {
+  BOOKISH_PLACE_NAME,
+  TITLE_ONLY_PLACE,
+  cleanPlaceName,
+  normalizePlaces,
+} from "@/core/game/place-ledger";
+import { parseGeoChain } from "@/core/game/geo-chain";
+import { estimateTravel, isContainerOnlyNode } from "@/core/game/travel";
+import { completeText } from "@/core/llm/client";
 
 export interface MapNodeDto {
   name: string;
@@ -38,195 +43,65 @@ export interface MapNodeDto {
   note: string;
   /** 此刻的样子（正文演算写入，比世界书新） */
   brief: string;
-  /** 世界书这条写了多少字（有分量与否的参考） */
+  /** 世界书这条写了多少字 */
   loreChars: number;
   /** 地点图版本（0 = 还没画过，前端回退字形占位） */
   avatarVersion: number;
-  /** 玩家去过的次数（走动留下的痕迹，块上可标「熟路」） */
+  /** 玩家去过的次数 */
   visits: number;
+  /** 是否是大容器节点（界/域 且有下级）：只能进入浏览，不能直接前往落脚 */
+  isContainer: boolean;
+  /** 是否允许直接点击「前往」落脚 */
+  travelable: boolean;
+  /** 从当前位置出发的语义路程（纯树距，无坐标） */
+  distance?: { steps: number; far: boolean; phrase: string };
 }
 
 /**
- * 地点尾字白名单（map route 局部清洗用）：
- * 末字是「地方词」才信它是地名——中文地名几乎都有这类尾字（城/州/山/门…）。
- * 判不出的不上图（宁可少画，不画句子）。与 place-grammar.tierOf 互补：
- * 那边判「第几层」，这边判「像不像地名」。
+ * 地点尾字白名单（展示层清洗用）：
+ * 末字是「地方词」才信它是地名——宁可少画，不画句子与人名。
  */
-const PLACE_NAME_TAIL = /(界|域|洲|郡|城|镇|村|关|堡|寨|门|厅|殿|阁|楼|塔|桥|井|庙|寺|观|窟|洞|谷|林|园|台|崖|涧|坡|渡|坊|巷|街|市|店|铺|馆|斋|居|山|河|湖|海|原|荒|漠|疆|境|区|墓|墙|碑|库|房|堂|院|狱|渊|坑|穴|棚|屋|舍|栈|驿|墟|滩|岛|峰|岭|川|泉|泽|港|湾|矿|场|厂|营|哨|站|座|地|处|所)$/;
+const PLACE_NAME_TAIL = /(界|域|洲|郡|城|镇|村|关|堡|寨|门|厅|殿|阁|楼|塔|桥|井|庙|寺|观|窟|洞|谷|林|园|台|崖|涧|坡|渡|坊|巷|街|市|店|铺|馆|斋|居|山|河|湖|海|原|荒|漠|疆|境|区|墓|墙|碑|库|房|堂|院|狱|渊|坑|穴|棚|屋|舍|栈|驿|墟|滩|岛|峰|岭|川|泉|泽|港|湾|矿|场|厂|营|哨|站|座|地|处|所|圃|宫|府|宅|宗|派|教|帮|盟|庄|坪|阶|梁|亭|池|坛|陵|室|廊|司|署)$/;
 
-export async function GET(req: NextRequest) {
-  try {
-    const sessionId = req.nextUrl.searchParams.get("sessionId");
-    if (!sessionId) {
-      return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
-    }
-
-    // 复用 scene 的全部查询与回溯——两个地图入口各算一遍就一定会漂
-    const { knownPlaces, scene } = await loadScene(sessionId);
-    const session = await prismaSession(sessionId);
-
-    const ext = parseExtensions(session?.extensions);
-    const { meta: placeMeta, peopleNames } = await placeMetaOf(sessionId);
-
-    // 地名清洗（展示层自己的闸，不碰引擎词表）：
-    //   · 「地理据点 · 长安废墟」剥前缀 → 与正文里的「长安废墟」合流成一个节点；
-    //   · 「冥界 下界基岩之下」空格取首段 → 前半是地名、后半是描述，合流进「冥界」；
-    //   · 句子碎片拒收：世界书 content 拆条出来的「藏着另一个世界。永远黑暗」
-    //    这类东西——句中带标点直接拒；没标点但不像地名（无地点尾字）也拒。
-    //   · 人名不当地点（「殷笑」进了地名库的脏数据，地图不画人）。
-    const cleaned = new Set<string>();
-    for (const raw of knownPlaces) {
-      const stripped = raw.replace(/^(?:地理据点|据点)\s*[·:：]?\s*/u, "").trim();
-      const name = (stripped.split(/\s+/)[0] || "").trim();
-      if (!name || !isNameablePlace(name)) continue;
-      if (peopleNames.has(name)) continue;
-      // 当前所在不挑尾字：「出生点」这种引擎起的实用名没有地点尾字，但它就是脚下
-      if (name === scene.place) {
-        cleaned.add(name);
-        continue;
-      }
-      if (/[。！？!?，,]/.test(name)) continue;
-      if (!PLACE_NAME_TAIL.test(name)) continue;
-      cleaned.add(name);
-    }
-
-    const tree: PlaceTree = buildPlaceTree([...cleaned], ext.places?.parents || null, loreTextOf(placeMeta));
-
-    const nodes: Record<string, MapNodeDto> = {};
-    for (const name of Object.keys(tree.nodes)) {
-      const n = tree.nodes[name];
-      const meta = placeMeta[name];
-      nodes[name] = {
-        name,
-        tier: n.tier,
-        tierLabel: TIER_LABEL[n.tier],
-        parent: n.parent,
-        depth: n.depth,
-        children: n.children,
-        note: (meta?.content || "").slice(0, 80),
-        brief: ext.places?.states?.[name]?.brief || "",
-        loreChars: meta?.loreChars ?? 0,
-        avatarVersion: Number(ext.places?.avatars?.[name] || 0),
-        visits: Number(ext.places?.visits?.[name] || 0),
-      };
-    }
-
-    return NextResponse.json({
-      ok: true,
-      world: await worldNameOf(sessionId),
-      current: scene.place || "",
-      address: scene.place ? tree.nodes[scene.place] ? breadcrumbJoin(tree, scene.place) : scene.place : "",
-      // 设置里的「地图地点生图」开关：关掉＝前端收起画图按钮（与 POST 的 409 同一把闸）
-      imageOn: await placeImageEnabled(),
-      nodes,
-      roots: tree.roots,
-    });
-  } catch (err) {
-    const { error, status } = classifyError(err);
-    return NextResponse.json({ ok: false, error }, { status });
+function extractRawPlaceNames(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((x) => (typeof x === "string" ? x : x && typeof x === "object" ? String((x as any).name || "") : ""))
+      .map((s) => s.trim())
+      .filter(Boolean);
   }
+  if (raw && typeof raw === "object") return Object.keys(raw as Record<string, unknown>);
+  return [];
 }
 
-// ── 下面是三个小取数助手：只取需要的那一列，不拖整包 ─────────────────────────
-
-async function prismaSession(sessionId: string) {
-  return prisma.gameSession.findUnique({
-    where: { id: sessionId },
-    select: { extensions: true },
-  });
+/** 把「地理据点 · X」「魔域·万骨渊」规范化，并返回可选的拆出的父子 */
+function normalizeEntryName(raw: string): { name: string; inferredParent?: string } {
+  const stripped = String(raw || "")
+    .replace(/^(?:地理据点|据点)\s*[·:：]?\s*/u, "")
+    .trim();
+  if (!stripped) return { name: "" };
+  // 像「魔域·万骨渊」这种显式复合地名：拆出父「魔域」与子「万骨渊」，不再把带中点的重复条目单独挂根上
+  const midDot = stripped.split(/\s*[·・]\s*/);
+  if (midDot.length === 2 && midDot[0].length >= 2 && midDot[1].length >= 2) {
+    return {
+      name: midDot[1].trim(),
+      inferredParent: midDot[0].trim(),
+    };
+  }
+  const first = (stripped.split(/\s+/)[0] || "").trim();
+  return { name: first };
 }
 
-/**
- * 世界书分量与正文 + 人物名单：与 loadScene 同一套来源（lorebook geography +
- * 前传快照 lore + 人物卡名）。单独再查一遍而不是从 loadScene 带出来：
- * loadScene 的 placeMeta 是内部变量，为它改返回值签名会牵动意图盘与判定层
- * 两个调用方——这里多一次轻查询，换两个入口互不牵连（同一批表，结果一致）。
- */
-async function placeMetaOf(sessionId: string): Promise<{
-  meta: Record<string, { loreChars: number; content?: string }>;
-  peopleNames: Set<string>;
-}> {
-  const meta: Record<string, { loreChars: number; content?: string }> = {};
-  const peopleNames = new Set<string>();
-  try {
-    const session = await prisma.gameSession.findUnique({
-      where: { id: sessionId },
-      select: { projectId: true, saga: { select: { projectId: true, sourceSnapshot: true, characterSheets: true } } },
-    });
-    const projectId = session?.projectId || session?.saga?.projectId || null;
-    // 人物名单：地图不画人——人名混进地名库的脏数据在这里挡掉
-    const sheets =
-      session?.saga?.characterSheets && typeof session.saga.characterSheets === "object"
-        ? Object.keys(session.saga.characterSheets as Record<string, unknown>)
-        : [];
-    for (const n of sheets) if (n && n.trim()) peopleNames.add(n.trim());
-    if (projectId) {
-      const [lore, cards] = await Promise.all([
-        prisma.lorebookEntry.findMany({
-          where: { projectId, category: "geography" },
-          select: { title: true, content: true },
-          take: 60,
-        }),
-        prisma.characterCard.findMany({ where: { projectId }, select: { name: true }, take: 40 }),
-      ]);
-      for (const c of cards) {
-        const n = String(c.name || "").trim();
-        if (n) peopleNames.add(n);
-      }
-      for (const l of lore) {
-        const t = String(l.title || "").trim();
-        if (!t) continue;
-        meta[t] = {
-          loreChars: String(l.content || "").length,
-          content: String(l.content || "").slice(0, 300),
-        };
-      }
-    }
-    let snap: any = null;
-    try {
-      snap = session?.saga?.sourceSnapshot ? JSON.parse(session.saga.sourceSnapshot) : null;
-    } catch {
-      snap = null;
-    }
-    for (const l of Array.isArray(snap?.lore) ? snap.lore : []) {
-      const t = String(l?.title || "").trim();
-      if (!t) continue;
-      const chars = String(l?.content || "").length;
-      meta[t] = {
-        loreChars: Math.max(chars, meta[t]?.loreChars ?? 0),
-        content: meta[t]?.content || String(l?.content || "").slice(0, 300),
-      };
-    }
-  } catch {
-    /* 查不到就当没有——素材缺失不能让地图打不开 */
-  }
-  return { meta, peopleNames };
-}
-
-function loreTextOf(meta: Record<string, { loreChars: number; content?: string }>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [name, m] of Object.entries(meta)) {
-    if (typeof m?.content === "string" && m.content) out[name] = m.content;
-  }
-  return out;
-}
-
-async function worldNameOf(sessionId: string): Promise<string> {
-  try {
-    const session = await prisma.gameSession.findUnique({
-      where: { id: sessionId },
-      select: { saga: { select: { sourceSnapshot: true } } },
-    });
-    let snap: any = null;
-    try {
-      snap = session?.saga?.sourceSnapshot ? JSON.parse(session.saga.sourceSnapshot) : null;
-    } catch {
-      snap = null;
-    }
-    return String(snap?.bookName || "").trim().slice(0, 40);
-  } catch {
-    return "";
-  }
+function acceptPlaceName(name: string, peopleNames: Set<string>, forceKeep = false): boolean {
+  if (!name) return false;
+  if (BOOKISH_PLACE_NAME.test(name)) return false;
+  if (TITLE_ONLY_PLACE.test(name)) return false;
+  if (peopleNames.has(name)) return false;
+  if (forceKeep) return true;
+  if (!isNameablePlace(name)) return false;
+  if (/[。！？!?，,]/.test(name)) return false;
+  if (!PLACE_NAME_TAIL.test(name)) return false;
+  return true;
 }
 
 function breadcrumbJoin(tree: PlaceTree, name: string): string {
@@ -239,4 +114,371 @@ function breadcrumbJoin(tree: PlaceTree, name: string): string {
     cursor = tree.nodes[cursor].parent;
   }
   return out.join(" › ");
+}
+
+/** 一次查库 + 一次 JSON.parse 构建全部地图原料（GET / POST 共用） */
+async function loadMapBundle(sessionId: string) {
+  const session = await prisma.gameSession.findUnique({
+    where: { id: sessionId },
+    select: {
+      id: true,
+      projectId: true,
+      extensions: true,
+      saga: {
+        select: {
+          projectId: true,
+          title: true,
+          knownLocations: true,
+          characterSheets: true,
+          sourceSnapshot: true,
+        },
+      },
+    },
+  });
+  if (!session) return null;
+
+  const ext = parseExtensions(session.extensions);
+  const places = normalizePlaces(ext.places);
+  const projectId = session.projectId || session.saga?.projectId || null;
+
+  let snap: any = null;
+  try {
+    snap = session.saga?.sourceSnapshot ? JSON.parse(session.saga.sourceSnapshot) : null;
+  } catch {
+    snap = null;
+  }
+
+  const peopleNames = new Set<string>();
+  const sheets =
+    session.saga?.characterSheets && typeof session.saga.characterSheets === "object"
+      ? Object.keys(session.saga.characterSheets as Record<string, unknown>)
+      : [];
+  for (const n of sheets) if (n && n.trim()) peopleNames.add(n.trim());
+  if (Array.isArray(snap?.characters)) {
+    for (const c of snap.characters) {
+      const n = typeof c === "string" ? c.trim() : String(c?.name || "").trim();
+      if (n) peopleNames.add(n);
+    }
+  }
+
+  const meta: Record<string, { loreChars: number; content?: string }> = {};
+  const rawPlaces: string[] = [];
+  const derivedParents: Record<string, string> = {};
+
+  // 并行取项目级地理世界书与人物卡 + 开关
+  const [loreRows, cardRows, imageOn] = await Promise.all([
+    projectId
+      ? prisma.lorebookEntry.findMany({
+          where: { projectId, category: "geography" },
+          select: { title: true, content: true },
+          take: 60,
+        })
+      : Promise.resolve([]),
+    projectId
+      ? prisma.characterCard.findMany({ where: { projectId }, select: { name: true }, take: 40 })
+      : Promise.resolve([]),
+    placeImageEnabled(),
+  ]);
+
+  for (const c of cardRows) {
+    const n = String(c.name || "").trim();
+    if (n) peopleNames.add(n);
+  }
+
+  const pushRaw = (raw: string, content?: string, forceParent = false) => {
+    const { name, inferredParent } = normalizeEntryName(raw);
+    if (!name) return;
+    if (inferredParent && acceptPlaceName(inferredParent, peopleNames)) {
+      rawPlaces.push(inferredParent);
+      if (forceParent || !derivedParents[name]) derivedParents[name] = inferredParent;
+    }
+    rawPlaces.push(name);
+    if (content) {
+      const prev = meta[name];
+      meta[name] = {
+        loreChars: Math.max(content.length, prev?.loreChars ?? 0),
+        content: prev?.content || content.slice(0, 300),
+      };
+    }
+  };
+
+  // ① 世界书 geography（最硬的作者设定）
+  for (const l of loreRows) {
+    const t = String(l.title || "").trim();
+    if (!t) continue;
+    pushRaw(t, String(l.content || ""), true);
+  }
+  // ② 前传快照 lore
+  for (const l of Array.isArray(snap?.lore) ? snap.lore : []) {
+    const t = String(l?.title || "").trim();
+    if (!t) continue;
+    const isGeo = String(l?.category || "") === "geography";
+    const c = String(l?.content || "");
+    if (isGeo) {
+      pushRaw(t, c, true);
+    } else {
+      const { name } = normalizeEntryName(t);
+      if (name && c) {
+        meta[name] = {
+          loreChars: Math.max(c.length, meta[name]?.loreChars ?? 0),
+          content: meta[name]?.content || c.slice(0, 300),
+        };
+      }
+    }
+  }
+  // ③ geoChain 骨架（老局就算 parents 为空，打开地图也立刻成树）
+  const geo = parseGeoChain(snap?.geoChain);
+  for (const g of geo.names) rawPlaces.push(g);
+  for (const [child, parent] of Object.entries(geo.parents)) {
+    if (!derivedParents[child]) derivedParents[child] = parent;
+  }
+  // ④ saga.knownLocations + ext.places.known
+  for (const p of extractRawPlaceNames(session.saga?.knownLocations)) pushRaw(p);
+  for (const p of places.known) pushRaw(p);
+
+  // ⑤ 旧存档 exploreMap 只读兼容迁移：保留玩家过去探索出来的合理节点，不丢数据
+  const legacyMap = ext.exploreMap;
+  const legacyHereName =
+    legacyMap && legacyMap.hereNodeId ? legacyMap.nodes?.[legacyMap.hereNodeId]?.name || "" : "";
+  if (legacyMap?.nodes && legacyMap?.layers) {
+    for (const node of Object.values(legacyMap.nodes)) {
+      const { name, inferredParent } = normalizeEntryName(node.name);
+      if (!acceptPlaceName(name, peopleNames)) continue;
+      if (inferredParent && acceptPlaceName(inferredParent, peopleNames)) {
+        rawPlaces.push(inferredParent);
+        if (!derivedParents[name]) derivedParents[name] = inferredParent;
+      }
+      rawPlaces.push(name);
+      if (node.note && !meta[name]?.content) {
+        meta[name] = { loreChars: Math.max(meta[name]?.loreChars ?? 0, node.note.length), content: node.note.slice(0, 300) };
+      }
+      const layer = legacyMap.layers[node.layerId];
+      if (layer?.parentNodeId) {
+        const parentNode = legacyMap.nodes[layer.parentNodeId];
+        if (parentNode) {
+          const pn = normalizeEntryName(parentNode.name).name;
+          if (acceptPlaceName(pn, peopleNames) && pn !== name && !derivedParents[name]) {
+            derivedParents[name] = pn;
+          }
+        }
+      }
+    }
+  }
+
+  // 确定当前所在：ext.places.current 优先；空才轻量回溯最近 4 轮
+  let current = places.current || "";
+  if (!current) {
+    const recentStates = await prisma.gameState.findMany({
+      where: { sessionId },
+      orderBy: { round: "desc" },
+      take: 4,
+      select: { playerAction: true, narrative: true },
+    });
+    const probeList = Array.from(new Set(rawPlaces)).filter((p) => acceptPlaceName(p, peopleNames));
+    for (const st of recentStates) {
+      const hitAct = probeList.find((p) => (st.playerAction || "").includes(p));
+      if (hitAct) { current = hitAct; break; }
+      const hitNar = probeList.find((p) => (st.narrative || "").includes(p));
+      if (hitNar) { current = hitNar; break; }
+    }
+  }
+
+  // 清洗去重
+  const cleaned = new Set<string>();
+  for (const raw of rawPlaces) {
+    if (acceptPlaceName(raw, peopleNames, raw === current)) {
+      cleaned.add(raw);
+    }
+  }
+  // 补一次「同前缀复合地名」归属（如「玄天神宫正殿」→「玄天神宫」），不覆盖显式声明
+  const cleanedList = [...cleaned];
+  for (const name of cleanedList) {
+    if (derivedParents[name] || places.parents?.[name]) continue;
+    const prefixHost = cleanedList
+      .filter((other) => other !== name && other.length >= 2 && other.length < name.length && name.startsWith(other))
+      .sort((a, b) => b.length - a.length)[0];
+    if (prefixHost) derivedParents[name] = prefixHost;
+  }
+  const explicitParents: Record<string, string> = {
+    ...derivedParents,
+    ...(places.parents || {}),
+  };
+
+  // 构建 loreText
+  const loreText: Record<string, string> = {};
+  for (const [name, m] of Object.entries(meta)) {
+    if (typeof m?.content === "string" && m.content) loreText[name] = m.content;
+  }
+
+  const tree = buildPlaceTree([...cleaned], explicitParents, loreText);
+
+  // 若 current 不幸落在大容器（如历史局误点「九霄修仙界」），提示前端有更具体的落脚点
+  let suggestedCurrent = "";
+  if (current && tree.nodes[current] && isContainerOnlyNode(tree.nodes[current].tier, tree.nodes[current].children.length)) {
+    const cleanLegacy = normalizeEntryName(legacyHereName).name;
+    if (cleanLegacy && tree.nodes[cleanLegacy] && !isContainerOnlyNode(tree.nodes[cleanLegacy].tier, tree.nodes[cleanLegacy].children.length)) {
+      suggestedCurrent = cleanLegacy;
+    }
+  }
+
+  return {
+    session,
+    ext,
+    places,
+    world: String(snap?.bookName || session.saga?.title || "").trim().slice(0, 40),
+    current,
+    suggestedCurrent,
+    imageOn,
+    tree,
+    meta,
+    peopleNames,
+    hasLegacyExplore: !!legacyMap,
+    worldviewText: [
+      snap?.synopsis ? String(snap.synopsis).slice(0, 360) : "",
+      geo.chains.length ? `地名链：${geo.chains.map((c) => c.join(" › ")).join("；")}` : "",
+      ...Object.entries(meta).slice(0, 10).map(([k, v]) => (v.content ? `· ${k}：${v.content.slice(0, 120)}` : "")),
+    ].filter(Boolean).join("\n").slice(0, 1500),
+  };
+}
+
+export async function GET(req: NextRequest) {
+  const started = Date.now();
+  try {
+    const sessionId = req.nextUrl.searchParams.get("sessionId");
+    if (!sessionId) {
+      return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
+    }
+
+    const bundle = await loadMapBundle(sessionId);
+    if (!bundle) {
+      return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
+    }
+
+    const { tree, meta, places, current, suggestedCurrent, world, imageOn, hasLegacyExplore } = bundle;
+    const nodes: Record<string, MapNodeDto> = {};
+    for (const name of Object.keys(tree.nodes)) {
+      const n = tree.nodes[name];
+      const m = meta[name];
+      const isContainer = isContainerOnlyNode(n.tier, n.children.length);
+      const travelable = !isContainer;
+      const dist = current && current !== name && travelable
+        ? estimateTravel(tree, current, name)
+        : undefined;
+      nodes[name] = {
+        name,
+        tier: n.tier,
+        tierLabel: TIER_LABEL[n.tier],
+        parent: n.parent,
+        depth: n.depth,
+        children: n.children,
+        note: (m?.content || "").slice(0, 80),
+        brief: places.states?.[name]?.brief || "",
+        loreChars: m?.loreChars ?? 0,
+        avatarVersion: Number(places.avatars?.[name] || 0),
+        visits: Number(places.visits?.[name] || 0),
+        isContainer,
+        travelable,
+        ...(dist ? { distance: { steps: dist.steps, far: dist.far, phrase: dist.phrase } } : {}),
+      };
+    }
+
+    return NextResponse.json({
+      ok: true,
+      world,
+      current,
+      suggestedCurrent: suggestedCurrent || "",
+      address: current ? (tree.nodes[current] ? breadcrumbJoin(tree, current) : current) : "",
+      // 设置里的「地图地点生图」开关：关掉＝前端收起画图按钮（与 POST image 的 409 同一把闸）
+      imageOn,
+      hasLegacyExplore,
+      loadMs: Date.now() - started,
+      nodes,
+      roots: tree.roots,
+    });
+  } catch (err) {
+    const { error, status } = classifyError(err);
+    return NextResponse.json({ ok: false, error }, { status });
+  }
+}
+
+/**
+ * POST /api/game/map { sessionId, action: "enrich" }
+ * 仅玩家手点「补全层级」时调用：按世界观整理已有地点的父子归属，直接写回 extensions.places。
+ * 不再创建平行 exploreMap 存档。
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => null);
+    const sessionId = String(body?.sessionId || "").trim();
+    const action = String(body?.action || "").trim();
+    if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
+    if (action !== "enrich") return NextResponse.json({ ok: false, error: "不认识的动作" }, { status: 400 });
+
+    const bundle = await loadMapBundle(sessionId);
+    if (!bundle) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
+
+    const allNames = Object.keys(bundle.tree.nodes);
+    if (allNames.length === 0) {
+      return NextResponse.json({ ok: false, error: "还没有可整理的地点" }, { status: 409 });
+    }
+
+    const system = [
+      "你是互动小说的地理编修。请根据下面的【已知地名】与【世界观】，给出确定无疑的「子地点 → 父地点」归属关系。",
+      "硬规矩：",
+      "1. 只返回已知地名中明说或能直接推出的归属，不确定就省略，绝不编造人名/头衔（如魔尊、神君）或新地名。",
+      "2. 父地点必须是更大的一层（例如 九霄修仙界 > 玄天神宫 > 揽月殿 > 寝殿）。",
+      "3. 只返回 JSON：{\"parents\":{\"子地点\":\"父地点\"}}。",
+    ].join("\n");
+    const user = [
+      `【世界】${bundle.world || "（未命名）"}`,
+      `【已知地名】${allNames.join("、")}`,
+      `【世界观摘录】\n${bundle.worldviewText || "（暂无更多设定）"}`,
+      "请输出 {\"parents\":{...}}。",
+    ].join("\n");
+
+    let raw = "";
+    try {
+      raw = await completeText(system, user, { temperature: 0.2, maxTokens: 600, json: true });
+    } catch (e: any) {
+      return NextResponse.json({ ok: false, error: `层级整理失败：${String(e?.message || e).slice(0, 120)}` }, { status: 502 });
+    }
+
+    const cleanedJson = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
+    const a = cleanedJson.indexOf("{");
+    const b = cleanedJson.lastIndexOf("}");
+    let obj: any = null;
+    if (a >= 0 && b > a) {
+      try { obj = JSON.parse(cleanedJson.slice(a, b + 1)); } catch { obj = null; }
+    }
+    const rawParents = obj?.parents && typeof obj.parents === "object" ? obj.parents : {};
+    const validNames = new Set(allNames);
+    const addedParents: Record<string, string> = {};
+    let addedCount = 0;
+
+    for (const [ck, pk] of Object.entries(rawParents as Record<string, unknown>)) {
+      const child = cleanPlaceName(ck);
+      const parent = cleanPlaceName(pk);
+      if (!child || !parent || child === parent) continue;
+      if (!validNames.has(child) || !validNames.has(parent)) continue;
+      if (bundle.peopleNames.has(child) || bundle.peopleNames.has(parent)) continue;
+      addedParents[child] = parent;
+      addedCount += 1;
+    }
+
+    // 写前重读，只 merge places.parents
+    const fresh = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true } });
+    const freshExt = parseExtensions(fresh?.extensions ?? null);
+    const freshPlaces = normalizePlaces(freshExt.places);
+    const mergedPlaces = normalizePlaces({
+      ...freshPlaces,
+      parents: { ...(freshPlaces.parents || {}), ...addedParents },
+    });
+    const mergedExt = mergeExtensions(fresh?.extensions ?? null, { places: mergedPlaces });
+    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergedExt as any } });
+
+    return NextResponse.json({ ok: true, addedCount, parents: addedParents });
+  } catch (err) {
+    const { error, status } = classifyError(err);
+    return NextResponse.json({ ok: false, error }, { status });
+  }
 }

@@ -80,7 +80,7 @@ describe("v3.48.1 · 衣装小志与套集（非色情文案由阿里的 deepsee
     expect(src).toContain("for (const snap of [attire, next])");
     expect(src).toContain("const backfill: string[] = [];");
     expect(src).toContain("line.matchAll(/「([^」]{1,24})」/g)");
-    expect(src).toContain("wardrobeOwned: ownedMerged");
+    expect(src).toContain("wardrobeOwned: merged");
     expect(src).toContain("ownedNames: ownedMerged");
   });
 });
@@ -150,11 +150,12 @@ describe("v3.48.1 · 纸娃娃衣裳图层（attire-visual）", () => {
     expect(hasGarmentLayers(dressed)).toBe(true);
   });
 
-  it("接线路：AttirePanel 叠了 at-garb 图层，并带 aria-busy / 在忙时说正在做什么", () => {
+  it("接线路：妆阁只显示无衣素体/布偶，不再叠旧 at-garb 平面衣层；仍带 aria-busy / 换装中…", () => {
     const src = read("src/components/game/saga/AttirePanel.tsx");
-    expect(src).toContain("garmentPaths(attire, model.viewBox)");
-    expect(src).toContain('data-garb={g.slot}');
-    expect(src).toContain("at-garb");
+    expect(src).toContain('import { LimbFigure } from "./LimbFigure"');
+    expect(src).not.toContain("garmentPaths(attire, model.viewBox)");
+    expect(src).not.toContain("data-garb={g.slot}");
+    expect(src).not.toContain("at-garb");
     expect(src).toContain("aria-busy");
     expect(src).toContain("换装中…");
   });
@@ -177,7 +178,8 @@ describe("v3.48.1 · 纸娃娃衣裳图层（attire-visual）", () => {
     const self = buildAttireSettlePrompt({ me: "阮白", target: "阮白", isSelf: true, bondLabel: "", changes: ["换上了外袍「素色外袍」"], attireLine: "阮白此刻穿着素色外袍", round: 3 });
     expect(self.system).toContain("场景不挪窝");
     const panel = read("src/components/game/saga/AttirePanel.tsx");
-    expect(panel).toContain("上一手还在路上，稍等片刻");
+    expect(panel).toContain("if (busy || pending.length === 0 || !!fbBusy || atkBusy || shot.busy) return;");
+    expect(panel).toContain("aria-busy={working}");
   });
 });
 
@@ -234,7 +236,8 @@ describe("v3.48.1 · 外化描述更色气、画像更贴状态、缓存键含�
     const panel = read("src/components/game/saga/AttirePanel.tsx");
     expect(panel).toContain("refreshShot");
     expect(panel).toContain("/api/game/world/attire/shot?sessionId=");
-    expect(panel).toContain("sessionStorage.setItem(`at-history:");
+    expect(panel).toContain("panelEvents");
+    expect(panel).not.toContain("sessionStorage");
     expect(panel).toContain("at-hist");
     expect(panel).toContain("at-sets");
     expect(panel).toContain("套集 · 集齐一套得称号");

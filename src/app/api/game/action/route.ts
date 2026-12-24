@@ -87,8 +87,8 @@ export async function POST(req: Request) {
     const verdict = verifyIntent(
       { actionType: (actionType || "custom") as string, actionText: intentText, target, targetItem },
       sceneSnap,
-      // 已知地名一起传：只按"此刻附近"判可达会把「去虞城」锁死（2026-11-30 真跑）
-      { mode: loaded.mode, knownPlaces: loaded.knownPlaces }
+      // 已知地名与显式 travelTo 一起传：只按"此刻附近"判可达会把「去虞城」或地图新节点锁死
+      { mode: loaded.mode, knownPlaces: loaded.knownPlaces, travelTo }
     );
     if (!verdict.ok) {
       return NextResponse.json({ ...verdict, ok: false }, { status: 409 });

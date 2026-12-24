@@ -73,11 +73,10 @@ export function buildPlaceTree(
   const parentOf: Record<string, string> = {};
 
   for (const name of list) {
-    // ① 显式父优先。这里只校验「父确实比子浅」，不套 CAN_HOLD——
-    //    人已经明确说了"这三个是嵌套的"（东荒 › 天神州 › 天临城），
-    //    系统再拿自己的层级表去否他，就是拿规则压事实。
+    // ① 显式父优先。允许同层嵌套（如 玄天神宫(4) › 揽月殿(4) › 寝殿(4)），
+    //    但仍拦截"写反"（处装不下州：tierOf(declared) > tierOf(name)）与下面防环（A↔B）。
     const declared = String(explicit[name] || "").trim();
-    if (declared && known.has(declared) && declared !== name && tierOf(declared) < tierOf(name)) {
+    if (declared && known.has(declared) && declared !== name && tierOf(declared) <= tierOf(name)) {
       parentOf[name] = declared;
       continue;
     }

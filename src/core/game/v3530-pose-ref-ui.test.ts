@@ -23,14 +23,14 @@ describe("v3.55.0 · 姿势假人降级为可开关的参考图（默认关、�
     expect(src).toContain("OUTFIT_STYLES, OUTFIT_STYLE_LABEL, poseRefFileName");
     expect(src).toContain("const [showPoseRef, setShowPoseRef] = useState(false)");
     expect(src).toContain("at-poseref-toggle");
-    expect(src).toContain("🧍 姿势参考（供作图）");
+    expect(src).toContain("姿势参考 · {showPoseRef ? \"开\" : \"关\"}");
     expect(src).toContain("showPoseRef && (");
     expect(src).toContain('className="at-poseref-box"');
     expect(src).toContain('data-pose={attire.pose || "stand"}');
     expect(src).toContain('src={`/pose-ref/${poseRefFileName(attire.pose || "stand") || "stand.png"}`}');
     expect(src).toContain("at-poseref-img");
     expect(src).toContain("仅供作图参考");
-    expect(src).toContain("纸娃娃 · 衣装示意（只反映穿脱层级）");
+    expect(src).toContain("衣装示意");
   });
 
   it("假人不再可点：不调全身玩法；姿态统一由下方「摆弄姿态」chips 调 runFullbody；开关状态存本地", () => {

@@ -409,6 +409,8 @@ TEND|{"阮白":{"lust":2},"顾砚":{"pure":3}}
 
 23. **钱财回执（v3.49.0：这一拍主角自己的钱袋真的动了才写；没动钱就整段省略）**：在选项之后另起一段，段头写 ===钱财回执===，下一行写 MONEY| 加一行 JSON：{"changes":[{"who":"主角","delta":-30,"reason":"买了干粮"}]}。delta 正数是进账（卖货、领赏、别人给的钱），负数是花销（买东西、打赏、住店、送礼、付渡资）；who 只写主角自己的名字才算数（别人掏钱只是叙事，不进账）；每笔都要有理由。钱不够就是买不起——不许写成已经付了钱却没付。物价与锚价见系统里的「银钱与物价」段。
 
+24. **关系回执（v3.77.0：这一拍在场某人的心绪真的变了才写；没变就整段省略）**：在选项之后另起一段，段头写 ===关系回执===，下一行写 RELATION| 加一行 JSON：{"changes":[{"name":"顾砚","affection":1,"trust":1,"desire":1,"fear":0,"note":"一句实话让她放下了戒备"}]}。name 必须是系统「关系此刻」段里列出的在场人物全名；affection 亲近 / trust 信任 / desire 情动 / fear 畏惧，只写真正变了的项，每项是 −5..+5 的整数，没有变化的项省略；一档最多三位、一共不超过六条。note 用一句话说清她为什么变。没有真实相处、没变就别写。回执只是把正文里已经发生的相处记进关系轴——不许为了涨亲近硬塞；它不会替你解锁说服、囚禁或调教门槛，未过门槛时仍照她原本的性子演。正文里绝不许念出这些数值或回执。
+
 ## 输出顺序（照这个结构写）
 1) 叙事正文（**尝试的过程写在这儿**）
 2) 【情节进度：X%】
@@ -425,6 +427,7 @@ TEND|{"阮白":{"lust":2},"顾砚":{"pure":3}}
 6) 亲密回执（发生亲密才写）：另起一段写 ===亲密回执=== 与一行 INTIMACY|{…}（规则见第 21 条）；没有发生就省略。
 7) 本性回执（这一拍有人显露了本性、或世人评价变了才写）：另起一段写 ===本性回执=== 与一行 TEND|{…}（以及必要时的 MARKS|{…}）（规则见第 22 条）；没有就省略。
 8) 钱财回执（这一拍主角的钱袋真的动了才写）：另起一段写 ===钱财回执=== 与一行 MONEY|{…}（规则见第 23 条）；没有就省略。
+9) 关系回执（这一拍在场某人的心绪真的变了才写）：另起一段写 ===关系回执=== 与一行 RELATION|{…}（规则见第 24 条）；没有就省略。
 
 ## 写作风格要求
 - **环境描写要省着用（硬规则）**：只在四种场合写景——① 头一回来到某处；② 这个地方确实变了（打坏了、烧了、换了人、添了东西）；③ 这处景要为后面的事埋东西；④ 事正在发生（交手、追逐、塌了、烧起来）。
@@ -818,8 +821,11 @@ ${ctx.worldFacts}
         + (ctx.reputeBoard ? `\n\n${ctx.reputeBoard}` : "")
         + (ctx.faceBoard ? `\n\n${ctx.faceBoard}` : "")
         + (ctx.attireBoard ? `\n\n${ctx.attireBoard}` : "")
+        + (ctx.relationBoard ? `\n\n${ctx.relationBoard}` : "")
+        + (ctx.pendingEventsBoard ? `\n\n${ctx.pendingEventsBoard}` : "")
         + (ctx.economyBoard ? `\n\n${ctx.economyBoard}` : "")
         + (ctx.taskBoard ? `\n\n${ctx.taskBoard}` : "")
+        + (ctx.consequenceBoard ? `\n\n${ctx.consequenceBoard}` : "")
     )
     .replace("{memorySection}", buildMemorySummary(ctx))
     .replace("{historySection}", historySection)
@@ -947,6 +953,8 @@ prompt += "\n（若这一拍真的发生了亲密或性事：在选项之后另�
   prompt += "\n（若这一拍有人实际显露了本性或世人对某人的评价变了：在选项之后另起一段写 ===本性回执===，下一行 TEND|{JSON}（如 {\"阮白\":{\"lust\":2}}），世人评价变了再写一行 MARKS|{JSON}；规则见第 22 条。没有就省略。）";
   // v3.49.0：钱财回执——只在主角钱袋真的动了时写；同样在用户消息末尾钉一句。
   prompt += "\n（若这一拍主角自己的钱袋真的动了：在选项之后另起一段写 ===钱财回执===，下一行一行 MONEY|{JSON}，如 {\"changes\":[{\"who\":\"主角\",\"delta\":-30,\"reason\":\"买了干粮\"}]}；规则见第 23 条。没动钱就省略。）";
+  // v3.77.0：关系回执——只在正文关系段里列出的在场者心绪真的变了才写；同样钉一句防尾段丢失。
+  prompt += "\n（若这一拍在场某人的心绪真的变了：在选项之后另起一段写 ===关系回执===，下一行一行 RELATION|{JSON}，如 {\"changes\":[{\"name\":\"人物名\",\"affection\":1,\"trust\":1,\"desire\":0,\"fear\":0,\"note\":\"为何变\"}]}；name 只写「关系此刻」里列出的在场者，每项 −5..+5、没变的项省略；规则见第 24 条。没变就省略。）";
 
   return prompt;
 }
@@ -1020,6 +1028,8 @@ export function parseGameOutput(rawOutput: string): {
   marksRaw: string | null;
   /** 钱财回执（v3.49.0）：===钱财回执=== 段里 MONEY| 之后的 JSON 原文；没有就是 null */
   moneyRaw: string | null;
+  /** 关系回执（v3.77.0）：===关系回执=== 段里 RELATION| 之后的 JSON 原文（多条以换行相连）；没有就是 null */
+  relationRaw: string | null;
 } {
   let narrative = rawOutput;
   const options: Array<{ index: number; text: string }> = [];
@@ -1238,6 +1248,24 @@ if (!moneyRaw) {
   }
 }
 
+// ── 提取关系回执（v3.77.0：===关系回执=== 段里的 RELATION|{JSON}；段头不写、直接内联一行也认）──
+let relationRaw: string | null = null;
+const relationLines: string[] = [];
+const relationSection = rawOutput.match(/===\s*关系回执\s*===[ \t]*\r?\n([\s\S]*?)(?=\n===|$)/);
+if (relationSection) {
+  for (const l of relationSection[1].split("\n").map((s) => s.trim()).filter(Boolean)) {
+    if (l.startsWith("RELATION|")) relationLines.push(l.replace(/^RELATION\|\s*/, "").trim());
+  }
+  narrative = narrative.replace(relationSection[0], "").trim();
+}
+if (!relationLines.length) {
+  for (const raw of rawOutput.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("RELATION|")) relationLines.push(line.replace(/^RELATION\|\s*/, "").trim());
+  }
+}
+if (relationLines.length) relationRaw = relationLines.filter(Boolean).join("\n") || null;
+
 // ── 提取因果链（R9）──
   // 两种写法都认：① 写在 ===因果=== 段里；② 直接内联一行（不要求标题）。
   // 为什么要认内联：实测当前模型会整块忽略"尾随结构段"（NE| / CI| / 因果 一起丢），
@@ -1272,7 +1300,7 @@ if (!moneyRaw) {
     .split("\n")
     // 行内截断：RESULT| / CAUSE| / BEAT| 是记账凭据不是叙事，模型把它写在句子中间也从标记处截掉
     //（此前只滤行首，段中误写会整行残留进正文）
-.map((l) => l.replace(/(RESULT|CAUSE_DONE|CAUSE|BEAT|FAMILY|WG|TEND|MARKS|MONEY)\s*\|[\s\S]*$/, ""))
+.map((l) => l.replace(/(RELATION|RESULT|CAUSE_DONE|CAUSE|BEAT|FAMILY|WG|TEND|MARKS|MONEY)\s*\|[\s\S]*$/, ""))
     .filter((l) => l.trim() && !/^===/.test(l))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
@@ -1291,7 +1319,7 @@ if (!moneyRaw) {
   // 尝试律：结算证据只从正文里取。v3.66.0 左转后上帝镜头也不再由引擎覆盖成得手。
   const attempt = resolveAttempt(rawOutput, itemChanges, false);
 
-return { narrative, options, newEntities, itemChanges, plotProgress, newTricks, newReveals, causality, causalityDone, beat, familyMarks, attempt, worldMutationRaw, intimacyRaw, tendencyRaw, marksRaw, moneyRaw };
+return { narrative, options, newEntities, itemChanges, plotProgress, newTricks, newReveals, causality, causalityDone, beat, familyMarks, attempt, worldMutationRaw, intimacyRaw, tendencyRaw, marksRaw, moneyRaw, relationRaw };
 }
 
 /**

@@ -29,6 +29,8 @@ type Packet = {
   wallet?: { currency: string; amount: number };
   menu: { groups: Array<{ name: string; verbs: VerbOpt[] }>; greyCount: number };
   outcome?: { verb: string; status: string; line: string; intent?: string; reaction?: Reaction | null };
+  /** v3.78.0：这一步写进妆阁关系轴时带回的回声（仅真的变了才有） */
+  relation?: { changed?: Record<string, number>; note?: string } | null;
 };
 
 /** 内嵌条里可点的动词：观察 / 打听 / 赠送 / 触碰 / 邀请 / 偷窃 / 威胁 / 羁留 / 侵犯。 */
@@ -39,6 +41,14 @@ const SUBMIT_LABEL: Record<string, string> = {
 };
 
 const STATUS_LABEL: Record<string, string> = { done: "成了", refused: "没成", caught: "被识破", opened: "已顺势", continued: "说上了" };
+const AXIS_LABEL: Record<string, string> = { affection: "好感", trust: "信任", desire: "情动", fear: "畏惧" };
+function relationWords(changed?: Record<string, number>): string {
+  if (!changed) return "";
+  return ["affection", "trust", "desire", "fear"]
+    .filter((k) => Number(changed[k] || 0) !== 0)
+    .map((k) => `${AXIS_LABEL[k]}${Number(changed[k]) > 0 ? " ↑" : " ↓"}`)
+    .join("、");
+}
 const CAT_ORDER = ["交流", "行动", "极端"] as const;
 const CAT_LABEL: Record<string, string> = { "交流": "交流", "行动": "来往", "极端": "恶意" };
 const FALLBACK_EXTREME: VerbOpt[] = [
@@ -196,6 +206,9 @@ export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent
               )}
               {outcome.verb === "gift" && (
                 <p className="mvi-note">{rx?.accepted === false || outcome.status === "refused" ? "她没收——东西和灵石都还在你手里。" : "礼收下了。"}</p>
+              )}
+              {packet.relation?.note && relationWords(packet.relation.changed) && (
+                <p className="mvi-note mvi-rel-echo">妆阁记下：{relationWords(packet.relation.changed)}——{packet.relation.note}</p>
               )}
               {outcome.intent && onIntent && (
                 <button type="button" className="mvi-go" onClick={() => { onIntent(outcome.intent as string); }}>顺着这一步往下</button>

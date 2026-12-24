@@ -116,3 +116,28 @@ export function travelDirective(e: TravelEstimate): string {
   }
   return "";
 }
+
+/**
+ * 容器界域不可直接作为落脚点（2026-12-24 实库事故：「前往九霄修仙界」把当前位置打成整片界域）。
+ * 判据：tier ≤ 1（界 / 域）且下面仍有具体地点时，只能「进入」看内部，不能直接「前往」。
+ */
+export function isContainerOnlyNode(tier: number, childCount: number): boolean {
+  return tier <= 1 && childCount > 0;
+}
+
+/**
+ * 统一「地图前往」提交载荷：显式传 travelTo，hint 独立放括号里，
+ * 避免引擎回头靠正则猜目的地，也避免 hint 里的否定词干扰移动判定。
+ */
+export function buildTravelActionPayload(
+  name: string,
+  hint?: string,
+): { actionType: "custom"; actionText: string; travelTo: string } {
+  const to = String(name || "").trim().slice(0, 40);
+  const note = String(hint || "").trim().slice(0, 120);
+  return {
+    actionType: "custom",
+    actionText: `前往${to}${note ? `（${note}）` : ""}`,
+    travelTo: to,
+  };
+}

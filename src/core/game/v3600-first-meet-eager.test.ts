@@ -278,7 +278,7 @@ describe("v3.60.0 · 她的主动与初识", () => {
       "stranger: knowledge.stranger",
       "stranger: knowledgeFields.stranger",
       "!!knowledgeFields.stranger",
-      "will.level);",
+      "fallbackWill);",
     ]) expect(fullbody).toContain(k);
 
     const panel = read("src/components/game/saga/AttirePanel.tsx");

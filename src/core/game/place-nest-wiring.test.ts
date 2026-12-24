@@ -87,8 +87,8 @@ describe("面板：前往与进入分开", () => {
   it("在别处 → 前往（带提示词）；在自己脚下 → 不发前往（白烧模型的老坑不再踩）", () => {
     expect(full).toContain("onGoto(sel.name, hint.trim() || undefined)");
     expect(full).toContain('isHere(selId!) ? "就在脚下" : "前往"');
-    // 脚下这格：按钮直接禁用，点了没反应就是没反应（不是多发一轮）
-    expect(full).toContain("disabled={busy || isHere(selId!)}");
+    // 脚下这格：按钮直接禁用，点了没反应就是没反应（不是多发一轮）；前往途中也锁死防连点
+    expect(full).toContain("disabled={busy || gotoBusy || isHere(selId!)}");
     // 窄栏不 own 全屏地图了（2026-12-02 翻面）：展开＝跳独立页，前往的机器在游戏页
     expect(panel).toContain("router.push(`/gamesaga/${sagaId}/map?session=${encodeURIComponent(sessionId)}`)");
     expect(panel).not.toContain("SagaMapFull");
@@ -282,7 +282,9 @@ describe("地点生图开关（2026-12-02 用户令「设置可开此生图项�
     const imgRoute = read("src/app/api/game/places/image/route.ts");
     const settingsApi = read("src/app/api/settings/route.ts");
     const settingsPage = read("src/app/settings/page.tsx");
-    expect(mapRoute).toContain("imageOn: await placeImageEnabled()");
+    // 并行取回开关，同样与 POST 的 409 共用 placeImageEnabled()
+    expect(mapRoute).toContain("placeImageEnabled()");
+    expect(mapRoute).toContain("imageOn,");
     expect(imgRoute).toContain("placeImageEnabled()");
     expect(imgRoute).toContain("status: 409");
     expect(settingsApi).toContain("data.placeImage = placeImage");

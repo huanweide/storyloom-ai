@@ -48,6 +48,7 @@ import {
 // 「与此同时」（2026-11-27）：把每拍世界自己长出来的事挑一条给玩家看见，
 // 否则即时演算只发生在后台——事件簿里有，正文里没有，玩家感觉世界是静止的。
 import { describeWorldBeat } from "./world-beat";
+import { ageImprisonedPressure, buildTurnReceipt, type TurnReceipt } from "./turn-receipt";
 import { effectiveNarrativeMode } from "./ensemble";
 import { describeMarkHint, normalizeMarks, unseenMarksHere } from "./npc-marks";
 import { EMPTY_SIM, setRelation } from "./world-sim";
@@ -72,7 +73,8 @@ import { expireOffers, matchFulfilledOffers } from "./world-offer";
 import { establishRumor, promotableRumors } from "./world-rumor";
 import { buildChatRecallBlock, buildUndercurrentsBlock } from "./world-chat-recall";
 import { activeHeat } from "./chat-delta";
-import { appendEvent, lastKnownPlaceOf } from "./world-memory";
+import { appendEvent, lastKnownPlaceOf, normalizeNpcEvents, pendingEventsOf, renderPendingEventsBoard, markEventsConsumed } from "./world-memory";
+import { resolvePresentNames } from "./world-action";
 // v3.38.0 相识账（认识只认来往与证据，不是名册）+ 传音 · 个人短期记忆（谈长了才落成事件）
 import {
   acquaintancesOf,
@@ -91,6 +93,15 @@ import { findLink } from "./world-contacts";
 import { playerRelationships } from "./bond-stage";
 import { buildEconomyBoard, normalizeEconomy, settleMoneyReceipt } from "./economy";
 import { buildTaskBoard, normalizeTaskState } from "./task-core";
+import { buildConsequenceBoard, normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
+import { advanceBeliefs, beliefText, type BeliefRecord } from "./belief-propagation";
+import { advanceEncounters, markRaidRescued, ENCOUNTER_INFO } from "./encounter";
+import { settleDungeonUpkeep } from "./upkeep";
+import { recordPromiseBreach } from "./contract-ledger";
+import { checkPromises, normalizePromises } from "./world-promise";
+import { buildRelationBoard, parseRelationReceipt, applyRelationReceipts, type RelationReceiptApplied } from "./relation-narrative";
+import { deltaWords } from "./relation-state";
+import { stateWriter } from "./state-write";
 import { faceTalkDigest } from "./face-talk";
 import { attireOfSheetGendered, buildAttireContext } from "./attire";
 import { advancePlots, buildPlotsContext, normalizePlots, plotsTargeting, upsertPlot } from "./world-plots";
@@ -712,6 +723,9 @@ export async function getSessionSummary(sessionId: string): Promise<GameSessionS
     : {};
   const attempts: Record<string, any> =
     rawExt.attempts && typeof rawExt.attempts === "object" ? rawExt.attempts : {};
+  // v3.80.0：每回合的戏外回执（判定/关系 Δ/物品/时钟），随摘要回装，刷新不丢
+  const receipts: Record<string, any> =
+    rawExt.turnReceipts && typeof rawExt.turnReceipts === "object" ? rawExt.turnReceipts : {};
 
   return {
     id: session.id,
@@ -737,6 +751,7 @@ export async function getSessionSummary(sessionId: string): Promise<GameSessionS
       narrative: s.narrative,
       options: (s.options as unknown as GameOption[]) || [],
       ...(attempts[String(s.round)] || {}),
+      ...(receipts[String(s.round)] ? { turnReceipt: receipts[String(s.round)] } : {}),
     })),
   };
 }
@@ -1228,6 +1243,10 @@ export async function* processGameTurn(input: GameActionInput, signal?: AbortSig
   titles?: string[];
   /** 本轮好感变化，界面直接读 */
   relationChanges?: RelationChange[];
+  /** v3.77.0：主线正文的关系回执真正落进关系轴的条目（只含变了的人） */
+  relationUpdates?: RelationReceiptApplied[];
+  /** v3.77.0：本轮提示词真的带上了「关系此刻」板（供真机验收/探针读回） */
+  relationBoardInjected?: boolean;
   /** 发现提示：物品 / 称号 / 关系 / 伏笔 / 世界卡 / 里程碑 / 时辰。章末可归档，不归档则消失 */
   discoveries?: Array<{ kind: DiscoveryKind; text: string }>;
   plotProgress?: number;
@@ -1268,6 +1287,8 @@ worldStateInjected?: boolean;
   timeLine?: string;
   clock?: WorldClock;
   places?: PlaceState;
+  /** v3.80.0：本回合的戏外回执（判定档位/拍点/关系 Δ/物品/时钟），可空 */
+  turnReceipt?: TurnReceipt | null;
   /** 本轮新出生的孩子 id，供前端只对新出生弹一次提醒。 */
   familyBirths?: string[];
   maxWords?: number;
@@ -1331,6 +1352,10 @@ async function* runLockedTurn(
   titles?: string[];
   /** 本轮好感变化，界面直接读 */
   relationChanges?: RelationChange[];
+  /** v3.77.0：主线正文的关系回执真正落进关系轴的条目（只含变了的人） */
+  relationUpdates?: RelationReceiptApplied[];
+  /** v3.77.0：本轮提示词真的带上了「关系此刻」板（供真机验收/探针读回） */
+  relationBoardInjected?: boolean;
   /** 发现提示：物品 / 称号 / 关系 / 伏笔 / 世界卡 / 里程碑 / 时辰。章末可归档，不归档则消失 */
   discoveries?: Array<{ kind: DiscoveryKind; text: string }>;
   plotProgress?: number;
@@ -1371,6 +1396,8 @@ worldStateInjected?: boolean;
   timeLine?: string;
   clock?: WorldClock;
   places?: PlaceState;
+  /** v3.80.0：本回合的戏外回执 */
+  turnReceipt?: TurnReceipt | null;
   familyBirths?: string[];
   maxWords?: number;
   /** 探查分层回执：探查力明细 + 「只看表象」口径 */
@@ -1405,6 +1432,9 @@ worldStateInjected?: boolean;
   }
 
   const ctx = await loadGameContext(session);
+  // v3.82：本回合开始时已经在世界事件流里等待消费的面板行动（turnId=null）。
+  // 只消费这一批：模型运行期间玩家新点的面板行动留给下一回合，不能被这一轮吞掉。
+  const pendingAtTurnStart = pendingEventsOf(parseExtensions(session.extensions).npcEvents);
 
   // v3.26.0：把之前几轮「真的发生过的亲密」带进本轮系统提示——角色记得和谁做过什么、体位、是否尽兴、怀孕可能。
   ctx.intimacySection = renderIntimacyContext(parseExtensions(session.extensions).intimacy);
@@ -1515,6 +1545,8 @@ worldStateInjected?: boolean;
         }
         // v3.67.0：任务区——主角接下的悬赏/短工与已了结的活计，必须被正文读到（不然「打了工」只停在面板上）。
         ctx.taskBoard = buildTaskBoard(normalizeTaskState((extParsed as any).tasks), { who });
+        // v3.82.0 P0：世界态度与在场者信息差——只化氛围，不给全知视角。
+        ctx.consequenceBoard = buildConsequenceBoard((extParsed as any).consequences, (ctx.characters || []).map((c) => c.name));
         const sagaRepute = session.sagaId ? await prisma.gameSaga.findUnique({ where: { id: session.sagaId }, select: { characterSheets: true, relations: true, sourceSnapshot: true } }) : null;
         ctx.reputeBoard = buildReputeContext(
           seedTendencyBook(extParsed.repute, (sagaRepute?.characterSheets as Record<string, unknown> | null) || null),
@@ -1533,14 +1565,22 @@ worldStateInjected?: boolean;
         //          主角必定在内；按性别取默认衣装；只要穿着/脱过/体内有物，就如实写进衣着段。
         {
           const attireSheets = (sagaRepute?.characterSheets || {}) as Record<string, unknown>;
-          const presentNames = Array.from(
-            new Set([who, ...(ctx.characters || []).map((c) => c.name)].filter((n): n is string => !!n && !!String(n).trim())),
-          ).slice(0, 8);
+          // v3.82：与面板共用同一个在场判断——人物卡明写「在云桥」的人不能出现在揽月殿的衣装/关系板里。
+          const presentNames = resolvePresentNames({
+            me: who,
+            candidateNames: [who, ...(ctx.characters || []).map((c) => c.name), ...Object.keys(attireSheets)],
+            sheets: attireSheets as Record<string, any>,
+            ext: extParsed as any,
+            scenePlace: String((extParsed as any)?.places?.current || ""),
+          }).slice(0, 8);
           const attireRows = presentNames
             .map((n) => ({ name: n, attire: attireOfSheetGendered(attireSheets[n]) }))
             .filter((row) => {
               const a = row.attire;
-              return Object.keys(a.worn).length > 0 || Object.keys(a.off || {}).length > 0 || (a.insertables || []).length > 0;
+              // 正文联动不能只认衣装：只有伤（断肢/贯穿）、束缚、姿态或痕迹的卡也必须进衣着段。
+              return Object.keys(a.worn).length > 0 || Object.keys(a.off || {}).length > 0 || (a.insertables || []).length > 0
+                || (a.wounds || []).length > 0 || (a.restraints || []).length > 0 || (a.marks || []).length > 0
+                || (!!a.pose && a.pose !== "stand");
             });
           if (attireRows.length) {
             ctx.attireBoard = buildAttireContext({ present: attireRows });
@@ -1588,6 +1628,14 @@ worldStateInjected?: boolean;
               }),
             });
             if (willBoard) ctx.attireBoard = `${ctx.attireBoard || ""}${ctx.attireBoard ? "\n\n" : ""}${willBoard}`;
+            // v3.77.0：关系此刻——妆阁里说服/囚禁/相处过的她，出了妆阁进正文也要认得这份关系
+            try {
+              ctx.relationBoard = buildRelationBoard({ sheets: attireSheets, present: presentNames, me: who });
+            } catch { ctx.relationBoard = ""; }
+            // v3.82：面板已经真实发生、但还没被正文接住的事（turnId=null）——这一拍必须读到并接着演。
+            try {
+              ctx.pendingEventsBoard = renderPendingEventsBoard(extParsed.npcEvents);
+            } catch { ctx.pendingEventsBoard = ""; }
           } catch { /* 意愿板只是提示词素材：失败不拖垮衣装板 */ }
         }
       }
@@ -2727,7 +2775,9 @@ worldStateInjected?: boolean;
             const names = Array.from(new Set<string>([playerName, ...castWithMemory.map((c) => c.name), ...presentNames].filter((n): n is string => !!n))).slice(0, 8);
             const rows = names
               .map((n) => ({ name: n, attire: attireOfSheetGendered(sh[n]) }))
-              .filter((r) => Object.keys(r.attire.worn).length > 0 || Object.keys(r.attire.off || {}).length > 0 || (r.attire.insertables || []).length > 0);
+              .filter((r) => Object.keys(r.attire.worn).length > 0 || Object.keys(r.attire.off || {}).length > 0 || (r.attire.insertables || []).length > 0
+                || (r.attire.wounds || []).length > 0 || (r.attire.restraints || []).length > 0 || (r.attire.marks || []).length > 0
+                || (!!r.attire.pose && r.attire.pose !== "stand"));
             return rows.length ? buildAttireContext({ present: rows }) : "";
           } catch { return ""; }
         })(),
@@ -3509,6 +3559,18 @@ worldStateInjected?: boolean;
   const freshExt = await prisma.gameSession.findUnique({
     where: { id: session.id }, select: { extensions: true },
   });
+  // v3.82：回合运行期间玩家可能又在面板真实做了事（已写进最新 extensions）。
+  // 以最新事件流为底并入本轮新事件，绝不拿回合开始那份旧 npcEvents 整段覆盖；
+  // 只把「回合开始前就待消费」的那批标 turnId=本轮，运行期间新来的留待下一回合。
+  let eventsForFinalWrite = npcEventsFinal;
+  try {
+    const freshEvents = normalizeNpcEvents(freshExt?.extensions);
+    const freshIds = new Set(freshEvents.map((e) => e.id));
+    const mergedEvents = [...freshEvents, ...normalizeNpcEvents(npcEventsFinal).filter((e) => !freshIds.has(e.id))];
+    eventsForFinalWrite = markEventsConsumed(mergedEvents, pendingAtTurnStart.map((e) => e.id), newRound).events;
+  } catch (e: any) {
+    console.error("[game] npcEvents merge failed:", e?.message || e);
+  }
   const extMerged = mergeExtensions(freshExt?.extensions ?? rawExt, {
     causality: extForWrite.causality,
     declaredFacts: extForWrite.declaredFacts,
@@ -3528,7 +3590,7 @@ worldStateInjected?: boolean;
     actions: extForWrite.actions,
     drives: extForWrite.drives,
     socialLog: extForWrite.socialLog,
-    npcEvents: extForWrite.npcEvents,
+    npcEvents: eventsForFinalWrite,
     // v3.38/3.39 补漏：相识账、传音短期记忆、暗中图谋、气运不在白名单里就会被 mergeExtensions 静默丢掉
     acquaintances: extForWrite.acquaintances,
     chatMemory: extForWrite.chatMemory,
@@ -3542,6 +3604,8 @@ worldStateInjected?: boolean;
     itemRumors: extForWrite.itemRumors,
     rumorPromotedChapter: extForWrite.rumorPromotedChapter,
     pendingInbound: extForWrite.pendingInbound,
+    // v3.82.0：地牢/越界/信念是跨轮硬记忆，必须在合并白名单里
+    consequences: normalizeConsequenceState((extForWrite as any).consequences),
   });
 
   await prisma.$transaction([
@@ -4241,8 +4305,186 @@ console.warn("[game] 世界图快照同步失败（不影响本轮）", e instan
     }
   }
 
-  // 9. 产出完整回合结果
-  const doneAt = Date.now(); // W10：game_done 产出时刻（之后只做补账箱）
+// v3.77.0：关系回执落账——主线正文里真发生的相处，记回妆阁同一条关系轴。
+// 走 stateWriter 独占队列重读最新角色卡，只改已有 relationState 的四轴/history/lastScene；门槛字段不动。
+let relationUpdates: RelationReceiptApplied[] = [];
+if (session.sagaId && parsed.relationRaw) {
+  try {
+    const knownNames = Object.keys(((sagaRowEarly?.characterSheets as Record<string, unknown> | null) || {}));
+    const receipts = parseRelationReceipt(parsed.relationRaw, knownNames);
+    if (receipts.length) {
+      const wrote = await stateWriter.updateSheets<RelationReceiptApplied[]>(session.sagaId, ({ sheets }) => {
+        const r = applyRelationReceipts(sheets, receipts, { kind: "narrative" });
+        return r.applied.length ? { sheets: r.sheets, result: r.applied } : {};
+      });
+      relationUpdates = wrote.result || [];
+    }
+  } catch (e: unknown) {
+    console.warn("[game] 关系回执落账失败（不影响本轮）", e instanceof Error ? e.message : e);
+  }
+}
+
+// v3.80.0 跑团桌面：开放伤口随时间走——被留下的人，每过一轮「风声」钟 +8（与妆阁 tickPressure("time") 同一套阈值）。
+// 走 stateWriter 独占队列，只动被囚者的 relationState.pressure，不碰别的字段。
+let pressureTicks: Array<{ name: string; label: string; from: number; to: number; alarm?: boolean; note?: string }> = [];
+if (session.sagaId) {
+  try {
+    const aged = await stateWriter.updateSheets<typeof pressureTicks>(session.sagaId, ({ sheets }) => {
+      const r = ageImprisonedPressure(sheets as Record<string, unknown>);
+      return r.changed ? { sheets: r.sheets as typeof sheets, result: r.ticks } : {};
+    });
+    pressureTicks = aged.result || [];
+  } catch (e: unknown) {
+    console.warn("[game] 风声钟推进失败（不影响本轮）", e instanceof Error ? e.message : e);
+  }
+}
+
+// v3.82.0 P0：信念传播到点——到期转述只写收信人的 npcEvents 与 relationState.history，不改四轴。
+// 会话队列内先推进 beliefs 快照，再在人物本队列里把历史写给收信人；空则不写。
+let beliefDeliveredCount = 0;
+if (session.sagaId) {
+  try {
+    const delivered = await stateWriter.updateSession<number>(session.id, async ({ ext }) => {
+      const cons = normalizeConsequenceState((ext as any).consequences);
+      if (!cons.beliefs.pending.length) return {};
+      let advanced: ReturnType<typeof advanceBeliefs> | null = null;
+      await stateWriter.updateSheets(session.sagaId as string, ({ sheets }) => {
+        advanced = advanceBeliefs(cons.beliefs, newRound, sheets as Record<string, unknown>, new Date().toISOString());
+        return advanced.delivered.length ? { sheets: advanced.sheets as typeof sheets, result: advanced.delivered.length } : { result: 0 };
+      });
+      const done = advanced as ReturnType<typeof advanceBeliefs> | null;
+      if (!done || !done.delivered.length) return {};
+      let npcEvents = ext.npcEvents;
+      for (const rec of done.delivered) {
+        npcEvents = appendEvent(npcEvents, { line: beliefText(rec), kind: rec.channel === "rumor" ? "rumor" : "witness", who: [rec.recipient], round: newRound, weight: "minor" });
+      }
+      const nextCons: ConsequenceState = { ...cons, beliefs: done.state };
+      return { patch: { consequences: nextCons, npcEvents }, result: done.delivered.length };
+    });
+    beliefDeliveredCount = Number(delivered.result || 0);
+  } catch (e: unknown) {
+    console.warn("[game] 信念传播推进失败（不影响本轮）", e instanceof Error ? e.message : e);
+  }
+}
+
+// v3.83.0 P0 收口：主回合真实结算看守开销 / 契约违约 / 已排定来袭。
+// 只有这一个写者入口：会话队列里重读 ext 与 items，再进人物本队列重读 sheets；任一步失败只警告，不打断正文。
+let consequenceNotices: string[] = [];
+if (session.sagaId) {
+  try {
+    const runtime = await stateWriter.updateSession<string[]>(session.id, async ({ ext, items, stateId }) => {
+      const at = new Date().toISOString();
+      let cons = normalizeConsequenceState((ext as any).consequences);
+      let eco = normalizeEconomy((ext as any).economy);
+      let npcEvents = ext.npcEvents;
+      const notices: string[] = [];
+      const events: Array<{ line: string; who: string[]; kind: "witness" | "move" | "help" }> = [];
+      let itemChanged = false; let economyChanged = false; let promiseChanged = false; let sheetsChanged = false;
+      const actor = (ctx.playAsName || "").trim() || "主角";
+      // ① 约定每个主回合都到期核验（以前只有聊天时查）；既已定的结果不改写。
+      const seed = stableFamilySeed(`${session.id}:postturn-promises:${newRound}`);
+      const promisesBefore = normalizePromises((ext as any).promises);
+      const brokenBefore = new Set(promisesBefore.filter((p) => p.status === "broken").map((p) => p.id));
+      let promisesAfter = promisesBefore;
+      if (promisesBefore.length) {
+        const checked = checkPromises({ promises: promisesBefore, round: newRound, place: String(nextPlaces.current || ""), player: actor, socialLog: ((ext as any).socialLog || []) as any, seed });
+        promisesAfter = checked.promises; promiseChanged = checked.changed;
+        for (const fr of checked.fresh) npcEvents = appendEvent(npcEvents, { ...fr, seed, source: "world" });
+      }
+      const newlyBroken = promisesAfter.filter((p) => p.status === "broken" && !brokenBefore.has(p.id) && p.by === actor);
+      const currentItems = Array.isArray(items) ? [...items] : [];
+      await stateWriter.updateSheets(session.sagaId as string, ({ sheets }) => {
+        let working = sheets as Record<string, unknown>;
+        // ② 违约入同一本越界账；只有当事人立刻知道，其他沿关系边延迟转述。
+        for (const p of newlyBroken) {
+          const breach = recordPromiseBreach(cons, { actor, promise: p, sheets: working, round: newRound, at });
+          if (breach.added) { cons = breach.consequences; notices.push(`契约违约已记下：你应下的「${p.what}」没有做到。${p.to}知道了这件事。`); }
+        }
+        // ③ 越界档位跨新台阶 → 下一主回合预警；旧预警到点 → 真罚没/真救人。
+        const enc = advanceEncounters({ state: cons.encounters, transgression: cons.transgression, beliefs: cons.beliefs, round: newRound, actor, economy: eco, sheets: working, at });
+        if (enc.changedSheets) { working = enc.sheets; sheetsChanged = true; }
+        if (enc.changedEconomy) { eco = enc.economy; economyChanged = true; }
+        cons = { ...cons, encounters: enc.state, beliefs: enc.beliefs };
+        if (enc.arrived) {
+          if (enc.arrived.effects.rescued.length) cons = { ...cons, dungeon: markRaidRescued(cons.dungeon, enc.arrived.effects.rescued, at) };
+          notices.push(`来袭已发生——${ENCOUNTER_INFO[enc.arrived.tier].label}：${enc.lines.join(" ")}`);
+        } else if (enc.announced) {
+          notices.push(enc.lines[0] || ENCOUNTER_INFO[enc.announced.tier].warning);
+        }
+        for (const ev of enc.events) events.push(ev);
+        // ④ 看守开销：先钱包主币与口粮同时够才扣；缺一轮警告，连续两轮缺供逃走。
+        const up = settleDungeonUpkeep({ consequences: cons, sheets: working, items: currentItems, economy: eco, actor, round: newRound, at });
+        cons = up.consequences;
+        if (up.changedSheets) { working = up.sheets; sheetsChanged = true; }
+        if (up.changedEconomy) { eco = up.economy; economyChanged = true; }
+        if (up.changedItems) { currentItems.splice(0, currentItems.length, ...up.items); itemChanged = true; }
+        for (const e of up.entries) if (e.outcome !== "escaped") notices.push(e.line);
+        for (const line of up.lines) notices.push(line);
+        for (const ev of up.events) events.push(ev);
+        return sheetsChanged ? { sheets: working } : {};
+      });
+      for (const ev of events) {
+        npcEvents = appendEvent(npcEvents, { line: ev.line, who: ev.who, knownBy: ev.who, kind: ev.kind, round: newRound, weight: "notable", seed });
+      }
+      const patch: Record<string, unknown> = { consequences: cons, npcEvents };
+      if (promiseChanged) patch.promises = promisesAfter;
+      if (economyChanged) patch.economy = eco;
+      return {
+        patch,
+        result: notices,
+        ...(itemChanged && stateId ? { stateWrites: [{ id: stateId, items: currentItems }] } : {}),
+      };
+    });
+    consequenceNotices = runtime.result || [];
+  } catch (e: unknown) {
+    console.warn("[game] 世界后果结算失败（不影响本轮）", e instanceof Error ? e.message : e);
+  }
+}
+if (consequenceNotices.length) {
+  consequences.world = [...consequences.world, ...consequenceNotices];
+  if (attemptReceipt) attemptReceipt.worldLines = consequences.world;
+}
+// v3.80.0：这一拍的戏外回执（判定档位、拍点、关系 Δ、物品/称号、时钟、时间）。
+// 只读本回合已经落定的结果；空回执不写。写回时重读最新 extensions 再合并，避免盖掉别的写者。
+let turnReceipt: ReturnType<typeof buildTurnReceipt> = null;
+try {
+  turnReceipt = buildTurnReceipt({
+    round: newRound,
+    beat: parsed.beat,
+    outcome: attempt.outcome,
+    outcomeLabel: attemptLabel(attempt.outcome),
+    outcomeNote: attempt.note,
+    outcomeHint: attemptHint(attempt.outcome),
+    outcomeNext: attemptNextStep(attempt.outcome),
+    relationUpdates,
+    itemDeltas: storedItemChanges,
+    titles: lootGate.titles,
+    clocks: pressureTicks,
+    timeLine: consequences.time,
+  });
+  if (turnReceipt) {
+    const extForReceipt = await prisma.gameSession.findUnique({
+      where: { id: session.id },
+      select: { extensions: true },
+    });
+    const mergedReceipts = mergeExtensions(extForReceipt?.extensions ?? rawExt, {
+      turnReceipts: {
+        ...((((extForReceipt?.extensions ?? rawExt) as Record<string, any>)?.turnReceipts as Record<string, unknown>) || {}),
+        [String(newRound)]: turnReceipt,
+      },
+    } as any);
+    await prisma.gameSession.update({
+      where: { id: session.id },
+      data: { extensions: mergedReceipts as any },
+    });
+  }
+} catch (e: unknown) {
+  turnReceipt = null;
+  console.warn("[game] 回执落库失败（不影响本轮）", e instanceof Error ? e.message : e);
+}
+
+// 9. 产出完整回合结果
+const doneAt = Date.now(); // W10：game_done 产出时刻（之后只做补账箱）
 yield {
   type: "game_done",
   maxWords: session.maxWords || DEFAULT_CHAPTER_WORDS,
@@ -4265,16 +4507,24 @@ narrative: parsed.narrative,
     })),
     // 称号与"发现"提示：让玩家看见被系统读出去的东西（章末可归档，不归档则消失）
     titles: lootGate.titles.map((t) => t.name),
-    relationChanges,
+  relationChanges,
+  relationUpdates,
+  relationBoardInjected: !!ctx.relationBoard,
     discoveries: [
       ...lootGate.keep
         .filter((c) => c.operation === "gain")
         .map((c) => ({ kind: "item" as const, text: lootNotice(c, "item") })),
       ...lootGate.titles.map((c) => ({ kind: "title" as const, text: lootNotice(c, "title") })),
-      ...relationChanges.map((c) => ({ kind: "relation" as const, text: describeChange(c) })),
+    ...relationChanges.map((c) => ({ kind: "relation" as const, text: describeChange(c) })),
+    // v3.77.0：正文里的相处被记回关系轴时，也像别的发现一样上屏；不报数字，不提回执
+    ...relationUpdates.map((u) => ({
+      kind: "relation" as const,
+      text: `${u.name}：${deltaWords(u.changed).join("、") || "心里动了一下"}${u.note ? `——${u.note}` : ""}`,
+    })),
       // 叙事系统协同产出：伏笔种下/回收、世界卡登记、里程碑、跨阶段。
       // 与物品/称号/关系一样逐条上屏，不同颜色、错开出现、不用点确定。
       ...narrativeDiscoveries.map((d) => ({ kind: d.kind, text: d.text })),
+      ...consequenceNotices.map((text) => ({ kind: "relation" as const, text })),
     ],
     plotProgress: finalProgress,
     wordCount,
@@ -4297,6 +4547,8 @@ narrative: parsed.narrative,
     places: nextPlaces,
     /** 本轮新出生的孩子 id：前端只对新出生弹一次取名提醒。 */
     familyBirths: familyAdvancedBirthIds,
+    /** v3.80.0：本回合的戏外回执卡（可空） */
+    turnReceipt,
   };
 
   // W7：game_done 之后 —— 路由的 for-await 会再取一次值，从这里恢复执行，按 kind 分派处理补账箱。

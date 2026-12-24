@@ -114,7 +114,8 @@ describe("v3.47.0 · 衣不蔽体要看得见", () => {
   it("引擎主叙事：主角必在衣着段；脱光（worn 为空但 off 有记录）不会被筛掉；按性别取默认", () => {
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("attireOfSheetGendered");
-    expect(engine).toContain("new Set([who, ...(ctx.characters || []).map((c) => c.name)]");
+    expect(engine).toContain("resolvePresentNames({");
+    expect(engine).toContain("scenePlace:");
     expect(engine).toContain("Object.keys(a.worn).length > 0 || Object.keys(a.off || {}).length > 0");
     expect(engine).not.toContain("attire: attireOfSheet((attireSheets as Record<string, unknown>)[n])");
   });
@@ -228,6 +229,6 @@ describe("v3.47.0 · 操作完一次 LLM 结算（主角也有心声）", () => 
     expect(panel).toContain("at-settle-card");
     expect(panel).toContain("at-reaction-scene");
     expect(panel).toContain('{ id: "armor", label: "甲胄" }');
-    expect(panel).toContain("主角也有自己的性子与羞耻心");
+    expect(panel).toContain("at-will-");
   });
 });

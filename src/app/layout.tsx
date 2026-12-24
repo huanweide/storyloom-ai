@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./history-panel.css";
+import "./zm-desk.css";
 import { SystemStatusBanner } from "@/components/system-status-banner";
 import { NewBuildBanner } from "@/components/ui/new-build-banner";
 import { ToastProvider } from "@/components/ui/toast";

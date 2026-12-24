@@ -230,7 +230,9 @@ describe("v3.67.0 · 后端 LLM 瞬时反应（通用动词）", () => {
 describe("v3.67.0 · 接线（前后端 + 正文）", () => {
   it("通用动词路由：赠送走 LLM 反应并只在她收下后扣钱物；其它动词也回一句反应；掷骰在服务端", () => {
     const s = read("src/app/api/game/world/verbs/route.ts");
-    for (const k of ["buildPresentPrompt", "stockPresentReaction", "parseGiftReaction", "buildVerbReactionPrompt", "parseVerbReaction", "const roll = Math.random();", "if (accepted)", "completeText"]) expect(s).toContain(k);
+    // v3.80.0 并轨：掷骰改用主线同一颗 pickD100（d100 → resolveVerb 的 [0,1) 区间），不再自己 Math.random
+    for (const k of ["buildPresentPrompt", "stockPresentReaction", "parseGiftReaction", "buildVerbReactionPrompt", "parseVerbReaction", "const d100 = pickD100();", "const roll = (d100 - 1 + 0.5) / 100;", "if (accepted)", "completeText"]) expect(s).toContain(k);
+    expect(s).not.toContain("const roll = Math.random();");
     expect(s).not.toContain("body?.roll");
     expect(s).not.toContain("body.roll");
     // 递给主叙事的 intent 就是玩家在正文页看到的那句行动，不能夹带提示词口吻

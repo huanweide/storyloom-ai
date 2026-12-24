@@ -18,9 +18,13 @@ import { InteractionTalk } from "./InteractionTalk";
 // v3.43.0：详细互动（角色卡升级版）——双修 / 结缘 / 论道提升 / 索要 / 洞房大婚，结算式渲染
 import { DetailedInteraction } from "./DetailedInteraction";
 import { AttirePanel } from "./AttirePanel";
+import { AttireStatusBar } from "./AttireStatusBar";
 import { MoneyPanel } from "./MoneyPanel";
 import { MarketVerbPanel } from "./MarketVerbPanel";
+import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { BODY_MODELS, type BodyGender, type BodySide } from "./body-model-data";
+// v3.80.0：身体部位选择界面换上 3D 假人（粉偶 / 男偶，瓷台 + 纯悬浮就近拾取，不显示红点）；WebGL 不可用自动退回旧肌肉图。
+import { BodyMannequin3D } from "./BodyMannequin3D";
 import {
   BODY_PINS,
   quickZoneKeys,
@@ -129,6 +133,8 @@ export function InteractionHub({
   const [known, setKnown] = useState<string[]>([]);
   const [friends, setFriends] = useState<string[]>([]);
   const [sheets, setSheets] = useState<Record<string, SheetLite>>({});
+  // v3.85.0：右侧「此刻状态」实时刷新——听世界账本广播，重读人物卡里的同一份 attire。
+  const [statusRev, setStatusRev] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadErr, setLoadErr] = useState("");
   const [activeName, setActiveName] = useState<string | null>(null);
@@ -160,6 +166,10 @@ export function InteractionHub({
   const [editorErr, setEditorErr] = useState("");
   const [quickTexts, setQuickTexts] = useState<string[]>([]);
   const [sent, setSent] = useState("");
+  // v3.80.0：互动假人视图。默认 3D 人台；加载失败/无 WebGL 自动切回平面肌肉图，也可手动切回。
+  const [body3d, setBody3d] = useState(true);
+  const [body3dFailed, setBody3dFailed] = useState(false);
+  const useMannequin3d = body3d && !body3dFailed;
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   // ── 载入：社交名录（me / present / friends / known）+ 角色卡（性别等） ──
@@ -204,6 +214,36 @@ export function InteractionHub({
       alive = false;
     };
   }, [open, sessionId, sagaId]);
+
+  // v3.85.0：抽屉里妆阁/全身动作改完账，或切回标签页时，只重读人物卡（不闪整页 loading）；
+  // 右侧状态栏与后续动作读到的都是服务端最新 attire，不在本地猜。
+  useEffect(() => {
+    if (!open) return;
+    const bump = (d?: { source?: string }) => {
+      if (d?.source && !["attire", "interact", "person", "focus", "visible"].includes(d.source)) return;
+      setStatusRev((v) => v + 1);
+    };
+    return onLedgerChanged(bump);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !sagaId) return;
+    let alive = true;
+    const ac = new AbortController();
+    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, { cache: "no-store", signal: ac.signal })
+      .then((r) => r.json())
+      .then((cr) => {
+        if (!alive) return;
+        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
+          setSheets((prev) => ({ ...prev, ...(cr.sheets as Record<string, SheetLite>) }));
+        }
+      })
+      .catch(() => { /* 刷新失败保留上一份，下一次动作再读 */ });
+    return () => {
+      alive = false;
+      ac.abort();
+    };
+  }, [open, sagaId, statusRev]);
 
   useEffect(() => {
     if (open) setActiveName(initialWith || null);
@@ -664,8 +704,41 @@ export function InteractionHub({
                         <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
                         <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
                       </div>
+                      <div className="bm-seg bm-seg-view" role="group" aria-label="假人视图">
+                        <button
+                          type="button"
+                          aria-pressed={useMannequin3d}
+                          className={useMannequin3d ? "is-on" : ""}
+                          onClick={() => { setBody3dFailed(false); setBody3d(true); }}
+                        >3D</button>
+                        <button
+                          type="button"
+                          aria-pressed={!useMannequin3d}
+                          className={!useMannequin3d ? "is-on" : ""}
+                          onClick={() => setBody3d(false)}
+                        >平面</button>
+                      </div>
                     </div>
-                    <div className={`bm-stage${pickMode ? " is-picking" : ""}`}>
+                    <div
+                      className={`bm-stage${pickMode ? " is-picking" : ""}${useMannequin3d ? " is-3d" : ""}`}
+                      data-figure-3d={useMannequin3d ? "1" : "0"}
+                      data-figure-fallback={body3dFailed ? "1" : "0"}
+                    >
+                      {useMannequin3d && (
+                        <BodyMannequin3D
+                          gender={gender}
+                          side={side}
+                          pins={pins}
+                          viewBox={model.viewBox}
+                          selectedKey={selectedKey}
+                          customMarkers={customOnView}
+                          customId={customId}
+                          draftPos={draftPos}
+                          onPickKey={pickZone}
+                          onPickCustom={(id) => { setCustomId(id); setZone(null); }}
+                          onFail={() => setBody3dFailed(true)}
+                        />
+                      )}
                       <svg
                         ref={svgRef}
                         viewBox={model.viewBox}
@@ -674,56 +747,68 @@ export function InteractionHub({
                         aria-label={`${gender === "female" ? "女性" : "男性"}人体模特（${side === "front" ? "正面" : "背面"}）`}
                         onClick={onSvgClick}
                       >
-                        {model.parts.map((part) =>
-                          part.paths.map((d, i) => (
-                            <path
-                              key={`${part.slug}-${i}`}
-                              d={d}
-                              data-slug={part.slug}
-                              className={`bm-part${selectedKey === zoneKeyForSlug(part.slug) ? " is-on" : ""}`}
-                            />
-                          )),
+                        {useMannequin3d ? (
+                          // 3D 模式：svg 只做自定义落点的透明拾取层（点它时由 onSvgClick 换算回旧 viewBox 坐标）。
+                          <rect x="-2000" y="-2000" width="6000" height="6000" fill="transparent" />
+                        ) : (
+                          <>
+                            {model.parts.map((part) =>
+                              part.paths.map((d, i) => (
+                                <path
+                                  key={`${part.slug}-${i}`}
+                                  d={d}
+                                  data-slug={part.slug}
+                                  className={`bm-part${selectedKey === zoneKeyForSlug(part.slug) ? " is-on" : ""}`}
+                                />
+                              )),
+                            )}
+                            {pins.map((pin) => (
+                              <g
+                                key={pin.key}
+                                className={`bm-pin${selectedKey === pin.key ? " is-on" : ""}`}
+                                role="button"
+                                aria-label={`模特 ${pin.label}`}
+                                onClick={(ev) => {
+                                  if (pickMode) return;
+                                  ev.stopPropagation();
+                                  pickZone(pin.key);
+                                }}
+                              >
+                                <circle cx={pin.x} cy={pin.y} r={26} />
+                                <title>{pin.label}</title>
+                              </g>
+                            ))}
+                            {customOnView.map((z) => (
+                              <g
+                                key={z.id}
+                                className={`bm-pin bm-pin-custom${customId === z.id ? " is-on" : ""}`}
+                                role="button"
+                                aria-label={`自定义 ${z.name}`}
+                                onClick={(ev) => {
+                                  if (pickMode) return;
+                                  ev.stopPropagation();
+                                  setCustomId(z.id);
+                                  setZone(null);
+                                }}
+                              >
+                                <circle cx={z.x} cy={z.y} r={24} />
+                                <title>{z.name}</title>
+                              </g>
+                            ))}
+                            {pickMode && draftPos && <circle cx={draftPos.x} cy={draftPos.y} r={22} className="bm-pick-preview" />}
+                          </>
                         )}
-                        {pins.map((pin) => (
-                          <g
-                            key={pin.key}
-                            className={`bm-pin${selectedKey === pin.key ? " is-on" : ""}`}
-                            role="button"
-                            aria-label={`模特 ${pin.label}`}
-                            onClick={(ev) => {
-                              if (pickMode) return;
-                              ev.stopPropagation();
-                              pickZone(pin.key);
-                            }}
-                          >
-                            <circle cx={pin.x} cy={pin.y} r={26} />
-                            <title>{pin.label}</title>
-                          </g>
-                        ))}
-                        {customOnView.map((z) => (
-                          <g
-                            key={z.id}
-                            className={`bm-pin bm-pin-custom${customId === z.id ? " is-on" : ""}`}
-                            role="button"
-                            aria-label={`自定义 ${z.name}`}
-                            onClick={(ev) => {
-                              if (pickMode) return;
-                              ev.stopPropagation();
-                              setCustomId(z.id);
-                              setZone(null);
-                            }}
-                          >
-                            <circle cx={z.x} cy={z.y} r={24} />
-                            <title>{z.name}</title>
-                          </g>
-                        ))}
-                        {pickMode && draftPos && <circle cx={draftPos.x} cy={draftPos.y} r={22} className="bm-pick-preview" />}
                       </svg>
                     </div>
-                    <div className="bm-cap">{pickMode ? "现在点模特身上的任意一处…" : isSelf ? "点自己身上的任意位置" : `点${activeName}身上的任意位置`}</div>
+                    <div className="bm-cap">{pickMode ? `现在点${useMannequin3d ? "3D 假人" : "模特"}身上的任意一处…` : isSelf ? "点自己身上的任意位置" : `点${activeName}身上的任意位置`}</div>
                   </div>
 
                   <div className="ih-quick">
+                    <AttireStatusBar
+                      attire={sheets[activeName]?.attire}
+                      className="asb-ih"
+                      emptyText={isSelf ? "你身上没有束缚、体内物、痕迹与伤势。" : `${activeName}身上没有束缚、体内物、痕迹与伤势。`}
+                    />
                     <div className="bm-label">快 捷 部 位</div>
                     <div className="bm-row">
                       {quickKeys.map((k) => (
@@ -744,14 +829,14 @@ export function InteractionHub({
                         <HubAvatar name={activeName} sagaId={sagaId} size={112} />
                         <div className="ih-quick-ava-meta">
                           <span className="ih-quick-ava-name">{activeName}</span>
-                          <span className="ih-quick-ava-cap">{isSelf ? "你自己此刻的模样 · 点身上的光点或部位名" : "此刻的模样 · 点身上的光点或部位名下手"}</span>
+              <span className="ih-quick-ava-cap">{isSelf ? "你自己此刻的模样 · 点身上的任意部位或部位名" : "此刻的模样 · 点身上的任意部位或部位名下手"}</span>
                         </div>
                       </div>
                     )}
                     <div className="ih-tip">
                       {gender === "male"
                         ? "他是男角色：没有「小穴」这个概念——碰那里按「屁眼」来写；提示词里写成「小穴」的也会自动改指后庭。"
-                        : "她是女角色：小穴、屁眼都在——点身上的光点或上面的部位名。"}
+                  : "她是女角色：小穴、屁眼都在——点身上的部位或上面的部位名。"}
                     </div>
                     {customForGender.length > 0 && (
                       <>
@@ -792,7 +877,7 @@ export function InteractionHub({
                     </div>
                   </div>
                 ) : (
-                  <p className="ih-note">点模特身上任意一块、一个光点，或点上面的部位名——先选个落点；也可以直接在下面写一句。</p>
+            <p className="ih-note">点模特身上任意一处，或点上面的部位名——先选个落点；也可以直接在下面写一句。</p>
                 )}
 
                 {/* 自定义部位编辑器 */}
@@ -919,7 +1004,8 @@ export function InteractionHub({
             targetName={activeName}
             gender={gender || "female"}
             isSelf={isSelf}
-            onClose={() => setAttireOpen(false)}
+            onAct={onAct}
+            onClose={() => { setAttireOpen(false); setStatusRev((v) => v + 1); }}
           />
         )}
         {moneyOpen && sessionId && (

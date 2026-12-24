@@ -17,6 +17,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { arbitrateRoll, computeAdjustments, judgeRoll, pickD100, type RollStats } from "@/core/game/roll-arbiter";
 import { sheetBrief } from "@/core/game/background-leverage";
+import { attireAdjustments, attireTagsOf } from "@/core/game/attire-tags";
+import { attireOfSheetGendered } from "@/core/game/attire";
+import { toSnapshot } from "@/core/game/scene";
+import { verifyIntent } from "@/core/game/jev";
+import { loadScene } from "@/lib/game-scene";
 
 /** 难度档 → 重骰上限（easy=Infinity 序列化用 -1 表示） */
 function rerollMaxOf(difficulty: string, custom: number | null): number {
@@ -30,7 +35,7 @@ const NO_ROLL_TYPES = new Set(["option", "observe", "rest", "pass"]);
 
 export async function POST(req: Request) {
   try {
-    const { sagaId, sessionId, actionType, actionText, target, isReroll, forcedD100 } = await req.json();
+    const { sagaId, sessionId, actionType, actionText, target, targetItem, isReroll, forcedD100 } = await req.json();
     if (!sagaId) return NextResponse.json({ error: "缺少 sagaId" }, { status: 400 });
     if (NO_ROLL_TYPES.has(actionType || "")) {
       return NextResponse.json({ ok: true, skipped: true, reason: "日常推进不检定" });
@@ -174,10 +179,44 @@ export async function POST(req: Request) {
 
     // 检定官裁定（重复行动的 fingerprint 用原始行动文本）
     const actionKey = `${actionType || "custom"}|${(actionText || "").slice(0, 40)}|${targetName}`;
-    const adjustments = computeAdjustments(
-      { ...stats, rerollsLeft: undefined } as any,
-      actionKey,
-    );
+    // v3.80.0 跑团桌面：先判可行再掷骰。做不到的事（对不在场的人动手、递出没有的东西）不摆骰子，
+    // 直接把「为什么做不到」与可点的替代做法交回前端；预检出错时按老路交给行动路由把关。
+    if (sessionId && !isReroll) {
+      try {
+        const loadedScene = await loadScene(sessionId);
+        // 与行动路由同一把关：只有处境是权威快照时才拦（宁可放过，不误拦）
+        const authoritative = loadedScene.scene.basis !== "none" || loadedScene.scene.items.length > 0;
+        if (authoritative) {
+          const pre = verifyIntent(
+            { actionType: actionType || "custom", actionText: actionText || "", target, targetItem },
+            toSnapshot(loadedScene.scene),
+            { mode: loadedScene.mode, knownPlaces: loadedScene.knownPlaces },
+          );
+          if (!pre.ok) {
+            return NextResponse.json({
+              ok: true,
+              infeasible: true,
+              code: pre.code,
+              reason: pre.reason,
+              alternatives: pre.alternatives || [],
+            });
+          }
+        }
+      } catch {
+        /* 预检不可用时不拦：行动路由仍会做同一道校验 */
+      }
+    }
+
+    // v3.80.0：她身上的衣裳读成标签，标签折成检定修正——与跑团桌面上显示的是同一份结论。
+    const attireState = attireOfSheetGendered(targetSheet || meSheet);
+    const attireTags = attireTagsOf(attireState).tags;
+    const adjustments = [
+      ...computeAdjustments(
+        { ...stats, rerollsLeft: undefined } as any,
+        actionKey,
+      ),
+      ...attireAdjustments(attireTags),
+    ];
     const relationLevel = targetName
       ? Number((saga.relations as any)?.[targetName]?.level ?? 0)
       : 0;
@@ -234,6 +273,9 @@ export async function POST(req: Request) {
       stakes: verdict.stakes,
       rerollsLeft,
       rerollMax,
+      // v3.80.0：掷骰前短裁定要摊开给人看的修正明细（含衣装）
+      adjustments,
+      attireTags,
     });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "掷骰失败" }, { status: 500 });

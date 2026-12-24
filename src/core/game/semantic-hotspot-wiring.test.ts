@@ -134,7 +134,8 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(css).toContain(".dice-panel-in {");
     expect(css).toMatch(/\.dice-panel-in\s*\{[^}]*right:\s*74px/);
     expect(css).toMatch(/@media \(max-width: 900px\)[\s\S]*?\.dice-panel-in[\s\S]*?bottom:\s*8px/);
-    expect(page).toContain('data-dice-state={dice.rolling ? "rolling" : "result"}');
+    // v3.80：骰卡多了一个「掷骰前的裁定」态（pending），三态都要能在 DOM 上分辨
+    expect(page).toContain('data-dice-state={dice.pending ? "pending" : dice.rolling ? "rolling" : "result"}');
   });
 
   it("⑭ 语义检测名字常驻，不随 entities 清空；prompt 要求每轮列出场角色", () => {

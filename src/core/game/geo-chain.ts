@@ -72,11 +72,21 @@ export function parseGeoChain(raw: unknown): GeoChain {
   if (typeof raw === "string") {
     for (const line of raw.split(/\r?\n/)) push(parseLine(line));
   } else if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (Array.isArray(item)) {
-        push(item.map((s) => cleanName(s)).filter((s) => s.length >= 2));
-      } else if (typeof item === "string") {
-        for (const line of item.split(/\r?\n/)) push(parseLine(line));
+    // 兼容两种一维数组：
+    //   · 任一元素含分隔符或换行（如 ["东荒 › 天神州", "天临城"]）→ 每个元素是一行；
+    //   · 全部元素都是纯地名且长度 ≥ 2（如 sourceSnapshot.geoChain = ["九霄修仙界", "玄天神宫", "寝殿"]）→ 视为一条从外到内的链。
+    const allPlainStrings =
+      raw.length >= 2 &&
+      raw.every((x) => typeof x === "string" && !SEP.test(x) && !/[\r\n]/.test(x) && cleanName(x).length >= 2);
+    if (allPlainStrings) {
+      push(raw.map((x) => cleanName(x)).filter((s) => s.length >= 2));
+    } else {
+      for (const item of raw) {
+        if (Array.isArray(item)) {
+          push(item.map((s) => cleanName(s)).filter((s) => s.length >= 2));
+        } else if (typeof item === "string") {
+          for (const line of item.split(/\r?\n/)) push(parseLine(line));
+        }
       }
     }
   }

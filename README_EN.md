@@ -116,7 +116,7 @@ Export to TXT, Markdown, HTML, EPUB, or DOCX — all packaged locally.
 - You don't want to run anything locally or touch `npm` — open the **[static UI preview](https://huanweide.github.io/storyloom-ai/)** to click through the home screen, novel workspace, first-person gamebook and WeChat-style chat (built-in sample data; no AI calls, no input saved), or browse the **[product site](https://huanweide.github.io/storyloom-ai/site/)** for real screenshots. For the full writing workflow and AI generation, download the desktop app or run it locally;
 - You only write one-off short copy, social posts, or similar throwaway text.
 
-**Current version: v3.70.0** · zero-config local SQLite · 17 built-in starter presets · 4962 tests · 5 themes · MIT licensed
+**Current version: v3.78.0** · zero-config local SQLite · 17 built-in starter presets · 4962 tests · 5 themes · MIT licensed
 
 ---
 

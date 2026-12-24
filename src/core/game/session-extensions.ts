@@ -16,6 +16,7 @@
  */
 
 import type { CausalitySeed, CausalityType, DeclaredFact, PlayerGoal } from "./types";
+import type { TurnReceipt } from "./turn-receipt";
 import type { FamilyLedger } from "./narrative/types";
 import { CAUSALITY_TYPES } from "./causality-ledger";
 import { isGameStyleEmpty, normalizeGameStyle } from "./style-channels";
@@ -59,6 +60,7 @@ import { normalizeEconomy, type EconomyState } from "./economy";
 import { normalizeMarketState, type MarketState } from "./market-ledger";
 import { normalizeVerbState, type VerbState } from "./verb-core";
 import { normalizeTaskState, type TaskState } from "./task-core";
+import { normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -84,6 +86,8 @@ export interface GameExtensions {
   declaredFacts: DeclaredFact[];
   /** 玩家自定义目标（无强制主线） */
   goals: PlayerGoal[];
+  /** v3.80.0 跑团桌面：每回合的戏外回执（按轮次字典，判定/关系 Δ/物品/时钟），零迁移、刷新可回装 */
+  turnReceipts?: Record<string, TurnReceipt>;
   /** 真实世界时钟（第几日 · 晨/午/暮/夜） */
   clock?: WorldClock;
   /** 地点账：此刻在哪、已知可去哪些、去过几次 */
@@ -271,6 +275,8 @@ export interface GameExtensions {
   verbs?: VerbState;
   /** 任务区（v3.67.0）：悬赏与短工——谈价中的草稿、手上待动身/进行中的事、已了结的活计 */
   tasks?: TaskState;
+  /** v3.82.0：不可逆后果层（越界累积 / 信念传播 / 地牢附属记录），跨章保留。 */
+  consequences?: ConsequenceState;
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
   promptOverrides?: PromptOverrides;
 }
@@ -437,6 +443,18 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (Object.prototype.hasOwnProperty.call(obj, "worldLog")) out.worldLog = normalizeWorldLog((obj as any).worldLog);
   if (Object.prototype.hasOwnProperty.call(obj, "worldMarks")) out.worldMarks = normalizeMarks((obj as any).worldMarks);
   if (Object.prototype.hasOwnProperty.call(obj, "attempts")) out.attempts = normalizeAttempts((obj as any).attempts);
+  // v3.80.0：回合回执字典（只收普通对象；留最近 200 轮）
+  if (Object.prototype.hasOwnProperty.call(obj, "turnReceipts")) {
+    const tr = (obj as any).turnReceipts;
+    if (tr && typeof tr === "object" && !Array.isArray(tr)) {
+      const receipts: Record<string, TurnReceipt> = {};
+      for (const k of Object.keys(tr).sort((a, b) => Number(b) - Number(a)).slice(0, 200)) {
+        const v = tr[k];
+        if (v && typeof v === "object") receipts[k] = v as TurnReceipt;
+      }
+      if (Object.keys(receipts).length) out.turnReceipts = receipts;
+    }
+  }
   if (Array.isArray((obj as any).intimacy)) {
     const recs = normalizeIntimacyRecords((obj as any).intimacy);
     if (recs.length) out.intimacy = recs;
@@ -547,6 +565,9 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if (obj.tasks && typeof obj.tasks === "object") {
     out.tasks = normalizeTaskState(obj.tasks);
+  }
+  if (obj.consequences && typeof obj.consequences === "object") {
+    out.consequences = normalizeConsequenceState(obj.consequences);
   }
   if (obj.promptOverrides && typeof obj.promptOverrides === "object") {
     const po = normalizePromptOverrides(obj.promptOverrides);
@@ -767,6 +788,14 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.worldLog) out.worldLog = normalizeWorldLog(ext.worldLog);
   if (ext.worldMarks) out.worldMarks = normalizeMarks(ext.worldMarks);
   if (ext.attempts) out.attempts = normalizeAttempts(ext.attempts);
+  if (ext.turnReceipts && typeof ext.turnReceipts === "object" && !Array.isArray(ext.turnReceipts)) {
+    const receipts: Record<string, TurnReceipt> = {};
+    for (const k of Object.keys(ext.turnReceipts).sort((a, b) => Number(b) - Number(a)).slice(0, 200)) {
+      const v = ext.turnReceipts[k];
+      if (v && typeof v === "object") receipts[k] = v as TurnReceipt;
+    }
+    if (Object.keys(receipts).length) out.turnReceipts = receipts;
+  }
   if (Array.isArray(ext.intimacy) && ext.intimacy.length) out.intimacy = normalizeIntimacyRecords(ext.intimacy);
   if (ext.worldHistory) out.worldHistory = normalizeWorldHistory(ext.worldHistory);
   if (ext.worldEvents) out.worldEvents = normalizeWorldEvents(ext.worldEvents);
@@ -850,6 +879,9 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   }
   if (ext.tasks && typeof ext.tasks === "object") {
     out.tasks = normalizeTaskState(ext.tasks);
+  }
+  if (ext.consequences && typeof ext.consequences === "object") {
+    out.consequences = normalizeConsequenceState(ext.consequences);
   }
   if (ext.promptOverrides && typeof ext.promptOverrides === "object") {
     const po = normalizePromptOverrides(ext.promptOverrides);
@@ -964,6 +996,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.market ? { market: normalizeMarketState(ext.market) } : {}),
     ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
     ...(ext.tasks ? { tasks: normalizeTaskState(ext.tasks) } : {}),
+    ...(ext.consequences ? { consequences: normalizeConsequenceState(ext.consequences) } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
   };

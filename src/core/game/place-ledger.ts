@@ -85,6 +85,16 @@ export const BOOKISH_PLACE_NAME = /(地理|方志|志|图|考|略|录|谱|史|�
  * 只拦明确的“找/救/送/夺 + 人/物”结尾，避免误伤普通地名。
  */
 const ACTION_FRAGMENT_PLACE = /(?:找师|找师父|找师傅|找师尊|救师父|救母亲|找仇人|寻仇人|送丹药|夺筑基丹|取筑基丹)$/;
+/**
+ * 纯人物头衔不是地名（2026-12-24 实库抓到：「魔尊」进了 places.known 与 exploreMap）。
+ * 只拦完整的纯头衔词，不误伤「魔尊殿」「神君府」「长老院」等真地点。
+ */
+export const TITLE_ONLY_PLACE = /^(?:魔尊|神君|尊上|师尊|宗主|掌门|教主|妖王|鬼王|仙帝|魔帝|仙尊|帝君|皇帝|女帝|圣女|圣子|少主|盟主|帮主|大长老|太上长老|长老|护法|师兄|师姐|师弟|师妹|师父|师傅)$/;
+
+/** 剥离全角/半角括号里的备注提示词（如「前往藏经阁（先不去正殿）」→「前往藏经阁」） */
+export function stripPlaceHintParens(raw: string): string {
+  return String(raw ?? "").replace(/[（(][^（()）]*[）)]/g, "").trim();
+}
 
 /** 地名清洗：去掉「前往/来到/到了」这类动作词和标点，只留名字 */
 export function cleanPlaceName(raw: unknown, max = 24): string {
@@ -94,8 +104,8 @@ export function cleanPlaceName(raw: unknown, max = 24): string {
     .replace(/^[「」『』《》"'"'\s]+/gu, "")
     .trim()
     .slice(0, max);
-  // 书名不当地点：直接返回空，调用方会把空值丢掉
-  if (name && (BOOKISH_PLACE_NAME.test(name) || ACTION_FRAGMENT_PLACE.test(name))) return "";
+  // 书名/头衔/动作残片不当地点：直接返回空，调用方会把空值丢掉
+  if (name && (BOOKISH_PLACE_NAME.test(name) || ACTION_FRAGMENT_PLACE.test(name) || TITLE_ONLY_PLACE.test(name))) return "";
   return name;
 }
 
@@ -260,7 +270,8 @@ const PLANNED_TRAVEL = /(?:等(?:天黑|天亮|明日|明天|稍后|一会|一�
  *   ③ 不是否定句、且不是当前所在地。
  */
 export function detectTravelIntent(text: string, placeNames: unknown[], current = ""): string {
-  const raw = String(text ?? "");
+  // 先剥括号备注：避免「前往藏经阁（先不去正殿）」被括号里的否定/计划词误伤
+  const raw = stripPlaceHintParens(String(text ?? ""));
   if (!raw) return "";
   if (NEGATED_TRAVEL.test(raw)) return "";
   if (PLANNED_TRAVEL.test(raw)) return "";

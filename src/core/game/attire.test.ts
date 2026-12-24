@@ -109,7 +109,7 @@ describe("v3.45.0 P3 · 衣装与可见性", () => {
     expect(prompts).toContain("ctx.attireBoard");
     expect(read("src/core/game/types.ts")).toContain("attireBoard?: string;");
     const route = read("src/app/api/game/world/attire/route.ts");
-    for (const s of ["attireOfSheet", "wearItem", "setSlotState", "insertItem", "appendEvent", "mergeExtensions", "prisma.gameSaga.update"]) {
+    for (const s of ["attireOfSheet", "wearItem", "setSlotState", "insertItem", "appendEvent", "mergeExtensions", "stateWriter.updateSheets"]) {
       expect(route).toContain(s);
     }
   });

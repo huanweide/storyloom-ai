@@ -65,6 +65,8 @@ import {
   advanceChatMemory, normalizeChatMemory, renderChatMemoryForPrompt, type ChatMemoryItem,
 } from "@/core/game/world-chat-memory";
 import { biographyToPromptText } from "@/core/game/biography";
+import { normalizeConsequenceState, type ConsequenceState } from "@/core/game/consequence-state";
+import { recordPromiseBreach } from "@/core/game/contract-ledger";
 
 function stableSeed(s: string): number {
   let h = 0x811c9dc5;
@@ -287,6 +289,7 @@ export async function POST(req: NextRequest) {
       socialLog: NonNullable<GameExtensions["socialLog"]>;
       acquaintances: NonNullable<GameExtensions["acquaintances"]>;
       chatMemory: ChatMemoryItem[];
+      consequences: ConsequenceState;
     }) => Partial<GameExtensions>
   ) => {
     const fresh = await prisma.gameSession.findUnique({
@@ -306,6 +309,7 @@ export async function POST(req: NextRequest) {
           socialLog: latest.socialLog || [],
           acquaintances: latest.acquaintances || [],
           chatMemory: normalizeChatMemory(latest.chatMemory),
+          consequences: normalizeConsequenceState((latest as any).consequences),
         })
       : {};
     const next = mergeExtensions(raw, { threads: list, ...patch });
@@ -682,6 +686,8 @@ export async function POST(req: NextRequest) {
           let chatMemos = latest.chatMemos;
           let offers = expireOffers(latest.offers, round);
           let itemRumors = latest.itemRumors;
+          let consequences = latest.consequences;
+          const brokenBeforeChat = new Set(promises.filter((p) => p.status === "broken").map((p) => p.id));
 
           // ① 尾巴增量落地：白名单 + 假分量丢弃（身份/修为/生死/物品都不走这条路）
           for (const d of deltas) {
@@ -756,6 +762,14 @@ export async function POST(req: NextRequest) {
             seed,
           });
           promises = checked.promises;
+          // v3.83.0：闲聊里被核验为失信的玩家约定，同样入契约账并只先让当事人知道；重复核验不重复计数。
+          for (const p of promises.filter((x) => x.status === "broken" && !brokenBeforeChat.has(x.id) && x.by === me)) {
+            const breach = recordPromiseBreach(consequences, { actor: me, promise: p, sheets, round, at: new Date().toISOString() });
+            if (breach.added) {
+              consequences = breach.consequences;
+              notes.push(`你应下的「${p.what}」没有做到，已被记下一笔契约违约。${p.to}知道了这件事。`);
+            }
+          }
           for (const f of checked.fresh) {
             events = appendEvent(events, { ...f, seed });
             notes.push(f.line);
@@ -801,7 +815,7 @@ export async function POST(req: NextRequest) {
           heardAfter = heard;
           offersAfter = offers;
           return {
-            npcEvents: events, moods, promises, heard, chatMemos, offers, itemRumors,
+            npcEvents: events, moods, promises, heard, chatMemos, offers, itemRumors, consequences,
             acquaintances: acqNext, chatMemory: memStep.memory,
           };
         });

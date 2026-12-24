@@ -278,7 +278,7 @@ describe("v3.49.1 · 引擎 / 提示词 / 界面接线", () => {
     }
     const attire = read("components/game/saga/AttirePanel.tsx");
     expect(attire).toContain("EXPLICIT_LEVELS");
-    expect(attire).toContain("外化露骨度");
+    expect(attire).toContain("外化描述露骨度");
     expect(attire).toContain("level: levelRef.current");
     expect(attire).toContain("&level=${levelRef.current}");
     const eco = read("app/api/game/world/economy/route.ts");

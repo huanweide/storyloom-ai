@@ -1,25 +1,22 @@
 "use client";
 
 /**
- * 地图 · 独立页（2026-12-02）——地图的外接前端入口。
- *
- * 用户令：「把地图也放出来，外接也有一个前端入口」。过去全屏地图只能从
- * 游戏页 → 行囊抽屉 → 地图页签 → 展开地图，四跳才到；现在一个 URL 直接到：
+ * 地图 · 独立页（方案 A 重构 · 2026-12-24）——外接 URL 入口。
  *
  *   /gamesaga/[sagaId]/map            → 自动落到最近玩的那一局（与游戏页同一套挑法）
  *   /gamesaga/[sagaId]/map?session=x  → 直接看指定局
  *
- * v3.40.0：地图上的「前往」不再把目的地填回游戏页输入框（以前还常被草稿恢复冲掉），
- * 而是**就在这里直接推演**：POST /api/game/action（actionType:"custom"，
- * actionText:"前往某处（提示词）"），等正文这一回合写完再整页回到故事页看结果。
- * 推演仍走同一套回合机器（服务端 /api/game/action），地图页只是多了一个出发口。
- * 等推演时盖一层「正在推演」的回执（.em-going），失败 / 被拦下会显示原因并可再试一次。
+ * 相比旧版的三项关键修复：
+ *   1. 与游戏页弹层共用同一个 SagaMapFull（单数据源嵌套树，首屏 0 LLM，秒开）；
+ *   2. 「前往」显式携带 travelTo: name（不再只发 actionText 靠正则猜）；
+ *   3. 真正按行解析 SSE 流：遇到 {type:"error"} 或未收到 game_done 时，
+ *      留在遮罩上显示真实错误并允许重试，绝不再假装「走完了」整页跳回。
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ExploreMap } from "@/components/game/saga/ExploreMap";
+import { SagaMapFull } from "@/components/game/saga/SagaMapFull";
 
 interface ChapterLite {
   index: number;
@@ -36,11 +33,16 @@ export default function SagaMapPage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "empty">("loading");
   const [sagaTitle, setSagaTitle] = useState("");
-  const [going, setGoing] = useState<{ name: string; hint?: string; text: string; stage: string; error?: string } | null>(null);
+  const [going, setGoing] = useState<{
+    name: string;
+    hint?: string;
+    text: string;
+    stage: string;
+    error?: string;
+  } | null>(null);
   const goingRef = useRef(false);
 
   useEffect(() => {
-    // URL 里带了局就直接用（从游戏页顶栏「地图」进来都带着）
     const sp = new URLSearchParams(window.location.search);
     const direct = (sp.get("session") || "").trim();
     if (direct) {
@@ -48,7 +50,6 @@ export default function SagaMapPage() {
       setState("ready");
       return;
     }
-    // 没带就自己挑：最近更新、还活着（未归档）的那一局——与游戏页「接着玩」同一套偏好
     let dead = false;
     (async () => {
       try {
@@ -58,17 +59,19 @@ export default function SagaMapPage() {
         const saga = d?.saga || d;
         setSagaTitle(String(saga?.title || ""));
         const chapters: ChapterLite[] = Array.isArray(saga?.chapters) ? saga.chapters : [];
-        // 详情接口把最近一局拍平成 sessionId/sessionStatus/...，不再返回 sessions 数组；
-        // 这里兼容新旧两种结构，否则无 ?session= 的地图入口永远误判“没开过局”。
         const rows = chapters.flatMap((c) => {
           const list = Array.isArray(c.sessions) ? c.sessions : [];
           if (list.length) return list.map((s) => ({ ...s, chapterStatus: c.status }));
-          return c.sessionId ? [{
-            id: c.sessionId,
-            status: c.sessionStatus || "active",
-            updatedAt: c.sessionUpdatedAt || "",
-            chapterStatus: c.status,
-          }] : [];
+          return c.sessionId
+            ? [
+                {
+                  id: c.sessionId,
+                  status: c.sessionStatus || "active",
+                  updatedAt: c.sessionUpdatedAt || "",
+                  chapterStatus: c.status,
+                },
+              ]
+            : [];
         });
         const live = rows.filter((s) => s.chapterStatus !== "archived" && s.status !== "archived");
         const pick =
@@ -122,66 +125,158 @@ export default function SagaMapPage() {
     if (!sessionId || goingRef.current) return;
     const text = `前往${name}${hint ? `（${hint}）` : ""}`;
     goingRef.current = true;
-    setGoing({ name, hint, text, stage: "正在推演这一程——正文生成中…（不必回输入框，等一会儿就好）" });
+    setGoing({ name, hint, text, stage: "正在推演这一程——正文生成中…" });
     try {
       const res = await fetch("/api/game/action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, actionType: "custom", actionText: text }),
+        body: JSON.stringify({
+          sessionId,
+          actionType: "custom",
+          actionText: text,
+          travelTo: name,
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         goingRef.current = false;
         setGoing({
-          name, hint, text,
+          name,
+          hint,
+          text,
           stage: "这一步没能走成",
           error: String((err as any)?.reason || (err as any)?.error || `请求失败（${res.status}）`).slice(0, 300),
         });
         return;
       }
+
+      // 完整解析 SSE 流：绝不吞 error 事件
+      let sseError = "";
+      let gotDone = false;
+      let streamedChars = 0;
+      const handleLine = (line: string) => {
+        if (!line.startsWith("data: ")) return;
+        let ev: any = null;
+        try {
+          ev = JSON.parse(line.slice(6));
+        } catch {
+          return;
+        }
+        if (ev?.type === "token") {
+          streamedChars += String(ev.content || "").length;
+          setGoing((g) =>
+            g && !g.error ? { ...g, stage: `正在书写这一程…（已生成 ${streamedChars} 字）` } : g
+          );
+        } else if (ev?.type === "game_done" || ev?.type === "start_done") {
+          gotDone = true;
+        } else if (ev?.type === "error") {
+          sseError = String(ev.content || ev.error || "推演过程发生错误").slice(0, 300);
+        }
+      };
+
       if (res.body) {
         const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
         for (;;) {
-          const { done } = await reader.read();
+          const { done, value } = await reader.read();
           if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+          for (const line of lines) handleLine(line);
         }
+        if (buffer.trim()) handleLine(buffer.trim());
       } else {
-        await res.text();
+        const raw = await res.text();
+        for (const line of raw.split("\n")) handleLine(line);
       }
+
+      if (sseError || !gotDone) {
+        goingRef.current = false;
+        setGoing({
+          name,
+          hint,
+          text,
+          stage: "这一步没能走成",
+          error: sseError || "服务端提前结束了响应，未收到完成回执",
+        });
+        return;
+      }
+
       setGoing((g) => (g ? { ...g, stage: "这一程走完了——正在回到故事看正文…" } : g));
-      window.location.href = backHref;
+      router.push(backHref);
+      router.refresh();
     } catch (e: any) {
       goingRef.current = false;
-      setGoing({ name, hint, text, stage: "网络断了，这一步没走成", error: String(e?.message || e).slice(0, 200) });
+      setGoing({
+        name,
+        hint,
+        text,
+        stage: "网络断了，这一步没走成",
+        error: String(e?.message || e).slice(0, 200),
+      });
     }
   };
 
   return (
     <>
-      <ExploreMap
+      <SagaMapFull
         open
-        autoHierarchy
         onClose={() => router.push(backHref)}
         sessionId={sessionId}
         sagaId={sagaId}
-        onGoto={(name, hint) => { void goDirectly(name, hint); }}
+        currentPlace=""
+        round={0}
+        closeOnGoto={false}
+        gotoBusy={!!going && !going.error}
+        onGoto={(name, hint) => {
+          void goDirectly(name, hint);
+        }}
       />
       {going && (
         <div className="em-going" role="dialog" aria-label="地图前往 · 正在推演" data-going="1">
           <div className="em-going-card">
             <p className="em-going-t">前 往 · 推 演</p>
             <p className="em-going-act">{going.text}</p>
-            <p className="em-going-stage" role="status" aria-live="polite">{going.stage}</p>
+            <p className="em-going-stage" role="status" aria-live="polite">
+              {going.stage}
+            </p>
             {going.error ? (
               <>
-                <p className="em-going-err" role="alert">{going.error}</p>
+                <p className="em-going-err" role="alert">
+                  {going.error}
+                </p>
                 <div className="em-going-row">
-                  <button type="button" className="em-going-btn" onClick={() => { const { name, hint } = going; setGoing(null); goingRef.current = false; void goDirectly(name, hint); }}>再试一次</button>
-                  <Link className="em-going-link" href={backHref}>先回故事</Link>
+                  <button
+                    type="button"
+                    className="em-going-btn"
+                    onClick={() => {
+                      const { name, hint } = going;
+                      setGoing(null);
+                      goingRef.current = false;
+                      void goDirectly(name, hint);
+                    }}
+                  >
+                    再试一次
+                  </button>
+                  <button
+                    type="button"
+                    className="em-going-link"
+                    onClick={() => {
+                      setGoing(null);
+                      goingRef.current = false;
+                    }}
+                  >
+                    留在地图
+                  </button>
+                  <Link className="em-going-link" href={backHref}>
+                    回故事
+                  </Link>
                 </div>
               </>
             ) : (
-              <p className="em-going-sub">不用再回输入框补字——写完了会带你回到故事，直接看这一程的正文与回执。</p>
+              <p className="em-going-sub">写完后会自动带你回到故事页，直接看这一程的正文与回执。</p>
             )}
           </div>
         </div>

@@ -146,7 +146,10 @@ describe("v3.66.0 · 左转：收回上帝之手，市道回到幕后", () => {
 
   it("掷骰归服务端：verbs 路由无视请求里的 roll", () => {
     const s = read("src/app/api/game/world/verbs/route.ts");
-    expect(s).toContain("const roll = Math.random();");
+    // v3.80.0 并轨：场上动词与主线事件检定共用 pickD100 这一颗百面骰（不再另起 Math.random 算运气）
+    expect(s).toContain("const d100 = pickD100();");
+    expect(s).toContain("const roll = (d100 - 1 + 0.5) / 100;");
+    expect(s).not.toContain("const roll = Math.random();");
     expect(s).not.toContain("body?.roll");
     expect(s).not.toContain("body.roll");
   });

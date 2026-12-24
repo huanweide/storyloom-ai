@@ -17,6 +17,19 @@ import { Icon, type IconName } from "@/components/ui/icons";
 import { CharacterSheetPanel } from "@/components/game/saga/CharacterSheetPanel";
 import { GameAssistantPanel } from "@/components/game/saga/GameAssistantPanel";
 import { FreedomSection } from "@/components/game/saga/FreedomSection";
+import { TurnReceiptCard } from "@/components/game/saga/TurnReceiptCard";
+import { RollPendingView } from "@/components/game/saga/RollPendingView";
+import {
+  DeskTabs,
+  DeskNpcCard,
+  DeskAttirePanel,
+  DeskRecordsPanel,
+  type DeskTab,
+  type RollLogEntry,
+} from "@/components/game/saga/DeskPanels";
+import { pendingFromRollResponse, rollResultOf, type RollPending } from "@/core/game/roll-view";
+import type { TurnReceipt } from "@/core/game/turn-receipt";
+import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
@@ -51,6 +64,7 @@ import { parseDiscovery, staggerDelays, type DiscoveryKind } from "@/core/game/d
 import { NameGlyph, Figure } from "@/components/game/NameGlyph";
 import { checkActionInput, shouldSendOnKey } from "@/core/game/action-input";
 import { SagaMapPanel } from "@/components/game/saga/SagaMapPanel";
+import { SagaMapFull, type GotoMeta } from "@/components/game/saga/SagaMapFull";
 import { ChapterRecapCard, type ChapterRecapData } from "@/components/game/saga/ChapterRecapCard";
 import { ImportWizard } from "@/components/editor/ImportWizard";
 import { ChapterExportCompare } from "@/components/game/saga/ChapterExportCompare";
@@ -202,6 +216,8 @@ interface TurnRec {
    * （城南漕帮换了当家人）。即时演算如果只写进侧栏面板，玩家感觉不到世界在动。
    */
   worldBeat?: string[];
+  /** v3.80.0：本回合的戏外回执（判定档位 / 关系 Δ / 物品 / 时钟），正文下折叠成卡 */
+  turnReceipt?: TurnReceipt | null;
 }
 /** 两段式骰子浮层状态 */
 interface DiceState {
@@ -214,6 +230,8 @@ interface DiceState {
   earlyD100?: number | null;
   /** 裁决官超时：点数已定、成败未定，给「重新裁决」出口，不让玩家对着空骰盅干等 */
   error?: string;
+  /** v3.80.0：掷骰前的短裁定（事件、成功率、依据、代价）；玩家确认后才揭骰，可改声明或取消 */
+  pending?: RollPending | null;
   result: {
     d100: number;
     label: string;
@@ -493,6 +511,11 @@ function SagaDetailInner() {
   const [showRollTrace, setShowRollTrace] = useState(false);
   // 两段式骰子浮层（悬浮动画 + 重骰 + 继续）
   const [dice, setDice] = useState<DiceState | null>(null);
+  /** v3.80.0 跑团桌面：右栏页签（此身 / 人物 / 衣装 / 记录）、人物页焦点与最近掷骰记录 */
+  const [deskTab, setDeskTab] = useState<DeskTab>("body");
+  const [focusNpc, setFocusNpc] = useState<string | null>(null);
+  const pendingRollRef = useRef<RollPending | null>(null);
+  const [rollLog, setRollLog] = useState<RollLogEntry[]>([]);
   /** 声音关闭提示：一次会话只提一次 */
   const mutedHintRef = useRef(false);
   /** 3000 字自动收尾：记已收尾过的章节 id，同一章只触发一次 */
@@ -655,7 +678,7 @@ function SagaDetailInner() {
     setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setMarketOpen(false);
     setTasksOpen(true);
   };
-  const closeTaskDesk = () => { setTasksOpen(false); setTaskFocus(null); };
+  const closeTaskDesk = () => { setTasksOpen(false); setTaskFocus(null); notifyLedgerChanged("task"); };
   /** 出生提醒：只提示，不自动跳章、不自动推进时间；刷新后仍可在家室账找到待起名孩子。 */
   const [newbornNotice, setNewbornNotice] = useState<FamilyChild[]>([]);
   /** 从抽屉的板块速览点进来时带的路由（点「地理」就直接落在那一栏） */
@@ -816,6 +839,7 @@ function SagaDetailInner() {
   /** 真实世界时钟 / 地点账：从后端权威摘要恢复，刷新后不靠轮次取模猜 */
   const [clock, setClock] = useState<WorldClock>({ day: 1, period: 0 });
   const [places, setPlaces] = useState<PlaceState>({ current: "", known: [], visits: {} });
+  const [mapOpen, setMapOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("toc");
   const [rightTab, setRightTab] = useState<"text" | "backpack" | "world" | "map">("text");
 
@@ -1311,7 +1335,7 @@ useEffect(() => {
         setEntities(done.newEntities || []);
         setItems(done.items ?? []);
         // 开场就把「我此刻在哪」落到书口：正文明写在哪儿，这里就该显示哪儿
-        if (done.places) setPlaces(normalizePlaces(done.places));
+        if (done.places) { setPlaces(normalizePlaces(done.places)); notifyLedgerChanged("place"); }
         if (Array.isArray(done.familyBirths) && done.familyBirths.length) {
           void fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/family`, { cache: "no-store" })
             .then((r) => r.ok ? r.json() : null)
@@ -1414,6 +1438,16 @@ useEffect(() => {
    * 所以这里三件事：组合态里绝不算发送（判断在 shouldSendOnKey）、
    * 只剩标点就不发且**内容留在框里**（不替玩家清空）、通过时原文照发（含括号）。
    */
+  /**
+   * v3.80.0 声明构造器：点「路」或右栏的声明模板，只把话填进行动框——玩家可以接着改，改完自己发。
+   * 若原文一字未改地提交，仍按原选项走（保留选项编号）；改过一个字，就按自由声明走。
+   */
+  const pendingOptionRef = useRef<{ index: number; text: string } | null>(null);
+  const fillIntoAction = (text: string, opt?: { index: number; text: string }) => {
+    setCustomInput(text);
+    pendingOptionRef.current = opt ?? null;
+    focusCustomAction();
+  };
   const submitCustom = () => {
     const v = checkActionInput(customInput);
     if (!v.ok) {
@@ -1421,8 +1455,11 @@ useEffect(() => {
       return;
     }
     const sent = v.text;
+    const po = pendingOptionRef.current;
+    const asOption = !!po && po.text === sent;
+    pendingOptionRef.current = null;
     setCustomInput("");
-    void act("custom", sent).then((accepted) => {
+    void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined).then((accepted) => {
       // 被战斗闸门/地点可达性拦下时恢复原话；若玩家已经写了新草稿，绝不覆盖。
       if (!accepted) setCustomInput((prev) => (prev.trim() ? prev : sent));
     });
@@ -1462,6 +1499,10 @@ useEffect(() => {
   useEffect(() => {
     actRef.current = act;
   });
+  const fillRef = useRef(fillIntoAction);
+  useEffect(() => {
+    fillRef.current = fillIntoAction;
+  });
   // 新选项出现 / 离开可操作状态：收回到「还没有高亮」。
   useEffect(() => {
     setOptionCursor(null);
@@ -1478,7 +1519,8 @@ useEffect(() => {
         if (!opt) return;
         e.preventDefault();
         setOptionCursor(null);
-        void actRef.current("option", `选择：${opt.text}`, opt.index);
+        // v3.80.0：键盘直达也先填进行动框（可改再发），不再一点就发
+        fillRef.current(opt.text, { index: opt.index, text: opt.text });
         return;
       }
       if (action.kind === "move") {
@@ -1536,6 +1578,7 @@ useEffect(() => {
           actionType: p.actionType,
           actionText: p.actionText,
           target: p.extra?.target,
+          targetItem: p.extra?.targetItem,
           isReroll,
           forcedD100: earlyD100Ref.current,
         }),
@@ -1550,6 +1593,23 @@ useEffect(() => {
         setDice(null);
         if (data.eventGist) toastInfo(`此事无需检定：${data.eventGist}`);
         await runAction(p.actionType, p.actionText, p.selectedOption, undefined, p.extra, true);
+        return;
+      }
+      if (data.infeasible) {
+        // v3.80.0：规则层预检「这件事此刻做不到」——不掷骰、不烧机会，把原因与替代做法还给玩家
+        pendingActionRef.current = null;
+        pendingRollRef.current = null;
+        setDice(null);
+        const alts = Array.isArray(data.alternatives) && data.alternatives.length ? `（可以试试：${data.alternatives.join("；")}）` : "";
+        toastInfo(`这件事此刻做不到：${data.reason || "处境不合"}${alts}`);
+        return;
+      }
+      const pending = pendingFromRollResponse(data);
+      if (pending) {
+        // v3.80.0 掷骰前先摊裁定卡：值不值得掷、几成把握、最坏要付什么。
+        // 骰点此刻已经定下（服务端同一拍 forcedD100）；玩家确认才揭骰，改声明或取消则作废。
+        pendingRollRef.current = pending;
+        setDice({ rolling: false, earlyD100: null, error: undefined, result: null, pending });
         return;
       }
       // 滚动动画至少走一小段再定格；玩家已经按停就不再补等动画，裁决一到立刻落定。
@@ -1602,15 +1662,79 @@ useEffect(() => {
     }
   };
 
+  /** v3.80.0：把一次已确认的裁定装配成骰卡用的结果；并记进桌上「记录」 */
+  const toDiceResult = (p: RollPending) => {
+    const r = rollResultOf(p);
+    return { ...r, rerollsLeft: r.rerollsLeft ?? 0, rerollMax: r.rerollMax ?? 0 };
+  };
+  const logRoll = (p: RollPending) => {
+    setRollLog((prev) => [
+      ...prev.slice(-19),
+      {
+        round: round + 1,
+        d100: p.d100,
+        label: p.label,
+        successRate: p.successRate,
+        ...(p.eventGist ? { eventGist: p.eventGist } : {}),
+      },
+    ]);
+  };
+
+  /**
+   * v3.80.0：确认掷骰——先走一小段滚动动画，再揭盅。
+   * 点数在 doRoll 那一拍就已定下（同一个 forcedD100 交给正文生成），这里只负责揭开，不重抽。
+   */
+  const confirmRoll = () => {
+    const pending = dice?.pending || pendingRollRef.current;
+    if (!pending) return;
+    pendingRollRef.current = pending;
+    gameAudio.rollStart();
+    setDice({ rolling: true, result: null, pending: null, earlyD100: null, error: undefined });
+    window.setTimeout(() => {
+      if (pendingRollRef.current !== pending) return; // 已被按停或取消
+      pendingRollRef.current = null;
+      gameAudio.rollReveal(pending.label || "");
+      logRoll(pending);
+      setDice({ rolling: false, earlyD100: null, error: undefined, pending: null, result: toDiceResult(pending) });
+    }, 820);
+  };
+
+  /** v3.80.0：掷骰前退回去——refill=true 把原话填回行动框改声明，false 则整件事取消 */
+  const abortPendingRoll = (refill: boolean) => {
+    const p = pendingActionRef.current;
+    pendingRollRef.current = null;
+    pendingActionRef.current = null;
+    setDice(null);
+    if (!refill || !p) return;
+    const text = p.actionType === "option" ? p.actionText.replace(/^选择：/, "") : p.actionText;
+    setCustomInput(text);
+    if (p.actionType === "option" && typeof p.selectedOption === "number") {
+      // 原文未改地再提交仍按原选项走；改过一个字就按自由声明走
+      pendingOptionRef.current = { index: p.selectedOption, text };
+    }
+    focusCustomAction();
+  };
+
   /** 按停骰子：停下动画、揭开已经掷好的点数；成败仍由裁决官核对 */
   const stopDice = () => {
-    if (!dice?.rolling || earlyD100Ref.current === null) return;
+    if (!dice?.rolling) return;
+    const pinned = pendingRollRef.current;
+    if (pinned) {
+      // 已确认的裁定滚动中按停 → 立即揭晓（点数早已定下，不重抽）
+      pendingRollRef.current = null;
+      gameAudio.rollReveal(pinned.label || "");
+      logRoll(pinned);
+      setDice({ rolling: false, earlyD100: null, error: undefined, pending: null, result: toDiceResult(pinned) });
+      return;
+    }
+    if (earlyD100Ref.current === null) return;
     stoppedRef.current = true;
     setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
   };
 
   /** 重新裁决：沿用已经落定的点数，不重掷，胜负不由按键时机决定 */
   const retryRoll = () => {
+    pendingRollRef.current = null;
     if (earlyD100Ref.current === null) return;
     setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
     void doRoll(false, true);
@@ -1618,7 +1742,8 @@ useEffect(() => {
 
   // ── 重骰：消耗次数重掷 ──
   const reroll = async () => {
-    setDice({ rolling: true, result: null });
+    pendingRollRef.current = null;
+    setDice({ rolling: true, result: null, pending: null });
     await doRoll(true);
   };
 
@@ -1627,6 +1752,7 @@ useEffect(() => {
     const p = pendingActionRef.current;
     const d = dice?.result;
     if (!p || !d) return;
+    pendingRollRef.current = null;
     pendingActionRef.current = null;
     setDice(null);
     await runAction(
@@ -1717,7 +1843,7 @@ useEffect(() => {
         setRound(newRound);
         // 后端权威状态：时钟与地点不靠前端推算，刷新/撤回都以后端为准
         if (done.clock) setClock(normalizeClock(done.clock));
-        if (done.places) setPlaces(normalizePlaces(done.places));
+        if (done.places) { setPlaces(normalizePlaces(done.places)); notifyLedgerChanged("place"); }
         const nextWords = totalWords + (done.wordCount || 0);
         setTotalWords((w) => w + (done.wordCount || 0));
         setActiveChapter((prev) => prev ? {
@@ -1792,6 +1918,7 @@ useEffect(() => {
           worldLines: done.worldLines,
           worldBeat: done.worldBeat,
           timeLine: done.timeLine,
+          turnReceipt: (done as any).turnReceipt ?? null,
         }]);
         // 生成完毕：这一轮的开头如果在视野里（玩家正跟着流式读），就**不动**——
         // 生成途中一直在跟随底部，正文落地时玩家已经读到那儿了，再跳一次就是「瞬移」；
@@ -1972,6 +2099,12 @@ useEffect(() => {
     () => items.filter((i) => isLocalPlayerItem(i, saga?.playAsName)),
     [items, saga?.playAsName],
   );
+  /** v3.80.0 跑团桌面：在场他人（去掉自己，最多 8 位）与「人物」页当前焦点（上次选的，否则第一位在场者） */
+  const deskPresent = useMemo(
+    () => (saga?.hotspotNames || []).filter((n: string) => n && n !== saga?.playAsName).slice(0, 8),
+    [saga?.hotspotNames, saga?.playAsName],
+  );
+  const deskFocus = focusNpc || deskPresent[0] || "";
   /**
    * 案头「人事」（2026-11-28）：好感账里够分量的几条，按亲疏绝对值排。
    *
@@ -2061,6 +2194,7 @@ useEffect(() => {
   attemptLabel: t.attemptLabel, attemptNote: t.attemptNote,
   attemptHint: t.attemptHint, attemptOutcome: t.attemptOutcome, attemptSource: t.attemptSource, inspectBrief: t.inspectBrief,
         youLines: t.youLines, worldLines: t.worldLines, worldBeat: t.worldBeat, timeLine: t.timeLine,
+        turnReceipt: t.turnReceipt ?? null,
       })));
       /**
        * 归档章进来是**回看**，不是继续玩（2026-11-28）。
@@ -2900,14 +3034,14 @@ useEffect(() => {
           >
             <Icon name="arrowLeft" size={13} /> 退出
           </button>
-          {/* 地图独立页（2026-12-02 用户令「外接也有一个前端入口」）：
-              不用钻行囊抽屉，顶栏直达；与抽屉里那份窄栏摘要同一个去处 */}
+          {/* 地图：原地秒开嵌套树弹层（单数据源），独立页入口保留在弹层顶栏 */}
           <button
-            onClick={() =>
-              router.push(`/gamesaga/${sagaId}/map${sessionId ? `?session=${encodeURIComponent(sessionId)}` : ""}`)
-            }
+            onClick={() => {
+              if (sessionId) setMapOpen(true);
+              else router.push(`/gamesaga/${sagaId}/map`);
+            }}
             className="zm-topctl"
-            title="地图：看世界全貌、前往别处、给地点画图（独立页）"
+            title="地图：看世界层级、前往别处、给地点画图"
           >
             <Icon name="map" size={13} /> 地图
           </button>
@@ -3400,6 +3534,7 @@ useEffect(() => {
                   round={round}
                   disabled={status !== "playing"}
                   onAct={(c) => { setShowLeftDrawer(false); return act(c.actionType, c.actionText, undefined, { target: c.target, targetItem: c.targetItem }); }}
+                  onFill={(text) => { setCustomInput(text); pendingOptionRef.current = null; setShowLeftDrawer(false); focusCustomAction(); toastInfo("已填进行动框，可改后再发"); }}
                   blocked={blocked}
                   onDismissBlocked={() => setBlocked(null)}
                   onPickAlternative={(t) => { setBlocked(null); setCustomInput(t); focusCustomAction(); toastInfo("已填进正文下方的行动框，补一句后按回车发送"); }}
@@ -3943,6 +4078,9 @@ useEffect(() => {
         source={t.attemptSource}
         animate={t.round === turns[turns.length - 1]?.round}
       />
+      {t.turnReceipt && (
+        <TurnReceiptCard receipt={t.turnReceipt} animate={t.round === turns[turns.length - 1]?.round} />
+      )}
       {/* 与此同时：世界自己在动的那一拍。
                                 它是内容不是结算单，所以留在正文侧——楷体 + 一道界栏与正文分开，
                                 读起来像旁白，不像系统提示。每轮最多一条，没有就不占位。 */}
@@ -4124,13 +4262,15 @@ useEffect(() => {
                         <span className="zm-opt-keys" aria-live="polite">键盘 · {optionCursorHint(options.length, optionCursor)}</span>
                         <em>{String(options.length).padStart(2, "0")}</em>
                       </div>
+                      <p className="zm-walk-hint">点一条路只是填进下面的行动框——改到合意再发；要掷骰的事，先看裁定再决定。</p>
                       {options.map((opt, oi) => (
                         <button
                           key={opt.index}
-                          onClick={() => act("option", `选择：${opt.text}`, opt.index)}
+                          onClick={() => fillIntoAction(opt.text, { index: opt.index, text: opt.text })}
                           className={`zm-opt${optionCursor === oi ? " is-cursor" : ""}`}
                           aria-keyshortcuts={String(oi + 1)}
                           aria-current={optionCursor === oi ? "true" : undefined}
+                          title="填入行动框 · 可改后再发"
                           data-zm-opt={oi}
                           onMouseEnter={() => {
                             // 键盘高亮在时，鼠标移过去就跟着落在那一条上（同一份高亮，不出现两个焦点）。
@@ -4194,6 +4334,9 @@ useEffect(() => {
                       发送
                     </Button>
                   </div>
+                  <p className="zm-desk-hint">
+                    点一条路或桌面的声明模板会先填进上面的框里，接着写、改到合意，再按回车才算数。
+                  </p>
                   <button
                     onClick={() => setShowQuickBar((v) => !v)}
                     className="self-start font-serif text-[10.5px] tracking-[0.18em] text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-creative)]"
@@ -4261,6 +4404,16 @@ useEffect(() => {
             这一栏把那块地方用起来，只放「每轮都会瞄一眼」的三样：
             此身在哪 / 身上有什么 / 刚刚做了什么。窄屏整栏不渲染，绝不挤正文。 */}
         <aside className="zm-side">
+          {/* v3.80.0 跑团桌面：右栏四个页签。叙事是戏内，这里是戏外桌面，同屏但不同层、不互相冒充。
+              此身=原来的案头；人物=关系时钟/条件清单/声明模板（只填不发）；衣装=衣装标签读到的检定修正；记录=掷骰与回执。 */}
+          <DeskTabs
+            tab={deskTab}
+            onChange={setDeskTab}
+            npcCount={deskPresent.length}
+            logCount={rollLog.length + turns.filter((t) => t.turnReceipt).length}
+          />
+          {deskTab === "body" && (
+            <div id="zd-panel-body" role="tabpanel" aria-labelledby="zd-tab-body" className="zd-bodypanel">
           {/* 这一栏只写「我」（2026-11-28 用户：「右侧那里是主角查看自己角色卡和一些东西的地方，
               为了比较突出」）。所以第一件事是**把我是谁写死**：名字 + 一枚「你」的朱印。
               名字为空时不留「主角」这种占位串——那正是他自己能在列表里遇到自己的根源。 */}
@@ -4424,6 +4577,38 @@ useEffect(() => {
               </button>
             ) : null}
           </div>
+            </div>
+          )}
+          {deskTab === "npc" && (
+            <DeskNpcCard
+              sessionId={sessionId || ""}
+              focusName={deskFocus}
+              present={deskPresent}
+              round={round}
+              onFocus={setFocusNpc}
+              onOpenCard={(n) => { setSheetName(n); setSheetOpen(true); }}
+              onOpenChat={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setChatWith(n); setShowChat(true); }}
+              onOpenInteract={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setSocialWith(n); setShowSocial(true); setShowSocialLegacy(false); }}
+              items={myItemsList.map((i) => ({ name: i.name }))}
+              onFill={(text) => {
+                setCustomInput(text);
+                pendingOptionRef.current = null;
+                focusCustomAction();
+                toastInfo("已填进行动框，可改后再发");
+              }}
+            />
+          )}
+          {deskTab === "attire" && (
+            <DeskAttirePanel
+              sessionId={sessionId || ""}
+              focusName={deskFocus}
+              present={deskPresent}
+              round={round}
+              onFocus={setFocusNpc}
+              onOpenAttire={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setSocialWith(n); setShowSocial(true); setShowSocialLegacy(false); }}
+            />
+          )}
+          {deskTab === "log" && <DeskRecordsPanel rollLog={rollLog} turns={turns} onOpenWorld={() => setShowPushDrawer(true)} />}
         </aside>
 
         {/* 书口只回答「此身在哪」。故事里的时间由叙事决定（可能一跳就是五百年），
@@ -4528,7 +4713,7 @@ useEffect(() => {
                 turns={turns}
                 places={places}
                 onPull={status === "playing" ? (text) => { setShowPushDrawer(false); act("custom", text); } : undefined}
-                onClose={() => setShowPushDrawer(false)}
+                onClose={() => { setShowPushDrawer(false); notifyLedgerChanged("world"); }}
               />
             </div>
           </FloatingLayer>
@@ -4536,11 +4721,11 @@ useEffect(() => {
 
         {showRightDrawer && (
           <FloatingLayer>
-            <div className="zm-mask" onClick={() => setShowRightDrawer(false)} />
+            <div className="zm-mask" onClick={() => { setShowRightDrawer(false); notifyLedgerChanged("pack"); }} />
             <div className="zm-drawer right">
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--nv-border-2)] px-4 py-2.5">
                 <span className="text-[11px] tracking-[0.3em] text-[var(--nv-text-tertiary)]">背 包 · 世 界</span>
-                <button onClick={() => setShowRightDrawer(false)} className="text-sm text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-text-primary)]">✕</button>
+                <button onClick={() => { setShowRightDrawer(false); notifyLedgerChanged("pack"); }} className="text-sm text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-text-primary)]">✕</button>
               </div>
           <div className="flex shrink-0 border-b border-[var(--nv-border-2)]">
             {RIGHT_TABS.map(({ key, label, icon }) => (
@@ -4718,6 +4903,7 @@ useEffect(() => {
                 round={round}
                 currentPlace={places.current}
                 sagaId={sagaId}
+                onOpenMap={sessionId ? () => setMapOpen(true) : undefined}
               />
             )}
 
@@ -4939,11 +5125,13 @@ useEffect(() => {
           一劳永逸放在正中，是一件必须看的仪式。骰子滚 → 落定 → 盖印 → 继续。
           体力/精神是权重，也是结果的一部分：卡里直接给出这一掷的消耗。 ── */}
       {dice && (
-        <div className="dice-stage" data-dice-state={dice.rolling ? "rolling" : "result"}>
+        <div className="dice-stage" data-dice-state={dice.pending ? "pending" : dice.rolling ? "rolling" : "result"}>
           <div
             className="dice-card"
             data-tone={
-              dice.result
+              dice.pending
+                ? "pending"
+                : dice.result
                 ? dice.result.label === "失败" || dice.result.label === "大失败"
                   ? "bad"
                   : dice.result.label === "勉强成功"
@@ -4953,11 +5141,18 @@ useEffect(() => {
             }
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="dice-eyebrow">事 件 裁 决 · 命 运 投 掷</p>
-            <p className={`dice-event${dice.result?.eventGist ? "" : " is-muted"}`}>
-              {dice.result?.eventGist || (dice.rolling ? "裁决官正在权衡此事的走向……" : "查看这一轮会怎么演")}
+            <p className="dice-eyebrow">{dice.pending ? "事 件 裁 定 · 掷 骰 前" : "事 件 裁 决 · 命 运 投 掷"}</p>
+            <p className={`dice-event${dice.result?.eventGist || dice.pending?.eventGist ? "" : " is-muted"}`}>
+              {dice.result?.eventGist || dice.pending?.eventGist || (dice.rolling ? "裁决官正在权衡此事的走向……" : "查看这一轮会怎么演")}
             </p>
-            {dice.rolling ? (
+            {dice.pending ? (
+              <RollPendingView
+                pending={dice.pending}
+                onConfirm={confirmRoll}
+                onEdit={() => abortPendingRoll(true)}
+                onCancel={() => abortPendingRoll(false)}
+              />
+            ) : dice.rolling ? (
               <>
                 {/* v3.35.0：翻滚中改用开源 @3d-dice/dice-box（MIT）做真物理骰子动画；落定仍由 DiceCubes3D 摆出精确点数 */}
                 <RollingDiceBox />
@@ -5052,7 +5247,7 @@ useEffect(() => {
         sagaId={sagaId}
         initialWith={chatWith}
         currentRound={round}
-        onClose={() => { setShowChat(false); setChatWith(undefined); }}
+        onClose={() => { setShowChat(false); setChatWith(undefined); notifyLedgerChanged("chat"); }}
         onOpenInteract={(who) => { setShowChat(false); setChatWith(undefined); setSocialWith(who); setShowSocial(true); }}
       />
 
@@ -5081,9 +5276,9 @@ useEffect(() => {
         timeLabel={`第${clock.day}日·${["晨", "午", "暮", "夜"][clock.period] || "晨"}`}
         disabled={status !== "playing"}
         onAct={(t) => { void act("custom", t); }}
-        onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); setChatWith(who); setShowChat(true); }}
-        onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); setShowSocialLegacy(true); }}
-        onClose={() => { setShowSocial(false); setSocialWith(undefined); }}
+        onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setChatWith(who); setShowChat(true); }}
+        onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setShowSocialLegacy(true); }}
+        onClose={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); }}
       />
 
       {/* 说话方式：玩家自定义提示词，默认＝我们的规则+人设；聊天/群聊/正文都吃这一份 */}
@@ -5123,7 +5318,7 @@ useEffect(() => {
         sessionId={sessionId}
         onOpenChat={(who) => { setInteractChar(null); setChatWith(who); setShowChat(true); }}
         onSpar={(who) => { setInteractChar(null); void startBattle(who, { triggerRound: round, sessionId: sessionId || undefined }); }}
-        onClose={() => setInteractChar(null)}
+        onClose={() => { setInteractChar(null); notifyLedgerChanged("person"); }}
       />
 
       {/* 战斗已在正文对应轮次里内联展开；这里不再挂全屏舞台 */}
@@ -5136,12 +5331,12 @@ useEffect(() => {
         fallbackSheet={sheetFallback}
         isPlayerView
         items={items.map((i) => ({ name: i.name, category: i.category, owner: i.owner, broken: i.damaged, effect: i.source, hidden: (i as any).hidden }))}
-        onClose={() => { setSheetOpen(false); setSheetFallback(null); }}
-        onPlayAsChanged={() => { void load(); }}
-        onRosterChanged={() => { void load(); }}
+        onClose={() => { setSheetOpen(false); setSheetFallback(null); notifyLedgerChanged("card"); }}
+        onPlayAsChanged={() => { void load(); notifyLedgerChanged("card"); }}
+        onRosterChanged={() => { void load(); notifyLedgerChanged("card"); }}
         protagonistDead={protagonistDead}
         onDeathChoice={(mode, target) => { void doSwitchView(mode, target); }}
-        onUseItem={(itemName) => { setSheetOpen(false); void runAction("custom", `使用「${itemName}」`, undefined, undefined); }}
+        onUseItem={(itemName) => { setSheetOpen(false); void act("custom", `使用「${itemName}」`); }}
       />
 
       {/* 墨灵 · 游戏本管家（2026-12-05）：入口在左侧书脊，提案逐条采纳后才落库 */}
@@ -5149,7 +5344,7 @@ useEffect(() => {
         sagaId={sagaId}
         open={assistantOpen}
         onClose={() => setAssistantOpen(false)}
-        onChanged={() => { void load(); }}
+        onChanged={() => { void load(); notifyLedgerChanged("assistant"); }}
       />
 
       {/* ── 章末回顾（第 19 项）：这一程留下了什么。一项都没有就不渲染那一行。 ── */}
@@ -5203,7 +5398,7 @@ useEffect(() => {
               sagaId={sagaId}
               wide
               disabled={status !== "playing"}
-              onChanged={() => void load()}
+              onChanged={() => { void load(); notifyLedgerChanged("family"); }}
               onOpenCharacter={(name) => { setFamilyOpen(false); openSomeone(name); }}
               onOpenChat={(name) => { setFamilyOpen(false); setChatWith(name); setShowChat(true); }}
               onOpenSocial={(name) => { setFamilyOpen(false); setSocialWith(name || undefined); setShowSocial(true); setShowSocialLegacy(false); }}
@@ -5213,7 +5408,7 @@ useEffect(() => {
             <PlaybookPanel
               sessionId={sessionId}
               disabled={status !== "playing"}
-              onChanged={() => void load()}
+              onChanged={() => { void load(); notifyLedgerChanged("family"); }}
             />
           )}
         </div>
@@ -5225,7 +5420,7 @@ useEffect(() => {
           <button className="nv-wb-x" onClick={() => setMarketOpen(false)} aria-label="关闭坊市" title="关闭"><Icon name="x" size={15} /></button>
         </div>
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <MarketPanel sessionId={sessionId} onChanged={() => void load()} onGoTasks={openTaskDesk} />
+          <MarketPanel sessionId={sessionId} onChanged={() => { void load(); notifyLedgerChanged("market"); }} onGoTasks={openTaskDesk} />
         </div>
       </Modal>
 
@@ -5338,12 +5533,37 @@ useEffect(() => {
           </div>
       </Modal>
       )}
+      {/* 方案 A 统一嵌套树地图：原地秒开（单数据源、零首屏 LLM），显式携带 travelTo */}
+      {sessionId && (
+        <SagaMapFull
+          open={mapOpen}
+          onClose={() => setMapOpen(false)}
+          sessionId={sessionId}
+          sagaId={sagaId}
+          currentPlace={places.current}
+          round={round}
+          showStandaloneLink
+          onGoto={(name, hint) => {
+            const text = `前往${name}${hint ? `（${hint}）` : ""}`;
+            void runAction("custom", text, undefined, undefined, { travelTo: name }, true);
+          }}
+          onGotoWithMeta={(name, hint, meta: GotoMeta) => {
+            const text = `前往${name}${hint ? `（${hint}）` : ""}`;
+            const risky = meta.far || /(闯|潜|偷|抢|杀|袭|攻|劫|盗|混入|打探)/.test(hint || "");
+            if (risky) {
+              void act("custom", text, undefined, { travelTo: name });
+            } else {
+              void runAction("custom", text, undefined, undefined, { travelTo: name }, true);
+            }
+          }}
+        />
+      )}
       {/* v3.33.0 传音 · 世界动静：右侧窄栏（最近传音/世事/交易记录可展开看对话 + 联系人卡；不挡书脊、抽屉打开时让位） */}
       <WorldFeed
         sagaId={sagaId}
         sessionId={sessionId}
         refreshKey={turns.length}
-        hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || tasksOpen || showSocialLegacy}
+        hidden={mapOpen || showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || tasksOpen || showSocialLegacy}
         onOpenChat={(name) => {
           setShowRightDrawer(false);
           setShowPushDrawer(false);

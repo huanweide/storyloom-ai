@@ -277,7 +277,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
       'disabled={status !== "playing"}',
       'onAct={(t) => { void act("custom", t); }}',
       // v3.43.0：互动页点「传音」先收起互动抽屉再开传音（两块不再叠着）
-      "onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); setChatWith(who); setShowChat(true); }}",
+      "onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged(\"interact\"); setChatWith(who); setShowChat(true); }}",
       // v3.43.0：传音页点「互动 ›」也能直接到他的互动页
       "onOpenInteract={(who) => { setShowChat(false); setChatWith(undefined); setSocialWith(who); setShowSocial(true); }}",
       "onOpenLegacy=",

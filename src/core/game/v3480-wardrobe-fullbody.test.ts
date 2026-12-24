@@ -333,11 +333,13 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(src).toContain("refused: true");
     expect(src).toContain("applyFullbody(attire, actId, text)");
     expect(src).toContain("sheet.attire");
-    expect(src).toContain("appendEvent(ext.npcEvents");
+    expect(src).toContain("appendEvent(parsedExt.npcEvents");
     expect(src).toContain("completeText(");
     expect(src).toContain("parseAttireReaction(");
     expect(src).toContain("stockFullbodyReaction(");
-    expect(src).toContain("mergeExtensions(session.extensions, { npcEvents: nextEvents })");
+    expect(src).toContain("stateWriter.updateSession");
+    expect(src).toContain("turnId: null");
+    expect(src).toContain("pending: true");
   });
 
   it("衣装路由 GET 返回藏衣阁视图；画像路由以头像为参考图调图像编辑模型并落盘缓存", () => {
@@ -450,7 +452,7 @@ describe("v3.48.0 · 盲测揪出的三处硬伤（回归）", () => {
   it("全身动作不谎称「结算」，当场反应标「— 当场 —」；提示词禁止编造没写的衣物束缚", () => {
     const ui = readSrc("components/game/saga/AttirePanel.tsx");
     expect(ui).toContain('setReactTag("now")');
-    expect(ui).toContain("— 当场 —");
+    expect(ui).toContain("— 推演 —");
     expect(ui).toContain('setReactTag("settle")');
     const fb = readSrc("core/game/fullbody.ts");
     expect(fb + readSrc("core/game/prompt-studio.ts")).toContain("上面没写的衣物、鞋袜、束缚、痕迹一律不许出现");
@@ -467,7 +469,7 @@ describe("v3.48.0 · 盲测揪出的三处硬伤（回归）", () => {
     const ui = readSrc("components/game/saga/AttirePanel.tsx");
     expect(ui).toContain("const ownedNames = new Set(");
     expect(ui).toContain('data-owned={owned ? "1" : "0"}');
-    expect(ui).toContain("disabled={busy || touchingLocked || !owned}");
+    expect(ui).toContain("disabled={working || touchingLocked || !owned}");
     expect(ui).toContain('"未得"');
     expect(ui).toContain("扒下来就是你的");
   });

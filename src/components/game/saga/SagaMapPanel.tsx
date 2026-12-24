@@ -38,9 +38,11 @@ interface Props {
   currentPlace?: string;
   /** 展开地图跳的独立页挂在哪本游戏本下 */
   sagaId: string;
+  /** 可选：游戏页内直接秒开弹层，不传则跳独立页 URL */
+  onOpenMap?: () => void;
 }
 
-export function SagaMapPanel({ sessionId, round, currentPlace, sagaId }: Props) {
+export function SagaMapPanel({ sessionId, round, currentPlace, sagaId, onOpenMap }: Props) {
   const router = useRouter();
   const [map, setMap] = useState<SagaMap>(EMPTY);
   const [loaded, setLoaded] = useState(false);
@@ -82,9 +84,10 @@ export function SagaMapPanel({ sessionId, round, currentPlace, sagaId }: Props) 
 
       {/* 展开地图：跳独立页——浏览整棵树、看层级、前往别处、地点图，一个入口 */}
       <button
-        onClick={() =>
-          router.push(`/gamesaga/${sagaId}/map?session=${encodeURIComponent(sessionId)}`)
-        }
+        onClick={() => {
+          if (onOpenMap) onOpenMap();
+          else router.push(`/gamesaga/${sagaId}/map?session=${encodeURIComponent(sessionId)}`);
+        }}
         className="group flex w-full items-center gap-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/60 px-3 py-2.5 text-left transition-colors hover:bg-[var(--nv-surface-3)]"
         title="展开地图：看层级、前往别处、给地方画图"
       >

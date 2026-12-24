@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { MerchantPanel } from "./MerchantPanel";
+import { DungeonPanel } from "./DungeonPanel";
 
 interface Wallet { currency: string; amount: number }
 interface Incoming { name: string; kind: string; cost: number }
@@ -33,6 +34,8 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
   const [priceDraft, setPriceDraft] = useState<Record<string, string>>({});
   // v3.61.0：行商街——推门进街，逛每位 NPC 掌柜自己的铺子
   const [merchantOpen, setMerchantOpen] = useState(false);
+  // v3.82.0：行商街巷尾的暗门 → 暗牢（单个建筑，不另开世界地图）
+  const [dungeonOpen, setDungeonOpen] = useState(false);
 
   // v3.57.0：面板打开时收起全站挂载的音乐圆钮（.nv-gbar-dock），免得它压在面板里的店铺标题上
   useEffect(() => {
@@ -180,6 +183,15 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
           meName={meName}
           onClose={() => setMerchantOpen(false)}
           onWallet={(w) => { setWallet(w); }}
+          onOpenDungeon={() => { setMerchantOpen(false); setDungeonOpen(true); }}
+        />,
+        document.body,
+      )}
+      {dungeonOpen && typeof document !== "undefined" && createPortal(
+        <DungeonPanel
+          sessionId={sessionId}
+          meName={meName}
+          onClose={() => { setDungeonOpen(false); setMerchantOpen(true); }}
         />,
         document.body,
       )}

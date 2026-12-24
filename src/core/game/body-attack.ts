@@ -6,6 +6,7 @@
  *  - 落下后写进人物卡 attire.wounds（与衣装/姿态/束缚同一份，主叙事与画像描述都看得见），并记一条 notable 事件。
  */
 import type { AttireState, AttireWound } from "./attire";
+import type { RelationDelta } from "./relation-state";
 
 export type AttackKind = AttireWound["kind"];
 
@@ -181,6 +182,30 @@ export function woundLine(w: Pick<AttireWound, "partLabel" | "method">): string 
   return `${w.method}${w.partLabel}`;
 }
 
+/**
+ * 攻击不是「只落伤」：重创必须推高畏惧、拉低信任与情动，并留下世界记忆。
+ * 严重度按手法分档（sever 最重，cripple/break 次之，pierce 再次，other 最轻）。
+ */
+export function attackRelationDelta(wound: Pick<AttireWound, "kind">): { delta: RelationDelta; note: string; severe: boolean } {
+  switch (wound.kind) {
+    case "sever":
+      return { delta: { fear: 18, trust: -14, affection: -8, desire: -6 }, note: "那一刀落下，那一截从此没了——她怕你，也再不敢把心交给你。", severe: true };
+    case "break":
+      return { delta: { fear: 14, trust: -11, affection: -6, desire: -4 }, note: "骨头被硬生生折断——痛让她记牢了是谁动的手。", severe: true };
+    case "cripple":
+      return { delta: { fear: 12, trust: -9, affection: -5, desire: -3 }, note: "一条肢体再也使不上力——她看你的眼神里多了惧意。", severe: true };
+    case "pierce":
+      return { delta: { fear: 10, trust: -7, affection: -4, desire: -2 }, note: "利器贯穿皮肉——血和痛都替你记着这一笔。", severe: true };
+    default:
+      return { delta: { fear: 6, trust: -5, affection: -2, desire: -1 }, note: "这一下落在她身上，她往后更防着你了。", severe: false };
+  }
+}
+
+/** 世界事件类型：sever/break/cripple/pierce 记为 severe_wound 供关系网络传播；自定义其他记 fight。 */
+export function attackEventKind(wound: Pick<AttireWound, "kind">): "severe_wound" | "fight" {
+  return wound.kind === "other" ? "fight" : "severe_wound";
+}
+
 export interface AttackPromptInput {
   me: string;
   target: string;
@@ -192,23 +217,34 @@ export interface AttackPromptInput {
   tendencyLine?: string;
   round: number;
   methodDesc?: string;
+  /** 人物卡性别对应的第三人称（他/她），修「男角色被写成她」；缺省保持旧行为「她」 */
+  pronoun?: string;
+  /** 当前全部伤势（旧伤+这一手），明确写进提示词，防「废左腿叫成左手」 */
+  currentWounds?: Array<Pick<AttireWound, "partLabel" | "method" | "kind">>;
 }
 /** 她挨了这一下之后的当场反应（写实、痛、按她的性子来，不通用） */
 export function buildAttackPrompt(input: AttackPromptInput): { system: string; user: string } {
   const { me, target, isSelf } = input;
+  const ta = String(input.pronoun || "她").trim() || "她";
+  const woundsLine = (input.currentWounds || []).length
+    ? input.currentWounds!.map((w) => `${w.method}${w.partLabel}`).join("、")
+    : "";
   const system = [
     "你是这场互动叙事的「当场反应」写手：此刻演的是「" + target + "」被「" + me + "」" + input.actionLine.replace(`${me}对${target}——`, "") + "时的当场反应。",
     `用第一人称（“我”）写${target}，不许替${me}说话，不许写${me}的心理。`,
-    "要写实、要具体到这一手落在哪个部位：痛、惊、怒、怕、求饶、咒骂、眼前发黑、身子痉挛或脱力……按她的身份与性子来，不许套话，不要通用反应。",
+    `要写实、要具体到这一手落在哪个部位：痛、惊、怒、怕、求饶、咒骂、眼前发黑、身子痉挛或脱力……按${ta}的身份与性子来，不许套话，不要通用反应。`,
     "衣着、束缚、伤一律以给出的【此刻衣着与身体状态】为准：上面没写的绳索、捆绑、衣物不许凭空添。",
+    `人物卡性别是固定的：用「${ta}」称呼${target}，不许写错性别、不许给男角色套裙摆；称呼与衣着只按下面给的设定。`,
+    "这一手落下后，身体上真实的伤是上面「伤：」那一行列出的全部——刚才说的部位与旧伤以那一行为准；不要把左腿叫成左手、把旧伤部位说混。",
     input.methodDesc ? `这一手是什么：${input.methodDesc}。` : "",
-    "输出 JSON：{\"npcSay\":\"她说出口的话或痛呼（可含动作，一到三句）\",\"npcBody\":\"她身体此刻的具体反应（五十到九十字）\",\"mood\":\"四个字以内的情绪\",\"scene\":\"旁人看到的一句话（可选）\"}。只输出 JSON。",
+    `输出 JSON：{"npcSay":"${ta}说出口的话或痛呼（可含动作，一到三句）","npcBody":"${ta}身体此刻的具体反应（五十到九十字）","mood":"四个字以内的情绪","scene":"旁人看到的一句话（可选）"}。只输出 JSON。`,
   ].filter(Boolean).join("\n");
   const user = [
-    `【人物】${target}${input.persona ? `：${input.persona}` : "（人物卡未详）"}；与${me}的关系：${input.bondLabel}。${input.tendencyLine ? `\n【她的声名与本性】${input.tendencyLine}` : ""}`,
+    `【人物】${target}${input.persona ? `：${input.persona}` : "（人物卡未详）"}；与${me}的关系：${input.bondLabel}。${input.tendencyLine ? `\n【${ta}的声名与本性】${input.tendencyLine}` : ""}`,
     `【此刻衣着与身体状态】\n${input.attireLine}`,
+    ...(woundsLine ? [`【这一下之后的全部伤势（以这一行为准）】${woundsLine}`] : []),
     `【动作】${input.actionLine}（第 ${input.round} 轮）`,
-    `请写${target}挨了这一下之后的当场反应。`,
+    `请写${target}挨了这一下之后的当场反应（用「${ta}」，不要写错部位）。`,
   ].join("\n\n");
   return { system, user };
 }
@@ -232,37 +268,38 @@ export function parseAttackReaction(raw: string): { npcSay: string; npcBody: str
 }
 
 /** 模型调不通时的保底：按手法与部位给出不同的反应（不通用） */
-export function stockAttackReaction(wound: Pick<AttireWound, "partLabel" | "method" | "kind">, target: string, isSelf: boolean): { npcSay: string; npcBody: string; mood: string } {
+export function stockAttackReaction(wound: Pick<AttireWound, "partLabel" | "method" | "kind">, target: string, isSelf: boolean, opts?: { pronoun?: string }): { npcSay: string; npcBody: string; mood: string } {
   const p = wound.partLabel;
+  const ta = String(opts?.pronoun || "她");
   switch (wound.kind) {
     case "sever":
       return {
         npcSay: `……我的${p}——！！`,
-        npcBody: `那一下来得太快。${p}齐根断开，血喷涌而出，溅红了衣襟；她整个人晃了晃，牙关咬得咯咯响，视线发黑。`,
+        npcBody: `那一下来得太快。${p}齐根断开，血喷涌而出，溅红了衣襟；${ta}整个人晃了晃，牙关咬得咯咯响，视线发黑。`,
         mood: "剧痛惊骇",
       };
     case "cripple":
       return {
         npcSay: `我的${p}……动不了了……！`,
-        npcBody: `${p}软软地垂着，她想握一下、撑一下，却一点力也使不上；冷汗顺着额角往下淌，身子止不住地发抖。`,
+        npcBody: `${p}软软地垂着，${ta}想握一下、撑一下，却一点力也使不上；冷汗顺着额角往下淌，身子止不住地发抖。`,
         mood: "痛极无力",
       };
     case "break":
       return {
         npcSay: `呃啊——${p}断了、断了……！`,
-        npcBody: `${p}被折成一个不自然的角度，骨茬在里面咯吱作响；她倒抽一口冷气，脸白得没了血色。`,
+        npcBody: `${p}被折成一个不自然的角度，骨茬在里面咯吱作响；${ta}倒抽一口冷气，脸白得没了血色。`,
         mood: "剧痛失声",
       };
     case "pierce":
       return {
         npcSay: `唔……${p}……被钉穿了……`,
-        npcBody: `利器贯穿${p}，血顺着刃口一滴一滴往下落；她猛地一颤，呼吸又急又浅。`,
+        npcBody: `利器贯穿${p}，血顺着刃口一滴一滴往下落；${ta}猛地一颤，呼吸又急又浅。`,
         mood: "剧痛难当",
       };
     default:
       return {
         npcSay: `……${p}！`,
-        npcBody: `${p}上传来一阵钻心的疼，她身子一缩，眼角都逼出了泪。`,
+        npcBody: `${p}上传来一阵钻心的疼，${ta}身子一缩，眼角都逼出了泪。`,
         mood: "痛楚难当",
       };
   }

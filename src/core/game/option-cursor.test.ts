@@ -95,7 +95,9 @@ describe("键盘游标：页面接线（顺滑高亮 + 滚到视野 + 轻响）"
     expect(src).toContain('import { optionCursorHint, resolveOptionKey } from "@/core/game/option-cursor"');
     expect(src).toContain("const [optionCursor, setOptionCursor] = useState<number | null>(null)");
     expect(src).toContain("resolveOptionKey(e, { count: options.length, cursor: optionCursor })");
-    expect(src).toContain('void actRef.current("option", `选择：${opt.text}`, opt.index)');
+    // v3.80.0：键盘跳选只先填进行动框；原文不改地发出去仍走 act("option", …)
+    expect(src).toContain("fillRef.current(opt.text, { index: opt.index, text: opt.text });");
+    expect(src).toContain('void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined)');
     expect(src).toContain("{optionCursorHint(options.length, optionCursor)}");
     expect(src).toContain("is-cursor");
     expect(src).toContain("data-zm-opt={oi}");

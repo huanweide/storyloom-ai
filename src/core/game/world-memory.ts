@@ -36,7 +36,41 @@ export type NpcEventKind =
   | "witness"   // 目击了世界事件
   | "rumor"     // 听说了某事
   | "move"      // 去过某地
-  | "explore";  // 探过某地
+  | "explore"   // 探过某地
+  | "attire"    // 衣装穿脱/调整
+  | "deed"      // 全身调教
+  | "pose"      // 摆弄姿态
+  | "restraint" // 束缚/解开
+  | "severe_wound" // 重创（供关系网络与记忆传播）
+  | "panel";    // 面板世界行动（兜底）
+
+export type NpcEventSource = "panel" | "narrative" | "world" | "chat" | "legacy";
+
+/** 面板行动写入世界事实层时附带的结构化后果；供下一回合正文、关系台、档案、3D 共读。 */
+export interface NpcEventEffects {
+  wounds?: string[];
+  relationChanged?: Record<string, number>;
+  relationNote?: string;
+  attire?: string;
+  /** v3.83：这一手落下后的持续状态快照——供下一回合、档案、3D 共读 */
+  insertables?: string[];
+  restraints?: string[];
+  marks?: string[];
+  pose?: string;
+  [k: string]: unknown;
+}
+
+/** 面板推演的反应：支持多段 beats（前因→经过→后果）与续写标记。 */
+export interface NpcEventReaction {
+  npcSay: string;
+  npcBody: string;
+  mood: string;
+  scene?: string;
+  beats?: string[];
+  cause?: string;
+  effect?: string;
+  more?: boolean;
+}
 
 export interface NpcEvent {
   id: string;
@@ -50,6 +84,17 @@ export interface NpcEvent {
   weight: "minor" | "notable";
   /** 谁知道这件事（信息差：不在这个列表里就是不知道） */
   knownBy: string[];
+  /** null = 面板刚发生、等待下一次主正文消费；数字 = 已被该回合消费；缺省 = 旧档（已消费，不再注入） */
+  turnId?: number | null;
+  source?: NpcEventSource;
+  /** 结构化世界行动：动词（attack/attire/fullbody/…）与目标 */
+  action?: string;
+  target?: string;
+  outcome?: string;
+  reaction?: NpcEventReaction;
+  effects?: NpcEventEffects;
+  /** 写入时刻（ms），供面板「推演」时间线排序/恢复 */
+  at?: number;
 }
 
 /** 每人最多留多少条（超出先裁 minor，notable 尽量留） */
@@ -96,7 +141,7 @@ export function normalizeNpcEvents(raw: unknown): NpcEvent[] {
     const id = str(o.id, 40) || contentId(0, Number(o.round) || 0, line, who);
     if (seen.has(id)) continue;
     seen.add(id);
-    out.push({
+    const ev: NpcEvent = {
       id,
       line,
       kind: (typeof o.kind === "string" ? o.kind : "talk") as NpcEventKind,
@@ -104,7 +149,59 @@ export function normalizeNpcEvents(raw: unknown): NpcEvent[] {
       round: Number.isFinite(Number(o.round)) ? Math.max(0, Math.trunc(Number(o.round))) : 0,
       weight: o.weight === "notable" ? "notable" : "minor",
       knownBy: knownBy.length ? knownBy : [...who],
-    });
+    };
+    if (Object.prototype.hasOwnProperty.call(o, "turnId")) {
+      if (o.turnId === null) ev.turnId = null;
+      else if (Number.isFinite(Number(o.turnId))) ev.turnId = Math.max(0, Math.trunc(Number(o.turnId)));
+    }
+    if (typeof o.source === "string" && ["panel", "narrative", "world", "chat", "legacy"].includes(o.source)) ev.source = o.source as NpcEventSource;
+    const act = str(o.action, 30);
+    if (act) ev.action = act;
+    const tg = str(o.target, 20);
+    if (tg) ev.target = tg;
+    const oc = str(o.outcome, 40);
+    if (oc) ev.outcome = oc;
+    if (o.reaction && typeof o.reaction === "object" && !Array.isArray(o.reaction)) {
+      const r = o.reaction as Record<string, unknown>;
+      const say = str(r.npcSay, 300);
+      const body = str(r.npcBody, 300);
+      const beats = Array.isArray(r.beats) ? (r.beats as unknown[]).map((b) => str(b, 200)).filter(Boolean).slice(0, 8) : [];
+      if (say || body || beats.length) {
+        ev.reaction = { npcSay: say || "……", npcBody: body, mood: str(r.mood, 20) || "未明" };
+        const sc = str(r.scene, 200);
+        if (sc) ev.reaction.scene = sc;
+        if (beats.length) ev.reaction.beats = beats;
+        const cause = str(r.cause, 160);
+        const effect = str(r.effect, 160);
+        if (cause) ev.reaction.cause = cause;
+        if (effect) ev.reaction.effect = effect;
+      }
+    }
+    if (o.effects && typeof o.effects === "object" && !Array.isArray(o.effects)) {
+      const src = o.effects as Record<string, unknown>;
+      const eff: NpcEventEffects = {};
+      if (Array.isArray(src.wounds)) eff.wounds = src.wounds.map((x) => str(x, 60)).filter(Boolean).slice(0, 24);
+      if (src.attire !== undefined) eff.attire = str(src.attire, 80);
+      if (src.relationNote !== undefined) eff.relationNote = str(src.relationNote, 120);
+      for (const key of ["insertables", "restraints", "marks"] as const) {
+        if (Array.isArray(src[key])) {
+          const vals = (src[key] as unknown[]).map((x) => str(x, 60)).filter(Boolean).slice(0, 16);
+          if (vals.length) eff[key] = vals;
+        }
+      }
+      if (src.pose !== undefined) eff.pose = str(src.pose, 40);
+      if (src.relationChanged && typeof src.relationChanged === "object" && !Array.isArray(src.relationChanged)) {
+        const rc: Record<string, number> = {};
+        for (const [k, v] of Object.entries(src.relationChanged as Record<string, unknown>)) {
+          const n = Math.trunc(Number(v));
+          if (Number.isFinite(n) && n !== 0) rc[k] = n;
+        }
+        if (Object.keys(rc).length) eff.relationChanged = rc;
+      }
+      if (Object.keys(eff).length) ev.effects = eff;
+    }
+    if (Number.isFinite(Number(o.at)) && Number(o.at) > 0) ev.at = Math.trunc(Number(o.at));
+    out.push(ev);
   }
   return out;
 }
@@ -125,6 +222,14 @@ export function appendEvent(
     weight?: "minor" | "notable";
     knownBy?: string[];
     seed?: number;
+    turnId?: number | null;
+    source?: NpcEventSource;
+    action?: string;
+    target?: string;
+    outcome?: string;
+    reaction?: NpcEventReaction;
+    effects?: NpcEventEffects;
+    at?: number;
   }
 ): NpcEvent[] {
   const list = events || [];
@@ -142,8 +247,75 @@ export function appendEvent(
     round: input.round,
     weight: input.weight === "notable" ? "notable" : "minor",
     knownBy,
+    ...(input.turnId === null ? { turnId: null as number | null } : Number.isFinite(Number(input.turnId)) ? { turnId: Math.max(0, Math.trunc(Number(input.turnId))) } : {}),
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.action ? { action: str(input.action, 30) } : {}),
+    ...(input.target ? { target: str(input.target, 20) } : {}),
+    ...(input.outcome ? { outcome: str(input.outcome, 40) } : {}),
+    ...(input.reaction ? { reaction: input.reaction } : {}),
+    ...(input.effects && Object.keys(input.effects).length ? { effects: input.effects } : {}),
+    ...(Number.isFinite(Number(input.at)) ? { at: Number(input.at) } : {}),
   };
   return capEvents([...list, ev]);
+}
+
+/** 待下一次主正文消费的面板世界事件（turnId === null）。 */
+export function pendingEventsOf(events: NpcEvent[] | undefined): NpcEvent[] {
+  return (events || []).filter((e) => e && e.turnId === null);
+}
+
+/**
+ * 主回合开始时快照下来的待消费事件，在回合收尾标记 turnId=round。
+ * 只消费明确在回合开始前已存在的 id：模型运行期间玩家新点的面板行动留到下一回合，不能丢、也不能被这轮悄悄吃掉。
+ */
+export function markEventsConsumed(
+  events: NpcEvent[] | undefined,
+  ids: Iterable<string>,
+  turn: number,
+): { events: NpcEvent[]; consumed: string[] } {
+  const want = new Set(Array.from(ids, (x) => String(x || "")).filter(Boolean));
+  const consumed: string[] = [];
+  if (!want.size) return { events: events || [], consumed };
+  const next = (events || []).map((e) => {
+    if (e && e.turnId === null && want.has(e.id)) {
+      consumed.push(e.id);
+      return { ...e, turnId: turn };
+    }
+    return e;
+  });
+  return { events: next, consumed };
+}
+
+const REL_LABEL: Record<string, string> = { affection: "好感", trust: "信任", desire: "情动", fear: "畏惧" };
+
+/** 把待消费面板事件渲染成主提示词里的一段；主正文这一拍必须接住。 */
+export function renderPendingEventsBoard(events: NpcEvent[] | undefined): string {
+  const pending = pendingEventsOf(events).slice(-12);
+  if (!pending.length) return "";
+  const lines = pending.map((e) => {
+    const bits: string[] = [];
+    const rel = e.effects?.relationChanged;
+    if (rel && Object.keys(rel).length) {
+      bits.push("关系：" + Object.entries(rel).map(([k, v]) => `${REL_LABEL[k] || k}${v > 0 ? "+" : ""}${v}`).join("、"));
+    }
+    if (e.effects?.relationNote) bits.push(e.effects.relationNote);
+    if (e.reaction?.npcSay || e.reaction?.npcBody) bits.push(`当场反应：「${String(e.reaction.npcSay || "").slice(0, 60)}」${String(e.reaction.npcBody || "").slice(0, 70)}`.trim());
+    if (e.reaction?.beats?.length) {
+      bits.push("连续推演：" + e.reaction.beats.map((b) => String(b).slice(0, 140)).join(" / "));
+    }
+    if (e.reaction?.cause) bits.push(`前因：${e.reaction.cause}`);
+    if (e.reaction?.effect) bits.push(`后果：${e.reaction.effect}`);
+    if (e.effects?.pose && e.effects.pose !== "stand") bits.push(`此刻姿态：${e.effects.pose}`);
+    if (e.effects?.restraints?.length) bits.push(`此刻束缚：${e.effects.restraints.join("、")}`);
+    if (e.effects?.insertables?.length) bits.push(`体内仍有：${e.effects.insertables.join("、")}（持续有效，直到被明确取出）`);
+    const meta = [e.action || e.kind, e.target ? `目标 ${e.target}` : "", e.outcome || ""].filter(Boolean).join(" · ");
+    return `- ${e.line}${meta ? `（${meta}）` : ""}${bits.length ? `\n  　${bits.join("；")}` : ""}`;
+  });
+  return [
+    "【世界刚发生的事 · 面板行动已入世界事实（这一拍正文必须自然接住，绝不许当作没发生、也不许跳过时间当作已经过去很久）】",
+    ...lines,
+    "这些是与正文同一世界、同一时间线里刚刚真实发生的事：人物的伤、衣着、姿态、关系与畏惧都要按它们接着演；正文里不必复述成清单，但她的神色、称呼、距离、痛楚与旁人的反应必须受其约束。",
+  ].join("\n");
 }
 
 /**

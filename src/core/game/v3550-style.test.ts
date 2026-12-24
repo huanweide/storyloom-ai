@@ -37,7 +37,7 @@ describe("v3.55.0 · 画像画风（古风立绘 / 写实真人）", () => {
 
   it("AttirePanel：画风两钮（art/real）高亮可切换、存本地、状态查询与生图请求都带 style；写实默认不选", () => {
     const src = read("src/components/game/saga/AttirePanel.tsx");
-    for (const k of ["OUTFIT_STYLES", "OUTFIT_STYLE_LABEL", "type OutfitStyle", 'const [shotStyle, setShotStyle] = useState<OutfitStyle>("art")', "shotStyleRef", 'localStorage.getItem("storyloom_shot_style")', 'localStorage.setItem("storyloom_shot_style", sv)', "data-style={sv}", "画像画风", "&style=${shotStyleRef.current}", "level: levelRef.current, style: shotStyleRef.current", "&style=${sv}"]) expect(src).toContain(k);
+    for (const k of ["OUTFIT_STYLES", "OUTFIT_STYLE_LABEL", "type OutfitStyle", 'const [shotStyle, setShotStyle] = useState<OutfitStyle>("art")', "shotStyleRef", 'localStorage.getItem("storyloom_shot_style")', 'localStorage.setItem("storyloom_shot_style", sv)', "data-style={sv}", "画像风格", "&style=${shotStyleRef.current}", "level: levelRef.current, style: shotStyleRef.current", "&style=${sv}"]) expect(src).toContain(k);
     // 露骨度三档仍在
     expect(src).toContain("EXPLICIT_LEVELS.map");
   });

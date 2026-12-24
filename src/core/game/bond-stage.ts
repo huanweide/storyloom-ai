@@ -51,6 +51,7 @@ export function eventBondScore(events: NpcEvent[] | undefined, a: string, b: str
     switch (e.kind) {
       case "betray": score -= 7; break;
       case "fight": score -= 3; break;
+      case "severe_wound": score -= 6; break;
       case "promise_broken": score -= 4; break;
       case "help": score += 3; break;
       case "promise_kept": score += 3; break;

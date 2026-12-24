@@ -70,7 +70,9 @@ describe("键盘选路：页面接线", () => {
     expect(src).toContain('import { optionCursorHint, resolveOptionKey } from "@/core/game/option-cursor"');
     expect(src).toContain('window.addEventListener("keydown", onOptionKey)');
     expect(src).toContain("resolveOptionKey(e, { count: options.length, cursor: optionCursor })");
-    expect(src).toContain('void actRef.current("option", `选择：${opt.text}`, opt.index)');
+    // v3.80.0：键盘直达与鼠标点选一样，只把选项填进行动框（可改再发）；原文发出去才按原选项走
+    expect(src).toContain("fillRef.current(opt.text, { index: opt.index, text: opt.text });");
+    expect(src).toContain('void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined)');
     expect(src).toContain("aria-keyshortcuts=");
     expect(src).toContain("{optionCursorHint(options.length, optionCursor)}");
   });

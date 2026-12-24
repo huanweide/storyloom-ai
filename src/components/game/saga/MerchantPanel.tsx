@@ -76,11 +76,14 @@ export function MerchantPanel({
   meName,
   onClose,
   onWallet,
+  onOpenDungeon,
 }: {
   sessionId: string;
   meName?: string;
   onClose: () => void;
   onWallet?: (w: Wallet) => void;
+  /** v3.82.0：巷尾暗门——通往地牢（只做单个建筑，从行商街进入） */
+  onOpenDungeon?: () => void;
 }) {
   const [data, setData] = useState<StreetData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -361,6 +364,15 @@ export function MerchantPanel({
             )}
 
             <p className="mn-street-note">今日余货各有定数，卖完这一轮，下一轮掌柜自会补上。物价随这一界的贵贱浮动。</p>
+            {onOpenDungeon && (
+              <div className="mn-dark-door-wrap">
+                <button type="button" className="mn-dark-door" onClick={onOpenDungeon} aria-label="巷尾暗门：通往暗牢">
+                  <span className="mn-dark-door-lamp" aria-hidden="true" />
+                  <span className="mn-dark-door-text"><b>巷尾 · 一扇不挂牌的窄门</b><small>灯照不到的地方，门缝里透出一点潮冷的铁气。</small></span>
+                  <span className="mn-dark-door-arrow" aria-hidden="true">›</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 

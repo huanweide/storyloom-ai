@@ -130,6 +130,8 @@ export function verifyIntent(
      * 所以：目的地只要是已知地名，就放行——路远由正文去写，不在这里拦。
      */
     knownPlaces?: string[];
+    /** 显式来自地图点击的目的地（2026-12-24）：优先信任，不靠正则二次猜测 */
+    travelTo?: string;
   } = {}
 ): Verdict {
   // 上帝镜头不设「免费通行」：仍走同一把尺（硬事实要真）。
@@ -179,12 +181,16 @@ export function verifyIntent(
     !!target &&
     !(scene.reachable || []).some((r) => r.name === target || r.name.includes(target) || target.includes(r.name));
   const known = opts.knownPlaces || [];
-  const dest = extractDestination(text, [...(scene.reachable || []).map((r) => r.name), ...known]);
+  const explicitTravel = norm(opts.travelTo || "");
+  const cleanForDest = text.replace(/[（(][^（()）]*[）)]/g, "").trim();
+  const dest = explicitTravel || extractDestination(cleanForDest, [...(scene.reachable || []).map((r) => r.name), ...known]);
   /**
-   * 已知地名一律不拦：闸门只拦"这条路根本不存在"，不拦"路远"。
+   * 已知地名或地图显式点击的目的地一律不拦：闸门只拦"这条路根本不存在"，不拦"路远"。
    * 拦错（把玩家想去的城锁住）比放过多更伤自由感——这是文件头的判据。
    */
-  const destIsKnown = !!dest && known.some((k) => k === dest || k.includes(dest) || dest.includes(k));
+  const destIsKnown =
+    !!explicitTravel ||
+    (!!dest && known.some((k) => k === dest || k.includes(dest) || dest.includes(k)));
   if (strict >= 2 && !targetIsPerson && !destIsKnown && dest && scene.reachable && scene.reachable.length > 0) {
     const hit = scene.reachable.find((r) => r.name === dest || r.name.includes(dest) || dest.includes(r.name));
     if (!hit) {

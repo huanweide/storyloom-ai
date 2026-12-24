@@ -15,7 +15,14 @@ import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/client";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { normalizePromptOverrides } from "@/core/game/prompt-studio";
+import { normalizeConsequenceState } from "@/core/game/consequence-state";
+import { classifyFullbodyTransgression, recordTransgression } from "@/core/game/transgression";
+import { seedBeliefs } from "@/core/game/belief-propagation";
+import { extractAffiliations } from "@/core/game/dungeon";
 import { appendEvent } from "@/core/game/world-memory";
+import { stateWriter } from "@/core/game/state-write";
+import { canExecuteWorldAction } from "@/core/game/world-action";
+import { continueReactionSegments } from "@/core/game/reaction-continuity";
 import { findLink } from "@/core/game/world-contacts";
 import { playerRelationships } from "@/core/game/bond-stage";
 import { buildNpcKnowledge, resolveTies } from "@/core/game/interaction-context";
@@ -34,6 +41,7 @@ import {
 import { loadScene } from "@/lib/game-scene";
 import {
   attireContextLine,
+  attireContinuitySnapshot,
   attireOfSheetGendered,
   attirePermissionFor,
   buildAttireRefusalPrompt,
@@ -50,6 +58,16 @@ import {
   fullbodyReactionHint,
   stockFullbodyReaction,
 } from "@/core/game/fullbody";
+import {
+  applyRelationDelta,
+  deedRelationDelta,
+  relationActingLine,
+  relationGate,
+  relationView,
+  seedRelationState,
+  tickPressure,
+  type RelationState,
+} from "@/core/game/relation-state";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -99,6 +117,21 @@ export async function POST(req: Request) {
     const isSelf = target === me;
     const round = session.currentRound || 0;
     const ext = parseExtensions(session.extensions);
+    // v3.82 世界内前提：先看主引擎当前场景成员；不在场直接不可发起（面板置灰同一句理由）。
+    let scenePresent: string[] | undefined;
+    let scenePlace: string | undefined;
+    try {
+      const loaded = await loadScene(sessionId);
+      scenePresent = Array.isArray(loaded.scene?.present) ? loaded.scene.present : undefined;
+      scenePlace = loaded.scene?.place || undefined;
+    } catch { /* 判不出场景 → 退回人物卡位置 */ }
+    const pre = canExecuteWorldAction(
+      { verb: "fullbody", target, group: def.group },
+      { me, sheets, ext, round, scenePresent, scenePlace },
+    );
+    if (pre.code === "ABSENT" || pre.code === "MISSING_TARGET") {
+      return NextResponse.json({ ok: false, code: pre.code, error: pre.reason, precondition: pre }, { status: pre.code === "ABSENT" ? 409 : 404 });
+    }
 
     const attire = attireOfSheetGendered(targetSheet);
     // v3.59.0 · 意愿层次：不再用 403 硬锁。自己的身子随便；别人的意愿由 情分 × 本性 × 场合 算出来，
@@ -108,6 +141,9 @@ export async function POST(req: Request) {
     let will: WillingnessVerdict;
     let effPerm: "look" | "adjust" | "full" = "full";
     const occasion: WillingnessOccasion = "unknown";
+    let relationState: RelationState | null = null;
+    let relationBlocked = false;
+    let relationRefusalLine = "";
     // v3.59.1：收拢「你与她的关系」+「她该知道的事」（身份 / 对方是谁 / 关系 / 旧事）
     const snapPeople = snapshotPeople((session.saga as AnyRec)?.sourceSnapshot);
     let knowledgeFields: { personaLine?: string; playerLine?: string; relationNote?: string; historyLine?: string; stranger?: boolean } = {};
@@ -139,26 +175,36 @@ export async function POST(req: Request) {
       perm = attirePermissionFor({ isSelf: false, restrained: bound, bondKind: ties.bondKind, stage: ties.stage, score: ties.score });
       let occ: WillingnessOccasion = occasion;
       try {
-        const { scene } = await loadScene(sessionId);
-        occ = occasionFromPresent((scene?.present || []) as string[], me, target);
+        if (scenePresent) occ = occasionFromPresent(scenePresent, me, target);
       } catch { /* 拿不到在场名单 → 不辨场合 */ }
       let tendency: ReturnType<typeof tendencyOfEntry> | undefined;
       try {
         const book = seedTendencyBook(normalizeReputeBook(ext.repute), sheets);
         tendency = tendencyOfEntry(reputeOf(book, target));
       } catch { /* 本性拿不到按中性 */ }
+      // v3.74.0 · 关系门槛：调教（deed）要么她已经被说服并记住，要么人在囚禁里；其余姿态/束缚仍看意愿。
+      relationState = seedRelationState({
+        existing: targetSheet.relationState, affinity: ties.affinity, score: ties.score, stage: ties.stage,
+        bondKind: ties.bondKind, tendency,
+      });
+      const gate = relationGate(relationState);
+      relationBlocked = def.group === "deed" && !gate.allowed;
+      relationRefusalLine = gate.reason;
       will = willingnessFor({
         isSelf: false, restrained: bound, bondKind: ties.bondKind, stage: ties.stage,
         score: ties.score, affinity: ties.affinity, tendency, occasion: occ,
       });
       effPerm = effectiveAttirePermission(perm, will);
-      if (effPerm !== "full") {
-        // 她不肯（或只肯到整理外衣那一档）——全身这一手没有得逞：给一句她自己的回绝，不落任何改动、不记事件
+      // v3.74.0：走通任一条关系线的调教以关系门为准，不再被旧「半推半就 / 已被制住」意愿二次拦下。
+      const deedByRelation = def.group === "deed" && gate.allowed;
+      if (relationBlocked || (!deedByRelation && effPerm !== "full")) {
+        // 她不肯（意愿不够，或调教的关系门槛还没到）——全身这一手没有得逞：给一句她自己的回绝，不落任何改动、不记事件
         const attemptLine = `${me}想把${target}${def.label}`;
+        const refusalWillLine = relationBlocked ? `${target}此刻不肯：${relationRefusalLine}` : withWillingnessTarget(will, target);
         let reaction: AttireReaction | null = null;
         try {
           const pr = buildAttireRefusalPrompt({
-            me, target, bondLabel, willingnessLine: withWillingnessTarget(will, target), attemptLine,
+            me, target, bondLabel, willingnessLine: refusalWillLine, attemptLine,
             attireLine: attireContextLine(target, attire), round,
             ...knowledgeFields,
           });
@@ -168,39 +214,53 @@ export async function POST(req: Request) {
           });
           reaction = parseAttireReaction(String(raw || ""));
         } catch (e: any) { console.error("[fullbody/refuse] error:", e?.message || e); }
-        if (!reaction) reaction = stockAttireReaction("look", target, attemptLine, will.level, !!knowledgeFields.stranger);
+        if (!reaction) reaction = stockAttireReaction("look", target, attemptLine, relationBlocked ? "resist" : will.level, !!knowledgeFields.stranger);
         return NextResponse.json({
-          ok: true, refused: true, refusedBy: will.level, action: def.id, change: "",
-          note: `${target}此刻不肯——${will.reason}。先处好情分，或先制服她。`,
+          ok: true, refused: true, refusedBy: relationBlocked ? "relation" : will.level, action: def.id, change: "",
+          note: relationBlocked ? `${target}此刻还不肯——${relationRefusalLine}` : `${target}此刻不肯——${will.reason}。先处好情分，或先制服她。`,
           reaction, willingness: willingnessSnapshot(will), round,
+          ...(relationState ? { relation: relationView(relationState, { occasion: occ }) } : {}),
         });
       }
     } else {
       will = willingnessFor({ isSelf: true, occasion });
       effPerm = "full";
+      relationState = seedRelationState({ existing: targetSheet.relationState });
     }
 
     const applied = applyFullbody(attire, actId, text);
     if (!applied.ok) return NextResponse.json({ ok: false, error: applied.error }, { status: 400 });
 
-    // ① 落库 attire（连带 pose/restraints/marks）
-    sheets[target] = { ...targetSheet, attire: applied.attire, updatedAt: new Date().toISOString() };
-    await prisma.gameSaga.update({ where: { id: session.saga!.id }, data: { characterSheets: sheets as any } });
-
-    // ② 记一条 notable 事件
+    // ① 落库 attire（连带 pose/restraints/marks）+ v3.74.0 关系回声（调教走说服/囚禁哪条线，数值都落在人物卡）
+    let nextRelation = relationState;
+    let relationEcho: { note: string; changed: Record<string, number> } | null = null;
+    if (relationState && !isSelf) {
+      const shift = deedRelationDelta(relationState, def.group, def.id);
+      const appliedDelta = applyRelationDelta(relationState, shift.delta, shift.note, { kind: "fullbody" });
+      nextRelation = def.group === "deed" ? tickPressure(appliedDelta.next, "deed") : appliedDelta.next;
+      relationEcho = { note: shift.note, changed: appliedDelta.changed as Record<string, number> };
+    }
+    // v3.82：只合并目标人物这一格（stateWriter 队列里重读最新，不整份覆盖）。关系轴仍在结算时按最新值写入。
+    sheets[target] = {
+      ...targetSheet, attire: applied.attire, updatedAt: new Date().toISOString(),
+      ...(nextRelation ? { relationState: nextRelation } : {}),
+    };
+    await stateWriter.updateSheets(session.saga!.id, (ctx) => {
+      const cur = (ctx.sheets[target] as AnyRec | undefined) || targetSheet;
+      const nextSheets = { ...ctx.sheets };
+      nextSheets[target] = {
+        ...cur,
+        attire: applied.attire,
+        ...(nextRelation ? { relationState: nextRelation } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      return { sheets: nextSheets };
+    });
     const evLine = fullbodyEventLine(def, me, target, isSelf, text);
-    const nextEvents = appendEvent(ext.npcEvents, {
-      line: evLine,
-      kind: "meet",
-      who: Array.from(new Set([me, target])),
-      knownBy: Array.from(new Set([me, target])),
-      round,
-      weight: "notable",
-    });
-    await prisma.gameSession.update({
-      where: { id: sessionId },
-      data: { extensions: mergeExtensions(session.extensions, { npcEvents: nextEvents }) as any },
-    });
+    // v3.82.0 P0：只有非自愿（被囚或挣不开仍被得逞）的加缚/调教才记越界；自愿的道侣/说服线不记。
+    const gatePath = nextRelation ? relationGate(nextRelation).path : null;
+    const coerced = !isSelf && (nextRelation?.imprisoned === true || (will.level === "resist" && gatePath !== "persuasion"));
+    const tgSignal = classifyFullbodyTransgression({ id: def.id, group: def.group, label: def.label }, { coerced });
 
     // ③ 反应：真调 LLM；失败/解析不出 → 保底（绝不死寂）
     let tendencyLine = "";
@@ -212,8 +272,11 @@ export async function POST(req: Request) {
       }
     } catch { /* 声名行只是锦上添花 */ }
 
-    let reaction = null;
+    let reaction: AttireReaction | null = null;
     try {
+      const relationLine = !isSelf && nextRelation ? relationActingLine(nextRelation, target) : "";
+      const relationOverridesWill = !isSelf && !!nextRelation && relationGate(nextRelation).allowed;
+      const oldActingLine = isSelf || relationOverridesWill ? "" : willingnessActing(will.level, target);
       const pr = buildFullbodyPrompt({
         me,
         target,
@@ -224,13 +287,13 @@ export async function POST(req: Request) {
         attireLine: attireContextLine(target, applied.attire),
         persona: personaOf(targetSheet),
         tendencyLine,
-        ...(isSelf ? {} : { willingnessLine: withWillingnessTarget(will, target), actingLine: willingnessActing(will.level, target), stranger: knowledgeFields.stranger }),
+        ...(isSelf ? {} : { willingnessLine: relationOverridesWill ? "" : withWillingnessTarget(will, target), actingLine: `${oldActingLine} ${relationLine}`.trim(), stranger: knowledgeFields.stranger }),
         ...(isSelf ? {} : { playerLine: knowledgeFields.playerLine, relationNote: knowledgeFields.relationNote, historyLine: knowledgeFields.historyLine }),
         round,
         hint: fullbodyReactionHint(def),
         systemOverride: normalizePromptOverrides((ext as any).promptOverrides).fullbody_reaction,
       });
-      const raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 280, json: true }).catch((e: any) => {
+      const raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 700, json: true }).catch((e: any) => {
         console.error("[fullbody] llm failed:", e?.message || e);
         return "";
       });
@@ -238,7 +301,66 @@ export async function POST(req: Request) {
     } catch (e: any) {
       console.error("[fullbody] reaction error:", e?.message || e);
     }
-    if (!reaction) reaction = stockFullbodyReaction(def, target, isSelf, applied.toggled === "off" || def.release === true, isSelf ? undefined : will.level);
+    if (!reaction) {
+      const fallbackWill = isSelf ? undefined
+        : nextRelation && relationGate(nextRelation).path === "captivity" ? "resist"
+          : nextRelation && relationGate(nextRelation).path === "persuasion" ? undefined
+            : will.level;
+      const relPath = !isSelf && nextRelation ? relationGate(nextRelation).path : "";
+      if (relPath === "captivity" && nextRelation) {
+        const scared = nextRelation.axes.fear >= 65;
+        reaction = {
+          npcSay: scared ? `（${target}缩了一下，咬着唇没敢挣）……别、别这样……` : `（${target}偏过脸，手攥紧了，忍着没迎合）……你非要这样吗。`,
+          npcBody: scared ? "她的身子绷得很紧，呼吸发颤，眼里全是防备。" : "她咬着唇受着，肩背发僵，没有往你手边靠。",
+          mood: scared ? "惊惧" : "强忍",
+        };
+      } else {
+        reaction = stockFullbodyReaction(def, target, isSelf, applied.toggled === "off" || def.release === true, fallbackWill);
+      }
+    }
+    if (reaction?.more) reaction = await continueReactionSegments(reaction, { temperature: 0.85 });
+
+    // ② 统一世界事件：当场反应一起写进事件；turnId=null 等下一主回合注入并消费。
+    const eventSeed = (Math.floor(Math.random() * 0x7fffffff) ^ Date.now()) >>> 0;
+    const eventKind = def.group === "deed" ? "deed" as const : def.group === "pose" ? "pose" as const : "restraint" as const;
+    const eventOut = await stateWriter.updateSession<string>(sessionId, ({ ext: rawExt, round: latestRound }) => {
+      const parsedExt = parseExtensions(rawExt);
+      const nextEvents = appendEvent(parsedExt.npcEvents, {
+        line: evLine,
+        kind: eventKind,
+        who: Array.from(new Set([me, target])),
+        knownBy: Array.from(new Set([me, target])),
+        round: latestRound || round,
+        weight: "notable",
+        seed: eventSeed,
+        turnId: null,
+        source: "panel",
+        action: "fullbody",
+        target,
+        outcome: String(def.id || ""),
+        reaction,
+        effects: {
+          wounds: Array.isArray((applied.attire as AnyRec).wounds) ? (applied.attire as AnyRec).wounds.map((w: AnyRec) => `${w.method}${w.partLabel}`) : [],
+          ...attireContinuitySnapshot(applied.attire),
+          ...(relationEcho && Object.keys(relationEcho.changed).length ? { relationChanged: relationEcho.changed, relationNote: relationEcho.note } : {}),
+          attire: def.group || "fullbody",
+        },
+        at: Date.now(),
+      });
+      const added = nextEvents[nextEvents.length - 1];
+      let patch: Record<string, unknown> = { npcEvents: nextEvents };
+      if (tgSignal) {
+        const atIso = new Date().toISOString(); const eventRound = latestRound || round;
+        const oldCons = normalizeConsequenceState(parsedExt.consequences);
+        const rec = recordTransgression(oldCons.transgression, { kind: tgSignal.kind, severity: tgSignal.severity, actor: me, target, label: tgSignal.label, at: atIso, round: eventRound, affiliations: extractAffiliations(targetSheet), id: "fullbody:" + eventSeed });
+        const witnesses = (Array.isArray(scenePresent) ? scenePresent : []).filter((n) => n && n !== me && n !== target);
+        const origins = nextRelation?.imprisoned ? witnesses : Array.from(new Set([target, ...witnesses]));
+        const seeded = seedBeliefs(oldCons.beliefs, { eventId: rec.incident.id, actor: me, target, kind: tgSignal.kind, severity: tgSignal.severity, label: tgSignal.label, round: eventRound }, { sheets, witnesses, relayOrigins: origins });
+        patch = { npcEvents: nextEvents, consequences: { transgression: rec.next, beliefs: seeded.next, dungeon: oldCons.dungeon } };
+      }
+      return { patch, result: added?.id || "" };
+    });
+    const eventId = eventOut.result;
 
     return NextResponse.json({
       ok: true,
@@ -247,7 +369,11 @@ export async function POST(req: Request) {
       reaction,
       target: { name: target, attire: applied.attire },
       round,
+      eventId,
+      pending: true,
       willingness: willingnessSnapshot(will),
+      ...(nextRelation && !isSelf ? { relation: relationView(nextRelation, { occasion }) } : {}),
+      ...(relationEcho ? { relationNote: relationEcho.note, relationChanged: relationEcho.changed } : {}),
     });
   } catch (e: any) {
     console.error("[fullbody] error:", e?.message || e);

@@ -142,6 +142,7 @@ function copy(a: AttireState): AttireState {
     ...(a.pose ? { pose: a.pose } : {}),
     ...(a.restraints ? { restraints: [...a.restraints] } : {}),
     ...(a.marks ? { marks: a.marks.map((m) => ({ ...m })) } : {}),
+    ...(a.wounds ? { wounds: a.wounds.map((w) => ({ ...w })) } : {}),
   };
 }
 

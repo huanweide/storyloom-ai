@@ -416,6 +416,25 @@ export function buildAttireContext(input: AttireBoardInput): string {
   ].join("\n");
 }
 
+/**
+ * v3.83：把此刻会持续存在的状态压成事件 effects 快照（姿态/束缚/痕迹/体内物）。
+ * 供 main prompt 的待消费事件板、面板推演历史与后续接口共读，确保塞入物、分腿器等不是一次性气泡。
+ */
+export function attireContinuitySnapshot(attire: AttireState | null | undefined): {
+  insertables?: string[];
+  restraints?: string[];
+  marks?: string[];
+  pose?: string;
+} {
+  const ta = normalizeAttire(attire);
+  return {
+    ...(ta.insertables.length ? { insertables: ta.insertables.map((i) => `${INSERT_WHERE_LABEL[i.where]}：${i.name}`) } : {}),
+    ...(ta.restraints?.length ? { restraints: ta.restraints.map((r) => ATTIRE_RESTRAINT_LABEL[r]) } : {}),
+    ...(ta.marks?.length ? { marks: ta.marks.map((m) => m.label) } : {}),
+    ...(ta.pose ? { pose: ta.pose } : {}),
+  };
+}
+
 // ─── v2 · 权限门控：不俘获、无关系，只能看着 ─────────────────────────────
 // 斯瑞规则：「不俘获不能对别人衣装怎么样，顶多只能看着」「自己也可进行」。
 
@@ -509,8 +528,9 @@ export type AttireGender = "male" | "female" | "unknown";
 export function genderOfSheet(sheet: unknown): AttireGender {
   const s = (sheet && typeof sheet === "object" && !Array.isArray(sheet) ? sheet : {}) as Record<string, unknown>;
   const g = String(s.gender || s.sex || "").trim();
-  if (/^男|male$/i.test(g) || g === "m") return "male";
-  if (/^女|female$/i.test(g) || g === "f") return "female";
+  // v3.82：原正则 /^男|male$/ 会把 female 也当成 male（结尾含 male）；改为整串匹配。
+  if (/^(男|male|男[性人])$/i.test(g) || g === "m") return "male";
+  if (/^(女|female|女[性人])$/i.test(g) || g === "f") return "female";
   return "unknown";
 }
 
@@ -582,6 +602,14 @@ export function attireSpoil(name: string, owner: string, fromName: string, round
 // ─── v2 · 每一次衣装改动都要有对方的真实反馈 ─────────────────────────────
 // 斯瑞：「脱了别人的衣服应该有反馈，LLM推演，每个都是，不能无正反馈」。
 
+/** v3.83：面板推演允许多段生成——一次写不完就分多次；前因、经过、后果不能省。 */
+export const REACTION_SEGMENTS_CONTRACT = [
+  "【一次写不完分多次 · 前因后果写清】",
+  "这一手若牵涉多步（先…又…结果…）或一次说不完，把连续推演按先后写进 beats 数组（1–4 段，每段 ≤ 120 字）：第一段交代前因（谁做了什么、触碰哪里、眼前处境），中间写经过与她的抵抗/迎合/身体反应，最后一段写当下结果与余波。不要只写一句泛泛的「浑身一颤」。",
+  "若此刻还有后续段没写完：more 设为 true，系统会再叫你续写；续写只返回新的 beats，不重复已有内容。全部写完 more=false。",
+  '{"npcSay":"第一人称说出口的话或心声","npcBody":"身体/神情反应","mood":"此刻情态（≤6字）","beats":["第1段…","第2段…"],"more":false}',
+].join("\n");
+
 export interface AttireReactionPromptInput {
   me: string;
   target: string;
@@ -626,6 +654,7 @@ export function buildAttireReactionPrompt(input: AttireReactionPromptInput): { s
     "",
     "【输出格式——只输出一个 JSON 对象，不要反引号】",
     `{"npcSay":"你回她的话（第一人称，口语，1-2句）","npcBody":"你此刻的身体/神情状态（一句）","mood":"此刻情态（≤6字）"}`,
+    REACTION_SEGMENTS_CONTRACT,
   ].join("\n");
 
   const user = [
@@ -704,6 +733,12 @@ export interface AttireReaction {
   mood: string;
   /** v3.47.0：一次结算的旁白（1–2 句）——只有「结算」回执才带 */
   scene?: string;
+  /** v3.83：多段连续推演（前因→经过→后果），一次写不完由 continueReactionSegments 续写 */
+  beats?: string[];
+  cause?: string;
+  effect?: string;
+  /** 还有后续段未写完 */
+  more?: boolean;
 }
 
 export function parseAttireReaction(raw: string): AttireReaction | null {
@@ -721,14 +756,45 @@ export function parseAttireReaction(raw: string): AttireReaction | null {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
   const o = obj as Record<string, unknown>;
   const npcSay = typeof o.npcSay === "string" ? o.npcSay.trim().slice(0, 240) : "";
-  if (!npcSay) return null;
+  const beats = Array.isArray(o.beats)
+    ? (o.beats as unknown[]).map((x) => (typeof x === "string" ? x.trim().slice(0, 200) : "")).filter(Boolean).slice(0, 6)
+    : [];
+  if (!npcSay && !beats.length) return null;
   const scene = typeof o.scene === "string" ? o.scene.trim().slice(0, 200) : "";
+  const causeRaw = typeof o.cause === "string" ? o.cause.trim().slice(0, 160) : "";
+  const effectRaw = typeof o.effect === "string" ? o.effect.trim().slice(0, 160) : "";
+  // 模型偶尔只给 beats 不给 cause/effect：用首段当前因、末段当后果，保证「前因后果」永不缺。
+  const cause = causeRaw || (beats.length >= 2 ? beats[0].slice(0, 160) : "");
+  const effect = effectRaw || (beats.length >= 2 ? beats[beats.length - 1].slice(0, 160) : "");
   return {
-    npcSay,
+    npcSay: npcSay || "……",
     npcBody: typeof o.npcBody === "string" ? o.npcBody.trim().slice(0, 200) : "",
     mood: typeof o.mood === "string" ? o.mood.trim().slice(0, 12) : "",
     ...(scene ? { scene } : {}),
+    ...(beats.length ? { beats } : {}),
+    ...(cause ? { cause } : {}),
+    ...(effect ? { effect } : {}),
+    ...(o.more === true ? { more: true } : {}),
   };
+}
+
+/** 续写段解析：只认 beats 与 more，不要求再给 npcSay；坏输出返回 null。 */
+export function parseReactionContinuation(raw: string): { beats: string[]; more: boolean } | null {
+  try {
+    const s = String(raw || "").trim();
+    const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const body = fence ? fence[1] : s;
+    const a = body.indexOf("{");
+    const b = body.lastIndexOf("}");
+    const o = JSON.parse(a >= 0 && b > a ? body.slice(a, b + 1) : body) as Record<string, unknown>;
+    const beats = Array.isArray(o.beats)
+      ? (o.beats as unknown[]).map((x) => (typeof x === "string" ? x.trim().slice(0, 200) : "")).filter(Boolean).slice(0, 4)
+      : [];
+    if (!beats.length) return null;
+    return { beats, more: o.more === true };
+  } catch {
+    return null;
+  }
 }
 
 /** 模型无法解析/调不通时的保底反应——绝不让这一笔改动无反馈；v3.59.0 起按意愿层次分口吻；v3.60.0 起生面孔另有一句 */
@@ -952,6 +1018,7 @@ export function buildAttireSettlePrompt(input: AttireSettlePromptInput): { syste
       "",
       "【输出格式——只输出一个 JSON 对象，不要反引号】",
       `{"npcSay":"你此刻心里冒出的那句话（第一人称，1–2句）","npcBody":"你的身体与神态反应（一句）","mood":"此刻情态（≤6字）","scene":"旁白收束（1–2句，第三人称）"}`,
+      REACTION_SEGMENTS_CONTRACT,
     ].join("\n");
     const user = [
       `【你是谁】${me}${input.persona ? `：${input.persona.slice(0, 400)}` : ""}`,
@@ -977,6 +1044,7 @@ export function buildAttireSettlePrompt(input: AttireSettlePromptInput): { syste
     "",
     "【输出格式——只输出一个 JSON 对象，不要反引号】",
     `{"npcSay":"你回她的话（第一人称，口语，1–2句）","npcBody":"你此刻的身体/神情状态（一句）","mood":"此刻情态（≤6字）","scene":"旁白收束（1–2句，第三人称）"}`,
+    REACTION_SEGMENTS_CONTRACT,
   ].join("\n");
   const user = [
     `【你是谁】${target}${input.persona ? `：${input.persona.slice(0, 400)}` : ""}`,

@@ -19,11 +19,18 @@ import { appendEvent } from "@/core/game/world-memory";
 import { findLink } from "@/core/game/world-contacts";
 import { resolveTies } from "@/core/game/interaction-context";
 import { normalizePromptOverrides } from "@/core/game/prompt-studio";
+import { normalizeConsequenceState } from "@/core/game/consequence-state";
+import { classifyVerbTransgression, recordTransgression } from "@/core/game/transgression";
+import { seedBeliefs } from "@/core/game/belief-propagation";
+import { extractAffiliations } from "@/core/game/dungeon";
 import {
   buildPresentPrompt, giftAmountWarn, giftTier, parseGiftAmount, parseGiftReaction, stockPresentReaction, warmthLine,
   type GiftReaction, type GiftTier,
 } from "@/core/game/gift";
 import { buildVerbReactionPrompt, parseVerbReaction, type VerbReaction } from "@/core/game/verb-react";
+import { applyRelationDelta, giftRelationDelta, relationView, seedRelationState } from "@/core/game/relation-state";
+import { verbRelationShift } from "@/core/game/verb-relation";
+import { pickD100 } from "@/core/game/roll-arbiter";
 import { loadScene } from "@/lib/game-scene";
 import {
   buildVerbMenu, resolveVerb, normalizeVerbState, applyVerbOutcome, isPrivate, VERB_STAGES, VERB_DEFS,
@@ -102,6 +109,8 @@ type Loaded = {
   sagaRelations: any;
   events: any[];
   relationLabel: string;
+  /** v3.78.0：旧账读出的关系事实，给首次建立 relationState 时做底；已有存档以存档为准 */
+  ties: { affinity: number; score: number; stage: string | null; bondKind: string | null };
 };
 
 async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: true; data: Loaded } | { ok: false; error: string; status: number }> {
@@ -175,6 +184,12 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
       latestItems,
       link, targetSheet: sheet, targetSnapshot, sagaRelations, events,
       relationLabel: ties.label || "未识",
+      ties: {
+        affinity: Number.isFinite(Number(ties.affinity)) ? Number(ties.affinity) : 0,
+        score: Number.isFinite(Number(ties.score)) ? Number(ties.score) : 0,
+        stage: ties.stage ?? null,
+        bondKind: ties.bondKind ?? null,
+      },
     },
   };
 }
@@ -365,9 +380,32 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
     data.events = r.nextEvents;
     data.verbState = r.nextState;
     if (r.builtItems) { data.latestItems = r.builtItems; data.giftItems = giftItemsOf(r.builtItems); }
+    // v3.74.0：收下的礼不只记进旧来往账，也在已建立的关系轴上落一笔，妆阁关系台与外头读的是同一份。
+    let relationEcho: any = null;
+    if (r.reactionOut.accepted) {
+      try {
+        const sagaId = String(data.session?.sagaId || "");
+        if (sagaId) {
+          const relWrote = await stateWriter.updateSheets(sagaId, ({ sheets }) => {
+            const raw: any = sheets[target];
+            if (!raw || typeof raw !== "object") return { result: null };
+            // v3.78.0：她还没建过关系轴时，先用旧账（名分/来往/好感）长一份底，再落下这份礼；
+            // 已有 relationState 时 seedRelationState 只做 normalize，不覆盖存档。
+            const cur = seedRelationState({ ...data.ties, existing: raw.relationState, tendency: raw.tendency });
+            const shift = giftRelationDelta(cur, true, r.reactionOut.warmth);
+            const applied = applyRelationDelta(cur, shift.delta, shift.note, { kind: "gift" });
+            if (!Object.keys(applied.changed).length) return { result: null };
+            sheets[target] = { ...raw, relationState: applied.next, updatedAt: new Date().toISOString() };
+            return { sheets, result: { view: relationView(applied.next), changed: applied.changed, note: shift.note } as any };
+          });
+          relationEcho = relWrote.result;
+        }
+      } catch (e: any) { console.error("[verbs/gift] relation sync skipped:", e?.message || e); }
+    }
     return NextResponse.json(packet(data, r.nextState, {
       outcome: { ...r.outcome, reaction: r.reactionOut },
       walletLine: formatMoney(r.wallet.amount, r.wallet.currency),
+      ...(relationEcho ? { relation: relationEcho } : {}),
     }));
   } catch (e: any) {
     if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
@@ -404,7 +442,10 @@ export async function POST(req: Request) {
       const ctxNow: VerbContext = { ...data.ctx, hasGift: fresh.items.length > 0 || econNow.wallet.amount > 0 };
       const round = fresh.round || data.session.currentRound || 0;
       // v3.66.0 左转：掷骰归服务端。请求里夹带的点数不再参与任何计算。
-      const roll = Math.random();
+      // v3.80.0 并轨：与主线事件检定同一颗 d100（pickD100），中点映射到 resolveVerb 的 [0,1) 概率区间；
+      // 一次抽样决定成败，概率口径与桌面检定一致（d100 ≤ 成功率 即过）。
+      const d100 = pickD100();
+      const roll = (d100 - 1 + 0.5) / 100;
       const outcome: VerbOutcome = resolveVerb({
         verb,
         ctx: ctxNow,
@@ -449,6 +490,16 @@ export async function POST(req: Request) {
         if (grown.length !== baseEvents.length || grown !== baseEvents) nextEvents = grown;
       }
       if (nextEvents !== baseEvents) patch.npcEvents = nextEvents;
+      // v3.82.0 P0：得逞的威胁/羁留进越界账，并沿关系网埋下延迟转述。
+      const tgVerb = classifyVerbTransgression(verb, outcome);
+      if (tgVerb) {
+        const oldCons = normalizeConsequenceState(extNow.consequences);
+        const rec = recordTransgression(oldCons.transgression, { kind: tgVerb.kind, severity: tgVerb.severity, actor: data.me, target: data.target, label: tgVerb.label, at: new Date().toISOString(), round, affiliations: extractAffiliations(data.targetSheet), id: `verb:${verb}:${round}:${oldCons.transgression.incidents.length}` });
+        const witnesses = Array.isArray(outcome.facts) ? Array.from(new Set(outcome.facts.flatMap((f: any) => Array.isArray(f.witnesses) ? f.witnesses : []).filter((n: any) => typeof n === "string" && n && n !== data.me && n !== data.target))) : [];
+        const imprisoned = (data.targetSheet as any)?.relationState?.imprisoned === true;
+        const seeded = seedBeliefs(oldCons.beliefs, { eventId: rec.incident.id, actor: data.me, target: data.target, kind: tgVerb.kind, severity: tgVerb.severity, label: tgVerb.label, round }, { sheets: { [data.target]: data.targetSheet }, witnesses: witnesses as string[], relayOrigins: imprisoned ? (witnesses as string[]) : [data.target, ...(witnesses as string[])] });
+        patch.consequences = { transgression: rec.next, beliefs: seeded.next, dungeon: oldCons.dungeon };
+      }
       // 候选 5：普通动词的正向进账也走账本 applyMoneyChanges（查上限、拒非法金额、留得下由头），路由不再自己动钱包数值。
       if (outcome.moneyDelta > 0) {
         const paid = applyMoneyChanges(econNow.wallet, [{ who: "主角", delta: outcome.moneyDelta, reason: `来往所得 · ${data.target}` }]);
@@ -467,7 +518,38 @@ export async function POST(req: Request) {
     data.ext = wrote.ext;
     data.events = r.nextEvents;
     data.verbState = r.nextState;
-    return NextResponse.json(packet(data, r.nextState, { outcome: { ...r.outcome, reaction: r.reaction } }));
+    // v3.78.0：普通动词（交谈/打听/触碰/邀请/偷窃/威胁/羁留/越界）的确定性后果，
+    // 也写进妆阁同一条关系轴；不再只动 extensions.verbs.trust 那本旧账。
+    let relationEcho: any = null;
+    const shift = verbRelationShift(r.outcome.verb, r.outcome);
+    if (Object.keys(shift.delta).length > 0) {
+      try {
+        const sagaId = String(data.session?.sagaId || "");
+        if (sagaId) {
+          const relWrote = await stateWriter.updateSheets(sagaId, ({ sheets }) => {
+            const raw: any = sheets[data.target];
+            if (!raw || typeof raw !== "object") return { result: null };
+            const cur = seedRelationState({
+              ...data.ties,
+              existing: raw.relationState,
+              tendency: raw.tendency,
+            });
+            const applied = applyRelationDelta(cur, shift.delta, shift.note, { kind: "verb" });
+            if (!Object.keys(applied.changed).length) return { result: null };
+            sheets[data.target] = { ...raw, relationState: applied.next, updatedAt: new Date().toISOString() };
+            return { sheets, result: { view: relationView(applied.next), changed: applied.changed, note: shift.note } as any };
+          });
+          relationEcho = relWrote.result;
+        }
+      } catch (e: any) {
+        // 关系轴落账失败不吞掉已经结算的动词后果；下一轮可重试，旧账 verbs 仍保留。
+        console.error("[verbs] relation sync skipped:", e?.message || e);
+      }
+    }
+    return NextResponse.json(packet(data, r.nextState, {
+      outcome: { ...r.outcome, reaction: r.reaction },
+      ...(relationEcho ? { relation: relationEcho } : {}),
+    }));
   } catch (e: any) {
     if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     console.error("[verbs] commit failed:", e?.message || e);
