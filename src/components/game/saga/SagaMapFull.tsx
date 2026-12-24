@@ -382,23 +382,24 @@ export function SagaMapFull({
           boxShadow: "0 18px 60px rgba(60,45,25,.24)",
         }}
       >
-        {/* ── 顶栏：面包屑 + 所在 + 可选整理 + 独立页 + 关闭 ── */}
+        {/* ── 顶栏：面包屑（精简不重复书名） + 所在 + 可选整理 + 独立页 + 关闭 ── */}
         <header className="flex shrink-0 flex-col border-b" style={{ borderColor: "rgba(126,104,72,.3)", background: "rgba(242,234,217,.97)" }}>
           <div className="flex items-center gap-2.5 px-5" style={{ height: 48 }}>
-            <span className="shrink-0 text-[13px] tracking-[0.18em]" style={{ color: "#7C7161" }}>
-              {data?.world || "世界"} · <b style={{ color: "#1F1B15" }}>地图</b>
+            <span className="shrink-0 text-[12px] font-semibold tracking-[0.22em]" style={{ color: "#9B3A2C" }}>
+              地图
             </span>
-            <nav className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden">
+            <span className="shrink-0 text-[11px]" style={{ color: "rgba(126,104,72,.4)" }}>|</span>
+            <nav className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto">
               {breadcrumb.map((b, i) => {
                 const last = i === breadcrumb.length - 1;
                 return (
-                  <span key={`${b.name || "world"}-${i}`} className="flex items-center gap-1">
+                  <span key={`${b.name || "world"}-${i}`} className="flex shrink-0 items-center gap-1">
                     {i > 0 && <span style={{ color: "#7C7161", opacity: 0.45 }}>›</span>}
                     <button
                       onClick={() => enter(b.name)}
                       disabled={last}
                       title={last ? `正在看${b.label}这一层` : `回到${b.label}`}
-                      className="max-w-[12em] truncate border-b border-transparent pb-px font-serif text-[14.5px] transition-colors"
+                      className="max-w-[14em] truncate whitespace-nowrap border-b border-transparent pb-px font-serif text-[14px] transition-colors"
                       style={{
                         color: last ? "#1F1B15" : "#7C7161",
                         fontWeight: last ? 600 : 400,
@@ -459,6 +460,19 @@ export function SagaMapFull({
               收起
             </button>
           </div>
+          {focusNode && (focusNode.brief || focusNode.note) && (
+            <div
+              className="flex items-center gap-2 border-t px-5 py-1.5 font-serif text-[11.5px]"
+              style={{ borderColor: "rgba(126,104,72,.18)", background: "rgba(251,245,232,.7)", color: "#5C5142" }}
+            >
+              <span className="shrink-0 border px-1.5 py-0.5 text-[10px]" style={{ borderColor: "rgba(126,104,72,.3)", color: "#7C7161" }}>
+                {focusNode.tierLabel} · {focusId}
+              </span>
+              <span className="min-w-0 truncate" title={focusNode.brief || focusNode.note}>
+                {focusNode.brief || focusNode.note}
+              </span>
+            </div>
+          )}
           {data?.suggestedCurrent && (
             <div
               className="flex items-center justify-between border-t px-5 py-1 text-[11.5px]"
@@ -531,7 +545,7 @@ export function SagaMapFull({
               }}
             >
               {focusNode && (
-                <div className="nvmap-backdrop">
+                <div className="nvmap-backdrop" style={{ pointerEvents: "none" }}>
                   {backdropImg > 0 && (
                     <>
                       <img
@@ -549,13 +563,9 @@ export function SagaMapFull({
                       <span className="nvmap-bmask" />
                     </>
                   )}
-                  <div className={`nvmap-bhead${backdropImg > 0 ? " on-img" : ""}`}>
-                    <span className="nvmap-btier">{focusNode.tierLabel}</span>
-                    <h2>{focusId}</h2>
-                    {(focusNode.brief || focusNode.note) && <p>{focusNode.brief || focusNode.note}</p>}
-                  </div>
+                  {/* 文字信息已移至顶栏下方横幅，舞台只留极淡水印/底图，避免与首行子卡片重叠 */}
                   {backdropImg === 0 && (
-                    <span className="nvmap-bglyph">
+                    <span className="nvmap-bglyph" style={{ opacity: 0.08 }}>
                       {(focusId || "地").replace(/\s/g, "").charAt(0) || "地"}
                     </span>
                   )}

@@ -90,6 +90,8 @@ interface Props {
   onOpenChat?: (name: string) => void;
   /** 旧的「递帖 · 切磋」社交互动面板入口（保留） */
   onOpenLegacy?: () => void;
+  /** 硬核暗牢入口（可选）：从梳妆阁直达暗牢调教空间 */
+  onOpenDungeon?: (targetName?: string) => void;
   onClose: () => void;
 }
 
@@ -126,6 +128,7 @@ export function InteractionHub({
   onAct,
   onOpenChat,
   onOpenLegacy,
+  onOpenDungeon,
   onClose,
 }: Props) {
   const [me, setMe] = useState("");
@@ -1005,6 +1008,7 @@ export function InteractionHub({
             gender={gender || "female"}
             isSelf={isSelf}
             onAct={onAct}
+            onOpenDungeon={onOpenDungeon ? (who) => { setAttireOpen(false); onOpenDungeon(who); } : undefined}
             onClose={() => { setAttireOpen(false); setStatusRev((v) => v + 1); }}
           />
         )}

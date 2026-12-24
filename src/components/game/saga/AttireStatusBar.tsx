@@ -10,12 +10,14 @@ export function AttireStatusBar({
   attire,
   className = "",
   emptyText = "身上没有束缚、体内物、痕迹与伤势。",
+  showClothing = false,
 }: {
   attire: unknown;
   className?: string;
   emptyText?: string;
+  showClothing?: boolean;
 }) {
-  const chips: AttireStatusChip[] = attireStatusChips(attire);
+  const chips: AttireStatusChip[] = attireStatusChips(attire, { clothing: showClothing });
   const summary = chips.map((c) => `${c.tag}·${c.label}`).join("；");
   return (
     <div

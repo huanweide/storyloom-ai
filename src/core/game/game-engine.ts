@@ -104,6 +104,13 @@ import { deltaWords } from "./relation-state";
 import { stateWriter } from "./state-write";
 import { faceTalkDigest } from "./face-talk";
 import { attireOfSheetGendered, buildAttireContext } from "./attire";
+import {
+  applyAttirePatch,
+  applyWorldStatsPatch,
+  buildSelfAwarenessContext,
+  buildWorldPatchInstruction,
+  extractWorldPatch,
+} from "./world-status";
 import { advancePlots, buildPlotsContext, normalizePlots, plotsTargeting, upsertPlot } from "./world-plots";
 import { addAuraBuff, buildAuraContext, tickAuraBuffs } from "./aura-buffs";
 import { buildKarmaContext, deriveKarmaLedger } from "./karma-ledger";
@@ -175,6 +182,7 @@ import { cardsFromMaterials, mergeMaterials } from "./materials";
 import { pickSagaLore } from "./lore-source";
 import { buildPlaceTree } from "./place-tree";
 import { estimateTravel, travelDirective } from "./travel";
+import { advanceJourney, normalizeJourney, type JourneyState } from "./scene-coherence";
 import { parseGeoChain } from "./geo-chain";
 import type { SagaWorldCard } from "./narrative/types";
 import { materialsForSaga } from "@/lib/materials";
@@ -1287,6 +1295,7 @@ worldStateInjected?: boolean;
   timeLine?: string;
   clock?: WorldClock;
   places?: PlaceState;
+  journey?: JourneyState;
   /** v3.80.0：本回合的戏外回执（判定档位/拍点/关系 Δ/物品/时钟），可空 */
   turnReceipt?: TurnReceipt | null;
   /** 本轮新出生的孩子 id，供前端只对新出生弹一次提醒。 */
@@ -1396,6 +1405,7 @@ worldStateInjected?: boolean;
   timeLine?: string;
   clock?: WorldClock;
   places?: PlaceState;
+  journey?: JourneyState;
   /** v3.80.0：本回合的戏外回执 */
   turnReceipt?: TurnReceipt | null;
   familyBirths?: string[];
@@ -1585,6 +1595,15 @@ worldStateInjected?: boolean;
           if (attireRows.length) {
             ctx.attireBoard = buildAttireContext({ present: attireRows });
           }
+          // v3.90：主线正文同样注入主角自我认知/身体限制（全裸/口球/分腿器/堕落/性爱人数）+ 留白状态回写协议
+          const selfAwareBlock = buildSelfAwarenessContext(
+            who,
+            attireOfSheetGendered(attireSheets[who]),
+            (attireSheets[who] as Record<string, any> | undefined)?.worldStats,
+          );
+          if (selfAwareBlock) {
+            ctx.attireBoard = `${ctx.attireBoard || ""}${ctx.attireBoard ? "\n\n" : ""}${selfAwareBlock}\n\n${buildWorldPatchInstruction()}`;
+          }
           // v3.59.0 · 意愿层次（C4）：此刻她们各自肯到什么份上——情分 × 本性 × 场合（人前 / 独处），
           // 让正文里的神色、动作、回应与衣装回执同一口径（抗拒的不配合、半推半就的口硬手软、主动的迎上来）。
           try {
@@ -1709,32 +1728,44 @@ worldStateInjected?: boolean;
    *   ② 自己打字「我去青州」→ 靠 detectTravelIntent 认（**这才是主要路径**）
    * 只做 ① 的时候真机踩到过：点格子的远行会写路上，打字的远行一句"次日到了"就过去了。
    */
-  const travelNote = (() => {
+  const journeyAtTurnStart: JourneyState | null = normalizeJourney((parseExtensions(session.extensions) as any).journey);
+  const travelPlan = (() => {
     const now = parseExtensions(session.extensions).places;
     const poolNames = Array.from(new Set([...(now?.known || []), ...geoWordsOf(ctx.worldLore)]));
-    if (!poolNames.length) return { note: "", spokenTo: "" };
     const explicit = input.travelTo?.trim() || "";
     const spoken = explicit
       ? ""
-      : detectTravelIntent(input.actionText || "", poolNames, now?.current || "");
-    const to = explicit || spoken;
-    if (!to) return { note: "", spokenTo: "" };
+      : (poolNames.length ? detectTravelIntent(input.actionText || "", poolNames, now?.current || "") : "");
+    // 若玩家正在多段赶路途中、且本轮未指定新目标而输入含「继续赶路/往前走」，自动续行
+    const resuming = !explicit && !spoken && journeyAtTurnStart && /(继续赶路|往前走|接着赶路|赶路|上路|继续前行)/.test(input.actionText || "")
+      ? journeyAtTurnStart.to
+      : "";
+    const to = explicit || spoken || resuming;
+    if (!to) return { note: "", spokenTo: "", to: "", plan: null as ReturnType<typeof advanceJourney> | null };
     const noteTree = buildPlaceTree([...poolNames, to], now?.parents || null);
-    return { note: travelDirective(estimateTravel(noteTree, now?.current || "", to)), spokenTo: spoken };
+    const est = estimateTravel(noteTree, now?.current || "", to);
+    const leftPeople = (ctx.entities || [])
+      .filter((e) => e.type === "character" && e.name && e.name !== ctx.playAsName)
+      .slice(0, 4)
+      .map((e) => e.name);
+    const plan = advanceJourney({
+      estimate: est,
+      existing: journeyAtTurnStart,
+      round: (Number(session.currentRound) || 0) + 1,
+      leftPeople,
+    });
+    const note = plan.directive || travelDirective(est);
+    return { note, spokenTo: spoken || resuming, to, plan };
   })();
-  /**
-   * 口头出行也要有「已经动身」那句（2026-11-28）。
-   *
-   * 点地图格子时 `input.travelTo` 非空，提示词会自动带上「玩家已动身去X，不要写他还留在原地」。
-   * 但玩家**自己打字**说「我去青州」时这个字段是空的——引擎照样把 `places.current` 改了，
-   * 提示词却只说"这一路多远"，于是模型可能写成"他决定去青州，收拾行装"：
-   * 存档里人已经在青州了，正文里他还在收拾——下一轮开始就自相矛盾。
-   */
+  const travelNote = { note: travelPlan.note, spokenTo: travelPlan.spokenTo };
   let userPromptBase = buildActionPrompt({
     ...input,
     selectedOptionText,
     travelNote: travelNote.note,
-    ...(travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {}),
+    // 远行未抵达时，不要在提示词里谎称「玩家已抵达 X」，否则模型仍会写瞬移
+    ...(travelPlan.plan && !travelPlan.plan.arrived
+      ? { travelTo: undefined }
+      : (travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {})),
   });
   /**
    * 最近战事（2026-12-05 用户令）：
@@ -2080,8 +2111,24 @@ worldStateInjected?: boolean;
     return;
   }
 
-  // 5. 解析输出
-  const parsed = parseGameOutput(fullResponse);
+  // 5. 解析输出（v3.90：先剥离 <world_patch> 避免标签漏进正文，若真的发生穿衣/解绑/堕落则写回人物卡）
+  const { cleanText: rawWithoutWorldPatch, patch: mainWorldPatch } = extractWorldPatch(fullResponse);
+  const parsed = parseGameOutput(rawWithoutWorldPatch);
+  if (mainWorldPatch?.attire || mainWorldPatch?.stats) {
+    const sagaIdForPatch = (session as any).sagaId || "";
+    const meForPatch = String(ctx.playAsName || "").trim();
+    if (sagaIdForPatch && meForPatch) {
+      await stateWriter.updateSheets(sagaIdForPatch, ({ sheets: latestSheets }) => {
+        const allS = { ...(latestSheets as Record<string, any>) };
+        const meS = allS[meForPatch] || {};
+        const nextMe = { ...meS };
+        if (mainWorldPatch.attire) nextMe.attire = applyAttirePatch(meS.attire, mainWorldPatch.attire);
+        if (mainWorldPatch.stats) nextMe.worldStats = applyWorldStatsPatch(meS.worldStats, mainWorldPatch.stats);
+        nextMe.updatedAt = new Date().toISOString();
+        return { sheets: { ...allS, [meForPatch]: nextMe }, result: true };
+      }).catch((e) => console.warn("[v3.90 world_patch]", e));
+    }
+  }
 
   // v3.26.0：亲密回执——优先用模型交的回执；没有回执时从行动文本 + 正文保守推断（真机实测模型常漏交回执）。
   const intimacyDraft = parsed.intimacyRaw
@@ -2186,20 +2233,26 @@ worldStateInjected?: boolean;
    *      「即时演算」变成一句空话。世界书里写过的地方，世界本来就知道。
    */
   const geoWords = geoWordsOf(ctx.worldLore);
-  const travel = input.travelTo?.trim() ? travelTo(prevPlaces, input.travelTo, newRound) : null;
+  // v3.88：多段赶路硬约束——远行未抵达时绝不瞬移改写 places.current，只登记目标并记录途中进度
+  const nextJourney: JourneyState | null = travelPlan.plan ? travelPlan.plan.nextJourney : journeyAtTurnStart;
+  const allowArrive = !travelPlan.plan || travelPlan.plan.arrived;
+  const travel = input.travelTo?.trim()
+    ? (allowArrive
+        ? travelTo(prevPlaces, input.travelTo, newRound)
+        : { next: registerPlace(prevPlaces, input.travelTo), moved: false, from: prevPlaces.current, to: input.travelTo.trim(), isNew: !prevPlaces.known.includes(input.travelTo.trim()) })
+    : null;
   let nextPlaces = travel ? travel.next : prevPlaces;
   // 玩家随口提到的地名也留下（确定性抽取，只认「去/前往 X」这类明确说法，不从正文猜）
   const heard = extractDestination(input.actionText || "", nextPlaces.known, true);
   if (heard) nextPlaces = registerPlace(nextPlaces, heard);
-  /**
-   * 「往 X 走」也算出发（2026-11-27）。
-   *
-   * 上面那条只认「去 / 前往 / 赶往」，玩家写「我出门往三更茶楼走」时地点一动不动，
-   * 账上一直停在上一处——开放世界的"我在哪"不跟随，后面的同地事件、探索、据点全错位。
-   * 候选不只 known：世界书里 geography 的 keys 一并算（**写得出来就该认得**）。
-   * 仅当本轮没有显式 travelTo 时才自动走。
-   */
-  if (!travel) {
+  if (!travel && travelPlan.to) {
+    if (allowArrive) {
+      const walked = travelTo(nextPlaces, travelPlan.to, newRound);
+      if (walked.moved) nextPlaces = walked.next;
+    } else {
+      nextPlaces = registerPlace(nextPlaces, travelPlan.to);
+    }
+  } else if (!travel) {
     const saidTo = detectTravelIntent(
       input.actionText || "",
       [...nextPlaces.known, ...geoWords],
@@ -3380,6 +3433,7 @@ worldStateInjected?: boolean;
     ...extNext,
     clock: nextClock,
     places: nextPlaces,
+    journey: nextJourney ?? undefined,
     worldLog: worldLogWithSocial,
     worldHistory,
     // 推演结果落库：不落的话，下一轮提示词里就没有"这世界发生过什么"，
@@ -4545,6 +4599,7 @@ narrative: parsed.narrative,
     timeLine: consequences.time,
     clock: nextClock,
     places: nextPlaces,
+    journey: nextJourney ?? undefined,
     /** 本轮新出生的孩子 id：前端只对新出生弹一次取名提醒。 */
     familyBirths: familyAdvancedBirthIds,
     /** v3.80.0：本回合的戏外回执卡（可空） */

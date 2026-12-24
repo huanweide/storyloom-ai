@@ -61,6 +61,7 @@ import { normalizeMarketState, type MarketState } from "./market-ledger";
 import { normalizeVerbState, type VerbState } from "./verb-core";
 import { normalizeTaskState, type TaskState } from "./task-core";
 import { normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
+import { normalizeJourney, type JourneyState } from "./scene-coherence";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -277,6 +278,8 @@ export interface GameExtensions {
   tasks?: TaskState;
   /** v3.82.0：不可逆后果层（越界累积 / 信念传播 / 地牢附属记录），跨章保留。 */
   consequences?: ConsequenceState;
+  /** v3.88.0：多段赶路状态机（远行未抵达时绝不瞬移改写 places.current） */
+  journey?: JourneyState;
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
   promptOverrides?: PromptOverrides;
 }
@@ -568,6 +571,10 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if (obj.consequences && typeof obj.consequences === "object") {
     out.consequences = normalizeConsequenceState(obj.consequences);
+  }
+  const jn = normalizeJourney(obj.journey);
+  if (jn) {
+    out.journey = jn;
   }
   if (obj.promptOverrides && typeof obj.promptOverrides === "object") {
     const po = normalizePromptOverrides(obj.promptOverrides);
@@ -883,6 +890,10 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.consequences && typeof ext.consequences === "object") {
     out.consequences = normalizeConsequenceState(ext.consequences);
   }
+  const jn2 = normalizeJourney(ext.journey);
+  if (jn2) {
+    out.journey = jn2;
+  }
   if (ext.promptOverrides && typeof ext.promptOverrides === "object") {
     const po = normalizePromptOverrides(ext.promptOverrides);
     if (Object.keys(po).length) out.promptOverrides = po;
@@ -997,6 +1008,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
     ...(ext.tasks ? { tasks: normalizeTaskState(ext.tasks) } : {}),
     ...(ext.consequences ? { consequences: normalizeConsequenceState(ext.consequences) } : {}),
+    ...(normalizeJourney(ext.journey) ? { journey: normalizeJourney(ext.journey)! } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
   };

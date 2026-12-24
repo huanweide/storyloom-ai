@@ -365,7 +365,7 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(src).toMatch(/const model = cfg\.model && \/edit\/i\.test\(cfg\.model\) \? cfg\.model : IMAGE_EDIT_DEFAULT_MODEL;/);
   });
 
-  it("面板：藏衣阁图鉴、全身玩法三组、题字输入、画像按钮与外化描述、衣橱得手换上、反应滚入视野", () => {
+  it("面板：藏衣阁图鉴、画像按钮与外化描述、衣橱得手换上、反应滚入视野；v3.87 硬核调教迁入暗牢入口", () => {
     const src = readSrc("components/game/saga/AttirePanel.tsx");
     expect(src).toContain("衣橱 · 藏衣阁");
     expect(src).toContain("at-closet-grid");
@@ -373,9 +373,8 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(src).toContain("data-closet={it.name}");
     expect(src).toContain("未得");
     expect(src).toContain("wearFromCloset");
-    expect(src).toContain("全身玩法");
-    expect(src).toContain("FULLBODY_ACTIONS.filter((d) => d.group === g)");
-    expect(src).toContain("aria-label=\"题字内容\"");
+    expect(src).toContain("硬核调教已迁入暗牢");
+    expect(src).toContain("onOpenDungeon");
     expect(src).toContain("/api/game/world/fullbody");
     expect(src).toContain("🖼 依此刻衣着画一张");
     expect(src).toContain("/api/game/world/attire/shot");

@@ -372,7 +372,7 @@ describe("v3.82.0 P0 · 存档形状与接线", () => {
     const ui = read("src/components/game/saga/DungeonPanel.tsx");
     expect(ui).toContain("/api/game/world/dungeon?sessionId=");
     expect(ui).toContain('fetch("/api/game/world/dungeon"');
-    expect(ui).toContain("data-act={a.id}");
+    expect(ui).toContain('data-act={b.id}');
     expect(ui).toContain('role="alertdialog"');
     expect(ui).toContain("确认杀死");
     expect(ui).toContain('aria-live="polite"');

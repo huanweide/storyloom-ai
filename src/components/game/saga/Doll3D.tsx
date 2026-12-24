@@ -53,12 +53,32 @@ export function Doll3D({
   side = "front",
   attire,
   showcase = true,
+  stage = "ward",
+  restraints = [],
+  wounds = [],
+  fearLevel = 0,
+  hideControls = false,
+  reactionPulse = "none",
+  pulseKey = 0,
 }: {
   gender: "female" | "male";
   pose?: string;
   side?: "front" | "back";
   attire?: DollAttireLike | null;
   showcase?: boolean;
+  /** ward=梳妆阁暖瓷展台（默认）；dungeon=暗牢冷石火光地牢 */
+  stage?: "ward" | "dungeon";
+  /** 实时束缚列表：rope/bound/wrist/ankle/blindfold/collar/leash/suspension/spreader/gag */
+  restraints?: string[];
+  /** 伤残/断肢列表（同 LimbFigure 语义） */
+  wounds?: Array<{ part: string; kind: string }>;
+  /** 恐惧值 0–100：≥55 轻颤、≥75 急促发抖低头 */
+  fearLevel?: number;
+  /** 暗牢模式下隐藏日常「起舞/走走」控制条，保留纯净画面 */
+  hideControls?: boolean;
+  /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤） */
+  reactionPulse?: "none" | "climax" | "hit" | "shiver";
+  pulseKey?: number;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
@@ -72,6 +92,22 @@ export function Doll3D({
   const layersKey = `${+layers.puffer}${+layers.cardigan}${+layers.skirt}${+layers.shoes}${+layers.hosiery}${+layers.accessory}`;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const poseRef = useRef<string>(pose || "stand");
+  poseRef.current = pose || "stand";
+  const restraintsRef = useRef<string[]>(restraints);
+  restraintsRef.current = restraints;
+  const woundsRef = useRef<Array<{ part: string; kind: string }>>(wounds);
+  woundsRef.current = wounds;
+  const fearRef = useRef<number>(fearLevel);
+  fearRef.current = fearLevel;
+  const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver"; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
+  useEffect(() => {
+    if (reactionPulse && reactionPulse !== "none" && pulseKey !== pulseRef.current.key) {
+      pulseRef.current = { kind: reactionPulse, startAt: -1, key: pulseKey };
+    }
+  }, [reactionPulse, pulseKey]);
+  const stageRef = useRef<"ward" | "dungeon">(stage);
+  stageRef.current = stage;
 
   const apiRef = useRef<{
     play: (name: DollAnim) => void;
@@ -133,25 +169,72 @@ export function Doll3D({
           camera.lookAt(0, 0.93, 0);
         }
 
-        scene.add(new THREE.HemisphereLight(0xfff4e2, 0x6b5848, 1.75));
-        const keyLight = new THREE.DirectionalLight(0xffe8cc, 2.55);
-        keyLight.position.set(-2.2, 3.4, 3.2);
-        keyLight.castShadow = true;
-        keyLight.shadow.mapSize.set(1024, 1024);
-        keyLight.shadow.camera.near = 0.5;
-        keyLight.shadow.camera.far = 10;
-        keyLight.shadow.camera.left = -1.3;
-        keyLight.shadow.camera.right = 1.3;
-        keyLight.shadow.camera.top = 2.2;
-        keyLight.shadow.camera.bottom = -0.2;
-        keyLight.shadow.bias = -0.0006;
-        scene.add(keyLight);
-        const fillLight = new THREE.DirectionalLight(0xd8e4ff, 0.95);
-        fillLight.position.set(2.5, 2, 2);
-        scene.add(fillLight);
-        const rimLight = new THREE.DirectionalLight(0xffd7ad, 1.3);
-        rimLight.position.set(0.6, 2.6, -2.6);
-        scene.add(rimLight);
+        const isDungeon = stageRef.current === "dungeon";
+        let dungeonTorch: { intensity: number } | null = null;
+        if (isDungeon) {
+          scene.add(new THREE.HemisphereLight(0x8896a8, 0x2a1f18, 0.95));
+          const torchLight = new THREE.PointLight(0xff8c42, 4.2, 7.5, 1.4);
+          torchLight.position.set(-1.35, 2.15, 2.35);
+          torchLight.castShadow = true;
+          torchLight.shadow.mapSize.set(1024, 1024);
+          scene.add(torchLight);
+          dungeonTorch = torchLight;
+          const coldRim = new THREE.DirectionalLight(0x6d8aa8, 1.25);
+          coldRim.position.set(1.6, 2.2, -2.5);
+          scene.add(coldRim);
+          const underFill = new THREE.DirectionalLight(0x8c5a3c, 0.65);
+          underFill.position.set(0.3, 0.4, 2.4);
+          scene.add(underFill);
+        } else {
+          scene.add(new THREE.HemisphereLight(0xfff4e2, 0x6b5848, 1.75));
+          const keyLight = new THREE.DirectionalLight(0xffe8cc, 2.55);
+          keyLight.position.set(-2.2, 3.4, 3.2);
+          keyLight.castShadow = true;
+          keyLight.shadow.mapSize.set(1024, 1024);
+          keyLight.shadow.camera.near = 0.5;
+          keyLight.shadow.camera.far = 10;
+          keyLight.shadow.camera.left = -1.3;
+          keyLight.shadow.camera.right = 1.3;
+          keyLight.shadow.camera.top = 2.2;
+          keyLight.shadow.camera.bottom = -0.2;
+          keyLight.shadow.bias = -0.0006;
+          scene.add(keyLight);
+          const fillLight = new THREE.DirectionalLight(0xd8e4ff, 0.95);
+          fillLight.position.set(2.5, 2, 2);
+          scene.add(fillLight);
+          const rimLight = new THREE.DirectionalLight(0xffd7ad, 1.3);
+          rimLight.position.set(0.6, 2.6, -2.6);
+          scene.add(rimLight);
+        }
+
+        // 暗牢石阶冷地台 + 顶部铁梁（只在 stage="dungeon" 显示）
+        const dungeonStage = new THREE.Group();
+        dungeonStage.name = "dungeon.stage";
+        dungeonStage.visible = isDungeon;
+        if (isDungeon) {
+          const stoneBase = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.95, 1.05, 0.08, 32),
+            new THREE.MeshStandardMaterial({ color: 0x2a2926, roughness: 0.92, metalness: 0.08 }),
+          );
+          stoneBase.position.y = -0.04;
+          stoneBase.receiveShadow = true;
+          dungeonStage.add(stoneBase);
+          const ironBeam = new THREE.Mesh(
+            new THREE.BoxGeometry(1.75, 0.07, 0.07),
+            new THREE.MeshStandardMaterial({ color: 0x3b3532, roughness: 0.55, metalness: 0.72 }),
+          );
+          ironBeam.position.set(0, 2.02, -0.02);
+          dungeonStage.add(ironBeam);
+          for (const bx of [-0.82, 0.82]) {
+            const chainRing = new THREE.Mesh(
+              new THREE.TorusGeometry(0.055, 0.012, 8, 16),
+              new THREE.MeshStandardMaterial({ color: 0x4f4842, roughness: 0.48, metalness: 0.82 }),
+            );
+            chainRing.position.set(bx, 1.96, -0.02);
+            dungeonStage.add(chainRing);
+          }
+        }
+        scene.add(dungeonStage);
 
         const shadow = new THREE.Mesh(
           new THREE.CircleGeometry(0.52, 48),
@@ -178,10 +261,19 @@ export function Doll3D({
         }
 
         const root = gltf.scene;
+        // v3.90：初始化时缓存皮肤/身体材质，避免在 tick() 里每帧 traverse
+        const skinMaterials: Array<{ emissive?: { setRGB: (r: number, g: number, b: number) => void }; roughness?: number }> = [];
         root.traverse((o) => {
-          const mesh = o as Object3D & { isMesh?: boolean; castShadow: boolean; receiveShadow: boolean; frustumCulled: boolean };
+          const mesh = o as Object3D & { isMesh?: boolean; castShadow: boolean; receiveShadow: boolean; frustumCulled: boolean; material?: unknown };
           if (mesh.isMesh) {
             mesh.castShadow = true;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) {
+              const mm = m as { type?: string; name?: string; emissive?: { setRGB: (r: number, g: number, b: number) => void }; roughness?: number } | undefined;
+              if (!mm || mm.type !== "MeshStandardMaterial") continue;
+              const n = String((o as any).name || mm.name || "").toLowerCase();
+              if (n.includes("skin") || n.includes("body") || n.includes("face")) skinMaterials.push(mm);
+            }
             mesh.receiveShadow = true;
             mesh.frustumCulled = false;
           }
@@ -192,7 +284,7 @@ export function Doll3D({
         let sparkle: Object3D | null = null;
         const jewelryFns: Array<() => void> = [];
         const boothPulse: Object3D[] = [];
-        if (isPink && showcase) {
+        if (isPink && showcase && !isDungeon) {
           const booth = new THREE.Group();
           booth.name = "pink.booth";
           const porcelain = new THREE.MeshStandardMaterial({ color: 0xf6ece2, roughness: 0.42, metalness: 0.08 });
@@ -426,17 +518,87 @@ export function Doll3D({
         const applyFemalePose = (t: number, clip: string) => {
           if (!femBones.size) return;
           resetFemPose();
-          const breathe = Math.sin(t * 2.0);
+          const curPose = poseRef.current || "stand";
+          const restSet = new Set(restraintsRef.current || []);
+          const fear = Math.max(0, Math.min(100, Number(fearRef.current) || 0));
+          const trembleAmp = fear >= 75 ? 1 : fear >= 55 ? 0.45 : 0;
+          const tremble = trembleAmp ? Math.sin(t * 28.0) * 1.4 * trembleAmp : 0;
+          // v3.90：呼吸节奏随高潮脉冲 / 惊颤 / 束缚（口球/分腿器）/ 恐惧动态变快
+          const breatheRate = pulseRef.current.kind === "climax"
+            ? 5.6
+            : (fear >= 65 || restSet.has("gag") || restSet.has("spreader"))
+              ? 3.8
+              : 2.0;
+          const breathe = Math.sin(t * breatheRate);
           const sway = Math.sin(t * 0.8);
           const slow = Math.sin(t * 0.5);
           // 默认：T-pose 双臂绕 Z 降到身侧、肘略弯；呼吸/重心轻微摆动
           let armL = 72, armR = 72, elbowL = 12, elbowR = 12;
           let armSwingL = 0, armSwingR = 0, armRaiseR = 0;
           let legSwingL = 0, legSwingR = 0, kneeL = 5, kneeR = 5;
+          let legSpreadL = 2.5, legSpreadR = -2.5;
           let hipDrop = 0, bounce = 0;
+          let rootTiltX = 0, rootLiftY = 0;
+          let spineLeanX = 0, chestLeanX = 0;
           let hipSway = 1.2 * sway;
           let headYaw = 3.5 * slow, headNod = 1.5 * Math.sin(t * 0.7), headTilt = -1.5 * sway;
-          if (clip === "Idle_Talking_Loop") {
+
+          // ── 9 种真实程序化骨骼姿态（优先于日常待机）──
+          if (restSet.has("suspension")) {
+            // 悬吊：双臂高举拉向顶部横梁、脚尖绷直微离地
+            armL = -108; armR = -108; elbowL = 14; elbowR = 14;
+            armSwingL = -10; armSwingR = -10;
+            rootLiftY = 0.14 + 0.01 * Math.sin(t * 1.4);
+            legSwingL = 4; legSwingR = 6; kneeL = 12; kneeR = 14;
+            headNod = 22 + tremble; spineLeanX = -4;
+            hipSway = 2.0 * Math.sin(t * 1.1);
+          } else if (curPose === "kneel") {
+            hipDrop = -0.34;
+            legSwingL = -6; legSwingR = -6;
+            kneeL = 112; kneeR = 112;
+            spineLeanX = 8; headNod = 14 + tremble;
+            armL = 76; armR = 76; elbowL = 28; elbowR = 28;
+          } else if (curPose === "prostrate") {
+            hipDrop = -0.46;
+            spineLeanX = 48; chestLeanX = 32;
+            legSwingL = -10; legSwingR = -10;
+            kneeL = 116; kneeR = 116;
+            armL = 26; armR = 26; armSwingL = -68; armSwingR = -68; elbowL = 20; elbowR = 20;
+            headNod = -18 + tremble;
+          } else if (curPose === "bend") {
+            hipDrop = -0.06;
+            spineLeanX = 52; chestLeanX = 24;
+            legSpreadL = 12; legSpreadR = -12;
+            legSwingL = -14; legSwingR = -14; kneeL = 10; kneeR = 10;
+            armL = 54; armR = 54; armSwingL = -36; armSwingR = -36; elbowL = 32; elbowR = 32;
+            headNod = -20 + tremble;
+          } else if (curPose === "lie") {
+            rootTiltX = -86; rootLiftY = 0.14;
+            legSpreadL = 8; legSpreadR = -8;
+            armL = 42; armR = 42; elbowL = 18; elbowR = 18;
+            headNod = -10 + tremble;
+          } else if (curPose === "spread") {
+            hipDrop = -0.06;
+            legSpreadL = 30; legSpreadR = -30;
+            kneeL = 16; kneeR = 16;
+            armL = 62; armR = 62; elbowL = 26; elbowR = 26;
+            headNod = 10 + tremble;
+          } else if (curPose === "legsUp") {
+            rootTiltX = -86; rootLiftY = 0.16;
+            legSwingL = -92; legSwingR = -92;
+            legSpreadL = 20; legSpreadR = -20;
+            kneeL = 24; kneeR = 24;
+            armL = 34; armR = 34; elbowL = 22; elbowR = 22;
+            headNod = 12 + tremble;
+          } else if (curPose === "armsBack") {
+            armL = 78; armR = 78; armSwingL = 28; armSwingR = 28;
+            elbowL = 88; elbowR = 88; chestLeanX = -8;
+            legSpreadL = 6; legSpreadR = -6;
+            headNod = 8 + tremble;
+          } else if (curPose === "sit" || clip === "Sitting_Idle_Loop") {
+            hipDrop = -0.42; legSwingL = -84; legSwingR = -84; kneeL = 84; kneeR = 84; bounce = 0;
+            armL = 70; armR = 70; elbowL = 22; elbowR = 22;
+          } else if (clip === "Idle_Talking_Loop") {
             armR = 46; elbowR = 78 + 12 * Math.sin(t * 2.6); armRaiseR = 18 * Math.sin(t * 1.7);
             headYaw = 8 * Math.sin(t * 1.3); headNod = 4 * Math.sin(t * 2.4) + 2;
           } else if (clip === "Walk_Loop" || clip === "Walk_Formal_Loop") {
@@ -454,24 +616,67 @@ export function Doll3D({
             armSwingL = -20 + 18 * Math.cos(ph); armSwingR = -20 - 18 * Math.cos(ph);
             elbowL = 34 + 18 * Math.sin(ph + 0.7); elbowR = 34 - 18 * Math.sin(ph + 0.7);
             bounce = Math.abs(Math.sin(ph)) * 0.025; kneeL = 10; kneeR = 10; headTilt = 4 * Math.sin(ph);
-          } else if (clip === "Sitting_Idle_Loop") {
-            hipDrop = -0.42; legSwingL = -84; legSwingR = -84; kneeL = 84; kneeR = 84; bounce = 0;
-            armL = 70; armR = 70; elbowL = 22; elbowR = 22;
           } else if (clip === "Interact") {
             armR = 50; elbowR = 60 + 15 * Math.sin(t * 2.2); headNod = 3 * Math.sin(t * 1.6);
           } else if (clip === "Sword_Idle") {
             armR = 48; armSwingR = -26; elbowR = 52; armL = 68; elbowL = 22;
           }
+
+          // 若绑了分腿器，强制把双腿撑开到足够宽
+          if (restSet.has("spreader")) {
+            legSpreadL = Math.max(legSpreadL, 28);
+            legSpreadR = Math.min(legSpreadR, -28);
+          }
+          // 若绑了五花大绑 / 缚住手腕，且未悬吊，则双臂收拢或反剪
+          if ((restSet.has("bound") || restSet.has("wrist")) && !restSet.has("suspension")) {
+            armL = 78; armR = 78; armSwingL = 24; armSwingR = 24; elbowL = 76; elbowR = 76;
+          }
+          // 恐惧高时低头微颤
+          if (fear >= 65) headNod += 6 + tremble * 0.8;
+
+          // v3.89：瞬时反应动画外显（高潮弓背微颤 / 受击回弹 / 惊颤）
+          const pr = pulseRef.current;
+          if (pr.kind !== "none") {
+            if (pr.startAt < 0) pr.startAt = t;
+            const age = t - pr.startAt;
+            if (pr.kind === "climax" && age < 2.8) {
+              const env = Math.sin((age / 2.8) * Math.PI);
+              spineLeanX -= 11 * env;
+              chestLeanX -= 9 * env;
+              headNod -= 12 * env;
+              hipSway += Math.sin(age * 22.0) * 2.6 * env;
+              armL -= 8 * env;
+              armR -= 8 * env;
+              kneeL += 6 * env;
+              kneeR += 6 * env;
+            } else if (pr.kind === "hit" && age < 0.6) {
+              const env = Math.exp(-age * 5.2);
+              spineLeanX += 14 * env;
+              headNod += 10 * env;
+              hipSway += Math.sin(age * 38) * 3.2 * env;
+            } else if (pr.kind === "shiver" && age < 1.5) {
+              const env = Math.max(0, 1 - age / 1.5);
+              hipSway += Math.sin(age * 34) * 1.8 * env;
+              headYaw += Math.sin(age * 29) * 2.4 * env;
+              headNod += 8 * env;
+            } else if (age >= 2.8) {
+              pr.kind = "none";
+            }
+          }
+
+          root.rotation.x = rootTiltX * DEG;
+          root.position.y = rootLiftY;
+
           if (hipDrop) poseMove("J_Bip_C_Hips", Y_AXIS, hipDrop);
           if (bounce) poseMove("J_Bip_C_Hips", Y_AXIS, bounce);
-          poseRot("J_Bip_C_Hips", Z_AXIS, -hipSway * 0.35);
+          poseRot("J_Bip_C_Hips", Z_AXIS, -hipSway * 0.35 + tremble * 0.3);
           poseRot("J_Bip_C_Spine", Z_AXIS, hipSway * 0.8);
-          poseRot("J_Bip_C_Spine", X_AXIS, 0.8 * breathe);
-          poseRot("J_Bip_C_Chest", X_AXIS, -1.3 * breathe);
+          poseRot("J_Bip_C_Spine", X_AXIS, spineLeanX + 0.8 * breathe);
+          poseRot("J_Bip_C_Chest", X_AXIS, chestLeanX - 1.3 * breathe);
           poseRot("J_Bip_C_Chest", Z_AXIS, -hipSway * 0.5);
           poseRot("J_Bip_C_Neck", Z_AXIS, -headTilt * 0.35);
           poseRot("J_Bip_C_Head", X_AXIS, headNod);
-          poseRot("J_Bip_C_Head", Y_AXIS, headYaw);
+          poseRot("J_Bip_C_Head", Y_AXIS, headYaw + tremble * 0.5);
           poseRot("J_Bip_C_Head", Z_AXIS, headTilt);
           poseRot("J_Bip_L_Shoulder", Z_AXIS, -4);
           poseRot("J_Bip_R_Shoulder", Z_AXIS, 4);
@@ -484,8 +689,8 @@ export function Doll3D({
           poseRot("J_Bip_R_LowerArm", Y_AXIS, elbowR);
           poseRot("J_Bip_L_Hand", Z_AXIS, 4);
           poseRot("J_Bip_R_Hand", Z_AXIS, -4);
-          poseRot("J_Bip_L_UpperLeg", Z_AXIS, 2.5);
-          poseRot("J_Bip_R_UpperLeg", Z_AXIS, -2.5);
+          poseRot("J_Bip_L_UpperLeg", Z_AXIS, legSpreadL);
+          poseRot("J_Bip_R_UpperLeg", Z_AXIS, legSpreadR);
           poseRot("J_Bip_L_UpperLeg", X_AXIS, legSwingL - 3);
           poseRot("J_Bip_R_UpperLeg", X_AXIS, legSwingR - 3);
           poseRot("J_Bip_L_LowerLeg", X_AXIS, kneeL);
@@ -493,13 +698,184 @@ export function Doll3D({
           poseRot("J_Bip_L_Foot", X_AXIS, -(legSwingL - 3 + kneeL));
           poseRot("J_Bip_R_Foot", X_AXIS, -(legSwingR - 3 + kneeR));
         };
+
+        // ── 轻几何束缚道具组（实时挂接骨骼世界坐标，随动作与姿势走；v3.90 材质质感增强）──
+        const ropeMat = new THREE.MeshStandardMaterial({ color: 0x9b2c24, roughness: 0.72, metalness: 0.08 });
+        const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1d1614, roughness: 0.42, metalness: 0.22 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x908b85, roughness: 0.22, metalness: 0.9 });
+        const gagMat = new THREE.MeshStandardMaterial({ color: 0x8f1f1c, roughness: 0.24, metalness: 0.14 });
+
+        const gearGroup = new THREE.Group();
+        gearGroup.name = "restraint.gear";
+        scene.add(gearGroup);
+
+        const mkTorus = (r: number, tube: number, mat: import("three").Material) => {
+          const m = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 10, 28), mat);
+          m.rotation.x = Math.PI / 2;
+          return m;
+        };
+        const mkBridge = (mat: import("three").Material, radius = 0.012) => {
+          const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 1, 10), mat);
+          return m;
+        };
+        const chestRope1 = mkTorus(0.145, 0.011, ropeMat);
+        const chestRope2 = mkTorus(0.135, 0.010, ropeMat);
+        const hipRope = mkTorus(0.165, 0.011, ropeMat);
+        const collarRing = mkTorus(0.068, 0.012, leatherMat);
+        const leashLine = mkBridge(ropeMat, 0.008);
+        const blindfoldBand = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.048, 0.12), leatherMat);
+        const gagBall = new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 12), gagMat);
+        const wristCuffL = mkTorus(0.036, 0.008, ropeMat);
+        const wristCuffR = mkTorus(0.036, 0.008, ropeMat);
+        const wristLink = mkBridge(ropeMat, 0.009);
+        const ankleCuffL = mkTorus(0.042, 0.009, steelMat);
+        const ankleCuffR = mkTorus(0.042, 0.009, steelMat);
+        const spreaderBar = mkBridge(steelMat, 0.012);
+        const ankleRope = mkBridge(ropeMat, 0.009);
+        const suspLineL = mkBridge(ropeMat, 0.009);
+        const suspLineR = mkBridge(ropeMat, 0.009);
+        gearGroup.add(
+          chestRope1, chestRope2, hipRope, collarRing, leashLine, blindfoldBand, gagBall,
+          wristCuffL, wristCuffR, wristLink, ankleCuffL, ankleCuffR, spreaderBar, ankleRope,
+          suspLineL, suspLineR,
+        );
+
+        const vA = new THREE.Vector3();
+        const vB = new THREE.Vector3();
+        const vMid = new THREE.Vector3();
+        const vDir = new THREE.Vector3();
+        const UP_AXIS = new THREE.Vector3(0, 1, 0);
+        const placeBridge = (mesh: import("three").Mesh, a: Vector3, b: Vector3) => {
+          vMid.addVectors(a, b).multiplyScalar(0.5);
+          vDir.subVectors(b, a);
+          const len = vDir.length();
+          if (len < 0.01) { mesh.visible = false; return; }
+          mesh.visible = true;
+          mesh.position.copy(vMid);
+          mesh.scale.set(1, len, 1);
+          mesh.quaternion.setFromUnitVectors(UP_AXIS, vDir.normalize());
+        };
+        const boneWorldPos = (femName: string, maleName: string, out: Vector3): boolean => {
+          const n = findNode(root, isPink ? femName : maleName);
+          if (!n) return false;
+          n.getWorldPosition(out);
+          return true;
+        };
+        const updateRestraintGear = () => {
+          const rs = new Set(restraintsRef.current || []);
+          const hasRope = rs.has("rope") || rs.has("bound");
+          chestRope1.visible = hasRope;
+          chestRope2.visible = hasRope;
+          hipRope.visible = hasRope;
+          if (hasRope) {
+            if (boneWorldPos("J_Bip_C_Chest", "spine_02", vA)) {
+              chestRope1.position.set(vA.x, vA.y + 0.04, vA.z);
+              chestRope2.position.set(vA.x, vA.y - 0.05, vA.z);
+            }
+            if (boneWorldPos("J_Bip_C_Hips", "pelvis", vA)) hipRope.position.copy(vA);
+          }
+          const hasCollar = rs.has("collar") || rs.has("leash");
+          collarRing.visible = hasCollar;
+          if (hasCollar && boneWorldPos("J_Bip_C_Neck", "neck_01", vA)) {
+            collarRing.position.set(vA.x, vA.y + 0.01, vA.z);
+          }
+          if (rs.has("leash") && boneWorldPos("J_Bip_C_Neck", "neck_01", vA)) {
+            vB.set(vA.x + 0.28, 0.04, vA.z + 0.36);
+            placeBridge(leashLine, vA, vB);
+          } else leashLine.visible = false;
+
+          blindfoldBand.visible = rs.has("blindfold");
+          gagBall.visible = rs.has("gag");
+          if ((blindfoldBand.visible || gagBall.visible) && boneWorldPos("J_Bip_C_Head", "head", vA)) {
+            const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(root.quaternion);
+            if (blindfoldBand.visible) {
+              blindfoldBand.position.set(vA.x + forward.x * 0.035, vA.y + 0.09, vA.z + forward.z * 0.035);
+              blindfoldBand.quaternion.copy(root.quaternion);
+            }
+            if (gagBall.visible) {
+              gagBall.position.set(vA.x + forward.x * 0.095, vA.y + 0.02, vA.z + forward.z * 0.095);
+            }
+          }
+
+          const hasWrist = rs.has("wrist") || rs.has("bound");
+          const okWL = boneWorldPos("J_Bip_L_Hand", "hand_l", vA);
+          const okWR = boneWorldPos("J_Bip_R_Hand", "hand_r", vB);
+          wristCuffL.visible = hasWrist && okWL;
+          wristCuffR.visible = hasWrist && okWR;
+          if (hasWrist && okWL) wristCuffL.position.copy(vA);
+          if (hasWrist && okWR) wristCuffR.position.copy(vB);
+          if (hasWrist && okWL && okWR) placeBridge(wristLink, vA, vB);
+          else wristLink.visible = false;
+
+          const hasAnkle = rs.has("ankle") || rs.has("spreader");
+          const okAL = boneWorldPos("J_Bip_L_Foot", "foot_l", vA);
+          const okAR = boneWorldPos("J_Bip_R_Foot", "foot_r", vB);
+          ankleCuffL.visible = hasAnkle && okAL;
+          ankleCuffR.visible = hasAnkle && okAR;
+          if (hasAnkle && okAL) ankleCuffL.position.set(vA.x, vA.y + 0.06, vA.z);
+          if (hasAnkle && okAR) ankleCuffR.position.set(vB.x, vB.y + 0.06, vB.z);
+          if (rs.has("spreader") && okAL && okAR) {
+            placeBridge(spreaderBar, new THREE.Vector3(vA.x, vA.y + 0.06, vA.z), new THREE.Vector3(vB.x, vB.y + 0.06, vB.z));
+            ankleRope.visible = false;
+          } else if (rs.has("ankle") && okAL && okAR) {
+            placeBridge(ankleRope, new THREE.Vector3(vA.x, vA.y + 0.06, vA.z), new THREE.Vector3(vB.x, vB.y + 0.06, vB.z));
+            spreaderBar.visible = false;
+          } else {
+            spreaderBar.visible = false;
+            ankleRope.visible = false;
+          }
+
+          if (rs.has("suspension") && okWL && okWR) {
+            const topY = 2.02;
+            boneWorldPos("J_Bip_L_Hand", "hand_l", vA);
+            boneWorldPos("J_Bip_R_Hand", "hand_r", vB);
+            placeBridge(suspLineL, vA, new THREE.Vector3(vA.x, topY, vA.z));
+            placeBridge(suspLineR, vB, new THREE.Vector3(vB.x, topY, vB.z));
+          } else {
+            suspLineL.visible = false;
+            suspLineR.visible = false;
+          }
+        };
+
+        // ── 伤残/断肢骨骼缩放（合入 LimbFigure 语义）──
+        const applyWoundBones = () => {
+          const map = new Map((woundsRef.current || []).map((w) => [w.part, w]));
+          const scaleBone = (name: string, s: number) => {
+            const b = findNode(root, name);
+            if (b) b.scale.setScalar(s);
+          };
+          const joint = (prefix: "L" | "R", arm: boolean, part: string, distalPart: string) => {
+            const main = map.get(part);
+            const distal = map.get(distalPart);
+            const upper = isPink ? `J_Bip_${prefix}_${arm ? "UpperArm" : "UpperLeg"}` : `${arm ? "upperarm" : "thigh"}_${prefix.toLowerCase()}`;
+            const lower = isPink ? `J_Bip_${prefix}_${arm ? "LowerArm" : "LowerLeg"}` : `${arm ? "lowerarm" : "calf"}_${prefix.toLowerCase()}`;
+            const handOrFoot = isPink ? `J_Bip_${prefix}_${arm ? "Hand" : "Foot"}` : `${arm ? "hand" : "foot"}_${prefix.toLowerCase()}`;
+            scaleBone(upper, 1);
+            scaleBone(lower, 1);
+            scaleBone(handOrFoot, 1);
+            if (main?.kind === "sever") scaleBone(upper, 0.001);
+            else if (distal?.kind === "sever") scaleBone(handOrFoot, 0.001);
+            else if (main?.kind === "cripple" || distal?.kind === "cripple") scaleBone(lower, 0.74);
+          };
+          joint("L", true, "leftArm", "leftHand");
+          joint("R", true, "rightArm", "rightHand");
+          joint("L", false, "leftLeg", "leftFoot");
+          joint("R", false, "rightLeg", "rightFoot");
+        };
         const pelvisNode = findNode(root, isPink ? "J_Bip_C_Hips" : "pelvis");
         const pelvisPos = new THREE.Vector3();
 
         const mixer: AnimationMixer = new THREE.AnimationMixer(root);
         const actions = new Map<string, AnimationAction>();
         for (const clip of gltf.animations) {
-          const action = mixer.clipAction(clip);
+          // 男偶剥离 .scale 轨道，避免 Idle_Loop 等动作每帧把伤残/断肢骨骼缩放拉回 1
+          const safeClip = !isPink
+            ? (() => {
+                const tracks = clip.tracks.filter((t) => !t.name.endsWith(".scale"));
+                return tracks.length === clip.tracks.length ? clip : new THREE.AnimationClip(clip.name, clip.duration, tracks);
+              })()
+            : clip;
+          const action = mixer.clipAction(safeClip);
           action.setLoop(THREE.LoopRepeat, Infinity);
           actions.set(clip.name, action);
         }
@@ -671,21 +1047,43 @@ export function Doll3D({
           const dt = Math.min(clock.getDelta(), 0.05);
           if (!onScreen) return;
           poseTime += dt;
+          // v3.90：暗牢火把自然微闪（增强冷石光影呼吸感）
+          if (dungeonTorch) {
+            dungeonTorch.intensity = 4.05 + 0.36 * Math.sin(poseTime * 6.3) + 0.18 * Math.sin(poseTime * 11.7);
+          }
+          // v3.90：肤色潮红 + 汗光反光（直接操作缓存数组，零每帧遍历）
+          const flushBoost = pulseRef.current.kind === "climax" ? 0.16 : pulseRef.current.kind === "shiver" ? 0.07 : fearRef.current >= 55 ? 0.05 : 0;
+          const sweatActive = flushBoost > 0 || (restraintsRef.current || []).length >= 2;
+          for (const m of skinMaterials) {
+            if (m.emissive) {
+              if (flushBoost > 0) m.emissive.setRGB(flushBoost, flushBoost * 0.28, flushBoost * 0.26);
+              else m.emissive.setRGB(0, 0, 0);
+            }
+            if (typeof m.roughness === "number") m.roughness = sweatActive ? 0.42 : 0.62;
+          }
           const diff = targetYaw - root.rotation.y;
           root.rotation.y += diff * Math.min(1, dt * 10);
           mixer.update(dt);
           if (isPink) {
             applyFemalePose(poseTime, currentClip);
+            applyWoundBones();
             root.updateMatrixWorld(true);
-            if (jewelry?.visible) for (const fn of jewelryFns) fn();
-            const pulse = 1 + 0.012 * Math.sin(poseTime * 1.6);
-            for (const halo of boothPulse) halo.scale.set(pulse, pulse, 1);
-            if (sparkle) {
+            updateRestraintGear();
+            if (jewelry?.visible && !isDungeon) for (const fn of jewelryFns) fn();
+            if (boothPulse.length) {
+              const pulse = 1 + 0.012 * Math.sin(poseTime * 1.6);
+              for (const halo of boothPulse) halo.scale.set(pulse, pulse, 1);
+            }
+            if (sparkle && !isDungeon) {
               sparkle.rotation.y = poseTime * 0.14;
               sparkle.position.y = 0.03 * Math.sin(poseTime * 0.7);
             }
+          } else {
+            applyWoundBones();
+            root.updateMatrixWorld(true);
+            updateRestraintGear();
           }
-          const sitting = currentClip === "Sitting_Idle_Loop";
+          const sitting = currentClip === "Sitting_Idle_Loop" || poseRef.current === "sit";
           stool.visible = sitting;
           if (sitting && pelvisNode) {
             pelvisNode.getWorldPosition(pelvisPos);
@@ -750,7 +1148,7 @@ export function Doll3D({
       disposed = true;
       cleanup();
     };
-  }, [gender, retry, showcase]);
+  }, [gender, retry, showcase, stage]);
 
   useEffect(() => {
     apiRef.current?.play(anim);
@@ -773,11 +1171,14 @@ export function Doll3D({
 
   return (
     <div
-      className="at-d3"
+      className={`at-d3${stage === "dungeon" ? " is-dungeon" : ""}`}
       data-gender={gender}
+      data-stage={stage}
+      data-pose={pose || "stand"}
+      data-restraints={(restraints || []).join(",")}
       data-doll-ready={!loading && !failed ? "1" : "0"}
       data-nude-ready={nudeReady ? "1" : "0"}
-      data-showcase={isFemale && showcase ? "1" : "0"}
+      data-showcase={isFemale && showcase && stage !== "dungeon" ? "1" : "0"}
       data-pink-nude={isFemale ? (layers.nude ? "1" : "0") : undefined}
       data-pink-worn={isFemale ? pinkWorn : undefined}
       data-pink-accessory={isFemale ? (layers.accessory ? "1" : "0") : undefined}
@@ -788,17 +1189,17 @@ export function Doll3D({
         data-action={anim}
         data-wear={isFemale ? (layers.nude ? "undressed" : "dressed") : wear}
         data-side={side}
-        data-prop={anim === "Sitting_Idle_Loop" ? "stool" : "none"}
+        data-prop={anim === "Sitting_Idle_Loop" || pose === "sit" ? "stool" : "none"}
         data-nude-ready={nudeReady ? "1" : "0"}
         data-ready={!loading && !failed ? "1" : "0"}
       >
-        {loading && !failed && <div className="at-d3-hint" role="status">正在更衣…</div>}
+        {loading && !failed && <div className="at-d3-hint" role="status">{stage === "dungeon" ? "火光渐明…" : "正在更衣…"}</div>}
         {failed && (
           <button type="button" className="at-d3-retry" onClick={() => setRetry((n) => n + 1)}>
             布偶没载入 · 重试
           </button>
         )}
-        {isFemale && !loading && !failed && (
+        {isFemale && !loading && !failed && stage !== "dungeon" && (
           <>
             <div className="at-d3-badge" aria-hidden="true">
               <b>PINK CLAW</b>
@@ -814,16 +1215,20 @@ export function Doll3D({
           </>
         )}
       </div>
-      <div className="at-d3-bar">
-        <div className="bm-seg at-side at-d3-seg" role="group" aria-label="布偶动作">
-          {ANIM_OPTIONS.map((a) => (
-            <button key={a.id} type="button" data-doll-action={a.id} title={a.hint} aria-pressed={anim === a.id} className={anim === a.id ? "is-on" : ""} onClick={() => setAnim(a.id)}>
-              {a.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {isFemale && <p className="at-d3-linked-note">和衣装槽位联动：在左右栏逐件「松 / 半褪 / 脱」，外披→上衣→下裳→鞋袜一层层脱到一件不剩，才是素体。</p>}
+      {!hideControls && (
+        <>
+          <div className="at-d3-bar">
+            <div className="bm-seg at-side at-d3-seg" role="group" aria-label="布偶动作">
+              {ANIM_OPTIONS.map((a) => (
+                <button key={a.id} type="button" data-doll-action={a.id} title={a.hint} aria-pressed={anim === a.id} className={anim === a.id ? "is-on" : ""} onClick={() => setAnim(a.id)}>
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {isFemale && <p className="at-d3-linked-note">和衣装槽位联动：在左右栏逐件「松 / 半褪 / 脱」，外披→上衣→下裳→鞋袜一层层脱到一件不剩，才是素体。</p>}
+        </>
+      )}
     </div>
   );
 }

@@ -201,7 +201,7 @@ export function RelationDesk({ sessionId, targetName, liveLine, view, onView, on
       )}
 
       {confirmOpen && (
-        <p className="rd-warn">关起来后，她会怕你、外面也会有人找；想停手，随时可以放她走。</p>
+        <p className="rd-warn">想把别人带进暗牢，须在正文里战胜她掳走，或诱骗入局并关押。关起来后，她会怕你、外面也会有人找；想停手，随时可以放她走。</p>
       )}
 
       {(flash || err) && (

@@ -1,23 +1,30 @@
 /**
- * 坊市 · 建筑群名录（v3.84.0）
+ * 城镇 · 建筑群名录（v3.84.0 → v3.88.0 升级为「城镇」沙盒大壳）
  *
- * 坊市不再是一张摊价清单，而是一片能慢慢添屋的街区。
- * 每一栋屋宇在机器里只是一条登记：门牌（id）、字形、灯色、状态、一句话。
+ * 坊市与暗牢合并为唯一入口「城镇」；每栋建筑配有真实开源实拍背景图（见 public/game/ward/CREDITS.md）。
  * 以后要加新建筑：在 DISTRICT_BUILDINGS 里添一条、把 status 设为 "open"，
- * 建筑群会把它的门脸自动摆进街区；还没准备好的写 "sealed"，玩家只看得到留白。
- * 不改界面结构、不改路由——名录本身就是扩展口。
+ * 建筑群与右竖 Travel 栏会自动把它摆出来。
  */
 
-export type DistrictBuildingId = "market" | "merchant-street" | "dungeon" | "workshop" | "bank";
+export type DistrictBuildingId =
+  | "market"
+  | "merchant-street"
+  | "blackmarket"
+  | "erotic-shop"
+  | "arena"
+  | "dungeon"
+  | "workshop"
+  | "bank";
+
 export type DistrictBuildingStatus = "open" | "sealed";
-export type DistrictTone = "amber" | "gold" | "iron" | "mist" | "stone";
+export type DistrictTone = "amber" | "gold" | "crimson" | "steel" | "iron" | "mist" | "stone";
 
 export interface DistrictBuilding {
   /** 门牌：界面与动作接线只认它 */
   id: DistrictBuildingId;
   /** 匾额上的名字 */
   name: string;
-  /** 门脸上的一个字 */
+  /** 门脸与右竖 Travel 栏上的一个字 */
   glyph: string;
   /** 檐下小字：这栋屋在街的哪一段 */
   eyebrow: string;
@@ -29,39 +36,77 @@ export interface DistrictBuilding {
   tone: DistrictTone;
   /** 亮灯时脚下的动作词 */
   actionLabel: string;
+  /** 真实开源背景图（public/game/ward/） */
+  bgUrl: string;
 }
 
-/** 机器正本：顺序就是街区里从左到右、从上到下的摆法 */
+/** 机器正本：顺序就是街区里与右竖 Travel 栏的摆法 */
 export const DISTRICT_BUILDINGS: ReadonlyArray<DistrictBuilding> = Object.freeze([
   {
     id: "market",
     name: "集市",
-    glyph: "市",
+    glyph: "集",
     eyebrow: "街口 · 摊棚",
     blurb: "今日摊价、招工短笺与街口闲话，都摆在露天地里。",
     status: "open",
     tone: "amber",
     actionLabel: "去赶集",
+    bgUrl: "/game/ward/town-street.jpg",
   },
   {
     id: "merchant-street",
-    name: "行商街",
+    name: "商业街",
     glyph: "商",
     eyebrow: "长街 · 灯火",
-    blurb: "掌柜各守一间铺子——看货、讲价、搭句话，下回待遇就不一样。",
+    blurb: "真人掌柜各守一间铺子——看货、买卖双向、讲价，下回待遇就不一样。",
     status: "open",
     tone: "gold",
     actionLabel: "推门进街",
+    bgUrl: "/game/ward/shop-apothecary.jpg",
+  },
+  {
+    id: "blackmarket",
+    name: "黑市",
+    glyph: "黑",
+    eyebrow: "黑门 · 禁忌",
+    blurb: "禁制符、毒散与活人奴隶买卖；买入进暗牢，卖出须烙印。",
+    status: "open",
+    tone: "crimson",
+    actionLabel: "掀开黑门",
+    bgUrl: "/game/ward/blackmarket-alley.jpg",
+  },
+  {
+    id: "erotic-shop",
+    name: "幽阁",
+    glyph: "幽",
+    eyebrow: "红灯 · 情趣",
+    blurb: "柳姨当家的情趣铺——口球、分腿器、玉塞、薄纱与暗室试戴；可自由讲价、威胁或立约。",
+    status: "open",
+    tone: "crimson",
+    actionLabel: "掀帘进铺",
+    bgUrl: "/game/ward/blackmarket-alley.jpg",
+  },
+  {
+    id: "arena",
+    name: "竞技场",
+    glyph: "斗",
+    eyebrow: "地下 · 擂台",
+    blurb: "全员真卡 NPC 皆可上场——押注、亲身一战或场边喊话干预。",
+    status: "open",
+    tone: "steel",
+    actionLabel: "进场看斗",
+    bgUrl: "/game/ward/arena-night.jpg",
   },
   {
     id: "dungeon",
     name: "暗牢",
     glyph: "牢",
     eyebrow: "巷尾 · 不挂牌",
-    blurb: "灯照不到的地方，门缝里透出一点潮冷的铁气。",
+    blurb: "3D 受缚素体、规则条款、惩罚阈值与自由输入调教（本人免门槛）。",
     status: "open",
     tone: "iron",
     actionLabel: "推开窄门",
+    bgUrl: "/game/ward/dungeon-passage.jpg",
   },
   {
     id: "workshop",
@@ -72,6 +117,7 @@ export const DISTRICT_BUILDINGS: ReadonlyArray<DistrictBuilding> = Object.freeze
     status: "sealed",
     tone: "mist",
     actionLabel: "尚未开张",
+    bgUrl: "/game/ward/town-street.jpg",
   },
   {
     id: "bank",
@@ -82,6 +128,7 @@ export const DISTRICT_BUILDINGS: ReadonlyArray<DistrictBuilding> = Object.freeze
     status: "sealed",
     tone: "stone",
     actionLabel: "尚未开张",
+    bgUrl: "/game/ward/town-street.jpg",
   },
 ]);
 

@@ -29,11 +29,14 @@ import {
 } from "@/components/game/saga/DeskPanels";
 import { pendingFromRollResponse, rollResultOf, type RollPending } from "@/core/game/roll-view";
 import type { TurnReceipt } from "@/core/game/turn-receipt";
-import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
+import { AttireStatusBar } from "@/components/game/saga/AttireStatusBar";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
 import { MarketPanel } from "@/components/game/saga/MarketPanel";
+import { TownSandbox } from "@/components/game/saga/TownSandbox";
+import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
 import { TaskPanel } from "@/components/game/saga/TaskPanel";
 import { OPEN_CHARACTER_CARD_EVENT } from "@/core/game/character-card-bus";
 import type { FamilyChild } from "@/core/game/narrative/types";
@@ -78,7 +81,6 @@ import { gameAudio } from "@/components/game/saga/game-audio";
 import { DiceCubes3D } from "@/components/game/saga/DiceCubes3D";
 import { RollingDiceBox } from "@/components/game/saga/RollingDiceBox";
 import { DiceGauge } from "@/components/game/saga/DiceToss";
-import { WorldFeed } from "@/components/game/saga/WorldFeed";
 import { explainRoll } from "@/core/game/roll-explain";
 import { applyFrontendItemChanges, isLocalPlayerItem } from "@/core/game/reconcile";
 import { shouldEnterCompare } from "@/lib/compare-mode";
@@ -514,6 +516,9 @@ function SagaDetailInner() {
   /** v3.80.0 跑团桌面：右栏页签（此身 / 人物 / 衣装 / 记录）、人物页焦点与最近掷骰记录 */
   const [deskTab, setDeskTab] = useState<DeskTab>("body");
   const [focusNpc, setFocusNpc] = useState<string | null>(null);
+  // v3.86.0：外侧「此身」栏读主角同一份人物卡 attire（衣着/姿态/束缚/体内物/痕迹/伤势），动作后实时重读
+  const [selfAttire, setSelfAttire] = useState<unknown>(null);
+  const [selfAttireRev, setSelfAttireRev] = useState(0);
   const pendingRollRef = useRef<RollPending | null>(null);
   const [rollLog, setRollLog] = useState<RollLogEntry[]>([]);
   /** 声音关闭提示：一次会话只提一次 */
@@ -669,6 +674,8 @@ function SagaDetailInner() {
   const [chronicleTab, setChronicleTab] = useState<"family" | "heart">("family");
   /** 坊市：右侧书口独立入口，只此一处；不再藏在互动抽屉或角色卡里。 */
   const [marketOpen, setMarketOpen] = useState(false);
+  const [dungeonOpen, setDungeonOpen] = useState(false);
+  const [dungeonTarget, setDungeonTarget] = useState<string>("");
   /** 任务区（v3.67.0）：悬赏与短工；从坊市招工短笺或右侧书口「任务」进入。 */
   const [tasksOpen, setTasksOpen] = useState(false);
   const [taskFocus, setTaskFocus] = useState<string | null>(null);
@@ -712,8 +719,8 @@ function SagaDetailInner() {
    */
   useEffect(() => {
     if (!showSocial) return;
-    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen || tasksOpen) setShowSocial(false);
-  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen, marketOpen, tasksOpen]);
+    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen || tasksOpen || dungeonOpen) setShowSocial(false);
+  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen, marketOpen, tasksOpen, dungeonOpen]);
   /**
    * 攻防文风（2026-12-11）：四条通道的笔法。
    * styleApplied 是引擎**真的拼进提示词**的那几段（SSE 回报），用来做监测显示——
@@ -836,6 +843,32 @@ function SagaDetailInner() {
   const [entities, setEntities] = useState<GEntity[]>([]);
   const [items, setItems] = useState<GItem[]>([]);
   const [turns, setTurns] = useState<TurnRec[]>([]);
+  // v3.86.0：外侧「此身」栏——任何世界账本广播（换装/束缚/攻击/互动/回合推进）后重读主角人物卡；切回页面也会由 round/turns 触发
+  useEffect(() => {
+    const off = onLedgerChanged((d) => {
+      const src = d?.source;
+      if (src && !["attire", "interact", "person", "focus", "visible", "chat", "world", "pack"].includes(src)) return;
+      setSelfAttireRev((v) => v + 1);
+    });
+    return off;
+  }, []);
+  useEffect(() => {
+    const name = saga?.playAsName || "";
+    if (!name) { setSelfAttire(null); return; }
+    let alive = true;
+    const ac = new AbortController();
+    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, { cache: "no-store", signal: ac.signal })
+      .then((r) => r.json())
+      .then((cr) => {
+        if (!alive) return;
+        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
+          const sheet = (cr.sheets as Record<string, { attire?: unknown }>)[name];
+          setSelfAttire(sheet?.attire ?? null);
+        }
+      })
+      .catch(() => { /* 读不到就保留上一份，下一次动作再读 */ });
+    return () => { alive = false; ac.abort(); };
+  }, [sagaId, saga?.playAsName, round, turns.length, selfAttireRev]);
   /** 真实世界时钟 / 地点账：从后端权威摘要恢复，刷新后不靠轮次取模猜 */
   const [clock, setClock] = useState<WorldClock>({ day: 1, period: 0 });
   const [places, setPlaces] = useState<PlaceState>({ current: "", known: [], visits: {} });
@@ -1493,7 +1526,7 @@ useEffect(() => {
   // 一切确认都走同一个 act("option", …)——掷骰 / 占位锁 / 战斗闸门 / 选项映射都还在。
   const optionOverlayOpen =
     showLeftDrawer || showRightDrawer || showPushDrawer || showChat || showSocial || showVoice || showStyle ||
-    showIndex || showReading || showImport || showNewChapter || showRollTrace || familyOpen || marketOpen || tasksOpen || storyOpen ||
+    showIndex || showReading || showImport || showNewChapter || showRollTrace || familyOpen || marketOpen || tasksOpen || dungeonOpen || storyOpen ||
     worldOpen || showQuickBar || showTutorial || assistantOpen || itemDetail != null;
   const actRef = useRef(act);
   useEffect(() => {
@@ -4465,6 +4498,15 @@ useEffect(() => {
             </div>
           </div>
 
+          {/* v3.86.0：自己的此刻状态搬来外侧「此身」——不必打开互动也能看到穿着、姿态、束缚、体内物、痕迹、伤；读同一个人物卡 */}
+          <div className="zm-self-status">
+            <AttireStatusBar
+              attire={selfAttire}
+              showClothing
+              emptyText="你身上没有束缚、体内物、痕迹与伤势。"
+            />
+          </div>
+
           {/* 在场：不用翻目录就能看到「这会儿身边有谁」，点名字看卡、点说话直接开聊 */}
           {(saga.hotspotNames || []).length > 0 && (
             <>
@@ -4634,11 +4676,11 @@ useEffect(() => {
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-market${marketOpen ? " on" : ""}`}
-              onClick={() => { setTasksOpen(false); setTaskFocus(null); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setMarketOpen(true); }}
-              title="坊市 · 开市年景、今日行情、工钱与价梯（独立入口）"
+              onClick={() => { setTasksOpen(false); setTaskFocus(null); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setDungeonOpen(false); setMarketOpen(true); }}
+              title="城镇 · 唯一入口（集市 / 商业街 / 黑市·奴隶市场 / 地下竞技场 / 暗牢）"
               aria-label="打开坊市面板"
               aria-expanded={marketOpen}
-            ><small>坊市</small></button>
+            ><small>城镇</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-chronicle${familyOpen ? " on" : ""}`}
@@ -5247,6 +5289,7 @@ useEffect(() => {
         sagaId={sagaId}
         initialWith={chatWith}
         currentRound={round}
+        refreshKey={turns.length}
         onClose={() => { setShowChat(false); setChatWith(undefined); notifyLedgerChanged("chat"); }}
         onOpenInteract={(who) => { setShowChat(false); setChatWith(undefined); setSocialWith(who); setShowSocial(true); }}
       />
@@ -5278,6 +5321,7 @@ useEffect(() => {
         onAct={(t) => { void act("custom", t); }}
         onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setChatWith(who); setShowChat(true); }}
         onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setShowSocialLegacy(true); }}
+        onOpenDungeon={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setDungeonTarget(who || saga?.playAsName || ""); setDungeonOpen(true); }}
         onClose={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); }}
       />
 
@@ -5414,15 +5458,20 @@ useEffect(() => {
         </div>
       </Modal>
 
-      <Modal open={marketOpen} onClose={() => setMarketOpen(false)} bare labelledBy="market-modal-title" panelClassName="nv-wb nv-market-modal w-full max-w-[860px] max-h-[88vh] flex flex-col overflow-hidden">
-        <div className="nv-wb-head shrink-0">
-          <h2 id="market-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 坊市</h2>
-          <button className="nv-wb-x" onClick={() => setMarketOpen(false)} aria-label="关闭坊市" title="关闭"><Icon name="x" size={15} /></button>
-        </div>
-        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      {/* v3.88.0：城镇沙盒 RPG 大壳（唯一入口合并坊市 + 商业街 + 黑市奴隶 + 竞技场 + 暗牢） */}
+      {marketOpen && sessionId && (
+        <TownSandbox
+          sessionId={sessionId}
+          initialVenue="market"
+          onClose={() => { setMarketOpen(false); void load(); notifyLedgerChanged("market"); }}
+        />
+      )}
+      {/* 兼容保留旧坊市引用（由 TownSandbox 内部商业街/集市承接） */}
+      {false && sessionId && (
+        <Modal open={false} onClose={() => setMarketOpen(false)} bare labelledBy="market-modal-title" panelClassName="nv-wb nv-market-modal">
           <MarketPanel sessionId={sessionId} onChanged={() => { void load(); notifyLedgerChanged("market"); }} onGoTasks={openTaskDesk} />
-        </div>
-      </Modal>
+        </Modal>
+      )}
 
       <Modal open={tasksOpen} onClose={closeTaskDesk} bare labelledBy="tasks-modal-title" panelClassName="nv-wb nv-task-modal w-full max-w-[900px] max-h-[88vh] flex flex-col overflow-hidden">
         <div className="nv-wb-head shrink-0">
@@ -5533,6 +5582,15 @@ useEffect(() => {
           </div>
       </Modal>
       )}
+      {/* 硬核暗牢空间（v3.87）：直达 3D 受缚素体、姿态/束缚/留痕与自由输入 SSE 正文流 */}
+      {dungeonOpen && sessionId && (
+        <DungeonPanel
+          sessionId={sessionId}
+          meName={saga?.playAsName || ""}
+          initialTarget={dungeonTarget || saga?.playAsName || ""}
+          onClose={() => { setDungeonOpen(false); notifyLedgerChanged("dungeon"); }}
+        />
+      )}
       {/* 方案 A 统一嵌套树地图：原地秒开（单数据源、零首屏 LLM），显式携带 travelTo */}
       {sessionId && (
         <SagaMapFull
@@ -5558,20 +5616,6 @@ useEffect(() => {
           }}
         />
       )}
-      {/* v3.33.0 传音 · 世界动静：右侧窄栏（最近传音/世事/交易记录可展开看对话 + 联系人卡；不挡书脊、抽屉打开时让位） */}
-      <WorldFeed
-        sagaId={sagaId}
-        sessionId={sessionId}
-        refreshKey={turns.length}
-        hidden={mapOpen || showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || tasksOpen || showSocialLegacy}
-        onOpenChat={(name) => {
-          setShowRightDrawer(false);
-          setShowPushDrawer(false);
-          setShowSocial(false);
-          setChatWith(name);
-          setShowChat(true);
-        }}
-      />
     </div>
   );
 }

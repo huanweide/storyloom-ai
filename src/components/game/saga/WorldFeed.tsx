@@ -53,6 +53,8 @@ interface Props {
   className?: string;
   /** v3.34.0：别的大抽屉（此身/世情/互动/传音/群像…）开着时，给它们让位——不压、不叠、不混排 */
   hidden?: boolean;
+  /** v3.86.0：嵌入传音抽屉内部（不再外显成右侧浮栏/胶囊）；此时占满父容器、常开、不读写折叠偏好 */
+  embedded?: boolean;
 }
 
 const OPEN_KEY = "novel-smith:world-feed-open";
@@ -168,7 +170,7 @@ function Transcript({ item }: { item: FeedItem }) {
   );
 }
 
-export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden }: Props) {
+export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded }: Props) {
   const [open, setOpen] = useState(true);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [contacts, setContacts] = useState<ContactCard[]>([]);
@@ -181,12 +183,13 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
 
   // 默认展开；只有 localStorage 明确记了 "0" 才收成胶囊
   useEffect(() => {
+    if (embedded) { setOpen(true); return; }
     try {
       if (window.localStorage.getItem(OPEN_KEY) === "0") setOpen(false);
     } catch {
       /* 隐私模式等拿不到 localStorage —— 保持默认展开 */
     }
-  }, []);
+  }, [embedded]);
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -263,15 +266,16 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
 
   const toggle = (key: string) => setExpanded((cur) => (cur === key ? null : key));
 
-  const rootClass = ["wf-rail", open ? "is-open" : "is-closed", className || ""].filter(Boolean).join(" ");
+  const isOpen = embedded || open;
+  const rootClass = ["wf-rail", isOpen ? "is-open" : "is-closed", embedded ? "wf-embedded" : "", className || ""].filter(Boolean).join(" ");
   // 别的大抽屉开着时整栏让位（钩子都已在上面调过）
-  if (hidden) return null;
+  if (hidden && !embedded) return null;
 
   return (
-    <div className={rootClass} data-open={open ? "1" : "0"}>
+    <div className={rootClass} data-open={isOpen ? "1" : "0"} data-embedded={embedded ? "1" : undefined}>
       <style>{WF_CSS}</style>
 
-      {!open ? (
+      {!isOpen ? (
         <button
           type="button"
           className="wf-reopen"
@@ -297,15 +301,17 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              className="wf-close"
-              onClick={() => changeOpen(false)}
-              title="收起"
-              aria-label="收起传音 · 世界动静"
-            >
-              ×
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                className="wf-close"
+                onClick={() => changeOpen(false)}
+                title="收起"
+                aria-label="收起传音 · 世界动静"
+              >
+                ×
+              </button>
+            )}
           </div>
 
           <div className="wf-body custom-scrollbar">
@@ -603,5 +609,24 @@ const WF_CSS = `
   .wf-rail.is-open{width:100vw;max-width:100vw}
   .wf-title{font-size:17px}
   .wf-contact{width:100%}
+}
+/* v3.86.0：嵌进传音抽屉内部——不再是右侧外显浮栏/胶囊，填满传音内容区即可 */
+.wf-rail.wf-embedded{position:relative;top:auto;bottom:auto;right:auto;width:100%;height:100%;max-width:none;z-index:auto;min-height:0;display:flex;flex-direction:column}
+.wf-rail.wf-embedded .wf-panel{height:100%;min-height:0;flex:1 1 auto;border-left:0;border-radius:0;box-shadow:none;animation:none;background-color:#FBF6EA;background-image:linear-gradient(180deg,rgba(155,58,44,.06),rgba(155,58,44,0) 120px)}
+.wf-rail.wf-embedded .wf-head{padding:12px 18px 10px 20px}
+.wf-rail.wf-embedded .wf-head-text{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.wf-rail.wf-embedded .wf-title{font-size:17px}
+.wf-rail.wf-embedded .wf-body{padding:12px 20px 24px}
+.wf-rail.wf-embedded .wf-contact{width:calc(33.333% - 6px)}
+@media (max-width:1180px){
+  .wf-rail.wf-embedded{width:100%;max-width:none}
+}
+@media (max-width:820px){
+  .wf-rail.wf-embedded .wf-contact{width:calc(50% - 4px)}
+}
+@media (max-width:640px){
+  .wf-rail.wf-embedded{width:100%;max-width:none}
+  .wf-rail.wf-embedded .wf-contact{width:100%}
+  .wf-rail.wf-embedded .wf-body{padding:10px 14px 20px}
 }
 `;

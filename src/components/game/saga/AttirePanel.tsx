@@ -13,7 +13,7 @@ import { BODY_MODELS } from "./body-model-data";
 import { ATTIRE_POSE_LABEL, ATTIRE_RESTRAINT_LABEL, attireExposureOf, type AttirePose, type AttireRestraint, type AttireState } from "@/core/game/attire";
 import { FULLBODY_ACTIONS, FULLBODY_GROUP_LABEL, applyFullbody, type FullbodyGroup } from "@/core/game/fullbody";
 import { optimisticAttire, suggestFullbody } from "@/core/game/attire-live";
-import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABEL, poseRefFileName, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
+import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABEL, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
 import { Doll3D } from "./Doll3D";
@@ -145,6 +145,7 @@ export function AttirePanel({
   gender = "female",
   isSelf,
   onAct,
+  onOpenDungeon,
   onClose,
 }: {
   sessionId: string;
@@ -154,6 +155,8 @@ export function AttirePanel({
   isSelf: boolean;
   /** v3.83：把待消费事件直接交回正文入口推演（可选；不传则只读历史） */
   onAct?: (text: string) => void;
+  /** v3.87：前往暗牢硬核调教空间（本人可自调教；他人须先战胜掳走或诱骗关押） */
+  onOpenDungeon?: (targetName: string) => void;
   onClose: () => void;
 }) {
   const [data, setData] = useState<{
@@ -240,15 +243,13 @@ export function AttirePanel({
   /** v3.49.0：外化描述露骨度 —— 含蓄 / 撩人 / 直白（只管文字观感，不改生图） */
   const [level, setLevel] = useState<ExplicitLevel>("soft");
   const levelRef = useRef<ExplicitLevel>("soft");
-  /** v3.55.0 · 画风（古风立绘 / 写实真人）+ 姿势参考假人开关（默认关，只作图参考，不再可点击） */
+  /** v3.55.0 · 画风（古风立绘 / 写实真人） */
   const [shotStyle, setShotStyle] = useState<OutfitStyle>("art");
   const shotStyleRef = useRef<OutfitStyle>("art");
-  const [showPoseRef, setShowPoseRef] = useState(false);
   useEffect(() => {
     try {
       const sv = localStorage.getItem("storyloom_shot_style");
       if (sv === "real" || sv === "art") { setShotStyle(sv); shotStyleRef.current = sv; }
-      if (localStorage.getItem("storyloom_poseref_on") === "1") setShowPoseRef(true);
     } catch { /* 无存储 */ }
   }, []);
   const [fbBusy, setFbBusy] = useState<string | null>(null);
@@ -744,35 +745,6 @@ export function AttirePanel({
                       <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
                       <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
                     </div>
-                    {/* v3.75.0：姿势参考挪到顶栏，和平面/布偶、正面/背面排在一起，不再压在人偶身上 */}
-                    <div className="at-poseref">
-                      <button
-                        type="button"
-                        className={`at-poseref-toggle${showPoseRef ? " is-on" : ""}`}
-                        data-poseref-toggle="1"
-                        aria-pressed={showPoseRef}
-                        title="只给画师做姿势参考"
-                        onClick={() => {
-                          const next = !showPoseRef;
-                          setShowPoseRef(next);
-                          try { localStorage.setItem("storyloom_poseref_on", next ? "1" : "0"); } catch { /* 无存储 */ }
-                        }}
-                      >
-                        姿势参考 · {showPoseRef ? "开" : "关"}
-                      </button>
-                      {showPoseRef && (
-                        <figure className="at-poseref-box" data-pose={attire.pose || "stand"}>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            className="at-poseref-img"
-                            src={`/pose-ref/${poseRefFileName(attire.pose || "stand") || "stand.png"}`}
-                            alt={`姿势参考：${poseLabel || "站好"}`}
-                            data-pose-ref={attire.pose || "stand"}
-                          />
-                          <figcaption className="at-poseref-cap">仅供作图参考</figcaption>
-                        </figure>
-                      )}
-                    </div>
                   </div>
                 </div>
 
@@ -823,91 +795,34 @@ export function AttirePanel({
                 </div>
               ) : null}
 
-              {/* v3.48.0 → v3.70.0：调教坞，贴着人物；可收起，三签切换，动作即时落到她身上 */}
-              <section className="at-fullbody at-care" aria-label="全身玩法" data-care-open={careOpen ? "1" : "0"}>
-                <button type="button" className="at-care-toggle" aria-expanded={careOpen} onClick={toggleCare}>
-                  <span className="at-care-title">调教</span>
-                  <span className="at-care-sum">{careSummary}</span>
-                  <span className="at-care-hint">{careOpen ? "收起" : "展开"}</span>
-                </button>
-                {careOpen && (
-                  <div className="at-care-body">
-                    <div className="at-care-tabs" role="tablist" aria-label="调教分组">
-                      {CARE_TABS.map((t) => (
-                        <button
-                          key={t.g}
-                          type="button"
-                          role="tab"
-                          aria-selected={careTab === t.g}
-                          className={`at-care-tab${careTab === t.g ? " is-on" : ""}`}
-                          data-care-tab={t.g}
-                          onClick={() => setCareTab(t.g)}
-                        >
-                          {t.label}<span className="at-care-count">{FULLBODY_ACTIONS.filter((d) => d.group === t.g).length}</span>
-                        </button>
-                      ))}
+              {/* v3.87：梳妆阁回归纯粹（换衣 / 生图 / 状态）；硬核调教统一迁入暗牢空间 */}
+              <section className="at-fullbody at-care" aria-label="暗牢入口">
+                <div className="at-dungeon-link" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 14px", border: "1px solid rgba(154, 121, 86, 0.35)", background: "rgba(26, 20, 16, 0.06)" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#3d2e22" }}>
+                      硬核调教已迁入暗牢 <span style={{ fontWeight: 400, fontSize: 12, color: "#7a6350" }}>· {careSummary}</span>
                     </div>
-                    {careTab === "deed" && suggestions.length > 0 && !deedLocked && (
-                      <div className="at-suggest" aria-label="顺手">
-                        <span className="at-suggest-k">顺手</span>
-                        {suggestions.map((sg) => {
-                          const def = FULLBODY_ACTIONS.find((d) => d.id === sg.id);
-                          if (!def) return null;
-                          return (
-                            <button key={sg.id} type="button" className="at-suggest-chip" data-suggest={sg.id} title={sg.why} disabled={working || touchingLocked} onClick={() => void runFullbody(def)}>
-                              <span aria-hidden="true">{sg.icon}</span>{sg.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {([careTab] as FullbodyGroup[]).map((g) => (
-                      <div key={g} className="at-fb-group" data-group={g} aria-label={FULLBODY_GROUP_LABEL[g]}>
-                        {g === "deed" && deedLocked && (
-                          <div className="at-care-lock" role="note" data-locked="1">
-                            <b>调教还没解锁</b>
-                            <p>{deedGate?.reason}</p>
-                            <p className="at-care-lock-way">先看右下角关系台：把话说开，或者另走一路。</p>
-                          </div>
-                        )}
-                        {g === "deed" && !deedLocked && (
-                          <input
-                            className="ft-input at-fb-text"
-                            aria-label="题字内容"
-                            placeholder="题字内容"
-                            maxLength={12}
-                            value={fbText}
-                            onChange={(e) => setFbText(e.target.value)}
-                            disabled={!!fbBusy}
-                          />
-                        )}
-                        <div className="at-fb-chips" hidden={deedLocked}>
-                          {FULLBODY_ACTIONS.filter((d) => d.group === g).map((d) => {
-                            const on = g === "bind" && !!d.restraint && restraintList.includes(d.restraint);
-                            const busyNow = fbBusy === d.id;
-                            return (
-                              <button
-                                key={d.id}
-                                type="button"
-                                className={`at-fb-chip at-fb-${d.group}${on ? " is-on" : ""}${d.release ? " at-fb-release" : ""}`}
-                                data-act={d.id}
-                                title={d.hint}
-                                aria-pressed={on}
-                                disabled={!!fbBusy || busy || atkBusy || touchingLocked || deedLocked}
-                                onClick={() => void runFullbody(d)}
-                              >
-                                <span className="at-fb-icon" aria-hidden="true">{d.icon}</span>
-                                <span className="at-fb-label">{d.label}{busyNow ? "…" : ""}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {g === "bind" && <p className="at-note">再点一次取下；「松绑放开」解开全部。</p>}
-                        {g === "deed" && !deedLocked && <p className="at-note">每次动作都落在她身上，并当场回应。</p>}
-                      </div>
-                    ))}
+                    <p className="at-note" style={{ margin: "2px 0 0" }}>
+                      {isSelf
+                        ? "本人可直接进暗牢自缚、摆姿、自调教，无需先囚禁。"
+                        : relView?.imprisoned
+                          ? `${targetName}已在暗牢中，可进去摆姿态、上束缚或自由推演。`
+                          : "妆阁只管换衣、生图与查看状态；若要硬核调教他人，须先在正文里战胜她掳走，或诱骗入局并关押。"}
+                    </p>
                   </div>
-                )}
+                  {onOpenDungeon ? (
+                    <button
+                      type="button"
+                      className="ft-send"
+                      style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                      onClick={() => onOpenDungeon(targetName)}
+                    >
+                      {isSelf || relView?.imprisoned ? "前往暗牢 →" : "打开暗牢 →"}
+                    </button>
+                  ) : (
+                    <span className="at-note" style={{ flexShrink: 0 }}>从右侧「暗牢」进入</span>
+                  )}
+                </div>
               </section>
             </section>
 

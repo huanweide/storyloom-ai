@@ -76,7 +76,7 @@ describe("ledger-bus · 右侧面板与跑团桌面之间的账本广播", () =>
     const path = await import("node:path");
     const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), "utf8");
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
-    expect(page).toContain('import { notifyLedgerChanged } from "@/core/game/ledger-bus"');
+    expect(page).toContain('import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus"');
     expect(page).toContain('notifyLedgerChanged("chat")');
     expect(page).toContain('notifyLedgerChanged("interact")');
     expect(page).toContain('notifyLedgerChanged("card")');

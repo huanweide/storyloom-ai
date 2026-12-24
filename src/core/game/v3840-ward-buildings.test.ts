@@ -9,12 +9,12 @@ const root = (p: string) => resolve(process.cwd(), p);
 const read = (p: string) => readFileSync(root(p), "utf8");
 
 describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
-  it("名录正本：今夜亮灯三处（集市、行商街、暗牢），留白两处待添（工坊、钱庄）", () => {
+  it("名录正本：v3.90 亮灯六处（集市、商业街、黑市、幽阁、竞技场、暗牢），留白两处待添（工坊、钱庄）", () => {
     const list = listDistrictBuildings();
-    expect(list.map((b) => b.id)).toEqual(["market", "merchant-street", "dungeon", "workshop", "bank"]);
-    expect(list.filter((b) => b.status === "open").map((b) => b.id)).toEqual(["market", "merchant-street", "dungeon"]);
+    expect(list.map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "dungeon", "workshop", "bank"]);
+    expect(list.filter((b) => b.status === "open").map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "dungeon"]);
     expect(list.filter((b) => b.status === "sealed").map((b) => b.id)).toEqual(["workshop", "bank"]);
-    expect(countDistrictBuildings()).toEqual({ open: 3, sealed: 2, total: 5 });
+    expect(countDistrictBuildings()).toEqual({ open: 6, sealed: 2, total: 8 });
   });
 
   it("名录是机器正本：取出的副本改不动它，未知门牌取不到", () => {
@@ -23,7 +23,7 @@ describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
     copy[1].blurb = "被改掉";
     copy.pop();
     const again = listDistrictBuildings();
-    expect(again).toHaveLength(5);
+    expect(again).toHaveLength(8);
     expect(again[0].name).toBe("集市");
     expect(again[1].blurb).toContain("掌柜");
     expect(Object.isFrozen(DISTRICT_BUILDINGS)).toBe(true);
@@ -89,18 +89,16 @@ describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
     expect(merchant).toContain("mn-dark-door");
   });
 
-  it("暗牢保留原 UI 与账本接口，只在顶栏下添一条石阶底景", () => {
+  it("v3.89 暗牢升级为「地牢总览 ⇄ 确定性调教台」（保留原账本接口与独立作用域样式）", () => {
     const dg = read("src/components/game/saga/DungeonPanel.tsx");
     expect(dg).toContain('aria-label="暗牢"');
     expect(dg).toContain("/api/game/world/dungeon?sessionId=");
-    expect(dg).toContain("dg-panel");
+    expect(dg).toContain("dg-panel dg-hardcore");
     expect(dg).toContain("dg-top");
-    expect(dg).toContain('<div className="dg-hero" aria-hidden="true" />');
-    expect(dg).toContain("在押的人");
-    expect(dg).toContain("回到长街 ✕");
-    // 石阶图带在顶栏之后、滚动正文之前：只作门后第一眼，不挡任何操作
-    expect(dg.indexOf("</header>")).toBeLessThan(dg.indexOf("dg-hero"));
-    expect(dg.indexOf("dg-hero")).toBeLessThan(dg.indexOf("dg-scroll custom-scrollbar"));
+    expect(dg).toContain("返回地牢总览");
+    expect(dg).toContain("离开暗牢 ✕");
+    expect(dg).toContain('stage="dungeon"');
+    expect(dg).toContain("@/app/dungeon-hardcore.css");
   });
 
   it("地牢背景图已落进 public：真实 JPEG、体积足够，并有署名与许可", () => {
@@ -110,9 +108,8 @@ describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
     const head = readFileSync(img).subarray(0, 3);
     expect([...head]).toEqual([0xff, 0xd8, 0xff]);
     const credits = read("public/game/ward/CREDITS.md");
-    expect(credits).toContain("Rok Galun");
+    expect(credits).toContain("dungeon-passage.jpg");
     expect(credits).toContain("Pexels License");
-    expect(credits).toContain("39649860");
   });
 
   it("全局样式：建筑群有灯、有留白门脸、小屏折列与减弱动效；暗牢底景走同一张图", () => {

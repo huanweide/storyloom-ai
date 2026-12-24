@@ -25,6 +25,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldSendOnKey } from "@/core/game/action-input";
 import { NameGlyph } from "@/components/game/NameGlyph";
 import { gameAudio } from "./game-audio";
+import { WorldFeed } from "./WorldFeed";
 
 interface Msg {
   id: string;
@@ -74,6 +75,8 @@ interface Props {
   initialWith?: string;
   /** 当前正文回合：用来判"信到没到"（寄出的信要过两回合才送到） */
   currentRound?: number;
+  /** v3.86.0：正文累计回合数，给内嵌的「世界动静」刷新用（传音与世界动静同一抽屉） */
+  refreshKey?: number;
   onClose: () => void;
   /** v3.43.0：从传音直接跳去他的互动页（详细互动在互动页里）——传音与互动互通 */
   onOpenInteract?: (who: string) => void;
@@ -122,12 +125,15 @@ function GroupAvatar({ members, sagaId, size = 34 }: { members: string[]; sagaId
   );
 }
 
-export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, onClose, onOpenInteract }: Props) {
+export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, refreshKey, onClose, onOpenInteract }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [active, setActive] = useState<string>(initialWith || "");
+  // v3.86.0：「世界动静」不再外显在页面右侧，而是传音抽屉内部的一个页签（默认仍打开会话列表）
+  const [view, setView] = useState<"chat" | "feed">("chat");
+  useEffect(() => { if (open) setView("chat"); }, [open]);
   const [known, setKnown] = useState<string[]>([]);
   const [incoming, setIncoming] = useState<Array<{ id: string; from: string; round: number; ticket: string }>>([]);
   const [contacts, setContacts] = useState<string[]>([]);
@@ -471,9 +477,31 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button className="zc-btn" onClick={() => { setShowGroup(true); setGroupPick([]); }} disabled={!!busy} title="选人开群">
-              <span className="zc-btn-plus">+</span> 开群
-            </button>
+            <div className="zc-modes" role="tablist" aria-label="传音视图">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "chat"}
+                className={`zc-mode${view === "chat" ? " on" : ""}`}
+                onClick={() => setView("chat")}
+              >
+                传音
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "feed"}
+                className={`zc-mode${view === "feed" ? " on" : ""}`}
+                onClick={() => setView("feed")}
+              >
+                世界动静
+              </button>
+            </div>
+            {view === "chat" && (
+              <button className="zc-btn" onClick={() => { setShowGroup(true); setGroupPick([]); }} disabled={!!busy} title="选人开群">
+                <span className="zc-btn-plus">+</span> 开群
+              </button>
+            )}
             <button className="zc-x" onClick={onClose} title="收起（消息不会丢）">✕</button>
           </div>
         </header>
@@ -529,6 +557,18 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
         )}
 
         <div className="zc-body">
+          {view === "feed" ? (
+            <div className="zc-feedwrap" role="tabpanel" aria-label="世界动静">
+              <WorldFeed
+                embedded
+                sagaId={sagaId}
+                sessionId={sessionId}
+                refreshKey={refreshKey}
+                onOpenChat={(name) => { setView("chat"); setActive(name); setMsg(null); }}
+              />
+            </div>
+          ) : (
+          <>
           {/* 左：会话 + 通讯录（微信式：永远有人可点，不做空盒子） */}
           <aside className="zc-list">
             {sessions.length > 0 && (
@@ -764,6 +804,8 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
               </>
             )}
           </section>
+          </>
+          )}
         </div>
       </div>
     </div>

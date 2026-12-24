@@ -116,8 +116,18 @@ describe("WorldFeed · 右侧整栏重做（v3.34.0）", () => {
     expect(css).not.toContain("backdrop-filter");
   });
 
-  it("页面接线：WorldFeed 在别的大抽屉开着时让位；互动/此身/世情/传音/群像任一打开都不与它叠在一起", () => {
+  it("v3.86.0 页面接线：世界动静不再外显成独立浮栏/胶囊，而是嵌在传音抽屉内部成为页签", () => {
     const page = readFileSync(join(process.cwd(), "src/app/gamesaga/[sagaId]/page.tsx"), "utf8");
-      expect(page).toContain("hidden={showRightDrawer || showPushDrawer || showSocial || showChat || showVoice || familyOpen || marketOpen || tasksOpen || showSocialLegacy}");
+    const chat = readFileSync(join(process.cwd(), "src/components/game/saga/ChatCenter.tsx"), "utf8");
+    const wf = readFileSync(join(process.cwd(), "src/components/game/saga/WorldFeed.tsx"), "utf8");
+    expect(page).not.toMatch(/<WorldFeed\b/);
+    expect(page).toContain("refreshKey={turns.length}");
+    expect(chat).toContain('import { WorldFeed } from "./WorldFeed"');
+    expect(chat).toContain("<WorldFeed");
+    expect(chat).toContain("embedded");
+    expect(chat).toContain("世界动静");
+    expect(wf).toContain("embedded?: boolean");
+    expect(wf).toContain("wf-embedded");
+    expect(wf).toContain(".wf-rail.wf-embedded{position:relative");
   });
 });
