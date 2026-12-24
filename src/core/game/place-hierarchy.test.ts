@@ -316,8 +316,7 @@ describe("天地层级 · 源码接线（v3.40.0）", () => {
     expect(page).toContain('fetch("/api/game/action"');
     expect(page).toContain('actionType: "custom"');
     expect(page).toContain("actionText: text");
-    expect(page).toContain("window.location.href = backHref");
-    expect(page).toContain("autoHierarchy");
+    expect(page).toContain("router.push(backHref)");
     expect(page).toContain("em-going");
     expect(page).toContain("再试一次");
     expect(page).not.toContain("goto: text");

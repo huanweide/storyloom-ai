@@ -418,3 +418,9 @@ export async function autoItemImageEnabled(): Promise<boolean> {
   const s = await prisma.appSettings.findUnique({ where: { id: "default" }, select: { autoItemImage: true } });
   return s?.autoItemImage === true;
 }
+
+/** 自动生图 · 衣装与新增衣服（默认开：判据同 autoAvatar 的 !== false）。 */
+export async function autoOutfitImageEnabled(): Promise<boolean> {
+  const s = await prisma.appSettings.findUnique({ where: { id: "default" }, select: { autoOutfitImage: true } });
+  return s?.autoOutfitImage !== false;
+}

@@ -69,9 +69,8 @@ describe("v3.71.0 · 妆阁即时反馈（本地先动，回包再校准）", ()
     expect(ui).toContain("at-dollcol");
     expect(ui).toContain("at-console");
     expect(ui).toContain("at-fullbody at-care");
-    expect(ui).toContain('data-care-tab={t.g}');
+    expect(ui).toContain("at-dungeon-link");
     expect(ui).toContain('data-console-tab={t.id}');
-    expect(ui).toContain('data-suggest={sg.id}');
     expect(ui).not.toContain("undefined");
   });
 

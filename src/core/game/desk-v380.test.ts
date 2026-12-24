@@ -36,22 +36,10 @@ describe("衣装标签（attire-tags）", () => {
     expect(r.tags).not.toContain("羞耻");
   });
 
-  it("修正带理由与数值：华贵 +6、端庄 +4、暴露 -4、羞耻 -3", () => {
-    const adj = attireAdjustments(["华贵", "端庄", "暴露", "羞耻"]);
-    const val = (kw: string) => adj.find((a) => a.reason.includes(kw))?.value;
-    expect(val("华贵")).toBe(6);
-    expect(val("端庄")).toBe(4);
-    expect(val("太露")).toBe(-4);
-    expect(val("单薄")).toBe(-3);
-    expect(attireCheckModifier(["华贵", "端庄"])).toBe(10);
-    expect(attireCheckModifier(["暴露", "羞耻"])).toBe(-7);
-    expect(attireCheckModifier([])).toBe(0);
-  });
-
-  it("合计修正封在 ±10；每个标签都有一句人话说明", () => {
-    expect(attireAdjustments(["挑衅", "华贵", "端庄", "顺从"]).reduce((s, a) => s + a.value, 0)).toBeGreaterThan(10);
-    expect(attireCheckModifier(["挑衅", "华贵", "端庄", "顺从"])).toBe(10);
+  it("v3.94.0：不再伪造数值修正，改为保留标签说明供 LLM 自然推演", () => {
     for (const t of Object.keys(ATTIRE_TAG_NOTE)) expect(ATTIRE_TAG_NOTE[t as keyof typeof ATTIRE_TAG_NOTE].length).toBeGreaterThan(4);
+    expect(attireAdjustments(["华贵", "端庄", "暴露", "羞耻"])).toEqual([]);
+    expect(attireCheckModifier(["华贵", "端庄", "暴露", "羞耻"])).toBe(0);
   });
 });
 

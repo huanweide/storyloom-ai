@@ -162,7 +162,8 @@ describe("地点兜底 · 只认作者写过的地名", () => {
 
   it("接线：引擎在算完时钟与移动之后调用它，且用 travelTo 而不是直接改字段", () => {
     const engine = read("src/core/game/game-engine.ts");
-    expect(engine).toContain("const placeRescue = rescuePlaceFromNarrative({");
+    expect(engine).toContain("const placeRescue = input.townTravel");
+    expect(engine).toContain("rescuePlaceFromNarrative({");
     expect(engine).toContain("if (placeRescue.current) {");
     expect(engine).toContain("travelTo(nextPlaces, placeRescue.current, newRound).next");
     // 上下文必须带 category 与 keys，否则这个函数没有词表可用

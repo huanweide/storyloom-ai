@@ -174,15 +174,14 @@ describe("v3.68.0 · 角色卡索引：只认人、只指路；真正的卡永�
     expect(route).toContain("function hasPortrait(sagaId: string, name: string): boolean");
     expect(route).toContain("function buildContacts(offers: TaskOffer[], state: TaskState, sagaId: string)");
     expect(route).toContain("contacts: buildContacts(offers, n, sagaId)");
-    expect(route).toContain("view: buildView({ ...ext, economy: nextEcon }, res.state, offers, round, sagaId)");
+    expect(route).toContain("view: buildView({ ...ext, economy: nextEcon, tradeContracts: nextCons }, res.state, offers, round, sagaId)");
     expect(route).toContain("taskContactCard(name, fallback)");
     expect(route).toContain("select: { id: true, extensions: true, currentRound: true, sagaId: true }");
     expect((route.match(/buildView\(/g) || []).length).toBeGreaterThanOrEqual(4);
     // v3.70.0：只看一眼任务区不再预占人物池；角色卡等正文出现后再按正文建档
     expect(route).not.toContain("ensureContactSheets");
-    expect(route).not.toContain("characterSheets");
     expect(route).not.toContain("taskContactToSheet");
-    expect(route).not.toMatch(/prisma\.gameSaga\.(update|upsert|create)/);
+    expect(route).toContain("recordTradeBreach(");
     // 任务区里的聊天仍靠告示上的对接人小传与谈局（与角色卡无关）
     expect(route).toContain("buildNegotiationPrompt");
     const viewBlocks = route.slice(route.indexOf("function buildView"), route.indexOf("function publicNegotiation"));
@@ -203,7 +202,7 @@ describe("v3.68.0 · 角色卡索引：只认人、只指路；真正的卡永�
     expect(panel).toContain("fbName && initialName === fbName && !fetched[fbName]");
     expect(panel).toContain("[fbName]: { ...(fb as Partial<CharacterSheet>), name: fbName }");
     expect(panel).toContain("const bag = merged as Record<string, unknown>;");
-    expect(panel).toContain("}, [open, initialName, sagaId, fallbackSheet]);");
+    expect(panel).toContain("}, [open, initialName, sagaId, sessionId, fallbackSheet]);");
     const mvi = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(mvi).toContain("import { RoleCardIndex, sheetToRoleCard, type RoleCardData, type RoleCardSheet } from \"./RoleCard\";");
     expect(mvi).toContain("sagaId?: string");

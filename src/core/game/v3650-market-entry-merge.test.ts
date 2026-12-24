@@ -19,8 +19,8 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     expect(p).toContain("zm-edge-btn-market");
     expect(p).toContain("zm-edge-btn-chronicle");
     expect(p).toContain("import { MarketPanel }");
-    expect(p).toContain("<Modal open={marketOpen}");
-    expect(p).toContain('labelledBy="market-modal-title"');
+    expect(p).toContain("<TownSandbox");
+    expect(p).toContain('initialVenue="market"');
     expect(p).toContain("<MarketPanel sessionId={sessionId}");
   });
 
@@ -71,7 +71,7 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     const v = verbPanel();
     expect(v).toContain("export const INLINE_VERBS");
     for (const k of ['"look"', '"ask"', '"gift"', '"touch"', '"invite"', '"steal"', '"threaten"', '"detain"', '"crossline"']) expect(v).toContain(k);
-    expect(v).toContain("点一下，她当场回应");
+    expect(v).toContain("点一下，对方当场回应");
     expect(v).toContain("mvi-outcome");
     // 旧的当面互动（说话/切磋/杀死/交易）仍由 InteractionTalk 保留，来往条只是附加上去
     const hub = read("src/components/game/saga/InteractionHub.tsx");

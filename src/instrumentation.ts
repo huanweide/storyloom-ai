@@ -30,8 +30,10 @@ export async function register() {
   }, INTERVAL_MS);
 
   // dev 下进程重启时清掉，避免残留多个 interval
-  if (typeof process.on === "function") {
-    process.once("SIGTERM", () => clearInterval(g.__publishTimer));
-    process.once("SIGINT", () => clearInterval(g.__publishTimer));
+  // 用 globalThis 间接访问 process，避开 Next.js Edge Runtime 静态分析误报刷屏
+  const proc = (globalThis as { process?: NodeJS.Process }).process;
+  if (proc && typeof proc.once === "function") {
+    proc.once("SIGTERM", () => clearInterval(g.__publishTimer));
+    proc.once("SIGINT", () => clearInterval(g.__publishTimer));
   }
 }

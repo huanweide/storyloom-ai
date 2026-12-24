@@ -19,6 +19,9 @@
 import { MAX_PLACE_STATES, type PlaceMood, type PlaceState } from "../place-ledger";
 import { normalizeAppearance, type ItemAppearance } from "../item-cards";
 import { classifyLoot } from "../item-gate";
+import type { SemanticForeshadowSignal, SemanticForeshadowState } from "./foreshadow";
+
+export type { SemanticForeshadowSignal, SemanticForeshadowState };
 
 export type SemanticKind = "place" | "person" | "item" | "faction";
 
@@ -816,4 +819,99 @@ export function applyItemCardChanges<T extends ItemCardLike>(input: {
   }
 
   return { cards: out, applied, relooked, overflow };
+}
+
+// ── 伏笔语义呼应 / 推进 / 回收（2026-12-24）────────────────────────────────
+
+export interface ForeshadowPromptItem {
+  id: string;
+  description: string;
+  status?: string;
+}
+
+export interface ForeshadowReject {
+  line: string;
+  reason: "state" | "unknown" | "empty" | "evidence" | "weak";
+}
+
+const FORESHADOW_STATES: readonly SemanticForeshadowState[] = ["echo", "partial", "fulfilled"];
+
+/**
+ * 拼在 buildSemanticPrompt(scope) 后面的伏笔附录（零额外 LLM 调用，同一趟抽取一并判定）。
+ * 没有未收束伏笔时返回空串，绝不增加 token 消耗。
+ */
+export function buildForeshadowSemanticAppendix(commitments: ForeshadowPromptItem[]): string {
+  const list = (commitments || []).filter((c) => c?.id && c?.description).slice(0, 20);
+  if (!list.length) return "";
+  const rows = list.map((c) => `- ${c.id}｜${String(c.description).replace(/\s+/g, " ").slice(0, 120)}`);
+  return `
+
+## 未收束伏笔（若本轮正文有语义呼应、关键推进或明确回收，可额外逐行输出）
+${rows.join("\n")}
+
+输出格式（行首顶格，可与 CHANGE 并存；都没动就不要写 FORESHADOW）：
+FORESHADOW|伏笔ID|状态|正文原句
+
+状态只能是 echo / partial / fulfilled：
+- echo：本轮只是侧面提及、草蛇灰线呼应、人物提起旧事，尚未实质兑现
+- partial：本轮揭开或兑现了一部分，距离彻底了结还差一步
+- fulfilled：本轮正文已经明确兑现、彻底了结（写「可能」「仿佛」「眼看」「似乎」的一律不算 fulfilled）
+
+要求：伏笔ID必须原样抄自上面清单；正文原句必须从本轮正文整句复制，改字作废。`;
+}
+
+/**
+ * 解析 FORESHADOW|id|state|evidence 行，并过防幻觉闸门：
+ *   1. id 必须在未收束清单内；
+ *   2. 正文原句必须通过 evidenceMatches；
+ *   3. fulfilled 不得含有 HEDGE 犹豫词。
+ * 同一 id 多行取最高等级（fulfilled > partial > echo）。
+ */
+export function parseSemanticForeshadows(
+  raw: string,
+  commitments: ForeshadowPromptItem[],
+  narrative: string,
+): { signals: SemanticForeshadowSignal[]; rejected: ForeshadowReject[] } {
+  const allowed = new Set((commitments || []).map((c) => c.id).filter(Boolean));
+  const best = new Map<string, SemanticForeshadowSignal>();
+  const rejected: ForeshadowReject[] = [];
+  const rank: Record<SemanticForeshadowState, number> = { echo: 1, partial: 2, fulfilled: 3 };
+
+  if (!allowed.size) return { signals: [], rejected: [] };
+
+  for (const line of String(raw || "").split(/\r?\n/)) {
+    const t = line.trim();
+    if (!/^FORESHADOW\s*[|｜]/.test(t)) continue;
+    const p = t.split(/[|｜]/).map((s) => s.trim());
+    const id = p[1] || "";
+    const state = (p[2] || "").toLowerCase() as SemanticForeshadowState;
+    const evidence = p.slice(3).join("|").trim();
+
+    if (!id || !evidence) {
+      rejected.push({ line: t, reason: "empty" });
+      continue;
+    }
+    if (!FORESHADOW_STATES.includes(state)) {
+      rejected.push({ line: t, reason: "state" });
+      continue;
+    }
+    if (!allowed.has(id)) {
+      rejected.push({ line: t, reason: "unknown" });
+      continue;
+    }
+    if (!evidenceMatches(evidence, narrative)) {
+      rejected.push({ line: t, reason: "evidence" });
+      continue;
+    }
+    if (state === "fulfilled" && HEDGE.test(evidence)) {
+      rejected.push({ line: t, reason: "weak" });
+      continue;
+    }
+    const prev = best.get(id);
+    if (!prev || rank[state] > rank[prev.state]) {
+      best.set(id, { id, state, evidence });
+    }
+  }
+
+  return { signals: Array.from(best.values()), rejected };
 }

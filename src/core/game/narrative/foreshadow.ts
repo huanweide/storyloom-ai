@@ -283,3 +283,113 @@ export function activeCommitments(ledger: NarrativeLedger): SagaCommitment[] {
     .filter((c) => c.status !== "fulfilled" && c.status !== "voided")
     .sort((a, b) => rank[a.priority] - rank[b.priority] || a.plantedRound - b.plantedRound);
 }
+
+/** 语义层上报的伏笔呼应/推进/回收信号（经证据闸门过滤后进入这里） */
+export type SemanticForeshadowState = "echo" | "partial" | "fulfilled";
+
+export interface SemanticForeshadowSignal {
+  id: string;
+  state: SemanticForeshadowState;
+  evidence: string;
+}
+
+function appendEchoRound(rounds: number[] | undefined, round: number): number[] {
+  const list = Array.isArray(rounds) ? rounds.filter((r) => r > 0) : [];
+  if (round <= 0 || list.includes(round)) return list.slice(-16);
+  return [...list, round].slice(-16);
+}
+
+/**
+ * 把语义层抽取的伏笔呼应/部分兑现/回收结果落到伏笔账上。
+ * 纯函数、零 LLM、不改入参，遵守三条铁律：
+ *   1. 绝不降级已 fulfilled / voided 的伏笔；
+ *   2. 排除埋设轮自身（round <= plantedRound，防自埋自收）；
+ *   3. echo 只记 echoRounds + recalledAtRound，不虚报为已回收。
+ */
+export function applySemanticPayoffs(
+  commitments: SagaCommitment[],
+  signals: SemanticForeshadowSignal[],
+  round: number,
+  narrative: string,
+): {
+  commitments: SagaCommitment[];
+  echoed: SagaCommitment[];
+  partialed: SagaCommitment[];
+  recovered: SagaCommitment[];
+} {
+  if (!signals?.length) {
+    return { commitments: commitments || [], echoed: [], partialed: [], recovered: [] };
+  }
+  const byId = new Map<string, SemanticForeshadowSignal>();
+  const rank: Record<SemanticForeshadowState, number> = { echo: 1, partial: 2, fulfilled: 3 };
+  for (const sig of signals) {
+    if (!sig?.id) continue;
+    const prev = byId.get(sig.id);
+    if (!prev || rank[sig.state] > rank[prev.state]) byId.set(sig.id, sig);
+  }
+
+  const echoed: SagaCommitment[] = [];
+  const partialed: SagaCommitment[] = [];
+  const recovered: SagaCommitment[] = [];
+
+  const next = (commitments || []).map((c) => {
+    const sig = byId.get(c.id);
+    if (!sig) return c;
+    if (c.status === "fulfilled" || c.status === "voided") return c;
+    if (round <= c.plantedRound) return c;
+
+    const echoRounds = appendEchoRound(c.echoRounds, round);
+    const snippet = (sig.evidence || narrative || "").trim().slice(0, 160);
+
+    if (sig.state === "echo") {
+      const updated: SagaCommitment = {
+        ...c,
+        echoRounds,
+        recalledAtRound: round,
+      };
+      echoed.push(updated);
+      return updated;
+    }
+
+    if (sig.state === "partial") {
+      const promote = c.status === "pending" || c.status === "detected";
+      const updated: SagaCommitment = {
+        ...c,
+        echoRounds,
+        recalledAtRound: round,
+        ...(promote
+          ? {
+              status: "partially_fulfilled" as const,
+              ratio: 0.5,
+              detectedRound: c.detectedRound ?? round,
+              statusHistory: [
+                ...(c.statusHistory || []),
+                hist(c.status, "partially_fulfilled", "semantic", round, `语义推进：${snippet.slice(0, 80)}`),
+              ],
+            }
+          : {}),
+      };
+      partialed.push(updated);
+      return updated;
+    }
+
+    // fulfilled
+    const updated: SagaCommitment = {
+      ...c,
+      status: "fulfilled",
+      ratio: 1,
+      fulfilledRound: round,
+      echoRounds,
+      recalledAtRound: round,
+      ...(snippet ? { snippet } : {}),
+      statusHistory: [
+        ...(c.statusHistory || []),
+        hist(c.status, "fulfilled", "semantic", round, `语义回收：${snippet.slice(0, 80)}`),
+      ],
+    };
+    recovered.push(updated);
+    return updated;
+  });
+
+  return { commitments: next, echoed, partialed, recovered };
+}

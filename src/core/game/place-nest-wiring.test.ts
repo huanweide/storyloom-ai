@@ -122,7 +122,7 @@ describe("远行不拦人，但要写路", () => {
   const prompts = read("src/core/game/game-prompts.ts");
 
   it("这一趟多远在组 prompt 之前算（模型才知道该写多长）", () => {
-    expect(engine).toContain("const travelNote = (() => {");
+    expect(engine).toContain("const travelNote = { note: travelPlan.note, spokenTo: travelPlan.spokenTo };");
     expect(engine).toContain("travelNote: travelNote.note,");
     // 提示词里那句是"不许一句话就到"，不是"不许去"
     expect(prompts).toContain("input.travelNote?.trim()");
@@ -138,7 +138,7 @@ describe("远行不拦人，但要写路", () => {
   it("自己打字说要去，也算远近、也要说「已经动身」", () => {
     expect(engine).toContain('const spoken = explicit');
     expect(engine).toContain("detectTravelIntent(input.actionText || \"\", poolNames, now?.current || \"\")");
-    expect(engine).toContain("...(travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {}),");
+    expect(engine).toContain(": (travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {})),");
   });
 
   it("地名词表只有一份算法（两处各写一份必漂）", () => {

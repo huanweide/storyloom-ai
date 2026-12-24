@@ -50,8 +50,7 @@ describe("v3.86.0 世界动静收进传音 · 外侧此身状态", () => {
     expect(prompt).toContain("体内：后穴塞着「玉塞」。");
     expect(prompt).toContain("身上痕迹：鞭痕");
     expect(prompt).toContain("伤：砍下右手（写实带着，别当没发生）");
-    expect(prompt).toContain("被衣物挡着的部位，在场的人默认看不见");
-    expect(prompt).toContain("体内有物（若有写明，只有涉事者知道，除非被看见）");
+    expect(prompt).toContain("被衣物挡着的部位与体内物，只有当事人知道");
   });
 
   it("传音内部页签：外显 WorldFeed 已从页面移除，传音默认会话、可切世界动静且内嵌占满", () => {

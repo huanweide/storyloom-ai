@@ -323,11 +323,11 @@ describe("v3.74.0 接线：后端一道门，前端两种走法，右下角实�
     expect(panel).toContain("syncAttireRelation(payload)");
     expect(panel).toContain('action: "attire", cmd:');
     expect(panel).toContain("deedLocked");
-    expect(panel).toContain("className=\"at-care-lock\"");
-    expect(panel).toContain("def.group === \"deed\" && relView && !relView.gate.allowed");
+    expect(panel).toContain("at-dungeon-link");
+    expect(panel).toContain("硬核调教已迁入暗牢");
     expect(panel).toContain("if (res.relation) setRelView(res.relation as RelationView)");
     expect(panel).toContain("rememberLine(res.reaction)");
-    expect(panel).toContain("FULLBODY_ACTIONS.filter((d) => d.group === g)");
+    expect(panel).toContain("onOpenDungeon");
     expect(panel).not.toContain("undefined");
   });
 

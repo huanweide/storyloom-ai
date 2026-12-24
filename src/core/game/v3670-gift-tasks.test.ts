@@ -270,7 +270,7 @@ describe("v3.67.0 · 接线（前后端 + 正文）", () => {
 
   it("角色卡补充动作面板：内嵌不传送、只点开分类；不再另设赠送入口；结果显示她的话", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    for (const k of ["点一下，她当场回应", "mvi-say", "mvi-body", "mvi-catbar", "FALLBACK_EXTREME", 'v.id !== "gift"']) expect(s).toContain(k);
+    for (const k of ["点一下，对方当场回应", "mvi-say", "mvi-body", "mvi-catbar", "FALLBACK_EXTREME", 'v.id !== "gift"']) expect(s).toContain(k);
     for (const gone of ["mvi-picks", "赠送时说的话", "添些灵石", "递过去时想说点什么", "GIFT_OPT", '"赠送": "赠送"']) expect(s).not.toContain(gone);
     expect(s).not.toContain("createPortal");
     expect(s).not.toContain("提示词");

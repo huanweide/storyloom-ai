@@ -726,6 +726,8 @@ model AppSettings {
   // 角色 = autoAvatar（上面那把，2026-11-29 起默认开）；这里补 地图 / 物品 两把。
   autoPlaceImage  Boolean  @default(false)
   autoItemImage   Boolean  @default(false)
+  // 衣装与新增衣服自动生图（2026-12-24，默认开）：新增自定义衣物或换装时默认自动绘图，可在设置页或妆阁随时关。
+  autoOutfitImage Boolean  @default(true)
   updatedAt       DateTime @updatedAt
 }
 

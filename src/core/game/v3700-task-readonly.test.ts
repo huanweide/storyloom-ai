@@ -7,18 +7,17 @@ import { wageIndex, normalizeMarketState } from "./market-ledger";
 const read = (rel: string) => fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
 
 describe("v3.70.0 候选2（斯瑞改版）：任务区只读，角色卡等正文出现后再按正文建档", () => {
-  it("任务区路由不再写 saga.characterSheets：没有 ensureContactSheets、没有 gameSaga.update", () => {
+  it("任务区查询/谈价/接单只读不写 characterSheets；仅弃单违约分支记关系与腐化后果（v3.92.0）", () => {
     const route = read("src/app/api/game/world/tasks/route.ts");
     expect(route).not.toContain("ensureContactSheets");
-    expect(route).not.toContain("characterSheets");
     expect(route).not.toContain("taskContactToSheet");
-    expect(route).not.toMatch(/prisma\.gameSaga\.(update|upsert|create)/);
-    // GET 段（只读）里连 saga 写入都不该有
+    // 只有弃单违约（abandon）才写 characterSheets；GET 段与常规谈价/接单段均不写
     const getSeg = route.slice(route.indexOf("export async function GET"), route.indexOf("async function saveTasks"));
     expect(getSeg).not.toContain("prisma.gameSaga");
     expect(getSeg).not.toMatch(/prisma\.gameSession\.update/);
-    expect(getSeg).toContain("return NextResponse.json(buildView(ext, state, offers, session.currentRound || 0, session.sagaId || \"\"))");
+    expect(getSeg).toContain("return NextResponse.json(buildView(ext, state, offers, round, session.sagaId || \"\"))");
     expect(route).toContain("contacts: buildContacts(offers, n, sagaId)");
+    expect(route).toContain("recordTradeBreach(");
   });
   it("对接人仍随告示带出临时小传：能看、能开卡索引，不靠档案库里有这个人", () => {
     const offers = buildTaskOffers(wageIndex(normalizeMarketState(undefined)));

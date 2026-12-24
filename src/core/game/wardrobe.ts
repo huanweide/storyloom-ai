@@ -271,6 +271,221 @@ export interface WardrobeEntryView {
   wornState?: string;
   /** 曾经上过身 */
   everWorn: boolean;
+  /** 是否为玩家自定义新增衣服 */
+  custom?: boolean;
+  /** 单件衣服图版本号（有值表示已绘制或刷新缓存） */
+  imageVersion?: number;
+  /** 单件衣服图地址（存在时由路由补齐） */
+  imageUrl?: string;
+}
+
+/** 玩家自定义新增的衣服（保存在 characterSheets[me].customWardrobe，零迁移跨章持久） */
+export interface CustomGarment {
+  id: string;
+  name: string;
+  slot: AttireSlot;
+  kind: WardrobeKind;
+  note: string;
+  lore?: string;
+  imageVersion?: number;
+  createdAt: number;
+}
+
+const VALID_KINDS = new Set<string>(Object.keys(WARDROBE_KIND_LABEL));
+const VALID_SLOTS_SET = new Set<string>(ATTIRE_SLOT_IDS);
+
+export function normalizeCustomWardrobe(raw: unknown): CustomGarment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomGarment[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const name = String(o.name || "").trim().slice(0, 24);
+    const slot = String(o.slot || "").trim() as AttireSlot;
+    if (!name || !VALID_SLOTS_SET.has(slot) || seen.has(name)) continue;
+    seen.add(name);
+    const kindRaw = String(o.kind || "cloth").trim();
+    const kind = (VALID_KINDS.has(kindRaw) ? kindRaw : "cloth") as WardrobeKind;
+    const id = String(o.id || "").trim().slice(0, 64) || `custom_${slot}_${out.length}`;
+    const note = String(o.note || "自制衣裳").trim().slice(0, 120);
+    const lore = String(o.lore || "").trim().slice(0, 240);
+    const imageVersion = Math.max(0, Math.trunc(Number(o.imageVersion) || 0));
+    out.push({
+      id,
+      name,
+      slot,
+      kind,
+      note,
+      ...(lore ? { lore } : {}),
+      ...(imageVersion > 0 ? { imageVersion } : {}),
+      createdAt: Number(o.createdAt) || Date.now(),
+    });
+    if (out.length >= 80) break;
+  }
+  return out;
+}
+
+export function upsertCustomGarment(
+  existing: unknown,
+  input: { name: string; slot: AttireSlot; kind?: WardrobeKind; note?: string; lore?: string; imageVersion?: number },
+): { list: CustomGarment[]; item: CustomGarment } {
+  const list = normalizeCustomWardrobe(existing);
+  const name = String(input.name || "").trim().slice(0, 24);
+  if (!name) throw new Error("请输入衣服名称");
+  const slot = VALID_SLOTS_SET.has(input.slot) ? input.slot : "outer";
+  const kind = (VALID_KINDS.has(String(input.kind || "")) ? input.kind : "cloth") as WardrobeKind;
+  const note = String(input.note || "").trim().slice(0, 120) || "自定义添置的衣裳";
+  const lore = String(input.lore || "").trim().slice(0, 240);
+  const idx = list.findIndex((x) => x.name === name);
+  if (idx >= 0) {
+    const updated: CustomGarment = {
+      ...list[idx],
+      slot,
+      kind,
+      note,
+      ...(lore ? { lore } : {}),
+      ...(typeof input.imageVersion === "number" ? { imageVersion: Math.max(0, Math.trunc(input.imageVersion)) } : {}),
+    };
+    const next = list.slice();
+    next[idx] = updated;
+    return { list: next, item: updated };
+  }
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+  const item: CustomGarment = {
+    id: `custom_${slot}_${(h >>> 0).toString(36)}`,
+    name,
+    slot,
+    kind,
+    note,
+    ...(lore ? { lore } : {}),
+    ...(typeof input.imageVersion === "number" && input.imageVersion > 0 ? { imageVersion: Math.trunc(input.imageVersion) } : {}),
+    createdAt: Date.now(),
+  };
+  return { list: [item, ...list].slice(0, 80), item };
+}
+
+/** 把自定义衣服并入藏衣阁视图并重算统计 */
+export function mergeCustomIntoWardrobeView(
+  view: WardrobeView,
+  customRaw: unknown,
+  attire?: AttireState,
+): WardrobeView {
+  const custom = normalizeCustomWardrobe(customRaw);
+  if (!custom.length) return view;
+  const existingNames = new Set(view.items.map((i) => i.name));
+  const wornByName = new Map<string, string>();
+  for (const slot of ATTIRE_SLOT_IDS) {
+    const w = attire?.worn?.[slot];
+    if (w && w.state !== "off") wornByName.set(w.name, w.state);
+  }
+  const extra: WardrobeEntryView[] = [];
+  for (const c of custom) {
+    if (existingNames.has(c.name)) continue;
+    const rarity = wardrobeRarityOf({ name: c.name, kind: c.kind });
+    const wornState = wornByName.get(c.name);
+    extra.push({
+      id: c.id,
+      name: c.name,
+      slot: c.slot,
+      slotLabel: SLOT_LABEL_OF[c.slot] || c.slot,
+      kind: c.kind,
+      kindLabel: WARDROBE_KIND_LABEL[c.kind] || c.kind,
+      rarity,
+      rarityLabel: WARDROBE_RARITY_LABEL[rarity],
+      note: c.note,
+      lore: c.lore || "",
+      owned: true,
+      source: wornState ? "worn" : "bag",
+      sourceNote: "自定义添置",
+      worn: Boolean(wornState && wornState !== "off"),
+      ...(wornState ? { wornState } : {}),
+      everWorn: true,
+      custom: true,
+      ...(c.imageVersion ? { imageVersion: c.imageVersion } : {}),
+    });
+  }
+  if (!extra.length) return view;
+  const items = [...extra, ...view.items];
+  const rarity: Record<WardrobeRarity, { total: number; owned: number }> = {
+    common: { ...view.rarity.common },
+    fine: { ...view.rarity.fine },
+    rare: { ...view.rarity.rare },
+    legend: { ...view.rarity.legend },
+  };
+  const kindMap = new Map(view.byKind.map((k) => [k.kind, { ...k }]));
+  for (const it of extra) {
+    rarity[it.rarity].total++;
+    rarity[it.rarity].owned++;
+    const cur = kindMap.get(it.kind) || { kind: it.kind, label: it.kindLabel, total: 0, owned: 0 };
+    cur.total++;
+    cur.owned++;
+    kindMap.set(it.kind, cur);
+  }
+  const total = items.length;
+  const ownedCount = items.filter((i) => i.owned).length;
+  const wornCount = items.filter((i) => i.worn).length;
+  const everWornCount = items.filter((i) => i.everWorn).length;
+  const pct = total ? Math.round((ownedCount / total) * 100) : 0;
+  return {
+    ...view,
+    total,
+    ownedCount,
+    wornCount,
+    everWornCount,
+    pct,
+    rarity,
+    byKind: Array.from(kindMap.values()),
+    items,
+    summaryLine: `藏衣 ${ownedCount} / ${total} 件 · 已上身 ${everWornCount} 件`,
+  };
+}
+
+/** 单件衣服静物插画提示词（无角色卡照片时的兜底，无人物、无文字，暖纸古风风格） */
+export function composeGarmentImagePrompt(input: {
+  name: string;
+  slot?: string;
+  kind?: string;
+  note?: string;
+  lore?: string;
+}): string {
+  const sLabel = input.slot ? slotLabel(input.slot) : "衣裳";
+  const kLabel = input.kind && VALID_KINDS.has(input.kind) ? WARDROBE_KIND_LABEL[input.kind as WardrobeKind] : "";
+  return [
+    `一件独立的古风${sLabel}静物展示图：「${input.name}」`,
+    kLabel ? `（${kLabel}）` : "",
+    input.note ? `。形制特征：${input.note}` : "",
+    input.lore ? `。材质来历：${input.lore}` : "",
+    "。居中平铺或悬挂在素雅暖米宣纸背景上，细节清晰，织物纹理真实，柔和自然光，无人物，无模特脸，无文字，无水印，游戏道具图标精绘插画。",
+  ]
+    .join("")
+    .slice(0, 320);
+}
+
+/** 基于角色卡本人照片的「本人上身试穿」图生图提示词 */
+export function composeGarmentOnPersonPrompt(input: {
+  personName: string;
+  gender?: string;
+  garmentName: string;
+  slot?: string;
+  kind?: string;
+  note?: string;
+  lore?: string;
+}): string {
+  const sLabel = input.slot ? slotLabel(input.slot) : "衣裳";
+  const kLabel = input.kind && VALID_KINDS.has(input.kind) ? WARDROBE_KIND_LABEL[input.kind as WardrobeKind] : "";
+  const isFemale = /女|female|^f$/i.test(String(input.gender || ""));
+  const pron = isFemale ? "她" : "他";
+  return [
+    `严格以参考图中的人物「${input.personName}」为本人，完全保持同一张脸、五官、发型发色、年龄感、身材比例与画风，绝不换脸。`,
+    `让${pron}穿戴这件${sLabel}「${input.garmentName}」${kLabel ? `（${kLabel}）` : ""}`,
+    input.note ? `，衣物特征：${input.note}` : "",
+    input.lore ? `，材质工艺：${input.lore}` : "",
+    "。从头到脚或膝上中景清晰展示这件衣裳的上身效果，布料垂坠褶皱与光影自然统一，素雅暖纸古风背景，无文字，无水印。",
+  ]
+    .join("")
+    .slice(0, 380);
 }
 
 export interface WardrobeKindSummary {

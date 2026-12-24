@@ -98,17 +98,19 @@ describe("v3.47.0 · 衣不蔽体要看得见", () => {
     for (const s of ["armor", "outer", "top", "bottom", "intimate", "underwear"] as const) a = removeSlot(a, s);
     const ctx = buildAttireContext({ present: [{ name: "顾砚", attire: a }] });
     expect(ctx).toContain("顾砚");
-    expect(ctx).toContain("已脱");
-    expect(ctx).toContain("衣不蔽体");
+    expect(ctx).toContain("外袍：已脱");
+    expect(ctx).toContain("上衫：已脱");
+    expect(ctx).toContain("下裳：已脱");
+    expect(ctx).toContain("内裤：已脱");
   });
 
-  it("衣着规则：衣不蔽体必须被看见；大人物出门会自己换新衣（有例外）；主角不受限", () => {
-    expect(ATTIRE_CONTEXT_RULES).toContain("已脱");
-    expect(ATTIRE_CONTEXT_RULES).toContain("绝不能装作没看见");
-    expect(ATTIRE_CONTEXT_RULES).toContain("会自己设法换上");
-    expect(ATTIRE_CONTEXT_RULES).toContain("被命令不许穿");
+  it("衣着规则（v3.94.0）：严实穿着不透、外层脱/半褪才见里层、强弱尊严与大人物自理", () => {
+    expect(ATTIRE_CONTEXT_RULES).toContain("严实穿着时");
+    expect(ATTIRE_CONTEXT_RULES).toContain("绝对看不见");
+    expect(ATTIRE_CONTEXT_RULES).toContain("半褪");
+    expect(ATTIRE_CONTEXT_RULES).toContain("大人物离场自理");
     expect(ATTIRE_CONTEXT_RULES).toContain("被囚禁");
-    expect(ATTIRE_CONTEXT_RULES).toContain("主角不受此限");
+    expect(ATTIRE_CONTEXT_RULES).toContain("强弱与尊严边界");
   });
 
   it("引擎主叙事：主角必在衣着段；脱光（worn 为空但 off 有记录）不会被筛掉；按性别取默认", () => {
@@ -213,7 +215,7 @@ describe("v3.47.0 · 操作完一次 LLM 结算（主角也有心声）", () => 
     expect(route).toContain("stockAttireSettlement({");
     expect(route).toContain("const rawChanges = Array.isArray(body?.changes)");
     expect(route).toContain("settlement: { reaction: settlement, changes, exposed: expo, at: Date.now() }");
-    expect(route).toContain("wardrobe: WARDROBE_LIBRARY,");
+    expect(route).toContain("wardrobe: mergedWardrobe,");
     expect(route).toContain("exposure: attireExposureOf(attire),");
     expect(route).toContain("isSelf ? `${me}${changes.join(\"；\")}。` : `${me}对${target}${changes.join(\"；\")}。`");
   });

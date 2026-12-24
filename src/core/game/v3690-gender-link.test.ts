@@ -190,7 +190,7 @@ describe("v3.69.0 · 两个后端与前端接成一条线", () => {
     expect(src).toContain("if (!open || !activeName || gender) return");
     expect(src).toContain("if (cur && normalizeBodyGender(cur.gender)) return prev");
     expect(src).toContain("正在据角色档案核对性别");
-    expect(src).toContain("确认或修改性别");
+    expect(src).toContain("性别由角色卡档案设定，如需修改请前往角色卡");
     expect(src).toContain("const confirmGender = async");
   });
 

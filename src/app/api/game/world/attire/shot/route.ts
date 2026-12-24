@@ -14,7 +14,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { readFile, writeFile, mkdir, rename } from "fs/promises";
 import path from "path";
-import { avatarFileHash } from "@/core/game/avatar";
+import { loadCharacterAvatarRef } from "@/core/game/avatar-ref";
 import { ATTIRE_POSE_LABEL, attireOfSheetGendered, genderOfSheet, normalizeAttire } from "@/core/game/attire";
 import { OUTFIT_EDIT_MODEL, OUTFIT_SHOT_SIZE, composeOutfitEditPrompt, composeOutfitPoseEditPrompt, composeOutwardLook, normalizeExplicitLevel, normalizeOutfitStyle, OUTFIT_REAL_STYLE_HINT, outfitShotKey, poseRefFileName, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
 import { bailianImageEdit } from "@/core/llm/bailian-cli";
@@ -140,20 +140,10 @@ export async function POST(req: Request) {
       } catch { /* 没画过 */ }
     }
 
-    // ② 参考图：此人现存头像（导入的或 AI 画的都算——「主角的头像是参考图」）
-    const avDir = path.join(process.cwd(), "data", "avatars", sagaId);
-    const hash = avatarFileHash(name);
-    let ref: { bytes: Buffer; mime: string } | null = null;
-    let avatarPath = "";
-    for (const ext of ["png", "jpeg", "webp"]) {
-      try {
-        const bytes = await readFile(path.join(avDir, `${hash}.${ext}`));
-        avatarPath = path.join(avDir, `${hash}.${ext}`);
-        // 注意：必须是完整的 MIME（image/png），写成 "png" 服务方会把 data URL 当成文件路径去读 → 400 LoadImage
-        ref = { bytes, mime: ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg" };
-        break;
-      } catch { /* 下一个扩展名 */ }
-    }
+    // ② 参考图：此人现存头像（统一走 loadCharacterAvatarRef，支持普通角色与家室子嗣阶段回退）
+    const avRef = await loadCharacterAvatarRef(sagaId, name, sheet);
+    const ref: { bytes: Buffer; mime: string } | null = avRef ? { bytes: avRef.bytes, mime: avRef.mime } : null;
+    const avatarPath = avRef?.filePath || "";
     if (!ref) {
       return NextResponse.json(
         { ok: false, error: `还没有「${name}」的头像——先在人物卡上给她设一张头像（导入或画一张），它就是你此刻衣着画像的参考图。`, look, key },

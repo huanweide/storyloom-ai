@@ -211,8 +211,10 @@ import { materialsForSaga } from "@/lib/materials";
 import { ensureEntityCards } from "./entity-cards";
 import { rescueEntitiesFromNarrative, rescuePlaceFromNarrative } from "./entity-rescue";
 import { syncRound, capDiscoveries, toRoundSignals, type NarrativeDiscovery } from "./narrative/sync";
+import { applySemanticPayoffs } from "./narrative/foreshadow";
+import { adoptMilestones } from "./narrative/storyline";
 // 语义层（2026-11-30）：正文 → 变更单 → 四个容器。第一步只接地点状态。
-import { applyFactionChanges, applyItemCardChanges, applySemanticChanges, buildSemanticPrompt, cardNamesFrom, parseSemanticChanges, placeMoodLine, type SemanticChange } from "./narrative/semantic";
+import { applyFactionChanges, applyItemCardChanges, applySemanticChanges, buildForeshadowSemanticAppendix, buildSemanticPrompt, cardNamesFrom, parseSemanticChanges, parseSemanticForeshadows, placeMoodLine, type SemanticChange, type SemanticForeshadowSignal } from "./narrative/semantic";
 // 章纲 / 长期记忆（2026-11-30）：表格子装不下的，靠这一层记住
 import {
   appendExperience,
@@ -2899,6 +2901,8 @@ worldStateInjected?: boolean;
   const semanticFactionChanges: SemanticChange[] = [];
   /** 物品变更单：跟势力同一个理由——要账本里的物品卡，账本那拍才写回 */
   const semanticItemChanges: SemanticChange[] = [];
+  /** 伏笔语义信号：呼应/推进/回收，复用同一趟 semanticPromise，零额外 LLM 调用 */
+  const semanticForeshadowSignals: SemanticForeshadowSignal[] = [];
   /**
    * 账本那一拍才定下来的、仍然装不下的（势力字段名不像字段名等）。
    *
@@ -3300,17 +3304,28 @@ worldStateInjected?: boolean;
             ])
           ),
         };
+        // 未收束伏笔候选（排除本轮刚埋的，防自埋自收；优先长线与高优先级）
+        const openCommitments = (turnLedger.commitments || [])
+          .filter((c) => c.status !== "fulfilled" && c.status !== "voided" && newRound > c.plantedRound)
+          .sort((a, b) =>
+            Number(b.horizon === "long") - Number(a.horizon === "long") ||
+            Number(b.priority === "high") - Number(a.priority === "high") ||
+            a.plantedRound - b.plantedRound
+          )
+          .slice(0, 20)
+          .map((c) => ({ id: c.id, description: c.description, status: c.status }));
+        const foreshadowAppendix = buildForeshadowSemanticAppendix(openCommitments);
         // 速度升级（2026-12-19）：先把语义抽取发出去（不等回字），再在这里消化 relay 的等待
         // ——两次模型调用同时在飞，而不是一前一后串行。
         const semanticPromise = (client as any)
           .chat({
             model: llmConfig.writerModel,
             messages: [
-              { role: "system", content: buildSemanticPrompt(scope) },
+              { role: "system", content: buildSemanticPrompt(scope) + foreshadowAppendix },
               { role: "user", content: `正文：\n${parsed.narrative}` },
             ],
             temperature: 0,
-            maxTokens: 500,
+            maxTokens: 600,
             role: "writer",
           })
           .catch(() => null);
@@ -3318,6 +3333,15 @@ worldStateInjected?: boolean;
         const answer = await semanticPromise;
         const raw = typeof answer?.content === "string" ? answer.content : "";
         if (raw.trim()) {
+          const fsRes = parseSemanticForeshadows(raw, openCommitments, parsed.narrative);
+          if (fsRes.rejected.length) {
+            console.warn(
+              `[game/semantic-foreshadow] 丢弃 ${fsRes.rejected.length} 条（${fsRes.rejected.map((r) => r.reason).join(",")}）`
+            );
+          }
+          if (fsRes.signals.length) {
+            semanticForeshadowSignals.push(...fsRes.signals);
+          }
           const { changes, rejected } = parseSemanticChanges(raw, scope, parsed.narrative);
           if (rejected.length) {
             console.warn(
@@ -4105,6 +4129,51 @@ worldStateInjected?: boolean;
       }
     }
 
+    /**
+     * 伏笔语义呼应 / 部分兑现 / 回收落账（2026-12-24）。
+     * 放在 syncRound 之前，确保更新后的 echoRounds / recalledAtRound / status
+     * 不会被随后的整份账本写回盖掉；已 fulfilled 的伏笔 detectPayoffs 会自动跳过不重复弹浮体。
+     */
+    const semanticForeshadowDiscoveries: NarrativeDiscovery[] = [];
+    if (semanticForeshadowSignals.length) {
+      const fsApplied = applySemanticPayoffs(
+        ledgerForSync.commitments,
+        semanticForeshadowSignals,
+        newRound,
+        parsed.narrative,
+      );
+      ledgerForSync = { ...ledgerForSync, commitments: fsApplied.commitments };
+      if (fsApplied.recovered.length) {
+        const adoptedFs = adoptMilestones(
+          ledgerForSync.storylines,
+          newRound,
+          fsApplied.recovered.map((c) => ({
+            title: `伏笔回收·${c.description.slice(0, 40)}`,
+            tag: "伏笔",
+            content: c.snippet,
+          })),
+        );
+        ledgerForSync = { ...ledgerForSync, storylines: adoptedFs.storylines };
+        for (const c of fsApplied.recovered.slice(0, 3)) {
+          semanticForeshadowDiscoveries.push({
+            kind: "clue",
+            text: `伏笔回收·${c.description.slice(0, 42)}`.slice(0, 120),
+          });
+        }
+      }
+      for (const c of fsApplied.echoed.slice(0, 2)) {
+        semanticForeshadowDiscoveries.push({
+          kind: "clue",
+          text: `伏笔呼应·${c.description.slice(0, 42)}`.slice(0, 120),
+        });
+      }
+      if (fsApplied.echoed.length || fsApplied.partialed.length || fsApplied.recovered.length) {
+        console.log(
+          `[game/semantic-foreshadow] 呼应 ${fsApplied.echoed.length} · 推进 ${fsApplied.partialed.length} · 回收 ${fsApplied.recovered.length}`
+        );
+      }
+    }
+
     // 胶水逻辑抽成纯函数（toRoundSignals），可单测，不需跑 LLM 回合验证
     const sync = syncRound(ledgerForSync, toRoundSignals({
       round: newRound,
@@ -4126,7 +4195,7 @@ worldStateInjected?: boolean;
       // 这一拍（2026-11-29）：时间轴从此有东西可挂，不再只有因果/称号才记
       beat: parsed.beat,
     }));
-    narrativeDiscoveries = capDiscoveries(sync.discoveries);
+    narrativeDiscoveries = capDiscoveries([...semanticForeshadowDiscoveries, ...sync.discoveries]);
     // 信封写回：保留因果种子 + 叙事账本，老存档的其它键也原样保留
     // 家庭时间与叙事账本同一拍写回：怀孕到期、孩子满岁不依赖打开家庭面板。
     // 性别只在出生那一刻随机一次并随孩子持久化；重复推进不会重新抽签。

@@ -40,13 +40,14 @@ interface Attire {
   /** v3.54.0：攻击模式落下的伤 */
   wounds?: Array<{ id: string; part: string; partLabel: string; method: string; kind: "cripple" | "sever" | "break" | "pierce" | "other"; at: number }>;
 }
-interface WardrobeItem { id: string; name: string; slot: SlotId; kind: string; note: string }
+interface WardrobeItem { id: string; name: string; slot: SlotId; kind: string; note: string; custom?: boolean }
 interface Exposure { naked: boolean; topFree: boolean; bottomFree: boolean; offCount: number; looseCount: number }
 /** v3.48.0：衣橱 · 藏衣阁里的一件（服务端 buildWardrobeView 的条目） */
 interface ClosetItem {
   id: string; name: string; slot: SlotId; slotLabel: string; kind: string; kindLabel: string;
   rarity: string; rarityLabel: string; note: string; lore?: string; owned: boolean; source: string; sourceNote?: string;
   worn: boolean; everWorn: boolean;
+  custom?: boolean; imageVersion?: number; imageUrl?: string;
 }
 interface SetStatus {
   id: string; name: string; title: string; line: string;
@@ -179,6 +180,8 @@ export function AttirePanel({
     gag?: { level: string; talk: string; chatBlocked: string | null };
     wearable?: Array<{ name: string; category: string; quantity: number }>;
     wardrobe?: WardrobeItem[];
+    garmentImages?: Record<string, string>;
+    autoOutfitImage?: boolean;
     exposure?: Exposure;
     collection?: Collection | null;
     /** v3.82：世界内前提（与正文同一判定） */
@@ -241,6 +244,19 @@ export function AttirePanel({
     } catch { /* 本地手法读不到就算了 */ }
   }, []);
   const [shot, setShot] = useState<{ busy: boolean; url?: string; look?: string; err?: string; key?: string }>({ busy: false });
+  /** 2026-12-24：衣服与换装立绘自动绘制开关（默认开，与设置页 AppSettings.autoOutfitImage 同步） */
+  const [autoOutfitImage, setAutoOutfitImage] = useState(true);
+  const autoOutfitRef = useRef(true);
+  const autoShotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 2026-12-24：新增自定义衣服 + 单件衣服绘图 */
+  const [addGarmentOpen, setAddGarmentOpen] = useState(false);
+  const [newGarmentName, setNewGarmentName] = useState("");
+  const [newGarmentKind, setNewGarmentKind] = useState("cloth");
+  const [newGarmentNote, setNewGarmentNote] = useState("");
+  const [newGarmentAutoDraw, setNewGarmentAutoDraw] = useState(true);
+  const [addingGarment, setAddingGarment] = useState(false);
+  const [garmentBusy, setGarmentBusy] = useState<string | null>(null);
+  const [garmentImgs, setGarmentImgs] = useState<Record<string, string>>({});
   /** v3.49.0：外化描述露骨度 —— 含蓄 / 撩人 / 直白（只管文字观感，不改生图） */
   const [level, setLevel] = useState<ExplicitLevel>("soft");
   const levelRef = useRef<ExplicitLevel>("soft");
@@ -344,6 +360,8 @@ export function AttirePanel({
         gag: res.gag,
         wearable: res.wearable || [],
         wardrobe: res.wardrobe || [],
+        garmentImages: res.garmentImages || {},
+        autoOutfitImage: res.autoOutfitImage !== false,
         exposure: res.exposure,
         collection: res.collection || null,
         near: res.near !== false,
@@ -366,6 +384,12 @@ export function AttirePanel({
         }).slice(-20));
       } catch { setHistory([]); }
       setErr("");
+      const nextAuto = res.autoOutfitImage !== false;
+      setAutoOutfitImage(nextAuto);
+      autoOutfitRef.current = nextAuto;
+      if (res.garmentImages && typeof res.garmentImages === "object") {
+        setGarmentImgs(res.garmentImages as Record<string, string>);
+      }
       notifyLedgerChanged("attire", targetName);
     } catch { setErr("网络不稳。"); }
   }, [sessionId, targetName]);
@@ -375,11 +399,18 @@ export function AttirePanel({
     setRelView(null); setLiveLine(null);
     setShowCloset(false); setShot({ busy: false }); setFbBusy(null); setFbText(""); setBusyLabel("");
     setCareTab("deed"); setConsoleTab("wardrobe");
+    setAddGarmentOpen(false); setNewGarmentName(""); setNewGarmentNote(""); setGarmentBusy(null);
     try { setCareOpen(localStorage.getItem("storyloom_care_open") === "1"); } catch { setCareOpen(false); }
     setHistory([]);
     void load();
     void loadRelation();
     void refreshShot();
+    return () => {
+      if (autoShotTimerRef.current) {
+        clearTimeout(autoShotTimerRef.current);
+        autoShotTimerRef.current = null;
+      }
+    };
   }, [load, loadRelation, refreshShot, sessionId, targetName]);
 
   /** 新反应来了：只在气泡被挤出视野时才滚动，平时安静地出现在人物下方。 */
@@ -452,6 +483,15 @@ export function AttirePanel({
       if (res.gag && res.gag.level !== "none") {
         setErr(res.gag.talk || "");
       }
+      // 换装/脱穿后：若「自动绘制」开启，防抖 1.5s 触发全身立绘（命中缓存零成本，失败静默不打扰换装）
+      const actType = String(payload.action || "");
+      const allowAuto = res.autoOutfitImage !== false && autoOutfitRef.current;
+      if (allowAuto && (actType === "wear" || actType === "remove" || actType === "state")) {
+        if (autoShotTimerRef.current) clearTimeout(autoShotTimerRef.current);
+        autoShotTimerRef.current = setTimeout(() => {
+          void drawShotSilent();
+        }, 1500);
+      }
       return true;
     } catch {
       if (optimistic) applyAttireLocal(before);
@@ -506,6 +546,132 @@ export function AttirePanel({
       setShot({ busy: false, url: res.url, look: res.look, key: res.key });
     } catch {
       setShot((s) => ({ ...s, busy: false, err: "网络不稳，画像没画成。" }));
+    }
+  }
+
+  /** 自动绘制开关（与设置页 AppSettings.autoOutfitImage 同步） */
+  async function toggleAutoOutfitImage() {
+    const next = !autoOutfitImage;
+    setAutoOutfitImage(next);
+    autoOutfitRef.current = next;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoOutfitImage: next }),
+      }).then((r) => r.json());
+      if (!res?.ok) {
+        setAutoOutfitImage(!next);
+        autoOutfitRef.current = !next;
+        setErr(res?.error || "保存自动绘制设置失败");
+        return;
+      }
+      setMsg(next ? "已开启自动绘制（新增衣服/换装时默认绘图）" : "已关闭自动绘制（仅手动点击时绘图）");
+    } catch {
+      setAutoOutfitImage(!next);
+      autoOutfitRef.current = !next;
+      setErr("网络不稳，自动绘制设置未保存");
+    }
+  }
+
+  /** 静默自动触发全身立绘（失败不弹红框打断换装体验） */
+  async function drawShotSilent() {
+    if (shot.busy) return;
+    setShot((s) => ({ ...s, busy: true }));
+    try {
+      const res = await fetch("/api/game/world/attire/shot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, with: targetName, level: levelRef.current, style: shotStyleRef.current }),
+      }).then((r) => r.json());
+      if (res?.ok) {
+        setShot({ busy: false, url: res.url, look: res.look, key: res.key });
+      } else {
+        setShot((s) => ({ ...s, busy: false }));
+      }
+    } catch {
+      setShot((s) => ({ ...s, busy: false }));
+    }
+  }
+
+  /** 单件衣服静物绘图（支持所有衣柜衣物与自定义新增衣服） */
+  async function drawGarmentImage(item: { name: string; slot?: string; kind?: string; note?: string; lore?: string }, force = false) {
+    if (garmentBusy) return;
+    setGarmentBusy(item.name);
+    setErr("");
+    try {
+      const res = await fetch("/api/game/world/attire/garment-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          with: targetName,
+          name: item.name,
+          slot: item.slot,
+          kind: item.kind,
+          note: item.note,
+          lore: item.lore,
+          force,
+        }),
+      }).then((r) => r.json());
+      if (!res?.ok) {
+        setErr(res?.error || `「${item.name}」绘图失败`);
+        return;
+      }
+      if (res.url) {
+        setGarmentImgs((prev) => ({ ...prev, [item.name]: `${res.url}` }));
+        if (res.referenceUsed) {
+          setMsg(res.cached ? `已载入「${targetName}」本人试穿「${item.name}」` : `已按「${targetName}」角色卡照片绘好「${item.name}」`);
+        } else {
+          setMsg(res.referenceHint || (res.cached ? `已载入「${item.name}」图` : `已画好「${item.name}」图`));
+        }
+      }
+    } catch {
+      setErr(`网络不稳，「${item.name}」绘图失败`);
+    } finally {
+      setGarmentBusy(null);
+    }
+  }
+
+  /** 新增自定义衣服（入柜后若自动绘图开启，立即开始绘单件衣服图） */
+  async function submitNewGarment() {
+    const name = newGarmentName.trim();
+    if (!name || addingGarment) return;
+    setAddingGarment(true);
+    setErr("");
+    setMsg("");
+    try {
+      const res = await fetch("/api/game/world/attire", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          with: targetName,
+          action: "add_garment",
+          name,
+          slot: sel,
+          kind: newGarmentKind,
+          note: newGarmentNote.trim(),
+          autoDraw: false,
+        }),
+      }).then((r) => r.json());
+      if (!res?.ok) {
+        setErr(res?.error || "新增衣服失败");
+        return;
+      }
+      const created = (res.garment || null) as WardrobeItem | null;
+      setNewGarmentName("");
+      setNewGarmentNote("");
+      setAddGarmentOpen(false);
+      setMsg(`已添置「${name}」到衣柜`);
+      await load();
+      if (newGarmentAutoDraw && autoOutfitRef.current && created) {
+        void drawGarmentImage({ name: created.name, slot: created.slot, kind: created.kind, note: created.note });
+      }
+    } catch {
+      setErr("网络不稳，新增衣服失败");
+    } finally {
+      setAddingGarment(false);
     }
   }
 
@@ -903,27 +1069,100 @@ export function AttirePanel({
                 {consoleTab === "wardrobe" && (
                   <>
                     <section className="at-wardrobe" aria-label="衣柜换装">
-                      <p className="ft-sec-h">衣柜 · 给「{selLabel}」换一件</p>
+                      <div className="at-wardrobe-head">
+                        <p className="ft-sec-h">衣柜 · 给「{selLabel}」换一件</p>
+                        <button
+                          type="button"
+                          className={`at-add-garment-btn${addGarmentOpen ? " is-on" : ""}`}
+                          onClick={() => setAddGarmentOpen((v) => !v)}
+                        >
+                          {addGarmentOpen ? "收起" : "＋ 新增衣服"}
+                        </button>
+                      </div>
+                      {addGarmentOpen && (
+                        <div className="at-add-garment-form" aria-label="新增自定义衣服">
+                          <div className="at-ag-row">
+                            <input
+                              className="ft-input at-ag-input"
+                              placeholder={`衣服名称（将加入「${selLabel}」）`}
+                              maxLength={24}
+                              value={newGarmentName}
+                              onChange={(e) => setNewGarmentName(e.target.value)}
+                            />
+                            <select
+                              className="at-ag-select"
+                              aria-label="衣服分类"
+                              value={newGarmentKind}
+                              onChange={(e) => setNewGarmentKind(e.target.value)}
+                            >
+                              {Object.entries(KIND_LABEL).map(([k, v]) => (
+                                <option key={k} value={k}>{v}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            className="ft-input at-ag-input"
+                            placeholder="形制/材质/颜色描述（用于绘图与叙事，如：靛青织金广袖长袍）"
+                            maxLength={120}
+                            value={newGarmentNote}
+                            onChange={(e) => setNewGarmentNote(e.target.value)}
+                          />
+                          <div className="at-ag-foot">
+                            <label className="at-ag-check">
+                              <input
+                                type="checkbox"
+                                checked={newGarmentAutoDraw}
+                                onChange={(e) => setNewGarmentAutoDraw(e.target.checked)}
+                              />
+                              <span>新增后自动画图</span>
+                            </label>
+                            <button
+                              type="button"
+                              className="ft-send at-ag-submit"
+                              disabled={addingGarment || !newGarmentName.trim()}
+                              onClick={() => void submitNewGarment()}
+                            >
+                              {addingGarment ? "添置中…" : "添置入柜"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {slotWardrobe.length === 0 && wearables.length === 0 && <p className="pb-empty">这个槽位还没有衣裳。</p>}
                       <div className="at-wardrobe-list">
                         {slotWardrobe.map((it) => {
                           const on = worn[sel]?.name === it.name;
-                          const owned = ownedNames.has(it.name);
+                          const owned = ownedNames.has(it.name) || !!it.custom;
+                          const gImg = garmentImgs[it.name];
+                          const isDrawing = garmentBusy === it.name;
                           return (
-                            <button
-                              key={it.id}
-                              type="button"
-                              className={`at-wardrobe-item at-kind-${it.kind}${on ? " is-on" : ""}${owned ? "" : " is-locked"}`}
-                              data-slot={it.slot}
-                              data-kind={it.kind}
-                              data-owned={owned ? "1" : "0"}
-                              title={owned ? `${it.note}${loreByName.get(it.name) ? `　—— ${loreByName.get(it.name)}` : ""}` : `「${it.name}」还没有——去故事里寻一件，或看谁身上穿着：扒下来就是你的。`}
-                              disabled={working || touchingLocked || !owned}
-                              onClick={() => void act({ action: "wear", slot: sel, name: it.name })}
-                            >
-                              <span className="at-wk-kind">{owned ? (KIND_LABEL[it.kind] || it.kind) : "未得"}</span>
-                              <span className="at-wk-name">{it.name}</span>
-                            </button>
+                            <div key={it.id} className={`at-wk-wrap${gImg ? " has-img" : ""}`}>
+                              <button
+                                type="button"
+                                className={`at-wardrobe-item at-kind-${it.kind}${on ? " is-on" : ""}${owned ? "" : " is-locked"}`}
+                                data-slot={it.slot}
+                                data-kind={it.kind}
+                                data-owned={owned ? "1" : "0"}
+                                title={owned ? `${it.note}${loreByName.get(it.name) ? `　—— ${loreByName.get(it.name)}` : ""}` : `「${it.name}」还没有——去故事里寻一件，或看谁身上穿着：扒下来就是你的。`}
+                                disabled={working || touchingLocked || !owned}
+                                onClick={() => void act({ action: "wear", slot: sel, name: it.name })}
+                              >
+                                {gImg && (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img src={gImg} alt={it.name} className="at-wk-thumb" />
+                                )}
+                                <span className="at-wk-kind">{it.custom ? "自制" : owned ? (KIND_LABEL[it.kind] || it.kind) : "未得"}</span>
+                                <span className="at-wk-name">{it.name}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="at-wk-draw"
+                                disabled={!!garmentBusy}
+                                title={gImg ? `按「${targetName}」角色卡照片重新绘制「${it.name}」` : `优先按「${targetName}」角色卡照片绘制「${it.name}」上身效果`}
+                                onClick={() => void drawGarmentImage({ name: it.name, slot: it.slot, kind: it.kind, note: it.note, lore: loreByName.get(it.name) }, !!gImg)}
+                              >
+                                {isDrawing ? "绘…" : gImg ? "重绘" : "画图"}
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -1011,8 +1250,19 @@ export function AttirePanel({
 
                 {consoleTab === "look" && (
                   <section className="at-shot" aria-label="画像与外化描述">
-                    <p className="ft-sec-h">画像 · 外化描述</p>
-                    <p className="at-note">以头像为参考，不换脸；同一身穿戴只画一次。</p>
+                    <div className="at-shot-head">
+                      <p className="ft-sec-h">画像 · 外化描述</p>
+                      <button
+                        type="button"
+                        className={`at-auto-draw-btn${autoOutfitImage ? " is-on" : ""}`}
+                        aria-pressed={autoOutfitImage}
+                        onClick={() => void toggleAutoOutfitImage()}
+                        title="与「设置 → 自动 · 衣装」同步：开启后，新增衣服或换装会自动绘制"
+                      >
+                        {autoOutfitImage ? "自动绘制 · 开" : "自动绘制 · 关"}
+                      </button>
+                    </div>
+                    <p className="at-note">严格依据「{targetName}」角色卡本人照片生成（不换脸、保持身段）；同一身穿戴只画一次。</p>
                     <div className="at-look-levels" role="group" aria-label="外化描述露骨度">
                       <span className="at-look-levels-k">露骨度</span>
                       {EXPLICIT_LEVELS.map((lv) => (

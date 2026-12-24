@@ -178,8 +178,8 @@ describe("接线：经历要真写、真读", () => {
     expect(engine).toContain("if (!sheet.name) sheet.name = name;");
   });
 
-  it("角色卡有「经历」页签（端到端看得见）", () => {
-    expect(view).toContain('label: "经历"');
+  it("角色卡有「记忆」页签展示经历（端到端看得见）", () => {
+    expect(view).toContain('label: "记忆"');
     expect(view).toContain("zm-exp-text");
   });
 });

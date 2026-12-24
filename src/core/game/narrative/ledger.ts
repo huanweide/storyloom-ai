@@ -347,14 +347,18 @@ export function normalizeLedger(raw: unknown): NarrativeLedger {
     arr(raw.commitments).map(normalizeCommitment).filter((x): x is SagaCommitment => !!x),
     (x) => x.id,
   )
-    // 超上限时优先留未收束 + 跨百年超远期伏笔（300 年前的钩子绝不被挤掉），其次留较新的
-    .sort((a, b) =>
-      Number(a.status === "fulfilled" || a.status === "voided") -
-      Number(b.status === "fulfilled" || b.status === "voided") ||
-      Number(a.horizon !== "long") - Number(b.horizon !== "long") ||
-      a.plantedRound - b.plantedRound,
-    )
-    .slice(-NARRATIVE_CAPS.commitments)
+    // 超上限时优先留未收束 + 跨百年超远期伏笔（300 年前的钩子绝不被挤掉），其次留较新的；
+    // 注意：优先级高的排在前面，必须取 slice(0, cap)，不能 slice(-cap)（旧代码写反会把未收束先砍掉！）。
+    .sort((a, b) => {
+      const doneA = Number(a.status === "fulfilled" || a.status === "voided");
+      const doneB = Number(b.status === "fulfilled" || b.status === "voided");
+      if (doneA !== doneB) return doneA - doneB;
+      const longA = Number(a.horizon !== "long");
+      const longB = Number(b.horizon !== "long");
+      if (longA !== longB) return longA - longB;
+      return b.plantedRound - a.plantedRound;
+    })
+    .slice(0, NARRATIVE_CAPS.commitments)
     .sort((a, b) => a.plantedRound - b.plantedRound);
   const candidates: SagaLineCandidate[] = dedupe(
     arr(raw.candidates)

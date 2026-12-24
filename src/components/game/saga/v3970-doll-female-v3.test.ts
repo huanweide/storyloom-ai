@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { femaleDollOrder } from "@/components/game/saga/doll-assets";
 import { isAnimeFaceMaterial } from "@/components/game/saga/doll-anime-look";
+import { inferHosieryStyle, pinkLayersFromAttire } from "@/core/game/pink-layers";
 
-const ROOT = path.resolve(__dirname, "../../..");
+const ROOT = path.resolve(__dirname, "../../../..");
 
 function readGlb(rel: string) {
   const buf = fs.readFileSync(path.join(ROOT, rel));
@@ -79,5 +80,38 @@ describe("v3.97.0 · 女偶 v3 精细化资产与回退链", () => {
     expect(isAnimeFaceMaterial("N00_000_00_Face_00_SKIN (Instance)")).toBe(true);
     expect(isAnimeFaceMaterial("N00_000_00_EyeIris_00_EYE (Instance)")).toBe(true);
     expect(isAnimeFaceMaterial("N00_001_01_Shoes_01_CLOTH (Instance)")).toBe(false);
+  });
+
+  it("知识库黑丝 / 白短袜占位贴图齐全且分层推导正确", () => {
+    for (const rel of [
+      "public/dolls/doll-female-stockings-v3.png",
+      "public/dolls/doll-female-feet-stockings-v3.png",
+      "public/dolls/doll-female-socks-v3.png",
+      "public/dolls/doll-female-feet-socks-v3.png",
+    ]) {
+      const [w, h] = pngSize(rel);
+      expect(w).toBeGreaterThanOrEqual(1024);
+      expect(h).toBeGreaterThanOrEqual(1024);
+    }
+    expect(inferHosieryStyle("薄黑丝袜", true)).toBe("stockings");
+    expect(inferHosieryStyle("白蕾丝短袜", true)).toBe("socks");
+    expect(inferHosieryStyle("白蕾丝短袜", false)).toBe("none");
+    expect(pinkLayersFromAttire({ worn: { hosiery: { name: "白短袜", state: "on" } } }).hosieryStyle).toBe("socks");
+    expect(pinkLayersFromAttire({ worn: { hosiery: { name: "黑丝长袜", state: "on" } } }).hosieryStyle).toBe("stockings");
+    expect(pinkLayersFromAttire({ worn: {} }).hosieryStyle).toBe("none");
+  });
+
+  it("衣装 / 肢体 / 地牢三处入口同步，且胸绳/髋绳/肛塞适配 v3 四元数跟随", () => {
+    const dollSrc = fs.readFileSync(path.join(ROOT, "src/components/game/saga/Doll3D.tsx"), "utf8");
+    const limbSrc = fs.readFileSync(path.join(ROOT, "src/components/game/saga/LimbFigure.tsx"), "utf8");
+    const dgSrc = fs.readFileSync(path.join(ROOT, "src/components/game/saga/DungeonPanel.tsx"), "utf8");
+    expect(dollSrc).toContain("loadFemaleDoll");
+    expect(limbSrc).toContain("loadFemaleDoll");
+    expect(dgSrc).toContain("<Doll3D");
+    expect(dollSrc).toContain("chestRope1.quaternion.copy(qChest)");
+    expect(dollSrc).toContain("hipRope.quaternion.copy(qHips)");
+    expect(dollSrc).toContain("collarRing.quaternion.copy(qProp)");
+    expect(dollSrc).toContain("applyHosierySkin");
+    expect(dollSrc).toContain("-0.068 : -0.092, isPink ? -0.078");
   });
 });

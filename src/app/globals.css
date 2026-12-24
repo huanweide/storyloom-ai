@@ -12325,6 +12325,10 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
   .at-panel.at-wide .at-d3-hint{animation:none}
 }
 
+/* v3.99 · 布偶/裸模全界面滚轮缩放提示 */
+.at-d3-zoomtip{position:absolute;right:10px;bottom:8px;z-index:5;padding:2px 8px;border-radius:999px;background:rgba(24,18,20,.46);color:rgba(255,244,236,.88);font-size:10px;line-height:1.6;letter-spacing:.04em;pointer-events:none;user-select:none;backdrop-filter:blur(4px)}
+.bm3-doll .at-d3-zoomtip{display:none}
+
 /* ===== v3.79 · 粉偶展位（PINK CLAW 展位牌 + 衣层联动状态） ===== */
 .at-panel.at-wide .at-d3-badge{position:absolute;left:10px;top:10px;z-index:4;display:flex;flex-direction:column;gap:1px;padding:6px 10px 7px;border-radius:10px;border:1px solid rgba(214,164,110,.55);background:linear-gradient(135deg,rgba(255,250,244,.94),rgba(255,238,229,.88));box-shadow:0 4px 14px rgba(154,98,58,.12);pointer-events:none}
 .at-panel.at-wide .at-d3-badge b{font-family:Georgia,"Times New Roman",serif;font-size:11px;letter-spacing:.18em;color:#9a5a3b}
@@ -12990,3 +12994,22 @@ body.dg-panel-open .nv-gbar-dock{display:none!important}
 .bm3-doll .at-d3-badge, .bm3-doll .at-d3-layers, .bm3-doll .at-d3-bar, .bm3-doll .at-d3-linked-note { display: none !important; }
 .bm3-doll .at-d3-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; letter-spacing: .06em; color: #8a6a42; pointer-events: none; }
 .bm3-doll .at-d3-retry { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; border: 1px solid rgba(159, 59, 42, .25); background: #fffaf1; color: #a33d2a; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+
+/* 2026-12-24 · 妆阁自定义衣服 + 单件衣服绘图 + 自动绘制开关 */
+.at-wardrobe-head, .at-shot-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.at-wardrobe-head .ft-sec-h, .at-shot-head .ft-sec-h { margin: 0; }
+.at-add-garment-btn, .at-auto-draw-btn { font-size: 11px; line-height: 1; padding: 5px 9px; border: 1px solid rgba(138, 109, 75, .38); border-radius: 6px; background: rgba(255, 250, 242, .86); color: #5d4631; cursor: pointer; white-space: nowrap; }
+.at-add-garment-btn.is-on, .at-auto-draw-btn.is-on { background: #7d5a38; border-color: #694a2d; color: #fff9f0; }
+.at-add-garment-form { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 8px; border: 1px dashed rgba(138, 109, 75, .42); border-radius: 8px; background: rgba(247, 239, 226, .78); }
+.at-ag-row { display: flex; gap: 6px; align-items: center; }
+.at-ag-input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; font-size: 12px; }
+.at-ag-select { flex: 0 0 auto; height: 30px; padding: 0 6px; font-size: 12px; border: 1px solid rgba(138, 109, 75, .35); border-radius: 6px; background: #fffaf2; color: #3f2f21; }
+.at-ag-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.at-ag-check { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #5d4631; cursor: pointer; }
+.at-ag-submit { padding: 5px 12px; font-size: 12px; }
+.at-wk-wrap { display: flex; align-items: stretch; gap: 4px; }
+.at-wk-wrap > .at-wardrobe-item { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.at-wk-thumb { width: 28px; height: 36px; object-fit: cover; border-radius: 4px; border: 1px solid rgba(138, 109, 75, .3); flex: 0 0 auto; }
+.at-wk-draw { flex: 0 0 auto; padding: 0 7px; font-size: 11px; border: 1px solid rgba(138, 109, 75, .3); border-radius: 6px; background: rgba(255, 250, 242, .82); color: #6c5138; cursor: pointer; white-space: nowrap; }
+.at-wk-draw:hover:not(:disabled) { background: #f0e2cc; color: #3e2b1b; }
+.at-wk-draw:disabled { opacity: .5; cursor: not-allowed; }

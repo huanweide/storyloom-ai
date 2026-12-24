@@ -42,7 +42,9 @@ import {
 } from "@/core/game/willingness";
 import { loadScene } from "@/lib/game-scene";
 import { splitBags } from "@/core/game/trade-bag";
-import { buildWardrobeView, mergeWardrobeOwned } from "@/core/game/wardrobe";
+import { buildWardrobeView, mergeCustomIntoWardrobeView, mergeWardrobeOwned, normalizeCustomWardrobe, upsertCustomGarment } from "@/core/game/wardrobe";
+import { autoOutfitImageEnabled } from "@/core/game/avatar-service";
+import { generateGarmentImageFile, listGarmentImages } from "@/core/game/garment-image";
 import { hydrateNpcProfile, isHighRealmNpc } from "@/core/game/npc-profile-seed";
 import {
   ATTIRE_INSERTABLE_MAX,
@@ -276,9 +278,30 @@ export async function GET(req: Request) {
       attire,
       ownedNames: ownedMerged,
     });
+    collection = mergeCustomIntoWardrobeView(collection, meSheet?.customWardrobe, attire);
   } catch (e: any) {
     console.error("[attire] wardrobe view failed:", e?.message || e);
   }
+
+  // 自定义衣服并入衣柜候选 + 读取已绘制的单件衣服图 + 自动绘图全局开关
+  const customWardrobe = normalizeCustomWardrobe((sheets[me] as AnyRec | undefined)?.customWardrobe);
+  const mergedWardrobe = [
+    ...customWardrobe.map((c) => ({ id: c.id, name: c.name, slot: c.slot, kind: c.kind, note: c.note, custom: true })),
+    ...WARDROBE_LIBRARY.filter((w) => !customWardrobe.some((c) => c.name === w.name)),
+  ];
+  const garmentImages = session.saga?.id
+    ? await listGarmentImages(session.saga.id, mergedWardrobe.map((w) => w.name), target).catch(() => ({} as Record<string, string>))
+    : {};
+  if (collection) {
+    collection = {
+      ...collection,
+      items: collection.items.map((it) => {
+        const imgUrl = garmentImages[it.name];
+        return imgUrl ? { ...it, imageUrl: it.imageVersion ? `${imgUrl}&v=${it.imageVersion}` : imgUrl } : it;
+      }),
+    };
+  }
+  const autoOutfitImage = await autoOutfitImageEnabled().catch(() => true);
 
   // v3.82：面板与主正文同一前提——此刻她在不在眼前、攻击/调教/衣装能不能发起，和正文用同一句世界内理由。
   let sceneGet: { present?: unknown; place?: string } = {};
@@ -305,8 +328,10 @@ export async function GET(req: Request) {
     willingness: willingnessSnapshot(willGet),
     gag: { level: gag, talk: GAG_TALK_NOTE_SAFE(gag), chatBlocked: gagBlocksChat(gag) },
     wearable,
-    wardrobe: WARDROBE_LIBRARY,
+    wardrobe: mergedWardrobe,
     wardrobeKinds: WARDROBE_KIND_LABEL,
+    garmentImages,
+    autoOutfitImage,
     exposure: attireExposureOf(attire),
     collection,
     near: preAttireGet.presence.present,
@@ -448,6 +473,59 @@ export async function POST(req: Request) {
       willingness: willingnessSnapshot(will),
     });
   };
+
+  // ── 2026-12-24：新增自定义衣服（默认支持绘图，按 autoOutfitImage 自动绘） ──
+  if (action === "add_garment") {
+    const name = String(body?.name || "").trim().slice(0, 24);
+    const slot = String(body?.slot || "").trim() as AttireSlot;
+    const kind = String(body?.kind || "cloth").trim() as any;
+    const note = String(body?.note || "").trim().slice(0, 120);
+    const lore = String(body?.lore || "").trim().slice(0, 240);
+    if (!name) return NextResponse.json({ ok: false, error: "请输入衣服名称" }, { status: 400 });
+    if (!ATTIRE_SLOT_IDS.includes(slot)) return NextResponse.json({ ok: false, error: "未知槽位" }, { status: 400 });
+    if (!session.saga?.id) return NextResponse.json({ ok: false, error: "缺少游戏本档案" }, { status: 400 });
+    let createdItem: ReturnType<typeof upsertCustomGarment>["item"] | null = null;
+    await stateWriter.updateSheets(session.saga.id, (ctx) => {
+      const meSheet = (ctx.sheets[me] || {}) as AnyRec;
+      const up = upsertCustomGarment(meSheet.customWardrobe, { name, slot, kind, note, lore });
+      createdItem = up.item;
+      const prevOwned = Array.isArray(meSheet.wardrobeOwned) ? (meSheet.wardrobeOwned as unknown[]) : [];
+      const mergedOwned = mergeWardrobeOwned(prevOwned, [name]);
+      return {
+        sheets: {
+          ...ctx.sheets,
+          [me]: {
+            ...meSheet,
+            customWardrobe: up.list,
+            wardrobeOwned: mergedOwned,
+          },
+        },
+      };
+    });
+    const autoOn = await autoOutfitImageEnabled().catch(() => true);
+    const shouldAutoDraw = body?.autoDraw !== false && autoOn;
+    if (shouldAutoDraw && createdItem) {
+      // 类型收窄：createdItem 在事务回调里赋值，TS 控制流看不到，真值分支里会被当成 never
+      const itemRef = createdItem as ReturnType<typeof upsertCustomGarment>["item"];
+      void generateGarmentImageFile({
+        sagaId: session.saga.id,
+        name: itemRef.name,
+        personName: target,
+        personSheet: targetSheet,
+        slot: itemRef.slot,
+        kind: itemRef.kind,
+        note: itemRef.note,
+        lore: itemRef.lore,
+        ownerName: me,
+      }).catch(() => null);
+    }
+    return NextResponse.json({
+      ok: true,
+      garment: createdItem,
+      autoOutfitImage: autoOn,
+      imageDrawing: shouldAutoDraw,
+    });
+  }
 
   // 意愿门槛（v3.59.0）：按「有效权限」放行——effPerm 已把她的意愿算进去。
   // full 都可动；adjust 只到日常衣物（外/上/下/袜/鞋/饰/手持），贴身与体内还不行；look 什么都不能动。
@@ -727,6 +805,7 @@ export async function POST(req: Request) {
     eventId = evOut.result;
   } catch (e: any) { console.error("[attire] event write failed:", e?.message || e); }
 
+  const autoOutfitOut = await autoOutfitImageEnabled().catch(() => true);
   return NextResponse.json({
     ok: true,
     change: changeLine,
@@ -738,6 +817,7 @@ export async function POST(req: Request) {
     ...(relationAfter && !isSelf ? { relation: relationView(relationAfter, { occasion }), relationNote: relationNoteOut, relationChanged: relationChangedOut } : {}),
     eventId,
     pending: true,
+    autoOutfitImage: autoOutfitOut,
   });
 }
 

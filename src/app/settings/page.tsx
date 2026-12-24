@@ -80,6 +80,7 @@ export default function SettingsPage() {
   /** 自动生图按类开关（默认关）：正文里那类东西冒出来就按档案自动画 */
   const [autoPlaceImage, setAutoPlaceImage] = useState(false);
   const [autoItemImage, setAutoItemImage] = useState(false);
+  const [autoOutfitImage, setAutoOutfitImage] = useState(true);
   /** 主题画廊当前项（客户端挂载后从 <html> class 读，SSR 阶段为 null 不渲染选中态） */
   const [currentTheme, setCurrentTheme] = useState<ThemeId | null>(null);
   useEffect(() => {
@@ -214,6 +215,7 @@ export default function SettingsPage() {
         setPlaceImage(s.placeImage !== false);
         setAutoPlaceImage(s.autoPlaceImage === true);
         setAutoItemImage(s.autoItemImage === true);
+        setAutoOutfitImage(s.autoOutfitImage !== false);
         // 生图 Key 不回显（后端只给掩码）；已有就提示一句
         setImageApiKey("");
         setHasExistingKey(!!s.hasKey);
@@ -431,6 +433,7 @@ export default function SettingsPage() {
           placeImage,
           autoPlaceImage,
           autoItemImage,
+          autoOutfitImage,
         }),
       });
       if (res.ok) {
@@ -1072,6 +1075,15 @@ export default function SettingsPage() {
                 <input type="checkbox" className="mt-[3px] shrink-0" checked={autoItemImage} onChange={(e) => setAutoItemImage(e.target.checked)} aria-label="自动给物品画图" />
                 <span className="text-[var(--nv-text-tertiary)] leading-relaxed">
                   物品卡外貌被正文改写、关键物品到手时自动画一张（消耗额度）。
+                </span>
+              </label>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)]">自动 · 衣装</span>
+              <label className="flex min-w-0 flex-1 items-start gap-2 text-xs">
+                <input type="checkbox" className="mt-[3px] shrink-0" checked={autoOutfitImage} onChange={(e) => setAutoOutfitImage(e.target.checked)} aria-label="自动给衣装与新增衣服画图" />
+                <span className="text-[var(--nv-text-tertiary)] leading-relaxed">
+                  新增衣服或换装后默认自动绘制（单件衣裳图 + 整身换装立绘，消耗额度）。妆阁内也可随时开关。
                 </span>
               </label>
             </div>

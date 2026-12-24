@@ -57,11 +57,9 @@ describe("v3.75.0 推演：前因、经过、结果，可重看也可进正文",
     expect(doll).not.toContain("WEAR_OPTIONS.map");
     expect(panel).toContain("onScene={(s) => { pushHistory(\"chat\"");
     const tools = panel.indexOf("at-stage-tools");
-    const pose = panel.indexOf("className=\"at-poseref\"");
     const figure = panel.indexOf("at-figure");
     expect(tools).toBeGreaterThan(-1);
-    expect(pose).toBeGreaterThan(tools);
-    expect(pose).toBeLessThan(figure);
+    expect(figure).toBeGreaterThan(tools);
     const oldPose = panel.slice(panel.indexOf("<p className=\"at-doll-cap\">{dollMode"));
     expect(oldPose.slice(0, 600)).not.toContain("at-poseref-box");
   });

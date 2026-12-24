@@ -57,7 +57,7 @@ describe("v3.79.1 · 粉偶分层脱衣与妆阁衣装系统联动", () => {
 
   it("接线：AttirePanel 把真实 attire 传给 Doll3D；组件订阅 layersKey 更新并绘制展位/配饰", () => {
     const ui = read("src/components/game/saga/AttirePanel.tsx");
-    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} />");
+    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire}");
     const src = read("src/components/game/saga/Doll3D.tsx");
     const core = read("src/core/game/pink-layers.ts");
     expect(src).toContain('from "@/core/game/pink-layers"');
