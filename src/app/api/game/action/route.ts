@@ -17,6 +17,7 @@ import { loadScene } from "@/lib/game-scene";
 import { askFeasibility } from "@/core/game/decision-model";
 import { classifyActionFamily } from "@/core/game/action-family";
 import { sseError } from "@/lib/sse-error";
+import { normalizeTownTravelRequest } from "@/core/game/town-travel";
 
 /**
  * 需要 LLM 轻判定的动作族（高风险才值得花一次停顿）。
@@ -45,6 +46,7 @@ export async function POST(req: Request) {
       }
     : undefined;
   const travelTo = typeof body.travelTo === "string" ? body.travelTo.trim().slice(0, 40) : undefined;
+  const townTravel = normalizeTownTravelRequest(body.townTravel);
   const costPeriods = Number.isFinite(Number(body.costPeriods))
     ? Math.max(0, Math.min(8, Math.trunc(Number(body.costPeriods))))
     : undefined;
@@ -83,7 +85,7 @@ export async function POST(req: Request) {
     paren: /[（(]/.test(String(intentText)),
   }));
   // 空过：玩家没有输入任何行动，不需要走可行性校验/轻判定
-  if (actionType !== "declare" && !isPass) {
+  if (actionType !== "declare" && !isPass && !townTravel) {
     const verdict = verifyIntent(
       { actionType: (actionType || "custom") as string, actionText: intentText, target, targetItem },
       sceneSnap,
@@ -131,7 +133,7 @@ export async function POST(req: Request) {
 
   // ── JEV · 分流：轻回合（看一眼/挪一步）只写一两句，别把节奏拖成写小说 ──
   const light =
-    actionType === "declare" || isPass
+    actionType === "declare" || isPass || Boolean(townTravel)
       ? false
       : weighIntent({ actionType: (actionType || "custom") as string, actionText: actionText || "" }) === "light";
 
@@ -163,6 +165,7 @@ export async function POST(req: Request) {
             worldOp,
             travelTo,
             costPeriods,
+            townTravel,
           },
           req.signal
         );

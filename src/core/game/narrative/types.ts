@@ -35,6 +35,41 @@ export type SagaLineStatus = "active" | "completed" | "abandoned";
 export type SagaLineVisibility = "open" | "hidden";
 /** 这条线是谁开的：引擎自然长出 / 玩家自己开 / AI 出草稿后确认 / NPC 过日子长出 */
 export type SagaLineOrigin = "auto" | "player" | "ai" | "npc";
+/** 推进优先级：pinned=置顶必推 / normal=正常 / dormant=休眠沉底 */
+export type SagaLinePriority = "pinned" | "normal" | "dormant";
+/** 轻量阶段：允许刚萌芽只有一句标题+钩子，不硬逼填满七要素 */
+export type SagaLineArcStage = "seed" | "rising" | "climax" | "resolved";
+/** 伏笔时间跨度：near=近期 / arc=本卷 / long=超远期（跨百年永不挤出上下文） */
+export type SagaCommitmentHorizon = "near" | "arc" | "long";
+
+/** 待审候选线（引擎识别出的苗头，不污染正式列表，由玩家一键升格/并入/忽略） */
+export interface SagaLineCandidate {
+  id: string;
+  title: string;
+  reason: string;
+  cast: string[];
+  rounds: number[];
+  hits: number;
+  visibility: SagaLineVisibility;
+  createdRound: number;
+}
+
+export const LINE_PRIORITY_LABEL: Record<SagaLinePriority, string> = {
+  pinned: "置顶",
+  normal: "正常",
+  dormant: "休眠",
+};
+export const LINE_STAGE_LABEL: Record<SagaLineArcStage, string> = {
+  seed: "萌芽",
+  rising: "展开",
+  climax: "高潮",
+  resolved: "收束",
+};
+export const HORIZON_LABEL: Record<SagaCommitmentHorizon, string> = {
+  near: "近期",
+  arc: "本卷",
+  long: "跨百年",
+};
 
 /**
  * 线的走法（2026-11-29 用户在工作台可选）。
@@ -49,7 +84,7 @@ export type SagaLineOrigin = "auto" | "player" | "ai" | "npc";
  *
  * 默认 core：先把故事讲清楚，热闹是玩家主动选的，不是默认塞给他的。
  */
-export type SagaLineStyle = "weave" | "slow" | "core";
+export type SagaLineStyle = "weave" | "slow" | "core" | "fast";
 
 /** 发展脉络的一条节拍：**还没发生**的规划，不参与进度计算 */
 export interface SagaLineBeat {
@@ -101,6 +136,22 @@ export interface SagaStoryline {
   visibility?: SagaLineVisibility;
   /** 来源（可选）：auto 引擎自然生长 / player 玩家开 / ai 草稿确认 / npc 他过日子长出 */
   origin?: SagaLineOrigin;
+  /** 推进优先级（可选）：pinned 置顶必推 / normal 正常 / dormant 休眠沉底 */
+  priority?: SagaLinePriority;
+  /** 轻量核心钩子：一句话说清这条线眼下最抓人的未解问题（萌芽态只填它就够） */
+  hook?: string;
+  /** 轻量阶段（可选）：seed 萌芽 / rising 展开 / climax 高潮 / resolved 收束 */
+  arcStage?: SagaLineArcStage;
+  /** 最近推进时的故事内时间标签（支持跨 300 年这种大跨度记忆） */
+  lastTouchedStoryTime?: string;
+  /** 用户内置的目标结局（如「主角流离失所」；仅用户亲手填的才注入，绝不自动编造） */
+  targetEnding?: string;
+  /** 推进时机 / 触发条件（如「抵达五灵村、揭开古玉秘密后」） */
+  triggerHint?: string;
+  /** 前置闭环线 id：该线尚未完成/收束前，本线不强行抢推进（避免无关乱跳） */
+  prerequisiteLineId?: string;
+  /** 是否参与「多线融合」的最终汇流 */
+  convergence?: boolean;
   /**
    * 涉及人物（专名，≤8）。起线时由 LLM 给，之后引擎从真实事件里补——
    * 用户要的是「这条线牵扯到谁」，不是再读一遍正文。
@@ -157,6 +208,12 @@ export interface SagaCommitment {
   snippet?: string;
   /** 后续发展思路（写作参考，可手填） */
   developmentHint?: string;
+  /** 时间跨度（可选）：near 近期 / arc 本卷 / long 跨百年超远期伏笔（防失忆保底） */
+  horizon?: SagaCommitmentHorizon;
+  /** 历史呼应过的轮次（用于防失忆与避免反复碎念） */
+  echoRounds?: number[];
+  /** 最近一次被上下文路由器召回的轮次 */
+  recalledAtRound?: number;
   /** 协同：这条伏笔来自哪颗因果种子；兑现时反查销账 */
   linkedSeedId?: string;
   /**
@@ -400,6 +457,8 @@ export interface NarrativeLedger {
   history?: SagaHistoryEvent[];
   /** 剧情推进 Agent 最近一次建议。 */
   director?: StoryDirectorAdvice;
+  /** 待审候选线（不污染正式故事线列表；玩家点确认才升格） */
+  candidates?: SagaLineCandidate[];
   updatedRound: number;
   /** 上一轮算出的 6 阶段 key，用来判断「是否跨阶段」才弹浮体（不额外建列） */
   stageKey?: string;
@@ -487,16 +546,18 @@ export const LINE_STATUS_LABEL: Record<SagaLineStatus, string> = {
   abandoned: "已废弃",
 };
 
-/** 三种走法的中文与一句说明（工作台三选一，选了立刻生效） */
+/** 节奏策略的中文与一句说明（工作台三选一，选了立刻影响 LLM 导演逻辑） */
 export const LINE_STYLE_LABEL: Record<SagaLineStyle, string> = {
-  weave: "多线交汇",
   slow: "慢节奏",
-  core: "核心主线",
+  core: "快节奏",
+  fast: "快节奏",
+  weave: "多线融合",
 };
 export const LINE_STYLE_HINT: Record<SagaLineStyle, string> = {
-  weave: "多线并行，允许暗线，同时推进多条故事",
-  slow: "少开新线，已有线索慢速推进",
-  core: "沿主线推进，仅当内容明显无关时另开旁线",
+  slow: "顺应日常与休闲，少开新线，时机非常成熟才轻轻推一小步",
+  core: "紧扣主线与置顶线，少绕弯路，循序稳步加快推进",
+  fast: "紧扣主线与置顶线，少绕弯路，循序稳步加快推进",
+  weave: "节奏更慢、铺陈更宏大，多条线各自蓄势推进，最终汇流引爆",
 };
 
 /** 事件类别中文（抄 StorylineWorkbench 时间轴兜底标题） */

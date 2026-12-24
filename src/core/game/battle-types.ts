@@ -8,8 +8,35 @@
 
 export type BattleSide = "left" | "right";
 
+/**
+ * 战录的场面（v3.92 · 战录升级）：一场战录不再只认得「打架」。
+ * 城镇入口的擂台（竞技场）与暗牢调教、人物卡切磋、街头打起来，都进同一本战录。
+ * 旧记录没有这个字段，读取时由 inferBattleVenue 按 mode / 标题推断。
+ */
+export type BattleVenue = "street" | "spar" | "arena" | "dungeon";
+
+/**
+ * 这场仗被多少人知道（信息差，规则见 battle-ledger.decideBattleExposure）：
+ * - secret：仅有当事人知晓（暗牢调教等私密事）
+ * - witnessed：只有亲身在场看见的人知道（流浪汉打的一场小比赛，问谁也不知道）
+ * - rumor：流言传开（较有分量或小有名气的人）
+ * - public：人人皆知（名动一方/天下闻名的人出手，或天崩地裂的大战）
+ */
+export type BattleExposure = "secret" | "witnessed" | "rumor" | "public";
+
+/** 擂台/竞技场这类「有盘口」的场次附带的事实（只记已结算的结果，不改账）。 */
+export interface BattleStakes {
+  odds?: { left?: number; right?: number };
+  bet?: { side: BattleSide; amount: number; settled?: boolean; won?: boolean };
+  purse?: { currency?: string; amount: number };
+  watchers?: string[];
+  rank?: { winner?: string; before?: string; after?: string };
+}
+
 export interface BattleMove {
   actor: string;
+  /** 这一手的对象（暗牢调教、群体战里可能不是对面全员） */
+  target?: string;
   side: BattleSide;
   /** 招式 / 物品 / 武器 / 临时动作 */
   move: string;
@@ -22,6 +49,8 @@ export interface BattleMove {
   tier?: "critical_success" | "success" | "partial" | "fail" | "critical_fail";
   /** 自身状态变化：吸血 / 越战越勇 / 领域等 */
   effect?: string;
+  /** 结构化变化（调教：轴、潮值、痕迹；擂台/战斗可留空），键值自由，只作记录 */
+  effects?: Record<string, unknown>;
 }
 
 export interface BattleRound {
@@ -31,6 +60,12 @@ export interface BattleRound {
   narration: string;
   /** 意外、旁观者反应、新突袭者等 */
   events?: string[];
+  /** 这一轮落在故事的哪一轮（调教一次按钮、回合回执用） */
+  atRound?: number;
+  /** 轮次小标（如调教按钮名、擂台喊声） */
+  label?: string;
+  /** 写入时刻（ms） */
+  atMs?: number;
 }
 
 export interface BattleNewcomer {
@@ -44,6 +79,20 @@ export interface BattleRecord {
   sagaId: string;
   title: string;
   mode: "battle" | "spar";
+  /** 场面（v3.92 战录升级）；缺省由 inferBattleVenue 推断 */
+  venue?: BattleVenue;
+  /** 知晓范围（v3.92）；缺省按 witnessed 兼容旧记录 */
+  exposure?: BattleExposure;
+  /** 这场仗谁知道（信息差）；public 时为 ["众人"] 通配（见 battle-ledger.BATTLE_PUBLIC） */
+  knownBy?: string[];
+  /** 故事时间锚 */
+  chapterId?: string;
+  chapterIndex?: number;
+  storyDay?: number;
+  /** 擂台/竞技场盘口 */
+  stakes?: BattleStakes;
+  /** 收束事实是否已落过（胶囊/当事人认知），幂等标记 */
+  factsSettledAt?: number;
   /** 参与者的角色名（头像按名字取角色卡） */
   left: string[];
   right: string[];

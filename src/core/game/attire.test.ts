@@ -91,7 +91,7 @@ describe("v3.45.0 P3 · 衣装与可见性", () => {
     expect(line).toContain("外袍：已脱（素色外袍）");
     expect(line).toContain("里衣「素布里衣」：半褪");
     expect(line).toContain("后穴塞着「玉塞」");
-    expect(line).toContain("被衣物挡着的部位，在场的人默认看不见");
+    expect(line).toContain("被衣物挡着的部位与体内物，只有当事人知道");
     const solo = attireOfSheet(null);
     const plain = buildAttireContext({ present: [] });
     expect(plain).toBe("");

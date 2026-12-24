@@ -58,28 +58,29 @@ export function clockGap(c: Pick<DeskClock, "value" | "line">): number {
   return Math.max(0, c.line - clamp100(c.value));
 }
 
-export function clocksFor(subject: ClockSubject | null | undefined): DeskClock[] {
+export function clocksFor(subject: ClockSubject | null | undefined, pronoun: "他" | "她" = "她"): DeskClock[] {
   if (!subject) return [];
   if (subject.mode === "self") return [];
+  const p = pronoun;
   const a = subject.axes || { affection: 0, trust: 0, desire: 0, fear: 0 };
   const trust: DeskClock = {
-    id: "trust", label: "信任", hint: "她肯不肯把话交给你、把事情托给你", value: clamp100(a.trust), max: 100,
-    line: RELATION_TRUST_NEEDED, atLine: "她信你", tone: "zhu",
+    id: "trust", label: "信任", hint: `${p}肯不肯把话交给你、把事情托给你`, value: clamp100(a.trust), max: 100,
+    line: RELATION_TRUST_NEEDED, atLine: `${p}信你`, tone: "zhu",
   };
   const desire: DeskClock = {
     id: "desire", label: "情动", hint: "嘴上不认，身子先承认的那一分", value: clamp100(a.desire), max: 100,
-    line: RELATION_EAGER_DESIRE, atLine: "她不再躲", tone: "zhu",
+    line: RELATION_EAGER_DESIRE, atLine: `${p}不再躲`, tone: "zhu",
   };
   const affection: DeskClock = {
-    id: "affection", label: "好感", hint: "她心里有没有你的位置", value: clamp100(a.affection), max: 100,
-    line: RELATION_AFFECTION_NEEDED, atLine: "她愿意留", tone: "zhu",
+    id: "affection", label: "好感", hint: `${p}心里有没有你的位置`, value: clamp100(a.affection), max: 100,
+    line: RELATION_AFFECTION_NEEDED, atLine: `${p}愿意留`, tone: "zhu",
   };
   const fear: DeskClock = {
     id: "fear", label: "畏惧", hint: "怕是会听话的，可怕到极处，人会崩，也会反咬", value: clamp100(a.fear), max: 100,
     line: RELATION_FEAR_BREAK, atLine: "快崩了", tone: "amber",
   };
   const pressure: DeskClock = {
-    id: "pressure", label: "风声", hint: "外面的人多久会注意到她不见了、找上门来", value: clamp100(subject.pressure ?? 0), max: 100,
+    id: "pressure", label: "风声", hint: `外面的人多久会注意到${p}不见了、找上门来`, value: clamp100(subject.pressure ?? 0), max: 100,
     line: 70, atLine: "快找来了", tone: "danger",
   };
 
@@ -115,30 +116,32 @@ export function gateChecklist(view: {
   persuaded?: boolean;
   imprisoned?: boolean;
   axes: { affection: number; trust: number; desire: number; fear: number };
-} | null | undefined): GateItem[] {
+} | null | undefined, pronoun: "他" | "她" = "她"): GateItem[] {
   if (!view) return [];
   if (view.imprisoned) return [];
   if (view.mode === "self") return [];
+  const p = pronoun;
   const a = view.axes;
   return [
-    { id: "affection", label: "她心里有你", value: clamp100(a.affection), need: RELATION_AFFECTION_NEEDED, done: a.affection >= RELATION_AFFECTION_NEEDED, gap: Math.max(0, RELATION_AFFECTION_NEEDED - clamp100(a.affection)) },
-    { id: "trust", label: "她肯信你", value: clamp100(a.trust), need: RELATION_TRUST_NEEDED, done: a.trust >= RELATION_TRUST_NEEDED, gap: Math.max(0, RELATION_TRUST_NEEDED - clamp100(a.trust)) },
-    { id: "consent", label: "她亲口应下", value: view.persuaded ? 1 : 0, need: 1, done: !!view.persuaded, gap: view.persuaded ? 0 : 1 },
+    { id: "affection", label: `${p}心里有你`, value: clamp100(a.affection), need: RELATION_AFFECTION_NEEDED, done: a.affection >= RELATION_AFFECTION_NEEDED, gap: Math.max(0, RELATION_AFFECTION_NEEDED - clamp100(a.affection)) },
+    { id: "trust", label: `${p}肯信你`, value: clamp100(a.trust), need: RELATION_TRUST_NEEDED, done: a.trust >= RELATION_TRUST_NEEDED, gap: Math.max(0, RELATION_TRUST_NEEDED - clamp100(a.trust)) },
+    { id: "consent", label: `${p}亲口应下`, value: view.persuaded ? 1 : 0, need: 1, done: !!view.persuaded, gap: view.persuaded ? 0 : 1 },
   ];
 }
 
 /** 一句话说清「现在能做什么、还差什么」——给 NPC 卡的条件行 */
-export function gateLine(items: GateItem[]): string {
+export function gateLine(items: GateItem[], pronoun: "他" | "她" = "她"): string {
   if (items.length === 0) return "";
-  if (items.every((i) => i.done)) return "条件已齐：她已经应下——剩下的只是你亲口把话说到底";
-  const gaps = items.filter((i) => !i.done).map((i) => (i.id === "consent" ? "还等她亲口应下" : `${i.label}还差 ${i.gap}`));
+  const p = pronoun;
+  if (items.every((i) => i.done)) return `条件已齐：${p}已经应下——剩下的只是你亲口把话说到底`;
+  const gaps = items.filter((i) => !i.done).map((i) => (i.id === "consent" ? `还等${p}亲口应下` : `${i.label}还差 ${i.gap}`));
   return gaps.join(" · ");
 }
 
 /** 风声高低的一句话（≤0 尚未起疑；≥70 催命） */
-export function windWords(pressure: number, imprisoned: boolean): string {
+export function windWords(pressure: number, imprisoned: boolean, pronoun: "他" | "她" = "她"): string {
   const p = clamp100(pressure);
-  if (!imprisoned) return "她现在还不在你手里——风声钟只在人被留下之后才走";
+  if (!imprisoned) return `${pronoun}现在还不在你手里——风声钟只在人被留下之后才走`;
   if (p >= 70) return "外面已经有人快找来了";
   if (p >= 40) return "外面已经有人起疑，四下在打听";
   if (p > 0) return "暂时还没人找上门";

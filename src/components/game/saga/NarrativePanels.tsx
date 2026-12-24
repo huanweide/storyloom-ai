@@ -597,18 +597,38 @@ export function NarrativeStoryPanel({ sagaId, refreshKey }: Props) {
   );
 }
 
-export function LineRow({ line, child, selected, onPick }: { line: SagaStoryline; child?: boolean; selected: boolean; onPick: () => void }) {
-  const p = computeStorylineProgress(line);
+export function LineRow({
+  line,
+  child,
+  selected,
+  openCommitCount,
+  onPick,
+}: {
+  line: SagaStoryline;
+  child?: boolean;
+  selected: boolean;
+  /** 该线名下未回收伏笔数（替代误导性的 100% 假进度） */
+  openCommitCount?: number;
+  onPick: () => void;
+}) {
+  const realCount = line.events.filter((e) => e.kind !== "CLUE").length;
+  const stageShort = line.arcStage === "climax" ? "高" : line.arcStage === "rising" ? "展" : line.arcStage === "resolved" ? "收" : "";
   return (
     <button className={`nv-line-row${child ? " child" : ""}${selected ? " on" : ""}`} onClick={onPick}>
       <span className="nv-line-type">{LINE_TYPE_LABEL[line.type]}</span>
       <span className="nv-line-title">{line.title}</span>
-      {/* 暗线（2026-11-29）：只有上帝视角会看到这一格；一个「暗」字就够，不另外解释 */}
+      {line.priority === "pinned" && <span className="nv-line-vis" style={{ background: "#8c3326", color: "#fff6ef" }}>顶</span>}
+      {line.priority === "dormant" && <span className="nv-line-vis" style={{ background: "#7c7265", color: "#f6f1e7" }}>眠</span>}
       {line.visibility === "hidden" && <span className="nv-line-vis">暗</span>}
+      {stageShort && line.status === "active" && <span className="nv-line-pct" title={`阶段：${line.arcStage}`}>{stageShort}</span>}
       <span className="nv-line-status">
-        {line.status !== "active" ? LINE_STATUS_LABEL[line.status] : `${line.events.filter((e) => e.kind !== "CLUE").length} 事`}
+        {line.status !== "active" ? LINE_STATUS_LABEL[line.status] : `${realCount} 事`}
       </span>
-      {line.type === "side" && <span className="nv-line-pct">{p.overallPercent}%</span>}
+      {(openCommitCount ?? 0) > 0 && (
+        <span className="nv-line-pct" style={{ color: "#9B3A2C", fontWeight: 600 }} title={`${openCommitCount} 条未收伏笔`}>
+          {openCommitCount} 钩
+        </span>
+      )}
     </button>
   );
 }

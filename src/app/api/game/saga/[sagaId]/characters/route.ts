@@ -22,6 +22,11 @@ import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
 import { buildCharacterSheetWrite } from "@/core/game/character-sheet-write";
 import { normalizeFamily } from "@/core/game/family-life";
+import { parseExtensions } from "@/core/game/session-extensions";
+import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/game/reputation";
+import { deriveArousalSnapshot, normalizeWorldStats } from "@/core/game/world-status";
+import { loadCapsules } from "@/core/game/capsule-memory";
+import { hydrateNpcProfile } from "@/core/game/npc-profile-seed";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -187,8 +192,69 @@ export async function GET(_req: Request, { params }: Params) {
   // 别名去重（2026-11-26 修「老黄=老九」拆成两张）：某张卡的卡名若被另一张卡
   // 声明为 aliases，就不再单独列出——名录里只留主名（黄老九），点老黄也定向到他。
   // 只影响列目录，不删库：老黄 卡还在，只是不再重复占一行。
+  let reputeBook = normalizeReputeBook(null);
+  try {
+    const reqSessionId = new URL(_req.url).searchParams.get("sessionId")?.trim() || "";
+    const targetSession = reqSessionId
+      ? await prisma.gameSession.findUnique({ where: { id: reqSessionId }, select: { extensions: true } })
+      : await prisma.gameSession.findFirst({
+          where: { sagaId },
+          orderBy: [{ currentRound: "desc" }, { updatedAt: "desc" }],
+          select: { extensions: true },
+        });
+    if (targetSession?.extensions) {
+      const ext = parseExtensions(targetSession.extensions) as unknown as Record<string, unknown>;
+      reputeBook = normalizeReputeBook(ext.repute);
+    }
+  } catch { /* ignore */ }
+  const capsules = (() => {
+    try { return loadCapsules(sagaId, { limit: 80 }); } catch { return []; }
+  })();
+
+  const hydratedPatch: Record<string, any> = {};
   for (const s of dedupeRoster(sortRoster(Object.values(sheets).map((s) => s)))) {
-    ordered[s.name] = s;
+    const raw = s as Record<string, any>;
+    const hy = hydrateNpcProfile(raw);
+    if (hy.changed && saved[s.name] && !s.isPlayer) {
+      hydratedPatch[s.name] = hy.sheet;
+    }
+    const rep = reputeOf(reputeBook, s.name);
+    const ws = normalizeWorldStats(raw.worldStats);
+    const arousal = deriveArousalSnapshot(raw);
+    const hasRecordedRepute = Boolean(reputeBook.chars[s.name]);
+    const displayFame = hasRecordedRepute ? rep.fame : hy.initialRepute.fame;
+    const baseCorr = hasRecordedRepute ? (rep.corruption ?? 0) : hy.initialRepute.corruption;
+    const mergedCorruption = Math.max(ws.corruption, baseCorr);
+    const displayMarks = hasRecordedRepute && (rep.marks || []).length > 0 ? (rep.marks || []) : hy.initialRepute.marks;
+    const townMemories = capsules
+      .filter((c) => c.actor === s.name || c.target === s.name || (Array.isArray(c.knownBy) && c.knownBy.includes(s.name)))
+      .slice(0, hy.memoryPolicy.capsuleKeep)
+      .map((c) => ({ id: c.id, round: c.round, venue: c.venue, summary: c.summary, at: c.at }));
+    ordered[s.name] = {
+      ...hy.sheet,
+      worldStats: ws,
+      arousal,
+      repute: {
+        fame: displayFame,
+        fameTier: fameTier(displayFame),
+        corruption: mergedCorruption,
+        corruptionTier: corruptionTier(mergedCorruption),
+        marks: displayMarks,
+        tend: rep.tend || null,
+        dualPartners: rep.dualPartners || [],
+      },
+      memoryPolicy: hy.memoryPolicy,
+      townMemories,
+        } as unknown as CharacterSheet;
+  }
+
+  if (Object.keys(hydratedPatch).length > 0) {
+    try {
+      await prisma.gameSaga.update({
+        where: { id: sagaId },
+        data: { characterSheets: { ...saved, ...hydratedPatch } },
+      });
+    } catch { /* ignore */ }
   }
 
   return NextResponse.json({

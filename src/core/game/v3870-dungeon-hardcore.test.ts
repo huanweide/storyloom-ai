@@ -140,7 +140,7 @@ describe("v3.87.0 · 硬核暗牢、妆阁瘦身与旁白泄露清洗", () => {
     expect(dg).toContain("战胜她掳走");
     expect(dg).toContain("诱骗入局并关押");
 
-    const css = read("src/app/dungeon-hardcore.css");
+    const css = read("src/styles/dungeon-hardcore.css");
     expect(css).toContain(".dg-panel.dg-hardcore");
     expect(css).toContain("z-index: 1850;");
 
@@ -152,7 +152,8 @@ describe("v3.87.0 · 硬核暗牢、妆阁瘦身与旁白泄露清洗", () => {
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     expect(page).toContain("<TownSandbox");
     expect(page).toContain("<DungeonPanel");
-    expect(page).toContain("<small>城镇</small>");
+    // v3.96 起右侧书口与正文统一改称「坊市」；暗牢入口经坊市面板打开
+    expect(page).toContain("<small>坊市</small>");
   });
 
   it("sanitizeGameNarrative：彻底剔除误漏入正文的回执/未在场自检旁白", () => {

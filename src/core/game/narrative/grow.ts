@@ -20,10 +20,9 @@
  * （改标题就能纠）。「贵的那层永不当裁判」。
  */
 
-import { completeStorylineElements } from "@/core/storyline/complete";
 import { isGenericName } from "../character-admission";
 import { AUTO_MAIN_ID, createLine } from "./storyline";
-import type { SagaLineEvent, SagaLineStyle, SagaStoryline } from "./types";
+import type { SagaLineCandidate, SagaLineEvent, SagaLineStyle, SagaStoryline } from "./types";
 
 /** 走法 → 开线门槛。数值是「跨了几轮 + 累计几条事」，不是文学判断 */
 export const GROW_RULES: Record<SagaLineStyle, {
@@ -38,6 +37,7 @@ export const GROW_RULES: Record<SagaLineStyle, {
 }> = {
   weave: { minRounds: 2, minHits: 3, maxNewPerRound: 2, allowHidden: true },
   core: { minRounds: 2, minHits: 4, maxNewPerRound: 1, allowHidden: false },
+  fast: { minRounds: 2, minHits: 3, maxNewPerRound: 1, allowHidden: false },
   slow: { minRounds: 3, minHits: 5, maxNewPerRound: 1, allowHidden: false },
 };
 
@@ -51,6 +51,12 @@ export interface GrowInput {
   playerName?: string;
   /** 本轮正文：用来判断某条线是不是「主角根本不在场」 */
   narrative?: string;
+  /** 纯地点/物品/噪音词集合：永不自动开成故事线 */
+  skipNames?: ReadonlySet<string>;
+  /** 候选模式：新识别的线苗头写入 candidates 而不是直接塞进正式 storylines */
+  candidateMode?: boolean;
+  /** 已有候选列表（candidateMode 时用于去重） */
+  existingCandidates?: SagaLineCandidate[];
 }
 
 export interface GrowResult {
@@ -59,14 +65,20 @@ export interface GrowResult {
   opened: SagaStoryline[];
   /** 本轮补了要素的线 id */
   enriched: string[];
+  /** candidateMode 下本轮新提名的待审候选 */
+  newCandidates?: SagaLineCandidate[];
 }
 
-/** 主题名：两到六个字，去掉泛称与玩家自己的名字 */
-function usableTheme(name: string, playerName?: string): string {
+const PLACE_SUFFIX_RE = /(?:大殿|偏殿|正殿|月殿|药铺|当铺|书铺|杂货铺|药泉|冷泉|温泉|外院|内院|庭院|别院|后院|云桥|石桥|木桥|断桥|长街|西街|东街|小巷|陋巷|坊市|暗牢|石室|静室|神宫|地宫|柴房|丹房|书房)$/;
+
+/** 主题名：两到六个字，去掉泛称、纯地点后缀与玩家自己的名字 */
+function usableTheme(name: string, playerName?: string, skipNames?: ReadonlySet<string>): string {
   const n = (name || "").trim().replace(/[。，、；;,.\s]/g, "");
   if (n.length < 2 || n.length > 6) return "";
   if (n === (playerName || "")) return "";
+  if (skipNames?.has(n)) return "";
   if (isGenericName(n)) return "";
+  if (PLACE_SUFFIX_RE.test(n)) return "";
   return n;
 }
 
@@ -122,27 +134,28 @@ export function growLines(storylines: SagaStoryline[], input: GrowInput): GrowRe
   let next = storylines || [];
   const opened: SagaStoryline[] = [];
 
-  // ── 1. 候选主题：只从本轮真的出现的专名里取 ───────────────────
+  // ── 1. 候选主题：只从本轮真的出现的专名里取（自动过滤纯地点/物品/泛称） ───
   const themes: string[] = [];
   const seen = new Set<string>();
   for (const raw of input.names || []) {
-    const t = usableTheme(raw, input.playerName);
+    const t = usableTheme(raw, input.playerName, input.skipNames);
     if (!t || seen.has(t)) continue;
     seen.add(t);
     themes.push(t);
   }
+  const newCandidates: SagaLineCandidate[] = [];
+  const existingCandTitles = new Set((input.existingCandidates || []).map((c) => c.title));
 
-  // ── 2. 够格才开：跨轮 + 累计，且还没有线认领 ───────────────────
+  // ── 2. 够格才开或入候选池：跨轮 + 累计，且还没有线认领 ───────────────────
   for (const theme of themes) {
-    if (opened.length >= rule.maxNewPerRound) break;
+    if (opened.length + newCandidates.length >= rule.maxNewPerRound) break;
     if (covered(next, theme)) continue;
+    if (existingCandTitles.has(theme)) continue;
     const st = statsFor(next, theme, input.playerName);
     if (st.rounds.size < rule.minRounds || st.hits < rule.minHits) continue;
 
     /**
      * 暗线判据：这条主题的事件里**一次都没出现主角**，且本轮正文也没提他。
-     * 只对 weave 开（core/slow 下引擎不开暗线——玩家看不见的线突然变多，
-     * 在工作台上像"少了几条"，反而像坏了）。
      */
     const invisibleToPlayer =
       !!input.playerName &&
@@ -151,10 +164,6 @@ export function growLines(storylines: SagaStoryline[], input: GrowInput): GrowRe
     const visibility = rule.allowHidden && invisibleToPlayer ? "hidden" : "open";
 
     const evidence = st.recent.length ? st.recent.join(" → ") : theme;
-    /**
-     * 涉及人物：只写**本轮与这件事有关**的专名，不把名录前四个人硬塞进来。
-     * 没有证据就空着——自动线的诚实比齐全重要。
-     */
     const relatedText = (input.milestones || [])
       .filter((m) => `${m.title} ${m.content || ""} ${m.tag || ""}`.includes(theme))
       .map((m) => `${m.title} ${m.content || ""} ${m.tag || ""}`)
@@ -162,6 +171,22 @@ export function growLines(storylines: SagaStoryline[], input: GrowInput): GrowRe
     const cast = (input.names || [])
       .filter((n) => n !== theme && relatedText.includes(n))
       .slice(0, 4);
+
+    if (input.candidateMode) {
+      newCandidates.push({
+        id: `cand_${theme}_${round}`,
+        title: theme,
+        reason: `跨 ${st.rounds.size} 轮累计 ${st.hits} 次：${evidence}`.slice(0, 180),
+        cast,
+        rounds: Array.from(st.rounds).sort((a, b) => a - b),
+        hits: st.hits,
+        visibility,
+        createdRound: round,
+      });
+      existingCandTitles.add(theme);
+      continue;
+    }
+
     const created = createLine(
       next,
       {
@@ -180,30 +205,32 @@ export function growLines(storylines: SagaStoryline[], input: GrowInput): GrowRe
     opened.push(created.line);
   }
 
-  // ── 3. 要素渐进：有两件真事之后补空白（结局永不补）──────────────
+  // ── 3. 不再自动硬塞七要素（根除假 100% 填充率）；仅把「有 3 件真事的萌芽线」温和升为展开 ──
   const enriched: string[] = [];
   next = next.map((s) => {
     if (s.status !== "active") return s;
     const real = s.events.filter((e) => e.kind !== "CLUE");
-    if (real.length < 2) return s;
-    const before = s.sevenElements || {};
-    const merged = completeStorylineElements(s.type, before, s.events);
-    if (s.type === "side") merged.ending = "";
-    const changed = Object.keys(merged).some((k) => (merged[k] || "") !== (before[k] || ""));
-    if (!changed) return s;
-    enriched.push(s.id);
-    return { ...s, sevenElements: merged, updatedRound: round };
+    if (real.length >= 3 && (!s.arcStage || s.arcStage === "seed")) {
+      enriched.push(s.id);
+      return { ...s, arcStage: "rising" as const, updatedRound: round };
+    }
+    return s;
   });
 
-  return { storylines: next, opened, enriched };
+  return { storylines: next, opened, enriched, ...(newCandidates.length ? { newCandidates } : {}) };
 }
 
 /**
- * 工作台左树排序：活跃的在前，已完结的收在后面，废弃的最后。
- * 用户原话「完成的收录掉放后面」——不是删掉，是让它在列表底部待着。
+ * 工作台左树排序：置顶 > 活跃（非休眠） > 休眠 > 已完结 > 废弃。
  */
 export function sortLinesForWorkbench(lines: SagaStoryline[]): SagaStoryline[] {
-  const rank = (s: SagaStoryline) => (s.status === "active" ? 0 : s.status === "completed" ? 1 : 2);
+  const rank = (s: SagaStoryline) => {
+    if (s.status === "abandoned") return 4;
+    if (s.status === "completed") return 3;
+    if (s.priority === "dormant") return 2;
+    if (s.priority === "pinned") return 0;
+    return 1;
+  };
   return (lines || [])
     .slice()
     .sort((a, b) => rank(a) - rank(b) || a.order - b.order);

@@ -598,25 +598,22 @@ export function InteractionHub({
                 <b>{activeName}</b>
                 <span className="ih-who-tag">{isSelf ? "我自己" : "互动对象"}</span>
                 {gender && (
-                  <span className="ih-gender-toggle" role="group" aria-label="确认或修改性别">
-                    <button
-                      type="button"
-                      aria-pressed={gender === "female"}
-                      className={gender === "female" ? "is-on" : ""}
-                      disabled={genderBusy}
-                      onClick={() => { if (gender !== "female") void confirmGender("female"); }}
-                    >
-                      女
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={gender === "male"}
-                      className={gender === "male" ? "is-on" : ""}
-                      disabled={genderBusy}
-                      onClick={() => { if (gender !== "male") void confirmGender("male"); }}
-                    >
-                      男
-                    </button>
+                  <span
+                    className="ih-gender-badge"
+                    title="性别由角色卡档案设定，如需修改请前往角色卡「编辑档案」"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      padding: "1px 8px",
+                      borderRadius: 999,
+                      border: "1px solid rgba(120, 98, 66, 0.35)",
+                      backgroundColor: gender === "male" ? "#263847" : "#6e333a",
+                      color: "#fff7ef",
+                      fontSize: 11,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {gender === "male" ? "男" : "女"}
                   </span>
                 )}
               </div>

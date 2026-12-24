@@ -28,7 +28,7 @@
  * 判据（谁在上一代、谁算家族）全在 `@/core/game/kin-tree`，这里只管画。
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   GEN_LABEL,
   GEN_ORDER,
@@ -44,6 +44,10 @@ import { itemGlyph } from "@/core/game/item-glyph";
 type GroupKey = KinGroup;
 
 export interface SheetItemLike {
+  /** 分级记忆与自述压缩策略（core 完整 / regular 轻量） */
+  memoryPolicy?: { tier: "core" | "regular"; summary: string; capsuleKeep: number; compressEveryChapters: number; biographyMaxEntries: number };
+  /** 兵刃与法宝 */
+  weapons?: string[];
   name: string;
   category?: string;
   owner?: string;
@@ -54,11 +58,44 @@ export interface SheetItemLike {
 }
 
 export interface SheetLike {
+  /** v3.92.0（P1）：长期传记——每 3 章 / 每个故事季度把经历压成一段，核心人物最多滚动保留 20 段 */
+  biography?: Array<{
+    id?: string;
+    fromChapter?: number;
+    toChapter?: number;
+    fromDay?: number;
+    toDay?: number;
+    text: string;
+    sources?: number;
+    at?: string;
+  }>;
   /**
    * 他自己记下的经历（2026-11-30）。
    * 章纲是客观台账，这是「他用自己的话记的那一条」——第一人称、带口气、只给他本人看。
    */
   experiences?: Array<{ chapter: number; round?: number; text: string; at?: string }>;
+  /** 城镇 / 商铺 / 黑市 / 竞技场 / 暗牢客观互动记忆胶囊（只读附加） */
+  townMemories?: Array<{ id: string; round: number; venue: string; summary: string; at?: string }>;
+  /** 长期记录：声望 / 堕落 / 世人评价 / 本性四刻面 / 双修统计 */
+  repute?: {
+    fame: number;
+    fameTier?: string;
+    corruption?: number;
+    corruptionTier?: string;
+    marks?: string[];
+    tend?: { lust?: number; pure?: number; evil?: number; kind?: number } | null;
+    dualPartners?: Array<{ name: string; count: number; lastRound?: number }>;
+  };
+  worldStats?: {
+    corruption?: number;
+    sexPartners?: number;
+    exposureCount?: number;
+    lastNote?: string;
+  };
+  /** 分级记忆与自述压缩策略（core 完整 / regular 轻量） */
+  memoryPolicy?: { tier: "core" | "regular"; summary: string; capsuleKeep: number; compressEveryChapters: number; biographyMaxEntries: number };
+  /** 兵刃与法宝 */
+  weapons?: string[];
   name: string;
   role?: string;
   title?: string;
@@ -179,6 +216,10 @@ function Dots({ level, color }: { level?: number; color: string }) {
 function PersonChip({
   name, relation, kind, level, self, onPick,
 }: {
+  /** 分级记忆与自述压缩策略（core 完整 / regular 轻量） */
+  memoryPolicy?: { tier: "core" | "regular"; summary: string; capsuleKeep: number; compressEveryChapters: number; biographyMaxEntries: number };
+  /** 兵刃与法宝 */
+  weapons?: string[];
   name: string;
   relation?: string;
   kind: GroupKey;
@@ -228,7 +269,7 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 }
 
 export function CharacterSheetView({
-  sheet, grouped, onUseItem, onPickPerson, onToggleLive, liveSaving,
+  sheet, grouped, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce,
 }: {
   sheet: SheetLike | null;
   grouped: Record<string, SheetItemLike[]>;
@@ -236,8 +277,14 @@ export function CharacterSheetView({
   onPickPerson?: (name: string) => void;
   onToggleLive?: (next: boolean) => void;
   liveSaving?: boolean;
+  /** v3.92.0：外部（右栏「记录」的时间线）一键跳进来时指定要切的页签 */
+  focusTab?: TabKey | null;
+  focusNonce?: number;
 }) {
   const [tab, setTab] = useState<TabKey>("attr");
+  useEffect(() => {
+    if (focusTab) setTab(focusTab);
+  }, [focusTab, focusNonce]);
   const [openChapter, setOpenChapter] = useState<number | null>(null);
   const [pickItem, setPickItem] = useState<string | null>(null);
 
@@ -280,7 +327,7 @@ export function CharacterSheetView({
     { k: "bag", label: "背包", n: allItems.length },
     { k: "social", label: "人际", n: relCount },
     { k: "life", label: "生涯" },
-    { k: "exp", label: "经历", n: (sheet.experiences || []).length },
+    { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length },
   ];
 
   return (
@@ -299,29 +346,83 @@ export function CharacterSheetView({
         ))}
       </div>
 
-      {/* ═══ 经历：他自己记下的（2026-11-30） ═══
-          章纲写"这一章发生了什么"，这里写"他记下了什么"。
-          日记体，一两句，小事不记——所以空着是正常的，不是坏了。 */}
+      {/* ═══ 记忆：策略 + 坊市暗处胶囊 + 章末自述 ═══ */}
       {tab === "exp" && (
-        <Frame title="经历" sub={(sheet.experiences || []).length ? `${(sheet.experiences || []).length} 条` : undefined}>
-          {(sheet.experiences || []).length === 0 ? (
-            <p className="zm-cs-empty">
-              他还没有记下什么。经历是每章收束后他自己写的一条——只在真影响到他的时候才写。
-            </p>
-          ) : (
-            <ol className="zm-exp">
-              {[...(sheet.experiences || [])].reverse().map((e, i) => (
-                <li key={`${e.chapter}-${e.round}-${i}`} className="zm-exp-item">
-                  <span className="zm-exp-when">
-                    第 {e.chapter} 章{e.round ? ` · 第 ${e.round} 轮` : ""}
-                    {e.at ? ` · ${e.at}` : ""}
-                  </span>
-                  <p className="zm-exp-text">{e.text}</p>
-                </li>
-              ))}
-            </ol>
+        <>
+          {sheet.memoryPolicy?.summary && (
+            <Frame title="记忆规则" sub={sheet.memoryPolicy.tier === "core" ? "核心人物" : "路人轻量"}>
+              <p className="font-[var(--zm-kai,serif)] text-[12.5px] leading-relaxed text-[var(--zm-gray,#6f675b)]">
+                {sheet.memoryPolicy.summary}
+              </p>
+            </Frame>
           )}
-        </Frame>
+          <Frame title="坊市与暗处记忆" sub={(sheet.townMemories || []).length ? `${(sheet.townMemories || []).length} 条` : "暂无"}>
+            {(sheet.townMemories || []).length === 0 ? (
+              <p className="zm-cs-empty">
+                尚未在集市、商铺、黑市、擂台或暗牢留下互动记录。
+              </p>
+            ) : (
+              <ol className="zm-exp">
+                {(sheet.townMemories || []).map((m) => (
+                  <li key={m.id} className="zm-exp-item">
+                    <span className="zm-exp-when">第 {m.round} 轮 · {m.venue === "shop" ? "商铺" : m.venue === "blackmarket" ? "黑市" : m.venue === "arena" ? "擂台" : m.venue === "dungeon" ? "暗牢" : "集市"}</span>
+                    <p className="zm-exp-text" style={{ fontSize: 13.5 }}>{m.summary}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Frame>
+
+          <Frame title="章末自述经历" sub={(sheet.experiences || []).length ? `${(sheet.experiences || []).length} 条` : undefined}>
+            {(sheet.experiences || []).length === 0 ? (
+              <p className="zm-cs-empty">
+                他还没有记下什么。经历是每章收束后他自己写的一条——只在真影响到他的时候才写。
+              </p>
+            ) : (
+              <ol className="zm-exp">
+                {[...(sheet.experiences || [])].reverse().map((e, i) => (
+                  <li key={`${e.chapter}-${e.round}-${i}`} className="zm-exp-item">
+                    <span className="zm-exp-when">
+                      第 {e.chapter} 章{e.round ? ` · 第 ${e.round} 轮` : ""}
+                      {e.at ? ` · ${e.at}` : ""}
+                    </span>
+                    <p className="zm-exp-text">{e.text}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Frame>
+
+          {/* v3.92.0（P1）：三层记忆的长期层——核心人物每 3 章 / 每故事季度压 1 段，滚动保留 20 段 */}
+          <Frame
+            title="长期传记"
+            sub={
+              (sheet.biography || []).length
+                ? `${(sheet.biography || []).length} 段 · 每 ${sheet.memoryPolicy?.compressEveryChapters || 3} 章压 1 段`
+                : "尚未压缩"
+            }
+          >
+            {(sheet.biography || []).length === 0 ? (
+              <p className="zm-cs-empty">
+                他还没有长期传记。核心人物的经历每 {sheet.memoryPolicy?.compressEveryChapters || 3} 章（或每个故事季度）压缩成一段，
+                最多滚动保留 {sheet.memoryPolicy?.biographyMaxEntries ?? 20} 段；路人只留最近几条胶囊，不压传记。
+              </p>
+            ) : (
+              <ol className="zm-exp">
+                {[...(sheet.biography || [])].reverse().map((b, i) => (
+                  <li key={b.id || `${b.fromChapter}-${b.toChapter}-${i}`} className="zm-exp-item">
+                    <span className="zm-exp-when">
+                      第 {b.fromChapter ?? "?"}–{b.toChapter ?? "?"} 章
+                      {b.fromDay || b.toDay ? ` · 故事日 ${b.fromDay ?? "?"}–${b.toDay ?? "?"}` : ""}
+                      {b.at ? ` · ${String(b.at).slice(0, 10)}` : ""}
+                    </span>
+                    <p className="zm-exp-text">{b.text}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Frame>
+        </>
       )}
 
 
@@ -346,6 +447,45 @@ export function CharacterSheetView({
                 档案尚未填写。点击左侧「补全设定」，由模型依据世界观生成。
               </p>
             )}
+          </Frame>
+
+          <Frame title="名望与风月" sub="长期记录 · 跨章保留">
+            {(() => {
+              const fame = sheet.repute?.fame ?? 0;
+              const corr = Math.max(sheet.repute?.corruption ?? 0, sheet.worldStats?.corruption ?? 0);
+              const partners = sheet.worldStats?.sexPartners ?? 0;
+              const exposures = sheet.worldStats?.exposureCount ?? 0;
+              const marks = sheet.repute?.marks || [];
+              const dual = sheet.repute?.dualPartners || [];
+              const tend = sheet.repute?.tend;
+              return (
+                <>
+                  <div className="zm-cs-row">
+                    <span className="zm-cs-k" style={{ flex: "0 0 46px", fontSize: 12 }}>声望</span>
+                    <span className="zm-cs-bar" style={{ height: 6 }}>
+                      <i style={{ width: `${Math.max(0, Math.min(100, fame))}%`, background: "#2d6f57" }} />
+                    </span>
+                    <span className="zm-cs-num" style={{ fontSize: 12.5 }}>{fame} · {sheet.repute?.fameTier || "无名之辈"}</span>
+                  </div>
+                  <div className="zm-cs-row">
+                    <span className="zm-cs-k" style={{ flex: "0 0 46px", fontSize: 12 }}>堕落</span>
+                    <span className="zm-cs-bar" style={{ height: 6 }}>
+                      <i style={{ width: `${Math.max(0, Math.min(100, corr))}%`, background: "#9B3A2C" }} />
+                    </span>
+                    <span className="zm-cs-num" style={{ fontSize: 12.5 }}>{corr} · {sheet.repute?.corruptionTier || "冰清玉洁"}</span>
+                  </div>
+                  <Row k="风月" v={`亲密人数 ${partners} · 露出 ${exposures}`} />
+                  {marks.length > 0 && <Row k="传闻" v={marks.join("、")} />}
+                  {tend && (tend.lust || tend.pure || tend.evil || tend.kind) ? (
+                    <Row k="本性" v={`欲 ${tend.lust ?? 0} · 净 ${tend.pure ?? 0} · 邪 ${tend.evil ?? 0} · 善 ${tend.kind ?? 0}`} />
+                  ) : null}
+                  {dual.length > 0 && (
+                    <Row k="双修" v={dual.map((d) => `${d.name}×${d.count}`).join("、")} />
+                  )}
+                  {sheet.worldStats?.lastNote && <Row k="近记" v={sheet.worldStats.lastNote} />}
+                </>
+              );
+            })()}
           </Frame>
 
           <Frame title="此刻" sub="五层分开看">
@@ -396,7 +536,19 @@ export function CharacterSheetView({
 
       {/* ═══ 本事 ═══ */}
       {tab === "skill" && (
-        <Frame title="本事" sub={abilities.length ? `${abilities.length} 项 · 按加成分档 · 检定时真加成` : "还没有"}>
+        <>
+          {Array.isArray(sheet.weapons) && sheet.weapons.length > 0 && (
+            <Frame title="随身兵刃与法宝" sub={`${sheet.weapons.length} 件`}>
+              <div className="flex flex-wrap gap-1.5">
+                {sheet.weapons.map((w) => (
+                  <span key={w} className="border border-[rgba(155,58,44,0.38)] bg-[#f7efe0] px-2.5 py-1 font-[var(--zm-kai,serif)] text-[13px] text-[var(--zm-ink,#1F1B15)]">
+                    {w}
+                  </span>
+                ))}
+              </div>
+            </Frame>
+          )}
+          <Frame title="本事" sub={abilities.length ? `${abilities.length} 项 · 按加成分档 · 检定时真加成` : "还没有"}>
           {abilities.length === 0 ? (
             <p className="py-6 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
               尚无能力记录。点击左侧「补全设定」。
@@ -429,6 +581,7 @@ export function CharacterSheetView({
             </div>
           )}
         </Frame>
+        </>
       )}
 
       {/* ═══ 背包（格子）═══ */}

@@ -213,6 +213,7 @@ export function AttirePanel({
   const [room, setRoom] = useState<"main" | "wardrobe">("main");
   /** v3.72.0：平面纸娃娃 / 3D 布偶（CC0 合成模型） */
   const [dollMode, setDollMode] = useState(false);
+  const [targetArousal, setTargetArousal] = useState(0);
   /** v3.76.0：默认先看无衣肢体结构图（六张独立 PNG 拼成素体）；布偶 3D 与旧平面 SVG 都还在。 */
   const [limbMode, setLimbMode] = useState(true);
   const toggleDollMode = useCallback((on: boolean) => {
@@ -331,6 +332,9 @@ export function AttirePanel({
     try {
       const res = await fetch(`/api/game/world/attire?sessionId=${encodeURIComponent(sessionId)}&with=${encodeURIComponent(targetName)}`).then((r) => r.json());
       if (!res?.ok) { setErr(res?.error || "读不到衣装。"); return; }
+      if (Number.isFinite(Number(res.target?.arousal))) {
+        setTargetArousal(Math.max(0, Math.min(100, Math.round(Number(res.target.arousal)))));
+      }
       setData({
         attire: res.target?.attire || { worn: {}, off: {}, insertables: [] },
         permission: res.permission,
@@ -757,7 +761,7 @@ export function AttirePanel({
 
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} />
                   ) : (
                     <LimbFigure
                       gender={gender}

@@ -104,15 +104,18 @@ function bountyPay(base: number, wi: number) {
  * 任务区挂出的活计：三份短工（码头卸灵谷 / 药铺拣药 / 卫所抄牌）+ 三桩悬赏。
  * 工钱随行市工钱指数浮动；同一份契约在谈价时以它当次的数值为准。
  */
-export function buildTaskOffers(wageIndex: number = 1): TaskOffer[] {
+export function buildTaskOffers(wageIndex: number = 1, refreshSeed: number = 0): TaskOffer[] {
+  const seed = Math.max(0, Math.floor(Number(refreshSeed) || 0));
   const wi = Number.isFinite(wageIndex) && wageIndex > 0 ? Math.min(3, Math.max(0.5, wageIndex)) : 1;
-  const dock = workPay(4, wi);
-  const apo = workPay(7, wi);
-  const guard = workPay(9, wi);
-  const bandit = bountyPay(120, wi);
-  const formula = bountyPay(60, wi);
-  const escort = bountyPay(90, wi);
-  return [
+  // 刷新时微调行市基数并轮换展示顺序，确保每次刷新真有变化
+  const wiShift = seed > 0 ? wi * (0.94 + ((seed * 17) % 21) / 100) : wi;
+  const dock = workPay(4, wiShift);
+  const apo = workPay(7, wiShift);
+  const guard = workPay(9, wiShift);
+  const bandit = bountyPay(120, wiShift);
+  const formula = bountyPay(60, wiShift);
+  const escort = bountyPay(90, wiShift);
+  const baseList: TaskOffer[] = [
     {
       id: "work:dock", kind: "work", title: "码头卸灵谷 · 半日",
       giver: "老秦头", giverTitle: "城南码头脚行管事", location: "城南码头",
@@ -189,6 +192,16 @@ export function buildTaskOffers(wageIndex: number = 1): TaskOffer[] {
       ],
     },
   ];
+  if (seed === 0) return baseList;
+  const rot = seed % baseList.length;
+  const rotated = [...baseList.slice(rot), ...baseList.slice(0, rot)];
+  const extras = ["急件", "加赏", "夜差"];
+  return rotated.map((o, i) => ({
+    ...o,
+    title: i < 2 ? `${o.title} · ${extras[(seed + i) % extras.length]}` : o.title,
+    basePay: o.basePay + (i < 2 ? (seed % 3) * 6 : 0),
+    maxPay: o.maxPay + (i < 2 ? (seed % 3) * 8 : 0),
+  }));
 }
 
 function asText(v: unknown, max: number): string {

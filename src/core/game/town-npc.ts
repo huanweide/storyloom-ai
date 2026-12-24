@@ -11,7 +11,7 @@
  *      若世界里已有同名或同角色真卡，直接复用绝不覆盖！
  */
 import { seedRelationState } from "./relation-state";
-import { normalizeAttire } from "./attire";
+import { generateNpcAttire, generateNpcCapabilities, memoryPolicyFor } from "./npc-profile-seed";
 
 export interface TownNpcSeed {
   name: string;
@@ -40,6 +40,26 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
     townVenue: "shop",
     style: "公道精明",
     initialAxes: { affection: 15, trust: 25, desire: 0, fear: 10 },
+  },
+  {
+    name: "陆青砚",
+    title: "青砚剑斋掌柜",
+    role: "兵刃铺东家 · 识铁重诺",
+    gender: "male",
+    bio: "曾在边关铁匠营打过八年兵刃，收手后在行商街开了间青砚剑斋。只看钢口与银钱，不卷宗门恩怨，给足银两也肯随人走上一程护镖。",
+    townVenue: "shop",
+    style: "沉稳干脆",
+    initialAxes: { affection: 12, trust: 22, desire: 0, fear: 8 },
+  },
+  {
+    name: "周伯",
+    title: "周伯茶摊",
+    role: "街口茶摊老翁 · 晓百事",
+    gender: "male",
+    bio: "在集市转角支着两口粗陶茶锅，卖清茶也卖烈茶，南来北往的脚夫与散修常在他摊前歇脚，嘴碎但心实。",
+    townVenue: "shop",
+    style: "热心健谈",
+    initialAxes: { affection: 20, trust: 24, desire: 0, fear: 8 },
   },
   {
     name: "陆九爷",
@@ -97,7 +117,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   {
     name: "厉行云",
     title: "流浪剑客",
-    role: "地下竞技场擂主（D 级）",
+    role: "地下竞技场 D 级擂主",
     gender: "male",
     bio: "缺口重刀不离手，在地下拳场连胜七场攒盘缠，招式凶狠但讲江湖分寸。",
     townVenue: "arena",
@@ -138,6 +158,16 @@ export function ensureTownNpcSheet(
   const rs = seedRelationState({
     existing: seed.initialAxes ? { axes: seed.initialAxes } : undefined,
   });
+  const seedInput = {
+    name,
+    gender: seed.gender,
+    role: seed.role,
+    title: seed.title,
+    bio: seed.bio,
+    isTownNpc: true,
+    townVenue: seed.townVenue,
+  };
+  const caps = generateNpcCapabilities(seedInput);
   return {
     sheets: {
       ...sheets,
@@ -152,8 +182,11 @@ export function ensureTownNpcSheet(
         isTownNpc: true,
         ...(seed.slavePrice ? { slavePrice: seed.slavePrice, forSale: true } : {}),
         ...(seed.arenaRank ? { arenaRank: seed.arenaRank } : {}),
+        ...(caps.weapons.length ? { weapons: caps.weapons } : {}),
+        ...(caps.abilities.length ? { abilities: caps.abilities } : {}),
+        memoryPolicy: memoryPolicyFor("core"),
         relationState: rs,
-        attire: normalizeAttire(undefined),
+        attire: generateNpcAttire(seedInput),
         createdAt: nowIso,
         updatedAt: nowIso,
       },

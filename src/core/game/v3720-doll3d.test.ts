@@ -98,6 +98,17 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(src).toContain("dom.remove()");
     // 无外链资源
     expect(src).not.toMatch(/https?:\/\//);
+    // v3.96：眼罩/口球跟随头骨四元数且垂直分离不互遮，臀后肛塞/拉珠随 insertables 实时显隐
+    expect(src).toContain('analPlug.name = "insertable.analPlug"');
+    expect(src).toContain('analBeads.name = "insertable.analBeads"');
+    expect(src).toContain('maleOrganGroup.name = "body.maleOrgan"');
+    expect(src).toContain('fluidGroup.name = "fx.fluidBurst"');
+    expect(src).toContain('gagGroup.name = "restraint.gag"');
+    expect(src).toContain("boneHead.getWorldQuaternion(qHead)");
+    expect(src).toContain("data-insertables=");
+    const bfY = Number(src.match(/const bfY = isPink \? ([\d.]+)/)?.[1]);
+    const gagY = Number(src.match(/const gagY = isPink \? ([\d.]+)/)?.[1]);
+    expect(bfY - 0.026).toBeGreaterThan(gagY + 0.023);
   });
 
   it("妆阁接线：默认无衣肢体图，顶部可切「布偶」并记住；旧穿衣平面图已撤下；不碰衣装接口/存档", () => {
@@ -110,7 +121,7 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(ui).not.toContain(">平面</button>");
     expect(ui).toContain(">肢体</button>");
     expect(ui).toContain(">布偶</button>");
-    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} />");
+    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} />");
     expect(ui).toContain('{dollMode ? "拖动转身" : "衣装示意"}');
     // 旧穿衣平面 SVG 不再出现（v3.76 斯瑞确认：要的就是那张旧图不穿衣服；改由无衣素体呈现）
     expect(ui).not.toContain('<svg className="at-doll" viewBox={model.viewBox}');
@@ -126,7 +137,8 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     const css = read("src/app/globals.css");
     expect(css).toContain("v3.72.0 · 布偶");
     expect(css).toContain(".at-panel.at-wide .at-d3{width:100%;height:100%;min-height:0");
-    expect(css).toContain("background-color:#f2e8d9");
+    // 展位改版后舞台透明、沿用妆阁暖纸底；只保留独立的舞台容器
+    expect(css).toContain(".at-panel.at-wide .at-d3-stage{position:relative;flex:1 1 auto;min-height:0;width:100%;overflow:hidden;border-radius:0;background:transparent}");
     expect(css).toContain(".at-panel.at-wide .at-d3-bar{width:100%;flex:none;display:flex;flex-wrap:wrap");
     expect(css).toContain(".at-panel.at-wide .at-d3-canvas{width:100%!important;height:100%!important;display:block");
     // 减少动效偏好下不播 shimmer

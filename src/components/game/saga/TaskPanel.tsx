@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RoleCardIndex, RoleCardPortrait, roleCardToSheetData, type RoleCardData } from "./RoleCard";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 
 type Props = {
   sessionId: string | null;
@@ -39,6 +40,7 @@ type View = {
   ok: boolean; day: number; wallet: { currency: string; amount: number };
   sagaId?: string; contacts?: Record<string, ContactView>;
   offers: OfferView[]; negotiations: Record<string, NegView>; active: TaskView[]; history: TaskView[];
+  refreshLeft?: number; refreshMax?: number;
 };
 
 export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: Props) {
@@ -97,7 +99,18 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
   async function accept(o: OfferView) {
     const r = await post("accept", o.id);
     if (r?.ok && r.task) {
-      setNotice(`和${r.task.giver}谈妥了：按 ${r.task.pay} ${r.task.currency} 接下这桩${r.task.kind === "bounty" ? "悬赏" : "短工"}。`);
+      setNotice(`和${r.task.giver}谈妥了：按 ${r.task.pay} ${r.task.currency} 接下这桩${r.task.kind === "bounty" ? "悬赏" : "短工"}，已记入约定与心事。`);
+      setOpenId("");
+      notifyLedgerChanged("tasks");
+    }
+  }
+
+  async function refreshOffers() {
+    if (busy || !sessionId) return;
+    setNotice("");
+    const r = await post("refresh", "board");
+    if (r?.ok) {
+      setNotice(String(r.msg || "已刷新告示。"));
       setOpenId("");
     }
   }
@@ -112,7 +125,12 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
 
   async function complete(task: TaskView) {
     const r = await post("complete", task.id);
-    if (r?.ok) setNotice(String(r.msg || "交差了。"));
+    if (r?.ok) { setNotice(String(r.msg || "交差了。")); notifyLedgerChanged("tasks"); }
+  }
+
+  async function abandon(task: TaskView) {
+    const r = await post("abandon", task.id);
+    if (r?.ok) { setNotice(String(r.msg || "已弃单。")); notifyLedgerChanged("tasks"); }
   }
 
   // 从坊市招工短笺点进来：直接去和这桩活的对接人搭上话（只自动触发一次）
@@ -165,7 +183,17 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
           <p className="tk-kicker">任务区 · 悬赏与短工</p>
           <h3 className="tk-title">今日的活计</h3>
         </div>
-        <button type="button" className="tk-refresh" disabled={!!busy} onClick={() => void load()}>{busy === "load" ? "……" : "四处问问"}</button>
+        <button
+          type="button"
+          className="tk-refresh"
+          disabled={!!busy || (typeof view?.refreshLeft === "number" && view.refreshLeft <= 0)}
+          onClick={() => void refreshOffers()}
+          title="每轮限刷新 3 次，换一批委托与行市报酬"
+        >
+          {busy === "refresh:board"
+            ? "刷新中…"
+            : `刷新 (${view?.refreshLeft ?? 3}/${view?.refreshMax ?? 3})`}
+        </button>
       </div>
 
       {view && (
@@ -202,6 +230,9 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
                     {busy === `complete:${t.id}` ? "交差中……" : "已办完 · 交差"}
                   </button>
                 )}
+                <button type="button" className="tk-ghost" disabled={!!busy} onClick={() => void abandon(t)}>
+                  弃单跑路
+                </button>
               </article>
             ))}
           </div>

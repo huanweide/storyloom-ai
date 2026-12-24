@@ -1,37 +1,37 @@
 /**
- * 衣装标签（v3.80.0 · 跑团桌面）
+ * 衣装标签与可见性判定（v3.94.0）
  *
- * 换装不是皮肤：一件衣裳写在桌上，是可以被检定官读到的一行规则。
- * 从衣裳的名字里认标签（不新增字段、不动老档），再把标签折成检定修正：
- *   华贵 ↑ 先声夺人 ／ 端庄 ↑ 让人愿意多听 ／ 挑衅 ↑ 气势不让人
- *   暴露 ↓ 正经交涉先打折扣 ／ 羞耻 ↓ 心神难安 ／ 顺从 ↑ 支配气场更足
- * 全部是确定性纯函数，可单测；检定官与桌面读的是同一份结论。
+ * 原则：
+ *   - 严实穿在外袍/上衫/下裳底下的里衣与亵裤，外人看不见——只进「贴身自知」，绝不贴成「暴露 / 羞耻」；
+ *   - 不再在 UI 上硬凑「暴露 -4 / 羞耻 -3」伪数值修正；
+ *     只如实列出「外人一眼看到的」和「贴身仅自知的」，让 LLM 按人物身份和处境自然推演。
  */
 
 export type AttireTag = "端庄" | "暴露" | "羞耻" | "顺从" | "挑衅" | "华贵";
 
 export const ATTIRE_TAGS: AttireTag[] = ["端庄", "暴露", "羞耻", "顺从", "挑衅", "华贵"];
 
-/** 每个标签在桌面上的一句人话 */
 export const ATTIRE_TAG_NOTE: Record<AttireTag, string> = {
-  端庄: "衣装端正，她愿意听你把话说完",
-  暴露: "衣料遮不住什么，正经话先打了折扣",
-  羞耻: "贴身单薄，她心里发窘、定不下神",
-  顺从: "衣着带着驯顺的意味，气势上先低了一头",
-  挑衅: "一身不肯示弱的打扮，叫人不敢轻慢",
-  华贵: "衣料华贵，站在人前先声夺人",
+  端庄: "衣装端正得体",
+  暴露: "衣料透薄或遮挡不足",
+  羞耻: "贴身单薄或具拘束意味",
+  顺从: "带有拘束或牵引痕迹",
+  挑衅: "利落凌厉，不肯示弱",
+  华贵: "衣料考究华美",
 };
 
 const RULES: Array<{ tag: AttireTag; words: string[] }> = [
   { tag: "端庄", words: ["袍", "氅", "披风", "斗篷", "长衫", "直裰", "官服", "礼服", "褙子", "披帛", "中衣", "儒衫"] },
-  { tag: "华贵", words: ["锦", "绣", "缎", "绸", "貂", "狐裘", "华服", "凤冠", "玉带", "璎珞", "金丝", "鎏金", "珠翠", "披罗"] },
-  { tag: "暴露", words: ["轻纱", "薄纱", "纱衣", "纱裙", "黑纱", "白纱", "露", "抹胸", "肚兜", "低胸", "短裙", "短裤", "开衩", "透视", "裸"] },
-  { tag: "羞耻", words: ["亵衣", "亵裤", "内衣", "内裤", "丁字", "肚兜", "贴身", "囚衣"] },
+  { tag: "华贵", words: ["锦", "绣", "缎", "绸", "貂", "狐裘", "华服", "凤冠", "玉带", "璎珞", "金丝", "鎏金", "珠翠", "披罗", "帝袍", "云履", "墨玉冠"] },
+  { tag: "暴露", words: ["轻纱", "薄纱", "纱衣", "纱裙", "黑纱", "白纱", "透视", "抹胸", "肚兜", "低胸", "短裙", "短裤", "开衩", "裸"] },
+  { tag: "羞耻", words: ["亵衣", "亵裤", "内衣", "内裤", "丁字", "肚兜", "囚衣"] },
   { tag: "顺从", words: ["绳", "链", "镣", "铐", "项圈", "颈环", "缚", "束缚", "拘束", "牵绳"] },
-  { tag: "挑衅", words: ["劲装", "短打", "皮衣", "皮甲", "战裙", "红衣", "红裙", "艳", "紧身"] },
+  { tag: "挑衅", words: ["劲装", "短打", "皮衣", "皮甲", "战裙", "红衣", "红裙", "艳", "紧身", "魔袍"] },
 ];
 
-/** 一件衣裳叫什么 → 它读起来像什么标签（不认识的名字返回空数组，不乱贴） */
+const INNER_SLOTS = new Set(["intimate", "underwear", "里衣", "内裤"]);
+const SHEER_RE = /轻纱|薄纱|透明|透视|纱氅|黑纱|白纱/;
+
 export function tagsOfGarment(name: string | null | undefined): AttireTag[] {
   const n = String(name || "").trim();
   if (!n) return [];
@@ -43,53 +43,116 @@ export function tagsOfGarment(name: string | null | undefined): AttireTag[] {
 }
 
 type WornLike = { name?: unknown; state?: unknown };
-type AttireLike = { worn?: Record<string, WornLike | undefined>; off?: Record<string, unknown> } | null | undefined;
+type AttireLike = {
+  worn?: Record<string, WornLike | undefined>;
+  off?: Record<string, unknown>;
+  restraints?: unknown[];
+  insertables?: Array<{ name?: unknown; where?: unknown }>;
+  marks?: Array<{ label?: unknown }>;
+} | null | undefined;
 
 export interface AttireGarment {
   slot: string;
   name: string;
+  state: string;
   tags: AttireTag[];
 }
 
-/** 从 AttireState / {worn} 里读出「此刻穿在身上」的每件衣裳与标签（脱下的不计） */
-export function attireTagsOf(attire: AttireLike): { tags: AttireTag[]; garments: AttireGarment[] } {
+export interface AttireVisibilityReport {
+  /** 外人一眼看得见的穿戴 */
+  visible: AttireGarment[];
+  /** 藏在完整外层下面、仅当事人自知的贴身衣物 */
+  hidden: AttireGarment[];
+  /** 外显的缺失/半褪/透薄说明 */
+  visibleNotices: string[];
+  /** 仅自知的体内物 */
+  secretItems: string[];
+  /** 外显束缚与痕迹 */
+  visibleMarks: string[];
+}
+
+/** 分清「外人一眼看到的」和「贴身仅自知的」 */
+export function classifyAttireVisibility(attire: AttireLike): AttireVisibilityReport {
   const worn = attire && typeof attire === "object" && attire.worn && typeof attire.worn === "object" ? attire.worn : {};
-  const garments: AttireGarment[] = [];
-  const all = new Set<AttireTag>();
+  const visible: AttireGarment[] = [];
+  const hidden: AttireGarment[] = [];
+  const visibleNotices: string[] = [];
+  const outer = worn.outer || worn["外袍"];
+  const top = worn.top || worn["上衫"];
+  const bottom = worn.bottom || worn["下裳"];
+  const outerName = String(outer?.name || "").trim();
+  const outerClosed = Boolean(outerName && String(outer?.state || "worn") === "worn" && !SHEER_RE.test(outerName));
+  const topClosed = Boolean(top?.name && String(top?.state || "worn") === "worn" && !SHEER_RE.test(String(top.name)));
+  const bottomClosed = Boolean(bottom?.name && String(bottom?.state || "worn") === "worn" && !SHEER_RE.test(String(bottom.name)));
+
+  const upperCovered = outerClosed || topClosed;
+  const lowerCovered = outerClosed || bottomClosed;
+
   for (const [slot, item] of Object.entries(worn)) {
     if (!item || typeof item !== "object") continue;
     const name = String(item.name || "").trim();
     const state = String(item.state || "worn");
     if (!name || state === "off") continue;
     const tags = tagsOfGarment(name);
-    tags.forEach((t) => all.add(t));
-    garments.push({ slot, name, tags });
+    const entry: AttireGarment = { slot, name, state, tags };
+    if (slot === "intimate" || slot === "里衣") {
+      if (upperCovered) hidden.push(entry);
+      else visible.push(entry);
+    } else if (slot === "underwear" || slot === "内裤") {
+      if (lowerCovered) hidden.push(entry);
+      else visible.push(entry);
+    } else {
+      visible.push(entry);
+      if (SHEER_RE.test(name)) visibleNotices.push(`${name}较薄，隐约可见内层`);
+      if (state === "loose" || state === "half") visibleNotices.push(`${name}${state === "half" ? "半褪" : "松开"}`);
+    }
   }
-  return { tags: ATTIRE_TAGS.filter((t) => all.has(t)), garments };
+
+  if (!outerName && !top?.name) visibleNotices.push("上身未穿外衣");
+  if (!outerName && !bottom?.name) visibleNotices.push("下身未穿下裳");
+
+  const secretItems = Array.isArray(attire?.insertables)
+    ? attire.insertables.map((x) => String(x?.name || "").trim()).filter(Boolean)
+    : [];
+  const visibleMarks: string[] = [];
+  if (Array.isArray(attire?.restraints)) {
+    for (const r of attire.restraints) {
+      if (r) visibleMarks.push(String(r));
+    }
+  }
+  if (Array.isArray(attire?.marks)) {
+    for (const m of attire.marks) {
+      const lb = String(m?.label || "").trim();
+      if (lb) visibleMarks.push(lb);
+    }
+  }
+
+  return { visible, hidden, visibleNotices, secretItems, visibleMarks };
 }
 
-/** 标签折成检定修正：每条修正都写明理由与数值；合计收在 ±10 内 */
-export function attireAdjustments(tags: AttireTag[]): Array<{ reason: string; value: number }> {
-  const five: Partial<Record<AttireTag, { reason: string; value: number }>> = {
-    华贵: { reason: "衣装华贵，先声夺人", value: 6 },
-    端庄: { reason: "衣装端庄，她愿意多听两句", value: 4 },
-    挑衅: { reason: "衣装挑衅，气势上不肯示弱", value: 4 },
-    顺从: { reason: "衣装驯顺，气势上先低了一头", value: 3 },
-    暴露: { reason: "衣着太露，正经交涉先打了折扣", value: -4 },
-    羞耻: { reason: "衣料单薄，她心神难安", value: -3 },
+/** 从 AttireState / {worn} 里读出此刻外显衣裳标签（严实遮挡下的里衣/亵裤不计入外显标签） */
+export function attireTagsOf(attire: AttireLike): { tags: AttireTag[]; garments: AttireGarment[] } {
+  const vis = classifyAttireVisibility(attire);
+  const all = new Set<AttireTag>();
+  for (const g of vis.visible) {
+    if (INNER_SLOTS.has(g.slot)) {
+      g.tags.forEach((t) => all.add(t));
+    } else {
+      g.tags.forEach((t) => all.add(t));
+    }
+  }
+  return {
+    tags: ATTIRE_TAGS.filter((t) => all.has(t)),
+    garments: vis.visible,
   };
-  const set = new Set(tags);
-  const out: Array<{ reason: string; value: number }> = [];
-  for (const t of ATTIRE_TAGS) {
-    if (!set.has(t)) continue;
-    const hit = five[t];
-    if (hit) out.push({ reason: hit.reason, value: hit.value });
-  }
-  return out;
 }
 
-/** 合计修正（±10 封顶）。没有标签、或正负相抵为 0 时返回 0。 */
-export function attireCheckModifier(tags: AttireTag[]): number {
-  const sum = attireAdjustments(tags).reduce((s, a) => s + a.value, 0);
-  return Math.max(-10, Math.min(10, sum));
+/** 兼容旧调用签名：已取消虚假交涉扣分，统一返回空修正（由 LLM 依据可见事实自然推演） */
+export function attireAdjustments(_tags: AttireTag[]): Array<{ reason: string; value: number }> {
+  return [];
+}
+
+/** 兼容旧调用签名：恒返回 0，绝不再硬扣「暴露 -4 / 羞耻 -3」 */
+export function attireCheckModifier(_tags: AttireTag[]): number {
+  return 0;
 }

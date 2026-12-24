@@ -46,7 +46,7 @@ export {
 /** 自动主线的固定 id：一本游戏本最多一条自动主线，玩家可另建 */
 export const AUTO_MAIN_ID = "sl_auto_main";
 
-export function ensureAutoMain(storylines: SagaStoryline[], round: number): {
+export function ensureAutoMain(storylines: SagaStoryline[], round: number, defaultTitle = "修仙之路"): {
   storylines: SagaStoryline[];
   created: boolean;
 } {
@@ -56,8 +56,9 @@ export function ensureAutoMain(storylines: SagaStoryline[], round: number): {
     id: AUTO_MAIN_ID,
     type: "main",
     parentId: null,
-    title: "眼前这条路",
-    description: "从你踏进这个世界开始，走过的事自会长成一条线。",
+    title: defaultTitle.trim().slice(0, 40) || "修仙之路",
+    description: "从踏入此界开始，走过的因果与抉择自会生长成线（可随时改名）。",
+    arcStage: "seed",
     status: "active",
     order: -1,
     // 主线三要素，结局不预填
@@ -69,6 +70,58 @@ export function ensureAutoMain(storylines: SagaStoryline[], round: number): {
     origin: "auto",
   };
   return { storylines: [main, ...list], created: true };
+}
+
+/** 修改某条故事线的名称（用户可随时把「眼前这条路」等改成「神秘黑玉 / 大帝遗韵 / 修仙之路」） */
+export function renameLine(
+  storylines: SagaStoryline[],
+  lineId: string,
+  newTitle: string,
+  round: number,
+): { storylines: SagaStoryline[]; changed: boolean } {
+  const title = (newTitle || "").trim().slice(0, 60);
+  if (!lineId || !title) return { storylines, changed: false };
+  let changed = false;
+  const next = (storylines || []).map((s) => {
+    if (s.id !== lineId || s.title === title) return s;
+    changed = true;
+    return { ...s, title, updatedRound: Math.max(s.updatedRound, round) };
+  });
+  return { storylines: next, changed };
+}
+
+/** 局部更新故事线的高阶导演元数据（目标结局 / 触发时机 / 前置闭环线 / 钩子 / 多线融合） */
+export function updateLineMeta(
+  storylines: SagaStoryline[],
+  lineId: string,
+  patch: {
+    hook?: string;
+    description?: string;
+    targetEnding?: string;
+    triggerHint?: string;
+    prerequisiteLineId?: string;
+    convergence?: boolean;
+  },
+  round: number,
+): { storylines: SagaStoryline[]; changed: boolean } {
+  let changed = false;
+  const next = (storylines || []).map((s) => {
+    if (s.id !== lineId) return s;
+    changed = true;
+    return {
+      ...s,
+      ...(patch.hook !== undefined ? { hook: String(patch.hook).trim().slice(0, 240) } : {}),
+      ...(patch.description !== undefined ? { description: String(patch.description).trim().slice(0, 500) } : {}),
+      ...(patch.targetEnding !== undefined ? { targetEnding: String(patch.targetEnding).trim().slice(0, 200) } : {}),
+      ...(patch.triggerHint !== undefined ? { triggerHint: String(patch.triggerHint).trim().slice(0, 200) } : {}),
+      ...(patch.prerequisiteLineId !== undefined
+        ? { prerequisiteLineId: patch.prerequisiteLineId && patch.prerequisiteLineId !== lineId ? String(patch.prerequisiteLineId).trim().slice(0, 80) : undefined }
+        : {}),
+      ...(typeof patch.convergence === "boolean" ? { convergence: patch.convergence } : {}),
+      updatedRound: Math.max(s.updatedRound, round),
+    };
+  });
+  return { storylines: next, changed };
 }
 
 /** 当前该往哪条线挂事件：活跃主线 > 任意主线 > 建自动主线 */
@@ -438,7 +491,7 @@ export function mergeLineDetail(
  */
 export function noteNpcChapter(
   storylines: SagaStoryline[],
-  input: { name: string; title: string; text: string; round: number },
+  input: { name: string; title: string; text: string; round: number; isCore?: boolean },
   round: number,
 ): { storylines: SagaStoryline[]; added: boolean } {
   const name = (input.name || "").trim().slice(0, 20);
@@ -446,7 +499,10 @@ export function noteNpcChapter(
   if (!name || !text) return { storylines, added: false };
   const ensured = ensureAutoMain(storylines, round).storylines;
   const id = `sl_npc_${name}`;
-  const existing = ensured.find((s) => s.id === id);
+  // 同人归一：若已有同名明线/暗线（如「墨渊」），直接并入该线，不再裂出「墨渊那条路」
+  const existing = ensured.find(
+    (s) => s.id === id || s.title === name || s.title === `${name}那条路`,
+  );
   const title = (input.title || "").trim().slice(0, 60) || `第${round}轮`;
 
   if (existing) {
@@ -467,18 +523,25 @@ export function noteNpcChapter(
     };
     return {
       storylines: ensured.map((s) =>
-        s.id === id ? { ...s, events: [...s.events, ev], updatedRound: round } : s,
+        s.id === existing.id ? { ...s, events: [...s.events, ev], updatedRound: round } : s,
       ),
       added: true,
     };
+  }
+
+  // 准入闸门：显式标记为非核心/路人时，绝不再自动新建「XX那条路」暗线！
+  if (input.isCore === false) {
+    return { storylines: ensured, added: false };
   }
 
   const line: SagaStoryline = {
     id,
     type: "side",
     parentId: AUTO_MAIN_ID,
-    title: `${name}那条路`,
-    description: "他自己在过的那条线——主角未必知道。",
+    title: `${name} · 暗涌`,
+    description: "核心角色自己在推进的暗线——主角未必知情（可随时改名）。",
+    hook: title,
+    arcStage: "seed",
     status: "active",
     order: ensured.length,
     sevenElements: {},
@@ -499,6 +562,7 @@ export function noteNpcChapter(
     updatedRound: round,
     visibility: "hidden",
     origin: "npc",
+    cast: [name],
   };
   return { storylines: [...ensured, line], added: true };
 }

@@ -38,6 +38,17 @@ describe("v3.88.0 · 沙盒 RPG 城镇、开源实拍背景、全员真卡与时
     expect(step3.nextJourney).toBeNull();
   });
 
+  it("剑斋独立掌柜陆青砚入驻城镇，绝不把主线男主墨渊/顾砚当店铺掌柜", () => {
+    const res = ensureAllTownNpcs({});
+    expect(res.createdNames).toContain("陆青砚");
+    expect(res.createdNames).toContain("沈老三");
+    expect(res.createdNames).toContain("周伯");
+    expect(res.createdNames).not.toContain("墨渊");
+    expect(res.createdNames).not.toContain("顾砚");
+    expect(res.sheets["陆青砚"]?.townVenue).toBe("shop");
+    expect(res.sheets["周伯"]?.townVenue).toBe("shop");
+  });
+
   it("正与神君同场时进暗牢自调教：要求先离场衔接且默认封装推演", () => {
     const v = checkVenueCoherence({
       venue: "dungeon",

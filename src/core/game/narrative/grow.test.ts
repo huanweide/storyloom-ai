@@ -133,13 +133,19 @@ describe("自己长线：暗线", () => {
 });
 
 describe("要素渐进：慢慢长，不写结局", () => {
-  it("线有两件真事 → 补空白要素，ending 永远空", () => {
+  it("线有两件真事 → 不自动硬塞假七要素（避免假 100% 进度），满 3 件才升为展开", () => {
     const lines = ledgerWith([ev(1, "沈砚欠下一笔债"), ev(2, "债主找上门")]);
     const r = growLines(lines, { round: 2, style: "core", milestones: [], names: [], playerName: "" });
     const line = r.storylines.find((s) => s.title === "旧事")!;
-    expect(line.sevenElements.desire).toBeTruthy();
-    expect(line.sevenElements.ending).toBe("");
-    expect(r.enriched).toContain(line.id);
+    expect(line.sevenElements.desire || "").toBe("");
+    expect(line.sevenElements.ending || "").toBe("");
+    expect(r.enriched).not.toContain(line.id);
+
+    const lines3 = ledgerWith([ev(1, "甲"), ev(2, "乙"), ev(3, "丙")]);
+    const r3 = growLines(lines3, { round: 3, style: "core", milestones: [], names: [], playerName: "" });
+    const line3 = r3.storylines.find((s) => s.title === "旧事")!;
+    expect(line3.arcStage).toBe("rising");
+    expect(r3.enriched).toContain(line3.id);
   });
 
   it("只有一件事的线不急着补（一根线头还不是故事）", () => {

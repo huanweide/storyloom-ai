@@ -17,6 +17,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BODY_PARTS, type AttackMethod } from "@/core/game/body-attack";
 import type { AttireWound } from "@/core/game/attire";
+import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
+import { applyAnimeLook } from "./doll-anime-look";
+import { createExpressionDriver } from "./doll-expressions";
 
 type PartId = "leftArm" | "leftHand" | "rightArm" | "rightHand" | "leftLeg" | "leftFoot" | "rightLeg" | "rightFoot";
 type Obj3D = import("three").Object3D;
@@ -174,16 +177,22 @@ export function LimbFigure({
         scene.add(ring);
 
         const loader = new GLTFLoader();
-        const [gltf, nudeTexRaw] = await Promise.all([
-          gender === "female"
-            ? loader.loadAsync("/dolls/doll-female-opt.glb").catch(() => loader.loadAsync("/dolls/doll-female.glb"))
-            : loader.loadAsync(`/dolls/doll-${gender}.glb`),
-          new THREE.TextureLoader()
-            .loadAsync(gender === "female" ? "/dolls/doll-female-nude-v2.png" : "/dolls/doll-male-nude.png")
-            .catch(() => gender === "female"
-              ? new THREE.TextureLoader().loadAsync("/dolls/doll-female-nude.png").catch(() => null)
-              : null),
-        ]);
+        const texLoader = new THREE.TextureLoader();
+        let femVer: FemaleDollVer = "v1";
+        let animeLook: { dispose: () => void } | null = null;
+        let gltf: import("three/examples/jsm/loaders/GLTFLoader.js").GLTF;
+        let nudeTexRaw: import("three").Texture | null;
+        if (gender === "female") {
+          const loaded = await loadFemaleDoll(loader, texLoader, femaleDollOrder(readFemaleDollPref()));
+          gltf = loaded.gltf;
+          nudeTexRaw = loaded.nudeTex;
+          femVer = loaded.ver;
+        } else {
+          [gltf, nudeTexRaw] = await Promise.all([
+            loader.loadAsync(`/dolls/doll-${gender}.glb`),
+            texLoader.loadAsync("/dolls/doll-male-nude.png").catch(() => null),
+          ]);
+        }
         if (disposed) return;
         const nudeTex = nudeTexRaw;
         if (nudeTex) {
@@ -195,6 +204,11 @@ export function LimbFigure({
         const root = gltf.scene;
         root.rotation.y = sideRef.current === "back" ? Math.PI : 0;
         scene.add(root);
+
+        if (gender === "female" && femVer === "v3") {
+          animeLook = applyAnimeLook(root, THREE, { bodyToon: true });
+        }
+        const exprDriver = gender === "female" ? createExpressionDriver(root) : null;
 
         if (gender === "female") {
           for (const nm of ["Puffer", "Cardigan", "Skirt", "Choker"]) {
@@ -302,14 +316,21 @@ export function LimbFigure({
           poseRot("J_Bip_C_Head", Z_AXIS, -1.1 * sway);
           poseRot("J_Bip_L_Shoulder", Z_AXIS, -4);
           poseRot("J_Bip_R_Shoulder", Z_AXIS, 4);
-          poseRot("J_Bip_L_UpperArm", Z_AXIS, -72 - 1.1 * breathe);
-          poseRot("J_Bip_R_UpperArm", Z_AXIS, 72 + 1.1 * breathe);
-          poseRot("J_Bip_L_LowerArm", Y_AXIS, -12);
-          poseRot("J_Bip_R_LowerArm", Y_AXIS, 12);
+          const armZ = femVer === "v3" ? 76 : 72;
+          const elbowY = femVer === "v3" ? 18 : 12;
+          const legZ = femVer === "v3" ? 1.4 : 2.4;
+          poseRot("J_Bip_L_UpperArm", Z_AXIS, -armZ - 1.1 * breathe);
+          poseRot("J_Bip_R_UpperArm", Z_AXIS, armZ + 1.1 * breathe);
+          if (femVer === "v3") {
+            poseRot("J_Bip_L_UpperArm", X_AXIS, -5);
+            poseRot("J_Bip_R_UpperArm", X_AXIS, -5);
+          }
+          poseRot("J_Bip_L_LowerArm", Y_AXIS, -elbowY);
+          poseRot("J_Bip_R_LowerArm", Y_AXIS, elbowY);
           poseRot("J_Bip_L_Hand", Z_AXIS, 4);
           poseRot("J_Bip_R_Hand", Z_AXIS, -4);
-          poseRot("J_Bip_L_UpperLeg", Z_AXIS, 2.4);
-          poseRot("J_Bip_R_UpperLeg", Z_AXIS, -2.4);
+          poseRot("J_Bip_L_UpperLeg", Z_AXIS, legZ);
+          poseRot("J_Bip_R_UpperLeg", Z_AXIS, -legZ);
           poseRot("J_Bip_L_UpperLeg", X_AXIS, -3);
           poseRot("J_Bip_R_UpperLeg", X_AXIS, -3);
           poseRot("J_Bip_L_LowerLeg", X_AXIS, 5);
@@ -529,7 +550,10 @@ export function LimbFigure({
           last = now;
           elapsed += dt;
           if (mixer) mixer.update(dt);
-          if (gender === "female") applyFemalePose(elapsed);
+          if (gender === "female") {
+            applyFemalePose(elapsed);
+            exprDriver?.update(dt, elapsed, "calm");
+          }
           applyWoundBones();
           const target = (sideRef.current === "back" ? Math.PI : 0) + dragYaw;
           yawNow += (target - yawNow) * Math.min(1, dt * 7);
@@ -566,6 +590,7 @@ export function LimbFigure({
             for (const mat of mats) mat.dispose?.();
           });
           nudeTex?.dispose();
+          animeLook?.dispose();
           renderer.dispose();
           dom.remove();
         };

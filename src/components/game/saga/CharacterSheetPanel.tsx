@@ -129,6 +129,7 @@ interface SheetItem {
 
 interface Props {
   sagaId: string;
+  sessionId?: string | null;
   open: boolean;
   initialName: string | null;
   isPlayerView: boolean;
@@ -150,11 +151,15 @@ interface Props {
    * 用它先展示这个人的卡，**绝不回退到别人的卡**；已入库的档案永远优先。保存后走原有 PATCH 入库。
    */
   fallbackSheet?: Record<string, unknown> | null;
+  /** v3.92.0：从右栏「记录」跳进来时直接切到指定页签（如 exp=记忆） */
+  focusTab?: "attr" | "skill" | "bag" | "social" | "life" | "exp" | null;
+  /** 每次跳转递增的序号：同一个人再点一次也能重新触发 */
+  focusNonce?: number;
 }
 
 export function CharacterSheetPanel({
-  sagaId, open, initialName, isPlayerView, items, onClose, onUseItem,
-  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet,
+  sagaId, sessionId, open, initialName, isPlayerView, items, onClose, onUseItem,
+  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce,
 }: Props) {
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
@@ -207,7 +212,7 @@ export function CharacterSheetPanel({
     void (async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`);
+        const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "读取角色卡失败");
         const fetched = (data.sheets || {}) as Record<string, CharacterSheet>;
@@ -245,7 +250,7 @@ export function CharacterSheetPanel({
         setLoading(false);
       }
     })();
-  }, [open, initialName, sagaId, fallbackSheet]);
+  }, [open, initialName, sagaId, sessionId, fallbackSheet]);
 
   useEffect(() => {
     if (!open) {
@@ -791,7 +796,7 @@ export function CharacterSheetPanel({
   const roster = Object.keys(sheets).filter((n) => {
     if (n === playAsName || sheets[n]?.isPlayer) return true;
     if (playerBg && String(sheets[n]?.background || "").slice(0, 80) === playerBg) return false;
-    return looksLikePersonName(n);
+    return looksLikePersonName(n) && /[\u4e00-\u9fa5A-Za-z]/.test(n) && !/^(角色|位姑娘)$/.test(n);
   });
   /**
    * 筛 + 分（纯派生，不进 state）：
@@ -830,7 +835,7 @@ export function CharacterSheetPanel({
        原来遮罩是 bg-black/45，面板本体是 --nv-surface-1（半透明语义色）——
        纸本下两层叠起来就是"整页压暗 + 底下的正文透上来"，正文与面板文字糊成一片。
        遮罩改用全站同一个 --nv-veil（纸本是暖纱），面板换成实底纸色。 */
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--nv-veil)] p-3" onClick={onClose}>
+    <div className="fixed inset-0 z-[1950] flex items-center justify-center bg-[var(--nv-veil)] p-3" onClick={onClose}>
       <div
         className="nv-sheet flex h-[88vh] max-h-[880px] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-abyss)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
@@ -1306,6 +1311,8 @@ export function CharacterSheetPanel({
                 onPickPerson={(n) => { if (sheets[n]) { setName(n); setEditing(false); } }}
                 onToggleLive={toggleLive}
                 liveSaving={liveSaving}
+                focusTab={focusTab}
+                focusNonce={focusNonce}
               />
             )}
           </main>

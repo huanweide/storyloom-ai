@@ -34,17 +34,21 @@ describe("妆阁「肢体」界面：3D 男/女玩偶", () => {
     }
   });
 
-  it("LimbFigure：Three.js 加载男/女玩偶（裸体），不再渲染六张平面小人，也不调用任何接口", () => {
+  it("LimbFigure：Three.js 加载男/女玩偶（裸体），女偶走 doll-assets 回退链，不再渲染六张平面小人，也不调用任何接口", () => {
     const src = read("src/components/game/saga/LimbFigure.tsx");
+    const assets = read("src/components/game/saga/doll-assets.ts");
     expect(src).toContain('"use client"');
     expect(src).toContain("export function LimbFigure");
     expect(src).toContain("import(");
     expect(src).toContain('import("three/examples/jsm/loaders/GLTFLoader.js")');
     expect(src).toContain("loader.loadAsync(`/dolls/doll-${gender}.glb`)");
-    expect(src).toContain("/dolls/doll-female-nude.png");
-    expect(src).toContain("/dolls/doll-female-nude-v2.png");
-    expect(src).toContain("/dolls/doll-female-opt.glb");
-    expect(src).toContain("/dolls/doll-female.glb");
+    expect(src).toContain("loadFemaleDoll(loader, texLoader, femaleDollOrder(readFemaleDollPref()))");
+    expect(assets).toContain("/dolls/doll-female-nude.png");
+    expect(assets).toContain("/dolls/doll-female-nude-v2.png");
+    expect(assets).toContain("/dolls/doll-female-nude-v3.png");
+    expect(assets).toContain("/dolls/doll-female-opt.glb");
+    expect(assets).toContain("/dolls/doll-female-v3.glb");
+    expect(assets).toContain("/dolls/doll-female.glb");
     expect(src).toContain("/dolls/doll-male-nude.png");
     expect(src).toContain('String(mat.name || "").includes("Superhero_Male")');
     expect(src).toContain('["Puffer", "Cardigan", "Skirt", "Choker"]');
@@ -67,17 +71,17 @@ describe("妆阁「肢体」界面：3D 男/女玩偶", () => {
     expect(ui).toContain("可互动 · 点手脚、胳膊或腿这里就能砍下 / 废掉 / 折断 / 贯穿");
     expect(ui).toContain("at-limb-figure");
     expect(ui).not.toContain(">平面</button>");
-    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} />");
+    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire}");
     expect(ui).toContain('const [dollMode, setDollMode] = useState(false)');
     expect(ui).toContain('localStorage.getItem("storyloom_attire_doll3d") === "1"');
   });
 
-  it("样式：3D 舞台有暖色纸感底、圆角边框与瓷台；加载中、伤口小标、移动端尺寸都有；保留 reduced-motion", () => {
+  it("样式：3D 舞台透明融入妆阁宣纸底（无违和框）；加载中、伤口小标、移动端尺寸都有；保留 reduced-motion", () => {
     const css = read("src/app/globals.css");
     expect(css).toContain(".at-limbs .atl-frame{position:relative;flex:none;max-width:100%}");
     expect(css).toContain(".at-limbs .atl-atk{flex:none;align-self:stretch;");
     expect(css).toContain(".atl-frame3d");
-    expect(css).toContain("radial-gradient(105% 70% at 50% 22%");
+    expect(css).toContain("background: transparent;");
     expect(css).toContain(".atl3d-mount");
     expect(css).toContain(".atl3d-canvas");
     expect(css).toContain(".atl3d-loading");

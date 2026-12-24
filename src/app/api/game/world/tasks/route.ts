@@ -18,6 +18,8 @@ import { applyMoneyChanges, normalizeEconomy, type EconomyState } from "@/core/g
 import { appendEvent } from "@/core/game/world-memory";
 import { normalizeMarketState, wageIndex } from "@/core/game/market-ledger";
 import { avatarFileHash } from "@/core/game/avatar";
+import { normalizeTradeContracts } from "@/core/game/world-status";
+import { markTaskContractBroken, recordTradeBreach } from "@/core/game/promise-sync";
 import { existsSync } from "fs";
 import path from "path";
 import {
@@ -60,9 +62,20 @@ function buildContacts(offers: TaskOffer[], state: TaskState, sagaId: string): R
  * 真正的角色卡等正文里这个人出现后，由叙事角色建档流程按同一份正文写出来。
  */
 
+const MAX_TASK_REFRESH = 3;
+
+function readRefreshMeta(ext: ExtRec, round: number): { count: number; seed: number; left: number } {
+  const m = (ext.taskRefresh && typeof ext.taskRefresh === "object" ? ext.taskRefresh : {}) as Record<string, unknown>;
+  const sameDay = Number(m.round) === round;
+  const count = sameDay ? Math.max(0, Math.round(Number(m.count) || 0)) : 0;
+  const seed = Math.max(0, Math.round(Number(m.seed) || 0));
+  return { count, seed, left: Math.max(0, MAX_TASK_REFRESH - count) };
+}
+
 function buildView(ext: ExtRec, state: TaskState, offers: TaskOffer[], round: number, sagaId: string = "") {
   const econ = normalizeEconomy(ext.economy, "");
   const n = normalizeTaskState(state);
+  const meta = readRefreshMeta(ext, round);
   const wallet = { currency: econ.wallet.currency || "灵石", amount: econ.wallet.amount };
   const viewOffers = offers.map((o) => {
     const nego = n.negotiations[o.id];
@@ -102,6 +115,8 @@ function buildView(ext: ExtRec, state: TaskState, offers: TaskOffer[], round: nu
     negotiations,
     active: n.active,
     history: n.history.slice(-12),
+    refreshLeft: meta.left,
+    refreshMax: MAX_TASK_REFRESH,
   };
 }
 
@@ -120,10 +135,12 @@ export async function GET(req: Request) {
     });
     if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
     const ext = parseExtensions(session.extensions) as ExtRec;
+    const round = session.currentRound || 0;
+    const meta = readRefreshMeta(ext, round);
     const state = normalizeTaskState(ext.tasks);
     const w = wageIndex(normalizeMarketState(ext.market));
-    const offers = buildTaskOffers(w);
-    return NextResponse.json(buildView(ext, state, offers, session.currentRound || 0, session.sagaId || ""));
+    const offers = buildTaskOffers(w, meta.seed);
+    return NextResponse.json(buildView(ext, state, offers, round, session.sagaId || ""));
   } catch (e: any) {
     console.error("[tasks GET] error:", e?.message || e);
     return NextResponse.json({ ok: false, error: e?.message || "任务区没开张" }, { status: 500 });
@@ -142,10 +159,10 @@ export async function POST(req: Request) {
     const action = String(body?.action || "").trim();
     const taskId = String(body?.taskId || "").trim();
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
-    if (!["approach", "talk", "accept", "start", "complete"].includes(action)) {
+    if (!["approach", "talk", "accept", "start", "complete", "abandon", "refresh"].includes(action)) {
       return NextResponse.json({ ok: false, error: "不认识的动作" }, { status: 400 });
     }
-    if (!taskId) return NextResponse.json({ ok: false, error: "缺少 taskId" }, { status: 400 });
+    if (action !== "refresh" && !taskId) return NextResponse.json({ ok: false, error: "缺少 taskId" }, { status: 400 });
     const session = await prisma.gameSession.findUnique({
       where: { id: sessionId },
       select: {
@@ -161,10 +178,29 @@ export async function POST(req: Request) {
     let state = normalizeTaskState(ext.tasks);
     const econ = normalizeEconomy(ext.economy, "") as EconomyState;
     const currency = econ.wallet.currency || "灵石";
-    const offers = buildTaskOffers(wageIndex(normalizeMarketState(ext.market)));
+    const meta = readRefreshMeta(ext, round);
+    const offers = buildTaskOffers(wageIndex(normalizeMarketState(ext.market)), meta.seed);
     const sagaId = session.sagaId || "";
     const offer = offerOf(offers, taskId);
-    const viewNow = (nextState: TaskState, nextExt: ExtRec = ext) => buildView(nextExt, nextState, offers, round, sagaId);
+    const viewNow = (nextState: TaskState, nextExt: ExtRec = ext) => {
+      const m = readRefreshMeta(nextExt, round);
+      const list = buildTaskOffers(wageIndex(normalizeMarketState(nextExt.market)), m.seed);
+      return buildView(nextExt, nextState, list, round, sagaId);
+    };
+
+    if (action === "refresh") {
+      if (meta.left <= 0) {
+        return NextResponse.json({ ok: false, error: `本轮刷新次数已用完（${MAX_TASK_REFRESH}/${MAX_TASK_REFRESH}）。` }, { status: 409 });
+      }
+      const nextMeta = { round, count: meta.count + 1, seed: meta.seed + 1 };
+      const nextExt = { ...ext, taskRefresh: nextMeta };
+      await saveTasks(sessionId, session.extensions, { taskRefresh: nextMeta });
+      return NextResponse.json({
+        ok: true,
+        msg: `已换上一批新告示（本轮剩余 ${MAX_TASK_REFRESH - nextMeta.count}/${MAX_TASK_REFRESH} 次）。`,
+        view: viewNow(state, nextExt),
+      });
+    }
 
     if (action === "approach") {
       if (!offer) return NextResponse.json({ ok: false, error: "任务区没有这桩事。" }, { status: 404 });
@@ -205,14 +241,31 @@ export async function POST(req: Request) {
 
     if (action === "accept") {
       if (!offer) return NextResponse.json({ ok: false, error: "任务区没有这桩事。" }, { status: 404 });
+      if (state.active.length >= 1) {
+        return NextResponse.json({ ok: false, error: `手上已有未了之托「${state.active[0].title}」，须先交付或弃单。` }, { status: 409 });
+      }
       const res = acceptNegotiation(state, offer, { currency, round });
       if (!res.ok) return NextResponse.json({ ok: false, error: res.error }, { status: 409 });
       const ev = appendEvent((ext.npcEvents || []) as any, {
         line: `${me}与${res.task.giver}谈妥${taskKindLabel(res.task.kind)}「${res.task.title}」的酬劳 ${res.task.pay} ${currency}，接下了这桩事。`,
         kind: "promise", who: [me, res.task.giver], knownBy: [me, res.task.giver], round, weight: "notable", seed: 37,
       } as any);
-      await saveTasks(sessionId, session.extensions, { tasks: res.state, npcEvents: ev });
-      return NextResponse.json({ ok: true, task: res.task, view: viewNow(res.state) });
+      const prevCons = normalizeTradeContracts(ext.tradeContracts);
+      const nextCons = [
+        ...prevCons,
+        {
+          id: `tc_task_${res.task.id}`,
+          withNpc: res.task.giver,
+          terms: `委托「${res.task.title}」· 谈妥酬劳 ${res.task.pay} ${currency}`,
+          // v3.92.0（P2）：任务是玩家应下要交付的事——履约人写玩家，弃单才会记到玩家头上。
+          owedBy: "player" as const,
+          status: "active" as const,
+          round,
+          createdAt: new Date().toISOString(),
+        },
+      ].slice(-24);
+      await saveTasks(sessionId, session.extensions, { tasks: res.state, npcEvents: ev, tradeContracts: nextCons });
+      return NextResponse.json({ ok: true, task: res.task, view: viewNow(res.state, { ...ext, tradeContracts: nextCons }) });
     }
 
     if (action === "start") {
@@ -240,11 +293,70 @@ export async function POST(req: Request) {
         line: `${me}办完了${taskKindLabel(t.kind)}「${t.title}」，在${t.giver}处交差，如约领到 ${t.pay} ${t.currency}。`,
         kind: "promise_kept", who: [me, t.giver], knownBy: [me, t.giver], round, weight: "notable", seed: 43,
       } as any);
-      await saveTasks(sessionId, session.extensions, { tasks: res.state, npcEvents: ev, economy: nextEcon });
+      const nextCons = normalizeTradeContracts(ext.tradeContracts).map((c) =>
+        c.id === `tc_task_${t.id}` || c.terms.includes(`委托「${t.title}」`) ? { ...c, status: "fulfilled" as const } : c,
+      );
+      await saveTasks(sessionId, session.extensions, { tasks: res.state, npcEvents: ev, economy: nextEcon, tradeContracts: nextCons });
       return NextResponse.json({
         ok: true, task: { ...t, stage: "done" }, paid: t.pay, wallet: paid.next,
         msg: `「${t.title}」交差了，${t.pay} ${t.currency}入账。`,
-      view: buildView({ ...ext, economy: nextEcon }, res.state, offers, round, sagaId),
+      view: buildView({ ...ext, economy: nextEcon, tradeContracts: nextCons }, res.state, offers, round, sagaId),
+      });
+    }
+
+    if (action === "abandon") {
+      const idx = state.active.findIndex((t) => t.id === taskId || t.offerId === taskId);
+      if (idx < 0) return NextResponse.json({ ok: false, error: "手上没有这桩委托" }, { status: 404 });
+      const t = state.active[idx];
+      const nextActive = state.active.filter((_, i) => i !== idx);
+      const nextHistory = [...state.history, { ...t, stage: "done" as const, completedRound: round }];
+      const nextState: TaskState = { ...state, active: nextActive, history: nextHistory };
+      const ev = appendEvent((ext.npcEvents || []) as any, {
+        line: `${me}半途弃单跑路，未向${t.giver}交付「${t.title}」。`,
+        kind: "betray", who: [me, t.giver], knownBy: [me, t.giver], round, weight: "notable", seed: 53,
+      } as any);
+      // v3.92.0（P2）：只把这一份任务契约判为 broken；随后交给 recordTradeBreach 统一入账
+      const { tradeContracts: nextCons } = markTaskContractBroken(ext.tradeContracts, t.id, t.title);
+      let sheetsForBreach: Record<string, any> | null = null;
+      if (sagaId) {
+        const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
+        const sheets = (saga?.characterSheets && typeof saga.characterSheets === "object" ? { ...(saga.characterSheets as Record<string, any>) } : {}) as Record<string, any>;
+        const curMe = sheets[me] || {};
+        const prevStats = curMe.worldStats && typeof curMe.worldStats === "object" ? curMe.worldStats : {};
+        sheets[me] = {
+          ...curMe,
+          worldStats: { ...prevStats, corruption: Math.min(100, (Number(prevStats.corruption) || 0) + 3), lastNote: `弃单「${t.title}」` },
+        };
+        if (sheets[t.giver]?.relationState?.axes) {
+          const ax = sheets[t.giver].relationState.axes;
+          sheets[t.giver] = {
+            ...sheets[t.giver],
+            relationState: { ...sheets[t.giver].relationState, axes: { ...ax, trust: Math.max(0, (ax.trust || 0) - 15), affection: Math.max(0, (ax.affection || 0) - 10) } },
+          };
+        }
+        await prisma.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: sheets } }).catch(() => {});
+        sheetsForBreach = sheets;
+      }
+      // v3.92.0（P2）：弃单跑路是明确的失信信号 → 契约转 broken 后统一走 recordTradeBreach：
+      // 因果账（contract 越界 + 失信约定镜像）落一笔；即时只有雇主知道，不广播全城。
+      const breach = recordTradeBreach({
+        consequences: ext.consequences,
+        tradeContracts: nextCons,
+        promises: ext.promises,
+        actor: me,
+        round,
+        sheets: sheetsForBreach,
+      });
+      await saveTasks(sessionId, session.extensions, {
+        tasks: nextState, npcEvents: ev, tradeContracts: breach.tradeContracts,
+        consequences: breach.consequences, promises: breach.promises,
+      });
+      return NextResponse.json({
+        ok: true,
+        msg: `已弃下「${t.title}」，无酬劳，雇主心生不满。`,
+        breachRecorded: breach.addedCount > 0,
+        knownBy: breach.newlyKnown.map((k) => k.recipient),
+        view: viewNow(nextState, { ...ext, tradeContracts: breach.tradeContracts }),
       });
     }
 

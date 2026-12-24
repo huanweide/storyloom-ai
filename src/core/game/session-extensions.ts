@@ -62,6 +62,7 @@ import { normalizeVerbState, type VerbState } from "./verb-core";
 import { normalizeTaskState, type TaskState } from "./task-core";
 import { normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
 import { normalizeJourney, type JourneyState } from "./scene-coherence";
+import { normalizeTradeContracts, normalizeShopBuffs, type TradeContract, type ShopBuff } from "./world-status";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -280,6 +281,13 @@ export interface GameExtensions {
   consequences?: ConsequenceState;
   /** v3.88.0：多段赶路状态机（远行未抵达时绝不瞬移改写 places.current） */
   journey?: JourneyState;
+  /**
+   * v3.92.0（P2 修复）：商铺/任务谈妥的约定与店长优惠。
+   * 以前 town/tasks 路由写了这两个键，但 parse/serialize 白名单没登记，读回即丢；
+   * 统一约定账本的前提下必须先让它们真正在 extensions 里往返。
+   */
+  tradeContracts?: TradeContract[];
+  shopBuffs?: ShopBuff[];
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
   promptOverrides?: PromptOverrides;
 }
@@ -571,6 +579,12 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if (obj.consequences && typeof obj.consequences === "object") {
     out.consequences = normalizeConsequenceState(obj.consequences);
+  }
+  if (Array.isArray(obj.tradeContracts)) {
+    out.tradeContracts = normalizeTradeContracts(obj.tradeContracts);
+  }
+  if (Array.isArray(obj.shopBuffs)) {
+    out.shopBuffs = normalizeShopBuffs(obj.shopBuffs);
   }
   const jn = normalizeJourney(obj.journey);
   if (jn) {
@@ -890,6 +904,12 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.consequences && typeof ext.consequences === "object") {
     out.consequences = normalizeConsequenceState(ext.consequences);
   }
+  if (Array.isArray(ext.tradeContracts)) {
+    out.tradeContracts = normalizeTradeContracts(ext.tradeContracts);
+  }
+  if (Array.isArray(ext.shopBuffs)) {
+    out.shopBuffs = normalizeShopBuffs(ext.shopBuffs);
+  }
   const jn2 = normalizeJourney(ext.journey);
   if (jn2) {
     out.journey = jn2;
@@ -1008,6 +1028,9 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
     ...(ext.tasks ? { tasks: normalizeTaskState(ext.tasks) } : {}),
     ...(ext.consequences ? { consequences: normalizeConsequenceState(ext.consequences) } : {}),
+    // v3.92.0：约定与店长优惠是「人」的账，跨章跟着走（已兑现/失信的也留着，因果账要认）
+    ...(ext.tradeContracts?.length ? { tradeContracts: normalizeTradeContracts(ext.tradeContracts) } : {}),
+    ...(ext.shopBuffs?.length ? { shopBuffs: normalizeShopBuffs(ext.shopBuffs) } : {}),
     ...(normalizeJourney(ext.journey) ? { journey: normalizeJourney(ext.journey)! } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),

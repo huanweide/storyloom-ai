@@ -11,7 +11,7 @@
  * 面板只读，不改状态；写操作仍走行动框、妆阁与往来。
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { slotLabel } from "@/core/game/attire";
 import {
   clockFill,
@@ -23,14 +23,20 @@ import {
   type DeskClock,
 } from "@/core/game/desk-clocks";
 import {
-  ATTIRE_TAG_NOTE,
-  attireAdjustments,
-  attireCheckModifier,
-  attireTagsOf,
-  type AttireTag,
+  classifyAttireVisibility,
 } from "@/core/game/attire-tags";
 import { signed } from "@/core/game/roll-view";
 import { receiptDigest, type TurnReceipt } from "@/core/game/turn-receipt";
+import {
+  buildRecordFeed,
+  countRecords,
+  filterRecords,
+  RECORD_CATEGORY_LABEL,
+  RECORD_FILTERS,
+  type RecordCapsuleInput,
+  type RecordFilter,
+  type RecordPromiseInput,
+} from "@/core/game/record-feed";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 
 export type DeskTab = "body" | "npc" | "attire" | "log";
@@ -126,21 +132,59 @@ function FocusRow({
   focusName: string;
   onFocus: (n: string) => void;
 }) {
+  const [query, setQuery] = useState("");
   if (present.length === 0) return null;
+  const many = present.length > 6;
+  const q = query.trim();
+  const filtered = q ? present.filter((n) => n.includes(q)) : present;
+  const shownChips = many
+    ? [focusName, ...filtered.filter((n) => n !== focusName)].filter(Boolean).slice(0, 5)
+    : present;
+
   return (
-    <div className="zd-focusrow" role="group" aria-label="在场的人">
-      {present.map((n) => (
-        <button
-          key={n}
-          type="button"
-          className={`zd-focus-chip${n === focusName ? " is-on" : ""}`}
-          aria-pressed={n === focusName}
-          onClick={() => onFocus(n)}
-          title={`把桌面切到 ${n}`}
-        >
-          {n}
-        </button>
-      ))}
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 8 }}>
+      {many && (
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`筛人（共 ${present.length} 人）`}
+            aria-label="筛选在场人物"
+            style={{ flex: 1, minWidth: 0, padding: "4px 8px", border: "1px solid rgba(120,98,66,0.3)", background: "#faf5ea", color: "#2b2116", fontSize: 12 }}
+          />
+          <select
+            aria-label="快速切换人物"
+            value={present.includes(focusName) ? focusName : ""}
+            onChange={(e) => { if (e.target.value) onFocus(e.target.value); }}
+            style={{ maxWidth: 112, padding: "4px 6px", border: "1px solid rgba(120,98,66,0.3)", background: "#faf5ea", color: "#2b2116", fontSize: 12 }}
+          >
+            {filtered.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="zd-focusrow" role="group" aria-label="在场的人" style={many ? { flexWrap: "nowrap", overflowX: "auto", paddingBottom: 2 } : undefined}>
+        {shownChips.map((n) => (
+          <button
+            key={n}
+            type="button"
+            className={`zd-focus-chip${n === focusName ? " is-on" : ""}`}
+            aria-pressed={n === focusName}
+            onClick={() => onFocus(n)}
+            title={`把桌面切到 ${n}`}
+            style={many ? { flex: "none" } : undefined}
+          >
+            {n}
+          </button>
+        ))}
+        {many && filtered.length > shownChips.length && (
+          <span style={{ flex: "none", fontSize: 11, color: "#7f7363", alignSelf: "center", paddingLeft: 2 }}>
+            +{filtered.length - shownChips.length}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -178,28 +222,33 @@ interface RelResp {
   error?: string;
   with?: string;
   isSelf?: boolean;
+  gender?: string;
   state?: RelState;
   view?: RelView;
 }
 
-function declTemplates(st: RelState): string[] {
+function withPronoun(text: string, p: "他" | "她"): string {
+  return p === "他" ? text.replace(/她/g, "他") : text;
+}
+
+function declTemplates(st: RelState, p: "他" | "她"): string[] {
   if (st.imprisoned) {
     return [
-      "我放轻声音，问她今天冷不冷",
-      "我把外面听来的事，拣一两件讲给她听",
-      "我坐下来，陪她把这顿饭吃完，不问别的",
+      `我放轻声音，问${p}今天冷不冷`,
+      `我把外面听来的事，拣一两件讲给${p}听`,
+      `我坐下来，陪${p}把这顿饭吃完，不问别的`,
     ];
   }
   if (st.persuaded) {
     return [
-      "我牵起她的手，把接下来的打算说给她听",
-      "我把今天遇到的事说给她听，看她的神色",
+      `我牵起${p}的手，把接下来的打算说给${p}听`,
+      `我把今天遇到的事说给${p}听，看${p}的神色`,
     ];
   }
   return [
-    "我把手边的东西递过去，看她的反应",
-    "我问她：你眼下最难的是什么",
-    "我把话说开，提起她最在意的那件事",
+    `我把手边的东西递过去，看${p}的反应`,
+    `我问${p}：你眼下最难的是什么`,
+    `我把话说开，提起${p}最在意的那件事`,
   ];
 }
 
@@ -317,6 +366,7 @@ export function DeskNpcCard({
   const st = rel?.state;
   const vw = rel?.view;
   const ready = !!(rel?.ok && st && vw && rel.with === focusName);
+  const pronoun: "他" | "她" = rel?.gender === "male" || rel?.gender === "男" ? "他" : "她";
   const clocks = ready
     ? clocksFor({
         mode: vw!.mode,
@@ -324,7 +374,7 @@ export function DeskNpcCard({
         persuaded: !!st!.persuaded,
         axes: st!.axes,
         pressure: st!.pressure,
-      })
+      }, pronoun)
     : [];
   const gates = ready
     ? gateChecklist({
@@ -332,7 +382,7 @@ export function DeskNpcCard({
         imprisoned: !!st!.imprisoned,
         persuaded: !!st!.persuaded,
         axes: st!.axes,
-      })
+      }, pronoun)
     : [];
   const stateChip = st?.imprisoned ? "囚禁中" : st?.persuaded ? "已应下" : "未松动";
 
@@ -343,10 +393,10 @@ export function DeskNpcCard({
       {!focusName ? (
         <div className="zd-empty">
           <p>此刻身边没有别人。</p>
-          <p className="zd-empty-sub">等有人站到你面前，这里会摆出她的钟与条件。</p>
+          <p className="zd-empty-sub">等有人站到你面前，这里会摆出对方的钟与条件。</p>
         </div>
       ) : loading && !ready ? (
-        <div className="zd-skel" aria-busy="true" aria-label="正在读她的状态">
+        <div className="zd-skel" aria-busy="true" aria-label="正在读对方状态">
           <i /><i /><i /><i />
         </div>
       ) : err ? (
@@ -355,7 +405,7 @@ export function DeskNpcCard({
           <button type="button" className="zd-btn zd-btn-ghost" onClick={() => setTick((t) => t + 1)}>重读</button>
         </div>
       ) : !ready ? (
-        <p className="zd-empty-line">她的关系账还是空的。等你在正文里与她真正有了往来，这里才会亮起来。</p>
+        <p className="zd-empty-line">关系账还是空的。等你在正文里与{focusName}真正有了往来，这里才会亮起来。</p>
       ) : (
         <>
           <div className="zd-npc-head">
@@ -374,7 +424,7 @@ export function DeskNpcCard({
                   type="button"
                   className="zd-linkbtn"
                   onClick={() => onOpenInteract(focusName)}
-                  title="打开互动页：推演意图、妆阁换装、布偶都在那扇抽屉里，打开即落在她身上"
+                  title={`打开互动页：推演意图、换装与交互，打开即落在${focusName}身上`}
                 >
                   互动
                 </button>
@@ -385,7 +435,7 @@ export function DeskNpcCard({
             </div>
           </div>
 
-          {vw!.nextStep && <p className="zd-next">{vw!.nextStep}</p>}
+          {vw!.nextStep && <p className="zd-next">{withPronoun(vw!.nextStep, pronoun)}</p>}
 
           {vw!.chat && vw!.chat.length > 0 && (() => {
             const last = vw!.chat![vw!.chat!.length - 1];
@@ -399,7 +449,7 @@ export function DeskNpcCard({
 
           {st!.imprisoned && (
             <p className="zd-wind" data-high={st!.pressure >= 70 ? "1" : st!.pressure >= 40 ? "2" : "0"}>
-              <span>风声</span>{windWords(st!.pressure, true)}
+              <span>风声</span>{windWords(st!.pressure, true, pronoun)}
             </p>
           )}
 
@@ -412,26 +462,26 @@ export function DeskNpcCard({
 
           {gates.length > 0 && (
             <section className="zd-sec" aria-label="条件清单">
-              <p className="zd-sec-h">她肯把话听到底的条件</p>
+              <p className="zd-sec-h">{pronoun}肯把话听到底的条件</p>
               <ul className="zd-gate">
                 {gates.map((g) => (
                   <li key={g.id} className={g.done ? "is-done" : undefined}>
                     <span className="zd-gate-mark" aria-hidden>{g.done ? "✓" : "○"}</span>
                     <span className="zd-gate-label">{g.label}</span>
                     <em className="zd-num">
-                      {g.id === "consent" ? (g.done ? "已应下" : "还等她亲口") : `${g.value} / ${g.need}`}
+                      {g.id === "consent" ? (g.done ? "已应下" : `还等${pronoun}亲口`) : `${g.value} / ${g.need}`}
                     </em>
                   </li>
                 ))}
               </ul>
-              <p className="zd-gate-line">{gateLine(gates)}</p>
+              <p className="zd-gate-line">{gateLine(gates, pronoun)}</p>
             </section>
           )}
 
           <section className="zd-sec" aria-label="声明模板">
             <p className="zd-sec-h">想做什么 <span>点一下填进行动框，能改，改完自己发</span></p>
             <div className="zd-chips">
-              {declTemplates(st!).map((t) => (
+              {declTemplates(st!, pronoun).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -544,9 +594,11 @@ export function DeskAttirePanel({
   }, [sessionId, focusName, round, tick]);
 
   const ready = !!(data?.ok && data.target && (data.target.name || focusName) === focusName);
-  const read = ready ? attireTagsOf((data!.target!.attire ?? null) as never) : { tags: [] as AttireTag[], garments: [] };
-  const adj = attireAdjustments(read.tags);
-  const total = attireCheckModifier(read.tags);
+  const rawTarget = ready ? (data!.target as Record<string, any>) : null;
+  const pronoun = rawTarget?.gender === "男" || rawTarget?.gender === "male" ? "他" : "她";
+  const vis = ready
+    ? classifyAttireVisibility((data!.target!.attire ?? null) as never)
+    : { visible: [], hidden: [], visibleNotices: [], secretItems: [], visibleMarks: [] };
 
   return (
     <div id="zd-panel-attire" role="tabpanel" aria-labelledby="zd-tab-attire" className="zd-panel" data-testid="desk-attire" data-sync={tick}>
@@ -555,10 +607,10 @@ export function DeskAttirePanel({
       {!focusName ? (
         <div className="zd-empty">
           <p>此刻身边没有别人。</p>
-          <p className="zd-empty-sub">她穿在身上的衣裳，会在这里读成标签与修正。</p>
+          <p className="zd-empty-sub">在场人物的衣着与外显状态会列在这里。</p>
         </div>
       ) : loading && !ready ? (
-        <div className="zd-skel" aria-busy="true" aria-label="正在读她的衣装">
+        <div className="zd-skel" aria-busy="true" aria-label={`正在读${pronoun}的衣装`}>
           <i /><i /><i />
         </div>
       ) : err ? (
@@ -567,74 +619,56 @@ export function DeskAttirePanel({
           <button type="button" className="zd-btn zd-btn-ghost" onClick={() => setTick((t) => t + 1)}>重读</button>
         </div>
       ) : !ready ? (
-        <p className="zd-empty-line">她的衣装册没翻开。等她的角色卡登记了衣裳，这里会读出来。</p>
+        <p className="zd-empty-line">衣装册暂未翻开。</p>
       ) : (
         <>
           <div className="zd-npc-head">
             <div className="min-w-0">
               <p className="zd-npc-name">{focusName}</p>
-              <p className="zd-npc-sub">衣装读到的标签 · 不是皮肤，是检定读得懂的一行</p>
+              <p className="zd-npc-sub">只记录实际穿着与遮挡，反应交给正文按身份自然推演</p>
             </div>
           </div>
 
-          {read.tags.length > 0 ? (
-            <div className="zd-tagrow zd-tagrow-lg">
-              {read.tags.map((t) => (
-                <span key={t} className="zd-tag">{t}</span>
-              ))}
-            </div>
-          ) : (
-            <p className="zd-empty-line">她此刻身上的衣裳还没读出标签。</p>
-          )}
-
-          {read.garments.length > 0 && (
-            <section className="zd-sec" aria-label="穿在身上的">
-              <p className="zd-sec-h">此刻穿在身上 <span>{read.garments.length} 件</span></p>
+          <section className="zd-sec" aria-label="外人一眼看到的">
+            <p className="zd-sec-h">外人可见 <span>{vis.visible.length} 件</span></p>
+            {vis.visible.length === 0 ? (
+              <p className="zd-empty-line">外层未着衣裳。</p>
+            ) : (
               <ul className="zd-garments">
-                {read.garments.map((g) => (
+                {vis.visible.map((g) => (
                   <li key={g.slot}>
                     <span className="zd-slot">{slotLabel(g.slot)}</span>
                     <span className="zd-garm">{g.name}</span>
                     <span className="zd-gtags">
-                      {g.tags.length === 0 ? <i>无标签</i> : g.tags.map((t) => <em key={t}>{t}</em>)}
+                      {g.state !== "worn" ? <em>{g.state === "half" ? "半褪" : "松开"}</em> : <i>外显</i>}
                     </span>
                   </li>
                 ))}
               </ul>
-            </section>
-          )}
+            )}
+            {vis.visibleNotices.length > 0 && (
+              <p className="zd-empty-line" style={{ marginTop: 6, color: "#9B3A2C" }}>
+                {vis.visibleNotices.join("；")}
+              </p>
+            )}
+          </section>
 
-          {read.tags.length > 0 && (
-            <section className="zd-sec" aria-label="向她的交涉检定修正">
-              <p className="zd-sec-h">向她的交涉检定 <span>衣装带来的修正</span></p>
-              {adj.length === 0 ? (
-                <p className="zd-empty-line">这些标签此消彼长，合计不偏向哪一边。</p>
-              ) : (
-                <>
-                  <ul className="zd-mods">
-                    {adj.map((a) => (
-                      <li key={a.reason}>
-                        <span>{a.reason}</span>
-                        <em className={`zd-num ${a.value >= 0 ? "is-up" : "is-down"}`}>{signed(a.value)}</em>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="zd-modtotal">
-                    合计 <b className="zd-num">{signed(total)}</b>
-                    <span>（上限 ±10，与检定官读到的是同一份）</span>
-                  </p>
-                </>
-              )}
-            </section>
-          )}
-
-          {read.tags.length > 0 && (
-            <section className="zd-sec" aria-label="标签释义">
-              <ul className="zd-tagnotes">
-                {read.tags.map((t) => (
-                  <li key={t}>
-                    <span className="zd-tag-sm">{t}</span>
-                    <span>{ATTIRE_TAG_NOTE[t]}</span>
+          {(vis.hidden.length > 0 || vis.secretItems.length > 0) && (
+            <section className="zd-sec" aria-label="贴身仅自知">
+              <p className="zd-sec-h">贴身仅自知 <span>被外层遮挡，旁人不知</span></p>
+              <ul className="zd-garments">
+                {vis.hidden.map((g) => (
+                  <li key={g.slot}>
+                    <span className="zd-slot">{slotLabel(g.slot)}</span>
+                    <span className="zd-garm">{g.name}</span>
+                    <span className="zd-gtags"><i>遮挡</i></span>
+                  </li>
+                ))}
+                {vis.secretItems.map((it, i) => (
+                  <li key={`sec-${i}`}>
+                    <span className="zd-slot">体内</span>
+                    <span className="zd-garm">{it}</span>
+                    <span className="zd-gtags"><i>仅自知</i></span>
                   </li>
                 ))}
               </ul>
@@ -644,10 +678,10 @@ export function DeskAttirePanel({
           <div className="zd-garment-door">
             {onOpenAttire ? (
               <button type="button" className="zd-btn zd-btn-line" onClick={() => onOpenAttire(focusName)}>
-                去互动页 · 妆阁换装 →
+                去互动页 · 换装 →
               </button>
             ) : null}
-            <p className="zd-foot-note">这里只读，不改她的衣裳。妆阁里换完回来，这页会自己跟着变。</p>
+            <p className="zd-foot-note">严实外袍底下的里衣与亵裤旁人看不到；高境界或有身份的强者也不容旁人随意宽衣，出门会自行整好衣冠。</p>
           </div>
         </>
       )}
@@ -657,70 +691,177 @@ export function DeskAttirePanel({
 
 /* ────────────────────────────── 记录页 ────────────────────────────── */
 
+export interface BattleForRecord {
+  id: string;
+  title?: string;
+  triggerRound?: number;
+  createdAt?: number;
+  status?: string;
+  result?: string;
+  left?: string[];
+  right?: string[];
+}
+
 export function DeskRecordsPanel({
   rollLog,
   turns,
+  battles,
+  sessionId,
   onOpenWorld,
+  onOpenBattle,
+  onOpenCardMemory,
+  onOpenHeart,
 }: {
   rollLog: RollLogEntry[];
   turns: TurnForLog[];
-  /** v3.81.0：去「世情」看世界推演（大事记 / 牵引）；记录页只摘这一拍落在场上的一条 */
+  /** v3.92.0（P3）：战录（BattleRecord）里的真实战斗，每条可一键跳回正文里的战录舞台 */
+  battles?: BattleForRecord[];
+  /** 用来拉当章「胶囊」（往事）与统一约定视图；不传则只显示掷骰/回执/战斗 */
+  sessionId?: string | null;
+  /** v3.81.0：去「世情」看世界推演（大事记 / 牵引） */
   onOpenWorld?: () => void;
+  onOpenBattle?: (battleId?: string) => void;
+  onOpenCardMemory?: (name: string) => void;
+  onOpenHeart?: () => void;
 }) {
-  const rolls = [...rollLog].slice(-8).reverse();
-  const receipts = [...turns]
-    .filter((t) => t.turnReceipt)
-    .slice(-8)
-    .reverse();
+  const [capsules, setCapsules] = useState<RecordCapsuleInput[]>([]);
+  const [promises, setPromises] = useState<RecordPromiseInput[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState<RecordFilter>("all");
+  const [tick, setTick] = useState(0);
+
+  // 账本一变（谈妥/弃单/购货/角色卡记忆写入）就重读；切回标签页也兜底刷新一次
+  useEffect(() => onLedgerChanged(() => setTick((t) => t + 1)), []);
+  useEffect(() => {
+    const onVis = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") setTick((t) => t + 1);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+  useEffect(() => {
+    if (!sessionId) {
+      setCapsules([]);
+      setPromises([]);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    Promise.all([
+      fetch(`/api/game/world/town?sessionId=${encodeURIComponent(sessionId)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`/api/game/world/karma?sessionId=${encodeURIComponent(sessionId)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ])
+      .then(([town, karma]) => {
+        if (!alive) return;
+        setCapsules(town?.ok && Array.isArray(town.capsules) ? (town.capsules as RecordCapsuleInput[]) : []);
+        setPromises(karma?.ok && Array.isArray(karma.promises) ? (karma.promises as RecordPromiseInput[]) : []);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, tick]);
+
+  const items = useMemo(
+    () =>
+      buildRecordFeed({
+        rollLog,
+        turns: (turns || []).map((t) => ({
+          round: t.round,
+          playerAction: t.playerAction,
+          receiptDigest: t.turnReceipt ? receiptDigest(t.turnReceipt) : "",
+          worldBeat: t.worldBeat,
+        })),
+        capsules,
+        promises,
+        battles: battles || [],
+      }),
+    [rollLog, turns, capsules, promises, battles],
+  );
+  const counts = useMemo(() => countRecords(items), [items]);
+  const visible = useMemo(() => filterRecords(items, filter), [items, filter]);
+
   return (
     <div id="zd-panel-log" role="tabpanel" aria-labelledby="zd-tab-log" className="zd-panel" data-testid="desk-records">
-      {onOpenWorld && (
-        <div className="zd-log-links">
-          <span>规则层记下的都在这里。</span>
+      <div className="zd-log-links">
+        <span>这一局发生过的，都在这一条时间线上。</span>
+        {onOpenWorld && (
           <button type="button" className="zd-linkbtn" onClick={onOpenWorld} title="打开世界推演面板：大事记、牵引、节奏">
             世情推演 →
           </button>
-        </div>
-      )}
-      <section className="zd-sec zd-sec-first" aria-label="最近掷骰">
-        <p className="zd-sec-h">最近掷骰 <span>{rollLog.length > 0 ? `共 ${rollLog.length} 次` : "还没掷过"}</span></p>
-        {rolls.length === 0 ? (
-          <p className="zd-empty-line">需要检定的事还没发生。写下你的声明，裁定会先摆在你面前。</p>
-        ) : (
-          <ul className="zd-rolls">
-            {rolls.map((r, i) => (
-              <li key={`${r.round}-${r.d100}-${i}`} title={r.eventGist || undefined}>
-                <em className="zd-num">第 {r.round} 轮</em>
-                <b className="zd-num zd-roll-d">{r.d100}</b>
-                <span className="zd-roll-l">{r.label}</span>
-                <i className="zd-num">{r.successRate}%</i>
-              </li>
-            ))}
-          </ul>
         )}
-      </section>
+      </div>
 
-      <section className="zd-sec" aria-label="回合回执">
-        <p className="zd-sec-h">回合回执 <span>{receipts.length > 0 ? `最近 ${receipts.length} 条` : "还没有"}</span></p>
-        {receipts.length === 0 ? (
-          <p className="zd-empty-line">规则层还没记下任何一拍的改动。走完一回合，这里会出现第一条。</p>
-        ) : (
-          <ul className="zd-receipts-mini">
-            {receipts.map((t) => {
-              const d = receiptDigest(t.turnReceipt);
-              return (
-                <li key={t.round}>
-                  <em className="zd-num">第 {t.round} 回合</em>
-                  <p>{d || "这一拍只落了正文，桌上没有可记的增减。"}</p>
-                  {t.worldBeat && t.worldBeat.length > 0 && (
-                    <p className="zd-receipt-world"><span>世情</span>{t.worldBeat.join(" ")}</p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {/* 五个小筛选按钮：全部 / 检定 / 往事 / 战斗 / 约定 */}
+      <div className="zd-rec-filters" role="tablist" aria-label="记录筛选">
+        {RECORD_FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            role="tab"
+            aria-selected={filter === f.id}
+            className={`zd-rec-filter${filter === f.id ? " is-on" : ""}`}
+            onClick={() => setFilter(f.id)}
+            data-filter={f.id}
+          >
+            {f.label}
+            <i>{counts[f.id]}</i>
+          </button>
+        ))}
+      </div>
+
+      {loading && items.length === 0 ? (
+        <p className="zd-empty-line">正在翻这一局的旧账…</p>
+      ) : visible.length === 0 ? (
+        <p className="zd-empty-line">
+          {filter === "all"
+            ? "这一局还没有可记下的事。掷一次骰、走一回合，或去城里转转。"
+            : `还没有「${RECORD_FILTERS.find((f) => f.id === filter)?.label}」类的记录。`}
+        </p>
+      ) : (
+        <ol className="zd-rec-list" aria-label="记录时间线">
+          {visible.map((it) => (
+            <li key={it.id} className={`zd-rec-item zd-rec-${it.category}`} data-category={it.category}>
+              <div className="zd-rec-top">
+                <span className={`zd-rec-kind zd-rec-kind-${it.category}`}>{RECORD_CATEGORY_LABEL[it.category]}</span>
+                <span className="zd-rec-t">{it.title}</span>
+              </div>
+              {it.detail && <p className="zd-rec-d">{it.detail}</p>}
+              <div className="zd-rec-bottom">
+                <span className="zd-rec-known" title={it.knownBy.join("、")}>
+                  已知：{it.knownBy.slice(0, 2).join("、")}
+                  {it.knownBy.length > 2 ? ` 等${it.knownBy.length}人` : ""}
+                </span>
+                {it.jump && (
+                  <button
+                    type="button"
+                    className="zd-linkbtn zd-rec-jump"
+                    onClick={() => {
+                      const jump = it.jump;
+                      if (!jump) return;
+                      if (jump.kind === "battle") onOpenBattle?.(jump.target);
+                      else if (jump.kind === "memory") {
+                        if (jump.target) onOpenCardMemory?.(jump.target);
+                      } else onOpenHeart?.();
+                    }}
+                  >
+                    {it.jump.label} →
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="zd-foot-note">
+        每条只摘一两行；全本在战录、角色卡记忆与纪事心事里。已知者是这事传到了谁的耳朵里——不一定全城都知道。
+      </p>
     </div>
   );
 }

@@ -22,10 +22,14 @@ import type {
   NarrativeLedger,
   SagaChronicleEntry,
   SagaCommitment,
+  SagaCommitmentHorizon,
   SagaCommitmentStatus,
   SagaEventKind,
+  SagaLineArcStage,
+  SagaLineCandidate,
   SagaLineEvent,
   SagaLineOrigin,
+  SagaLinePriority,
   SagaLineStatus,
   SagaLineType,
   SagaLineVisibility,
@@ -67,6 +71,9 @@ const LINE_TYPES: SagaLineType[] = ["main", "side"];
 const LINE_STATUSES: SagaLineStatus[] = ["active", "completed", "abandoned"];
 const LINE_VISIBILITIES: SagaLineVisibility[] = ["open", "hidden"];
 const LINE_ORIGINS: SagaLineOrigin[] = ["auto", "player", "ai", "npc"];
+const LINE_PRIORITIES: SagaLinePriority[] = ["pinned", "normal", "dormant"];
+const LINE_STAGES: SagaLineArcStage[] = ["seed", "rising", "climax", "resolved"];
+const COMMIT_HORIZONS: SagaCommitmentHorizon[] = ["near", "arc", "long"];
 const EVENT_KINDS: SagaEventKind[] = ["MILESTONE", "EVENT", "CLUE"];
 const ROLES: SagaNarrativeRole[] = ["advance", "probe", "vote"];
 const COMMIT_STATUSES: SagaCommitmentStatus[] = [
@@ -147,6 +154,18 @@ export function normalizeStoryline(raw: unknown): SagaStoryline | null {
     // 明暗与来源（2026-11-29）：老存档没有这两个字段，按"明线 / 引擎自己长"补
     visibility: oneOf(raw.visibility, LINE_VISIBILITIES, "open"),
     origin: oneOf(raw.origin, LINE_ORIGINS, "auto"),
+    ...(typeof raw.priority === "string" && (LINE_PRIORITIES as readonly string[]).includes(raw.priority)
+      ? { priority: raw.priority as SagaLinePriority }
+      : {}),
+    ...(str(raw.hook, 240) ? { hook: str(raw.hook, 240) } : {}),
+    ...(typeof raw.arcStage === "string" && (LINE_STAGES as readonly string[]).includes(raw.arcStage)
+      ? { arcStage: raw.arcStage as SagaLineArcStage }
+      : {}),
+    ...(str(raw.lastTouchedStoryTime, 60) ? { lastTouchedStoryTime: str(raw.lastTouchedStoryTime, 60) } : {}),
+    ...(str(raw.targetEnding, 200) ? { targetEnding: str(raw.targetEnding, 200) } : {}),
+    ...(str(raw.triggerHint, 200) ? { triggerHint: str(raw.triggerHint, 200) } : {}),
+    ...(str(raw.prerequisiteLineId, 80) ? { prerequisiteLineId: str(raw.prerequisiteLineId, 80) } : {}),
+    ...(typeof raw.convergence === "boolean" ? { convergence: raw.convergence } : {}),
     ...(cast.length ? { cast } : {}),
     ...(beats.length ? { beats } : {}),
   };
@@ -184,6 +203,15 @@ export function normalizeCommitment(raw: unknown): SagaCommitment | null {
     ...(str(raw.voidReason, 200) ? { voidReason: str(raw.voidReason, 200) } : {}),
     ...(str(raw.snippet, 200) ? { snippet: str(raw.snippet, 200) } : {}),
     ...(str(raw.developmentHint, 300) ? { developmentHint: str(raw.developmentHint, 300) } : {}),
+    ...(typeof raw.horizon === "string" && (COMMIT_HORIZONS as readonly string[]).includes(raw.horizon)
+      ? { horizon: raw.horizon as SagaCommitmentHorizon }
+      : {}),
+    ...(Array.isArray(raw.echoRounds)
+      ? { echoRounds: raw.echoRounds.map((x) => Math.trunc(num(x, 0))).filter((x) => x > 0).slice(-16) }
+      : {}),
+    ...(typeof raw.recalledAtRound === "number" && Number.isFinite(raw.recalledAtRound)
+      ? { recalledAtRound: Math.trunc(raw.recalledAtRound) }
+      : {}),
     ...(str(raw.linkedSeedId, 80) ? { linkedSeedId: str(raw.linkedSeedId, 80) } : {}),
     // 归线（2026-11-29）：老存档没有这个键，归一化成"不挂线"，不是丢掉整条伏笔
     ...(str(raw.lineId, 80) ? { lineId: str(raw.lineId, 80) } : {}),
@@ -291,11 +319,14 @@ function trimStorylines(lines: SagaStoryline[]): SagaStoryline[] {
     const mainA = a.id === AUTO_MAIN ? 0 : 1;
     const mainB = b.id === AUTO_MAIN ? 0 : 1;
     if (mainA !== mainB) return mainA - mainB;
+    const pinA = a.priority === "pinned" ? 0 : 1;
+    const pinB = b.priority === "pinned" ? 0 : 1;
+    if (pinA !== pinB) return pinA - pinB;
     const playerA = a.origin === "auto" ? 1 : 0;
     const playerB = b.origin === "auto" ? 1 : 0;
     if (playerA !== playerB) return playerA - playerB;
-    const activeA = a.status === "active" ? 0 : 1;
-    const activeB = b.status === "active" ? 0 : 1;
+    const activeA = a.status === "active" && a.priority !== "dormant" ? 0 : 1;
+    const activeB = b.status === "active" && b.priority !== "dormant" ? 0 : 1;
     if (activeA !== activeB) return activeA - activeB;
     return b.updatedRound - a.updatedRound;
   });
@@ -316,14 +347,36 @@ export function normalizeLedger(raw: unknown): NarrativeLedger {
     arr(raw.commitments).map(normalizeCommitment).filter((x): x is SagaCommitment => !!x),
     (x) => x.id,
   )
-    // 超上限时优先留未收束的（它们还要兑现），其次留较新的
+    // 超上限时优先留未收束 + 跨百年超远期伏笔（300 年前的钩子绝不被挤掉），其次留较新的
     .sort((a, b) =>
       Number(a.status === "fulfilled" || a.status === "voided") -
       Number(b.status === "fulfilled" || b.status === "voided") ||
+      Number(a.horizon !== "long") - Number(b.horizon !== "long") ||
       a.plantedRound - b.plantedRound,
     )
     .slice(-NARRATIVE_CAPS.commitments)
     .sort((a, b) => a.plantedRound - b.plantedRound);
+  const candidates: SagaLineCandidate[] = dedupe(
+    arr(raw.candidates)
+      .filter(isObj)
+      .map((c) => {
+        const cid = str(c.id, 80);
+        const ctitle = str(c.title, 80);
+        if (!cid || !ctitle) return null;
+        return {
+          id: cid,
+          title: ctitle,
+          reason: str(c.reason, 200),
+          cast: arr(c.cast).map((n) => str(n, 20)).filter(Boolean).slice(0, 6),
+          rounds: arr(c.rounds).map((n) => Math.trunc(num(n, 0))).filter((n) => n > 0).slice(-10),
+          hits: Math.max(0, Math.trunc(num(c.hits, 0))),
+          visibility: oneOf(c.visibility, LINE_VISIBILITIES, "open"),
+          createdRound: Math.trunc(num(c.createdRound, 0)),
+        } as SagaLineCandidate;
+      })
+      .filter((x): x is SagaLineCandidate => !!x),
+    (x) => x.id,
+  ).slice(-24);
   const worldCards = dedupe(
     arr(raw.worldCards).map(normalizeWorldCard).filter((x): x is SagaWorldCard => !!x),
     (x) => x.id,
@@ -353,6 +406,7 @@ export function normalizeLedger(raw: unknown): NarrativeLedger {
         source: raw.director.source === "ai" ? "ai" as const : "rules" as const,
       },
     } : {}),
+    ...(candidates.length ? { candidates } : {}),
     updatedRound: Math.trunc(num(raw.updatedRound, 0)),
     ...(str(raw.stageKey, 30) ? { stageKey: str(raw.stageKey, 30) } : {}),
     // 家庭账独立归一化；没有该键的旧账本仍保持 undefined，不额外占空间。

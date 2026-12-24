@@ -91,6 +91,8 @@ export interface AttireInsertable {
   name: string;
   where: "rear" | "front" | "mouth";
   at: number;
+  /** 可选：多节拉珠当前在体内的节数（1–5） */
+  depth?: number;
 }
 
 export const INSERT_WHERE_LABEL: Record<AttireInsertable["where"], string> = {
@@ -223,7 +225,9 @@ export function normalizeAttire(raw: unknown): AttireState {
     const whereRaw = String(io.where || "");
     const where = whereRaw === "rear" || whereRaw === "front" || whereRaw === "mouth" ? whereRaw : null;
     if (name && where) {
-      out.insertables.push({ name, where, at: Number(io.at) || 0 });
+      const rawDepth = Number(io.depth);
+      const depth = Number.isFinite(rawDepth) && rawDepth > 0 ? Math.max(1, Math.min(5, Math.round(rawDepth))) : undefined;
+      out.insertables.push({ name, where, at: Number(io.at) || 0, ...(depth != null ? { depth } : {}) });
     }
     if (out.insertables.length >= ATTIRE_INSERTABLE_MAX) break;
   }
@@ -391,13 +395,12 @@ export function attireContextLine(name: string, attire: AttireState, pronoun?: s
 
 export const ATTIRE_CONTEXT_RULES = [
   "【衣着与可见性 · 按真实遮挡来写】",
-  "外层脱了才看得见里衣、里衣也脱了才算袒露；被衣物挡着的部位，在场的人默认看不见。",
-  "除非：有人动手掀开/扒下、当事人姿态走光（弯腰、抬腿、衣衫滑落）、或发生了突然情况。",
-  "衣物被改动时，正文要写出是谁、怎么动的（解、褪、撕、扯）；脱下的东西去向要合理（丢在一旁/攥在手里）。",
-  "体内有物（若有写明，只有涉事者知道，除非被看见）。",
-  "【姿态 · 束缚 · 痕迹 · 必须当真】上面若写着某人的姿态（跪着、弯腰翘起、双腿大张……）、束缚（龟甲缚、蒙眼、牵绳、口球……）或身上痕迹（掌印、绳痕、墨字……），那都是此刻真实的状态：不能当作没看见；挣不挣得脱、能不能动、说不说得话，都按这些来写，旁人也按各自性子与关系反应。",
-  "【衣不蔽体的人 · 任何推演都必须按此写】上面写着「已脱」「没穿」的，就是真没穿——别当对方还穿着整齐。在场的人一眼就看得见（除非被别的衣物/屏风/墙挡住）：会惊愕、羞臊、避开视线、斥骂、觊觎，或按各自性子与关系出手；绝不能装作没看见。",
-  "【大人物没衣穿时】有身份、要脸面的 NPC 若长时间衣不蔽体，一旦要出门见人，会自己设法换上/要来新衣（从衣柜、包袱、弟子或旁人处）。例外：其认知里根本不需要衣服、被命令不许穿、或正被囚禁/无处可得衣物——那才继续不穿；有的只是暂时如此。主角不受此限，衣不蔽体也可以照样出门。",
+  "外袍、上衫、下裳严实穿着时，里面穿的里衣与亵裤旁人绝对看不见，也绝不要强行贴「你其实很暴露」的标签。",
+  "外层脱了、半褪或明确透明薄纱时才看得见里层；被衣物挡着的部位与体内物，只有当事人知道（除非被人掀起/扒下/意外走光）。",
+  "衣物被改动时，正文要写出是谁、怎么动的（解、褪、撕、扯）；脱下的东西去向合理（丢在一旁/攥在手里）。",
+  "【姿态 · 束缚 · 痕迹 · 必须当真】上面若写着某人的姿态、束缚或外显痕迹，那是真实状态：挣不挣得脱、能不能动、说不说得话都按这些来写。",
+  "【强弱与尊严边界】未被制服、未囚禁、未得亲密允准时，神君/魔尊/剑尊/妖王等高境界强者绝不容旁人随便宽衣解带；强行下手会当场触发对方的威压、躲避或震怒。",
+  "【大人物离场自理】有身份、要脸面的 NPC 若在私密场合被弄乱或少穿衣物，只要没有被囚禁/束缚/明令不许穿，离开去见人时默认自己整好外袍衣冠。",
 ].join("\n");
 
 export interface AttireBoardInput {

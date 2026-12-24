@@ -32,7 +32,9 @@ import { ALL_WORLD_CATEGORIES, patchCard, registerCard, suggestCategory } from "
 import { createCommitment, plantFromSeeds, setCommitmentStatus } from "@/core/game/narrative/foreshadow";
 import { closeSeedManually, makeManualSeed } from "@/core/game/causality-ledger";
 import type { CausalitySeed } from "@/core/game/types";
-import { addClue, completeLine, createLine, mergeLineDetail, switchLineType } from "@/core/game/narrative/storyline";
+import { addClue, completeLine, createLine, mergeLineDetail, renameLine, switchLineType, updateLineMeta } from "@/core/game/narrative/storyline";
+import { completeText } from "@/core/llm/client";
+import { applyHygieneOps, auditStorylines, mergeStorylines, promoteCandidate, type HygieneOp } from "@/core/game/narrative/hygiene";
 import { draftLineDetail, draftStorylines } from "@/core/game/narrative/draft";
 import { stageOf } from "@/core/game/narrative/worldline";
 import { upsertHistoryEvent, buildRuleDirectorAdvice, ingestChapterHistory } from "@/core/game/world-history";
@@ -47,7 +49,7 @@ import { parseExtensions } from "@/core/game/session-extensions";
 import { ensureImportedCards } from "@/lib/saga-card-pool";
 import { normalizeAppearance } from "@/core/game/item-cards";
 import { playerSafeLedger, playerSafeSeeds } from "@/core/game/narrative/visibility";
-import type { NarrativeLedger, SagaCommitmentStatus, SagaLineType, SagaWorldCard } from "@/core/game/narrative/types";
+import type { NarrativeLedger, SagaCommitmentHorizon, SagaCommitmentStatus, SagaLineArcStage, SagaLinePriority, SagaLineType, SagaWorldCard } from "@/core/game/narrative/types";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -220,6 +222,7 @@ export async function PATCH(req: Request, { params }: Params) {
         title: true,
         playAsName: true,
         narrativeMode: true,
+        characterSheets: true,
         updatedAt: true,
         chapters: { select: { index: true, title: true, digest: true, content: true } },
       },
@@ -313,8 +316,11 @@ export async function PATCH(req: Request, { params }: Params) {
         break;
       }
       case "createLine": {
-        const title = String(body.title || "").trim();
-        if (!title) return NextResponse.json({ error: "故事线标题不能为空" }, { status: 400 });
+        const rawTitle = String(body.title || "").trim();
+        const targetEnding = String(body.targetEnding || "").trim().slice(0, 200);
+        // 支持「只写结局」直接建线（例如只填「主角流离失所」），系统自动拟简短标题
+        const title = rawTitle || (targetEnding ? targetEnding.slice(0, 12) : "");
+        if (!title) return NextResponse.json({ error: "请至少填写故事线标题或预设结局" }, { status: 400 });
         const type: SagaLineType = body.type === "main" ? "main" : "side";
         const r = createLine(
           next.storylines,
@@ -323,18 +329,87 @@ export async function PATCH(req: Request, { params }: Params) {
             type,
             description: body.description,
             parentId: body.parentId,
-            // 明线/暗线（2026-11-29）：暗线只有上帝视角看得见
             visibility: body.visibility === "hidden" ? "hidden" : "open",
             origin: body.origin === "ai" ? "ai" : "player",
-            // 草稿带来的要素 / 人物 / 脉络（2026-11-29）：只收结构化对象，
-            // createLine 内部再按类型过滤一遍，ending 永远不落库
             elements: body.elements && typeof body.elements === "object" ? body.elements : undefined,
             cast: Array.isArray(body.cast) ? body.cast : undefined,
             beats: Array.isArray(body.beats) ? body.beats : undefined,
           },
           round,
         );
+        let updatedLines = r.storylines;
+        if (r.line && (targetEnding || body.hook || body.triggerHint || body.prerequisiteLineId || typeof body.convergence === "boolean")) {
+          updatedLines = updateLineMeta(
+            updatedLines,
+            r.line.id,
+            {
+              ...(targetEnding ? { targetEnding } : {}),
+              ...(typeof body.hook === "string" ? { hook: body.hook } : {}),
+              ...(typeof body.triggerHint === "string" ? { triggerHint: body.triggerHint } : {}),
+              ...(typeof body.prerequisiteLineId === "string" ? { prerequisiteLineId: body.prerequisiteLineId } : {}),
+              ...(typeof body.convergence === "boolean" ? { convergence: body.convergence } : {}),
+            },
+            round,
+          ).storylines;
+        }
+        next = { ...next, storylines: updatedLines };
+        receipt = r.line ? { createdId: r.line.id } : {};
+        break;
+      }
+      case "renameLine": {
+        const lineId = String(body.lineId || "");
+        const title = String(body.title || "").trim().slice(0, 60);
+        if (!title) return NextResponse.json({ error: "新名字不能为空" }, { status: 400 });
+        const r = renameLine(next.storylines, lineId, title, round);
         next = { ...next, storylines: r.storylines };
+        receipt = { renamed: r.changed, title };
+        break;
+      }
+      case "updateLineMeta": {
+        const lineId = String(body.lineId || "");
+        const r = updateLineMeta(
+          next.storylines,
+          lineId,
+          {
+            ...(body.hook !== undefined ? { hook: String(body.hook) } : {}),
+            ...(body.description !== undefined ? { description: String(body.description) } : {}),
+            ...(body.targetEnding !== undefined ? { targetEnding: String(body.targetEnding) } : {}),
+            ...(body.triggerHint !== undefined ? { triggerHint: String(body.triggerHint) } : {}),
+            ...(body.prerequisiteLineId !== undefined ? { prerequisiteLineId: String(body.prerequisiteLineId) } : {}),
+            ...(typeof body.convergence === "boolean" ? { convergence: body.convergence } : {}),
+          },
+          round,
+        );
+        next = { ...next, storylines: r.storylines };
+        break;
+      }
+      case "aiRenameLine": {
+        const lineId = String(body.lineId || "");
+        const line = next.storylines.find((s) => s.id === lineId);
+        if (!line) return NextResponse.json({ error: "故事线不存在" }, { status: 404 });
+        const sample = [
+          line.hook ? `核心钩子：${line.hook}` : "",
+          line.targetEnding ? `预设结局：${line.targetEnding}` : "",
+          line.description ? `简述：${line.description}` : "",
+          line.cast?.length ? `人物：${line.cast.join("、")}` : "",
+          line.events.slice(-6).map((e) => e.title || e.content.slice(0, 28)).filter(Boolean).join(" → "),
+        ].filter(Boolean).join("\n");
+        let suggested = "";
+        try {
+          const rawName = await completeText(
+            "你是资深网文编辑。根据给出的剧情素材，为这条故事线起一个 2-6 个汉字、有小说感和悬念感的简洁名字（例如：神秘黑玉、大帝遗韵、家破人亡、北境暗涌、修仙之路）。严禁起「XX那条路」「眼前这条路」「路人」这类敷衍名。只输出最终标题本身，不要引号、标点或解释。",
+            `原标题：${line.title}\n素材：\n${sample || "无更多记录"}`,
+            { maxTokens: 40, temperature: 0.7 },
+          );
+          suggested = rawName.replace(/[「」『』《》"'“”‘’。，、：\s]/g, "").slice(0, 12);
+        } catch {
+          suggested = "";
+        }
+        if (!suggested || /那条路|眼前这条路/.test(suggested)) {
+          suggested = line.type === "main" ? "修仙之路" : `${line.cast?.[0] || line.title.replace(/那条路$/, "")}风云`;
+        }
+        next = { ...next, storylines: renameLine(next.storylines, lineId, suggested, round).storylines };
+        receipt = { title: suggested };
         break;
       }
       /**
@@ -675,6 +750,133 @@ export async function PATCH(req: Request, { params }: Params) {
         next = { ...next, history };
         receipt.imported = touched;
         receipt.total = history.length;
+        break;
+      }
+      case "setLinePriority": {
+        const lineId = String(body.lineId || "");
+        const pri = body.priority === "pinned" || body.priority === "dormant" ? body.priority : "normal";
+        next = {
+          ...next,
+          storylines: next.storylines.map((s) =>
+            s.id === lineId ? { ...s, priority: pri as SagaLinePriority } : s,
+          ),
+        };
+        break;
+      }
+      case "setLineHook": {
+        const lineId = String(body.lineId || "");
+        const hook = String(body.hook || "").trim().slice(0, 240);
+        next = {
+          ...next,
+          storylines: next.storylines.map((s) =>
+            s.id === lineId ? { ...s, hook } : s,
+          ),
+        };
+        break;
+      }
+      case "setLineStage": {
+        const lineId = String(body.lineId || "");
+        const valid = ["seed", "rising", "climax", "resolved"];
+        const stage = valid.includes(String(body.stage)) ? (String(body.stage) as SagaLineArcStage) : "seed";
+        next = {
+          ...next,
+          storylines: next.storylines.map((s) =>
+            s.id === lineId ? { ...s, arcStage: stage } : s,
+          ),
+        };
+        break;
+      }
+      case "mergeLines": {
+        const sourceId = String(body.sourceId || "");
+        const targetId = String(body.targetId || "");
+        const m = mergeStorylines(next.storylines, next.commitments, sourceId, targetId, round);
+        if (!m.merged) return NextResponse.json({ error: "无法合并这两条线" }, { status: 400 });
+        next = { ...next, storylines: m.storylines, commitments: m.commitments };
+        receipt = { merged: true };
+        break;
+      }
+      case "deleteLine": {
+        const lineId = String(body.lineId || "");
+        if (!lineId || lineId === "sl_auto_main") {
+          return NextResponse.json({ error: "自动主线不能删除" }, { status: 400 });
+        }
+        next = {
+          ...next,
+          storylines: next.storylines.filter((s) => s.id !== lineId),
+          commitments: next.commitments.map((c) => (c.lineId === lineId ? { ...c, lineId: undefined } : c)),
+        };
+        receipt = { deleted: lineId };
+        break;
+      }
+      case "promoteCandidate": {
+        const candidateId = String(body.candidateId || "");
+        const visibility = body.visibility === "hidden" ? "hidden" : "open";
+        const p = promoteCandidate(next, candidateId, round, { visibility });
+        if (!p.created) return NextResponse.json({ error: "候选线不存在" }, { status: 404 });
+        next = p.ledger;
+        receipt = { promoted: p.created.id };
+        break;
+      }
+      case "dismissCandidate": {
+        const candidateId = String(body.candidateId || "");
+        next = {
+          ...next,
+          candidates: (next.candidates || []).filter((c) => c.id !== candidateId),
+        };
+        receipt = { dismissed: candidateId };
+        break;
+      }
+      case "hygieneAudit": {
+        const chapIdx = Math.max(0, ...saga.chapters.map((c) => c.index - 1));
+        const sheetObj = (saga.characterSheets && typeof saga.characterSheets === "object" ? saga.characterSheets : {}) as Record<string, Record<string, any>>;
+        const characterNames = new Set(Object.keys(sheetObj));
+        const coreNames = new Set(
+          Object.entries(sheetObj)
+            .filter(([, v]) => v?.memoryPolicy?.tier === "core" || v?.importance === "core" || Boolean(v?.isMainCast))
+            .map(([k]) => k),
+        );
+        const placeTitles = new Set(
+          (next.worldCards || [])
+            .filter((c) => c.category === "geography" && !characterNames.has(c.title))
+            .map((c) => c.title),
+        );
+        const suggestions = auditStorylines(next, { currentChapterIndex: chapIdx, characterNames, coreNames, placeTitles });
+        return NextResponse.json({ ok: true, suggestions, ledger: saga.narrativeMode === "god" ? next : playerSafeLedger(next, { chapterIndex: chapIdx }) });
+      }
+      case "hygieneApply": {
+        const rawOps = Array.isArray(body.ops) ? body.ops : [];
+        const ops: HygieneOp[] = rawOps
+          .filter((o: unknown): o is Record<string, unknown> => Boolean(o && typeof o === "object"))
+          .map((o: Record<string, unknown>) => ({
+            action: (["merge", "archive", "delete", "dormant"].includes(String(o.action)) ? String(o.action) : "archive") as HygieneOp["action"],
+            lineId: String(o.lineId || ""),
+            ...(typeof o.targetLineId === "string" && o.targetLineId ? { targetLineId: o.targetLineId } : {}),
+          }))
+          .filter((o: HygieneOp) => Boolean(o.lineId));
+        const applied = applyHygieneOps(next, ops, round);
+        next = applied.ledger;
+        receipt = { applied: applied.applied };
+        break;
+      }
+      case "setCommitmentHorizon": {
+        const id = String(body.id || "");
+        const h = (["near", "arc", "long"].includes(String(body.horizon)) ? String(body.horizon) : "arc") as SagaCommitmentHorizon;
+        next = {
+          ...next,
+          commitments: next.commitments.map((c) => (c.id === id ? { ...c, horizon: h } : c)),
+        };
+        break;
+      }
+      case "echoCommitment": {
+        const id = String(body.id || "");
+        next = {
+          ...next,
+          commitments: next.commitments.map((c) =>
+            c.id === id
+              ? { ...c, echoRounds: [...(c.echoRounds || []), round].slice(-16), recalledAtRound: round }
+              : c,
+          ),
+        };
         break;
       }
       case "refreshDirector": {

@@ -183,31 +183,37 @@ export function syncRound(previous: NarrativeLedger | null | undefined, sig: Rou
   // ── 4.5 自己长线（2026-11-29，用户第二条路）─────────────────────
   // 不调模型：同一个专名跨了至少两轮、累计够多，才配有一条自己的线；
   // 一次对话 / 一次赶路只出现在一轮里，永远成不了线。
+  const placeSkip = new Set(
+    worldCards
+      .filter((c) => c.category === "geography" || c.category === "item" || c.category === "currency")
+      .map((c) => c.title),
+  );
   const grow = growLines(storylines, {
     round,
     style: sig.lineStyle || "core",
     milestones,
     names: [
-      ...(sig.newEntities || []).map((e) => e.name).filter(Boolean),
+      ...(sig.newEntities || []).filter((e) => e.type !== "location" && e.type !== "item").map((e) => e.name).filter(Boolean),
       ...(sig.knownNames || []),
       ...(sig.titles || []),
-      /**
-       * 本轮正文真的提到的势力 / 地名（世界卡）。
-       * 没有这一路，自动线只能围着人名转——「盐铁改制」「东宫易储」这种
-       * 主题既不是人也不是新实体，永远长不出来。
-       * 只取正文里出现过的，不做全库扫描。
-       */
       ...worldCards
-        .filter((c) => c.reviewStatus === "approved" && narrativeText.includes(c.title))
+        .filter((c) => c.reviewStatus === "approved" && c.category !== "geography" && c.category !== "item" && narrativeText.includes(c.title))
         .slice(0, 12)
         .map((c) => c.title),
     ],
+    skipNames: placeSkip,
+    candidateMode: true,
+    existingCandidates: base.candidates || [],
     playerName: sig.playerName,
     narrative: narrativeText,
   });
   storylines = grow.storylines;
+  const nextCandidates = [...(base.candidates || []), ...(grow.newCandidates || [])].slice(-24);
   for (const l of grow.opened.slice(0, 2)) {
     discoveries.push(disc("event", `新线·${l.title}`));
+  }
+  for (const cand of (grow.newCandidates || []).slice(0, 2)) {
+    discoveries.push(disc("event", `候选新线·${cand.title}`));
   }
 
   // ── 5. 跨章编年 + 6 阶段（协同点 E）───────────────────────────
@@ -265,6 +271,7 @@ export function syncRound(previous: NarrativeLedger | null | undefined, sig: Rou
       ...(base.family ? { family: base.family } : {}),
       ...(base.history ? { history: base.history } : {}),
       ...(base.director ? { director: base.director } : {}),
+      ...(nextCandidates.length ? { candidates: nextCandidates } : {}),
     },
     discoveries,
     changed,

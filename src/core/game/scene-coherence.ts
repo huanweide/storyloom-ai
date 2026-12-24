@@ -164,7 +164,7 @@ export interface VenueCoherenceVerdict {
 }
 
 export function checkVenueCoherence(input: {
-  venue: "town" | "shop" | "blackmarket" | "arena" | "dungeon" | "market";
+  venue: "town" | "shop" | "blackmarket" | "arena" | "dungeon" | "market" | "street" | "spar";
   actionKind: "talk" | "trade" | "fight" | "self_private" | "other_dungeon" | "undress" | "travel";
   currentPlace: string;
   presentNpcs: string[];

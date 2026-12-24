@@ -594,7 +594,15 @@ export function buildGameSystemPrompt(ctx: GameSessionContext): string {  const 
                   return parts.length ? `　↳ 身体：${parts.join("；")}` : "";
                 })()
               : "";
-            return [base, rel, body].filter(Boolean).join("\n");
+            const customRules = Array.isArray(c.customRules) ? c.customRules.map((r) => String(r || "").trim()).filter(Boolean) : [];
+            const ruleLine = customRules.length
+              ? `　↳ 自定规矩（有意识）：${customRules.map((r) => `「${r}」`).join("、")}。${
+                  c.name === ctx.playAsName
+                    ? `必须让她/他在言行里守规矩；若因为害羞、抗拒、忘记而违反，正文要明确写出${c.name}的自我认知与惭愧（例如心里想“好害羞，不想自称……”），不许装作没这回事，并让违约带来实际后果。`
+                    : `${c.name}对这些规矩有意识；若违反，正文要写出${c.name}自知违背了哪条规矩。`
+                }`
+              : "";
+            return [base, rel, body, ruleLine].filter(Boolean).join("\n");
           })
           .join("\n")}`
       : "";

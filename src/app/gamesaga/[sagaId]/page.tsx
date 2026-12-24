@@ -45,6 +45,8 @@ import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/co
 import { CHAPTER_WORD_PRESETS, DEFAULT_CHAPTER_WORDS, clampChapterWords } from "@/core/game/chapter-words";
 import { PersonPanel } from "@/components/game/saga/PersonPanel";
 import { BattleStage } from "@/components/game/saga/BattleStage";
+import { BattleBook } from "@/components/game/saga/BattleBook";
+import { BATTLE_VENUE_LABEL, inferBattleVenue } from "@/core/game/battle-ledger";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { detectAutoBattle } from "@/core/game/battle-auto";
 import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
@@ -518,7 +520,14 @@ function SagaDetailInner() {
   const [focusNpc, setFocusNpc] = useState<string | null>(null);
   // v3.86.0：外侧「此身」栏读主角同一份人物卡 attire（衣着/姿态/束缚/体内物/痕迹/伤势），动作后实时重读
   const [selfAttire, setSelfAttire] = useState<unknown>(null);
+  const [selfArousal, setSelfArousal] = useState<{ value: number; label: string; noticeable: boolean; hint: string }>({ value: 0, label: "平复", noticeable: false, hint: "" });
   const [selfAttireRev, setSelfAttireRev] = useState(0);
+  const [selfTownLink, setSelfTownLink] = useState<{
+    partyMembers: string[];
+    partyBuffs: Array<{ id: string; label: string }>;
+    shopBuffs: Array<{ id: string; label: string }>;
+    lastCapsule?: string;
+  }>({ partyMembers: [], partyBuffs: [], shopBuffs: [] });
   const pendingRollRef = useRef<RollPending | null>(null);
   const [rollLog, setRollLog] = useState<RollLogEntry[]>([]);
   /** 声音关闭提示：一次会话只提一次 */
@@ -530,6 +539,7 @@ function SagaDetailInner() {
   const prevModalOpenRef = useRef(false);
   // ── 战斗 / 切磋模块（2026-12-05）：独立于正文流，结束后以卡片接在正文最后 ──
   const [battles, setBattles] = useState<BattleRecord[]>([]);
+  const [battleBookOpen, setBattleBookOpen] = useState(false);
   const [activeBattle, setActiveBattle] = useState<BattleRecord | null>(null);
   const activeBattleRef = useRef<BattleRecord | null>(null);
   const autoBattleRoundsRef = useRef<Set<number>>(new Set());
@@ -627,22 +637,15 @@ function SagaDetailInner() {
    * 切磋入口在人物卡（有档案才打得起来），正文里打起来会自动接战，
    * 顶栏只负责「回看已发生的战斗」。
    */
-  const openLastBattle = () => {
-    // 有未收束的战斗先回战斗里——那是当前上下文，不能绕过去
-    const live = battles.find((b) => b.status === "active");
-    const target = live || (battles.length > 0 ? battles[0] : null);
-    if (target) {
-      setActiveBattle(target);
-      // 舞台内联在正文流里；只 setActiveBattle 不会移动视口，玩家会以为“战录”没反应。
-      window.setTimeout(() => {
-        const el = document.querySelector(`[data-battle-id="${CSS.escape(target.id)}"]`)
-          || document.querySelector("[data-battle-stage]");
-        el?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 120);
+  const openBattleBook = () => {
+    // v3.92 战录升级：「战录」打开的是一本能翻的记录（街头/切磋/擂台/调教），不再只跳最近一场。
+    if (battles.length === 0) {
+      toastInfo("还没有战录——正文里真打起来会自动接战；城镇暗处有擂台与暗牢，人物卡的 ⚔ 是切磋");
       return;
     }
-    toastInfo("还没有战斗记录——正文里真打起来会自动接入战斗舞台");
+    setBattleBookOpen(true);
   };
+
   const streamRef = useRef<AbortController | null>(null);
   /** 本次骰子已掷出的点数：提交时随请求带走，按停只揭晓不重掷 */
   const earlyD100Ref = useRef<number | null>(null);
@@ -652,6 +655,14 @@ function SagaDetailInner() {
   const composingRef = useRef(false);
   /** 正文滚动容器：生成时不打扰，生成完只跳到新内容的开头 */
   const narrativeRef = useRef<HTMLDivElement | null>(null);
+  /** v3.94：主阅读滚动容器（<main>）——顶栏「直达底部」用，不能只滚 narrative 节点。 */
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const jumpToLatest = useCallback(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+  }, []);
   /** 位置跳转（隐藏式）：章节轮次一多就找不到刚看的那段 */
   const [showIndex, setShowIndex] = useState(false);
   // 阅读设置（第 23 项）：字号 / 行距三档，存本机，经 CSS 变量作用在正文上
@@ -674,6 +685,17 @@ function SagaDetailInner() {
   const [chronicleTab, setChronicleTab] = useState<"family" | "heart">("family");
   /** 坊市：右侧书口独立入口，只此一处；不再藏在互动抽屉或角色卡里。 */
   const [marketOpen, setMarketOpen] = useState(false);
+  /** v3.96：正文⇄坊市的出行确认与推演状态（先确认+可选提示词，支持强行突围，去掉机械次数感）。 */
+  const [townTrip, setTownTrip] = useState<{
+    stage: "idle" | "confirm" | "departing" | "blocked" | "inside" | "returning";
+    attempts: number;
+    originPlace?: string;
+    reason?: string;
+  }>({ stage: "idle", attempts: 0 });
+  const [townHint, setTownHint] = useState("");
+  const townTripRef = useRef(townTrip);
+  townTripRef.current = townTrip;
+  const townBusyRef = useRef(false);
   const [dungeonOpen, setDungeonOpen] = useState(false);
   const [dungeonTarget, setDungeonTarget] = useState<string>("");
   /** 任务区（v3.67.0）：悬赏与短工；从坊市招工短笺或右侧书口「任务」进入。 */
@@ -847,28 +869,69 @@ function SagaDetailInner() {
   useEffect(() => {
     const off = onLedgerChanged((d) => {
       const src = d?.source;
-      if (src && !["attire", "interact", "person", "focus", "visible", "chat", "world", "pack"].includes(src)) return;
+      if (src && !["attire", "interact", "person", "focus", "visible", "chat", "world", "pack", "market", "arena", "dungeon"].includes(src)) return;
       setSelfAttireRev((v) => v + 1);
     });
     return off;
   }, []);
+  // v3.94：城镇/暗牢/市集里物品到手或转手（如被取下口球、赠予外衣）后，背包与「此身」一起实时刷新，不必重进章节。
+  useEffect(() => {
+    if (!sessionId) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const refreshItems = () => {
+      fetch(`/api/game/state?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((j) => {
+          if (!alive) return;
+          if (j?.ok && Array.isArray(j?.summary?.items)) setItems(j.summary.items as GItem[]);
+        })
+        .catch(() => {});
+    };
+    const off = onLedgerChanged((d) => {
+      const src = d?.source;
+      if (src && !["dungeon", "market", "pack", "attire", "interact", "world", "arena"].includes(src)) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(refreshItems, 220);
+    });
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+      off();
+    };
+  }, [sessionId]);
   useEffect(() => {
     const name = saga?.playAsName || "";
     if (!name) { setSelfAttire(null); return; }
     let alive = true;
     const ac = new AbortController();
-    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, { cache: "no-store", signal: ac.signal })
+    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`, { cache: "no-store", signal: ac.signal })
       .then((r) => r.json())
       .then((cr) => {
         if (!alive) return;
         if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
-          const sheet = (cr.sheets as Record<string, { attire?: unknown }>)[name];
+          const sheet = (cr.sheets as Record<string, { attire?: unknown; arousal?: { value: number; label: string; noticeable: boolean; hint: string } }>)[name];
           setSelfAttire(sheet?.attire ?? null);
+          if (sheet?.arousal) setSelfArousal(sheet.arousal);
         }
       })
       .catch(() => { /* 读不到就保留上一份，下一次动作再读 */ });
+    if (sessionId) {
+      fetch(`/api/game/world/town?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal: ac.signal })
+        .then((r) => r.json())
+        .then((tj) => {
+          if (!alive || !tj?.ok) return;
+          setSelfTownLink({
+            partyMembers: Array.isArray(tj.partyMembers) ? tj.partyMembers : [],
+            partyBuffs: Array.isArray(tj.partyBuffs) ? tj.partyBuffs : [],
+            shopBuffs: Array.isArray(tj.shopBuffs) ? tj.shopBuffs : [],
+            lastCapsule: tj.capsules?.[0]?.summary ? String(tj.capsules[0].summary) : undefined,
+          });
+        })
+        .catch(() => { /* 忽略轻量联动失败 */ });
+    }
     return () => { alive = false; ac.abort(); };
-  }, [sagaId, saga?.playAsName, round, turns.length, selfAttireRev]);
+  }, [sagaId, sessionId, saga?.playAsName, round, turns.length, selfAttireRev]);
   /** 真实世界时钟 / 地点账：从后端权威摘要恢复，刷新后不靠轮次取模猜 */
   const [clock, setClock] = useState<WorldClock>({ day: 1, period: 0 });
   const [places, setPlaces] = useState<PlaceState>({ current: "", known: [], visits: {} });
@@ -1817,9 +1880,11 @@ useEffect(() => {
     worldOp?: { kind: "use" | "discard"; item: string; owner?: string };
     travelTo?: string;
     costPeriods?: number;
+    townTravel?: { kind: "depart" | "return"; destination?: string; attempt?: number; hint?: string; mode?: "normal" | "force"; returnTo?: string };
   },
     /** 裁决官已判定无需投骰：告诉引擎不要再用关键词补掷一次 */
     skipRoll?: boolean,
+    hooks?: { onDone?: (done: any) => void },
   ): Promise<boolean> => {
     if (!sessionId || status !== "playing") return false;
     /**
@@ -1976,6 +2041,7 @@ useEffect(() => {
       : null,
   );
   load();
+  hooks?.onDone?.(done);
     });
       return true;
     } catch (e: any) {
@@ -1992,6 +2058,148 @@ useEffect(() => {
       // 已收到成功响应后，流式中断不保留草稿，避免重发造成重复行动；
       // 连接前就失败/被拒时返回 false，让玩家原话留在输入框里。
       return requestAccepted;
+    }
+  };
+
+  // ── v3.96：坊市出行推演（先确认+可选提示词，可强行突围，去掉机械次数计数）──
+  const runTownDeparture = async (attempt: number, originPlace: string, opts?: { hint?: string; mode?: "normal" | "force" }) => {
+    if (!sessionId || status !== "playing" || townBusyRef.current) return;
+    townBusyRef.current = true;
+    const safeAttempt = Math.max(1, Math.trunc(attempt || 1));
+    const hint = String(opts?.hint ?? "").trim().slice(0, 120);
+    const mode = opts?.mode === "force" ? "force" : "normal";
+    setTownTrip({ stage: "departing", attempts: safeAttempt, originPlace });
+    let handled = false;
+    try {
+      const actionText = mode === "force"
+        ? (hint ? `我不再周旋，强行突围前往坊市：${hint}` : "我不再周旋，强行突围前往坊市。")
+        : hint
+          ? `我打算前往坊市：${hint}`
+          : (safeAttempt <= 1 ? "我打算去一趟坊市。" : "我换个法子，继续设法前往坊市。");
+      await runAction(
+        "custom",
+        actionText,
+        undefined,
+        undefined,
+        { townTravel: { kind: "depart", destination: "坊市", attempt: safeAttempt, ...(hint ? { hint } : {}), mode } },
+        true,
+        {
+          onDone: (done: any) => {
+            handled = true;
+            const outcome = done?.townTravel as { arrived?: boolean; reason?: string } | undefined;
+            if (outcome?.arrived) {
+              try {
+                window.sessionStorage.setItem(
+                  `storyloom:townTrip:${sessionId}`,
+                  JSON.stringify({ originPlace, attempt: safeAttempt }),
+                );
+              } catch { /* 无痕模式等：状态仍在本页 React state 中 */ }
+              setTownHint("");
+              setTownTrip({ stage: "inside", attempts: safeAttempt, originPlace });
+              setMarketOpen(true);
+              toastSuccess("已抵达坊市");
+            } else {
+              const reason = outcome?.reason || "这会儿没走成——仍停在原地";
+              setTownTrip({ stage: "blocked", attempts: safeAttempt, originPlace, reason });
+              toastInfo(`暂时没能离开：${reason}`);
+            }
+          },
+        },
+      );
+    } finally {
+      townBusyRef.current = false;
+      if (!handled) {
+        setTownTrip((prev) => prev.stage === "departing"
+          ? { ...prev, stage: "blocked", reason: "这轮推演没有落定，可以再试一次" }
+          : prev);
+      }
+    }
+  };
+
+  const openTownPanel = () => {
+    setTasksOpen(false);
+    setTaskFocus(null);
+    setShowRightDrawer(false);
+    setShowPushDrawer(false);
+    setShowChat(false);
+    setShowSocial(false);
+    setAssistantOpen(false);
+    setFamilyOpen(false);
+    setDungeonOpen(false);
+    if (!sessionId || status !== "playing") {
+      setMarketOpen(true);
+      return;
+    }
+    if (marketOpen || townBusyRef.current || townTripRef.current.stage === "departing" || townTripRef.current.stage === "returning") return;
+    const originPlace = places.current || "";
+    setTownTrip((prev) => ({
+      stage: prev.stage === "blocked" ? "blocked" : "confirm",
+      attempts: prev.stage === "blocked" ? prev.attempts : 0,
+      originPlace: prev.originPlace || originPlace,
+      reason: prev.stage === "blocked" ? prev.reason : undefined,
+    }));
+  };
+
+  const confirmTownDeparture = (mode: "normal" | "force" = "normal") => {
+    if (townBusyRef.current) return;
+    const cur = townTripRef.current;
+    const nextAttempt = cur.stage === "blocked" ? cur.attempts + 1 : 1;
+    void runTownDeparture(nextAttempt, cur.originPlace || places.current || "", { hint: townHint, mode });
+  };
+
+  const cancelTownDeparture = () => {
+    if (townBusyRef.current) return;
+    setTownTrip({ stage: "idle", attempts: 0 });
+  };
+
+  const runTownReturn = async (originPlace?: string) => {
+    if (!sessionId || status !== "playing") {
+      setTownTrip({ stage: "idle", attempts: 0 });
+      void load();
+      return;
+    }
+    setTownTrip({ stage: "returning", attempts: 0, originPlace });
+    let handled = false;
+    try {
+      await runAction(
+        "custom",
+        "我从城镇办完事回来，回到原来的地方和同行的人身边。",
+        undefined,
+        undefined,
+        { townTravel: { kind: "return", returnTo: originPlace || "" } },
+        true,
+        {
+          onDone: () => {
+            handled = true;
+            try { window.sessionStorage.removeItem(`storyloom:townTrip:${sessionId}`); } catch { /* ignore */ }
+            setTownTrip({ stage: "idle", attempts: 0 });
+            toastSuccess("已回到正文：按刚才的状态与记忆续上了");
+          },
+        },
+      );
+    } finally {
+      if (!handled) {
+        setTownTrip({ stage: "idle", attempts: 0 });
+        void load();
+      }
+    }
+  };
+
+  const handleTownPanelClose = () => {
+    const trip = townTripRef.current;
+    setMarketOpen(false);
+    notifyLedgerChanged("market");
+    let origin = trip.originPlace || "";
+    if (!origin) {
+      try {
+        const raw = window.sessionStorage.getItem(`storyloom:townTrip:${sessionId}`);
+        if (raw) origin = String((JSON.parse(raw) as { originPlace?: string }).originPlace || "");
+      } catch { /* ignore */ }
+    }
+    if (trip.stage === "inside" || trip.stage === "returning") {
+      void runTownReturn(origin);
+    } else {
+      void load();
     }
   };
 
@@ -2103,6 +2311,9 @@ useEffect(() => {
   const [sheetName, setSheetName] = useState<string | null>(null);
   /** 角色卡总线的兜底档案（v3.68.0）：互动界面点开一个尚未入库的人时先展示此卡，绝不回退到别人。 */
   const [sheetFallback, setSheetFallback] = useState<Record<string, unknown> | null>(null);
+  // v3.92.0（P3）：右栏「记录」里一键跳到某个人的角色卡「记忆」页签
+  const [sheetFocusTab, setSheetFocusTab] = useState<"exp" | null>(null);
+  const [sheetFocusNonce, setSheetFocusNonce] = useState(0);
   /**
    * 角色卡总线（v3.68.0）：任务区、内嵌动词面板、当面互动里的头像/名字/「角色卡」索引都只发这个事件。
    * 真正的角色卡只有一张——下面已挂载的既有 CharacterSheetPanel。这里统一收起会挡路的弹层（任务、坊市、传音…），
@@ -2119,10 +2330,13 @@ useEffect(() => {
       setShowSocialLegacy(false);
       setAssistantOpen(false);
       setFamilyOpen(false);
-      setMarketOpen(false);
-      setTasksOpen(false);
-      setSheetName(nm);
-      setSheetOpen(true);
+      // v3.94：城镇面板里点角色卡时不能卸载 TownSandbox，否则未发送的对话/输入、
+      // 当前铺子和进度都会丢，关掉角色卡还会直接掉回正文。角色卡是 z-1950 浮层，
+      // 会盖在城镇（z-1820）上方；关掉后城镇仍在原处，onClose 的账本广播会让它刷新四轴。
+    setTasksOpen(false);
+    setSheetFocusTab(null);
+    setSheetName(nm);
+    setSheetOpen(true);
     };
     window.addEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
     return () => window.removeEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
@@ -3170,6 +3384,15 @@ useEffect(() => {
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
           {/* 玩法教程（本页直达） */}
+          <button
+            onClick={jumpToLatest}
+            className="zm-topctl"
+            title="直达底部：跳到最新章节/最新一轮输出位置"
+            aria-label="直达底部最新输出"
+            data-jump-bottom
+          >
+            <Icon name="arrowDown" size={12} /> 直达底部
+          </button>
           <button onClick={() => setShowTutorial(true)} className="zm-topctl" title="怎么玩：模式区别 / 背包世界 / 发现提示">
             <Icon name="lightbulb" size={12} /> 指引
           </button>
@@ -3233,12 +3456,12 @@ useEffect(() => {
             <option value="free">自由叙事（无骰子）</option>
             <option value="tabletop">跑团检定（对抗掷骰）</option>
           </select>
-          {/* 战录：切磋入口在人物卡（⚔），正文打起来自动接战；这里只回看 */}
-          <button
-            onClick={openLastBattle}
-            className="zm-topctl"
-            title="战斗记录：回看已经打过的战斗与切磋推演"
-          >
+        {/* 战录（v3.92）：打开战录台——街头/切磋/擂台/调教一本账，选一场回看 */}
+        <button
+          onClick={openBattleBook}
+          className="zm-topctl"
+          title="战录：街头交手、切磋、擂台、暗牢调教都在这一本里"
+        >
             <Icon name="swords" size={11} /> 战录{battles.length > 0 ? ` ${battles.length}` : ""}
           </button>
           {/* 重骰难度档：简单=无限重骰 / 困难=3 次 / 真实=不可重骰 */}
@@ -3596,6 +3819,7 @@ useEffect(() => {
 
         {/* 中栏：版心 */}
         <main
+          ref={mainScrollRef}
           className="zm-col custom-scrollbar nv-saga-body flex min-w-0 flex-1 flex-col overflow-y-auto px-3"
           style={{
             "--nv-prose-size": `${readingPx}px`,
@@ -3944,8 +4168,7 @@ useEffect(() => {
                             ))}
                             <button
                               onClick={() => {
-                                const el = narrativeRef.current;
-                                if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                                jumpToLatest();
                                 setShowIndex(false);
                               }}
                               className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-[var(--nv-text-tertiary)] hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)]"
@@ -4173,11 +4396,11 @@ useEffect(() => {
                                 onClick={() => setActiveBattle(b)}
                                 className="flex w-full items-center gap-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3 py-2 text-left text-[11px] text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
                               >
-                                <Icon name="zap" size={11} className="text-[var(--nv-gold)]" />
-                                <span className="truncate">{b.mode === "spar" ? "切磋" : "战斗"} · {b.title}</span>
-                                <span className="ml-auto shrink-0 text-[10px] text-[var(--nv-text-tertiary)]">
-                                  {b.status === "active" ? "进行中" : b.result || "已结束"}
-                                </span>
+                <Icon name="zap" size={11} className="text-[var(--nv-gold)]" />
+                <span className="truncate">{BATTLE_VENUE_LABEL[inferBattleVenue(b)]} · {b.title}</span>
+                <span className="ml-auto shrink-0 text-[10px] text-[var(--nv-text-tertiary)]">
+                  {b.status === "active" ? "进行中" : b.result || "已结束"}
+                </span>
                               </button>
                             )}
                           </div>
@@ -4496,6 +4719,16 @@ useEffect(() => {
               <span className="zm-vital-bar sp"><i style={{ width: `${saga.myVitals?.spirit ?? 0}%` }} /></span>
               <span className="zm-vital-n">{saga.myVitals?.spirit ?? "—"}</span>
             </div>
+            <div className="zm-vital" title={selfArousal.hint || `性欲 ${selfArousal.value}/100`}>
+              <span className="zm-vital-k">性欲</span>
+              <span className="zm-vital-bar" style={{ background: "rgba(193,74,91,0.16)" }}><i style={{ width: `${selfArousal.value}%`, background: selfArousal.noticeable ? "#b93347" : "#d06d7b" }} /></span>
+              <span className="zm-vital-n" style={{ color: selfArousal.noticeable ? "#a22638" : undefined }}>{selfArousal.value}{selfArousal.noticeable ? "!" : ""}</span>
+            </div>
+            {selfArousal.noticeable && (
+              <div style={{ fontSize: 11, color: "#a22638", marginTop: 2, lineHeight: 1.35 }}>
+                {selfArousal.label} · {selfArousal.hint}
+              </div>
+            )}
           </div>
 
           {/* v3.86.0：自己的此刻状态搬来外侧「此身」——不必打开互动也能看到穿着、姿态、束缚、体内物、痕迹、伤；读同一个人物卡 */}
@@ -4505,6 +4738,24 @@ useEffect(() => {
               showClothing
               emptyText="你身上没有束缚、体内物、痕迹与伤势。"
             />
+            {(selfTownLink.partyMembers.length > 0 || selfTownLink.partyBuffs.length > 0 || selfTownLink.shopBuffs.length > 0 || selfTownLink.lastCapsule) && (
+              <div className="mt-2 flex flex-col gap-1 border-t border-dashed border-[rgba(120,98,66,0.28)] pt-1.5 text-[11.5px] leading-snug text-[#4e4334]">
+                {selfTownLink.partyMembers.length > 0 && (
+                  <div><span className="text-[#8a6a42]">同行：</span>{selfTownLink.partyMembers.join("、")}</div>
+                )}
+                {selfTownLink.partyBuffs.length > 0 && (
+                  <div><span className="text-[#2d6f57]">增益：</span>{selfTownLink.partyBuffs.map((b) => b.label).join("、")}</div>
+                )}
+                {selfTownLink.shopBuffs.length > 0 && (
+                  <div><span className="text-[#9B3A2C]">优惠：</span>{selfTownLink.shopBuffs.map((b) => b.label).join("、")}</div>
+                )}
+                {selfTownLink.lastCapsule && (
+                  <div className="truncate text-[11px] text-[#7a6f5e]" title={selfTownLink.lastCapsule}>
+                    近事：{selfTownLink.lastCapsule}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 在场：不用翻目录就能看到「这会儿身边有谁」，点名字看卡、点说话直接开聊 */}
@@ -4650,7 +4901,51 @@ useEffect(() => {
               onOpenAttire={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setSocialWith(n); setShowSocial(true); setShowSocialLegacy(false); }}
             />
           )}
-          {deskTab === "log" && <DeskRecordsPanel rollLog={rollLog} turns={turns} onOpenWorld={() => setShowPushDrawer(true)} />}
+        {deskTab === "log" && (
+          <DeskRecordsPanel
+            rollLog={rollLog}
+            turns={turns}
+            battles={battles}
+            sessionId={sessionId}
+            onOpenWorld={() => setShowPushDrawer(true)}
+            onOpenBattle={(id) => {
+              const target =
+                (id ? battles.find((b) => b.id === id) : null) ||
+                battles.find((b) => b.status === "active") ||
+                battles[0];
+              if (!target) {
+                toastInfo("还没有战斗记录——正文里真打起来会自动接入战斗舞台");
+                return;
+              }
+              setShowRightDrawer(false);
+              setShowPushDrawer(false);
+              setActiveBattle(target);
+              window.setTimeout(() => {
+                const el =
+                  document.querySelector(`[data-battle-id="${CSS.escape(target.id)}"]`) ||
+                  document.querySelector("[data-battle-stage]");
+                el?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }, 160);
+            }}
+            onOpenCardMemory={(name) => {
+              setShowRightDrawer(false);
+              setShowPushDrawer(false);
+              setSheetFocusTab("exp");
+              setSheetFocusNonce((n) => n + 1);
+              setSheetFallback(null);
+              setSheetName(name);
+              setSheetOpen(true);
+            }}
+            onOpenHeart={() => {
+              setShowRightDrawer(false);
+              setShowPushDrawer(false);
+              setSheetOpen(false);
+              setSheetFocusTab(null);
+              setChronicleTab("heart");
+              setFamilyOpen(true);
+            }}
+          />
+        )}
         </aside>
 
         {/* 书口只回答「此身在哪」。故事里的时间由叙事决定（可能一跳就是五百年），
@@ -4676,11 +4971,11 @@ useEffect(() => {
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-market${marketOpen ? " on" : ""}`}
-              onClick={() => { setTasksOpen(false); setTaskFocus(null); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setDungeonOpen(false); setMarketOpen(true); }}
-              title="城镇 · 唯一入口（集市 / 商业街 / 黑市·奴隶市场 / 地下竞技场 / 暗牢）"
+              onClick={openTownPanel}
+              title="坊市 · 唯一入口（集市 / 商业街 / 黑市·奴隶市场 / 地下竞技场 / 暗牢）"
               aria-label="打开坊市面板"
               aria-expanded={marketOpen}
-            ><small>城镇</small></button>
+            ><small>坊市</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-chronicle${familyOpen ? " on" : ""}`}
@@ -5370,12 +5665,15 @@ useEffect(() => {
       {/* ── 角色卡 / 个人界面（我的角色 + 同伴） ── */}
       <CharacterSheetPanel
         sagaId={sagaId}
+        sessionId={sessionId}
         open={sheetOpen}
         initialName={sheetName}
         fallbackSheet={sheetFallback}
         isPlayerView
         items={items.map((i) => ({ name: i.name, category: i.category, owner: i.owner, broken: i.damaged, effect: i.source, hidden: (i as any).hidden }))}
-        onClose={() => { setSheetOpen(false); setSheetFallback(null); notifyLedgerChanged("card"); }}
+    onClose={() => { setSheetOpen(false); setSheetFallback(null); setSheetFocusTab(null); notifyLedgerChanged("card"); }}
+    focusTab={sheetFocusTab}
+    focusNonce={sheetFocusNonce}
         onPlayAsChanged={() => { void load(); notifyLedgerChanged("card"); }}
         onRosterChanged={() => { void load(); notifyLedgerChanged("card"); }}
         protagonistDead={protagonistDead}
@@ -5459,11 +5757,132 @@ useEffect(() => {
       </Modal>
 
       {/* v3.88.0：城镇沙盒 RPG 大壳（唯一入口合并坊市 + 商业街 + 黑市奴隶 + 竞技场 + 暗牢） */}
+      {/* v3.96：前往坊市确认弹窗 / 阻拦再试 / 强行突围（去掉机械次数计数） */}
+      {townTrip.stage === "confirm" && (
+        <div
+          role="dialog"
+          aria-label="是否前往坊市"
+          style={{
+            position: "fixed", left: "50%", bottom: 88, transform: "translateX(-50%)", zIndex: 82,
+            width: "min(640px, calc(100vw - 28px))", padding: "16px 18px", borderRadius: 14,
+            border: "1px solid #c9a86a", background: "#fff8e8", color: "#3f2d1b",
+            boxShadow: "0 14px 40px rgba(60,40,16,.28)", display: "flex", flexDirection: "column", gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>是否前往坊市？</div>
+            <button type="button" onClick={cancelTownDeparture} aria-label="关闭" style={{ border: 0, background: "transparent", color: "#7a5e3b", fontSize: 16, cursor: "pointer", padding: "2px 6px" }}>×</button>
+          </div>
+          <input
+            type="text"
+            value={townHint}
+            onChange={(e) => setTownHint(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirmTownDeparture("normal"); } }}
+            maxLength={120}
+            placeholder="可选提示：比如尽快前往、慢慢走、先找周伯同行、借口去买件衣服（不填也能直接走）"
+            style={{
+              width: "100%", padding: "9px 12px", borderRadius: 9,
+              border: "1px solid #cbb184", background: "#fffdf6", color: "#3f2d1b", fontSize: 13.5, outline: "none",
+            }}
+          />
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {["尽快前往", "慢慢走", "先找周伯同行", "借口去买点衣服", "趁没人悄然走"].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setTownHint(chip)}
+                style={{
+                  padding: "3px 10px", borderRadius: 999, border: "1px solid #d7c097",
+                  background: townHint === chip ? "#f3e3c2" : "#fbf4e3", color: "#5e4323", fontSize: 12, cursor: "pointer",
+                }}
+              >{chip}</button>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap", marginTop: 2 }}>
+            <button
+              type="button"
+              onClick={cancelTownDeparture}
+              style={{ padding: "7px 14px", borderRadius: 9, border: "1px solid #c9a86a", background: "transparent", color: "#5a4024", fontSize: 13, cursor: "pointer" }}
+            >先不去</button>
+            <button
+              type="button"
+              onClick={() => confirmTownDeparture("force")}
+              title="硬闯/强行甩开阻拦离开，可能留下冲突、好感下降等后果"
+              style={{ padding: "7px 14px", borderRadius: 9, border: "1px solid #a94336", background: "transparent", color: "#8f2f23", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+            >强行突围</button>
+            <button
+              type="button"
+              onClick={() => confirmTownDeparture("normal")}
+              style={{ padding: "7px 16px", borderRadius: 9, border: 0, background: "#7a5228", color: "#fff8e8", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+            >确认前往</button>
+          </div>
+        </div>
+      )}
+      {(townTrip.stage === "departing" || townTrip.stage === "returning") && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "fixed", left: "50%", bottom: 96, transform: "translateX(-50%)", zIndex: 80,
+            padding: "8px 16px", borderRadius: 999, border: "1px solid #c9a86a", background: "#fff8e8",
+            color: "#4a3520", fontSize: 13, boxShadow: "0 6px 22px rgba(60,40,16,.18)", maxWidth: "calc(100vw - 32px)",
+          }}
+        >
+          {townTrip.stage === "departing" ? "正在前往坊市…" : "正在回到正文原处…"}
+        </div>
+      )}
+      {townTrip.stage === "blocked" && (
+        <div
+          role="alertdialog"
+          aria-label="暂时没能前往坊市"
+          style={{
+            position: "fixed", left: "50%", bottom: 88, transform: "translateX(-50%)", zIndex: 82,
+            width: "min(680px, calc(100vw - 28px))", padding: "14px 16px", borderRadius: 14,
+            border: "1px solid #c9a86a", background: "#fff8e8", color: "#3f2d1b",
+            boxShadow: "0 12px 36px rgba(60,40,16,.24)", display: "flex", flexDirection: "column", gap: 10,
+          }}
+        >
+          <div style={{ lineHeight: 1.55 }}>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>暂时没能前往坊市</div>
+            <div style={{ fontSize: 13, marginTop: 2 }}>阻碍：{townTrip.reason}</div>
+            <div style={{ fontSize: 12, opacity: 0.78, marginTop: 2 }}>可以换个说辞或做法再试、强行突围，或者先留在正文走到无人的地方。</div>
+          </div>
+          <input
+            type="text"
+            value={townHint}
+            onChange={(e) => setTownHint(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirmTownDeparture("normal"); } }}
+            maxLength={120}
+            placeholder="换个说辞或办法（如：趁他转身溜走、答应晚点回来）"
+            style={{
+              width: "100%", padding: "8px 12px", borderRadius: 9,
+              border: "1px solid #cbb184", background: "#fffdf6", color: "#3f2d1b", fontSize: 13, outline: "none",
+            }}
+          />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            <button
+              type="button"
+              onClick={cancelTownDeparture}
+              style={{ padding: "7px 12px", borderRadius: 9, border: "1px solid #c9a86a", background: "transparent", color: "#5a4024", fontSize: 13, cursor: "pointer" }}
+            >留在正文</button>
+            <button
+              type="button"
+              onClick={() => confirmTownDeparture("force")}
+              style={{ padding: "7px 12px", borderRadius: 9, border: "1px solid #a94336", background: "transparent", color: "#8f2f23", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+            >强行突围</button>
+            <button
+              type="button"
+              onClick={() => confirmTownDeparture("normal")}
+              style={{ padding: "7px 14px", borderRadius: 9, border: 0, background: "#7a5228", color: "#fff8e8", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+            >再试一次</button>
+          </div>
+        </div>
+      )}
       {marketOpen && sessionId && (
         <TownSandbox
           sessionId={sessionId}
           initialVenue="market"
-          onClose={() => { setMarketOpen(false); void load(); notifyLedgerChanged("market"); }}
+          onClose={handleTownPanelClose}
         />
       )}
       {/* 兼容保留旧坊市引用（由 TownSandbox 内部商业街/集市承接） */}
@@ -5591,9 +6010,28 @@ useEffect(() => {
           onClose={() => { setDungeonOpen(false); notifyLedgerChanged("dungeon"); }}
         />
       )}
-      {/* 方案 A 统一嵌套树地图：原地秒开（单数据源、零首屏 LLM），显式携带 travelTo */}
-      {sessionId && (
-        <SagaMapFull
+{/* 方案 A 统一嵌套树地图：原地秒开（单数据源、零首屏 LLM），显式携带 travelTo */}
+{battleBookOpen && (
+<BattleBook
+records={battles}
+onClose={() => setBattleBookOpen(false)}
+onOpen={(id) => {
+const target = battles.find((b) => b.id === id);
+if (!target) return;
+setBattleBookOpen(false);
+setActiveBattle(target);
+// 舞台内联在正文流里：点一行后滚到那一场
+window.setTimeout(() => {
+const el =
+document.querySelector(`[data-battle-id="${CSS.escape(target.id)}"]`) ||
+document.querySelector("[data-battle-stage]");
+el?.scrollIntoView({ behavior: "smooth", block: "center" });
+}, 160);
+}}
+/>
+)}
+{sessionId && (
+<SagaMapFull
           open={mapOpen}
           onClose={() => setMapOpen(false)}
           sessionId={sessionId}

@@ -11,6 +11,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnimationAction, AnimationMixer, Object3D, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer } from "three";
 import { PINK_LAYER_OPTIONS, pinkLayersFromAttire, type DollAttireLike, type PinkShowcaseLayers } from "@/core/game/pink-layers";
+import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
+import { applyAnimeLook } from "./doll-anime-look";
+import { createExpressionDriver, type DollMood } from "./doll-expressions";
 export type { DollAttireLike, PinkShowcaseLayers } from "@/core/game/pink-layers";
 
 export type DollAnim = "Idle_Loop" | "Walk_Loop" | "Idle_Talking_Loop" | "Dance_Loop" | "Sitting_Idle_Loop";
@@ -55,8 +58,10 @@ export function Doll3D({
   showcase = true,
   stage = "ward",
   restraints = [],
+  insertables = [],
   wounds = [],
   fearLevel = 0,
+  arousal = 0,
   hideControls = false,
   reactionPulse = "none",
   pulseKey = 0,
@@ -70,10 +75,14 @@ export function Doll3D({
   stage?: "ward" | "dungeon";
   /** 实时束缚列表：rope/bound/wrist/ankle/blindfold/collar/leash/suspension/spreader/gag */
   restraints?: string[];
+  /** 实时体内物列表：rear 玉塞/肛塞/拉珠等（depth=1..5 表示拉珠塞入节数） */
+  insertables?: Array<{ where: string; name: string; depth?: number }>;
   /** 伤残/断肢列表（同 LimbFigure 语义） */
   wounds?: Array<{ part: string; kind: string }>;
   /** 恐惧值 0–100：≥55 轻颤、≥75 急促发抖低头 */
   fearLevel?: number;
+  /** 性欲 / 高潮值 0–100：男偶驱动生殖器软硬与尺寸平滑变化 */
+  arousal?: number;
   /** 暗牢模式下隐藏日常「起舞/走走」控制条，保留纯净画面 */
   hideControls?: boolean;
   /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤） */
@@ -96,10 +105,14 @@ export function Doll3D({
   poseRef.current = pose || "stand";
   const restraintsRef = useRef<string[]>(restraints);
   restraintsRef.current = restraints;
+  const insertablesRef = useRef<Array<{ where: string; name: string; depth?: number }>>(insertables);
+  insertablesRef.current = insertables;
   const woundsRef = useRef<Array<{ part: string; kind: string }>>(wounds);
   woundsRef.current = wounds;
   const fearRef = useRef<number>(fearLevel);
   fearRef.current = fearLevel;
+  const arousalRef = useRef<number>(arousal);
+  arousalRef.current = arousal;
   const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver"; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
   useEffect(() => {
     if (reactionPulse && reactionPulse !== "none" && pulseKey !== pulseRef.current.key) {
@@ -247,10 +260,21 @@ export function Doll3D({
 
         const loader = new GLTFLoader();
         const textureLoader = new THREE.TextureLoader();
-        const [gltf, nudeLoad] = await Promise.all([
-          loader.loadAsync(`/dolls/doll-${gender}.glb`),
-          textureLoader.loadAsync(`/dolls/doll-${gender}-nude.png`).catch(() => null),
-        ]);
+        let femVer: FemaleDollVer = "v1";
+        let animeLook: { dispose: () => void } | null = null;
+        let gltf: import("three/examples/jsm/loaders/GLTFLoader.js").GLTF;
+        let nudeLoad: import("three").Texture | null;
+        if (isPink) {
+          const loaded = await loadFemaleDoll(loader, textureLoader, femaleDollOrder(readFemaleDollPref()));
+          gltf = loaded.gltf;
+          nudeLoad = loaded.nudeTex;
+          femVer = loaded.ver;
+        } else {
+          [gltf, nudeLoad] = await Promise.all([
+            loader.loadAsync(`/dolls/doll-${gender}.glb`),
+            textureLoader.loadAsync(`/dolls/doll-${gender}-nude.png`).catch(() => null),
+          ]);
+        }
         if (disposed) return;
         const nudeTex = nudeLoad;
         if (nudeTex) {
@@ -261,6 +285,10 @@ export function Doll3D({
         }
 
         const root = gltf.scene;
+        if (isPink && femVer === "v3") {
+          animeLook = applyAnimeLook(root, THREE, { bodyToon: true });
+        }
+        const exprDriver = isPink ? createExpressionDriver(root) : null;
         // v3.90：初始化时缓存皮肤/身体材质，避免在 tick() 里每帧 traverse
         const skinMaterials: Array<{ emissive?: { setRGB: (r: number, g: number, b: number) => void }; roughness?: number }> = [];
         root.traverse((o) => {
@@ -270,7 +298,7 @@ export function Doll3D({
             const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
             for (const m of mats) {
               const mm = m as { type?: string; name?: string; emissive?: { setRGB: (r: number, g: number, b: number) => void }; roughness?: number } | undefined;
-              if (!mm || mm.type !== "MeshStandardMaterial") continue;
+              if (!mm || (mm.type !== "MeshStandardMaterial" && mm.type !== "MeshToonMaterial")) continue;
               const n = String((o as any).name || mm.name || "").toLowerCase();
               if (n.includes("skin") || n.includes("body") || n.includes("face")) skinMaterials.push(mm);
             }
@@ -330,7 +358,7 @@ export function Doll3D({
           const glowTex = new THREE.CanvasTexture(cv);
           const glow = new THREE.Mesh(
             new THREE.PlaneGeometry(2.2, 2.4),
-            new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0.75, depthWrite: false }),
+            new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0.34, depthWrite: false }),
           );
           glow.position.set(0, 0.95, -0.72);
           booth.add(glow);
@@ -486,17 +514,35 @@ export function Doll3D({
         ];
         type FemBone = { node: Object3D; rest: Quaternion; parentInv: Quaternion; restPos: Vector3 };
         const femBones = new Map<string, FemBone>();
-        if (isPink) {
-          root.updateMatrixWorld(true);
-          for (const name of femBoneNames) {
-            const node = findNode(root, name);
+if (isPink) {
+root.updateMatrixWorld(true);
+for (const name of femBoneNames) {
+const node = findNode(root, name);
             if (!node || !node.parent) continue;
             const pq = new THREE.Quaternion();
             node.parent.getWorldQuaternion(pq);
-            femBones.set(name, { node, rest: node.quaternion.clone(), parentInv: pq.invert(), restPos: node.position.clone() });
-          }
-        }
-        const X_AXIS = new THREE.Vector3(1, 0, 0);
+femBones.set(name, { node, rest: node.quaternion.clone(), parentInv: pq.invert(), restPos: node.position.clone() });
+}
+}
+// v3.97：男偶也缓存程序化骨骼（与粉偶同一套世界轴姿态算法）；站立时叠在自带 Idle 上，特殊姿势才从静息态驱动
+const maleBoneNames = [
+ "pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
+ "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r",
+ "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r",
+];
+type MaleBone = { node: Object3D; rest: Quaternion; parentInv: Quaternion; restPos: Vector3 };
+const maleBones = new Map<string, MaleBone>();
+if (!isPink) {
+ root.updateMatrixWorld(true);
+ for (const name of maleBoneNames) {
+ const node = findNode(root, name);
+ if (!node || !node.parent) continue;
+ const pq = new THREE.Quaternion();
+ node.parent.getWorldQuaternion(pq);
+ maleBones.set(name, { node, rest: node.quaternion.clone(), parentInv: pq.invert(), restPos: node.position.clone() });
+ }
+}
+const X_AXIS = new THREE.Vector3(1, 0, 0);
         const Y_AXIS = new THREE.Vector3(0, 1, 0);
         const Z_AXIS = new THREE.Vector3(0, 0, 1);
         const DEG = Math.PI / 180;
@@ -533,10 +579,11 @@ export function Doll3D({
           const sway = Math.sin(t * 0.8);
           const slow = Math.sin(t * 0.5);
           // 默认：T-pose 双臂绕 Z 降到身侧、肘略弯；呼吸/重心轻微摆动
-          let armL = 72, armR = 72, elbowL = 12, elbowR = 12;
-          let armSwingL = 0, armSwingR = 0, armRaiseR = 0;
+          const isV3 = femVer === "v3";
+          let armL = isV3 ? 76 : 72, armR = isV3 ? 76 : 72, elbowL = isV3 ? 18 : 12, elbowR = isV3 ? 18 : 12;
+          let armSwingL = isV3 ? -5 : 0, armSwingR = isV3 ? -5 : 0, armRaiseR = 0;
           let legSwingL = 0, legSwingR = 0, kneeL = 5, kneeR = 5;
-          let legSpreadL = 2.5, legSpreadR = -2.5;
+          let legSpreadL = isV3 ? 1.4 : 2.5, legSpreadR = isV3 ? -1.4 : -2.5;
           let hipDrop = 0, bounce = 0;
           let rootTiltX = 0, rootLiftY = 0;
           let spineLeanX = 0, chestLeanX = 0;
@@ -696,14 +743,214 @@ export function Doll3D({
           poseRot("J_Bip_L_LowerLeg", X_AXIS, kneeL);
           poseRot("J_Bip_R_LowerLeg", X_AXIS, kneeR);
           poseRot("J_Bip_L_Foot", X_AXIS, -(legSwingL - 3 + kneeL));
-          poseRot("J_Bip_R_Foot", X_AXIS, -(legSwingR - 3 + kneeR));
-        };
+poseRot("J_Bip_R_Foot", X_AXIS, -(legSwingR - 3 + kneeR));
+};
 
-        // ── 轻几何束缚道具组（实时挂接骨骼世界坐标，随动作与姿势走；v3.90 材质质感增强）──
+// ── v3.97：男偶程序化动画（参考粉偶的三条主线：呼吸/重心/九种真实姿势 + 高潮弓背/受击/惊颤）──
+const mRot = (name: string, axis: Vector3, deg: number) => {
+ const mb = maleBones.get(name);
+ if (!mb || !deg) return;
+ const localAxis = axis.clone().applyQuaternion(mb.parentInv).normalize();
+ mb.node.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(localAxis, deg * DEG));
+};
+const mMove = (name: string, axis: Vector3, dist: number) => {
+ const mb = maleBones.get(name);
+ if (!mb || !dist) return;
+ mb.node.position.addScaledVector(axis.clone().applyQuaternion(mb.parentInv).normalize(), dist);
+};
+const resetMaleRest = () => {
+ for (const mb of maleBones.values()) { mb.node.quaternion.copy(mb.rest); mb.node.position.copy(mb.restPos); }
+};
+const applyMalePose = (t: number, clip: string) => {
+ if (!maleBones.size) return;
+ const curPose = poseRef.current || "stand";
+ const restSet = new Set(restraintsRef.current || []);
+ const fear = Math.max(0, Math.min(100, Number(fearRef.current) || 0));
+ const trembleAmp = fear >= 75 ? 1 : fear >= 55 ? 0.45 : 0;
+ const tremble = trembleAmp ? Math.sin(t * 28.0) * 1.4 * trembleAmp : 0;
+ const breatheRate = pulseRef.current.kind === "climax"
+ ? 5.6
+ : (fear >= 65 || restSet.has("gag") || restSet.has("spreader"))
+ ? 3.8
+ : 2.0;
+ const breathe = Math.sin(t * breatheRate);
+ const sway = Math.sin(t * 0.8);
+ const slow = Math.sin(t * 0.5);
+ const pr = pulseRef.current;
+ if (pr.kind !== "none" && pr.startAt < 0) pr.startAt = t;
+ const prAge = pr.startAt >= 0 ? t - pr.startAt : 0;
+ // 日常站姿叠加也要用的重心/头部变量（特殊姿势分支会按 curPose 重算并覆盖）
+ let spineLeanX = 0, chestLeanX = 0, hipSway = 1.2 * sway;
+ let headYaw = 3.5 * slow, headNod = 1.5 * Math.sin(t * 0.7), headTilt = -1.5 * sway;
+ const proceduralBase = clip === "Idle_Loop" || !clip;
+ const special = restSet.has("suspension") || restSet.has("spreader")
+ || (restSet.has("bound") || restSet.has("wrist"))
+ || curPose === "kneel" || curPose === "prostrate" || curPose === "bend" || curPose === "lie"
+ || curPose === "spread" || curPose === "legsUp" || curPose === "armsBack" || curPose === "sit"
+ || clip === "Sitting_Idle_Loop";
+
+ if (special || proceduralBase) {
+ // 站姿与特殊姿势：从静息 T-pose 程序化计算（自带的 Idle_Loop 原姿偏耸肩歪头，不再作为站姿底）
+ resetMaleRest();
+ let armL = 72, armR = 72, elbowL = 12, elbowR = 12;
+ let armSwingL = 0, armSwingR = 0, armRaiseR = 0, legSwingL = 0, legSwingR = 0, kneeL = 5, kneeR = 5;
+ let legSpreadL = 2.5, legSpreadR = -2.5, hipDrop = 0, bounce = 0, rootTiltX = 0, rootLiftY = 0;
+ spineLeanX = 0; chestLeanX = 0; hipSway = 1.2 * sway;
+ headYaw = 3.5 * slow; headNod = 1.5 * Math.sin(t * 0.7); headTilt = -1.5 * sway;
+ if (restSet.has("suspension")) {
+ armL = -108; armR = -108; elbowL = 14; elbowR = 14; armSwingL = -10; armSwingR = -10;
+ rootLiftY = 0.14 + 0.01 * Math.sin(t * 1.4); legSwingL = 4; legSwingR = 6; kneeL = 12; kneeR = 14;
+ headNod = 22 + tremble; spineLeanX = -4; hipSway = 2.0 * Math.sin(t * 1.1);
+ } else if (curPose === "kneel") {
+ hipDrop = -0.34; legSwingL = -6; legSwingR = -6; kneeL = 112; kneeR = 112; spineLeanX = 8; headNod = 14 + tremble;
+ armL = 76; armR = 76; elbowL = 28; elbowR = 28;
+ } else if (curPose === "prostrate") {
+ hipDrop = -0.46; spineLeanX = 48; chestLeanX = 32; legSwingL = -10; legSwingR = -10; kneeL = 116; kneeR = 116;
+ armL = 26; armR = 26; armSwingL = -68; armSwingR = -68; elbowL = 20; elbowR = 20; headNod = -18 + tremble;
+ } else if (curPose === "bend") {
+ hipDrop = -0.06; spineLeanX = 52; chestLeanX = 24; legSpreadL = 12; legSpreadR = -12;
+ legSwingL = -14; legSwingR = -14; kneeL = 10; kneeR = 10; armL = 54; armR = 54;
+ armSwingL = -36; armSwingR = -36; elbowL = 32; elbowR = 32; headNod = -20 + tremble;
+ } else if (curPose === "lie") {
+ rootTiltX = -86; rootLiftY = 0.14; legSpreadL = 8; legSpreadR = -8; armL = 42; armR = 42; elbowL = 18; elbowR = 18; headNod = -10 + tremble;
+ } else if (curPose === "spread") {
+ hipDrop = -0.06; legSpreadL = 30; legSpreadR = -30; kneeL = 16; kneeR = 16; armL = 62; armR = 62; elbowL = 26; elbowR = 26; headNod = 10 + tremble;
+ } else if (curPose === "legsUp") {
+ rootTiltX = -86; rootLiftY = 0.16; legSwingL = -92; legSwingR = -92; legSpreadL = 20; legSpreadR = -20;
+ kneeL = 24; kneeR = 24; armL = 34; armR = 34; elbowL = 22; elbowR = 22; headNod = 12 + tremble;
+ } else if (curPose === "armsBack") {
+ armL = 78; armR = 78; armSwingL = 28; armSwingR = 28; elbowL = 88; elbowR = 88; chestLeanX = -8;
+ legSpreadL = 6; legSpreadR = -6; headNod = 8 + tremble;
+ } else if (curPose === "sit" || clip === "Sitting_Idle_Loop") {
+ hipDrop = -0.42; legSwingL = -84; legSwingR = -84; kneeL = 84; kneeR = 84; armL = 70; armR = 70; elbowL = 22; elbowR = 22;
+ }
+ if (restSet.has("spreader")) { legSpreadL = Math.max(legSpreadL, 28); legSpreadR = Math.min(legSpreadR, -28); }
+ if ((restSet.has("bound") || restSet.has("wrist")) && !restSet.has("suspension")) {
+ armL = 78; armR = 78; armSwingL = 24; armSwingR = 24; elbowL = 76; elbowR = 76;
+ }
+ if (fear >= 65) headNod += 6 + tremble * 0.8;
+ if (pr.kind === "climax" && prAge < 2.8) {
+ const env = Math.sin((prAge / 2.8) * Math.PI);
+ spineLeanX -= 4.2 * env; chestLeanX -= 3.4 * env; headNod -= 4.5 * env;
+ hipSway += Math.sin(prAge * 22.0) * 1.4 * env; armL -= 3.0 * env; armR -= 3.0 * env; kneeL += 2.4 * env; kneeR += 2.4 * env;
+ } else if (pr.kind === "hit" && prAge < 0.6) {
+ const env = Math.exp(-prAge * 5.2);
+ spineLeanX += 14 * env; headNod += 10 * env; hipSway += Math.sin(prAge * 38) * 3.2 * env;
+ } else if (pr.kind === "shiver" && prAge < 1.5) {
+ const env = Math.max(0, 1 - prAge / 1.5);
+ hipSway += Math.sin(prAge * 34) * 1.8 * env; headYaw += Math.sin(prAge * 29) * 2.4 * env; headNod += 8 * env;
+ } else if (prAge >= 2.8) {
+ pr.kind = "none";
+ }
+ root.rotation.x = rootTiltX * DEG;
+ root.position.y = rootLiftY;
+ if (hipDrop) mMove("pelvis", Y_AXIS, hipDrop);
+ if (bounce) mMove("pelvis", Y_AXIS, bounce);
+ mRot("pelvis", Z_AXIS, -hipSway * 0.35 + tremble * 0.3);
+ mRot("spine_01", Z_AXIS, hipSway * 0.45);
+ mRot("spine_01", X_AXIS, spineLeanX * 0.55 + 0.6 * breathe);
+ mRot("spine_02", X_AXIS, spineLeanX * 0.45 + 0.8 * breathe);
+ mRot("spine_02", Z_AXIS, hipSway * 0.35);
+ mRot("spine_03", X_AXIS, chestLeanX - 1.2 * breathe);
+ mRot("spine_03", Z_AXIS, -hipSway * 0.5);
+ mRot("neck_01", Z_AXIS, -headTilt * 0.35);
+ mRot("neck_01", X_AXIS, headNod * 0.4);
+ mRot("neck_01", Y_AXIS, headYaw * 0.4);
+ mRot("head", X_AXIS, headNod * 0.6);
+ mRot("head", Y_AXIS, headYaw * 0.6 + tremble * 0.3);
+ mRot("head", Z_AXIS, headTilt);
+ mRot("clavicle_l", Z_AXIS, -4);
+ mRot("clavicle_r", Z_AXIS, 4);
+ mRot("upperarm_l", Z_AXIS, -armL - 1.2 * breathe);
+ mRot("upperarm_r", Z_AXIS, armR + 1.2 * breathe);
+ if (armSwingL) mRot("upperarm_l", X_AXIS, armSwingL);
+ if (armSwingR) mRot("upperarm_r", X_AXIS, armSwingR);
+ if (armRaiseR) mRot("upperarm_r", X_AXIS, -armRaiseR - 25);
+ mRot("lowerarm_l", Y_AXIS, -elbowL);
+ mRot("lowerarm_r", Y_AXIS, elbowR);
+ mRot("hand_l", Z_AXIS, 4);
+ mRot("hand_r", Z_AXIS, -4);
+ mRot("thigh_l", Z_AXIS, legSpreadL);
+ mRot("thigh_r", Z_AXIS, legSpreadR);
+ mRot("thigh_l", X_AXIS, legSwingL - 3);
+ mRot("thigh_r", X_AXIS, legSwingR - 3);
+ mRot("calf_l", X_AXIS, kneeL);
+ mRot("calf_r", X_AXIS, kneeR);
+ mRot("foot_l", X_AXIS, -(legSwingL - 3 + kneeL));
+ mRot("foot_r", X_AXIS, -(legSwingR - 3 + kneeR));
+ return;
+ }
+
+ // 日常站姿 / 行走 / 舞蹈：保留 Idle_Loop 等自带动画作底，只在它上面叠加呼吸、重心、微表情与反应脉冲
+ root.rotation.x = 0;
+ root.position.y = 0;
+ const subtle = clip === "Idle_Loop" || clip === "Sitting_Idle_Loop" || !clip;
+ mRot("pelvis", Z_AXIS, -hipSway * 0.28 + tremble * 0.3);
+ mMove("pelvis", Y_AXIS, 0.0025 * breathe);
+ mRot("spine_01", Z_AXIS, hipSway * 0.4);
+ mRot("spine_01", X_AXIS, 0.65 * breathe);
+ mRot("spine_02", X_AXIS, 0.95 * breathe);
+ mRot("spine_02", Z_AXIS, hipSway * 0.25);
+ mRot("spine_03", X_AXIS, -1.35 * breathe);
+ mRot("spine_03", Z_AXIS, -hipSway * 0.45);
+ mRot("neck_01", Z_AXIS, -headTilt * 0.3);
+ mRot("neck_01", X_AXIS, headNod * 0.35);
+ mRot("neck_01", Y_AXIS, headYaw * 0.35);
+ mRot("head", X_AXIS, headNod * 0.65);
+ mRot("head", Y_AXIS, headYaw * 0.65 + tremble * 0.35);
+ mRot("head", Z_AXIS, headTilt);
+ mRot("clavicle_l", Z_AXIS, -0.9 * breathe);
+ mRot("clavicle_r", Z_AXIS, 0.9 * breathe);
+ mRot("upperarm_l", Z_AXIS, -0.95 * breathe);
+ mRot("upperarm_r", Z_AXIS, 0.95 * breathe);
+ mRot("lowerarm_l", Y_AXIS, -0.6 * breathe);
+ mRot("lowerarm_r", Y_AXIS, 0.6 * breathe);
+ if (subtle) {
+ mRot("upperarm_l", X_AXIS, 0.7 * slow);
+ mRot("upperarm_r", X_AXIS, -0.7 * slow);
+ mRot("thigh_l", Z_AXIS, 0.8 * sway);
+ mRot("thigh_r", Z_AXIS, -0.8 * sway);
+ }
+ if (pr.kind === "climax" && prAge < 2.8) {
+ const env = Math.sin((prAge / 2.8) * Math.PI);
+ mRot("spine_01", X_AXIS, -1.8 * env);
+ mRot("spine_02", X_AXIS, -1.6 * env);
+ mRot("spine_03", X_AXIS, -1.8 * env);
+ mRot("neck_01", X_AXIS, -1.5 * env);
+ mRot("head", X_AXIS, -3.0 * env);
+ mRot("pelvis", Z_AXIS, Math.sin(prAge * 22.0) * 1.2 * env);
+ mRot("upperarm_l", Z_AXIS, -2.2 * env);
+ mRot("upperarm_r", Z_AXIS, 2.2 * env);
+ mRot("calf_l", X_AXIS, 2.0 * env);
+ mRot("calf_r", X_AXIS, 2.0 * env);
+ } else if (pr.kind === "hit" && prAge < 0.6) {
+ const env = Math.exp(-prAge * 5.2);
+ mRot("spine_01", X_AXIS, 7 * env);
+ mRot("spine_02", X_AXIS, 7 * env);
+ mRot("head", X_AXIS, 9 * env);
+ mRot("pelvis", Z_AXIS, Math.sin(prAge * 38) * 3.0 * env);
+ } else if (pr.kind === "shiver" && prAge < 1.5) {
+ const env = Math.max(0, 1 - prAge / 1.5);
+ mRot("pelvis", Z_AXIS, Math.sin(prAge * 34) * 1.8 * env);
+ mRot("head", Y_AXIS, Math.sin(prAge * 29) * 2.4 * env);
+ mRot("head", X_AXIS, 6 * env);
+ mRot("spine_02", Z_AXIS, Math.sin(prAge * 27) * 1.2 * env);
+ mRot("upperarm_l", Z_AXIS, -1.6 * env);
+ mRot("upperarm_r", Z_AXIS, 1.6 * env);
+ } else if (prAge >= 2.8) {
+ pr.kind = "none";
+ }
+};
+
+// ── 轻几何束缚与体内道具组（实时挂接骨骼世界坐标与旋转，随动作与姿势走；v3.96 精修眼罩/口球分离 + 肛塞/拉珠）──
         const ropeMat = new THREE.MeshStandardMaterial({ color: 0x9b2c24, roughness: 0.72, metalness: 0.08 });
-        const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1d1614, roughness: 0.42, metalness: 0.22 });
-        const steelMat = new THREE.MeshStandardMaterial({ color: 0x908b85, roughness: 0.22, metalness: 0.9 });
-        const gagMat = new THREE.MeshStandardMaterial({ color: 0x8f1f1c, roughness: 0.24, metalness: 0.14 });
+        const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1a1615, roughness: 0.36, metalness: 0.18 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0xb7b2aa, roughness: 0.2, metalness: 0.92 });
+        const gagMat = new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.32, metalness: 0.12 });
+        const holeMat = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.95, metalness: 0.0 });
+        const plugMat = new THREE.MeshStandardMaterial({ color: 0x141219, roughness: 0.15, metalness: 0.26 });
+        const beadMat = new THREE.MeshStandardMaterial({ color: 0x191522, roughness: 0.18, metalness: 0.22 });
+        const gemMat = new THREE.MeshStandardMaterial({ color: 0x6b2c5c, roughness: 0.16, metalness: 0.55 });
 
         const gearGroup = new THREE.Group();
         gearGroup.name = "restraint.gear";
@@ -718,13 +965,366 @@ export function Doll3D({
           const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 1, 10), mat);
           return m;
         };
+        // 按局部椭圆轮廓弯曲一条细扁带（用于眼罩细头带 / 口球水平皮带）
+        const mkHeadStrap = (rx: number, rz: number, height: number, thick: number, startA: number, endA: number, mat: import("three").Material) => {
+          const segs = 36;
+          const pts: Array<import("three").Vector3> = [];
+          for (let i = 0; i <= segs; i++) {
+            const a = startA + (endA - startA) * (i / segs);
+            pts.push(new THREE.Vector3(Math.sin(a) * rx, 0, Math.cos(a) * rz));
+          }
+          const geom = new THREE.BufferGeometry();
+          const verts: number[] = [];
+          const indices: number[] = [];
+          const hh = height * 0.5;
+          const ht = thick * 0.5;
+          for (let i = 0; i <= segs; i++) {
+            const p = pts[i];
+            const nLen = Math.hypot(p.x / (rx * rx), p.z / (rz * rz)) || 1;
+            const nx = (p.x / (rx * rx)) / nLen;
+            const nz = (p.z / (rz * rz)) / nLen;
+            // 外上、外下、内上、内下
+            verts.push(
+              p.x + nx * ht, hh, p.z + nz * ht,
+              p.x + nx * ht, -hh, p.z + nz * ht,
+              p.x - nx * ht, hh, p.z - nz * ht,
+              p.x - nx * ht, -hh, p.z - nz * ht,
+            );
+            if (i < segs) {
+              const b = i * 4;
+              const n = (i + 1) * 4;
+              indices.push(b, b + 1, n, b + 1, n + 1, n); // 外
+              indices.push(b + 2, n + 2, b + 3, b + 3, n + 2, n + 3); // 内
+              indices.push(b, n, b + 2, b + 2, n, n + 2); // 上
+              indices.push(b + 1, b + 3, n + 1, b + 3, n + 3, n + 1); // 下
+            }
+          }
+          geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+          geom.setIndex(indices);
+          geom.computeVertexNormals();
+          return new THREE.Mesh(geom, mat);
+        };
+
         const chestRope1 = mkTorus(0.145, 0.011, ropeMat);
         const chestRope2 = mkTorus(0.135, 0.010, ropeMat);
         const hipRope = mkTorus(0.165, 0.011, ropeMat);
         const collarRing = mkTorus(0.068, 0.012, leatherMat);
         const leashLine = mkBridge(ropeMat, 0.008);
-        const blindfoldBand = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.048, 0.12), leatherMat);
-        const gagBall = new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 12), gagMat);
+
+        // v3.96：黑色宽弧形软垫眼罩（参考经典毛绒/皮具套件：双弧形眼眶全覆、中央鼻梁凹口避让、细松紧带绕脑后）
+        const blindfoldMat = new THREE.MeshStandardMaterial({ color: 0x161414, roughness: 0.78, metalness: 0.04, side: THREE.DoubleSide });
+        const blindfoldEdgeMat = new THREE.MeshStandardMaterial({ color: 0x262222, roughness: 0.62, metalness: 0.08 });
+        const blindfoldBand = new THREE.Group();
+        blindfoldBand.name = "restraint.blindfold";
+        {
+          // 前片双弧形软垫：x ∈ [-0.070, +0.070]，眼眶处低到 -0.021，中央鼻梁凹起到 -0.002，顶部微弧 +0.020
+          const shape = new THREE.Shape();
+          shape.moveTo(-0.070, 0.005);
+          shape.bezierCurveTo(-0.068, 0.019, -0.038, 0.022, 0, 0.017);
+          shape.bezierCurveTo(0.038, 0.022, 0.068, 0.019, 0.070, 0.005);
+          shape.bezierCurveTo(0.068, -0.016, 0.040, -0.023, 0.016, -0.016);
+          shape.quadraticCurveTo(0, -0.001, -0.016, -0.016);
+          shape.bezierCurveTo(-0.040, -0.023, -0.068, -0.016, -0.070, 0.005);
+          const padGeom = new THREE.ExtrudeGeometry(shape, {
+            depth: 0.010,
+            bevelEnabled: true,
+            bevelThickness: 0.004,
+            bevelSize: 0.003,
+            bevelSegments: 3,
+            curveSegments: 22,
+          });
+          // 沿 X 轴微弯贴合前脸曲率（覆盖脸面 z≈0.076..0.088，两翼向太阳穴收）
+          const posAttr = padGeom.attributes.position as import("three").BufferAttribute;
+          for (let i = 0; i < posAttr.count; i++) {
+            const x = posAttr.getX(i);
+            const z = posAttr.getZ(i);
+            const bend = -x * x * 6.2;
+            posAttr.setZ(i, z + bend + 0.094);
+          }
+          padGeom.computeVertexNormals();
+          const padMesh = new THREE.Mesh(padGeom, blindfoldMat);
+          blindfoldBand.add(padMesh);
+          // 细松紧头带（紧贴太阳穴绕到脑后，起点 0.56 与软垫两翼无缝连接不悬空）
+          const headStrap = mkHeadStrap(0.088, 0.095, 0.010, 0.004, 0.56, Math.PI * 2 - 0.56, blindfoldEdgeMat);
+          headStrap.position.set(0, 0.003, -0.002);
+          blindfoldBand.add(headStrap);
+          // 脑后小日字扣
+          const bfBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.014, 0.006), steelMat);
+          bfBuckle.position.set(0, 0.003, -0.098);
+          blindfoldBand.add(bfBuckle);
+        }
+
+        // v3.96：多孔黑球口球 + 水平黑皮带 + 两侧金属环扣（严格位于眼罩下方，净空≥1.0cm / 鼻梁≥3.0cm，绝不互相遮挡）
+        const gagGroup = new THREE.Group();
+        gagGroup.name = "restraint.gag";
+        {
+          // 局部原点放在头骨水平带中心 (0, gagY, 0)，球心贴嘴唇 z = 0.090
+          const gagZ = 0.090;
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.021, 24, 18), gagMat);
+          ball.position.set(0, 0, gagZ);
+          gagGroup.add(ball);
+          // 5 个黑色透气圆孔（中心 1 + 四角对称 4），带细微孔圈立体感
+          const holeDirs: Array<[number, number, number]> = [
+            [0, 0, 1],
+            [-0.58, 0.42, 0.69],
+            [0.58, 0.42, 0.69],
+            [-0.58, -0.42, 0.69],
+            [0.58, -0.42, 0.69],
+          ];
+          const holeGeo = new THREE.CylinderGeometry(0.0040, 0.0040, 0.003, 14);
+          holeGeo.rotateX(Math.PI / 2);
+          const rimGeo = new THREE.TorusGeometry(0.0043, 0.0009, 8, 16);
+          for (const [dx, dy, dz] of holeDirs) {
+            const dir = new THREE.Vector3(dx, dy, dz).normalize();
+            const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+            const hole = new THREE.Mesh(holeGeo, holeMat);
+            hole.position.copy(dir).multiplyScalar(0.0206).add(new THREE.Vector3(0, 0, gagZ));
+            hole.quaternion.copy(q);
+            gagGroup.add(hole);
+            const rim = new THREE.Mesh(rimGeo, leatherMat);
+            rim.position.copy(dir).multiplyScalar(0.0211).add(new THREE.Vector3(0, 0, gagZ));
+            rim.quaternion.copy(q);
+            gagGroup.add(rim);
+          }
+          // 穿过口球两侧的短皮耳与银色 D 环金属扣（外扩贴合脸颊外缘，绝不穿脸）
+          for (const s of [-1, 1]) {
+            const lug = new THREE.Mesh(new THREE.CylinderGeometry(0.0044, 0.0044, 0.011, 10), steelMat);
+            lug.rotation.z = Math.PI / 2;
+            lug.position.set(s * 0.022, 0, gagZ);
+            gagGroup.add(lug);
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0076, 0.0018, 10, 20), steelMat);
+            ring.rotation.y = Math.PI / 2;
+            ring.position.set(s * 0.029, 0, gagZ + 0.001);
+            gagGroup.add(ring);
+            const tab = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.013, 0.004), leatherMat);
+            tab.position.set(s * 0.036, 0, gagZ - 0.004);
+            tab.rotation.y = -s * 0.42;
+            gagGroup.add(tab);
+            const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.0021, 8, 8), steelMat);
+            rivet.position.set(s * 0.038, 0, gagZ - 0.002);
+            gagGroup.add(rivet);
+          }
+          // 水平黑皮带（微外扩至 rx=0.095/rz=0.098、起点 0.34，完整环抱脸颊不穿模）
+          const gagStrap = mkHeadStrap(0.095, 0.098, 0.013, 0.004, 0.34, Math.PI * 2 - 0.34, leatherMat);
+          gagStrap.position.set(0, 0, -0.002);
+          gagGroup.add(gagStrap);
+          // 侧面皮带银色调节孔眼
+          for (const s of [-1, 1]) {
+            for (const ang of [1.2, 1.45, 1.7]) {
+              const eyelet = new THREE.Mesh(new THREE.TorusGeometry(0.0023, 0.0006, 6, 10), steelMat);
+              eyelet.position.set(s * Math.sin(ang) * 0.097, 0, Math.cos(ang) * 0.100 - 0.002);
+              eyelet.rotation.y = s * (Math.PI / 2 - ang);
+              gagGroup.add(eyelet);
+            }
+          }
+          // 脑后金属扣
+          const gagBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.016, 0.006), steelMat);
+          gagBuckle.position.set(0, 0, -0.101);
+          gagGroup.add(gagBuckle);
+        }
+
+        // v3.96：臀后肛塞（黑色光滑水滴锥形体 + 精致椭圆蝶翼防滑底座 + 深紫金属尾饰）
+        const analPlug = new THREE.Group();
+        analPlug.name = "insertable.analPlug";
+        {
+          // 沿 +Z 指向身体内部插入，-Z 为露在臀缝外的底座尾端
+          const lathePts = [
+            new THREE.Vector2(0.001, 0.056),
+            new THREE.Vector2(0.009, 0.046),
+            new THREE.Vector2(0.019, 0.032),
+            new THREE.Vector2(0.022, 0.021),
+            new THREE.Vector2(0.015, 0.011),
+            new THREE.Vector2(0.009, 0.004),
+            new THREE.Vector2(0.009, -0.004),
+          ];
+          const bulbGeo = new THREE.LatheGeometry(lathePts, 24);
+          bulbGeo.rotateX(Math.PI / 2); // 轴向转到 +Z
+          const bulb = new THREE.Mesh(bulbGeo, plugMat);
+          analPlug.add(bulb);
+          // 精致椭圆/蝶翼防滑底座（竖贴臀缝外侧，尺寸与比例自然贴合）
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.025, 0.008, 24), plugMat);
+          base.rotation.x = Math.PI / 2;
+          base.scale.set(0.92, 0.62, 1);
+          base.position.set(0, 0, -0.007);
+          analPlug.add(base);
+          // 底座中心金属托与深紫晶饰
+          const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0020, 10, 20), steelMat);
+          bezel.position.set(0, 0, -0.012);
+          analPlug.add(bezel);
+          const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.010, 1), gemMat);
+          gem.scale.set(1, 1, 0.55);
+          gem.position.set(0, 0, -0.0135);
+          analPlug.add(gem);
+        }
+
+        // v3.96：臀后拉珠（5 颗渐大渐小黑亮圆珠 + 细轴 + 末端银色拉环，支持按 depth 逐节显隐）
+        const analBeads = new THREE.Group();
+        analBeads.name = "insertable.analBeads";
+        const beadsSwing = new THREE.Group();
+        analBeads.add(beadsSwing);
+        const beadMeshes: Array<import("three").Mesh> = [];
+        const beadStems: Array<import("three").Mesh> = [];
+        {
+          const radii = [0.012, 0.015, 0.018, 0.014, 0.010];
+          let cy = 0;
+          let cz = 0;
+          for (let i = 0; i < radii.length; i++) {
+            const r = radii[i];
+            if (i > 0) {
+              const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.028, 10), plugMat);
+              stem.position.set(0, cy - 0.011, cz - 0.006);
+              stem.rotation.x = 0.52;
+              beadsSwing.add(stem);
+              beadStems.push(stem);
+              cy -= 0.023;
+              cz -= 0.012;
+            }
+            const bead = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), beadMat);
+            bead.position.set(0, cy, cz);
+            beadsSwing.add(bead);
+            beadMeshes.push(bead);
+          }
+          // 末端银色金属拉环
+          const pullStem = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.016, 8), plugMat);
+          pullStem.position.set(0, cy - 0.014, cz - 0.005);
+          pullStem.rotation.x = 0.35;
+          beadsSwing.add(pullStem);
+          const pullRing = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0025, 10, 24), steelMat);
+          pullRing.position.set(0, cy - 0.032, cz - 0.009);
+          beadsSwing.add(pullRing);
+        }
+
+        // v3.96：男偶轻几何生殖器组（随 arousal 0–100 从垂软平滑过渡到挺起增大一档）
+        const maleOrganGroup = new THREE.Group();
+        maleOrganGroup.name = "body.maleOrgan";
+        const maleSkinMat = new THREE.MeshStandardMaterial({ color: 0x9a5c40, roughness: 0.48, metalness: 0.02 });
+        const maleHeadMat = new THREE.MeshStandardMaterial({ color: 0x874741, roughness: 0.40, metalness: 0.03 });
+        const shaftPivot = new THREE.Group();
+        const shaftTip = new THREE.Object3D();
+        maleOrganGroup.add(shaftPivot);
+        {
+          // 阴囊
+          for (const s of [-1, 1]) {
+            const test = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 12), maleSkinMat);
+            test.scale.set(0.92, 1.12, 0.96);
+            test.position.set(s * 0.016, -0.026, -0.002);
+            maleOrganGroup.add(test);
+          }
+          // 茎身与龟头沿 +Z 伸出，由 shaftPivot.rotation.x 控制俯仰角度
+          const shaftGeo = new THREE.CylinderGeometry(0.013, 0.0155, 0.115, 18);
+          shaftGeo.rotateX(Math.PI / 2);
+          shaftGeo.translate(0, 0, 0.056);
+          const shaft = new THREE.Mesh(shaftGeo, maleSkinMat);
+          shaftPivot.add(shaft);
+          const glansGeo = new THREE.SphereGeometry(0.0165, 18, 14);
+          glansGeo.scale(0.98, 0.94, 1.24);
+          const glans = new THREE.Mesh(glansGeo, maleHeadMat);
+          glans.position.set(0, 0, 0.114);
+          shaftPivot.add(glans);
+          shaftTip.position.set(0, 0, 0.134);
+          shaftPivot.add(shaftTip);
+        }
+        maleOrganGroup.visible = false;
+
+        // v3.96：高潮射精 / 女性喷水轻粒子系统（预分配 24 颗，零运行时 GC）
+        const fluidGroup = new THREE.Group();
+        fluidGroup.name = "fx.fluidBurst";
+        const fluidMat = new THREE.MeshStandardMaterial({
+          color: isPink ? 0xdcf0f8 : 0xf6f3ea,
+          roughness: 0.12,
+          metalness: 0.06,
+          transparent: true,
+          opacity: isPink ? 0.72 : 0.92,
+        });
+        const DROP_COUNT = 24;
+        const fluidDrops: Array<{
+          mesh: import("three").Mesh;
+          pos: import("three").Vector3;
+          vel: import("three").Vector3;
+          life: number;
+          maxLife: number;
+          active: boolean;
+        }> = [];
+        const dropGeo = new THREE.SphereGeometry(isPink ? 0.009 : 0.010, 8, 8);
+        for (let i = 0; i < DROP_COUNT; i++) {
+          const m = new THREE.Mesh(dropGeo, fluidMat);
+          m.visible = false;
+          fluidGroup.add(m);
+          fluidDrops.push({
+            mesh: m,
+            pos: new THREE.Vector3(),
+            vel: new THREE.Vector3(),
+            life: 0,
+            maxLife: 1,
+            active: false,
+          });
+        }
+        let lastFluidPulseKey = -1;
+        let fluidWavesLeft = 0;
+        let fluidNextWaveAt = 0;
+        const vEmitOrigin = new THREE.Vector3();
+        const vEmitFwd = new THREE.Vector3();
+        const emitFluidWave = (isFem: boolean) => {
+          if (isFem) {
+            if (!boneHips) return;
+            boneHips.getWorldPosition(vEmitOrigin);
+            boneHips.getWorldQuaternion(qHips);
+            qHips.multiply(hipsBindCorr);
+            vEmitOrigin.add(new THREE.Vector3(0, -0.095, 0.048).applyQuaternion(qHips));
+            vEmitFwd.set(0, -0.22, 0.96).applyQuaternion(qHips).normalize();
+          } else {
+            shaftTip.getWorldPosition(vEmitOrigin);
+            shaftTip.getWorldQuaternion(qHips);
+            vEmitFwd.set(0, 0.34, 0.94).applyQuaternion(qHips).normalize();
+          }
+          let spawned = 0;
+          for (const d of fluidDrops) {
+            if (d.active) continue;
+            d.active = true;
+            d.life = 0;
+            d.maxLife = isFem ? 0.65 + (spawned % 4) * 0.1 : 0.85 + (spawned % 4) * 0.12;
+            d.pos.copy(vEmitOrigin);
+            const spreadX = ((spawned % 5) - 2) * (isFem ? 0.11 : 0.06);
+            const spreadY = ((spawned % 3) - 1) * (isFem ? 0.09 : 0.07);
+            const speed = isFem ? 0.95 + (spawned % 4) * 0.22 : 1.15 + (spawned % 4) * 0.24;
+            d.vel.copy(vEmitFwd).multiplyScalar(speed);
+            d.vel.x += spreadX;
+            d.vel.y += spreadY;
+            d.mesh.position.copy(d.pos);
+            d.mesh.visible = true;
+            spawned += 1;
+            if (spawned >= 8) break;
+          }
+        };
+        const updateFluidFx = (dt: number, timeNow: number) => {
+          const pr = pulseRef.current;
+          if (pr.kind === "climax" && pr.key !== lastFluidPulseKey) {
+            lastFluidPulseKey = pr.key;
+            fluidWavesLeft = 3;
+            fluidNextWaveAt = timeNow;
+          }
+          if (fluidWavesLeft > 0 && timeNow >= fluidNextWaveAt) {
+            emitFluidWave(isPink);
+            fluidWavesLeft -= 1;
+            fluidNextWaveAt = timeNow + 0.34;
+          }
+          for (const d of fluidDrops) {
+            if (!d.active) continue;
+            d.life += dt;
+            if (d.life >= d.maxLife) {
+              d.active = false;
+              d.mesh.visible = false;
+              continue;
+            }
+            d.vel.y -= 2.4 * dt;
+            d.pos.addScaledVector(d.vel, dt);
+            const k = 1 - d.life / d.maxLife;
+            d.mesh.position.copy(d.pos);
+            d.mesh.scale.set(0.6 + 0.6 * k, 0.6 + 0.6 * k, 1.0 + 0.9 * k);
+          }
+        };
+        let smoothArousal = 0;
+
         const wristCuffL = mkTorus(0.036, 0.008, ropeMat);
         const wristCuffR = mkTorus(0.036, 0.008, ropeMat);
         const wristLink = mkBridge(ropeMat, 0.009);
@@ -735,15 +1335,50 @@ export function Doll3D({
         const suspLineL = mkBridge(ropeMat, 0.009);
         const suspLineR = mkBridge(ropeMat, 0.009);
         gearGroup.add(
-          chestRope1, chestRope2, hipRope, collarRing, leashLine, blindfoldBand, gagBall,
+          chestRope1, chestRope2, hipRope, collarRing, leashLine, blindfoldBand, gagGroup,
+          analPlug, analBeads, maleOrganGroup, fluidGroup,
           wristCuffL, wristCuffR, wristLink, ankleCuffL, ankleCuffR, spreaderBar, ankleRope,
           suspLineL, suspLineR,
         );
+
+        // 缓存关键骨骼引用，避免每帧 traverse 全树
+        const boneChest = findNode(root, isPink ? "J_Bip_C_Chest" : "spine_02");
+        const boneHips = findNode(root, isPink ? "J_Bip_C_Hips" : "pelvis");
+        const boneNeck = findNode(root, isPink ? "J_Bip_C_Neck" : "neck_01");
+        const boneHead = findNode(root, isPink ? "J_Bip_C_Head" : "head");
+        const boneHandL = findNode(root, isPink ? "J_Bip_L_Hand" : "hand_l");
+        const boneHandR = findNode(root, isPink ? "J_Bip_R_Hand" : "hand_r");
+        const boneFootL = findNode(root, isPink ? "J_Bip_L_Foot" : "foot_l");
+        const boneFootR = findNode(root, isPink ? "J_Bip_R_Foot" : "foot_r");
+
+        // 计算骨骼在静息态下相对于 root 的反向校正四元数：
+        // 女偶 VRoid 的 J_Bip_C_Head 静息态绕 X 轴旋转 -89.4°（localY 指向脑后、localZ 指向头顶）；
+        // 乘以 headBindCorr 后，道具始终处于标准「+X右 / +Y上 / +Z前」坐标系且 100% 跟随真实头部转动。
+        root.updateMatrixWorld(true);
+        const qRootInv = new THREE.Quaternion();
+        const qBindTmp = new THREE.Quaternion();
+        root.getWorldQuaternion(qRootInv);
+        qRootInv.invert();
+        const headBindCorr = new THREE.Quaternion();
+        if (boneHead) {
+          boneHead.getWorldQuaternion(qBindTmp);
+          headBindCorr.copy(qRootInv).multiply(qBindTmp).invert();
+        }
+        const hipsBindCorr = new THREE.Quaternion();
+        if (boneHips) {
+          boneHips.getWorldQuaternion(qBindTmp);
+          hipsBindCorr.copy(qRootInv).multiply(qBindTmp).invert();
+        }
 
         const vA = new THREE.Vector3();
         const vB = new THREE.Vector3();
         const vMid = new THREE.Vector3();
         const vDir = new THREE.Vector3();
+        const vOff = new THREE.Vector3();
+        const qHead = new THREE.Quaternion();
+        const qHips = new THREE.Quaternion();
+        const qFix = new THREE.Quaternion();
+        const eFix = new THREE.Euler();
         const UP_AXIS = new THREE.Vector3(0, 1, 0);
         const placeBridge = (mesh: import("three").Mesh, a: Vector3, b: Vector3) => {
           vMid.addVectors(a, b).multiplyScalar(0.5);
@@ -755,51 +1390,129 @@ export function Doll3D({
           mesh.scale.set(1, len, 1);
           mesh.quaternion.setFromUnitVectors(UP_AXIS, vDir.normalize());
         };
-        const boneWorldPos = (femName: string, maleName: string, out: Vector3): boolean => {
-          const n = findNode(root, isPink ? femName : maleName);
-          if (!n) return false;
-          n.getWorldPosition(out);
+        const getBonePos = (bone: Object3D | undefined, out: Vector3): boolean => {
+          if (!bone) return false;
+          bone.getWorldPosition(out);
           return true;
         };
-        const updateRestraintGear = () => {
+        const updateRestraintGear = (timeNow = 0, dt = 0.016) => {
           const rs = new Set(restraintsRef.current || []);
+          const ins = insertablesRef.current || [];
+          const rearIns = ins.filter((i) => i.where === "rear");
+          const hasPlug = rearIns.some((i) => /塞|plug/i.test(String(i.name || "")));
+          const beadItem = rearIns.find((i) => /珠|bead/i.test(String(i.name || "")));
+          const hasBeads = Boolean(beadItem);
+          const hasMouthBall = ins.some((i) => i.where === "mouth" && /球|gag/i.test(String(i.name || "")));
+
           const hasRope = rs.has("rope") || rs.has("bound");
           chestRope1.visible = hasRope;
           chestRope2.visible = hasRope;
           hipRope.visible = hasRope;
           if (hasRope) {
-            if (boneWorldPos("J_Bip_C_Chest", "spine_02", vA)) {
+            if (getBonePos(boneChest, vA)) {
               chestRope1.position.set(vA.x, vA.y + 0.04, vA.z);
               chestRope2.position.set(vA.x, vA.y - 0.05, vA.z);
             }
-            if (boneWorldPos("J_Bip_C_Hips", "pelvis", vA)) hipRope.position.copy(vA);
+            if (getBonePos(boneHips, vA)) hipRope.position.copy(vA);
           }
           const hasCollar = rs.has("collar") || rs.has("leash");
           collarRing.visible = hasCollar;
-          if (hasCollar && boneWorldPos("J_Bip_C_Neck", "neck_01", vA)) {
+          if (hasCollar && getBonePos(boneNeck, vA)) {
             collarRing.position.set(vA.x, vA.y + 0.01, vA.z);
           }
-          if (rs.has("leash") && boneWorldPos("J_Bip_C_Neck", "neck_01", vA)) {
+          if (rs.has("leash") && getBonePos(boneNeck, vA)) {
             vB.set(vA.x + 0.28, 0.04, vA.z + 0.36);
             placeBridge(leashLine, vA, vB);
           } else leashLine.visible = false;
 
+          // v3.96：眼罩 & 口球统一跟随「校正后的头骨世界四元数」，Y 偏移严格错开（净空≥1.0cm / 鼻梁≥3.0cm），互不遮挡
           blindfoldBand.visible = rs.has("blindfold");
-          gagBall.visible = rs.has("gag");
-          if ((blindfoldBand.visible || gagBall.visible) && boneWorldPos("J_Bip_C_Head", "head", vA)) {
-            const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(root.quaternion);
+          gagGroup.visible = rs.has("gag") || hasMouthBall;
+          if ((blindfoldBand.visible || gagGroup.visible) && boneHead && getBonePos(boneHead, vA)) {
+            boneHead.getWorldQuaternion(qHead);
+            qHead.multiply(headBindCorr);
             if (blindfoldBand.visible) {
-              blindfoldBand.position.set(vA.x + forward.x * 0.035, vA.y + 0.09, vA.z + forward.z * 0.035);
-              blindfoldBand.quaternion.copy(root.quaternion);
+              // 女偶 J_Adj_FaceEye 位于 dy=+0.0595；男偶 Face 位于 dy=+0.110
+              const bfY = isPink ? 0.062 : 0.110;
+              const bfZ = isPink ? 0.002 : 0.006;
+              const bfScale = isPink ? 1 : 1.08;
+              vOff.set(0, bfY, bfZ).applyQuaternion(qHead);
+              blindfoldBand.position.copy(vA).add(vOff);
+              blindfoldBand.quaternion.copy(qHead);
+              blindfoldBand.scale.setScalar(bfScale);
             }
-            if (gagBall.visible) {
-              gagBall.position.set(vA.x + forward.x * 0.095, vA.y + 0.02, vA.z + forward.z * 0.095);
+            if (gagGroup.visible) {
+              // 女偶嘴唇位于 dy=+0.004（球半径 0.020 → 上缘 +0.024），与眼罩下缘(+0.039)净空 1.5cm
+              const gagY = isPink ? 0.005 : 0.032;
+              const gagZ = isPink ? 0.000 : 0.006;
+              const gagScale = isPink ? 1 : 1.06;
+              vOff.set(0, gagY, gagZ).applyQuaternion(qHead);
+              gagGroup.position.copy(vA).add(vOff);
+              gagGroup.quaternion.copy(qHead);
+              gagGroup.scale.setScalar(gagScale);
             }
           }
 
+          // v3.96：臀后肛塞与拉珠随「校正后的臀骨世界旋转」与高潮脉冲微微跟随
+          analPlug.visible = hasPlug;
+          analBeads.visible = hasBeads;
+          if ((hasPlug || hasBeads) && boneHips && getBonePos(boneHips, vA)) {
+            boneHips.getWorldQuaternion(qHips);
+            qHips.multiply(hipsBindCorr);
+            const prKind = pulseRef.current.kind;
+            const swingAmp = prKind === "climax" ? 0.22 : prKind === "shiver" ? 0.14 : fearRef.current >= 55 ? 0.08 : 0.025;
+            if (hasPlug) {
+              vOff.set(0, isPink ? -0.095 : -0.092, isPink ? -0.072 : -0.092).applyQuaternion(qHips);
+              analPlug.position.copy(vA).add(vOff);
+              eFix.set(-0.22, 0, 0);
+              qFix.setFromEuler(eFix);
+              analPlug.quaternion.copy(qHips).multiply(qFix);
+            }
+            if (hasBeads) {
+              // 按 depth(1..5) 控制有几节埋在体内、几节露在外面（depth=1 露 5 颗，depth=5 仅露末端 1 颗与拉环）
+              const rawDepth = Number(beadItem?.depth);
+              const depth = Number.isFinite(rawDepth) ? Math.max(1, Math.min(5, Math.round(rawDepth))) : 1;
+              const startVisibleIdx = Math.max(0, Math.min(beadMeshes.length - 1, depth - 1));
+              for (let i = 0; i < beadMeshes.length; i++) {
+                beadMeshes[i].visible = i >= startVisibleIdx;
+                if (i > 0) beadStems[i - 1].visible = i >= startVisibleIdx;
+              }
+              // 同时塞了肛塞时微微错开高度，避免底座穿模
+              const offsetY = (hasPlug ? (isPink ? -0.105 : -0.102) : (isPink ? -0.085 : -0.086)) + startVisibleIdx * 0.018;
+              const offsetZ = (hasPlug ? (isPink ? -0.086 : -0.106) : (isPink ? -0.070 : -0.090)) + startVisibleIdx * 0.008;
+              vOff.set(0, offsetY, offsetZ).applyQuaternion(qHips);
+              analBeads.position.copy(vA).add(vOff);
+              analBeads.quaternion.copy(qHips);
+              beadsSwing.rotation.z = Math.sin(timeNow * 14) * swingAmp;
+              beadsSwing.rotation.x = Math.cos(timeNow * 9) * swingAmp * 0.45;
+            }
+          }
+
+          // v3.96：男偶生殖器随性欲 arousal 平滑垂软/半勃/挺起增大一档（仅裸体可见）
+          const showMaleOrgan = !isPink && wearRef.current === "undressed";
+          maleOrganGroup.visible = showMaleOrgan;
+          if (showMaleOrgan && boneHips && getBonePos(boneHips, vA)) {
+            boneHips.getWorldQuaternion(qHips);
+            qHips.multiply(hipsBindCorr);
+            vOff.set(0, -0.024, 0.116).applyQuaternion(qHips);
+            maleOrganGroup.position.copy(vA).add(vOff);
+            maleOrganGroup.quaternion.copy(qHips);
+            const targetArousal = Math.max(0, Math.min(100, Number(arousalRef.current) || 0));
+            smoothArousal += (targetArousal - smoothArousal) * Math.min(1, dt * 6);
+            const t = smoothArousal / 100;
+            // 0→垂软(+76°、缩 0.62×)，0.5→半勃(+20°、0.96×)，1→挺起(-22°、增 1.30×)
+            const pitch = 1.32 - t * 1.70 + (pulseRef.current.kind === "climax" ? Math.sin(timeNow * 22) * 0.14 : 0);
+            const lenScale = 0.62 + t * 0.68;
+            const girthScale = 0.90 + t * 0.30;
+            shaftPivot.rotation.set(pitch, 0, 0);
+            shaftPivot.scale.set(girthScale, girthScale, lenScale);
+          }
+          // 高潮射精 / 女性喷水粒子
+          updateFluidFx(dt, timeNow);
+
           const hasWrist = rs.has("wrist") || rs.has("bound");
-          const okWL = boneWorldPos("J_Bip_L_Hand", "hand_l", vA);
-          const okWR = boneWorldPos("J_Bip_R_Hand", "hand_r", vB);
+          const okWL = getBonePos(boneHandL, vA);
+          const okWR = getBonePos(boneHandR, vB);
           wristCuffL.visible = hasWrist && okWL;
           wristCuffR.visible = hasWrist && okWR;
           if (hasWrist && okWL) wristCuffL.position.copy(vA);
@@ -808,8 +1521,8 @@ export function Doll3D({
           else wristLink.visible = false;
 
           const hasAnkle = rs.has("ankle") || rs.has("spreader");
-          const okAL = boneWorldPos("J_Bip_L_Foot", "foot_l", vA);
-          const okAR = boneWorldPos("J_Bip_R_Foot", "foot_r", vB);
+          const okAL = getBonePos(boneFootL, vA);
+          const okAR = getBonePos(boneFootR, vB);
           ankleCuffL.visible = hasAnkle && okAL;
           ankleCuffR.visible = hasAnkle && okAR;
           if (hasAnkle && okAL) ankleCuffL.position.set(vA.x, vA.y + 0.06, vA.z);
@@ -827,8 +1540,8 @@ export function Doll3D({
 
           if (rs.has("suspension") && okWL && okWR) {
             const topY = 2.02;
-            boneWorldPos("J_Bip_L_Hand", "hand_l", vA);
-            boneWorldPos("J_Bip_R_Hand", "hand_r", vB);
+            getBonePos(boneHandL, vA);
+            getBonePos(boneHandR, vB);
             placeBridge(suspLineL, vA, new THREE.Vector3(vA.x, topY, vA.z));
             placeBridge(suspLineR, vB, new THREE.Vector3(vB.x, topY, vB.z));
           } else {
@@ -951,6 +1664,8 @@ export function Doll3D({
           const clipNode = findNode(root, "ClawClip");
           if (clipNode) clipNode.visible = true;
           for (const o of shoeMeshes) o.visible = next.shoes;
+          toggle("JadeFeet", !next.shoes);
+          toggle("JadeFeetNails", !next.shoes);
           if (jewelry) jewelry.visible = next.accessory;
           // 腿袜还穿着→用原版带袜贴图；脱掉→换重绘裸体贴图（胸/私处的细节跟着素体走）
           applyNudeSkin(!next.hosiery);
@@ -1066,9 +1781,20 @@ export function Doll3D({
           mixer.update(dt);
           if (isPink) {
             applyFemalePose(poseTime, currentClip);
+            const prKind = pulseRef.current.kind;
+            const rsNow = restraintsRef.current || [];
+            const fearNow = Number(fearRef.current) || 0;
+            const moodNow: DollMood =
+              prKind === "climax" ? "climax"
+                : prKind === "hit" ? "fear"
+                  : fearNow >= 55 ? "fear"
+                    : prKind === "shiver" || rsNow.length >= 2 || (insertablesRef.current || []).length > 0 ? "aroused"
+                      : layersRef.current.nude ? "shy"
+                        : "calm";
+            exprDriver?.update(dt, poseTime, moodNow);
             applyWoundBones();
             root.updateMatrixWorld(true);
-            updateRestraintGear();
+            updateRestraintGear(poseTime, dt);
             if (jewelry?.visible && !isDungeon) for (const fn of jewelryFns) fn();
             if (boothPulse.length) {
               const pulse = 1 + 0.012 * Math.sin(poseTime * 1.6);
@@ -1078,11 +1804,12 @@ export function Doll3D({
               sparkle.rotation.y = poseTime * 0.14;
               sparkle.position.y = 0.03 * Math.sin(poseTime * 0.7);
             }
-          } else {
-            applyWoundBones();
-            root.updateMatrixWorld(true);
-            updateRestraintGear();
-          }
+} else {
+ applyMalePose(poseTime, currentClip);
+ applyWoundBones();
+ root.updateMatrixWorld(true);
+ updateRestraintGear(poseTime, dt);
+}
           const sitting = currentClip === "Sitting_Idle_Loop" || poseRef.current === "sit";
           stool.visible = sitting;
           if (sitting && pelvisNode) {
@@ -1131,6 +1858,7 @@ export function Doll3D({
           shadow.geometry.dispose();
           (shadow.material as { dispose?: () => void }).dispose?.();
           nudeTex?.dispose();
+          animeLook?.dispose();
           renderer.dispose();
           dom.remove();
           apiRef.current = null;
@@ -1176,6 +1904,8 @@ export function Doll3D({
       data-stage={stage}
       data-pose={pose || "stand"}
       data-restraints={(restraints || []).join(",")}
+      data-insertables={(insertables || []).map((i) => `${i.where}:${i.name}${i.depth ? `#${i.depth}` : ""}`).join(",")}
+      data-arousal={Math.max(0, Math.min(100, Math.round(Number(arousal) || 0)))}
       data-doll-ready={!loading && !failed ? "1" : "0"}
       data-nude-ready={nudeReady ? "1" : "0"}
       data-showcase={isFemale && showcase && stage !== "dungeon" ? "1" : "0"}

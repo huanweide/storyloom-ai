@@ -23,10 +23,16 @@ import {
   DUNGEON_ACTION_DEFS, isDungeonAct, listPrisoners, type DungeonRecord,
 } from "@/core/game/dungeon";
 import {
-  applyTrainingButton, calcWorkOutput, normalizeTrainingState, punishThresholdOf,
+  applyTrainingButton, calcWorkOutput, normalizeTrainingState, punishThresholdOf, TRAINING_BUTTONS,
   RULE_DEFS, WORK_DEFS, type RuleId, type WorkId,
 } from "@/core/game/training-buttons";
+import { applyFreeChat, buildDungeonChatPrompt, normalizeCustomRules } from "@/core/game/dungeon-chat";
+import { normalizeTrainingGender, trainingPronoun } from "@/core/game/training-gender";
 import { saveCapsule } from "@/core/game/capsule-memory";
+import { memoryTiersOf } from "@/core/game/npc-profile-seed";
+import { getBattle, saveBattle } from "@/core/game/battle-store";
+import { BATTLE_PUBLIC } from "@/core/game/battle-ledger";
+import type { BattleMove, BattleRecord, BattleRound } from "@/core/game/battle-types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -42,6 +48,8 @@ function attachTraining<T extends { name: string; axes: { fear: number; affectio
   const training = normalizeTrainingState(s.trainingState, p.axes);
   return {
     ...p,
+    // v3.92：把人物卡真实性别带到前端（Doll3D 与调教门槛共用，不再默认全员女体）
+    gender: normalizeTrainingGender(s?.gender, "female"),
     training,
     punishThreshold: punishThresholdOf(training),
     output: calcWorkOutput(training),
@@ -109,6 +117,17 @@ export async function POST(req: Request) {
           }
           const baseRs = asRecord(curSheet.relationState);
           const curTraining = normalizeTrainingState(curSheet.trainingState, baseRs.axes);
+          // v3.92：真实性别与自调标记——自调绝不内射自己 / 不进入受孕分支；男体锁女性专属项目
+          const actorSheet = asRecord((sheets as AnyRec)[c.me]);
+          const actorGender = normalizeTrainingGender(actorSheet?.gender, "female");
+          const targetGender = normalizeTrainingGender(curSheet?.gender, "female");
+          // v3.93：施加者（玩家/女施主）自己的高潮值、体力、生命值也存在本人人物卡的 trainingState 里
+          const actorTraining = normalizeTrainingState(actorSheet.trainingState, asRecord(actorSheet.relationState).axes);
+          const preAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
+          const curBead = (preAttire.insertables || []).find((i) => i.where === "rear" && /珠|bead/i.test(String(i.name || "")));
+          const currentBeadDepth = curBead ? Math.max(1, Math.min(5, Math.round(Number(curBead.depth) || 1))) : 0;
+          const curWorldStats = asRecord(curSheet.worldStats);
+          const curCorruption = Math.max(0, Math.min(100, Math.round(Number(curWorldStats.corruption) || 0)));
           const res = applyTrainingButton({
             state: curTraining,
             buttonId,
@@ -117,26 +136,39 @@ export async function POST(req: Request) {
             round,
             ownedItems: ownedProps,
             nowIso: now,
+            actorGender,
+            targetGender,
+            isSelf,
+            actorState: isSelf ? curTraining : actorTraining,
+            currentBeadDepth,
+            corruption: curCorruption,
           });
           if (!res.ok) return { result: res };
-          let nextAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
+          let nextAttire = preAttire;
           if (res.markLabel) {
             const marks = [...(nextAttire.marks || []), { label: res.markLabel, at: Date.now() }].slice(-12);
             nextAttire = { ...nextAttire, marks };
           }
-          // v3.90.0：确定性塞入/取出同步到同一张 attire.insertables（此身状态栏、主正文、推演共享）
+          // v3.90.0 / v3.96.0：确定性塞入/取出与拉珠多节 depth 同步到同一张 attire.insertables
           if (Array.isArray(res.insertablePatch) && res.insertablePatch.length > 0) {
             const at = Date.now();
             let insertables = [...(nextAttire.insertables || [])];
-            for (const p of res.insertablePatch) {
+            for (const p of res.insertablePatch as Array<{ name: string; where: "rear" | "front" | "mouth"; depth?: number }>) {
               insertables = insertables.filter((i) => !(i.where === p.where && i.name === p.name));
-              insertables.push({ name: p.name, where: p.where, at });
+              insertables.push({ name: p.name, where: p.where, at, ...(p.depth != null ? { depth: p.depth } : {}) });
             }
             nextAttire = { ...nextAttire, insertables: insertables.slice(-6) };
+          }
+          if (res.removeInsertableItem) {
+            const rm = res.removeInsertableItem;
+            nextAttire = { ...nextAttire, insertables: (nextAttire.insertables || []).filter((i) => !(i.where === rm.where && i.name === rm.name)) };
           }
           if (res.removeInsertables) {
             nextAttire = { ...nextAttire, insertables: [] };
           }
+          const nextWorldStats = res.corruptionDelta
+            ? { ...curWorldStats, corruption: Math.max(0, Math.min(100, curCorruption + res.corruptionDelta)) }
+            : curSheet.worldStats;
           // 同步关系轴（fear/desire/affection/trust）供全游戏共读
           const prevAxes = asRecord(baseRs.axes);
           const nextRs = {
@@ -153,10 +185,13 @@ export async function POST(req: Request) {
             ].slice(-8),
             updatedAt: now,
           };
-          const nextSheets = {
+          const nextSheets: AnyRec = {
             ...(sheets as AnyRec),
-            [name]: { ...curSheet, name, trainingState: res.state, attire: nextAttire, relationState: nextRs, updatedAt: now },
+            [name]: { ...curSheet, name, trainingState: res.state, attire: nextAttire, relationState: nextRs, ...(nextWorldStats ? { worldStats: nextWorldStats } : {}), updatedAt: now },
           };
+          if (!isSelf && res.actorState && (sheets as AnyRec)[c.me]) {
+            nextSheets[c.me] = { ...actorSheet, name: c.me, trainingState: res.actorState, updatedAt: now };
+          }
           return { sheets: nextSheets, result: { ...res, sheets: nextSheets, attire: nextAttire } };
         });
         const res = written.result;
@@ -170,10 +205,76 @@ export async function POST(req: Request) {
           target: name,
           action: buttonId,
           detail: `${res.fixedReply}${res.ruleBreach ? ` | ${res.ruleBreach}` : ""}`,
-          summary: res.capsuleLine,
-          visibility: res.publicEvent ? "public" : "secret",
-          knownBy: [c.me, name],
-        });
+summary: res.capsuleLine,
+visibility: res.publicEvent ? "public" : "secret",
+knownBy: [c.me, name],
+}, { tiers: memoryTiersOf((res.sheets || {}) as AnyRec, c.me) });
+
+        // 战录升级（v3.92）：暗牢调教也进战录——一场 = 一名对象 × 当前故事轮次，
+        // 每次确定性按钮结算追加一轮（零 LLM）。私密事 exposure=secret，只当事人知道；
+        // publicEvent（示众）才写成人人皆知。胶囊与认知已由上面的 saveCapsule/appendEvent 落过，
+        // 这里标 factsSettledAt 防止其它入口重复落事实。
+        try {
+          const battleId = `dun_${name}_${round}`;
+          const prev = await getBattle(c.sagaId, battleId);
+          const btnLabel = TRAINING_BUTTONS.find((b) => b.id === buttonId)?.label || buttonId;
+          const move: BattleMove = {
+            actor: c.me,
+            target: name,
+            side: "left",
+            move: btnLabel,
+            moveType: "other",
+            text: String(res.fixedReply || res.capsuleLine || btnLabel).slice(0, 500),
+            ...(res.climax ? { tier: "critical_success" as const } : res.fainted ? { tier: "critical_fail" as const } : {}),
+            effects: {
+              ...(res.deltas && typeof res.deltas === "object" ? { deltas: res.deltas } : {}),
+              climax: Boolean(res.climax),
+              pulse: res.pulse || "none",
+              ...(res.markLabel ? { mark: res.markLabel } : {}),
+              ...(res.ruleBreach ? { ruleBreach: res.ruleBreach } : {}),
+              ...(res.fainted ? { fainted: true } : {}),
+            },
+          };
+          const brow: BattleRound = {
+            index: (prev?.rounds?.length || 0) + 1,
+            moves: [move],
+            narration: String(res.capsuleLine || res.fixedReply || btnLabel).slice(0, 2200),
+            ...(res.ruleBreach ? { events: [String(res.ruleBreach)] } : {}),
+            atRound: round,
+            label: btnLabel,
+            atMs: Date.now(),
+          };
+          const atMs = Date.now();
+          const rec: BattleRecord = prev
+            ? { ...prev, rounds: [...prev.rounds, brow], updatedAt: atMs }
+            : {
+                id: battleId,
+                sagaId: c.sagaId,
+                title: isSelf ? `暗牢调教 · ${name} 自调` : `暗牢调教 · ${c.me} 对 ${name}`,
+                mode: "battle",
+                venue: "dungeon",
+                exposure: res.publicEvent ? "public" : "secret",
+                knownBy: res.publicEvent ? [BATTLE_PUBLIC] : [c.me, name].filter(Boolean),
+                left: [c.me],
+                right: [name],
+                hp: {},
+                maxHp: {},
+                rounds: [brow],
+                status: "finished",
+                result: res.publicEvent ? "暗牢里当众示众的一场调教" : "暗牢里的一段调教",
+                triggerRound: round,
+                sessionId,
+                factsSettledAt: atMs,
+                createdAt: atMs,
+                updatedAt: atMs,
+              };
+          if (prev && res.publicEvent) {
+            rec.exposure = "public";
+            rec.knownBy = [BATTLE_PUBLIC];
+          }
+          await saveBattle(c.sagaId, rec);
+        } catch { /* 战录落盘失败不影响调教结算 */ }
+
         let nextEvents = appendEvent((ext as AnyRec).npcEvents, {
           line: res.capsuleLine,
           kind: res.publicEvent ? "witness" : (isSelf ? "pose" : "deed"),
@@ -181,6 +282,11 @@ export async function POST(req: Request) {
           knownBy: Array.from(new Set([c.me, name])).filter(Boolean),
           round,
           weight: "notable",
+          turnId: null,
+          source: "panel",
+          action: buttonId,
+          target: name,
+          outcome: res.capsuleLine,
         });
         if (res.publicEvent) {
           nextEvents = appendEvent(nextEvents, {
@@ -190,6 +296,11 @@ export async function POST(req: Request) {
             knownBy: [c.me, name],
             round,
             weight: "notable",
+            turnId: null,
+            source: "panel",
+            action: buttonId,
+            target: name,
+            outcome: res.publicEvent,
           });
         }
         const selfRaw = buildSelfDungeonView(c.me, res.sheets[c.me], cons.dungeon);
@@ -208,6 +319,14 @@ export async function POST(req: Request) {
             ruleBreach: res.ruleBreach,
             publicEvent: res.publicEvent,
             capsuleLine: res.capsuleLine,
+            // v3.92：确定性结算的生理字段原样回给状态栏 / 即时反馈（此前只入库未回传，前端永远看不到）
+            fainted: Boolean(res.fainted),
+            creampie: Boolean(res.creampie),
+            ...(res.pregnancyNotice ? { pregnancyNotice: res.pregnancyNotice } : {}),
+            // v3.93：施加者自己的高潮/射精值、体力与昏倒同步回传（前端展示双方状态条）
+            actorClimax: Boolean(res.actorClimax),
+            actorFainted: Boolean(res.actorFainted),
+            actorDeltas: Array.isArray(res.actorDeltas) ? res.actorDeltas : [],
             ownedProps,
           },
         };
@@ -250,6 +369,180 @@ export async function POST(req: Request) {
       return NextResponse.json(written.result);
     }
 
+    // ── v3.91：自由聊天推演（LLM 说人话，数值/上限由确定性分析器结算）──
+    if (action === "chat" || action === "free_chat") {
+      const text = String(body.text || "").trim().slice(0, 160);
+      if (!text) return NextResponse.json({ ok: false, error: "先对她说点什么。" }, { status: 400 });
+      const curSheet0 = asRecord(c.sheets[name]);
+      if (!isSelf && !curSheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` }, { status: 400 });
+      const curTraining0 = normalizeTrainingState(curSheet0.trainingState, asRecord(curSheet0.relationState).axes);
+      const actorSheet0 = asRecord((c.sheets as AnyRec)[c.me]);
+      const actorGender0 = normalizeTrainingGender(actorSheet0?.gender, "female");
+      const targetGender0 = normalizeTrainingGender(curSheet0?.gender, "female");
+      if (curTraining0.fainted) {
+        const who0 = trainingPronoun(targetGender0);
+        return NextResponse.json({ ok: false, error: isSelf ? "你已经昏倒，听不进话——先洗浴休整醒来。" : `${who0}已昏倒，听不进话——先洗浴休整让${who0}醒来。` }, { status: 400 });
+      }
+      let replyOverride = "";
+      try {
+        const p = buildDungeonChatPrompt({ actor: c.me, target: name, text, state: curTraining0, round: c.round, targetGender: targetGender0, isSelf });
+        const raw = await completeText(p.system, p.user, { temperature: 0.85, maxTokens: 140 }).catch(() => "");
+        replyOverride = cleanDungeonReaction(raw, "");
+      } catch { replyOverride = ""; }
+      const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
+        const now = new Date().toISOString();
+        const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
+          const sheet = asRecord((sheets as AnyRec)[name]);
+          if (!isSelf && !sheet?.relationState?.imprisoned) {
+            return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+          }
+          const baseRs = asRecord(sheet.relationState);
+          const curTraining = normalizeTrainingState(sheet.trainingState, baseRs.axes);
+          const res = applyFreeChat({
+            state: curTraining, text, actor: c.me, target: name, round, nowIso: now,
+            actorGender: actorGender0, targetGender: targetGender0, isSelf,
+            ...(replyOverride ? { replyOverride } : {}),
+          });
+          if (!res.ok) return { result: res };
+          const prevAxes = asRecord(baseRs.axes);
+          const nextRs = {
+            ...baseRs,
+            axes: {
+              affection: Number(prevAxes.affection) || 0,
+              trust: Math.max(0, Math.min(100, res.state.taming)),
+              desire: Number(prevAxes.desire) || 0,
+              fear: res.state.fear,
+            },
+            history: [
+              ...(Array.isArray(baseRs.history) ? baseRs.history : []),
+              { at: now, kind: "chat:free", text: res.capsuleLine, deltas: {} },
+            ].slice(-8),
+            updatedAt: now,
+          };
+          const nextSheets = {
+            ...(sheets as AnyRec),
+            [name]: { ...sheet, name, trainingState: res.state, relationState: nextRs, updatedAt: now },
+          };
+          return { sheets: nextSheets, result: { ...res, sheets: nextSheets } };
+        });
+        const res = written.result;
+        if (!res?.ok) return { result: res };
+        saveCapsule({
+          sagaId: c.sagaId,
+          sessionId,
+          venue: "dungeon",
+          round,
+          actor: c.me,
+          target: name,
+          action: "chat",
+          detail: `${text} → ${String(res.fixedReply || "").slice(0, 220)}${res.ruleBreach ? ` | ${res.ruleBreach}` : ""}`,
+summary: res.capsuleLine,
+visibility: "secret",
+knownBy: [c.me, name],
+}, { tiers: memoryTiersOf((res.sheets || {}) as AnyRec, c.me) });
+        const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
+          line: res.capsuleLine,
+          kind: isSelf ? "pose" : "deed",
+          who: Array.from(new Set([c.me, name])).filter(Boolean),
+          knownBy: Array.from(new Set([c.me, name])).filter(Boolean),
+          round,
+          weight: "minor",
+          turnId: null,
+          source: "panel",
+          action: "dungeon:chat",
+          target: name,
+          outcome: res.capsuleLine,
+        });
+        return {
+          patch: { npcEvents: nextEvents },
+          result: {
+            ok: true,
+            reply: res.fixedReply,
+            deltas: res.deltas,
+            climax: res.climax,
+            pulse: res.pulse,
+            ruleBreach: res.ruleBreach,
+            fainted: res.fainted,
+            pregnancyNotice: res.pregnancyNotice,
+            capsuleLine: res.capsuleLine,
+            budgetLeft: res.budgetLeft,
+            spent: res.spent,
+            chatLog: res.state.chatLog,
+          },
+        };
+      });
+      const result = out.result || { ok: false, error: "聊天未成" };
+      return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+    }
+
+    // ── v3.91：玩家自定义规矩（与固定规矩一起计入规则数平衡，并喂给聊天推演）──
+    if (action === "set_custom_rules") {
+      const rawIn = Array.isArray(body.customRules) ? body.customRules : [];
+      if (rawIn.length > 8) return NextResponse.json({ ok: false, error: "自定义规矩最多 8 条。" }, { status: 400 });
+      const customRules = normalizeCustomRules(rawIn);
+      const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
+        const curSheet = asRecord((sheets as AnyRec)[name]);
+        if (!isSelf && !curSheet?.relationState?.imprisoned) {
+          return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+        }
+        const curSt = normalizeTrainingState(curSheet.trainingState, curSheet.relationState?.axes);
+        const nextSt = { ...curSt, customRules };
+        return {
+          sheets: { ...(sheets as AnyRec), [name]: { ...curSheet, name, trainingState: nextSt } },
+          result: { ok: true, training: nextSt, customRules, notice: customRules.length ? `已记下 ${customRules.length} 条自定义规矩。` : "自定义规矩已清空。" },
+        };
+      });
+      return NextResponse.json(written.result);
+    }
+
+    // ── v3.91：一键宽衣/穿衣（直接改同一份 attire，3D 粉偶的衣层随 worn/off 变化）──
+    if (action === "set_dress") {
+      const mode = body.mode === "nude" ? "nude" : "clothed";
+      const CLOTH_SLOTS = ["armor", "outer", "top", "bottom", "intimate", "underwear", "hosiery", "shoes", "accessory"];
+      const FALLBACK: Record<string, string> = { outer: "外袍", top: "月白束袖上衣", bottom: "同色下裙", shoes: "绣鞋" };
+      const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
+        const curSheet = asRecord((sheets as AnyRec)[name]);
+        if (!isSelf && !curSheet?.relationState?.imprisoned) {
+          return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+        }
+        const curAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
+        const worn = asRecord(curAttire.worn);
+        const off = asRecord(curAttire.off);
+        if (mode === "nude") {
+          for (const slot of CLOTH_SLOTS) {
+            const w = asRecord(worn[slot]);
+            if (w.name) {
+              off[slot] = String(w.name);
+              worn[slot] = { ...w, state: "off" };
+            }
+          }
+          if (!off.accessory) off.accessory = "发饰";
+        } else {
+          for (const slot of CLOTH_SLOTS) {
+            const nm = String(off[slot] || "").trim();
+            if (nm && nm !== "发饰") {
+              worn[slot] = { slot, name: nm, state: "worn" };
+            }
+            delete off[slot];
+          }
+          const active = (slot: string) => {
+            const w = asRecord(worn[slot]);
+            return Boolean(w.name) && w.state !== "off";
+          };
+          if (!active("armor") && !active("outer")) worn.outer = { slot: "outer", name: FALLBACK.outer, state: "worn" };
+          if (!active("top") && !active("intimate")) worn.top = { slot: "top", name: FALLBACK.top, state: "worn" };
+          if (!active("bottom") && !active("underwear")) worn.bottom = { slot: "bottom", name: FALLBACK.bottom, state: "worn" };
+          if (!active("shoes")) worn.shoes = { slot: "shoes", name: FALLBACK.shoes, state: "worn" };
+        }
+        const nextAttire = { ...curAttire, worn, off } as typeof curAttire;
+        return {
+          sheets: { ...(sheets as AnyRec), [name]: { ...curSheet, name, attire: nextAttire } },
+          result: { ok: true, attire: nextAttire, dressed: mode === "clothed", notice: mode === "nude" ? "衣衫尽褪，只剩赤裸。" : "衣衫重新穿好。" },
+        };
+      });
+      return NextResponse.json(written.result);
+    }
+
     // ── 原有 DungeonAct 兼容（pose / restraint / whip / release / kill ...）──
     if (!isDungeonAct(action)) return NextResponse.json({ ok: false, error: "不认识的处置。" }, { status: 400 });
     const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
@@ -282,7 +575,21 @@ export async function POST(req: Request) {
       dungeon = { records: dungeon.records.map((r: DungeonRecord) => r.name === name && r.lastAct === action ? { ...r, lastLine: reply.slice(0, 240) } : r) };
       const consequences = { ...res.consequences, dungeon };
       const eventKind = ["bind", "dual", "whip", "wax", "spank", "humiliate", "kill"].includes(action) ? "betray" : "talk";
-      const npcEvents = res.eventLine ? appendEvent((ext as AnyRec).npcEvents, { line: res.eventLine, kind: eventKind, who: [c.me, name], knownBy: [c.me, name], round, weight: "notable" }) : (ext as AnyRec).npcEvents;
+      const npcEvents = res.eventLine
+        ? appendEvent((ext as AnyRec).npcEvents, {
+            line: res.eventLine,
+            kind: eventKind,
+            who: [c.me, name],
+            knownBy: [c.me, name],
+            round,
+            weight: "notable",
+            turnId: null,
+            source: "panel",
+            action,
+            target: name,
+            outcome: res.eventLine,
+          })
+        : (ext as AnyRec).npcEvents;
       const patch: Record<string, unknown> = { consequences };
       if (res.eventLine) patch.npcEvents = npcEvents;
       const selfRaw = buildSelfDungeonView(c.me, res.sheets[c.me], dungeon);

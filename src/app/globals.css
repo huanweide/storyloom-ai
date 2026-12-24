@@ -3556,7 +3556,7 @@ html.theme-paper {
 }
 
 
-.zm-cs-frame { position: relative; margin-bottom: 10px; padding: 12px 13px 11px; border: 1px solid var(--zm-rule, #d8cbb0); background: rgba(255, 255, 255, 0.26); }
+.zm-cs-frame { position: relative; margin-bottom: 10px; padding: 12px 13px 11px; border: 1px solid var(--zm-rule, #d8cbb0); background: #faf5ea; }
 .zm-cs-frame::before, .zm-cs-frame::after { content: ""; position: absolute; width: 9px; height: 9px; border: 1px solid var(--zm-zhu, #9B3A2C); opacity: 0.5; pointer-events: none; }
 .zm-cs-frame::before { left: -1px; top: -1px; border-right: 0; border-bottom: 0; }
 .zm-cs-frame::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; }
@@ -10181,17 +10181,17 @@ html.theme-yunbi .nf-card-glow { position: relative; }
   border: 0;
   border-radius: 999px;
   padding: 6px 16px;
-  background-color: var(--nv-creative, #8A3125);
-  background-image: linear-gradient(180deg, color-mix(in oklab, var(--nv-creative) 88%, #fff), var(--nv-creative));
-  color: #fff;
+  background-color: #8A3125 !important;
+  background-image: linear-gradient(180deg, #a63d2f, #7a291e) !important;
+  color: #fff8f0 !important;
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
   box-shadow: 0 2px 8px -3px rgba(140, 60, 30, 0.4);
   cursor: pointer;
 }
-.it-send:hover:not(:disabled) { filter: brightness(1.06); }
-.it-send:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+.it-send:hover:not(:disabled) { filter: brightness(1.08); }
+.it-send:disabled { background: #705851 !important; color: #f2e8df !important; opacity: 0.72; cursor: not-allowed; box-shadow: none; }
 .it-sent { font-size: 11px; line-height: 1.6; color: var(--nv-creative); }
 .it-note { margin: 0; font-size: 11px; color: var(--nv-text-tertiary); }
 
@@ -12307,7 +12307,7 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
 /* ===== v3.72.0 · 布偶（Quaternius CC0 合成 3D 布偶：可摆动、可脱衣） ===== */
 .at-panel.at-wide .at-stage-tools{display:flex;align-items:center;gap:5px;flex:none;flex-wrap:wrap;justify-content:flex-end}
 .at-panel.at-wide .at-d3{width:100%;height:100%;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;position:relative}
-.at-panel.at-wide .at-d3-stage{position:relative;flex:1 1 auto;min-height:0;width:100%;overflow:hidden;border-radius:22px;background-color:#f2e8d9;background-image:radial-gradient(ellipse 70% 58% at 50% 38%,rgba(255,249,239,.92),rgba(246,236,221,.42) 62%,rgba(246,236,221,0) 100%)}
+.at-panel.at-wide .at-d3-stage{position:relative;flex:1 1 auto;min-height:0;width:100%;overflow:hidden;border-radius:0;background:transparent}
 .at-panel.at-wide .at-d3-canvas{width:100%!important;height:100%!important;display:block;outline:none;cursor:grab}
 .at-panel.at-wide .at-d3-hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;letter-spacing:.08em;color:var(--at-muted);pointer-events:none;background:linear-gradient(100deg,rgba(230,218,200,.15),rgba(255,250,240,.5),rgba(230,218,200,.15));background-size:200% 100%;animation:at-d3-shimmer 1.6s ease-in-out infinite}
 @keyframes at-d3-shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
@@ -12618,15 +12618,11 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
   position: relative;
   flex: none;
   max-width: 100%;
-  border-radius: 18px;
-  overflow: hidden;
-  border: 1px solid rgba(196, 150, 104, 0.42);
-  background:
-    radial-gradient(105% 70% at 50% 22%, rgba(255, 247, 236, 0.98) 0%, rgba(247, 229, 209, 0.94) 48%, rgba(224, 197, 166, 0.92) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 252, 246, 0.55),
-    inset 0 -22px 26px -14px rgba(150, 104, 66, 0.26),
-    0 6px 16px -10px rgba(104, 66, 36, 0.45);
+  border-radius: 0;
+  overflow: visible;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 .atl3d-mount { position: absolute; inset: 0; z-index: 1; }
 .atl3d-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
@@ -12982,3 +12978,15 @@ body.dg-panel-open .nv-gbar-dock{display:none!important}
 .zm-self-status .asb-chip{font-size:10.5px;padding:1px 6px;line-height:1.45}
 .zm-self-status .asb-chip i{font-size:9.5px}
 .zm-self-status .asb-empty{font-size:10.5px}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v3.98.0 · 互动抽屉 3D 裸模改挂载 Doll3D（与妆阁/暗牢同一尊女偶 / 男偶）
+   旧 BodyMannequin3D 的独立 Three.js 场景已退役；这里只把 .at-d3 铺满原舞台。
+   ═══════════════════════════════════════════════════════════════════════ */
+.bm3.bm3-doll { overflow: hidden; touch-action: pan-y; }
+.bm3-doll > .at-d3 { width: 100%; height: 100%; min-height: 0; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; position: relative; }
+.bm3-doll .at-d3-stage { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; height: 100%; overflow: hidden; border-radius: 0; background: transparent; }
+.bm3-doll .at-d3-canvas { display: block; width: 100% !important; height: 100% !important; outline: none; cursor: pointer; }
+.bm3-doll .at-d3-badge, .bm3-doll .at-d3-layers, .bm3-doll .at-d3-bar, .bm3-doll .at-d3-linked-note { display: none !important; }
+.bm3-doll .at-d3-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; letter-spacing: .06em; color: #8a6a42; pointer-events: none; }
+.bm3-doll .at-d3-retry { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; border: 1px solid rgba(159, 59, 42, .25); background: #fffaf1; color: #a33d2a; border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer; }

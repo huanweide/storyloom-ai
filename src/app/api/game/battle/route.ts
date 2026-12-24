@@ -16,6 +16,10 @@ import { looksLikePersonName } from "@/core/game/character-admission";
 import { readBattles, getBattle, saveBattle } from "@/core/game/battle-store";
 import type { BattleMove, BattleNewcomer, BattleRecord, BattleRound, BattleSide } from "@/core/game/battle-types";
 import { mergeBattleNarrative } from "@/core/game/battle-narrative";
+import { BATTLE_VENUE_LABEL, battleFactsOf, inferBattleVenue, stampBattleExposure } from "@/core/game/battle-ledger";
+import { saveCapsule } from "@/core/game/capsule-memory";
+import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
+import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { combatConstraint } from "@/core/game/combat";
 import { buildPostBattleOptions } from "@/core/game/fallback-options";
 import { parseExtensions } from "@/core/game/session-extensions";
@@ -188,6 +192,71 @@ function sideAlive(battle: BattleRecord, side: BattleSide): boolean {
   return (side === "left" ? battle.left : battle.right).some((n) => (battle.hp[n] ?? 0) > 0);
 }
 
+function seedOf(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * 战录收束 → 落事实（v3.92 战录升级）。
+ *
+ * 一场仗打完不再只躺在 data/battles 里：
+ *   ① 读会话 repute 里的 fame，按「名望 + 这一场的分量」定曝光（battle-ledger）
+ *      —— 流浪汉的小场只有在场者知道；名动一方的人出手/天崩地裂的一战人人皆知；
+ *   ② 写一条胶囊（章末自述的原料，城镇/擂台/调教都走这条路）；
+ *   ③ 只给 knowers 写一条 npcEvents（public 时 knownBy = ["众人"]，路人也能从记忆里读到）。
+ * 幂等：factsSettledAt 存在就不再落第二次。
+ */
+async function settleBattleFacts(battle: BattleRecord): Promise<void> {
+  if (battle.status === "active" || battle.factsSettledAt) return;
+  const row = battle.sessionId
+    ? await prisma.gameSession.findUnique({ where: { id: battle.sessionId }, select: { extensions: true } }).catch(() => null)
+    : null;
+  const ext: Record<string, any> = row ? (parseExtensions(row.extensions) as Record<string, any>) : {};
+  const book = normalizeReputeBook(ext.repute);
+  const fames = [...battle.left, ...battle.right].map((n) => Number(reputeOf(book, n).fame) || 0);
+  Object.assign(battle, stampBattleExposure(battle, { fames }), { factsSettledAt: Date.now() });
+  await saveBattle(battle.sagaId, battle).catch(() => battle);
+  if (!battle.sessionId || !row) return;
+  const venue = inferBattleVenue(battle);
+  const facts = battleFactsOf(battle);
+  if (!facts.length) return;
+  const summary = facts[0].line.slice(0, 80);
+  saveCapsule({
+    sagaId: battle.sagaId,
+    sessionId: battle.sessionId,
+    venue,
+    round: Math.max(0, Math.round(Number(battle.triggerRound) || 0)),
+    actor: battle.left[0] || facts[0].who[0] || "",
+    target: battle.right[0] || battle.left[0] || "",
+    action: `战录 · ${BATTLE_VENUE_LABEL[venue]}`,
+    detail: facts[0].line,
+    summary,
+    visibility: battle.exposure === "public" ? "public" : "secret",
+    knownBy: facts[0].knownBy,
+  });
+  let evs = normalizeNpcEvents(ext.npcEvents);
+  for (const f of facts) {
+    evs = appendEvent(evs, {
+      line: f.line,
+      kind: f.kind,
+      who: f.who,
+      knownBy: f.knownBy,
+      round: f.round,
+      weight: f.weight,
+      source: "world",
+      seed: seedOf(battle.id),
+    });
+  }
+  await prisma.gameSession
+    .update({ where: { id: battle.sessionId }, data: { extensions: JSON.stringify({ ...ext, npcEvents: evs }) } })
+    .catch(() => null);
+}
+
 /**
  * 把第 2 轮起的战录写回触发回合。第 1 轮是原始正文，不重复拼接。
  * 这样章末导出、digest、刷新恢复与正文复制都能读到战斗结局。
@@ -288,8 +357,11 @@ export async function POST(req: Request) {
         right,
         hp,
         maxHp,
-        rounds: opening ? [{ index: 1, moves: [], narration: opening, events: [] }] : [],
-        status: "active",
+    rounds: opening ? [{ index: 1, moves: [], narration: opening, events: [] }] : [],
+    status: "active",
+    venue: body.mode === "spar" ? "spar" : "street",
+    exposure: "witnessed",
+    knownBy: [...left, ...right],
         // 战斗卡跟着触发它的正文轮次走，不再全堆在正文末尾
         ...(Number.isFinite(Number(body.triggerRound)) ? { triggerRound: Math.max(0, Math.round(Number(body.triggerRound))) } : {}),
         ...(typeof body.sessionId === "string" && body.sessionId.trim() ? { sessionId: body.sessionId.trim() } : {}),
@@ -325,10 +397,11 @@ export async function POST(req: Request) {
       battle.status = "exited";
       battle.result = stopRound?.result || battle.result || String(body.result || "").trim() || "双方停手，未分胜负";
       battle.outcome = "draw";
-      battle.updatedAt = Date.now();
-      await saveBattle(sagaId, battle);
-      await syncBattleNarrative(battle).catch(() => 0);
-      return NextResponse.json({ ok: true, battle, warned });
+  battle.updatedAt = Date.now();
+  await saveBattle(sagaId, battle);
+  await syncBattleNarrative(battle).catch(() => 0);
+  await settleBattleFacts(battle).catch(() => {});
+  return NextResponse.json({ ok: true, battle, warned });
     }
 
     if (action !== "turn") {
@@ -524,10 +597,11 @@ ${battle.mode === "spar"
         "六轮切磋已过，双方收势停手",
       ];
     }
-    battle.updatedAt = Date.now();
-    await saveBattle(sagaId, battle);
-    await syncBattleNarrative(battle).catch(() => 0);
-    return NextResponse.json({ ok: true, battle, round });
+  battle.updatedAt = Date.now();
+  await saveBattle(sagaId, battle);
+  await syncBattleNarrative(battle).catch(() => 0);
+  if (battle.status !== "active") await settleBattleFacts(battle).catch(() => {});
+  return NextResponse.json({ ok: true, battle, round });
   } catch (e) {
     console.error("[game/battle] 推演失败:", e);
     return NextResponse.json({ error: e instanceof Error ? e.message : "战斗推演失败" }, { status: 500 });

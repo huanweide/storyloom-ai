@@ -199,15 +199,58 @@ export function hasSpreaderRestraint(raw: unknown): boolean {
   return (a.restraints || []).includes("spreader");
 }
 
+// ─── 1b. 实时性欲快照（男女通用，与调教/关系轴联动，高性欲可被周围近处的人察觉） ───
+export interface ArousalSnapshot {
+  /** 0–100 实时性欲值 */
+  value: number;
+  label: "平复" | "微燥" | "发热" | "难耐";
+  /** >=60 时周围近处的人能察觉到呼吸/神态/生理变化 */
+  noticeable: boolean;
+  /** 供角色卡与「此身」展示的简短说明 */
+  hint: string;
+}
+
+export function deriveArousalSnapshot(sheet: unknown): ArousalSnapshot {
+  const o = (sheet && typeof sheet === "object" ? sheet : {}) as Record<string, any>;
+  const tr = o.trainingState && typeof o.trainingState === "object" ? o.trainingState : null;
+  const rel = o.relationState && typeof o.relationState === "object" ? o.relationState : null;
+  const gaugeRaw = tr ? Number(tr.climaxGauge) : NaN;
+  const desireRaw = rel ? Number(rel.desire) : NaN;
+  const raw = Number.isFinite(gaugeRaw) && gaugeRaw > 0
+    ? gaugeRaw
+    : Number.isFinite(desireRaw) && desireRaw > 0
+      ? Math.round(desireRaw * 0.55)
+      : Number.isFinite(gaugeRaw)
+        ? gaugeRaw
+        : 0;
+  const value = Math.max(0, Math.min(100, Math.round(raw)));
+  if (value >= 80) return { value, label: "难耐", noticeable: true, hint: "呼吸粗重、眼神发颤，近处的人一眼能看出" };
+  if (value >= 60) return { value, label: "发热", noticeable: true, hint: "面颊微红、气息略乱，贴近的人会察觉" };
+  if (value >= 30) return { value, label: "微燥", noticeable: false, hint: "隐约心浮气躁，暂只有自己知道" };
+  return { value, label: "平复", noticeable: false, hint: "神思清明" };
+}
+
 /**
  * 供 LLM 使用的「此刻身体状态与自我认知」提示：
  *   只客观交代物理受限与处境事实，具体她怎么走、别人怎么反应、会不会被发现/抓走/解除，
  *   100% 留白给 LLM 按人设、关系轴、境界与环境自由推演！
  */
-export function buildSelfAwarenessContext(name: string, rawAttire: unknown, rawStats?: unknown): string {
+export function buildSelfAwarenessContext(
+  name: string,
+  rawAttire: unknown,
+  rawStats?: unknown,
+  rawArousal?: ArousalSnapshot | number | null,
+  gender?: string,
+): string {
   const a = normalizeAttire(rawAttire);
   const st = normalizeWorldStats(rawStats);
   const notes: string[] = [];
+  const arousalVal = typeof rawArousal === "number"
+    ? Math.max(0, Math.min(100, Math.round(rawArousal)))
+    : rawArousal && typeof rawArousal === "object"
+      ? Math.max(0, Math.min(100, Math.round(Number(rawArousal.value) || 0)))
+      : 0;
+  const isMale = String(gender || "").toLowerCase() === "male" || String(gender || "").includes("男");
 
   if (isNudeAttire(a)) {
     notes.push("全身未着遮体衣物（真的全裸）——本人清楚自己一丝不挂，身处公开场合会本能顾忌视线、倾向贴墙/躲阴影/低声催促，或按自身心态暗自体验羞耻与露出刺激；在场旁人一眼就能看见。");
@@ -241,11 +284,26 @@ export function buildSelfAwarenessContext(name: string, rawAttire: unknown, rawS
     notes.push(`身上仍有束缚：${restLabels.join("、")}。`);
   }
   if (a.insertables.length) {
-    notes.push(`体内带着异物（${a.insertables.map((i) => i.name).join("、")}），行动坐卧间本人始终能感觉到。`);
+    const desc = a.insertables.map((i) => {
+      const depth = Number((i as { depth?: number }).depth);
+      return Number.isFinite(depth) && depth > 0 && /珠|bead/i.test(i.name)
+        ? `${i.name}（体内 ${depth}/5 节）`
+        : i.name;
+    }).join("、");
+    notes.push(`体内带着异物（${desc}），行动坐卧间本人始终能感觉到。`);
+  }
+  if (arousalVal >= 80) {
+    notes.push(isMale
+      ? `性欲极高（${arousalVal}/100 · 难耐）：下身已明显挺起、呼吸粗重，周围近处的人一眼就能察觉。`
+      : `性欲极高（${arousalVal}/100 · 难耐）：呼吸急促、眼尾潮红、腿根发软微湿，周围近处的人一眼就能察觉。`);
+  } else if (arousalVal >= 60) {
+    notes.push(isMale
+      ? `性欲偏高（${arousalVal}/100 · 发热）：气息略乱、下身已有反应，贴近的人可能会察觉。`
+      : `性欲偏高（${arousalVal}/100 · 发热）：面颊泛红、呼吸略乱，贴近的人可能会察觉。`);
   }
 
-  const statLine = `累计状态：堕落值 ${st.corruption}/100 · 性爱人数 ${st.sexPartners} · 公开露出 ${st.exposureCount} 次` + (st.lastNote ? `（最近：${st.lastNote}）` : "");
-  if (!notes.length && st.corruption === 0 && st.sexPartners === 0 && st.exposureCount === 0) return "";
+  const statLine = `累计状态：堕落值 ${st.corruption}/100 · 性爱人数 ${st.sexPartners} · 公开露出 ${st.exposureCount} 次` + (arousalVal > 0 ? ` · 性欲 ${arousalVal}/100` : "") + (st.lastNote ? `（最近：${st.lastNote}）` : "");
+  if (!notes.length && st.corruption === 0 && st.sexPartners === 0 && st.exposureCount === 0 && arousalVal < 60) return "";
   return [
     `【${name}此刻自我认知与身体限制】`,
     ...notes.map((n) => `- ${n}`),
@@ -278,6 +336,8 @@ export interface AttirePatch {
 
 export interface WorldOutcomePatch {
   attire?: AttirePatch;
+  /** v3.94：剧情里明确交给主角、主角得到的物品（如被取下的口球、赠予的外衣） */
+  items?: WorldItemGrant[];
   buff?: {
     shopkeeper?: string;
     label: string;
@@ -293,6 +353,163 @@ export interface WorldOutcomePatch {
     owedBy?: "player" | "npc";
   };
   stats?: WorldStatsPatch;
+}
+
+export interface WorldItemGrant {
+  name: string;
+  quantity: number;
+  category: string;
+  source: string;
+  description?: string;
+  custom: true;
+}
+
+/** 把 LLM 或兜底给出的物品列表洗成可写入 GameState.items 的安全结构 */
+export function normalizeWorldItemGrants(raw: unknown): WorldItemGrant[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  const merged = new Map<string, WorldItemGrant>();
+  for (const x of arr) {
+    if (!x || typeof x !== "object") continue;
+    const o = x as Record<string, unknown>;
+    const name = String(o.name ?? "").replace(/\s+/g, " ").trim().slice(0, 24);
+    if (!name) continue;
+    const qtyRaw = Math.trunc(Number(o.quantity));
+    const quantity = Math.max(1, Math.min(10, Number.isFinite(qtyRaw) ? qtyRaw : 1));
+    const category = String(o.category ?? "other").trim().slice(0, 16) || "other";
+    const source = String(o.source ?? "剧情获得").trim().slice(0, 60) || "剧情获得";
+    const desc = String(o.description ?? "").trim().slice(0, 120);
+    const prev = merged.get(name);
+    if (prev) {
+      prev.quantity = Math.min(99, prev.quantity + quantity);
+    } else {
+      merged.set(name, {
+        name,
+        quantity,
+        category,
+        source,
+        ...(desc ? { description: desc } : {}),
+        custom: true,
+      });
+    }
+  }
+  return Array.from(merged.values()).slice(0, 8);
+}
+
+const FALLBACK_GARMENTS = [
+  "粗布短褂", "织金外袍", "旧外袍", "外袍", "外衣", "外衫", "大氅", "斗篷",
+  "披风", "短褂", "布衫", "布衣", "衣衫", "衣裳", "袍子", "外褂",
+];
+
+/**
+ * 城镇对话的保守叙述兜底（v3.94）：LLM 忘带/截断 `<world_patch>` 时，
+ * 只对极明确的「把主角口球取下」「给主角披/穿上外衣」写法落账，不猜暧昧动作。
+ * 返回 null 表示没有可确定性确认的事件。
+ */
+export function inferTownNarrativePatch(
+  rawText: string,
+  rawAttire: unknown,
+): Pick<WorldOutcomePatch, "attire" | "items"> | null {
+  const text = String(rawText || "");
+  if (!text.trim()) return null;
+  const prev = normalizeAttire(rawAttire);
+  const clauses = text.split(/[。！？!?\n；;]/).map((c) => c.trim()).filter(Boolean);
+  const neg = /(没有|没把|未|不曾|并未|不愿|不肯|不要|不用|别|休想|拒绝|不给|不帮|并非)/;
+  let removeGag = false;
+  let outerName = "";
+  for (const c of clauses) {
+    if (neg.test(c)) continue;
+    if (/(口球|口塞)/.test(c) && /(取下|摘下|解下|解开|拿掉|取出|拿了|取了下来|拔出来?|拽出来?|取下来|摘下来|松开了?|取了)/.test(c)) {
+      removeGag = true;
+    }
+    if (!outerName) {
+      const garment = FALLBACK_GARMENTS.find((g) => c.includes(g));
+      if (garment) {
+        const putOn = new RegExp(
+          `(?:(?:给|替|帮|为)[^。！？]{0,10}?(?:披|罩|裹|盖|穿|套|搭)|(?:把|将)[^。！？]{0,18}?${garment}[^。！？]{0,14}?(?:披|罩|裹|盖|穿|套|搭)|${garment}[^。！？]{0,8}?(?:披|罩|裹|盖|穿|套|搭)(?:在|到|上|于))`,
+        );
+        if (putOn.test(c)) outerName = garment;
+      }
+    }
+  }
+  const attire: AttirePatch = {};
+  const items: WorldItemGrant[] = [];
+  if (removeGag && (prev.restraints || []).includes("gag")) {
+    attire.removeRestraint = ["gag"];
+    items.push(...normalizeWorldItemGrants([{
+      name: "口球",
+      quantity: 1,
+      category: "other",
+      source: "被取下后交还",
+      description: "刚从嘴里取下的口球。",
+    }]));
+  }
+  if (outerName) {
+    attire.wear = [{ slot: "outer", name: outerName }];
+  }
+  if (!Object.keys(attire).length) return null;
+  return { attire, ...(items.length ? { items } : {}) };
+}
+
+/**
+ * v3.95.0 · 此刻状态实时跟随正文——叙述兜底（只解除，不擅自穿、不猜暧昧动作）。
+ *
+ * 真机实证：开篇/推演里模型常把「口球早已取下，分腿器也卸了」直接写进正文却漏交 <world_patch>，
+ * 于是右侧「此身」的此刻状态一直挂着早已不存在的那几样。这里只认**明确的物件 + 明确的解除动词**
+ * （同一分句里同时出现），否定句 / 假设未然句 / 指别人「自己的」物件一律不认；没提到的束缚不动。
+ */
+const RESTRAINT_RELEASE_WORDS: Array<[AttireRestraint, RegExp]> = [
+  ["gag", /(口球|口塞|口含着|口里含着|口含物|口枷)/],
+  ["blindfold", /(眼罩|眼帕|蒙眼布|蒙眼|遮眼布|遮住眼|蒙住眼|黑布.{0,3}眼)/],
+  ["collar", /(项圈|颈圈|项环|颈环|脖圈)/],
+  ["leash", /(牵绳|牵引绳|狗链|颈链)/],
+  ["spreader", /(分腿器|分腿架|分腿凳|开腿器)/],
+  ["suspension", /(悬吊|吊绳|吊缚|吊架|被吊起|吊在半空)/],
+  ["rope", /(绳缚|绳索|麻绳|绑绳|五花大绑|绳结|捆绳|缚绳)/],
+  ["bound", /(绑缚|捆住|绑住|捆缚|被绑)/],
+  ["wrist", /(手铐|手枷|缚手|腕缚|腕绳|手腕.{0,4}绳|绑着手腕|缚着双手|双手被缚)/],
+  ["ankle", /(脚镣|脚铐|踝缚|脚腕.{0,4}绳|绑着脚踝|脚链|脚腕.{0,2}链)/],
+];
+const RESTRAINT_RELEASE_VERB =
+  /(取下|摘下|解下|解开|拿掉|扯下|卸下|卸了|卸掉|除去|除掉|去掉|脱掉|脱了|拔出|取出|取走|收回|松开|松开了|放下来|解了|摘了|摘掉|拿下来|拆下|拆掉|褪下|褪去|脱去|取了下来|摘了下来|解了下来)/;
+const RESTRAINT_RELEASE_NEG =
+  /(没有|没能|没把|没被|没将|没取|没摘|没解|没卸|没松|还没|仍没|并未|未曾|未把|未取|未摘|未解|未卸|不愿|不肯|不要|不用|别想|别再|别把|别给|别动|休想|拒绝|禁止|不准|不许|不能|莫想|无须|无需|免得|避免|不取下|不摘下|不解开|不卸下|不松开)/;
+/** 别人解开「自己的」东西，不是主角身上的束缚被解除 */
+const RESTRAINT_RELEASE_NOT_HERS =
+  /自己的?.{0,3}(口球|口塞|口含着|口含物|眼罩|眼帕|蒙眼布|项圈|颈圈|项环|牵绳|分腿器|绳|链|枷|镣|铐|布|带)/;
+const RESTRAINT_RELEASE_IRREALIS =
+  /(要是|如果|假如|倘若|万一|若是|若把|若将|若她|若他|若你|打算|准备把|准备将|想要把|想把|要不要|是否|回头|待会儿|等下|一会儿|劝|哄|求|逼|命令|吩咐|叮嘱|嘱咐|让她|让他|叫他|叫她|要他|要她|请她|请他|允许|准许|同意)/;
+
+/** 粗筛：这段文字是否值得进一次解除束缚的对账（含解除动词 + 任一束缚词） */
+export function hasRestraintReleaseCue(text: string): boolean {
+  const src = String(text || "");
+  return RESTRAINT_RELEASE_VERB.test(src) && RESTRAINT_RELEASE_WORDS.some(([, re]) => re.test(src));
+}
+
+/** 从正文保守推断「主角身上已被明确解除的束缚」；没有可确认的就返回 null */
+export function inferNarrativeAttirePatch(text: string, rawAttire: unknown, protagonistName = ""): AttirePatch | null {
+  const src = String(text || "");
+  if (!src.trim()) return null;
+  const prev = normalizeAttire(rawAttire);
+  const cur = new Set<string>(prev.restraints || []);
+  if (!cur.size) return null;
+  const drop = new Set<string>();
+  const clauses = src.split(/[。！？!?\n；;，,]/).map((c) => c.trim()).filter(Boolean);
+  for (const c of clauses) {
+    if (RESTRAINT_RELEASE_NEG.test(c) || RESTRAINT_RELEASE_IRREALIS.test(c) || RESTRAINT_RELEASE_NOT_HERS.test(c)) continue;
+    if (!RESTRAINT_RELEASE_VERB.test(c)) continue;
+    const verbFirst = c.search(RESTRAINT_RELEASE_VERB);
+    const subjectOk = /(她|他|你|我|俺|咱)/.test(c) || (!!protagonistName && c.includes(protagonistName));
+    for (const [key, re] of RESTRAINT_RELEASE_WORDS) {
+      if (!cur.has(key) || drop.has(key)) continue;
+      const m = re.exec(c);
+      if (!m) continue;
+      // 动宾句（「取下项圈」）得是主角这一侧发的动作；物件在前的主题句（「口球早已取下」）放行
+      if (verbFirst < m.index && !subjectOk) continue;
+      drop.add(key);
+    }
+  }
+  if (!drop.size) return null;
+  return { removeRestraint: Array.from(drop) };
 }
 
 const VALID_SLOTS = new Set<string>(ATTIRE_SLOT_IDS);
@@ -360,8 +577,9 @@ export function extractWorldPatch(rawOutput: string): { cleanText: string; patch
 export function buildWorldPatchInstruction(): string {
   return [
     "【可选状态回写协议（只有剧情里**真的发生了**对应事实才输出，没发生就完全省略）】",
-    "若回应里确实发生了：①穿脱衣物/解开或戴上束缚/留下痕迹 ②店长真答应降价/下次免费 ③双方真立下交易/欠账/承诺 ④堕落/性经历/公开露出变化，请在回应**最末尾**另起一行附：",
-    '<world_patch>{"attire":{"wear":[{"slot":"outer","name":"旧外袍"}],"removeRestraint":["gag","spreader"],"clearAllRestraints":false,"addMark":["红痕"]},"buff":{"label":"全店7折","discountPct":30,"freeNext":false,"expiresInRounds":3},"contract":{"terms":"答应欠对方一个人情","owedBy":"player"},"stats":{"corruptionDelta":2,"sexPartnersDelta":0,"exposureDelta":1,"note":"一句简述"}}</world_patch>',
+    "若回应里确实发生了：①穿脱衣物/解开或戴上束缚/留下痕迹 ②店长真答应降价/下次免费 ③双方真立下交易/欠账/承诺 ④堕落/性经历/公开露出变化 ⑤主角实际得到/拿到物品，请在回应**最末尾**另起一行附：",
+    '<world_patch>{"attire":{"wear":[{"slot":"outer","name":"旧外袍"}],"removeRestraint":["gag"],"addRestraint":["blindfold"],"clearAllRestraints":false,"addMark":["红痕"]},"items":[{"name":"口球","quantity":1,"category":"other","source":"被取下后交还","description":"刚从嘴里取下的口球。"}],"buff":{"label":"全店7折","discountPct":30,"freeNext":false,"expiresInRounds":3},"contract":{"terms":"答应欠对方一个人情","owedBy":"player"},"stats":{"corruptionDelta":2,"sexPartnersDelta":0,"exposureDelta":1,"note":"一句简述"}}</world_patch>',
+    "严格照剧情写：①口球/口塞等束缚被取下（如周伯/对方帮主角取下口球）→ `removeRestraint:[\"gag\"]`；若取下的物品交给主角、主角得到它 → 同个 patch 必带 `items:[{\"name\":\"口球\",\"quantity\":1,\"category\":\"other\",\"source\":\"对方取下后交还\"}]`。②别人把外袍/外衣/短褂披到主角身上 → `wear:[{\"slot\":\"outer\",\"name\":\"那件衣物的名字\"}]`；只是递过去、挡在身前或搭在手里没穿到身上，不算。③`removeRestraint` 只写真的解开的束缚；没发生就省略整个 `world_patch`。",
     "只保留真正用到的键，字段值严格按 JSON。玩家界面会自动隐藏该标签。",
   ].join("\n");
 }

@@ -126,6 +126,8 @@ export interface GameOption {
 
 // ─── 玩家行动输入 ─────────────────────────────────────────────
 
+import type { TownTravelRequest } from "./town-travel";
+
 export interface GameActionInput {
   sessionId: string;
   actionType: GameActionType;
@@ -169,6 +171,8 @@ export interface GameActionInput {
   travelNote?: string;
   /** 这一趟花几段时间（来自动作/意图牌的数据，不是引擎对世界的假设） */
   costPeriods?: number;
+  /** v3.95：正文 ⇄ 城镇的出行推演（depart=前往前推演缘由/设法脱身，return=回来按最近状态与记忆承接） */
+  townTravel?: TownTravelRequest;
 }
 
 // ─── AI 回合输出 ──────────────────────────────────────────────
@@ -202,6 +206,8 @@ export interface GameSessionContext {
     relationNote?: string;
     /** 身体状态（身体流 · 2026-12-19）：让 AI 知道此刻气血/灵力/欲念/伤势，演得出身体反应 */
     status?: { hp?: number; spirit?: number; desire?: number; injury?: string };
+    /** v3.94：亲口给自己/被施加的自定规矩（暗牢调教）；正文推演里也要有意识遵守或写出违约认知 */
+    customRules?: string[];
   }>;
   worldLore: Array<{
     title: string;

@@ -19,20 +19,71 @@ import { WORLD_CATEGORY_LABELS } from "@/lib/world-category-classifier";
 import { formatStage, stageOf } from "./worldline";
 import { computePayoffStats } from "./foreshadow";
 import { selectCardsForContext } from "./worldcard";
-import { aggregatedClues, computeStorylineProgress, timelineOf } from "./storyline";
+import { aggregatedClues, timelineOf } from "./storyline";
 import { CAUSAL_STATUS_LABEL, collectCausalItems, type CausalItem } from "./causal-view";
 import type { CausalitySeed } from "../types";
-import type { NarrativeLedger, SagaStoryline } from "./types";
+import type { NarrativeLedger, SagaLineStyle, SagaStoryline } from "./types";
+import { LINE_PRIORITY_LABEL, LINE_STAGE_LABEL, LINE_STYLE_LABEL } from "./types";
 import { formatHistoryForPrompt, selectHistoryForPrompt } from "../world-history";
 
-function fmtLine(line: SagaStoryline, storylines: SagaStoryline[]): string {
-  const typeLabel = line.type === "main" ? "主线" : "支线";
-  const out: string[] = [`【剧情线：${line.title}】（${typeLabel}）`];
-  if (line.description) out.push(`  简述：${line.description}`);
-  // 涉及人物（2026-11-29）：这条线到底牵扯谁——不写就没人在正文里认得出来
-  if (line.cast?.length) out.push(`  涉及人物：${line.cast.slice(0, 6).join("、")}`);
+const LEISURE_RE = /(?:钓鱼|垂钓|闲逛|歇息|休息|喝茶|品茶|晒太阳|赏花|看风景|发呆|打盹|睡一觉|散步|溜达|日常|休闲|闲聊|做饭|煮茶)/;
 
-  // 要素：只报已填的，不把空占位塞给模型
+/** 识别玩家本轮是否明确想放慢节奏过日常（适应玩家节奏，不强行塞突发灭门） */
+export function isLeisureAction(text?: string): boolean {
+  return LEISURE_RE.test(String(text || ""));
+}
+
+/** 构造总编节奏与拟合指令（慢节奏 / 快节奏 / 多线融合 + 主线高权重拟合 + 闭环尊重） */
+export function buildDirectorPaceInstruction(
+  style: SagaLineStyle | undefined,
+  playerAction: string | undefined,
+  storylines: SagaStoryline[],
+): string {
+  const s: SagaLineStyle = style === "slow" || style === "weave" || style === "fast" ? style : "core";
+  const leisure = isLeisureAction(playerAction);
+  const lines: string[] = [];
+  if (s === "weave") {
+    lines.push("【剧情节奏：多线融合】整体节奏更慢、铺陈更宽；让多条活跃线各自悄悄蓄势推进（不必一轮全写），在合适时机让不同线的线索、人物或因果自然交汇融合、层层引爆。");
+  } else if (s === "slow") {
+    lines.push("【剧情节奏：慢节奏】重日常沉浸与人物呼吸感；少急着推大转折，只在人物/地点/时机十分成熟时轻轻往前推一小步，余下留给伏笔暗长。");
+  } else {
+    lines.push(`【剧情节奏：${LINE_STYLE_LABEL[s]}】紧扣高权重主线与置顶线，少绕无谓弯路；在合理过渡前提下稳步加快推进。`);
+  }
+  if (leisure) {
+    lines.push("【适应玩家当下意愿】玩家本轮倾向日常/休闲（如钓鱼、喝茶、歇息）：请**顺应这份慢节奏**，写得舒服自然，**不要生硬塞入突发危机**；但仍可在景物/闲谈/传闻里悄悄埋半句与主线或伏笔相关的草蛇灰线。");
+  }
+  const customMains = (storylines || []).filter((l) => l.status === "active" && l.type === "main" && (l.origin === "player" || l.targetEnding || l.id !== "sl_auto_main"));
+  if (customMains.length > 0) {
+    lines.push("【主线高权重拟合准则】玩家自建/设定的主线与预设结局具有最高叙事权重：即使当前气氛美好安逸，也不许在下一章生硬瞬间突变（例如直接突兀灭门）；请你自己规划过渡进度，从「端倪→裂痕→暗涌→危机→兑现」循序渐进、合理拟合当下故事，最终自然导向该主线及其预设结局。");
+  }
+  lines.push("【闭环门禁】若某条线标明『前置闭环未完成』，不要强行跳过尚未揭开的秘密去硬推它；到了对应人物或地点且条件成熟时，才自然推一拍。");
+  return lines.join("\n");
+}
+
+function fmtLine(line: SagaStoryline, storylines: SagaStoryline[]): string {
+  const typeLabel = line.type === "main" ? "高权重主线" : line.visibility === "hidden" ? "暗线（主角未必知情）" : "旁线";
+  const badges: string[] = [];
+  if (line.priority === "pinned") badges.push(LINE_PRIORITY_LABEL.pinned);
+  if (line.arcStage) badges.push(LINE_STAGE_LABEL[line.arcStage]);
+  if (line.convergence) badges.push("参与汇流");
+  const headBadge = badges.length ? ` · ${badges.join("·")}` : "";
+  const out: string[] = [`【剧情线：${line.title}】（${typeLabel}${headBadge}）`];
+  if (line.hook) out.push(`  核心钩子：${line.hook}`);
+  if (line.targetEnding) out.push(`  用户预设终局（须循序渐进拟合收束至此，时机未到切勿提前写完结）：${line.targetEnding}`);
+  if (line.triggerHint) out.push(`  触发时机/条件：${line.triggerHint}`);
+  if (line.prerequisiteLineId) {
+    const pre = storylines.find((s) => s.id === line.prerequisiteLineId);
+    if (pre && pre.status !== "completed" && pre.arcStage !== "resolved") {
+      out.push(`  前置闭环未完成（先推「${pre.title}」，勿强行抢推本线）`);
+    }
+  }
+  if (line.description && line.description !== line.hook) out.push(`  简述：${line.description}`);
+  if (line.cast?.length) out.push(`  涉及人物：${line.cast.slice(0, 6).join("、")}`);
+  if (line.visibility === "hidden") {
+    out.push("  （幕后约束：主角未必知情，只做暗中动向或草蛇灰线，严禁无故当面剧透。）");
+  }
+
+  // 要素：只报真正填了的内容，不再把空占位或假进度塞给模型
   const keys = line.type === "main"
     ? ["origin", "process", "result"]
     : ["desire", "obstacle", "action", "result", "twist", "turn", "ending"];
@@ -42,13 +93,9 @@ function fmtLine(line: SagaStoryline, storylines: SagaStoryline[]): string {
   };
   const filled = keys
     .map((k) => ({ k, v: (line.sevenElements?.[k] || "").trim() }))
-    .filter((x) => x.v);
+    .filter((x) => x.v && !/^（.*待补充.*）$/.test(x.v));
   if (filled.length > 0) {
-    out.push(`  ${line.type === "main" ? "三要素" : "七要素"}：${filled.map((x) => `${label[x.k]}=${x.v}`).join("；")}`);
-  }
-  if (line.type === "main") {
-    const p = computeStorylineProgress(line);
-    out.push(`  要素进度：${p.label}`);
+    out.push(`  骨架要点：${filled.map((x) => `${label[x.k]}=${x.v}`).join("；")}`);
   }
 
   const clues = aggregatedClues(storylines, line.id);
@@ -56,24 +103,146 @@ function fmtLine(line: SagaStoryline, storylines: SagaStoryline[]): string {
     out.push(`  线索集：${clues.slice(-6).map((c) => `[${c.tag || "未分类"}]${c.content}`).join("；")}`);
   }
 
-  const timeline = timelineOf(line).slice(-8);
+  const timeline = timelineOf(line).slice(-6);
   if (timeline.length > 0) {
-    out.push(`  时间轴（已发生，先发生 → 后导致）：`);
+    out.push(`  已发生脉络（先 → 后）：`);
     for (const e of timeline) {
       out.push(`    · ${e.title || e.content}${e.tag ? `（${e.tag}）` : ""}`);
     }
   }
-  /**
-   * 发展脉络（2026-11-29）：**还没发生**的走向，只给参考。
-   * 措辞必须写死「可以偏离」——否则它就从"参考"变成了派任务，
-   * 和「自由＝知道此刻能做什么，不是让玩家照着大纲走」相冲突。
-   * 同样不许据此写结局：结局要由故事自己长出来。
-   */
   if (line.beats?.length) {
     out.push(`  发展脉络（还没发生，只作走向参考，可以偏离；不要据此提前写结局）：`);
     out.push(`    ${line.beats.map((b) => b.title).join(" → ")}`);
   }
   return out.join("\n");
+}
+
+/**
+ * 防失忆预算化故事线路由器：
+ *   1. 必带：活跃主线（1 条）
+ *   2. 必带：玩家标为 pinned（置顶推进）的活跃线（最多 2 条）
+ *   3. 相关召回：命中本轮文本（标题/核心钩子/人物）的活跃支线（最多 2 条）
+ *   4. 暗线幕后槽位：活跃且与本轮相关或置顶的暗线（最多 2 条）
+ *   休眠（dormant）与已完结/废弃线永不抢占活跃槽位。
+ */
+export function selectLinesForPrompt(
+  storylines: SagaStoryline[],
+  opts?: { text?: string; maxTotal?: number; includeHidden?: boolean },
+): SagaStoryline[] {
+  const active = (storylines || []).filter((s) => s.status === "active" && s.priority !== "dormant");
+  if (active.length === 0) return [];
+  const text = String(opts?.text || "");
+  const picked: SagaStoryline[] = [];
+  const seen = new Set<string>();
+  const take = (s: SagaStoryline | undefined) => {
+    if (!s || seen.has(s.id)) return;
+    seen.add(s.id);
+    picked.push(s);
+  };
+  const score = (s: SagaStoryline): number => {
+    if (!text) return 0;
+    let sc = 0;
+    if (s.title && text.includes(s.title)) sc += 5;
+    for (const c of s.cast || []) {
+      if (c && text.includes(c)) sc += 3;
+    }
+    if (s.hook && text.includes(s.hook.slice(0, 6))) sc += 2;
+    return sc;
+  };
+
+  // 1. 活跃主线（支持多条，优先用户自建/带预设终局的高权重主线）
+  const mains = active
+    .filter((s) => s.type === "main")
+    .sort((a, b) => Number(b.origin === "player" || Boolean(b.targetEnding)) - Number(a.origin === "player" || Boolean(a.targetEnding)));
+  for (const m of mains.slice(0, 2)) take(m);
+  // 2. 置顶必推（最多 2 条）
+  for (const s of active.filter((x) => x.priority === "pinned").slice(0, 2)) take(s);
+  // 3. 相关性召回的明线支线（前置闭环未完成且本轮没提到时，自动降权不强推！）
+  const byId = new Map((storylines || []).map((s) => [s.id, s]));
+  const prereqBlocked = (s: SagaStoryline): boolean => {
+    if (!s.prerequisiteLineId) return false;
+    const pre = byId.get(s.prerequisiteLineId);
+    return Boolean(pre && pre.status !== "completed" && pre.arcStage !== "resolved");
+  };
+  const openSides = active
+    .filter((s) => s.type === "side" && s.visibility !== "hidden" && !seen.has(s.id))
+    .sort((a, b) => {
+      const sa = score(a);
+      const sb = score(b);
+      const ba = prereqBlocked(a) && sa === 0 ? 1 : 0;
+      const bb = prereqBlocked(b) && sb === 0 ? 1 : 0;
+      if (ba !== bb) return ba - bb;
+      return sb - sa || b.updatedRound - a.updatedRound;
+    });
+  for (const s of openSides.slice(0, 2)) take(s);
+  // 4. 暗线幕后槽位（最多 2 条；默认保留给 LLM 做幕后草蛇灰线）
+  if (opts?.includeHidden !== false) {
+    const hiddens = active
+      .filter((s) => s.visibility === "hidden" && !seen.has(s.id))
+      .sort((a, b) => score(b) - score(a) || Number(b.priority === "pinned") - Number(a.priority === "pinned") || b.updatedRound - a.updatedRound);
+    for (const s of hiddens.slice(0, 2)) take(s);
+  }
+  const max = Math.max(1, opts?.maxTotal ?? 7);
+  return picked.slice(0, max);
+}
+
+/**
+ * 超远期伏笔保底挑选器（哪怕 300 年前埋的伏笔，也不被近处新事件挤掉）。
+ *   保留：相关命中的未收伏笔 + 高优先级 + horizon==="long" 或久未呼应的未收伏笔。
+ */
+export function selectCausalForPrompt(
+  items: CausalItem[],
+  commitments: NarrativeLedger["commitments"],
+  opts?: { text?: string; maxOpen?: number; round?: number },
+): CausalItem[] {
+  const open = items.filter((i) => i.status !== "done" && i.status !== "void");
+  const maxOpen = Math.max(2, opts?.maxOpen ?? 10);
+  if (open.length <= maxOpen) return open;
+  const text = String(opts?.text || "");
+  const cMap = new Map((commitments || []).map((c) => [c.id, c]));
+  const picked: CausalItem[] = [];
+  const seen = new Set<string>();
+  const add = (it: CausalItem) => {
+    const k = it.commitmentId || it.id;
+    if (seen.has(k)) return;
+    seen.add(k);
+    picked.push(it);
+  };
+  // 1. 本轮明确相关（提到主题/实体）
+  for (const it of open) {
+    if (picked.length >= maxOpen) break;
+    if (text && ((it.subject && text.includes(it.subject)) || (it.description && text.includes(it.description.slice(0, 6))))) {
+      add(it);
+    }
+  }
+  // 2. 超远期保底槽位（horizon === "long" 或久未呼应，至少占 2 席）
+  const longTerms = open
+    .filter((it) => {
+      const c = it.commitmentId ? cMap.get(it.commitmentId) : undefined;
+      return c?.horizon === "long" || c?.priority === "high";
+    })
+    .sort((a, b) => {
+      const ca = a.commitmentId ? cMap.get(a.commitmentId) : undefined;
+      const cb = b.commitmentId ? cMap.get(b.commitmentId) : undefined;
+      const lastA = ca?.recalledAtRound ?? ca?.echoRounds?.[ca.echoRounds.length - 1] ?? a.plantedRound ?? 0;
+      const lastB = cb?.recalledAtRound ?? cb?.echoRounds?.[cb.echoRounds.length - 1] ?? b.plantedRound ?? 0;
+      return lastA - lastB;
+    });
+  for (const it of longTerms) {
+    if (picked.length >= maxOpen) break;
+    if (picked.filter((x) => {
+      const c = x.commitmentId ? cMap.get(x.commitmentId) : undefined;
+      return c?.horizon === "long";
+    }).length >= 2 && picked.length >= maxOpen - 2) break;
+    add(it);
+  }
+  // 3. 剩余席位按「最久未提」补齐（防长期失忆）
+  const rest = open.slice().sort((a, b) => (a.plantedRound ?? 0) - (b.plantedRound ?? 0));
+  for (const it of rest) {
+    if (picked.length >= maxOpen) break;
+    add(it);
+  }
+  return picked;
 }
 
 /** 没归线的一组（用一个不可能撞上真实 lineId 的键） */
@@ -147,31 +316,35 @@ export function buildNarrativeContext(
      * 玩家在工作台记的因就漏进不了提示词。
      */
     seeds?: CausalitySeed[];
+    /** 节奏策略（slow / core / fast / weave） */
+    lineStyle?: SagaLineStyle;
+    /** 本轮玩家行动原文（识别钓鱼/休闲等慢节奏意愿） */
+    playerAction?: string;
   } = {},
 ): string {
   if (!ledger) return "";
   const sections: string[] = [];
 
-  const activeLines = (ledger.storylines || []).filter((s) => s.status === "active");
-  if (activeLines.length > 0) {
-    sections.push("## 故事线（已发生的事，不是待办任务）");
-    for (const line of activeLines.slice(0, 6)) sections.push(fmtLine(line, ledger.storylines));
+  const routedLines = selectLinesForPrompt(ledger.storylines || [], { text: opts.text, maxTotal: 7 });
+  if (routedLines.length > 0) {
+    sections.push("## 故事线（高权重主线拟合 + 置顶引导 + 闭环推进）");
+    sections.push(buildDirectorPaceInstruction(opts.lineStyle, opts.playerAction, ledger.storylines || []));
+    for (const line of routedLines) sections.push(fmtLine(line, ledger.storylines));
   }
 
   /**
-   * 因果与伏笔（2026-11-29 合一）。
-   *
-   * 原来这里是「待收伏笔」一段，而 prompt 模板在它上面还挨着一段 `{causalitySection}`
-   * （因果种子）——两段说的是同一句「尚未兑现，请在合适时机结果」，数据却各存一份。
-   * 现在合成一段，按故事线分组：模型看到的是「这条线还欠着什么」，而不是散装清单。
+   * 因果与伏笔（合一 + 超远期防失忆保底）。
    */
-  const causalItems = collectCausalItems(ledger.commitments, opts.seeds, ledger.storylines);
+  const allCausal = collectCausalItems(ledger.commitments, opts.seeds, ledger.storylines);
+  const openPicked = selectCausalForPrompt(allCausal, ledger.commitments, { text: opts.text, maxOpen: 10 });
+  const closedAll = allCausal.filter((i) => i.status === "done" || i.status === "void");
   const causalText = formatCausalityByLine(
-    causalItems,
+    [...openPicked, ...closedAll],
     ledger.storylines,
     computePayoffStats(ledger.commitments),
   );
   if (causalText) sections.push(causalText);
+  const activeLines = routedLines;
   // 2026-11-26：不再全量灌 20 张——常驻（depth≤2）每轮都带，
   // 触发（depth≥3）只有本轮文本提到才带。选卡逻辑见 selectCardsForContext。
   // 2026-11-28：素材池整库继承后常驻条目变多（地理/势力/种族各几十条），

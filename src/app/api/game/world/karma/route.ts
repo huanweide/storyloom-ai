@@ -14,6 +14,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { deriveKarmaLedger, karmaDue } from "@/core/game/karma-ledger";
+import { buildUnifiedPromises, promisesForKarma } from "@/core/game/promise-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -28,14 +29,19 @@ export async function GET(req: Request) {
     });
     if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
     const ext = parseExtensions(session.extensions);
-    const ledger = deriveKarmaLedger({ promises: ext.promises, events: ext.npcEvents, socialLog: ext.socialLog, links: ext.links });
+    const playerName = session.saga?.playAsName || "";
+    // v3.92.0（P2）：因果账同时认对话约定与商铺/任务约定（统一镜像，同 id 不重复记）。
+    const promises = promisesForKarma({ promises: ext.promises, tradeContracts: ext.tradeContracts, playerName });
+    const ledger = deriveKarmaLedger({ promises, events: ext.npcEvents, socialLog: ext.socialLog, links: ext.links });
     return NextResponse.json({
       ok: true,
       ledger,
+      /** 统一约定视图：active / fulfilled / broken（对话约定 + 商铺/任务契约） */
+      promises: buildUnifiedPromises({ promises: ext.promises, tradeContracts: ext.tradeContracts, playerName }),
       due: karmaDue(ledger, session.currentRound).map((e) => e.id),
       settled: {},
       round: session.currentRound,
-      playerName: session.saga?.playAsName || "",
+      playerName,
       note: "这本账是别人记在心里的：恩、怨、应下的、欠下的、背弃的——都由真事记上，也由真事了清。这里只给你看，不能手改。",
     });
   } catch (e: any) {

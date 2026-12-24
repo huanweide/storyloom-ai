@@ -22,6 +22,7 @@ import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/ga
 import { appendEvent } from "@/core/game/world-memory";
 import { stateWriter } from "@/core/game/state-write";
 import { canExecuteWorldAction } from "@/core/game/world-action";
+import { deriveArousalSnapshot } from "@/core/game/world-status";
 import { continueReactionSegments } from "@/core/game/reaction-continuity";
 import { applyRelationDelta, attireRelationDelta, normalizeRelationState, relationView, seedRelationState } from "@/core/game/relation-state";
 import { findLink } from "@/core/game/world-contacts";
@@ -42,6 +43,7 @@ import {
 import { loadScene } from "@/lib/game-scene";
 import { splitBags } from "@/core/game/trade-bag";
 import { buildWardrobeView, mergeWardrobeOwned } from "@/core/game/wardrobe";
+import { hydrateNpcProfile, isHighRealmNpc } from "@/core/game/npc-profile-seed";
 import {
   ATTIRE_INSERTABLE_MAX,
   ATTIRE_STATE_LABEL,
@@ -197,7 +199,8 @@ export async function GET(req: Request) {
   const targetSheet = sheets[target] as AnyRec | undefined;
   if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
 
-  const attire = attireOfSheetGendered(targetSheet);
+  const hyGet = hydrateNpcProfile(targetSheet);
+  const attire = targetSheet.attire ? attireOfSheetGendered(targetSheet) : hyGet.sheet.attire;
   const gender = genderOfSheet(targetSheet);
   const { perm, ext: extGet, link: linkGet, row: rowGet } = await permissionFor(session, me, target, sheets, false);
   // v3.59.0 · 意愿层次：她此刻肯不肯（抗拒 / 半推半就 / 主动）——不再只有一个「只能看」的硬锁
@@ -292,6 +295,7 @@ export async function GET(req: Request) {
       name: target,
       gender,
       attire,
+      arousal: deriveArousalSnapshot(targetSheet).value,
       context: attireContextLine(target, attire),
     },
     permission: perm,
@@ -353,11 +357,19 @@ export async function POST(req: Request) {
   if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
 
   const isSelf = target === me;
-  const attire = attireOfSheetGendered(targetSheet);
+  const hyPost = hydrateNpcProfile(targetSheet);
+  const attire = targetSheet.attire ? attireOfSheetGendered(targetSheet) : hyPost.sheet.attire;
   const roundNum = session.currentRound || 0;
   // v3.59.0：被制住不再只看 body.restrained——身上真捆着（绳缚/枷等）也算
   const isBound = restrained || boundByRestraints(attire as AnyRec);
   const { perm, ext: extLatest, link: linkLatest, row: rowLatest } = await permissionFor(session, me, target, sheets, isBound);
+  // v3.94.0 强弱边界：未受制、无亲密允准时，高境界强者绝不容旁人轻慢动其衣冠
+  if (!isSelf && !isBound && perm === "look" && isHighRealmNpc(targetSheet)) {
+    return NextResponse.json(
+      { ok: false, code: "HIGH_REALM_BOUNDARY", error: `${target}乃高境界强者，未受制时绝不容旁人轻慢动其衣冠。` },
+      { status: 403 },
+    );
+  }
   // v3.82 共享前提：不在眼前的人不能伸手（主引擎当前场景 + 人物卡位置）；与正文同一句世界内理由。
   let scenePost: { present?: unknown; place?: string } = {};
   try { scenePost = (await loadScene(sessionId)).scene || {}; } catch { /* 判不出场景 → 退回人物卡位置 */ }
@@ -586,8 +598,8 @@ export async function POST(req: Request) {
       const before = next.insertables.length;
       next = pulloutItem(next, VALID_WHERE.has(whereRaw) ? (whereRaw as AttireInsertable["where"]) : undefined, name || undefined);
       if (next.insertables.length === before) return NextResponse.json({ ok: false, error: "没有找到对应的体内物品。" }, { status: 400 });
-      const pulled = attire.insertables.find((i) => (!whereRaw || i.where === whereRaw) && (!name || i.name === name));
-      changeLine = `取出了${pulled ? INSERT_WHERE_LABEL[pulled.where] + "的" : ""}「${pulled?.name || name || "体内物品"}」`;
+      const pulled = attire.insertables.find((i: any) => (!whereRaw || i.where === whereRaw) && (!name || i.name === name));
+      changeLine = `取出了${pulled ? INSERT_WHERE_LABEL[pulled.where as keyof typeof INSERT_WHERE_LABEL] + "的" : ""}「${pulled?.name || name || "体内物品"}」`;
       break;
     }
     default:

@@ -28,7 +28,7 @@ import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { normalizeTransgressionState, recordTransgression } from "@/core/game/transgression";
 import { normalizeBeliefState, seedBeliefs } from "@/core/game/belief-propagation";
 import { extractAffiliations, markDungeonReleased, normalizeDungeonState, registerImprisonment } from "@/core/game/dungeon";
-import { attireContextLine, attireOfSheetGendered } from "@/core/game/attire";
+import { attireContextLine, attireOfSheetGendered, genderOfSheet } from "@/core/game/attire";
 import {
   applyRelationDelta,
   attireRelationDelta,
@@ -136,7 +136,11 @@ export async function GET(req: Request) {
     const sheet = asRecord(asRecord(c.saga.characterSheets)[c.target]);
     const state = stateFromSheet(sheet, c.ties);
     const view = relationView(state, { isSelf: c.isSelf, occasion: c.occasion });
-    return NextResponse.json({ ok: true, with: c.target, isSelf: c.isSelf, tieLabel: c.tieLabel, state, view });
+    const rawSheets = (c.session.saga?.characterSheets && typeof c.session.saga.characterSheets === "object"
+      ? c.session.saga.characterSheets
+      : {}) as Record<string, unknown>;
+    const targetGender = genderOfSheet(rawSheets[c.target]);
+    return NextResponse.json({ ok: true, with: c.target, isSelf: c.isSelf, tieLabel: c.tieLabel, gender: targetGender, state, view });
   } catch (e) {
     if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "读取关系失败" }, { status: 500 });

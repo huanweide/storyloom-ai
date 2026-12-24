@@ -127,7 +127,7 @@ export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent
           <RoleCardIndex card={roleCard} sagaId={sagaId} fallbackSheet={sheet || null} size={30} showSub={false} />
           {relation && relation !== "未识" && <span className="mvi-rel">{relation}</span>}
         </div>
-        <span className="mvi-addon">点一下，她当场回应</span>
+        <span className="mvi-addon">点一下，对方当场回应</span>
       </div>
 
       {(err || actErr) && <p className="mvi-err" role="alert">{actErr || err}</p>}

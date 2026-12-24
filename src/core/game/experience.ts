@@ -43,6 +43,11 @@ export interface ExperiencePerson {
   persona: string;
   /** 他这一章看见的东西（witnessed 原文，按轮次） */
   seen: string[];
+  /**
+   * v3.92.0（P1）：他这一章在城镇/商铺/黑市/擂台/暗牢里亲历的胶囊摘要
+   * （按 actor/target/knownBy 认人，只给他自己知道的事）。
+   */
+  capsules?: string[];
 }
 
 export interface ExperienceInput {
@@ -64,7 +69,9 @@ export function buildExperiencePrompt(input: ExperienceInput): string {
   const personaBlock = people
     .map((p) => {
       const seen = p.seen.length ? `\n  他这一章看见的：${p.seen.map((s) => `「${s}」`).join(" / ")}` : "";
-      return `【${p.name}】${p.persona}${seen}`;
+      const caps = (p.capsules || []).filter(Boolean);
+      const capLine = caps.length ? `\n  他这一章在城中场所亲历的片段：${caps.map((s) => `「${s}」`).join(" / ")}` : "";
+      return `【${p.name}】${p.persona}${seen}${capLine}`;
     })
     .join("\n");
 

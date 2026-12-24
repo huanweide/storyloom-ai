@@ -84,7 +84,7 @@ describe("工作台：三选一 + 草稿带满 + 已完成收后面", () => {
     expect(wb).toContain("nv-wb-style");
     expect(wb).toContain("LINE_STYLE_LABEL");
     expect(wb).toContain("world: { lineStyle: next }");
-    expect(wb).toContain('["core", "weave", "slow"]');
+    expect(wb).toContain('["slow", "core", "weave"]');
   });
 
   it("草稿卡显示要素 / 涉及人物 / 发展脉络，「留下」时一起落库", () => {

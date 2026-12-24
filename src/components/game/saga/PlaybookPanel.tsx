@@ -10,6 +10,7 @@
  *  · 闭关：可填 年 + 个月；三样准备要看「真的备没备得齐」（接口查真人真物），没备齐的勾不了；结果显示真实成长与外界大事。
  */
 import { useCallback, useEffect, useState } from "react";
+import { onLedgerChanged } from "@/core/game/ledger-bus";
 
 interface Milestone { id: string; text: string; done: boolean; doneRound?: number }
 interface Wish { id: string; text: string; milestones: Milestone[]; status: "active" | "done" | "paused"; dueDay?: number; note?: string; createdRound: number }
@@ -99,6 +100,12 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
   const [pills, setPills] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<Outcome | null>(null);
   const [chronicle, setChronicle] = useState<ChronicleDraft[]>([]);
+  const [linkedTasks, setLinkedTasks] = useState<Array<{ id: string; title: string; giver: string; pay: number; currency: string; stage: string; location?: string }>>([]);
+  const [linkedContracts, setLinkedContracts] = useState<Array<{ id: string; withNpc: string; terms: string; status: string; round: number }>>([]);
+  /** v3.92.0（P2）：统一约定视图（对话承诺 + 商铺/任务契约镜像，active / fulfilled / broken） */
+  const [unifiedPromises, setUnifiedPromises] = useState<
+    Array<{ id: string; source?: string; title: string; from: string; to: string; status: "active" | "fulfilled" | "broken"; round: number; knownBy?: string[] }>
+  >([]);
 
   const getJson = useCallback(async (url: string) => {
     const r = await fetch(url, { cache: "no-store" });
@@ -112,11 +119,25 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
     const j = await getJson(`/api/game/world/wish?sessionId=${encodeURIComponent(sessionId)}`);
     setWishes(j.wishes || []); setDay(j.day || 1); setRound(j.round || 0);
   }, [getJson, sessionId]);
+  const loadLinked = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const [tj, twj] = await Promise.all([
+        fetch(`/api/game/world/tasks?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+        fetch(`/api/game/world/town?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+      ]);
+      if (tj?.ok) setLinkedTasks(Array.isArray(tj.active) ? tj.active : []);
+      if (twj?.ok) setLinkedContracts(Array.isArray(twj.tradeContracts) ? twj.tradeContracts : []);
+    } catch { /* 保持静默 */ }
+  }, [sessionId]);
+  useEffect(() => onLedgerChanged(() => { void loadLinked(); }), [loadLinked]);
   const loadKarma = useCallback(async () => {
     if (!sessionId) return;
     const j = await getJson(`/api/game/world/karma?sessionId=${encodeURIComponent(sessionId)}`);
     setLedger(j.ledger || []); setDue(j.due || []); setRound(j.round || 0); setKarmaNote(String(j.note || ""));
+    setUnifiedPromises(Array.isArray(j.promises) ? j.promises : []);
   }, [getJson, sessionId]);
+  useEffect(() => onLedgerChanged(() => { void loadKarma(); }), [loadKarma]);
   const loadBoard = useCallback(async () => {
     if (!sessionId) return;
     const j = await getJson(`/api/game/world/board?sessionId=${encodeURIComponent(sessionId)}`);
@@ -142,7 +163,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
     if (!sessionId) return;
     setErr("");
     try {
-      await Promise.all([loadWish(), loadKarma(), loadBoard(), loadFactions(), loadSecl()]);
+      await Promise.all([loadWish(), loadKarma(), loadBoard(), loadFactions(), loadSecl(), loadLinked()]);
     } catch (e: any) {
       setErr(String(e?.message || e));
     }
@@ -225,6 +246,41 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                 </div>
               );
             })}
+          </div>
+
+          <div style={{ marginTop: 14, paddingTop: 10, borderTop: "1px dashed rgba(120,98,66,0.28)", display: "flex", flexDirection: "column", gap: 8 }}>
+            <div className="pb-cap" style={{ fontWeight: 700, color: "#5e4933" }}>当前委托</div>
+            {linkedTasks.length === 0 ? (
+              <div className="pb-empty" style={{ padding: "8px 0" }}>暂无进行中的委托。可在城镇「告示栏」接取并谈价。</div>
+            ) : (
+              linkedTasks.map((t) => (
+                <div key={t.id} className="pb-card">
+                  <div className="pb-card-top">
+                    <b>{t.title}</b>
+                    <span className="pb-chip">{t.stage === "active" ? "进行中" : "已接下"}</span>
+                    <span className="pb-sub">{t.giver} · {t.pay} {t.currency}</span>
+                  </div>
+                </div>
+              ))
+            )}
+
+            <div className="pb-cap" style={{ fontWeight: 700, color: "#5e4933", marginTop: 4 }}>已立约定</div>
+            {unifiedPromises.length === 0 ? (
+              <div className="pb-empty" style={{ padding: "8px 0" }}>暂无约定。与掌柜、雇主谈妥的条件，或你亲口应下的承诺，都会统一记在这里。</div>
+            ) : (
+              [...unifiedPromises].reverse().slice(0, 8).map((c) => (
+                <div key={c.id} className="pb-card" data-promise-id={c.id} data-promise-source={c.source || "chat"}>
+                  <div className="pb-card-top">
+                    <b>{c.title}</b>
+                    <span className={`pb-chip${c.status === "broken" ? " is-bad" : ""}`}>
+                      {c.status === "fulfilled" ? "已履约" : c.status === "broken" ? "已失信" : "生效中"}
+                    </span>
+                    <span className="pb-sub">{c.source === "trade" ? "契约 · " : ""}第 {c.round} 轮</span>
+                  </div>
+                  <div className="pb-note">{c.from} ⇄ {c.to}</div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

@@ -25,9 +25,14 @@ import { listPrisoners } from "@/core/game/dungeon";
 import { ensureAllTownNpcs, DEFAULT_TOWN_NPCS } from "@/core/game/town-npc";
 import { normalizeJourney, checkVenueCoherence } from "@/core/game/scene-coherence";
 import { capsuleToNpcEvent, distillCapsuleLine, loadCapsules, saveCapsule, type CapsuleVenue, type CapsuleVisibility } from "@/core/game/capsule-memory";
+import { memoryTiersOf } from "@/core/game/npc-profile-seed";
 import { seedRelationState } from "@/core/game/relation-state";
 import { stateWriter } from "@/core/game/state-write";
-import { attireOfSheetGendered } from "@/core/game/attire";
+import { attireOfSheetGendered, ATTIRE_SLOTS, ATTIRE_RESTRAINT_LABEL } from "@/core/game/attire";
+import { looksLikePersonName } from "@/core/game/character-admission";
+import { normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
+import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/game/reputation";
+import { normalizeTrainingState } from "@/core/game/training-buttons";
 import {
   applyAttirePatch,
   applyWorldStatsPatch,
@@ -37,10 +42,13 @@ import {
   formatSpeechWithGag,
   hasGagRestraint,
   hasSpreaderRestraint,
+  inferTownNarrativePatch,
   isNudeAttire,
   normalizeShopBuffs,
+  normalizeWorldItemGrants,
   normalizeTradeContracts,
   normalizeWorldStats,
+  type WorldOutcomePatch,
 } from "@/core/game/world-status";
 
 export const dynamic = "force-dynamic";
@@ -62,6 +70,7 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
     isSelf,
     title: String(sheet?.title || (isSelf ? "本人" : "城中人")),
     role: String(sheet?.role || ""),
+    faction: String(sheet?.faction || ""),
     gender: sheet?.gender === "male" ? "male" : "female",
     bio: String(sheet?.bio || "").slice(0, 120),
     townVenue: sheet?.townVenue ? String(sheet.townVenue) : undefined,
@@ -121,8 +130,10 @@ export async function GET(req: Request) {
       ? ext.places.present.map((x: unknown) => String(x || "").trim()).filter((n: string) => n && n !== me)
       : [];
 
+    const isCleanName = (n: string) =>
+      looksLikePersonName(n) && /[\u4e00-\u9fa5A-Za-z]/.test(n) && !/^(角色|位姑娘)$/.test(n);
     const allCards = Object.entries(sheets)
-      .filter(([name, s]) => name && s && typeof s === "object")
+      .filter(([name, s]) => name && s && typeof s === "object" && (name === me || isCleanName(name)))
       .map(([name, s]) => summarizeSheet(name, s as Rec, sagaId, name === me));
 
     // 确保主角卡也有头像索引
@@ -144,6 +155,16 @@ export async function GET(req: Request) {
     if ((meAttire.restraints || []).includes("collar")) meTags.push("项圈");
     if ((meAttire.restraints || []).includes("leash")) meTags.push("牵绳");
 
+    const partyMembers = normalizePartyMembers(ext.partyMembers);
+    const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
+    const reputeBook = normalizeReputeBook(ext.repute);
+    const meRep = reputeOf(reputeBook, me);
+    const meCorruption = Math.max(meStats.corruption, meRep.corruption ?? 0);
+    const meClothing = ATTIRE_SLOTS
+      .filter(({ id }) => Boolean(meAttire.worn?.[id]?.name))
+      .map(({ id, label }) => `${label}·${meAttire.worn[id]!.name}`);
+    const meRestraints = (meAttire.restraints || []).map((r) => (ATTIRE_RESTRAINT_LABEL as Record<string, string>)[r] || r);
+
     return NextResponse.json({
       ok: true,
       sagaId,
@@ -163,7 +184,26 @@ export async function GET(req: Request) {
       cards: allCards,
       venueDefaults: DEFAULT_TOWN_NPCS.map((n) => ({ name: n.name, townVenue: n.townVenue })),
       capsules,
-      meStatus: { tags: meTags, stats: meStats, nude: isNudeAttire(meAttire), gagged: hasGagRestraint(meAttire), spreader: hasSpreaderRestraint(meAttire) },
+      partyMembers,
+      partyBuffs,
+      meStatus: {
+        tags: meTags,
+        stats: { ...meStats, corruption: meCorruption },
+        nude: isNudeAttire(meAttire),
+        gagged: hasGagRestraint(meAttire),
+        spreader: hasSpreaderRestraint(meAttire),
+        clothing: meClothing,
+        restraints: meRestraints,
+        hp: typeof meSheet.status?.hp === "number" ? meSheet.status.hp : null,
+        spirit: typeof meSheet.status?.spirit === "number" ? meSheet.status.spirit : null,
+        mood: typeof meSheet.status?.mood === "string" ? meSheet.status.mood : "",
+      },
+      meRepute: {
+        fame: meRep.fame,
+        fameTier: fameTier(meRep.fame),
+        corruption: meCorruption,
+        corruptionTier: corruptionTier(meCorruption),
+      },
       shopBuffs,
       tradeContracts,
     });
@@ -223,6 +263,20 @@ export async function POST(req: Request) {
     const meStats = normalizeWorldStats(meSheet.worldStats);
     const selfCtx = buildSelfAwarenessContext(me, meAttire, meStats);
     const speech = formatSpeechWithGag(text, meAttire);
+    const meTraining = normalizeTrainingState(meSheet.trainingState, meSheet.relationState?.axes);
+    const targetTraining = isSelf ? null : normalizeTrainingState(targetSheet.trainingState, targetSheet.relationState?.axes);
+    const ruleLines: string[] = [];
+    if (meTraining.customRules.length) {
+      ruleLines.push(
+        `【${me}亲口给自己定下的规矩】${meTraining.customRules.map((r) => `「${r}」`).join("、")}。${me}对这些规矩有自我意识：说话时必须照规矩自称/称呼；若因害羞、难为情或抗拒做不到，必须在${me}的言行或旁白里写出${me}的自我认知（例如“好害羞，不想自称……”），不要装作没这回事。`,
+      );
+    }
+    if (targetTraining?.customRules.length) {
+      ruleLines.push(
+        `【${target}身上的自定规矩】${targetTraining.customRules.map((r) => `「${r}」`).join("、")}。${target}对身上的规矩是有意识的；若违反，旁白要写出${target}自己意识到违背了哪条规矩。`,
+      );
+    }
+    const rulePrompt = ruleLines.join("\n");
     const buffsNow = normalizeShopBuffs(ext.shopBuffs);
     const contractsNow = normalizeTradeContracts(ext.tradeContracts);
     const relContracts = contractsNow.filter((c) => c.withNpc === target && c.status === "active");
@@ -240,17 +294,19 @@ export async function POST(req: Request) {
           (relBuffs.length ? `已生效交易优惠：${relBuffs.map((b) => b.label).join("、")}。\n` : "") +
           (relContracts.length ? `双方记着的契约/承诺：${relContracts.map((c) => c.terms).join("；")}。\n` : "") +
           (selfCtx ? `\n${selfCtx}\n` : "") +
+          (rulePrompt ? `\n${rulePrompt}\n` : "") +
           (coherence.requiresLeave ? `\n前提衔接：${coherence.transitionLine}\n` : "") +
           `\n【自由推演法则】留白至上！店长/旁人可以根据你的真实衣着、口球、分腿器、境界与谈话内容自由反应——接受讲价、被威压吓住、要求交换条件（如触碰/人情/承诺）、给你披衣服、解开束缚、或拒绝赶人；若你选择带状态外出，也会按处境自由遇人（路人/执法/故人/好色者或安然躲过），绝不套死模板。\n` +
-          buildWorldPatchInstruction(),
+          buildWorldPatchInstruction() +
+          `\n【输出格式】先写 2–3 句现场推演；若真的发生了状态变化（穿衣、解开束缚、主角得到物品、数值/交易变化等），紧接在末尾另起一行输出完整的一行 <world_patch>{...}</world_patch>，不要在标签内写注释或换行，也不要拖长正文导致 JSON 被截断。`,
         `${me}此刻的行动/原话：${speech.text}`,
-        { temperature: 0.85, maxTokens: 320 },
+        { temperature: 0.85, maxTokens: 720 },
       );
       rawReply = String(rawReply || "").trim();
     } catch {
       rawReply = "";
     }
-    const { cleanText, patch } = extractWorldPatch(rawReply);
+    const { cleanText, patch: parsedPatch } = extractWorldPatch(rawReply);
     let reply = cleanText;
     if (!reply) {
       if (speech.gagged) {
@@ -264,7 +320,44 @@ export async function POST(req: Request) {
       }
     }
 
-    // 真实回写 <world_patch>：attire 穿脱/解绑 + stats 堕落/性经历/露出 + shopBuffs + tradeContracts
+    // v3.94：LLM 偶尔漏输出/截断 world_patch，或只说了取下口球/披衣却没写字段。
+    // 先做保守叙述兜底（只认明确的取下口球、给主角披/穿外衣），再把物品字段规范化。
+    let patch: WorldOutcomePatch | null = parsedPatch ? { ...parsedPatch } : null;
+    const inferred = inferTownNarrativePatch(reply, meAttire);
+    if (inferred) {
+      patch = patch || {};
+      const pAttire = patch.attire || {};
+      const iAttire = inferred.attire || {};
+      const wearMap = new Map<string, { slot: string; name: string }>();
+      for (const w of pAttire.wear || []) wearMap.set(String(w.slot), w);
+      for (const w of iAttire.wear || []) if (!wearMap.has(String(w.slot))) wearMap.set(String(w.slot), w);
+      const removeRestraint = Array.from(new Set([...(pAttire.removeRestraint || []), ...(iAttire.removeRestraint || [])]));
+      patch.attire = {
+        ...pAttire,
+        ...(iAttire.clearAllRestraints ? { clearAllRestraints: true } : {}),
+        ...(wearMap.size ? { wear: Array.from(wearMap.values()) } : {}),
+        ...(removeRestraint.length ? { removeRestraint } : {}),
+      };
+      // 同一件物品 LLM 已写入 items 时，兜底不再重复叠加数量（避免口球 ×2）
+      const existingItemNames = new Set(
+        (patch.items || []).map((it) => String((it as { name?: unknown })?.name ?? "").trim()).filter(Boolean),
+      );
+      const extraItems = (inferred.items || []).filter((it) => !existingItemNames.has(it.name));
+      if (extraItems.length) patch.items = [...(patch.items || []), ...extraItems];
+    }
+    const hadGag = (meAttire.restraints || []).includes("gag");
+    const removesGag = Boolean(patch?.attire?.clearAllRestraints) || Boolean(patch?.attire?.removeRestraint?.some((r) => String(r) === "gag"));
+    let grants = normalizeWorldItemGrants(patch?.items);
+    // 取下口球并交还主角 → 背包一定得到「口球」（LLM 只写 removeRestraint 时自动补齐）
+    if (hadGag && removesGag && !grants.some((g) => g.name === "口球")) {
+      grants = normalizeWorldItemGrants([
+        ...grants,
+        { name: "口球", quantity: 1, category: "other", source: "被取下后交还", description: "刚从嘴里取下的口球。" },
+      ]);
+    }
+    if (patch && grants.length) patch.items = grants;
+
+    // 真实回写 <world_patch>：attire 穿脱/解绑 + stats 堕落/性经历/露出 + shopBuffs + tradeContracts + items
     let appliedNotes: string[] = [];
     if (patch?.attire || patch?.stats) {
       await stateWriter.updateSheets(sagaId, ({ sheets: latestSheets }) => {
@@ -314,12 +407,12 @@ export async function POST(req: Request) {
       action: text,
       detail: `${me}：${text}\n${target}：${reply}`,
       summary,
-      visibility,
-      knownBy: visibility === "public" ? [me, target, ...presentNames] : [me, target],
-    });
+    visibility,
+    knownBy: visibility === "public" ? [me, target, ...presentNames] : [me, target],
+}, { tiers: memoryTiersOf(sheets, me) });
 
-    // 把精简经历胶囊 + 交易 Buff + 契约写进 session extensions
-    await stateWriter.updateSession(sessionId, ({ ext: latestExt }) => {
+    // 把精简经历胶囊 + 交易 Buff + 契约写进 session extensions；v3.94：本回合获得的物品同步写进 GameState.items
+    await stateWriter.updateSession(sessionId, ({ ext: latestExt, items: latestItems, stateId: latestStateId }) => {
       const le = latestExt as Rec;
       const evKind = venue === "arena" ? "fight" : (venue === "shop" || venue === "blackmarket") ? "trade" : venue === "dungeon" ? (isSelf ? "pose" : "deed") : "talk";
       const known = visibility === "public" ? [me, target, ...presentNames] : [me, target];
@@ -330,6 +423,11 @@ export async function POST(req: Request) {
         knownBy: Array.from(new Set(known)).filter(Boolean),
         round,
         weight: "notable",
+        turnId: null,
+        source: "panel",
+        action: "town:chat",
+        target,
+        outcome: summary,
       });
       const extPatch: Rec = { npcEvents: nextEvents };
       if (patch?.buff && patch.buff.label) {
@@ -362,7 +460,31 @@ export async function POST(req: Request) {
         extPatch.tradeContracts = [...curCons, nc].slice(-24);
         appliedNotes.push(`立下契约「${nc.terms.slice(0, 18)}」`);
       }
-      return { patch: extPatch, result: true };
+      const stateWrites: Array<{ id: string; items: unknown[] }> = [];
+      if (grants.length && latestStateId) {
+        const nextItems: Rec[] = Array.isArray(latestItems) ? latestItems.map((x) => ({ ...(x as Rec) })) : [];
+        for (const g of grants) {
+          const idx = nextItems.findIndex((it) => it && String(it.name) === g.name && (!it.owner || it.owner === me || it.owner === "主角"));
+          if (idx >= 0) {
+            const prevQty = Number(nextItems[idx].quantity) || 1;
+            nextItems[idx] = { ...nextItems[idx], quantity: Math.min(99, prevQty + g.quantity) };
+          } else {
+            nextItems.push({
+              name: g.name,
+              quantity: g.quantity,
+              category: g.category,
+              source: g.source,
+              acquiredRound: round,
+              owner: me,
+              custom: true,
+              ...(g.description ? { description: g.description } : {}),
+            });
+          }
+          appliedNotes.push(`获得「${g.name}」×${g.quantity}`);
+        }
+        stateWrites.push({ id: latestStateId, items: nextItems });
+      }
+      return { patch: extPatch, result: true, ...(stateWrites.length ? { stateWrites } : {}) };
     });
 
     // 同步一句话记忆进对方真卡的 relationState.history

@@ -98,7 +98,7 @@ describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
     expect(dg).toContain("返回地牢总览");
     expect(dg).toContain("离开暗牢 ✕");
     expect(dg).toContain('stage="dungeon"');
-    expect(dg).toContain("@/app/dungeon-hardcore.css");
+    expect(dg).toContain("@/styles/dungeon-hardcore.css");
   });
 
   it("地牢背景图已落进 public：真实 JPEG、体积足够，并有署名与许可", () => {

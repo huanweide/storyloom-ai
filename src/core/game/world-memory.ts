@@ -334,7 +334,8 @@ export function eventsOf(events: NpcEvent[] | undefined, name: string, limit = 4
   const n = str(name, 20);
   if (!n) return [];
   return (events || [])
-    .filter((e) => e.knownBy.includes(n) || e.who.includes(n))
+    // 「众人」= 公开知晓的哨兵（战录 public：名动一方/天崩地裂的一战人人都知道）。
+    .filter((e) => e.knownBy.includes(n) || e.who.includes(n) || e.knownBy.includes("众人"))
     .slice(-Math.max(1, limit));
 }
 
