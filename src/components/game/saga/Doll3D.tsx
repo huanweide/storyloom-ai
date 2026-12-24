@@ -10,7 +10,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { AnimationAction, AnimationMixer, Object3D, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer } from "three";
-import { PINK_LAYER_OPTIONS, pinkLayersFromAttire, type DollAttireLike, type PinkShowcaseLayers } from "@/core/game/pink-layers";
+import { PINK_LAYER_OPTIONS, pinkLayersFromAttire, type DollAttireLike, type HosieryStyle, type PinkShowcaseLayers } from "@/core/game/pink-layers";
 import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
 import { applyAnimeLook } from "./doll-anime-look";
 import { createExpressionDriver, type DollMood } from "./doll-expressions";
@@ -97,10 +97,15 @@ export function Doll3D({
   // v3.75.0：布偶只是素体人台，不穿任何衣装；衣装由妆阁的衣装槽位单独展示。
   const [wear, setWear] = useState<WearState>("undressed");
   const [nudeReady, setNudeReady] = useState(false);
+  // 知识库占位腿袜快捷预览覆盖（null = 跟随 attire.worn.hosiery 自动识别）
+  const [hosieryOverride, setHosieryOverride] = useState<HosieryStyle | null>(null);
   const layers = pinkLayersFromAttire(attire);
-  const layersKey = `${+layers.puffer}${+layers.cardigan}${+layers.skirt}${+layers.shoes}${+layers.hosiery}${+layers.accessory}`;
+  const effectiveHosiery: HosieryStyle = hosieryOverride ?? layers.hosieryStyle;
+  const layersKey = `${+layers.puffer}${+layers.cardigan}${+layers.skirt}${+layers.shoes}${+layers.hosiery}${effectiveHosiery}${+layers.accessory}`;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const effectiveHosieryRef = useRef<HosieryStyle>(effectiveHosiery);
+  effectiveHosieryRef.current = effectiveHosiery;
   const poseRef = useRef<string>(pose || "stand");
   poseRef.current = pose || "stand";
   const restraintsRef = useRef<string[]>(restraints);
@@ -181,6 +186,16 @@ export function Doll3D({
           camera.position.set(0, 1.0, 4.65);
           camera.lookAt(0, 0.93, 0);
         }
+        // v3.99：裸模/布偶全界面滚轮缩放（双击复位）；沿相机视轴围绕当前注视点推拉
+        const camBasePos = camera.position.clone();
+        const camBaseTarget = isPink ? new THREE.Vector3(0, 0.80, 0) : new THREE.Vector3(0, 0.93, 0);
+        let camZoom = 1;
+        const applyCamZoom = () => {
+          camera.position.copy(camBaseTarget).addScaledVector(camBasePos.clone().sub(camBaseTarget), 1 / camZoom);
+          camera.lookAt(camBaseTarget);
+          camera.updateProjectionMatrix();
+          mount.dataset.dollZoom = camZoom.toFixed(2);
+        };
 
         const isDungeon = stageRef.current === "dungeon";
         let dungeonTorch: { intensity: number } | null = null;
@@ -264,11 +279,30 @@ export function Doll3D({
         let animeLook: { dispose: () => void } | null = null;
         let gltf: import("three/examples/jsm/loaders/GLTFLoader.js").GLTF;
         let nudeLoad: import("three").Texture | null;
+        let stkBodyTex: import("three").Texture | null = null;
+        let stkFeetTex: import("three").Texture | null = null;
+        let sckBodyTex: import("three").Texture | null = null;
+        let sckFeetTex: import("three").Texture | null = null;
+        const prepTex = (tex: import("three").Texture | null) => {
+          if (!tex) return null;
+          tex.flipY = false;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.needsUpdate = true;
+          return tex;
+        };
         if (isPink) {
           const loaded = await loadFemaleDoll(loader, textureLoader, femaleDollOrder(readFemaleDollPref()));
           gltf = loaded.gltf;
           nudeLoad = loaded.nudeTex;
           femVer = loaded.ver;
+          if (femVer === "v3") {
+            [stkBodyTex, stkFeetTex, sckBodyTex, sckFeetTex] = await Promise.all([
+              textureLoader.loadAsync("/dolls/doll-female-stockings-v3.png").then(prepTex).catch(() => null),
+              textureLoader.loadAsync("/dolls/doll-female-feet-stockings-v3.png").then(prepTex).catch(() => null),
+              textureLoader.loadAsync("/dolls/doll-female-socks-v3.png").then(prepTex).catch(() => null),
+              textureLoader.loadAsync("/dolls/doll-female-feet-socks-v3.png").then(prepTex).catch(() => null),
+            ]);
+          }
         } else {
           [gltf, nudeLoad] = await Promise.all([
             loader.loadAsync(`/dolls/doll-${gender}.glb`),
@@ -276,13 +310,7 @@ export function Doll3D({
           ]);
         }
         if (disposed) return;
-        const nudeTex = nudeLoad;
-        if (nudeTex) {
-          // GLTF 贴图的 flipY 是 false；用 TextureLoader 单独载入的 PNG 必须对齐同样的 UV 方向
-          nudeTex.flipY = false;
-          nudeTex.colorSpace = THREE.SRGBColorSpace;
-          nudeTex.needsUpdate = true;
-        }
+        const nudeTex = prepTex(nudeLoad);
 
         const root = gltf.scene;
         if (isPink && femVer === "v3") {
@@ -1005,10 +1033,25 @@ const applyMalePose = (t: number, clip: string) => {
           return new THREE.Mesh(geom, mat);
         };
 
-        const chestRope1 = mkTorus(0.145, 0.011, ropeMat);
-        const chestRope2 = mkTorus(0.135, 0.010, ropeMat);
-        const hipRope = mkTorus(0.165, 0.011, ropeMat);
-        const collarRing = mkTorus(0.068, 0.012, leatherMat);
+        // 胸绳/髋绳采用椭圆比例并包裹在 Group 内，完整跟随胸/髋骨四元数（适配 v3 丰满胸型与水蜜桃臀，全姿势零穿模零悬空）
+        const chestRope1 = new THREE.Group();
+        const chestRope2 = new THREE.Group();
+        const hipRope = new THREE.Group();
+        const collarRing = new THREE.Group();
+        {
+          // 实测 Body 在 y=1.168/1.050/0.917 的半宽×半厚 = 0.106×0.106 / 0.095×0.072 / 0.151×0.096
+          // 取「皮肤半轴 + 绳管外裕」确保 360° 完整环抱零穿肉、零大幅悬空
+          const cr1 = mkTorus(0.114, 0.008, ropeMat);
+          cr1.scale.set(isPink ? 1.00 : 1.25, isPink ? 1.00 : 1.08, 1);
+          chestRope1.add(cr1);
+          const cr2 = mkTorus(0.103, 0.008, ropeMat);
+          cr2.scale.set(isPink ? 1.00 : 1.30, isPink ? 0.80 : 1.04, 1);
+          chestRope2.add(cr2);
+          const hr = mkTorus(isPink ? 0.156 : 0.165, 0.008, ropeMat);
+          hr.scale.set(1.00, isPink ? 0.69 : 0.88, 1);
+          hipRope.add(hr);
+          collarRing.add(mkTorus(isPink ? 0.064 : 0.072, 0.010, leatherMat));
+        }
         const leashLine = mkBridge(ropeMat, 0.008);
 
         // v3.96：黑色宽弧形软垫眼罩（参考经典毛绒/皮具套件：双弧形眼眶全覆、中央鼻梁凹口避让、细松紧带绕脑后）
@@ -1123,37 +1166,37 @@ const applyMalePose = (t: number, clip: string) => {
           gagGroup.add(gagBuckle);
         }
 
-        // v3.96：臀后肛塞（黑色光滑水滴锥形体 + 精致椭圆蝶翼防滑底座 + 深紫金属尾饰）
+        // v3.96/v3.97：臀后肛塞（适配 v3 水蜜桃臀：加长锥身稳入后庭、细颈不撑裂、尾端蝶翼底座清晰露在臀缝外绝不埋没）
         const analPlug = new THREE.Group();
         analPlug.name = "insertable.analPlug";
         {
           // 沿 +Z 指向身体内部插入，-Z 为露在臀缝外的底座尾端
           const lathePts = [
-            new THREE.Vector2(0.001, 0.056),
-            new THREE.Vector2(0.009, 0.046),
-            new THREE.Vector2(0.019, 0.032),
-            new THREE.Vector2(0.022, 0.021),
-            new THREE.Vector2(0.015, 0.011),
-            new THREE.Vector2(0.009, 0.004),
-            new THREE.Vector2(0.009, -0.004),
+            new THREE.Vector2(0.001, 0.072),
+            new THREE.Vector2(0.008, 0.060),
+            new THREE.Vector2(0.016, 0.044),
+            new THREE.Vector2(0.019, 0.030),
+            new THREE.Vector2(0.013, 0.017),
+            new THREE.Vector2(0.0075, 0.006),
+            new THREE.Vector2(0.0075, -0.010),
           ];
           const bulbGeo = new THREE.LatheGeometry(lathePts, 24);
           bulbGeo.rotateX(Math.PI / 2); // 轴向转到 +Z
           const bulb = new THREE.Mesh(bulbGeo, plugMat);
           analPlug.add(bulb);
-          // 精致椭圆/蝶翼防滑底座（竖贴臀缝外侧，尺寸与比例自然贴合）
-          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.025, 0.008, 24), plugMat);
+          // 精致椭圆/蝶翼防滑底座（贴合新水蜜桃臀缝外侧，清晰可见）
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.023, 0.008, 24), plugMat);
           base.rotation.x = Math.PI / 2;
-          base.scale.set(0.92, 0.62, 1);
-          base.position.set(0, 0, -0.007);
+          base.scale.set(0.92, 0.64, 1);
+          base.position.set(0, 0, -0.013);
           analPlug.add(base);
           // 底座中心金属托与深紫晶饰
-          const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0020, 10, 20), steelMat);
-          bezel.position.set(0, 0, -0.012);
+          const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.0105, 0.0020, 10, 20), steelMat);
+          bezel.position.set(0, 0, -0.018);
           analPlug.add(bezel);
-          const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.010, 1), gemMat);
+          const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.0095, 1), gemMat);
           gem.scale.set(1, 1, 0.55);
-          gem.position.set(0, 0, -0.0135);
+          gem.position.set(0, 0, -0.0195);
           analPlug.add(gem);
         }
 
@@ -1270,7 +1313,8 @@ const applyMalePose = (t: number, clip: string) => {
             boneHips.getWorldPosition(vEmitOrigin);
             boneHips.getWorldQuaternion(qHips);
             qHips.multiply(hipsBindCorr);
-            vEmitOrigin.add(new THREE.Vector3(0, -0.095, 0.048).applyQuaternion(qHips));
+            // v3 实测女偶外阴中心 (0, 0.855, 0.028) - Hips (0, 0.9422, 0.0041) = (0, -0.087, 0.024)
+            vEmitOrigin.add(new THREE.Vector3(0, -0.086, 0.028).applyQuaternion(qHips));
             vEmitFwd.set(0, -0.22, 0.96).applyQuaternion(qHips).normalize();
           } else {
             shaftTip.getWorldPosition(vEmitOrigin);
@@ -1344,6 +1388,7 @@ const applyMalePose = (t: number, clip: string) => {
         // 缓存关键骨骼引用，避免每帧 traverse 全树
         const boneChest = findNode(root, isPink ? "J_Bip_C_Chest" : "spine_02");
         const boneHips = findNode(root, isPink ? "J_Bip_C_Hips" : "pelvis");
+        const analAnchor = isPink ? findNode(root, "AnalAnchor") : undefined;
         const boneNeck = findNode(root, isPink ? "J_Bip_C_Neck" : "neck_01");
         const boneHead = findNode(root, isPink ? "J_Bip_C_Head" : "head");
         const boneHandL = findNode(root, isPink ? "J_Bip_L_Hand" : "hand_l");
@@ -1369,6 +1414,24 @@ const applyMalePose = (t: number, clip: string) => {
           boneHips.getWorldQuaternion(qBindTmp);
           hipsBindCorr.copy(qRootInv).multiply(qBindTmp).invert();
         }
+        const chestBindCorr = new THREE.Quaternion();
+        if (boneChest) {
+          boneChest.getWorldQuaternion(qBindTmp);
+          chestBindCorr.copy(qRootInv).multiply(qBindTmp).invert();
+        }
+        const neckBindCorr = new THREE.Quaternion();
+        if (boneNeck) {
+          boneNeck.getWorldQuaternion(qBindTmp);
+          neckBindCorr.copy(qRootInv).multiply(qBindTmp).invert();
+        }
+        const handLBindCorr = new THREE.Quaternion();
+        const handRBindCorr = new THREE.Quaternion();
+        if (boneHandL) { boneHandL.getWorldQuaternion(qBindTmp); handLBindCorr.copy(qRootInv).multiply(qBindTmp).invert(); }
+        if (boneHandR) { boneHandR.getWorldQuaternion(qBindTmp); handRBindCorr.copy(qRootInv).multiply(qBindTmp).invert(); }
+        const footLBindCorr = new THREE.Quaternion();
+        const footRBindCorr = new THREE.Quaternion();
+        if (boneFootL) { boneFootL.getWorldQuaternion(qBindTmp); footLBindCorr.copy(qRootInv).multiply(qBindTmp).invert(); }
+        if (boneFootR) { boneFootR.getWorldQuaternion(qBindTmp); footRBindCorr.copy(qRootInv).multiply(qBindTmp).invert(); }
 
         const vA = new THREE.Vector3();
         const vB = new THREE.Vector3();
@@ -1377,6 +1440,8 @@ const applyMalePose = (t: number, clip: string) => {
         const vOff = new THREE.Vector3();
         const qHead = new THREE.Quaternion();
         const qHips = new THREE.Quaternion();
+        const qChest = new THREE.Quaternion();
+        const qProp = new THREE.Quaternion();
         const qFix = new THREE.Quaternion();
         const eFix = new THREE.Euler();
         const UP_AXIS = new THREE.Vector3(0, 1, 0);
@@ -1409,16 +1474,32 @@ const applyMalePose = (t: number, clip: string) => {
           chestRope2.visible = hasRope;
           hipRope.visible = hasRope;
           if (hasRope) {
-            if (getBonePos(boneChest, vA)) {
-              chestRope1.position.set(vA.x, vA.y + 0.04, vA.z);
-              chestRope2.position.set(vA.x, vA.y - 0.05, vA.z);
+            if (boneChest && getBonePos(boneChest, vA)) {
+              boneChest.getWorldQuaternion(qChest);
+              qChest.multiply(chestBindCorr);
+              vOff.set(0, isPink ? 0.068 : 0.04, isPink ? 0.037 : 0.0).applyQuaternion(qChest);
+              chestRope1.position.copy(vA).add(vOff);
+              chestRope1.quaternion.copy(qChest);
+              vOff.set(0, isPink ? -0.050 : -0.05, isPink ? 0.018 : 0.0).applyQuaternion(qChest);
+              chestRope2.position.copy(vA).add(vOff);
+              chestRope2.quaternion.copy(qChest);
             }
-            if (getBonePos(boneHips, vA)) hipRope.position.copy(vA);
+            if (boneHips && getBonePos(boneHips, vA)) {
+              boneHips.getWorldQuaternion(qHips);
+              qHips.multiply(hipsBindCorr);
+              vOff.set(0, isPink ? -0.025 : 0, isPink ? -0.014 : 0).applyQuaternion(qHips);
+              hipRope.position.copy(vA).add(vOff);
+              hipRope.quaternion.copy(qHips);
+            }
           }
           const hasCollar = rs.has("collar") || rs.has("leash");
           collarRing.visible = hasCollar;
-          if (hasCollar && getBonePos(boneNeck, vA)) {
-            collarRing.position.set(vA.x, vA.y + 0.01, vA.z);
+          if (hasCollar && boneNeck && getBonePos(boneNeck, vA)) {
+            boneNeck.getWorldQuaternion(qProp);
+            qProp.multiply(neckBindCorr);
+            vOff.set(0, 0.01, isPink ? 0.004 : 0).applyQuaternion(qProp);
+            collarRing.position.copy(vA).add(vOff);
+            collarRing.quaternion.copy(qProp);
           }
           if (rs.has("leash") && getBonePos(boneNeck, vA)) {
             vB.set(vA.x + 0.28, 0.04, vA.z + 0.36);
@@ -1461,10 +1542,21 @@ const applyMalePose = (t: number, clip: string) => {
             qHips.multiply(hipsBindCorr);
             const prKind = pulseRef.current.kind;
             const swingAmp = prKind === "climax" ? 0.22 : prKind === "shiver" ? 0.14 : fearRef.current >= 55 ? 0.08 : 0.025;
+            // v3.99：女偶肛塞/拉珠直接锚定到 GLB 里的 AnalAnchor（新三维肛门正中心，随 Hips 骨骼运动）
+            let anchored = false;
+            if (isPink && analAnchor) {
+              analAnchor.getWorldPosition(vB);
+              anchored = true;
+            }
             if (hasPlug) {
-              vOff.set(0, isPink ? -0.095 : -0.092, isPink ? -0.072 : -0.092).applyQuaternion(qHips);
-              analPlug.position.copy(vA).add(vOff);
-              eFix.set(-0.22, 0, 0);
+              // 老模型无 AnalAnchor 时退回相对 Hips 偏移；女偶新模型以肛门浮雕中心为插入点
+              if (anchored) {
+                analPlug.position.copy(vB);
+              } else {
+                vOff.set(0, isPink ? -0.068 : -0.092, isPink ? -0.078 : -0.092).applyQuaternion(qHips);
+                analPlug.position.copy(vA).add(vOff);
+              }
+              eFix.set(-0.24, 0, 0);
               qFix.setFromEuler(eFix);
               analPlug.quaternion.copy(qHips).multiply(qFix);
             }
@@ -1477,11 +1569,17 @@ const applyMalePose = (t: number, clip: string) => {
                 beadMeshes[i].visible = i >= startVisibleIdx;
                 if (i > 0) beadStems[i - 1].visible = i >= startVisibleIdx;
               }
-              // 同时塞了肛塞时微微错开高度，避免底座穿模
-              const offsetY = (hasPlug ? (isPink ? -0.105 : -0.102) : (isPink ? -0.085 : -0.086)) + startVisibleIdx * 0.018;
-              const offsetZ = (hasPlug ? (isPink ? -0.086 : -0.106) : (isPink ? -0.070 : -0.090)) + startVisibleIdx * 0.008;
-              vOff.set(0, offsetY, offsetZ).applyQuaternion(qHips);
-              analBeads.position.copy(vA).add(vOff);
+              if (anchored) {
+                // 拉珠自肛口垂出；同时塞了肛塞时整体下移外移，错开尾饰底座
+                vOff.set(0, hasPlug ? -0.026 : -0.004, hasPlug ? -0.014 : -0.006).applyQuaternion(qHips);
+                analBeads.position.copy(vB).add(vOff);
+              } else {
+                // 同时塞了肛塞时微微错开高度与后移，避免新水蜜桃臀肉吞没底座
+                const offsetY = (hasPlug ? (isPink ? -0.088 : -0.102) : (isPink ? -0.068 : -0.086)) + startVisibleIdx * 0.018;
+                const offsetZ = (hasPlug ? (isPink ? -0.094 : -0.106) : (isPink ? -0.080 : -0.090)) + startVisibleIdx * 0.008;
+                vOff.set(0, offsetY, offsetZ).applyQuaternion(qHips);
+                analBeads.position.copy(vA).add(vOff);
+              }
               analBeads.quaternion.copy(qHips);
               beadsSwing.rotation.z = Math.sin(timeNow * 14) * swingAmp;
               beadsSwing.rotation.x = Math.cos(timeNow * 9) * swingAmp * 0.45;
@@ -1515,8 +1613,18 @@ const applyMalePose = (t: number, clip: string) => {
           const okWR = getBonePos(boneHandR, vB);
           wristCuffL.visible = hasWrist && okWL;
           wristCuffR.visible = hasWrist && okWR;
-          if (hasWrist && okWL) wristCuffL.position.copy(vA);
-          if (hasWrist && okWR) wristCuffR.position.copy(vB);
+          if (hasWrist && okWL && boneHandL) {
+            wristCuffL.position.copy(vA);
+            boneHandL.getWorldQuaternion(qProp);
+            qProp.multiply(handLBindCorr);
+            wristCuffL.quaternion.copy(qProp);
+          }
+          if (hasWrist && okWR && boneHandR) {
+            wristCuffR.position.copy(vB);
+            boneHandR.getWorldQuaternion(qProp);
+            qProp.multiply(handRBindCorr);
+            wristCuffR.quaternion.copy(qProp);
+          }
           if (hasWrist && okWL && okWR) placeBridge(wristLink, vA, vB);
           else wristLink.visible = false;
 
@@ -1525,8 +1633,20 @@ const applyMalePose = (t: number, clip: string) => {
           const okAR = getBonePos(boneFootR, vB);
           ankleCuffL.visible = hasAnkle && okAL;
           ankleCuffR.visible = hasAnkle && okAR;
-          if (hasAnkle && okAL) ankleCuffL.position.set(vA.x, vA.y + 0.06, vA.z);
-          if (hasAnkle && okAR) ankleCuffR.position.set(vB.x, vB.y + 0.06, vB.z);
+          if (hasAnkle && okAL && boneFootL) {
+            boneFootL.getWorldQuaternion(qProp);
+            qProp.multiply(footLBindCorr);
+            vOff.set(0, 0.055, isPink ? 0.014 : 0).applyQuaternion(qProp);
+            ankleCuffL.position.copy(vA).add(vOff);
+            ankleCuffL.quaternion.copy(qProp);
+          }
+          if (hasAnkle && okAR && boneFootR) {
+            boneFootR.getWorldQuaternion(qProp);
+            qProp.multiply(footRBindCorr);
+            vOff.set(0, 0.055, isPink ? 0.014 : 0).applyQuaternion(qProp);
+            ankleCuffR.position.copy(vB).add(vOff);
+            ankleCuffR.quaternion.copy(qProp);
+          }
           if (rs.has("spreader") && okAL && okAR) {
             placeBridge(spreaderBar, new THREE.Vector3(vA.x, vA.y + 0.06, vA.z), new THREE.Vector3(vB.x, vB.y + 0.06, vB.z));
             ankleRope.visible = false;
@@ -1620,9 +1740,10 @@ const applyMalePose = (t: number, clip: string) => {
 
         type SkinMat = { map?: unknown; needsUpdate?: boolean };
         const skinMats: Array<{ mat: SkinMat; orig: unknown }> = [];
+        const jadeFeetMats: Array<{ mat: SkinMat; orig: unknown }> = [];
         const shoeMeshes: Object3D[] = [];
         if (isPink) {
-          // 新粉偶：GLTFLoader 把多材质网格拆成子 Mesh，按材质名收集皮肤 / 鞋
+          // 新粉偶：GLTFLoader 把多材质网格拆成子 Mesh，按材质名收集皮肤 / 玉足 / 鞋
           root.traverse((o) => {
             const mm = o as Object3D & { material?: unknown };
             const mats = Array.isArray(mm.material) ? mm.material : mm.material ? [mm.material] : [];
@@ -1630,6 +1751,7 @@ const applyMalePose = (t: number, clip: string) => {
               const mat = raw as SkinMat & { name?: string };
               const nm = mat.name || "";
               if (nm.includes("Body_00_SKIN") && !skinMats.some((x) => x.mat === mat)) skinMats.push({ mat, orig: mat.map });
+              if (nm.includes("JadeFeet_SKIN") && !jadeFeetMats.some((x) => x.mat === mat)) jadeFeetMats.push({ mat, orig: mat.map });
               if (nm.includes("Shoes_01_CLOTH") && !shoeMeshes.includes(o)) shoeMeshes.push(o);
             }
           });
@@ -1651,6 +1773,27 @@ const applyMalePose = (t: number, clip: string) => {
             }
           }
         };
+        const applyHosierySkin = (style: HosieryStyle) => {
+          // v3：小腿(Body_00_SKIN) 与玉足(JadeFeet_SKIN) 同步切换知识库黑丝 / 白短袜 / 赤足贴图，绝不露馅光脚
+          const bodyNext = style === "stockings" && stkBodyTex
+            ? stkBodyTex
+            : style === "socks" && sckBodyTex
+              ? sckBodyTex
+              : nudeTex;
+          const feetNext = style === "stockings" && stkFeetTex
+            ? stkFeetTex
+            : style === "socks" && sckFeetTex
+              ? sckFeetTex
+              : null;
+          for (const { mat, orig } of skinMats) {
+            const next = style === "none" ? (nudeTex || orig) : (bodyNext || orig);
+            if (mat.map !== next) { mat.map = next; mat.needsUpdate = true; }
+          }
+          for (const { mat, orig } of jadeFeetMats) {
+            const next = feetNext || orig;
+            if (mat.map !== next) { mat.map = next; mat.needsUpdate = true; }
+          }
+        };
 
         const applyPinkLayers = (next: PinkShowcaseLayers) => {
           const toggle = (name: string, on: boolean) => {
@@ -1667,8 +1810,8 @@ const applyMalePose = (t: number, clip: string) => {
           toggle("JadeFeet", !next.shoes);
           toggle("JadeFeetNails", !next.shoes);
           if (jewelry) jewelry.visible = next.accessory;
-          // 腿袜还穿着→用原版带袜贴图；脱掉→换重绘裸体贴图（胸/私处的细节跟着素体走）
-          applyNudeSkin(!next.hosiery);
+          if (femVer === "v3") applyHosierySkin(effectiveHosieryRef.current);
+          else applyNudeSkin(!next.hosiery);
         };
 
         const applyWear = (state: WearState) => {
@@ -1731,10 +1874,25 @@ const applyMalePose = (t: number, clip: string) => {
         };
         dom.style.cursor = "grab";
         dom.style.touchAction = "pan-y";
+        const onWheel = (e: WheelEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+          camZoom = Math.max(0.55, Math.min(3.2, camZoom * Math.exp(-e.deltaY * unit * 0.0014)));
+          applyCamZoom();
+        };
+        const onDblClick = (e: MouseEvent) => {
+          e.preventDefault();
+          camZoom = 1;
+          applyCamZoom();
+        };
+        applyCamZoom();
         dom.addEventListener("pointerdown", onDown);
         dom.addEventListener("pointermove", onMove);
         dom.addEventListener("pointerup", onUp);
         dom.addEventListener("pointercancel", onUp);
+        dom.addEventListener("wheel", onWheel, { passive: false });
+        dom.addEventListener("dblclick", onDblClick);
 
         const resize = () => {
           const w = mount.clientWidth;
@@ -1840,6 +1998,8 @@ const applyMalePose = (t: number, clip: string) => {
           dom.removeEventListener("pointermove", onMove);
           dom.removeEventListener("pointerup", onUp);
           dom.removeEventListener("pointercancel", onUp);
+          dom.removeEventListener("wheel", onWheel);
+          dom.removeEventListener("dblclick", onDblClick);
           mixer.stopAllAction();
           scene.traverse((o) => {
             const mesh = o as Object3D & { geometry?: { dispose: () => void }; material?: unknown };
@@ -1858,6 +2018,10 @@ const applyMalePose = (t: number, clip: string) => {
           shadow.geometry.dispose();
           (shadow.material as { dispose?: () => void }).dispose?.();
           nudeTex?.dispose();
+          stkBodyTex?.dispose();
+          stkFeetTex?.dispose();
+          sckBodyTex?.dispose();
+          sckFeetTex?.dispose();
           animeLook?.dispose();
           renderer.dispose();
           dom.remove();
@@ -1911,11 +2075,13 @@ const applyMalePose = (t: number, clip: string) => {
       data-showcase={isFemale && showcase && stage !== "dungeon" ? "1" : "0"}
       data-pink-nude={isFemale ? (layers.nude ? "1" : "0") : undefined}
       data-pink-worn={isFemale ? pinkWorn : undefined}
+      data-pink-hosiery={isFemale ? effectiveHosiery : undefined}
       data-pink-accessory={isFemale ? (layers.accessory ? "1" : "0") : undefined}
     >
       <div
         className="at-d3-stage"
         ref={mountRef}
+        title="拖动转身 · 滚轮放大缩小 · 双击复位"
         data-action={anim}
         data-wear={isFemale ? (layers.nude ? "undressed" : "dressed") : wear}
         data-side={side}
@@ -1928,6 +2094,9 @@ const applyMalePose = (t: number, clip: string) => {
           <button type="button" className="at-d3-retry" onClick={() => setRetry((n) => n + 1)}>
             布偶没载入 · 重试
           </button>
+        )}
+        {!failed && (
+          <div className="at-d3-zoomtip" aria-hidden="true">滚轮缩放 · 双击复位</div>
         )}
         {isFemale && !loading && !failed && stage !== "dungeon" && (
           <>
@@ -1955,8 +2124,24 @@ const applyMalePose = (t: number, clip: string) => {
                 </button>
               ))}
             </div>
+            {isFemale && (
+              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="占位腿袜切换" style={{ marginLeft: 8 }}>
+                {([["none", "赤足"], ["stockings", "黑丝"], ["socks", "白短袜"]] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-hosiery-opt={id}
+                    aria-pressed={effectiveHosiery === id}
+                    className={effectiveHosiery === id ? "is-on" : ""}
+                    onClick={() => setHosieryOverride((cur) => (cur === id ? null : id))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          {isFemale && <p className="at-d3-linked-note">和衣装槽位联动：在左右栏逐件「松 / 半褪 / 脱」，外披→上衣→下裳→鞋袜一层层脱到一件不剩，才是素体。</p>}
+          {isFemale && <p className="at-d3-linked-note">和衣装槽位联动：在左右栏逐件「松 / 半褪 / 脱」，外披→上衣→下裳→鞋袜一层层脱到一件不剩，才是素体。也可点右侧「赤足 / 黑丝 / 白短袜」快速预览知识库占位腿袜。</p>}
         </>
       )}
     </div>
