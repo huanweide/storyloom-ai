@@ -42,9 +42,11 @@ export type NpcEventKind =
   | "pose"      // 摆弄姿态
   | "restraint" // 束缚/解开
   | "severe_wound" // 重创（供关系网络与记忆传播）
+  | "autonomy"  // v3.99.0：她自己主动做的事（自主行为信号）
+  | "reaction"  // v3.99.0：她对玩家这一步的反应模式（只记状态，不记奖励）
   | "panel";    // 面板世界行动（兜底）
 
-export type NpcEventSource = "panel" | "narrative" | "world" | "chat" | "legacy";
+export type NpcEventSource = "panel" | "narrative" | "world" | "chat" | "legacy" | "autonomy";
 
 /** 面板行动写入世界事实层时附带的结构化后果；供下一回合正文、关系台、档案、3D 共读。 */
 export interface NpcEventEffects {
@@ -57,6 +59,12 @@ export interface NpcEventEffects {
   restraints?: string[];
   marks?: string[];
   pose?: string;
+  /** v3.99.0：她对这一步的反应模式与状态描述（不是奖励；后续自主行为读它） */
+  reactionMode?: string;
+  semantics?: string[];
+  stateNote?: string;
+  nextHint?: string;
+  autonomyTendency?: string;
   [k: string]: unknown;
 }
 
@@ -154,7 +162,7 @@ export function normalizeNpcEvents(raw: unknown): NpcEvent[] {
       if (o.turnId === null) ev.turnId = null;
       else if (Number.isFinite(Number(o.turnId))) ev.turnId = Math.max(0, Math.trunc(Number(o.turnId)));
     }
-    if (typeof o.source === "string" && ["panel", "narrative", "world", "chat", "legacy"].includes(o.source)) ev.source = o.source as NpcEventSource;
+    if (typeof o.source === "string" && ["panel", "narrative", "world", "chat", "legacy", "autonomy"].includes(o.source)) ev.source = o.source as NpcEventSource;
     const act = str(o.action, 30);
     if (act) ev.action = act;
     const tg = str(o.target, 20);
@@ -190,6 +198,11 @@ export function normalizeNpcEvents(raw: unknown): NpcEvent[] {
         }
       }
       if (src.pose !== undefined) eff.pose = str(src.pose, 40);
+      if (src.reactionMode !== undefined) eff.reactionMode = str(src.reactionMode, 20);
+      if (src.stateNote !== undefined) eff.stateNote = str(src.stateNote, 120);
+      if (src.nextHint !== undefined) eff.nextHint = str(src.nextHint, 120);
+      if (src.autonomyTendency !== undefined) eff.autonomyTendency = str(src.autonomyTendency, 30);
+      if (Array.isArray(src.semantics)) eff.semantics = (src.semantics as unknown[]).map((x) => str(x, 20)).filter(Boolean).slice(0, 3);
       if (src.relationChanged && typeof src.relationChanged === "object" && !Array.isArray(src.relationChanged)) {
         const rc: Record<string, number> = {};
         for (const [k, v] of Object.entries(src.relationChanged as Record<string, unknown>)) {

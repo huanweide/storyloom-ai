@@ -108,6 +108,10 @@ import { recordPromiseBreach } from "./contract-ledger";
 import { recordTradeBreach } from "./promise-sync";
 import { checkPromises, normalizePromises } from "./world-promise";
 import { buildRelationBoard, parseRelationReceipt, applyRelationReceipts, type RelationReceiptApplied } from "./relation-narrative";
+// v3.99.0 涌现：语义 → 反应模式 → 她自己的下一步（只记状态，不发奖励）
+import { buildSemanticBoard, reactionProfileFor, reactionEventInput, recentReactionOf, type ActionSemantic } from "./semantic-react";
+import { autonomyEventInput, buildAutonomyBoard } from "./autonomy";
+import { generateAutonomySignals, resolveActionSemantics } from "./autonomy-runtime";
 import { deltaWords } from "./relation-state";
 import { stateWriter } from "./state-write";
 import { normalizeTrainingState } from "./training-buttons";
@@ -1469,6 +1473,8 @@ worldStateInjected?: boolean;
   // v3.82：本回合开始时已经在世界事件流里等待消费的面板行动（turnId=null）。
   // 只消费这一批：模型运行期间玩家新点的面板行动留给下一回合，不能被这一轮吞掉。
   const pendingAtTurnStart = pendingEventsOf(parseExtensions(session.extensions).npcEvents);
+  // v3.99.0：本轮涌现层（她的反应模式 / 自主行为）生成的事件输入，随最终写库并入 npcEvents
+  let emergenceEventInputs: Array<Parameters<typeof appendEvent>[1]> = [];
 
   // v3.26.0：把之前几轮「真的发生过的亲密」带进本轮系统提示——角色记得和谁做过什么、体位、是否尽兴、怀孕可能。
   ctx.intimacySection = renderIntimacyContext(parseExtensions(session.extensions).intimacy);
@@ -1690,6 +1696,75 @@ worldStateInjected?: boolean;
             try {
               ctx.relationBoard = buildRelationBoard({ sheets: attireSheets, present: presentNames, me: who });
             } catch { ctx.relationBoard = ""; }
+            // v3.99.0 涌现三件套：自由输入只解析语义，规则层按她的轴与癖好决定反应模式；
+            // tick 时她自己做事（自主行为），两者都只写她的状态，不附带玩家奖励。
+            {
+              // 在场只认场景权威（与 /api/game/scene 同一个 loadScene）——没有明确在场的人不生成反应/自主信号，
+              // 否则会把不在场的人（比如名字没写位置的全体人物卡）也写成正在做动作。
+              let presentNpcs: string[] = [];
+              try {
+                const { loadScene } = await import("@/lib/game-scene");
+                const loadedScene = await loadScene(String((session as any).id || ""));
+                presentNpcs = Array.from(new Set(
+                  (loadedScene.scene.present || [])
+                    .map((x) => String(x || "").trim())
+                    .filter((n) => n && n !== who),
+                ));
+              } catch { presentNpcs = []; }
+              if (presentNpcs.length) {
+                try {
+                  const rawAction = String(input.actionText || "").trim();
+                  const isPass = input.actionType === "pass" || input.actionType === "declare" || !rawAction || /^[（(]?\s*空过\s*[）)]?$/.test(rawAction);
+                  const sem = isPass
+                    ? { tags: [] as ActionSemantic[], source: "rule" as const }
+                    : await resolveActionSemantics(rawAction);
+                  const profiles = sem.tags.length
+                    ? presentNpcs.map((n) => {
+                        const sheet = (attireSheets[n] || {}) as Record<string, any>;
+                        return reactionProfileFor({
+                          name: n,
+                          state: sheet.relationState,
+                          tendency: tendencyOfEntry(reputeOf(willBook, n)),
+                          semantic: sem.tags[0],
+                          gender: sheet.gender ?? sheet.basic?.gender,
+                        });
+                      })
+                    : [];
+                  ctx.semanticBoard = buildSemanticBoard({ actionText: rawAction, tags: sem.tags, profiles });
+                  for (const p of profiles) {
+                    // 只记她的状态描述；turnId=本轮（已由本轮主叙事读掉），下一轮由自主行为读这条状态
+                    emergenceEventInputs.push(reactionEventInput(p, { round: session.currentRound + 1, playerName: who, semantics: sem.tags }));
+                  }
+                  // tick：她自己此刻在做什么（先读她上一步的反应模式，再按轴与本性推）
+                  const autos = await generateAutonomySignals({
+                    people: presentNpcs.slice(0, 3).map((n) => {
+                      const sheet = (attireSheets[n] || {}) as Record<string, any>;
+                      const recent = recentReactionOf(extParsed.npcEvents, n);
+                      const att: any = attireOfSheetGendered(attireSheets[n]);
+                      return {
+                        name: n,
+                        state: sheet.relationState,
+                        tendency: tendencyOfEntry(reputeOf(willBook, n)),
+                        gender: sheet.gender ?? sheet.basic?.gender,
+                        recentMode: recent?.mode || null,
+                        recentNote: recent?.stateNote || "",
+                        recentEvents: (extParsed.npcEvents || [])
+                          .filter((e: any) => Array.isArray(e.who) && e.who.includes(n))
+                          .slice(-3)
+                          .map((e: any) => String(e.line || ""))
+                          .join("；"),
+                        restrained: (Array.isArray(att?.restraints) && att.restraints.length > 0) || sheet?.relationState?.restrained === true,
+                      };
+                    }),
+                    place: String(ctx.worldNow?.place || ""),
+                  });
+                  for (const sig of autos) {
+                    emergenceEventInputs.push(autonomyEventInput(sig.name, sig.line, session.currentRound + 1, sig.tendencyId));
+                  }
+                  ctx.autonomyBoard = buildAutonomyBoard(autos);
+                } catch { /* 涌现层只是叙事素材：失败不拖垮本轮 */ }
+              }
+            }
             // v3.82：面板已经真实发生、但还没被正文接住的事（turnId=null）——这一拍必须读到并接着演。
             try {
               ctx.pendingEventsBoard = renderPendingEventsBoard(extParsed.npcEvents);
@@ -3717,6 +3792,10 @@ worldStateInjected?: boolean;
     eventsForFinalWrite = markEventsConsumed(mergedEvents, pendingAtTurnStart.map((e) => e.id), newRound).events;
   } catch (e: any) {
     console.error("[game] npcEvents merge failed:", e?.message || e);
+  }
+  // v3.99.0：本轮涌现层的事件（她的反应模式 + 自主行为）并入最终事件流；只记状态，不加分。
+  for (const evInput of emergenceEventInputs) {
+    eventsForFinalWrite = appendEvent(eventsForFinalWrite, evInput);
   }
   const extMerged = mergeExtensions(freshExt?.extensions ?? rawExt, {
     causality: extForWrite.causality,

@@ -294,6 +294,10 @@ attireBoard?: string;
   relationBoard?: string;
   /** v3.82：面板行动已写入世界事实层、等待这一拍正文消费的事件（turnId=null） */
   pendingEventsBoard?: string;
+  /** v3.99.0：玩家这一步的语义标签与「她对这一步会怎么接」的反应模式（不是成败判定，也不是奖励） */
+  semanticBoard?: string;
+  /** v3.99.0：她此刻正在做什么——自主行为信号（她自己的动作，不是等待指令） */
+  autonomyBoard?: string;
 /** v3.49.0 P5：银钱与物价（主币、钱囊余额、锚价表、物价系数、店铺） */
 economyBoard?: string;
   /** v3.67.0：任务区（主角亲手接下的短工与悬赏、已了结的活计——正文必须认得） */

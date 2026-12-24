@@ -831,6 +831,8 @@ ${ctx.worldFacts}
         + (ctx.attireBoard ? `\n\n${ctx.attireBoard}` : "")
         + (ctx.relationBoard ? `\n\n${ctx.relationBoard}` : "")
         + (ctx.pendingEventsBoard ? `\n\n${ctx.pendingEventsBoard}` : "")
+        + (ctx.semanticBoard ? `\n\n${ctx.semanticBoard}` : "")
+        + (ctx.autonomyBoard ? `\n\n${ctx.autonomyBoard}` : "")
         + (ctx.economyBoard ? `\n\n${ctx.economyBoard}` : "")
         + (ctx.taskBoard ? `\n\n${ctx.taskBoard}` : "")
         + (ctx.consequenceBoard ? `\n\n${ctx.consequenceBoard}` : "")

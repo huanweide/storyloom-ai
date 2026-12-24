@@ -22,6 +22,8 @@ export interface VerbReactionPromptInput {
   words?: string;
   /** 规则层已经落定的结果（成败、代价、动作） */
   outcome: VerbOutcome;
+  /** v3.99.0：她最近一次的反应模式余波（只读她的状态描述，不读分数/奖励） */
+  recentState?: string;
   round?: number;
   place?: string;
 }
@@ -43,9 +45,10 @@ export function buildVerbReactionPrompt(input: VerbReactionPromptInput): { syste
   if (input.persona) lines.push(`【你是谁】${input.persona}`);
   if (input.relation) lines.push(`【你们的关系】${input.relation}`);
   lines.push(`【${actor}对你做了什么】${verbLabel[verb] || verb}（${outcome.status === "done" ? "做成了" : outcome.status === "caught" ? "被你当场识破" : outcome.status === "opened" ? "这一步起了头" : outcome.status === "continued" ? "话接上了" : "没成"}）：${outcome.line}`);
- if (words) lines.push(`【${actor}开口说的是】「${words}」`);
- else lines.push(`【${actor}没有多说什么，只是这样做了。】`);
- if (outcome.status === "refused") lines.push("这一手没成——按你的性子给出不答应/避让/婉拒的反应，不要写成欣然接受。");
+  if (words) lines.push(`【${actor}开口说的是】「${words}」`);
+  else lines.push(`【${actor}没有多说什么，只是这样做了。】`);
+  if (input.recentState) lines.push(`【你身上还留着的余波】${String(input.recentState).slice(0, 100)}（按这个状态接，不要把它念成数值、模式名或标签。）`);
+  if (outcome.status === "refused") lines.push("这一手没成——按你的性子给出不答应/避让/婉拒的反应，不要写成欣然接受。");
  else if (outcome.status === "caught") lines.push("你已识破对方的小动作——按你的性子表现出警觉、恼怒或戒备。");
  else if (verb === "invite") lines.push("你已经应下了他的邀请，愿意换个清静地方——用你自己的语气说出来。");
  lines.push("现在回话，只输出 JSON。");

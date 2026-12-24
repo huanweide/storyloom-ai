@@ -28,6 +28,7 @@ import {
   type GiftReaction, type GiftTier,
 } from "@/core/game/gift";
 import { buildVerbReactionPrompt, parseVerbReaction, type VerbReaction } from "@/core/game/verb-react";
+import { recentReactionOf } from "@/core/game/semantic-react";
 import { applyRelationDelta, giftRelationDelta, relationView, seedRelationState } from "@/core/game/relation-state";
 import { verbRelationShift } from "@/core/game/verb-relation";
 import { pickD100 } from "@/core/game/roll-arbiter";
@@ -461,11 +462,14 @@ export async function POST(req: Request) {
       let reaction: VerbReaction | null = null;
       if (REACTIVE_VERBS.has(verb) && (outcome.countsAttempt || outcome.status === "caught")) {
         try {
+          // v3.99.0：她的即时回话也要接住最近一次反应模式的余波（只读状态描述，不读分数）
+          const recentReaction = recentReactionOf(extNow.npcEvents as any, data.target);
           const pr = buildVerbReactionPrompt({
             verb, actor: data.me, target: data.target,
             persona: personaOf(data.targetSheet),
             relation: data.relationLabel,
             words, outcome,
+            recentState: recentReaction?.stateNote || "",
             round,
           });
           const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 260, json: true }).catch((e: any) => {
