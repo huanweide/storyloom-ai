@@ -28,6 +28,10 @@ import {
 } from "@/core/game/training-buttons";
 import { applyFreeChat, buildDungeonChatPrompt, normalizeCustomRules } from "@/core/game/dungeon-chat";
 import { normalizeTrainingGender, trainingPronoun } from "@/core/game/training-gender";
+import {
+  applyInterrogation, verifyInterrogationClue, INTERROGATION_METHODS, INTEL_KINDS,
+  type IntelKind, type InterrogationMethod,
+} from "@/core/game/dungeon-interrogation";
 import { saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
 import { getBattle, saveBattle } from "@/core/game/battle-store";
@@ -113,7 +117,7 @@ export async function POST(req: Request) {
         const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
           const curSheet = asRecord((sheets as AnyRec)[name]);
           if (!isSelf && !curSheet?.relationState?.imprisoned) {
-            return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+            return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
           }
           const baseRs = asRecord(curSheet.relationState);
           const curTraining = normalizeTrainingState(curSheet.trainingState, baseRs.axes);
@@ -374,7 +378,7 @@ knownBy: [c.me, name],
       const text = String(body.text || "").trim().slice(0, 160);
       if (!text) return NextResponse.json({ ok: false, error: "先对她说点什么。" }, { status: 400 });
       const curSheet0 = asRecord(c.sheets[name]);
-      if (!isSelf && !curSheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` }, { status: 400 });
+      if (!isSelf && !curSheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` }, { status: 400 });
       const curTraining0 = normalizeTrainingState(curSheet0.trainingState, asRecord(curSheet0.relationState).axes);
       const actorSheet0 = asRecord((c.sheets as AnyRec)[c.me]);
       const actorGender0 = normalizeTrainingGender(actorSheet0?.gender, "female");
@@ -394,7 +398,7 @@ knownBy: [c.me, name],
         const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
           const sheet = asRecord((sheets as AnyRec)[name]);
           if (!isSelf && !sheet?.relationState?.imprisoned) {
-            return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+            return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
           }
           const baseRs = asRecord(sheet.relationState);
           const curTraining = normalizeTrainingState(sheet.trainingState, baseRs.axes);
@@ -483,7 +487,7 @@ knownBy: [c.me, name],
       const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
         const curSheet = asRecord((sheets as AnyRec)[name]);
         if (!isSelf && !curSheet?.relationState?.imprisoned) {
-          return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+          return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
         }
         const curSt = normalizeTrainingState(curSheet.trainingState, curSheet.relationState?.axes);
         const nextSt = { ...curSt, customRules };
@@ -503,7 +507,7 @@ knownBy: [c.me, name],
       const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
         const curSheet = asRecord((sheets as AnyRec)[name]);
         if (!isSelf && !curSheet?.relationState?.imprisoned) {
-          return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+          return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
         }
         const curAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
         const worn = asRecord(curAttire.worn);
@@ -541,6 +545,108 @@ knownBy: [c.me, name],
         };
       });
       return NextResponse.json(written.result);
+    }
+
+    // ── v3.103：逼问 · 拷打（审讯情报层：装备/机缘/地点/秘闻；真话、假话、埋伏都可能）──
+    if (action === "interrogate") {
+      const method = String(body.method || "").trim() as InterrogationMethod;
+      if (!INTERROGATION_METHODS.some((m) => m.id === method)) return NextResponse.json({ ok: false, error: "不认识的逼问手段。" }, { status: 400 });
+      if (isSelf) return NextResponse.json({ ok: false, error: "自己逼问不了自己——审讯要对在押的人用。" }, { status: 400 });
+      const kindRaw = String(body.kindHint || "").trim();
+      const kindHint = (INTEL_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as IntelKind) : undefined;
+      const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
+        const now = new Date().toISOString();
+        const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
+          const curSheet = asRecord((sheets as AnyRec)[name]);
+          if (!curSheet?.relationState?.imprisoned) return { result: { ok: false, error: `${name}不在地牢里——审讯得先把人关进来。` } };
+          const baseRs = asRecord(curSheet.relationState);
+          const curTraining = normalizeTrainingState(curSheet.trainingState, baseRs.axes);
+          const seq = (curTraining.interrogation?.clues.length || 0) + 1;
+          const res = applyInterrogation({ state: curTraining, target: name, round, seq, method, kindHint, at: now });
+          if (!res.ok) return { result: res };
+          const prevAxes = asRecord(baseRs.axes);
+          const nextRs = {
+            ...baseRs,
+            axes: { ...prevAxes, fear: res.state.fear, trust: Math.max(0, Math.min(100, res.state.taming)) },
+            history: [
+              ...(Array.isArray(baseRs.history) ? baseRs.history : []),
+              { at: now, kind: `interrogate:${method}`, text: res.capsuleLine, deltas: {} },
+            ].slice(-8),
+            updatedAt: now,
+          };
+          const nextSheets = { ...(sheets as AnyRec), [name]: { ...curSheet, name, trainingState: res.state, relationState: nextRs, updatedAt: now } };
+          return {
+            sheets: nextSheets,
+            result: {
+              ok: true, reply: res.reply, deltas: res.deltas, pulse: res.pulse,
+              clue: res.clue ?? null, refused: Boolean(res.refused), capsuleLine: res.capsuleLine, sheets: nextSheets,
+            },
+          };
+        });
+        const res = written.result;
+        if (!res?.ok) return { result: res };
+        const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
+          line: res.capsuleLine, kind: "deed", who: [c.me, name], knownBy: [c.me, name], round, weight: "minor",
+          turnId: null, source: "panel", action: `interrogate:${method}`, target: name, outcome: res.capsuleLine,
+        });
+        try {
+          saveCapsule({
+            sagaId: c.sagaId, sessionId, venue: "dungeon", round, actor: c.me, target: name,
+            action: `interrogate:${method}`, detail: String(res.reply || "").slice(0, 300), summary: res.capsuleLine,
+            visibility: "secret", knownBy: [c.me, name],
+          }, { tiers: memoryTiersOf((res.sheets || {}) as AnyRec, c.me) });
+        } catch { /* 记忆胶囊失败不影响逼问结算 */ }
+        return {
+          patch: { npcEvents: nextEvents },
+          result: {
+            ok: true, reply: res.reply, deltas: res.deltas, pulse: res.pulse,
+            clue: res.clue ?? null, refused: Boolean(res.refused), capsuleLine: res.capsuleLine,
+          },
+        };
+      });
+      const result = out.result || { ok: false, error: "逼问未成" };
+      return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+    }
+
+    // ── v3.103：查证线索（属实得利 / 空穴来风白跑 / 埋伏扣查探者生命体力）──
+    if (action === "verify_intel") {
+      const clueId = String(body.clueId || "").trim();
+      if (!clueId) return NextResponse.json({ ok: false, error: "缺少 clueId" }, { status: 400 });
+      const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
+        const now = new Date().toISOString();
+        const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
+          const curSheet = asRecord((sheets as AnyRec)[name]);
+          const baseRs = asRecord(curSheet.relationState);
+          const curTraining = normalizeTrainingState(curSheet.trainingState, baseRs.axes);
+          const res = verifyInterrogationClue(curTraining, clueId);
+          if (!res.ok) return { result: res };
+          const nextSheets: AnyRec = { ...(sheets as AnyRec), [name]: { ...curSheet, name, trainingState: res.state, updatedAt: now } };
+          if (res.actorDamage && !isSelf) {
+            const actorSheet = asRecord((sheets as AnyRec)[c.me]);
+            const actorTraining = normalizeTrainingState(actorSheet.trainingState, asRecord(actorSheet.relationState).axes);
+            const nextActor = {
+              ...actorTraining,
+              health: Math.max(0, actorTraining.health - res.actorDamage.health),
+              stamina: Math.max(0, actorTraining.stamina - res.actorDamage.stamina),
+            };
+            nextSheets[c.me] = { ...actorSheet, name: c.me, trainingState: nextActor, updatedAt: now };
+          }
+          return { sheets: nextSheets, result: { ok: true, reply: res.reply, deltas: res.deltas, pulse: res.pulse, outcome: res.outcome || null, clue: res.clue || null, capsuleLine: res.capsuleLine, sheets: nextSheets } };
+        });
+        const res = written.result;
+        if (!res?.ok) return { result: res };
+        const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
+          line: res.capsuleLine, kind: res.outcome === "trap" ? "betray" : "talk", who: [c.me, name], knownBy: [c.me, name],
+          round, weight: res.outcome === "trap" ? "notable" : "minor", turnId: null, source: "panel",
+          action: "verify_intel", target: name, outcome: res.capsuleLine,
+        });
+        return {
+          patch: { npcEvents: nextEvents },
+          result: { ok: true, reply: res.reply, deltas: res.deltas, pulse: res.pulse, outcome: res.outcome || null, clue: res.clue || null, capsuleLine: res.capsuleLine },
+        };
+      });
+      const result = out.result || { ok: false, error: "查证失败" };
+      return NextResponse.json(result, { status: result.ok ? 200 : 400 });
     }
 
     // ── 原有 DungeonAct 兼容（pose / restraint / whip / release / kill ...）──

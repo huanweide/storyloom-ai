@@ -9,7 +9,7 @@
  * · 仍严格只读/写 /api/game/world/dungeon，不本地算数值、不调 LLM、不写浏览器持久存储。
  */
 import "@/styles/dungeon-hardcore.css";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Doll3D } from "./Doll3D";
 import { AttireStatusBar } from "./AttireStatusBar";
 import {
@@ -28,6 +28,11 @@ import { pinkLayersFromAttire } from "@/core/game/pink-layers";
 import { CHAT_ROUND_CAP, CUSTOM_RULE_MAX } from "@/core/game/dungeon-chat";
 import { adaptTrainingText, trainingButtonLock, trainingPronoun } from "@/core/game/training-gender";
 import { EDGE_STAGE_NAMES, EDGE_THRESHOLDS, edgeEventLine } from "@/core/game/training-erotic";
+import "@/styles/dungeon-redesign.css";
+import {
+  INTERROGATION_METHODS, INTEL_KIND_LABEL, INTEL_KINDS, INTEL_TRUTH_LABEL, interrogationSummary,
+  type IntelKind, type InterrogationMethod,
+} from "@/core/game/dungeon-interrogation";
 
 interface Axes { affection: number; trust: number; desire: number; fear: number }
 interface Search { level: string; label: string; note: string; searching: boolean; by: string[] }
@@ -61,8 +66,11 @@ interface DungeonData {
   ownedProps?: string[];
 }
 
-type DeskTab = TrainingTab | "pose" | "goals";
+type DeskTab = TrainingTab | "pose" | "goals" | "interrogate";
 type OverviewFilter = "all" | "watch" | "search" | "branded";
+type GenderFilter = "female" | "male" | "self";
+type ContactMove = "none" | "foot" | "hand";
+type PenetrateMove = "none" | "vagina" | "anus";
 type MeterTone = "good" | "warn" | "danger" | "neutral" | "pink";
 
 interface Feedback {
@@ -143,6 +151,12 @@ export function DungeonPanel({
   const [confirmKill, setConfirmKill] = useState(false);
   const [confirmBrand, setConfirmBrand] = useState("");
   const [filter, setFilter] = useState<OverviewFilter>("all");
+  const [genderFilter, setGenderFilter] = useState<GenderFilter>("female");
+  const [intelKind, setIntelKind] = useState<IntelKind | "all">("all");
+  const [contact, setContact] = useState<{ kind: ContactMove; key: number }>({ kind: "none", key: 0 });
+  const [penetrate, setPenetrate] = useState<{ kind: PenetrateMove; key: number }>({ kind: "none", key: 0 });
+  const contactTimer = useRef<number | null>(null);
+  const penTimer = useRef<number | null>(null);
   const [chatText, setChatText] = useState("");
   const [customRuleText, setCustomRuleText] = useState("");
 
@@ -150,11 +164,11 @@ export function DungeonPanel({
     try {
       const r = await fetch(`/api/game/world/dungeon?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
       const j = await r.json();
-      if (!r.ok || !j?.ok) { setErr(j?.error || "打不开暗牢。"); return; }
+      if (!r.ok || !j?.ok) { setErr(j?.error || "打不开地牢。"); return; }
       setData(j as DungeonData);
       setErr("");
     } catch {
-      setErr("网络不稳，未能打开暗牢。");
+      setErr("网络不稳，未能打开地牢。");
     } finally {
       setLoading(false);
     }
@@ -221,6 +235,18 @@ export function DungeonPanel({
       if (j.pulse && j.pulse !== "none") {
         setPulse((prev) => ({ kind: j.pulse, key: prev.key + 1 }));
       }
+      // v3.103.3：足交 / 手交 / 撸动 → 短时脉冲动画（约 1.7s 后自动收起，不常驻）；被插入类动作 → 独立肉棒模块
+      if (payload.act === "train") {
+        const bid = String(payload.buttonId || "");
+        const nextKind: ContactMove = bid === "footjob" ? "foot" : (bid === "handjob" || bid === "edge_stroke") ? "hand" : "none";
+        setContact((prev) => ({ kind: nextKind, key: prev.key + 1 }));
+        if (contactTimer.current) window.clearTimeout(contactTimer.current);
+        contactTimer.current = window.setTimeout(() => setContact((p) => ({ kind: "none", key: p.key })), 1700);
+        const nextPen: PenetrateMove = bid === "anal" ? "anus" : (bid === "vaginal" || bid === "rape" || bid === "voluntary_sex") ? "vagina" : "none";
+        setPenetrate((prev) => ({ kind: nextPen, key: prev.key + 1 }));
+        if (penTimer.current) window.clearTimeout(penTimer.current);
+        penTimer.current = window.setTimeout(() => setPenetrate((p) => ({ kind: "none", key: p.key })), 1950);
+      }
       if (j.reply || j.note || j.capsuleLine || j.ruleBreach) {
         const payloadButton = String(payload.buttonId || "");
         const actionLabel = TRAINING_BUTTONS.find((b) => b.id === payloadButton)?.label
@@ -230,6 +256,8 @@ export function DungeonPanel({
           || (payload.act === "chat" ? "自由交谈" : "")
           || (payload.act === "set_dress" ? (payload.mode === "nude" ? "宽衣" : "穿衣") : "")
           || (payload.act === "set_custom_rules" ? "自定义规矩" : "")
+          || (payload.act === "interrogate" ? `逼问 · ${INTERROGATION_METHODS.find((m) => m.id === payload.method)?.label || ""}` : "")
+          || (payload.act === "verify_intel" ? "查证线索" : "")
           || (payload.act === "release" ? "解除/释放" : payload.act === "kill" ? "处决" : label);
         const next: Feedback = {
           reply: String(j.reply || j.note || ""),
@@ -327,6 +355,8 @@ export function DungeonPanel({
     if (!st) return;
     void callPost({ act: "set_custom_rules", customRules: (st.customRules || []).filter((x) => x !== text) }, `rule-:${text}`);
   };
+  const interrogate = (method: InterrogationMethod) => void callPost({ act: "interrogate", method }, `interrogate:${method}`);
+  const verifyIntel = (clueId: string) => void callPost({ act: "verify_intel", clueId }, `verify:${clueId}`);
 
   const openTrain = (name: string) => {
     setSelName(name);
@@ -337,6 +367,8 @@ export function DungeonPanel({
     setConfirmKill(false);
     setErr("");
     setPulse({ kind: "none", key: 0 });
+    setContact({ kind: "none", key: 0 });
+    setPenetrate({ kind: "none", key: 0 });
   };
 
   const backOverview = () => {
@@ -344,6 +376,8 @@ export function DungeonPanel({
     setFeedback(null);
     setConfirmKill(false);
     setErr("");
+    setContact((prev) => (prev.kind === "none" ? prev : { kind: "none", key: prev.key + 1 }));
+    setPenetrate((prev) => (prev.kind === "none" ? prev : { kind: "none", key: prev.key + 1 }));
   };
 
   const counts = useMemo(() => {
@@ -352,9 +386,21 @@ export function DungeonPanel({
     const branded = roster.filter((p) => p.training?.branded);
     return { all: roster.length, watch: watchers.length, search: searching.length, branded: branded.length };
   }, [roster]);
+  const genderCounts = useMemo(() => ({
+    female: roster.filter((p) => !p.isSelf && p.gender !== "male").length,
+    male: roster.filter((p) => !p.isSelf && p.gender === "male").length,
+    self: roster.filter((p) => Boolean(p.isSelf)).length,
+  }), [roster]);
 
   const visibleRoster = useMemo(() => {
-    let list = roster;
+    // v3.103：分室查看——女室只列女性在押者、男室只列男性在押者、本人只列自己一间
+    let list = roster.filter((p) => (
+      genderFilter === "self"
+        ? Boolean(p.isSelf)
+        : genderFilter === "male"
+          ? (!p.isSelf && p.gender === "male")
+          : (!p.isSelf && p.gender !== "male")
+    ));
     if (filter === "watch") list = list.filter((p) => p.training && watchLevel(p.training) !== "calm");
     if (filter === "search") list = list.filter((p) => !p.isSelf && (p.pressure || 0) >= 40);
     if (filter === "branded") list = list.filter((p) => Boolean(p.training?.branded));
@@ -362,10 +408,10 @@ export function DungeonPanel({
       if (Boolean(a.isSelf) !== Boolean(b.isSelf)) return a.isSelf ? -1 : 1;
       return (b.pressure || 0) - (a.pressure || 0);
     });
-  }, [roster, filter]);
+  }, [roster, filter, genderFilter]);
 
   const visibleButtons = useMemo(() => {
-    if (tab === "rules" || tab === "pose" || tab === "goals") return [];
+    if (tab === "rules" || tab === "pose" || tab === "goals" || tab === "interrogate") return [];
     return TRAINING_BUTTONS.filter((b) => b.tab === tab);
   }, [tab]);
 
@@ -398,24 +444,34 @@ export function DungeonPanel({
   );
 
   const tabs: Array<[DeskTab, string]> = [
-    ["talk", "对话/影响"],
-    ["sex", "性技能链"],
-    ["punish", "惩罚"],
-    ["reward", "奖励"],
-    ["rules", `规则(${totalRuleCount})`],
-    ["spec", "烙印/露出"],
-    ["pose", "姿态/束缚"],
-    ["goals", "目标"],
+    ["talk", "交谈 / 影响"],
+    ["sex", "调教 · 性技"],
+    ["punish", "惩罚 · 戒训"],
+    ["reward", "奖励 · 安抚"],
+    ["interrogate", "审讯 · 逼问"],
+    ["rules", `规矩 ${totalRuleCount}`],
+    ["spec", "烙印 · 露出"],
+    ["pose", "姿态 · 束缚"],
+    ["goals", "调教目标"],
+  ];
+  const intelKindTabs: Array<[IntelKind | "all", string]> = [
+    ["all", "哪类都撬"],
+    ...INTEL_KINDS.map((k) => [k, INTEL_KIND_LABEL[k]] as [IntelKind | "all", string]),
+  ];
+  const genderTabs: Array<[GenderFilter, string]> = [
+    ["female", `女室 · 女性 ${genderCounts.female}`],
+    ["male", `男室 · 男性 ${genderCounts.male}`],
+    ["self", `本人室 · 自己 ${genderCounts.self}`],
   ];
 
   return (
-    <div className="dg-panel dg-hardcore" role="dialog" aria-modal="true" aria-label="暗牢">
+    <div className="dg-panel dg-hardcore dg-redesign" role="dialog" aria-modal="true" aria-label="调教地牢">
       <div className="dg-shell">
         <header className="dg-top">
           <div>
-            <span className="dg-eyebrow">石阶尽头</span>
+            <span className="dg-eyebrow">石阶尽头 · 掌钥人的地牢</span>
             <h2 className="dg-title">
-              暗牢{view === "train" && cur ? ` · ${cur.name}` : "总览"}
+              调教地牢{view === "train" && cur ? ` · ${cur.name}` : " · 总览"}
               <small>{data ? `第 ${data.round} 轮 · 在押 ${data.prisoners.length} 人` : "推门中"}</small>
             </h2>
           </div>
@@ -427,7 +483,7 @@ export function DungeonPanel({
             )}
             {data && <span className="dg-wallet">钱囊 · {data.wallet.amount} {currency}</span>}
             {(data?.me || meName) && <span className="dg-warden">掌钥 · {data?.me || meName}</span>}
-            <button type="button" className="dg-close" onClick={onClose}>离开暗牢 ✕</button>
+            <button type="button" className="dg-close" onClick={onClose}>离开地牢 ✕</button>
           </div>
         </header>
 
@@ -441,9 +497,9 @@ export function DungeonPanel({
 
             <div className="dg-overview-banner">
               <div>
-                <h3>静室石门排开</h3>
+                <h3>石门之后，各室分押</h3>
                 <p>
-                  各间静室排开。他人须在正文掳入或自黑市购入。
+                  女室、男室与本人室分门而列；在押的他人须在正文中掳入，或自黑市购入。
                 </p>
               </div>
               {data?.attitude && (
@@ -497,6 +553,25 @@ export function DungeonPanel({
               ))}
             </div>
 
+            {/* v3.103：分室查看——女室只列女性在押者、男室只列男性在押者、本人只列自己一间 */}
+            <div className="dg-gender-filter" role="tablist" aria-label="分室查看">
+              <span className="dg-gender-title">分室</span>
+              {genderTabs.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  data-gender={id}
+                  aria-selected={genderFilter === id}
+                  className={`dg-gender-btn is-${id}${genderFilter === id ? " is-on" : ""}`}
+                  onClick={() => setGenderFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+              <small className="dg-gender-note">女性只显示女性 · 男性只显示男性 · 自己只显示本人</small>
+            </div>
+
             <div className="dg-roster-list">
               {visibleRoster.map((p) => {
                 const t = p.training;
@@ -512,7 +587,7 @@ export function DungeonPanel({
                         <span className={`dg-medallion${p.isSelf ? " is-self" : ""}`} aria-hidden="true">{p.name.slice(0, 1)}</span>
                         <div>
                           <div className="dg-inmate-name">
-                            静室 · {p.name}
+                            石室 · {p.name}
                             {p.isSelf ? <Tag tone="self">本人·自调</Tag> : <Tag tone="gold">{p.dispositionLabel}</Tag>}
                             {t?.branded && <Tag tone="danger">已烙印</Tag>}
                             {t?.exhibitionism === "active" && <Tag tone="pink">露出癖</Tag>}
@@ -947,12 +1022,122 @@ export function DungeonPanel({
                           )}
                         </div>
                       </div>
+                    ) : tab === "interrogate" ? (
+                      /* ── v3.103：审讯 · 逼问拷打（装备 / 机缘 / 地点 / 秘闻；真话、假话、埋伏） ── */
+                      <div className="dg-interro" data-interro="1">
+                        <div className="dg-subhead">
+                          <span>拷打 · 逼问情报</span>
+                          <small>惩罚不只是驯服：撬开嘴能问出装备、机缘、地点与秘闻。真话、假话、埋伏都有可能——去查证了才算数。</small>
+                        </div>
+                        {isSelf ? (
+                          <div className="dg-empty">自己逼问不了自己——审讯要对在押的人用。</div>
+                        ) : (
+                          <>
+                            <div className="dg-intel-kindbar" role="tablist" aria-label="想撬哪类情报">
+                              {intelKindTabs.map(([id, label]) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  role="tab"
+                                  data-intel-kind={id}
+                                  aria-selected={intelKind === id}
+                                  className={`dg-chip${intelKind === id ? " is-on" : ""}`}
+                                  onClick={() => setIntelKind(id)}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="dg-actions-grid dg-interro-methods">
+                              {INTERROGATION_METHODS.map((m) => {
+                                const lockTxt = st?.fainted
+                                  ? "对方已昏倒——先让 TA 醒来再问。"
+                                  : (m.id === "torture" && (st?.health ?? 100) <= 30)
+                                    ? "再拷打要出人命——先休整 / 安抚。"
+                                    : "";
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    data-interrogate={m.id}
+                                    className={`dg-action${m.danger ? " is-danger" : ""}`}
+                                    disabled={!!busy || !!lockTxt || !st}
+                                    onClick={() => interrogate(m.id)}
+                                  >
+                                    <div className="dg-action-top">
+                                      <span className="dg-action-name">{busy === `interrogate:${m.id}` ? "逼问中…" : m.label}</span>
+                                      {m.danger && <em className="dg-danger-tag">高危</em>}
+                                    </div>
+                                    <div className="dg-action-hint">{lockTxt || m.hint}</div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                        {(() => {
+                          const allClues = st?.interrogation?.clues || [];
+                          const clues = [...allClues].reverse().filter((c) => intelKind === "all" || c.kind === intelKind);
+                          const summary = st ? interrogationSummary(st) : { total: 0, pending: 0, verified: 0, traps: 0 };
+                          return (
+                            <div className="dg-intel-list" data-intel-list="1">
+                              <div className="dg-subhead">
+                                <span>线索簿</span>
+                                <small>共 {summary.total} 条 · 未查证 {summary.pending} · 已查证 {summary.verified}{summary.traps > 0 ? ` · 中伏 ${summary.traps}` : ""}</small>
+                              </div>
+                              {clues.length === 0 ? (
+                                <div className="dg-empty">
+                                  {allClues.length === 0 ? `还没有线索。挑一种手段撬撬${curPronoun}的嘴。` : "这类还没撬出东西——换一类，或换种手段。"}
+                                </div>
+                              ) : (
+                                clues.map((c) => (
+                                  <article key={c.id} className={`dg-intel-card is-${c.kind}${c.verified ? ` is-${c.truth}` : ""}`} data-clue-id={c.id}>
+                                    <div className="dg-intel-top">
+                                      <span className={`dg-intel-kind is-${c.kind}`}>{INTEL_KIND_LABEL[c.kind]}</span>
+                                      <b className="dg-intel-name">{c.label}</b>
+                                      {c.verified ? (
+                                        <span className={`dg-intel-badge is-${c.truth}`}>
+                                          {c.truth === "true" ? "✓ " : c.truth === "trap" ? "⚠ " : "✕ "}
+                                          {INTEL_TRUTH_LABEL[c.truth]}
+                                        </span>
+                                      ) : (
+                                        <span className="dg-intel-badge is-unverified">未查证</span>
+                                      )}
+                                    </div>
+                                    <p className="dg-intel-detail">{c.detail}</p>
+                                    <div className="dg-intel-foot">
+                                      <small>来自 {c.from} · {INTERROGATION_METHODS.find((m) => m.id === c.method)?.label || c.method} · 第 {c.round} 轮</small>
+                                      {!c.verified && (
+                                        <button
+                                          type="button"
+                                          className="dg-intel-verify"
+                                          data-verify-clue={c.id}
+                                          disabled={!!busy}
+                                          onClick={() => verifyIntel(c.id)}
+                                        >
+                                          {busy === `verify:${c.id}` ? "查证中…" : "去查证"}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </article>
+                                ))
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
                     ) : (
                       <div className="dg-actions-wrap">
                         <div className="dg-subhead">
-                          <span>{({ talk: "对话与影响", sex: "性技能链", punish: "惩罚 · 对照敏感阈值", reward: "奖励与休养", spec: "烙印、露出与体内物" } as Partial<Record<DeskTab, string>>)[tab] || "固定动作"}</span>
+                          <span>{({ talk: "交谈与影响", sex: "调教 · 性技链", punish: "惩罚 · 戒训（对照耐受阈值）", reward: "奖励 · 安抚与休养", spec: "烙印、露出与体内物" } as Partial<Record<DeskTab, string>>)[tab] || "固定动作"}</span>
                           <small>点前先看卡片上的门槛与判定；亮红「高危」会留下较重后果。</small>
                         </div>
+                        {tab === "punish" && !isSelf && (
+                          <div className="dg-punish-cross">
+                            <span>想把惩罚拿来撬情报（装备 / 机缘 / 地点）？</span>
+                            <button type="button" className="dg-chip" onClick={() => setTab("interrogate")}>去审讯 · 逼问 →</button>
+                          </div>
+                        )}
                         {tab === "talk" && (
                           <div className="dg-chat" data-chat="free">
                             <div className="dg-chat-head">
@@ -1118,6 +1303,16 @@ export function DungeonPanel({
                   动作回响 · {PULSE_LABEL[pulse.kind] || pulse.kind}
                 </div>
               )}
+              {contact.kind !== "none" && (
+                <div key={`contact-${contact.key}`} className="dg-contact-pill" aria-live="polite">
+                  {contact.kind === "foot" ? "足交动画 · 双足虚夹" : "手交 / 撸动动画 · 指掌套弄"}
+                </div>
+              )}
+              {penetrate.kind !== "none" && (
+                <div key={`pen-${penetrate.key}`} className="dg-contact-pill" aria-live="polite">
+                  {penetrate.kind === "anus" ? "插入动画 · 后穴" : "插入动画 · 前穴"}
+                </div>
+              )}
               <div className="dg-figure">
                 {cur && (
                   <Doll3D
@@ -1135,6 +1330,10 @@ export function DungeonPanel({
                     arousal={st?.climaxGauge ?? cur.axes.desire ?? 0}
                     reactionPulse={pulse.kind}
                     pulseKey={pulse.key}
+                    contactMove={contact.kind}
+                    contactKey={contact.key}
+                    penetrateMove={penetrate.kind}
+                    penetrateKey={penetrate.key}
                     hideControls
                   />
                 )}
@@ -1163,7 +1362,7 @@ export function DungeonPanel({
                 );
               })()}
               <div className="dg-stage-foot">
-                3D 实时同步：姿态、衣装穿脱、束缚、伤残、男偶性欲挺起 + 高潮射精/喷水与拉珠节数。
+                3D 实时同步：姿态、衣装穿脱、束缚、伤残、男偶性欲挺起 + 高潮射精/喷水与拉珠节数；足交 / 手交 / 撸动时叠女施主足、手的虚空接触动画。
               </div>
             </aside>
           </div>

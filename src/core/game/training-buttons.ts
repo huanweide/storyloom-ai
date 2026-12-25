@@ -20,6 +20,7 @@ import { adaptTrainingText, resolveActorGender, resolveTargetGender, trainingBut
 import {
   applyEroticMeters, defaultEdgeChallenge, normalizeEdgeChallenge, normalizeSootheLog, FORCE_WAKE_HEALTH_COST,
 } from "./training-erotic";
+import { normalizeInterrogationState, type InterrogationState } from "./dungeon-interrogation";
 
 export type SkillKey =
   | "footjob"
@@ -186,6 +187,8 @@ export interface TrainingState {
   refractoryRounds: number;
   /** v3.96：当前体感痛感 0–100（拉珠多节塞入/拔出等累加；随开发度与堕落值升高而减痛） */
   pain?: number;
+  /** v3.103：审讯情报层（逼问/拷打得到的线索：装备/机缘/地点/秘闻，真假与埋伏在查证时才揭晓） */
+  interrogation?: InterrogationState;
 }
 
 export function clamp100(n: unknown, fb = 0): number {
@@ -286,6 +289,7 @@ export function normalizeTrainingState(raw: unknown, seedAxes?: { fear?: number;
     edge: normalizeEdgeChallenge(o.edge),
     sootheLog: normalizeSootheLog(o.sootheLog),
     ...(o.pain != null ? { pain: clamp100(o.pain, 0) } : {}),
+    interrogation: normalizeInterrogationState(o.interrogation),
   };
 }
 
@@ -791,7 +795,7 @@ export function applyTrainingButton(input: {
   const finalDeltas = [...deltas, ...meters.targetDeltas, ...meters.actorDeltas];
   if (phys.creampie) finalDeltas.push("被内射（是否受孕要过些轮次才知）");
 
-  const capsuleLine = `${actor}在暗牢${isSelf ? "对自己" : `对${target}`}执行了「${def.label}」${deltas.length ? `（${deltas.slice(0, 4).join("、")}）` : ""}。`.slice(0, 80);
+  const capsuleLine = `${actor}在地牢${isSelf ? "对自己" : `对${target}`}执行了「${def.label}」${deltas.length ? `（${deltas.slice(0, 4).join("、")}）` : ""}。`.slice(0, 80);
 
   return {
     ok: true,
