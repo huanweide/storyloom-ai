@@ -12,6 +12,8 @@ export type DistrictBuildingId =
   | "blackmarket"
   | "erotic-shop"
   | "arena"
+  | "courtyard"
+  | "brothel"
   | "dungeon"
   | "workshop"
   | "bank";
@@ -96,6 +98,28 @@ export const DISTRICT_BUILDINGS: ReadonlyArray<DistrictBuilding> = Object.freeze
     tone: "steel",
     actionLabel: "进场看斗",
     bgUrl: "/game/ward/arena-night.jpg",
+  },
+  {
+    id: "courtyard",
+    name: "庭院",
+    glyph: "院",
+    eyebrow: "暗牢之上 · 掩身所",
+    blurb: "暗牢上头的一处小院：推门先遇受托交钥匙的人，接过房契便是你的小家园——可带人同住、歇脚，也藏着随轮次长出的支线。",
+    status: "open",
+    tone: "amber",
+    actionLabel: "推门入院",
+    bgUrl: "/game/ward/town-street.jpg",
+  },
+  {
+    id: "brothel",
+    name: "听雨楼",
+    glyph: "楼",
+    eyebrow: "街尾 · 红灯",
+    blurb: "九娘当家的青楼：花厅听曲、雅间留盏，九区可走、可进可出；往后入楼、评估、挂牌与赎身都从这扇门起。",
+    status: "open",
+    tone: "crimson",
+    actionLabel: "推开楼门",
+    bgUrl: "/game/ward/town-street.jpg",
   },
   {
     id: "dungeon",

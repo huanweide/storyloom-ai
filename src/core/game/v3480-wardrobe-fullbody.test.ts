@@ -57,13 +57,13 @@ describe("v3.48.0 · 衣橱 · 藏衣阁（储藏癖 / 收集癖）", () => {
   });
 
   it("自带十四件都在库里，全库一览无一未得以外的瑕疵", () => {
-    expect(STARTER_WARDROBE.length).toBe(14);
+    expect(STARTER_WARDROBE.length).toBe(21);
     const names = new Set(WARDROBE_LIBRARY.map((w) => w.name));
     for (const n of STARTER_WARDROBE) expect(names.has(n), `${n} 应在衣柜库里`).toBe(true);
     const view = buildWardrobeView({});
     expect(view.total).toBe(WARDROBE_LIBRARY.length);
-    expect(view.ownedCount).toBe(14);
-    expect(view.summaryLine).toContain(`藏衣 14 / ${WARDROBE_LIBRARY.length} 件`);
+    expect(view.ownedCount).toBe(21);
+    expect(view.summaryLine).toContain(`藏衣 21 / ${WARDROBE_LIBRARY.length} 件`);
     const dragon = view.items.find((i) => i.name === "龙鳞宝甲")!;
     expect(dragon.owned).toBe(false);
     expect(dragon.source).toBe("none");
@@ -82,7 +82,7 @@ describe("v3.48.0 · 衣橱 · 藏衣阁（储藏癖 / 收集癖）", () => {
     expect(ninja.source).toBe("bag");
     expect(ninja.sourceNote).toContain("从顾砚身上扒下");
     expect(view.items.find((i) => i.name === "龙鳞宝甲")!.owned).toBe(false);
-    expect(view.ownedCount).toBe(15);
+    expect(view.ownedCount).toBe(22);
     expect(isWardrobeClothing("夜行紧身衣")).toBe(true);
     expect(isWardrobeClothing("半包药材")).toBe(false);
   });
@@ -102,7 +102,7 @@ describe("v3.48.0 · 衣橱 · 藏衣阁（储藏癖 / 收集癖）", () => {
     const skirt = view.items.find((i) => i.name === "开衩长裙")!;
     expect(skirt.owned).toBe(true);
     expect(skirt.worn).toBe(false);
-    expect(view.ownedCount).toBe(16);
+    expect(view.ownedCount).toBe(23);
     // 排序：穿着的在前，未得的在最后
     const last = view.items[view.items.length - 1];
     expect(last.owned).toBe(false);
@@ -115,7 +115,7 @@ describe("v3.48.0 · 衣橱 · 藏衣阁（储藏癖 / 收集癖）", () => {
     const hint = wardrobeMissingHint(legend);
     expect(hint).toContain("还没有");
     expect(hint).toContain("扒下来就是你的");
-    expect(view.pct).toBe(Math.round((14 / WARDROBE_LIBRARY.length) * 100));
+    expect(view.pct).toBe(Math.round((21 / WARDROBE_LIBRARY.length) * 100));
     const sum = Object.values(view.rarity).reduce((a, r) => a + r.total, 0);
     expect(sum).toBe(WARDROBE_LIBRARY.length);
   });

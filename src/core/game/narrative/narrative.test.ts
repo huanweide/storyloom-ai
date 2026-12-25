@@ -320,7 +320,27 @@ describe("世界线编年 + 6 阶段防抢跑", () => {
 describe("syncRound · 五套系统一次演算", () => {
   it("种下因果 → 伏笔登记 + 里程碑 + 世界卡 + 编年，浮体分类正确", () => {
     const s = seed("cs_1", "老陈", "当年欠他一条命");
-    const r = syncRound(null, emptySig({
+    const withMain = {
+      ...emptyLedger(),
+      storylines: [
+        {
+          id: "sl_main_1",
+          type: "main" as const,
+          parentId: null,
+          title: "旧誓风波",
+          description: "",
+          status: "active" as const,
+          order: 0,
+          sevenElements: {},
+          events: [],
+          createdRound: 1,
+          updatedRound: 1,
+          visibility: "open" as const,
+          origin: "player" as const,
+        },
+      ],
+    };
+    const r = syncRound(withMain, emptySig({
       plantedSeeds: [s],
       newEntities: [{ name: "青云宗", type: "faction", description: "山门大派" }],
       gainedItems: ["屠龙刀"],
@@ -338,7 +358,27 @@ describe("syncRound · 五套系统一次演算", () => {
 
   it("幂等：同一轮信号重放不产生重复伏笔/世界卡/里程碑", () => {
     const sig = emptySig({ plantedSeeds: [seed("cs_1", "老陈", "旧誓")], gainedItems: ["屠龙刀"] });
-    const r1 = syncRound(null, sig);
+    const withMain = {
+      ...emptyLedger(),
+      storylines: [
+        {
+          id: "sl_main_1",
+          type: "main" as const,
+          parentId: null,
+          title: "旧誓风波",
+          description: "",
+          status: "active" as const,
+          order: 0,
+          sevenElements: {},
+          events: [],
+          createdRound: 1,
+          updatedRound: 1,
+          visibility: "open" as const,
+          origin: "player" as const,
+        },
+      ],
+    };
+    const r1 = syncRound(withMain, sig);
     const r2 = syncRound(r1.ledger, sig);
     expect(r2.ledger.commitments).toHaveLength(1);
     expect(r2.ledger.worldCards.filter((c) => c.title === "屠龙刀")).toHaveLength(1);
@@ -396,8 +436,28 @@ describe("syncRound · 五套系统一次演算", () => {
     expect(sig.chapterIndex).toBe(2);
     expect(sig.chapterTitle).toBe("第三章");
     expect(sig.gainedItems).toEqual(["屠龙刀"]);
-    // 整条链路能直接跑通，不依赖 LLM
-    const r = syncRound(null, sig);
+    // 整条链路能直接跑通，不依赖 LLM（有已有主线时才会记里程碑）
+    const withMain = {
+      ...emptyLedger(),
+      storylines: [
+        {
+          id: "sl_main_1",
+          type: "main" as const,
+          parentId: null,
+          title: "旧誓清算",
+          description: "",
+          status: "active" as const,
+          order: 0,
+          sevenElements: {},
+          events: [],
+          createdRound: 1,
+          updatedRound: 1,
+          visibility: "open" as const,
+          origin: "player" as const,
+        },
+      ],
+    };
+    const r = syncRound(withMain, sig);
     expect(r.ledger.worldCards.map((c) => c.title)).toContain("青云宗");
     expect(r.discoveries.some((d) => d.text.includes("了却"))).toBe(true);
   });
@@ -423,7 +483,27 @@ describe("提示词上下文 · 让 AI 也看得见这套系统", () => {
 
   it("因果与伏笔 / 已确认世界卡 / 故事线时间轴都进上下文；未确认卡不进", () => {
     const s = seed("cs_1", "老陈", "当年欠他一条命");
-    const r = syncRound(null, emptySig({
+    const withMain = {
+      ...emptyLedger(),
+      storylines: [
+        {
+          id: "sl_main_1",
+          type: "main" as const,
+          parentId: null,
+          title: "旧命偿还",
+          description: "",
+          status: "active" as const,
+          order: 0,
+          sevenElements: {},
+          events: [],
+          createdRound: 1,
+          updatedRound: 1,
+          visibility: "open" as const,
+          origin: "player" as const,
+        },
+      ],
+    };
+    const r = syncRound(withMain, emptySig({
       plantedSeeds: [s],
       newEntities: [{ name: "青云宗", type: "faction", description: "山门大派" }],
     }));

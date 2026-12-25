@@ -38,6 +38,10 @@ import { expireOffers, normalizeOffers, offersWith, type PendingOffer } from "@/
 import { normalizeRumors, type ItemRumor } from "@/core/game/world-rumor";
 import type { GameItem } from "@/core/game/types";
 import { buildChatVoiceBlock, deriveCoreFallback } from "@/core/game/role-voice";
+import {
+  normalizeBrothelState as normalizeBrothelTalkState,
+  peopleInRoom as brothelPeopleInRoom,
+} from "@/core/game/brothel";
 import { attireOfSheetGendered, buildAttireContext, gagBlocksChat, gagOf } from "@/core/game/attire";
 import { canChat, type ContactLink } from "@/core/game/world-contacts";
 import { BOND_LABEL, detectBond, friendList } from "@/core/game/world-social";
@@ -186,6 +190,17 @@ export async function POST(req: NextRequest) {
   const presentNames: string[] = Array.from(
     new Set(((sceneRes as any)?.scene?.present || []).map((n: unknown) => String(n || "").trim()).filter(Boolean))
   );
+  /**
+   * 听雨楼在楼（v3.105.1）：主角此刻在楼内某一区，这一区的驻场人就在跟前——
+   * 同处一室即算「见过」，也就能当面说话（不再是没见过、传不了音）。
+   * 只认 brothel.entered 时所在区的驻场人；离楼后不再算。
+   */
+  const brothelHere = normalizeBrothelTalkState((ext as any)?.brothel);
+  if (brothelHere?.entered) {
+    for (const bp of brothelPeopleInRoom(brothelHere.room)) {
+      if (bp.name && !presentNames.includes(bp.name)) presentNames.push(bp.name);
+    }
+  }
   const requestAcqEdges = mergeAcquaintanceEdges(
     normalizeAcquaintances(ext.acquaintances),
     deriveAcquaintanceEdges({

@@ -29,6 +29,8 @@ import {
   appendEvents, buildAssetIndex, normalizeWorldEvents, placeStatusFrom, planWorldTick,
   renderWorldFacts, selectKnownEvents, toWorldEvent, type AssetIndex, type WorldEvent,
 } from "@/core/game/world-events";
+import { envelopeSeeds, readNarrative, writeEnvelope } from "@/core/game/narrative/ledger";
+import { appendBrothelWorldEvents } from "@/core/game/brothel-lines";
 import { EMPTY_SIM, seedConsequence, seedIntent, type FactionIntent, type WorldSimState } from "@/core/game/world-sim";
 import { normalizePlaces } from "@/core/game/place-ledger";
 
@@ -173,6 +175,29 @@ export async function POST(req: NextRequest) {
     });
     const next = mergeExtensions(freshExt?.extensions ?? ext, { sim, worldEvents: events, tickEveryRounds: every });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
+
+    // 世界动了，楼里人的线也跟着长：新成真、点到驻场名字的事记进他/她自己的线（叙事工作台可见）。
+    if (fresh.length && session.sagaId) {
+      try {
+        const sg = await prisma.gameSaga.findUnique({ where: { id: session.sagaId }, select: { causality: true } });
+        if (sg) {
+          const led = readNarrative(sg.causality);
+          const grew = appendBrothelWorldEvents(
+            led,
+            fresh.map((e) => ({ id: e.id, text: e.text, place: e.place })),
+            { round: Math.max(1, Number(session.currentRound) || 1) },
+          );
+          if (grew.appended > 0) {
+            await prisma.gameSaga.update({
+              where: { id: session.sagaId },
+              data: { causality: writeEnvelope(sg.causality, envelopeSeeds(sg.causality), grew.ledger) as any },
+            });
+          }
+        }
+      } catch (e) {
+        console.warn("[brothel tick lines]", e);
+      }
+    }
 
     // 返回给前端的，只有**这个人该知道的**。不知道的事连字段都不给——
     // 否则前端只要渲染出来，就变成全世界共有信息了。

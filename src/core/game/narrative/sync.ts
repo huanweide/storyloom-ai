@@ -19,8 +19,7 @@ import {
   fulfillBySeeds,
   plantFromSeeds,
 } from "./foreshadow";
-import { adoptMilestones, ensureAutoMain } from "./storyline";
-import { growLines } from "./grow";
+import { adoptMilestones } from "./storyline";
 import { recordChapter, stageOf } from "./worldline";
 import { registerEntities, registerCard } from "./worldcard";
 import type { NarrativeLedger, SagaLineStyle, SagaWorldCard } from "./types";
@@ -143,10 +142,10 @@ export function syncRound(previous: NarrativeLedger | null | undefined, sig: Rou
     if (r.added) discoveries.push(disc("world", `世界卡·${r.added.title}`));
   }
 
-  // ── 4. 真实发生的大事 → 故事线时间轴（协同点 D）───────────────
+  // ── 4. 真实发生的大事 → 归入已有故事线时间轴（协同点 D）───────────────
+  // 不再自动强造空主线、也不再用词频抓人名/地点乱开候选线：
+  // 真正的开线、起名、暗线编排与未归线伏笔整理统一交由 LLM 叙事编审（章末或玩家一键触发）。
   const milestones: Array<{ title: string; kind?: "MILESTONE" | "CLUE"; tag?: string; content?: string }> = [];
-  // 这一拍先放：它是本轮自身发生的事，比「种下某因」更该占时间轴第一格。
-  // 原来这里只有因果/伏笔/称号，普通玩法（既不种因也不得号）的时间轴永远是空的。
   if (sig.beat && sig.beat.trim().length >= 2) {
     milestones.push({ title: sig.beat.trim().slice(0, 60), kind: "MILESTONE" });
   }
@@ -171,50 +170,27 @@ export function syncRound(previous: NarrativeLedger | null | undefined, sig: Rou
     milestones.push({ title: `得号·${name}`.slice(0, 80), tag: "称号" });
   }
   let storylines = base.storylines;
-  if (milestones.length > 0 || (sig.newEntities || []).length > 0) {
-    storylines = ensureAutoMain(storylines, round).storylines;
-  }
-  const adopted = adoptMilestones(storylines, round, milestones);
+  const adopted =
+    storylines.length > 0 && milestones.length > 0
+      ? adoptMilestones(storylines, round, milestones)
+      : { storylines, added: [] };
   storylines = adopted.storylines;
   for (const e of adopted.added.slice(0, 3)) {
     discoveries.push(disc("event", `里程碑·${e.title}`));
   }
 
-  // ── 4.5 自己长线（2026-11-29，用户第二条路）─────────────────────
-  // 不调模型：同一个专名跨了至少两轮、累计够多，才配有一条自己的线；
-  // 一次对话 / 一次赶路只出现在一轮里，永远成不了线。
-  const placeSkip = new Set(
-    worldCards
-      .filter((c) => c.category === "geography" || c.category === "item" || c.category === "currency")
-      .map((c) => c.title),
-  );
-  const grow = growLines(storylines, {
-    round,
-    style: sig.lineStyle || "core",
-    milestones,
-    names: [
-      ...(sig.newEntities || []).filter((e) => e.type !== "location" && e.type !== "item").map((e) => e.name).filter(Boolean),
-      ...(sig.knownNames || []),
-      ...(sig.titles || []),
-      ...worldCards
-        .filter((c) => c.reviewStatus === "approved" && c.category !== "geography" && c.category !== "item" && narrativeText.includes(c.title))
-        .slice(0, 12)
-        .map((c) => c.title),
-    ],
-    skipNames: placeSkip,
-    candidateMode: true,
-    existingCandidates: base.candidates || [],
-    playerName: sig.playerName,
-    narrative: narrativeText,
+  // ── 4.5 仅更新既有活跃线的展开阶段（不再词频乱开线或塞候选垃圾） ──
+  const enriched: string[] = [];
+  storylines = storylines.map((s) => {
+    if (s.status !== "active") return s;
+    const real = s.events.filter((e) => e.kind !== "CLUE");
+    if (real.length >= 3 && (!s.arcStage || s.arcStage === "seed")) {
+      enriched.push(s.id);
+      return { ...s, arcStage: "rising" as const, updatedRound: round };
+    }
+    return s;
   });
-  storylines = grow.storylines;
-  const nextCandidates = [...(base.candidates || []), ...(grow.newCandidates || [])].slice(-24);
-  for (const l of grow.opened.slice(0, 2)) {
-    discoveries.push(disc("event", `新线·${l.title}`));
-  }
-  for (const cand of (grow.newCandidates || []).slice(0, 2)) {
-    discoveries.push(disc("event", `候选新线·${cand.title}`));
-  }
+  const nextCandidates = base.candidates || [];
 
   // ── 5. 跨章编年 + 6 阶段（协同点 E）───────────────────────────
   const ch = recordChapter(base.chronicle, {
@@ -230,7 +206,7 @@ export function syncRound(previous: NarrativeLedger | null | undefined, sig: Rou
   const storylinesWithChapter = storylines.map((line) => {
     const beforeIds = new Set(base.storylines.find((s) => s.id === line.id)?.events.map((e) => e.id) || []);
     const hasNewEvent = line.events.some((e) => !beforeIds.has(e.id));
-    const wasEnriched = grow.enriched.includes(line.id);
+    const wasEnriched = enriched.includes(line.id);
     if (!hasNewEvent && !wasEnriched && line.lastAdvancedChapter !== undefined) return line;
     return {
       ...line,
@@ -252,8 +228,7 @@ export function syncRound(previous: NarrativeLedger | null | undefined, sig: Rou
     detected.recovered.length > 0 ||
     entReg.added.length > 0 ||
     adopted.added.length > 0 ||
-    grow.opened.length > 0 ||
-    grow.enriched.length > 0 ||
+    enriched.length > 0 ||
     ch.added ||
     base.updatedRound !== round;
 

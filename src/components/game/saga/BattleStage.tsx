@@ -189,7 +189,7 @@ export function BattleStage({
 
   useEffect(() => {
     if (!auto || battle.status !== "active") return;
-    const timer = setInterval(() => { void doTurn(); }, 2600);
+    const timer = setInterval(() => { void doTurn(); }, 1800);
     return () => clearInterval(timer);
   }, [auto, battle.status, doTurn]);
 
@@ -252,11 +252,27 @@ export function BattleStage({
     const hitRight = leftDmg > 0;
     const stumbleLeft = moves.some((m) => m.side === "left" && m.tier === "critical_fail");
     const stumbleRight = moves.some((m) => m.side === "right" && m.tier === "critical_fail");
+    // 招式类型驱动特效：兵刃走刀光，本事走灵光，物品/其他走重击尘屑
+    const mainMove = moves.slice().sort((a, b) => (b.damage || 0) - (a.damage || 0))[0];
+    const moveType = mainMove?.moveType || "other";
+    const moveEffect = mainMove?.effect || "";
+    // 连势：连续几轮都是同一方打出有效伤害
+    let streak = 0;
+    let streakSide: BattleSide | null = null;
+    for (let i = battle.rounds.length - 1; i >= 0; i -= 1) {
+      const ms = battle.rounds[i].moves || [];
+      const top = ms.slice().sort((a, b) => (b.damage || 0) - (a.damage || 0))[0];
+      if (!top || !(top.damage || 0)) break;
+      if (!streakSide) { streakSide = top.side; streak = 1; }
+      else if (streakSide === top.side) streak += 1;
+      else break;
+    }
     return {
       leftDmg, rightDmg, maxDmg, maxTier, attackLeft, attackRight, hitLeft, hitRight, stumbleLeft, stumbleRight,
       heavy: TIER_META[maxTier].heavy || maxDmg >= 20,
+      moveType, moveEffect, streak, streakSide,
     };
-  }, [latest]);
+  }, [latest, battle.rounds]);
 
   const teamPct = (side: BattleSide) => {
     const names = side === "left" ? battle.left : battle.right;
@@ -392,6 +408,24 @@ export function BattleStage({
         .battle-btn.on { border-color:rgba(228,184,99,.55); color:#E4B863; }
         .battle-error { margin: 4px 22px 0; border:1px solid rgba(217,108,95,.4); background:rgba(217,108,95,.1);
           color:#e08a80; border-radius:8px; padding: 5px 10px; font-size:11px; }
+        .battle-ability-halo { position:absolute; width:170px; height:170px; border-radius:50%;
+          background: radial-gradient(circle, rgba(155,123,214,.55) 0%, rgba(155,123,214,.16) 45%, transparent 70%);
+          animation: b-halo .9s ease-out forwards; pointer-events:none; }
+        .battle-blade-flash { position:absolute; width:220px; height:220px; pointer-events:none;
+          background: conic-gradient(from 210deg, transparent 0deg, rgba(255,226,168,.55) 18deg, transparent 42deg);
+          border-radius:50%; animation: b-blade .55s ease-out forwards; filter: blur(.3px); }
+        .battle-slash.is-weapon { height:4px; background: linear-gradient(90deg, transparent, #ffe6a8, #fff, transparent);
+          box-shadow: 0 0 18px rgba(255,214,140,.85); }
+        .battle-slash.is-skill { height:3px; background: linear-gradient(90deg, transparent, #c9b6f0, #fff, transparent);
+          box-shadow: 0 0 18px rgba(170,130,255,.8); }
+        .battle-effect-tag { position:absolute; top: 62%; font-size:11px; letter-spacing:.08em; padding:1px 9px; border-radius:999px;
+          border:1px solid rgba(228,184,99,.55); background:rgba(14,11,9,.72); color:#f6dfb0; animation: b-tier 1.7s ease-out forwards; }
+        .battle-streak { position:absolute; top:4px; left:10px; font-size:10px; letter-spacing:.08em; padding:2px 8px; border-radius:999px;
+          border:1px solid rgba(228,184,99,.4); background:rgba(14,11,9,.6); }
+        .battle-streak.left { color:#f0b09e; }
+        .battle-streak.right { color:#a8d4ec; }
+        @keyframes b-halo { 0%{transform:scale(.3);opacity:.95} 100%{transform:scale(1.35);opacity:0} }
+        @keyframes b-blade { 0%{transform:rotate(-40deg) scale(.6);opacity:0} 30%{opacity:1} 100%{transform:rotate(35deg) scale(1.15);opacity:0} }
         @keyframes b-lunge-r { 0%,100%{transform:translateX(0)} 38%{transform:translateX(30px) scale(1.04)} }
         @keyframes b-lunge-l { 0%,100%{transform:translateX(0)} 38%{transform:translateX(-30px) scale(1.04)} }
         @keyframes b-hit { 0%{transform:translateX(0);filter:brightness(1)} 22%{transform:translateX(-6px);filter:brightness(1.9) saturate(1.5)} 45%{transform:translateX(4px)} 100%{transform:translateX(0);filter:brightness(1)} }
@@ -467,13 +501,21 @@ export function BattleStage({
               )
             )}
           </div>
+          {fx.streak >= 2 && fx.streakSide && (
+            <div className={`battle-streak ${fx.streakSide}`} title="连续得势">
+              {fx.streakSide === "left" ? "左方" : "右方"}连势 ×{fx.streak}
+            </div>
+          )}
           {hasClash && (
-            <div key={battle.rounds.length} className={`battle-impact ${fx.heavy ? "heavy" : ""}`}>
+            <div key={battle.rounds.length} className={`battle-impact ${fx.heavy ? "heavy" : ""} move-${fx.moveType}`}>
               <div className="battle-ring" />
-              {fx.leftDmg > 0 && <div className="battle-slash from-left" />}
-              {fx.rightDmg > 0 && <div className="battle-slash from-right" />}
+              {fx.moveType === "skill" && <div className="battle-ability-halo" aria-hidden="true" />}
+              {fx.moveType === "weapon" && <div className="battle-blade-flash" aria-hidden="true" />}
+              {fx.leftDmg > 0 && <div className={`battle-slash from-left${fx.moveType === "weapon" ? " is-weapon" : fx.moveType === "skill" ? " is-skill" : ""}`} />}
+              {fx.rightDmg > 0 && <div className={`battle-slash from-right${fx.moveType === "weapon" ? " is-weapon" : fx.moveType === "skill" ? " is-skill" : ""}`} />}
               <ParticleBurst heavy={fx.heavy} tier={fx.maxTier} />
               <div className="battle-tier" style={{ color: TIER_META[fx.maxTier].color }}>{TIER_META[fx.maxTier].label}</div>
+              {fx.moveEffect && <div className="battle-effect-tag">{fx.moveEffect}</div>}
               {fx.leftDmg > 0 && <div className="battle-dmg right">-{fx.leftDmg}</div>}
               {fx.rightDmg > 0 && <div className="battle-dmg left">-{fx.rightDmg}</div>}
             </div>

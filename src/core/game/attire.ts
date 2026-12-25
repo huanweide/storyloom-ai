@@ -141,6 +141,35 @@ export interface AttireMark {
 }
 export const ATTIRE_MARK_MAX = 8;
 
+/**
+ * 痕迹自然淡去时限（默认 3 日 = 259,200,000ms）。
+ * 掌印/鞭痕/蜡痕/齿印/墨字这类浅痕会随日久消退，疤痕可消失；
+ * 只有真实毫秒时间戳（>1e12，非老档/测试里的 at:1、at:3 哨兵值）才参与淡去。
+ */
+export const MARK_FADE_MS = 3 * 24 * 60 * 60 * 1000;
+const REAL_TS_MIN = 1e12;
+
+/** 纯函数：按当前时间淡去超时痕迹；sever / cripple 类永久伤不消退。 */
+export function fadeAttireMarks(
+  attire: unknown,
+  nowMs: number = Date.now(),
+  maxAgeMs: number = MARK_FADE_MS,
+): AttireState {
+  const ta = normalizeAttire(attire);
+  if (!ta.marks?.length && !ta.wounds?.length) return ta;
+  const alive = (at: number) => !(at > REAL_TS_MIN && nowMs - at > maxAgeMs);
+  const out: AttireState = { ...ta };
+  if (ta.marks?.length) {
+    const kept = ta.marks.filter((m) => alive(m.at));
+    if (kept.length) out.marks = kept; else delete out.marks;
+  }
+  if (ta.wounds?.length) {
+    const kept = ta.wounds.filter((w) => w.kind === "sever" || w.kind === "cripple" || alive(w.at));
+    if (kept.length) out.wounds = kept; else delete out.wounds;
+  }
+  return out;
+}
+
 /** v3.54.0：身上的伤（废手废脚/砍手砍脚/折断/贯穿…）——由「攻击模式」落下，和叙事记忆同在人物卡上 */
 export interface AttireWound {
   id: string;
@@ -372,7 +401,7 @@ export function slotLine(w: AttireWorn | undefined, slot: AttireSlot): string {
  * 附可读的遮挡规则，让叙事自己判断谁看见了什么。
  */
 export function attireContextLine(name: string, attire: AttireState, pronoun?: string): string {
-  const ta = normalizeAttire(attire);
+  const ta = fadeAttireMarks(attire);
   const lines: string[] = [];
   for (const slot of ATTIRE_SLOT_IDS) {
     const w = ta.worn[slot];
@@ -429,7 +458,7 @@ export function attireContinuitySnapshot(attire: AttireState | null | undefined)
   marks?: string[];
   pose?: string;
 } {
-  const ta = normalizeAttire(attire);
+  const ta = fadeAttireMarks(attire);
   return {
     ...(ta.insertables.length ? { insertables: ta.insertables.map((i) => `${INSERT_WHERE_LABEL[i.where]}：${i.name}`) } : {}),
     ...(ta.restraints?.length ? { restraints: ta.restraints.map((r) => ATTIRE_RESTRAINT_LABEL[r]) } : {}),
@@ -911,11 +940,18 @@ export const WARDROBE_LIBRARY: WardrobeItem[] = [
   { id: "intimate-red", name: "红绫肚兜", slot: "intimate", kind: "underwear", note: "大红绫子肚兜，绣着鸳鸯。" },
   { id: "intimate-gauze", name: "薄纱里衣", slot: "intimate", kind: "underwear", note: "薄纱里衣，若隐若现。" },
   { id: "intimate-band", name: "束胸绷带", slot: "intimate", kind: "underwear", note: "白布一圈圈缠紧胸口。" },
+  { id: "intimate-lace-bra", name: "玄青蕾丝胸罩", slot: "intimate", kind: "underwear", note: "墨黑蕾丝胸罩，细肩带缀着蝴蝶结，罩杯镂空只遮住一点。" },
+  { id: "intimate-red-bra", name: "绯红蕾丝胸罩", slot: "intimate", kind: "underwear", note: "绯红蕾丝罩杯，轻薄贴胸，衬得肌肤更白。" },
+  { id: "intimate-net", name: "墨黑渔网连体衣", slot: "intimate", kind: "underwear", note: "挂脖渔网连体衣，胸前三点镂空扣着细环，高开叉一路露到髋。" },
   // 内裤
   { id: "uw-plain", name: "素白亵裤", slot: "underwear", kind: "underwear", note: "素白亵裤。" },
   { id: "uw-red", name: "红绸亵裤", slot: "underwear", kind: "underwear", note: "红绸亵裤，边角绣花。" },
   { id: "uw-gauze", name: "薄纱亵裤", slot: "underwear", kind: "underwear", note: "薄得几乎遮不住什么。" },
   { id: "uw-string", name: "系带亵衣", slot: "underwear", kind: "underwear", note: "两侧打着活结的细带亵衣。" },
+  { id: "uw-thong-black", name: "墨黑蕾丝丁字裤", slot: "underwear", kind: "underwear", note: "墨黑蕾丝宽腰丁字裤，前片一小片薄纱，细带勒进臀缝。" },
+  { id: "uw-thong-red", name: "绯红丁字裤", slot: "underwear", kind: "underwear", note: "绯红细带丁字裤，前片小得遮不住几分。" },
+  { id: "uw-thong-plain", name: "玄青丁字裤", slot: "underwear", kind: "underwear", note: "玄青素面丁字裤，一根后绳收尾。" },
+  { id: "uw-thong-gauze", name: "薄纱三角裤", slot: "underwear", kind: "underwear", note: "薄纱三角裤，薄得透出底下的颜色。" },
   // 腿袜
   { id: "hose-white", name: "白绫袜", slot: "hosiery", kind: "hosiery", note: "白绫长袜。" },
   { id: "hose-black", name: "黑丝长袜", slot: "hosiery", kind: "hosiery", note: "黑色丝袜，过膝。" },

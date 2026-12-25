@@ -12,12 +12,13 @@ import "@/styles/dungeon-hardcore.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Doll3D } from "./Doll3D";
 import { AttireStatusBar } from "./AttireStatusBar";
+import { ScenePlayBar } from "./ScenePlayBar";
 import {
   ATTIRE_POSES, ATTIRE_POSE_LABEL, ATTIRE_RESTRAINTS, ATTIRE_RESTRAINT_LABEL, type AttireState,
 } from "@/core/game/attire";
 import {
   RULE_DEFS, SKILL_LABEL, TRAINING_BUTTONS, WORK_DEFS,
-  type RuleId, type SkillKey, type TrainingState, type TrainingTab, type WorkId,
+  type RuleId, type SkillKey, type TrainingButtonDef, type TrainingState, type TrainingTab, type WorkId,
 } from "@/core/game/training-buttons";
 import {
   actionReadiness, dungeonMilestones, dungeonWarnings, suggestNextAction, watchLevel,
@@ -26,8 +27,10 @@ import {
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { pinkLayersFromAttire } from "@/core/game/pink-layers";
 import { CHAT_ROUND_CAP, CUSTOM_RULE_MAX } from "@/core/game/dungeon-chat";
-import { adaptTrainingText, trainingButtonLock, trainingPronoun } from "@/core/game/training-gender";
+import { adaptTrainingText, partitionTrainingButtons, trainingButtonAudience, trainingButtonLock, trainingPronoun } from "@/core/game/training-gender";
 import { EDGE_STAGE_NAMES, EDGE_THRESHOLDS, edgeEventLine } from "@/core/game/training-erotic";
+import { CLUE_VERDICT_LABEL, INTERROGATION_METHODS, interrogationSummary, type ClueVerdict, type InterrogationMethod } from "@/core/game/dungeon-interrogation";
+import { pickSfxFromResult, playDungeonSfx, type DungeonSfx } from "@/lib/dungeon-sfx";
 
 interface Axes { affection: number; trust: number; desire: number; fear: number }
 interface Search { level: string; label: string; note: string; searching: boolean; by: string[] }
@@ -61,7 +64,7 @@ interface DungeonData {
   ownedProps?: string[];
 }
 
-type DeskTab = TrainingTab | "pose" | "goals";
+type DeskTab = TrainingTab | "pose" | "goals" | "interrogate";
 type OverviewFilter = "all" | "watch" | "search" | "branded";
 type MeterTone = "good" | "warn" | "danger" | "neutral" | "pink";
 
@@ -87,6 +90,8 @@ const PULSE_LABEL: Record<string, string> = {
   climax: "高潮弓背微颤",
   hit: "受击回弹",
   shiver: "惊颤",
+  whip: "鞭梢破空 · 皮肉发颤",
+  spank: "掌落臀侧 · 回弹",
 };
 
 function Meter({ label, value, tone = "neutral" }: { label: string; value: number; tone?: MeterTone }) {
@@ -139,12 +144,16 @@ export function DungeonPanel({
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  const [pulse, setPulse] = useState<{ kind: "none" | "climax" | "hit" | "shiver"; key: number }>({ kind: "none", key: 0 });
+  const [pulse, setPulse] = useState<{ kind: "none" | "climax" | "hit" | "shiver" | "whip" | "spank"; key: number }>({ kind: "none", key: 0 });
+  const [sfxOn, setSfxOn] = useState(true);
+  const [intelMethod, setIntelMethod] = useState<InterrogationMethod>("press");
+  const [intelQuestion, setIntelQuestion] = useState("");
   const [confirmKill, setConfirmKill] = useState(false);
   const [confirmBrand, setConfirmBrand] = useState("");
   const [filter, setFilter] = useState<OverviewFilter>("all");
   const [chatText, setChatText] = useState("");
   const [customRuleText, setCustomRuleText] = useState("");
+  const [theaterNonce, setTheaterNonce] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -205,6 +214,11 @@ export function DungeonPanel({
   const totalRuleCount = (st?.rules.length || 0) + (st?.customRules?.length || 0);
   const chatSpentThisRound = st && st.chatRound === data?.round ? st.chatSpent : 0;
 
+  // v3.103：合成音效（WebAudio，零资源包；开关只在本次面板生命周期内有效，不写浏览器存储）
+  const playSfx = useCallback((kind: DungeonSfx) => {
+    if (sfxOn) playDungeonSfx(kind);
+  }, [sfxOn]);
+
   const callPost = async (payload: Record<string, unknown>, label: string): Promise<boolean> => {
     if (!cur || busy) return false;
     setBusy(label);
@@ -216,10 +230,35 @@ export function DungeonPanel({
         body: JSON.stringify({ sessionId, name: cur.name, ...payload }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.ok) { setErr(j?.error || "执行未成。"); return false; }
+      if (!r.ok || !j?.ok) {
+        setErr(j?.error || "执行未成。");
+        if (payload.act === "interrogate" || payload.act === "pursue_intel") playSfx("fail");
+        return false;
+      }
       if (j.notice) setNotice(String(j.notice));
+      playSfx(pickSfxFromResult(payload, j));
       if (j.pulse && j.pulse !== "none") {
         setPulse((prev) => ({ kind: j.pulse, key: prev.key + 1 }));
+      }
+      if (payload.act === "interrogate" && j.clue) {
+        const topic = j.clue.topic ? `「${String(j.clue.topic)}」` : "";
+        setNotice(`口供入册${topic}——在「审讯」页可以按它去查证。`);
+      }
+      if (payload.act === "pursue_intel") {
+        const g = j.gains && typeof j.gains === "object" ? (j.gains as { items?: string[]; money?: number; places?: string[] }) : {};
+        const parts = [
+          ...(Array.isArray(g.items) ? g.items.map(String) : []),
+          ...(Number(g.money) > 0 ? [`${Number(g.money)} ${currency}`] : []),
+          ...(Array.isArray(g.places) ? g.places.map((p) => `新地点「${String(p)}」`) : []),
+        ];
+        const where = j.place ? ` 你已离开「${String(j.placeFrom || "地牢")}」，抵达「${String(j.place)}」——位置已切换。` : "";
+        setNotice(
+          (j.verdict === "confirmed"
+            ? (parts.length ? `口供属实，已兑现：${parts.join(" · ")}` : "口供属实——情报已记入剧情线（非实物收益）。")
+            : j.verdict === "trap"
+              ? "中伏了——对方给的是一条饵，你受了伤。"
+              : "口供落空——对方在说谎，或这条线索早已过时。") + where,
+        );
       }
       if (j.reply || j.note || j.capsuleLine || j.ruleBreach) {
         const payloadButton = String(payload.buttonId || "");
@@ -227,6 +266,8 @@ export function DungeonPanel({
           || (payload.ruleId ? `规则 · ${RULE_DEFS.find((r) => r.id === payload.ruleId)?.label || String(payload.ruleId)}` : "")
           || (payload.pose ? (ATTIRE_POSE_LABEL[payload.pose as keyof typeof ATTIRE_POSE_LABEL] || String(payload.pose)) : "")
           || (payload.restraint ? (ATTIRE_RESTRAINT_LABEL[payload.restraint as keyof typeof ATTIRE_RESTRAINT_LABEL] || String(payload.restraint)) : "")
+          || (payload.act === "interrogate" ? `审讯 · ${INTERROGATION_METHODS.find((m) => m.id === payload.method)?.label || "问话"}` : "")
+          || (payload.act === "pursue_intel" ? "查证口供" : "")
           || (payload.act === "chat" ? "自由交谈" : "")
           || (payload.act === "set_dress" ? (payload.mode === "nude" ? "宽衣" : "穿衣") : "")
           || (payload.act === "set_custom_rules" ? "自定义规矩" : "")
@@ -257,6 +298,14 @@ export function DungeonPanel({
     } finally {
       setBusy("");
     }
+  };
+
+  // v3.103：审讯 · 问一句（LLM 扮演被审者即时应答，问什么、招什么全由推演决定）
+  const askIntel = async () => {
+    if (!cur || busy) return;
+    playSfx("ui");
+    const ok = await callPost({ act: "interrogate", method: intelMethod, question: intelQuestion.trim() }, "intel");
+    if (ok) setIntelQuestion("");
   };
 
   const quickWork = async (name: string, work: WorkId) => {
@@ -332,6 +381,8 @@ export function DungeonPanel({
     setSelName(name);
     setView("train");
     setTab("talk");
+    setIntelQuestion("");
+    setIntelMethod("press");
     setFeedback(null);
     setShowAllHistory(false);
     setConfirmKill(false);
@@ -364,10 +415,35 @@ export function DungeonPanel({
     });
   }, [roster, filter]);
 
-  const visibleButtons = useMemo(() => {
-    if (tab === "rules" || tab === "pose" || tab === "goals") return [];
-    return TRAINING_BUTTONS.filter((b) => b.tab === tab);
-  }, [tab]);
+  // v3.103：男女专属按钮分立——性技能链按目标性别拆成「本性别专属组」与「通用组」，另一性别的专属按钮不出现
+  const btnGroups = useMemo(() => {
+    if (tab === "rules" || tab === "pose" || tab === "goals" || tab === "interrogate") return [] as Array<{ key: string; title: string; sub: string; buttons: TrainingButtonDef[] }>;
+    const list = TRAINING_BUTTONS.filter((b) => b.tab === tab) as TrainingButtonDef[];
+    if (tab === "sex") {
+      const part = partitionTrainingButtons(list, curGender);
+      const groups: Array<{ key: string; title: string; sub: string; buttons: TrainingButtonDef[] }> = [];
+      if (part.exclusive.length) {
+        groups.push({
+          key: "exclusive",
+          title: part.exclusiveLabel,
+          sub: curGender === "male" ? "只对男体开放的项目（换成女体后这组不出现）" : "只对女体开放的项目（换成男体后这组不出现）",
+          buttons: part.exclusive as TrainingButtonDef[],
+        });
+      }
+      if (part.shared.length) {
+        groups.push({ key: "shared", title: "通用按钮", sub: "男女皆可执行的项目", buttons: part.shared as TrainingButtonDef[] });
+      }
+      return groups;
+    }
+    if (tab === "spec") {
+      const visible = list.filter((b) => {
+        const a = trainingButtonAudience(b.id);
+        return a === "any" || a === curGender;
+      });
+      return [{ key: "spec", title: "", sub: "", buttons: visible }];
+    }
+    return [{ key: "all", title: "", sub: "", buttons: list }];
+  }, [tab, curGender]);
 
   const coachOpts = useMemo(() => ({
     round: data?.round,
@@ -397,8 +473,10 @@ export function DungeonPanel({
     [history, cur?.name],
   );
 
+  const intelPending = st ? interrogationSummary(st).pending : 0;
   const tabs: Array<[DeskTab, string]> = [
     ["talk", "对话/影响"],
+    ["interrogate", intelPending > 0 ? `审讯 · 待查 ${intelPending}` : "审讯"],
     ["sex", "性技能链"],
     ["punish", "惩罚"],
     ["reward", "奖励"],
@@ -420,11 +498,28 @@ export function DungeonPanel({
             </h2>
           </div>
           <div className="dg-top-right">
+            <button
+              type="button"
+              className="dg-chip"
+              onClick={() => setTheaterNonce((n) => n + 1)}
+              style={{ borderColor: "#c99a59", color: "#ffe7c2", backgroundColor: "#332216" }}
+            >
+              大画布推演
+            </button>
             {view === "train" && (
               <button type="button" className="dg-chip" onClick={backOverview}>
                 ‹ 返回地牢总览
               </button>
             )}
+            <button
+              type="button"
+              className={`dg-chip dg-sfx-toggle${sfxOn ? " is-on" : ""}`}
+              aria-pressed={sfxOn}
+              title="合成音效开关：鞭梢、掌落、高潮、审问、查证兑现都用 WebAudio 即时合成，零资源包"
+              onClick={() => { setSfxOn((v) => !v); if (!sfxOn) playDungeonSfx("ui"); }}
+            >
+              {sfxOn ? "音效 · 开" : "音效 · 关"}
+            </button>
             {data && <span className="dg-wallet">钱囊 · {data.wallet.amount} {currency}</span>}
             {(data?.me || meName) && <span className="dg-warden">掌钥 · {data?.me || meName}</span>}
             <button type="button" className="dg-close" onClick={onClose}>离开暗牢 ✕</button>
@@ -896,6 +991,127 @@ export function DungeonPanel({
                           <li>规则平衡：3–6 条最稳。当前 {totalRuleCount} 条（自定规矩也算）。</li>
                         </ul>
                       </div>
+                    ) : tab === "interrogate" ? (
+                      <div className="dg-intel" data-intel-panel>
+                        {isSelf ? (
+                          <div className="dg-mark" style={{ padding: 12, lineHeight: 1.7 }}>不能审讯自己——先在名册里选一个被关押的人。</div>
+                        ) : (
+                          <>
+                            <div className="dg-intel-head">
+                              <div>
+                                <b>审讯 · 问话</b>
+                                <span>问什么、招什么，全由 {cur.name} 自己推演——口供可能是真的、假的，也可能是一口等你钻的饵。</span>
+                              </div>
+                              {st.interrogation && (() => {
+                                const sum = interrogationSummary(st);
+                                return (
+                                  <div className="dg-intel-stats">
+                                    <span>已问 <b>{sum.total}</b></span>
+                                    <span>待查证 <b>{sum.pending}</b></span>
+                                    <span>已证实 <b>{sum.confirmed}</b></span>
+                                    <span>落空/中伏 <b>{sum.failed}</b></span>
+                                  </div>
+                                );
+                              })()}
+                            </div>
+                            <div className="dg-intel-methods" role="radiogroup" aria-label="审讯手段">
+                              {INTERROGATION_METHODS.map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={intelMethod === m.id}
+                                  disabled={!!busy}
+                                  className={`dg-intel-method${intelMethod === m.id ? " is-on" : ""}${m.danger ? " is-danger" : ""}`}
+                                  title={m.hint}
+                                  onClick={() => { setIntelMethod(m.id); playSfx("ui"); }}
+                                >
+                                  <b>{m.label}</b>
+                                  <span>{m.hint}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <div className="dg-intel-ask">
+                              <textarea
+                                value={intelQuestion}
+                                rows={2}
+                                maxLength={120}
+                                placeholder={`想问什么？留空就是先不开口，看${curPronoun}自己说不说（Enter 发送 · Shift+Enter 换行）`}
+                                aria-label={`问${curPronoun}什么`}
+                                onChange={(e) => setIntelQuestion(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void askIntel(); }
+                                }}
+                                disabled={!!busy || st.fainted}
+                              />
+                              <button type="button" className="dg-intel-ask-btn" disabled={!!busy || st.fainted} onClick={() => void askIntel()}>
+                                {busy === "intel" ? (st.fainted ? "昏着，问不了" : `${curPronoun}在斟酌…`) : `问${curPronoun}`}
+                              </button>
+                            </div>
+                            <div className="dg-intel-quick">
+                              {["把你知道的都说出来。", "你在替谁做事？", "刚才那句话，你还瞒了什么？"].map((q) => (
+                                <button key={q} type="button" className="dg-chip" disabled={!!busy || st.fainted} onClick={() => setIntelQuestion(q)}>{q}</button>
+                              ))}
+                            </div>
+                            <div className="dg-intel-clues">
+                              <div className="dg-intel-clues-head">
+                                <b>口供簿</b>
+                                <span>每条口供都可以拿去「查证」——由推演裁定它属实、落空，还是把你引进埋伏。</span>
+                              </div>
+                              {(!st.interrogation || st.interrogation.clues.length === 0) ? (
+                                <div className="dg-mark" style={{ padding: "10px 2px", lineHeight: 1.7 }}>还没有口供。选一种手段，问一句——或者什么都不问，看{curPronoun}会不会先开口。</div>
+                              ) : (
+                                <ul className="dg-intel-list">
+                                  {st.interrogation.clues.map((c) => {
+                                    const v = (c.verdict || "unverified") as ClueVerdict;
+                                    const gains = c.gains || { items: [], money: 0, places: [] };
+                                    const gainParts = [
+                                      ...(gains.items || []).map(String),
+                                      ...(gains.money > 0 ? [`${gains.money} ${currency}`] : []),
+                                      ...(gains.places || []).map((p) => `新地点「${p}」`),
+                                    ];
+                                    return (
+                                      <li key={c.id} className={`dg-intel-clue is-${v}`}>
+                                        <div className="dg-intel-clue-top">
+                                          <b>{c.topic || "口供"}</b>
+                                          <em className={`dg-intel-verdict is-${v}`}>{CLUE_VERDICT_LABEL[v] || v}</em>
+                                        </div>
+                                        <p className="dg-intel-claim">{c.claim}</p>
+                                        <div className="dg-intel-meta">
+                                          <span>{c.from || cur.name}</span>
+                                          {c.about && <span>· 指向 {c.about}</span>}
+                                          <span>· 第 {c.round} 轮 · {INTERROGATION_METHODS.find((m) => m.id === c.method)?.label || c.method}</span>
+                                        </div>
+                                        {v !== "unverified" && (
+                                          <div className="dg-intel-gains">
+                                            {v === "confirmed"
+                                              ? (gainParts.length > 0
+                                                ? `已兑现：${gainParts.join(" · ")}`
+                                                : "情报已证实并记入剧情线（非实物收益，后续可继续利用）")
+                                              : v === "trap"
+                                                ? "是饵——按这条口供去查时中了埋伏，伤身已记账"
+                                                : "落空——对方在说谎，或口供已经过时"}
+                                          </div>
+                                        )}
+                                        {v === "unverified" && (
+                                          <button
+                                            type="button"
+                                            className="dg-intel-pursue"
+                                            disabled={!!busy}
+                                            onClick={() => void callPost({ act: "pursue_intel", clueId: c.id }, `pursue:${c.id}`)}
+                                          >
+                                            {busy === `pursue:${c.id}` ? "动身离开，顺着口供去查证…" : "动身去查证 · 按这条口供推演"}
+                                          </button>
+                                        )}
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
                     ) : tab === "pose" ? (
                       <div className="dg-pose-panel">
                         <div className="dg-subhead">
@@ -1008,8 +1224,25 @@ export function DungeonPanel({
                             </div>
                           </div>
                         )}
+                        {btnGroups.map((g) => {
+                          // v3.103 严格过滤（斯瑞）：按双方性别 / 自调 / 道具 / 状态判定为「不能用」的按钮直接不渲染——不显示灰按钮
+                          const visible = g.buttons.filter((b) => {
+                            if (lockOf(b.id)) return false;
+                            return actionReadiness(b.id, st, coachOpts).status !== "locked";
+                          });
+                          return (
+                          <div key={g.key} className={`dg-action-group is-${g.key}`} data-action-group={g.key}>
+                            {g.title && (
+                              <div className="dg-action-group-head">
+                                <b>{g.title} · {visible.length}</b>
+                                {g.sub && <span>{g.sub}</span>}
+                              </div>
+                            )}
+                            {visible.length === 0 ? (
+                              <div className="dg-action-empty">这里暂时没有能用的项目（不适用，或当前条件不足）。</div>
+                            ) : (
                         <div className="dg-actions-grid">
-                          {visibleButtons.map((b) => {
+                          {visible.map((b) => {
                             const lockReason = lockOf(b.id);
                             const rd: ActionReadiness = lockReason
                               ? { status: "locked", label: lockReason }
@@ -1040,13 +1273,17 @@ export function DungeonPanel({
                             );
                           })}
                         </div>
-                        {(isSelf || curGender === "male") && (
-                          <p className="dg-mark" data-training-locknote={isSelf ? "self" : "male"} style={{ marginTop: 8, lineHeight: 1.6 }}>
-                            {isSelf
-                              ? "自调规则：只开放独处能完成的项目；不会内射自己，也不会受孕，二人/施予他人的项目保持锁定。"
-                              : "男体适配：阴部、前穴与受孕相关项目已锁定；手交、口交、后穴、自慰、露出与体罚等通用项目照常可用。女施主专属：足交、骑乘、素股、乳首责、囊袋抚弄、前列腺按摩与四阶寸止挑战；高潮后会短暂进入不应期。"}
-                          </p>
-                        )}
+                            )}
+                          </div>
+                          );
+                        })}
+                        <p className="dg-mark" data-training-locknote={isSelf ? "self" : curGender} style={{ marginTop: 8, lineHeight: 1.6 }}>
+                          {isSelf
+                            ? "自调规则：只显示独处能完成的项目；不会内射自己，也不会受孕，二人与施予他人的项目不显示。"
+                            : curGender === "male"
+                              ? "男体适配：已按目标（男体）与施方性别过滤，不能用的项目不显示（其中需要女施主主导的骑乘、素股、乳首责、囊袋抚弄、前列腺按摩与四阶寸止挑战，只在施方为女性时出现）；通用项目照常可用。高潮后会进入短暂不应期，连用同一招效果递减、换招有新鲜感加成。"
+                              : "女体适配：已按目标（女体）与施方性别过滤，不能用的项目不显示；通用项目照常可用。连用同一招效果递减、换招有新鲜感加成。"}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -1095,6 +1332,24 @@ export function DungeonPanel({
                   <div className="dg-card-status">
                     <AttireStatusBar attire={cur.attire} emptyText="身上没有束缚、体内物、痕迹与伤势。" />
                   </div>
+                  <ScenePlayBar
+                    sessionId={sessionId}
+                    sceneLabel={isSelf ? "暗牢" : `暗牢 · ${cur.name}`}
+                    tone="dark"
+                    backdropImage="/game/ward/dungeon-passage.jpg"
+                    target={isSelf ? undefined : cur.name}
+                    openTheaterNonce={theaterNonce}
+                    quickPrompts={
+                      isSelf
+                        ? ["调整呼吸缓口气", "检查身上的束缚与物件"]
+                        : ["按规矩训诫几句", "试探对方眼下的口风", "细察神色与身体反应"]
+                    }
+                    placeholder={isSelf ? "承接上文直接推演…" : `对${cur.name}承接上文直接推演…`}
+                    onTurnDone={() => {
+                      void load();
+                      notifyLedgerChanged("dungeon");
+                    }}
+                  />
                 </>
               ) : (
                 <div className="dg-empty">名册里暂时没有可调教的人。</div>
@@ -1133,7 +1388,7 @@ export function DungeonPanel({
                     wounds={cur.attire?.wounds || []}
                     fearLevel={isSelf ? 0 : (st?.fear ?? cur.axes.fear)}
                     arousal={st?.climaxGauge ?? cur.axes.desire ?? 0}
-                    reactionPulse={pulse.kind}
+                            reactionPulse={pulse.kind}
                     pulseKey={pulse.key}
                     hideControls
                   />

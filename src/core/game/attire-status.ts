@@ -4,7 +4,7 @@ import {
   ATTIRE_POSE_LABEL,
   ATTIRE_RESTRAINT_LABEL,
   INSERT_WHERE_LABEL,
-  normalizeAttire,
+  fadeAttireMarks,
   type AttireInsertable,
   type AttireMark,
   type AttirePose,
@@ -36,7 +36,7 @@ const KIND_TAG: Record<AttireStatusKind, string> = {
  */
 export function attireStatusChips(raw: unknown, opts?: { clothing?: boolean }): AttireStatusChip[] {
   if (!raw || typeof raw !== "object") return [];
-  const a = normalizeAttire(raw);
+  const a = fadeAttireMarks(raw);
   const chips: AttireStatusChip[] = [];
   const push = (kind: AttireStatusKind, key: string, label: string) => {
     const text = (label || "").trim();

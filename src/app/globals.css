@@ -12342,7 +12342,19 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
 .at-panel.at-wide .at-d3-layers{position:absolute;left:8px;right:8px;bottom:8px;z-index:4;display:flex;flex-wrap:wrap;justify-content:center;gap:4px;pointer-events:none}
 .at-panel.at-wide .at-d3-layer{padding:2px 7px;font-size:10px;line-height:1.5;border-radius:999px;border:1px solid rgba(159,115,84,.22);background:rgba(255,251,246,.62);color:rgba(122,96,78,.55);text-decoration:line-through;transition:all .18s}
 .at-panel.at-wide .at-d3-layer.is-on{color:#8c4c32;background:linear-gradient(135deg,#fff8ee,#ffe8dc);border-color:rgba(206,150,106,.6);text-decoration:none;box-shadow:0 2px 6px rgba(154,98,58,.12)}
+.at-panel.at-wide .at-d3-layer.is-loose{color:#9a6a35;background:linear-gradient(135deg,#fff6e6,#ffe9cb);border-color:rgba(206,150,106,.66);text-decoration:none;box-shadow:0 2px 6px rgba(154,98,58,.14)}
+.at-panel.at-wide .at-d3-layer.is-half{color:#9b3a2c;background:linear-gradient(135deg,#ffe9df,#ffd6c4);border-color:rgba(201,98,74,.72);text-decoration:none;box-shadow:0 2px 8px rgba(180,70,50,.18)}
 .at-panel.at-wide .at-d3-linked-note{flex:none;margin:3px 0 0;max-width:96%;font-size:10.5px;line-height:1.45;text-align:center;color:var(--at-muted,#96806d)}
+/* v3.105.0 · 布偶姿态微调滑杆 / 手动责罚光标 / 落手提示 */
+.at-d3-stage.is-striking .at-d3-canvas{cursor:crosshair!important}
+.at-d3-stage.is-striking::after{content:"点她身上落手";position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:5;padding:2px 10px;border-radius:999px;background:rgba(176,52,58,.82);color:#fff5ef;font-size:10.5px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(120,30,36,.28)}
+.at-d3-tweak{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 8px;width:100%;margin-top:5px;padding:4px 6px;border-radius:10px;background:rgba(255,248,238,.72);border:1px solid rgba(214,164,110,.35)}
+.at-d3-tweak-head{font-size:10.5px;letter-spacing:.12em;color:#9a5a3b}
+.at-d3-tweak-item{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:#7a5a44}
+.at-d3-tweak-item input[type=range]{width:62px;height:14px;accent-color:#b0523a;cursor:pointer}
+.at-d3-tweak>button{appearance:none;border:1px solid rgba(180,120,84,.45);border-radius:999px;background:#fffaf3;color:#8c4c32;font-size:10.5px;line-height:1.5;padding:1px 8px;cursor:pointer}
+.at-d3-tweak>button:hover{background:#fff;border-color:#b7794a}
+@media (prefers-reduced-motion:reduce){.at-d3-tweak-item input[type=range]{transition:none}}
 
 /* v3.74.0 · 关系台（妆阁右下角）：心境、下一步、四条关系轴、两扇门与实时对话 */
 .at-rel{flex:none;border-top:1px solid var(--at-line,rgba(84,55,33,.13));background:#fffaf2;padding:10px 12px 11px;display:flex;flex-direction:column;gap:6px;color:var(--at-ink,#34251b);max-height:min(48vh,420px);overflow-y:auto;scrollbar-width:thin}

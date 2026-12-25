@@ -19,9 +19,10 @@ import { InteractionTalk } from "./InteractionTalk";
 import { DetailedInteraction } from "./DetailedInteraction";
 import { AttirePanel } from "./AttirePanel";
 import { AttireStatusBar } from "./AttireStatusBar";
-import { MoneyPanel } from "./MoneyPanel";
 import { MarketVerbPanel } from "./MarketVerbPanel";
-import { onLedgerChanged } from "@/core/game/ledger-bus";
+import { ScenePlayBar } from "./ScenePlayBar";
+import { onLedgerChanged, notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { BODY_MODELS, type BodyGender, type BodySide } from "./body-model-data";
 // v3.80.0：身体部位选择界面换上 3D 假人（粉偶 / 男偶，瓷台 + 纯悬浮就近拾取，不显示红点）；WebGL 不可用自动退回旧肌肉图。
 import { BodyMannequin3D } from "./BodyMannequin3D";
@@ -86,7 +87,7 @@ interface Props {
   /** 此刻时间（可选） */
   timeLabel?: string;
   disabled?: boolean;
-  onAct: (text: string) => void;
+  onAct: (text: string, opts?: { commitOutfit?: boolean }) => void | boolean | Promise<boolean>;
   onOpenChat?: (name: string) => void;
   /** 旧的「递帖 · 切磋」社交互动面板入口（保留） */
   onOpenLegacy?: () => void;
@@ -144,11 +145,23 @@ export function InteractionHub({
   const [detailOpen, setDetailOpen] = useState(false);
   // v3.45.0 P3：衣装 · 纸娃娃面板（自己也可以换装）
   const [attireOpen, setAttireOpen] = useState(false);
-  // v3.49.0：钱囊 · 行商店铺浮层
-  const [moneyOpen, setMoneyOpen] = useState(false);
+  // 攻击功能已合并至互动页「恶意」Tab，并与人偶部位联动
+  const [attackOpen, setAttackOpen] = useState(false);
+  const [attackForceNonce, setAttackForceNonce] = useState(0);
+  const [atkPart, setAtkPart] = useState("leftHand");
+  const [atkMethod, setAtkMethod] = useState("cripple");
+  const [atkBusy, setAtkBusy] = useState(false);
+  const [atkResult, setAtkResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [customMethods, setCustomMethods] = useState<AttackMethod[]>([]);
+  useEffect(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("storyloom_attack_methods") || "[]");
+      setCustomMethods(normalizeCustomMethods(raw));
+    } catch { /* ignore */ }
+  }, []);
   useEffect(() => { setDetailOpen(false); }, [activeName]);
   useEffect(() => { setAttireOpen(false); }, [activeName]);
-  useEffect(() => { setMoneyOpen(false); }, [activeName]);
+  useEffect(() => { setAttackOpen(false); setAtkResult(null); }, [activeName]);
   const [genderBusy, setGenderBusy] = useState(false);
   const [genderErr, setGenderErr] = useState("");
   /** v3.69.0：进入一张没写性别的卡时，后端依档案自动核对一次；低置信/未知才停在手动确认 */
@@ -169,9 +182,18 @@ export function InteractionHub({
   const [editorErr, setEditorErr] = useState("");
   const [quickTexts, setQuickTexts] = useState<string[]>([]);
   const [sent, setSent] = useState("");
-  // v3.80.0：互动假人视图。默认 3D 人台；加载失败/无 WebGL 自动切回平面肌肉图，也可手动切回。
-  const [body3d, setBody3d] = useState(true);
+  // 互动假人视图：默认启用平面人偶（轻量不卡顿），仅当用户主动切换为 3D 时渲染并记住偏好。
+  const [body3d, setBody3d] = useState(false);
   const [body3dFailed, setBody3dFailed] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("storyloom_interaction_body3d") === "1") setBody3d(true);
+    } catch { /* ignore */ }
+  }, []);
+  const setBody3dPref = useCallback((on: boolean) => {
+    setBody3d(on);
+    try { localStorage.setItem("storyloom_interaction_body3d", on ? "1" : "0"); } catch { /* ignore */ }
+  }, []);
   const useMannequin3d = body3d && !body3dFailed;
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -412,6 +434,19 @@ export function InteractionHub({
     if (!gender) return;
     setZone(key);
     setCustomId(null);
+    // 与「恶意 / 攻击」面板联动：点选人偶部位自动同步目标肢体
+    const zoneToPart: Record<string, string> = {
+      hand: "leftHand",
+      foot: "leftFoot",
+      arm: "leftArm",
+      upperarm: "leftArm",
+      forearm: "leftArm",
+      thigh: "leftLeg",
+      shin: "leftLeg",
+      calf: "leftLeg",
+      knee: "leftLeg",
+    };
+    if (zoneToPart[key]) setAtkPart(zoneToPart[key]);
     if (!hasKeyOn(key, gender, side)) {
       const other: BodySide = side === "front" ? "back" : "front";
       if (hasKeyOn(key, gender, other)) setSide(other);
@@ -638,22 +673,100 @@ export function InteractionHub({
               </button>
               <button
                 type="button"
-                className="ih-detail-btn ih-money-btn"
-                onClick={() => setMoneyOpen(true)}
-                title="钱囊与行商店铺：主币余额、物价、开店、进货、定价、上架、特惠"
+                className="ih-detail-btn ih-attack-btn"
+                data-testid="hub-attack-btn"
+                onClick={() => {
+                  setAttackOpen(true);
+                  setAttackForceNonce((v) => v + 1);
+                }}
+                title="攻击：与下方人偶部位联动，合并在「恶意」中发起攻击、压制或施加效果"
               >
-                💰 钱囊
+                ⚔ 攻击
               </button>
             </div>
 
-            {/* v3.64.0：来往就贴在角色卡旁（内嵌抽屉，不再另开大浮层）；分类收着，点开才展开 */}
+            {/* 来往就贴在角色卡旁（内嵌抽屉），攻击面板已合并至「恶意」并联动下方人偶部位 */}
             {!isSelf && (
               <MarketVerbPanel
                 sessionId={sessionId}
                 targetName={activeName}
                 sagaId={sagaId}
                 sheet={sheets[activeName] || null}
+                forceCat={attackOpen ? "极端" : undefined}
+                forceCatNonce={attackForceNonce}
                 onIntent={(text) => onAct(text)}
+                attackSlot={
+                  <div className="mt-2 rounded-md border border-[#9b3a2c]/40 bg-[#f6ebe7] p-2" data-testid="malice-attack-panel">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <b className="text-[12px] text-[#7a281d]">⚔ 部位攻击 · 与人偶联动</b>
+                      <span className="text-[10.5px] text-[#80554e]">
+                        当前：{BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}
+                      </span>
+                    </div>
+                    <div className="mb-1.5 flex flex-wrap gap-1" role="group" aria-label="攻击部位">
+                      {BODY_PARTS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setAtkPart(p.id)}
+                          aria-pressed={atkPart === p.id}
+                          className={`rounded border px-1.5 py-0.5 text-[10.5px] ${atkPart === p.id ? "border-[#9b3a2c] bg-[#9b3a2c] text-white" : "border-[#d4bbb5] bg-white text-[#5d3731]"}`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mb-1.5 flex flex-wrap gap-1" role="group" aria-label="攻击手法">
+                      {[...ATTACK_METHODS, ...customMethods].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setAtkMethod(m.id)}
+                          aria-pressed={atkMethod === m.id}
+                          title={m.desc}
+                          className={`rounded border px-1.5 py-0.5 text-[10.5px] ${atkMethod === m.id ? "border-[#6e2217] bg-[#6e2217] text-white" : "border-[#d4bbb5] bg-white text-[#5d3731]"}`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={atkBusy || !!disabled}
+                      onClick={async () => {
+                        if (!sessionId || !activeName || atkBusy) return;
+                        setAtkBusy(true);
+                        setAtkResult(null);
+                        try {
+                          const res = await fetch("/api/game/world/attack", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ sessionId, with: activeName, partId: atkPart, methodId: atkMethod }),
+                          }).then((r) => r.json());
+                          if (!res?.ok) {
+                            setAtkResult({ ok: false, text: res?.error || "此刻无法得手" });
+                          } else {
+                            setAtkResult({ ok: true, text: `已落手：${res.wound?.method || ""} ${res.wound?.partLabel || ""}（伤势与战录已更新）` });
+                            notifyLedgerChanged("interact", activeName);
+                            setStatusRev((v) => v + 1);
+                          }
+                        } catch {
+                          setAtkResult({ ok: false, text: "网络不稳，未能发起攻击" });
+                        } finally {
+                          setAtkBusy(false);
+                        }
+                      }}
+                      className="w-full rounded bg-[#8b2c1f] px-2 py-1 text-[11.5px] font-medium text-white hover:bg-[#702217] disabled:opacity-50"
+                    >
+                      {atkBusy ? "出手中…" : `对${activeName}的「${BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}」下手`}
+                    </button>
+                    {atkResult && (
+                      <p role="status" className={`mt-1 text-[11px] ${atkResult.ok ? "text-[#2c5c3e]" : "text-[#9b3a2c]"}`}>
+                        {atkResult.text}
+                      </p>
+                    )}
+                  </div>
+                }
               />
             )}
 
@@ -709,13 +822,13 @@ export function InteractionHub({
                           type="button"
                           aria-pressed={useMannequin3d}
                           className={useMannequin3d ? "is-on" : ""}
-                          onClick={() => { setBody3dFailed(false); setBody3d(true); }}
+                          onClick={() => { setBody3dFailed(false); setBody3dPref(true); }}
                         >3D</button>
                         <button
                           type="button"
                           aria-pressed={!useMannequin3d}
                           className={!useMannequin3d ? "is-on" : ""}
-                          onClick={() => setBody3d(false)}
+                          onClick={() => setBody3dPref(false)}
                         >平面</button>
                       </div>
                     </div>
@@ -833,11 +946,7 @@ export function InteractionHub({
                         </div>
                       </div>
                     )}
-                    <div className="ih-tip">
-                      {gender === "male"
-                        ? "他是男角色：没有「小穴」这个概念——碰那里按「屁眼」来写；提示词里写成「小穴」的也会自动改指后庭。"
-                  : "她是女角色：小穴、屁眼都在——点身上的部位或上面的部位名。"}
-                    </div>
+                    {/* 已按要求移除多余的男女部位提示告示 */}
                     {customForGender.length > 0 && (
                       <>
                         <div className="bm-label ih-mt">我 的 自 定 义</div>
@@ -936,7 +1045,7 @@ export function InteractionHub({
                       placeholder="说一句，或写下此刻想做的事…"
                     />
                   </label>
-                  {gender === "male" && /小穴|阴道|蜜穴|花穴|阴户|骚穴|嫩穴|淫穴|阴唇|花唇|阴蒂/.test(customText) && (
+                  {gender === "male" && /小穴|玉门|花径|桃源|阴道|蜜穴|花穴|阴户|骚穴|嫩穴|淫穴|阴唇|花唇|阴蒂|花珠/.test(customText) && (
                     <p className="ih-fix">已按性别修正：{adaptBodyTextForGender(customText, gender)}</p>
                   )}
                   <div className="ih-row2">
@@ -988,6 +1097,22 @@ export function InteractionHub({
             )}
           </>
         )}
+        {/* P1 全端一体化：互动抽屉内直接同源推演，原文直接写入主正文河 */}
+        {activeName && (
+          <ScenePlayBar
+            sessionId={sessionId}
+            tone="paper"
+            target={activeName}
+            sceneLabel={isSelf ? "此刻自处" : `互动 · ${activeName}`}
+            quickPrompts={
+              isSelf
+                ? ["静下来察觉自己身体状态", "整理衣着调整呼吸"]
+                : [`逼近试探${activeName}`, `冷笑挑衅${activeName}`, `低声跟${activeName}说句话`]
+            }
+            placeholder={isSelf ? "输入此刻你想做的事（同步写入主正文）…" : `输入想对${activeName}做的事（同步写入主正文）…`}
+            onTurnDone={() => { setStatusRev((v) => v + 1); notifyLedgerChanged("relation"); }}
+          />
+        )}
       </div>
         {detailOpen && activeName && !isSelf && (
           <DetailedInteraction
@@ -1004,13 +1129,11 @@ export function InteractionHub({
             targetName={activeName}
             gender={gender || "female"}
             isSelf={isSelf}
-            onAct={onAct}
-            onOpenDungeon={onOpenDungeon ? (who) => { setAttireOpen(false); onOpenDungeon(who); } : undefined}
+            onAct={(text) => {
+              return onAct(text, { commitOutfit: true });
+            }}
             onClose={() => { setAttireOpen(false); setStatusRev((v) => v + 1); }}
           />
-        )}
-        {moneyOpen && sessionId && (
-          <MoneyPanel sessionId={sessionId} meName={selfName} onClose={() => setMoneyOpen(false)} />
         )}
       </aside>
   );

@@ -55,6 +55,8 @@ describe("v3.95 出行推演接线契约", () => {
     expect(src).toContain("hooks?.onDone?.(done);");
     expect(src).toContain('townTravel: { kind: "return", returnTo: originPlace || "" }');
     expect(src).toContain("onClose={handleTownPanelClose}");
-    expect(src).toContain("if (trip.stage === \"inside\" || trip.stage === \"returning\") {\n      void runTownReturn(origin);");
+    expect(src).toContain("isPlaceInsideTown(originPlace)");
+    expect(src).toContain('setTownTrip({ stage: "idle", attempts: 0 });');
+    expect(src).not.toContain('if (trip.stage === "inside" || trip.stage === "returning") {\n      void runTownReturn(origin);');
   });
 });

@@ -157,7 +157,7 @@ describe("接线：经历要真写、真读", () => {
   const view = readFileSync(join(__dirname, "../../components/game/saga/CharacterSheetView.tsx"), "utf8");
 
   it("章收束后会写经历（且不阻塞玩家）", () => {
-    expect(engine).toContain("void writeChapterExperiences(session.sagaChapterId!)");
+    expect(engine).toContain("void writeChapterExperiences(endedChapterId)");
   });
 
   it("NPC 生章时会读他自己的经历", () => {

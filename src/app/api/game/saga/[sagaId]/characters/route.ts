@@ -23,6 +23,7 @@ import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrati
 import { buildCharacterSheetWrite } from "@/core/game/character-sheet-write";
 import { normalizeFamily } from "@/core/game/family-life";
 import { parseExtensions } from "@/core/game/session-extensions";
+import { buildIntimacyLedger } from "@/core/game/intimacy-ledger";
 import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { deriveArousalSnapshot, normalizeWorldStats } from "@/core/game/world-status";
 import { CAPSULE_CAP_PER_SAGA, readCapsuleDoc } from "@/core/game/capsule-memory";
@@ -194,6 +195,8 @@ export async function GET(_req: Request, { params }: Params) {
   // 声明为 aliases，就不再单独列出——名录里只留主名（黄老九），点老黄也定向到他。
   // 只影响列目录，不删库：老黄 卡还在，只是不再重复占一行。
   let reputeBook = normalizeReputeBook(null);
+  // v3.105.0：交合账本（按 NPC 累计次数 + 最近一次），供角色卡「风月」只读展示
+  let intimacyLedger: ReturnType<typeof buildIntimacyLedger> = {};
   try {
     const reqSessionId = new URL(_req.url).searchParams.get("sessionId")?.trim() || "";
     const targetSession = reqSessionId
@@ -206,6 +209,7 @@ export async function GET(_req: Request, { params }: Params) {
     if (targetSession?.extensions) {
       const ext = parseExtensions(targetSession.extensions) as unknown as Record<string, unknown>;
       reputeBook = normalizeReputeBook(ext.repute);
+      intimacyLedger = buildIntimacyLedger(ext.intimacy);
     }
   } catch { /* ignore */ }
   const capsuleDoc = (() => {
@@ -236,6 +240,7 @@ export async function GET(_req: Request, { params }: Params) {
     ordered[s.name] = {
       ...hy.sheet,
       worldStats: ws,
+      intimacyLedger: intimacyLedger[s.name] || null,
       arousal,
       repute: {
         fame: displayFame,
@@ -279,6 +284,8 @@ export async function GET(_req: Request, { params }: Params) {
     ok: true,
     playAsName: saga.playAsName,
     sheets: ordered,
+    /** v3.105.0：全局交合账本 { 对象名: { encounters, intimateTimes, lastRound, lastSummary, … } } */
+    intimacyLedger,
     candidates,
     minor,
     /** 世界开关：全开 = 角色卡上的人都过日子（2026-11-27） */

@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
+import { ScenePlayBar } from "./ScenePlayBar";
 
 interface Milestone { id: string; text: string; done: boolean; doneRound?: number }
 interface Wish { id: string; text: string; milestones: Milestone[]; status: "active" | "done" | "paused"; dueDay?: number; note?: string; createdRound: number }
@@ -201,7 +202,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
   return (
     <div className="pb-root" data-testid="playbook-panel">
       <div className="pb-tabs" role="tablist">
-        {([["wish", "心愿"], ["karma", "因果账"], ["board", "幕后台"], ["faction", "势力"], ["secl", "闭关"]] as const).map(([k, label]) => (
+        {([["wish", "心愿"], ["karma", "因果账"], ["board", "幕后台"], ["faction", "势力"], ["secl", "洞府"]] as const).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={`pb-tab${tab === k ? " is-on" : ""}`} onClick={() => setTab(k)}>{label}</button>
         ))}
         <span className="pb-meta">第 {round} 拍 · 故事第 {day} 日</span>
@@ -514,72 +515,104 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
       )}
 
       {tab === "secl" && (
-        <div className="pb-pane">
-          {!seclInfo ? <div className="pb-empty">正在读取寿元…</div> : (
+        <div className="pb-pane" data-testid="cave-dwelling-panel">
+          {!seclInfo ? <div className="pb-empty">正在读取洞府与修为…</div> : (
             <>
               <div className="pb-card">
-                <div className="pb-card-top"><b>{seclInfo.playerName || "—"}</b><span className="pb-sub">{seclInfo.ageYears} 岁 · 寿元 {seclInfo.lifespanYears} 岁 · 余 {seclInfo.remainingYears} 年（{seclInfo.remainingMonths ?? Math.round(seclInfo.remainingYears * 12)} 个月）· 故事第 {seclInfo.day} 日</span></div>
+                <div className="pb-card-top">
+                  <b>{seclInfo.playerName || "—"} · 洞府</b>
+                  <span className="pb-sub">{seclInfo.ageYears} 岁 · 寿元 {seclInfo.lifespanYears} 岁 · 余 {seclInfo.remainingYears} 年 · 故事第 {seclInfo.day} 日</span>
+                </div>
                 {seclInfo.cultivation ? (
-                  <div className="pb-card-top">
-                    <span className="pb-chip is-gold">{seclInfo.cultivation.realm}</span>
-                    <span className="pb-sub">功力 {seclInfo.cultivation.points}{seclInfo.cultivation.nextAt ? ` / ${seclInfo.cultivation.nextAt}` : "（已至顶）"} · {seclInfo.cultivation.nextName ? `下一境 ${seclInfo.cultivation.nextName} · ${seclInfo.cultivation.progressPct}%` : "前路已尽"}</span>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                    <div className="pb-card-top">
+                      <span className="pb-chip is-gold">{seclInfo.cultivation.realm}</span>
+                      <span className="pb-sub">
+                        功力 {seclInfo.cultivation.points}
+                        {seclInfo.cultivation.nextAt ? ` / ${seclInfo.cultivation.nextAt}` : "（已至顶）"}
+                        {seclInfo.cultivation.nextName ? ` · 下一境 ${seclInfo.cultivation.nextName} · ${seclInfo.cultivation.progressPct}%` : " · 前路已尽"}
+                      </span>
+                    </div>
+                    <div style={{ height: 7, borderRadius: 999, background: "rgba(140,108,68,0.18)", overflow: "hidden" }} aria-label={`修为进度 ${seclInfo.cultivation.progressPct}%`}>
+                      <div style={{ height: "100%", width: `${Math.max(2, Math.min(100, seclInfo.cultivation.progressPct || 0))}%`, background: "linear-gradient(90deg, #b87b35, #d9a452)", transition: "width 0.3s ease" }} />
+                    </div>
                   </div>
                 ) : null}
-                <div className="pb-cap">可闭 1 个月 – {seclInfo.maxYears} 年（一年 12 个月，360 个故事日；一月 30 日）。按月计息：修为真的会涨（写进人物卡与境界），年龄真的会老，外界也真的过了这些年。寿元到了会坐化——常人 100 年寿元闭不满 300 年。三样（护法 / 禁制阵法 / 辟谷丹药）真的备齐且有人盯着你时，才真能闭满；缺一样会被最早的打扰破关打断。</div>
-              </div>
-              {seclInfo.threats.length ? (
-                <div className="pb-card">
-                  <div className="pb-card-top"><b>会来打扰的人</b><span className="pb-sub">{seclInfo.threats.length} 桩</span></div>
-                  {seclInfo.threats.map((t, i) => <div key={i} className="pb-line">· {t.label}{(t.weight || 1) >= 2 ? "（重的）" : "（轻的）"}</div>)}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                  <span
+                    title={av?.guards.reason || ""}
+                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${av?.guards.ok ? "#5f9d7e" : "#cbb79a"}`, background: av?.guards.ok ? "rgba(63,128,96,0.12)" : "rgba(120,100,75,0.08)", color: av?.guards.ok ? "#2e6448" : "#78634a" }}
+                  >
+                    护法：{av ? (av.guards.ok ? av.guards.names.join("、") : "暂无") : "—"}
+                  </span>
+                  <span
+                    title={av?.wards.reason || ""}
+                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${av?.wards.ok ? "#5f9d7e" : "#cbb79a"}`, background: av?.wards.ok ? "rgba(63,128,96,0.12)" : "rgba(120,100,75,0.08)", color: av?.wards.ok ? "#2e6448" : "#78634a" }}
+                  >
+                    阵法：{av ? (av.wards.ok ? av.wards.source : "未备") : "—"}
+                  </span>
+                  <span
+                    title={av?.pills.reason || ""}
+                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${av?.pills.ok ? "#5f9d7e" : "#cbb79a"}`, background: av?.pills.ok ? "rgba(63,128,96,0.12)" : "rgba(120,100,75,0.08)", color: av?.pills.ok ? "#2e6448" : "#78634a" }}
+                  >
+                    丹药：{av ? (av.pills.ok ? av.pills.reason : "未备") : "—"}
+                  </span>
+                  <span
+                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${seclInfo.threats.length ? "#c27a66" : "#cbb79a"}`, background: seclInfo.threats.length ? "rgba(165,68,50,0.1)" : "rgba(120,100,75,0.08)", color: seclInfo.threats.length ? "#8f3326" : "#78634a" }}
+                  >
+                    {seclInfo.threats.length ? `外界盯梢：${seclInfo.threats.length} 桩` : "眼下清静"}
+                  </span>
                 </div>
-              ) : <div className="pb-cap">眼下没有人盯着你。</div>}
-              <div className="pb-form">
-                <input className="pb-input pb-input-sm" aria-label="闭关年数" inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value.replace(/[^\d]/g, ""))} disabled={disabled || busy} />
-                <span className="pb-sub">年</span>
-                <input className="pb-input pb-input-sm" aria-label="闭关月数" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value.replace(/[^\d]/g, ""))} disabled={disabled || busy} />
-                <span className="pb-sub">个月</span>
-                <input className="pb-input" aria-label="闭关所修" placeholder="闭关修什么（可不填），例如：冲金丹" value={focus} onChange={(e) => setFocus(e.target.value)} disabled={disabled || busy} />
+                {seclInfo.threats.length ? (
+                  <div className="pb-sub" style={{ marginTop: 4 }}>
+                    {seclInfo.threats.map((t) => t.label).join("；")}
+                  </div>
+                ) : null}
               </div>
-              <div className="pb-checks pb-prep-list">
-                <label title={av?.guards.ok ? av.guards.reason : av?.guards.reason || ""}>
-                  <input type="checkbox" checked={guards && !!av?.guards.ok} onChange={(e) => setGuards(e.target.checked)} disabled={disabled || busy || !av?.guards.ok} /> 护法
-                  <span className="pb-sub">{av ? (av.guards.ok ? `（${av.guards.names.join("、")}）` : `（无——${av.guards.reason}）`) : "（读取中…）"}</span>
-                </label>
-                <label title={av?.wards.ok ? av.wards.source : av?.wards.reason || ""}>
-                  <input type="checkbox" checked={wards && !!av?.wards.ok} onChange={(e) => setWards(e.target.checked)} disabled={disabled || busy || !av?.wards.ok} /> 禁制阵法
-                  <span className="pb-sub">{av ? (av.wards.ok ? `（${av.wards.source}）` : `（无——${av.wards.reason}）`) : "（读取中…）"}</span>
-                </label>
-                <label title={av?.pills.ok ? av.pills.reason : av?.pills.reason || ""}>
-                  <input type="checkbox" checked={pills && !!av?.pills.ok} onChange={(e) => setPills(e.target.checked)} disabled={disabled || busy || !av?.pills.ok} /> 辟谷丹药
-                  <span className="pb-sub">{av ? (av.pills.ok ? `（${av.pills.reason}；闭关时吃掉一份）` : `（无——${av.pills.reason}）`) : "（读取中…）"}</span>
-                </label>
-              </div>
-              <button className="pb-btn pb-btn-big" disabled={disabled || busy} onClick={async () => {
-                const j = await post("/api/game/world/seclusion", { years: Number(years) || 0, months: Number(months) || 0, focus, guards, wards, pills });
-                if (j?.outcome) { setLastOutcome(j.outcome); setChronicle(j.chronicle || []); await loadSecl(); await loadWish(); onChanged?.(); }
-              }}>{disabled ? "现在不在可行动状态" : "开始闭关"}</button>
+
+              <ScenePlayBar
+                sessionId={sessionId}
+                tone="paper"
+                sceneLabel="洞府"
+                quickPrompts={[
+                  "闭目调息休息，养足精神",
+                  "练习功法，沉淀修为求精进",
+                  "研习技艺心得，琢磨提升",
+                  "静心潜修数日，看外界有何变化",
+                  "清点洞府阵法、丹药与随身之物",
+                ]}
+                placeholder="在洞府中休息、练功、研习或闭关冲境（直连主正文同源推演）…"
+                onTurnDone={() => {
+                  void loadSecl();
+                  void loadWish();
+                  onChanged?.();
+                }}
+              />
+
               {(lastOutcome || seclInfo.last) ? (() => {
                 const o: Outcome = (lastOutcome || seclInfo.last)!;
                 const dur = typeof o.monthsElapsed === "number" ? fmtDur(o.monthsElapsed) : `${o.yearsElapsed ?? o.years ?? 0} 年`;
-                const asked = typeof o.requestedMonths === "number" ? fmtDur(o.requestedMonths) : `${o.requestedYears ?? o.years ?? "—"} 年`;
                 const gainLine = typeof o.cultivationGain === "number"
-                  ? `修为进境：+${o.cultivationGain} 点${o.breakthrough ? ` · 破境：${o.previousRealm} → ${o.breakthrough}` : o.realm ? ` · 当前境界：${o.realm}（功力 ${o.points ?? "—"}）` : ""}${o.fullyPrepared ? "（准备万全）" : ""}`
+                  ? `修为进境：+${o.cultivationGain} 点${o.breakthrough ? ` · 破境：${o.previousRealm} → ${o.breakthrough}` : o.realm ? ` · 当前境界：${o.realm}（功力 ${o.points ?? "—"}）` : ""}`
                   : "";
                 return (
-                  <div className="pb-result" role="status">
-                    <div className="pb-card-top"><b>{OUTCOME_LABEL[o.kind] || o.kind}</b><span className="pb-sub">闭关 {dur} / 所求 {asked} · 出关时 {o.ageAfter ?? "—"} 岁</span></div>
-                    <div className="pb-line">{o.reason}</div>
+                  <details className="pb-card" style={{ cursor: "pointer" }}>
+                    <summary className="pb-card-top" style={{ listStyle: "none" }}>
+                      <b>过往闭关记录 · {OUTCOME_LABEL[o.kind] || o.kind}</b>
+                      <span className="pb-sub">{dur} · 出关时 {o.ageAfter ?? "—"} 岁</span>
+                    </summary>
+                    <div className="pb-line" style={{ marginTop: 6 }}>{o.reason}</div>
                     {(o.diary || []).map((d, i) => <div key={i} className="pb-diary">{d}</div>)}
                     {gainLine ? <div className="pb-sub">{gainLine}</div> : null}
                     {chronicle.length ? (
                       <div className="pb-chronicle">
-                        <div className="pb-sect">你闭关这些年，外面出了大事</div>
+                        <div className="pb-sect">那些年外界发生的大事</div>
                         {chronicle.map((c, i) => (
                           <div key={i} className="pb-line">· 〔{CHRONICLE_KIND[c.kind] || c.kind}〕{c.title}：{c.detail}</div>
                         ))}
                       </div>
                     ) : null}
-                  </div>
+                  </details>
                 );
               })() : null}
             </>

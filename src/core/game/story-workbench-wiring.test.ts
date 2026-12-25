@@ -19,13 +19,9 @@ describe("故事线工作台", () => {
   const css = read("src/app/globals.css");
 
   it("开在整页模态里，不再塞在抽屉里", () => {
-    // 2026-11-29：max-w-5xl + max-h 改成固定 92vh 高。
-    // 原来只有「最大高度」，内容少时模态缩成中间一小块（用户截图：因果页空态时只有 300px 高），
-    // 两栏工作台读起来像弹窗而不像工作台。
-    expect(wb).toContain('panelClassName="nv-wb w-full max-w-[min(1180px,96vw)] h-[92vh] flex flex-col overflow-hidden"');
+    expect(wb).toContain('panelClassName="nv-wb w-full max-w-[min(1140px,96vw)] h-[90vh] flex flex-col overflow-hidden"');
     expect(page).toContain("<StoryWorkbench");
     expect(page).toContain("setStoryOpen(true)");
-    // 抽屉里只留入口，不许再内嵌整个面板
     expect(page).not.toContain("<NarrativeStoryPanel");
   });
 
@@ -36,17 +32,17 @@ describe("故事线工作台", () => {
     expect(css).toContain("flex: 0 0 300px");
   });
 
-  it("四个页签与小说工作台同构", () => {
-    for (const t of ["总纲", "时间轴", "线索", "因果"]) {
-      expect(wb).toContain(t);
-    }
-    expect(wb).toContain('["elements", "总纲"]');
-    expect(wb).toContain('["causal", "因果"]');
+  it("主视图清晰：全书总览 / 故事线 / 因果与伏笔 / 编年史", () => {
+    expect(wb).toContain('["overview", "全书总览"]');
+    expect(wb).toContain('["line", "故事线"]');
+    expect(wb).toContain('["causal", "因果与伏笔"]');
+    expect(wb).toContain('["history", "编年史"]');
   });
 
-  it("两句空态文案与小说界面一字不差", () => {
+  it("空态引导简洁直白，支持自动梳理与完全自定义新建", () => {
     expect(wb).toContain("还没有故事线");
-    expect(wb).toContain("请选择左侧故事线以查看详情");
+    expect(wb).toContain("AI 立即梳理全书");
+    expect(wb).toContain("新建故事线名称");
   });
 
   it("明暗分开：暗线只在上帝视角出现，且标一个「暗」字", () => {

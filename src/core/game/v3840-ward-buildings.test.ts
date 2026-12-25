@@ -9,12 +9,12 @@ const root = (p: string) => resolve(process.cwd(), p);
 const read = (p: string) => readFileSync(root(p), "utf8");
 
 describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
-  it("名录正本：v3.90 亮灯六处（集市、商业街、黑市、幽阁、竞技场、暗牢），留白两处待添（工坊、钱庄）", () => {
+  it("名录正本：v3.105 亮灯八处（集市、商业街、黑市、幽阁、竞技场、庭院、听雨楼、暗牢），留白两处待添（工坊、钱庄）", () => {
     const list = listDistrictBuildings();
-    expect(list.map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "dungeon", "workshop", "bank"]);
-    expect(list.filter((b) => b.status === "open").map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "dungeon"]);
+    expect(list.map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "courtyard", "brothel", "dungeon", "workshop", "bank"]);
+    expect(list.filter((b) => b.status === "open").map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "courtyard", "brothel", "dungeon"]);
     expect(list.filter((b) => b.status === "sealed").map((b) => b.id)).toEqual(["workshop", "bank"]);
-    expect(countDistrictBuildings()).toEqual({ open: 6, sealed: 2, total: 8 });
+    expect(countDistrictBuildings()).toEqual({ open: 8, sealed: 2, total: 10 });
   });
 
   it("名录是机器正本：取出的副本改不动它，未知门牌取不到", () => {
@@ -23,7 +23,7 @@ describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
     copy[1].blurb = "被改掉";
     copy.pop();
     const again = listDistrictBuildings();
-    expect(again).toHaveLength(8);
+    expect(again).toHaveLength(10);
     expect(again[0].name).toBe("集市");
     expect(again[1].blurb).toContain("掌柜");
     expect(Object.isFrozen(DISTRICT_BUILDINGS)).toBe(true);

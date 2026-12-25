@@ -58,6 +58,8 @@ export function wardrobeRarityOf(item: Pick<WardrobeItem, "name" | "kind">): War
 export const STARTER_WARDROBE: string[] = [
   "素色外袍", "玄青长袍", "月白束袖上衣", "水色小袄", "同色下裙", "同色长裤",
   "素色短裙", "素布里衣", "素绢抹胸", "素白亵裤", "白绫袜", "绣鞋", "黑布靴", "破旧麻衣",
+  // v3.106.0：情趣内衣随身（渔网连体 / 蕾丝胸罩 / 丁字裤 / 系带 / 薄纱）——上身即可在半褪外层时露出
+  "墨黑渔网连体衣", "玄青蕾丝胸罩", "绯红蕾丝胸罩", "墨黑蕾丝丁字裤", "绯红丁字裤", "玄青丁字裤", "薄纱三角裤",
 ];
 
 const STARTER_SET = new Set<string>(STARTER_WARDROBE);

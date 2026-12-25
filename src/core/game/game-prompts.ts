@@ -835,6 +835,7 @@ ${ctx.worldFacts}
         + (ctx.autonomyBoard ? `\n\n${ctx.autonomyBoard}` : "")
         + (ctx.economyBoard ? `\n\n${ctx.economyBoard}` : "")
         + (ctx.taskBoard ? `\n\n${ctx.taskBoard}` : "")
+        + (ctx.townLifeBoard ? `\n\n${ctx.townLifeBoard}` : "")
         + (ctx.consequenceBoard ? `\n\n${ctx.consequenceBoard}` : "")
         + (ctx.npcMemoryBoard ? `\n\n${ctx.npcMemoryBoard}` : "")
     )
@@ -1062,8 +1063,8 @@ export function parseGameOutput(rawOutput: string): {
   // 基于「连续编号行块」判定选项区：避免把正文里的编号列表（如"1. 首先…"）误当选项；
   // 编号放宽 1–6；超界编号直接丢弃不残留；同一编号只取首次出现。
   const lines = narrative.split("\n");
-  // 兼容阿拉伯数字与中文数字（一~六）编号，灭「模型用中文数字列选项却被当空、退回通用选项」的体验退化（阿游 Round4）
-  const candidatePattern = /^([0-9]{1,2}|[一二三四五六])[\.、\s]+(.+)$/;
+  // 兼容阿拉伯数字、中文数字（一~六）及 Markdown 加粗编号（如 **1.** / **1**.），灭「模型加粗列选项却被当空、退回兜底选项」的体验退化
+  const candidatePattern = /^\s*(?:\*{1,2})?([0-9]{1,2}|[一二三四五六])(?:[\.、](?:\*{1,2})?|(?:\*{1,2})[\.、])\s*(.+)$/;
   const cnNum = CN_NUM;
   const candidates: Array<{ idx: number; text: string; lineNo: number }> = [];
   lines.forEach((line, i) => {
@@ -1075,18 +1076,26 @@ export function parseGameOutput(rawOutput: string): {
     }
   });
 
-  // 取最靠后的连续候选块（选项通常位于文末）
+  // 判断两行之间是否全是纯空行（允许选项之间空一行，仍归为同一个选项块）
+  const onlyBlanksBetween = (fromLine: number, toLine: number) => {
+    for (let k = fromLine + 1; k < toLine; k++) {
+      if (lines[k].trim() !== "") return false;
+    }
+    return true;
+  };
+
+  // 取最靠后的连续候选块（选项通常位于文末；单条孤立编号不算选项块，避免误伤正文）
   let lastRun: typeof candidates = [];
   let cur: typeof candidates = [];
   for (let i = 0; i < candidates.length; i++) {
-    if (cur.length === 0 || candidates[i].lineNo === candidates[i - 1].lineNo + 1) {
+    if (cur.length === 0 || onlyBlanksBetween(candidates[i - 1].lineNo, candidates[i].lineNo)) {
       cur.push(candidates[i]);
     } else {
-      if (cur.length) lastRun = cur;
+      if (cur.length >= 2) lastRun = cur;
       cur = [candidates[i]];
     }
   }
-  if (cur.length) lastRun = cur;
+  if (cur.length >= 2) lastRun = cur;
 
   const seenIdx = new Set<number>();
   for (const c of lastRun) {
@@ -1097,12 +1106,16 @@ export function parseGameOutput(rawOutput: string): {
   }
   options.sort((a, b) => a.index - b.index);
 
-  // 若有选项块，截断 narrative 到该块首行之前
+  // 若有选项块，截断 narrative 到该块首行之前，并顺手去掉尾部孤立的 --- / *** 分隔线
   if (lastRun.length > 0) {
     let firstLineStart = 0;
     const startLine = lastRun[0].lineNo;
     for (let i = 0; i < startLine; i++) firstLineStart += lines[i].length + 1;
-    narrative = narrative.slice(0, firstLineStart).trim();
+    narrative = narrative
+      .slice(0, firstLineStart)
+      .trim()
+      .replace(/(?:\r?\n\s*[-*_]{3,}\s*)+$/g, "")
+      .trim();
   }
 
   // ── 提取新实体（NE|格式）──

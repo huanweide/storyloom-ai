@@ -54,6 +54,8 @@ export interface FullbodyActionDef {
   usesText?: boolean;
   /** 松绑：清掉所有束缚、姿态回站好（保留痕迹） */
   release?: boolean;
+  /** 净身：洗去身上痕迹（掌印/鞭痕/蜡痕/墨字/齿印），让疤痕可消失 */
+  clearsMarks?: boolean;
 }
 
 export const FULLBODY_ACTIONS: FullbodyActionDef[] = [
@@ -93,7 +95,7 @@ export const FULLBODY_ACTIONS: FullbodyActionDef[] = [
   { id: "wax", group: "deed", label: "滴蜡", icon: "🕯", hint: "红烛倾倒，蜡泪落满胸腹", mark: "蜡痕" },
   { id: "oil", group: "deed", label: "抹遍香油", icon: "🫗", hint: "掌心抹了香油，把全身抹得发亮" },
   { id: "massage", group: "deed", label: "全身按摩", icon: "💆", hint: "从肩到脚，一寸寸揉开" },
-  { id: "bath", group: "deed", label: "抱去沐浴净身", icon: "🛁", hint: "打横抱进浴桶，替她洗净" },
+  { id: "bath", group: "deed", label: "抱去沐浴净身", icon: "🛁", hint: "打横抱进浴桶，替她洗净，身上的痕迹也一并淡去", clearsMarks: true },
   { id: "shave", group: "deed", label: "剃去体毛", icon: "🪒", hint: "细细剃净，只留下光洁" },
   { id: "inspect", group: "deed", label: "掰开腿检查身体", icon: "🔍", hint: "按着膝盖分开腿，凑近了细看", poseAfter: "spread" },
   { id: "tread", group: "deed", label: "踩在身上", icon: "👟", hint: "鞋底压在胸口，慢慢碾", poseAfter: "lie" },
@@ -192,6 +194,10 @@ export function applyFullbody(attire: AttireState, actId: string, text?: string,
     marks.push({ label, at: now });
     a.marks = marks.slice(-ATTIRE_MARK_MAX);
     return { ok: true, attire: a, line };
+  }
+  if (def.clearsMarks) {
+    delete a.marks;
+    line = `${def.label}，身上痕迹尽数洗净`;
   }
   if (def.poseAfter) a.pose = def.poseAfter;
   if (def.alsoRestraint) a.restraints = addRestraint(a.restraints || [], def.alsoRestraint);

@@ -13,15 +13,15 @@ import { normalizeLinks } from "./world-contacts";
 
 const read = (p: string) => fs.readFileSync(path.resolve(process.cwd(), p), "utf8");
 
-describe("v3.43.0 每章字数：默认 6000、可自定义", () => {
-  it("默认 6000；空/非法/负数回到默认", () => {
-    expect(DEFAULT_CHAPTER_WORDS).toBe(6000);
-    expect(clampChapterWords(undefined)).toBe(6000);
-    expect(clampChapterWords(null)).toBe(6000);
-    expect(clampChapterWords("")).toBe(6000);
-    expect(clampChapterWords("abc")).toBe(6000);
-    expect(clampChapterWords(-10)).toBe(6000);
-    expect(clampChapterWords(0)).toBe(6000);
+describe("v3.43.0 / P0 每节字数：默认 5000、支持 0 无上限、自动无感续节", () => {
+  it("默认 5000；空/非法/负数回到默认；0 表示无上限", () => {
+    expect(DEFAULT_CHAPTER_WORDS).toBe(5000);
+    expect(clampChapterWords(undefined)).toBe(5000);
+    expect(clampChapterWords(null)).toBe(5000);
+    expect(clampChapterWords("")).toBe(5000);
+    expect(clampChapterWords("abc")).toBe(5000);
+    expect(clampChapterWords(-10)).toBe(5000);
+    expect(clampChapterWords(0)).toBe(0);
   });
   it("夹在上下限内；合法数字四舍五入；字符串数字也认", () => {
     expect(clampChapterWords(100)).toBe(CHAPTER_WORDS_MIN);
@@ -47,10 +47,10 @@ describe("v3.43.0 每章字数：默认 6000、可自定义", () => {
     expect(page).toContain("chapter-words");
     expect(page).toContain("clampChapterWords");
     expect(page).toMatch(/onKeyDown=\{\(e\)\s*=>\s*\{[\s\S]{0,220}e\.key === "Enter"[\s\S]{0,220}startChapter\(activeChapter, openingIdea\)/);
-    expect(page).toContain("每章目标字数");
+    expect(page).toContain("每节目标字数");
     expect(page).toContain("Enter 直接开写");
     expect(page).not.toContain("nextWords >= 3000");
-    expect(page).toContain("nextWords >= wordTarget");
+    expect(page).toContain("done.sectionRolled");
   });
 });
 

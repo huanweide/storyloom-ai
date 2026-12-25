@@ -46,7 +46,16 @@ export {
 /** 自动主线的固定 id：一本游戏本最多一条自动主线，玩家可另建 */
 export const AUTO_MAIN_ID = "sl_auto_main";
 
-export function ensureAutoMain(storylines: SagaStoryline[], round: number, defaultTitle = "修仙之路"): {
+/** 禁用敷衍线名门禁：故事线必须是「事件/矛盾/局」的短标题，不能是「XX那条路」「XX之路」或「暗涌」后缀 */
+export function isBannedLineTitle(raw: string): boolean {
+  const t = String(raw || "").trim();
+  if (!t || t.length < 2) return true;
+  if (/(?:那条路|这条路|一条路|眼前之路|之路|·\s*暗涌)$/.test(t)) return true;
+  if (/^(?:眼前|这条|那条|路人|未知|未命名|新线|故事线)$/.test(t)) return true;
+  return false;
+}
+
+export function ensureAutoMain(storylines: SagaStoryline[], round: number, defaultTitle = "主线"): {
   storylines: SagaStoryline[];
   created: boolean;
 } {
@@ -56,8 +65,8 @@ export function ensureAutoMain(storylines: SagaStoryline[], round: number, defau
     id: AUTO_MAIN_ID,
     type: "main",
     parentId: null,
-    title: defaultTitle.trim().slice(0, 40) || "修仙之路",
-    description: "从踏入此界开始，走过的因果与抉择自会生长成线（可随时改名）。",
+    title: defaultTitle.trim().slice(0, 40) || "主线",
+    description: "随已发生事件与玩家意图持续演进的核心线索（可随时改名或交由 AI 编排）。",
     arcStage: "seed",
     status: "active",
     order: -1,
@@ -72,7 +81,7 @@ export function ensureAutoMain(storylines: SagaStoryline[], round: number, defau
   return { storylines: [main, ...list], created: true };
 }
 
-/** 修改某条故事线的名称（用户可随时把「眼前这条路」等改成「神秘黑玉 / 大帝遗韵 / 修仙之路」） */
+/** 修改某条故事线的名称 */
 export function renameLine(
   storylines: SagaStoryline[],
   lineId: string,
@@ -124,15 +133,23 @@ export function updateLineMeta(
   return { storylines: next, changed };
 }
 
-/** 当前该往哪条线挂事件：活跃主线 > 任意主线 > 建自动主线 */
+/** 当前该往哪条线挂事件：优先已有活跃主线 > 任意已有主线 > 第一条已有活跃线 > 仅空表时建主线 */
 export function targetLine(storylines: SagaStoryline[], round: number): {
   storylines: SagaStoryline[];
   line: SagaStoryline;
 } {
-  const ensured = ensureAutoMain(storylines, round);
-  const mains = ensured.storylines.filter((s) => s.type === "main");
-  const line = mains.find((s) => s.status === "active") || mains[0] || ensured.storylines[0];
-  return { storylines: ensured.storylines, line };
+  const list = storylines || [];
+  if (list.length > 0) {
+    const mains = list.filter((s) => s.type === "main");
+    const line =
+      mains.find((s) => s.status === "active") ||
+      mains[0] ||
+      list.find((s) => s.status === "active") ||
+      list[0];
+    return { storylines: list, line };
+  }
+  const ensured = ensureAutoMain(list, round);
+  return { storylines: ensured.storylines, line: ensured.storylines[0] };
 }
 
 /** 时间轴下一位（浮点，便于插序；抄 StorylineEvent.position） */
@@ -143,9 +160,8 @@ export function nextPosition(events: SagaLineEvent[]): number {
 /**
  * 一条线的"锚词"（2026-11-29）：把标题切成能被人读出来的词。
  *
- * 中文没有空格，这里不引分词库——只用二字滑窗 + 停用词表，够用且可解释：
- * 玩家开一条「盐铁改制」，之后事件里出现「盐铁」就能自己挂上去。
- * 停用词必须挡掉「眼前/这条/自己」这类：否则一句话能把所有事件拽进同一条线。
+ * 中文没有空格，这里不引分词库——只用二字滑窗 + 停用词表，够用且可解释。
+ * 停用词必须挡掉虚词与泛称，否则一句话会把不相关事件拽进同一条线。
  */
 const ANCHOR_STOP = new Set([
   "眼前", "这条", "那条", "一条", "这条", "他们", "我们", "你们", "自己",
@@ -173,10 +189,9 @@ export function lineAnchors(title: string): string[] {
  * 这一件事该挂到哪条线（零模型）。
  *
  * 判据：命中某条线的锚词最多者胜，且至少 2 分（完整标题命中算 4 分，二字词 2 分）。
- * 一条都不沾 → 挂自动主线「眼前这条路」。
+ * 一条都不沾 → 挂自动主线。
  *
- * 为什么二字词也算满分：玩家开一条「盐铁改制」，事件里通常只出现「盐铁使」——
- * 要求完整标题命中，等于这条线永远吃不到事。锚词只取首/末二字，噪声已经掐在源头。
+ * 二字词也算分：标题里的核心名词在正文里常以简称出现。
  *
  * 为什么不派给 LLM：这是**归档**动作，每轮都发生；一次错挂比不挂更坏，
  * 而锚词命中这件事玩家看得懂、也能通过改标题纠正。
@@ -188,8 +203,9 @@ export function pickLineFor(
 ): { storylines: SagaStoryline[]; line: SagaStoryline } {
   const body = (text || "").trim();
   if (!body) return targetLine(storylines, round);
-  const ensured = ensureAutoMain(storylines, round);
-  const candidates = ensured.storylines.filter((s) => s.status === "active" && s.id !== AUTO_MAIN_ID);
+  const list = storylines || [];
+  if (list.length === 0) return targetLine(list, round);
+  const candidates = list.filter((s) => s.status === "active" && s.id !== AUTO_MAIN_ID && s.type !== "main");
   let best: SagaStoryline | null = null;
   let bestScore = 0;
   for (const line of candidates) {
@@ -203,8 +219,8 @@ export function pickLineFor(
       best = line;
     }
   }
-  if (best && bestScore >= 2) return { storylines: ensured.storylines, line: best };
-  return targetLine(ensured.storylines, round);
+  if (best && bestScore >= 2) return { storylines: list, line: best };
+  return targetLine(list, round);
 }
 
 /**
@@ -491,24 +507,27 @@ export function mergeLineDetail(
  */
 export function noteNpcChapter(
   storylines: SagaStoryline[],
-  input: { name: string; title: string; text: string; round: number; isCore?: boolean },
+  input: { name: string; title: string; text: string; round: number; isCore?: boolean; allowCreate?: boolean },
   round: number,
 ): { storylines: SagaStoryline[]; added: boolean } {
   const name = (input.name || "").trim().slice(0, 20);
   const text = (input.text || "").trim();
   if (!name || !text) return { storylines, added: false };
-  const ensured = ensureAutoMain(storylines, round).storylines;
   const id = `sl_npc_${name}`;
-  // 同人归一：若已有同名明线/暗线（如「墨渊」），直接并入该线，不再裂出「墨渊那条路」
-  const existing = ensured.find(
-    (s) => s.id === id || s.title === name || s.title === `${name}那条路`,
+  // 同人归一：只往已有明确关联这条人的线里补节点，不再随手造「XX那条路 / XX · 暗涌」
+  const existing = (storylines || []).find(
+    (s) =>
+      s.id === id ||
+      s.title === name ||
+      s.title === `${name}那条路` ||
+      (s.visibility === "hidden" && Array.isArray(s.cast) && s.cast.includes(name)),
   );
   const title = (input.title || "").trim().slice(0, 60) || `第${round}轮`;
 
   if (existing) {
     // 同一章重复写回不叠事件
     if (existing.events.some((e) => e.round === round && e.title === title)) {
-      return { storylines: ensured, added: false };
+      return { storylines, added: false };
     }
     const ev: SagaLineEvent = {
       id: `ev_npc_${round}_${existing.events.length}`,
@@ -522,24 +541,26 @@ export function noteNpcChapter(
       sourceRefs: [{ type: "npc", ref: name }],
     };
     return {
-      storylines: ensured.map((s) =>
+      storylines: (storylines || []).map((s) =>
         s.id === existing.id ? { ...s, events: [...s.events, ev], updatedRound: round } : s,
       ),
       added: true,
     };
   }
 
-  // 准入闸门：显式标记为非核心/路人时，绝不再自动新建「XX那条路」暗线！
-  if (input.isCore === false) {
-    return { storylines: ensured, added: false };
+  // 默认不再自动新建暗线（避免硬编码城镇 NPC 或路人污染故事线工作台）；
+  // 只有显式允许且为 core 角色时才允许建线，且标题不带「那条路 / 暗涌」尾缀。
+  if (input.isCore === false || !input.allowCreate) {
+    return { storylines, added: false };
   }
 
+  const ensured = ensureAutoMain(storylines, round).storylines;
   const line: SagaStoryline = {
     id,
     type: "side",
     parentId: AUTO_MAIN_ID,
-    title: `${name} · 暗涌`,
-    description: "核心角色自己在推进的暗线——主角未必知情（可随时改名）。",
+    title: `${name}的变局`.slice(0, 16),
+    description: "核心角色在幕后推进的事件线（主角未必知情，可随时改名或交由 AI 编排）。",
     hook: title,
     arcStage: "seed",
     status: "active",

@@ -21,11 +21,31 @@ import { bailianImageEdit } from "@/core/llm/bailian-cli";
 import { IMAGE_DEFAULTS, generateImageWithReference, sniffMime } from "@/core/llm/image-client";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { normalizePromptOverrides, promptOverrideHash } from "@/core/game/prompt-studio";
+import { stateWriter } from "@/core/game/state-write";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 type AnyRec = Record<string, any>;
+
+/** 把最新穿搭立绘自动写回角色卡（保留原始 avatarVersion，供角色卡「头像/全身」实时联动） */
+async function persistLatestOutfitShot(sagaId: string, name: string, shot: { url: string; key: string; look: string }) {
+  try {
+    await stateWriter.updateSheets(sagaId, (ctx) => {
+      const cur = ctx.sheets[name] as AnyRec | undefined;
+      if (!cur) return {};
+      return {
+        sheets: {
+          ...ctx.sheets,
+          [name]: {
+            ...cur,
+            latestOutfitShot: { url: shot.url, key: shot.key, look: shot.look.slice(0, 260), at: Date.now() },
+          },
+        },
+      };
+    });
+  } catch { /* 写回失败不影响出图返回 */ }
+}
 
 function outfitsDir(sagaId: string): string {
   return path.join(process.cwd(), "data", "outfits", sagaId);
@@ -136,6 +156,7 @@ export async function POST(req: Request) {
     for (const ext of ["png", "webp", "jpeg"]) {
       try {
         await readFile(path.join(dir, `${key}.${ext}`));
+        await persistLatestOutfitShot(sagaId, name, { url, key, look });
         return NextResponse.json({ ok: true, look, level, style, key, url, cached: true, model: OUTFIT_EDIT_MODEL });
       } catch { /* 没画过 */ }
     }
@@ -169,6 +190,7 @@ export async function POST(req: Request) {
           const ext = bytes[0] === 0x89 && bytes[1] === 0x50 ? "png" : bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpeg" : bytes.subarray(8, 12).toString("ascii") === "WEBP" ? "webp" : "png";
           const target = path.join(dir, `${key}.${ext}`);
           if (path.resolve(viaBailian.file) !== path.resolve(target)) await rename(viaBailian.file, target).catch(() => { /* 已是目标名 */ });
+          await persistLatestOutfitShot(sagaId, name, { url, key, look });
           return NextResponse.json({ ok: true, look, level, style, key, url, cached: false, model: process.env.BAILIAN_IMAGE_MODEL || "wan2.7-image", provider: "bailian", pose: poseName, poseRef: true });
         }
         poseNote = viaBailian.error || "多图通路没出图";
@@ -196,6 +218,7 @@ export async function POST(req: Request) {
     const mime = result.mime || sniffMime(undefined, result.bytes);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, `${key}.${mime}`), result.bytes);
+    await persistLatestOutfitShot(sagaId, name, { url, key, look });
     return NextResponse.json({ ok: true, look, level, style, key, url, cached: false, model: OUTFIT_EDIT_MODEL });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "画像失败" }, { status: 500 });

@@ -11,12 +11,66 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnimationAction, AnimationMixer, Object3D, PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer } from "three";
 import { PINK_LAYER_OPTIONS, pinkLayersFromAttire, type DollAttireLike, type HosieryStyle, type PinkShowcaseLayers } from "@/core/game/pink-layers";
+import { lingeriePlanKey, type DollLingeriePlan } from "@/core/game/doll-lingerie";
+import {
+  FOOT_POSE_ANGLES,
+  FOOT_POSE_OPTIONS,
+  M_SPREAD_HIP_DROP,
+  M_SPREAD_ROTATIONS,
+  easeStep,
+  type DollFootPose,
+} from "@/core/game/doll-foot-pose";
+import { FOOT_SHAPES, FREE_POSES, FREE_POSE_OPTIONS, DOLL_TWEAK_AXES, DOLL_TWEAK_DEFAULT, tweakRotations, type DollTweak, type FreePoseId } from "@/core/game/doll-poses";
 import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
 import { applyAnimeLook } from "./doll-anime-look";
 import { createExpressionDriver, type DollMood } from "./doll-expressions";
+import { isDollSfxEnabled, setDollSfxEnabled, playSlap, playVoice, playStrikeSfx, type VoiceMood } from "@/core/game/doll-sfx";
 export type { DollAttireLike, PinkShowcaseLayers } from "@/core/game/pink-layers";
 
 export type DollAnim = "Idle_Loop" | "Walk_Loop" | "Idle_Talking_Loop" | "Dance_Loop" | "Sitting_Idle_Loop";
+
+/** v3.106.0：头部染发色板（"" = 原色；写 localStorage 记住，按发丝贴图明度重染） */
+export const HAIR_TINT_OPTIONS: Array<{ id: string; label: string; hex: string }> = [
+  { id: "base", label: "原色", hex: "" },
+  { id: "ink", label: "墨黑", hex: "#26242b" },
+  { id: "chestnut", label: "栗棕", hex: "#7b4a33" },
+  { id: "crimson", label: "绯红", hex: "#b23a48" },
+  { id: "sakura", label: "樱粉", hex: "#e8a0b4" },
+  { id: "silver", label: "银白", hex: "#d9dde3" },
+  { id: "moon", label: "月金", hex: "#d9b56b" },
+  { id: "wisteria", label: "紫藤", hex: "#8a6cc0" },
+  { id: "mist", label: "雾蓝", hex: "#5f7fa8" },
+];
+const HAIR_TINT_KEY = "doll.hairTint";
+const readHairTintPref = (): string => {
+  try {
+    const v = localStorage.getItem(HAIR_TINT_KEY);
+    return v && /^#[0-9a-fA-F]{6}$/.test(v) ? v : "";
+  } catch {
+    return "";
+  }
+};
+const writeHairTintPref = (hex: string) => {
+  try {
+    if (hex) localStorage.setItem(HAIR_TINT_KEY, hex);
+    else localStorage.removeItem(HAIR_TINT_KEY);
+  } catch {
+    /* 忽略隐私模式 */
+  }
+};
+
+/** v3.107.0：手动落手可自定义的拍打部位（auto = 点哪打哪；其余 = 锁定骨面落点） */
+export type StrikeSpot = "buttL" | "buttR" | "butt" | "back" | "thighL" | "thighR";
+export type StrikeSpotChoice = StrikeSpot | "auto";
+export const STRIKE_SPOT_OPTIONS: ReadonlyArray<{ id: StrikeSpotChoice; label: string; hint: string }> = [
+  { id: "auto", label: "自由", hint: "点哪打哪：射线打到身上哪个部位就落在哪" },
+  { id: "buttL", label: "左臀", hint: "锁定左臀瓣：点画布任意处都打在左臀（不用瞄准）" },
+  { id: "buttR", label: "右臀", hint: "锁定右臀瓣：点画布任意处都打在右臀" },
+  { id: "butt", label: "臀中", hint: "锁定臀心（臀缝上方）" },
+  { id: "back", label: "背", hint: "锁定后背（肩胛一带）" },
+  { id: "thighL", label: "左腿", hint: "锁定左大腿后侧" },
+  { id: "thighR", label: "右腿", hint: "锁定右大腿后侧" },
+];
 
 const ANIM_OPTIONS: Array<{ id: DollAnim; label: string; hint: string }> = [
   { id: "Idle_Loop", label: "摆动", hint: "原地待机，重心轻轻摆动" },
@@ -37,6 +91,27 @@ const ACCESSORY = new Set(["outfit.hood", "outfit.pauldrons", "outfit.bracers", 
 function animForPose(pose?: string): DollAnim {
   return pose === "sit" ? "Sitting_Idle_Loop" : "Idle_Loop";
 }
+
+const FOOT_POSE_PREF_KEY = "storyloom_foot_pose";
+function readFootPosePref(): DollFootPose {
+  if (typeof window === "undefined") return "flat";
+  try {
+    const v = window.localStorage.getItem(FOOT_POSE_PREF_KEY);
+    if (v === "flat" || v === "relaxed" || v === "pointed") return v;
+  } catch {
+    /* ignore */
+  }
+  return "flat";
+}
+function writeFootPosePref(v: DollFootPose) {
+  try {
+    window.localStorage.setItem(FOOT_POSE_PREF_KEY, v);
+  } catch {
+    /* ignore */
+  }
+}
+
+const HOSIERY_TEX_VER = "?v=peach_g2_feetproto";
 
 function findNode(root: Object3D, name: string): Object3D | undefined {
   // GLTFLoader 会把节点名里的 . 和空格 sanitize 掉（doll.body → dollbody），这里统一去掉分隔符比对
@@ -65,6 +140,11 @@ export function Doll3D({
   hideControls = false,
   reactionPulse = "none",
   pulseKey = 0,
+  footPose,
+  onImpact,
+  freePose,
+  footShape,
+  tweak,
 }: {
   gender: "female" | "male";
   pose?: string;
@@ -85,9 +165,19 @@ export function Doll3D({
   arousal?: number;
   /** 暗牢模式下隐藏日常「起舞/走走」控制条，保留纯净画面 */
   hideControls?: boolean;
-  /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤） */
-  reactionPulse?: "none" | "climax" | "hit" | "shiver";
+  /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤 / spank 掌责 / whip 鞭打） */
+  reactionPulse?: "none" | "climax" | "hit" | "shiver" | "spank" | "whip";
   pulseKey?: number;
+  /** 打屁股/鞭打落痕回调（供衣柜把掌印/鞭痕写回人物卡） */
+  onImpact?: (tool: "hand" | "whip", info?: { spot: string; count: number }) => void;
+  /** v3.103.0：自由姿态库（高收益曲线姿态 / 男偶惩罚态） */
+  freePose?: FreePoseId;
+  /** v3.103.0：足部形态键（叠加在任意姿态上） */
+  footShape?: keyof typeof FOOT_SHAPES;
+  /** v3.103.0：女偶足部三档姿态（默认 flat 零回归；不传时读本地偏好并允许控制条切换） */
+  footPose?: DollFootPose;
+  /** v3.105.0：姿态微调（7 轴 -1..1；不传时用控制条里的本地滑杆） */
+  tweak?: Partial<DollTweak>;
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
@@ -99,9 +189,70 @@ export function Doll3D({
   const [nudeReady, setNudeReady] = useState(false);
   // 知识库占位腿袜快捷预览覆盖（null = 跟随 attire.worn.hosiery 自动识别）
   const [hosieryOverride, setHosieryOverride] = useState<HosieryStyle | null>(null);
+  // v3.103.0：玉足三档姿态 + M 字开腿预览（仅女偶，默认 flat / 关，零回归）
+  const [localFootPose, setLocalFootPose] = useState<DollFootPose>(() => readFootPosePref());
+  const [mSpread, setMSpread] = useState(false);
+  const activeFootPose: DollFootPose = footPose ?? localFootPose;
+  const footPoseRef = useRef<DollFootPose>(activeFootPose);
+  footPoseRef.current = activeFootPose;
+  const mSpreadRef = useRef(false);
+  mSpreadRef.current = mSpread;
+  const [localFreePose, setLocalFreePose] = useState<FreePoseId>("none");
+  const [localFootShape, setLocalFootShape] = useState<keyof typeof FOOT_SHAPES | "">("");
+  const activeFreePose: FreePoseId = freePose ?? localFreePose;
+  const activeFootShape = footShape ?? localFootShape;
+  const freePoseRef = useRef<FreePoseId>(activeFreePose);
+  freePoseRef.current = activeFreePose;
+  const footShapeRef = useRef<keyof typeof FOOT_SHAPES | "">(activeFootShape);
+  footShapeRef.current = activeFootShape;
+  // v3.105.0：姿态微调（7 轴滑杆） + 手动责罚（手/鞭点选落手） + 痕记计数
+  const [localTweak, setLocalTweak] = useState<DollTweak>({ ...DOLL_TWEAK_DEFAULT });
+  const activeTweak: DollTweak = tweak ? { ...DOLL_TWEAK_DEFAULT, ...tweak } : localTweak;
+  const tweakRef = useRef<DollTweak>(activeTweak);
+  tweakRef.current = activeTweak;
+  const [strikeTool, setStrikeTool] = useState<"hand" | "whip" | null>(null);
+  const strikeToolRef = useRef<"hand" | "whip" | null>(null);
+  strikeToolRef.current = strikeTool;
+  // v3.107.0：落点部位（auto=点哪打哪；其余=锁定骨架上的固定落点）
+  const [strikeSpot, setStrikeSpot] = useState<StrikeSpotChoice>("auto");
+  const strikeSpotRef = useRef<StrikeSpotChoice>("auto");
+  strikeSpotRef.current = strikeSpot;
+  const [strikeCount, setStrikeCount] = useState(0);
+  // v3.107.0：音效开关（Web Audio 合成拍击 + 男女声短音效；偏好写 localStorage）
+  const [sfxOn, setSfxOn] = useState(true);
+  useEffect(() => { setSfxOn(isDollSfxEnabled()); }, []);
+  const toggleSfx = () => {
+    const next = !sfxOn;
+    setSfxOn(next);
+    setDollSfxEnabled(next);
+    if (next) playVoice("female", "soft");
+  };
+  const onImpactRef = useRef(onImpact);
+  onImpactRef.current = onImpact;
+  const attireRef = useRef(attire);
+  attireRef.current = attire;
+  // v3.103.0：衣柜效果演示（掌责/鞭打/高潮/惊颤），本地实时触发 3D 动画
+  const [demoSeq, setDemoSeq] = useState(0);
+  const [demoKind, setDemoKind] = useState<"none" | "spank" | "whip" | "climax" | "shiver">("none");
+  const fireDemo = (k: "spank" | "whip" | "climax" | "shiver") => {
+    setDemoKind(k);
+    setDemoSeq((n) => n + 1);
+    if (k === "spank" || k === "whip") onImpact?.(k === "spank" ? "hand" : "whip", { spot: "butt", count: 0 });
+    // v3.107.0：演示也带音效（拍击声 + 女声反应）
+    if (k === "spank") playStrikeSfx("hand", "female", "gasp", 1.25);
+    else if (k === "whip") playStrikeSfx("whip", "female", "gasp", 1.4);
+    else if (k === "climax") playVoice("female", "climax");
+    else if (k === "shiver") playVoice("female", "soft");
+  };
+  // v3.106.0：头部染发
+  const [localHairTint, setLocalHairTint] = useState<string>(() => readHairTintPref());
+  const hairTintRef = useRef<string>(localHairTint);
+  hairTintRef.current = localHairTint;
   const layers = pinkLayersFromAttire(attire);
   const effectiveHosiery: HosieryStyle = hosieryOverride ?? layers.hosieryStyle;
-  const layersKey = `${+layers.puffer}${+layers.cardigan}${+layers.skirt}${+layers.shoes}${+layers.hosiery}${effectiveHosiery}${+layers.accessory}`;
+  const layerStates = layers.layerStates;
+  const lingerieSig = lingeriePlanKey(layers.lingerie);
+  const layersKey = `${+layers.puffer}${+layers.cardigan}${+layers.skirt}${+layers.shoes}${+layers.hosiery}${effectiveHosiery}${+layers.accessory}${layers.heldWeapon}|${layerStates.puffer}${layerStates.cardigan}${layerStates.skirt}${layerStates.shoes}${layerStates.hosiery}${layerStates.accessory}|${+layers.topOn}${+layers.bottomOn}${layers.topState}${layers.bottomState}|${lingerieSig}|${layers.tints.puffer || ""},${layers.tints.cardigan || ""},${layers.tints.skirt || ""}`;
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const effectiveHosieryRef = useRef<HosieryStyle>(effectiveHosiery);
@@ -118,12 +269,32 @@ export function Doll3D({
   fearRef.current = fearLevel;
   const arousalRef = useRef<number>(arousal);
   arousalRef.current = arousal;
-  const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver"; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
+  const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver" | "spank" | "whip"; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
+  const impactKeyRef = useRef(-1);
   useEffect(() => {
     if (reactionPulse && reactionPulse !== "none" && pulseKey !== pulseRef.current.key) {
       pulseRef.current = { kind: reactionPulse, startAt: -1, key: pulseKey };
+      if (reactionPulse === "spank" || reactionPulse === "whip") impactKeyRef.current = pulseKey;
+      // v3.107.0：剧情驱动的受击/高潮也带音效（女偶用女声、男偶用男声）
+      if (gender === "female") {
+        if (reactionPulse === "spank") playStrikeSfx("hand", "female", "gasp");
+        else if (reactionPulse === "whip") playStrikeSfx("whip", "female", "gasp", 1.25);
+        else if (reactionPulse === "climax") playVoice("female", "climax");
+        else if (reactionPulse === "hit" || reactionPulse === "shiver") playVoice("female", "soft");
+      } else {
+        if (reactionPulse === "spank") playStrikeSfx("hand", "male", "soft");
+        else if (reactionPulse === "whip") playStrikeSfx("whip", "male", "gasp");
+        else if (reactionPulse === "climax") playVoice("male", "climax");
+        else if (reactionPulse === "hit" || reactionPulse === "shiver") playVoice("male", "soft");
+      }
     }
-  }, [reactionPulse, pulseKey]);
+  }, [reactionPulse, pulseKey, gender]);
+  useEffect(() => {
+    if (demoKind !== "none" && demoSeq > 0) {
+      pulseRef.current = { kind: demoKind, startAt: -1, key: 100000 + demoSeq };
+      if (demoKind === "spank" || demoKind === "whip") impactKeyRef.current = 100000 + demoSeq;
+    }
+  }, [demoKind, demoSeq]);
   const stageRef = useRef<"ward" | "dungeon">(stage);
   stageRef.current = stage;
 
@@ -134,6 +305,8 @@ export function Doll3D({
     setYaw: (yaw: number) => void;
     zoomFoot: () => void;
     resetView: () => void;
+    clearStrikes: () => void;
+    syncScars: (marks: Array<{ label?: string; at?: number }>) => void;
   } | null>(null);
   const animRef = useRef<DollAnim>(anim);
   const wearRef = useRef<WearState>(wear);
@@ -223,14 +396,15 @@ export function Doll3D({
           const keyLight = new THREE.DirectionalLight(0xffe8cc, 2.55);
           keyLight.position.set(-2.2, 3.4, 3.2);
           keyLight.castShadow = true;
-          keyLight.shadow.mapSize.set(1024, 1024);
+          keyLight.shadow.mapSize.set(2048, 2048);
           keyLight.shadow.camera.near = 0.5;
           keyLight.shadow.camera.far = 10;
           keyLight.shadow.camera.left = -1.3;
           keyLight.shadow.camera.right = 1.3;
           keyLight.shadow.camera.top = 2.2;
           keyLight.shadow.camera.bottom = -0.2;
-          keyLight.shadow.bias = -0.0006;
+          keyLight.shadow.bias = -0.0002;
+          keyLight.shadow.normalBias = 0.025;
           scene.add(keyLight);
           const fillLight = new THREE.DirectionalLight(0xd8e4ff, 0.95);
           fillLight.position.set(2.5, 2, 2);
@@ -302,10 +476,10 @@ export function Doll3D({
           femVer = loaded.ver;
           if (femVer === "v3") {
             [stkBodyTex, stkFeetTex, sckBodyTex, sckFeetTex] = await Promise.all([
-              textureLoader.loadAsync("/dolls/doll-female-stockings-v3.png").then(prepTex).catch(() => null),
-              textureLoader.loadAsync("/dolls/doll-female-feet-stockings-v3.png").then(prepTex).catch(() => null),
-              textureLoader.loadAsync("/dolls/doll-female-socks-v3.png").then(prepTex).catch(() => null),
-              textureLoader.loadAsync("/dolls/doll-female-feet-socks-v3.png").then(prepTex).catch(() => null),
+              textureLoader.loadAsync(`/dolls/doll-female-stockings-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
+              textureLoader.loadAsync(`/dolls/doll-female-feet-stockings-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
+              textureLoader.loadAsync(`/dolls/doll-female-socks-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
+              textureLoader.loadAsync(`/dolls/doll-female-feet-socks-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
             ]);
           }
         } else {
@@ -335,7 +509,10 @@ export function Doll3D({
               const n = String((o as any).name || mm.name || "").toLowerCase();
               if (n.includes("skin") || n.includes("body") || n.includes("face")) skinMaterials.push(mm);
             }
-            mesh.receiveShadow = true;
+            // 玉足/身体皮肤/后庭浮雕关闭易造成体素等高条纹与脚踝黑线的自阴影 receiveShadow，
+            // 保留 castShadow=true（地面瓷盘投影）与光照层次，彻底消除摩尔纹。
+            const isSmoothSkinMesh = /JadeFeet|FootFill|AnusRosette|Body/i.test(String(o.name || ""));
+            mesh.receiveShadow = !isSmoothSkinMesh;
             mesh.frustumCulled = false;
           }
         });
@@ -516,6 +693,1041 @@ export function Doll3D({
           placeOn(waistG, hipsNode, 0, 0.09, 0);
         }
 
+        // v3.103.0 → v3.105.0：穿衣 / 脱衣过渡动画
+        //   · 用时间缓动（smoothstep，0.45s）替代帧率相关的指数逼近，真正看得出「穿上去 / 脱下来」；
+        //   · 衣层是蒙皮网格（SkinnedMesh），改节点位移无效，故在顶点着色器 project_vertex 后加世界向下的位移：
+        //       穿衣 = 从肩上方（uDollSlide 负值）垂落归位；脱衣 = 整件向下滑脱（uDollSlide 0.26）+ 淡出；
+        //   · v3.104.0 → v3.104.1 半脱视觉：不整层变透（会像透明人）——worn 原样；loose 领口回落一截 + 下滑 ~1cm；
+        //       half 在绑定姿态坐标里裁掉褪下去的那一截（外披/上衣上部、下裳斜撩一侧）+ 轻微下滑，其余衣料始终不透明；
+        //   · v3.105.0 染色：按衣物名里的颜色词（玄青 / 绯红 / 月白…）给衣层材质乘色，换一件就看得出换了颜色。
+        const fadeLayers = new Map<Object3D, {
+          cur: number; from: number; target: number; tCur: number; tDur: number; on: boolean; state: string;
+          slideCur: number; slideFrom: number; slideTarget: number; slideT: number; slideDur: number;
+          slideU: { value: number };
+          cutCur: Vector3; cutFrom: Vector3; cutTarget: Vector3; cutT: number; cutDur: number;
+          cutU: { value: Vector3 };
+          mats: Array<{ mat: any; baseOpacity: number; baseColor: any | null }>;
+        }>();
+        // v3.104.1：半脱不再「整层半透」（那会把整个人变成透明人），改为「不透明裁剪 + 轻微下坠」：
+        // 顶点着色器取绑定姿态坐标 vDollRest = position（蒙皮前、不随姿势漂移），片段着色器按裁剪面
+        // a*x + b*y + c > 0 丢弃已褪下去的那一截；其余衣料保持 100% 不透明，裁剪面 0.45s 平滑扫过（像滑落）。
+        const LAYER_OPACITY: Record<string, number> = { worn: 1, loose: 1, half: 1, off: 0 };
+        const LAYER_SLIDE: Record<string, number> = { worn: 0, loose: 0.012, half: 0.02, off: 0.26 };
+        /** 裁剪面 [a, b, c]（绑定姿态模型坐标，米，y 向上）；a*x + b*y + c > 0 的顶点丢弃 */
+        // v3.106.0：色气半脱 —— 不透明衣料「挂着没穿好」：
+        //   Cardigan 半褪 = 上衣滑到胸下（抹胸式）+ 单肩斜滑：左侧裁到 y≈1.11（露乳尖）、右侧留到上胸 → 露胸露点；
+        //   Puffer 半褪 = 外披褪到腰际挂臂弯（只留腰间一圈 + 袖口垂在臂弯）；
+        //   Skirt 半褪 = 裙摆从前面撩到髋上/腰下（x=0 处只剩腰头），露腿根与内裤前片。
+        //   loose 只是领口/腰头松一截，仍遮着。
+        const LAYER_CUT: Record<string, Record<string, [number, number, number] | undefined>> = {
+          Puffer: { loose: [0, 1, -1.34], half: [-0.18, 1, -1.09] },
+          Cardigan: { loose: [0, 1, -1.312], half: [0.62, 1, -1.155] },
+          Skirt: { half: [0.62, -1, 0.925] },
+        };
+        /** 各层「未裁剪」的平面（阈值高于网格顶或低于网格底，等于不裁） */
+        const LAYER_NO_CUT: Record<string, [number, number, number]> = {
+          Puffer: [-0.18, 1, -1.44],
+          Cardigan: [0.62, 1, -1.42],
+          Skirt: [0.62, -1, 0.72],
+        };
+        const NO_CUT_PLANE: [number, number, number] = [0, 1, -10];
+        const registerFade = (name: string) => {
+          const node = findNode(root, name);
+          if (!node) return;
+          const mats: Array<{ mat: any; baseOpacity: number; baseColor: any | null }> = [];
+          const slideU = { value: 0 };
+          const cutU = { value: new THREE.Vector3(0, 1, -10) };
+          node.traverse((o) => {
+            const m = o as Object3D & { isMesh?: boolean; material?: any | any[] };
+            if (!m.isMesh || !m.material) return;
+            const list = Array.isArray(m.material) ? m.material : [m.material];
+            const cloned = list.map((orig) => {
+              const c = orig.clone();
+              c.onBeforeCompile = (shader: any) => {
+                shader.uniforms.uDollSlide = slideU;
+                shader.uniforms.uDollCut = cutU;
+                shader.vertexShader = `uniform float uDollSlide;\nvarying vec3 vDollRest;\n${shader.vertexShader}`
+                  .replace(
+                    "#include <begin_vertex>",
+                    "#include <begin_vertex>\n  vDollRest = position;",
+                  )
+                  .replace(
+                    "#include <project_vertex>",
+                    "#include <project_vertex>\n  mvPosition.xyz += (viewMatrix * vec4(0.0, -uDollSlide, 0.0, 0.0)).xyz;\n  gl_Position = projectionMatrix * mvPosition;",
+                  );
+                shader.fragmentShader = `varying vec3 vDollRest;\nuniform vec3 uDollCut;\n${shader.fragmentShader}`.replace(
+                  "void main() {",
+                  "void main() {\n  if (vDollRest.x * uDollCut.x + vDollRest.y * uDollCut.y + uDollCut.z > 0.0) discard;",
+                );
+              };
+              c.customProgramCacheKey = () => "doll-layer-cut-v3";
+              mats.push({ mat: c, baseOpacity: typeof c.opacity === "number" ? c.opacity : 1, baseColor: c.color ? c.color.clone() : null });
+              return c;
+            });
+            m.material = Array.isArray(m.material) ? cloned : cloned[0];
+          });
+          if (mats.length) {
+            const noCut = LAYER_NO_CUT[name] ?? NO_CUT_PLANE;
+            fadeLayers.set(node, {
+              cur: 1, from: 1, target: 1, tCur: 1, tDur: 0.45, on: true, state: "worn",
+              slideCur: 0, slideFrom: 0, slideTarget: 0, slideT: 1, slideDur: 0.55, slideU,
+              cutCur: new THREE.Vector3(noCut[0], noCut[1], noCut[2]),
+              cutFrom: new THREE.Vector3(noCut[0], noCut[1], noCut[2]),
+              cutTarget: new THREE.Vector3(noCut[0], noCut[1], noCut[2]),
+              cutT: 1, cutDur: 0.45, cutU, mats,
+            });
+            cutU.value.set(noCut[0], noCut[1], noCut[2]);
+          }
+        };
+        for (const nm of ["Puffer", "Cardigan", "Skirt", "Choker", "ClawClip"]) registerFade(nm);
+
+        // ═══ v3.106.0：情趣内衣 3D ═══
+        // 参考款：墨黑渔网连体（挂脖 + 胸腰渔网 + 高开叉）+ 蕾丝胸罩（细肩带蝴蝶结）+ 蕾丝宽腰丁字裤。
+        // 全部以绑定姿态世界坐标建模（胸 y≈1.07~1.25 / 髋 y≈0.80~0.93），锚到 UpperChest / Hips 骨随骨架动；
+        // 显隐由 pink-layers.lingerie 计划决定：外层上衣/下裳穿好遮住时整组不画（防穿模），
+        // 外层半褪/脱掉或未穿才露出；自身 half 时罩杯/前片隐去，只留胸下细带或侧带后绳（露点/露私处）。
+        const lingerieRoot = new THREE.Group();
+        lingerieRoot.name = "pink.lingerie";
+        root.add(lingerieRoot);
+        const lingerieBraSets: Record<string, any> = {};
+        const lingeriePantySets: Record<string, any> = {};
+        const makeLingerieSet = (): any => {
+          const g = new THREE.Group();
+          g.visible = false;
+          const solid = new THREE.MeshStandardMaterial({ color: 0x1f1e24, roughness: 0.72, metalness: 0.04, side: THREE.DoubleSide });
+          const sheer = new THREE.MeshStandardMaterial({ color: 0x1f1e24, roughness: 0.82, metalness: 0.02, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+          const trim = new THREE.MeshStandardMaterial({ color: 0x1f1e24, roughness: 0.58, metalness: 0.1, side: THREE.DoubleSide });
+          const accent = new THREE.MeshStandardMaterial({ color: 0xd8c19a, roughness: 0.28, metalness: 0.82 });
+          g.userData.mats = { solid, sheer, trim, accent };
+          g.userData.netMats = [] as any[];
+          return g;
+        };
+        const lPart = (m: any, part: string, side?: "L" | "R") => {
+          m.userData.part = part;
+          if (side) m.userData.lside = side;
+          return m;
+        };
+        const lMesh = (g: any, geo: any, mat: any, pos: [number, number, number], part: string, side?: "L" | "R") => {
+          const m = new THREE.Mesh(geo, mat);
+          m.position.set(pos[0], pos[1], pos[2]);
+          lPart(m, part, side);
+          g.add(m);
+          return m;
+        };
+        const lTube = (g: any, a: [number, number, number], b: [number, number, number], r: number, mat: any, part: string, side?: "L" | "R") => {
+          const va = new THREE.Vector3(a[0], a[1], a[2]);
+          const vb = new THREE.Vector3(b[0], b[1], b[2]);
+          const d = new THREE.Vector3().subVectors(vb, va);
+          const len = Math.max(0.001, d.length());
+          const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 6, 1), mat);
+          m.position.copy(va).addScaledVector(d, 0.5);
+          m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+          lPart(m, part, side);
+          g.add(m);
+          return m;
+        };
+        /** 按三角面直接建贴体布片（法线自动） */
+        const lSurf = (g: any, tris: Array<[number[], number[], number[]]>, mat: any, part: string) => {
+          const verts: number[] = [];
+          for (const t of tris) for (const p of t) verts.push(p[0], p[1], p[2]);
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+          geo.computeVertexNormals();
+          const m = new THREE.Mesh(geo, mat);
+          lPart(m, part);
+          g.add(m);
+          return m;
+        };
+        /** 世界坐标建模的组锚到骨骼：静止姿态贴合，骨骼转动时绕该骨原点一起转 */
+        const anchorLingerie = (g: any, boneName: string) => {
+          root.updateMatrixWorld(true);
+          const bone = findNode(root, boneName);
+          if (!bone) {
+            lingerieRoot.add(g);
+            return;
+          }
+          const wp = new THREE.Vector3();
+          const wq = new THREE.Quaternion();
+          bone.getWorldPosition(wp);
+          bone.getWorldQuaternion(wq);
+          const rq = new THREE.Quaternion();
+          root.getWorldQuaternion(rq).invert();
+          root.worldToLocal(wp);
+          g.quaternion.copy(rq.multiply(wq)).invert();
+          g.position.copy(wp).negate().applyQuaternion(g.quaternion);
+          bone.add(g);
+        };
+        // 渔网贴图：透明底 + 白色菱形网格线（材质 color 染色后呈墨黑/绯红渔网）
+        const netTex = (() => {
+          try {
+            if (typeof document === "undefined") return null;
+            const c = document.createElement("canvas");
+            c.width = 128;
+            c.height = 128;
+            const ctx = c.getContext("2d");
+            if (!ctx) return null;
+            ctx.clearRect(0, 0, 128, 128);
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 9;
+            ctx.beginPath();
+            for (let i = -128; i <= 256; i += 32) {
+              ctx.moveTo(i, 0);
+              ctx.lineTo(i + 128, 128);
+              ctx.moveTo(i, 128);
+              ctx.lineTo(i + 128, 0);
+            }
+            ctx.stroke();
+            const t = new THREE.CanvasTexture(c);
+            t.wrapS = THREE.RepeatWrapping;
+            t.wrapT = THREE.RepeatWrapping;
+            t.repeat.set(5, 6);
+            t.anisotropy = 4;
+            t.needsUpdate = true;
+            return t;
+          } catch {
+            return null;
+          }
+        })();
+
+        // ── 胸罩 1：抹胸胸罩（band）──
+        {
+          const g = makeLingerieSet();
+          const { solid, trim, accent } = g.userData.mats;
+          const tube = lMesh(g, new THREE.CylinderGeometry(0.108, 0.096, 0.145, 28, 1, true), solid, [0, 1.155, 0.044], "cup");
+          tube.scale.set(1.02, 1, 1.12);
+          const topTrim = lMesh(g, new THREE.TorusGeometry(0.105, 0.0045, 6, 32), trim, [0, 1.226, 0.044], "trim");
+          topTrim.rotation.x = Math.PI / 2;
+          topTrim.scale.set(1.02, 1.12, 1);
+          for (const sx of [-1, 1]) {
+            const side = sx < 0 ? "L" : "R";
+            lTube(g, [sx * 0.052, 1.222, 0.122], [sx * 0.056, 1.298, -0.012], 0.0036, trim, "strap", side);
+            const bow = lMesh(g, new THREE.SphereGeometry(0.01, 8, 6), accent, [sx * 0.055, 1.276, 0.014], "trim", side);
+            bow.scale.set(1.7, 0.75, 0.45);
+          }
+          const fallen = lMesh(g, new THREE.TorusGeometry(0.092, 0.007, 6, 32), trim, [0, 1.086, 0.04], "fallen");
+          fallen.rotation.x = Math.PI / 2;
+          fallen.scale.set(1.0, 1.1, 1);
+          lingerieBraSets.band = g;
+          anchorLingerie(g, "J_Bip_C_UpperChest");
+        }
+        // ── 胸罩 2：蕾丝胸罩（lace：双罩杯 + 细肩带 + 蝴蝶结，参考图二）──
+        {
+          const g = makeLingerieSet();
+          const { solid, trim, accent } = g.userData.mats;
+          for (const sx of [-1, 1]) {
+            const side = sx < 0 ? "L" : "R";
+            const cup = lMesh(g, new THREE.SphereGeometry(0.058, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), solid, [sx * 0.05, 1.168, 0.12], "cup", side);
+            cup.rotation.x = Math.PI / 2;
+            cup.scale.set(1.02, 0.7, 1.0);
+            const laceEdge = lMesh(g, new THREE.TorusGeometry(0.061, 0.0042, 6, 20, Math.PI), trim, [sx * 0.05, 1.16, 0.158], "cup", side);
+            laceEdge.rotation.z = Math.PI;
+            laceEdge.scale.set(1.0, 0.55, 1.0);
+            lTube(g, [sx * 0.05, 1.22, 0.12], [sx * 0.055, 1.298, -0.012], 0.0032, trim, "strap", side);
+            const bow = lMesh(g, new THREE.SphereGeometry(0.009, 8, 6), accent, [sx * 0.055, 1.28, 0.004], "trim", side);
+            bow.scale.set(1.8, 0.72, 0.42);
+            // 肩带上的小蝴蝶结（参考图：细带上方一个黑色蝴蝶结）
+            const bow2 = lMesh(g, new THREE.SphereGeometry(0.007, 8, 6), trim, [sx * 0.055, 1.283, 0.004], "trim", side);
+            bow2.scale.set(2.0, 0.55, 0.5);
+          }
+          const under = lMesh(g, new THREE.CylinderGeometry(0.094, 0.096, 0.02, 28, 1, true), trim, [0, 1.102, 0.038], "band");
+          under.scale.set(1.0, 1, 1.06);
+          lMesh(g, new THREE.BoxGeometry(0.026, 0.01, 0.004), trim, [0, 1.172, 0.166], "cup");
+          const fallen = lMesh(g, new THREE.TorusGeometry(0.093, 0.0065, 6, 32), trim, [0, 1.088, 0.04], "fallen");
+          fallen.rotation.x = Math.PI / 2;
+          fallen.scale.set(1.0, 1.08, 1);
+          lingerieBraSets.lace = g;
+          anchorLingerie(g, "J_Bip_C_UpperChest");
+        }
+        // ── 胸罩 3：肚兜（dudou：菱形前片 + 颈带 + 侧系带）──
+        {
+          const g = makeLingerieSet();
+          const { solid, trim } = g.userData.mats;
+          const top = [0, 1.245, 0.142];
+          const right = [0.088, 1.155, 0.098];
+          const bottom = [0, 1.06, 0.148];
+          const left = [-0.088, 1.155, 0.098];
+          const mid = [0, 1.155, 0.172];
+          lSurf(g, [[top, right, mid], [right, bottom, mid], [bottom, left, mid], [left, top, mid]], solid, "cup");
+          lTube(g, [0.012, 1.243, 0.146], [0.034, 1.304, -0.012], 0.0032, trim, "strap", "L");
+          lTube(g, [-0.012, 1.243, 0.146], [-0.034, 1.304, -0.012], 0.0032, trim, "strap", "R");
+          lTube(g, [0.086, 1.155, 0.1], [0.02, 1.12, -0.062], 0.0028, trim, "strap", "L");
+          lTube(g, [-0.086, 1.155, 0.1], [-0.02, 1.12, -0.062], 0.0028, trim, "strap", "R");
+          lSurf(g, [[[-0.032, 1.072, 0.132], [0.032, 1.072, 0.132], [0, 1.018, 0.138]]], trim, "fallen");
+          lingerieBraSets.dudou = g;
+          anchorLingerie(g, "J_Bip_C_UpperChest");
+        }
+        // ── 胸罩 4：束胸绷带（wrap：四道斜缠白布）──
+        {
+          const g = makeLingerieSet();
+          const { solid, trim } = g.userData.mats;
+          const bands: Array<[number, number, number]> = [
+            [1.208, 0.101, 0.1],
+            [1.176, 0.103, -0.11],
+            [1.144, 0.101, 0.11],
+            [1.112, 0.098, -0.1],
+          ];
+          for (const [y, r, rz] of bands) {
+            const b = lMesh(g, new THREE.CylinderGeometry(r, r, 0.026, 28, 1, true), solid, [0, y, 0.044], "cup");
+            b.scale.set(1.02, 1, 1.13);
+            b.rotation.z = rz;
+          }
+          const fallen = lMesh(g, new THREE.TorusGeometry(0.093, 0.008, 6, 32), trim, [0, 1.09, 0.04], "fallen");
+          fallen.rotation.x = Math.PI / 2;
+          fallen.scale.set(1.0, 1.1, 1);
+          lingerieBraSets.wrap = g;
+          anchorLingerie(g, "J_Bip_C_UpperChest");
+        }
+        // ── 胸罩 5：渔网连体衣（net：挂脖 + 胸腰渔网筒 + 胸前镂空金属环，参考图一）──
+        {
+          const g = makeLingerieSet();
+          const { trim, accent } = g.userData.mats;
+          const netMat = new THREE.MeshBasicMaterial({ map: netTex || null, color: 0x1c1b21, transparent: true, alphaTest: netTex ? 0.22 : 0, side: THREE.DoubleSide, depthWrite: false });
+          g.userData.netMats.push(netMat);
+          // 胸段网筒（覆盖胸到腰）
+          const chestNet = lMesh(g, new THREE.CylinderGeometry(0.107, 0.1, 0.17, 24, 1, true), netMat, [0, 1.14, 0.042], "cup");
+          chestNet.scale.set(1.02, 1, 1.14);
+          // 腰髋段网筒（高开叉露髋）
+          const hipNet = lMesh(g, new THREE.CylinderGeometry(0.1, 0.152, 0.2, 24, 1, true), netMat, [0, 0.96, 0.012], "band");
+          hipNet.scale.set(1.0, 1, 0.86);
+          // 挂脖带（网带从胸上沿两侧绕到颈后）
+          lTube(g, [0.05, 1.222, 0.142], [0.02, 1.304, -0.02], 0.004, trim, "strap", "L");
+          lTube(g, [-0.05, 1.222, 0.142], [-0.02, 1.304, -0.02], 0.004, trim, "strap", "R");
+          // 胸前镂空横带 + 中心金属环扣（三点式）
+          for (const [y, z] of [[1.17, 0.166], [1.095, 0.158], [1.03, 0.155]] as Array<[number, number]>) {
+            const bar = lMesh(g, new THREE.TorusGeometry(0.012, 0.0035, 6, 16), accent, [0, y, z], "trim");
+            bar.rotation.y = Math.PI / 2;
+            const band = lMesh(g, new THREE.CylinderGeometry(0.094, 0.104, 0.012, 24, 1, true), trim, [0, y, 0.042], "trim");
+            band.scale.set(1.0, 1, 1.14);
+          }
+          // 滑落：腰间堆着的一圈网
+          const fallen = lMesh(g, new THREE.CylinderGeometry(0.118, 0.126, 0.06, 24, 1, true), netMat, [0, 0.995, 0.022], "fallen");
+          fallen.scale.set(1.0, 1, 0.84);
+          lingerieBraSets.net = g;
+          anchorLingerie(g, "J_Bip_C_UpperChest");
+        }
+
+        // ── 内裤 1：三角亵裤（brief）──
+        {
+          const g = makeLingerieSet();
+          const { solid, trim } = g.userData.mats;
+          const waist = lMesh(g, new THREE.TorusGeometry(0.15, 0.006, 6, 36), trim, [0, 0.905, 0.002], "band");
+          waist.rotation.x = Math.PI / 2;
+          waist.scale.set(1.0, 0.66, 1);
+          const body = lMesh(g, new THREE.CylinderGeometry(0.152, 0.128, 0.09, 24, 1, true), solid, [0, 0.862, 0.004], "front");
+          body.scale.set(1.0, 1, 0.68);
+          const fall1 = lTube(g, [0.098, 0.9, 0.04], [0.072, 0.795, 0.06], 0.0042, trim, "fallen");
+          void fall1;
+          const flap = lMesh(g, new THREE.BoxGeometry(0.05, 0.07, 0.0025), solid, [0.082, 0.8, 0.075], "fallen");
+          flap.rotation.z = 0.24;
+          lingeriePantySets.brief = g;
+          anchorLingerie(g, "J_Bip_C_Hips");
+        }
+        // ── 内裤 2：丁字裤（thong：小三角前片 + 细侧带 + 后绳）──
+        const buildThong = (kind: "thong" | "string" | "lace") => {
+          const g = makeLingerieSet();
+          const { solid, sheer, trim, accent } = g.userData.mats;
+          const wide = kind === "string" ? 0.056 : kind === "lace" ? 0.05 : 0.046;
+          const front = lSurf(
+            g,
+            [
+              [[-wide, 0.925, 0.085], [wide, 0.925, 0.085], [0, 0.872, 0.12]],
+              [[wide, 0.925, 0.085], [0, 0.802, 0.082], [0, 0.872, 0.12]],
+              [[0, 0.802, 0.082], [-wide, 0.925, 0.085], [0, 0.872, 0.12]],
+            ],
+            kind === "lace" ? sheer : solid,
+            "front",
+          );
+          void front;
+          if (kind === "lace") {
+            // 蕾丝前片上再叠一片小实布，下缘圆润一点
+            lSurf(g, [[[-0.032, 0.922, 0.089], [0.032, 0.922, 0.089], [0, 0.872, 0.123]], [[0.032, 0.922, 0.089], [0, 0.835, 0.09], [0, 0.872, 0.123]], [[0, 0.835, 0.09], [-0.032, 0.922, 0.089], [0, 0.872, 0.123]]], solid, "front");
+          }
+          if (kind === "lace") {
+            const laceBand = lMesh(g, new THREE.TorusGeometry(0.151, 0.013, 8, 40), trim, [0, 0.906, 0.0], "band");
+            laceBand.rotation.x = Math.PI / 2;
+            laceBand.scale.set(1.0, 0.67, 1.0);
+            const laceBand2 = lMesh(g, new THREE.TorusGeometry(0.157, 0.006, 6, 40), accent, [0, 0.899, 0.0], "trim");
+            laceBand2.rotation.x = Math.PI / 2;
+            laceBand2.scale.set(1.0, 0.67, 1.0);
+          } else if (kind === "thong") {
+            const waist = lMesh(g, new THREE.TorusGeometry(0.149, 0.005, 6, 36), trim, [0, 0.914, 0.0], "band");
+            waist.rotation.x = Math.PI / 2;
+            waist.scale.set(1.0, 0.66, 1);
+          }
+          for (const sx of [-1, 1]) {
+            const side = sx < 0 ? "L" : "R";
+            lTube(g, [sx * wide, 0.923, 0.087], [sx * 0.147, 0.912, 0.0], 0.0042, trim, "side", side);
+            lTube(g, [sx * 0.147, 0.912, 0.0], [0, 0.912, -0.098], 0.0042, trim, "side", side);
+            const bow = lMesh(g, new THREE.SphereGeometry(0.011, 8, 6), accent, [sx * 0.146, 0.912, 0.004], "trim", side);
+            bow.scale.set(0.7, 0.9, 1.5);
+          }
+          // 后细绳（T 字后带）
+          lTube(g, [0, 0.912, -0.098], [0, 0.822, -0.072], 0.004, trim, "back");
+          // 前片顶蝴蝶结
+          const bowF = lMesh(g, new THREE.SphereGeometry(0.009, 8, 6), accent, [0, 0.924, 0.094], "trim");
+          bowF.scale.set(1.8, 0.7, 0.4);
+          // 滑落：只有一根细带挂在腿根 + 前片小布垂着
+          lTube(g, [0.1, 0.9, 0.04], [0.075, 0.792, 0.062], 0.0042, trim, "fallen");
+          const flap = lMesh(g, new THREE.BoxGeometry(kind === "lace" ? 0.078 : 0.05, kind === "lace" ? 0.085 : 0.065, 0.0025), kind === "lace" ? sheer : solid, [0.084, 0.8, 0.078], "fallen");
+          flap.rotation.z = 0.26;
+          lingeriePantySets[kind] = g;
+          anchorLingerie(g, "J_Bip_C_Hips");
+        };
+        buildThong("thong");
+        buildThong("string");
+        buildThong("lace");
+        // 系带亵裤：腰侧只留两条细带 + 蝴蝶结（把环带收成细绳）
+        // ── 内裤 4：薄纱三角裤（gauze）──
+        {
+          const g = makeLingerieSet();
+          const { sheer, trim } = g.userData.mats;
+          const waist = lMesh(g, new THREE.TorusGeometry(0.15, 0.005, 6, 36), trim, [0, 0.905, 0.002], "band");
+          waist.rotation.x = Math.PI / 2;
+          waist.scale.set(1.0, 0.66, 1);
+          const body = lMesh(g, new THREE.CylinderGeometry(0.152, 0.128, 0.09, 24, 1, true), sheer, [0, 0.862, 0.004], "front");
+          body.scale.set(1.0, 1, 0.68);
+          lTube(g, [0.1, 0.9, 0.04], [0.075, 0.795, 0.06], 0.004, trim, "fallen");
+          const flap = lMesh(g, new THREE.BoxGeometry(0.055, 0.06, 0.0025), sheer, [0.083, 0.8, 0.076], "fallen");
+          flap.rotation.z = 0.24;
+          lingeriePantySets.gauze = g;
+          anchorLingerie(g, "J_Bip_C_Hips");
+        }
+
+        let lastLingerieSig = "";
+        /** v3.106.0：应用内衣计划（显隐 / 款式 / 配色 / 半脱） */
+        const applyLingerie = (plan: DollLingeriePlan) => {
+          const sig = lingeriePlanKey(plan);
+          if (sig === lastLingerieSig) return;
+          lastLingerieSig = sig;
+          for (const k of Object.keys(lingerieBraSets)) lingerieBraSets[k].visible = false;
+          for (const k of Object.keys(lingeriePantySets)) lingeriePantySets[k].visible = false;
+          const paintSet = (g: any, p: NonNullable<DollLingeriePlan["bra"]>) => {
+            g.visible = true;
+            const mats = g.userData.mats as { solid: any; sheer: any; trim: any };
+            const c = new THREE.Color(p.tint);
+            mats.solid.color.copy(c);
+            mats.sheer.color.copy(c);
+            mats.trim.color.copy(c);
+            for (const m of (g.userData.netMats || []) as any[]) m.color.copy(c);
+            g.traverse((o: any) => {
+              const mesh = o as any;
+              if (!mesh.isMesh) return;
+              const part = String(mesh.userData.part || "");
+              const lside = String(mesh.userData.lside || "");
+              let vis = true;
+              if (part === "fallen") vis = Boolean(p.slip || p.loose);
+              if (p.slip && (part === "cup" || part === "band" || part === "front")) vis = false;
+              if (p.loose && !p.slip && lside === "R" && (part === "cup" || part === "strap" || part === "front" || part === "side")) vis = false;
+              mesh.visible = vis;
+            });
+          };
+          if (plan.bra && plan.bra.visible) {
+            const g = lingerieBraSets[plan.bra.kind];
+            if (g) paintSet(g, plan.bra);
+          }
+          if (plan.panty && plan.panty.visible) {
+            const g = lingeriePantySets[plan.panty.kind];
+            if (g) paintSet(g, plan.panty);
+          }
+        };
+
+        // ═══ v3.106.0：头部染发 ═══
+        // 对头发材质（贴图含 _HAIR 或网格名 Hair）做「亮度保留 + 按色板重染」：
+        // 用 canvas 重绘贴图 RGB（alpha 发丝镂空保留），无 canvas 时退化为材质 color 染色。
+        const hairMats: any[] = [];
+        const hairTexCache = new Map<string, any>();
+        let hairHarvested = false;
+        const harvestHair = () => {
+          if (hairHarvested) return;
+          hairHarvested = true;
+          root.traverse((o) => {
+            const m = o as any & { material?: any | any[] };
+            if (!m.isMesh || !m.material) return;
+            const list = Array.isArray(m.material) ? m.material : [m.material];
+            for (const mat of list) {
+              if (mat && String(mat.name || "").includes("_HAIR")) {
+                mat.userData = mat.userData || {};
+                if (mat.userData.dollHairBase === undefined) mat.userData.dollHairBase = mat.map || null;
+                if (!mat.userData.dollHairBaseColor) mat.userData.dollHairBaseColor = mat.color ? mat.color.clone() : null;
+                hairMats.push(mat);
+              }
+            }
+          });
+        };
+        const recolorHairTex = (base: any, hex: string): any => {
+          try {
+            const key = `${base.uuid}:${hex}`;
+            const hit = hairTexCache.get(key);
+            if (hit) return hit;
+            const img = base.image;
+            if (!img || typeof document === "undefined") return null;
+            const w = img.width || img.videoWidth || 512;
+            const h = img.height || img.videoHeight || 512;
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext("2d");
+            if (!ctx) return null;
+            ctx.drawImage(img, 0, 0, w, h);
+            const data = ctx.getImageData(0, 0, w, h);
+            const d = data.data;
+            const s = hex.replace("#", "");
+            const tr = parseInt(s.slice(0, 2), 16);
+            const tg = parseInt(s.slice(2, 4), 16);
+            const tb = parseInt(s.slice(4, 6), 16);
+            for (let i = 0; i < d.length; i += 4) {
+              const a = d[i + 3];
+              if (!a) continue;
+              const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+              const k = 0.3 + 0.9 * lum;
+              d[i] = Math.min(255, Math.round(tr * k));
+              d[i + 1] = Math.min(255, Math.round(tg * k));
+              d[i + 2] = Math.min(255, Math.round(tb * k));
+            }
+            ctx.putImageData(data, 0, 0);
+            const tex = new THREE.CanvasTexture(c);
+            tex.flipY = base.flipY;
+            tex.wrapS = base.wrapS;
+            tex.wrapT = base.wrapT;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.needsUpdate = true;
+            hairTexCache.set(key, tex);
+            return tex;
+          } catch {
+            return null;
+          }
+        };
+        const paintHairTint = (hex: string) => {
+          harvestHair();
+          for (const mat of hairMats) {
+            const base = mat.userData.dollHairBase;
+            const baseColor = mat.userData.dollHairBaseColor;
+            if (!hex) {
+              if (base) mat.map = base;
+              if (baseColor && mat.color) mat.color.copy(baseColor);
+              mat.needsUpdate = true;
+              continue;
+            }
+            const tex = base ? recolorHairTex(base, hex) : null;
+            if (tex) {
+              mat.map = tex;
+              if (mat.color) mat.color.set(0xffffff);
+            } else if (mat.color) {
+              mat.color.set(hex);
+            }
+            mat.needsUpdate = true;
+          }
+        };
+        let lastHairTint = "__init__";
+
+        // v3.103.0：红通通打屁股 —— 贴合臀部的半透明红晕贴片，随 J_Bip_C_Hips 动，
+        // spank（掌责，双掌红印）与 whip（鞭打，细长鞭痕）触发后 1.6s 渐隐，接疤痕消退。
+        const buttBlush = new THREE.Group();
+        buttBlush.name = "pink.buttBlush";
+        buttBlush.visible = false;
+        const blushMat = new THREE.MeshBasicMaterial({ color: 0xe5484a, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+        const markMat = new THREE.MeshBasicMaterial({ color: 0xc83236, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+        for (const sx of [-1, 1]) {
+          // Hips 局部 +Z 朝镜头正面，臀部在 -Z、髋骨下方
+          const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.056, 14, 12), blushMat);
+          cheek.scale.set(1.05, 0.92, 0.42);
+          cheek.position.set(sx * 0.048, -0.085, -0.088);
+          buttBlush.add(cheek);
+          // 掌印：三道细指痕
+          for (let k = -1; k <= 1; k++) {
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.032, 0.002), markMat);
+            stripe.position.set(sx * 0.048 + k * 0.012, -0.081, -0.112);
+            stripe.rotation.z = k * 0.12;
+            buttBlush.add(stripe);
+          }
+        }
+        root.add(buttBlush);
+        const hipsNodeForBlush = findNode(root, "J_Bip_C_Hips");
+        const blushFns: Array<() => void> = [];
+        if (hipsNodeForBlush) {
+          const vB = new THREE.Vector3();
+          const qB = new THREE.Quaternion();
+          const qRI = new THREE.Quaternion();
+          blushFns.push(() => {
+            root.updateMatrixWorld(true);
+            hipsNodeForBlush.getWorldPosition(vB);
+            root.worldToLocal(vB);
+            hipsNodeForBlush.getWorldQuaternion(qB);
+            root.getWorldQuaternion(qRI).invert();
+            buttBlush.quaternion.copy(qRI.multiply(qB));
+            buttBlush.position.copy(vB);
+          });
+        }
+        let blushStrength = 0;
+        let lastImpactKey = -1;
+        let demoYawHold = false;
+        const layerAlpha = (on: boolean, state: string) => (on ? (LAYER_OPACITY[state] ?? 1) : 0);
+        /** v3.105：给衣层换目标值——透明与下滑都走时间缓动，方向决定是「穿上来」还是「脱下去」 */
+        const retargetLayer = (st: NonNullable<ReturnType<typeof fadeLayers.get>>, nextOpacity: number, state: string) => {
+          const goalSlide = LAYER_SLIDE[state] ?? 0;
+          const prevTarget = st.target;
+          if (Math.abs(nextOpacity - prevTarget) > 0.001) {
+            st.from = st.cur;
+            st.target = nextOpacity;
+            st.tCur = 0;
+            st.tDur = 0.45;
+            if (nextOpacity > prevTarget) {
+              // 穿衣：从肩上方（负位移）垂落归位；半褪补穿则从当前位滑回
+              st.slideFrom = prevTarget < 0.01 ? -0.16 : st.slideCur;
+              st.slideCur = st.slideFrom;
+              st.slideTarget = goalSlide;
+              st.slideT = 0;
+              st.slideDur = 0.55;
+            } else {
+              // 脱衣：整件向下滑脱（off → 0.26）或褪到半褪位
+              st.slideFrom = st.slideCur;
+              st.slideTarget = goalSlide;
+              st.slideT = 0;
+              st.slideDur = 0.5;
+            }
+          } else if (Math.abs(goalSlide - st.slideTarget) > 0.0005) {
+            st.slideFrom = st.slideCur;
+            st.slideTarget = goalSlide;
+            st.slideT = 0;
+            st.slideDur = 0.45;
+          }
+        };
+        const setLayerTarget = (name: string, on: boolean) => {
+          const node = findNode(root, name);
+          const st = node ? fadeLayers.get(node) : undefined;
+          if (st) {
+            st.on = on;
+            retargetLayer(st, layerAlpha(on, st.state), st.state);
+          } else if (node) node.visible = on;
+        };
+        /** v3.104.1：按褪衣态驱动 3D 衣层（worn/loose/half/off）——松则领口落一截 + 下滑，半褪则裁掉褪下去的一截 + 下滑，全程不透明 */
+        const setLayerVisual = (name: string, state: string) => {
+          const node = findNode(root, name);
+          const st = node ? fadeLayers.get(node) : undefined;
+          if (!st) return;
+          st.state = state;
+          retargetLayer(st, layerAlpha(st.on, state), state);
+          const cut = LAYER_CUT[name]?.[state] ?? LAYER_NO_CUT[name] ?? NO_CUT_PLANE;
+          st.cutFrom.copy(st.cutCur);
+          st.cutTarget.set(cut[0], cut[1], cut[2]);
+          st.cutT = 0;
+          st.cutDur = 0.45;
+        };
+        /** v3.105.0：衣层染色——按名字推来的色值给衣层材质乘色（保留原贴图明暗），无染色则还原底色 */
+        const paintLayerTint = (name: string, hex: string | null | undefined) => {
+          const node = findNode(root, name);
+          const st = node ? fadeLayers.get(node) : undefined;
+          if (!st) return;
+          const tint = hex ? new THREE.Color(hex) : null;
+          for (const { mat, baseColor } of st.mats) {
+            if (!baseColor || !mat.color) continue;
+            if (tint) mat.color.copy(baseColor).lerp(tint, 0.88);
+            else mat.color.copy(baseColor);
+          }
+        };
+        const updateLayerFade = (dt: number) => {
+          for (const [node, st] of fadeLayers) {
+            if (st.tCur < 1) {
+              st.tCur = Math.min(1, st.tCur + dt / st.tDur);
+              const e = st.tCur * st.tCur * (3 - 2 * st.tCur);
+              st.cur = st.from + (st.target - st.from) * e;
+            } else {
+              st.cur = st.target;
+            }
+            if (st.slideT < 1) {
+              st.slideT = Math.min(1, st.slideT + dt / st.slideDur);
+              const e = st.slideT * st.slideT * (3 - 2 * st.slideT);
+              st.slideCur = st.slideFrom + (st.slideTarget - st.slideFrom) * e;
+            } else {
+              st.slideCur = st.slideTarget;
+            }
+            if (st.cutT < 1) {
+              st.cutT = Math.min(1, st.cutT + dt / st.cutDur);
+              const e = st.cutT * st.cutT * (3 - 2 * st.cutT);
+              st.cutCur.lerpVectors(st.cutFrom, st.cutTarget, e);
+            } else {
+              st.cutCur.copy(st.cutTarget);
+            }
+            st.cutU.value.copy(st.cutCur);
+            st.slideU.value = st.slideCur;
+            node.visible = st.cur > 0.01;
+            for (const { mat, baseOpacity } of st.mats) {
+              mat.opacity = baseOpacity * st.cur;
+              mat.transparent = st.cur < 0.995;
+              mat.depthWrite = st.cur >= 0.995;
+              mat.needsUpdate = true;
+            }
+          }
+        };
+
+        // ── v3.105.0：手动落手（掌印 / 鞭痕 / 红臀累积 / 臀肉余弹 / 留疤）──────────
+        // 开「掌责·手 / 鞭责·鞭」后点 3D 画布：射线打到哪就落在哪，按最近骨骼判部位（左臀 / 右臀 / 臀中 / 背 / 左腿 / 右腿）。
+        // v3.107.0：也能在控制条选「锁定部位」（左臀 / 右臀 / 臀中 / 背 / 左腿 / 右腿），锁定后点画布任意处都落在该部位。
+        // 每一次落手：红臀累积（26s 慢退）+ 臀肉 Q 弹 + 姿态受击脉冲（spank/whip）+ 落点生成印痕 + 同步拍击/人声音效；
+        // 印痕 22s 内由鲜红退成淡疤，淡疤一直留在身上（净痕按钮 / 刷新才清），并由 onImpact 写回人物卡。
+        interface StrikeMark { tool: "hand" | "whip"; at: number; mat: any; blushMat: any; group: any; own: boolean }
+        const strikeMarks: StrikeMark[] = [];
+        let blushLevel = 0;
+        let buttJiggleP = 0;
+        let buttJiggleV = 0;
+        let strikeCountLocal = 0;
+        const markRed = new THREE.Color(0xc02730);
+        const markScar = new THREE.Color(0xc79a9a);
+        const strikeRay = new THREE.Raycaster();
+        const strikeNdc = new THREE.Vector2();
+        // 落点红晕贴片：径向渐变（中心浓、边沿化开），隔着衣裳也看得见「打红了」
+        const blushTex = (() => {
+          try {
+            const cv = document.createElement("canvas");
+            cv.width = 64; cv.height = 64;
+            const g2 = cv.getContext("2d");
+            if (!g2) return null;
+            const grad = g2.createRadialGradient(32, 32, 2, 32, 32, 31);
+            grad.addColorStop(0, "rgba(226,52,58,0.95)");
+            grad.addColorStop(0.55, "rgba(222,66,70,0.55)");
+            grad.addColorStop(1, "rgba(222,66,70,0)");
+            g2.fillStyle = grad;
+            g2.fillRect(0, 0, 64, 64);
+            const tx = new THREE.CanvasTexture(cv);
+            tx.colorSpace = THREE.SRGBColorSpace;
+            tx.needsUpdate = true;
+            return tx;
+          } catch { return null; }
+        })();
+        const markBoneCache = new Map<string, Object3D | null>();
+        const boneOf = (name: string) => {
+          if (!markBoneCache.has(name)) markBoneCache.set(name, findNode(root, name) || null);
+          return markBoneCache.get(name) || null;
+        };
+        const removeStrikeMark = (m: StrikeMark) => {
+          m.group?.parent?.remove(m.group);
+          m.group?.traverse?.((o: any) => { o.geometry?.dispose?.(); });
+          m.mat.dispose?.();
+          m.blushMat?.dispose?.();
+        };
+        // v3.107.0：锁定部位锚点 —— A-pose 下 root 局部坐标（+x 左 / +y 上 / +z 前），初始化时换算成骨局部
+        const SPOT_REST: Record<StrikeSpot, { bone: string; p: [number, number, number] }> = {
+          buttL: { bone: "J_Bip_C_Hips", p: [-0.072, 0.878, -0.158] },
+          buttR: { bone: "J_Bip_C_Hips", p: [0.072, 0.878, -0.158] },
+          butt: { bone: "J_Bip_C_Hips", p: [0, 0.892, -0.168] },
+          back: { bone: "J_Bip_C_Chest", p: [0.018, 1.165, -0.122] },
+          thighL: { bone: "J_Bip_L_UpperLeg", p: [-0.086, 0.64, -0.038] },
+          thighR: { bone: "J_Bip_R_UpperLeg", p: [0.086, 0.64, -0.038] },
+        };
+        const spotAnchors = new Map<StrikeSpot, { bone: Object3D; local: Vector3 }>();
+        /** 初始化（默认站立姿态）算一次：把各部位锚点记到对应骨骼的局部空间，之后随骨跟着姿态与转身走 */
+        const ensureSpotAnchors = () => {
+          if (spotAnchors.size) return;
+          for (const key of Object.keys(SPOT_REST) as StrikeSpot[]) {
+            const spec = SPOT_REST[key];
+            const bone = boneOf(spec.bone);
+            if (!bone) continue;
+            root.updateMatrixWorld(true);
+            bone.updateWorldMatrix(true, false);
+            const world = new THREE.Vector3(spec.p[0], spec.p[1], spec.p[2]);
+            root.localToWorld(world);
+            spotAnchors.set(key, { bone, local: bone.worldToLocal(world) });
+          }
+        };
+        const spotWorldPos = (spot: StrikeSpot): Vector3 | null => {
+          ensureSpotAnchors();
+          const a = spotAnchors.get(spot);
+          if (!a) return null;
+          a.bone.updateWorldMatrix(true, false);
+          return a.bone.localToWorld(a.local.clone());
+        };
+        /** 射线命中点 → 落点部位：按命中点到各骨骼的距离判区（跪/趴/坐都不受身高坐标影响），左右按身体局部 x */
+        const spotFromHit = (world: Vector3, local: Vector3): StrikeSpot => {
+          const tmp = new THREE.Vector3();
+          const distTo = (bn: string) => {
+            const b = boneOf(bn);
+            if (!b) return Infinity;
+            b.getWorldPosition(tmp);
+            return world.distanceTo(tmp.clone());
+          };
+          const dSpine = distTo("J_Bip_C_Spine");
+          const dChest = distTo("J_Bip_C_Chest");
+          const dHead = distTo("J_Bip_C_Head");
+          const dHips = distTo("J_Bip_C_Hips");
+          const dLegL = Math.min(distTo("J_Bip_L_UpperLeg"), distTo("J_Bip_L_LowerLeg"));
+          const dLegR = Math.min(distTo("J_Bip_R_UpperLeg"), distTo("J_Bip_R_LowerLeg"));
+          const left = local.x >= 0; // +x 为角色左侧（与 L 骨骼同侧）
+          // 上身：离胸/肩比离臀近（且不是头顶）→ 背
+          if ((dChest < dHips && dChest <= dSpine) || (dHead < dChest && dHead < dHips)) return "back";
+          // 腿：最近骨是腿且比臀近得多 → 左/右腿
+          const dLeg = Math.min(dLegL, dLegR);
+          if (dLeg < dHips * 0.86 && dLeg < 0.36) return dLegL <= dLegR ? "thighL" : "thighR";
+          // 臀区：靠中间（臀缝附近）算臀中，其余按左右臀瓣
+          if (Math.abs(local.x) < 0.03) return "butt";
+          return left ? "buttL" : "buttR";
+        };
+        /** 在骨面落点处贴一枚掌印 / 鞭痕 + 一团红晕：位置走骨局部，朝向按「背面朝外（-Z）」并随骨转动 */
+        const spawnStrikeMark = (tool: "hand" | "whip", spot: StrikeSpot, worldHit: Vector3, atSec: number, own: boolean) => {
+          const rootLocal = root.worldToLocal(worldHit.clone());
+          // v3.107.0：部位 → 挂骨（左右臀 / 臀中挂 Hips，背挂胸，左右腿挂对应大腿骨）
+          const boneName = spot === "back" ? "J_Bip_C_Chest"
+            : spot === "thighL" ? "J_Bip_L_UpperLeg"
+              : spot === "thighR" ? "J_Bip_R_UpperLeg"
+                : "J_Bip_C_Hips";
+          const bone = boneOf(boneName);
+          if (!bone) return null;
+          root.updateMatrixWorld(true);
+          bone.updateWorldMatrix(true, false);
+          const local = bone.worldToLocal(worldHit.clone());
+          const frontSide = rootLocal.z > 0.02;
+          const mat = new THREE.MeshBasicMaterial({ name: "pink.strikeMark", color: markRed.getHex(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+          const blushMat = new THREE.MeshBasicMaterial({ name: "pink.strikeMark", map: blushTex || null, color: blushTex ? 0xffffff : 0xe05258, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+          const g = new THREE.Group();
+          g.name = "pink.strikeMarkGroup";
+          const seed = strikeMarks.length + 1;
+          // 红晕底：落在哪就在哪晕开（隔着衣裙也看得见红）
+          const hz = new THREE.Mesh(new THREE.PlaneGeometry(tool === "whip" ? 0.07 : 0.105, tool === "whip" ? 0.25 : 0.095), blushMat);
+          hz.position.z = 0.0005;
+          g.add(hz);
+          if (tool === "hand") {
+            // 掌印：掌丘 + 五指（按 1.3× 放大，全身镜头里也看得清）
+            const palm = new THREE.Mesh(new THREE.CircleGeometry(0.031, 16), mat);
+            palm.scale.set(0.88, 1.06, 1);
+            palm.position.z = 0.0018;
+            g.add(palm);
+            for (let i = 0; i < 5; i++) {
+              const a = -0.82 + i * 0.41;
+              const finger = new THREE.Mesh(new THREE.PlaneGeometry(0.0098, 0.029 + (i === 2 ? 0.008 : i === 1 || i === 3 ? 0.004 : 0)), mat);
+              finger.position.set(Math.sin(a) * 0.034, Math.cos(a) * 0.041, 0.0018);
+              finger.rotation.z = -a;
+              g.add(finger);
+            }
+          } else {
+            // 鞭痕：细长抽痕 + 一道并行的浅痕
+            const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.0115, 0.205), mat);
+            stripe.position.z = 0.0018;
+            stripe.rotation.z = (seed % 2 ? 1 : -1) * (0.26 + (seed % 5) * 0.045);
+            g.add(stripe);
+            const flank = new THREE.Mesh(new THREE.PlaneGeometry(0.0045, 0.165), mat);
+            flank.position.set(0.0085, 0.004, 0.0018);
+            flank.rotation.z = stripe.rotation.z - 0.06;
+            g.add(flank);
+          }
+          // 压到骨面外侧 4mm 避开 z-fighting；位置跟骨，朝向固定为「面向外侧」
+          const wiggle = (((seed * 37) % 11) - 5) * 0.004;
+          g.position.copy(local);
+          g.position.z += frontSide ? 0.004 : -0.004;
+          g.position.x += spot === "thighL" || spot === "thighR" ? 0 : wiggle;
+          const qBone = new THREE.Quaternion();
+          bone.getWorldQuaternion(qBone);
+          const qFace = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, frontSide ? 0 : Math.PI, 0));
+          g.quaternion.copy(qBone.invert()).multiply(qFace);
+          g.traverse((o: any) => { o.userData.isStrikeMark = true; });
+          bone.add(g);
+          const rec: StrikeMark = { tool, at: atSec, mat, blushMat, group: g, own };
+          strikeMarks.push(rec);
+          return rec;
+        };
+        const performStrike = (tool: "hand" | "whip", spot: StrikeSpot, worldHit: Vector3) => {
+          const combo = strikeCountLocal;
+          blushLevel = Math.min(1, blushLevel + (tool === "whip" ? 0.28 : 0.2));
+          // v3.107.0：臀部晃动初速加大（鞭 > 掌），弹簧更软 → 余震更明显
+          buttJiggleV += tool === "whip" ? 31 : 22;
+          pulseRef.current = { kind: tool === "whip" ? "whip" : "spank", startAt: poseTime, key: (pulseRef.current.key | 0) + 1 };
+          spawnStrikeMark(tool, spot, worldHit, poseTime, true);
+          while (strikeMarks.length > 60) {
+            const old = strikeMarks.shift();
+            if (old) removeStrikeMark(old);
+          }
+          strikeCountLocal += 1;
+          try { setStrikeCount(strikeCountLocal); } catch { /* ignore */ }
+          // v3.107.0：音效同步 —— 拍击声随连击逐下加重；女声按工具/部位/连击选档，每 4 击歇一口气（不机械连叫）
+          try {
+            const strength = 1 + Math.min(0.62, combo * 0.035) * (tool === "whip" ? 0.9 : 1);
+            playSlap(tool, { strength });
+            const rest = combo >= 3 && combo % 4 === 3;
+            if (!rest) {
+              let mood: VoiceMood;
+              if (tool === "whip") mood = spot === "back" || spot === "thighL" || spot === "thighR" ? "gasp" : combo % 2 ? "gasp" : "moan";
+              else if (combo < 2) mood = "soft";
+              else if (combo % 4 === 2) mood = "moan";
+              else if (combo % 4 === 0) mood = combo >= 4 ? "gasp" : "soft";
+              else mood = "soft";
+              playVoice("female", mood);
+            }
+          } catch { /* 没有 Web Audio 时静默 */ }
+          onImpactRef.current?.(tool, { spot, count: strikeCountLocal });
+        };
+        const hitFromPointer = (clientX: number, clientY: number) => {
+          const tool = strikeToolRef.current;
+          if (!tool) return;
+          // v3.107.0：选了锁定部位 → 点画布任意处都落在锁定的部位（不用瞄准，坐/跪/趴也能打准）
+          const locked = strikeSpotRef.current;
+          if (locked !== "auto") {
+            const w = spotWorldPos(locked);
+            if (w) { performStrike(tool, locked, w); return; }
+          }
+          const rect = dom.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          strikeNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+          camera.updateMatrixWorld();
+          strikeRay.setFromCamera(strikeNdc, camera);
+          const hits = strikeRay.intersectObject(root, true);
+          const hit = hits.find((h) => {
+            const o = h.object as Object3D & { visible?: boolean; material?: any };
+            if (!o.visible) return false;
+            const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+            return !mats.some((m) => m && m.name === "pink.strikeMark");
+          });
+          if (!hit) return;
+          const world = hit.point.clone();
+          const local = root.worldToLocal(world.clone());
+          const spot = spotFromHit(world, local);
+          performStrike(tool, spot, world);
+        };
+        const clearStrikes = () => {
+          for (const m of [...strikeMarks]) {
+            if (!m.own) continue;
+            const i = strikeMarks.indexOf(m);
+            if (i >= 0) strikeMarks.splice(i, 1);
+            removeStrikeMark(m);
+          }
+          blushLevel = 0;
+          buttJiggleP = 0;
+          buttJiggleV = 0;
+          strikeCountLocal = 0;
+          try { setStrikeCount(0); } catch { /* ignore */ }
+        };
+        const updateStrikeMarks = (dt: number, t: number) => {
+          blushLevel = Math.max(0, blushLevel - dt / 26);
+          // 臀肉余弹：欠阻尼弹簧（v3.107 调软：k 70→50、c 8.5→5.6 → 打下去能晃 3–4 下才停）
+          buttJiggleV += (-50 * buttJiggleP - 5.6 * buttJiggleV) * dt;
+          buttJiggleP += buttJiggleV * dt;
+          for (const m of strikeMarks) {
+            const age = Math.max(0, t - m.at);
+            const fresh = Math.max(0, 1 - age / 22);
+            const fadeIn = Math.min(1, age / 0.08 + 0.15);
+            m.mat.color.copy(markScar).lerp(markRed, fresh);
+            m.mat.opacity = (0.2 + 0.62 * fresh) * fadeIn;
+            // 落点红晕：鲜红时浓（隔着衣服也红通通），退成疤后只剩极淡一层
+            if (m.blushMat) m.blushMat.opacity = (0.06 + 0.58 * Math.max(0, 1 - age / 30)) * fadeIn;
+          }
+        };
+        /** 人物卡上的旧痕（掌印 / 鞭痕）→ 3D 臀上的淡疤（刷新 / 重进后仍看得到） */
+        const syncScars = (marks: Array<{ label?: string; at?: number }>) => {
+          for (const m of [...strikeMarks]) {
+            if (m.own) continue;
+            const i = strikeMarks.indexOf(m);
+            if (i >= 0) strikeMarks.splice(i, 1);
+            removeStrikeMark(m);
+          }
+          if (!Array.isArray(marks) || !marks.length) return;
+          root.updateMatrixWorld(true);
+          if (!boneOf("J_Bip_C_Hips")) return;
+          const plans: Array<{ tool: "hand" | "whip"; x: number; y: number }> = [];
+          for (const mk of marks.slice(-10)) {
+            const label = String(mk?.label || "");
+            if (/鞭|笞|抽/.test(label)) {
+              plans.push({ tool: "whip", x: -0.085, y: 0.88 }, { tool: "whip", x: 0.075, y: 0.855 });
+            } else if (/掌|臀|红|印|烙/.test(label)) {
+              plans.push({ tool: "hand", x: 0.055, y: 0.875 });
+            }
+          }
+          for (let i = 0; i < Math.min(plans.length, 10); i++) {
+            const p = plans[i];
+            const world = root.localToWorld(new THREE.Vector3(p.x, p.y, -0.152));
+            const rec = spawnStrikeMark(p.tool, p.x >= 0 ? "buttL" : "buttR", world, poseTime - 60, false);
+            if (rec) rec.mat.opacity = 0.2;
+          }
+        };
+
+        // v3.103.0：手持兵刃（衣柜 held 槽 → 3D 右手挂件，与 jewelry 独立显隐）
+        // 数据层已有 铁剑/折扇/拂尘/匕首/长枪/灯笼 六款，此处按名用原生几何体拼出并随手骨动。
+        const heldWeapon = new THREE.Group();
+        heldWeapon.name = "pink.heldWeapon";
+        heldWeapon.visible = false;
+        root.add(heldWeapon);
+        const bladeMat = new THREE.MeshStandardMaterial({ color: 0xd8dde6, roughness: 0.24, metalness: 0.82 });
+        const hiltMat = new THREE.MeshStandardMaterial({ color: 0x6b4328, roughness: 0.72, metalness: 0.06 });
+        const silverMat = new THREE.MeshStandardMaterial({ color: 0xf2eee6, roughness: 0.35, metalness: 0.3 });
+        const paperMat = new THREE.MeshStandardMaterial({ color: 0xf6dfae, roughness: 0.62, metalness: 0.0, emissive: 0x6b4a1c, emissiveIntensity: 0.35 });
+        const weaponGold = new THREE.MeshStandardMaterial({ color: 0xdfa568, roughness: 0.28, metalness: 0.8 });
+        const weaponHandR = findNode(root, "J_Bip_R_Hand");
+        const setHeldWeapon = (name: string) => {
+          for (const c of [...heldWeapon.children]) {
+            c.traverse((o) => {
+              const m = o as Object3D & { geometry?: { dispose: () => void } };
+              m.geometry?.dispose();
+            });
+            heldWeapon.remove(c);
+          }
+          heldWeapon.visible = false;
+          if (!name) return;
+          heldWeapon.visible = true;
+          const g = new THREE.Group();
+          if (/剑|枪|匕首|刀/.test(name)) {
+            const spear = /枪/.test(name);
+            const dagger = /匕首/.test(name);
+            const len = spear ? 0.92 : dagger ? 0.20 : 0.62;
+            const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.004, len, 8), bladeMat);
+            shaft.position.y = len / 2;
+            g.add(shaft);
+            const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.10, 8), hiltMat);
+            grip.position.y = -0.05;
+            g.add(grip);
+            if (!spear) {
+              const guard = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.010, 0.020), weaponGold);
+              guard.position.y = 0.012;
+              g.add(guard);
+            }
+            const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.013, 10, 10), weaponGold);
+            pommel.position.y = -0.105;
+            g.add(pommel);
+          } else if (/扇/.test(name)) {
+            for (let i = 0; i < 9; i++) {
+              const a = -0.95 + (i / 8) * 1.9;
+              const rib = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.17, 0.003), i === 0 || i === 8 ? hiltMat : paperMat);
+              rib.position.set(Math.sin(a) * 0.085, Math.cos(a) * 0.085, 0);
+              rib.rotation.z = -a;
+              g.add(rib);
+            }
+            const pivot = new THREE.Mesh(new THREE.SphereGeometry(0.010, 10, 10), weaponGold);
+            g.add(pivot);
+          } else if (/拂尘/.test(name)) {
+            const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.009, 0.20, 8), hiltMat);
+            handle.position.y = 0.08;
+            g.add(handle);
+            for (let i = 0; i < 12; i++) {
+              const a = (i / 12) * Math.PI * 2;
+              const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0008, 0.24, 5), silverMat);
+              strand.position.set(Math.cos(a) * 0.028, 0.28, Math.sin(a) * 0.028);
+              strand.rotation.z = Math.cos(a) * 0.28;
+              strand.rotation.x = -Math.sin(a) * 0.28;
+              g.add(strand);
+            }
+          } else if (/灯笼/.test(name)) {
+            const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.42, 8), hiltMat);
+            pole.position.y = 0.10;
+            g.add(pole);
+            const body = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), paperMat);
+            body.scale.set(1, 1.2, 1);
+            body.position.y = 0.34;
+            g.add(body);
+          }
+          heldWeapon.add(g);
+        };
+        const heldWeaponFns: Array<() => void> = [];
+        if (weaponHandR) {
+          const qHand = new THREE.Quaternion();
+          const qRootInvLocal = new THREE.Quaternion();
+          const vHand = new THREE.Vector3();
+          heldWeaponFns.push(() => {
+            root.updateMatrixWorld(true);
+            weaponHandR.getWorldPosition(vHand);
+            root.worldToLocal(vHand);
+            heldWeapon.position.copy(vHand);
+            weaponHandR.getWorldQuaternion(qHand);
+            root.getWorldQuaternion(qRootInvLocal).invert();
+            qRootInvLocal.multiply(qHand);
+            heldWeapon.quaternion.copy(qRootInvLocal);
+          });
+        }
+
         // 坐下时在身下垫一张素木圆凳（只作场景支撑，坐下才出现）；位置跟着骨盆世界坐标走，正背面都居中
         const woodMat = new THREE.MeshStandardMaterial({ color: 0x9a6b46, roughness: 0.78, metalness: 0.02 });
         const stool = new THREE.Group();
@@ -544,6 +1756,8 @@ export function Doll3D({
           "J_Bip_C_Hips", "J_Bip_C_Spine", "J_Bip_C_Chest", "J_Bip_C_UpperChest", "J_Bip_C_Neck", "J_Bip_C_Head",
           "J_Bip_L_Shoulder", "J_Bip_R_Shoulder", "J_Bip_L_UpperArm", "J_Bip_R_UpperArm", "J_Bip_L_LowerArm", "J_Bip_R_LowerArm", "J_Bip_L_Hand", "J_Bip_R_Hand",
           "J_Bip_L_UpperLeg", "J_Bip_R_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_R_LowerLeg", "J_Bip_L_Foot", "J_Bip_R_Foot",
+          "J_Bip_L_ToeBase", "J_Bip_R_ToeBase",
+          "J_Sec_L_Bust1", "J_Sec_L_Bust2", "J_Sec_R_Bust1", "J_Sec_R_Bust2",
         ];
         type FemBone = { node: Object3D; rest: Quaternion; parentInv: Quaternion; restPos: Vector3 };
         const femBones = new Map<string, FemBone>();
@@ -586,6 +1800,20 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
           const dq = new THREE.Quaternion().setFromAxisAngle(localAxis, deg * DEG);
           fb.node.quaternion.premultiply(dq);
         };
+        // v3.103.0：精确复刻 Blender rot_world —— 每步取当前帧父世界四元数，
+        // 世界轴左乘 dq_world * B；父骨骼大角度旋转后 rest parentInv 会过期，
+        // 故 M 字开腿这类复合姿态必须用本函数而非 poseRot。
+        const poseRotWorld = (name: string, axis: Vector3, deg: number) => {
+          const fb = femBones.get(name);
+          if (!fb || !deg || !fb.node.parent) return;
+          const pw = new THREE.Quaternion();
+          fb.node.parent.getWorldQuaternion(pw);
+          // v3.107.0：轴先随 root 转身 —— 姿态相对角色自身；否则切到背面（root 转 180°）或拖动转体后
+          // 左右/前后全反（撅臀会变成双臂上举），自由姿态/微调/M 字开腿在背面视角都不对
+          const ax = axis.clone().applyQuaternion(root.quaternion);
+          const localAxis = ax.applyQuaternion(pw.invert()).normalize();
+          fb.node.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(localAxis, deg * DEG));
+        };
         const poseMove = (name: string, axis: Vector3, dist: number) => {
           const fb = femBones.get(name);
           if (!fb) return;
@@ -594,9 +1822,142 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
         const resetFemPose = () => {
           for (const fb of femBones.values()) { fb.node.quaternion.copy(fb.rest); fb.node.position.copy(fb.restPos); }
         };
+        // 软肉二阶弹簧阻尼乳摇（跟随呼吸、摆动、走走、起舞、受击/高潮脉冲及鼠标转身角速度惯性）
+        const jiggle = {
+          pyL: 0, vyL: 0, pyR: 0, vyR: 0,
+          pxL: 0, vxL: 0, pxR: 0, vxR: 0,
+          prevYaw: 0,
+          yawInit: false,
+          prevYawVel: 0,
+          prevBounce: 0,
+          prevSway: 0,
+          prevPulse: "none" as string,
+          prevKey: -1,
+        };
+        const updateBreastJiggle = (dt: number, t: number, clip: string, curYaw: number) => {
+          if (!femBones.has("J_Sec_L_Bust1") && !femBones.has("J_Sec_R_Bust1")) return;
+          const step = Math.min(Math.max(dt, 0.001), 0.033);
+          const restSet = new Set(restraintsRef.current || []);
+          const fear = Math.max(0, Math.min(100, Number(fearRef.current) || 0));
+          const prKind = pulseRef.current.kind;
+
+          // 激励来源：转身角加速度 + 动作上下弹性 + 左右摆臀 + 呼吸微颤
+          if (!jiggle.yawInit) {
+            jiggle.prevYaw = curYaw;
+            jiggle.yawInit = true;
+          }
+          const yawVel = (curYaw - jiggle.prevYaw) / step;
+          const yawAcc = Math.max(-40, Math.min(40, (yawVel - jiggle.prevYawVel) / step));
+          jiggle.prevYaw = curYaw;
+          jiggle.prevYawVel = yawVel;
+
+          const activeWalk = clip === "Walk_Loop" || clip === "Walk_Formal_Loop";
+          const activeDance = clip === "Dance_Loop";
+          const activeTalk = clip === "Idle_Talking_Loop";
+          const breatheRate = prKind === "climax" ? 5.6 : (fear >= 65 || restSet.has("gag") || restSet.has("spreader")) ? 3.8 : 2.0;
+
+          // 连续自然的软晃底波（静止待机也能感受到饱满水蜜桃呼吸与微妙软颤）
+          const breatheLift = Math.sin(t * breatheRate);
+          const idleSway = Math.sin(t * 1.45) * 0.55 + Math.sin(t * 2.35) * 0.28;
+          const motionBounce = activeDance
+            ? Math.sin(t * 4.8) * 1.85
+            : activeWalk
+              ? Math.sin(t * 8.4) * 1.35
+              : activeTalk
+                ? Math.sin(t * 3.4) * 0.55
+                : breatheLift * 0.95;
+          const motionSway = activeDance
+            ? Math.cos(t * 2.4) * 1.45
+            : activeWalk
+              ? Math.cos(t * 4.2) * 0.85
+              : idleSway * 0.85;
+
+          // 瞬时动作冲击（切换进 climax/hit/shiver/spank/whip 时给一记饱满 Q 弹初速；
+          // v3.105.0：同一类落手连点也要每一下都有冲量——按 pulse.key 判新，不只看 kind 变化）
+          const prKey = pulseRef.current.key;
+          if (prKind !== "none" && (prKind !== jiggle.prevPulse || prKey !== jiggle.prevKey)) {
+            if (prKind === "climax") { jiggle.vyL += 84; jiggle.vyR += 94; jiggle.vxL += 36; jiggle.vxR -= 42; }
+            else if (prKind === "hit") { jiggle.vyL -= 72; jiggle.vyR -= 66; jiggle.vxL += 32; jiggle.vxR += 24; }
+            else if (prKind === "shiver") { jiggle.vyL += 30; jiggle.vyR -= 26; }
+            else if (prKind === "spank") { jiggle.vyL += 66; jiggle.vyR += 60; jiggle.vxL += 34; jiggle.vxR -= 30; }
+            else if (prKind === "whip") { jiggle.vyL += 88; jiggle.vyR += 94; jiggle.vxL += 44; jiggle.vxR -= 44; }
+            jiggle.prevPulse = prKind;
+            jiggle.prevKey = prKey;
+          }
+          const climaxTremor = prKind === "climax" ? Math.sin(t * 18.0) * 1.9 : 0;
+          const shiverTremor = (prKind === "shiver" || fear >= 70) ? Math.sin(t * 22.0) * 0.95 : 0;
+
+          // 欠阻尼弹簧（k=58 肉感偏软，c=5.2 余震 2-3 下温柔停稳），左右轻微异步更真实性感
+          const k = 58, c = 5.2;
+          const forceYL = (motionBounce + climaxTremor + shiverTremor) * 34 + (motionSway * 6.5);
+          const forceYR = (motionBounce - climaxTremor * 0.25 + shiverTremor * 0.8) * 34 - (motionSway * 6.5) + 4.5 * Math.sin(t * 1.9 + 0.55);
+          const forceXL = -yawAcc * 1.4 + motionSway * 16 + 3.2 * Math.sin(t * 1.55);
+          const forceXR = -yawAcc * 1.4 + motionSway * 16 - 3.2 * Math.sin(t * 1.75 + 0.4);
+
+          const integrate = (pos: number, vel: number, force: number, maxAmp: number) => {
+            const acc = force - k * pos - c * vel;
+            let nv = vel + acc * step;
+            let np = pos + nv * step;
+            if (np > maxAmp) { np = maxAmp; nv *= -0.35; }
+            if (np < -maxAmp) { np = -maxAmp; nv *= -0.35; }
+            return [np, nv] as const;
+          };
+          [jiggle.pyL, jiggle.vyL] = integrate(jiggle.pyL, jiggle.vyL, forceYL, 15.5);
+          [jiggle.pyR, jiggle.vyR] = integrate(jiggle.pyR, jiggle.vyR, forceYR, 15.5);
+          [jiggle.pxL, jiggle.vxL] = integrate(jiggle.pxL, jiggle.vxL, forceXL, 10.5);
+          [jiggle.pxR, jiggle.vxR] = integrate(jiggle.pxR, jiggle.vxR, forceXR, 10.5);
+
+          // 若穿了硬厚羽绒服/外套，收敛到温和自然（0.48）；裸体或薄衣时全量柔弹（1.0）
+          const cladScale = layersRef.current.puffer ? 0.46 : layersRef.current.cardigan ? 0.68 : 1.0;
+          const pL = jiggle.pyL * cladScale;
+          const pR = jiggle.pyR * cladScale;
+          const sL = jiggle.pxL * cladScale;
+          const sR = jiggle.pxR * cladScale;
+
+          // 二级滞后传递：Bust1 根部吃 0.42，Bust2 外侧饱满乳球吃 0.78 + 轻柔微侧倾
+          poseRot("J_Sec_L_Bust1", X_AXIS, pL * 0.42);
+          poseRot("J_Sec_L_Bust2", X_AXIS, pL * 0.78);
+          poseRot("J_Sec_L_Bust1", Y_AXIS, sL * 0.45);
+          poseRot("J_Sec_L_Bust2", Y_AXIS, sL * 0.72);
+          poseRot("J_Sec_L_Bust1", Z_AXIS, -pL * 0.16);
+
+          poseRot("J_Sec_R_Bust1", X_AXIS, pR * 0.42);
+          poseRot("J_Sec_R_Bust2", X_AXIS, pR * 0.78);
+          poseRot("J_Sec_R_Bust1", Y_AXIS, sR * 0.45);
+          poseRot("J_Sec_R_Bust2", Y_AXIS, sR * 0.72);
+          poseRot("J_Sec_R_Bust1", Z_AXIS, pR * 0.16);
+        };
+        // v3.105.0：姿态时间轴提前声明 —— 衣层穿脱触发的人偶配合动作、落手脉冲、印痕计时都以它为准
+        let poseTime = 0;
+        // v3.105.0：穿脱衣动作信号（dir: 1 = 穿衣 / -1 = 脱衣；start 为触发时刻的 poseTime）
+        const dressFx = { start: -99, dir: 0 };
+        // v3.105.0：自由姿态自动贴地 —— 各骨骼的「离地间隙」估计（骨节点到肢体外表面下缘），
+        // 取最低接触点落到展台面（y=0），跪/坐/躺/趴不再陷进台面或悬在半空
+        const GROUND_BONES: Array<[string, number]> = [
+          ["J_Bip_L_Foot", 0.075], ["J_Bip_R_Foot", 0.075],
+          ["J_Bip_L_ToeBase", 0.03], ["J_Bip_R_ToeBase", 0.03],
+          ["J_Bip_L_LowerLeg", 0.052], ["J_Bip_R_LowerLeg", 0.052],
+          ["J_Bip_L_UpperLeg", 0.082], ["J_Bip_R_UpperLeg", 0.082],
+          ["J_Bip_C_Hips", 0.105], ["J_Bip_C_Spine", 0.085], ["J_Bip_C_Chest", 0.085],
+          ["J_Bip_L_LowerArm", 0.032], ["J_Bip_R_LowerArm", 0.032],
+          ["J_Bip_L_Hand", 0.02], ["J_Bip_R_Hand", 0.02],
+          ["J_Bip_C_Head", 0.105],
+        ];
+        // v3.103.0：足部三档 + M 字开腿的 0.25s 平滑插值状态（flat / 关 → 0，零回归）
+        const footEase = { relaxed: 0, pointed: 0, mSpread: 0, free: 0, lastT: -1 };
         const applyFemalePose = (t: number, clip: string) => {
           if (!femBones.size) return;
           resetFemPose();
+          const footDt = footEase.lastT < 0 ? 1 : t - footEase.lastT;
+          footEase.lastT = t;
+          const fk = easeStep(footDt);
+          const fp = footPoseRef.current;
+          footEase.relaxed += ((fp === "relaxed" ? 1 : 0) - footEase.relaxed) * fk;
+          footEase.pointed += ((fp === "pointed" ? 1 : 0) - footEase.pointed) * fk;
+          footEase.mSpread += ((mSpreadRef.current ? 1 : 0) - footEase.mSpread) * fk;
+          footEase.free += ((freePoseRef.current !== "none" && FREE_POSES[freePoseRef.current]?.gender !== "male" ? 1 : 0) - footEase.free) * fk;
+          const ms = footEase.mSpread;
+          const freeBlend = footEase.free * (1 - ms);
           const curPose = poseRef.current || "stand";
           const restSet = new Set(restraintsRef.current || []);
           const fear = Math.max(0, Math.min(100, Number(fearRef.current) || 0));
@@ -620,8 +1981,12 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
           let hipDrop = 0, bounce = 0;
           let rootTiltX = 0, rootLiftY = 0;
           let spineLeanX = 0, chestLeanX = 0;
-          let hipSway = 1.2 * sway;
-          let headYaw = 3.5 * slow, headNod = 1.5 * Math.sin(t * 0.7), headTilt = -1.5 * sway;
+          // v3.107.0：受击时的「翘臀 + 臀浪」—— buttKickX 骨盆前倾（臀往后上翘），clampZ 腿根夹紧-松开
+          let buttKickX = 0, clampZ = 0;
+          // v3.105.0：待机动作幅度加大 —— 重心摆动、抬头低头、肩胯微转都做出「活人」的量
+          let hipSway = 2.6 * sway;
+          let headYaw = 5.2 * slow, headNod = 2.6 * Math.sin(t * 0.7), headTilt = -2.6 * sway;
+          let hipTilt = 1.8 * Math.sin(t * 0.8 + 0.5);
 
           // ── 9 种真实程序化骨骼姿态（优先于日常待机）──
           if (restSet.has("suspension")) {
@@ -714,70 +2079,238 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
           // 恐惧高时低头微颤
           if (fear >= 65) headNod += 6 + tremble * 0.8;
 
-          // v3.89：瞬时反应动画外显（高潮弓背微颤 / 受击回弹 / 惊颤）
+          // v3.105.0：穿脱衣配合动作 —— 穿衣（dir=1）两臂上抬落肩、胸腰微展；脱衣（dir=-1）扭肩抖落、胯部左右晃
+          const dressAge = t - dressFx.start;
+          const dressEnv = dressAge >= 0 && dressAge < 0.9 ? Math.sin((dressAge / 0.9) * Math.PI) : 0;
+          if (dressEnv > 0.001) {
+            if (dressFx.dir > 0) {
+              armL -= 30 * dressEnv;
+              armR -= 30 * dressEnv;
+              armSwingL -= 14 * dressEnv;
+              armSwingR -= 14 * dressEnv;
+              elbowL -= 14 * dressEnv;
+              elbowR -= 14 * dressEnv;
+              spineLeanX -= 5 * dressEnv;
+              chestLeanX -= 4 * dressEnv;
+              bounce += 0.016 * dressEnv;
+            } else {
+              armL += 8 * dressEnv;
+              armR += 8 * dressEnv;
+              elbowL += 16 * dressEnv;
+              elbowR += 16 * dressEnv;
+              hipSway += Math.sin(dressAge * 24) * 4.6 * dressEnv;
+              spineLeanX += 5 * dressEnv;
+              headTilt += Math.sin(dressAge * 18) * 3.2 * dressEnv;
+              bounce += 0.01 * dressEnv;
+            }
+          }
+
+          // v3.103.0：M 字开腿 —— 抹平站姿腿/臂标量，改由下方 M_SPREAD_ROTATIONS 按 ms 叠加
+          if (ms > 0.001) {
+            hipDrop = M_SPREAD_HIP_DROP * ms;
+            rootTiltX = 0;
+            rootLiftY = 0;
+            legSwingL = 0; legSwingR = 0; kneeL = 0; kneeR = 0;
+            legSpreadL = 0; legSpreadR = 0;
+            armL = 0; armR = 0; elbowL = 0; elbowR = 0;
+            armSwingL = 0; armSwingR = 0; armRaiseR = 0;
+            hipSway *= 1 - ms;
+          }
+
+          // v3.89 → v3.105：瞬时反应动画外显 —— 全部加长、加大：
+          // 高潮（3.6s 三阶段：起势弓背 → 峰值战栗仰头腿软 → 余韵回落）
+          // 掌责/鞭打（受击前倾 + 臀腿收紧 + 高频余震，鞭打 ×1.55）
+          // 受击 hit（0.8s 回弹）/ 惊颤 shiver（2.0s 瑟缩）
           const pr = pulseRef.current;
           if (pr.kind !== "none") {
             if (pr.startAt < 0) pr.startAt = t;
             const age = t - pr.startAt;
-            if (pr.kind === "climax" && age < 2.8) {
-              const env = Math.sin((age / 2.8) * Math.PI);
-              spineLeanX -= 11 * env;
-              chestLeanX -= 9 * env;
-              headNod -= 12 * env;
-              hipSway += Math.sin(age * 22.0) * 2.6 * env;
-              armL -= 8 * env;
-              armR -= 8 * env;
-              kneeL += 6 * env;
-              kneeR += 6 * env;
-            } else if (pr.kind === "hit" && age < 0.6) {
-              const env = Math.exp(-age * 5.2);
-              spineLeanX += 14 * env;
-              headNod += 10 * env;
-              hipSway += Math.sin(age * 38) * 3.2 * env;
-            } else if (pr.kind === "shiver" && age < 1.5) {
-              const env = Math.max(0, 1 - age / 1.5);
-              hipSway += Math.sin(age * 34) * 1.8 * env;
-              headYaw += Math.sin(age * 29) * 2.4 * env;
-              headNod += 8 * env;
-            } else if (age >= 2.8) {
+            if (pr.kind === "climax" && age < 3.6) {
+              const full = Math.min(1, age / 3.6);
+              const env = Math.sin(full * Math.PI);
+              const peak = Math.min(1, age / 0.5) * Math.max(0, 1 - Math.max(0, age - 2.5) / 1.1);
+              const quake = Math.sin(age * 34) * 1.9 * peak;
+              spineLeanX -= 21 * env;                 // 弓背
+              chestLeanX -= 15 * env;                 // 挺胸
+              headNod -= 19 * peak;                   // 仰头
+              hipSway += Math.sin(age * 24) * 4.6 * env + quake;
+              headYaw += Math.sin(age * 27) * 2.6 * peak;
+              armL -= 15 * env; armR -= 15 * env;     // 双臂绷开
+              armSwingL -= 12 * env; armSwingR -= 12 * env;
+              elbowL += 20 * env; elbowR += 20 * env;
+              kneeL += 11 * peak; kneeR += 11 * peak; // 腿一软
+              legSpreadL += 4 * peak; legSpreadR -= 4 * peak;
+            } else if (pr.kind === "hit" && age < 0.8) {
+              const env = Math.exp(-age * 4.6);
+              spineLeanX += 20 * env;
+              chestLeanX += 6 * env;
+              headNod += 13 * env;
+              hipSway += Math.sin(age * 42) * 4.4 * env;
+              kneeL += 7 * env; kneeR += 7 * env;
+            } else if (pr.kind === "shiver" && age < 2.0) {
+              const env = Math.max(0, 1 - age / 2.0);
+              const osc = Math.sin(age * 36) * env;
+              hipSway += osc * 2.8;
+              headYaw += Math.sin(age * 31) * 3.4 * env;
+              headNod += 11 * env;
+              armL -= 6 * env; armR -= 6 * env;
+              elbowL += 14 * env; elbowR += 14 * env;
+              kneeL += 5 * env; kneeR += 5 * env;
+            } else if ((pr.kind === "spank" || pr.kind === "whip") && age < 1.6) {
+              // 打屁股 / 鞭打：受击一记前倾弹动 + 高频颤动 + 臀腿收紧，鞭打幅度更大、余震更久
+              const strong = pr.kind === "whip" ? 1.55 : 1;
+              const env = Math.exp(-age * 3.4);
+              const wobble = Math.sin(age * 33) * Math.exp(-age * 2.6);
+              spineLeanX += 21 * strong * env;
+              chestLeanX += 9 * strong * env;
+              headNod += 13 * strong * env;
+              hipSway += Math.sin(age * 46) * 4.6 * strong * env + wobble * 2.6 * strong;
+              kneeL += 7 * strong * env; kneeR += 7 * strong * env;
+              armL -= 6 * strong * env; armR -= 6 * strong * env;
+              legSpreadL += 3 * strong * env; legSpreadR -= 3 * strong * env;
+              // v3.107.0：臀被拍得一翘（骨盆前倾）= 撅起来；腿根一夹一放 + 余震，配 buttJiggleP 出「臀浪」
+              buttKickX += 16 * strong * env + 6.5 * strong * wobble;
+              clampZ += 5.5 * strong * env * Math.cos(age * 27) + 3.2 * strong * wobble;
+            } else if (age >= (pr.kind === "climax" ? 3.6 : pr.kind === "spank" || pr.kind === "whip" ? 1.6 : pr.kind === "shiver" ? 2.0 : 0.8)) {
               pr.kind = "none";
             }
           }
+
+          // M 字开腿激活时，基础站姿角随 (1-ms) 淡出，避免与大角度复合姿态冲突
+          const baseW = 1 - Math.max(ms, freeBlend);
+          const baseRot = (name: string, axis: Vector3, deg: number) => poseRot(name, axis, deg * baseW);
 
           root.rotation.x = rootTiltX * DEG;
           root.position.y = rootLiftY;
 
           if (hipDrop) poseMove("J_Bip_C_Hips", Y_AXIS, hipDrop);
-          if (bounce) poseMove("J_Bip_C_Hips", Y_AXIS, bounce);
-          poseRot("J_Bip_C_Hips", Z_AXIS, -hipSway * 0.35 + tremble * 0.3);
-          poseRot("J_Bip_C_Spine", Z_AXIS, hipSway * 0.8);
-          poseRot("J_Bip_C_Spine", X_AXIS, spineLeanX + 0.8 * breathe);
-          poseRot("J_Bip_C_Chest", X_AXIS, chestLeanX - 1.3 * breathe);
-          poseRot("J_Bip_C_Chest", Z_AXIS, -hipSway * 0.5);
-          poseRot("J_Bip_C_Neck", Z_AXIS, -headTilt * 0.35);
-          poseRot("J_Bip_C_Head", X_AXIS, headNod);
-          poseRot("J_Bip_C_Head", Y_AXIS, headYaw + tremble * 0.5);
-          poseRot("J_Bip_C_Head", Z_AXIS, headTilt);
-          poseRot("J_Bip_L_Shoulder", Z_AXIS, -4);
-          poseRot("J_Bip_R_Shoulder", Z_AXIS, 4);
-          poseRot("J_Bip_L_UpperArm", Z_AXIS, -armL - 1.2 * breathe);
-          poseRot("J_Bip_R_UpperArm", Z_AXIS, armR + 1.2 * breathe);
-          if (armSwingL) poseRot("J_Bip_L_UpperArm", X_AXIS, armSwingL);
-          if (armSwingR) poseRot("J_Bip_R_UpperArm", X_AXIS, armSwingR);
-          if (armRaiseR) poseRot("J_Bip_R_UpperArm", X_AXIS, -armRaiseR - 25);
-          poseRot("J_Bip_L_LowerArm", Y_AXIS, -elbowL);
-          poseRot("J_Bip_R_LowerArm", Y_AXIS, elbowR);
-          poseRot("J_Bip_L_Hand", Z_AXIS, 4);
-          poseRot("J_Bip_R_Hand", Z_AXIS, -4);
-          poseRot("J_Bip_L_UpperLeg", Z_AXIS, legSpreadL);
-          poseRot("J_Bip_R_UpperLeg", Z_AXIS, legSpreadR);
-          poseRot("J_Bip_L_UpperLeg", X_AXIS, legSwingL - 3);
-          poseRot("J_Bip_R_UpperLeg", X_AXIS, legSwingR - 3);
-          poseRot("J_Bip_L_LowerLeg", X_AXIS, kneeL);
-          poseRot("J_Bip_R_LowerLeg", X_AXIS, kneeR);
-          poseRot("J_Bip_L_Foot", X_AXIS, -(legSwingL - 3 + kneeL));
-poseRot("J_Bip_R_Foot", X_AXIS, -(legSwingR - 3 + kneeR));
-};
+          if (bounce) poseMove("J_Bip_C_Hips", Y_AXIS, bounce * baseW);
+          baseRot("J_Bip_C_Hips", Z_AXIS, -hipSway * 0.35 + tremble * 0.3);
+          baseRot("J_Bip_C_Hips", X_AXIS, hipTilt + buttKickX + buttJiggleP * 1.4);
+          baseRot("J_Bip_C_Spine", Z_AXIS, hipSway * 0.8);
+          baseRot("J_Bip_C_Spine", X_AXIS, spineLeanX + 0.8 * breathe);
+          baseRot("J_Bip_C_Chest", X_AXIS, chestLeanX - 1.3 * breathe);
+          baseRot("J_Bip_C_Chest", Z_AXIS, -hipSway * 0.5);
+          baseRot("J_Bip_C_Neck", Z_AXIS, -headTilt * 0.35);
+          baseRot("J_Bip_C_Head", X_AXIS, headNod);
+          baseRot("J_Bip_C_Head", Y_AXIS, headYaw + tremble * 0.5);
+          baseRot("J_Bip_C_Head", Z_AXIS, headTilt);
+          baseRot("J_Bip_L_Shoulder", Z_AXIS, -4);
+          baseRot("J_Bip_R_Shoulder", Z_AXIS, 4);
+          baseRot("J_Bip_L_UpperArm", Z_AXIS, -armL - 1.2 * breathe);
+          baseRot("J_Bip_R_UpperArm", Z_AXIS, armR + 1.2 * breathe);
+          if (armSwingL) baseRot("J_Bip_L_UpperArm", X_AXIS, armSwingL);
+          if (armSwingR) baseRot("J_Bip_R_UpperArm", X_AXIS, armSwingR);
+          if (armRaiseR) baseRot("J_Bip_R_UpperArm", X_AXIS, -armRaiseR - 25);
+          baseRot("J_Bip_L_LowerArm", Y_AXIS, -elbowL);
+          baseRot("J_Bip_R_LowerArm", Y_AXIS, elbowR);
+          baseRot("J_Bip_L_Hand", Z_AXIS, 4);
+          baseRot("J_Bip_R_Hand", Z_AXIS, -4);
+          baseRot("J_Bip_L_UpperLeg", Z_AXIS, legSpreadL - clampZ - buttJiggleP * 1.1);
+          baseRot("J_Bip_R_UpperLeg", Z_AXIS, legSpreadR + clampZ + buttJiggleP * 1.1);
+          baseRot("J_Bip_L_UpperLeg", X_AXIS, legSwingL - 3);
+          baseRot("J_Bip_R_UpperLeg", X_AXIS, legSwingR - 3);
+          baseRot("J_Bip_L_LowerLeg", X_AXIS, kneeL);
+          baseRot("J_Bip_R_LowerLeg", X_AXIS, kneeR);
+          baseRot("J_Bip_L_Foot", X_AXIS, -(legSwingL - 3 + kneeL));
+          baseRot("J_Bip_R_Foot", X_AXIS, -(legSwingR - 3 + kneeR));
+          // v3.103.0：足部三档姿态（在脚踝抵消角之后叠加，0.25s 平滑插值，flat 增益为 0）
+          const relaxW = footEase.relaxed * baseW;
+          const pointW = footEase.pointed * baseW;
+          const footExtraX = relaxW * FOOT_POSE_ANGLES.relaxed.footXDeg + pointW * FOOT_POSE_ANGLES.pointed.footXDeg;
+          const toeExtraX = relaxW * FOOT_POSE_ANGLES.relaxed.toeXDeg + pointW * FOOT_POSE_ANGLES.pointed.toeXDeg;
+          if (footExtraX) {
+            poseRot("J_Bip_L_Foot", X_AXIS, footExtraX);
+            poseRot("J_Bip_R_Foot", X_AXIS, footExtraX);
+          }
+          if (toeExtraX) {
+            poseRot("J_Bip_L_ToeBase", X_AXIS, toeExtraX);
+            poseRot("J_Bip_R_ToeBase", X_AXIS, toeExtraX);
+          }
+          // v3.103.0：M 字开腿精确骨骼角（Blender→glTF 轴映射 + 世界轴左乘，与 Blender 实测 2mm 吻合）
+          if (ms > 0.001) {
+            root.updateMatrixWorld(true);
+            for (const r of M_SPREAD_ROTATIONS) {
+              const axis = r.axis === "X" ? X_AXIS : r.axis === "Y" ? Y_AXIS : Z_AXIS;
+              poseRotWorld(r.bone, axis, r.deg * ms);
+            }
+          }
+          // v3.103.0：自由姿态库（高收益曲线姿态，按 freeBlend 平滑切入）
+          if (freeBlend > 0.001) {
+            const def = FREE_POSES[freePoseRef.current];
+            if (def && def.rots.length) {
+              root.updateMatrixWorld(true);
+              if (def.hipsDrop) poseMove("J_Bip_C_Hips", Y_AXIS, def.hipsDrop * freeBlend);
+              if (def.hipsShift) {
+                poseMove("J_Bip_C_Hips", X_AXIS, def.hipsShift[0] * freeBlend);
+                poseMove("J_Bip_C_Hips", Y_AXIS, def.hipsShift[1] * freeBlend);
+                poseMove("J_Bip_C_Hips", Z_AXIS, def.hipsShift[2] * freeBlend);
+              }
+              for (const r of def.rots) {
+                const axis = r.axis === "X" ? X_AXIS : r.axis === "Y" ? Y_AXIS : Z_AXIS;
+                poseRotWorld(r.bone, axis, r.deg * freeBlend);
+              }
+            }
+            // v3.105.0：自由姿态也「活着」——呼吸、微摆、手臂轻晃（随 freeBlend），不再是一尊定格塑像
+            const fm = freeBlend;
+            root.updateMatrixWorld(true);
+            poseRotWorld("J_Bip_C_Spine", X_AXIS, Math.sin(t * 1.15) * 1.8 * fm);
+            poseRotWorld("J_Bip_C_Chest", Z_AXIS, Math.sin(t * 0.85 + 0.6) * 1.5 * fm);
+            poseRotWorld("J_Bip_C_Chest", X_AXIS, -1.4 * breathe * fm);
+            poseRotWorld("J_Bip_C_Head", Y_AXIS, Math.sin(t * 0.6) * 3.4 * fm);
+            poseRotWorld("J_Bip_C_Head", X_AXIS, Math.sin(t * 0.9 + 1.1) * 1.5 * fm);
+            poseRotWorld("J_Bip_L_UpperArm", Z_AXIS, Math.sin(t * 1.05) * 3.0 * fm);
+            poseRotWorld("J_Bip_R_UpperArm", Z_AXIS, -Math.sin(t * 1.05 + 0.4) * 3.0 * fm);
+            if (dressEnv > 0.001) {
+              // 自由姿态 / M 字开腿下衣层切换也抬臂配合
+              const gd = dressEnv * fm;
+              poseRotWorld("J_Bip_L_UpperArm", Z_AXIS, 20 * gd);
+              poseRotWorld("J_Bip_R_UpperArm", Z_AXIS, -20 * gd);
+              poseRotWorld("J_Bip_C_Spine", X_AXIS, -4 * gd);
+            }
+            // v3.107.0：自由姿态（撅臀 / 跪趴 / 俯身…）下受击同样「翘臀 + 臀浪 + 腿根夹放」——打屁股的主场景
+            if (Math.abs(buttKickX) > 0.005 || Math.abs(buttJiggleP) > 0.02) {
+              root.updateMatrixWorld(true);
+              poseRotWorld("J_Bip_C_Hips", X_AXIS, (buttKickX + buttJiggleP * 1.5) * fm);
+              poseRotWorld("J_Bip_C_Spine", X_AXIS, -buttKickX * 0.32 * fm);
+              const legQuake = (clampZ + buttJiggleP * 1.5) * fm;
+              poseRotWorld("J_Bip_L_UpperLeg", Z_AXIS, -legQuake);
+              poseRotWorld("J_Bip_R_UpperLeg", Z_AXIS, legQuake);
+            }
+          }
+          // v3.105.0：姿态微调（7 轴滑杆 -1..1，零值不着墨）—— 叠加在自由姿态 / 基础站姿之上
+          const twRots = tweakRotations(tweakRef.current);
+          if (twRots.length) {
+            root.updateMatrixWorld(true);
+            for (const r of twRots) {
+              const axis = r.axis === "X" ? X_AXIS : r.axis === "Y" ? Y_AXIS : Z_AXIS;
+              poseRotWorld(r.bone, axis, r.deg);
+            }
+          }
+          // v3.105.0：自由姿态自动贴地 —— 最低接触点落到台面，随 freeBlend 渐入
+          if (freeBlend > 0.001) {
+            root.updateMatrixWorld(true);
+            const gv = new THREE.Vector3();
+            let lowest = Infinity;
+            for (const [bn, off] of GROUND_BONES) {
+              const fb = femBones.get(bn);
+              if (!fb) continue;
+              fb.node.getWorldPosition(gv);
+              const d = gv.y - off;
+              if (d < lowest) lowest = d;
+            }
+            if (Number.isFinite(lowest)) root.position.y -= lowest * freeBlend;
+          }
+          // v3.103.0：足部形态键叠加（绷足弓 / 蜷趾 / 张趾 / 抬跟，与姿态无关）
+          const shape = footShapeRef.current ? FOOT_SHAPES[footShapeRef.current] : undefined;
+          if (shape) {
+            root.updateMatrixWorld(true);
+            for (const r of shape.rots) {
+              const axis = r.axis === "X" ? X_AXIS : r.axis === "Y" ? Y_AXIS : Z_AXIS;
+              poseRotWorld(r.bone, axis, r.deg);
+            }
+          }
+        };
 
 // ── v3.97：男偶程序化动画（参考粉偶的三条主线：呼吸/重心/九种真实姿势 + 高潮弓背/受击/惊颤）──
 const mRot = (name: string, axis: Vector3, deg: number) => {
@@ -1806,22 +3339,48 @@ const applyMalePose = (t: number, clip: string) => {
           }
         };
 
+        // v3.105.0：记录衣层上一次的开合态，用于触发「穿衣抬手落肩 / 脱衣扭肩抖落」的人偶配合动作
+        const prevLayerOn: Record<string, boolean | null> = { puffer: null, cardigan: null, skirt: null, shoes: null, hosiery: null };
+        let firstLayerApply = true;
         const applyPinkLayers = (next: PinkShowcaseLayers) => {
           const toggle = (name: string, on: boolean) => {
             const node = findNode(root, name);
             if (node) node.visible = on;
           };
-          toggle("Puffer", next.puffer);
-          toggle("Cardigan", next.cardigan);
-          toggle("Skirt", next.skirt);
-          toggle("Choker", next.choker);
-          const clipNode = findNode(root, "ClawClip");
-          if (clipNode) clipNode.visible = true;
+          setLayerTarget("Puffer", next.puffer);
+          setLayerVisual("Puffer", next.layerStates?.puffer || "worn");
+          // v3.106.0：3D 的 Cardigan/Skirt 只画真正的上衫(top)/下裳(bottom)；里衣/内裤交给 lingerie 3D，
+          // 否则只穿抹胸/肚兜时也会套一件长袖毛衣；状态也取 top/bottom 各自的，避免内衣半脱把毛衣一起裁了。
+          setLayerTarget("Cardigan", next.topOn);
+          setLayerVisual("Cardigan", next.topState || "worn");
+          setLayerTarget("Skirt", next.bottomOn);
+          setLayerVisual("Skirt", next.bottomState || "worn");
+          setLayerTarget("Choker", next.choker);
+          setLayerTarget("ClawClip", true);
+          applyLingerie(next.lingerie);
+          // v3.105.0：衣层染色 —— 按衣物名里的颜色词（玄青 / 绯红 / 月白…）给该层材质乘色
+          paintLayerTint("Puffer", next.tints?.puffer);
+          paintLayerTint("Cardigan", next.tints?.cardigan);
+          paintLayerTint("Skirt", next.tints?.skirt);
           for (const o of shoeMeshes) o.visible = next.shoes;
           for (const o of footFillMeshes) o.visible = next.shoes;
           toggle("JadeFeet", !next.shoes);
           toggle("JadeFeetNails", !next.shoes);
           if (jewelry) jewelry.visible = next.accessory;
+          setHeldWeapon(next.heldWeapon);
+          // v3.105.0：衣层开合变化 → 人偶配合做穿衣 / 脱衣动作
+          const nowOn: Array<[string, boolean]> = [["puffer", next.puffer], ["cardigan", next.cardigan], ["skirt", next.skirt], ["shoes", next.shoes], ["hosiery", next.hosiery]];
+          let dressDir = 0;
+          for (const [k, v] of nowOn) {
+            const prev = prevLayerOn[k];
+            if (prev !== null && prev !== v) dressDir = v ? 1 : -1;
+            prevLayerOn[k] = v;
+          }
+          if (!firstLayerApply && dressDir !== 0) {
+            dressFx.start = poseTime;
+            dressFx.dir = dressDir;
+          }
+          firstLayerApply = false;
           if (femVer === "v3") applyHosierySkin(effectiveHosieryRef.current);
           else applyNudeSkin(!next.hosiery);
         };
@@ -1858,7 +3417,25 @@ const applyMalePose = (t: number, clip: string) => {
             if (node) node.visible = !(unstrapped && ACCESSORY.has(n));
           }
         };
-        if (isPink) applyPinkLayers(layersRef.current);
+        if (isPink) {
+          applyPinkLayers(layersRef.current);
+          // 首帧瞬时对齐，避免裸体入场时衣层先亮一下再淡出
+          for (const [node, st] of fadeLayers) {
+            st.cur = st.target;
+            st.slideCur = st.slideTarget;
+            st.slideU.value = st.slideCur;
+            st.cutCur.copy(st.cutTarget);
+            st.cutFrom.copy(st.cutTarget);
+            st.cutT = 1;
+            st.cutU.value.copy(st.cutCur);
+            node.visible = st.cur > 0.01;
+            for (const { mat, baseOpacity } of st.mats) {
+              mat.opacity = baseOpacity * st.cur;
+              mat.transparent = st.cur < 0.995;
+              mat.depthWrite = st.cur >= 0.995;
+            }
+          }
+        }
         else applyWear(wearRef.current);
 
         let targetYaw = sideRef.current === "back" ? Math.PI : 0;
@@ -1867,22 +3444,29 @@ const applyMalePose = (t: number, clip: string) => {
 
         let dragging = false;
         let lastX = 0;
+        let downY = 0;
+        let dragDist = 0;
         const onDown = (e: PointerEvent) => {
           dragging = true;
           lastX = e.clientX;
-          dom.style.cursor = "grabbing";
+          downY = e.clientY;
+          dragDist = 0;
+          dom.style.cursor = strikeToolRef.current ? "crosshair" : "grabbing";
           try { dom.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
         };
         const onMove = (e: PointerEvent) => {
           if (!dragging) return;
+          dragDist += Math.abs(e.clientX - lastX);
           targetYaw += (e.clientX - lastX) * 0.012;
           lastX = e.clientX;
         };
         const onUp = (e: PointerEvent) => {
           if (!dragging) return;
           dragging = false;
-          dom.style.cursor = "grab";
+          dom.style.cursor = strikeToolRef.current ? "crosshair" : "grab";
           try { dom.releasePointerCapture(e.pointerId); } catch { /* 忽略 */ }
+          // v3.105.0：没拖动（点一下）且开着掌责/鞭责 → 就在这一下位置落手
+          if (strikeToolRef.current && dragDist < 6 && Math.abs(e.clientY - downY) < 8) hitFromPointer(e.clientX, e.clientY);
         };
         dom.style.cursor = "grab";
         dom.style.touchAction = "pan-y";
@@ -1892,9 +3476,16 @@ const applyMalePose = (t: number, clip: string) => {
           applyCamZoom();
         };
         const zoomFoot = () => {
-          // 足部特写：注视点移到脚踝/脚背（x=0,y≈0.105），放大到看清鞋袜与脚踝衔接
-          camTarget.set(0, 0.105, 0.02);
-          camZoom = 5.2;
+          // M 字开腿时双脚抬起前伸且宽张（Blender 实测 Foot x=±0.377, z≈0.391），
+          // 注视点随姿态前移抬高并降低倍率，才能同时框住双脚足底与腿根
+          if (mSpreadRef.current) {
+            camTarget.set(0, 0.06, 0.20);
+            camZoom = 2.15;
+          } else {
+            // 足部特写：注视点移到脚踝/脚背（x=0,y≈0.105），放大到看清鞋袜与脚踝衔接
+            camTarget.set(0, 0.105, 0.02);
+            camZoom = 5.2;
+          }
           applyCamZoom();
         };
         const onWheel = (e: WheelEvent) => {
@@ -1961,7 +3552,6 @@ const applyMalePose = (t: number, clip: string) => {
         io.observe(mount);
 
         const clock = new THREE.Clock();
-        let poseTime = 0;
         let raf = 0;
         const tick = () => {
           raf = requestAnimationFrame(tick);
@@ -1972,8 +3562,8 @@ const applyMalePose = (t: number, clip: string) => {
           if (dungeonTorch) {
             dungeonTorch.intensity = 4.05 + 0.36 * Math.sin(poseTime * 6.3) + 0.18 * Math.sin(poseTime * 11.7);
           }
-          // v3.90：肤色潮红 + 汗光反光（直接操作缓存数组，零每帧遍历）
-          const flushBoost = pulseRef.current.kind === "climax" ? 0.16 : pulseRef.current.kind === "shiver" ? 0.07 : fearRef.current >= 55 ? 0.05 : 0;
+          // v3.90：肤色潮红 + 汗光反光（直接操作缓存数组，零每帧遍历）；v3.105 高潮潮红加重
+          const flushBoost = pulseRef.current.kind === "climax" ? 0.22 : pulseRef.current.kind === "shiver" ? 0.09 : fearRef.current >= 55 ? 0.05 : 0;
           const sweatActive = flushBoost > 0 || (restraintsRef.current || []).length >= 2;
           for (const m of skinMaterials) {
             if (m.emissive) {
@@ -1986,7 +3576,57 @@ const applyMalePose = (t: number, clip: string) => {
           root.rotation.y += diff * Math.min(1, dt * 10);
           mixer.update(dt);
           if (isPink) {
+            updateLayerFade(dt);
+            updateStrikeMarks(dt, poseTime);
+            // v3.106.0：头部染发（按发丝贴图明度重染，切色即刷）
+            if (lastHairTint !== hairTintRef.current) {
+              lastHairTint = hairTintRef.current;
+              paintHairTint(lastHairTint);
+            }
+            // 红臀：spank/whip 触发一次灌红，1.6s 渐隐；随臀部骨骼定位
+            if (impactKeyRef.current !== lastImpactKey) {
+              lastImpactKey = impactKeyRef.current;
+              const demoKindNow = pulseRef.current.kind;
+              blushStrength = demoKindNow === "whip" ? 1.0 : 0.82;
+              targetYaw = Math.PI; // 自动转到背面，让红臀掌印/鞭痕可见
+              demoYawHold = true;
+              // v3.105.0：演示脉冲也在臀上留痕（隔着衣裙可见）：掌责两枚掌印，鞭打三道鞭痕
+              try {
+                root.updateMatrixWorld(true);
+                if (demoKindNow === "whip") {
+                  for (const [px, py] of [[-0.06, 0.875], [0.055, 0.86], [-0.012, 0.842]] as Array<[number, number]>) {
+                    spawnStrikeMark("whip", "butt", root.localToWorld(new THREE.Vector3(px, py, -0.17)), poseTime, true);
+                  }
+                } else if (demoKindNow === "spank") {
+                  for (const [px, py] of [[-0.06, 0.87], [0.06, 0.862]] as Array<[number, number]>) {
+                    spawnStrikeMark("hand", "butt", root.localToWorld(new THREE.Vector3(px, py, -0.17)), poseTime, true);
+                  }
+                }
+                while (strikeMarks.length > 60) { const old = strikeMarks.shift(); if (old) removeStrikeMark(old); }
+              } catch { /* 演示留痕失败不影响动画 */ }
+            }
+            if (blushStrength > 0.005) blushStrength = Math.max(0, blushStrength - dt / 1.6);
+            // v3.105.0：手动落手累积的红晕（blushLevel，26s 慢退）与演示脉冲（blushStrength，1.6s）取大者
+            const blushNow = Math.max(blushStrength, blushLevel);
+            // 赤裸（下裳已脱 / 半褪到无）才显示贴肤的臀红；穿着下裳时红晕由落点红晕贴片显示，避免红球从裙摆下露出来
+            const skinBlushOn = blushNow > 0.005 && !layersRef.current.skirt;
+            if (skinBlushOn) {
+              buttBlush.visible = true;
+              blushMat.opacity = Math.max(0.34 * blushStrength, 0.52 * blushLevel);
+              markMat.opacity = 0.55 * blushStrength;
+              // 臀肉被拍后的 Q 弹：被打到微鼓 + 余震（buttJiggleP / V 由落手与弹簧驱动）
+              const buttPulse = 1 + Math.max(-0.07, Math.min(0.15, buttJiggleP * 0.052 + Math.abs(buttJiggleV) * 0.0013));
+              buttBlush.scale.set(buttPulse, buttPulse, 1);
+              for (const fn of blushFns) fn();
+            } else if (buttBlush.visible) {
+              buttBlush.visible = false;
+            }
+            if (demoYawHold && blushNow <= 0.005) {
+              demoYawHold = false;
+              targetYaw = sideRef.current === "back" ? Math.PI : 0; // 演示红痕褪去后恢复原视角
+            }
             applyFemalePose(poseTime, currentClip);
+            updateBreastJiggle(dt, poseTime, currentClip, root.rotation.y);
             const prKind = pulseRef.current.kind;
             const rsNow = restraintsRef.current || [];
             const fearNow = Number(fearRef.current) || 0;
@@ -2002,6 +3642,7 @@ const applyMalePose = (t: number, clip: string) => {
             root.updateMatrixWorld(true);
             updateRestraintGear(poseTime, dt);
             if (jewelry?.visible && !isDungeon) for (const fn of jewelryFns) fn();
+            if (heldWeapon.visible) for (const fn of heldWeaponFns) fn();
             if (boothPulse.length) {
               const pulse = 1 + 0.012 * Math.sin(poseTime * 1.6);
               for (const halo of boothPulse) halo.scale.set(pulse, pulse, 1);
@@ -2030,9 +3671,13 @@ const applyMalePose = (t: number, clip: string) => {
           }
           renderer.render(scene, camera);
         };
+        // v3.107.0：默认站立姿态下记一次部位锚点（之后随骨骼跟随姿态/转身）
+        try { ensureSpotAnchors(); } catch { /* 锚点失败时锁定部位会回退到自由射线 */ }
         tick();
 
-        apiRef.current = { play, applyWear, applyPinkLayers, setYaw, zoomFoot, resetView };
+        // v3.105.0：把人物卡上已有的掌印/鞭痕同步成 3D 臀上的淡疤（刷新 / 重进仍在）
+        try { syncScars(((attireRef.current as { marks?: Array<{ label?: string; at?: number }> } | null)?.marks) || []); } catch { /* 旧痕显影失败不阻断 */ }
+        apiRef.current = { play, applyWear, applyPinkLayers, setYaw, zoomFoot, resetView, clearStrikes, syncScars };
         if (!disposed) {
           setNudeReady(Boolean(nudeTex));
           setLoading(false);
@@ -2102,12 +3747,23 @@ const applyMalePose = (t: number, clip: string) => {
     if (gender === "female") apiRef.current?.applyPinkLayers(layersRef.current);
   }, [gender, layersKey]);
 
+  // v3.105.0：人物卡痕迹变了 → 3D 臀上的旧疤跟着重画
+  const marksKey = JSON.stringify(((attire as { marks?: Array<{ label?: string; at?: number }> } | null)?.marks) || []);
+  useEffect(() => {
+    if (gender !== "female") return;
+    let parsed: Array<{ label?: string; at?: number }> = [];
+    try { parsed = JSON.parse(marksKey) as Array<{ label?: string; at?: number }>; } catch { parsed = []; }
+    apiRef.current?.syncScars(Array.isArray(parsed) ? parsed : []);
+  }, [gender, marksKey]);
+
   useEffect(() => {
     apiRef.current?.setYaw(side === "back" ? Math.PI : 0);
   }, [side]);
 
   const isFemale = gender === "female";
   const pinkWorn = PINK_LAYER_OPTIONS.filter((l) => layers[l.id]).map((l) => l.id).join(",");
+  const halfCount = PINK_LAYER_OPTIONS.filter((l) => layers[l.id] && (layerStates[l.id] === "half" || layerStates[l.id] === "loose")).length;
+  const layerStateAttr = PINK_LAYER_OPTIONS.map((l) => `${l.id}:${layerStates[l.id]}`).join(",");
 
   return (
     <div
@@ -2123,13 +3779,27 @@ const applyMalePose = (t: number, clip: string) => {
       data-showcase={isFemale && showcase && stage !== "dungeon" ? "1" : "0"}
       data-pink-nude={isFemale ? (layers.nude ? "1" : "0") : undefined}
       data-pink-worn={isFemale ? pinkWorn : undefined}
+      data-pink-layer-states={isFemale ? layerStateAttr : undefined}
       data-pink-hosiery={isFemale ? effectiveHosiery : undefined}
       data-pink-accessory={isFemale ? (layers.accessory ? "1" : "0") : undefined}
+      data-held-weapon={isFemale ? layers.heldWeapon : undefined}
+      data-foot-pose={isFemale ? activeFootPose : undefined}
+      data-m-spread={isFemale ? (mSpread ? "1" : "0") : undefined}
+      data-free-pose={isFemale ? activeFreePose : undefined}
+      data-foot-shape={isFemale ? activeFootShape : undefined}
+      data-strike-tool={isFemale ? (strikeTool || "none") : undefined}
+      data-strike-spot={isFemale ? strikeSpot : undefined}
+      data-sfx={isFemale ? (sfxOn ? "on" : "off") : undefined}
+      data-strike-count={isFemale ? strikeCount : undefined}
+      data-tweak={isFemale ? JSON.stringify(activeTweak) : undefined}
+      data-hair-tint={isFemale ? (localHairTint || "base") : undefined}
+      data-lingerie-bra={isFemale ? (layers.lingerie.bra ? `${layers.lingerie.bra.kind}:${layers.lingerie.bra.visible ? "show" : "hide"}${layers.lingerie.bra.slip ? ":slip" : ""}` : "none") : undefined}
+      data-lingerie-panty={isFemale ? (layers.lingerie.panty ? `${layers.lingerie.panty.kind}:${layers.lingerie.panty.visible ? "show" : "hide"}${layers.lingerie.panty.slip ? ":slip" : ""}` : "none") : undefined}
     >
       <div
-        className="at-d3-stage"
+        className={`at-d3-stage${strikeTool ? " is-striking" : ""}`}
         ref={mountRef}
-        title="拖动转身 · 滚轮放大缩小 · 双击复位"
+        title={strikeTool ? "拖动转身 · 点她身上落手（掌/鞭）· 滚轮放大" : "拖动转身 · 滚轮放大缩小 · 双击复位"}
         data-action={anim}
         data-wear={isFemale ? (layers.nude ? "undressed" : "dressed") : wear}
         data-side={side}
@@ -2156,14 +3826,25 @@ const applyMalePose = (t: number, clip: string) => {
           <>
             <div className="at-d3-badge" aria-hidden="true">
               <b>PINK CLAW</b>
-              <span>{layers.nude ? "展位 · 素体" : `展位 · 还穿 ${layers.onCount}/5 层`}</span>
+              <span>{layers.nude ? "展位 · 素体" : `展位 · 还穿 ${layers.onCount}/5 层${halfCount > 0 ? ` · ${halfCount} 层松褪` : ""}`}</span>
             </div>
             <div className="at-d3-layers" role="status" aria-label="粉偶衣层联动">
-              {PINK_LAYER_OPTIONS.map((l) => (
-                <span key={l.id} className={`at-d3-layer${layers[l.id] ? " is-on" : ""}`} data-pink-layer={l.id} data-on={layers[l.id] ? "1" : "0"}>
-                  {l.label}
-                </span>
-              ))}
+              {PINK_LAYER_OPTIONS.map((l) => {
+                const lstate = layerStates[l.id];
+                const tag = lstate === "half" ? "半褪" : lstate === "loose" ? "松" : "";
+                const on = !!layers[l.id];
+                return (
+                  <span
+                    key={l.id}
+                    className={`at-d3-layer${on ? " is-on" : ""}${on && lstate === "half" ? " is-half" : ""}${on && lstate === "loose" ? " is-loose" : ""}`}
+                    data-pink-layer={l.id}
+                    data-on={on ? "1" : "0"}
+                    data-layer-state={lstate}
+                  >
+                    {l.label}{on && tag ? `·${tag}` : ""}
+                  </span>
+                );
+              })}
             </div>
           </>
         )}
@@ -2194,8 +3875,150 @@ const applyMalePose = (t: number, clip: string) => {
                 ))}
               </div>
             )}
+            {isFemale && (
+              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="足部姿态" style={{ marginLeft: 8 }}>
+                {FOOT_POSE_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    data-foot-pose={o.id}
+                    title={o.hint}
+                    aria-pressed={activeFootPose === o.id}
+                    className={activeFootPose === o.id ? "is-on" : ""}
+                    onClick={() => {
+                      setLocalFootPose(o.id);
+                      writeFootPosePref(o.id);
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  data-foot-pose="mSpread"
+                  title="M 字开腿：双腿高抬屈膝外张、足底朝镜头"
+                  aria-pressed={mSpread}
+                  className={mSpread ? "is-on" : ""}
+                  onClick={() => setMSpread((v) => !v)}
+                >
+                  M 字开腿
+                </button>
+              </div>
+            )}
+            {isFemale && (
+              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="效果演示" style={{ marginLeft: 8 }}>
+                {([
+                  ["spank", "掌责", "手动打屁股：红臀掌印 + 颤动 + 乳摇"],
+                  ["whip", "鞭打", "手动鞭打：鞭痕泛红 + 颤动 + 乳摇"],
+                  ["climax", "高潮", "高潮演示：弓背轻颤 + 潮红 + 乳摇"],
+                  ["shiver", "惊颤", "惊颤演示：瑟缩发抖"],
+                ] as const).map(([k, label, title]) => (
+                  <button key={k} type="button" data-demo-pulse={k} title={title} onClick={() => fireDemo(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {isFemale && (
+              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="手动责罚" style={{ marginLeft: 8 }}>
+                <button type="button" data-strike-mode="hand" title="手动落手 · 掌：点她身上（臀/背/腿）即落一掌——红臀累积 + 掌印留疤 + 颤动 + 乳摇" aria-pressed={strikeTool === "hand"} className={strikeTool === "hand" ? "is-on" : ""} onClick={() => setStrikeTool((cur) => (cur === "hand" ? null : "hand"))}>掌责·手</button>
+                <button type="button" data-strike-mode="whip" title="手动落手 · 鞭：点她身上即落一鞭——鞭痕留疤 + 红臀 + 颤动 + 乳摇" aria-pressed={strikeTool === "whip"} className={strikeTool === "whip" ? "is-on" : ""} onClick={() => setStrikeTool((cur) => (cur === "whip" ? null : "whip"))}>鞭责·鞭</button>
+                <button type="button" data-strike-clear="1" title="抹去本次手动落下的掌印 / 鞭痕与红臀（已写回人物卡的痕记不动）" onClick={() => apiRef.current?.clearStrikes()}>净痕{strikeCount > 0 ? `×${strikeCount}` : ""}</button>
+              </div>
+            )}
+            {isFemale && (
+              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="落点部位" style={{ marginLeft: 8 }}>
+                <span style={{ opacity: 0.55, padding: "0 3px", fontSize: 10.5 }}>落点</span>
+                {STRIKE_SPOT_OPTIONS.map((o) => (
+                  <button key={o.id} type="button" data-strike-spot={o.id} title={o.hint} aria-pressed={strikeSpot === o.id} className={strikeSpot === o.id ? "is-on" : ""} onClick={() => setStrikeSpot(o.id)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {isFemale && (
+              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="音效" style={{ marginLeft: 8 }}>
+                <button type="button" data-sfx-toggle="1" title="拍击声 + 人声短音效总开关（Web Audio 实时合成，不加载音频文件）" aria-pressed={sfxOn} className={sfxOn ? "is-on" : ""} onClick={toggleSfx}>音效{sfxOn ? "·开" : "·关"}</button>
+                <button type="button" data-sfx-demo="female" title="试听女声短音效：低吟（连击还会出轻哼 / 惊呼 / 长吟）" onClick={() => playVoice("female", "moan")}>女声</button>
+                <button type="button" data-sfx-demo="male" title="试听男声短音效：低沉闷哼" onClick={() => playVoice("male", "moan")}>男声</button>
+                <button type="button" data-sfx-demo="slap" title="试听拍击声（巴掌）" onClick={() => playSlap("hand")}>拍击</button>
+              </div>
+            )}
           </div>
-          {isFemale && <p className="at-d3-linked-note">和衣装槽位联动：在左右栏逐件「松 / 半褪 / 脱」，外披→上衣→下裳→鞋袜一层层脱到一件不剩，才是素体。也可点右侧「赤足 / 黑丝 / 白短袜」快速预览知识库占位腿袜。</p>}
+          {isFemale && (
+            <div className="bm-seg at-side at-d3-seg" role="group" aria-label="自由姿态" style={{ marginTop: 6, marginLeft: 0 }}>
+              <button type="button" data-free-pose="none" aria-pressed={activeFreePose === "none"} className={activeFreePose === "none" ? "is-on" : ""} onClick={() => setLocalFreePose("none")}>默认姿</button>
+              {FREE_POSE_OPTIONS.filter((o) => o.gender === "female").map((o) => (
+                <button key={o.id} type="button" data-free-pose={o.id} title={FREE_POSES[o.id].hint} aria-pressed={activeFreePose === o.id} className={activeFreePose === o.id ? "is-on" : ""} onClick={() => setLocalFreePose(o.id)}>
+                  {o.label}
+                </button>
+              ))}
+              <span style={{ opacity: 0.5, padding: "0 4px" }}>|</span>
+              {Object.values(FOOT_SHAPES).map((s) => (
+                <button key={s.id} type="button" data-foot-shape={s.id} title={s.hint} aria-pressed={activeFootShape === s.id} className={activeFootShape === s.id ? "is-on" : ""} onClick={() => setLocalFootShape((cur) => (cur === s.id ? "" : s.id))}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {isFemale && (
+            <div className="at-d3-tweak" role="group" aria-label="姿态微调">
+              <span className="at-d3-tweak-head">微调</span>
+              {DOLL_TWEAK_AXES.map((ax) => (
+                <label key={ax.id} className="at-d3-tweak-item" title={ax.hint}>
+                  <span>{ax.label}</span>
+                  <input
+                    type="range"
+                    min={-100}
+                    max={100}
+                    step={5}
+                    value={Math.round((activeTweak[ax.id] || 0) * 100)}
+                    data-tweak={ax.id}
+                    aria-label={`${ax.label}：${ax.hint}`}
+                    onChange={(e) => {
+                      const v = Number(e.target.value) / 100;
+                      setLocalTweak((cur) => ({ ...cur, [ax.id]: v }));
+                    }}
+                  />
+                </label>
+              ))}
+              <button type="button" data-tweak-reset="1" onClick={() => setLocalTweak({ ...DOLL_TWEAK_DEFAULT })}>归零</button>
+            </div>
+          )}
+          {isFemale && (
+            <div className="bm-seg at-side at-d3-seg" role="group" aria-label="头发染色" style={{ marginTop: 6, marginLeft: 0 }}>
+              <span style={{ opacity: 0.55, padding: "0 4px" }}>发色</span>
+              {HAIR_TINT_OPTIONS.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  data-hair-tint={h.id}
+                  title={h.id === "base" ? "恢复头发原色" : `染成${h.label}`}
+                  aria-pressed={localHairTint === h.hex}
+                  className={localHairTint === h.hex ? "is-on" : ""}
+                  onClick={() => {
+                    setLocalHairTint(h.hex);
+                    writeHairTintPref(h.hex);
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "inline-block",
+                      width: 9,
+                      height: 9,
+                      borderRadius: "50%",
+                      marginRight: 4,
+                      verticalAlign: "middle",
+                      border: "1px solid rgba(0,0,0,.28)",
+                      background: h.hex || "linear-gradient(135deg,#6b4a3a,#e8d6c8)",
+                    }}
+                  />
+                  {h.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {isFemale && <p className="at-d3-linked-note">和衣装槽位联动：在左右栏逐件「松 / 半褪 / 脱」，外披→上衣→下裳→鞋袜一层层脱到一件不剩，才是素体（穿脱时衣层会从肩头滑落/垂落并带淡入淡出，人偶也会抬手、扭肩配合）。右侧可切腿袜、玉足、自由姿态与「微调」细调；「撅臀 / 跪趴 / 俯身」最适合挨打。开「掌责·手 / 鞭责·鞭」后在她身上落手：落点可选「自由（点哪打哪）或左臀 / 右臀 / 臀中 / 背 / 左腿 / 右腿」锁定——红臀、掌印鞭痕留疤、臀浪颤动、乳摇一起上，并同步拍击声与女声短音效（可开关、可试听女声 / 男声 / 拍击）。</p>}
         </>
       )}
     </div>

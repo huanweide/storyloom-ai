@@ -12,6 +12,7 @@ import type { TrainingButtonDef, TrainingOutcome, TrainingState, SkillKey } from
 import { applyPhysiology } from "./training-physiology";
 import { adaptTrainingText, resolveActorGender, resolveTargetGender, trainingButtonLock, trainingPronoun } from "./training-gender";
 import { applyEroticMeters } from "./training-erotic";
+import { planPacing } from "./training-pacing";
 
 export type ExtraInsertWhere = "rear" | "front" | "mouth";
 export interface ExtraAttireChange {
@@ -129,6 +130,8 @@ export function applyExtraTrainingButton(input: {
   /** v3.96：拉珠当前在体内节数（0..5）与目标堕落值（0..100） */
   currentBeadDepth?: number;
   corruption?: number;
+  /** v3.103：节奏层开关（地牢路由固定传 true；旧单测不传 → 数值行为与旧版完全一致） */
+  paceMode?: boolean;
 }): TrainingOutcome & ExtraAttireChange {
   const def = EXTRA_TRAINING_BUTTONS.find((b) => b.id === input.buttonId);
   const fail = (error: string): TrainingOutcome & ExtraAttireChange => ({
@@ -292,13 +295,18 @@ export function applyExtraTrainingButton(input: {
   if (totalRules < 3) d("娇惯", "spoiling", 2);
   else if (totalRules > 6) d("自尊", "pride", -1);
 
+  // v3.103 节奏层：只在 paceMode 下生效（手交 / 乳交 / 自慰等同样不再一碰就高潮）
+  const pace = input.paceMode ? planPacing({ pacing: s.pacing, buttonId: def.id, targetGender, round: input.round }) : null;
+  if (pace && pace.note) s.pacing = pace.next;
+
   // v3.93：情欲值、双方体力、高潮结算（手交/乳交/舔肛/自慰/玩具等补充按钮同样计入）
   const meters = applyEroticMeters({
     targetState: s, actorState: input.actorState, actor, target, round: input.round, nowIso: input.nowIso,
     buttonId: def.id, isSelf, actorGender, targetGender, baseTargetClimax: climax,
+    ...(pace && pace.note ? { gainScale: pace.gainScale, suppressBaseClimax: pace.suppressBaseClimax } : {}),
   });
   s = meters.targetState;
-  climax = meters.targetClimax || climax;
+  climax = meters.targetClimax || (climax && !pace?.suppressBaseClimax);
 
   // v3.91：身体事件（内射/受孕/延迟显脉/昏倒）
   const phys = applyPhysiology(s, { round: input.round, actionId: def.id, climax, target, isSelf, actorGender, targetGender });
@@ -308,7 +316,7 @@ export function applyExtraTrainingButton(input: {
   if (targetFaintedNow) finalReply += `……${target}眼前一黑，软软地昏倒下去。`;
   if (phys.pregnancyNotice) finalReply += `\n${phys.pregnancyNotice}`;
   finalReply = adaptTrainingText(finalReply, { target, targetGender, isSelf });
-  const finalDeltas = [...deltas, ...meters.targetDeltas, ...meters.actorDeltas];
+  const finalDeltas = [...deltas, ...(pace?.note ? [pace.note] : []), ...meters.targetDeltas, ...meters.actorDeltas];
   if (phys.creampie) finalDeltas.push("被内射（是否受孕要过些轮次才知）");
 
   const capsuleLine = `${actor}在暗牢${isSelf ? "对自己" : `对${target}`}执行了「${def.label}」${deltas.length ? `（${deltas.slice(0, 4).join("、")}）` : ""}。`.slice(0, 80);

@@ -40,6 +40,8 @@ import { looksLikePersonName } from "@/core/game/character-admission";
 import { isLocalPlayerItem } from "@/core/game/reconcile";
 import { normalizeGender } from "@/core/game/character-gender";
 import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
+import { onLedgerChanged } from "@/core/game/ledger-bus";
+import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
 
 export interface CharacterSheet {
   /**
@@ -83,6 +85,8 @@ export interface CharacterSheet {
   isPlayer?: boolean;
   /** 头像版本号（导入或 AI 生成后 +1，前端用它做图片缓存失效；图片本体在 data/avatars/） */
   avatarVersion?: number;
+  /** 衣柜生成的最新整体穿搭立绘（自动同步到此，角色卡「全身」模式实时显示） */
+  latestOutfitShot?: { url: string; key: string; at?: number; look?: string };
   /** 标记（鬼谷「标记」的等价物）：名录里加星，找人不累 */
   marked?: boolean;
   /** 玩家自己定义的关系（「我和他是什么关系」，写进档案 AI 也看见） */
@@ -180,12 +184,53 @@ export function CharacterSheetPanel({
   const [genderSaving, setGenderSaving] = useState(false);
   const [genderProbingName, setGenderProbingName] = useState<string | null>(null);
   const genderTriedRef = useRef<Set<string>>(new Set());
+  // 角色卡立绘模式：头像 / 全身（默认全身零裁切，记住用户偏好）
+  const [portraitMode, setPortraitMode] = useState<"avatar" | "fullbody">("fullbody");
+  const [portraitFit, setPortraitFit] = useState<"contain" | "cover">("contain");
+  const [portraitLightbox, setPortraitLightbox] = useState<LightboxPayload | null>(null);
+  const [sheetRev, setSheetRev] = useState(0);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("storyloom_sheet_portrait_mode");
+      if (saved === "avatar" || saved === "fullbody") setPortraitMode(saved);
+      const savedFit = localStorage.getItem("storyloom_sheet_portrait_fit");
+      if (savedFit === "contain" || savedFit === "cover") setPortraitFit(savedFit);
+    } catch { /* ignore */ }
+  }, []);
+  const switchPortraitMode = (mode: "avatar" | "fullbody") => {
+    setPortraitMode(mode);
+    try { localStorage.setItem("storyloom_sheet_portrait_mode", mode); } catch { /* ignore */ }
+  };
+  const switchPortraitFit = (fit: "contain" | "cover") => {
+    setPortraitFit(fit);
+    try { localStorage.setItem("storyloom_sheet_portrait_fit", fit); } catch { /* ignore */ }
+  };
+  // 监听账本广播：衣柜换装立绘/穿脱变更后实时刷新角色卡
+  useEffect(() => {
+    if (!open) return;
+    return onLedgerChanged((d) => {
+      if (!d?.source || ["attire", "interact", "person", "market", "focus", "visible"].includes(d.source)) {
+        setSheetRev((v) => v + 1);
+      }
+    });
+  }, [open]);
+  useEffect(() => {
+    if (!open || !sagaId || sheetRev === 0) return;
+    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((cr) => {
+        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
+          setSheets((prev) => ({ ...prev, ...(cr.sheets as Record<string, CharacterSheet>) }));
+        }
+      })
+      .catch(() => { /* keep previous */ });
+  }, [open, sagaId, sheetRev]);
   /** 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子 */
   const [world, setWorld] = useState<{
     allLive: boolean;
     chaptersPerRound: number;
     infoFission?: boolean;
-    biography?: { every: number; unit: "chapters" | "months"; maxEntries: number };
+    biography?: { every: number; unit: "chapters" | "months" | "words"; maxEntries: number };
   }>({
     allLive: true,
     chaptersPerRound: 3,
@@ -194,7 +239,7 @@ export function CharacterSheetPanel({
   const [worldSaving, setWorldSaving] = useState(false);
   /** v3.38.0 个人传记设置（草稿）：每 N 章/月总结一次 · 传记最多留几条 */
   const [bioEvery, setBioEvery] = useState("3");
-  const [bioUnit, setBioUnit] = useState<"chapters" | "months">("chapters");
+  const [bioUnit, setBioUnit] = useState<"chapters" | "months" | "words">("chapters");
   const [bioMax, setBioMax] = useState("20");
   const [bioSaving, setBioSaving] = useState(false);
   /** 名录的筛与分：把小说侧 CharacterList 那套（搜索 / 定位筛选 / 分组）搬过来。
@@ -240,7 +285,7 @@ export function CharacterSheetPanel({
           const bio = data.world.biography;
           if (bio) {
             setBioEvery(String(bio.every ?? 3));
-            setBioUnit(bio.unit === "months" ? "months" : "chapters");
+            setBioUnit(bio.unit === "months" ? "months" : bio.unit === "words" ? "words" : "chapters");
             setBioMax(String(bio.maxEntries ?? 20));
           }
         }
@@ -626,7 +671,7 @@ export function CharacterSheetPanel({
       const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ world: optimistic }),
+        body: JSON.stringify({ world: { allLive: next } }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "没改上");
@@ -657,7 +702,7 @@ export function CharacterSheetPanel({
       const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ world: optimistic }),
+        body: JSON.stringify({ world: { infoFission: next } }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "没改上");
@@ -689,14 +734,15 @@ export function CharacterSheetPanel({
       const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ world: optimistic }),
+        body: JSON.stringify({ world: { biography: { every, unit: bioUnit, maxEntries } } }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "没改上");
       if (data.world) setWorld(data.world);
       setBioEvery(String(every));
       setBioMax(String(maxEntries));
-      toastSubtle(`传记设置已保存：每 ${every} ${bioUnit === "months" ? "个故事月" : "章"}总结一次，最多收录 ${maxEntries} 条`);
+      const unitLabel = bioUnit === "months" ? "个故事月" : bioUnit === "words" ? "万字" : "节/章";
+      toastSubtle(`传记设置已保存：每 ${every} ${unitLabel}总结一次，最多收录 ${maxEntries} 条`);
     } catch (e: any) {
       setWorld(prevWorld);
       toastError(e.message || "没改上");
@@ -923,43 +969,114 @@ export function CharacterSheetPanel({
         <div className="flex min-h-0 flex-1">
           {/* ── 左栏：认人的东西。不滚、不重复、不抢正文 ── */}
           <aside className="hidden w-[292px] shrink-0 overflow-y-auto border-r border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/40 px-3.5 py-3.5 md:block">
-            {/* 脸：44px 的缩略图是上一版最大的浪费，这里给它整栏宽 */}
-            <button
-              onClick={() => void drawAvatar()}
-              disabled={avatarBusy || !name}
-              title={sheet?.avatarVersion ? "重绘立绘" : "绘制立绘"}
-              className="group relative block w-full overflow-hidden rounded-xl border border-[var(--nv-border-2)] bg-gradient-to-b from-[var(--nv-surface-2)] to-[var(--nv-surface-1)] shadow-[inset_0_1px_0_rgba(255,255,255,.45),0_14px_30px_-20px_rgba(0,0,0,.45)] disabled:opacity-60"
-            >
-              {sheet?.avatarVersion && name ? (
-                /* 有图显示图；图挂了（被清、生成失败）也回退成色块，不留一个破图图标 */
-                <Figure
-                  src={`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`}
-                  name={name}
-                  alt={`${name} 的头像`}
-                  shape="frame"
-                  imgClassName="aspect-[3/4] w-full object-cover object-top"
-                />
-              ) : (
-                /* 没画脸也留一个**竖的画框**（3:4）——鬼谷的角色卡左侧永远是一张立绘，
-                   压成横条就不像人物面板了。
-                   2026-11-30 用户：「图片自动用首字，随机颜色代替……别太单调」：
-                   框里给这个人的色块 + 姓（同名同色），点一下才画。 */
-                <span className="relative block aspect-[3/4] w-full overflow-hidden">
-                  <NameGlyph name={name || "?"} kind="person" shape="frame" size={66} />
-                  <span className="absolute inset-x-0 bottom-2 text-center font-[var(--zm-kai,serif)] text-[10.5px] tracking-[0.18em] text-black/50">
-                    点一下，绘一张立绘
-                  </span>
-                  <i className="absolute left-1.5 top-1.5 h-3 w-3 border-l-2 border-t-2 border-[rgba(155,58,44,.4)]" />
-                  <i className="absolute bottom-1.5 right-1.5 h-3 w-3 border-b-2 border-r-2 border-[rgba(155,58,44,.4)]" />
-                  <i className="absolute left-1.5 top-0 flex items-center gap-1 rounded-b-md bg-black/35 px-1.5 py-0.5 text-[10.5px] tracking-wider text-white/80">
-                    {isSelf ? "当前扮演" : sheet?.dead ? "已殁" : "在世"}
-                  </i>
-                </span>
+            {/* 顶部一键切换：头像 / 全身（记住偏好） */}
+            <div className="mb-1.5 flex items-center justify-between gap-1">
+              <div className="flex flex-1 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] p-0.5" role="tablist" aria-label="立绘显示模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={portraitMode === "avatar"}
+                  data-portrait-mode="avatar"
+                  onClick={() => switchPortraitMode("avatar")}
+                  className={`flex-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${portraitMode === "avatar" ? "bg-[#9b3a2c] text-white" : "text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]"}`}
+                >
+                  头像
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={portraitMode === "fullbody"}
+                  data-portrait-mode="fullbody"
+                  onClick={() => switchPortraitMode("fullbody")}
+                  className={`flex-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${portraitMode === "fullbody" ? "bg-[#9b3a2c] text-white" : "text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]"}`}
+                >
+                  全身
+                </button>
+              </div>
+              {portraitMode === "fullbody" && (
+                <button
+                  type="button"
+                  title="切换裁切机位：完整零裁切 / 竖幅满框"
+                  onClick={() => switchPortraitFit(portraitFit === "contain" ? "cover" : "contain")}
+                  className="shrink-0 rounded border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[10px] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]"
+                >
+                  {portraitFit === "contain" ? "全幅" : "满框"}
+                </button>
               )}
-              <span className="absolute inset-x-0 bottom-0 bg-black/55 py-0.5 text-center text-[10.5px] text-white opacity-0 transition-opacity group-hover:opacity-100">
-                {avatarBusy ? "绘制中…" : sheet?.avatarVersion ? "重绘" : "绘立绘"}
-              </span>
-            </button>
+            </div>
+            {/* 脸/全身立绘：支持联动衣柜生成的最新穿搭全身立绘 */}
+            {(() => {
+              const avatarUrl = sheet?.avatarVersion && name
+                ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`
+                : "";
+              const outfitUrl = sheet?.latestOutfitShot?.url || "";
+              const activePortraitUrl = portraitMode === "fullbody" ? (outfitUrl || avatarUrl) : avatarUrl;
+              const isShowingOutfit = portraitMode === "fullbody" && Boolean(outfitUrl);
+              return (
+                <div className="relative">
+                  <button
+                    onClick={() => void drawAvatar()}
+                    disabled={avatarBusy || !name}
+                    title={isShowingOutfit ? "当前显示衣柜换装立绘 · 点击重绘原始头像" : sheet?.avatarVersion ? "重绘立绘" : "绘制立绘"}
+                    className="group relative block w-full overflow-hidden rounded-xl border border-[var(--nv-border-2)] bg-[#f4ece0] shadow-[inset_0_1px_0_rgba(255,255,255,.45),0_14px_30px_-20px_rgba(0,0,0,.45)] disabled:opacity-60"
+                  >
+                    {activePortraitUrl && name ? (
+                      <Figure
+                        src={activePortraitUrl}
+                        name={name}
+                        alt={isShowingOutfit ? `${name} 的全身穿搭立绘` : `${name} 的头像`}
+                        shape="frame"
+                        imgClassName={
+                          portraitMode === "fullbody"
+                            ? portraitFit === "contain"
+                              ? "aspect-[3/4] w-full object-contain bg-[#f4ece0]"
+                              : "aspect-[3/4] w-full object-cover object-top"
+                            : "aspect-[3/4] w-full object-cover object-top"
+                        }
+                      />
+                    ) : (
+                      <span className="relative block aspect-[3/4] w-full overflow-hidden">
+                        <NameGlyph name={name || "?"} kind="person" shape="frame" size={66} />
+                        <span className="absolute inset-x-0 bottom-2 text-center font-[var(--zm-kai,serif)] text-[10.5px] tracking-[0.18em] text-black/50">
+                          点一下，绘一张立绘
+                        </span>
+                        <i className="absolute left-1.5 top-1.5 h-3 w-3 border-l-2 border-t-2 border-[rgba(155,58,44,.4)]" />
+                        <i className="absolute bottom-1.5 right-1.5 h-3 w-3 border-b-2 border-r-2 border-[rgba(155,58,44,.4)]" />
+                        <i className="absolute left-1.5 top-0 flex items-center gap-1 rounded-b-md bg-black/35 px-1.5 py-0.5 text-[10.5px] tracking-wider text-white/80">
+                          {isSelf ? "当前扮演" : sheet?.dead ? "已殁" : "在世"}
+                        </i>
+                      </span>
+                    )}
+                    {isShowingOutfit && (
+                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-[#9b3a2c]/90 px-1.5 py-0.5 text-[9.5px] text-white">
+                        换装立绘
+                      </span>
+                    )}
+                    <span className="absolute inset-x-0 bottom-0 bg-black/55 py-0.5 text-center text-[10.5px] text-white opacity-0 transition-opacity group-hover:opacity-100">
+                      {avatarBusy ? "绘制中…" : sheet?.avatarVersion ? "重绘" : "绘立绘"}
+                    </span>
+                  </button>
+                  {activePortraitUrl && name && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPortraitLightbox({
+                          url: activePortraitUrl,
+                          title: `${name}${isShowingOutfit ? " · 全身穿搭立绘" : " · 角色头像"}`,
+                          description: isShowingOutfit ? sheet?.latestOutfitShot?.look : sheet?.appearance,
+                        });
+                      }}
+                      title="放大查看立绘"
+                      aria-label="放大查看立绘"
+                      className="absolute right-1.5 top-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white hover:bg-black/75"
+                    >
+                      放大
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 画一张：点下去先弹提示词（可空＝按档案默认画）——写一句是画完之后
                 想调整时的那一步，不再并排两个莫名按钮（2026-12-02 用户令） */}
@@ -1213,8 +1330,8 @@ export function CharacterSheetPanel({
                   ? "开着：NPC 每拍会自发写 0–3 条传音、至多 4 路传话；很费 token。"
                   : "默认关：NPC 不主动四处传音。想打听事，去传音里「托打听」（每轮至多 1 次）。"}
               </p>
-              {/* v3.38.0 个人传记：传音短期记忆覆盖这个周期，到期由他自己总结成自传 */}
-              <div className="space-y-1 rounded border border-[var(--nv-border-2)] p-1.5 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
+              {/* 个人传记：兼容无界分节（按节/章、按万字、按故事月），改用紧凑胶囊避免原生 select 盖字 */}
+              <div className="space-y-1.5 rounded border border-[var(--nv-border-2)] p-2 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
                 <p className="font-medium text-[var(--nv-text-secondary)]">个人传记</p>
                 <div className="flex flex-wrap items-center gap-1">
                   <span>每</span>
@@ -1225,15 +1342,24 @@ export function CharacterSheetPanel({
                     aria-label="每隔几个周期总结一次"
                     className="w-9 rounded border border-[var(--nv-border-2)] bg-transparent px-1 py-0.5 text-center text-[11px] text-[var(--nv-text-primary)]"
                   />
-                  <select
-                    value={bioUnit}
-                    onChange={(e) => setBioUnit(e.target.value === "months" ? "months" : "chapters")}
-                    className="rounded border border-[var(--nv-border-2)] bg-[var(--nv-bg-2)] px-0.5 py-0.5 text-[11px] text-[var(--nv-text-primary)]"
-                  >
-                    <option value="chapters">章</option>
-                    <option value="months">个故事月</option>
-                  </select>
-                  <span>总结一次</span>
+                  <span>{bioUnit === "months" ? "个故事月" : bioUnit === "words" ? "万字" : "节/章"}总结一次</span>
+                </div>
+                <div className="flex flex-wrap gap-1" role="group" aria-label="传记总结周期单位">
+                  {([
+                    { id: "chapters", label: "节/章" },
+                    { id: "words", label: "万字" },
+                    { id: "months", label: "故事月" },
+                  ] as const).map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      aria-pressed={bioUnit === u.id}
+                      onClick={() => setBioUnit(u.id)}
+                      className={`rounded border px-1.5 py-0.5 text-[10.5px] ${bioUnit === u.id ? "border-[var(--nv-creative)] bg-[var(--nv-creative)]/15 text-[var(--nv-text-primary)] font-medium" : "border-[var(--nv-border-2)] text-[var(--nv-text-muted)] hover:border-[var(--nv-border-3)]"}`}
+                    >
+                      {u.label}
+                    </button>
+                  ))}
                 </div>
                 <div className="flex items-center gap-1">
                   <span>传记最多</span>
@@ -1254,7 +1380,7 @@ export function CharacterSheetPanel({
                   </button>
                 </div>
                 <p className="text-[10.5px] leading-relaxed">
-                  {`约 ${(Math.max(1, Math.min(24, Math.floor(Number(bioEvery)) || 3))) * (Math.max(1, Math.min(80, Math.floor(Number(bioMax)) || 20)))} ${bioUnit === "months" ? "个故事月" : "章"}的个人史；这段日子里的传音逐句记着，到期由他自己挑要紧的写成自传，最旧的会被新总结挤出。`}
+                  {`约 ${(Math.max(1, Math.min(24, Math.floor(Number(bioEvery)) || 3))) * (Math.max(1, Math.min(80, Math.floor(Number(bioMax)) || 20)))} ${bioUnit === "months" ? "个故事月" : bioUnit === "words" ? "万字" : "节/章"}的个人史；无界单节模式建议选「万字」。到期由他自己挑要紧事写成自传。`}
                 </p>
               </div>
               <div className="flex items-center gap-1">
@@ -1313,10 +1439,12 @@ export function CharacterSheetPanel({
                 liveSaving={liveSaving}
                 focusTab={focusTab}
                 focusNonce={focusNonce}
+                sagaId={sagaId}
               />
             )}
           </main>
         </div>
+        <ImageLightbox item={portraitLightbox} onClose={() => setPortraitLightbox(null)} />
 
         {/* 底部：死亡抉择（2026-11-26）——只有主角死亡判定成立才出现。
             活着时完全没有换人入口，杜绝"瞬间换人"。 */}

@@ -179,6 +179,13 @@ export interface EroticMeterInput {
   targetGender: EroticMeterGender;
   /** 旧动作 switch 里固定的高潮（如 cunnilingus / vaginal 必高潮）；给 false 时由值到 100 触发 */
   baseTargetClimax?: boolean;
+  /**
+   * v3.103 节奏层（地牢路由显式启用；旧调用不传 = 1，行为原样）：
+   * 目标高潮值增益系数（男体耐性 / 女体系数 / 同招习惯化递减都在 training-pacing.ts 里算好传进来）
+   */
+  gainScale?: number;
+  /** v3.103 节奏层：为 true 时不再「必高潮」，必须把高潮值推到 100 才结算 */
+  suppressBaseClimax?: boolean;
 }
 
 export interface EroticMeterResult {
@@ -461,21 +468,25 @@ export function applyEroticMeters(input: EroticMeterInput): EroticMeterResult {
 
   const meta = EROTIC_METER_META[id];
   if (!meta) {
-    return { targetState: t, actorState: a, targetClimax: Boolean(input.baseTargetClimax && !input.isSelf), actorClimax: false, targetFainted: false, actorFainted: false, targetDeltas, actorDeltas, extraReply };
+    return { targetState: t, actorState: a, targetClimax: Boolean(input.baseTargetClimax && !input.isSelf && !input.suppressBaseClimax), actorClimax: false, targetFainted: false, actorFainted: false, targetDeltas, actorDeltas, extraReply };
   }
 
   // 通用情欲刺激动作 ──────────────────────────────────────
   const maleTarget = input.targetGender === "male";
   const inRefractory = maleTarget && t.refractoryRounds > 0;
+  // v3.103 节奏层：gainScale 只缩放目标的基础增益（不应期 0.55 系数照旧叠乘）；不传时 scale=1 与原式一致
+  const rawScale = Number(input.gainScale);
+  const gainScale = Number.isFinite(rawScale) && rawScale > 0 ? Math.max(0.1, Math.min(1, rawScale)) : 1;
+  const scaledGain = meta.targetGain > 0 ? Math.max(1, Math.round(meta.targetGain * gainScale)) : meta.targetGain;
   const effectiveGain = inRefractory
-    ? Math.max(1, Math.round(meta.targetGain * MALE_REFRACTORY_GAIN_FACTOR))
-    : meta.targetGain;
+    ? Math.max(1, Math.round(scaledGain * MALE_REFRACTORY_GAIN_FACTOR))
+    : scaledGain;
   const beforeT = t.climaxGauge;
   const g = clampMeter(beforeT + effectiveGain);
   t.climaxGauge = g;
   if (g !== beforeT) targetDeltas.push(`${tLabel}${g - beforeT >= 0 ? "+" : ""}${g - beforeT}`);
   if (inRefractory) extraReply += ` ${targetName}还在高潮后的不应期里，身体格外敏感又使不上劲，这次只顶上 ${effectiveGain} 点${tLabel}（不应期还剩 ${t.refractoryRounds} 次刺激；休息或事后安抚可让它退去）。`;
-  if (input.baseTargetClimax || g >= 100) targetClimax = true;
+  if ((input.baseTargetClimax && !input.suppressBaseClimax) || g >= 100) targetClimax = true;
   t.stamina = clamp100(t.stamina + meta.targetStamina);
   if (targetClimax) {
     t.climaxCount += 1;

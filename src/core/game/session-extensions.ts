@@ -62,7 +62,14 @@ import { normalizeVerbState, type VerbState } from "./verb-core";
 import { normalizeTaskState, type TaskState } from "./task-core";
 import { normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
 import { normalizeJourney, type JourneyState } from "./scene-coherence";
-import { normalizeTradeContracts, normalizeShopBuffs, type TradeContract, type ShopBuff } from "./world-status";
+import { normalizeTradeContracts, normalizeShopBuffs, normalizeNpcBiases, type TradeContract, type ShopBuff, type NpcBiasEntry } from "./world-status";
+import { normalizeShopRegistry, type ManagedShopId, type ShopEntry } from "./shop-registry";
+import { normalizePartyMembers, normalizePartyBuffs, type PartyBuff } from "./town-gameplay";
+import { normalizeArenaState, type ArenaState } from "./arena";
+import { normalizeCourtyardState, type CourtyardState } from "./courtyard";
+import { normalizeBrothelState, type BrothelState } from "./brothel";
+import { normalizeTownLifeState, type TownLifeState } from "./town-life";
+import { normalizeCustodyMap, type CustodyState } from "./custody";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -90,6 +97,8 @@ export interface GameExtensions {
   goals: PlayerGoal[];
   /** v3.80.0 跑团桌面：每回合的戏外回执（按轮次字典，判定/关系 Δ/物品/时钟），零迁移、刷新可回装 */
   turnReceipts?: Record<string, TurnReceipt>;
+  /** P0 无上限模式：上次后台阶段总结时的字数水位（防重复触发） */
+  lastRollingSummaryWords?: number;
   /** 真实世界时钟（第几日 · 晨/午/暮/夜） */
   clock?: WorldClock;
   /** 地点账：此刻在哪、已知可去哪些、去过几次 */
@@ -288,8 +297,29 @@ export interface GameExtensions {
    */
   tradeContracts?: TradeContract[];
   shopBuffs?: ShopBuff[];
+  /** P2：统一店铺归属/掌柜账本（此前未进白名单会被 mergeExtensions 静默丢掉） */
+  shopRegistry?: Record<ManagedShopId, ShopEntry>;
+  /** P2：带当事人作用域的持久偏见/印象（跨换装保留，可化解） */
+  npcBiases?: NpcBiasEntry[];
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
   promptOverrides?: PromptOverrides;
+  /** 城镇同行队友（v3.104.0 补白名单：此前写了进库、读回被丢，邀人入队等于白点） */
+  partyMembers?: string[];
+  /** 城镇战斗增益（茶饮等，v3.104.0 补白名单） */
+  partyBuffs?: PartyBuff[];
+  /** 地下竞技场：当前场次 + 押注 + 动态排行榜（v3.104.0 补白名单，此前读回即丢） */
+  arena?: ArenaState;
+  /** 庭院：交接/房间/住客/随机支线（v3.104.0） */
+  courtyard?: CourtyardState;
+  /** 听雨楼（v3.105.0 · M1）：进出、分区与名册/项目/班表/账本；老存档未写过时不生成 */
+  brothel?: BrothelState;
+  /** 百业志（v3.106.0 · M1）：八间铺面与斗兽场的口碑/人气/赛程/打工/线索；老存档未写过时不生成 */
+  townLife?: TownLifeState;
+  /**
+   * 关押生活账（v3.105.0）：入押方式 / 锁住·看守·自愿 / 饱食 / 身体 / 看守 / 逃跑记录。
+   * 唯一「在押」事实仍是人物卡 relationState.imprisoned；这里只是生活与逃跑判定的数据底盘。
+   */
+  custody?: Record<string, CustodyState>;
 }
 
 /** 装不进表的一条变更。只留读回提示词要用的四样，不带证据（章纲按摘要说话） */
@@ -454,6 +484,10 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (Object.prototype.hasOwnProperty.call(obj, "worldLog")) out.worldLog = normalizeWorldLog((obj as any).worldLog);
   if (Object.prototype.hasOwnProperty.call(obj, "worldMarks")) out.worldMarks = normalizeMarks((obj as any).worldMarks);
   if (Object.prototype.hasOwnProperty.call(obj, "attempts")) out.attempts = normalizeAttempts((obj as any).attempts);
+  if (Object.prototype.hasOwnProperty.call(obj, "lastRollingSummaryWords")) {
+    const lw = Number((obj as any).lastRollingSummaryWords);
+    if (Number.isFinite(lw) && lw >= 0) out.lastRollingSummaryWords = Math.trunc(lw);
+  }
   // v3.80.0：回合回执字典（只收普通对象；留最近 200 轮）
   if (Object.prototype.hasOwnProperty.call(obj, "turnReceipts")) {
     const tr = (obj as any).turnReceipts;
@@ -585,6 +619,41 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if (Array.isArray(obj.shopBuffs)) {
     out.shopBuffs = normalizeShopBuffs(obj.shopBuffs);
+  }
+  if (obj.shopRegistry && typeof obj.shopRegistry === "object" && !Array.isArray(obj.shopRegistry)) {
+    out.shopRegistry = normalizeShopRegistry(obj.shopRegistry);
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "partyMembers")) {
+    const pm = normalizePartyMembers((obj as any).partyMembers);
+    if (pm.length) out.partyMembers = pm;
+  }
+  if (Array.isArray((obj as any).partyBuffs)) {
+    const pb = normalizePartyBuffs((obj as any).partyBuffs);
+    if (pb.length) out.partyBuffs = pb;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "arena")) {
+    const ar = normalizeArenaState((obj as any).arena);
+    if (ar) out.arena = ar;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "courtyard")) {
+    const cy = normalizeCourtyardState((obj as any).courtyard);
+    if (cy.stage === "settled" || (cy.log && cy.log.length > 0)) out.courtyard = cy;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "brothel")) {
+    const br = normalizeBrothelState((obj as any).brothel);
+    if (br) out.brothel = br;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "townLife")) {
+    const tl = normalizeTownLifeState((obj as any).townLife);
+    if (tl) out.townLife = tl;
+  }
+  if ((obj as any).custody && typeof (obj as any).custody === "object" && !Array.isArray((obj as any).custody)) {
+    const cu = normalizeCustodyMap((obj as any).custody);
+    if (Object.keys(cu).length) out.custody = cu;
+  }
+  if (Array.isArray(obj.npcBiases)) {
+    const nb = normalizeNpcBiases(obj.npcBiases);
+    if (nb.length) out.npcBiases = nb;
   }
   const jn = normalizeJourney(obj.journey);
   if (jn) {
@@ -809,6 +878,9 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.worldLog) out.worldLog = normalizeWorldLog(ext.worldLog);
   if (ext.worldMarks) out.worldMarks = normalizeMarks(ext.worldMarks);
   if (ext.attempts) out.attempts = normalizeAttempts(ext.attempts);
+  if (ext.lastRollingSummaryWords !== undefined && Number.isFinite(Number(ext.lastRollingSummaryWords))) {
+    out.lastRollingSummaryWords = Math.max(0, Math.trunc(Number(ext.lastRollingSummaryWords)));
+  }
   if (ext.turnReceipts && typeof ext.turnReceipts === "object" && !Array.isArray(ext.turnReceipts)) {
     const receipts: Record<string, TurnReceipt> = {};
     for (const k of Object.keys(ext.turnReceipts).sort((a, b) => Number(b) - Number(a)).slice(0, 200)) {
@@ -863,6 +935,29 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (Array.isArray(ext.wishes) && ext.wishes.length) {
     out.wishes = normalizeWishes(ext.wishes);
   }
+  if (Array.isArray(ext.partyMembers) && ext.partyMembers.length) {
+    out.partyMembers = normalizePartyMembers(ext.partyMembers);
+  }
+  if (Array.isArray(ext.partyBuffs) && ext.partyBuffs.length) {
+    out.partyBuffs = normalizePartyBuffs(ext.partyBuffs);
+  }
+  if (ext.arena) {
+    const ar = normalizeArenaState(ext.arena);
+    if (ar) out.arena = ar;
+  }
+  if (ext.courtyard) out.courtyard = normalizeCourtyardState(ext.courtyard);
+  if (ext.brothel) {
+    const br = normalizeBrothelState(ext.brothel);
+    if (br) out.brothel = br;
+  }
+  if (ext.townLife) {
+    const tl = normalizeTownLifeState(ext.townLife);
+    if (tl) out.townLife = tl;
+  }
+  if (ext.custody) {
+    const cu = normalizeCustodyMap(ext.custody);
+    if (Object.keys(cu).length) out.custody = cu;
+  }
   if (Array.isArray(ext.plots) && ext.plots.length) {
     out.plots = normalizePlots(ext.plots);
   }
@@ -909,6 +1004,13 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   }
   if (Array.isArray(ext.shopBuffs)) {
     out.shopBuffs = normalizeShopBuffs(ext.shopBuffs);
+  }
+  if (ext.shopRegistry && typeof ext.shopRegistry === "object" && !Array.isArray(ext.shopRegistry)) {
+    out.shopRegistry = normalizeShopRegistry(ext.shopRegistry);
+  }
+  if (Array.isArray(ext.npcBiases)) {
+    const nb = normalizeNpcBiases(ext.npcBiases);
+    if (nb.length) out.npcBiases = nb;
   }
   const jn2 = normalizeJourney(ext.journey);
   if (jn2) {
@@ -1023,6 +1125,10 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.faceTalk?.length ? { faceTalk: normalizeFaceTalk(ext.faceTalk).slice(-2) } : {}),
     // v3.49.0：钱囊与店铺账跟着人走，换章不清空
     ...(ext.economy ? { economy: normalizeEconomy(ext.economy) } : {}),
+    // 听雨楼是城镇里的固定屋宇：名册、账本与分区跟着人换章走（老档没写过就不生成）
+    ...(normalizeBrothelState(ext.brothel) ? { brothel: normalizeBrothelState(ext.brothel)! } : {}),
+    // 百业志是城镇铺面与斗兽场的活账：打过工、追过的线索与榜上积分跟着人换章走（老档没写过就不生成）
+    ...(normalizeTownLifeState(ext.townLife) ? { townLife: normalizeTownLifeState(ext.townLife)! } : {}),
     // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空
     ...(ext.market ? { market: normalizeMarketState(ext.market) } : {}),
     ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
@@ -1031,6 +1137,8 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     // v3.92.0：约定与店长优惠是「人」的账，跨章跟着走（已兑现/失信的也留着，因果账要认）
     ...(ext.tradeContracts?.length ? { tradeContracts: normalizeTradeContracts(ext.tradeContracts) } : {}),
     ...(ext.shopBuffs?.length ? { shopBuffs: normalizeShopBuffs(ext.shopBuffs) } : {}),
+    ...(ext.shopRegistry ? { shopRegistry: normalizeShopRegistry(ext.shopRegistry) } : {}),
+    ...(ext.npcBiases?.length ? { npcBiases: normalizeNpcBiases(ext.npcBiases) } : {}),
     ...(normalizeJourney(ext.journey) ? { journey: normalizeJourney(ext.journey)! } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),

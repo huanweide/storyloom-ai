@@ -27,10 +27,10 @@ describe("身体分区（v3.30.0）：开源肌肉 slug → 玩家点得动的�
     expect(zoneLabelForKey("ear")).toBe("耳");
     expect(zoneLabelForKey("thigh")).toBe("腿");
     expect(zoneLabelForKey("butt")).toBe("臀");
-    expect(zoneLabelForKey("thigh_inner")).toBe("大腿内侧");
-    expect(zoneLabelForKey("vagina")).toBe("小穴");
-    expect(zoneLabelForKey("anus")).toBe("屁眼");
-    expect(zoneLabelForKey("penis")).toBe("阳物");
+    expect(zoneLabelForKey("thigh_inner")).toBe("腿心");
+    expect(zoneLabelForKey("vagina")).toBe("玉门");
+    expect(zoneLabelForKey("anus")).toBe("后庭");
+    expect(zoneLabelForKey("penis")).toBe("玉茎");
     expect(zoneLabelForKey("shoulder")).toBe("肩");
   });
 
@@ -44,9 +44,9 @@ describe("身体分区（v3.30.0）：开源肌肉 slug → 玩家点得动的�
       }
     }
     expect(zoneTextForKey("thigh", "墨渊")).toContain("腿线");
-    expect(zoneTextForKey("vagina", "阮白")).toContain("小穴");
-    expect(zoneTextForKey("anus", "阮白")).toContain("屁眼");
-    expect(zoneTextForKey("penis", "墨渊")).toContain("阳物");
+    expect(zoneTextForKey("vagina", "阮白")).toContain("玉门");
+    expect(zoneTextForKey("anus", "阮白")).toContain("后庭");
+    expect(zoneTextForKey("penis", "墨渊")).toContain("玉茎");
     // 没给对象名时用「对方」兜底
     expect(zoneTextForKey("lip", "")).toContain("对方");
   });

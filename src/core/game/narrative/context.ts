@@ -54,7 +54,7 @@ export function buildDirectorPaceInstruction(
   }
   const customMains = (storylines || []).filter((l) => l.status === "active" && l.type === "main" && (l.origin === "player" || l.targetEnding || l.id !== "sl_auto_main"));
   if (customMains.length > 0) {
-    lines.push("【主线高权重拟合准则】玩家自建/设定的主线与预设结局具有最高叙事权重：即使当前气氛美好安逸，也不许在下一章生硬瞬间突变（例如直接突兀灭门）；请你自己规划过渡进度，从「端倪→裂痕→暗涌→危机→兑现」循序渐进、合理拟合当下故事，最终自然导向该主线及其预设结局。");
+    lines.push("【主线高权重拟合准则】玩家自建或设定的主线与结局方向具有最高叙事权重：即使当前气氛平和，也不要在下一章生硬转折；请规划合理过渡，从苗头、裂痕、升温、危机到兑现循序渐进，自然推进。");
   }
   lines.push("【闭环门禁】若某条线标明『前置闭环未完成』，不要强行跳过尚未揭开的秘密去硬推它；到了对应人物或地点且条件成熟时，才自然推一拍。");
   return lines.join("\n");
@@ -69,7 +69,7 @@ function fmtLine(line: SagaStoryline, storylines: SagaStoryline[]): string {
   const headBadge = badges.length ? ` · ${badges.join("·")}` : "";
   const out: string[] = [`【剧情线：${line.title}】（${typeLabel}${headBadge}）`];
   if (line.hook) out.push(`  核心钩子：${line.hook}`);
-  if (line.targetEnding) out.push(`  用户预设终局（须循序渐进拟合收束至此，时机未到切勿提前写完结）：${line.targetEnding}`);
+  if (line.targetEnding) out.push(`  预期结局方向（循序渐进自然推进至此，时机未到切勿提前完结）：${line.targetEnding}`);
   if (line.triggerHint) out.push(`  触发时机/条件：${line.triggerHint}`);
   if (line.prerequisiteLineId) {
     const pre = storylines.find((s) => s.id === line.prerequisiteLineId);
@@ -187,7 +187,7 @@ export function selectLinesForPrompt(
 }
 
 /**
- * 超远期伏笔保底挑选器（哪怕 300 年前埋的伏笔，也不被近处新事件挤掉）。
+ * 远期伏笔保底挑选器（久远的伏笔不被近处新事件挤掉）。
  *   保留：相关命中的未收伏笔 + 高优先级 + horizon==="long" 或久未呼应的未收伏笔。
  */
 export function selectCausalForPrompt(

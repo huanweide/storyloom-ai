@@ -1,25 +1,16 @@
 "use client";
 
 /**
- * 游戏本 · 故事线工作台（2026-11-29）
+ * 游戏本 · 故事线工作台（2026-12-25 深度全自动 + 完全自定义版）
  *
- * 用户原话：「我让你学的是这个前端到后端……小说模块模式很多闪光点可复用模块，
- * 请你细致 1:1 复刻即可」——配图是小说模式的「故事线工作台」模态：
- *   头部：图标 + 标题 + 右侧「生成中… 10%」+ ✕
- *   左栏：树（主线 › 支线），空态是「还没有故事线 / 让 AI 基于你的大纲自动规划…」
- *   右栏：未选时只有一句「请选择左侧故事线以查看详情」，选中后四个页签
- *
- * 所以这一版不再把故事线塞在 392px 的抽屉里（那里只放得下一列），
- * 改成同款两栏模态。**照抄的是结构与交互**（两栏、四页签、空态文案、
- * 生成中态、按钮按下缩一档），配色仍走游戏本的纸本朱墨——
- * 用户另一条硬规矩：「前端不要花里胡哨，每样东西都要有理由」。
- *
- * 数据与动作完全复用叙事账本（/api/game/saga/[id]/narrative），
- * 没有第二套真相：
- *   draftLines → 草稿（不落库）→ 留下才 createLine
+ * 三大核心作用：
+ *   1. 「总结这本书到底发生了什么」：顶部/总览页展示 AI 自动维护的 storyOverview（全书梗概、此刻局势、核心议题）。
+ *   2. 「AI 自动生成 & 深度丰满」：打开工作台发现空表或缺少全书总览时**自动在后台触发深度梳理**（不用玩家点），
+ *      并显示实时耗时进度；每条线支持「AI 自动丰满 / 针对性附加提示词修改」。
+ *   3. 「完全自定义」：新建支持手写标题、类型/明暗、简述、核心矛盾与期望方向；已有线支持直改与折叠微调。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Icon } from "@/components/ui/icons";
 import {
@@ -28,17 +19,12 @@ import {
   LINE_PRIORITY_LABEL,
   LINE_STAGE_LABEL,
   LINE_STATUS_LABEL,
-  LINE_STYLE_HINT,
-  LINE_STYLE_LABEL,
   LINE_TYPE_LABEL,
   type SagaLineArcStage,
   type SagaLineEvent,
   type SagaLinePriority,
   type SagaStoryline,
-  type SagaLineStyle,
 } from "@/core/game/narrative/types";
-import type { HygieneSuggestion } from "@/core/game/narrative/hygiene";
-import { computeStorylineProgress } from "@/core/game/narrative/storyline";
 import { sortLinesForWorkbench } from "@/core/game/narrative/grow";
 import {
   CAUSAL_STATUS_LABEL,
@@ -49,189 +35,135 @@ import {
 import { Empty, LineRow, Sect, useLedger } from "./NarrativePanels";
 import { WorldHistoryPanel } from "./WorldHistoryPanel";
 
+type ExternalTab = "overview" | "line" | "elements" | "timeline" | "history" | "clues" | "causal";
+type ViewTab = "overview" | "line" | "causal" | "history";
+
 interface Props {
   sagaId: string;
+  /** 当前正在玩的会话（「找相关 NPC 询问」要经原 world/chat 真问那个 NPC） */
+  sessionId?: string;
   open: boolean;
   onClose: () => void;
-  /** 每轮结束后父级 load() 会递增，用来触发重新拉取 */
   refreshKey?: number;
-  /**
-   * 从抽屉某个入口进来时落在哪个页签（2026-11-29）。
-   * 抽屉的「因果」页只留一句统计 + 入口，点进来就该直接看到因果，
-   * 而不是先落到总纲再让人自己找。
-   */
-  initialTab?: Tab;
-  /** 把当前故事线变成下一步行动，由主页面统一进入回合/掷骰链路。 */
+  initialTab?: ExternalTab;
   onPursueLine?: (line: SagaStoryline) => void;
-  /** 导演建议只填进行动框，不自动发送；玩家可改写后自己决定。 */
   onDraftAction?: (text: string) => void;
-  /** 已收束/生成中不能再发行动；按钮必须明确禁用，不能点了没反应。 */
   pursueDisabled?: boolean;
 }
 
-type Tab = "elements" | "timeline" | "history" | "clues" | "causal";
-// 历史与推进只有一个界面。页签在未选中故事线时也要出现，
-// 否则玩家从书脊「线」进来，会被强制先选一条线才能记古代史。
-const TABS: Array<[Tab, string]> = [
-  ["elements", "总纲"],
-  ["timeline", "主线时间轴"],
-  ["history", "编年史与推进"],
-  ["clues", "线索"],
-  ["causal", "因果"],
+const VIEW_TABS: Array<[ViewTab, string]> = [
+  ["overview", "全书总览"],
+  ["line", "故事线"],
+  ["causal", "因果与伏笔"],
+  ["history", "编年史"],
 ];
-const GLOBAL_TABS: Tab[] = ["history", "causal"];
+
+function toViewTab(t?: ExternalTab): ViewTab {
+  if (t === "causal") return "causal";
+  if (t === "history") return "history";
+  if (t === "line" || t === "elements" || t === "timeline" || t === "clues") return "line";
+  return "overview";
+}
 
 const ELEMENT_LABELS: Record<string, string> = {
   origin: "起因", process: "经过", result: "结果",
   desire: "欲望", obstacle: "阻碍", action: "行动", twist: "意外", turn: "转折", ending: "结局",
 };
 
-const STYLE_ORDER: SagaLineStyle[] = ["slow", "core", "weave"];
-
-interface Draft {
-  title: string;
-  description: string;
-  type: "main" | "side";
-  visibility: "open" | "hidden";
-  cast?: string[];
-  elements?: Record<string, string>;
-  beats?: Array<{ title: string; content?: string }>;
-}
-
-export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, onPursueLine, onDraftAction, pursueDisabled }: Props) {
+export function StoryWorkbench({
+  sagaId,
+  sessionId,
+  open,
+  onClose,
+  refreshKey,
+  initialTab,
+  onPursueLine,
+  onDraftAction,
+  pursueDisabled,
+}: Props) {
   const { data, loading, error, patch } = useLedger(sagaId, refreshKey);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>(initialTab || "elements");
+  const [tab, setTab] = useState<ViewTab>(toViewTab(initialTab));
   const [busy, setBusy] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [err, setErr] = useState<string | null>(null);
-  const [newLine, setNewLine] = useState("");
-  const [newLineType, setNewLineType] = useState<"side" | "main" | "hidden">("side");
-  const [newLineEnding, setNewLineEnding] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // 防止同一次打开重复自动触发
+  const autoTriggeredRef = useRef<string | null>(null);
+
+  // 完全自定义新建
+  const [customOpen, setCustomOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newType, setNewType] = useState<"side" | "main" | "hidden">("side");
+  const [newDesc, setNewDesc] = useState("");
+  const [newHook, setNewHook] = useState("");
+  const [newEnding, setNewEnding] = useState("");
+
+  // 重新梳理全书（附加提示词可选）
+  const [orchOpen, setOrchOpen] = useState(false);
+  const [orchBrief, setOrchBrief] = useState("");
+
+  // 针对单条线的 AI 丰满 / 修改（可留空直接深度丰满，也可附加提示词）
+  const [reviseInput, setReviseInput] = useState("");
+
+  // 下方「找相关 NPC 询问」：按线记问答；真走 world/chat，不捏答案
+  const [askWho, setAskWho] = useState("");
+  const [askQ, setAskQ] = useState("");
+  const [askBusy, setAskBusy] = useState(false);
+  const [askLogs, setAskLogs] = useState<Record<string, Array<{ who: string; q: string; a: string }>>>({});
+
+  // 线内直改标题与线索
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const [clueInput, setClueInput] = useState("");
+
+  // 手动编辑字段（折叠区）
+  const [descDraft, setDescDraft] = useState("");
+  const [hookDraft, setHookDraft] = useState("");
   const [endingDraft, setEndingDraft] = useState("");
-  const [triggerDraft, setTriggerDraft] = useState("");
-  const [prereqDraft, setPrereqDraft] = useState("");
-  const [clue, setClue] = useState("");
-  const [draftOpen, setDraftOpen] = useState(false);
-  const [brief, setBrief] = useState("");
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [draftBusy, setDraftBusy] = useState(false);
-  /** 线的走法（2026-11-29）：与设置里那些世界开关同一处存储，工作台直接改 */
-  const [lineStyle, setLineStyle] = useState<SagaLineStyle>("core");
-  const [styleBusy, setStyleBusy] = useState(false);
-  /** 已完结的线收在底部（用户：「完成的收录掉放后面」） */
+  const [mergeTargetId, setMergeTargetId] = useState("");
   const [doneOpen, setDoneOpen] = useState(false);
-  /**
-   * 因果（2026-11-29）：能自己记一颗因，也能把它生成故事线。
-   * 输入分开三个字段而不是一个文本框——「涉及谁」是分组与开线的标题来源，
-   * 混在描述里就得靠猜。
-   */
+
+  // 因果页
   const [seedSubject, setSeedSubject] = useState("");
   const [seedDesc, setSeedDesc] = useState("");
   const [causalDoneOpen, setCausalDoneOpen] = useState(false);
-  const [seedMsg, setSeedMsg] = useState<string | null>(null);
-  /**
-   * 把「只有标题的线」填清楚（2026-11-29 用户：
-   * 「有 ai 填充的 ui，能够把故事填充清楚，而不是单独建立个标题」）。
-   * 先出预览（不落库），玩家点了「写入」才补空白。
-   */
-  const [fillBusy, setFillBusy] = useState(false);
-  const [fillLineId, setFillLineId] = useState("");
-  const [fillDetail, setFillDetail] = useState<{
-    description?: string;
-    cast?: string[];
-    elements?: Record<string, string>;
-    beats?: Array<{ title: string; content?: string }>;
-  } | null>(null);
-  const [fillMsg, setFillMsg] = useState<string | null>(null);
-  /** v3.96：核心钩子编辑、合并目标、体检弹窗与待审候选展开态 */
-  const [hookDraft, setHookDraft] = useState("");
-  const [mergeTargetId, setMergeTargetId] = useState("");
-  const [candOpen, setCandOpen] = useState(true);
-  const [hygieneOpen, setHygieneOpen] = useState(false);
-  const [hygieneBusy, setHygieneBusy] = useState(false);
-  const [hygieneItems, setHygieneItems] = useState<HygieneSuggestion[]>([]);
-  const [hygienePicked, setHygienePicked] = useState<Record<string, boolean>>({});
-  const [hygieneMsg, setHygieneMsg] = useState<string | null>(null);
 
+  // 实时秒表：LLM 深度总结可能需 20–45s，让玩家清楚知道正在运转而非卡死
   useEffect(() => {
-    if (data?.lineStyle) setLineStyle(data.lineStyle);
-  }, [data?.lineStyle]);
-
-  const pickStyle = async (next: SagaLineStyle) => {
-    if (next === lineStyle || styleBusy) return;
-    const prev = lineStyle;
-    setLineStyle(next);
-    setStyleBusy(true);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ world: { lineStyle: next } }),
-      });
-      if (!res.ok) throw new Error("没存上——再点一次");
-    } catch (e: any) {
-      setLineStyle(prev);
-      setErr(e?.message || "没存上");
-    } finally {
-      setStyleBusy(false);
+    if (!busy) {
+      setElapsedSec(0);
+      return;
     }
-  };
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
 
-  const act = async (body: Record<string, unknown>, key: string): Promise<boolean> => {
+  const act = async (body: Record<string, unknown>, key: string): Promise<Record<string, unknown> | null> => {
     setBusy(key);
     setErr(null);
     try {
-      await patch(body);
-      return true;
-    } catch (e: any) {
-      setErr(e?.message || "操作失败");
-      return false;
+      const r = await patch(body);
+      return (r || { ok: true }) as Record<string, unknown>;
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "操作失败");
+      return null;
     } finally {
       setBusy(null);
     }
   };
 
-  /** 起线草稿：调一次模型，不落库——玩家不点「留下」，这些线不会吃后续事件 */
-  const genDrafts = async () => {
-    setDraftBusy(true);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/narrative`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "draftLines", brief: brief.trim() }),
-      });
-      const j = await res.json().catch(() => null);
-      if (!res.ok || !j?.ok) throw new Error(j?.error || "没起出来");
-      const list: Draft[] = Array.isArray(j.drafts) ? j.drafts : [];
-      setDrafts(list);
-      if (list.length === 0) setErr("这次没想出可用的线——换个说法再试，或自己开一条。");
-    } catch (e: any) {
-      setErr(e?.message || "没起出来");
-    } finally {
-      setDraftBusy(false);
-    }
-  };
-
   const ledger = data?.ledger;
-  const openLines = useMemo(() => (ledger?.storylines || []).filter((s) => s.visibility !== "hidden"), [ledger]);
-  const hiddenLines = useMemo(() => (ledger?.storylines || []).filter((s) => s.visibility === "hidden"), [ledger]);
-  const candidates = ledger?.candidates || [];
-  const openCommitByLine = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const c of ledger?.commitments || []) {
-      if (!c.lineId || c.status === "fulfilled" || c.status === "voided") continue;
-      m.set(c.lineId, (m.get(c.lineId) || 0) + 1);
-    }
-    return m;
-  }, [ledger?.commitments]);
-  const commitById = useMemo(
-    () => new Map((ledger?.commitments || []).map((c) => [c.id, c])),
-    [ledger?.commitments],
-  );
+  const storylines = ledger?.storylines || [];
+  const overview = ledger?.storyOverview;
+  const contentChapterCount = data?.contentChapterCount ?? 0;
+
+  const openLines = useMemo(() => storylines.filter((s) => s.visibility !== "hidden"), [storylines]);
+  const hiddenLines = useMemo(() => storylines.filter((s) => s.visibility === "hidden"), [storylines]);
   const sortedOpen = useMemo(() => sortLinesForWorkbench(openLines), [openLines]);
   const activeOpen = sortedOpen.filter((s) => s.status === "active" && s.priority !== "dormant");
   const dormantOpen = sortedOpen.filter((s) => s.status === "active" && s.priority === "dormant");
@@ -240,153 +172,228 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
   const sides = activeOpen.filter((s) => s.type === "side");
   const hiddenActive = hiddenLines.filter((s) => s.status === "active" && s.priority !== "dormant");
   const hiddenDone = hiddenLines.filter((s) => s.status !== "active" || s.priority === "dormant");
-  const selected = (ledger?.storylines || []).find((s) => s.id === selectedId) || null;
+
+  const openCommitByLine = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of ledger?.commitments || []) {
+      if (!c.lineId || c.status === "fulfilled" || c.status === "voided") continue;
+      m.set(c.lineId, (m.get(c.lineId) || 0) + 1);
+    }
+    return m;
+  }, [ledger?.commitments]);
+
+  const commitById = useMemo(
+    () => new Map((ledger?.commitments || []).map((c) => [c.id, c])),
+    [ledger?.commitments],
+  );
+
+  const selected = storylines.find((s) => s.id === selectedId) || null;
+  const askCandidates = selected?.cast?.filter(Boolean) || [];
+  const askWhoNow = askCandidates.includes(askWho) ? askWho : "";
+  const askLogForSelected = selected ? askLogs[selected.id] || [] : [];
+
+  const handleAskNpc = async () => {
+    if (!sessionId || !selected || !askWhoNow || !askQ.trim() || askBusy) return;
+    const lid = selected.id;
+    const who = askWhoNow;
+    const q = askQ.trim();
+    setAskBusy(true);
+    let answer = "";
+    let sysNote = "";
+    try {
+      const res = await fetch("/api/game/world/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId, with: who, text: q }),
+      });
+      const ct = res.headers.get("content-type") || "";
+      if (!res.ok || !ct.includes("text/event-stream") || !res.body) {
+        const j = await res.json().catch(() => ({}));
+        answer = String((j as any)?.error || (j as any)?.message || `没问成（${res.status}）`);
+      } else {
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let cut = buf.indexOf("\n\n");
+          while (cut >= 0) {
+            const chunk = buf.slice(0, cut);
+            buf = buf.slice(cut + 2);
+            for (const line of chunk.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              let ev: any;
+              try {
+                ev = JSON.parse(line.slice(5).trim());
+              } catch {
+                continue;
+              }
+              if (ev?.type === "token" && ev.content) answer += String(ev.content);
+              else if (ev?.type === "silent") {
+                if (!answer.trim()) answer = `${ev.from || who}没有接话：${ev.reason || "此刻不方便"}。`;
+              } else if (ev?.type === "warn" && ev.content) sysNote += String(ev.content);
+              else if (ev?.type === "letter") {
+                if (!answer.trim()) answer = String(ev.notice || "信已寄出。");
+              }
+            }
+            cut = buf.indexOf("\n\n");
+          }
+        }
+        if (!answer.trim()) answer = sysNote.trim() || `${who}只是看了你一眼，没有接话。`;
+      }
+    } catch (e: any) {
+      answer = `没问成：${String(e?.message || e).slice(0, 80)}`;
+    }
+    setAskLogs((prev) => ({ ...prev, [lid]: [...(prev[lid] || []), { who, q, a: answer }] }));
+    setAskQ("");
+    setAskBusy(false);
+  };
+
+  const runOrchestrate = async (briefText?: string, isAuto = false) => {
+    setNotice(null);
+    const r = await act({
+      action: "autoOrchestrate",
+      ...(briefText?.trim() ? { brief: briefText.trim() } : {}),
+    }, "orchestrate");
+    if (r) {
+      setOrchBrief("");
+      setOrchOpen(false);
+      const summary = typeof r.summary === "string" ? r.summary : "";
+      const stats: string[] = [];
+      if (r.overviewUpdated) stats.push("已更新全书总览");
+      if (Number(r.createdCount) > 0) stats.push(`新开 ${r.createdCount} 条线`);
+      if (Number(r.updatedCount) > 0) stats.push(`更新 ${r.updatedCount} 条线`);
+      if (Number(r.linkedCommitments) > 0) stats.push(`归拢伏笔 ${r.linkedCommitments} 条`);
+      if (Number(r.linkedHistory) > 0) stats.push(`归拢大事 ${r.linkedHistory} 条`);
+      setNotice(
+        `${isAuto ? "已自动完成梳理：" : ""}${[summary, stats.length ? `（${stats.join("，")}）` : ""].filter(Boolean).join(" ") || "梳理完成"}`,
+      );
+    }
+  };
+
+  // 全自动入口：打开工作台发现「已有章节内容」且（故事线为空 / 缺全书总览）时，自动在后台运行一次，无需玩家手动点
   useEffect(() => {
+    if (!open || loading || error || !data || busy !== null) return;
+    const key = `${sagaId}:${contentChapterCount}`;
+    if (autoTriggeredRef.current === key) return;
+    const hasContent = contentChapterCount > 0 || (ledger?.commitments?.length || 0) > 0;
+    const overviewStale = !overview || !overview.currentSituation || (contentChapterCount > 0 && (overview.coveredChapterCount || 0) < contentChapterCount - 1);
+    const needsAuto = hasContent && (storylines.length === 0 || overviewStale);
+    if (!needsAuto) return;
+    autoTriggeredRef.current = key;
+    void runOrchestrate("", true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, loading, error, data, sagaId, contentChapterCount, storylines.length, overview]);
+
+  useEffect(() => {
+    if (open && initialTab) setTab(toViewTab(initialTab));
+    if (!open) {
+      setSelectedId(null);
+      setErr(null);
+      setNotice(null);
+      setOrchOpen(false);
+      setCustomOpen(false);
+      autoTriggeredRef.current = null;
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    setTitleDraft(selected?.title || "");
+    setDescDraft(selected?.description || "");
     setHookDraft(selected?.hook || "");
     setEndingDraft(selected?.targetEnding || "");
-    setTriggerDraft(selected?.triggerHint || "");
-    setPrereqDraft(selected?.prerequisiteLineId || "");
-    setTitleDraft(selected?.title || "");
     setRenaming(false);
     setMergeTargetId("");
-  }, [selected?.id, selected?.hook, selected?.targetEnding, selected?.triggerHint, selected?.prerequisiteLineId, selected?.title]);
+    setReviseInput("");
+  }, [selected?.id, selected?.title, selected?.description, selected?.hook, selected?.targetEnding]);
 
-  const runHygieneAudit = async () => {
-    setHygieneOpen(true);
-    setHygieneBusy(true);
-    setHygieneMsg(null);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/narrative`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "hygieneAudit" }),
-      });
-      const j = await res.json().catch(() => null);
-      if (!res.ok || !j?.ok) throw new Error(j?.error || "体检失败");
-      const list: HygieneSuggestion[] = Array.isArray(j.suggestions) ? j.suggestions : [];
-      setHygieneItems(list);
-      const init: Record<string, boolean> = {};
-      for (const s of list) init[s.id] = s.suggestedAction !== "dormant";
-      setHygienePicked(init);
-    } catch (e: any) {
-      setErr(e?.message || "体检失败");
-    } finally {
-      setHygieneBusy(false);
-    }
-  };
-
-  const applyHygiene = async () => {
-    const ops = hygieneItems
-      .filter((it) => hygienePicked[it.id])
-      .map((it) => ({
-        action: it.suggestedAction,
-        lineId: it.lineId,
-        ...(it.targetLineId ? { targetLineId: it.targetLineId } : {}),
-      }));
-    if (ops.length === 0) { setHygieneMsg("没有勾选要整理的项目。"); return; }
-    setHygieneBusy(true);
-    setErr(null);
-    try {
-      const ok = await act({ action: "hygieneApply", ops }, "hygieneApply");
-      if (ok) {
-        setHygieneMsg(`已整理 ${ops.length} 条记录。`);
-        setHygieneItems((prev) => prev.filter((it) => !hygienePicked[it.id]));
-        setHygienePicked({});
-      }
-    } finally {
-      setHygieneBusy(false);
-    }
-  };
-  /**
-   * 因果与伏笔合成一份（2026-11-29）。
-   * 以前这里只有 splitCausality（种子），伏笔五状态是另一套、且界面已经没了；
-   * 现在同一条因只出现一次，状态取同源伏笔，归线按 lineId。
-   */
   const causalItems = useMemo(
-    () => collectCausalItems(ledger?.commitments, data?.causality as any, ledger?.storylines),
-    [ledger, data?.causality],
+    () => collectCausalItems(ledger?.commitments, data?.causality as any, storylines),
+    [ledger?.commitments, data?.causality, storylines],
   );
   const causalOpen = causalItems.filter(isOpenCausal);
   const causalDone = causalItems.filter((i) => !isOpenCausal(i));
-  /** 归到当前选中这条线的 */
   const causalHere = selected ? causalOpen.filter((i) => i.lineId === selected.id) : [];
-  /** 归到别的线的（换条线才看得到，不在这里堆） */
-  const causalElsewhere = causalOpen.filter((i) => i.lineId && i.lineId !== selected?.id);
-  /** 未归线：可以开成新线，也可以挂到当前这条线上 */
   const causalUnlined = causalOpen.filter((i) => !i.lineId);
+  const causalElsewhere = causalOpen.filter((i) => i.lineId && i.lineId !== selected?.id);
+
+  const timeline: SagaLineEvent[] = selected
+    ? selected.events.filter((e) => e.kind !== "CLUE").sort((a, b) => a.position - b.position)
+    : [];
+  const clues = selected ? selected.events.filter((e) => e.kind === "CLUE") : [];
+  const elementKeys = selected?.type === "main"
+    ? ["origin", "process", "result"]
+    : ["desire", "obstacle", "action", "result", "twist", "turn", "ending"];
+
+  const handleCreateCustomLine = async () => {
+    const t = newTitle.trim();
+    if (!t) return;
+    setNotice(null);
+    const r = await act({
+      action: "createLine",
+      title: t,
+      type: newType === "main" ? "main" : "side",
+      visibility: newType === "hidden" ? "hidden" : "open",
+      ...(newDesc.trim() ? { description: newDesc.trim() } : {}),
+      ...(newHook.trim() ? { hook: newHook.trim() } : {}),
+      ...(newEnding.trim() ? { targetEnding: newEnding.trim() } : {}),
+    }, "newLine");
+    if (r) {
+      setNewTitle("");
+      setNewDesc("");
+      setNewHook("");
+      setNewEnding("");
+      setCustomOpen(false);
+      if (typeof r.createdId === "string") setSelectedId(r.createdId);
+      setNotice(`已新建「${t}」；可随时附加提示词让 AI 帮你深度丰满`);
+      setTab("line");
+    }
+  };
+
+  const handleRevise = async (forceEnrich = false) => {
+    if (!selected) return;
+    const instruction = forceEnrich ? "" : reviseInput.trim();
+    setNotice(null);
+    const r = await act({
+      action: "reviseLine",
+      lineId: selected.id,
+      instruction,
+    }, "revise");
+    if (r) {
+      setReviseInput("");
+      const extras: string[] = [];
+      if (Number(r.addedEventCount) > 0) extras.push(`补全 ${r.addedEventCount} 个历史节点`);
+      if (Number(r.linkedCommitments) > 0) extras.push(`归拢 ${r.linkedCommitments} 条伏笔`);
+      if (Number(r.linkedHistory) > 0) extras.push(`归拢 ${r.linkedHistory} 条大事`);
+      setNotice(
+        `${typeof r.summary === "string" && r.summary ? r.summary : "已更新"}${extras.length ? `（${extras.join("，")}）` : ""}`,
+      );
+    }
+  };
 
   const addSeed = async () => {
     const subject = seedSubject.trim();
     const description = seedDesc.trim();
     if (!subject || description.length < 2) {
-      setErr("写清「涉及谁」和「是什么事」——两样都要有。");
+      setErr("请填写涉及对象和事由");
       return;
     }
-    setBusy("seed");
-    setErr(null);
-    setSeedMsg(null);
-    try {
-      await patch({
-        action: "addSeed",
-        subject,
-        description,
-        ...(selected ? { lineId: selected.id } : {}),
-      });
+    setNotice(null);
+    const r = await act({
+      action: "addSeed",
+      subject,
+      description,
+      ...(selected ? { lineId: selected.id } : {}),
+    }, "seed");
+    if (r) {
       setSeedSubject("");
       setSeedDesc("");
-      setSeedMsg(selected ? "已记录，归入本条线" : "已记录，尚未归线");
-      setTab("causal");
-    } catch (e: any) {
-      setErr(e?.message || "没记上");
-    } finally {
-      setBusy(null);
+      setNotice(selected ? `已记录，归入「${selected.title}」` : "已记录，暂未归线");
     }
   };
 
-  const seedToLine = async (item: CausalItem) => {
-    setBusy(`line-${item.id}`);
-    setErr(null);
-    setSeedMsg(null);
-    try {
-      const r: any = await patch({ action: "seedToLine", id: item.id, title: item.subject });
-      setSeedMsg(r?.reused ? `《${item.subject}》已存在，因果已归入该线` : `已生成故事线《${item.subject}》`);
-      if (r?.lineId) setSelectedId(String(r.lineId));
-    } catch (e: any) {
-      setErr(e?.message || "没开成");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const linkSeed = async (item: CausalItem) => {
-    if (!selected) return;
-    setBusy(`link-${item.id}`);
-    setErr(null);
-    try {
-      await patch({ action: "linkSeedToLine", id: item.id, lineId: selected.id });
-      setSeedMsg(`已归入《${selected.title}》`);
-    } catch (e: any) {
-      setErr(e?.message || "没挂上");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const closeSeed = async (item: CausalItem) => {
-    setBusy(`close-${item.id}`);
-    setErr(null);
-    try {
-      await patch({ action: "closeSeed", id: item.id });
-      setSeedMsg("已标记为已了结");
-    } catch (e: any) {
-      setErr(e?.message || "没销成");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  /** 一条因果的样子：本线的、没归线的、已了的、记在别线上的，共用这一套 */
   const causalRow = (it: CausalItem, actions: boolean) => {
     const commitObj = it.commitmentId ? commitById.get(it.commitmentId) : undefined;
     const isLong = commitObj?.horizon === "long";
@@ -403,14 +410,8 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
           {it.lineTitle && it.lineTitle !== it.subject && it.lineId !== selected?.id && (
             <span className="nv-causal-line">{it.lineTitle}</span>
           )}
-          {it.triggeredBy === "player" && <span className="nv-causal-by">手标</span>}
         </p>
         <p className="nv-causal-desc">{it.description}</p>
-        {commitObj && (commitObj.echoRounds || []).length > 0 && (
-          <p className="nv-hint" style={{ margin: "2px 0 0" }}>
-            已呼应轮次：{commitObj.echoRounds!.slice(-6).join("、")}
-          </p>
-        )}
         {actions && (
           <div className="nv-seed-acts">
             {commitObj && (
@@ -418,39 +419,50 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
                 <button
                   disabled={busy !== null}
                   onClick={() => void act({ action: "setCommitmentHorizon", id: commitObj.id, horizon: isLong ? "arc" : "long" }, `hz-${commitObj.id}`)}
-                  title="标为跨百年超远期伏笔，上下文路由器永远保底留槽位，绝不失忆"
                 >
-                  {isLong ? "取消跨百年" : "标跨百年"}
+                  {isLong ? "改为本卷" : "标为远期"}
                 </button>
                 <button
                   disabled={busy !== null}
                   onClick={() => {
                     void act({ action: "echoCommitment", id: commitObj.id }, `echo-${commitObj.id}`);
-                    if (onDraftAction) { onDraftAction(`（顺势呼应伏笔：${it.description.slice(0, 48)}）`); onClose(); }
+                    if (onDraftAction) {
+                      onDraftAction(`（顺势呼应伏笔：${it.description.slice(0, 48)}）`);
+                      onClose();
+                    }
                   }}
                 >
-                  点名呼应
+                  呼应
                 </button>
               </>
             )}
             {it.hasSeed && !it.lineId && (
-              <button disabled={busy !== null} onClick={() => void seedToLine(it)}>
-                生成故事线
+              <button
+                disabled={busy !== null}
+                onClick={async () => {
+                  const r = await act({ action: "seedToLine", id: it.id, title: it.subject }, `line-${it.id}`);
+                  if (r && typeof r.lineId === "string") { setSelectedId(r.lineId); setTab("line"); }
+                }}
+              >
+                转为故事线
               </button>
             )}
             {it.hasSeed && !it.lineId && selected && (
-              <button disabled={busy !== null} onClick={() => void linkSeed(it)}>
-                归入本条线
+              <button
+                disabled={busy !== null}
+                onClick={() => void act({ action: "linkSeedToLine", id: it.id, lineId: selected.id }, `link-${it.id}`)}
+              >
+                归入本线
               </button>
             )}
             <button
               disabled={busy !== null}
               onClick={() => {
-                if (it.hasSeed) void closeSeed(it);
-                else void act({ action: "setCommitment", id: it.id, status: "fulfilled", reason: "玩家在故事线工作台手动标已了" }, `close-${it.id}`);
+                if (it.hasSeed) void act({ action: "closeSeed", id: it.id }, `close-${it.id}`);
+                else void act({ action: "setCommitment", id: it.id, status: "fulfilled", reason: "玩家手动标已了" }, `close-${it.id}`);
               }}
             >
-              标记已了
+              标为已了
             </button>
           </div>
         )}
@@ -458,157 +470,15 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
     );
   };
 
-  /**
-   * 因果页签（2026-11-29）。
-   *
-   * 抽成变量而不是留在「选中某条线」的分支里，因为它必须能脱离选中存在：
-   * 从抽屉「因果」入口进来时玩家还没选线，但「未归线因」和「记一颗因」
-   * 必须立刻能用——不然点进来看到的是一句「从左侧选择一条故事线」，
-   * 而左侧根本没有一条为这颗因存在的线。
-   */
-  const causalPane = (
-    <Sect title="因果与伏笔" extra={`${causalOpen.length} 未了结 · ${causalDone.length} 已了结`}>
-      <p className="nv-hint">
-        因果可仅作记录，亦可生成故事线；生成后纳入该线时间轴。
-      </p>
-
-      {selected && (
-        <>
-          <p className="nv-wb-group">本条线的因果</p>
-          {causalHere.length === 0 ? (
-            <Empty text="本条线暂无未了结的因果。" />
-          ) : (
-            causalHere.map((it) => causalRow(it, true))
-          )}
-        </>
-      )}
-
-      {causalUnlined.length > 0 && (
-        <>
-          <p className="nv-wb-group">未归线</p>
-          {causalUnlined.map((it) => causalRow(it, true))}
-        </>
-      )}
-
-      {causalElsewhere.length > 0 && (
-        <>
-          <p className="nv-wb-group">
-            {selected ? `归入其他线 · ${causalElsewhere.length}` : `已归线 · ${causalElsewhere.length}`}
-          </p>
-          {causalElsewhere.map((it) => causalRow(it, true))}
-        </>
-      )}
-
-      {causalOpen.length === 0 && causalDone.length === 0 && (
-        <Empty text="暂无未了结的因果。" />
-      )}
-
-      <div className="nv-add-row nv-seed-add">
-        <input
-          className="nv-input"
-          value={seedSubject}
-          placeholder="涉及人物、势力或地点"
-          onChange={(e) => setSeedSubject(e.target.value)}
-        />
-        <input
-          className="nv-input"
-          value={seedDesc}
-          placeholder={selected ? "事由，保存后归入本条线" : "事由，可暂不归线"}
-          onChange={(e) => setSeedDesc(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            void addSeed();
-          }}
-        />
-        <button disabled={busy !== null} onClick={() => void addSeed()}>
-          记录因果
-        </button>
-      </div>
-      {seedMsg && <p className="nv-hint">{seedMsg}</p>}
-
-      {causalDone.length > 0 && (
-        <button className="nv-wb-done" onClick={() => setCausalDoneOpen((v) => !v)}>
-          {causalDoneOpen ? "收起已了结" : `已了结 ${causalDone.length} 条 · 展开`}
-        </button>
-      )}
-      {causalDoneOpen && causalDone.map((it) => causalRow(it, false))}
-    </Sect>
-  );
-
-  useEffect(() => {
-    if (open && initialTab) setTab(initialTab);
-    if (!open) setSelectedId(null);
-  }, [open, initialTab]);
-
-  // 打开就有内容：自动选第一条活跃线，而不是让玩家再点一次左栏。
-  // 从“因果/伏笔”进入时仍落在因果页，因果页本身不依赖选中线。
-  useEffect(() => {
-    if (!open || selectedId || GLOBAL_TABS.includes(tab)) return;
-    const first = sortedOpen.find((line) => line.status === "active") || sortedOpen[0];
-    if (first) setSelectedId(first.id);
-  }, [open, selectedId, tab, sortedOpen]);
-
-  useEffect(() => {
-    // 换了选中的线就把上一条的填充预览丢掉——否则会把 A 的要素写到 B 上
-    setFillDetail(null);
-    setFillMsg(null);
-  }, [selectedId]);
-
-  const genFill = async () => {
-    if (!selected) return;
-    setFillBusy(true);
-    setErr(null);
-    setFillMsg(null);
-    try {
-      const r: any = await patch({ action: "draftLineDetail", lineId: selected.id });
-      if (!r?.detail) throw new Error(r?.error || "这次没补出来——换个说法再试");
-      setFillLineId(selected.id);
-      setFillDetail(r.detail);
-    } catch (e: any) {
-      setErr(e?.message || "没补出来");
-    } finally {
-      setFillBusy(false);
-    }
-  };
-
-  const applyFill = async () => {
-    if (!fillDetail || !fillLineId) return;
-    setFillBusy(true);
-    setErr(null);
-    try {
-      const r: any = await patch({ action: "applyLineDetail", lineId: fillLineId, detail: fillDetail });
-      const filled: string[] = Array.isArray(r?.filled) ? r.filled : [];
-      setFillMsg(
-        filled.length
-          ? `补上了：${filled.map((f) => ELEMENT_LABELS[f] || f).join("、")}`
-          : "这条线该有的都写着了，没有空白要补",
-      );
-      setFillDetail(null);
-    } catch (e: any) {
-      setErr(e?.message || "写入失败");
-    } finally {
-      setFillBusy(false);
-    }
-  };
-
-  const timeline: SagaLineEvent[] = selected
-    ? selected.events.filter((e) => e.kind !== "CLUE").sort((a, b) => a.position - b.position)
-    : [];
-  const clues = selected ? selected.events.filter((e) => e.kind === "CLUE") : [];
-  const elementKeys = selected?.type === "main"
-    ? ["origin", "process", "result"]
-    : ["desire", "obstacle", "action", "result", "twist", "turn", "ending"];
-
   return (
     <Modal
       open={open}
       onClose={onClose}
       bare
       labelledBy="game-wb-title"
-      panelClassName="nv-wb w-full max-w-[min(1180px,96vw)] h-[92vh] flex flex-col overflow-hidden"
+      panelClassName="nv-wb w-full max-w-[min(1140px,96vw)] h-[90vh] flex flex-col overflow-hidden"
     >
-      {/* 头部：与小说工作台同构——左标题、右生成 + 关闭 */}
+      {/* 头部 */}
       <div className="nv-wb-head">
         <h2 id="game-wb-title" className="nv-wb-title">
           <Icon name="bookmarked" size={17} /> 故事线工作台
@@ -616,25 +486,16 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
         <div className="nv-wb-head-acts">
           <button
             className="nv-wb-gen"
-            disabled={hygieneBusy || busy !== null}
-            onClick={() => void runHygieneAudit()}
-            title="扫描重名分裂线、路人暗线、地点伪支线、0事空线与停滞线，预览勾选后整理"
+            disabled={busy !== null}
+            onClick={() => setOrchOpen((v) => !v)}
           >
-            一键体检整理
-          </button>
-          <button
-            className="nv-wb-gen"
-            disabled={draftBusy}
-            onClick={() => setDraftOpen(true)}
-            title="给一句话要求（如：一条暗线，京城皇权争夺），让 AI 把要素、人物、脉络一起补全"
-          >
-            {draftBusy ? (
+            {busy === "orchestrate" ? (
               <>
-                <Icon name="loader" size={13} className="animate-spin" /> 生成中…
+                <Icon name="loader" size={13} className="animate-spin" /> 梳理中 {elapsedSec}s
               </>
             ) : (
               <>
-                <Icon name="bot" size={13} /> AI 生成故事线
+                <Icon name="bot" size={13} /> AI 重新梳理全书
               </>
             )}
           </button>
@@ -644,103 +505,159 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
         </div>
       </div>
 
+      {/* 醒目的后台运行进度条（不再让用户点完以为没反应） */}
+      {(busy === "orchestrate" || busy === "revise") && (
+        <div
+          role="status"
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            padding: "9px 18px",
+            borderBottom: "1px solid #d5b48c",
+            background: "#f9edd9",
+            color: "#6b3b17",
+            fontSize: 13,
+          }}
+        >
+          <Icon name="loader" size={14} className="animate-spin" />
+          <span>
+            {busy === "orchestrate"
+              ? `AI 正在通读全部章节、总结全书故事并编排故事线与伏笔归属…（已用 ${elapsedSec} 秒，通常 15–45 秒）`
+              : `AI 正在结合全书内容丰满/修改当前故事线…（已用 ${elapsedSec} 秒）`}
+          </span>
+        </div>
+      )}
+
+      {/* 附加提示词重梳理栏 */}
+      {orchOpen && (
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            padding: "10px 18px",
+            borderBottom: "1px solid var(--zm-rule)",
+            background: "rgba(155, 58, 44, 0.05)",
+          }}
+        >
+          <input
+            className="nv-input"
+            style={{ flex: 1 }}
+            value={orchBrief}
+            onChange={(e) => setOrchBrief(e.target.value)}
+            placeholder="可选附加提示词：想重点梳理什么方向、补充哪种暗线或人物脉络（留空直接按全书自动整理）"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && busy === null) {
+                e.preventDefault();
+                void runOrchestrate(orchBrief, false);
+              }
+            }}
+          />
+          <button className="nv-wb-gen" disabled={busy !== null} onClick={() => void runOrchestrate(orchBrief, false)}>
+            开始梳理
+          </button>
+          <button className="nv-wb-mini" onClick={() => setOrchOpen(false)}>收起</button>
+        </div>
+      )}
+
       {loading ? (
-        <div className="nv-wb-empty">正在翻开叙事账本…</div>
+        <div className="nv-wb-empty">正在读取故事线…</div>
       ) : error ? (
         <div className="nv-wb-empty">{error}</div>
       ) : (
         <div className="nv-wb-body">
-          {/* 左栏：树 + 建线。空态文案照小说工作台 */}
+          {/* 左栏：总览入口 + 故事线列表 + 完全自定义新建 */}
           <aside className="nv-wb-left">
-            <p className="nv-hint" style={{ marginTop: 0 }}>
-              已发生的事会自动归入故事线，续写时作为前情参考。它不是必须完成的任务，也不规定结局。
-            </p>
-            {/* 线的走法（2026-11-29）：只决定引擎开新线的门槛，不影响正文 */}
-            <div className="nv-wb-style">
-              <p className="nv-wb-style-h">线的走法</p>
-              <div className="nv-wb-style-opts">
-                {STYLE_ORDER.map((k) => (
-                  <button
-                    key={k}
-                    className={lineStyle === k ? "on" : ""}
-                    disabled={styleBusy}
-                    onClick={() => void pickStyle(k)}
-                    title={LINE_STYLE_HINT[k]}
-                  >
-                    {LINE_STYLE_LABEL[k]}
-                  </button>
-                ))}
-              </div>
-              <p className="nv-wb-style-hint">{LINE_STYLE_HINT[lineStyle]}</p>
-            </div>
-            {ledger && ledger.storylines.length === 0 ? (
+            <button
+              type="button"
+              className={`nv-line-row${tab === "overview" ? " on" : ""}`}
+              style={{ marginBottom: 8, fontWeight: 600 }}
+              onClick={() => { setTab("overview"); }}
+            >
+              <span className="nv-line-type">总览</span>
+              <span className="nv-line-title">这本书发生了什么</span>
+              <span className="nv-line-status">{storylines.length} 线</span>
+            </button>
+
+            {storylines.length === 0 ? (
               <div className="nv-wb-zero">
                 <span className="nv-wb-zero-ico"><Icon name="bookmarked" size={22} /></span>
                 <p className="nv-wb-zero-t">还没有故事线</p>
                 <p className="nv-wb-zero-d">
-                  让 AI 根据已经发生的事，提几条可以记成线的。
-                  它不一定与主角有关——也可能是主角一直不知道的暗线。
+                  {busy === "orchestrate"
+                    ? "正在为你自动总结全书并生成多条故事线…"
+                    : "可由 AI 自动梳理全书，也可以点击下方完全自定义新建一条。"}
                 </p>
-                <button className="nv-wb-zero-btn" disabled={draftBusy} onClick={() => { setDraftOpen(true); void genDrafts(); }}>
-                  {draftBusy ? "生成中…" : "AI 自动生成"}
-                </button>
+                {busy !== "orchestrate" && (
+                  <button
+                    className="nv-wb-zero-btn"
+                    disabled={busy !== null}
+                    onClick={() => void runOrchestrate("", false)}
+                  >
+                    AI 立即梳理全书
+                  </button>
+                )}
               </div>
             ) : (
               <div className="nv-wb-tree">
-                {mains.map((m) => (
-                  <div key={m.id}>
-                    <LineRow line={m} selected={selectedId === m.id} openCommitCount={openCommitByLine.get(m.id)} onPick={() => { setSelectedId(m.id); }} />
-                    {sides.filter((s) => s.parentId === m.id).map((s) => (
-                      <LineRow key={s.id} line={s} child selected={selectedId === s.id} openCommitCount={openCommitByLine.get(s.id)} onPick={() => { setSelectedId(s.id); }} />
+                {mains.length > 0 && (
+                  <>
+                    <p className="nv-wb-group">主线</p>
+                    {mains.map((m) => (
+                      <LineRow
+                        key={m.id}
+                        line={m}
+                        selected={tab === "line" && selectedId === m.id}
+                        openCommitCount={openCommitByLine.get(m.id)}
+                        onPick={() => { setSelectedId(m.id); setTab("line"); }}
+                      />
                     ))}
-                  </div>
-                ))}
-                {sides.filter((s) => !mains.some((m) => m.id === s.parentId)).map((s) => (
-                  <LineRow key={s.id} line={s} child selected={selectedId === s.id} openCommitCount={openCommitByLine.get(s.id)} onPick={() => { setSelectedId(s.id); }} />
-                ))}
+                  </>
+                )}
+                {sides.length > 0 && (
+                  <>
+                    <p className="nv-wb-group">并行线</p>
+                    {sides.map((s) => (
+                      <LineRow
+                        key={s.id}
+                        line={s}
+                        selected={tab === "line" && selectedId === s.id}
+                        openCommitCount={openCommitByLine.get(s.id)}
+                        onPick={() => { setSelectedId(s.id); setTab("line"); }}
+                      />
+                    ))}
+                  </>
+                )}
                 {data?.canSeeHidden && hiddenActive.length > 0 && (
                   <>
                     <p className="nv-wb-group">暗线 · 仅上帝视角可见</p>
                     {hiddenActive.map((s) => (
-                      <LineRow key={s.id} line={s} selected={selectedId === s.id} openCommitCount={openCommitByLine.get(s.id)} onPick={() => { setSelectedId(s.id); }} />
+                      <LineRow
+                        key={s.id}
+                        line={s}
+                        selected={tab === "line" && selectedId === s.id}
+                        openCommitCount={openCommitByLine.get(s.id)}
+                        onPick={() => { setSelectedId(s.id); setTab("line"); }}
+                      />
                     ))}
                   </>
                 )}
-                {candidates.length > 0 && (
-                  <>
-                    <button className="nv-wb-done" onClick={() => setCandOpen((x) => !x)}>
-                      {candOpen ? `收起待审候选 (${candidates.length})` : `待审候选 (${candidates.length})`}
-                    </button>
-                    {candOpen && candidates.map((c) => (
-                      <div key={c.id} className="nv-wb-draft-card" style={{ margin: "4px 0" }}>
-                        <p className="nv-wb-draft-t">
-                          {c.title}
-                          <span>候选 · {c.hits} 次</span>
-                        </p>
-                        {c.reason && <p className="nv-wb-draft-d">{c.reason}</p>}
-                        <div className="nv-wb-draft-acts">
-                          <button disabled={busy !== null} onClick={() => void act({ action: "promoteCandidate", candidateId: c.id, visibility: "open" }, `pc-${c.id}`)}>开支线</button>
-                          <button disabled={busy !== null} onClick={() => void act({ action: "promoteCandidate", candidateId: c.id, visibility: "hidden" }, `pch-${c.id}`)}>开暗线</button>
-                          <button disabled={busy !== null} onClick={() => void act({ action: "dismissCandidate", candidateId: c.id }, `dc-${c.id}`)}>忽略</button>
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-                {/* 休眠与已完结的收在底部 */}
-                {dormantOpen.length + doneOpenLines.length + hiddenDone.length > 0 && (
+                {dormantOpen.length + doneOpenLines.length + (data?.canSeeHidden ? hiddenDone.length : 0) > 0 && (
                   <>
                     <button className="nv-wb-done" onClick={() => setDoneOpen((x) => !x)}>
-                      {doneOpen ? "收起已完结 / 休眠" : `休眠/已完结 ${dormantOpen.length + doneOpenLines.length + (data?.canSeeHidden ? hiddenDone.length : 0)} 条`}
+                      {doneOpen
+                        ? "收起已完结 / 休眠"
+                        : `已完结 / 休眠 ${dormantOpen.length + doneOpenLines.length + (data?.canSeeHidden ? hiddenDone.length : 0)} 条`}
                     </button>
                     {doneOpen &&
                       [...dormantOpen, ...doneOpenLines, ...(data?.canSeeHidden ? hiddenDone : [])].map((s) => (
                         <LineRow
                           key={s.id}
                           line={s}
-                          selected={selectedId === s.id}
+                          selected={tab === "line" && selectedId === s.id}
                           openCommitCount={openCommitByLine.get(s.id)}
-                          onPick={() => { setSelectedId(s.id); }}
+                          onPick={() => { setSelectedId(s.id); setTab("line"); }}
                         />
                       ))}
                   </>
@@ -748,311 +665,590 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
               </div>
             )}
 
-            <div className="nv-wb-newline" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={{ display: "flex", gap: 4 }}>
-                {([["side", "旁线"], ["main", "主线"], ["hidden", "暗线"]] as const).map(([k, lbl]) => (
+            {/* 完全自定义新建 */}
+            <div className="nv-wb-newline" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+              <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                {([["main", "主线"], ["side", "旁线"], ["hidden", "暗线"]] as const).map(([k, lbl]) => (
                   <button
                     key={k}
                     type="button"
                     className="nv-wb-mini"
-                    style={newLineType === k ? { background: k === "main" ? "#8c3326" : "#5e4a34", color: "#fff5ee" } : undefined}
-                    onClick={() => setNewLineType(k)}
-                  >{lbl}</button>
+                    style={newType === k ? { background: k === "main" ? "#8c3326" : "#5e4a34", color: "#fff5ee" } : undefined}
+                    onClick={() => setNewType(k)}
+                  >
+                    {lbl}
+                  </button>
                 ))}
+                <button
+                  type="button"
+                  className="nv-wb-mini"
+                  style={{ marginLeft: "auto" }}
+                  onClick={() => setCustomOpen((v) => !v)}
+                >
+                  {customOpen ? "收起" : "详细写"}
+                </button>
               </div>
-              <input
-                className="nv-input"
-                value={newLine}
-                placeholder="起个像样的名字，例：神秘黑玉 / 家破人亡"
-                onChange={(e) => setNewLine(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-                  const t = newLine.trim();
-                  const ed = newLineEnding.trim();
-                  if (!t && !ed) return;
-                  setNewLine("");
-                  setNewLineEnding("");
-                  void act({
-                    action: "createLine",
-                    title: t,
-                    type: newLineType === "main" ? "main" : "side",
-                    visibility: newLineType === "hidden" ? "hidden" : "open",
-                    ...(ed ? { targetEnding: ed } : {}),
-                  }, "newLine");
-                }}
-              />
               <div style={{ display: "flex", gap: 4 }}>
                 <input
                   className="nv-input"
-                  style={{ flex: 1, fontSize: 12 }}
-                  value={newLineEnding}
-                  placeholder="可选结局（可只填结局，如：主角流离失所）"
-                  onChange={(e) => setNewLineEnding(e.target.value)}
+                  style={{ flex: 1 }}
+                  value={newTitle}
+                  placeholder="新建故事线名称"
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && newTitle.trim()) {
+                      e.preventDefault();
+                      void handleCreateCustomLine();
+                    }
+                  }}
                 />
                 <button
                   type="button"
                   className="nv-wb-mini"
-                  disabled={busy !== null || (!newLine.trim() && !newLineEnding.trim())}
-                  onClick={() => {
-                    const t = newLine.trim();
-                    const ed = newLineEnding.trim();
-                    setNewLine("");
-                    setNewLineEnding("");
-                    void act({
-                      action: "createLine",
-                      title: t,
-                      type: newLineType === "main" ? "main" : "side",
-                      visibility: newLineType === "hidden" ? "hidden" : "open",
-                      ...(ed ? { targetEnding: ed } : {}),
-                    }, "newLine");
-                  }}
-                >增添</button>
+                  disabled={busy !== null || !newTitle.trim()}
+                  onClick={() => void handleCreateCustomLine()}
+                >
+                  新建
+                </button>
               </div>
-            </div>
-
-            {/* 草稿：一句话要求 → 候选卡 → 留下/不要 */}
-            {draftOpen && (
-              <div className="nv-wb-draft">
-                <div className="nv-wb-draft-row">
+              {customOpen && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <textarea
+                    className="nv-input"
+                    rows={2}
+                    value={newDesc}
+                    placeholder="来龙去脉 / 你想写的故事内容（完全自定义）"
+                    onChange={(e) => setNewDesc(e.target.value)}
+                  />
                   <input
                     className="nv-input"
-                    value={brief}
-                    placeholder="描述期望的故事线，如：暗线，京城皇权争夺"
-                    onChange={(e) => setBrief(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && !draftBusy) { e.preventDefault(); void genDrafts(); } }}
+                    value={newHook}
+                    placeholder="核心矛盾 / 悬念（选填）"
+                    onChange={(e) => setNewHook(e.target.value)}
                   />
-                  <button className="nv-wb-mini" disabled={draftBusy} onClick={() => void genDrafts()}>
-                    {draftBusy ? "…" : "起线"}
-                  </button>
+                  <input
+                    className="nv-input"
+                    value={newEnding}
+                    placeholder="期望结局方向（选填，不填则自由发展）"
+                    onChange={(e) => setNewEnding(e.target.value)}
+                  />
                 </div>
-                {drafts.map((d, i) => (
-                  <div className="nv-wb-draft-card" key={`${d.title}-${i}`}>
-                    <p className="nv-wb-draft-t">
-                      {d.title}
-                      <span>{d.type === "main" ? "主线" : "旁线"} · {d.visibility === "hidden" ? "暗" : "明"}</span>
-                    </p>
-                    {d.description && <p className="nv-wb-draft-d">{d.description}</p>}
-                    {/* 第一条路要的东西（2026-11-29）：要素 / 涉及人物 / 发展脉络，不写结局 */}
-                    {!!d.cast?.length && (
-                      <p className="nv-wb-draft-cast">人物：{d.cast.join("、")}</p>
-                    )}
-                    {!!d.elements && Object.keys(d.elements).length > 0 && (
-                      <ul className="nv-wb-draft-el">
-                        {Object.entries(d.elements).map(([k, v]) => (
-                          <li key={k}><em>{ELEMENT_LABELS[k] || k}</em>{v}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {!!d.beats?.length && (
-                      <p className="nv-wb-draft-beats">脉络：{d.beats.map((b) => b.title).join(" → ")}</p>
-                    )}
-                    <div className="nv-wb-draft-acts">
-                      <button
-                        disabled={busy !== null}
-                        onClick={async () => {
-                          const ok = await act({
-                            action: "createLine",
-                            title: d.title,
-                            type: d.type,
-                            description: d.description,
-                            visibility: d.visibility,
-                            origin: "ai",
-                            elements: d.elements || {},
-                            cast: d.cast || [],
-                            beats: d.beats || [],
-                          }, `d${i}`);
-                          // 写库失败必须保留草稿，否则玩家点「留下」后内容直接消失。
-                          if (ok) setDrafts((prev) => prev.filter((_, k) => k !== i));
-                        }}
-                      >
-                        留下
-                      </button>
-                      <button disabled={busy !== null} onClick={() => setDrafts((prev) => prev.filter((_, k) => k !== i))}>
-                        不要
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+              )}
+            </div>
           </aside>
 
-          {/* 右栏：页签常驻，避免进入全局编年史后找不到返回故事线的路。 */}
+          {/* 右栏：全书总览 / 单条故事线 / 因果与伏笔 / 编年史 */}
           <section className="nv-wb-right">
             <div className="nv-wb-tabs">
-              {TABS.map(([k, label]) => (
-                <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{label}</button>
+              {VIEW_TABS.map(([k, label]) => (
+                <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+                  {label}
+                  {k === "causal" && causalOpen.length > 0 ? ` (${causalOpen.length})` : ""}
+                </button>
               ))}
             </div>
-            {hygieneOpen && (
-              <div style={{ margin: "10px 0", padding: "12px 14px", border: "1px solid #c9a86a", background: "#fdf6e7" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <strong style={{ fontSize: 13.5 }}>防烂尾体检预览（勾选后才会执行，绝不静默删除）</strong>
-                  <button type="button" className="nv-wb-mini" onClick={() => setHygieneOpen(false)}>关闭</button>
-                </div>
-                {hygieneBusy ? (
-                  <p className="nv-hint">正在扫描故事线账本…</p>
-                ) : hygieneItems.length === 0 ? (
-                  <p className="nv-hint">当前账本很干净，没有检测到分裂线、路人暗线、地点伪支线或空线。</p>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8, maxHeight: 240, overflowY: "auto" }}>
-                    {hygieneItems.map((it) => (
-                      <label key={it.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5, cursor: "pointer" }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(hygienePicked[it.id])}
-                          onChange={(e) => setHygienePicked((prev) => ({ ...prev, [it.id]: e.target.checked }))}
-                        />
-                        <span>
-                          <b>{it.lineTitle}</b>
-                          <em style={{ marginLeft: 6, fontStyle: "normal", color: "#8c3326" }}>
-                            {it.suggestedAction === "merge" ? `合并至「${it.targetLineTitle}」` : it.suggestedAction === "delete" ? "移除空线" : it.suggestedAction === "dormant" ? "设为休眠" : "归档"}
-                          </em>
-                          <span style={{ display: "block", opacity: 0.78 }}>{it.reason}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-                {hygieneMsg && <p className="nv-hint">{hygieneMsg}</p>}
-                {hygieneItems.length > 0 && (
-                  <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
-                    <button type="button" className="nv-wb-mini" disabled={hygieneBusy || busy !== null} onClick={() => void applyHygiene()}>
-                      应用所选操作
-                    </button>
-                  </div>
-                )}
+
+            {err && (
+              <div
+                role="alert"
+                style={{
+                  marginTop: 8,
+                  padding: "8px 12px",
+                  border: "1px solid #c5584a",
+                  background: "#fdf0ee",
+                  color: "#8c2419",
+                  fontSize: 13,
+                }}
+              >
+                {err}
               </div>
             )}
-            {!selected && !GLOBAL_TABS.includes(tab) && (
-              <div className="nv-wb-detail-head">
-                <div className="min-w-0">
-                  <p className="nv-wb-detail-t">剧情工作台</p>
-                  <p className="nv-wb-detail-m">先选一条线看细节，或直接打开世界编年史与因果总账。</p>
-                </div>
+            {notice && <p className="nv-hint" style={{ marginTop: 8, color: "#7b2d26" }}>{notice}</p>}
+
+            {tab === "overview" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 10 }}>
+                <Sect
+                  title="这本书至今发生了什么"
+                  extra={overview ? `覆盖 ${overview.coveredChapterCount || contentChapterCount} 章` : `${contentChapterCount} 章待梳理`}
+                >
+                  {overview ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div style={{ fontSize: 14, lineHeight: 1.75, color: "#2e2a23", whiteSpace: "pre-wrap" }}>
+                        {overview.summary}
+                      </div>
+                      {overview.currentSituation && (
+                        <div style={{ padding: "10px 12px", background: "rgba(155, 58, 44, 0.06)", borderLeft: "3px solid #8c3326" }}>
+                          <strong style={{ fontSize: 12.5, color: "#8c3326" }}>此刻局势</strong>
+                          <p style={{ margin: "4px 0 0", fontSize: 13, lineHeight: 1.6, color: "#3d3328" }}>
+                            {overview.currentSituation}
+                          </p>
+                        </div>
+                      )}
+                      {overview.themes.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {overview.themes.map((t, i) => (
+                            <span
+                              key={i}
+                              style={{
+                                fontSize: 12,
+                                padding: "2px 8px",
+                                border: "1px solid var(--zm-rule)",
+                                color: "#5e4a34",
+                                background: "#faf5eb",
+                              }}
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <Empty
+                      text={
+                        busy === "orchestrate"
+                          ? "AI 正在通读全部章节并为你总结全书梗概，请稍候…"
+                          : "还没有全书总览。点右上角「AI 重新梳理全书」即可生成完整的故事来龙去脉。"
+                      }
+                    />
+                  )}
+                </Sect>
+
+                <Sect
+                  title="当前在走的故事线"
+                  extra={`${storylines.length} 条 · 未归线伏笔 ${causalUnlined.length} 条`}
+                >
+                  {storylines.length === 0 ? (
+                    <Empty text="暂无故事线。" />
+                  ) : (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
+                      {storylines.filter((s) => data?.canSeeHidden || s.visibility !== "hidden").map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => { setSelectedId(s.id); setTab("line"); }}
+                          style={{
+                            textAlign: "left",
+                            padding: "10px 12px",
+                            border: "1px solid var(--zm-rule)",
+                            background: "#fcf8f1",
+                            cursor: "pointer",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 5,
+                          }}
+                        >
+                          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: 14, color: "#2e2a23" }}>{s.title}</strong>
+                            <span className="nv-line-type">{LINE_TYPE_LABEL[s.type]}</span>
+                            {s.visibility === "hidden" && <span className="nv-line-vis">暗</span>}
+                          </div>
+                          <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: "#54483a", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                            {s.hook || s.description || "暂无简述"}
+                          </p>
+                          <span style={{ fontSize: 11.5, color: "#8a7a62", marginTop: "auto" }}>
+                            已发生 {s.events.filter((e) => e.kind !== "CLUE").length} 节点 · 预测 {(s.beats || []).length} 步
+                            {(openCommitByLine.get(s.id) || 0) > 0 ? ` · ${openCommitByLine.get(s.id)} 伏笔` : ""}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Sect>
               </div>
-            )}
-            {tab === "history" ? (
+            ) : tab === "history" ? (
               ledger ? (
                 <WorldHistoryPanel
                   ledger={ledger}
                   busy={busy}
                   pursueDisabled={pursueDisabled}
-                  onSave={act}
+                  onSave={async (body, key) => Boolean(await act(body, key))}
                   onPursue={(text) => {
-                    // 只填草稿，不调用 act / 不发送。主线信息已包含在 text 里，
-                    // 因此没有主线时也能用，不需要伪造一条故事线。
                     if (onDraftAction) {
                       onDraftAction(text);
                       onClose();
                     }
                   }}
                 />
-              ) : <Empty text="账本读取中…" />
-            ) : !selected && tab === "causal" ? (
-              causalPane
-            ) : !selected && tab === "timeline" ? (
-              <Sect title="主线时间轴" extra="从左侧选择一条线查看细节">
-                <div className="nv-line-overview">
-                  {mains.concat(sides).map((line) => (
-                    <button key={line.id} type="button" onClick={() => { setSelectedId(line.id); setTab("timeline"); }}>
-                      <b>{line.title}</b><em>{LINE_TYPE_LABEL[line.type]} · {line.events.length} 条记录</em>
-                      <p>{line.description || "暂无简述"}</p>
-                    </button>
-                  ))}
-                  {!mains.length && !sides.length && <Empty text="还没有活跃故事线；先从本章行动中自然生长，或在左侧新建一条。" />}
+              ) : (
+                <Empty text="账本读取中…" />
+              )
+            ) : tab === "causal" ? (
+              <Sect title="因果与伏笔" extra={`${causalOpen.length} 未了 · ${causalDone.length} 已了`}>
+                {selected && (
+                  <>
+                    <p className="nv-wb-group">归在「{selected.title}」</p>
+                    {causalHere.length === 0 ? <Empty text="本条线暂未挂接未了伏笔。" /> : causalHere.map((it) => causalRow(it, true))}
+                  </>
+                )}
+                {causalUnlined.length > 0 && (
+                  <>
+                    <p className="nv-wb-group">未归线 · {causalUnlined.length}</p>
+                    {causalUnlined.map((it) => causalRow(it, true))}
+                  </>
+                )}
+                {causalElsewhere.length > 0 && (
+                  <>
+                    <p className="nv-wb-group">归在其他线 · {causalElsewhere.length}</p>
+                    {causalElsewhere.map((it) => causalRow(it, true))}
+                  </>
+                )}
+                {causalOpen.length === 0 && causalDone.length === 0 && <Empty text="暂无因果或伏笔记录。" />}
+
+                <div className="nv-add-row nv-seed-add">
+                  <input
+                    className="nv-input"
+                    value={seedSubject}
+                    placeholder="涉及对象"
+                    onChange={(e) => setSeedSubject(e.target.value)}
+                  />
+                  <input
+                    className="nv-input"
+                    value={seedDesc}
+                    placeholder={selected ? `事由（归入「${selected.title}」）` : "事由（可先不归线）"}
+                    onChange={(e) => setSeedDesc(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void addSeed();
+                      }
+                    }}
+                  />
+                  <button disabled={busy !== null} onClick={() => void addSeed()}>记录</button>
                 </div>
+
+                {causalDone.length > 0 && (
+                  <button className="nv-wb-done" onClick={() => setCausalDoneOpen((v) => !v)}>
+                    {causalDoneOpen ? "收起已了结" : `已了结 ${causalDone.length} 条`}
+                  </button>
+                )}
+                {causalDoneOpen && causalDone.map((it) => causalRow(it, false))}
               </Sect>
             ) : !selected ? (
-              <div className="nv-wb-pick">请选择左侧故事线以查看详情</div>
+              <div className="nv-wb-pick">
+                {storylines.length === 0
+                  ? "当前没有故事线。可等待自动梳理完成，或在左侧完全自定义新建。"
+                  : "从左侧选择一条故事线查看完整脉络。"}
+              </div>
             ) : (
-              <>
-                <div className="nv-wb-detail-head">
-                  <div className="min-w-0">
+              <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 10 }}>
+                {/* 线头 */}
+                <div className="nv-wb-detail-head" style={{ marginBottom: 0 }}>
+                  <div className="min-w-0" style={{ flex: 1 }}>
                     <p className="nv-wb-detail-t" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <button type="button" className="nv-wb-back" onClick={() => { setSelectedId(null); setTab("timeline"); }}>全部主线</button>
                       {renaming ? (
                         <>
                           <input
                             className="nv-input"
-                            style={{ width: 200, padding: "2px 8px", fontSize: 15 }}
+                            style={{ width: 220, padding: "2px 8px", fontSize: 15 }}
                             value={titleDraft}
+                            autoFocus
                             onChange={(e) => setTitleDraft(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && titleDraft.trim()) {
-                                void act({ action: "renameLine", lineId: selected.id, title: titleDraft.trim() }, "ren").then((ok) => { if (ok) setRenaming(false); });
+                                void act({ action: "renameLine", lineId: selected.id, title: titleDraft.trim() }, "ren").then((r) => {
+                                  if (r) setRenaming(false);
+                                });
                               } else if (e.key === "Escape") {
                                 setRenaming(false);
                               }
                             }}
-                            autoFocus
                           />
-                          <button type="button" className="nv-wb-mini" disabled={busy !== null || !titleDraft.trim()} onClick={() => void act({ action: "renameLine", lineId: selected.id, title: titleDraft.trim() }, "ren").then((ok) => { if (ok) setRenaming(false); })}>存</button>
+                          <button
+                            type="button"
+                            className="nv-wb-mini"
+                            disabled={busy !== null || !titleDraft.trim()}
+                            onClick={() => void act({ action: "renameLine", lineId: selected.id, title: titleDraft.trim() }, "ren").then((r) => { if (r) setRenaming(false); })}
+                          >
+                            保存
+                          </button>
                           <button type="button" className="nv-wb-mini" onClick={() => setRenaming(false)}>取消</button>
                         </>
                       ) : (
                         <>
-                          <span>{selected.title}</span>
-                          {selected.visibility === "hidden" && <em>暗</em>}
-                          <button type="button" className="nv-wb-mini" style={{ fontSize: 11, padding: "1px 6px" }} onClick={() => { setTitleDraft(selected.title); setRenaming(true); }}>改名</button>
-                          <button type="button" className="nv-wb-mini" style={{ fontSize: 11, padding: "1px 6px" }} disabled={busy !== null} onClick={() => void act({ action: "aiRenameLine", lineId: selected.id }, "airen")} title="让 AI 根据内容起个像样的名字（如：神秘黑玉、大帝遗韵）">AI起名</button>
+                          <button
+                            type="button"
+                            onClick={() => { setTitleDraft(selected.title); setRenaming(true); }}
+                            title="点击直接修改名称"
+                            style={{ textAlign: "left", font: "inherit", color: "inherit", cursor: "pointer" }}
+                          >
+                            {selected.title}
+                          </button>
+                          <span className="nv-line-type">{LINE_TYPE_LABEL[selected.type]}</span>
+                          {selected.visibility === "hidden" && <em>暗线</em>}
+                          <span className="nv-line-status">{LINE_STATUS_LABEL[selected.status]}</span>
+                          {selected.arcStage && <span className="nv-line-status">{LINE_STAGE_LABEL[selected.arcStage]}</span>}
+                          {selected.priority && selected.priority !== "normal" && (
+                            <span className="nv-line-status">{LINE_PRIORITY_LABEL[selected.priority]}</span>
+                          )}
                         </>
                       )}
                     </p>
-                    <p className="nv-wb-detail-m">
-                      {LINE_TYPE_LABEL[selected.type]} · {LINE_STATUS_LABEL[selected.status]} · {selected.events.length} 条记录
-                      {selected.description ? ` · ${selected.description}` : ""}
-                    </p>
+                    {selected.hook && (
+                      <p className="nv-wb-detail-m" style={{ marginTop: 4, color: "#7b2d26" }}>
+                        {selected.hook}
+                      </p>
+                    )}
+                    {selected.description && selected.description !== selected.hook && (
+                      <p style={{ margin: "5px 0 0", fontSize: 13.5, lineHeight: 1.65, color: "#3d3328", whiteSpace: "pre-wrap" }}>
+                        {selected.description}
+                      </p>
+                    )}
+                    {!!selected.cast?.length && (
+                      <p className="nv-wb-cast" style={{ marginTop: 5 }}>涉事：{selected.cast.join("、")}</p>
+                    )}
+                    {selected.targetEnding && (
+                      <p className="nv-hint" style={{ margin: "3px 0 0", color: "#8c3326" }}>
+                        结局方向：{selected.targetEnding}
+                      </p>
+                    )}
                   </div>
+                  {selected.status === "active" && onPursueLine && (
+                    <button
+                      type="button"
+                      className="nv-wb-gen"
+                      disabled={busy !== null || pursueDisabled}
+                      onClick={() => onPursueLine(selected)}
+                    >
+                      顺着推一步
+                    </button>
+                  )}
                 </div>
 
-                {err && <p className="nv-err">{err}</p>}
+                {/* 针对本条线的 AI 自动丰满 / 附加提示词修改 */}
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <input
+                    className="nv-input"
+                    style={{ flex: 1, minWidth: 220 }}
+                    value={reviseInput}
+                    onChange={(e) => setReviseInput(e.target.value)}
+                    placeholder="可选附加提示词：想怎么改或重点丰满什么（留空直接点「AI 丰满本线」）"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && busy === null) {
+                        e.preventDefault();
+                        void handleRevise(!reviseInput.trim());
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="nv-wb-gen"
+                    disabled={busy !== null}
+                    onClick={() => void handleRevise(!reviseInput.trim())}
+                  >
+                    {reviseInput.trim() ? "按提示词修改" : "AI 丰满本线"}
+                  </button>
+                </div>
 
-                {tab === "elements" && (
-                  <Sect title="总纲" extra={`${LINE_PRIORITY_LABEL[selected.priority || "normal"]} · ${LINE_STAGE_LABEL[selected.arcStage || "seed"]}`}>
-                    {/* 核心钩子 / 预设终局 / 触发时机 / 前置闭环线 */}
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
-                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        <span style={{ fontSize: 12.5, color: "#7a5e3b", width: 58, flexShrink: 0 }}>核心钩子</span>
-                        <input
-                          className="nv-input"
-                          style={{ flex: 1 }}
-                          value={hookDraft}
-                          onChange={(e) => setHookDraft(e.target.value)}
-                          placeholder="一句话写清这条线眼下最抓人的未解问题（如：300年前谁封印了血玉？）"
-                        />
-                      </div>
-                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        <span style={{ fontSize: 12.5, color: "#8c3326", width: 58, flexShrink: 0 }}>预设结局</span>
-                        <input
-                          className="nv-input"
-                          style={{ flex: 1 }}
-                          value={endingDraft}
-                          onChange={(e) => setEndingDraft(e.target.value)}
-                          placeholder="选填：如「主角流离失所」。LLM 会循序渐进合理拟合至此（不填则自由长出）"
-                        />
-                      </div>
-                      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 12.5, color: "#7a5e3b", width: 58, flexShrink: 0 }}>触发时机</span>
-                        <input
-                          className="nv-input"
-                          style={{ flex: 1, minWidth: 160 }}
-                          value={triggerDraft}
-                          onChange={(e) => setTriggerDraft(e.target.value)}
-                          placeholder="何时推进（如：抵达五灵村并揭开古玉秘密后）"
-                        />
-                        <select
-                          className="nv-input"
-                          style={{ width: 170 }}
-                          value={prereqDraft}
-                          onChange={(e) => setPrereqDraft(e.target.value)}
-                          title="前置闭环线：该线还没完成前，不强行跳推本线"
+                {/* 找相关 NPC 询问：真走 world/chat（真角色卡 + 记忆）；知道多少、肯说几分，看那个人、那个场合 */}
+                {sessionId && askCandidates.length > 0 && (
+                  <div style={{ marginTop: 8, padding: "9px 11px", border: "1px dashed #c9b99b", borderRadius: 10, background: "rgba(140,95,45,0.05)" }}>
+                    <div style={{ fontSize: 12.5, color: "#7a5e3b", lineHeight: 1.6 }}>
+                      找这条线里相关的人问问 —— 他们知道多少、肯说几分，看人、看场合；答案是从他们自己的记忆与处境里现推的，不是这里写好的标准答案。
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "6px 0" }}>
+                      {askCandidates.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setAskWho(n)}
+                          aria-pressed={askWhoNow === n}
+                          style={{
+                            padding: "3px 10px",
+                            borderRadius: 999,
+                            border: "1px solid #c9b99b",
+                            cursor: "pointer",
+                            fontSize: 12.5,
+                            background: askWhoNow === n ? "#8c3326" : "#fbf7ee",
+                            color: askWhoNow === n ? "#fff7ea" : "#5a4632",
+                          }}
                         >
-                          <option value="">无前置闭环</option>
-                          {(ledger?.storylines || []).filter((s) => s.id !== selected.id).map((s) => (
-                            <option key={s.id} value={s.id}>前置：{s.title}</option>
-                          ))}
-                        </select>
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <input
+                        className="nv-input"
+                        style={{ flex: 1, minWidth: 160 }}
+                        value={askQ}
+                        onChange={(e) => setAskQ(e.target.value)}
+                        placeholder={askWhoNow ? `问${askWhoNow}什么……（不在跟前可能问不到）` : "先点一个要问的人"}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            void handleAskNpc();
+                          }
+                        }}
+                      />
+                      <button type="button" className="nv-wb-gen" disabled={!askWhoNow || !askQ.trim() || askBusy} onClick={() => void handleAskNpc()}>
+                        {askBusy ? "问着…" : "问"}
+                      </button>
+                    </div>
+                    {askLogForSelected.length > 0 && (
+                      <div style={{ marginTop: 7, display: "flex", flexDirection: "column", gap: 6 }}>
+                        {askLogForSelected.map((row, i) => (
+                          <div key={i} style={{ fontSize: 12.5, lineHeight: 1.65 }}>
+                            <div style={{ color: "#7a5e3b" }}>问{row.who}：{row.q}</div>
+                            <div style={{ color: "#2e2a23", whiteSpace: "pre-wrap" }}>{row.who}：{row.a}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 线身：真正的一条「线」—— 实心节点（已发生） → 虚线节点（预测走向） */}
+                <Sect title="故事线脉络" extra={`已发生 ${timeline.length} · 预测 ${(selected.beats || []).length}`}>
+                  {timeline.length === 0 && !(selected.beats || []).length ? (
+                    <Empty text="暂无节点。点上方「AI 丰满本线」从全书章节里提炼来龙去脉与后续走向。" />
+                  ) : (
+                    <ol style={{ listStyle: "none", margin: "6px 0 0", padding: "0 0 0 18px", borderLeft: "2px solid #c9b99b", display: "flex", flexDirection: "column", gap: 10 }}>
+                      {timeline.map((e) => (
+                        <li key={e.id} style={{ position: "relative" }}>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              position: "absolute",
+                              left: -24,
+                              top: 5,
+                              width: 10,
+                              height: 10,
+                              borderRadius: "50%",
+                              background: "#8c3326",
+                              border: "2px solid #f7f1e6",
+                            }}
+                          />
+                          <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                            <strong style={{ fontSize: 13.5, color: "#2e2a23" }}>{e.title || EVENT_KIND_LABEL[e.kind]}</strong>
+                            {e.tag && <span style={{ fontSize: 11.5, color: "#7a5e3b" }}>{e.tag}</span>}
+                            <span style={{ fontSize: 11, color: "#9b8c76" }}>已发生</span>
+                          </div>
+                          {e.content && e.content !== e.title && (
+                            <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "#54483a", lineHeight: 1.55 }}>{e.content}</p>
+                          )}
+                        </li>
+                      ))}
+                      {(selected.beats || []).map((b, i) => (
+                        <li key={`beat-${i}`} style={{ position: "relative", opacity: 0.88 }}>
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              position: "absolute",
+                              left: -24,
+                              top: 5,
+                              width: 10,
+                              height: 10,
+                              borderRadius: "50%",
+                              background: "#f7f1e6",
+                              border: "2px dashed #8c3326",
+                            }}
+                          />
+                          <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 13, color: "#5c4a38", fontWeight: 500 }}>{b.title}</span>
+                            <span style={{ fontSize: 11, color: "#9b3a2c" }}>预测走向 · 不锁死</span>
+                          </div>
+                          {b.content && (
+                            <p style={{ margin: "2px 0 0", fontSize: 12, color: "#6e5f4d", lineHeight: 1.5 }}>{b.content}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </Sect>
+
+                {/* 线结：挂在这条线下的伏笔/因果 + 线索 */}
+                {(causalHere.length > 0 || clues.length > 0) && (
+                  <Sect title="线上的伏笔与线索" extra={`${causalHere.length} 伏笔 · ${clues.length} 线索`}>
+                    {causalHere.map((it) => causalRow(it, true))}
+                    {clues.map((c) => (
+                      <p key={c.id} className="nv-hint" style={{ margin: "4px 0" }}>
+                        <em>[{c.tag || "线索"}]</em> {c.content}
+                      </p>
+                    ))}
+                  </Sect>
+                )}
+
+                {/* 折叠区：完全手动编辑 */}
+                <details style={{ borderTop: "1px solid var(--zm-rule)", paddingTop: 10 }}>
+                  <summary style={{ cursor: "pointer", fontSize: 12.5, color: "#7a5e3b" }}>
+                    手动微调（类型 / 明暗 / 阶段 / 全文编辑 / 线索 / 合并 / 删除）
+                  </summary>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className="nv-wb-mini"
+                        disabled={busy !== null}
+                        onClick={() => void act({ action: "switchLineType", lineId: selected.id, type: selected.type === "main" ? "side" : "main" }, "type")}
+                      >
+                        转为{selected.type === "main" ? "旁线" : "主线"}
+                      </button>
+                      <button
+                        type="button"
+                        className="nv-wb-mini"
+                        disabled={busy !== null}
+                        onClick={() => void act({ action: "setLineVisibility", lineId: selected.id, visibility: selected.visibility === "hidden" ? "open" : "hidden" }, "vis")}
+                      >
+                        转为{selected.visibility === "hidden" ? "明线" : "暗线"}
+                      </button>
+                      {selected.status === "active" && (
+                        <button
+                          type="button"
+                          className="nv-wb-mini"
+                          disabled={busy !== null}
+                          onClick={() => void act({ action: "completeLine", lineId: selected.id }, "done")}
+                        >
+                          标记完结
+                        </button>
+                      )}
+                      {(["seed", "rising", "climax", "resolved"] as SagaLineArcStage[]).map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          className="nv-wb-mini"
+                          style={selected.arcStage === st ? { background: "#8c3326", color: "#fff5ee" } : undefined}
+                          disabled={busy !== null}
+                          onClick={() => void act({ action: "setLineStage", lineId: selected.id, stage: st }, `st-${st}`)}
+                        >
+                          {LINE_STAGE_LABEL[st]}
+                        </button>
+                      ))}
+                      {(["pinned", "normal", "dormant"] as SagaLinePriority[]).map((pk) => (
+                        <button
+                          key={pk}
+                          type="button"
+                          className="nv-wb-mini"
+                          style={(selected.priority || "normal") === pk ? { background: "#5e4a34", color: "#fff5ee" } : undefined}
+                          disabled={busy !== null}
+                          onClick={() => void act({ action: "setLinePriority", lineId: selected.id, priority: pk }, `pri-${pk}`)}
+                        >
+                          {LINE_PRIORITY_LABEL[pk]}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div style={{ display: "grid", gap: 6 }}>
+                      <input
+                        className="nv-input"
+                        value={hookDraft}
+                        onChange={(e) => setHookDraft(e.target.value)}
+                        placeholder="核心矛盾（一句话）"
+                      />
+                      <textarea
+                        className="nv-input"
+                        rows={3}
+                        value={descDraft}
+                        onChange={(e) => setDescDraft(e.target.value)}
+                        placeholder="完整来龙去脉"
+                      />
+                      <input
+                        className="nv-input"
+                        value={endingDraft}
+                        onChange={(e) => setEndingDraft(e.target.value)}
+                        placeholder="可选：期望的结局方向（不填则自由发展）"
+                      />
+                      <div style={{ display: "flex", gap: 6 }}>
                         <button
                           type="button"
                           className="nv-wb-mini"
@@ -1061,223 +1257,86 @@ export function StoryWorkbench({ sagaId, open, onClose, refreshKey, initialTab, 
                             action: "updateLineMeta",
                             lineId: selected.id,
                             hook: hookDraft,
+                            description: descDraft,
                             targetEnding: endingDraft,
-                            triggerHint: triggerDraft,
-                            prerequisiteLineId: prereqDraft,
                           }, "meta")}
-                        >保存设定</button>
-                      </div>
-                      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#6b5539", marginTop: 2 }}>
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selected.convergence)}
-                          onChange={(e) => void act({ action: "updateLineMeta", lineId: selected.id, convergence: e.target.checked }, "conv")}
-                        />
-                        参与「多线融合」最终汇流（在慢铺陈中与其它线逐渐交织引爆）
-                      </label>
-                    </div>
-                    {/* 阶段与推进优先级控制条 */}
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", marginBottom: 10, fontSize: 12 }}>
-                      <span style={{ color: "#7a5e3b" }}>阶段：</span>
-                      {(["seed", "rising", "climax", "resolved"] as SagaLineArcStage[]).map((stKey) => (
-                        <button
-                          key={stKey}
-                          type="button"
-                          className={selected.arcStage === stKey || (!selected.arcStage && stKey === "seed") ? "nv-wb-mini on" : "nv-wb-mini"}
-                          style={selected.arcStage === stKey ? { background: "#8c3326", color: "#fff5ee" } : undefined}
-                          disabled={busy !== null}
-                          onClick={() => void act({ action: "setLineStage", lineId: selected.id, stage: stKey }, `st-${stKey}`)}
-                        >{LINE_STAGE_LABEL[stKey]}</button>
-                      ))}
-                      <span style={{ color: "#7a5e3b", marginLeft: 8 }}>推进：</span>
-                      {(["pinned", "normal", "dormant"] as SagaLinePriority[]).map((pKey) => (
-                        <button
-                          key={pKey}
-                          type="button"
-                          className="nv-wb-mini"
-                          style={(selected.priority || "normal") === pKey ? { background: pKey === "pinned" ? "#8c3326" : "#5e4a34", color: "#fff5ee" } : undefined}
-                          disabled={busy !== null}
-                          onClick={() => void act({ action: "setLinePriority", lineId: selected.id, priority: pKey }, `pri-${pKey}`)}
-                        >{LINE_PRIORITY_LABEL[pKey]}</button>
-                      ))}
-                    </div>
-                    {/* 涉及人物 */}
-                    {!!selected.cast?.length && (
-                      <p className="nv-wb-cast">涉及人物：{selected.cast.join("、")}</p>
-                    )}
-                    {!!selected.beats?.length && (
-                      <div className="nv-wb-beats">
-                        <p className="nv-wb-beats-h">发展脉络<em>还没发生 · 只给走向，不写结局</em></p>
-                        <ol>
-                          {selected.beats.map((b, i) => (
-                            <li key={i}>{b.title}{b.content ? `——${b.content}` : ""}</li>
-                          ))}
-                        </ol>
-                      </div>
-                    )}
-                    <div className="nv-wb-acts">
-                      <button onClick={() => setTab("history")}>编年史与推进节奏</button>
-                      {selected.status === "active" && onPursueLine && (
-                        <button
-                          disabled={busy !== null || pursueDisabled}
-                          onClick={() => onPursueLine(selected)}
-                          title={pursueDisabled ? "本章已收束或正在生成，暂时不能继续行动；请回到可游玩章节" : "从当前处境推进这条线；只给方向，不强迫角色按大纲走"}
                         >
-                          顺着这条线走一步
+                          保存文字
                         </button>
+                        <input
+                          className="nv-input"
+                          style={{ flex: 1 }}
+                          value={clueInput}
+                          placeholder="追加一条线索备注（回车）"
+                          onChange={(e) => setClueInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter" || e.nativeEvent.isComposing || !clueInput.trim()) return;
+                            const val = clueInput.trim();
+                            setClueInput("");
+                            void act({ action: "addClue", lineId: selected.id, content: val }, "clue");
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      {storylines.length > 1 && (
+                        <>
+                          <select
+                            className="nv-input"
+                            style={{ maxWidth: 200 }}
+                            value={mergeTargetId}
+                            onChange={(e) => setMergeTargetId(e.target.value)}
+                          >
+                            <option value="">合并到…</option>
+                            {storylines.filter((s) => s.id !== selected.id).map((s) => (
+                              <option key={s.id} value={s.id}>{s.title}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="nv-wb-mini"
+                            disabled={busy !== null || !mergeTargetId}
+                            onClick={() => void act({ action: "mergeLines", sourceId: selected.id, targetId: mergeTargetId }, "merge").then((r) => { if (r) setSelectedId(mergeTargetId); })}
+                          >
+                            无损合并
+                          </button>
+                        </>
                       )}
-                      {selected.status === "active" && (
-                        <button disabled={fillBusy || busy !== null} onClick={() => void genFill()}>
-                          {fillBusy ? "正在补…" : "AI 补全本条线"}
-                        </button>
-                      )}
-                      {selected.status === "active" && (
-                        <button disabled={busy !== null} onClick={() => void act({ action: "completeLine", lineId: selected.id }, "done")}>
-                          标记完结并回填要素
-                        </button>
-                      )}
-                      <button
-                        disabled={busy !== null}
-                        onClick={() => void act({ action: "switchLineType", lineId: selected.id, type: selected.type === "main" ? "side" : "main" }, "type")}
-                      >
-                        转为{selected.type === "main" ? "旁线" : "主线"}
-                      </button>
-                      <button
-                        disabled={busy !== null}
-                        onClick={() => void act({
-                          action: "setLineVisibility",
-                          lineId: selected.id,
-                          visibility: selected.visibility === "hidden" ? "open" : "hidden",
-                        }, "vis")}
-                      >
-                        {selected.visibility === "hidden" ? "转为明线" : "转为暗线"}
-                      </button>
                       {selected.id !== "sl_auto_main" && (
                         <button
-                          disabled={busy !== null}
-                          onClick={() => {
-                            if (window.confirm(`确定删除故事线「${selected.title}」吗？绑定伏笔将变为未归线。`)) {
-                              void act({ action: "deleteLine", lineId: selected.id }, "del").then((ok) => { if (ok) setSelectedId(null); });
-                            }
-                          }}
-                        >删除</button>
-                      )}
-                    </div>
-                    {selected.id !== "sl_auto_main" && (ledger?.storylines || []).length > 1 && (
-                      <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, fontSize: 12 }}>
-                        <span style={{ color: "#7a5e3b" }}>合并到：</span>
-                        <select className="nv-input" value={mergeTargetId} onChange={(e) => setMergeTargetId(e.target.value)} style={{ maxWidth: 220 }}>
-                          <option value="">选择目标故事线…</option>
-                          {(ledger?.storylines || []).filter((s) => s.id !== selected.id).map((s) => (
-                            <option key={s.id} value={s.id}>{s.title}{s.visibility === "hidden" ? "（暗）" : ""}</option>
-                          ))}
-                        </select>
-                        <button
                           type="button"
                           className="nv-wb-mini"
-                          disabled={busy !== null || !mergeTargetId}
-                          onClick={() => void act({ action: "mergeLines", sourceId: selected.id, targetId: mergeTargetId }, "merge").then((ok) => { if (ok) setSelectedId(mergeTargetId); })}
-                        >无损合并</button>
-                      </div>
-                    )}
-                    {/* 七要素折叠为可选骨架，不再用空 0/6 或假 100% 干扰视线 */}
-                    <details style={{ marginTop: 12 }}>
-                      <summary style={{ cursor: "pointer", fontSize: 12.5, color: "#7a5e3b" }}>
-                        结构骨架（可选）· {computeStorylineProgress(selected).label}
-                      </summary>
-                      <div className="nv-elems" style={{ marginTop: 8 }}>
+                          style={{ marginLeft: "auto", color: "#8c3326" }}
+                          disabled={busy !== null}
+                          onClick={() => {
+                            if (window.confirm(`确定删除故事线「${selected.title}」吗？`)) {
+                              void act({ action: "deleteLine", lineId: selected.id }, "del").then((r) => { if (r) setSelectedId(null); });
+                            }
+                          }}
+                        >
+                          删除这条线
+                        </button>
+                      )}
+                    </div>
+
+                    {Object.keys(selected.sevenElements || {}).length > 0 && (
+                      <div className="nv-elems">
                         {elementKeys.map((k) => {
                           const v = selected.sevenElements?.[k] || "";
+                          if (!v) return null;
                           return (
                             <div className="nv-elem" key={k}>
                               <span className="nv-elem-k">{ELEMENT_LABELS[k]}</span>
-                              <span className={`nv-elem-v${v ? "" : " empty"}`}>{v || "待长出来"}</span>
+                              <span className="nv-elem-v">{v}</span>
                             </div>
                           );
                         })}
                       </div>
-                    </details>
-
-                    {/* AI 填充预览（2026-11-29）：先看，再决定写不写；写入只补空白 */}
-                    {fillDetail && fillLineId === selected.id && (
-                      <div className="nv-fill">
-                        <p className="nv-fill-h">AI 补的内容<em>只补空白，已写的不动</em></p>
-                        {fillDetail.description && <p className="nv-fill-d">{fillDetail.description}</p>}
-                        {!!fillDetail.cast?.length && (
-                          <p className="nv-fill-cast">人物：{fillDetail.cast.join("、")}</p>
-                        )}
-                        {!!fillDetail.elements && Object.keys(fillDetail.elements).length > 0 && (
-                          <ul className="nv-fill-el">
-                            {Object.entries(fillDetail.elements).map(([k, v]) => (
-                              <li key={k}><em>{ELEMENT_LABELS[k] || k}</em>{v}</li>
-                            ))}
-                          </ul>
-                        )}
-                        {!!fillDetail.beats?.length && (
-                          <p className="nv-fill-beats">脉络：{fillDetail.beats.map((b) => b.title).join(" → ")}</p>
-                        )}
-                        <div className="nv-fill-acts">
-                          <button disabled={fillBusy} onClick={() => void applyFill()}>
-                            {fillBusy ? "写入中…" : "写入"}
-                          </button>
-                          <button disabled={fillBusy} onClick={() => setFillDetail(null)}>不要</button>
-                        </div>
-                      </div>
                     )}
-                    {fillMsg && <p className="nv-hint">{fillMsg}</p>}
-                  </Sect>
-                )}
-
-                {tab === "timeline" && (
-                  <Sect title="时间轴" extra={`${timeline.length} 条`}>
-                    {timeline.length === 0 ? (
-                      <Empty text="暂无记录。本轮发生的事将自动归入故事线。" />
-                    ) : (
-                      <ol className="nv-timeline">
-                        {timeline.slice(-30).map((e) => (
-                          <li key={e.id}>
-                            <span className="nv-tl-k">{EVENT_KIND_LABEL[e.kind]}</span>
-                            <span className="nv-tl-t">{e.title || e.content}</span>
-                            {e.tag && <em>{e.tag}</em>}
-                            <span className="nv-tl-r">第 {e.round} 轮</span>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                  </Sect>
-                )}
-
-                {tab === "clues" && (
-                  <Sect title="线索" extra={`${clues.length} 条`}>
-                    {clues.length === 0 ? (
-                      <Empty text="伏笔、物证、人物备注都可以记在这里——别漏掉自己挖的坑。" />
-                    ) : (
-                      <div className="nv-clues">
-                        {clues.map((c) => (
-                          <p key={c.id}><em>[{c.tag || "未分类"}]</em>{c.content}</p>
-                        ))}
-                      </div>
-                    )}
-                    <div className="nv-add-row">
-                      <input
-                        className="nv-input"
-                        value={clue}
-                        placeholder="记一条线索"
-                        onChange={(e) => setClue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-                          const t = clue.trim();
-                          if (!t) return;
-                          setClue("");
-                          void act({ action: "addClue", lineId: selected.id, content: t }, "clue");
-                        }}
-                      />
-                    </div>
-                  </Sect>
-                )}
-
-                {tab === "causal" && causalPane}
-              </>
+                  </div>
+                </details>
+              </div>
             )}
           </section>
         </div>

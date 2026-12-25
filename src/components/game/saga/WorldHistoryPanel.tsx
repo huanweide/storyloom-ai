@@ -118,7 +118,7 @@ export function WorldHistoryPanel({ ledger, busy, pursueDisabled, onSave, onPurs
         <div className="nv-history-toolbar">
           <div>
             <p className="nv-history-eyebrow">世界编年史</p>
-            <h3>三百年前、三十年前与今日，都在同一条河上</h3>
+            <h3>按时间顺序记录已发生的大事</h3>
           </div>
           <div className="nv-history-tools">
             <button disabled={busy !== null} onClick={() => void runImport()}>导入/核对章节纪要</button>
@@ -143,9 +143,9 @@ export function WorldHistoryPanel({ ledger, busy, pursueDisabled, onSave, onPurs
         {showForm && (
           <div className="nv-history-form">
             <div className="nv-history-form-grid">
-              <label>事件标题<input value={form.title} maxLength={120} placeholder="如：三百年前天门关闭" onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
+              <label>事件标题<input value={form.title} maxLength={120} placeholder="简短标题，概括发生了什么" onChange={(e) => setForm({ ...form, title: e.target.value })} /></label>
               <label>距今年数<input type="number" min={0} value={form.ago} placeholder="0=现在，留空=时间未详" onChange={(e) => setForm({ ...form, ago: e.target.value })} /></label>
-              <label>纪年（可选）<input value={form.era} placeholder="如：太初三年" onChange={(e) => setForm({ ...form, era: e.target.value })} /></label>
+              <label>纪年（可选）<input value={form.era} placeholder="如世界内纪年" onChange={(e) => setForm({ ...form, era: e.target.value })} /></label>
               <label>类别<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{Object.entries(HISTORY_CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
             </div>
             <label>发生了什么<textarea rows={3} value={form.detail} maxLength={1200} placeholder="只记重要事实与影响；细节仍留在章节和人物经历里" onChange={(e) => setForm({ ...form, detail: e.target.value })} /></label>

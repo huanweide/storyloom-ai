@@ -40,6 +40,14 @@ import {
   type RelationLike,
 } from "@/core/game/kin-tree";
 import { itemGlyph } from "@/core/game/item-glyph";
+import {
+  UNIFIED_CATEGORY_LABEL,
+  UNIFIED_CATEGORY_ORDER,
+  buildUnifiedInventory,
+  type UnifiedCategory,
+} from "@/core/game/unified-inventory";
+import { UnifiedItemCard } from "./UnifiedItemCard";
+import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
 
 type GroupKey = KinGroup;
 
@@ -94,6 +102,15 @@ export interface SheetLike {
     exposureCount?: number;
     lastNote?: string;
   };
+  /** v3.105.0：她的交合账（作为对象被记下的次数与最近一次；来自 /characters 的 intimacyLedger） */
+  intimacyLedger?: {
+    partner: string;
+    encounters: number;
+    intimateTimes: number;
+    acts: string[];
+    lastRound: number;
+    lastSummary: string;
+  } | null;
   /** 分级记忆与自述压缩策略（core 完整 / regular 轻量） */
   memoryPolicy?: { tier: "core" | "regular"; summary: string; capsuleKeep: number; compressEveryChapters: number; biographyMaxEntries: number };
   /** 兵刃与法宝 */
@@ -271,7 +288,7 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 }
 
 export function CharacterSheetView({
-  sheet, grouped, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce,
+  sheet, grouped, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
 }: {
   sheet: SheetLike | null;
   grouped: Record<string, SheetItemLike[]>;
@@ -282,6 +299,8 @@ export function CharacterSheetView({
   /** v3.92.0：外部（右栏「记录」的时间线）一键跳进来时指定要切的页签 */
   focusTab?: TabKey | null;
   focusNonce?: number;
+  /** 统一物品栏共用同一个生图与哈希缓存接口 */
+  sagaId?: string;
 }) {
   const [tab, setTab] = useState<TabKey>("attr");
   useEffect(() => {
@@ -289,6 +308,11 @@ export function CharacterSheetView({
   }, [focusTab, focusNonce]);
   const [openChapter, setOpenChapter] = useState<number | null>(null);
   const [pickItem, setPickItem] = useState<string | null>(null);
+  const [bagCat, setBagCat] = useState<UnifiedCategory>("all");
+  const [lightbox, setLightbox] = useState<LightboxPayload | null>(null);
+  const [drawBusyName, setDrawBusyName] = useState<string | null>(null);
+  const [drawTick, setDrawTick] = useState(0);
+  const [drawErr, setDrawErr] = useState("");
 
   const groups = useMemo(() => {
     const g: Record<GroupKey, RelationLike[]> = { kin: [], close: [], other: [] };
@@ -309,6 +333,29 @@ export function CharacterSheetView({
     .filter(([k]) => !CAT_ORDER.includes(k))
     .flatMap(([, v]) => v);
   const allItems = [...items, ...stray];
+  const unifiedItemsAll = useMemo(() => {
+    return buildUnifiedInventory({
+      items: allItems.map((it) => ({
+        name: it.name,
+        quantity: it.quantity ?? 1,
+        category: it.category || "other",
+        source: it.effect || "",
+        acquiredRound: 0,
+        owner: it.owner || sheet.name,
+        damaged: Boolean(it.broken),
+        hidden: Boolean(it.hidden),
+        description: it.effect || "",
+        price: Number((it as any).price) || 0,
+        equipped: Boolean((it as any).equipped),
+      })),
+      owner: sheet.name,
+      attire: (sheet as any).attire,
+      sagaId,
+      filter: "all",
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheet.name, (sheet as any).attire, sagaId, drawTick, allItems.length]);
+  const unifiedItems = bagCat === "all" ? unifiedItemsAll : unifiedItemsAll.filter((x) => x.category === bagCat);
   const abilities = sheet.abilities || [];
   const fam = familyLine(groups.kin);
   const kinByGen = GEN_ORDER.map((gen) => ({
@@ -321,12 +368,30 @@ export function CharacterSheetView({
   const hasLine =
     !!sheet.pursuit || (sheet.deeds && sheet.deeds.length > 0) || (sheet.chapters && sheet.chapters.length > 0);
 
-  const selected = allItems.find((i) => i.name === pickItem) || allItems[0] || null;
+  const selectedUnified = unifiedItems.find((i) => i.name === pickItem) || unifiedItems[0] || null;
+  const drawItemImage = async (itemName: string, category: string, note: string) => {
+    if (!sagaId || drawBusyName) return;
+    setDrawBusyName(itemName);
+    setDrawErr("");
+    try {
+      const r = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/items/image`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: itemName, category, note, with: sheet.name, force: true }),
+      }).then((x) => x.json());
+      if (!r?.ok) setDrawErr(String(r?.error || "生图失败"));
+      else setDrawTick((v) => v + 1);
+    } catch {
+      setDrawErr("网络不稳，生图失败");
+    } finally {
+      setDrawBusyName(null);
+    }
+  };
 
   const TABS: Array<{ k: TabKey; label: string; n?: number }> = [
     { k: "attr", label: "属性" },
     { k: "skill", label: "本事", n: abilities.length },
-    { k: "bag", label: "背包", n: allItems.length },
+    { k: "bag", label: "物品栏", n: unifiedItemsAll.length },
     { k: "social", label: "人际", n: relCount },
     { k: "life", label: "生涯" },
     { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length },
@@ -399,19 +464,19 @@ export function CharacterSheetView({
             )}
           </Frame>
 
-          <Frame title="章末自述经历" sub={(sheet.experiences || []).length ? `${(sheet.experiences || []).length} 条` : undefined}>
+          <Frame title="个人自述经历" sub={(sheet.experiences || []).length ? `${(sheet.experiences || []).length} 条` : undefined}>
             {(sheet.experiences || []).length === 0 ? (
               <p className="zm-cs-empty">
                 {isRegular
-                  ? `${pronoun}还是路人，暂不单写章末自述；多章反复出现后会自动升为核心人物。`
-                  : `${pronoun}还没有记下什么。经历是每章收束后${pronoun}自己写的一条——只在真影响到${pronoun}的时候才写。`}
+                  ? `${pronoun}还是路人，暂不单写自述；多次出现后会自动升为核心人物。`
+                  : `${pronoun}还没有记下什么。经历会在分节收束或阶段汇总后由${pronoun}自己记下一条——只在真影响到${pronoun}的时候才写。`}
               </p>
             ) : (
               <ol className="zm-exp">
                 {[...(sheet.experiences || [])].reverse().map((e, i) => (
                   <li key={`${e.chapter}-${e.round}-${i}`} className="zm-exp-item">
                     <span className="zm-exp-when">
-                      第 {e.chapter} 章{e.round ? ` · 第 ${e.round} 轮` : ""}
+                      第 {e.chapter} 节/章{e.round ? ` · 第 ${e.round} 轮` : ""}
                       {e.at ? ` · ${e.at}` : ""}
                     </span>
                     <p className="zm-exp-text">{e.text}</p>
@@ -421,12 +486,12 @@ export function CharacterSheetView({
             )}
           </Frame>
 
-          {/* v3.92.0（P1）：三层记忆的长期层——核心人物每 3 章 / 每故事季度压 1 段，滚动保留 20 段 */}
+          {/* 三层记忆的长期层——核心人物按节/万字/故事月压缩成 1 段，滚动保留 */}
           <Frame
             title="长期传记"
             sub={
               (sheet.biography || []).length
-                ? `${(sheet.biography || []).length} 段 · 每 ${sheet.memoryPolicy?.compressEveryChapters || 3} 章压 1 段`
+                ? `${(sheet.biography || []).length} 段`
                 : isRegular ? "路人不压传记" : "尚未压缩"
             }
           >
@@ -434,14 +499,14 @@ export function CharacterSheetView({
               <p className="zm-cs-empty">
                 {isRegular
                   ? `路人轻量规则：${pronoun}仅保留最近 ${sheet.memoryPolicy?.capsuleKeep || 3} 条坊市与暗处胶囊，不压缩长期传记。`
-                  : `${pronoun}还没有长期传记。核心人物的经历每 ${sheet.memoryPolicy?.compressEveryChapters || 3} 章（或每个故事季度）压缩成一段，最多滚动保留 ${sheet.memoryPolicy?.biographyMaxEntries ?? 20} 段。`}
+                  : `${pronoun}还没有长期传记。核心人物的经历会按传记设置周期（节/章、万字或故事月）压缩成一段，最多滚动保留 ${sheet.memoryPolicy?.biographyMaxEntries ?? 20} 段。`}
               </p>
             ) : (
               <ol className="zm-exp">
                 {[...(sheet.biography || [])].reverse().map((b, i) => (
                   <li key={b.id || `${b.fromChapter}-${b.toChapter}-${i}`} className="zm-exp-item">
                     <span className="zm-exp-when">
-                      第 {b.fromChapter ?? "?"}–{b.toChapter ?? "?"} 章
+                      {b.fromChapter === b.toChapter ? `第 ${b.toChapter ?? "?"} 节/章` : `第 ${b.fromChapter ?? "?"}–${b.toChapter ?? "?"} 节/章`}
                       {b.fromDay || b.toDay ? ` · 故事日 ${b.fromDay ?? "?"}–${b.toDay ?? "?"}` : ""}
                       {b.at ? ` · ${String(b.at).slice(0, 10)}` : ""}
                     </span>
@@ -488,6 +553,7 @@ export function CharacterSheetView({
               const marks = sheet.repute?.marks || [];
               const dual = sheet.repute?.dualPartners || [];
               const tend = sheet.repute?.tend;
+              const ledger = sheet.intimacyLedger;
               return (
                 <>
                   <div className="zm-cs-row">
@@ -504,7 +570,13 @@ export function CharacterSheetView({
                     </span>
                     <span className="zm-cs-num" style={{ fontSize: 12.5 }}>{corr} · {sheet.repute?.corruptionTier || "冰清玉洁"}</span>
                   </div>
-                  <Row k="风月" v={`亲密人数 ${partners} · 露出 ${exposures}`} />
+                  <Row k="风月" v={`亲密人数 ${partners} · 交合 ${ledger?.encounters ?? 0} 次 · 露出 ${exposures}`} />
+                  {ledger && ledger.encounters > 0 && (
+                    <Row
+                      k="交合"
+                      v={`${ledger.partner} × ${ledger.encounters} 次${ledger.lastSummary ? `（最近第${ledger.lastRound}轮：${ledger.lastSummary}）` : ledger.lastRound ? `（最近第${ledger.lastRound}轮）` : ""}`}
+                    />
+                  )}
                   {marks.length > 0 && <Row k="传闻" v={marks.join("、")} />}
                   {tend && (tend.lust || tend.pure || tend.evil || tend.kind) ? (
                     <Row k="本性" v={`欲 ${tend.lust ?? 0} · 净 ${tend.pure ?? 0} · 邪 ${tend.evil ?? 0} · 善 ${tend.kind ?? 0}`} />
@@ -614,66 +686,105 @@ export function CharacterSheetView({
         </>
       )}
 
-      {/* ═══ 背包（格子）═══ */}
+      {/* ═══ 统一物品栏（衣物/器具/货品/消耗/货币）═══ */}
       {tab === "bag" && (
-        <Frame title="背包" sub={allItems.length ? `${allItems.length} 件 · 边框颜色＝品类` : "空"}>
-          {allItems.length === 0 ? (
+        <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>
+          <div className="mb-2.5 flex flex-wrap gap-1.5" role="tablist" aria-label="物品分类筛选">
+            {UNIFIED_CATEGORY_ORDER.map((cat) => {
+              const cnt = cat === "all" ? unifiedItemsAll.length : unifiedItemsAll.filter((x) => x.category === cat).length;
+              const active = bagCat === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setBagCat(cat)}
+                  className={`rounded-md border px-2 py-0.5 font-[var(--zm-kai,serif)] text-[11.5px] transition-colors ${
+                    active
+                      ? "border-[#9b3a2c] bg-[#9b3a2c] text-white"
+                      : "border-[rgba(120,98,66,0.3)] bg-white/60 text-[#5d4a3a] hover:border-[#9b3a2c]/60"
+                  }`}
+                >
+                  {UNIFIED_CATEGORY_LABEL[cat]} {cnt > 0 ? <span className="opacity-80">{cnt}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+          {drawErr && <p className="mb-2 text-[11px] text-[#9b3a2c]" role="alert">{drawErr}</p>}
+          {unifiedItems.length === 0 ? (
             <p className="py-8 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
-              身上没记着什么——他要是说自己有把刀，你可要自己判断
+              {bagCat === "all" ? "身上没记着什么" : `「${UNIFIED_CATEGORY_LABEL[bagCat]}」分类下暂时为空`}
             </p>
           ) : (
             <>
-              {/* 格子：空格也画出来——鬼谷的背包就是一张格网，空的那几格让它像"包"而不像"标签墙" */}
-              <div className="mb-2 grid grid-cols-6 gap-1.5 sm:grid-cols-12">
-                {allItems.map((it, i) => {
-                  const color = CAT_COLOR[it.category || "other"] || CAT_COLOR.other;
-                  const on = selected?.name === it.name;
-                  return (
-                    <button
-                      key={`${it.name}-${i}`}
-                      onClick={() => setPickItem(it.name)}
-                      title={`${it.name}${it.effect ? ` · ${it.effect}` : ""}`}
-                      className={`zm-cs-slot${on ? " on" : ""}${it.broken ? " dim" : ""}`}
-                      style={{ borderColor: color, backgroundColor: `${color}12` }}
-                    >
-                      <b style={{ color: it.broken ? "#8A8578" : undefined, textDecoration: it.broken ? "line-through" : undefined }}>
-                        {itemGlyph(it.name)}
-                      </b>
-                      {(it.quantity ?? 1) > 1 && <small>{it.quantity}</small>}
-                    </button>
-                  );
-                })}
-                {Array.from({ length: Math.max(24, Math.ceil(allItems.length / 12) * 12) - allItems.length }).map((_, i) => (
-                  <span key={`e-${i}`} className="zm-cs-slot" style={{ borderColor: "rgba(120,98,66,0.14)", background: "transparent", cursor: "default" }} />
+              <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+                {unifiedItems.map((it) => (
+                  <UnifiedItemCard
+                    key={`${it.id}-${drawTick}`}
+                    item={{ ...it, imageUrl: it.imageUrl ? `${it.imageUrl}${it.imageUrl.includes("?") ? "&" : "?"}t=${drawTick}` : undefined }}
+                    selected={selectedUnified?.id === it.id}
+                    onSelect={(x) => setPickItem(x.name)}
+                    onPreview={setLightbox}
+                    compact
+                  />
                 ))}
               </div>
-              {selected && (
-                <div className="border-t border-dashed border-[rgba(120,98,66,0.2)] pt-1.5">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="font-[var(--zm-kai,serif)] text-[14px] text-[var(--zm-ink,#1F1B15)]">{selected.name}</span>
-                    <span className="font-[var(--zm-mono,monospace)] text-[10.5px] text-[var(--zm-gray,#8a8578)]">
-                      {CAT_LABEL[selected.category || "other"] || "杂物"}
-                      {(selected.quantity ?? 1) > 1 ? ` ×${selected.quantity}` : ""}
-                    </span>
-                    {selected.broken && <span className="text-[10.5px] text-[var(--zm-zhu,#9B3A2C)]">已损</span>}
-                    {onUseItem && selected.category !== "currency" && (
-                      <button
-                        onClick={() => onUseItem(selected.name)}
-                        className="border border-[rgba(120,98,66,0.35)] px-2 py-[1px] font-[var(--zm-kai,serif)] text-[11.5px] text-[var(--zm-gray,#8a8578)] hover:border-[var(--zm-zhu,#9B3A2C)] hover:text-[var(--zm-zhu,#9B3A2C)]"
-                      >
-                        {selected.category === "equipment" ? "装备" : "使用"}
-                      </button>
-                    )}
+              {selectedUnified && (
+                <div className="rounded-lg border border-[#d6c5ad] bg-[#faf4ea] p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-[var(--zm-kai,serif)] text-[14.5px] font-semibold text-[#2a1f16]">{selectedUnified.name}</span>
+                      <span className="rounded border border-[#d1bea2] bg-white px-1.5 py-0.5 text-[10.5px] text-[#6d5239]">
+                        {UNIFIED_CATEGORY_LABEL[selectedUnified.category]} · {selectedUnified.rarityLabel}品
+                      </span>
+                      <span className="text-[11px] text-[#7a6350]">数量 ×{selectedUnified.quantity}</span>
+                      {selectedUnified.price > 0 && <span className="text-[11px] text-[#8a6a2e]">估价 {selectedUnified.price}</span>}
+                      {selectedUnified.worn && (
+                        <span className="rounded bg-[#9b3a2c] px-1.5 py-0.5 text-[10px] text-white">
+                          {selectedUnified.slotLabel || "穿戴中"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {sagaId && selectedUnified.category !== "currency" && (
+                        <button
+                          type="button"
+                          disabled={!!drawBusyName}
+                          onClick={() => void drawItemImage(selectedUnified.name, selectedUnified.category, selectedUnified.description)}
+                          className="rounded border border-[#cbb79b] bg-white px-2 py-0.5 text-[11px] text-[#5c4836] hover:border-[#9b3a2c] hover:text-[#9b3a2c] disabled:opacity-50"
+                        >
+                          {drawBusyName === selectedUnified.name ? "绘图中…" : "绘制外观"}
+                        </button>
+                      )}
+                      {onUseItem && selectedUnified.category !== "currency" && (
+                        <button
+                          type="button"
+                          onClick={() => onUseItem(selectedUnified.name)}
+                          className="rounded border border-[#9b3a2c]/60 bg-[#9b3a2c] px-2.5 py-0.5 text-[11px] text-white hover:opacity-90"
+                        >
+                          {selectedUnified.category === "clothing" ? "穿戴 / 调整" : "使用"}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  {selected.effect && (
-                    <p className="mt-0.5 font-[var(--zm-kai,serif)] text-[12px] leading-relaxed text-[var(--zm-gray,#8a8578)]">
-                      {selected.effect}
-                    </p>
+                  {selectedUnified.tags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {selectedUnified.tags.map((t) => (
+                        <span key={t} className="rounded bg-[#ece0cf] px-1.5 py-0.5 text-[10px] text-[#6d5239]">
+                          {t}
+                        </span>
+                      ))}
+                    </div>
                   )}
+                  <p className="mt-1.5 font-[var(--zm-kai,serif)] text-[12px] leading-relaxed text-[#5e4b3a]">
+                    {selectedUnified.description || "暂无额外说明"}
+                  </p>
                 </div>
               )}
             </>
           )}
+          <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
         </Frame>
       )}
 

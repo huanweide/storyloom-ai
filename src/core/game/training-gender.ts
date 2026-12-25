@@ -113,6 +113,50 @@ export function trainingButtonLock(target: TrainingLockTarget): string | null {
   return null;
 }
 
+/** v3.103：按钮的性别归属——女体专属 / 男体专属 / 通用。斯瑞要求男女按钮分立，不再混排一锅。 */
+export type TrainingAudience = "female" | "male" | "any";
+
+/** 女体专属：男体没有的解剖线（前穴 / 乳房 / 阴部）。 */
+const FEMALE_ONLY_BUTTONS = new Set<string>([
+  "cunnilingus", "vaginal", "rape", "voluntary_sex", "titjob", "insert_dildo",
+]);
+/** 男体专属：女施主对男体的项目（骑乘 / 素股 / 寸止 / 乳首 / 囊袋 / 前列腺）。 */
+const MALE_ONLY_BUTTONS = new Set<string>([
+  "cowgirl", "intercrural", "edge_start", "edge_stroke", "edge_hold", "edge_abort",
+  "nipple_play", "ball_massage", "prostate_massage",
+]);
+
+export function trainingButtonAudience(buttonId: string): TrainingAudience {
+  const id = String(buttonId || "");
+  if (MALE_ONLY_BUTTONS.has(id)) return "male";
+  if (FEMALE_ONLY_BUTTONS.has(id)) return "female";
+  return "any";
+}
+
+/**
+ * 按目标性别把按钮分成「该性别的专属组」与「通用组」。
+ * 另一性别的专属按钮直接不出现（不是灰掉占位），保证男女按钮各自独立成组。
+ */
+export function partitionTrainingButtons<T extends { id: string }>(
+  buttons: ReadonlyArray<T>,
+  targetGender: unknown,
+): { exclusive: T[]; shared: T[]; audience: TrainingGender; exclusiveLabel: string } {
+  const audience = resolveTargetGender(targetGender);
+  const exclusive: T[] = [];
+  const shared: T[] = [];
+  for (const b of buttons) {
+    const a = trainingButtonAudience(b.id);
+    if (a === "any") shared.push(b);
+    else if (a === audience) exclusive.push(b);
+  }
+  return {
+    exclusive,
+    shared,
+    audience,
+    exclusiveLabel: audience === "male" ? "他 · 男体专属按钮" : "她 · 女体专属按钮",
+  };
+}
+
 /** 把固定回应里的「她」按目标性别换掉；自调时把目标名字换成「你」。 */
 export function adaptTrainingText(text: string, opts: { target?: string; targetGender?: unknown; isSelf?: boolean }): string {
   let out = String(text ?? "");

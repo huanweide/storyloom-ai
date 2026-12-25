@@ -30,19 +30,20 @@ describe("body-intent：性别归一（角色卡辨男女 → 分配素材）", 
   });
 });
 
-describe("男角色逻辑修正：写成「小穴」的自动改指屁眼；女角色不动", () => {
-  it("男：小穴/阴道/蜜穴/阴蒂 → 屁眼", () => {
-    expect(adaptBodyTextForGender("用大肉棒塞入小穴", "male")).toBe("用大肉棒塞入屁眼");
-    expect(adaptBodyTextForGender("舔阴蒂、揉小穴", "male")).not.toMatch(/小穴|阴蒂/);
-    expect(adaptBodyTextForGender("亲他的小穴", "male")).toContain("屁眼");
+describe("男角色逻辑修正：写成女性雅称/直白的自动改指后庭；女角色不动", () => {
+  it("男：小穴/玉门/阴道/花珠 → 后庭", () => {
+    expect(adaptBodyTextForGender("用大肉棒塞入小穴", "male")).toBe("用大肉棒塞入后庭");
+    expect(adaptBodyTextForGender("舔花珠、揉玉门", "male")).not.toMatch(/玉门|花珠/);
+    expect(adaptBodyTextForGender("亲他的小穴", "male")).toContain("后庭");
   });
   it("女 / 未确认：原样不动", () => {
     expect(adaptBodyTextForGender("塞入小穴", "female")).toBe("塞入小穴");
     expect(adaptBodyTextForGender("塞入小穴", null)).toBe("塞入小穴");
     expect(adaptBodyTextForGender("塞入小穴", undefined)).toBe("塞入小穴");
   });
-  it("部位标签：男角色的「小穴」显示成「屁眼」", () => {
-    expect(adaptZoneLabelForGender("小穴", "male")).toBe("屁眼");
+  it("部位标签：男角色的「小穴/玉门」显示成「后庭」", () => {
+    expect(adaptZoneLabelForGender("小穴", "male")).toBe("后庭");
+    expect(adaptZoneLabelForGender("玉门", "male")).toBe("后庭");
     expect(adaptZoneLabelForGender("小穴", "female")).toBe("小穴");
     expect(adaptZoneLabelForGender("腿", "male")).toBe("腿");
   });
@@ -56,7 +57,7 @@ describe("buildBodyIntent：点身体 + 提示词 + 物品 → 一段「推演�
     expect(buildBodyIntent({ ...male, targetName: "" })).toBeNull();
   });
 
-  it("部位 + 提示词 + 背包物品 → 三样都进意图，男角色的小穴被改指屁眼", () => {
+  it("部位 + 提示词 + 背包物品 → 三样都进意图，男角色的小穴被改指后庭", () => {
     const t = buildBodyIntent({
       ...male,
       zoneLabel: "腿",
@@ -67,10 +68,10 @@ describe("buildBodyIntent：点身体 + 提示词 + 物品 → 一段「推演�
       timeLabel: "第3日·午",
     })!;
     expect(t).toContain("只是意图与推演建议，不是既定事实");
-    expect(t).toContain("阮白想对墨渊做：拿大肉棒塞入屁眼");
+    expect(t).toContain("阮白想对墨渊做：拿大肉棒塞入后庭");
     expect(t).toContain("部位：腿");
     expect(t).toContain("借助物品：大肉棒");
-    expect(t).toContain("我写的提示词（只是意图，不是已经发生的事）：拿大肉棒塞入屁眼");
+    expect(t).toContain("我写的提示词（只是意图，不是已经发生的事）：拿大肉棒塞入后庭");
     expect(t).toContain("此刻在：藏经阁（第3日·午）");
     // 短提示词可扩写，但不得改意图；失败只算这一步
     expect(t).toContain("不要轻易违背我的提示词");
@@ -125,7 +126,7 @@ describe("buildBodyIntent：点身体 + 提示词 + 物品 → 一段「推演�
   it("摘要句给界面预览用", () => {
     const h = bodyIntentHeadline({ ...male, zoneLabel: "小穴", customText: "用大肉棒塞入小穴", itemName: "大肉棒" });
     expect(h).toContain("对墨渊");
-    expect(h).toContain("部位 屁眼");
+    expect(h).toContain("部位 后庭");
     expect(h).toContain("用 大肉棒");
     expect(h).not.toContain("小穴");
     expect(bodyIntentHeadline({ actorName: "阮白", targetName: "阮白", isSelf: true })).toContain("对自己");

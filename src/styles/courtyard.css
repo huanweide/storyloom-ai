@@ -1,0 +1,238 @@
+/* 庭院（地牢之上的掩身之所）v3.104.0 —— 独立样式，不碰其他面板 */
+.cy-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 1860;
+  display: grid;
+  grid-template-rows: 46px 1fr;
+  grid-template-areas: "top" "body";
+  background: #140f0c;
+  color: #f1e6d4;
+  font-family: Georgia, "Songti SC", "Microsoft YaHei", serif;
+  overflow: hidden;
+}
+.cy-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("/game/ward/town-street.jpg");
+  background-size: cover;
+  background-position: center 40%;
+  opacity: 0.16;
+  filter: sepia(0.4) saturate(0.8);
+  pointer-events: none;
+}
+.cy-top {
+  grid-area: top;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 18px;
+  background-color: #e2cda8;
+  background-image: linear-gradient(180deg, #efe0c2, #d4bd97);
+  color: #2b1e14;
+  border-bottom: 2px solid #2b211a;
+  font-weight: 700;
+  font-size: 14.5px;
+}
+.cy-top small { font-weight: 600; opacity: 0.8; }
+.cy-close {
+  padding: 5px 14px;
+  background: #3a271b;
+  border: 1px solid #7a5c3c;
+  color: #f6e4c4;
+  cursor: pointer;
+  font-size: 13.5px;
+}
+.cy-close:hover { background: #6b2d22; }
+.cy-body {
+  grid-area: body;
+  position: relative;
+  z-index: 2;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── 交接开场 ── */
+.cy-handover {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 26px 18px 30px;
+}
+.cy-handover-card {
+  width: min(860px, 96vw);
+  background: rgba(22, 16, 12, 0.9);
+  border: 1.5px solid #9e7848;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.cy-agent-row { display: flex; align-items: center; gap: 14px; }
+.cy-agent-av {
+  width: 76px; height: 76px; flex: none; position: relative; overflow: hidden;
+  border: 1.5px solid #b58d58; background: #2a1e16; color: #f3d5a8;
+  display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700;
+}
+.cy-agent-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; }
+.cy-agent-name { font-size: 17px; color: #f6dfb6; font-weight: 700; }
+.cy-agent-role { font-size: 12.5px; color: #c9b193; margin-top: 3px; }
+.cy-prose { font-size: 15px; line-height: 1.95; color: #f0e4d0; }
+.cy-prose p { margin: 0 0 10px; text-indent: 2em; }
+.cy-prose p:first-child { text-indent: 0; }
+.cy-accept-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cy-btn {
+  padding: 7px 14px;
+  border: 1px solid #a07a49;
+  background: rgba(24, 17, 13, 0.9);
+  color: #f5e2c4;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 2px;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+.cy-btn:hover:not(:disabled) { background: #6e2b20; border-color: #f3c984; }
+.cy-btn:active:not(:disabled) { transform: translateY(1px); }
+.cy-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.cy-btn-primary { background: #8f3527; border-color: #e4b863; color: #fff6e8; padding: 9px 20px; font-size: 14.5px; }
+.cy-btn-primary:hover:not(:disabled) { background: #ad4130; }
+.cy-btn-ghost { background: transparent; }
+.cy-hint { font-size: 12px; color: #c2ac8e; }
+
+/* ── 已立足后的三栏 ── */
+.cy-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.05fr 1.25fr 0.9fr;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  overflow: hidden;
+}
+.cy-col {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.cy-panel {
+  background: rgba(22, 16, 12, 0.88);
+  border: 1px solid #6b543c;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.cy-panel-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f0cf98;
+  letter-spacing: 0.04em;
+}
+.cy-banner {
+  margin: 10px 14px 0;
+  padding: 10px 14px;
+  background: rgba(22, 16, 12, 0.9);
+  border: 1px solid #6b543c;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cy-banner-title { font-size: 16px; font-weight: 700; color: #f6dfb6; }
+.cy-banner-title small { font-weight: 400; font-size: 12px; color: #c9b193; margin-left: 8px; }
+.cy-stats { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #d8c3a4; }
+.cy-stat { padding: 2px 8px; border: 1px solid #6b543c; background: rgba(12, 9, 7, 0.55); }
+.cy-stat b { color: #f3cf93; }
+.cy-msg { font-size: 12.5px; padding: 7px 10px; border-left: 3px solid #69b092; background: rgba(25, 56, 44, 0.55); color: #d9f5e7; }
+.cy-msg.is-err { border-left-color: #e07a66; background: rgba(75, 31, 26, 0.65); color: #ffd6cc; }
+
+.cy-room {
+  border: 1px solid #6b543c;
+  background: rgba(12, 9, 7, 0.5);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cy-room-h { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #f4dcb3; font-weight: 700; }
+.cy-room-glyph {
+  width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #b58d58; background: #33241a; color: #f6d79f; font-size: 12px;
+}
+.cy-room-cap { margin-left: auto; font-size: 11.5px; color: #c2ac8e; font-weight: 400; }
+.cy-room-desc { font-size: 12px; color: #d0bda3; line-height: 1.55; }
+.cy-room-bonus { font-size: 11.5px; color: #9fd3be; }
+.cy-residents { display: flex; flex-wrap: wrap; gap: 6px; }
+.cy-resident {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; font-size: 12px; cursor: pointer;
+  border: 1px solid #8a6c48; background: #2a1e16; color: #f3dfc2; border-radius: 2px;
+}
+.cy-resident:hover { border-color: #e07a66; color: #ffd6cc; }
+.cy-empty { font-size: 12px; color: #a8947b; }
+.cy-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cy-select, .cy-input {
+  background: #0d0a08;
+  border: 1px solid #6e5539;
+  color: #f8efdf;
+  font-size: 13px;
+  padding: 6px 8px;
+  outline: none;
+  max-width: 100%;
+}
+.cy-input { flex: 1; min-width: 120px; }
+.cy-select:focus, .cy-input:focus { border-color: #eab56d; }
+
+.cy-quest {
+  border: 1px solid #6b543c;
+  background: rgba(12, 9, 7, 0.5);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cy-quest.is-done { opacity: 0.72; border-style: dashed; }
+.cy-quest-title { font-size: 14px; font-weight: 700; color: #f6dfb6; display: flex; align-items: center; gap: 6px; }
+.cy-quest-giver { font-size: 11px; color: #c2ac8e; }
+.cy-quest-sum { font-size: 12.5px; color: #d8c5aa; line-height: 1.55; }
+.cy-quest-stage { font-size: 12.5px; color: #f1e6d4; line-height: 1.65; padding: 7px 9px; background: rgba(58, 40, 25, 0.55); border-left: 2px solid #c08e52; }
+.cy-dots { display: flex; gap: 4px; }
+.cy-dot { width: 16px; height: 4px; background: #4b3b2c; }
+.cy-dot.is-on { background: #e4b863; }
+.cy-reward { font-size: 11.5px; color: #9fd3be; }
+.cy-log { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #d0bda3; line-height: 1.55; }
+.cy-log-item { padding-left: 8px; border-left: 2px solid #6b543c; }
+.cy-log-item small { display: block; color: #9c8a75; font-size: 10.5px; }
+.cy-foot {
+  padding: 8px 14px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-top: 1px solid rgba(196, 154, 96, 0.22);
+  background: rgba(12, 9, 7, 0.55);
+}
+@media (max-width: 1100px) {
+  .cy-main { grid-template-columns: 1fr; overflow-y: auto; }
+  .cy-col { overflow: visible; }
+}

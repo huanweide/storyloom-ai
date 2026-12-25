@@ -1,61 +1,105 @@
 "use client";
 
 /**
- * ArenaDrawer —— 地下竞技场（v3.92.0）
+ * ArenaDrawer —— 地下竞技场 v3.104.0
  *
- * - 支持自定义押注金额（10 ～ 全部钱囊，快捷 50 / 200 / 全押）
- * - 派人上台严格限定为本人、同行队友或名下在押者
- * - 战前饮茶/药铺调理增益自动生效
+ * - 自选对战：我方从本人/队友/在押里选，对手从全城活人角色卡里选；规则 切磋 / 生死斗
+ * - 押注：自定义金额 + 快捷额，赔率由双方战力（境界/本事/兵刃/装备/竞技等级）算出
+ * - 自选战斗：玩家方出手时可挑 稳击 / 重手 / 架势 / 兵刃 / 本事 / 下死手，AI 会按血量应对
+ * - 动态排行榜：胜负、KO、击杀、连胜都进榜并即时重排；胜者另有赏金
+ * - 战斗渲染：出手前冲、受击震颤、刀光/本事光弧、粒子、伤害数字、回合印章、血条缓动
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import "@/styles/arena.css";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BattleRound } from "@/core/game/battle-types";
+import type { ArenaChoice, ArenaFighterProfile, ArenaLeaderEntry, ArenaRules, ArenaSide, ArenaState } from "@/core/game/arena";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { ScenePlayBar } from "./ScenePlayBar";
 
-interface ArenaFighter { name: string; isSelf: boolean; tag: "本人" | "队友" | "在押"; title: string; avatarUrl: string }
+interface ArenaFighterRow { name: string; isSelf: boolean; tag: "本人" | "队友" | "在押"; title: string; avatarUrl: string }
+interface OpponentRow { name: string; title: string; power: number; arenaRank: string; tag: string; avatarUrl: string }
+interface BoardRow extends ArenaLeaderEntry { rank: number; rankTitle: string; isSelf: boolean }
 interface ArenaView {
-  id: string; leftName: string; rightName: string; leftHp: number; rightHp: number;
-  leftOdds: number; rightOdds: number; rounds: BattleRound[];
-  status: "ready" | "fighting" | "finished"; winner?: "left" | "right" | "draw";
-  bet?: { side: "left" | "right"; amount: number; settled?: boolean };
+  me: string;
+  round: number;
+  wallet: { amount: number; currency: string };
+  arena: ArenaState;
+  leftProfile: ArenaFighterProfile;
+  rightProfile: ArenaFighterProfile;
+  fighters: ArenaFighterRow[];
+  opponents: OpponentRow[];
+  leaderboard: BoardRow[];
+  partyBuffs: Array<{ id: string; label: string; uses?: number }>;
+}
+interface Settlement {
+  payout: number; purse: number; betWon?: boolean; summary: string; deadNames: string[]; playerDead: boolean;
+  leaderboardDelta: Array<{ name: string; delta: number; points: number }>;
 }
 
-const TIER_STYLE: Record<string, { label: string; color: string; bg: string }> = {
-  critical_success: { label: "大成功", color: "#E4B863", bg: "#2b2114" },
-  success: { label: "命中", color: "#6FB3D2", bg: "#1a2226" },
-  partial: { label: "勉强", color: "#A9A18F", bg: "#211d18" },
-  fail: { label: "未命中", color: "#8A8478", bg: "#1d1916" },
-  critical_fail: { label: "破绽", color: "#D96C5F", bg: "#2b1918" },
+const TIER_STYLE: Record<string, { label: string; color: string; heavy?: boolean }> = {
+  critical_success: { label: "大成功", color: "#E4B863", heavy: true },
+  success: { label: "命中", color: "#6FB3D2" },
+  partial: { label: "勉强", color: "#A9A18F" },
+  fail: { label: "落空", color: "#8A8478" },
+  critical_fail: { label: "破绽", color: "#D96C5F", heavy: true },
 };
 
-function Portrait({ url, name }: { url: string; name: string }) {
+function Portrait({ url, name }: { url?: string; name: string }) {
   const [bad, setBad] = useState(false);
   useEffect(() => { setBad(false); }, [url]);
   return (
-    <div style={{ width: 68, height: 68, flex: "none", position: "relative", border: "1px solid #8a6c48", backgroundColor: "#2a1e16", color: "#f3d5a8", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 22, overflow: "hidden" }}>
+    <div className="ar-portrait">
       <span>{(name || "?").slice(0, 1)}</span>
       {!bad && url && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt={name} onError={() => setBad(true)} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 18%" }} />
+        <img src={url} alt={name} onError={() => setBad(true)} />
       )}
     </div>
   );
 }
 
+function Sparks({ heavy, tier }: { heavy: boolean; tier: string }) {
+  const count = heavy ? 30 : 16;
+  const colors = tier === "critical_fail" ? ["#D96C5F", "#8A2E28", "#E4B863"] : tier === "critical_success" ? ["#E4B863", "#F1E2C2", "#D96C5F", "#FFE9A8"] : ["#E4B863", "#D96C5F", "#6FB3D2", "#F1E2C2"];
+  return (
+    <>
+      {Array.from({ length: count }, (_, i) => {
+        const angle = (i / count) * Math.PI * 2 + (i % 3) * 0.12;
+        const dist = (heavy ? 80 : 46) + ((i * 37) % (heavy ? 100 : 60));
+        return (
+          <span
+            key={i}
+            className="ar-spark"
+            style={{
+              width: 3 + (i % 4), height: 3 + (i % 4),
+              backgroundColor: colors[i % colors.length],
+              ["--dx" as any]: `${Math.cos(angle) * dist}px`,
+              ["--dy" as any]: `${Math.sin(angle) * dist - 16}px`,
+              animationDelay: `${(i % 6) * 14}ms`,
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
-  const [arena, setArena] = useState<ArenaView | null>(null);
-  const [fighters, setFighters] = useState<ArenaFighter[]>([]);
-  const [buffs, setBuffs] = useState<Array<{ id: string; label: string }>>([]);
-  const [wallet, setWallet] = useState<{ amount: number; currency: string }>({ amount: 0, currency: "灵石" });
+  const [view, setView] = useState<ArenaView | null>(null);
+  const [choices, setChoices] = useState<ArenaChoice[]>([]);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  const [settlement, setSettlement] = useState<Settlement | null>(null);
   const [betAmt, setBetAmt] = useState("50");
-  const [me, setMe] = useState("");
-  const [sagaId, setSagaId] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [selLeft, setSelLeft] = useState("");
+  const [selRight, setSelRight] = useState("");
+  const [selRules, setSelRules] = useState<ArenaRules>("spar");
   const [talkWho, setTalkWho] = useState("铁疤");
   const [talkInput, setTalkInput] = useState("");
   const [msgs, setMsgs] = useState<Array<{ who: string; text: string }>>([
     { who: "铁疤", text: "铁栅还没升。要押多少自己定，上了台断手断脚各凭命。" },
   ]);
-  const [err, setErr] = useState("");
   const shoutRef = useRef("");
   const logRef = useRef<HTMLDivElement | null>(null);
 
@@ -64,17 +108,33 @@ export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose
     return () => { document.body.classList.remove("tm-panel-open"); };
   }, []);
 
+  const applyView = useCallback((j: any, light = false) => {
+    if (j.arena) {
+      setView((prev) => prev ? {
+        ...prev,
+        ...(j.wallet ? { wallet: j.wallet } : {}),
+        ...(j.leaderboard ? { leaderboard: j.leaderboard } : {}),
+        ...(j.leftProfile ? { leftProfile: j.leftProfile } : {}),
+        ...(j.rightProfile ? { rightProfile: j.rightProfile } : {}),
+        arena: j.arena as ArenaState,
+      } : prev);
+    }
+    if (Array.isArray(j.choices)) setChoices(j.choices as ArenaChoice[]);
+    else if (j.arena) setChoices([]);
+    if (j.settlement) setSettlement(j.settlement as Settlement);
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const r = await fetch(`/api/game/world/arena?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
       const j = await r.json();
       if (!r.ok || !j?.ok) { setErr(j?.error || "打不开擂台"); return; }
-      setArena(j.arena);
-      setFighters(j.fighters || []);
-      setBuffs(j.partyBuffs || []);
-      setWallet(j.wallet);
-      setMe(j.me || "");
-      if (j.sagaId) setSagaId(String(j.sagaId));
+      setView(j as ArenaView);
+      setChoices([]);
+      setSettlement(null);
+      setSelLeft(String(j.arena.leftName || ""));
+      setSelRight(String(j.arena.rightName || ""));
+      setSelRules(j.arena.rules === "blood" ? "blood" : "spar");
     } catch {
       setErr("网络不稳");
     }
@@ -82,40 +142,103 @@ export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose
 
   useEffect(() => { void load(); }, [load]);
 
-  const postArena = useCallback(async (body: Record<string, unknown>) => {
-    const r = await fetch("/api/game/world/arena", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, ...body }),
-    });
-    const j = await r.json();
-    if (!r.ok || !j?.ok) { setErr(j?.error || "未成"); return null; }
+  const post = useCallback(async (body: Record<string, unknown>, key: string) => {
+    if (busy) return null;
+    setBusy(key);
     setErr("");
-    setArena(j.arena);
-    if (j.wallet) setWallet(j.wallet);
-    if (Array.isArray(j.partyBuffs)) setBuffs(j.partyBuffs);
-    notifyLedgerChanged("arena");
-    return j.arena as ArenaView;
-  }, [sessionId]);
+    if (key !== "talk") setNote("");
+    try {
+      const r = await fetch("/api/game/world/arena", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, ...body }),
+      });
+      const j = await r.json();
+      if (!r.ok || !j?.ok) { setErr(j?.error || "未成"); return null; }
+      applyView(j);
+      if (j.needChoice && Array.isArray(j.choices)) {
+        setChoices(j.choices as ArenaChoice[]);
+        return j;
+      }
+      if (body.op === "setup" || body.op === "reset") {
+        setSettlement(null);
+        if (j.arena) {
+          setSelLeft(String(j.arena.leftName || ""));
+          setSelRight(String(j.arena.rightName || ""));
+          setSelRules(j.arena.rules === "blood" ? "blood" : "spar");
+        }
+      }
+      if (body.op === "bet") setNote(`已落注 ${Number(body.amount) || 0}，封盘候战。`);
+      if (body.op === "setup") setNote(`已安排：${j.arena?.leftName || ""} 对 ${j.arena?.rightName || ""}`);
+      if (j.finished) notifyLedgerChanged("arena");
+      return j;
+    } catch {
+      setErr("网络不稳");
+      return null;
+    } finally {
+      setBusy("");
+    }
+  }, [sessionId, busy, applyView]);
 
+  const arena = view?.arena || null;
+  const leftProfile = view?.leftProfile || null;
+  const rightProfile = view?.rightProfile || null;
+
+  // 自动推进 AI 回合 / 玩家已选完招之后接续；玩家需要选招时暂停等点选
   useEffect(() => {
-    if (!arena || arena.status !== "fighting") return;
-    const t = window.setTimeout(async () => {
-      const shout = shoutRef.current;
-      shoutRef.current = "";
-      await postArena({ op: "round", ...(shout ? { shout } : {}) });
-    }, 2800);
+    if (!arena || arena.status !== "fighting" || choices.length > 0 || busy) return;
+    const t = window.setTimeout(() => { void post({ op: "round" }, "auto"); }, 900);
     return () => window.clearTimeout(t);
-  }, [arena, postArena]);
+  }, [arena, arena?.status, arena?.rounds.length, choices.length, busy, post]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [arena?.rounds.length]);
 
-  const placeBet = (side: "left" | "right") => {
-    const n = Math.max(10, Math.min(wallet.amount, Math.round(Number(betAmt) || 0)));
-    if (n <= 0) { setErr("请输入有效的押注数额"); return; }
-    void postArena({ op: "bet", side, amount: n });
+  const latest = arena && arena.rounds.length ? arena.rounds[arena.rounds.length - 1] : null;
+  const fx = useMemo(() => {
+    const mv = latest?.moves?.[0];
+    const tier = (mv?.tier || "success") as keyof typeof TIER_STYLE;
+    const meta = TIER_STYLE[tier] || TIER_STYLE.success;
+    const dmg = Number(mv?.damage) || 0;
+    const attackSide: ArenaSide | null = mv?.side || null;
+    const isWeapon = mv?.moveType === "weapon";
+    const isAbility = mv?.moveType === "skill";
+    return {
+      tier, meta, dmg, attackSide,
+      isWeapon, isAbility,
+      hitLeft: attackSide === "right" && dmg > 0,
+      hitRight: attackSide === "left" && dmg > 0,
+      stumbleLeft: attackSide === "left" && tier === "critical_fail",
+      stumbleRight: attackSide === "right" && tier === "critical_fail",
+      heavy: Boolean(meta.heavy) || dmg >= 20,
+      key: `${arena?.rounds.length || 0}-${attackSide || "none"}`,
+    };
+  }, [latest, arena?.rounds.length]);
+
+  const placeBet = (side: ArenaSide) => {
+    if (!view || !arena || arena.status !== "ready" || arena.bet) return;
+    const amount = Math.round(Number(betAmt) || 0);
+    if (amount < 10) { setErr("最少押 10"); return; }
+    if (amount > view.wallet.amount) { setErr(`${view.wallet.currency}不足`); return; }
+    void post({ op: "bet", side, amount }, "bet");
+  };
+
+  const choose = (c: ArenaChoice) => {
+    if (busy) return;
+    void post({ op: "round", choice: c.id, ...(shoutRef.current ? { shout: shoutRef.current } : {}) }, "choice");
+    shoutRef.current = "";
+  };
+
+  const startFight = () => {
+    if (!arena || busy) return;
+    void post({ op: "round" }, "start");
+  };
+
+  const fastForward = () => {
+    if (!arena || busy || arena.status === "finished") return;
+    void post({ op: "auto", ...(shoutRef.current ? { shout: shoutRef.current } : {}) }, "fast");
+    shoutRef.current = "";
   };
 
   const sendChat = async (e: React.FormEvent) => {
@@ -133,117 +256,367 @@ export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose
       });
       const j = await r.json();
       if (r.ok && j?.ok) setMsgs((m) => [...m, { who: talkWho, text: String(j.reply || "") }]);
-    } catch { /* 保持场边流畅 */ }
+    } catch { /* 场边闲谈不挡战局 */ }
   };
 
-  const avatarOf = (name: string) =>
-    sagaId ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}` : "";
-  const hit = (name: string) => fighters.find((f) => f.name === name)?.avatarUrl || avatarOf(name);
-  const team = fighters.filter((f) => !f.isSelf);
-  const talkPool = ["铁疤", "陆九爷", "柳姨"].filter((v) => v !== me);
+  const talkPool = ["铁疤", "陆九爷", "柳姨"].filter((v) => v !== view?.me);
+  const cur = view?.wallet.currency || "灵石";
+  const sortingBoard = view?.leaderboard || [];
+  const playerSide = arena?.playerSide || "none";
+  const waitChoice = choices.length > 0 && arena?.status !== "finished";
+  const canEditPair = arena?.status === "ready" && !arena.bet && !waitChoice;
 
   return (
-    <div className="tm-drawer" style={{ position: "fixed", inset: 0, zIndex: 1860, backgroundColor: "#100c0b", display: "grid", gridTemplateRows: "46px 1fr", gridTemplateColumns: "1.35fr 1fr", gridTemplateAreas: '"top top" "ring chat"', color: "#EFE7D6", fontFamily: 'Georgia, "Songti SC", "Microsoft YaHei", serif' }}>
-      <header className="tm-top" style={{ gridArea: "top", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 18px", backgroundColor: "#e2cda8", backgroundImage: "linear-gradient(180deg,#efe0c2,#d4bd97)", color: "#2b1e14", borderBottom: "2px solid #2b211a", fontWeight: 700, fontSize: 14.5 }}>
-        <span>地下竞技场　钱囊 {wallet.amount} {wallet.currency}{buffs.length > 0 ? `　增益 ${buffs.map((b) => b.label).join("、")}` : ""}</span>
-        <button type="button" onClick={onClose} style={{ padding: "5px 14px", backgroundColor: "#3a271b", color: "#f6e4c4", border: "1px solid #7a5c3c", cursor: "pointer", fontSize: 13.5 }}>离开 ✕</button>
+    <div className="ar-shell" role="dialog" aria-modal="true" aria-label="地下竞技场">
+      <header className="ar-top">
+        <span>
+          地下竞技场
+          <small>
+            　钱囊 {view ? `${view.wallet.amount} ${cur}` : "—"}
+            {arena ? `　${arena.rules === "blood" ? "生死斗" : "切磋"}` : ""}
+            {view?.partyBuffs?.length ? `　增益 ${view.partyBuffs.map((b) => b.label).join("、")}` : ""}
+          </small>
+        </span>
+        <button type="button" className="ar-leave" onClick={onClose}>离开 ✕</button>
       </header>
 
-      <section style={{ gridArea: "ring", position: "relative", display: "flex", flexDirection: "column", gap: 10, padding: 14, borderRight: "1px solid #4d392c", overflow: "hidden", backgroundColor: "#110d0b" }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/game/ward/arena-night.jpg" alt="竞技场" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", opacity: 0.24, pointerEvents: "none" }} />
-        <div style={{ position: "relative", zIndex: 2, display: "flex", flexDirection: "column", gap: 10, flex: 1, minHeight: 0 }}>
-          {err && <div style={{ padding: "6px 10px", backgroundColor: "#4b1f1a", borderLeft: "3px solid #D96C5F", fontSize: 12 }}>{err}</div>}
-          {arena && (
-            <>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 10, alignItems: "center" }}>
-                <div style={{ display: "flex", gap: 9, alignItems: "center", padding: 9, backgroundColor: "#1b1412", border: "1.5px solid #D96C5F" }}>
-                  <Portrait url={hit(arena.leftName)} name={arena.leftName} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><b>{arena.leftName}</b><span style={{ color: "#E4B863" }}>{arena.leftOdds}倍</span></div>
-                    <div style={{ height: 7, backgroundColor: "#2e2420", marginTop: 5 }}><div style={{ height: "100%", width: `${Math.min(100, arena.leftHp)}%`, backgroundColor: "#D96C5F", transition: "width 0.35s" }} /></div>
-                    <small style={{ color: "#c9b59d" }}>{arena.leftHp}</small>
-                  </div>
-                </div>
-                <b style={{ color: "#E4B863", fontSize: 15 }}>对</b>
-                <div style={{ display: "flex", gap: 9, alignItems: "center", padding: 9, backgroundColor: "#14191c", border: "1.5px solid #6FB3D2" }}>
-                  <div style={{ flex: 1, minWidth: 0, textAlign: "right" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}><span style={{ color: "#E4B863" }}>{arena.rightOdds}倍</span><b>{arena.rightName}</b></div>
-                    <div style={{ height: 7, backgroundColor: "#232a2e", marginTop: 5 }}><div style={{ height: "100%", width: `${Math.min(100, arena.rightHp)}%`, marginLeft: "auto", backgroundColor: "#6FB3D2", transition: "width 0.35s" }} /></div>
-                    <small style={{ color: "#b6c7d0" }}>{arena.rightHp}</small>
-                  </div>
-                  <Portrait url={hit(arena.rightName)} name={arena.rightName} />
-                </div>
-              </div>
+      <div className="ar-grid">
+        {/* ── 左：擂台 ── */}
+        <section className="ar-ring">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="ar-backdrop" src="/game/ward/arena-night.jpg" alt="" aria-hidden="true" />
+          <div className="ar-ring-inner">
+            {err && <div className="ar-msg is-err" role="alert">{err}</div>}
+            {note && !err && <div className="ar-msg" role="status">{note}</div>}
 
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                {arena.status === "ready" && (
-                  <>
-                    <input value={betAmt} onChange={(e) => setBetAmt(e.target.value.replace(/[^\d]/g, ""))} aria-label="押注金额" style={{ width: 92, padding: "6px 10px", backgroundColor: "#0d0a08", border: "1px solid #8a6c48", color: "#f8efdf", fontSize: 14 }} />
-                    <button type="button" onClick={() => setBetAmt("50")} style={{ padding: "6px 10px", backgroundColor: "#241b15", border: "1px solid #7d6140", color: "#e8d5b8", fontSize: 13, cursor: "pointer" }}>50</button>
-                    <button type="button" onClick={() => setBetAmt("200")} style={{ padding: "6px 10px", backgroundColor: "#241b15", border: "1px solid #7d6140", color: "#e8d5b8", fontSize: 13, cursor: "pointer" }}>200</button>
-                    <button type="button" onClick={() => setBetAmt(String(wallet.amount))} style={{ padding: "6px 10px", backgroundColor: "#3b2c1a", border: "1px solid #c9a45f", color: "#ffe9b8", fontSize: 13, cursor: "pointer" }}>全押</button>
-                    <button type="button" disabled={!!arena.bet || wallet.amount < 10} onClick={() => placeBet("left")} style={{ padding: "7px 12px", backgroundColor: arena.bet?.side === "left" ? "#7a5b24" : "#3a2520", border: "1px solid #D96C5F", color: "#fff", cursor: "pointer", fontSize: 13.5 }}>押{arena.leftName}</button>
-                    <button type="button" disabled={!!arena.bet || wallet.amount < 10} onClick={() => placeBet("right")} style={{ padding: "7px 12px", backgroundColor: arena.bet?.side === "right" ? "#264e63" : "#1d272c", border: "1px solid #6FB3D2", color: "#fff", cursor: "pointer", fontSize: 13.5 }}>押{arena.rightName}</button>
-                    <button type="button" disabled={busy} onClick={() => { setBusy(true); void postArena({ op: "round" }).finally(() => setBusy(false)); }} style={{ padding: "7px 16px", backgroundColor: "#8f3527", border: "1px solid #E4B863", color: "#fff", cursor: "pointer", fontSize: 13.5, fontWeight: 700 }}>开战</button>
-                    {me && <button type="button" onClick={() => void postArena({ op: "setup", leftName: me, rightName: arena.rightName === me ? arena.leftName : arena.rightName })} style={{ padding: "7px 12px", backgroundColor: "#26382f", border: "1px solid #69b092", color: "#e5fff2", cursor: "pointer", fontSize: 13.5 }}>亲自上台</button>}
-                    <select aria-label="派人上台" value="" disabled={team.length === 0} onChange={(e) => { if (e.target.value) void postArena({ op: "setup", leftName: e.target.value, rightName: arena.rightName === e.target.value ? arena.leftName : arena.rightName }); }} style={{ backgroundColor: "#1d1714", color: "#e8d6bc", border: "1px solid #7d6140", padding: "6px 10px", fontSize: 13.5 }}>
-                      <option value="">{team.length ? "派队友或在押者…" : "暂无可派队友"}</option>
-                      {team.map((f) => <option key={f.name} value={f.name}>{f.name} · {f.tag}</option>)}
-                    </select>
-                  </>
-                )}
-                {arena.status === "fighting" && <span style={{ fontSize: 12, color: "#E4B863" }}>交锋正酣，场边可随时开口</span>}
-                {arena.status === "finished" && (
-                  <>
-                    <span style={{ fontSize: 12.5, color: "#E4B863", fontWeight: 700 }}>{arena.winner === "draw" ? "平手" : `${arena.winner === "left" ? arena.leftName : arena.rightName}胜`}</span>
-                    <button type="button" onClick={() => void postArena({ op: "reset" })} style={{ padding: "5px 12px", backgroundColor: "#8f3527", border: "1px solid #E4B863", color: "#fff", cursor: "pointer", fontSize: 12 }}>下一场</button>
-                  </>
-                )}
-              </div>
-
-              <div ref={logRef} style={{ flex: 1, overflowY: "auto", backgroundColor: "#14100e", border: "1px solid #594334", padding: 12, display: "flex", flexDirection: "column", gap: 8, fontSize: 14, lineHeight: 1.6 }}>
-                {arena.rounds.length === 0 ? (
-                  <div style={{ color: "#b6a187" }}>候场中。落注或换人后开战，战况自会一合合推进并记入战录。</div>
-                ) : (
-                  arena.rounds.map((rd) => {
-                    const mv = rd.moves[0];
-                    const ts = TIER_STYLE[mv?.tier || "success"] || TIER_STYLE.success;
-                    return (
-                      <div key={rd.index} style={{ padding: "7px 9px", backgroundColor: ts.bg, borderLeft: `3px solid ${ts.color}` }}>
-                        <span style={{ display: "inline-block", padding: "0 6px", marginRight: 6, fontSize: 10.5, fontWeight: 700, backgroundColor: ts.color, color: "#14100e", borderRadius: 2 }}>{ts.label}</span>
-                        <span style={{ color: "#d5c1a4", marginRight: 6 }}>第{rd.index}合</span>
-                        {rd.narration}
-                        {mv?.damage ? <span style={{ color: "#E4B863", marginLeft: 6 }}>-{mv.damage}</span> : null}
+            {arena && leftProfile && rightProfile && (
+              <>
+                <div className={`ar-stage${arena.rules === "blood" ? " is-blood" : ""}${fx.heavy && latest ? " is-heavy" : ""}`}>
+                  {/* 左方 */}
+                  <div className="ar-fighter left">
+                    <div
+                      key={`L-${fx.key}`}
+                      className={`ar-fighter-motion${latest && fx.attackSide === "left" ? " is-attack" : ""}${latest && fx.hitLeft ? " is-hit" : ""}${latest && fx.stumbleLeft ? " is-stumble" : ""}`}
+                    >
+                      <Portrait url={leftProfile.avatarUrl} name={leftProfile.name} />
+                    </div>
+                    <div className="ar-name">{leftProfile.name}</div>
+                    <div className="ar-sub">
+                      {[leftProfile.title || leftProfile.role, leftProfile.realm].filter(Boolean).join(" · ") || "台上无名客"}
+                    </div>
+                    <div className="ar-hp-row">
+                      <div className="ar-hp-track">
+                        <div
+                          className={`ar-hp-fill${arena.leftHp / Math.max(1, arena.leftMaxHp) <= 0.25 ? " is-low" : ""}`}
+                          style={{ width: `${Math.max(0, Math.min(100, (arena.leftHp / Math.max(1, arena.leftMaxHp)) * 100))}%` }}
+                        />
                       </div>
-                    );
-                  })
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      </section>
+                      <span className="ar-hp-num">{arena.leftHp}/{arena.leftMaxHp}</span>
+                    </div>
+                    <div className="ar-chips">
+                      {leftProfile.weapon && <span className="ar-chip">兵刃 · {leftProfile.weapon}</span>}
+                      {leftProfile.abilities.slice(0, 2).map((a) => <span key={a} className="ar-chip is-ability">本事 · {a}</span>)}
+                      {leftProfile.equipment.slice(0, 2).map((e) => <span key={e} className="ar-chip is-gear">装备 · {e}</span>)}
+                    </div>
+                    {latest?.moves?.[0]?.side === "left" && <div className="ar-move-pill">{latest.moves[0].move}</div>}
+                  </div>
 
-      <aside style={{ gridArea: "chat", display: "flex", flexDirection: "column", gap: 10, padding: 16, backgroundColor: "#17120f", minHeight: 0 }}>
-        <div style={{ fontSize: 14, color: "#E4B863", fontWeight: 700 }}>铁栅边交谈</div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {talkPool.map((n) => (
-            <button key={n} type="button" onClick={() => setTalkWho(n)} style={{ padding: "6px 12px", fontSize: 13.5, cursor: "pointer", backgroundColor: talkWho === n ? "#6e2b20" : "#261d17", border: talkWho === n ? "1px solid #f3c486" : "1px solid #7d6140", color: "#f5e2c4" }}>{n}</button>
-          ))}
-        </div>
-        <div style={{ flex: 1, overflowY: "auto", backgroundColor: "#110d0b", border: "1px solid #523e30", padding: 12, display: "flex", flexDirection: "column", gap: 8, fontSize: 14, lineHeight: 1.6 }}>
-          {msgs.map((m, i) => (
-            <div key={i} style={{ padding: "6px 10px", backgroundColor: m.who === "你" ? "#261c17" : "#1a1512", borderLeft: `2px solid ${m.who === "你" ? "#E4B863" : "#6FB3D2"}` }}>
-              <b style={{ color: m.who === "你" ? "#f5cf93" : "#9bd1eb" }}>{m.who}：</b>{m.text}
+                  {/* 中央 */}
+                  <div className="ar-center">
+                    <div className="ar-vs">VS</div>
+                    {latest && (
+                      <div className="ar-round-tag" style={{ color: fx.meta.color, borderColor: `${fx.meta.color}66` }}>
+                        第 {latest.index} 合 · {fx.meta.label}
+                      </div>
+                    )}
+                    {latest && (
+                      <div key={`fx-${arena.rounds.length}`} className={`ar-impact${fx.heavy ? " heavy" : ""}`}>
+                        <div className="ar-ring-fx" />
+                        {latest.moves[0]?.moveType === "weapon" && (fx.hitLeft || fx.hitRight) && (
+                          <div className={`ar-slash ${fx.attackSide === "left" ? "from-left" : "from-right"} is-weapon`} />
+                        )}
+                        {latest.moves[0]?.moveType === "skill" && (fx.hitLeft || fx.hitRight) && (
+                          <div className={`ar-slash ${fx.attackSide === "left" ? "from-left" : "from-right"} is-ability`} />
+                        )}
+                        {(latest.moves[0]?.moveType === "other" || !latest.moves[0]?.moveType) && (fx.hitLeft || fx.hitRight) && (
+                          <div className={`ar-slash ${fx.attackSide === "left" ? "from-left" : "from-right"}`} />
+                        )}
+                        <Sparks heavy={fx.heavy} tier={fx.tier} />
+                        <div className="ar-tier" style={{ color: fx.meta.color }}>{fx.meta.label}</div>
+                        {fx.hitLeft && <div className="ar-dmg on-left">-{fx.dmg}</div>}
+                        {fx.hitRight && <div className="ar-dmg on-right">-{fx.dmg}</div>}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 右方 */}
+                  <div className="ar-fighter right">
+                    <div
+                      key={`R-${fx.key}`}
+                      className={`ar-fighter-motion${latest && fx.attackSide === "right" ? " is-attack" : ""}${latest && fx.hitRight ? " is-hit" : ""}${latest && fx.stumbleRight ? " is-stumble" : ""}`}
+                    >
+                      <Portrait url={rightProfile.avatarUrl} name={rightProfile.name} />
+                    </div>
+                    <div className="ar-name">{rightProfile.name}</div>
+                    <div className="ar-sub">
+                      {[rightProfile.title || rightProfile.role, rightProfile.realm].filter(Boolean).join(" · ") || "台上无名客"}
+                    </div>
+                    <div className="ar-hp-row">
+                      <span className="ar-hp-num" style={{ textAlign: "left" }}>{arena.rightHp}/{arena.rightMaxHp}</span>
+                      <div className="ar-hp-track">
+                        <div
+                          className={`ar-hp-fill${arena.rightHp / Math.max(1, arena.rightMaxHp) <= 0.25 ? " is-low" : ""}`}
+                          style={{ width: `${Math.max(0, Math.min(100, (arena.rightHp / Math.max(1, arena.rightMaxHp)) * 100))}%`, marginLeft: "auto" }}
+                        />
+                      </div>
+                    </div>
+                    <div className="ar-chips">
+                      {rightProfile.weapon && <span className="ar-chip">兵刃 · {rightProfile.weapon}</span>}
+                      {rightProfile.abilities.slice(0, 2).map((a) => <span key={a} className="ar-chip is-ability">本事 · {a}</span>)}
+                      {rightProfile.equipment.slice(0, 2).map((e) => <span key={e} className="ar-chip is-gear">装备 · {e}</span>)}
+                    </div>
+                    {latest?.moves?.[0]?.side === "right" && <div className="ar-move-pill">{latest.moves[0].move}</div>}
+                  </div>
+                </div>
+
+                {/* 操作区 */}
+                <div className="ar-controls">
+                  {arena.status === "ready" && (
+                    <div className="ar-panel">
+                      <div className="ar-row">
+                        <span className="ar-label">我方上台</span>
+                        <select className="ar-select" aria-label="选择我方选手" value={selLeft} disabled={!canEditPair} onChange={(e) => setSelLeft(e.target.value)}>
+                          {(view?.fighters || []).map((f) => <option key={f.name} value={f.name}>{f.name} · {f.tag}</option>)}
+                        </select>
+                        <span className="ar-label">对手</span>
+                        <select className="ar-select" aria-label="选择对手" value={selRight} disabled={!canEditPair} onChange={(e) => setSelRight(e.target.value)}>
+                          {(view?.opponents || []).map((o) => (
+                            <option key={o.name} value={o.name}>{o.name}{o.title ? ` · ${o.title}` : ""}（战力 {o.power}）</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className={`ar-btn${selRules === "spar" ? " is-on" : ""}`}
+                          disabled={!canEditPair}
+                          onClick={() => setSelRules("spar")}
+                        >切磋</button>
+                        <button
+                          type="button"
+                          className={`ar-btn is-danger${selRules === "blood" ? " is-on" : ""}`}
+                          disabled={!canEditPair}
+                          title="生死斗：败者伏尸台上；若你方落败，你本人也会死"
+                          onClick={() => setSelRules("blood")}
+                        >生死斗</button>
+                        <button
+                          type="button"
+                          className="ar-btn"
+                          disabled={!!busy || !canEditPair || selLeft === selRight}
+                          onClick={() => void post({ op: "setup", leftName: selLeft, rightName: selRight, rules: selRules }, "setup")}
+                        >
+                          {busy === "setup" ? "安排中…" : "安排上台"}
+                        </button>
+                      </div>
+                      <div className="ar-row">
+                        <span className="ar-label">押注</span>
+                        <input
+                          className="ar-input"
+                          aria-label="押注金额"
+                          value={betAmt}
+                          disabled={!!arena.bet || !!busy}
+                          onChange={(e) => setBetAmt(e.target.value.replace(/[^\d]/g, ""))}
+                        />
+                        <button type="button" className="ar-btn" disabled={!!arena.bet} onClick={() => setBetAmt("50")}>50</button>
+                        <button type="button" className="ar-btn" disabled={!!arena.bet} onClick={() => setBetAmt("200")}>200</button>
+                        <button type="button" className="ar-btn" disabled={!!arena.bet} onClick={() => setBetAmt(String(view?.wallet.amount || 0))}>全押</button>
+                        <button
+                          type="button"
+                          className={`ar-btn${arena.bet?.side === "left" ? " is-on" : ""}`}
+                          disabled={!!busy || !!arena.bet || (view?.wallet.amount || 0) < 10}
+                          onClick={() => placeBet("left")}
+                        >押{arena.leftName}（{arena.leftOdds}倍）</button>
+                        <button
+                          type="button"
+                          className={`ar-btn${arena.bet?.side === "right" ? " is-on" : ""}`}
+                          disabled={!!busy || !!arena.bet || (view?.wallet.amount || 0) < 10}
+                          onClick={() => placeBet("right")}
+                        >押{arena.rightName}（{arena.rightOdds}倍）</button>
+                        {arena.bet && (
+                          <span className="ar-betbox">
+                            已押 {arena.bet.side === "left" ? arena.leftName : arena.rightName} · {arena.bet.amount} {cur}
+                            （赔率 {arena.bet.side === "left" ? arena.leftOdds : arena.rightOdds} 倍）
+                          </span>
+                        )}
+                        <button type="button" className="ar-btn-primary" disabled={!!busy} onClick={startFight}>
+                          {busy === "start" ? "开锣…" : "开战"}
+                        </button>
+                      </div>
+                      {arena.rules === "blood" && (
+                        <div className="ar-msg is-dead" style={{ fontWeight: 600 }}>
+                          生死斗：败者伏尸台上。我方落败时你本人也会被杀；押注照常结算。
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {waitChoice && arena.status !== "finished" && (
+                    <div className="ar-choice-bar">
+                      <div className="ar-choice-title">
+                        {arena.status === "ready" ? "第一合" : `第 ${arena.rounds.length + 1} 合`} · {playerSide === "left" ? arena.leftName : arena.rightName} 出手，选一招：
+                      </div>
+                      <div className="ar-choices">
+                        {choices.map((c) => (
+                          <button key={c.id} type="button" className="ar-choice" disabled={!!busy} onClick={() => choose(c)}>
+                            <b>{c.label}</b>
+                            <small>{c.desc}</small>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {arena.status === "fighting" && !waitChoice && (
+                    <div className="ar-panel">
+                      <div className="ar-row">
+                        <span className="ar-label">
+                          {playerSide === "none" ? "观战中，双方自行拆招…" : `第 ${arena.rounds.length + 1} 合，对方出手…`}
+                        </span>
+                        <button type="button" className="ar-btn" disabled={!!busy} onClick={fastForward}>
+                          {busy === "fast" ? "推演中…" : "速战到底"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {arena.status === "finished" && (
+                    <div className="ar-panel">
+                      <div className="ar-row">
+                        <span className="ar-choice-title" style={{ fontSize: 14 }}>
+                          {arena.winner === "draw" ? "平手收场" : `${arena.winner === "left" ? arena.leftName : arena.rightName} 胜出`}
+                        </span>
+                        {settlement && (
+                          <>
+                            <span className="ar-betbox">押注：{settlement.betWon === true ? `命中，返 ${settlement.payout}` : settlement.betWon === false ? "落空" : "未押"}</span>
+                            {settlement.purse > 0 && <span className="ar-betbox">赏金 +{settlement.purse} {cur}</span>}
+                            {settlement.payout > 0 && <span className="ar-betbox">彩头 +{settlement.payout} {cur}</span>}
+                          </>
+                        )}
+                        <button type="button" className="ar-btn-primary" disabled={!!busy} onClick={() => void post({ op: "reset" }, "reset")}>
+                          {busy === "reset" ? "摆下一场…" : "下一场"}
+                        </button>
+                      </div>
+                      {settlement?.playerDead && (
+                        <div className="ar-msg is-dead">你在生死斗中不敌{arena.winner === "left" ? arena.leftName : arena.rightName}，气绝台上——存档已记下你的死讯。</div>
+                      )}
+                      {!!settlement?.deadNames?.length && !settlement.playerDead && (
+                        <div className="ar-msg is-dead">{settlement.deadNames.join("、")} 伏尸台上，死讯会被人记住。</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 战录 */}
+                <div ref={logRef} className="ar-log">
+                  {arena.rounds.length === 0 ? (
+                    <div className="ar-log-empty">
+                      {arena.status === "ready"
+                        ? "候场中。选好双方、定好切磋或生死斗，押注后开战；轮到你出手时可自选招式。"
+                        : "候场中。"}
+                    </div>
+                  ) : (
+                    arena.rounds.map((rd: BattleRound) => {
+                      const mv = rd.moves[0];
+                      const ts = TIER_STYLE[mv?.tier || "success"] || TIER_STYLE.success;
+                      return (
+                        <div key={rd.index} className="ar-log-item" style={{ borderLeftColor: ts.color }}>
+                          <div className="ar-log-head">
+                            <span className="ar-tag" style={{ backgroundColor: ts.color }}>{ts.label}</span>
+                            <span className="ar-log-round">第 {rd.index} 合</span>
+                            {mv && <span className="ar-log-move">{mv.actor} · {mv.move}{mv.damage ? ` · 伤 ${mv.damage}` : ""}</span>}
+                            {mv?.effect && <span className="ar-log-effect">{mv.effect}</span>}
+                          </div>
+                          <div>{rd.narration}</div>
+                          {!!rd.events?.length && (
+                            <div style={{ fontSize: 11.5, color: "#b7a58a", marginTop: 3 }}>{rd.events.map((e, i) => <span key={i}>· {e}　</span>)}</div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* ── 右：榜单 + 场边 ── */}
+        <aside className="ar-side">
+          <div className="ar-board">
+            <div className="ar-board-h">
+              <span>擂台榜</span>
+              <small>积分 · 胜/负 · 杀</small>
             </div>
-          ))}
-        </div>
-        <form onSubmit={(e) => void sendChat(e)} style={{ display: "flex", gap: 8 }}>
-          <input value={talkInput} onChange={(e) => setTalkInput(e.target.value)} maxLength={160} placeholder={`与${talkWho}交谈或朝台上喊话…`} style={{ flex: 1, padding: "9px 12px", backgroundColor: "#0d0a08", border: "1px solid #6e5539", color: "#f8efdf", fontSize: 14 }} />
-          <button type="submit" disabled={!talkInput.trim()} style={{ padding: "9px 16px", backgroundColor: "#8f3527", border: "1px solid #d67663", color: "#fff", cursor: "pointer", fontSize: 13.5 }}>发送</button>
-        </form>
-      </aside>
+            {sortingBoard.length === 0 ? (
+              <div className="ar-log-empty" style={{ padding: 10 }}>榜上还空着，打一场就有人挂名。</div>
+            ) : (
+              sortingBoard.slice(0, 12).map((e) => (
+                <div
+                  key={e.name}
+                  className={`ar-board-row${e.isSelf ? " is-self" : ""}${arena && (e.name === arena.leftName || e.name === arena.rightName) ? " is-fighting" : ""}`}
+                >
+                  <span className={`ar-rank${e.rank === 1 ? " top1" : ""}`}>{e.rank}</span>
+                  <span className="ar-board-name">
+                    {e.name}
+                    <small>{e.rankTitle}</small>
+                  </span>
+                  <span className="ar-board-pts">
+                    {e.points}
+                    <small className={e.lastDelta != null && e.lastDelta < 0 ? "is-down" : ""}>
+                      {e.wins}胜{e.losses}负{e.kills ? ` · 杀${e.kills}` : ""}{e.streak > 1 ? ` · 连${e.streak}` : ""}
+                    </small>
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div style={{ fontSize: 13.5, color: "#E4B863", fontWeight: 700 }}>铁栅边交谈</div>
+          <div className="ar-row">
+            {talkPool.map((n) => (
+              <button key={n} type="button" className={`ar-btn${talkWho === n ? " is-on" : ""}`} onClick={() => setTalkWho(n)}>{n}</button>
+            ))}
+          </div>
+          <div className="ar-chat">
+            {msgs.map((m, i) => (
+              <div key={i} className={`ar-chat-item${m.who === "你" ? " is-me" : ""}`}>
+                <b style={{ color: m.who === "你" ? "#f5cf93" : "#9bd1eb" }}>{m.who}：</b>{m.text}
+              </div>
+            ))}
+          </div>
+          <form onSubmit={(e) => void sendChat(e)} className="ar-row" style={{ flexWrap: "nowrap" }}>
+            <input
+              className="ar-input"
+              style={{ flex: 1, width: "auto" }}
+              value={talkInput}
+              onChange={(e) => setTalkInput(e.target.value)}
+              maxLength={160}
+              placeholder={`与${talkWho}交谈或朝台上喊话…`}
+            />
+            <button type="submit" className="ar-btn-primary" disabled={!talkInput.trim()} style={{ padding: "6px 14px" }}>发送</button>
+          </form>
+          <ScenePlayBar
+            sessionId={sessionId}
+            sceneLabel="地下竞技场"
+            tone="dark"
+            backdropImage="/game/ward/arena-night.jpg"
+            quickPrompts={["扫视场边押客与暗桩", "压低声音打听擂主底细", "制造骚动寻找可乘之机"]}
+            placeholder="承接上文推演擂台内外…"
+            onTurnDone={() => {
+              void load();
+              notifyLedgerChanged("arena");
+            }}
+          />
+        </aside>
+      </div>
     </div>
   );
 }

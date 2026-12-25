@@ -76,22 +76,27 @@ describe("自动分线（零模型）", () => {
   });
 });
 
-describe("暗线（他自己那条路）", () => {
-  it("第一次写他的章 → 建一条 hidden/npc 线，事件挂上", () => {
+describe("暗线（核心角色幕后推进）", () => {
+  it("默认不自动新建暗线；显式 allowCreate 且核心角色时才建，且不含敷衍尾缀", () => {
     const lines = ensureAutoMain([], 1).storylines;
-    const r = noteNpcChapter(lines, { name: "陆沉舟", title: "夜访北门", text: "他一个人上了城楼。", round: 3 }, 3);
+    const blocked = noteNpcChapter(lines, { name: "陆沉舟", title: "夜访北门", text: "他一个人上了城楼。", round: 3, isCore: true }, 3);
+    expect(blocked.added).toBe(false);
+    expect(blocked.storylines.find((s) => s.id === "sl_npc_陆沉舟")).toBeUndefined();
+
+    const r = noteNpcChapter(lines, { name: "陆沉舟", title: "夜访北门", text: "他一个人上了城楼。", round: 3, isCore: true, allowCreate: true }, 3);
     expect(r.added).toBe(true);
     const line = r.storylines.find((s) => s.id === "sl_npc_陆沉舟")!;
     expect(line.visibility).toBe("hidden");
     expect(line.origin).toBe("npc");
+    expect(line.title).not.toMatch(/那条路|暗涌/);
     expect(line.parentId).toBe(AUTO_MAIN_ID);
     expect(line.events).toHaveLength(1);
   });
 
   it("同一轮重复写回不叠事件（后台写会重入）", () => {
     const lines = ensureAutoMain([], 1).storylines;
-    const once = noteNpcChapter(lines, { name: "陆沉舟", title: "夜访北门", text: "他一个人上了城楼。", round: 3 }, 3);
-    const twice = noteNpcChapter(once.storylines, { name: "陆沉舟", title: "夜访北门", text: "他又写了一遍。", round: 3 }, 3);
+    const once = noteNpcChapter(lines, { name: "陆沉舟", title: "夜访北门", text: "他一个人上了城楼。", round: 3, isCore: true, allowCreate: true }, 3);
+    const twice = noteNpcChapter(once.storylines, { name: "陆沉舟", title: "夜访北门", text: "他又写了一遍。", round: 3, isCore: true, allowCreate: true }, 3);
     expect(twice.added).toBe(false);
     expect(twice.storylines.find((s) => s.id === "sl_npc_陆沉舟")!.events).toHaveLength(1);
   });

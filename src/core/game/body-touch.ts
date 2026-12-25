@@ -84,13 +84,13 @@ export interface BodyInteractionResult {
 const PART_LABEL: Record<BodyGender, Record<BodyPartId, string>> = {
   male: {
     head: "头", neck: "脖子", chest: "胸膛", abdomen: "腹部", waist: "腰",
-    buttocks: "屁股", genital: "阳物",
+    buttocks: "玉臀", genital: "玉茎",
     leftArm: "左臂", rightArm: "右臂", leftHand: "左手", rightHand: "右手",
     leftLeg: "左腿", rightLeg: "右腿", leftFoot: "左脚", rightFoot: "右脚",
   },
   female: {
     head: "头", neck: "脖子", chest: "胸口", abdomen: "腹部", waist: "腰",
-    buttocks: "屁股", genital: "小穴",
+    buttocks: "玉臀", genital: "玉门",
     leftArm: "左臂", rightArm: "右臂", leftHand: "左手", rightHand: "右手",
     leftLeg: "左腿", rightLeg: "右腿", leftFoot: "左脚", rightFoot: "右脚",
   },
@@ -103,8 +103,8 @@ const PART_ORDER: BodyPartId[] = [
 ];
 
 const PART_ALIASES: Partial<Record<BodyPartId, string[]>> = {
-  buttocks: ["屁股", "臀部", "后臀", "腚"],
-  genital: ["私处", "下体"],
+  buttocks: ["屁股", "玉臀", "臀部", "后臀", "腚"],
+  genital: ["私处", "下体", "玉门", "玉茎", "后庭", "小穴", "阳物"],
 };
 
 /** 新建一套身体模型：男女各一套默认；老档缺省时用 female 的"中性"称谓也行——这里强制传 gender */

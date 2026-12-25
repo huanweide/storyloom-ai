@@ -17,6 +17,8 @@
 import { EXTRA_TRAINING_BUTTONS, applyExtraTrainingButton } from "./training-fixed-extra";
 import { applyPhysiology } from "./training-physiology";
 import { adaptTrainingText, resolveActorGender, resolveTargetGender, trainingButtonLock, trainingPronoun } from "./training-gender";
+import { normalizeInterrogationState, type InterrogationState } from "./dungeon-interrogation";
+import { normalizePacing, planPacing, type PacingState } from "./training-pacing";
 import {
   applyEroticMeters, defaultEdgeChallenge, normalizeEdgeChallenge, normalizeSootheLog, FORCE_WAKE_HEALTH_COST,
 } from "./training-erotic";
@@ -186,6 +188,10 @@ export interface TrainingState {
   refractoryRounds: number;
   /** v3.96：当前体感痛感 0–100（拉珠多节塞入/拔出等累加；随开发度与堕落值升高而减痛） */
   pain?: number;
+  /** v3.103：审讯情报层（LLM 问话得到的口供；真假与收益在查证时由 LLM 裁定并真实过账） */
+  interrogation?: InterrogationState;
+  /** v3.103：节奏层（上一招 / 同轮连用次数；只在路由显式启用 paceMode 时更新） */
+  pacing?: PacingState;
 }
 
 export function clamp100(n: unknown, fb = 0): number {
@@ -286,6 +292,8 @@ export function normalizeTrainingState(raw: unknown, seedAxes?: { fear?: number;
     edge: normalizeEdgeChallenge(o.edge),
     sootheLog: normalizeSootheLog(o.sootheLog),
     ...(o.pain != null ? { pain: clamp100(o.pain, 0) } : {}),
+    interrogation: normalizeInterrogationState(o.interrogation),
+    pacing: normalizePacing(o.pacing),
   };
 }
 
@@ -308,7 +316,7 @@ export interface TrainingButtonDef {
   punishLevel?: number;
   ignoreThreshold?: boolean;
   /** 3D 反应动画信号 */
-  pulse?: "none" | "climax" | "hit" | "shiver";
+  pulse?: "none" | "climax" | "hit" | "shiver" | "spank" | "whip";
 }
 
 export const TRAINING_BUTTONS: ReadonlyArray<TrainingButtonDef> = Object.freeze([
@@ -344,8 +352,8 @@ export const TRAINING_BUTTONS: ReadonlyArray<TrainingButtonDef> = Object.freeze(
 
   // 惩罚菜单（严格对照敏感阈值）
   { id: "scold", tab: "punish", label: "严厉训斥", hint: "强度 15；低于敏感阈值无效反降 Fear！", punishLevel: 15 },
-  { id: "flog", tab: "punish", label: "鞭刑", danger: true, hint: "等级 5/阈值 0 必有效；重复效果稳，留鞭痕", punishLevel: 50, ignoreThreshold: true, pulse: "hit" },
-  { id: "heavy_flog", tab: "punish", label: "重鞭（需皮鞭）", danger: true, requireItem: "皮鞭", hint: "需在黑市购入「皮鞭」；高效率压 Pride", punishLevel: 65, ignoreThreshold: true, pulse: "hit" },
+  { id: "flog", tab: "punish", label: "鞭刑", danger: true, hint: "等级 5/阈值 0 必有效；重复效果稳，留鞭痕", punishLevel: 50, ignoreThreshold: true, pulse: "whip" },
+  { id: "heavy_flog", tab: "punish", label: "重鞭（需皮鞭）", danger: true, requireItem: "皮鞭", hint: "需在黑市购入「皮鞭」；高效率压 Pride", punishLevel: 65, ignoreThreshold: true, pulse: "whip" },
   { id: "naked_walk", tab: "punish", label: "裸体游街", danger: true, hint: "Pride↓↓ 露出↑；公开目击写入世界传播！", punishLevel: 45, ignoreThreshold: true, pulse: "shiver" },
   { id: "forced_witness", tab: "punish", label: "强制观看处刑", danger: true, hint: "立即 +2 级驯服（+24 Taming），畏惧大涨", punishLevel: 70, ignoreThreshold: true, pulse: "shiver" },
 
@@ -374,7 +382,7 @@ export interface TrainingOutcome {
   deltas: string[];
   /** 是否触发高潮外显动画（若禁高潮规则生效则同时触发违约） */
   climax: boolean;
-  pulse: "none" | "climax" | "hit" | "shiver";
+  pulse: "none" | "climax" | "hit" | "shiver" | "spank" | "whip";
   /** 公开目击事件（写入 npcEvents + 传播） */
   publicEvent?: string;
   /** 留痕名称（同步写 attire.marks） */
@@ -425,6 +433,8 @@ export function applyTrainingButton(input: {
   /** v3.96：拉珠当前在体内节数（0..5）与目标堕落值（0..100） */
   currentBeadDepth?: number;
   corruption?: number;
+  /** v3.103：节奏层开关（地牢路由固定传 true；旧单测不传 → 数值行为与旧版完全一致） */
+  paceMode?: boolean;
 }): TrainingOutcome {
   const { buttonId, actor, target, round } = input;
   const def = TRAINING_BUTTONS.find((b) => b.id === buttonId);
@@ -502,7 +512,7 @@ export function applyTrainingButton(input: {
 
   let fixedReply = "";
   let climax = false;
-  let pulse: "none" | "climax" | "hit" | "shiver" = def.pulse || "none";
+  let pulse: "none" | "climax" | "hit" | "shiver" | "spank" | "whip" = def.pulse || "none";
   let publicEvent: string | undefined;
   let markLabel: string | undefined;
   let ruleBreach: string | undefined;
@@ -753,6 +763,10 @@ export function applyTrainingButton(input: {
     }
   }
 
+  // v3.103 节奏层：只在 paceMode 下生效——不再「必高潮」、性别系数、同轮同招习惯化递减、换招新鲜感
+  const pace = input.paceMode ? planPacing({ pacing: s.pacing, buttonId, targetGender, round }) : null;
+  if (pace && pace.note) s.pacing = pace.next;
+
   // v3.93：双方高潮/射精值、体力、寸止挑战与抚慰/休息结算
   const meters = applyEroticMeters({
     targetState: s,
@@ -760,9 +774,11 @@ export function applyTrainingButton(input: {
     actor, target, round, nowIso: input.nowIso,
     buttonId, isSelf, actorGender, targetGender,
     baseTargetClimax: climax,
+    ...(pace && pace.note ? { gainScale: pace.gainScale, suppressBaseClimax: pace.suppressBaseClimax } : {}),
   });
   s = meters.targetState;
-  climax = meters.targetClimax || climax;
+  // 节奏层压住了「必高潮」时，climax 只看高潮值是否真的冲到 100
+  climax = meters.targetClimax || (climax && !pace?.suppressBaseClimax);
   if (meters.extraReply) fixedReply = fixedReply ? `${fixedReply} ${meters.extraReply}` : meters.extraReply;
 
   // 情境性违约：高潮瞬间触发「禁止高潮」规则
@@ -788,7 +804,7 @@ export function applyTrainingButton(input: {
   finalReply = adaptTrainingText(finalReply, { target, targetGender, isSelf });
   const localizedRuleBreach = ruleBreach ? adaptTrainingText(ruleBreach, { target, targetGender, isSelf }) : undefined;
   const localizedPublicEvent = publicEvent ? adaptTrainingText(publicEvent, { target, targetGender, isSelf }) : undefined;
-  const finalDeltas = [...deltas, ...meters.targetDeltas, ...meters.actorDeltas];
+  const finalDeltas = [...deltas, ...(pace?.note ? [pace.note] : []), ...meters.targetDeltas, ...meters.actorDeltas];
   if (phys.creampie) finalDeltas.push("被内射（是否受孕要过些轮次才知）");
 
   const capsuleLine = `${actor}在暗牢${isSelf ? "对自己" : `对${target}`}执行了「${def.label}」${deltas.length ? `（${deltas.slice(0, 4).join("、")}）` : ""}。`.slice(0, 80);

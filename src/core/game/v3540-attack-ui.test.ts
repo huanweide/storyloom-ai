@@ -160,11 +160,14 @@ describe("v3.54.0 · 攻击路由与界面接线", () => {
     // v3.82：路由升级为 stateWriter 字段级合并 + 共享前提 + turnId=null 世界事件（旧断言同步到新架构）
     for (const k of ["canExecuteWorldAction", "attackGate", "applyAttack", "stateWriter.updateSheets", "attire: applied.attire", "stateWriter.updateSession", "appendEvent", "attackEventKind", 'weight: "notable"', "turnId: null", "buildAttackPrompt", "parseAttackReaction", "stockAttackReaction", 'status: pre.code === "ABSENT" ? 409 : 403', "code: pre.code", "attireContextLine(target, applied.attire)"]) expect(route).toContain(k);
   });
-  it("AttirePanel：宽版面板、衣柜房间与分类、攻击模式与自定义手法、双假人分工", () => {
+  it("AttirePanel：宽版面板、衣柜房间与分类；攻击已统一合并进 InteractionHub「恶意」联动人偶", () => {
     const src = read("src/components/game/saga/AttirePanel.tsx");
-    for (const k of ['di-panel at-panel at-wide', 'data-mode="wardrobe"', 'data-mode="attack"', 'data-room="wardrobe"', "data-room-tab={t}", "at-room-grid", "wearFromCloset(it)", "data-part={p.id}", "data-method={m.id}", "addCustomMethod", "runAttack", "/api/game/world/attack", "storyloom_attack_methods", "at-wound-tag", "BODY_PARTS.map", "normalizeCustomMethods"]) expect(src).toContain(k);
+    for (const k of ['di-panel at-panel at-wide', 'data-mode="wardrobe"', 'data-room="wardrobe"', "data-room-tab={t}", "at-room-grid", "wearFromCloset(it)", "at-wound-tag"]) expect(src).toContain(k);
+    expect(src).not.toContain('data-mode="attack"');
     expect(src).not.toContain("at-pose-quick");
     expect(src).toContain("衣装示意");
+    const hub = read("src/components/game/saga/InteractionHub.tsx");
+    for (const k of ['data-testid="hub-attack-btn"', 'data-testid="malice-attack-panel"', "/api/game/world/attack", "storyloom_attack_methods", "BODY_PARTS.map", "normalizeCustomMethods"]) expect(hub).toContain(k);
   });
   it("样式：宽版、衣柜房间、攻击面板、伤标签", () => {
     const css = read("src/app/globals.css");

@@ -48,6 +48,7 @@ import { generateGarmentImageFile, listGarmentImages } from "@/core/game/garment
 import { hydrateNpcProfile, isHighRealmNpc } from "@/core/game/npc-profile-seed";
 import {
   ATTIRE_INSERTABLE_MAX,
+  ATTIRE_MARK_MAX,
   ATTIRE_STATE_LABEL,
   ATTIRE_SLOT_IDS,
   ATTIRE_SLOTS,
@@ -540,6 +541,23 @@ export async function POST(req: Request) {
     return { attempt, note: `${target}只肯让你理到外衣这一档——${slotLabel(slot)}还碰不得（${will.reason}）。` };
   };
 
+  // ── v3.105.0：手动落手落痕（掌印/鞭痕）——只往 attire.marks 追加痕记，不触发回应推演 ──
+  if (action === "mark") {
+    const raw = Array.isArray(body?.marks) ? (body.marks as unknown[]) : [];
+    const labels = raw.map((m) => String(m || "").trim().slice(0, 12)).filter(Boolean).slice(0, 12);
+    if (!labels.length) return NextResponse.json({ ok: false, error: "缺少痕记" }, { status: 400 });
+    const markAt = Date.now();
+    const nextMarks = [...(attire.marks || []), ...labels.map((label) => ({ label, at: markAt }))].slice(-ATTIRE_MARK_MAX);
+    next = { ...attire, marks: nextMarks };
+    await stateWriter.updateSheets(session.saga!.id, (ctx) => ({
+      sheets: {
+        ...ctx.sheets,
+        [target]: { ...(ctx.sheets[target] as AnyRec), attire: next, updatedAt: new Date().toISOString() },
+      },
+    }));
+    return NextResponse.json({ ok: true, marks: nextMarks });
+  }
+
   switch (action) {
     case "settle": {
       // v3.47.0：把这一批改动（脱光再结算 / 只脱内裤就结算）交给 LLM 做一次综合结算。
@@ -678,6 +696,23 @@ export async function POST(req: Request) {
       if (next.insertables.length === before) return NextResponse.json({ ok: false, error: "没有找到对应的体内物品。" }, { status: 400 });
       const pulled = attire.insertables.find((i: any) => (!whereRaw || i.where === whereRaw) && (!name || i.name === name));
       changeLine = `取出了${pulled ? INSERT_WHERE_LABEL[pulled.where as keyof typeof INSERT_WHERE_LABEL] + "的" : ""}「${pulled?.name || name || "体内物品"}」`;
+      break;
+    }
+    case "restraint": {
+      const rName = String(body?.restraint || "").trim();
+      const VALID_RESTRAINTS = new Set(["rope", "collar", "gag", "blindfold", "cuffs", "ankles", "leash", "spreader", "suspend", "gagRing"]);
+      if (!VALID_RESTRAINTS.has(rName)) return NextResponse.json({ ok: false, error: "未知器具" }, { status: 400 });
+      if (!isSelf && !canTouchInsertables(effPerm)) {
+        return refuse(`${me}伸手想动${target}身上的器具`, `${target}还不肯让你靠近——${will.reason}。`);
+      }
+      const curList = Array.isArray(next.restraints) ? [...next.restraints] : [];
+      const turnOn = body?.on !== false;
+      const hasNow = curList.includes(rName as any);
+      if (turnOn && !hasNow) curList.push(rName as any);
+      else if (!turnOn && hasNow) curList.splice(curList.indexOf(rName as any), 1);
+      next = { ...next, restraints: curList };
+      const R_LABEL: Record<string, string> = { blindfold: "眼罩", collar: "项圈", gag: "口球", rope: "缚绳", cuffs: "腕铐", ankles: "踝铐", leash: "牵绳", spreader: "分腿器", suspend: "悬吊绳", gagRing: "口衔" };
+      changeLine = `${turnOn ? "佩戴了" : "摘除了"}「${R_LABEL[rName] || rName}」`;
       break;
     }
     default:

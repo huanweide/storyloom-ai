@@ -1,79 +1,134 @@
 /**
- * /api/game/world/arena —— 地下竞技场实时战斗推演与押注 API（v3.91.0）
+ * /api/game/world/arena —— 地下竞技场（v3.104.0 重构）
  *
- * 复用外界战录数据结构（BattleRecord / BattleMove / data/battles/<sagaId>.json）：
- *   GET  ?sessionId=...  → 当前场次（若有）、待战选手、钱囊、历史战录
- *   POST { sessionId, op: "setup" | "bet" | "round" | "reset", leftName?, rightName?, side?, amount?, shout? }
- *     - setup：安排两位真卡上台（支持本人亲上 / 派同行人 / NPC 对决）
- *     - bet：开打前押注（扣灵石，终局按赔率结算）
- *     - round：自然推进一回合交锋（调用轻量 LLM 写动作或五档保底，真实扣体力、伤势与致命判定，同步写入 BattleRecord）
- *     - 旁观者对话仍走 /api/game/world/town，与战斗完全并行不阻塞！
+ * 引擎在 core/game/arena.ts（纯函数、确定性）。这里只做：
+ *   GET  → 当前场次 / 可上台名单 / 对手名单 / 动态排行榜 / 钱包 / 双方档案
+ *   POST { sessionId, op }:
+ *     setup  { leftName?, rightName?, rules? } 选人、定规则（切磋/生死斗）
+ *     bet    { side, amount }                  开打前押注（扣钱，终局按赔率返还）
+ *     round  { choice? , shout? }              推进一合；玩家方出手时可传自选招式
+ *     auto   { shout? }                        速战：一路推到终局
+ *     reset                                    下一场（保留排行榜）
+ *
+ * 修复：v3.91 的 arena 只写进 extensions 但没进 parseExtensions 白名单，读回即丢，
+ * 所以押注/回合进度从来存不住；现在 arena 已入白名单并带旧档归一化。
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { saveBattle } from "@/core/game/battle-store";
-import type { BattleMove, BattleRecord, BattleRound } from "@/core/game/battle-types";
+import type { BattleRecord } from "@/core/game/battle-types";
 import { BATTLE_PUBLIC, stampBattleExposure } from "@/core/game/battle-ledger";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { seedRelationState } from "@/core/game/relation-state";
 import { distillCapsuleLine, saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
 import { consumeCombatBuffs, eligibleArenaTeam, normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
+import {
+  ARENA_RULES_LABEL,
+  buildFighterProfile,
+  choicesForFighter,
+  computeOdds,
+  createArenaMatch,
+  rankTitleOf,
+  resolveArenaRound,
+  seedLeaderboard,
+  settleArenaMatch,
+  sortLeaderboard,
+  type ArenaFighterProfile,
+  type ArenaRankTag,
+  type ArenaRules,
+  type ArenaState,
+  type ArenaSide,
+} from "@/core/game/arena";
 
 export const dynamic = "force-dynamic";
 
 type Rec = Record<string, any>;
 
-interface ArenaState {
-  id: string;
-  leftName: string;
-  rightName: string;
-  leftHp: number;
-  rightHp: number;
-  leftOdds: number;
-  rightOdds: number;
-  rounds: BattleRound[];
-  status: "ready" | "fighting" | "finished";
-  winner?: "left" | "right" | "draw";
-  bet?: { side: "left" | "right"; amount: number; settled?: boolean };
-  battleId?: string;
+function tagOf(name: string, me: string, sheets: Record<string, Rec>, teamTags: Map<string, "队友" | "在押">): ArenaRankTag {
+  if (name === me) return "本人";
+  return teamTags.get(name) || "NPC";
 }
 
-const TIERS: Array<{ tier: NonNullable<BattleMove["tier"]>; dmg: number }> = [
-  { tier: "critical_success", dmg: 26 },
-  { tier: "success", dmg: 17 },
-  { tier: "partial", dmg: 11 },
-  { tier: "fail", dmg: 0 },
-  { tier: "critical_fail", dmg: 22 },
-];
+function avatarUrlOf(sagaId: string, name: string): string {
+  return `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`;
+}
 
-function computeOdds(sheets: Record<string, Rec>, left: string, right: string) {
-  const rankVal = (n: string) => {
-    const r = String(sheets[n]?.arenaRank || "");
-    if (r === "A") return 5;
-    if (r === "B") return 4;
-    if (r === "C") return 3;
-    if (r === "D") return 2;
-    return 1.5;
-  };
-  const lv = rankVal(left), rv = rankVal(right);
-  const sum = lv + rv;
-  const lo = Math.max(1.3, Math.min(3.6, Number((sum / lv * 0.92).toFixed(1))));
-  const ro = Math.max(1.3, Math.min(3.6, Number((sum / rv * 0.92).toFixed(1))));
-  return { leftOdds: lo, rightOdds: ro };
+function profileOf(
+  sagaId: string,
+  name: string,
+  sheets: Record<string, Rec>,
+  me: string,
+  teamTags: Map<string, "队友" | "在押">,
+): ArenaFighterProfile {
+  return buildFighterProfile(name, sheets[name] || {}, {
+    tag: tagOf(name, me, sheets, teamTags),
+    avatarUrl: avatarUrlOf(sagaId, name),
+  });
+}
+
+function isAliveSheet(s: Rec | undefined): boolean {
+  if (!s) return false;
+  return !s?.relationState?.dead && !s?.dead;
 }
 
 function defaultPair(sheets: Record<string, Rec>, me: string): [string, string] {
-  const pool = Object.entries(sheets)
-    .filter(([n, s]) => n !== me && !s?.relationState?.dead && !s?.relationState?.imprisoned)
-    .sort((a, b) => (b[1]?.arenaRank ? 1 : 0) - (a[1]?.arenaRank ? 1 : 0))
-    .map(([n]) => n);
-  return [pool[0] || "厉行云", pool[1] || "铁疤"];
+  const living = Object.keys(sheets).filter((n) => n && n !== me && isAliveSheet(sheets[n]));
+  const ranked = living.filter((n) => sheets[n]?.arenaRank);
+  const town = living.filter((n) => sheets[n]?.isTownNpc || sheets[n]?.townVenue);
+  const pool = Array.from(new Set([...ranked, ...town, ...living]));
+  const first = pool.find((n) => n === "铁疤") || pool[0] || "铁疤";
+  const second = pool.find((n) => n !== first && n === "陆九爷") || pool.find((n) => n !== first) || "陆九爷";
+  return [first, second];
+}
+
+function allProfiles(sagaId: string, sheets: Record<string, Rec>, me: string, teamTags: Map<string, "队友" | "在押">): ArenaFighterProfile[] {
+  return Object.keys(sheets)
+    .filter((n) => n && isAliveSheet(sheets[n]))
+    .map((n) => profileOf(sagaId, n, sheets, me, teamTags));
+}
+
+function currentArena(
+  ext: Rec,
+  sheets: Record<string, Rec>,
+  sagaId: string,
+  me: string,
+  teamTags: Map<string, "队友" | "在押">,
+): ArenaState {
+  const profiles = allProfiles(sagaId, sheets, me, teamTags);
+  const byName = new Map(profiles.map((p) => [p.name, p]));
+  const stored = ext.arena as ArenaState | undefined;
+  if (stored && stored.leftName && stored.rightName && byName.has(stored.leftName) && byName.has(stored.rightName)) {
+    // 名单没变时，按最新角色卡重算赔率上限（只在 ready 阶段刷新赔率，避免打一半改盘）
+    if (stored.status === "ready") {
+      const odds = computeOdds(byName.get(stored.leftName)!, byName.get(stored.rightName)!);
+      return {
+        ...stored,
+        leftOdds: odds.leftOdds,
+        rightOdds: odds.rightOdds,
+        leftMaxHp: byName.get(stored.leftName)!.maxHp,
+        rightMaxHp: byName.get(stored.rightName)!.maxHp,
+        leftHp: Math.min(stored.leftHp || byName.get(stored.leftName)!.maxHp, byName.get(stored.leftName)!.maxHp),
+        rightHp: Math.min(stored.rightHp || byName.get(stored.rightName)!.maxHp, byName.get(stored.rightName)!.maxHp),
+        leaderboard: seedLeaderboard(stored.leaderboard, profiles),
+      };
+    }
+    return stored;
+  }
+  const [l, r] = defaultPair(sheets, me);
+  const leftP = byName.get(l) || profileOf(sagaId, l, sheets, me, teamTags);
+  const rightP = byName.get(r) || profileOf(sagaId, r, sheets, me, teamTags);
+  return createArenaMatch({
+    left: leftP,
+    right: rightP,
+    rules: "spar",
+    playerSide: l === me ? "left" : "none",
+    leaderboard: seedLeaderboard(stored?.leaderboard || [], profiles),
+  });
 }
 
 export async function GET(req: Request) {
@@ -83,10 +138,10 @@ export async function GET(req: Request) {
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
     const session = await prisma.gameSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, sagaId: true, extensions: true, saga: { select: { id: true, playAsName: true, characterSheets: true } } },
+      select: { id: true, sagaId: true, currentRound: true, extensions: true, saga: { select: { id: true, playAsName: true, characterSheets: true } } },
     });
     if (!session?.saga) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
-    const sagaId = session.sagaId || session.saga.id;
+    const sagaId = String(session.sagaId || session.saga.id);
     const me = String(session.saga.playAsName || "主角").trim();
     const sheets = (session.saga.characterSheets && typeof session.saga.characterSheets === "object" ? session.saga.characterSheets : {}) as Record<string, Rec>;
     const ext = parseExtensions(session.extensions) as Rec;
@@ -94,26 +149,55 @@ export async function GET(req: Request) {
     const partyMembers = normalizePartyMembers(ext.partyMembers);
     const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
     const eligible = eligibleArenaTeam(me, sheets, partyMembers);
-    const fighters = [
-      { name: me, isSelf: true, tag: "本人" as const, title: String(sheets[me]?.title || ""), avatarUrl: `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(me)}` },
-      ...eligible.map((e) => ({
-        name: e.name,
-        isSelf: false,
-        tag: e.tag,
-        title: String(sheets[e.name]?.title || ""),
-        avatarUrl: `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(e.name)}`,
-      })),
-    ];
-    let arena = ext.arena as ArenaState | undefined;
-    if (!arena || !arena.leftName || !arena.rightName) {
-      const [l, r] = defaultPair(sheets, me);
-      const odds = computeOdds(sheets, l, r);
-      arena = { id: `ar_${Date.now().toString(36)}`, leftName: l, rightName: r, leftHp: 100, rightHp: 100, ...odds, rounds: [], status: "ready" };
-    }
-    return NextResponse.json({ ok: true, sagaId, me, wallet: econ.wallet, arena, fighters, partyBuffs });
+    const teamTags = new Map<string, "队友" | "在押">(eligible.map((e) => [e.name, e.tag]));
+
+    const arena = currentArena(ext, sheets, sagaId, me, teamTags);
+    const profiles = allProfiles(sagaId, sheets, me, teamTags);
+    const byName = new Map(profiles.map((p) => [p.name, p]));
+    const leftProfile = byName.get(arena.leftName) || profileOf(sagaId, arena.leftName, sheets, me, teamTags);
+    const rightProfile = byName.get(arena.rightName) || profileOf(sagaId, arena.rightName, sheets, me, teamTags);
+    const board = seedLeaderboard(arena.leaderboard, profiles).map((e, i) => ({
+      ...e,
+      rank: i + 1,
+      rankTitle: rankTitleOf(e.points),
+      isSelf: e.name === me,
+    }));
+
+    return NextResponse.json({
+      ok: true,
+      sagaId,
+      me,
+      round: Math.max(1, Number(session.currentRound) || 1),
+      wallet: econ.wallet,
+      arena,
+      leftProfile,
+      rightProfile,
+      fighters: [
+        { name: me, isSelf: true, tag: "本人" as const, title: String(sheets[me]?.title || ""), avatarUrl: avatarUrlOf(sagaId, me) },
+        ...eligible.map((e) => ({
+          name: e.name,
+          isSelf: false,
+          tag: e.tag,
+          title: String(sheets[e.name]?.title || ""),
+          avatarUrl: avatarUrlOf(sagaId, e.name),
+        })),
+      ],
+      opponents: profiles
+        .filter((p) => p.name !== me)
+        .sort((a, b) => b.power - a.power)
+        .map((p) => ({ name: p.name, title: p.title, power: p.power, arenaRank: p.arenaRank, tag: p.tag, avatarUrl: p.avatarUrl })),
+      leaderboard: board,
+      shopBuffs: [],
+      partyBuffs,
+      rulesLabel: ARENA_RULES_LABEL,
+    });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "读取竞技场失败" }, { status: 500 });
   }
+}
+
+function newSeed(): number {
+  return ((Date.now() & 0x7fffffff) ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0 || 1;
 }
 
 export async function POST(req: Request) {
@@ -123,9 +207,10 @@ export async function POST(req: Request) {
     const op = String(body.op || "").trim();
     if (!sessionId || !op) return NextResponse.json({ ok: false, error: "缺少参数" }, { status: 400 });
 
-    const meta = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { sagaId: true } });
+    const meta = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { sagaId: true, currentRound: true } });
     if (!meta?.sagaId) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
     const sagaId = String(meta.sagaId);
+    const sessionRound = Math.max(1, Number(meta.currentRound) || 1);
 
     const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round }) => {
       const ext = rawExt as Rec;
@@ -133,171 +218,292 @@ export async function POST(req: Request) {
       const me = String(saga?.playAsName || "主角").trim();
       const sheets = (saga?.characterSheets && typeof saga.characterSheets === "object" ? saga.characterSheets : {}) as Record<string, Rec>;
       const econ = normalizeEconomy(ext.economy, "");
-      let arena = (ext.arena as ArenaState | undefined);
-      if (!arena || !arena.leftName || !arena.rightName) {
-        const [l, r] = defaultPair(sheets, me);
-        const odds = computeOdds(sheets, l, r);
-        arena = { id: `ar_${Date.now().toString(36)}`, leftName: l, rightName: r, leftHp: 100, rightHp: 100, ...odds, rounds: [], status: "ready" };
-      }
+      const partyMembers = normalizePartyMembers(ext.partyMembers);
+      const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
+      const eligible = eligibleArenaTeam(me, sheets, partyMembers);
+      const teamTags = new Map<string, "队友" | "在押">(eligible.map((e) => [e.name, e.tag]));
+      const ownSet = new Set<string>([me, ...eligible.map((e) => e.name)]);
+      const profiles = allProfiles(sagaId, sheets, me, teamTags);
+      const byName = new Map(profiles.map((p) => [p.name, p]));
+      const leaderboardBase = () => seedLeaderboard((ext.arena as ArenaState | undefined)?.leaderboard || [], profiles);
+
+      const profileFor = (name: string) => byName.get(name) || profileOf(sagaId, name, sheets, me, teamTags);
+
+      const makeWallet = (delta: number, reason: string) => ({
+        ...econ,
+        wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }]).next,
+      });
 
       if (op === "setup" || op === "reset") {
-        const l = String(body.leftName || "").trim() || defaultPair(sheets, me)[0];
-        const r = String(body.rightName || "").trim() || defaultPair(sheets, me)[1];
+        const cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        let l = String(body.leftName || "").trim();
+        let r = String(body.rightName || "").trim();
+        if (op === "reset") { l = ""; r = ""; }
+        if (!l) l = op === "setup" ? cur.leftName : defaultPair(sheets, me)[0];
+        if (!r) r = op === "setup" ? cur.rightName : defaultPair(sheets, me)[1];
         if (l === r) return { result: { ok: false, error: "需两名不同选手登台" } };
-        const partyMembers = normalizePartyMembers(ext.partyMembers);
-        const allowed = new Set([me, ...eligibleArenaTeam(me, sheets, partyMembers).map((x) => x.name)]);
-        if (body.leftName && !allowed.has(l)) {
-          return { result: { ok: false, error: "只能派同行队友或名下在押者上台" } };
+        if (!byName.has(l)) return { result: { ok: false, error: "台上没有这位选手" } };
+        if (!byName.has(r)) return { result: { ok: false, error: "对手不在可战名单里" } };
+        const rules: ArenaRules = body.rules === "blood" ? "blood" : (body.rules === "spar" ? "spar" : (op === "setup" && !body.leftName && !body.rightName ? cur.rules : "spar"));
+        const leftP = profileFor(l);
+        const rightP = profileFor(r);
+        const playerSide: ArenaSide | "none" = ownSet.has(l) ? "left" : ownSet.has(r) ? "right" : "none";
+        // 茶饮增益只给「本人亲自上台」时生效，且开赛即消耗
+        let hpBonus = 0;
+        let dmgBonus = 0;
+        let remainingBuffs = partyBuffs;
+        if (leftP.name === me && Boolean(body.leftName)) {
+          const cb = consumeCombatBuffs(partyBuffs);
+          hpBonus = cb.hpBonus;
+          dmgBonus = cb.dmgBonus;
+          remainingBuffs = cb.remaining;
         }
-        const curBuffs = normalizePartyBuffs(ext.partyBuffs);
-        const cb = body.leftName && allowed.has(l) ? consumeCombatBuffs(curBuffs) : { hpBonus: 0, dmgBonus: 0, remaining: curBuffs };
-        const odds = computeOdds(sheets, l, r);
-        const next: ArenaState = { id: `ar_${Date.now().toString(36)}`, leftName: l, rightName: r, leftHp: 100 + cb.hpBonus, rightHp: 100, ...odds, rounds: [], status: "ready" };
-        return { patch: { arena: next, partyBuffs: cb.remaining }, result: { ok: true, arena: next, wallet: econ.wallet, partyBuffs: cb.remaining } };
+        const odds = computeOdds(leftP, rightP);
+        const next = createArenaMatch({
+          left: { ...leftP, maxHp: leftP.maxHp + hpBonus },
+          right: rightP,
+          rules,
+          playerSide,
+          seed: newSeed(),
+          leaderboard: leaderboardBase(),
+        });
+        next.leftHp = next.leftMaxHp;
+        next.leftBonusDmg = dmgBonus;
+        next.leftOdds = odds.leftOdds;
+        next.rightOdds = odds.rightOdds;
+        return {
+          patch: { arena: next, partyBuffs: remainingBuffs },
+          result: { ok: true, arena: next, wallet: econ.wallet, partyBuffs: remainingBuffs, leftProfile: leftP, rightProfile: rightP },
+        };
       }
 
       if (op === "bet") {
-        if (arena.status !== "ready") return { result: { ok: false, error: "交锋已起，本场封盘" } };
-        if (arena.bet) return { result: { ok: false, error: "本场已落注" } };
-        const side: "left" | "right" = body.side === "right" ? "right" : "left";
-        const amount = Math.max(10, Math.min(econ.wallet.amount, Math.round(Number(body.amount) || 50)));
+        const cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        if (cur.status !== "ready") return { result: { ok: false, error: "交锋已起，本场封盘" } };
+        if (cur.bet && !cur.bet.settled) return { result: { ok: false, error: "本场已落注" } };
+        const side: ArenaSide = body.side === "right" ? "right" : "left";
+        const raw = Math.round(Number(body.amount) || 0);
+        if (raw < 10) return { result: { ok: false, error: "最少押 10" } };
+        if (econ.wallet.amount < 10) return { result: { ok: false, error: `${econ.wallet.currency}不足（至少 10）` } };
+        const amount = Math.max(10, Math.min(econ.wallet.amount, raw));
         if (econ.wallet.amount < amount || amount <= 0) return { result: { ok: false, error: `${econ.wallet.currency}不足` } };
-        const nextEcon = { ...econ, wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta: -amount, reason: `擂台押注${side === "left" ? arena.leftName : arena.rightName}` }]).next };
-        const next: ArenaState = { ...arena, bet: { side, amount } };
+        const nameOnSide = side === "left" ? cur.leftName : cur.rightName;
+        const nextEcon = makeWallet(-amount, `擂台押注·${nameOnSide}`);
+        const next: ArenaState = { ...cur, bet: { side, amount } };
         return { patch: { arena: next, economy: nextEcon }, result: { ok: true, arena: next, wallet: nextEcon.wallet } };
       }
 
-      if (op === "round") {
-        if (arena.status === "finished") return { result: { ok: true, arena, wallet: econ.wallet } };
+      if (op === "round" || op === "auto") {
+        let cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        if (cur.status === "finished") {
+          return { result: { ok: true, arena: cur, wallet: econ.wallet, finished: true, leaderboard: sortLeaderboard(seedLeaderboard(cur.leaderboard, profiles)) } };
+        }
+        const leftP = profileFor(cur.leftName);
+        const rightP = profileFor(cur.rightName);
         const shout = String(body.shout || "").trim().slice(0, 80);
-        const idx = arena.rounds.length + 1;
-        const attackerSide: "left" | "right" = idx % 2 === 1 ? "left" : "right";
-        const attacker = attackerSide === "left" ? arena.leftName : arena.rightName;
-        const defender = attackerSide === "left" ? arena.rightName : arena.leftName;
-        const picked = TIERS[Math.floor(Math.random() * TIERS.length)];
-        const isCounter = picked.tier === "critical_fail";
-        const targetSide = isCounter ? attackerSide : (attackerSide === "left" ? "right" : "left");
 
-        let moveText = "";
-        try {
-          moveText = await completeText(
-            "你为地下擂台战录写 1 句凌厉动作描写（不超过 45 字，无括号说明）。",
-            `${attacker} 对阵 ${defender}，判定档位：${picked.tier}${shout ? `；场边传来喊声：${shout}` : ""}。`,
-            { temperature: 0.9, maxTokens: 90 },
-          );
-          moveText = String(moveText || "").replace(/\s+/g, " ").trim().slice(0, 70);
-        } catch {
-          moveText = "";
-        }
-        if (!moveText) {
-          moveText = picked.tier === "fail"
-            ? `${attacker}一招落空，${defender}贴着铁栅侧身避开。`
-            : isCounter
-              ? `${attacker}脚步微晃露出破绽，反被${defender}趁隙震退。`
-              : `${attacker}稳踏青石抢攻，劲力迫得${defender}气血翻涌。`;
+        // 玩家方出手但未给招式：先告诉界面有哪些招式可选（自选战斗）
+        if (op === "round" && body.auto !== true) {
+          const nextAttacker: ArenaSide = (cur.rounds.length + 1) % 2 === 1 ? "left" : "right";
+          if (cur.playerSide === nextAttacker) {
+            const pid = cur.playerSide === "left" ? leftP : rightP;
+            const choiceId = String(body.choice || body.choiceId || "").trim();
+            const valid = choicesForFighter(pid, cur.rules).some((c) => c.id === choiceId);
+            if (!valid) {
+              return {
+                result: {
+                  ok: true,
+                  needChoice: true,
+                  arena: cur,
+                  wallet: econ.wallet,
+                  choices: choicesForFighter(pid, cur.rules),
+                },
+              };
+            }
+          }
         }
 
-        const move: BattleMove = {
-          actor: attacker,
-          side: attackerSide,
-          move: picked.tier === "critical_success" ? "重击" : picked.tier === "fail" ? "落空" : isCounter ? "失手" : "交锋",
-          text: moveText,
-          damage: picked.dmg,
-          tier: picked.tier,
-        };
-        const bRound: BattleRound = {
-          index: idx,
-          moves: [move],
-          narration: moveText,
-          ...(shout ? { events: [`场边喊声：${shout}`] } : {}),
-        };
-
-        const leftHp = Math.max(0, arena.leftHp - (targetSide === "left" ? picked.dmg : 0));
-        const rightHp = Math.max(0, arena.rightHp - (targetSide === "right" ? picked.dmg : 0));
-        const finished = leftHp <= 0 || rightHp <= 0 || idx >= 12;
-        const winner: "left" | "right" | "draw" | undefined = finished
-          ? (leftHp === rightHp ? "draw" : leftHp > rightHp ? "left" : "right")
-          : undefined;
+        const maxRounds = op === "auto" ? 24 : 1;
+        let next = cur;
+        let lastChoice = "";
+        for (let i = 0; i < maxRounds; i += 1) {
+          if (next.status === "finished") break;
+          const choiceId = op === "round" ? String(body.choice || body.choiceId || "").trim() : undefined;
+          const r = resolveArenaRound(next, leftP, rightP, {
+            ...(choiceId ? { choiceId } : {}),
+            ...(i === 0 && shout ? { shout } : {}),
+            auto: op === "auto",
+          });
+          next = r.state;
+          lastChoice = r.choice.id;
+          if (r.finished) break;
+        }
 
         let nextEcon = econ;
         let nextEvents = ext.npcEvents;
-        const nextBet = arena.bet ? { ...arena.bet } : undefined;
-        let battleId = arena.battleId || `arena_${arena.id}`;
+        let settlement: Rec | undefined;
+        let nextSheetsPatch: Rec | null = null;
+        const deadNames: string[] = [];
 
-        // 战录升级（v3.92）：擂台是战录的一种场面；曝光由「选手名望 + 这一场的分量」决定
-        // （无名初场只有在场者知道；名动一方/打出门道 → 流言；天崩地裂/天下闻名 → 人人皆知）。
-        const rawRec: BattleRecord = {
-          id: battleId,
-          sagaId,
-          title: `地下擂台 · ${arena.leftName} 对 ${arena.rightName}`,
-          mode: "battle",
-          venue: "arena",
-          left: [arena.leftName],
-          right: [arena.rightName],
-          hp: { [arena.leftName]: leftHp, [arena.rightName]: rightHp },
-          maxHp: { [arena.leftName]: 100, [arena.rightName]: 100 },
-          rounds: [...arena.rounds, bRound],
-          status: finished ? "finished" : "active",
-          outcome: winner,
-          result: finished ? (winner === "draw" ? "平手收场" : `${winner === "left" ? arena.leftName : arena.rightName}胜出`) : undefined,
-          triggerRound: round,
-          sessionId,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-        };
-        const repBook = normalizeReputeBook((ext as Record<string, any>).repute);
-        const fames = [me, arena.leftName, arena.rightName].map((n) => Number(reputeOf(repBook, n).fame) || 0);
-        const arenaWitnesses = Array.from(new Set([me, arena.leftName, arena.rightName, "铁疤"].filter(Boolean)));
-        const battleRec = stampBattleExposure(rawRec, { fames, witnesses: arenaWitnesses });
-        battleRec.stakes = {
-          odds: { left: arena.leftOdds, right: arena.rightOdds },
-          ...(arena.bet ? { bet: { side: arena.bet.side, amount: arena.bet.amount, settled: Boolean(nextBet?.settled), ...(nextBet?.settled ? { won: nextBet.side === winner } : {}) } } : {}),
-          watchers: arenaWitnesses,
-        };
-        try { await saveBattle(sagaId, battleRec); } catch { /* 忽略战录落盘失败 */ }
-
-        if (finished) {
-          const winName = winner === "left" ? arena.leftName : winner === "right" ? arena.rightName : "";
-          const loseName = winner === "left" ? arena.rightName : winner === "right" ? arena.leftName : "";
-          if (nextBet && !nextBet.settled) {
-            nextBet.settled = true;
-            if (nextBet.side === winner) {
-              const mult = winner === "left" ? arena.leftOdds : arena.rightOdds;
-              const payout = Math.round(nextBet.amount * mult);
-              nextEcon = { ...econ, wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta: payout, reason: `擂台彩头·${winName}胜` }]).next };
-            }
+        if (next.status === "finished") {
+          const settled = settleArenaMatch(next, leftP, rightP, { me, round: sessionRound });
+          next = settled.state;
+          const credits: Array<{ who: string; delta: number; reason: string }> = [];
+          if (settled.payout > 0) credits.push({ who: "主角", delta: settled.payout, reason: `擂台彩头·${next.winner === "left" ? next.leftName : next.rightName}胜` });
+          if (settled.purse > 0) credits.push({ who: "主角", delta: settled.purse, reason: `擂台赏金·${next.leftName === me || next.rightName === me ? "亲战得胜" : "手下得胜"}` });
+          if (credits.length) {
+            nextEcon = { ...nextEcon, wallet: applyMoneyChanges(nextEcon.wallet, credits).next };
           }
-          // 败者重伤（若为致命大成功终局且非本人，有小概率阵亡）
-          if (loseName && loseName !== me) {
-            const fatal = picked.tier === "critical_success" && Math.random() < 0.25;
+          settlement = {
+            payout: settled.payout,
+            purse: settled.purse,
+            betWon: settled.betWon,
+            summary: settled.summary,
+            deadNames: settled.deadNames,
+            playerDead: settled.playerDead,
+            leaderboardDelta: settled.leaderboardDelta,
+          };
+          deadNames.push(...settled.deadNames);
+          if (settled.playerDead && !deadNames.includes(me)) deadNames.push(me);
+
+          // 死讯落到角色卡（NPC 与「被杀的本人」都记）
+          if (deadNames.length) {
+            const winName = next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : "";
             await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
-              const cur = (latest as Record<string, Rec>)[loseName];
-              if (!cur) return { result: false };
-              const rs = seedRelationState({ existing: cur.relationState });
-              const nextRs = fatal
-                ? { ...rs, dead: true, deadAt: new Date().toISOString(), history: [...(rs.history || []), { at: new Date().toISOString(), kind: "arena_dead", text: `在地下擂台不敌${winName}，力竭阵亡。`, deltas: {} }].slice(-8) }
-                : { ...rs, history: [...(rs.history || []), { at: new Date().toISOString(), kind: "arena_hurt", text: `在地下擂台负于${winName}，身受重伤。`, deltas: {} }].slice(-8) };
-              return { sheets: { ...(latest as Record<string, Rec>), [loseName]: { ...cur, relationState: nextRs, updatedAt: new Date().toISOString() } }, result: true };
+              const ls = latest as Record<string, Rec>;
+              const out: Record<string, Rec> = { ...ls };
+              for (const n of deadNames) {
+                const curSheet = out[n] || {};
+                const rs = seedRelationState({ existing: curSheet.relationState });
+                out[n] = {
+                  ...curSheet,
+                  relationState: {
+                    ...rs,
+                    dead: true,
+                    deadAt: new Date().toISOString(),
+                    history: [
+                      ...(rs.history || []),
+                      { at: new Date().toISOString(), kind: "arena_dead", text: `在地下擂台${next.rules === "blood" ? "生死斗" : "擂台"}不敌${winName || "对手"}，力竭阵亡。`, deltas: {} },
+                    ].slice(-8),
+                  },
+                  updatedAt: new Date().toISOString(),
+                };
+              }
+              return { sheets: out, result: true };
             }).catch(() => {});
           }
-          const summary = distillCapsuleLine({ venue: "arena", actor: winName || arena.leftName, target: loseName || arena.rightName, action: "擂台对决落幕", outcome: battleRec.result });
-          const kn = battleRec.knownBy?.length ? battleRec.knownBy : arenaWitnesses;
-          const isPublic = battleRec.exposure === "public";
-          saveCapsule({ sagaId, sessionId, venue: "arena", round, actor: winName || arena.leftName, target: loseName || arena.rightName, action: "擂台战", detail: summary, summary, visibility: isPublic ? "public" : "witnessed", knownBy: isPublic ? [BATTLE_PUBLIC, me].filter(Boolean) : kn }, { tiers: memoryTiersOf(sheets, me) });
-          nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: isPublic || battleRec.exposure === "rumor" ? "rumor" : "fight", who: [arena.leftName, arena.rightName], knownBy: kn, round, weight: "notable" });
+
+          // 战录落盘（含盘口/赏金/规则，供战录页回看）
+          const battleId = next.battleId || `arena_${next.id}`;
+          next = { ...next, battleId };
+          const rawRec: BattleRecord = {
+            id: battleId,
+            sagaId,
+            title: `地下擂台 · ${next.leftName} 对 ${next.rightName}${next.rules === "blood" ? "（生死斗）" : ""}`,
+            mode: next.rules === "blood" ? "battle" : "spar",
+            venue: "arena",
+            left: [next.leftName],
+            right: [next.rightName],
+            hp: { [next.leftName]: next.leftHp, [next.rightName]: next.rightHp },
+            maxHp: { [next.leftName]: next.leftMaxHp, [next.rightName]: next.rightMaxHp },
+            rounds: next.rounds,
+            status: "finished",
+            outcome: next.winner,
+            result: settled.summary,
+            triggerRound: sessionRound,
+            sessionId,
+            createdAt: next.createdAt,
+            updatedAt: Date.now(),
+          };
+          const repBook = normalizeReputeBook(ext.repute);
+          const fames = [me, next.leftName, next.rightName].map((n) => Number(reputeOf(repBook, n).fame) || 0);
+          const witnesses = Array.from(new Set([me, next.leftName, next.rightName, "铁疤"].filter(Boolean)));
+          const rec = stampBattleExposure(rawRec, { fames, witnesses });
+          rec.stakes = {
+            odds: { left: next.leftOdds, right: next.rightOdds },
+            ...(next.bet ? { bet: { side: next.bet.side, amount: next.bet.amount, settled: true, won: Boolean(next.bet.won) } } : {}),
+            ...(settled.purse ? { purse: { currency: nextEcon.wallet.currency, amount: settled.purse } } : {}),
+            watchers: witnesses,
+            rank: {
+              winner: next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : "",
+            },
+          };
+          try { await saveBattle(sagaId, rec); } catch { /* 忽略战录落盘失败 */ }
+
+          const summary = distillCapsuleLine({
+            venue: "arena",
+            actor: next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : next.leftName,
+            target: next.winner === "left" ? next.rightName : next.leftName,
+            action: next.rules === "blood" ? "擂台生死斗落幕" : "擂台切磋落幕",
+            outcome: settled.summary,
+          });
+          const kn = rec.knownBy?.length ? rec.knownBy : witnesses;
+          const isPublic = rec.exposure === "public";
+          try {
+            saveCapsule({
+              sagaId,
+              sessionId,
+              venue: "arena",
+              round: sessionRound,
+              actor: next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : next.leftName,
+              target: next.winner === "left" ? next.rightName : next.leftName,
+              action: "擂台战",
+              detail: summary,
+              summary,
+              visibility: isPublic ? "public" : "witnessed",
+              knownBy: isPublic ? [BATTLE_PUBLIC, me].filter(Boolean) : kn,
+            }, { tiers: memoryTiersOf(sheets, me) });
+          } catch { /* 胶囊失败不影响战局 */ }
+          nextEvents = appendEvent(ext.npcEvents, {
+            line: summary,
+            kind: isPublic || rec.exposure === "rumor" ? "rumor" : "fight",
+            who: [next.leftName, next.rightName],
+            knownBy: kn,
+            round: sessionRound,
+            weight: "notable",
+          });
+        } else {
+          // 回合进行中也要留一份战录快照，战录页能看到「正在打」
+          const battleId = next.battleId || `arena_${next.id}`;
+          next = { ...next, battleId };
+          const rawRec: BattleRecord = {
+            id: battleId,
+            sagaId,
+            title: `地下擂台 · ${next.leftName} 对 ${next.rightName}${next.rules === "blood" ? "（生死斗）" : ""}`,
+            mode: next.rules === "blood" ? "battle" : "spar",
+            venue: "arena",
+            left: [next.leftName],
+            right: [next.rightName],
+            hp: { [next.leftName]: next.leftHp, [next.rightName]: next.rightHp },
+            maxHp: { [next.leftName]: next.leftMaxHp, [next.rightName]: next.rightMaxHp },
+            rounds: next.rounds,
+            status: "active",
+            triggerRound: sessionRound,
+            sessionId,
+            createdAt: next.createdAt,
+            updatedAt: Date.now(),
+          };
+          try { await saveBattle(sagaId, rawRec); } catch { /* ignore */ }
         }
 
-        const next: ArenaState = {
-          ...arena,
-          leftHp,
-          rightHp,
-          rounds: [...arena.rounds, bRound],
-          status: finished ? "finished" : "fighting",
-          winner,
-          bet: nextBet,
-          battleId,
+        const nextAttacker: ArenaSide = (next.rounds.length + 1) % 2 === 1 ? "left" : "right";
+        const choices = next.status !== "finished" && next.playerSide === nextAttacker
+          ? choicesForFighter(next.playerSide === "left" ? leftP : rightP, next.rules)
+          : [];
+        const board = sortLeaderboard(seedLeaderboard(next.leaderboard, profiles));
+        return {
+          patch: { arena: next, economy: nextEcon, npcEvents: nextEvents },
+          result: {
+            ok: true,
+            arena: next,
+            wallet: nextEcon.wallet,
+            finished: next.status === "finished",
+            settlement,
+            choices,
+            leaderboard: board,
+            lastChoice,
+          },
         };
-        return { patch: { arena: next, economy: nextEcon, npcEvents: nextEvents }, result: { ok: true, arena: next, wallet: nextEcon.wallet } };
       }
 
       return { result: { ok: false, error: `未知操作：${op}` } };

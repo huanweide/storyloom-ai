@@ -1,25 +1,29 @@
 "use client";
 
 /**
- * TownSandbox —— 正常烟火城镇主界面（v3.91.0）
+ * TownSandbox —— 城镇主界面（v3.104.0 · 可点性/延展性重做）
  *
- * 秩序回归正常城镇：
- *   - 顶栏与浮卡优先「告示 / 回春堂 / 行商街」公开去处；
- *   - 黑市 / 幽阁 / 擂台 / 暗牢收在右侧暗处分隔后，不喧宾夺主；
- *   - 完整保留原版 MerchantPanel（行商街 8 类铺子）与 TaskPanel（告示栏谈价接活）；
- *   - 彻底去除工程黑话与多余括号，留白克制。
+ * 设计要点：
+ *   - 每个按钮都挂在一张显式动作表（VENUE_ACTIONS）上：go=换场地、open=开铺面/面板、fill=填话推演；
+ *     新增场地 = district 名录加一条 + 这里加一组动作，不用再改 switchVenue 白名单。
+ *   - 动作执行一定给可见回执（notice）：切换场地、打开面板、填入话框都有提示，不存在点了没动静的按钮。
+ *   - 新增「庭院」：暗牢上方的掩身之所（CourtyardPanel）。
+ *   - 新增「听雨楼」：街尾红灯青楼（BrothelPanel · 听雨楼 M1 骨架，可进可出、九区可走）。
+ *   - 顶栏快捷槽与原版铺面 / 告示 / 擂台 / 暗牢 / 幽阁 / 黑市 全部可点。
  */
 import "@/styles/town-sandbox.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listDistrictBuildings, type DistrictBuildingId } from "@/core/game/district";
 import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
-import { TownMarketDrawer, type MarketTab } from "./TownMarketDrawer";
+import { TownMarketDrawer } from "./TownMarketDrawer";
 import { TaskPanel } from "./TaskPanel";
 import { ArenaDrawer } from "./ArenaDrawer";
 import { DungeonPanel } from "./DungeonPanel";
-
-export type TownVenueId = "market" | "merchant-street" | "blackmarket" | "erotic-shop" | "arena" | "dungeon";
+import { CourtyardPanel } from "./CourtyardPanel";
+import { BrothelPanel } from "./BrothelPanel";
+import { TownLifePanel } from "./TownLifePanel";
+import { ScenePlayBar } from "./ScenePlayBar";
 
 interface TownCard {
   name: string;
@@ -95,65 +99,20 @@ function AvatarImg({ url, name }: { url: string; name: string }) {
   );
 }
 
-const API_VENUE_MAP: Record<TownVenueId, string> = {
-  market: "market",
-  "merchant-street": "shop",
-  blackmarket: "blackmarket",
-  "erotic-shop": "erotic",
-  arena: "arena",
-  dungeon: "dungeon",
-};
+import {
+  API_VENUE_MAP,
+  MARKET_TABS,
+  VENUE_ACTIONS,
+  resolveTownAction,
+  type MarketTab,
+  type TownAction,
+  type TownActionTarget,
+  type TownPanelId,
+  type TownVenueId,
+} from "@/core/game/town-actions";
 
-interface ActBtn {
-  ico: string;
-  label: string;
-  sub: string;
-  fill?: string;
-  open?: "shop" | "erotic" | "black" | "slave" | "merchant" | "tasks" | "arena" | "dungeon" | "caps";
-  go?: TownVenueId;
-}
+export type { MarketTab, TownAction, TownPanelId, TownActionTarget, TownVenueId } from "@/core/game/town-actions";
 
-const VENUE_ACTIONS: Record<TownVenueId, ActBtn[]> = {
-  market: [
-    { ico: "榜", label: "任务告示栏", sub: "短工与悬赏", open: "tasks" },
-    { ico: "行", label: "行商街", sub: "药铺、布庄、茶寮与兵刃", open: "merchant" },
-    { ico: "商", label: "回春堂", sub: "买卖、讲价与盘铺", open: "shop" },
-    { ico: "问", label: "打听街口闲话", sub: "听听近日风声", fill: "我靠在街口檐下，向人打听今日坊市的新鲜事。" },
-    { ico: "暗", label: "拐入巷尾暗处", sub: "黑市与地下去处", go: "blackmarket" },
-  ],
-  "merchant-street": [
-    { ico: "铺", label: "回春堂货架", sub: "买卖与盘铺经营", open: "shop" },
-    { ico: "行", label: "逛整条行商街", sub: "各色掌柜铺子", open: "merchant" },
-    { ico: "议", label: "讲价讨搭头", sub: "凭交情谈条件", fill: "我压低声音，问多买两件能不能便宜些。" },
-    { ico: "聊", label: "同掌柜叙旧", sub: "熟客往来", fill: "我与掌柜搭话寒暄，顺便打听近期谁在收货。" },
-    { ico: "街", label: "回集市主街", sub: "灯火集市", go: "market" },
-  ],
-  blackmarket: [
-    { ico: "幽", label: "幽阁", sub: "器具与试戴", open: "erotic" },
-    { ico: "奴", label: "奴隶市场", sub: "买入或烙印转卖", open: "slave" },
-    { ico: "禁", label: "黑门暗铺", sub: "禁制与毒散", open: "black" },
-    { ico: "验", label: "验看眼前人", sub: "询身世与底价", fill: "我走近仔细验看此人，问底价多少。" },
-    { ico: "街", label: "返回主街", sub: "灯火集市", go: "market" },
-  ],
-  "erotic-shop": [
-    { ico: "幽", label: "幽阁货架", sub: "柳姨坐堂", open: "erotic" },
-    { ico: "议", label: "议价立约", sub: "谈价或换条件", fill: "我与柳姨谈条件：若肯便宜些，我答应你一件事。" },
-    { ico: "出", label: "带状走街", sub: "照此刻状态出门", fill: "我照此刻真实的衣着与束缚状态，掀帘走出外街。" },
-    { ico: "黑", label: "回黑门暗巷", sub: "禁忌与奴隶", go: "blackmarket" },
-  ],
-  arena: [
-    { ico: "斗", label: "进铁栅擂台", sub: "押注、观战或上台", open: "arena" },
-    { ico: "喊", label: "场边喊话", sub: "插手战局", fill: "我站在铁栅外沉声喝令，提醒场上之人留神侧面。" },
-    { ico: "记", label: "近期战事", sub: "既往目击", open: "caps" },
-    { ico: "街", label: "返回主街", sub: "灯火集市", go: "market" },
-  ],
-  dungeon: [
-    { ico: "牢", label: "推开暗牢门", sub: "看守与静室", open: "dungeon" },
-    { ico: "律", label: "立下规矩", sub: "持续约束", fill: "我立下一条规矩：未得准许，不得自行违背我的界限。" },
-    { ico: "安", label: "安抚近身", sub: "松开半分", fill: "我凑近石壁松开半分束缚，低声安抚。" },
-    { ico: "街", label: "返回主街", sub: "灯火集市", go: "market" },
-  ],
-};
 
 export function TownSandbox({
   sessionId,
@@ -169,19 +128,30 @@ export function TownSandbox({
   const [data, setData] = useState<TownData | null>(null);
   const [venue, setVenue] = useState<TownVenueId>(initialVenue);
   const [targetName, setTargetName] = useState<string>(initialTarget || "");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [dialogue, setDialogue] = useState<{ who: string; you?: string; reply: string; note?: string; coherence?: string } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [draftSeed, setDraftSeed] = useState("");
   const [marketTab, setMarketTab] = useState<MarketTab | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [arenaOpen, setArenaOpen] = useState(false);
   const [subDungeon, setSubDungeon] = useState(false);
+  const [courtyardOpen, setCourtyardOpen] = useState(false);
+  const [brothelOpen, setBrothelOpen] = useState(false);
+  const [shopsOpen, setShopsOpen] = useState(false);
+  const [arenaLifeOpen, setArenaLifeOpen] = useState(false);
   const [capsOpen, setCapsOpen] = useState(false);
   const [awayOpen, setAwayOpen] = useState(false);
+  const [talkTarget, setTalkTarget] = useState<string | null>(null);
+  const [rightPinned, setRightPinned] = useState(false);
 
   const buildings = useMemo(() => listDistrictBuildings().filter((b) => b.status === "open"), []);
+  const openIds = useMemo(() => new Set(buildings.map((b) => b.id)), [buildings]);
   const curBuilding = useMemo(() => buildings.find((b) => b.id === venue) || buildings[0], [buildings, venue]);
+
+  const flash = useCallback((text: string) => {
+    setNotice(text);
+    setErr("");
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -196,10 +166,6 @@ export function TownSandbox({
   }, [sessionId]);
 
   useEffect(() => { void load(); }, [load]);
-
-  // v3.94：城镇面板与角色卡联动——在角色卡里改了关系四轴/声望/衣装后，
-  // 页面 onClose 会广播一次账本变化；这里保持挂载并重读 /api/game/world/town，
-  // 右侧数字不用退出城镇就能刷新。窗口重新聚焦/回到标签页也走同一订阅。
   useEffect(() => onLedgerChanged(() => { void load(); }), [load]);
 
   useEffect(() => {
@@ -215,16 +181,15 @@ export function TownSandbox({
     const partySet = new Set(data.partyMembers || []);
     const presentSet = new Set(data.presentNames || []);
 
-    if (venue === "dungeon") {
+    if (venue === "dungeon" || venue === "courtyard") {
       const local = data.cards.filter((c) => c.isSelf || c.imprisoned);
-      const away = data.cards.filter((c) => !c.isSelf && !c.dead && !c.imprisoned && c.isTownNpc);
+      const away = data.cards.filter((c) => !c.isSelf && !c.dead && !c.imprisoned && (c.isTownNpc || Boolean(c.townVenue)));
       return { localCards: local, awayCards: away };
     }
 
     const others = data.cards.filter((c) => !c.isSelf && !c.dead);
     const inVenue = others.filter((c) => c.townVenue === apiV);
     const partyAndPresent = others.filter((c) => c.townVenue !== apiV && (partySet.has(c.name) || presentSet.has(c.name)));
-    // 集市主街：只把城镇常驻掌柜/熟人放在本城，远方男主与异地人物一律收进「不在本城」
     const townRegulars = others.filter(
       (c) => c.townVenue !== apiV && !partySet.has(c.name) && !presentSet.has(c.name) && (c.isTownNpc || Boolean(c.townVenue)),
     );
@@ -247,67 +212,50 @@ export function TownSandbox({
     return localCards[0] || pcCard;
   }, [data, targetName, localCards, pcCard]);
 
-  const switchVenue = (id: DistrictBuildingId) => {
-    if (id !== "market" && id !== "merchant-street" && id !== "blackmarket" && id !== "erotic-shop" && id !== "arena" && id !== "dungeon") return;
-    setVenue(id);
-    setDialogue(null);
+  const switchVenue = useCallback((id: string) => {
+    if (!openIds.has(id as DistrictBuildingId)) return;
+    const next = id as TownVenueId;
+    setVenue(next);
     setErr("");
+    const b = buildings.find((x) => x.id === next);
+    flash(`已到${b?.name || next}。`);
     if (data) {
-      const apiV = API_VENUE_MAP[id];
-      const nextCard = id === "dungeon"
+      const apiV = API_VENUE_MAP[next];
+      const nextCard = next === "dungeon" || next === "courtyard"
         ? (data.cards.find((c) => c.imprisoned) || data.cards.find((c) => c.isSelf))
         : (data.cards.find((c) => !c.isSelf && !c.dead && c.townVenue === apiV)
           || data.cards.find((c) => !c.isSelf && !c.dead && (c.isTownNpc || c.townVenue === "shop"))
           || data.cards.find((c) => c.isSelf));
       if (nextCard) setTargetName(nextCard.name);
     }
-  };
+  }, [buildings, data, flash, openIds]);
 
-  const sendSay = async (raw?: string) => {
-    const say = String(raw ?? text).trim();
-    if (!say || busy || !activeNpc) return;
-    setBusy(true);
-    setErr("");
-    try {
-      const r = await fetch("/api/game/world/town", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          venue: API_VENUE_MAP[venue],
-          target: activeNpc.name,
-          text: say,
-        }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j?.ok) { setErr(j?.error || "未应声"); return; }
-      setDialogue({
-        who: activeNpc.name,
-        you: say,
-        reply: String(j.reply || ""),
-        note: Array.isArray(j.appliedNotes) && j.appliedNotes.length ? j.appliedNotes.join(" · ") : undefined,
-        coherence: j.coherence?.requiresLeave ? String(j.coherence.notice || "") : undefined,
-      });
-      setText("");
-      await load();
-      notifyLedgerChanged("dungeon");
-    } catch {
-      setErr("网络不稳");
-    } finally {
-      setBusy(false);
+  const runAction = useCallback((a: TownAction) => {
+    const r = resolveTownAction(a);
+    if (r.kind === "go") { switchVenue(r.venue); return; }
+    if (r.kind === "open") {
+      const p = r.panel;
+      if ((MARKET_TABS as ReadonlyArray<string>).includes(p)) { setMarketTab(p as MarketTab); flash(`已打开「${a.label}」。`); return; }
+      if (p === "tasks") { setTasksOpen(true); flash("已展开任务告示栏。"); return; }
+      if (p === "arena") { setArenaOpen(true); flash("已推开竞技场铁栅。"); return; }
+      if (p === "dungeon") { setSubDungeon(true); flash("已推开暗牢门。"); return; }
+      if (p === "courtyard") { setCourtyardOpen(true); flash("已推开庭院的门。"); return; }
+      if (p === "brothel") { setBrothelOpen(true); flash("已推开听雨楼的门。"); return; }
+      if (p === "shops") { setShopsOpen(true); flash("已翻开百业铺面。"); return; }
+      if (p === "arena-life") { setArenaLifeOpen(true); flash("已掀帘进了斗兽场看台。"); return; }
+      if (p === "caps") { setCapsOpen(true); flash("已翻开往事记录。"); return; }
+      flash(`未找到去处：${String(p)}`);
+      return;
     }
-  };
+    // fill：把玩家动作填进推演话框
+    if (r.text) {
+      setDraftSeed(r.text);
+      flash("已把这句填入下方推演话框，可改后发送。");
+    } else {
+      flash(`「${a.label}」暂时没有可执行的动作。`);
+    }
+  }, [flash, switchVenue]);
 
-  const runAction = (a: ActBtn) => {
-    if (a.go) { switchVenue(a.go); return; }
-    if (a.open === "shop" || a.open === "erotic" || a.open === "black" || a.open === "slave") { setMarketTab(a.open); return; }
-    if (a.open === "merchant") { setMarketTab("merchant"); return; }
-    if (a.open === "tasks") { setTasksOpen(true); return; }
-    if (a.open === "arena") { setArenaOpen(true); return; }
-    if (a.open === "dungeon") { setSubDungeon(true); return; }
-    if (a.open === "caps") { setCapsOpen(true); return; }
-    if (a.fill) setText(a.fill);
-  };
 
   const curBg = curBuilding?.bgUrl || "/game/ward/town-street.jpg";
   const lastLog = data?.capsules?.[0];
@@ -335,23 +283,24 @@ export function TownSandbox({
         <img className="ts-bg-img" src={curBg} alt={`${curBuilding?.name || "城镇"}`} />
         <div className="ts-vignette" aria-hidden="true" />
 
-        {/* 快捷栏：公开城镇秩序在前，隐秘暗处收后 */}
+        {/* 快捷栏：公开城镇秩序在前，隐秘暗处收后；每个槽都是真按钮 */}
         <div className="ts-strip">
-          <button type="button" className="ts-slot" onClick={() => setTasksOpen(true)} title="任务告示栏"><b>榜</b><small>告示</small></button>
-          <button type="button" className="ts-slot" onClick={() => setMarketTab("shop")} title="回春堂"><b>商</b><small>铺子</small></button>
-          <button type="button" className="ts-slot" onClick={() => setMarketTab("merchant")} title="行商百货"><b>行</b><small>行商</small></button>
-          <button type="button" className="ts-slot" onClick={() => setCapsOpen(true)} title="往事记录"><b>记</b><small>{data?.capsules.length ?? 0}</small></button>
+          <button type="button" className="ts-slot" data-action="tasks" onClick={() => runAction({ ico: "榜", label: "任务告示栏", sub: "短工与悬赏", open: "tasks" })} title="任务告示栏"><b>榜</b><small>告示</small></button>
+          <button type="button" className="ts-slot" data-action="shop" onClick={() => runAction({ ico: "商", label: "回春堂", sub: "买卖、讲价与盘铺", open: "shop" })} title="回春堂"><b>商</b><small>铺子</small></button>
+          <button type="button" className="ts-slot" data-action="merchant" onClick={() => runAction({ ico: "行", label: "行商百货", sub: "各色掌柜", open: "merchant" })} title="行商百货"><b>行</b><small>行商</small></button>
+          <button type="button" className="ts-slot" data-action="caps" onClick={() => runAction({ ico: "记", label: "往事记录", sub: "近期见闻", open: "caps" })} title="往事记录"><b>记</b><small>{data?.capsules.length ?? 0}</small></button>
+          <button type="button" className="ts-slot" data-action="courtyard" onClick={() => runAction({ ico: "院", label: "庭院", sub: "暗牢上方的掩身小院", open: "courtyard" })} title="庭院"><b>院</b><small>庭院</small></button>
           <span className="ts-slot-div" aria-hidden="true" />
-          <button type="button" className="ts-slot is-dim" onClick={() => setMarketTab("black")} title="黑市"><b>黑</b><small>黑市</small></button>
-          <button type="button" className="ts-slot is-dim" onClick={() => setMarketTab("erotic")} title="幽阁"><b>幽</b><small>幽阁</small></button>
-          <button type="button" className="ts-slot is-dim" onClick={() => setArenaOpen(true)} title="地下竞技场"><b>斗</b><small>擂台</small></button>
-          <button type="button" className="ts-slot is-dim" onClick={() => setSubDungeon(true)} title="暗牢"><b>牢</b><small>暗牢</small></button>
+          <button type="button" className="ts-slot is-dim" data-action="black" onClick={() => runAction({ ico: "黑", label: "黑市", sub: "黑门暗铺", open: "black" })} title="黑市"><b>黑</b><small>黑市</small></button>
+          <button type="button" className="ts-slot is-dim" data-action="erotic" onClick={() => runAction({ ico: "幽", label: "幽阁", sub: "器具与试戴", open: "erotic" })} title="幽阁"><b>幽</b><small>幽阁</small></button>
+          <button type="button" className="ts-slot is-dim" data-action="arena" onClick={() => runAction({ ico: "斗", label: "进铁栅擂台", sub: "押注、选招或上台", open: "arena" })} title="地下竞技场"><b>斗</b><small>擂台</small></button>
+          <button type="button" className="ts-slot is-dim" data-action="dungeon" onClick={() => runAction({ ico: "牢", label: "推开暗牢门", sub: "看守与静室", open: "dungeon" })} title="暗牢"><b>牢</b><small>暗牢</small></button>
         </div>
 
         <div className="ts-mid">
           <div className="ts-actions">
-            {VENUE_ACTIONS[venue].map((a) => (
-              <button key={a.label} type="button" className="ts-act-btn" onClick={() => runAction(a)}>
+            {(VENUE_ACTIONS[venue] || VENUE_ACTIONS.market).map((a) => (
+              <button key={a.label} type="button" className="ts-act-btn" data-action={a.label} onClick={() => runAction(a)}>
                 <span className="ts-act-ico" aria-hidden="true">{a.ico}</span>
                 <span>{a.label}<small>{a.sub}</small></span>
               </button>
@@ -360,11 +309,11 @@ export function TownSandbox({
 
           <div className="ts-travel-wrap">
             <div className="ts-mini-col">
-              <button type="button" className="ts-mini-box" onClick={() => setTasksOpen(true)} title="查看今日委托">
+              <button type="button" className="ts-mini-box" onClick={() => runAction({ ico: "榜", label: "任务告示栏", sub: "短工与悬赏", open: "tasks" })} title="查看今日委托">
                 <b>榜</b>
                 <span>告示栏</span>
               </button>
-              <button type="button" className="ts-mini-box" onClick={() => setMarketTab("merchant")} title="逛行商街">
+              <button type="button" className="ts-mini-box" onClick={() => runAction({ ico: "行", label: "行商百货", sub: "各色掌柜", open: "merchant" })} title="逛行商街">
                 <b>行</b>
                 <span>行商街</span>
               </button>
@@ -387,49 +336,64 @@ export function TownSandbox({
           </div>
         </div>
 
-        <div className="ts-dialogue">
-          <div className="ts-dlg-head">
-            <span><b>{curBuilding?.name || "集市"}</b>　面对：<b>{activeNpc?.name || "—"}</b></span>
-          </div>
-          {err && <div className="ts-coherence" role="alert">{err}</div>}
-          {dialogue?.coherence && <div className="ts-coherence">{dialogue.coherence}</div>}
-          <div className="ts-dlg-body" aria-live="polite">
-            {dialogue ? (
-              <>
-                {dialogue.you && <div style={{ color: "#e6c99b", marginBottom: 4 }}>你：{dialogue.you}</div>}
-                <div>
-                  {dialogue.reply}
-                  {dialogue.note && <span style={{ marginLeft: 8, fontSize: 11.5, color: "#9fe2c2" }}>{dialogue.note}</span>}
-                </div>
-              </>
-            ) : (
-              curBuilding?.blurb || "在此处直接开口即可。"
+        {(notice || err) && (
+          <div
+            role={err ? "alert" : "status"}
+            style={{
+              position: "relative", zIndex: 5, margin: "0 14px 4px", padding: "6px 12px",
+              background: err ? "rgba(120, 36, 28, 0.92)" : "rgba(20, 15, 11, 0.86)",
+              border: `1px solid ${err ? "#e07a66" : "#9e7848"}`, color: err ? "#ffe3dc" : "#f3dfc2",
+              fontSize: 12.5, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10,
+            }}
+          >
+            <span>{err || notice}</span>
+            {!err && notice && (
+              <button type="button" onClick={() => setNotice("")} style={{ background: "none", border: 0, color: "#c9b193", cursor: "pointer", fontSize: 12 }}>收起</button>
             )}
           </div>
-          <form className="ts-dlg-form" onSubmit={(e) => { e.preventDefault(); void sendSay(); }}>
-            <input
-              value={text}
-              maxLength={200}
-              disabled={busy || !activeNpc}
-              placeholder={data?.meStatus?.gagged
-                ? "口球堵着嘴，只能唔唔地示意…"
-                : `对${activeNpc?.name || "眼前人"}说话或行动…`}
-              onChange={(e) => setText(e.target.value)}
-            />
-            <button type="submit" disabled={busy || !text.trim() || !activeNpc}>
-              {busy ? "应声中…" : "发送"}
-            </button>
-          </form>
-          {lastLog && (
-            <div className="ts-cap-bar">
-              <span>近事：{lastLog.summary}</span>
-              <button type="button" onClick={() => setCapsOpen(true)} style={{ background: "none", border: 0, color: "#c9e7d8", cursor: "pointer", fontSize: 11, textDecoration: "underline" }}>全部</button>
-            </div>
-          )}
-        </div>
+        )}
+
+        {/* GalGame 大画幅无边框浮字舞台：文字直接浮在背景图上；点头像切偏向对话，再点切回自由推演 */}
+        <ScenePlayBar
+          sessionId={sessionId}
+          variant="stage"
+          tone="dark"
+          backdropImage={curBg}
+          sceneLabel={curBuilding?.name || "集市"}
+          quickPeople={venueCards.map((c) => ({ name: c.name, avatarUrl: c.avatarUrl, title: c.title || c.role }))}
+          talkTarget={talkTarget}
+          onTalkTargetChange={(name) => {
+            setTalkTarget(name);
+            if (name) setTargetName(name);
+          }}
+          quickPrompts={["四处闲逛看看有什么奇遇", "打听近期城里风声", "伺机行动或开口搭话"]}
+          placeholder="承接上文直接推演，或点上方头像偏向与她对话…"
+          defaultDraft={draftSeed}
+          onTurnDone={() => {
+            void load();
+            notifyLedgerChanged("dungeon");
+          }}
+        />
       </section>
 
-      <aside className="ts-right" aria-label="人物">
+      <div className={`ts-right-dock${rightPinned ? " is-pinned" : ""}`}>
+        <button
+          type="button"
+          className="ts-right-handle"
+          onClick={() => setRightPinned((v) => !v)}
+          title={rightPinned ? "收起人物栏" : "展开/固定人物栏（靠近也会自动滑出）"}
+        >
+          人物 · {venueCards.length}
+        </button>
+        <aside className="ts-right is-autohide" aria-label="人物">
+          <button
+            type="button"
+            className="ts-pin-btn"
+            onClick={() => setRightPinned((v) => !v)}
+            title={rightPinned ? "取消固定（恢复靠近展开）" : "固定展开人物栏"}
+          >
+            {rightPinned ? "已固定 · 点收起" : "固定人物栏"}
+          </button>
         {pcCard && (
           <div className="ts-card is-pc" style={{ cursor: "pointer" }} onClick={() => requestCharacterCard(pcCard.name)} title="点开角色卡查看声望、堕落与记忆">
             <div className="ts-card-top">
@@ -492,20 +456,29 @@ export function TownSandbox({
 
         <div className="ts-roster">
           <div className="ts-roster-h">本城与同行</div>
-          {venueCards.map((c) => (
-            <button
-              key={c.name}
-              type="button"
-              className={`ts-roster-btn${activeNpc?.name === c.name ? " is-on" : ""}`}
-              onClick={() => { setTargetName(c.name); setDialogue(null); }}
-            >
-              <span className="ts-mini-av"><AvatarImg url={c.avatarUrl} name={c.name} /></span>
-              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                <b>{c.name}</b>
-                <small style={{ display: "block", fontSize: 11.5, opacity: 0.85 }}>{c.imprisoned ? "在押" : (c.title || c.role)}</small>
-              </span>
-            </button>
-          ))}
+          {venueCards.map((c) => {
+            const isTalkLocked = talkTarget === c.name;
+            return (
+              <button
+                key={c.name}
+                type="button"
+                className={`ts-roster-btn${isTalkLocked ? " is-on" : ""}`}
+                title={isTalkLocked ? `再点一下切回自由推演` : `点一下偏向与${c.name}对话`}
+                onClick={() => {
+                  const next = isTalkLocked ? null : c.name;
+                  setTalkTarget(next);
+                  setTargetName(c.name);
+                  flash(next ? `偏向与${c.name}对话；再点一次切回自由推演。` : "已切回自由推演。");
+                }}
+              >
+                <span className="ts-mini-av"><AvatarImg url={c.avatarUrl} name={c.name} /></span>
+                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <b>{c.name}{isTalkLocked ? " · 对话中" : ""}</b>
+                  <small style={{ display: "block", fontSize: 11.5, opacity: 0.85 }}>{c.imprisoned ? "在押" : (c.title || c.role)}</small>
+                </span>
+              </button>
+            );
+          })}
 
           {awayCards.length > 0 && (
             <div className="ts-away-wrap">
@@ -520,7 +493,7 @@ export function TownSandbox({
                       key={c.name}
                       type="button"
                       className={`ts-roster-btn is-away${activeNpc?.name === c.name ? " is-on" : ""}`}
-                      onClick={() => { setTargetName(c.name); setDialogue(null); }}
+                      onClick={() => { setTargetName(c.name); flash(`已选看${c.name}。`); }}
                     >
                       <span className="ts-mini-av"><AvatarImg url={c.avatarUrl} name={c.name} /></span>
                       <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -535,6 +508,7 @@ export function TownSandbox({
           )}
         </div>
       </aside>
+      </div>
 
       {marketTab && (
         <TownMarketDrawer
@@ -579,6 +553,46 @@ export function TownSandbox({
           meName={data?.me}
           initialTarget={activeNpc?.name || data?.me || ""}
           onClose={() => { setSubDungeon(false); void load(); notifyLedgerChanged("dungeon"); }}
+        />
+      )}
+
+      {courtyardOpen && (
+        <CourtyardPanel
+          sessionId={sessionId}
+          onClose={() => { setCourtyardOpen(false); void load(); notifyLedgerChanged("courtyard"); }}
+        />
+      )}
+
+      {brothelOpen && (
+        <BrothelPanel
+          sessionId={sessionId}
+          onClose={() => { setBrothelOpen(false); void load(); notifyLedgerChanged("brothel"); }}
+        />
+      )}
+
+      {shopsOpen && (
+        <TownLifePanel
+          sessionId={sessionId}
+          initialTab="shops"
+          onClose={() => { setShopsOpen(false); void load(); notifyLedgerChanged("shops"); }}
+          onDraft={(text) => {
+            setShopsOpen(false);
+            setDraftSeed(text);
+            flash("已把这句带回下方推演话框——改不改都随你，发出去由正文接。");
+          }}
+        />
+      )}
+
+      {arenaLifeOpen && (
+        <TownLifePanel
+          sessionId={sessionId}
+          initialTab="arena"
+          onClose={() => { setArenaLifeOpen(false); void load(); notifyLedgerChanged("arena"); }}
+          onDraft={(text) => {
+            setArenaLifeOpen(false);
+            setDraftSeed(text);
+            flash("已把这句带回下方推演话框——改不改都随你，发出去由正文接。");
+          }}
         />
       )}
 

@@ -43,7 +43,21 @@ describe("传记设置：默认 每 3 章总结 · 最多 20 条（≈60 章）"
     expect(normalizeBiographySettings({ every: 99, unit: "months", maxEntries: 0 })).toEqual({
       every: BIOGRAPHY_EVERY_MAX, unit: "months", maxEntries: 1,
     });
+    expect(normalizeBiographySettings({ every: 2, unit: "words", maxEntries: 10 })).toEqual({
+      every: 2, unit: "words", maxEntries: 10,
+    });
     expect(normalizeBiographySettings({ every: "6", maxEntries: "8" })).toEqual({ every: 6, unit: "chapters", maxEntries: 8 });
+  });
+
+  it("按万字（无界单节模式）：章号不变也能在累计字数达标时触发传记，未达标不触发", () => {
+    const s = { every: 2, unit: "words" as const, maxEntries: 20 };
+    const p1 = biographyPeriod({ settings: s, chapterIndex: 18, day: 1, totalWords: 15000, meta: { lastChapter: 18, lastWords: 0 } });
+    expect(p1.due).toBe(false);
+    const p2 = biographyPeriod({ settings: s, chapterIndex: 18, day: 2, totalWords: 21000, meta: p1.nextMeta });
+    expect(p2.due).toBe(true);
+    expect(p2.nextMeta.lastWords).toBe(21000);
+    const p3 = biographyPeriod({ settings: s, chapterIndex: 18, day: 2, totalWords: 35000, meta: p2.nextMeta });
+    expect(p3.due).toBe(false);
   });
 
   it("进 WorldSettings：默认就带传记设置；老档没有 biography 也补默认；改了不被冲掉", () => {
@@ -218,7 +232,7 @@ describe("传记 · 接线（纯源码断言）", () => {
   it("过章后按周期替有来往的人写传记：材料来自他自己的传音/经历/事件，写到 sheet.biography 并清掉已回望的传音", () => {
     expect(engine).toContain('from "./biography"');
     expect(engine).toContain("const bioSettings = normalizeWorldSettings(saga?.worldSettings).biography;");
-    expect(engine).toContain("biographyPeriod({ settings: bioSettings, chapterIndex: chapter.index, day: storyDay, meta: biographyMetaOf(baseSheet) })");
+    expect(engine).toContain("biographyPeriod({ settings: bioSettings, chapterIndex: chapter.index, day: storyDay, totalWords: totalSagaWords, meta: biographyMetaOf(baseSheet) })");
     expect(engine).toContain("buildBiographyPrompt({");
     expect(engine).toContain("target[item.npcName] = appendBiographyEntry(cur, item.entry, bioSettings.maxEntries, item.nextMeta);");
     expect(engine).toContain("stateWriter.updateSession");

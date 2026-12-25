@@ -350,8 +350,10 @@ describe("v3.41.0 接线：可玩性不再能靠按钮刷", () => {
     expect(ui).not.toContain('action: "faction-contribute"');
     expect(ui).not.toContain('status: "settled"');
     expect(ui).not.toContain("改回未了");
-    expect(ui).toContain('aria-label="闭关月数"');
-    expect(ui).toContain("外面出了大事");
+    expect(ui).toContain('["secl", "洞府"]');
+    expect(ui).toContain("cave-dwelling-panel");
+    expect(ui).toContain("<ScenePlayBar");
+    expect(ui).toContain("外界发生的大事");
     expect(ui).toContain("点按钮是清不掉的");
   });
 

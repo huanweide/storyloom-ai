@@ -69,7 +69,7 @@ export interface ShopBuff {
   id: string;
   shopkeeper: string;
   label: string;
-  /** 0–100 折扣百分比（例如 30 表示 7 折） */
+  /** -200～100 折扣百分比（正数=降价打折，如 30 表示 7 折；负数=涨价溢价，如 -30 表示涨价 30%） */
   discountPct: number;
   /** true = 下次在该店购买直接 0 灵石并核销 */
   freeNext: boolean;
@@ -99,7 +99,7 @@ export function normalizeShopBuffs(raw: unknown): ShopBuff[] {
       id: String(b.id || `sb_${Math.random().toString(36).slice(2, 8)}`),
       shopkeeper: String(b.shopkeeper).trim().slice(0, 24),
       label: String(b.label).trim().slice(0, 40),
-      discountPct: Math.max(0, Math.min(100, Math.round(Number(b.discountPct) || 0))),
+      discountPct: Math.max(-200, Math.min(100, Math.round(Number(b.discountPct) || 0))),
       freeNext: Boolean(b.freeNext),
       ...(Number.isFinite(Number(b.remainingUses)) && Number(b.remainingUses) > 0
         ? { remainingUses: Math.round(Number(b.remainingUses)) }
@@ -160,13 +160,19 @@ export function applyShopBuffsToPrice(
   const freeBuff = pool.find((b) => b.freeNext);
   if (freeBuff) return { finalPrice: 0, appliedBuff: freeBuff, freeUsed: true };
 
-  let best: ShopBuff | null = null;
+  // 支持正数折扣（降价）与负数溢价（涨价）：优先采纳最新生效的显式调价，多条折扣取更优惠者、多条溢价取最高者
+  let bestDiscount: ShopBuff | null = null;
+  let worstMarkup: ShopBuff | null = null;
   for (const b of pool) {
-    if (b.discountPct > 0 && (!best || b.discountPct > best.discountPct)) best = b;
+    if (b.discountPct > 0 && (!bestDiscount || b.discountPct > bestDiscount.discountPct)) bestDiscount = b;
+    if (b.discountPct < 0 && (!worstMarkup || b.discountPct < worstMarkup.discountPct)) worstMarkup = b;
   }
-  if (!best) return { finalPrice: base, appliedBuff: null, freeUsed: false };
-  const finalPrice = Math.max(0, Math.round((base * (100 - best.discountPct)) / 100));
-  return { finalPrice, appliedBuff: best, freeUsed: false };
+  const chosen = worstMarkup && (!bestDiscount || worstMarkup.createdAt >= bestDiscount.createdAt)
+    ? worstMarkup
+    : (bestDiscount || worstMarkup);
+  if (!chosen) return { finalPrice: base, appliedBuff: null, freeUsed: false };
+  const finalPrice = Math.max(0, Math.round((base * (100 - chosen.discountPct)) / 100));
+  return { finalPrice, appliedBuff: chosen, freeUsed: false };
 }
 
 export function consumeShopBuff(buffs: ShopBuff[], appliedBuffId: string | null | undefined): ShopBuff[] {
@@ -336,6 +342,151 @@ export function formatSpeechWithGag(rawText: string, rawAttire: unknown): { text
 }
 
 // ─── 4. LLM 结构化状态回写协议 <world_patch> ─────────────────────
+export interface NpcBiasEntry {
+  id: string;
+  /** 持有偏见的 NPC / 店主名 */
+  who: string;
+  /** 偏见针对的对象（默认主角） */
+  target: string;
+  /** 一句简短缘由（客观事实） */
+  reason: string;
+  /** negative=反感/歧视，wary=戒备，positive=好感/照拂 */
+  tone: "negative" | "wary" | "positive";
+  /** 1 轻 / 2 中 / 3 重 */
+  strength: 1 | 2 | 3;
+  round: number;
+  resolved?: boolean;
+  updatedAt: string;
+}
+
+export interface NpcBiasPatch {
+  who: string;
+  target?: string;
+  reason: string;
+  tone?: "negative" | "wary" | "positive";
+  strength?: number;
+  resolved?: boolean;
+}
+
+export interface ShopTransferPatch {
+  shopId?: "shop" | "erotic" | "black";
+  shopName?: string;
+  newOwner?: string;
+  newManager?: string;
+  vacant?: boolean;
+  reason?: string;
+}
+
+const BIAS_CAP = 48;
+
+export function normalizeNpcBiases(raw: unknown): NpcBiasEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Map<string, NpcBiasEntry>();
+  for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
+    const o = x as Record<string, unknown>;
+    const who = String(o.who || "").trim().slice(0, 24);
+    const reason = String(o.reason || "").trim().slice(0, 80);
+    if (!who || !reason) continue;
+    const target = String(o.target || "").trim().slice(0, 24) || "主角";
+    const toneRaw = String(o.tone || "negative");
+    const tone: NpcBiasEntry["tone"] =
+      toneRaw === "positive" || toneRaw === "wary" ? toneRaw : "negative";
+    const strengthNum = Math.round(Number(o.strength) || 1);
+    const strength: 1 | 2 | 3 = strengthNum >= 3 ? 3 : strengthNum <= 1 ? 1 : 2;
+    const key = `${who}::${target}::${reason}`;
+    seen.set(key, {
+      id: String(o.id || `bias_${who}_${target}`).slice(0, 64),
+      who,
+      target,
+      reason,
+      tone,
+      strength,
+      round: Math.max(0, Math.round(Number(o.round) || 0)),
+      ...(o.resolved === true ? { resolved: true } : {}),
+      updatedAt: String(o.updatedAt || new Date().toISOString()),
+    });
+  }
+  const all = Array.from(seen.values());
+  if (all.length <= BIAS_CAP) return all;
+  const active = all.filter((b) => !b.resolved);
+  const done = all.filter((b) => b.resolved);
+  const keepActive = active.slice(-BIAS_CAP);
+  const room = Math.max(0, BIAS_CAP - keepActive.length);
+  return [...keepActive, ...(room > 0 ? done.slice(-room) : [])];
+}
+
+export function applyNpcBiasPatches(
+  prev: unknown,
+  patches: NpcBiasPatch[] | null | undefined,
+  defaultTarget: string,
+  round: number,
+): NpcBiasEntry[] {
+  const list = normalizeNpcBiases(prev);
+  if (!Array.isArray(patches) || !patches.length) return list;
+  const nowIso = new Date().toISOString();
+  const map = new Map<string, NpcBiasEntry>();
+  for (const b of list) map.set(`${b.who}::${b.target}::${b.reason}`, b);
+
+  for (const p of patches) {
+    if (!p || typeof p !== "object") continue;
+    const who = String(p.who || "").trim().slice(0, 24);
+    const reason = String(p.reason || "").trim().slice(0, 80);
+    if (!who || !reason) continue;
+    const target = String(p.target || defaultTarget || "主角").trim().slice(0, 24);
+    const key = `${who}::${target}::${reason}`;
+    const existing = map.get(key);
+    if (p.resolved === true) {
+      if (existing) {
+        map.set(key, { ...existing, resolved: true, updatedAt: nowIso });
+      }
+      continue;
+    }
+    const toneRaw = String(p.tone || existing?.tone || "negative");
+    const tone: NpcBiasEntry["tone"] =
+      toneRaw === "positive" || toneRaw === "wary" ? toneRaw : "negative";
+    const sNum = Math.round(Number(p.strength ?? existing?.strength ?? 1));
+    const strength: 1 | 2 | 3 = sNum >= 3 ? 3 : sNum <= 1 ? 1 : 2;
+    map.set(key, {
+      id: existing?.id || `bias_${Math.max(1, round)}_${map.size + 1}`,
+      who,
+      target,
+      reason,
+      tone,
+      strength,
+      round: existing?.round || Math.max(1, Math.round(round)),
+      updatedAt: nowIso,
+    });
+  }
+  return normalizeNpcBiases(Array.from(map.values()));
+}
+
+const BIAS_TONE_LABEL: Record<NpcBiasEntry["tone"], string> = {
+  negative: "反感/偏见",
+  wary: "戒备/忌惮",
+  positive: "好感/照拂",
+};
+
+/** 只把「在场人物针对当前目标」且未化解的偏见注入提示词，避免串台 */
+export function buildNpcBiasBoard(
+  raw: unknown,
+  targetName: string,
+  presentNames: string[],
+): string {
+  const biases = normalizeNpcBiases(raw);
+  if (!biases.length || !targetName) return "";
+  const presentSet = new Set(presentNames.map((n) => String(n || "").trim()).filter(Boolean));
+  const hits = biases.filter(
+    (b) => !b.resolved && b.target === targetName && presentSet.has(b.who),
+  );
+  if (!hits.length) return "";
+  const lines = [
+    "【在场人物对你的既有偏见与印象（即使换装或换话题也仍记得，直到真正化解）】",
+    ...hits.slice(-12).map((b) => `- ${b.who}（${BIAS_TONE_LABEL[b.tone]} · 强度${b.strength}/3）：${b.reason}`),
+  ];
+  return lines.join("\n");
+}
+
 export interface AttirePatch {
   wear?: Array<{ slot: string; name: string }>;
   remove?: string[];
@@ -364,6 +515,14 @@ export interface WorldOutcomePatch {
     owedBy?: "player" | "npc";
   };
   stats?: WorldStatsPatch;
+  /** P2：带当事人作用域的持久偏见/印象（跨换装保留，可化解） */
+  bias?: NpcBiasPatch[];
+  /** P2：剧情中确认已死亡的人物名列表（只认明确身死，保留角色卡不删除） */
+  dead?: string[];
+  /** P2：店铺易主 / 掌柜变更 / 置空 */
+  shopTransfer?: ShopTransferPatch;
+  /** P2：当街冲突/抢劫/越界引起的地区关注度增量（1–3） */
+  alertDelta?: number;
 }
 
 export interface WorldItemGrant {
@@ -588,9 +747,9 @@ export function extractWorldPatch(rawOutput: string): { cleanText: string; patch
 export function buildWorldPatchInstruction(): string {
   return [
     "【可选状态回写协议（只有剧情里**真的发生了**对应事实才输出，没发生就完全省略）】",
-    "若回应里确实发生了：①穿脱衣物/解开或戴上束缚/留下痕迹 ②店长真答应降价/下次免费 ③双方真立下交易/欠账/承诺 ④堕落/性经历/公开露出变化 ⑤主角实际得到/拿到物品，请在回应**最末尾**另起一行附：",
-    '<world_patch>{"attire":{"wear":[{"slot":"outer","name":"旧外袍"}],"removeRestraint":["gag"],"addRestraint":["blindfold"],"clearAllRestraints":false,"addMark":["红痕"]},"items":[{"name":"口球","quantity":1,"category":"other","source":"被取下后交还","description":"刚从嘴里取下的口球。"}],"buff":{"label":"全店7折","discountPct":30,"freeNext":false,"expiresInRounds":3},"contract":{"terms":"答应欠对方一个人情","owedBy":"player"},"stats":{"corruptionDelta":2,"sexPartnersDelta":0,"exposureDelta":1,"note":"一句简述"}}</world_patch>',
-    "严格照剧情写：①口球/口塞等束缚被取下（如周伯/对方帮主角取下口球）→ `removeRestraint:[\"gag\"]`；若取下的物品交给主角、主角得到它 → 同个 patch 必带 `items:[{\"name\":\"口球\",\"quantity\":1,\"category\":\"other\",\"source\":\"对方取下后交还\"}]`。②别人把外袍/外衣/短褂披到主角身上 → `wear:[{\"slot\":\"outer\",\"name\":\"那件衣物的名字\"}]`；只是递过去、挡在身前或搭在手里没穿到身上，不算。③`removeRestraint` 只写真的解开的束缚；没发生就省略整个 `world_patch`。",
+    "若回应里确实发生了：①穿脱衣物/解开或戴上束缚/留下痕迹 ②店长真答应降价/下次免费 ③双方真立下交易/欠账/承诺 ④堕落/性经历/公开露出变化 ⑤主角实际得到/拿到物品 ⑥某人产生或化解了明确偏见/戒备 ⑦某人明确身死 ⑧铺面易主/换掌柜/掌柜空缺 ⑨当街斗殴/抢劫/行凶引发周边警戒，请在回应**最末尾**另起一行附：",
+    '<world_patch>{"attire":{"wear":[{"slot":"outer","name":"旧外袍"}],"removeRestraint":["gag"],"addRestraint":["blindfold"],"clearAllRestraints":false,"addMark":["红痕"]},"items":[{"name":"物件名","quantity":1,"category":"other","source":"获得来源","description":"简述"}],"buff":{"label":"全店7折","discountPct":30,"freeNext":false,"expiresInRounds":3},"contract":{"terms":"承诺内容","owedBy":"player"},"stats":{"corruptionDelta":0,"sexPartnersDelta":0,"exposureDelta":0,"note":"一句简述"},"bias":[{"who":"对方名","reason":"偏见缘由","tone":"negative","strength":2,"resolved":false}],"dead":["确认身死者姓名"],"shopTransfer":{"shopId":"shop","shopName":"铺名","newOwner":"新东家","newManager":"新掌柜","vacant":false,"reason":"缘由"},"alertDelta":0}</world_patch>',
+    "严格照剧情写：①口球/口塞等束缚被取下 → `removeRestraint:[\"gag\"]`；若取下的物品交给主角 → 同个 patch 必带 `items`。②别人把外袍等衣物披到主角身上 → `wear`；只是递过去没穿上不算。③`buff.discountPct` 支持正数（打折降价，如 `30` = 7折）和**负数（溢价涨价，如 `-30` = 涨价30%）**，请务必写清 `shopkeeper`。④`contract` 记录双方明确立下的契约/欠账（写清 `withNpc` 与 `terms`）。⑤`dead` 仅填剧情中**明确死亡**者，重伤昏迷不填。⑥`bias` 记录可跨场景持续的印象/偏见，真正和解后才填 `resolved:true`。⑦`shopTransfer` 仅在确实易主/换人/空铺时填（`shopId` 可选 `shop`/`erotic`/`black`）。⑧没发生就省略整个 `world_patch`。⑨在听雨楼里若主角真的闹事（砸物、动手打人、强抢楼里的人、公然坏了楼里的规矩）：`bias` 给九娘或护院铁牛写 `tone:\"negative\"`、`strength` 至少 2，并视情节写 `alertDelta` 1–3——回执落地时主角会被逐出听雨楼、禁入八轮，地区关注度也随之上升；只是口角、没守小规矩则按普通 bias 写，未必被逐。",
     "只保留真正用到的键，字段值严格按 JSON。玩家界面会自动隐藏该标签。",
   ].join("\n");
 }

@@ -18,6 +18,11 @@ type Props = {
   /** 当前角色卡档案（由互动抽屉载入）；索引打开外部角色卡，档案暂时缺失时作兜底 */
   sheet?: RoleCardSheet;
   onIntent?: (text: string) => void;
+  /** 合并进「恶意」页签的攻击联动面板（由 InteractionHub 注入） */
+  attackSlot?: React.ReactNode;
+  /** 外部点击「⚔ 攻击」按钮时强制切换到「恶意」Tab */
+  forceCat?: string;
+  forceCatNonce?: number;
 };
 
 type VerbOpt = { id: string; label: string; group: string; enabled: boolean; reason?: string; fresh?: boolean; hint: string };
@@ -51,6 +56,10 @@ function relationWords(changed?: Record<string, number>): string {
 }
 const CAT_ORDER = ["交流", "行动", "极端"] as const;
 const CAT_LABEL: Record<string, string> = { "交流": "交流", "行动": "来往", "极端": "恶意" };
+const FALLBACK_ACTION: VerbOpt[] = [
+  { id: "touch", label: "触碰", group: "行动", enabled: true, hint: "试探性地伸手碰一下；人前可能被避开。" },
+  { id: "invite", label: "邀请", group: "行动", enabled: true, hint: "邀对方换个清静处说话。" },
+];
 const FALLBACK_EXTREME: VerbOpt[] = [
   { id: "steal", label: "偷窃", group: "极端", enabled: false, reason: "时机未到", hint: "" },
   { id: "threaten", label: "威胁", group: "极端", enabled: false, reason: "时机未到", hint: "" },
@@ -58,7 +67,7 @@ const FALLBACK_EXTREME: VerbOpt[] = [
   { id: "crossline", label: "侵犯", group: "极端", enabled: false, reason: "时机未到", hint: "" },
 ];
 
-export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent }: Props) {
+export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent, attackSlot, forceCat, forceCatNonce }: Props) {
   const [packet, setPacket] = useState<Packet | null>(null);
   const [err, setErr] = useState("");
   const [actErr, setActErr] = useState("");
@@ -66,6 +75,11 @@ export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent
   const [openCat, setOpenCat] = useState<string>("交流");
   const [picked, setPicked] = useState<VerbOpt | null>(null);
   const [words, setWords] = useState("");
+  const [freeText, setFreeText] = useState("");
+
+  useEffect(() => {
+    if (forceCat) setOpenCat(forceCat);
+  }, [forceCat, forceCatNonce]);
 
   const load = useCallback(async () => {
     try {
@@ -82,8 +96,11 @@ export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent
   const verbsFor = useCallback((name: string): VerbOpt[] => {
     const g = packet?.ok ? packet.menu.groups.find((x) => x.name === name) : undefined;
     // 赠送不在这里出现：它只作为「当面互动」交互按钮行里的「赠送」一枚，与说话/切磋/杀死/交易并行
-    if (g) return g.verbs.filter((v) => v.id !== "gift" && (INLINE_VERBS as readonly string[]).includes(v.id));
-    return name === "极端" ? FALLBACK_EXTREME : [];
+    const list = g ? g.verbs.filter((v) => v.id !== "gift" && (INLINE_VERBS as readonly string[]).includes(v.id)) : [];
+    if (list.length > 0) return list;
+    if (name === "行动") return FALLBACK_ACTION;
+    if (name === "极端") return FALLBACK_EXTREME;
+    return [];
   }, [packet]);
 
   const submit = async (v: VerbOpt, withWords: boolean) => {
@@ -171,6 +188,34 @@ export function MarketVerbPanel({ sessionId, targetName, sagaId, sheet, onIntent
                   );
                 })}
               </div>
+
+              {openCat === "极端" && attackSlot}
+
+              {onIntent && (
+                <div className="mt-2 flex items-center gap-1.5 border-t border-dashed border-[#d8c8b0] pt-1.5">
+                  <input
+                    type="text"
+                    className="mvi-input flex-1 text-[11.5px]"
+                    aria-label={`自由${CAT_LABEL[openCat] || "互动"}输入`}
+                    placeholder={`自由${CAT_LABEL[openCat] || "互动"}：写一句想对${targetName}做的事`}
+                    value={freeText}
+                    onChange={(e) => setFreeText(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="mvi-send shrink-0"
+                    disabled={!freeText.trim()}
+                    onClick={() => {
+                      const txt = freeText.trim();
+                      if (!txt) return;
+                      onIntent(`我对${targetName}：${txt}`);
+                      setFreeText("");
+                    }}
+                  >
+                    推演
+                  </button>
+                </div>
+              )}
 
               {picked && (
                 <div className="mvi-act" aria-label={`${picked.label}${targetName}`}>

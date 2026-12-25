@@ -20,6 +20,8 @@ import { Doll3D } from "./Doll3D";
 import { LimbFigure } from "./LimbFigure";
 import { RelationDesk } from "./RelationDesk";
 import { AttireStatusBar } from "./AttireStatusBar";
+import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
+import { ScenePlayBar } from "./ScenePlayBar";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import type { RelationView } from "@/core/game/relation-state";
 import { sceneKindLabel } from "@/core/game/relation-scene";
@@ -84,6 +86,23 @@ const STATE_LABEL: Record<StateV, string> = { worn: "穿着", loose: "松了松"
 /** v3.71.0：包围在人物两侧的槽位分组（仍是同一份 SLOT_DEFS，只决定摆在哪边） */
 const RAIL_TOP: SlotId[] = ["armor", "outer", "top", "intimate", "accessory"];
 const RAIL_BOTTOM: SlotId[] = ["bottom", "underwear", "hosiery", "shoes", "held"];
+/** v3.104.0：一键全脱 / 重穿可按组执行（全脱全穿分开做，不再只能一身全切） */
+type QuickGroup = "all" | "outer" | "top" | "bottom" | "shoes" | "acc";
+const QUICK_GROUPS: Array<{ id: QuickGroup; label: string }> = [
+  { id: "all", label: "全身" },
+  { id: "outer", label: "外披" },
+  { id: "top", label: "上装" },
+  { id: "bottom", label: "下装" },
+  { id: "shoes", label: "袜鞋" },
+  { id: "acc", label: "配饰" },
+];
+const QUICK_GROUP_SLOTS: Record<Exclude<QuickGroup, "all">, { strip: SlotId[]; dress: SlotId[] }> = {
+  outer: { strip: ["armor", "outer"], dress: ["armor", "outer"] },
+  top: { strip: ["top", "intimate"], dress: ["top", "intimate"] },
+  bottom: { strip: ["bottom", "underwear"], dress: ["bottom", "underwear"] },
+  shoes: { strip: ["hosiery", "shoes"], dress: ["hosiery", "shoes"] },
+  acc: { strip: ["accessory", "held"], dress: ["accessory"] },
+};
 type ConsoleTab = "wardrobe" | "look" | "body" | "log";
 const CARE_TABS: Array<{ g: FullbodyGroup; label: string }> = [
   { g: "deed", label: "调教" },
@@ -146,7 +165,6 @@ export function AttirePanel({
   gender = "female",
   isSelf,
   onAct,
-  onOpenDungeon,
   onClose,
 }: {
   sessionId: string;
@@ -154,10 +172,8 @@ export function AttirePanel({
   targetName: string;
   gender?: "female" | "male";
   isSelf: boolean;
-  /** v3.83：把待消费事件直接交回正文入口推演（可选；不传则只读历史） */
-  onAct?: (text: string) => void;
-  /** v3.87：前往暗牢硬核调教空间（本人可自调教；他人须先战胜掳走或诱骗关押） */
-  onOpenDungeon?: (targetName: string) => void;
+  /** v3.83：把待消费事件或换装确定态直接交回正文入口推演（返回 false 表示当前被拦住） */
+  onAct?: (text: string) => void | boolean | Promise<boolean>;
   onClose: () => void;
 }) {
   const [data, setData] = useState<{
@@ -244,6 +260,9 @@ export function AttirePanel({
     } catch { /* 本地手法读不到就算了 */ }
   }, []);
   const [shot, setShot] = useState<{ busy: boolean; url?: string; look?: string; err?: string; key?: string }>({ busy: false });
+  const [lightbox, setLightbox] = useState<LightboxPayload | null>(null);
+  const [commitNote, setCommitNote] = useState("");
+  const [commitBusy, setCommitBusy] = useState(false);
   /** 2026-12-24：衣服与换装立绘自动绘制开关（默认开，与设置页 AppSettings.autoOutfitImage 同步） */
   const [autoOutfitImage, setAutoOutfitImage] = useState(true);
   const autoOutfitRef = useRef(true);
@@ -335,6 +354,33 @@ export function AttirePanel({
     });
     notifyLedgerChanged("attire");
   }, []);
+
+  /** v3.105.0：3D 手动落手（掌/鞭）→ 人物卡 attire.marks 记一笔：本地先显，防抖 900ms 合并写回 */
+  const markQueueRef = useRef<string[]>([]);
+  const markTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleDollImpact = useCallback((tool: "hand" | "whip", info?: { spot?: string; count?: number }) => {
+    const label = tool === "whip" ? "鞭痕" : "掌印";
+    // v3.107.0：落点部位细分（左臀 / 右臀 / 臀中 / 背 / 左腿 / 右腿 / 足）
+    const SPOT_LABEL: Record<string, string> = { buttL: "左臀", buttR: "右臀", butt: "臀", back: "背", thighL: "左腿", thighR: "右腿", thigh: "腿", foot: "足" };
+    const spotLabel = SPOT_LABEL[String(info?.spot || "butt")] || "臀";
+    const entry = { label: `${label}·${spotLabel}`, at: Date.now() };
+    setData((prev) => {
+      if (!prev) return prev;
+      const curMarks = Array.isArray(prev.attire.marks) ? prev.attire.marks : [];
+      return { ...prev, attire: { ...prev.attire, marks: [...curMarks, entry].slice(-12) } };
+    });
+    markQueueRef.current.push(label);
+    if (markTimerRef.current) clearTimeout(markTimerRef.current);
+    markTimerRef.current = setTimeout(() => {
+      const batch = markQueueRef.current.splice(0, 12);
+      if (!batch.length) return;
+      void fetch("/api/game/world/attire", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, with: targetName, action: "mark", marks: batch }),
+      }).catch(() => { /* 网络不稳就只留本地痕迹 */ });
+    }, 900);
+  }, [sessionId, targetName]);
 
   /** v3.74.0：她此刻的关系台（读不到不影响衣装，关系台自己显示加载/重试态）。 */
   const loadRelation = useCallback(async () => {
@@ -529,6 +575,49 @@ export function AttirePanel({
     await act({ action: "wear", slot: it.slot, name: it.name });
   }
 
+  /** v3.103.0：一键换装 —— 逐槽串行脱 / 穿，配 3D 布偶淡入淡出动画看效果 */
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickGroup, setQuickGroup] = useState<QuickGroup>("all");
+  const quickGroupRef = useRef<QuickGroup>("all");
+  quickGroupRef.current = quickGroup;
+  async function quickStrip(all: boolean) {
+    if (quickBusy || busy || !!fbBusy || atkBusy) return;
+    const worn = data?.attire?.worn || {};
+    const off = data?.attire?.off || {};
+    const group = quickGroupRef.current;
+    const gLabel = QUICK_GROUPS.find((g) => g.id === group)?.label || "全身";
+    const stripSlots: SlotId[] = group === "all"
+      ? ["armor", "outer", "top", "bottom", "intimate", "underwear", "hosiery", "shoes", "accessory", "held"]
+      : QUICK_GROUP_SLOTS[group].strip;
+    const dressSlots: SlotId[] = group === "all"
+      ? ["armor", "outer", "top", "bottom", "intimate", "underwear", "hosiery", "shoes", "accessory"]
+      : QUICK_GROUP_SLOTS[group].dress;
+    const slots: SlotId[] = all ? stripSlots : dressSlots;
+    const jobs: Array<Record<string, unknown>> = [];
+    for (const s of slots) {
+      if (all) {
+        if (worn[s]?.name) jobs.push({ action: "remove", slot: s, removedName: worn[s]!.name });
+      } else {
+        const name = off[s];
+        if (name && !worn[s]?.name) jobs.push({ action: "wear", slot: s, name });
+      }
+    }
+    if (!jobs.length) { setMsg(all ? `「${gLabel}」已经一件不剩了。` : `没有可重穿的「${gLabel}」衣裳。`); return; }
+    toggleDollMode(true);
+    setQuickBusy(true);
+    try {
+      let done = 0;
+      for (const job of jobs) {
+        const ok = await act(job);
+        if (!ok) break;
+        done++;
+      }
+      setMsg(all ? `已逐件褪去 ${done} 处衣装（${gLabel}）。` : `已逐件穿回 ${done} 处衣装（${gLabel}）。`);
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+
   /** v3.48.0：画像 · 以她的头像为参考图，按此刻真实衣着与姿态画一张全身立绘；同时得到外化描述 */
   async function drawShot() {
     if (shot.busy) return;
@@ -544,8 +633,59 @@ export function AttirePanel({
         return;
       }
       setShot({ busy: false, url: res.url, look: res.look, key: res.key });
+      notifyLedgerChanged("attire", targetName);
     } catch {
       setShot((s) => ({ ...s, busy: false, err: "网络不稳，画像没画成。" }));
+    }
+  }
+
+  /** 确认换装（落定）→ 形成确定态后关闭衣柜与互动抽屉，并立刻发起正文情景推演 */
+  async function commitOutfitToStory() {
+    if (commitBusy) return;
+    if (!onAct) {
+      setErr("当前视图未连接正文推演入口，请从右侧「互动」进入衣柜。");
+      return;
+    }
+    setCommitBusy(true);
+    setErr("");
+    try {
+      const wornDesc = SLOT_DEFS
+        .map((s) => {
+          const w = worn[s.id];
+          if (!w || w.state === "off") return "";
+          return `${s.label}「${w.name}」（${STATE_LABEL[w.state]}）`;
+        })
+        .filter(Boolean);
+      const offDesc = SLOT_DEFS
+        .map((s) => {
+          if (worn[s.id] && worn[s.id]!.state !== "off") return "";
+          return attire.off?.[s.id] ? `${s.label}「${attire.off[s.id]}」已脱` : "";
+        })
+        .filter(Boolean);
+      const insDesc = insertables.map((i) => `${WHERE_LABEL[i.where]}佩戴「${i.name}」`);
+      const summaryParts = [
+        wornDesc.length ? `穿着：${wornDesc.join("、")}` : "全身衣物尽除",
+        offDesc.length ? `脱下：${offDesc.join("、")}` : "",
+        insDesc.length ? `随身器具：${insDesc.join("、")}` : "",
+        pending.length ? `本轮改动：${pending.join("；")}` : "",
+      ].filter(Boolean);
+      const extra = commitNote.trim();
+      const whoText = isSelf ? "我当场整理确认了这一身换装" : `我对${targetName}确认了这一身换装`;
+      const prompt = `${whoText}（${summaryParts.join("；")}）${extra ? `，并顺带：${extra}` : ""}。请严格结合当前所在地点、在场人物与彼此关系自然演绎这次换装发生时的反应（独处时顺畅换好；有人在场时按场合、关系和露骨程度表现震惊、打趣、羞怯或拦阻），不要写生硬系统播报。`;
+      notifyLedgerChanged("attire", targetName);
+      setPending([]);
+      setCommitNote("");
+      setMsg("已确认换装，正在返回正文开始推演…");
+      const accepted = await Promise.resolve(onAct(prompt));
+      if (accepted === false) {
+        setErr("当前无法立即开始正文推演（可能上一轮还在生成或有未结束战斗），请稍后再点。");
+        return;
+      }
+      onClose();
+    } catch {
+      setErr("换装推演启动失败，请重试。");
+    } finally {
+      setCommitBusy(false);
     }
   }
 
@@ -586,6 +726,7 @@ export function AttirePanel({
       }).then((r) => r.json());
       if (res?.ok) {
         setShot({ busy: false, url: res.url, look: res.look, key: res.key });
+        notifyLedgerChanged("attire", targetName);
       } else {
         setShot((s) => ({ ...s, busy: false }));
       }
@@ -777,6 +918,7 @@ export function AttirePanel({
         : "——她心里正情愿，会自己迎上来、搭手配合。";
   const blockedOnes = data?.gag && data.gag.level !== "none" && data.gag.level !== "soft" ? (data.gag.chatBlocked || "") : "";
   const selLabel = SLOT_DEFS.find((s) => s.id === sel)?.label || sel;
+  const quickGroupLabel = QUICK_GROUPS.find((g) => g.id === quickGroup)?.label || "全身";
   const wardrobe = data?.wardrobe || [];
   const slotWardrobe = wardrobe.filter((w) => w.slot === sel);
   const collection = data?.collection || null;
@@ -844,9 +986,7 @@ export function AttirePanel({
           <button type="button" className={`at-mode-btn${room === "wardrobe" ? " is-on" : ""}`} data-mode="wardrobe" onClick={() => setRoom((r) => (r === "wardrobe" ? "main" : "wardrobe"))}>
             {room === "wardrobe" ? "回妆阁" : "衣柜"}
           </button>
-          <button type="button" className={`at-mode-btn atk${atkWay ? " is-on" : ""}`} data-mode="attack" aria-pressed={atkWay} disabled={attackBlocked} title={attackBlocked ? attackGateReason : "攻击模式（需对方在场，且被制住或实力差距极大）"} onClick={() => setAtkWay((v) => !v)}>
-            攻击
-          </button>
+          {/* 攻击入口已统一迁移至互动页「恶意」中，与人偶部位选择联动 */}
           <button type="button" className="di-x" onClick={onClose} aria-label="收起衣装面板">✕</button>
         </div>
       </header>
@@ -915,6 +1055,25 @@ export function AttirePanel({
                       <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
                       <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
                     </div>
+                    <div className="bm-seg at-side" role="group" aria-label="全脱全穿范围">
+                      {QUICK_GROUPS.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          data-quick-group={g.id}
+                          aria-pressed={quickGroup === g.id}
+                          className={quickGroup === g.id ? "is-on" : ""}
+                          title={`全脱 / 重穿只作用于「${g.label}」`}
+                          onClick={() => setQuickGroup(g.id)}
+                        >
+                          {g.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="bm-seg at-side" role="group" aria-label="一键换装">
+                      <button type="button" data-quick-strip="1" disabled={quickBusy || busy} title={`逐件褪去「${quickGroupLabel}」衣装，配合 3D 淡出动画`} onClick={() => void quickStrip(true)}>{quickGroup === "all" ? "一键全脱" : `脱·${quickGroupLabel}`}</button>
+                      <button type="button" data-quick-dress="1" disabled={quickBusy || busy} title={`把脱下的「${quickGroupLabel}」衣裳逐件穿回，配合 3D 淡入动画`} onClick={() => void quickStrip(false)}>{quickGroup === "all" ? "一键重穿" : `穿·${quickGroupLabel}`}</button>
+                    </div>
                   </div>
                 </div>
 
@@ -927,26 +1086,26 @@ export function AttirePanel({
 
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
                   ) : (
                     <LimbFigure
                       gender={gender}
                       side={side}
                       wounds={attire.wounds || []}
-                      attackMode={atkWay}
+                      attackMode={false}
                       attackPart={atkPart}
                       methods={[...ATTACK_METHODS, ...customMethods]}
                       methodId={atkMethod}
-                      busy={atkBusy || busy}
-          onPickPart={(id) => { if (!attackBlocked) { setAtkWay(true); setAtkPart(id); } }}
-                      onPickMethod={(id) => setAtkMethod(id)}
-                      onAttack={() => void runAttack()}
+                      busy={busy}
+                      onPickPart={() => {}}
+                      onPickMethod={() => {}}
+                      onAttack={() => {}}
                     />
                   )}
                 </div>
 
                 <p className="at-doll-cap">{dollMode ? "拖动转身" : "衣装示意"}</p>
-                {!dollMode && <p className="at-limb-cap">{atkWay ? "点手脚、胳膊或腿选部位 · 选手法直接下手（砍下会从图上消失）" : "可互动 · 点手脚、胳膊或腿这里就能砍下 / 废掉 / 折断 / 贯穿"}</p>}
+                {!dollMode && <p className="at-limb-cap">攻击功能已统一合并至互动页「恶意」中，与人偶部位选择联动</p>}
               </div>
 
               {reaction ? (
@@ -965,35 +1124,7 @@ export function AttirePanel({
                 </div>
               ) : null}
 
-              {/* v3.87：梳妆阁回归纯粹（换衣 / 生图 / 状态）；硬核调教统一迁入暗牢空间 */}
-              <section className="at-fullbody at-care" aria-label="暗牢入口">
-                <div className="at-dungeon-link" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 14px", border: "1px solid rgba(154, 121, 86, 0.35)", background: "rgba(26, 20, 16, 0.06)" }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "#3d2e22" }}>
-                      硬核调教已迁入暗牢 <span style={{ fontWeight: 400, fontSize: 12, color: "#7a6350" }}>· {careSummary}</span>
-                    </div>
-                    <p className="at-note" style={{ margin: "2px 0 0" }}>
-                      {isSelf
-                        ? "本人可直接进暗牢自缚、摆姿、自调教，无需先囚禁。"
-                        : relView?.imprisoned
-                          ? `${targetName}已在暗牢中，可进去摆姿态、上束缚或自由推演。`
-                          : "妆阁只管换衣、生图与查看状态；若要硬核调教他人，须先在正文里战胜她掳走，或诱骗入局并关押。"}
-                    </p>
-                  </div>
-                  {onOpenDungeon ? (
-                    <button
-                      type="button"
-                      className="ft-send"
-                      style={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                      onClick={() => onOpenDungeon(targetName)}
-                    >
-                      {isSelf || relView?.imprisoned ? "前往暗牢 →" : "打开暗牢 →"}
-                    </button>
-                  ) : (
-                    <span className="at-note" style={{ flexShrink: 0 }}>从右侧「暗牢」进入</span>
-                  )}
-                </div>
-              </section>
+              {/* 衣柜职责纯净：只负责穿脱、器具佩戴、生图与换装推演，不设任何跨场景暗牢直达入口 */}
             </section>
 
             {/* 下身槽位：贴在人物右侧 */}
@@ -1039,32 +1170,7 @@ export function AttirePanel({
               <div className="at-console-body custom-scrollbar">
                 {msg && <p className="ft-delta at-msg" role="status">{msg}</p>}
 
-                {atkWay && (
-                  <section className="at-atk" aria-label="攻击模式">
-                    <div className="at-atk-head">
-                      <strong>攻击</strong>
-                      <span className="at-atk-gate">被制住，或战力 ≥ 她的 2.5 倍，才落得实。</span>
-                    </div>
-                    <div className="at-atk-row" role="group" aria-label="身体部位">
-                      {BODY_PARTS.map((p) => (
-                        <button key={p.id} type="button" className={`at-atk-part${atkPart === p.id ? " is-on" : ""}`} data-part={p.id} aria-pressed={atkPart === p.id} onClick={() => setAtkPart(p.id)}>{p.label}</button>
-                      ))}
-                    </div>
-                    <div className="at-atk-row" role="group" aria-label="攻击手法">
-                      {[...ATTACK_METHODS, ...customMethods].map((m) => (
-                        <button key={m.id} type="button" className={`at-atk-method${atkMethod === m.id ? " is-on" : ""}`} data-method={m.id} aria-pressed={atkMethod === m.id} title={m.desc} onClick={() => setAtkMethod(m.id)}>{m.label}</button>
-                      ))}
-                    </div>
-                    <div className="at-atk-custom">
-                      <input className="at-atk-input" aria-label="自定义手法名" placeholder="自定义手法" maxLength={10} value={atkCustomLabel} onChange={(e) => setAtkCustomLabel(e.target.value)} />
-                      <button type="button" className="at-atk-add" onClick={addCustomMethod} disabled={!atkCustomLabel.trim()}>加入</button>
-                    </div>
-              <button type="button" className="at-atk-go" disabled={atkBusy || busy || attackBlocked} {...(attackBlocked ? { title: attackGateReason } : {})} onClick={() => void runAttack()}>
-                      {atkBusy ? "下手…" : `对${targetName}下手 · ${BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}`}
-                    </button>
-                    {atkWound && <p className="at-atk-done" role="status">落下去了：{atkWound.method}·{atkWound.partLabel}</p>}
-                  </section>
-                )}
+                {/* 攻击面板已迁至互动页「恶意」中，与人偶部位选择统一联动 */}
 
                 {consoleTab === "wardrobe" && (
                   <>
@@ -1148,7 +1254,21 @@ export function AttirePanel({
                               >
                                 {gImg && (
                                   /* eslint-disable-next-line @next/next/no-img-element */
-                                  <img src={gImg} alt={it.name} className="at-wk-thumb" />
+                                  <img
+                                    src={gImg}
+                                    alt={it.name}
+                                    className="at-wk-thumb cursor-zoom-in"
+                                    title="点击放大查看细节"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setLightbox({
+                                        url: gImg,
+                                        title: it.name,
+                                        subtitle: `${SLOT_DEFS.find((s) => s.id === it.slot)?.label || it.slot} · ${KIND_LABEL[it.kind] || it.kind}`,
+                                        description: it.note || loreByName.get(it.name) || undefined,
+                                      });
+                                    }}
+                                  />
                                 )}
                                 <span className="at-wk-kind">{it.custom ? "自制" : owned ? (KIND_LABEL[it.kind] || it.kind) : "未得"}</span>
                                 <span className="at-wk-name">{it.name}</span>
@@ -1323,8 +1443,14 @@ export function AttirePanel({
                     {shot.url && (
                       <figure className="at-shot-fig">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img className="at-shot-img" src={shot.url} alt={`${targetName}此刻衣着的全身立绘`} />
-                        <figcaption>此刻衣着画像 · 以{targetName}的头像为参考</figcaption>
+                        <img
+                          className="at-shot-img cursor-zoom-in"
+                          src={shot.url}
+                          alt={`${targetName}此刻衣着的全身立绘`}
+                          title="点击放大查看全身立绘"
+                          onClick={() => setLightbox({ url: shot.url!, title: `${targetName} · 整体穿搭立绘`, description: shot.look })}
+                        />
+                        <figcaption>此刻衣着画像 · 已自动同步至角色卡「全身」模式</figcaption>
                       </figure>
                     )}
                   </section>
@@ -1332,7 +1458,38 @@ export function AttirePanel({
 
                 {consoleTab === "body" && (
                   <section className="at-insert">
-                    <p className="ft-sec-h">体内物</p>
+                    <p className="ft-sec-h">体内与随身器具</p>
+                    <div className="mb-2 flex flex-wrap gap-1.5" aria-label="快捷佩戴或摘除器具">
+                      {[
+                        { name: "假阳具", where: (gender === "male" ? "rear" : "front") as Insert["where"] },
+                        { name: "羊脂玉塞", where: "rear" as Insert["where"] },
+                        { name: "紫晶水滴肛塞", where: "rear" as Insert["where"] },
+                        { name: "口球", where: "mouth" as Insert["where"] },
+                        { name: "眼罩", where: "mouth" as Insert["where"], asRestraint: "blindfold" },
+                        { name: "项圈", where: "mouth" as Insert["where"], asRestraint: "collar" },
+                      ].map((q) => {
+                        const already = insertables.some((i) => i.name === q.name) || (q.asRestraint && (attire.restraints || []).includes(q.asRestraint as AttireRestraint));
+                        return (
+                          <button
+                            key={q.name}
+                            type="button"
+                            disabled={working || touchingLocked}
+                            onClick={() => {
+                              if (already) {
+                                if (q.asRestraint) void act({ action: "restraint", restraint: q.asRestraint, on: false });
+                                else void act({ action: "pullout", where: q.where, name: q.name });
+                              } else {
+                                if (q.asRestraint) void act({ action: "restraint", restraint: q.asRestraint, on: true });
+                                else void act({ action: "insert", name: q.name, where: q.where });
+                              }
+                            }}
+                            className={`rounded border px-2 py-0.5 text-[11px] ${already ? "border-[#9b3a2c] bg-[#9b3a2c] text-white" : "border-[#cbb79b] bg-white/80 text-[#4d3b2b] hover:border-[#9b3a2c]"}`}
+                          >
+                            {already ? `摘除 · ${q.name}` : `佩戴 · ${q.name}`}
+                          </button>
+                        );
+                      })}
+                    </div>
                     {insertables.length === 0 && <p className="pb-empty">还没有塞入体内的东西。</p>}
                     {insertables.map((i, idx) => (
                       <div key={idx} className="at-ins-row" data-where={i.where}>
@@ -1431,24 +1588,62 @@ export function AttirePanel({
                 />
               )}
 
-              {/* v3.47.0：这一批改动 → 点结算，LLM 做一次综合推演 */}
+              {/* v3.47.0：这一批改动 → 点结算，LLM 做一次综合推演；另提供「确认换装（落定）」直回正文演绎 */}
               <section className="at-settlebar" aria-label="衣装结算">
                 {pending.length > 0 && (
                   <ul className="at-pending">
                     {pending.map((p, i) => <li key={i}>{p}</li>)}
                   </ul>
                 )}
-                <button type="button" className="ft-send at-settle-btn" disabled={working || pending.length === 0} onClick={() => void settle()}>
-                  {busy ? (busyLabel || "处理中…") : pending.length > 1 ? `结算 · ${pending.length} 笔` : "结算"}
-                </button>
+                <input
+                  type="text"
+                  className="ft-input mb-1.5 w-full text-[12px]"
+                  aria-label="换装附言（可选）"
+                  placeholder="可选附言：例如「故意慢条斯理理好衣襟」（达上限也照常提交）"
+                  value={commitNote}
+                  onChange={(e) => setCommitNote(e.target.value)}
+                />
+                <div className="flex gap-1.5">
+                  <button type="button" className="ft-send at-settle-btn flex-1" disabled={working || pending.length === 0} onClick={() => void settle()}>
+                    {busy ? (busyLabel || "处理中…") : pending.length > 1 ? `结算 · ${pending.length} 笔` : "结算"}
+                  </button>
+                  {onAct && (
+                    <button
+                      type="button"
+                      className="ft-send flex-1 whitespace-nowrap px-2 text-[12px]"
+                      style={{ background: "#6e2f24", color: "#fff8ee" }}
+                      data-testid="attire-commit-btn"
+                      disabled={working || commitBusy}
+                      onClick={() => void commitOutfitToStory()}
+                    >
+                      {commitBusy ? "正在推演…" : "确认换装（落定）"}
+                    </button>
+                  )}
+                </div>
                 <p className="at-note" aria-hidden="true">
-                  {isSelf ? "她会对自己此刻的模样说心里话。" : `攒够了再结算，${targetName}会对这一整场回应。`}
+                  {isSelf ? "确认换装后将返回正文，结合地点与在场人物演绎这次换装。" : `确认换装后将返回正文，结合地点、在场者与关系演绎。`}
                 </p>
               </section>
+              {/* P1 全端一体化：衣柜内直接发起推演，原文同步写入主正文河 */}
+              <ScenePlayBar
+                sessionId={sessionId}
+                tone="paper"
+                target={targetName}
+                sceneLabel={isSelf ? "衣柜换装" : `为${targetName}更衣`}
+                quickPrompts={
+                  isSelf
+                    ? ["细细打量此刻镜中模样", "顺势穿戴完毕起身出门", "保持这副模样走到众人面前"]
+                    : [`观察${targetName}换装后的神情`, `逼${targetName}保持这个姿势别动`, `拉着${targetName}站起身来`]
+                }
+                placeholder="直接在衣柜里输入提示词推演（原文同步写入主正文）…"
+                defaultDraft={commitNote}
+                onTurnDone={() => { notifyLedgerChanged("attire"); }}
+              />
             </aside>
           </div>
         </div>
       )}
+      <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
     </div>
   );
 }

@@ -37,6 +37,7 @@ import type {
   SagaNarrativeRole,
   SagaStatusHistoryEntry,
   SagaStoryline,
+  SagaStoryOverview,
   SagaWorldCard,
 } from "./types";
 import { NARRATIVE_CAPS } from "./types";
@@ -410,6 +411,18 @@ export function normalizeLedger(raw: unknown): NarrativeLedger {
         source: raw.director.source === "ai" ? "ai" as const : "rules" as const,
       },
     } : {}),
+    ...(isObj(raw.storyOverview) && str(raw.storyOverview.summary, 2400)
+      ? {
+          storyOverview: {
+            summary: str(raw.storyOverview.summary, 2400),
+            currentSituation: str(raw.storyOverview.currentSituation, 800),
+            themes: arr(raw.storyOverview.themes).map((x) => str(x, 24)).filter(Boolean).slice(0, 6),
+            coveredChapterCount: Math.max(0, Math.trunc(num(raw.storyOverview.coveredChapterCount, 0))),
+            coveredRound: Math.max(0, Math.trunc(num(raw.storyOverview.coveredRound, 0))),
+            updatedAt: Math.max(0, num(raw.storyOverview.updatedAt, 0)),
+          } as SagaStoryOverview,
+        }
+      : {}),
     ...(candidates.length ? { candidates } : {}),
     updatedRound: Math.trunc(num(raw.updatedRound, 0)),
     ...(str(raw.stageKey, 30) ? { stageKey: str(raw.stageKey, 30) } : {}),

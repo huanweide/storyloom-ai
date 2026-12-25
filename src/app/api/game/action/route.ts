@@ -47,6 +47,8 @@ export async function POST(req: Request) {
     : undefined;
   const travelTo = typeof body.travelTo === "string" ? body.travelTo.trim().slice(0, 40) : undefined;
   const townTravel = normalizeTownTravelRequest(body.townTravel);
+  const scenePlace = typeof body.scenePlace === "string" ? body.scenePlace.trim().slice(0, 40) : undefined;
+  const interactionBias = body.interactionBias === "talk" ? "talk" as const : undefined;
   const costPeriods = Number.isFinite(Number(body.costPeriods))
     ? Math.max(0, Math.min(8, Math.trunc(Number(body.costPeriods))))
     : undefined;
@@ -166,6 +168,8 @@ export async function POST(req: Request) {
             travelTo,
             costPeriods,
             townTravel,
+            ...(scenePlace ? { scenePlace } : {}),
+            ...(interactionBias ? { interactionBias } : {}),
           },
           req.signal
         );

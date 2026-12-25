@@ -10,9 +10,11 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { BlackMarketStoreView } from "./BlackMarketStoreView";
+import { ScenePlayBar } from "./ScenePlayBar";
 
-export type MarketTab = "shop" | "tea" | "sword" | "merchant" | "erotic" | "black" | "slave";
-type PanelMode = "goods" | "bag" | "talk" | "deal" | "manage";
+export type MarketTab = "shop" | "tea" | "sword" | "merchant" | "cloth" | "erotic" | "black" | "slave";
+type PanelMode = "goods" | "bag" | "talk" | "deal" | "manage" | "openstore";
 
 interface DynGood {
   id: string; name: string; category: string; basePrice: number; buyPrice: number; effectivePrice: number;
@@ -23,8 +25,8 @@ interface BagEntry { name: string; count: number; sellPrice: number; trend: "up"
 interface PropGood { id: string; name: string; price: number; effectivePrice: number; heat: number; tag: string; note: string; owned: boolean; restraint?: string; wearSlot?: string }
 interface ForSaleSlave { name: string; title: string; role: string; bio: string; price: number; avatarUrl: string }
 interface SellablePrisoner { name: string; branded: boolean; sellPrice: number }
-interface ShopBuffView { id: string; shopkeeper: string; label: string }
-interface ContractView { id: string; withNpc: string; terms: string }
+interface ShopBuffView { id: string; shopkeeper: string; label: string; discountPct: number; freeNext?: boolean; remainingUses?: number; expiresRound?: number; note?: string }
+interface ContractView { id: string; withNpc: string; terms: string; owedBy?: "player" | "npc"; status?: "active" | "fulfilled" | "broken"; round?: number }
 interface ShopView {
   shopId: "shop" | "erotic" | "black";
   name: string;
@@ -63,12 +65,13 @@ const TAB_BG: Record<MarketTab, string> = {
   tea: "/game/ward/town-street.jpg",
   sword: "/game/ward/arena-night.jpg",
   merchant: "/game/ward/shop-apothecary.jpg",
+  cloth: "/game/ward/shop-apothecary.jpg",
   erotic: "/game/ward/blackmarket-alley.jpg",
   black: "/game/ward/blackmarket-alley.jpg",
   slave: "/game/ward/blackmarket-alley.jpg",
 };
 const TAB_VENUE: Record<MarketTab, string> = {
-  shop: "shop", tea: "shop", sword: "shop", merchant: "shop",
+  shop: "shop", tea: "shop", sword: "shop", merchant: "shop", cloth: "shop",
   erotic: "erotic", black: "blackmarket", slave: "blackmarket",
 };
 const TREND_BADGE: Record<string, { text: string; color: string }> = {
@@ -163,7 +166,7 @@ export function TownMarketDrawer({
     : tab === "sword"
       ? "陆青砚"
       : (shop?.vacant ? "" : (shop?.managerName || (tab === "erotic" ? "柳姨" : tab === "black" || tab === "slave" ? "陆九爷" : "沈老三")));
-  const titleLabel = tab === "tea" ? "周伯茶摊" : tab === "sword" ? "青砚剑斋" : tab === "merchant" ? "行商百货" : tab === "slave" ? "奴隶市场" : (shop?.name || "商铺");
+  const titleLabel = tab === "tea" ? "周伯茶摊" : tab === "sword" ? "青砚剑斋" : tab === "merchant" ? "行商百货" : tab === "cloth" ? "霓裳阁 · 衣铺" : tab === "slave" ? "奴隶市场" : (shop?.name || "商铺");
   const isInParty = Boolean(keeperName && data?.partyMembers.includes(keeperName));
 
   const talkToKeeper = async (overrideText?: string) => {
@@ -221,6 +224,7 @@ export function TownMarketDrawer({
             ["tea", "周伯茶摊"],
             ["sword", "青砚剑斋"],
             ["merchant", "行商百货"],
+            ["cloth", "霓裳阁 · 衣铺"],
             ["erotic", data?.shops.find((s) => s.shopId === "erotic")?.name || "幽阁"],
             ["black", data?.shops.find((s) => s.shopId === "black")?.name || "黑门暗铺"],
             ["slave", "奴隶市场"],
@@ -249,12 +253,21 @@ export function TownMarketDrawer({
                 {shop?.ownedByMe ? "掌铺经营" : "盘下此铺"}
               </button>
             )}
+            {tab === "black" && (
+              <button type="button" data-testid="black-openstore-btn" onClick={() => { setMode("openstore"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "openstore" ? "#6e2920" : "#221810", border: mode === "openstore" ? "1.5px solid #f3c486" : "1.5px solid #c99958", color: "#f8dfc0", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>
+                开店经营
+              </button>
+            )}
           </nav>
 
           <div style={{ flex: 1, maxWidth: 880, maxHeight: "100%", overflowY: "auto", backgroundColor: "#16110e", border: "1.5px solid #7d6140", padding: 15 }}>
             {msg && <div style={{ marginBottom: 10, padding: "9px 12px", backgroundColor: msg.err ? "#4b1f1a" : "#162d24", borderLeft: `3px solid ${msg.err ? "#e07a66" : "#69b092"}`, fontSize: 13.5 }}>{msg.text}</div>}
 
-            {!data ? (
+            {tab === "cloth" && mode === "goods" ? (
+              <BlackMarketStoreView sessionId={sessionId} sagaId={sagaId} mode="cloth-shop" onBalanceChange={() => { void load(); onChanged?.(); }} />
+            ) : tab === "black" && mode === "openstore" ? (
+              <BlackMarketStoreView sessionId={sessionId} sagaId={sagaId} mode="black-store" onBalanceChange={() => { void load(); onChanged?.(); }} />
+            ) : !data ? (
               <div style={{ color: "#d1ba9c", fontSize: 14 }}>翻开账册…</div>
             ) : mode === "bag" ? (
               data.bagList.length === 0 ? (
@@ -349,7 +362,13 @@ export function TownMarketDrawer({
                       <tr key={g.id} style={{ borderBottom: "1px dashed #3d3024" }}>
                         <td style={{ padding: "10px 6px", fontWeight: 700 }}>{g.name}</td>
                         <td style={{ color: "#cfb99d", fontSize: 13 }}>{g.useEffect?.label || g.note}</td>
-                        <td>{pay < g.buyPrice ? <><s style={{ color: "#9c8a75", marginRight: 4 }}>{g.buyPrice}</s><b style={{ color: "#9fe2c2" }}>{pay}</b></> : pay}</td>
+                        <td>
+                          {pay < g.buyPrice ? (
+                            <><s style={{ color: "#9c8a75", marginRight: 4 }}>{g.buyPrice}</s><b style={{ color: "#9fe2c2" }}>{pay}</b></>
+                          ) : pay > g.buyPrice ? (
+                            <><s style={{ color: "#9c8a75", marginRight: 4 }}>{g.buyPrice}</s><b style={{ color: "#ff9b8a" }}>{pay}</b></>
+                          ) : pay}
+                        </td>
                         <td style={{ color: tr.color, fontSize: 13, fontWeight: 700 }}>{tr.text}</td>
                         <td>{g.owned}</td>
                         <td style={{ color: "#f0cc96" }}>{g.sellPrice}</td>
@@ -372,7 +391,13 @@ export function TownMarketDrawer({
                     <div key={g.id} style={{ border: "1px solid #6b453c", backgroundColor: "#221714", padding: 12, display: "flex", flexDirection: "column", gap: 7 }}>
                       <b style={{ color: "#f6dfbe", fontSize: 14.5 }}>{g.name}</b>
                       <div style={{ fontSize: 13, color: "#d4bfa6", lineHeight: 1.5, flex: 1 }}>{g.note}</div>
-                      <div style={{ fontSize: 13, color: "#f5cc8f" }}>{pay < g.price ? <><s style={{ color: "#9c8a75", marginRight: 4 }}>{g.price}</s><b style={{ color: "#9fe2c2" }}>{pay}</b></> : pay} {cur}</div>
+                      <div style={{ fontSize: 13, color: "#f5cc8f" }}>
+                        {pay < g.price ? (
+                          <><s style={{ color: "#9c8a75", marginRight: 4 }}>{g.price}</s><b style={{ color: "#9fe2c2" }}>{pay}</b></>
+                        ) : pay > g.price ? (
+                          <><s style={{ color: "#9c8a75", marginRight: 4 }}>{g.price}</s><b style={{ color: "#ff9b8a" }}>{pay}</b></>
+                        ) : pay} {cur}
+                      </div>
                       <div style={{ display: "flex", gap: 6 }}>
                         <button type="button" disabled={!!busy || g.owned || short} onClick={() => void act({ op, name: g.name }, g.id)} style={{ flex: 1, padding: "6px 8px", fontSize: 13, backgroundColor: g.owned ? "#295744" : short ? "#3f2e29" : "#8c3326", border: `1px solid ${g.owned ? "#69b092" : short ? "#82645a" : "#d97a68"}`, color: "#fff", cursor: "pointer" }}>{g.owned ? "已入手" : "买下"}</button>
                         {tab === "erotic" && (g.restraint || g.wearSlot) && (
@@ -416,23 +441,26 @@ export function TownMarketDrawer({
           </div>
         </div>
 
-        <div style={{ position: "relative", zIndex: 2, margin: "0 16px 12px", padding: "12px 15px", backgroundColor: "#14100d", border: "1.5px solid #9f7948", display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 14, lineHeight: 1.6, color: "#efe2ce", minHeight: 22, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
-            <span>
-              {reply ? (
-                <><b style={{ color: "#f5cf93" }}>{reply.who}：</b>{reply.text}{reply.notes.length > 0 && <span style={{ marginLeft: 8, fontSize: 12.5, color: "#9fe2c2" }}>{reply.notes.join(" · ")}</span>}</>
-              ) : (
-                <span style={{ color: "#c9b59d" }}>{keeperName ? `${keeperName}抬眼看过来。` : "铺面暂无掌柜。"}</span>
-              )}
-            </span>
-            {reply && keeperName && onOpenNpc && (
-              <button type="button" onClick={() => onOpenNpc(keeperName)} style={{ flex: "none", background: "none", border: 0, color: "#b7e4ce", cursor: "pointer", fontSize: 12.5, textDecoration: "underline" }}>查看掌柜记忆</button>
-            )}
-          </div>
-          <form onSubmit={(e) => { e.preventDefault(); void talkToKeeper(); }} style={{ display: "flex", gap: 10 }}>
-            <input value={talkText} onChange={(e) => setTalkText(e.target.value)} maxLength={200} disabled={busy === "talk" || !keeperName} placeholder={keeperName ? `对${keeperName}开口…` : "掌柜空缺"} style={{ flex: 1, padding: "9px 13px", backgroundColor: "#0d0a08", border: "1px solid #6e5539", color: "#f8efdf", fontSize: 14, outline: "none" }} />
-            <button type="submit" disabled={busy === "talk" || !talkText.trim() || !keeperName} style={{ padding: "9px 18px", backgroundColor: talkText.trim() ? "#8f3527" : "#4a2a23", border: "1px solid #d67663", color: "#f5e6d3", fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}>发送</button>
-          </form>
+        {/* 宽幅同源推演区（移出右侧 250px 窄栏，占满左侧 ~960px 宽幅：单行选项、输入框无截断） */}
+        <div style={{ position: "relative", zIndex: 2, margin: "0 16px 12px" }}>
+          <ScenePlayBar
+            sessionId={sessionId}
+            tone="dark"
+            backdropImage={tab === "black" || tab === "erotic" || tab === "slave" ? "/game/ward/blackmarket-alley.jpg" : "/game/ward/shop-apothecary.jpg"}
+            target={keeperName || undefined}
+            sceneLabel={titleLabel}
+            quickPrompts={
+              keeperName
+                ? [`试探${keeperName}口风`, `强硬压价交易`, `当场动手抢劫`, `在附近街角四处逛逛`]
+                : ["在附近街角四处逛逛", "打听这间铺子的主人去向", "搜寻店里值钱的东西"]
+            }
+            placeholder="承接上文自由推演（讨价/溢价/立约/威胁夺铺/开打，原文直通主正文）…"
+            onTurnDone={() => {
+              onChanged?.();
+              notifyLedgerChanged("market");
+              void load();
+            }}
+          />
         </div>
       </section>
 
@@ -470,16 +498,42 @@ export function TownMarketDrawer({
             {b.label}
           </div>
         ))}
-        {activeBuffs.map((b) => (
-          <div key={b.id} style={{ padding: "7px 9px", backgroundColor: "#3c321d", border: "1px solid #c9a45f", color: "#fff3d6", fontSize: 12.5 }}>
-            {b.label}
-          </div>
-        ))}
-        {activeContracts.map((c) => (
-          <div key={c.id} style={{ padding: "7px 9px", backgroundColor: "#4f2530", border: "1px solid #c97589", color: "#ffe1e8", fontSize: 12.5 }}>
-            {c.terms}
-          </div>
-        ))}
+        {activeBuffs.map((b) => {
+          const isMarkup = b.discountPct < 0;
+          const pctAbs = Math.abs(b.discountPct);
+          const barW = Math.min(100, b.freeNext ? 100 : Math.max(12, pctAbs));
+          const leftRounds = b.expiresRound && data?.round ? Math.max(0, b.expiresRound - data.round) : null;
+          return (
+            <div key={b.id} style={{ padding: "8px 9px", backgroundColor: isMarkup ? "#471e19" : "#2d2a18", border: `1px solid ${isMarkup ? "#d96c5f" : "#c9a45f"}`, color: "#fff3d6", fontSize: 12.5, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <b style={{ fontSize: 12 }}>{b.label}</b>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: isMarkup ? "#ffb2a6" : "#9fe2c2" }}>
+                  {b.freeNext ? "免费" : isMarkup ? `溢价 +${pctAbs}%` : `降价 -${pctAbs}%`}
+                </span>
+              </div>
+              <div style={{ height: 5, backgroundColor: "rgba(0,0,0,0.45)", borderRadius: 2, overflow: "hidden" }}>
+                <div style={{ width: `${barW}%`, height: "100%", backgroundColor: isMarkup ? "#e06c5f" : "#69b092", transition: "width 0.3s" }} />
+              </div>
+              <div style={{ fontSize: 10.5, color: "#d8c4a6", display: "flex", justifyContent: "space-between" }}>
+                <span>{b.remainingUses != null ? `剩 ${b.remainingUses} 次` : "不限次"}</span>
+                <span>{leftRounds != null ? `余 ${leftRounds} 轮` : "持续生效"}</span>
+              </div>
+            </div>
+          );
+        })}
+        {activeContracts.map((c) => {
+          const stLabel = c.status === "fulfilled" ? "已兑现" : c.status === "broken" ? "已违约" : "生效中";
+          const stColor = c.status === "fulfilled" ? "#9fe2c2" : c.status === "broken" ? "#ff9b8a" : "#f5cf93";
+          return (
+            <div key={c.id} style={{ padding: "8px 9px", backgroundColor: "#4f2530", border: "1px solid #c97589", color: "#ffe1e8", fontSize: 12.5, display: "flex", flexDirection: "column", gap: 3 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
+                <span>{c.owedBy === "npc" ? `${c.withNpc}欠你` : `你欠${c.withNpc}`}</span>
+                <b style={{ color: stColor }}>{stLabel}</b>
+              </div>
+              <div style={{ lineHeight: 1.45 }}>{c.terms}</div>
+            </div>
+          );
+        })}
       </aside>
     </div>
   );

@@ -24,10 +24,10 @@ export function bodyGenderLabel(g: IntentGender | null | undefined): string {
   return g === "female" ? "女" : g === "male" ? "男" : "性别待确认";
 }
 
-/** 男角色：把女性专有的说法改指为屁眼/屁股一带，避免出现「男的小穴」。 */
+/** 男角色：把女性专有的说法改指为后庭一带，避免出现「男的玉门」。雅称与直白词都认。 */
 const MALE_TEXT_FIX: Array<[RegExp, string]> = [
-  [/小穴|阴道|蜜穴|花穴|阴户|骚穴|嫩穴|淫穴|阴唇|花唇|阴蒂/g, "屁眼"],
-  [/小逼|屄/g, "屁眼"],
+  [/小穴|玉门|花径|桃源|阴道|蜜穴|花穴|阴户|骚穴|嫩穴|淫穴|阴唇|花唇|阴蒂|花珠/g, "后庭"],
+  [/小逼|屄/g, "后庭"],
 ];
 
 export function adaptBodyTextForGender(text: string, gender: IntentGender | null | undefined): string {
@@ -40,7 +40,7 @@ export function adaptBodyTextForGender(text: string, gender: IntentGender | null
 
 export function adaptZoneLabelForGender(label: string, gender: IntentGender | null | undefined): string {
   const l = String(label ?? "").trim();
-  if (gender === "male" && /^(小穴|阴道|蜜穴|花穴|阴户)$/.test(l)) return "屁眼";
+  if (gender === "male" && /^(小穴|玉门|花径|桃源|阴道|蜜穴|花穴|阴户)$/.test(l)) return "后庭";
   return l;
 }
 

@@ -108,7 +108,7 @@ describe("v3.88.0 · 沙盒 RPG 城镇、开源实拍背景、全员真卡与时
 
   it("真实开源背景图已落盘且为合法 JPEG（零 AI 绘图）", () => {
     const open = listDistrictBuildings().filter((b) => b.status === "open");
-    expect(open.length).toBe(6);
+    expect(open.length).toBe(8);
     const seen = new Set<string>();
     for (const b of open) {
       const fp = path.join(ROOT, "public", b.bgUrl.replace(/^\//, ""));

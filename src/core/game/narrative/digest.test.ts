@@ -147,8 +147,9 @@ describe("接线：写完要用上", () => {
   const engine = readFileSync(join(__dirname, "../game-engine.ts"), "utf8");
   const prompts = readFileSync(join(__dirname, "../game-prompts.ts"), "utf8");
 
-  it("章收束归档后真的去写章纲（且不阻塞玩家）", () => {
-    expect(engine).toContain("void writeChapterDigest(session.sagaChapterId!)");
+  it("章收束归档后真的去写章纲（且不阻塞玩家），写完串行触发故事线编审", () => {
+    expect(engine).toContain("await writeChapterDigest(endedChapterId)");
+    expect(engine).toContain("await runStorylineOrchestrator(endedSagaId)");
   });
 
   it("写之前过上闸（已有章纲不覆盖）", () => {

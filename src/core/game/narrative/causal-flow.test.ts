@@ -192,8 +192,32 @@ describe("这一拍（BEAT）", () => {
     expect(r.beat).toBe("");
   });
 
-  it("这一拍会挂到故事线时间轴（不然时间轴永远是空的）", () => {
-    const r = syncRound(null, {
+  it("这一拍会挂到已有故事线时间轴（空账本不强造占位主线）", () => {
+    const base = {
+      version: 1 as const,
+      storylines: [
+        {
+          id: "sl_main",
+          type: "main" as const,
+          parentId: null,
+          title: "夜探旧案",
+          description: "",
+          status: "active" as const,
+          order: 0,
+          sevenElements: {},
+          events: [],
+          createdRound: 1,
+          updatedRound: 1,
+          visibility: "open" as const,
+          origin: "player" as const,
+        },
+      ],
+      commitments: [],
+      worldCards: [],
+      chronicle: [],
+      updatedRound: 1,
+    };
+    const r = syncRound(base, {
       round: 2, chapterIndex: 0, chapterTitle: "第一章", totalChapters: 1,
       narrative: "他推门进去。", playerAction: "推门",
       newEntities: [], gainedItems: [], titles: [],

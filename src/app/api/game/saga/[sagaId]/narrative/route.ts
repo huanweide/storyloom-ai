@@ -32,7 +32,8 @@ import { ALL_WORLD_CATEGORIES, patchCard, registerCard, suggestCategory } from "
 import { createCommitment, plantFromSeeds, setCommitmentStatus } from "@/core/game/narrative/foreshadow";
 import { closeSeedManually, makeManualSeed } from "@/core/game/causality-ledger";
 import type { CausalitySeed } from "@/core/game/types";
-import { addClue, completeLine, createLine, mergeLineDetail, renameLine, switchLineType, updateLineMeta } from "@/core/game/narrative/storyline";
+import { addClue, completeLine, createLine, isBannedLineTitle, mergeLineDetail, renameLine, switchLineType, updateLineMeta } from "@/core/game/narrative/storyline";
+import { applyLineRevision, applyOrchestratePlan, createLineWithoutPlaceholder, orchestrateStorylinesWithLLM, reviseLineWithLLM } from "@/core/game/narrative/orchestrate";
 import { completeText } from "@/core/llm/client";
 import { applyHygieneOps, auditStorylines, mergeStorylines, promoteCandidate, type HygieneOp } from "@/core/game/narrative/hygiene";
 import { draftLineDetail, draftStorylines } from "@/core/game/narrative/draft";
@@ -183,6 +184,8 @@ export async function GET(_req: Request, { params }: Params) {
     ledger: viewLedger,
     /** 是否能看见暗线（界面据此决定要不要解释"标着暗的那几条是什么"） */
     canSeeHidden: isGod,
+    /** 有实质内容的章节数（工作台据此判断是否需要自动梳理/更新全书故事总览） */
+    contentChapterCount: saga.chapters.length,
     /** 素材搬过没有：false = 上面那张卡池还不完整 */
     seeded,
     /** 还能搬进来多少条（世界书条数 + 表格张数），给面板一句提示用 */
@@ -318,42 +321,154 @@ export async function PATCH(req: Request, { params }: Params) {
       case "createLine": {
         const rawTitle = String(body.title || "").trim();
         const targetEnding = String(body.targetEnding || "").trim().slice(0, 200);
-        // 支持「只写结局」直接建线（例如只填「主角流离失所」），系统自动拟简短标题
-        const title = rawTitle || (targetEnding ? targetEnding.slice(0, 12) : "");
-        if (!title) return NextResponse.json({ error: "请至少填写故事线标题或预设结局" }, { status: 400 });
+        const title = rawTitle || (targetEnding ? targetEnding.slice(0, 14) : "");
+        if (!title) return NextResponse.json({ error: "请至少填写故事线标题或期望方向" }, { status: 400 });
         const type: SagaLineType = body.type === "main" ? "main" : "side";
-        const r = createLine(
+        const r = createLineWithoutPlaceholder(
           next.storylines,
           {
             title,
             type,
-            description: body.description,
-            parentId: body.parentId,
+            description: typeof body.description === "string" ? body.description : "",
+            hook: typeof body.hook === "string" ? body.hook : undefined,
+            targetEnding: targetEnding || undefined,
             visibility: body.visibility === "hidden" ? "hidden" : "open",
             origin: body.origin === "ai" ? "ai" : "player",
-            elements: body.elements && typeof body.elements === "object" ? body.elements : undefined,
             cast: Array.isArray(body.cast) ? body.cast : undefined,
             beats: Array.isArray(body.beats) ? body.beats : undefined,
           },
           round,
         );
         let updatedLines = r.storylines;
-        if (r.line && (targetEnding || body.hook || body.triggerHint || body.prerequisiteLineId || typeof body.convergence === "boolean")) {
-          updatedLines = updateLineMeta(
-            updatedLines,
-            r.line.id,
-            {
-              ...(targetEnding ? { targetEnding } : {}),
-              ...(typeof body.hook === "string" ? { hook: body.hook } : {}),
-              ...(typeof body.triggerHint === "string" ? { triggerHint: body.triggerHint } : {}),
-              ...(typeof body.prerequisiteLineId === "string" ? { prerequisiteLineId: body.prerequisiteLineId } : {}),
-              ...(typeof body.convergence === "boolean" ? { convergence: body.convergence } : {}),
-            },
-            round,
-          ).storylines;
+        if (r.line && (body.triggerHint || body.prerequisiteLineId || typeof body.convergence === "boolean" || body.parentId)) {
+          updatedLines = updatedLines.map((s) =>
+            s.id === r.line!.id
+              ? {
+                  ...s,
+                  ...(typeof body.parentId === "string" && type !== "main" ? { parentId: body.parentId } : {}),
+                  ...(typeof body.triggerHint === "string" ? { triggerHint: body.triggerHint.trim().slice(0, 200) } : {}),
+                  ...(typeof body.prerequisiteLineId === "string" && body.prerequisiteLineId ? { prerequisiteLineId: body.prerequisiteLineId.trim().slice(0, 80) } : {}),
+                  ...(typeof body.convergence === "boolean" ? { convergence: body.convergence } : {}),
+                }
+              : s,
+          );
         }
         next = { ...next, storylines: updatedLines };
         receipt = r.line ? { createdId: r.line.id } : {};
+        break;
+      }
+      case "reviseLine": {
+        const lineId = String(body.lineId || "");
+        const instruction = String(body.instruction || "").trim();
+        if (!lineId) {
+          return NextResponse.json({ error: "缺少故事线 ID" }, { status: 400 });
+        }
+        const target = next.storylines.find((s) => s.id === lineId);
+        if (!target) return NextResponse.json({ error: "故事线不存在" }, { status: 404 });
+        const revChapters = [...saga.chapters]
+          .sort((a, b) => a.index - b.index)
+          .map((c) => ({
+            index: Math.max(0, c.index - 1),
+            title: c.title,
+            summary: (c.digest || c.content.replace(/\s+/g, " ").slice(-420)).trim().slice(0, 420),
+          }))
+          .filter((c) => c.summary.length > 0);
+        const unlinedCommitments = (next.commitments || []).filter(
+          (c) => !c.lineId && c.status !== "fulfilled" && c.status !== "voided",
+        );
+        const unlinedHistory = (next.history || []).filter((h) => !h.lineId);
+        const revRes = await reviseLineWithLLM({
+          line: target,
+          instruction,
+          sagaTitle: saga.title,
+          playerName: saga.playAsName || "",
+          chapters: revChapters,
+          unlinedCommitments,
+          unlinedHistory,
+        });
+        if (!revRes.patch) {
+          return NextResponse.json({ error: revRes.error || "没能理解或生成修改，请换个说法再试" }, { status: 502 });
+        }
+        const revised = applyLineRevision(next.storylines, lineId, revRes.patch, round);
+        let nextCommits = next.commitments;
+        let nextHistory = next.history || [];
+        let linkedC = 0;
+        let linkedH = 0;
+        if (revRes.patch.linkCommitmentIds?.length) {
+          const cSet = new Set(revRes.patch.linkCommitmentIds);
+          nextCommits = nextCommits.map((c) => {
+            if (!cSet.has(c.id) || c.lineId) return c;
+            linkedC += 1;
+            return { ...c, lineId };
+          });
+        }
+        if (revRes.patch.linkHistoryIds?.length) {
+          const hSet = new Set(revRes.patch.linkHistoryIds);
+          nextHistory = nextHistory.map((h) => {
+            if (!hSet.has(h.id) || h.lineId) return h;
+            linkedH += 1;
+            return { ...h, lineId };
+          });
+        }
+        next = {
+          ...next,
+          storylines: revised.storylines,
+          commitments: nextCommits,
+          ...(nextHistory.length || next.history ? { history: nextHistory } : {}),
+        };
+        receipt = {
+          revised: true,
+          summary: revRes.patch.summary,
+          lineId,
+          addedEventCount: revised.addedEventCount,
+          linkedCommitments: linkedC,
+          linkedHistory: linkedH,
+        };
+        break;
+      }
+      case "autoOrchestrate": {
+        let synopsis = "";
+        try { synopsis = String(JSON.parse(saga.sourceSnapshot || "{}")?.synopsis || ""); } catch { synopsis = ""; }
+        const sheetObj = (saga.characterSheets && typeof saga.characterSheets === "object"
+          ? saga.characterSheets
+          : {}) as Record<string, Record<string, unknown>>;
+        const coreCharacters = Object.entries(sheetObj)
+          .filter(([, v]) => {
+            const mp = v?.memoryPolicy as Record<string, unknown> | undefined;
+            return mp?.tier === "core" || v?.importance === "core" || Boolean(v?.isMainCast);
+          })
+          .map(([name, v]) => ({ name, role: typeof v?.role === "string" ? v.role : undefined }));
+        const chaptersWithContent = [...saga.chapters]
+          .sort((a, b) => a.index - b.index)
+          .map((c) => ({
+            index: Math.max(0, c.index - 1),
+            title: c.title,
+            summary: (c.digest || c.content.replace(/\s+/g, " ").slice(-420)).trim().slice(0, 420),
+          }))
+          .filter((c) => c.summary.length > 0);
+        const orchRes = await orchestrateStorylinesWithLLM({
+          sagaTitle: saga.title,
+          synopsis,
+          playerName: saga.playAsName || "",
+          round,
+          ledger: next,
+          recentChapters: chaptersWithContent,
+          coreCharacters,
+          brief: typeof body.brief === "string" ? body.brief : undefined,
+        });
+        if (!orchRes.plan) {
+          return NextResponse.json({ error: orchRes.error || "这次没能编排出故事线，请稍后重试" }, { status: 502 });
+        }
+        const applied = applyOrchestratePlan(next, orchRes.plan, round, chaptersWithContent.length);
+        next = applied.ledger;
+        receipt = {
+          summary: orchRes.plan.summary,
+          createdCount: applied.createdCount,
+          updatedCount: applied.updatedCount,
+          linkedCommitments: applied.linkedCommitments,
+          linkedHistory: applied.linkedHistory,
+          overviewUpdated: applied.overviewUpdated,
+        };
         break;
       }
       case "renameLine": {
@@ -397,16 +512,16 @@ export async function PATCH(req: Request, { params }: Params) {
         let suggested = "";
         try {
           const rawName = await completeText(
-            "你是资深网文编辑。根据给出的剧情素材，为这条故事线起一个 2-6 个汉字、有小说感和悬念感的简洁名字（例如：神秘黑玉、大帝遗韵、家破人亡、北境暗涌、修仙之路）。严禁起「XX那条路」「眼前这条路」「路人」这类敷衍名。只输出最终标题本身，不要引号、标点或解释。",
+            "你是资深小说编辑。根据给出的剧情素材，为这条故事线起一个 3-8 个汉字、概括核心冲突或事件局势的简洁标题。严禁使用「XX那条路」「XX之路」「眼前」「路人」「暗涌」等敷衍词，也不要只写纯人名或纯地名。只输出最终标题本身，不要引号、标点或解释。",
             `原标题：${line.title}\n素材：\n${sample || "无更多记录"}`,
-            { maxTokens: 40, temperature: 0.7 },
+            { maxTokens: 40, temperature: 0.65 },
           );
-          suggested = rawName.replace(/[「」『』《》"'“”‘’。，、：\s]/g, "").slice(0, 12);
+          suggested = rawName.replace(/[「」『』《》"'“”‘’。，、：\s]/g, "").slice(0, 14);
         } catch {
           suggested = "";
         }
-        if (!suggested || /那条路|眼前这条路/.test(suggested)) {
-          suggested = line.type === "main" ? "修仙之路" : `${line.cast?.[0] || line.title.replace(/那条路$/, "")}风云`;
+        if (!suggested || isBannedLineTitle(suggested)) {
+          suggested = line.type === "main" ? "核心主线" : `${(line.cast?.[0] || line.title.replace(/那条路$|之路$|·\s*暗涌$/, "")).slice(0, 4)}旧案`;
         }
         next = { ...next, storylines: renameLine(next.storylines, lineId, suggested, round).storylines };
         receipt = { title: suggested };

@@ -64,6 +64,8 @@ interface LedgerResponse {
   causality?: Array<{ subject: string; description?: string; plantedRound?: number; triggered?: boolean }>;
   /** 能不能看见暗线（上帝/GM 视角才有）；普通视角后端已经过滤掉了 */
   canSeeHidden?: boolean;
+  /** 有实质内容的章节数（工作台据此自动梳理全书总览与故事线） */
+  contentChapterCount?: number;
   /** 线的走法（2026-11-29）：工作台三选一读它 */
   lineStyle?: "weave" | "slow" | "core";
 }
@@ -295,7 +297,7 @@ export function NarrativeStoryPanel({ sagaId, refreshKey }: Props) {
               <input
                 className="nv-input"
                 value={newLine}
-                placeholder="新建故事线，例：盐铁改制"
+                placeholder="新建故事线标题"
                 onChange={(e) => setNewLine(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && newLine.trim()) {
@@ -321,7 +323,7 @@ export function NarrativeStoryPanel({ sagaId, refreshKey }: Props) {
                   <input
                     className="nv-input"
                     value={draftBrief}
-                    placeholder="期望的故事线，可留空。例：盐铁改制暗线"
+                    placeholder="描述想加的故事线（可留空由 AI 构思）"
                     onChange={(e) => setDraftBrief(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !draftBusy) { e.preventDefault(); void genDrafts(); }

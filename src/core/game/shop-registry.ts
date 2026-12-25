@@ -92,7 +92,7 @@ export function isManagerAvailable(sheets: Record<string, any>, name: string): b
   if (!name) return false;
   const s = sheets[name];
   if (!s) return true; // 刚委任尚未落卡时保留
-  if (s.relationState?.dead) return false;
+  if (s.dead === true || s.relationState?.dead === true) return false;
   if (s.relationState?.imprisoned) return false;
   return true;
 }
@@ -104,9 +104,69 @@ export function resolveActiveManager(
   const name = entry.managerName;
   if (!name) return { managerName: "", vacant: true, reason: "empty" };
   const s = sheets[name];
-  if (s?.relationState?.dead) return { managerName: name, vacant: true, reason: "dead" };
+  if (s?.dead === true || s?.relationState?.dead === true) return { managerName: name, vacant: true, reason: "dead" };
   if (s?.relationState?.imprisoned) return { managerName: name, vacant: true, reason: "imprisoned" };
   return { managerName: name, vacant: false };
+}
+
+/** P2：统一应用店铺易主 / 更换掌柜 / 置空，支持按 shopId 或招牌名匹配。 */
+export function applyShopTransferToRegistry(
+  registryRaw: unknown,
+  transfer: {
+    shopId?: ManagedShopId | string;
+    shopName?: string;
+    newOwner?: string;
+    newManager?: string;
+    vacant?: boolean;
+    reason?: string;
+  } | null | undefined,
+  sheets: Record<string, any>,
+  playerName: string,
+): { registry: Record<ManagedShopId, ShopEntry>; changed: boolean; summary?: string } {
+  const reg = normalizeShopRegistry(registryRaw);
+  if (!transfer || typeof transfer !== "object") return { registry: reg, changed: false };
+  const ids: ManagedShopId[] = ["shop", "erotic", "black"];
+  let targetId: ManagedShopId | null = null;
+  if (transfer.shopId && ids.includes(transfer.shopId as ManagedShopId)) {
+    targetId = transfer.shopId as ManagedShopId;
+  } else if (transfer.shopName) {
+    const clean = String(transfer.shopName).trim();
+    const hit = ids.find((id) => reg[id].name === clean || clean.includes(reg[id].name));
+    if (hit) targetId = hit;
+  }
+  if (!targetId) return { registry: reg, changed: false };
+
+  const cur = reg[targetId];
+  const next: ShopEntry = { ...cur };
+  const notes: string[] = [];
+
+  if (typeof transfer.newOwner === "string" && transfer.newOwner.trim()) {
+    const owner = transfer.newOwner.trim().slice(0, 20);
+    const resolvedOwner = owner === "主角" || owner === "你" ? (playerName || owner) : owner;
+    if (resolvedOwner !== cur.ownerName) {
+      next.ownerName = resolvedOwner;
+      notes.push(`东家变更为${resolvedOwner}`);
+    }
+  }
+  if (transfer.vacant === true) {
+    if (cur.managerName !== "") {
+      next.managerName = "";
+      notes.push("掌柜置空");
+    }
+  } else if (typeof transfer.newManager === "string" && transfer.newManager.trim()) {
+    const mgr = transfer.newManager.trim().slice(0, 16);
+    if (mgr && isManagerAvailable(sheets, mgr) && mgr !== cur.managerName) {
+      next.managerName = mgr;
+      notes.push(`掌柜变更为${mgr}`);
+    }
+  }
+
+  if (!notes.length) return { registry: reg, changed: false };
+  return {
+    registry: { ...reg, [targetId]: next },
+    changed: true,
+    summary: `${cur.name}：${notes.join("、")}${transfer.reason ? `（${String(transfer.reason).trim().slice(0, 40)}）` : ""}`,
+  };
 }
 
 const SURNAMES = ["陈", "林", "周", "吴", "郑", "冯", "卫", "蒋", "韩", "许", "何", "崔", "程", "裴", "苏"];

@@ -24,10 +24,10 @@ describe("body model · 男女两套剪影部位", () => {
     }
   });
 
-  it("男女私处默认名称不同，屁股都有", () => {
-    expect(findPart(createBodyModel("male"), "genital")?.label).toBe("阳物");
-    expect(findPart(createBodyModel("female"), "genital")?.label).toBe("小穴");
-    expect(findPart(createBodyModel("female"), "buttocks")?.label).toBe("屁股");
+  it("男女私处默认名称不同（古风雅称），玉臀都有", () => {
+    expect(findPart(createBodyModel("male"), "genital")?.label).toBe("玉茎");
+    expect(findPart(createBodyModel("female"), "genital")?.label).toBe("玉门");
+    expect(findPart(createBodyModel("female"), "buttocks")?.label).toBe("玉臀");
   });
 
   it("可自定义名称与语义：改成「腚」后按新语义也能找到", () => {
@@ -35,7 +35,7 @@ describe("body model · 男女两套剪影部位", () => {
     m = renamePart(m, "buttocks", { label: "腚", aliases: ["屁股", "臀部", "后臀", "腚"] });
     expect(findPart(m, "buttocks")?.label).toBe("腚");
     expect(findPartByAlias(m, "后臀")?.id).toBe("buttocks");
-    expect(findPartByAlias(m, "小穴")?.id).toBe("genital");
+    expect(findPartByAlias(m, "玉门")?.id).toBe("genital");
   });
 
   it("renamePart 不改原模型（纯函数）", () => {
@@ -115,13 +115,13 @@ describe("applyBodyInteraction · 结算", () => {
     const custom = upsertInteraction([], { label: "轻挠", kind: "custom", template: "轻挠{part}" })[0];
     const r = applyBodyInteraction(model, "buttocks", custom, ctx);
     expect(r.ok).toBe(true);
-    expect(r.event).toContain("屁股");
-    expect(r.reaction).toContain("轻挠屁股");
+    expect(r.event).toContain("玉臀");
+    expect(r.reaction).toContain("轻挠玉臀");
   });
 
   it("按自定义语义也能定位部位（传入别名）", () => {
     const r = applyBodyInteraction(model, "小穴", DEFAULT_INTERACTIONS[0], ctx);
     expect(r.ok).toBe(true);
-    expect(r.event).toContain("小穴");
+    expect(r.event).toContain("玉门");
   });
 });

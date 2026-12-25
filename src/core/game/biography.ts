@@ -18,7 +18,7 @@
  * 全部是纯函数与提示词拼装，不碰数据库、不调模型（调用点在 writeChapterExperiences）。
  */
 
-export type BiographyUnit = "chapters" | "months";
+export type BiographyUnit = "chapters" | "months" | "words";
 
 export interface BiographySettings {
   /** 每几个单位总结一次（默认 3） */
@@ -50,7 +50,7 @@ export function normalizeBiographySettings(raw: unknown): BiographySettings {
     every: Number.isFinite(everyN)
       ? Math.min(BIOGRAPHY_EVERY_MAX, Math.max(BIOGRAPHY_EVERY_MIN, everyN))
       : DEFAULT_BIOGRAPHY_SETTINGS.every,
-    unit: o.unit === "months" ? "months" : "chapters",
+    unit: o.unit === "months" ? "months" : o.unit === "words" ? "words" : "chapters",
     maxEntries: Number.isFinite(maxN)
       ? Math.min(BIOGRAPHY_MAX_ENTRIES_MAX, Math.max(BIOGRAPHY_MAX_ENTRIES_MIN, maxN))
       : DEFAULT_BIOGRAPHY_SETTINGS.maxEntries,
@@ -74,12 +74,14 @@ export interface BiographyEntry {
 }
 
 export interface BiographyMeta {
-  /** 上次写入传记时的章 */
+  /** 上次写入传记时的章/节 */
   lastChapter: number;
   /** 上次写入时的故事日（按月口径用） */
   lastDay?: number;
   /** 上次写入时所在的故事月（按月口径用） */
   lastMonth?: number;
+  /** 上次写入时的累计字数（按万字口径用，兼容单节无上限模式） */
+  lastWords?: number;
 }
 
 export function normalizeBiography(raw: unknown): BiographyEntry[] {
@@ -116,6 +118,7 @@ export function biographyMetaOf(sheet: unknown): BiographyMeta {
     lastChapter: Math.max(0, Math.trunc(Number(m.lastChapter) || 0)),
     ...(Number.isFinite(Number(m.lastDay)) && Number(m.lastDay) > 0 ? { lastDay: Math.trunc(Number(m.lastDay)) } : {}),
     ...(Number.isFinite(Number(m.lastMonth)) && Number(m.lastMonth) > 0 ? { lastMonth: Math.trunc(Number(m.lastMonth)) } : {}),
+    ...(Number.isFinite(Number(m.lastWords)) && Number(m.lastWords) >= 0 ? { lastWords: Math.trunc(Number(m.lastWords)) } : {}),
   };
 }
 
@@ -136,47 +139,70 @@ export interface BiographyPeriod {
 
 /**
  * 到没到写传记的时候？
- *  · 按章：chapterIndex − lastChapter ≥ every → 到期（默认每 3 章：第 3、6、9… 章末）
- *  · 按月：故事月（30 日/月）− lastMonth ≥ every → 到期（默认第 3、6… 月）
+ *  · 按节/章：chapterIndex − lastChapter ≥ every → 到期（默认每 3 节/章）
+ *  · 按万字（无界单节兼容）：totalWords − lastWords ≥ every × 10000 → 到期
+ *  · 按月：故事月（30 日/月）− lastMonth ≥ every → 到期
  */
 export function biographyPeriod(input: {
   settings?: unknown;
   chapterIndex: number;
   day?: number;
+  totalWords?: number;
   meta?: BiographyMeta | null;
 }): BiographyPeriod {
   const settings = normalizeBiographySettings(input.settings);
   const chapter = Math.max(0, Math.trunc(Number(input.chapterIndex) || 0));
   const day = Math.max(1, Math.trunc(Number(input.day) || 1));
+  const totalWords = Math.max(0, Math.trunc(Number(input.totalWords) || 0));
   const meta = input.meta || { lastChapter: 0 };
   const lastChapter = Math.max(0, Math.trunc(Number(meta.lastChapter) || 0));
+  const lastWords = Math.max(0, Math.trunc(Number(meta.lastWords) || 0));
   const month = monthOfDay(day);
-  const fromChapter = lastChapter + 1;
+  const fromChapter = Math.min(chapter || 1, lastChapter + 1);
   const toChapter = chapter;
+  if (settings.unit === "words") {
+    const step = settings.every * 10000;
+    const due = totalWords - lastWords >= step && totalWords > 0;
+    const lastDay = Number(meta.lastDay);
+    const lastMonth = Number(meta.lastMonth);
+    return {
+      due,
+      fromChapter: Math.max(1, lastChapter || chapter || 1),
+      toChapter: Math.max(1, chapter || 1),
+      ...(due && Number.isFinite(lastDay) && lastDay > 0 ? { fromDay: lastDay + 1, toDay: day } : due ? { fromDay: 1, toDay: day } : {}),
+      nextMeta: {
+        lastChapter: chapter,
+        lastDay: day,
+        ...(Number.isFinite(lastMonth) && lastMonth > 0 ? { lastMonth } : {}),
+        lastWords: due ? totalWords : lastWords,
+      },
+    };
+  }
   if (settings.unit === "months") {
     const lastMonth = Math.max(0, Math.trunc(Number(meta.lastMonth) || 0));
     const due = month - lastMonth >= settings.every && chapter > 0;
     return {
       due,
-      fromChapter,
+      fromChapter: lastChapter + 1,
       toChapter,
       ...(due ? { fromDay: (Number.isFinite(Number(meta.lastDay)) && Number(meta.lastDay) > 0 ? Math.trunc(Number(meta.lastDay)) + 1 : 1), toDay: day } : {}),
-      nextMeta: { lastChapter: chapter, lastDay: day, lastMonth: due ? month : (lastMonth || undefined) as unknown as number },
+      nextMeta: { lastChapter: chapter, lastDay: day, lastMonth: due ? month : (lastMonth || undefined) as unknown as number, ...(lastWords > 0 ? { lastWords } : {}) },
     };
   }
-  // 按章
+  // 按节/章
   const lastDay = Number(meta.lastDay);
   const lastMonth = Number(meta.lastMonth);
   const due = chapter - lastChapter >= settings.every && chapter > 0;
   return {
     due,
-    fromChapter,
+    fromChapter: lastChapter + 1,
     toChapter,
     ...(due && Number.isFinite(lastDay) && lastDay > 0 ? { fromDay: lastDay + 1, toDay: day } : due ? { fromDay: 1, toDay: day } : {}),
     nextMeta: {
       lastChapter: chapter,
       ...(Number.isFinite(lastMonth) && lastMonth > 0 ? { lastMonth } : {}),
       lastDay: day,
+      ...(totalWords > 0 ? { lastWords: due ? totalWords : lastWords } : {}),
     },
   };
 }
@@ -229,8 +255,11 @@ export function buildBiographyPrompt(input: {
   lowValueCount?: number;
 }): string {
   const dayRange = input.fromDay && input.toDay ? `（故事第 ${input.fromDay}–${input.toDay} 日）` : "";
+  const spanLabel = input.fromChapter === input.toChapter
+    ? `第 ${input.toChapter} 节/章${dayRange}`
+    : `第 ${input.fromChapter}–${input.toChapter} 章${dayRange}`;
   const lines = [
-    `你是「${clip(input.name, 30)}」。请用你自己的口吻，把最近这段日子（第 ${input.fromChapter}–${input.toChapter} 章${dayRange}）写进你的「传记」——像过了些年回头看，只记你真正会记住的事。`,
+    `你是「${clip(input.name, 30)}」。请用你自己的口吻，把最近这段日子（${spanLabel}）写进你的「传记」——像过了些年回头看，只记你真正会记住的事。`,
     input.persona ? `你的身份与性子：${clip(input.persona, 200)}` : "",
     "写法：",
     "1. 第一人称，一段话，80–180 字；不要标题、编号、列表、JSON、引号包裹；只输出这一段自述。",

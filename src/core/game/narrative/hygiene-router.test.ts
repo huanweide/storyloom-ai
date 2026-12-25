@@ -157,27 +157,27 @@ describe("v3.96 · 防失忆预算化注入路由器", () => {
 });
 
 describe("v3.96 · 改名 / 像样默认名 / 主线高权重拟合 / 闭环门禁 / 节奏适应", () => {
-  it("默认主线不再叫眼前这条路；支持改名与只写预设结局", () => {
+  it("默认主线不再叫眼前这条路或修仙之路；支持改名与结局方向", () => {
     const ensured = ensureAutoMain([], 1);
-    expect(ensured.storylines[0].title).toBe("修仙之路");
+    expect(ensured.storylines[0].title).toBe("主线");
 
-    const ren = renameLine(ensured.storylines, ensured.storylines[0].id, "神秘黑玉", 2);
+    const ren = renameLine(ensured.storylines, ensured.storylines[0].id, "残卷旧账", 2);
     expect(ren.changed).toBe(true);
-    expect(ren.storylines[0].title).toBe("神秘黑玉");
+    expect(ren.storylines[0].title).toBe("残卷旧账");
 
-    const meta = updateLineMeta(ren.storylines, ren.storylines[0].id, { targetEnding: "主角流离失所", triggerHint: "离开五灵村后", convergence: true }, 3);
-    expect(meta.storylines[0].targetEnding).toBe("主角流离失所");
-    expect(meta.storylines[0].triggerHint).toBe("离开五灵村后");
+    const meta = updateLineMeta(ren.storylines, ren.storylines[0].id, { targetEnding: "彼此决裂", triggerHint: "真相揭开后", convergence: true }, 3);
+    expect(meta.storylines[0].targetEnding).toBe("彼此决裂");
+    expect(meta.storylines[0].triggerHint).toBe("真相揭开后");
     expect(meta.storylines[0].convergence).toBe(true);
   });
 
-  it("玩家钓鱼休闲 → 顺应慢节奏；自建主线「家破人亡」→ 循序渐进拟合不突兀灭门；多线融合更慢蓄势", () => {
+  it("玩家钓鱼休闲 → 顺应慢节奏；自建主线 → 循序渐进拟合不生硬转折；多线融合更慢蓄势", () => {
     expect(isLeisureAction("我今天不想管那些事，先去河边钓鱼休闲")).toBe(true);
-    const mains = [mkLine("sl_custom_main", "家破人亡", { type: "main", origin: "player", targetEnding: "主角流离失所" })];
+    const mains = [mkLine("sl_custom_main", "旧约清算", { type: "main", origin: "player", targetEnding: "各自离散" })];
     const pWeave = buildDirectorPaceInstruction("weave", "我先去河边钓鱼喝茶", mains);
     expect(pWeave).toContain("多线融合");
     expect(pWeave).toContain("顺应这份慢节奏");
-    expect(pWeave).toContain("不许在下一章生硬瞬间突变");
+    expect(pWeave).toContain("也不要在下一章生硬转折");
     expect(pWeave).toContain("闭环门禁");
 
     const pSlow = buildDirectorPaceInstruction("slow", "继续修炼", []);

@@ -79,7 +79,7 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
     slavePrice: Number(sheet?.slavePrice) || undefined,
     arenaRank: sheet?.arenaRank ? String(sheet.arenaRank) : undefined,
     imprisoned: Boolean(rs.imprisoned),
-    dead: Boolean(rs.dead),
+    dead: Boolean(sheet?.dead || rs.dead),
     axes: rs.axes,
     avatarUrl: `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`,
   };

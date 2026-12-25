@@ -44,6 +44,16 @@ export interface TownTravelOutcome {
 
 export const TOWN_DESTINATION = "坊市";
 
+const INSIDE_TOWN_RE =
+  /(坊市|集市|城镇|落石镇|回春堂|周伯茶摊|茶摊|青砚剑斋|剑斋|霓裳阁|衣铺|幽阁|黑门|黑市|奴隶市场|暗牢|竞技场|擂台|行商|药铺|街口|长街|街角)/;
+
+/** 判断当前地点是否已经身处城镇内部（身处城内则进出免拦截、免多余出行推演） */
+export function isPlaceInsideTown(place: string | null | undefined): boolean {
+  const s = String(place || "").trim();
+  if (!s) return false;
+  return INSIDE_TOWN_RE.test(s);
+}
+
 const MARKER_RE = /\[\[\s*TRAVEL\s*:\s*(ARRIVED|RETURNED|BLOCKED)(?:\s*[:：]\s*([^\]]*))?\]\]\s*/gi;
 
 /** 从正文里剥离 [[TRAVEL:...]] 标记；取最后一个作为本轮结论。 */

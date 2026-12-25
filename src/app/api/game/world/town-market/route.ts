@@ -144,7 +144,7 @@ export async function GET(req: Request) {
     const att = deriveWorldAttitude(cons.transgression);
 
     const forSaleSlaves = Object.entries(sheets)
-      .filter(([name, s]) => name !== me && s?.forSale === true && !s?.relationState?.imprisoned && !s?.relationState?.dead)
+      .filter(([name, s]) => name !== me && s?.forSale === true && !s?.dead && !s?.relationState?.imprisoned && !s?.relationState?.dead)
       .map(([name, s]) => {
         const st = normalizeTrainingState(s.trainingState, s.relationState?.axes);
         return {
@@ -203,7 +203,7 @@ export async function GET(req: Request) {
       };
     });
     const managerCandidates = Object.entries(sheets)
-      .filter(([n, s]) => n && !s?.relationState?.dead && !s?.relationState?.imprisoned)
+      .filter(([n, s]) => n && !s?.dead && !s?.relationState?.dead && !s?.relationState?.imprisoned)
       .map(([n, s]) => ({ name: n, isSelf: n === me, title: String(s?.title || "") }));
     const mgrOf = (sid: ManagedShopId) => shopRegistry[sid].managerName;
 

@@ -173,6 +173,10 @@ export interface GameActionInput {
   costPeriods?: number;
   /** v3.95：正文 ⇄ 城镇的出行推演（depart=前往前推演缘由/设法脱身，return=回来按最近状态与记忆承接） */
   townTravel?: TownTravelRequest;
+  /** 轻量地区/场景认知（不拼入玩家输入前缀，只作为承接上文的地点感知提示） */
+  scenePlace?: string;
+  /** 交互侧重：talk=偏向与 target 对话/互动（同源推演，旁人仍可自然介入）；缺省=自由推演 */
+  interactionBias?: "talk" | "act";
 }
 
 // ─── AI 回合输出 ──────────────────────────────────────────────
@@ -304,6 +308,8 @@ attireBoard?: string;
 economyBoard?: string;
   /** v3.67.0：任务区（主角亲手接下的短工与悬赏、已了结的活计——正文必须认得） */
   taskBoard?: string;
+  /** v3.106.0：百业志（铺面打工、铺子/斗兽场线索与赛程——正文必须认得，空板不出字） */
+  townLifeBoard?: string;
   /** v3.82.0：世界态度与在场者信息差（只演氛围，不播数值；未送达的不能提前知道） */
   consequenceBoard?: string;
   /** v3.102.0：在场核心 NPC 的长期传记与最近个人经历（写了就要读） */

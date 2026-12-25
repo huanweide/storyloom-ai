@@ -47,6 +47,8 @@ import { CHAPTER_WORD_PRESETS, DEFAULT_CHAPTER_WORDS, clampChapterWords } from "
 import { PersonPanel } from "@/components/game/saga/PersonPanel";
 import { BattleStage } from "@/components/game/saga/BattleStage";
 import { BattleBook } from "@/components/game/saga/BattleBook";
+import { isPlaceInsideTown } from "@/core/game/town-travel";
+import { stripProtocolBlocks } from "@/core/game/narrative-stream-filter";
 import { BATTLE_VENUE_LABEL, inferBattleVenue } from "@/core/game/battle-ledger";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { detectAutoBattle } from "@/core/game/battle-auto";
@@ -170,6 +172,9 @@ interface SagaDetail {
     chapterTitleStyle?: "classic" | "plain" | "suspense" | "off";
     /** 线的走法（2026-11-29）：故事线工作台三选一 */
     lineStyle?: "weave" | "slow" | "core";
+    /** P0/P2：无界连续长河续节模式与每节目标字数 */
+    sectionMode?: "auto" | "prompt" | "unlimited";
+    sectionWords?: number;
   };
   /** 角色卡档案是否已填（false 时出发前把「调整角色卡」标出来） */
   hasCharacterSheets?: boolean;
@@ -660,12 +665,30 @@ function SagaDetailInner() {
   const composingRef = useRef(false);
   /** 正文滚动容器：生成时不打扰，生成完只跳到新内容的开头 */
   const narrativeRef = useRef<HTMLDivElement | null>(null);
-  /** v3.94：主阅读滚动容器（<main>）——顶栏「直达底部」用，不能只滚 narrative 节点。 */
+  /** v3.94：主阅读滚动容器（<main>）——顶栏「直达底部」与全局自动滚底开关共用。 */
   const mainScrollRef = useRef<HTMLElement | null>(null);
-  const jumpToLatest = useCallback(() => {
+  const [autoScrollBottom, setAutoScrollBottom] = useState(true);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("storyloom_auto_scroll");
+      if (saved === "0") setAutoScrollBottom(false);
+    } catch { /* ignore */ }
+  }, []);
+  const toggleAutoScrollBottom = useCallback(() => {
+    setAutoScrollBottom((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("storyloom_auto_scroll", next ? "1" : "0"); } catch { /* ignore */ }
+      if (next) {
+        const el = mainScrollRef.current;
+        if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
+      return next;
+    });
+  }, []);
+  const jumpToLatest = useCallback((instant = false) => {
     const el = mainScrollRef.current;
     if (!el) return;
-    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduce = instant || (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
     el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
   }, []);
   /** 位置跳转（隐藏式）：章节轮次一多就找不到刚看的那段 */
@@ -870,6 +893,18 @@ function SagaDetailInner() {
   const [entities, setEntities] = useState<GEntity[]>([]);
   const [items, setItems] = useState<GItem[]>([]);
   const [turns, setTurns] = useState<TurnRec[]>([]);
+  // 所有生成上下文（流式吐字 / 开始生成 / 预览出现 / 新轮落定 / 选项出现）默认自动滚到最底部
+  useEffect(() => {
+    if (!autoScrollBottom) return;
+    if (status === "generating" || streamed || turnPreview || turns.length > 0) {
+      const id = window.requestAnimationFrame(() => {
+        const el = mainScrollRef.current;
+        if (!el) return;
+        el.scrollTo({ top: el.scrollHeight, behavior: status === "generating" || streamed ? "auto" : "smooth" });
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [autoScrollBottom, status, streamed, turnPreview, turns.length, narrative, options.length]);
   // v3.86.0：外侧「此身」栏——任何世界账本广播（换装/束缚/攻击/互动/回合推进）后重读主角人物卡；切回页面也会由 round/turns 触发
   useEffect(() => {
     const off = onLedgerChanged((d) => {
@@ -1093,13 +1128,13 @@ function SagaDetailInner() {
     return () => clearInterval(t);
   }, [dice?.rolling]);
 
-// 已到每章目标字数：进入/刷新时给一次明确提示（下一轮行动会自动收尾）
+// 目标字数仅在「满字先问我」模式下轻提示；默认 auto 无感分节与无上限都不弹打断提示
 useEffect(() => {
   if (status !== "playing" || !activeChapter) return;
+  if (wordTarget <= 0) return;
   const key = activeChapter.id;
   if (totalWords < wordTarget || endHintRef.current === key) return;
   endHintRef.current = key;
-  toastInfo(`本章已到 ${wordTarget} 字目标：再行动一轮会自动收尾归档，也可以点「结束本章」立即收尾`);
 }, [status, totalWords, activeChapter, wordTarget]);
 
   // 战斗状态联动切曲：进入战斗切战鼓，退出回到常规曲目（全站音乐条接管播放，离开游戏不断歌）
@@ -1339,8 +1374,11 @@ useEffect(() => {
           const event = JSON.parse(line.slice(6));
           if (event.type === "token") {
             streamedText += event.content || "";
-            setStreamed(hideStructBlocks(streamedText)); // 及时演算扫描用完整文本，显示用截断文本
+            setStreamed(hideStructBlocks(streamedText)); // 后端已净化流式协议，此处保留双保险兜底
             scanGameMarks(event.content || "");
+          } else if (event.type === "mark") {
+            // 后端把 NE| / CI| 从正文流中剥离后单独下发，保留即时发现提示而不污染正文
+            scanGameMarks(`${event.content || ""}\n`);
           } else if (event.type === "roll") {
             setRollInfo({ d100: event.d100, label: event.label, successRate: event.successRate, reasons: event.reasons });
           } else if (event.type === "style") {
@@ -1434,7 +1472,7 @@ useEffect(() => {
         setStreamed("");
         setRound(done.currentRound || 1);
         setTotalWords(done.totalWords || 0);
-        if (typeof done.maxWords === "number" && done.maxWords > 0) setWordTarget(clampChapterWords(done.maxWords));
+        if (typeof done.maxWords === "number" && done.maxWords >= 0) setWordTarget(clampChapterWords(done.maxWords));
         setPlotProgress(done.plotProgress || 0);
         setEntities(done.newEntities || []);
         setItems(done.items ?? []);
@@ -1959,17 +1997,46 @@ useEffect(() => {
           wordCount: nextWords,
         } : prev);
         /**
- * 每章目标字数自动收尾（2026-12-05 用户令；v3.43.0 起目标改为可设，默认 6000）：
-         * 「我都运行了 28 轮了，还是没有任何下一章或者停止的迹象」——
-         * 到线就不再多写：自动写收尾、归档、起章名，然后引导去下一章。
+         * P0 无界连续长河（2026-12-25）：不再强行弹窗倒计时打断收尾！
+         *   - auto 模式由后端静默归档旧节并建新节返回 sectionRolled，前端原地切换指针不断流；
+         *   - prompt 模式仅在 sectionPromptReady 时轻提示可主动开新节并自定义开场；
+         *   - unlimited / 0 模式永远不断流，后台定期静默总结。
          */
-        const chapterKey = activeChapter?.id || "session";
-        if (nextWords >= wordTarget && autoEndRef.current !== chapterKey) {
-          autoEndRef.current = chapterKey;
-          toastInfo(`本章已到 ${wordTarget} 字——自动收尾归档，起好章名后去下一章`);
-          window.setTimeout(() => { void endChapter(true); }, 800);
+        if (done.sectionRolled && done.sectionRolled.newSessionId && done.sectionRolled.newChapterId) {
+          const rolled = done.sectionRolled;
+          setSessionId(rolled.newSessionId);
+          setTotalWords(0);
+          setRound(0);
+          setActiveChapter((prev) => ({
+            ...(prev || {
+              id: rolled.newChapterId,
+              index: rolled.index,
+              title: rolled.title,
+              status: "active",
+              outline: null,
+              wordCount: 0,
+              sessionId: rolled.newSessionId,
+              sessionRound: 0,
+              sessionWords: 0,
+              sessionStatus: "active",
+              createdAt: new Date().toISOString(),
+            }),
+            id: rolled.newChapterId,
+            index: rolled.index,
+            title: rolled.title,
+            status: "active",
+            wordCount: 0,
+            sessionId: rolled.newSessionId,
+            sessionRound: 0,
+            sessionWords: 0,
+            sessionStatus: "active",
+          }));
+          // 无感切节：不在正文河里插入「自动续入 第N节」假标题，直接顺承上文继续读
+        } else if (done.sectionPromptReady && activeChapter?.id && autoEndRef.current !== activeChapter.id) {
+          autoEndRef.current = activeChapter.id;
+          toastInfo(`本节已到 ${wordTarget} 字——可随时继续写，或点「结束本章」自定义下一节开场`);
         }
-        if (typeof done.maxWords === "number" && done.maxWords > 0) setWordTarget(clampChapterWords(done.maxWords));
+        if (typeof done.maxWords === "number" && done.maxWords >= 0) setWordTarget(clampChapterWords(done.maxWords));
         if (done.plotProgress) setPlotProgress(done.plotProgress);
         // 实体合并去重（与旧游戏模式同逻辑）
         setEntities((prev) => {
@@ -2140,6 +2207,12 @@ useEffect(() => {
     }
     if (marketOpen || townBusyRef.current || townTripRef.current.stage === "departing" || townTripRef.current.stage === "returning") return;
     const originPlace = places.current || "";
+    // 已经在城镇内部（坊市/集市/回春堂/幽阁/黑门/暗牢/竞技场等）时直接秒开，不再弹多余的出行推演拦截
+    if (isPlaceInsideTown(originPlace) || townTripRef.current.stage === "inside") {
+      setTownTrip({ stage: "inside", attempts: 0, originPlace });
+      setMarketOpen(true);
+      return;
+    }
     setTownTrip((prev) => ({
       stage: prev.stage === "blocked" ? "blocked" : "confirm",
       attempts: prev.stage === "blocked" ? prev.attempts : 0,
@@ -2161,7 +2234,9 @@ useEffect(() => {
   };
 
   const runTownReturn = async (originPlace?: string) => {
-    if (!sessionId || status !== "playing") {
+    // 已经在城镇内部进出不再强行多跑一轮「我回来了」推演：同源正文河本身连续，直接秒回正文即可
+    if (!sessionId || status !== "playing" || isPlaceInsideTown(places.current) || !originPlace || isPlaceInsideTown(originPlace)) {
+      try { window.sessionStorage.removeItem(`storyloom:townTrip:${sessionId}`); } catch { /* ignore */ }
       setTownTrip({ stage: "idle", attempts: 0 });
       void load();
       return;
@@ -2194,21 +2269,12 @@ useEffect(() => {
   };
 
   const handleTownPanelClose = () => {
-    const trip = townTripRef.current;
     setMarketOpen(false);
     notifyLedgerChanged("market");
-    let origin = trip.originPlace || "";
-    if (!origin) {
-      try {
-        const raw = window.sessionStorage.getItem(`storyloom:townTrip:${sessionId}`);
-        if (raw) origin = String((JSON.parse(raw) as { originPlace?: string }).originPlace || "");
-      } catch { /* ignore */ }
-    }
-    if (trip.stage === "inside" || trip.stage === "returning") {
-      void runTownReturn(origin);
-    } else {
-      void load();
-    }
+    // 城镇与主正文同源实时联动：点「出去」直接秒回正文，不再自动强行触发一轮归来推演
+    try { window.sessionStorage.removeItem(`storyloom:townTrip:${sessionId}`); } catch { /* ignore */ }
+    setTownTrip({ stage: "idle", attempts: 0 });
+    void load();
   };
 
   // ── 回退上一轮（后悔药）：删本轮 gameState 并回滚会话，用后端权威摘要整体覆盖 ──
@@ -2348,6 +2414,41 @@ useEffect(() => {
     };
     window.addEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
     return () => window.removeEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
+  }, []);
+  // 无感切节同步：当城镇/暗牢/竞技场/衣柜里的 ScenePlayBar 触发自动切节或被重定向到最新活跃会话时，
+  // 同步更新主舞台指针，杜绝任何「旧 sessionId → 游戏已结束」。
+  useEffect(() => {
+    const onRolled = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      const nextSid = String(detail.newSessionId || "").trim();
+      if (!nextSid) return;
+      setSessionId(nextSid);
+      if (detail.newChapterId) {
+        setActiveChapter((prev) => ({
+          ...(prev || {
+            id: String(detail.newChapterId),
+            index: Number(detail.index) || 1,
+            title: String(detail.title || ""),
+            status: "active",
+            outline: null,
+            wordCount: 0,
+            sessionId: nextSid,
+            sessionRound: 0,
+            sessionWords: 0,
+            sessionStatus: "active",
+            createdAt: new Date().toISOString(),
+          }),
+          id: String(detail.newChapterId),
+          ...(Number.isFinite(Number(detail.index)) ? { index: Number(detail.index) } : {}),
+          ...(detail.title ? { title: String(detail.title) } : {}),
+          sessionId: nextSid,
+          sessionStatus: "active",
+          status: "active",
+        }));
+      }
+    };
+    window.addEventListener("storyloom:session-rolled", onRolled);
+    return () => window.removeEventListener("storyloom:session-rolled", onRolled);
   }, []);
   // 案头（2026-11-27）：电脑端右栏那一列要列出来的「我身上的东西」
   const myItemsList = useMemo(
@@ -2783,6 +2884,32 @@ useEffect(() => {
    *  - 「保留原正文」= 把 originalContent 回写进本章，再刷新章节字数。
    * 回写失败就**停在这张卡上**并如实报错（让玩家改选「用游戏写的」），绝不假装成功。
    */
+  const saveSectionPrefs = async (patch: { sectionMode?: "auto" | "prompt" | "unlimited"; sectionWords?: number }) => {
+    if (!saga) return;
+    try {
+      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ world: patch }),
+      });
+      if (!res.ok) throw new Error("没存上");
+      const j = await res.json().catch(() => null);
+      setSaga((prev) => prev ? {
+        ...prev,
+        worldSettings: {
+          ...(prev.worldSettings || {}),
+          ...(j?.world || patch),
+        },
+      } : prev);
+      if (typeof patch.sectionMode === "string") {
+        const label = patch.sectionMode === "auto" ? "自动无感续节" : patch.sectionMode === "prompt" ? "满字先问我" : "单节无上限";
+        toastSuccess(`已切换为「${label}」`);
+      }
+    } catch (e: any) {
+      toastError(e?.message || "续节设置没存上");
+    }
+  };
+
   const keepOriginalContent = async () => {
     const target = exportCompare;
     if (!target || exportBusy) return;
@@ -3393,13 +3520,23 @@ useEffect(() => {
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
           {/* 玩法教程（本页直达） */}
           <button
-            onClick={jumpToLatest}
+            onClick={() => jumpToLatest(false)}
             className="zm-topctl"
             title="直达底部：跳到最新章节/最新一轮输出位置"
             aria-label="直达底部最新输出"
             data-jump-bottom
           >
             <Icon name="arrowDown" size={12} /> 直达底部
+          </button>
+          <button
+            type="button"
+            onClick={toggleAutoScrollBottom}
+            className={`zm-topctl${autoScrollBottom ? " ring-1 ring-[#9b3a2c]/60" : ""}`}
+            aria-pressed={autoScrollBottom}
+            data-testid="auto-scroll-toggle"
+            title="开启后，所有正文生成/流式输出时自动滚动到最底部"
+          >
+            {autoScrollBottom ? "自动滚底 · 开" : "自动滚底 · 关"}
           </button>
           <button onClick={() => setShowTutorial(true)} className="zm-topctl" title="怎么玩：模式区别 / 背包世界 / 发现提示">
             <Icon name="lightbulb" size={12} /> 指引
@@ -3961,11 +4098,50 @@ useEffect(() => {
                 </section>
               </div>
 
-              {/* v3.43.0 每章目标字数：默认 6000，出发前可自己改（1500–30000） */}
+              {/* P0/P2 无界连续长河 · 续节方式与每节目标字数（0 = 无上限，默认 5000 自动无感分节不打断） */}
               <div className="mt-6 sg-wordtarget">
+                <label className="font-serif text-[13px] font-medium text-[var(--nv-text-primary)]">
+                  续节方式
+                  <span className="ml-2 font-sans font-normal text-[var(--nv-text-muted)]">
+                    决定写满目标字数后的衔接方式
+                  </span>
+                </label>
+                <div className="mt-2 mb-3 flex flex-wrap items-center gap-2">
+                  {([
+                    { id: "auto", label: "自动无感续节" },
+                    { id: "prompt", label: "满字先问我" },
+                    { id: "unlimited", label: "单节无上限" },
+                  ] as const).map((m) => {
+                    const active = (saga.worldSettings?.sectionMode || "auto") === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (m.id === "unlimited") {
+                            setWordTarget(0);
+                            setWordTargetDraft("0");
+                            void saveSectionPrefs({ sectionMode: "unlimited", sectionWords: 0 });
+                          } else {
+                            const nextWords = wordTarget > 0 ? wordTarget : DEFAULT_CHAPTER_WORDS;
+                            setWordTarget(nextWords);
+                            setWordTargetDraft(String(nextWords));
+                            void saveSectionPrefs({ sectionMode: m.id, sectionWords: nextWords });
+                          }
+                        }}
+                        className={`sg-word-preset${active ? " is-on" : ""}`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <label htmlFor="saga-word-target" className="font-serif text-[13px] font-medium text-[var(--nv-text-primary)]">
-                  每章目标字数
-                  <span className="ml-2 font-sans font-normal text-[var(--nv-text-muted)]">默认 {DEFAULT_CHAPTER_WORDS} 字 · 写满自动收尾</span>
+                  每节目标字数
+                  <span className="ml-2 font-sans font-normal text-[var(--nv-text-muted)]">
+                    默认 {DEFAULT_CHAPTER_WORDS} 字 · 自动无感续节不打断（0 = 无上限）
+                  </span>
                 </label>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {CHAPTER_WORD_PRESETS.map((n) => (
@@ -3973,29 +4149,36 @@ useEffect(() => {
                       key={n}
                       type="button"
                       aria-pressed={wordTarget === n}
-                      onClick={() => setWordTarget(n)}
+                      onClick={() => {
+                        setWordTarget(n);
+                        setWordTargetDraft(String(n));
+                        void saveSectionPrefs({
+                          sectionWords: n,
+                          ...(n === 0 ? { sectionMode: "unlimited" as const } : (saga.worldSettings?.sectionMode === "unlimited" ? { sectionMode: "auto" as const } : {})),
+                        });
+                      }}
                       className={`sg-word-preset${wordTarget === n ? " is-on" : ""}`}
                     >
-                      {n}
+                      {n === 0 ? "无上限" : n}
                     </button>
                   ))}
                   <input
                     id="saga-word-target"
                     type="number"
-                    min={1500}
-                    max={30000}
+                    min={0}
+                    max={100000}
                     step={500}
                     value={wordTargetDraft}
-                    aria-label="自定义每章目标字数"
+                    aria-label="自定义每节目标字数"
                     onChange={(e) => setWordTargetDraft(e.target.value)}
-                    onBlur={() => { const v = clampChapterWords(wordTargetDraft); setWordTarget(v); setWordTargetDraft(String(v)); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") { const v = clampChapterWords(wordTargetDraft); setWordTarget(v); setWordTargetDraft(String(v)); } }}
+                    onBlur={() => { const v = clampChapterWords(wordTargetDraft); setWordTarget(v); setWordTargetDraft(String(v)); void saveSectionPrefs({ sectionWords: v }); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { const v = clampChapterWords(wordTargetDraft); setWordTarget(v); setWordTargetDraft(String(v)); void saveSectionPrefs({ sectionWords: v }); } }}
                     className="sg-word-input"
                   />
-                  <span className="text-[11px] text-[var(--nv-text-muted)]">字 / 章（1500–30000，可自己填）</span>
+                  <span className="text-[11px] text-[var(--nv-text-muted)]">字 / 节（0 = 无上限，可任意填）</span>
                 </div>
                 <p className="mt-1 text-[11px] text-[var(--nv-text-muted)]">
-                  本章写到这个字数会提示并自动收尾归档。只影响这一章的目标，下一章出发前还可以再改。
+                  自动无感续节：写满字数后后台静默开新节并总结节纲、经历与故事线，不弹窗不中断情绪；也可切为「满字先问我」自定义开场或「单节无上限」。
                 </p>
               </div>
 
@@ -4330,9 +4513,21 @@ useEffect(() => {
                               className="zm-turn zm-prose nv-turn-enter"
                               style={{ animationDelay: `${Math.min(t.round - 1, 6) * 45}ms` }}
                             >
-        {t.narrative.split(/\n+/).filter(Boolean).map((para, pi) => (
-          <p key={pi}>{renderHotspots(para, hotspotIndex, pickHotspot)}</p>
-        ))}
+        {stripProtocolBlocks(t.narrative).split(/\n+/).filter(Boolean).map((para, pi) => {
+          if (/^[-*_]{3,}$/.test(para.trim())) {
+            return (
+              <hr
+                key={pi}
+                style={{
+                  border: "none",
+                  borderTop: "1px solid var(--nv-border-2, rgba(160,135,100,0.34))",
+                  margin: "0.75em 0",
+                }}
+              />
+            );
+          }
+          return <p key={pi}>{renderHotspots(para, hotspotIndex, pickHotspot)}</p>;
+        })}
       </div>
       <AttemptReceipt
         outcome={t.attemptOutcome}
@@ -5632,7 +5827,30 @@ useEffect(() => {
                 placeLabel={places.current || ""}
         timeLabel={`第${clock.day}日·${["晨", "午", "暮", "夜"][clock.period] || "晨"}`}
         disabled={status !== "playing"}
-        onAct={(t) => { void act("custom", t); }}
+        onAct={(t, opts) => {
+          if (opts?.commitOutfit) {
+            if (!sessionId || status !== "playing" || pendingActionRef.current) {
+              toastInfo(status === "generating" ? "上一轮还在生成中，稍候再确认换装推演" : "当前暂时无法开始推演，请稍后再试");
+              return false;
+            }
+            const liveBattle = battles.find((b) => b.status === "active");
+            if (liveBattle) {
+              toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再进行换装推演`);
+              return false;
+            }
+            setShowSocial(false);
+            setSocialWith(undefined);
+            notifyLedgerChanged("attire");
+            toastInfo("已确认换装，正在返回正文开始推演…");
+            // 换装已落定，直接跳过掷骰裁定弹窗发起正文推演，并立即滚动到最底部
+            window.setTimeout(() => jumpToLatest(false), 120);
+            return runAction("custom", t, undefined, undefined, undefined, true);
+          }
+          setShowSocial(false);
+          setSocialWith(undefined);
+          window.setTimeout(() => jumpToLatest(false), 120);
+          return act("custom", t);
+        }}
         onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setChatWith(who); setShowChat(true); }}
         onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setShowSocialLegacy(true); }}
         onOpenDungeon={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setDungeonTarget(who || saga?.playAsName || ""); setDungeonOpen(true); }}
@@ -5709,9 +5927,10 @@ useEffect(() => {
       />
 
       {/* ── 章末回顾（第 19 项）：这一程留下了什么。一项都没有就不渲染那一行。 ── */}
-      <StoryWorkbench
-        sagaId={sagaId}
-        open={storyOpen}
+        <StoryWorkbench
+          sagaId={sagaId}
+          sessionId={sessionId || undefined}
+          open={storyOpen}
         onClose={() => {
           setStoryOpen(false);
           // 工作台里改了因果/故事线，抽屉那份 saga 快照就旧了（比如因果页的未了/已了计数）。
@@ -5823,6 +6042,14 @@ useEffect(() => {
               onClick={cancelTownDeparture}
               style={{ padding: "7px 14px", borderRadius: 9, border: "1px solid #c9a86a", background: "transparent", color: "#5a4024", fontSize: 13, cursor: "pointer" }}
             >先不去</button>
+            <button
+              type="button"
+              onClick={() => {
+                setTownTrip({ stage: "inside", attempts: 0, originPlace: places.current || "" });
+                setMarketOpen(true);
+              }}
+              style={{ padding: "7px 14px", borderRadius: 9, border: "1px solid #7d9b8b", background: "#edf4f0", color: "#274737", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+            >直接进城</button>
             <button
               type="button"
               onClick={() => confirmTownDeparture("force")}

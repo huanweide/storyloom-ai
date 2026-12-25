@@ -24,6 +24,7 @@
 import type { GameItem } from "./types";
 import type { SagaLineStyle } from "./narrative/types";
 import { DEFAULT_BIOGRAPHY_SETTINGS, normalizeBiographySettings, type BiographySettings } from "./biography";
+import { clampChapterWords, DEFAULT_CHAPTER_WORDS, normalizeSectionMode, type SectionMode } from "./chapter-words";
 
 export type PursuitCategory = "equipment" | "quest" | "consumable" | "currency";
 
@@ -341,6 +342,15 @@ export interface WorldSettings {
    * （20 × 3 章 ≈ 60 章的个人史）；最老的被新总结挤出。
    */
   biography: BiographySettings;
+  /**
+   * P0 无界长河分节模式：
+   *   auto      默认：写满 sectionWords 后后台无感自动开启新节，不弹窗不打断
+   *   prompt    可选：写满 sectionWords 后轻提示玩家输入新节开场提示词
+   *   unlimited 可选：单节无上限，后台按字数阈值静默做节纲/经历/故事线总结
+   */
+  sectionMode: SectionMode;
+  /** 每节目标字数（0 = 无上限；默认 5000） */
+  sectionWords: number;
 }
 
 export type ChapterTitleStyle = "classic" | "plain" | "suspense" | "off";
@@ -361,6 +371,8 @@ export const DEFAULT_WORLD_SETTINGS: WorldSettings = {
   infoFission: false,
   itemCards: true,
   biography: { ...DEFAULT_BIOGRAPHY_SETTINGS },
+  sectionMode: "auto",
+  sectionWords: DEFAULT_CHAPTER_WORDS,
 };
 
 export function normalizeWorldSettings(raw: unknown): WorldSettings {
@@ -388,6 +400,8 @@ export function normalizeWorldSettings(raw: unknown): WorldSettings {
     itemCards:
       typeof o.itemCards === "boolean" ? o.itemCards : DEFAULT_WORLD_SETTINGS.itemCards,
     biography: normalizeBiographySettings(o.biography),
+    sectionMode: normalizeSectionMode(o.sectionMode),
+    sectionWords: o.sectionWords === undefined ? DEFAULT_WORLD_SETTINGS.sectionWords : clampChapterWords(o.sectionWords),
   };
 }
 

@@ -39,7 +39,7 @@ export type SagaLineOrigin = "auto" | "player" | "ai" | "npc";
 export type SagaLinePriority = "pinned" | "normal" | "dormant";
 /** 轻量阶段：允许刚萌芽只有一句标题+钩子，不硬逼填满七要素 */
 export type SagaLineArcStage = "seed" | "rising" | "climax" | "resolved";
-/** 伏笔时间跨度：near=近期 / arc=本卷 / long=超远期（跨百年永不挤出上下文） */
+/** 伏笔时间跨度：near=近期 / arc=本卷 / long=远期（长期保留，不被挤出上下文） */
 export type SagaCommitmentHorizon = "near" | "arc" | "long";
 
 /** 待审候选线（引擎识别出的苗头，不污染正式列表，由玩家一键升格/并入/忽略） */
@@ -68,7 +68,7 @@ export const LINE_STAGE_LABEL: Record<SagaLineArcStage, string> = {
 export const HORIZON_LABEL: Record<SagaCommitmentHorizon, string> = {
   near: "近期",
   arc: "本卷",
-  long: "跨百年",
+  long: "远期",
 };
 
 /**
@@ -78,9 +78,9 @@ export const HORIZON_LABEL: Record<SagaCommitmentHorizon, string> = {
  * 慢节奏（少线，多支线），核心主线（沿着主线推进，合理构造支线）」。
  *
  * 它**不是**叙事判据，只是「线长得多快」的一个参数：
- *   weave 每条线更容易开（同一主题两轮就成线），也更愿意开与主角无关的暗线；
- *   slow  门槛最高，只开旁线，宁可把事都挂在已有线上；
- *   core  门槛居中，优先往自动主线「眼前这条路」上挂，只有明显与它无关才开旁线。
+ *   weave 更容易开出并行明/暗线，鼓励多线交织；
+ *   slow  门槛最高，优先把事件归入已有线；
+ *   core  门槛居中，围绕核心主线稳步展开。
  *
  * 默认 core：先把故事讲清楚，热闹是玩家主动选的，不是默认塞给他的。
  */
@@ -142,11 +142,11 @@ export interface SagaStoryline {
   hook?: string;
   /** 轻量阶段（可选）：seed 萌芽 / rising 展开 / climax 高潮 / resolved 收束 */
   arcStage?: SagaLineArcStage;
-  /** 最近推进时的故事内时间标签（支持跨 300 年这种大跨度记忆） */
+  /** 最近推进时的故事内时间标签 */
   lastTouchedStoryTime?: string;
-  /** 用户内置的目标结局（如「主角流离失所」；仅用户亲手填的才注入，绝不自动编造） */
+  /** 玩家自定的结局方向（仅玩家主动填写时注入，绝不自动编造） */
   targetEnding?: string;
-  /** 推进时机 / 触发条件（如「抵达五灵村、揭开古玉秘密后」） */
+  /** 触发时机 / 推进条件（选填） */
   triggerHint?: string;
   /** 前置闭环线 id：该线尚未完成/收束前，本线不强行抢推进（避免无关乱跳） */
   prerequisiteLineId?: string;
@@ -208,7 +208,7 @@ export interface SagaCommitment {
   snippet?: string;
   /** 后续发展思路（写作参考，可手填） */
   developmentHint?: string;
-  /** 时间跨度（可选）：near 近期 / arc 本卷 / long 跨百年超远期伏笔（防失忆保底） */
+  /** 时间跨度（可选）：near 近期 / arc 本卷 / long 远期伏笔（长期保底，防失忆） */
   horizon?: SagaCommitmentHorizon;
   /** 历史呼应过的轮次（用于防失忆与避免反复碎念） */
   echoRounds?: number[];
@@ -273,7 +273,7 @@ export interface SagaWorldCard {
 
 /**
  * 世界编年史事件（2026-12-06）。
- * agoYears=300 表示“距今约三百年”；agoYears=0 表示当前时间线。
+ * agoYears 表示距当前故事时间的年数（0=当前）；未知为 null。
  * 与按章保存的 SagaChronicleEntry 分工：这里可记录开场前的古代史，也可收录当前大事。
  */
 export interface SagaHistoryEvent {
@@ -445,6 +445,22 @@ export interface FamilyLedger {
   time: FamilyTimeState;
 }
 
+/** 全书故事总览（AI 自动总结「这本书至今到底发生了什么故事」，随章节自动更新） */
+export interface SagaStoryOverview {
+  /** 2–4 段连贯叙事梗概，串联起全书前因后果与多条主/暗线 */
+  summary: string;
+  /** 此刻局势：主角当前处境、各方正在等待或酝酿什么 */
+  currentSituation: string;
+  /** 核心矛盾/议题短词（3–5 条） */
+  themes: string[];
+  /** 已覆盖到多少个有内容的章节 */
+  coveredChapterCount: number;
+  /** 已覆盖到的轮次 */
+  coveredRound: number;
+  /** 最近更新时间（ISO 字符串或时间戳） */
+  updatedAt: number;
+}
+
 // ─── 账本 ──────────────────────────────────────────────────────
 
 export interface NarrativeLedger {
@@ -457,6 +473,8 @@ export interface NarrativeLedger {
   history?: SagaHistoryEvent[];
   /** 剧情推进 Agent 最近一次建议。 */
   director?: StoryDirectorAdvice;
+  /** 全书故事总览：总结这本书至今到底发生了什么故事 */
+  storyOverview?: SagaStoryOverview;
   /** 待审候选线（不污染正式故事线列表；玩家点确认才升格） */
   candidates?: SagaLineCandidate[];
   updatedRound: number;
@@ -479,7 +497,8 @@ export const NARRATIVE_CAPS = {
    * 从 12 提到 30（2026-11-29）：线开始「自己长」之后，一个中局本子
    * 有十几条线是常态（NPC 各一条暗线 + 玩家开的 + 引擎长出来的）。
    * 12 会把刚长出来的线挤掉，甚至砍掉自动主线「眼前这条路」。
-   * 淘汰规则见 ledger.trimStorylines：自动主线永不被砍，玩家线优先于引擎线。
+  /**
+   * 淘汰规则见 ledger.trimStorylines：主线与置顶线优先，玩家与 AI 线优先于自动归档线。
    */
   storylines: 30,
   eventsPerLine: 60,

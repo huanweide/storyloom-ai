@@ -169,28 +169,28 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     expect(u.container.textContent).toContain("已送出推演");
   });
 
-  it("男角色：没有「小穴」这个部位，只有阳物/屁眼；写成「小穴」的提示词被自动改指「屁眼」", async () => {
+  it("男角色：没有「玉门」这个部位，只有玉茎/后庭；写成女性词的提示词被自动改指「后庭」", async () => {
     const u = renderHub();
     await openCard(u, "墨渊");
     expect(u.getByRole("img").getAttribute("aria-label")).toContain("男性人体模特");
-    expect(u.queryByRole("button", { name: "部位 小穴" })).toBeNull();
-    expect(u.getByRole("button", { name: "部位 屁眼" })).toBeTruthy();
-    expect(u.getByRole("button", { name: "部位 阳物" })).toBeTruthy();
+    expect(u.queryByRole("button", { name: "部位 玉门" })).toBeNull();
+    expect(u.getByRole("button", { name: "部位 后庭" })).toBeTruthy();
+    expect(u.getByRole("button", { name: "部位 玉茎" })).toBeTruthy();
 
     const ta = u.container.querySelector('textarea[aria-label="输入提示词"]')!;
     fireEvent.change(ta, { target: { value: "用大肉棒塞入小穴" } });
-    expect(u.container.querySelector(".ih-fix")?.textContent).toContain("塞入屁眼");
+    expect(u.container.querySelector(".ih-fix")?.textContent).toContain("塞入后庭");
     const preview = u.container.querySelector(".ih-preview-text")?.textContent || "";
-    expect(preview).toContain("阮白想对墨渊做：用大肉棒塞入屁眼");
+    expect(preview).toContain("阮白想对墨渊做：用大肉棒塞入后庭");
     expect(preview).not.toContain("小穴");
   });
 
-  it("女角色：小穴与屁眼都在", async () => {
+  it("女角色：玉门与后庭都在", async () => {
     const u = renderHub();
     await openCard(u, "阮白");
-    expect(u.getByRole("button", { name: "部位 小穴" })).toBeTruthy();
-    expect(u.getByRole("button", { name: "部位 屁眼" })).toBeTruthy();
-    expect(u.queryByRole("button", { name: "部位 阳物" })).toBeNull();
+    expect(u.getByRole("button", { name: "部位 玉门" })).toBeTruthy();
+    expect(u.getByRole("button", { name: "部位 后庭" })).toBeTruthy();
+    expect(u.queryByRole("button", { name: "部位 玉茎" })).toBeNull();
   });
 
   it("使用背包物品 + 提示词：预览里带上物品（大肉棒 → 塞入小穴）", async () => {
