@@ -39,6 +39,10 @@ files:
   - "src-electron/**/*"
   - "src/generated/**/*"
   - "public/**/*"
+  # 2026-12-25 脱敏：本地自备的人偶模型/换装贴图与姿势参考不随公开安装包分发
+  # （使用者把资产放回本地目录即可启用 3D 表现，见 docs/LOCAL_ASSETS.md）
+  - "!public/dolls/**"
+  - "!public/pose-ref/**"
   - "prisma/**/*"
   - "assets/**/*"
   - ".next/**/*"
