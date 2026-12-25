@@ -541,7 +541,7 @@ knownBy: [c.me, name],
         const gainedItems: Array<{ name: string; quantity: number }> = [];
         if (outcome.verdict === "confirmed") {
           for (const nm of outcome.gains.items) {
-            const idx = nextItems.findIndex((i) => i && i.owner === c.me && String(i.name) === nm);
+            const idx = nextItems.findIndex((i) => i && (!i.owner || i.owner === c.me) && String(i.name) === nm);
             if (idx >= 0) {
               nextItems[idx] = { ...nextItems[idx], quantity: (Number(nextItems[idx].quantity) || 1) + 1 };
             } else {
@@ -611,7 +611,8 @@ knownBy: [c.me, name],
             ok: true, reply: outcome.narration, verdict: outcome.verdict,
             place: walked.to, placeFrom: walked.from || here, placeMoved: walked.moved, placeIsNew: walked.isNew,
             gains: { items: gainedItems.map((g) => g.name), money: outcome.verdict === "confirmed" ? outcome.gains.money : 0, places: grantedPlaces },
-            itemsGained: gainedItems, actorDamage: res.actorDamage || [],
+            // 只有真实写进 GameState 背包的才算「入包」；没有当前回合状态行时不虚报
+            itemsGained: stateId ? gainedItems : [], actorDamage: res.actorDamage || [],
             deltas: [...(res.actorDamage || [])], pulse: outcome.verdict === "confirmed" ? "none" : "hit",
             clue: res.clue ? publicClue(res.clue) : null,
           },

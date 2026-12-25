@@ -367,7 +367,7 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(src).toMatch(/const model = cfg\.model && \/edit\/i\.test\(cfg\.model\) \? cfg\.model : IMAGE_EDIT_DEFAULT_MODEL;/);
   });
 
-  it("面板：藏衣阁图鉴、画像按钮与外化描述、衣橱得手换上、反应滚入视野；v3.87 硬核调教迁入暗牢入口", () => {
+  it("面板：藏衣阁图鉴、画像按钮与外化描述、衣橱得手换上、反应滚入视野；衣柜职责纯净（不再设暗牢直达入口）", () => {
     const src = readSrc("components/game/saga/AttirePanel.tsx");
     expect(src).toContain("衣橱 · 藏衣阁");
     expect(src).toContain("at-closet-grid");
@@ -375,14 +375,18 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(src).toContain("data-closet={it.name}");
     expect(src).toContain("未得");
     expect(src).toContain("wearFromCloset");
-    expect(src).toContain("硬核调教已迁入暗牢");
-    expect(src).toContain("onOpenDungeon");
+    // v3.106 起衣柜职责纯净：穿脱/器具/生图/换装推演，不设跨场景的暗牢直达入口（调教台在地牢面板内）
+    expect(src).toContain("衣柜职责纯净");
+    expect(src).not.toContain("硬核调教已迁入暗牢");
+    expect(src).not.toContain("onOpenDungeon");
     expect(src).toContain("/api/game/world/fullbody");
     expect(src).toContain("🖼 依此刻衣着画一张");
     expect(src).toContain("/api/game/world/attire/shot");
     expect(src).toContain("外化描述");
     expect(src).toContain("scrollIntoView");
-    expect(src).not.toContain("undefined");
+    // v3.106 起画像描述允许 `|| undefined`（loreByName 无条目时交给接口用默认描述）；旧断言「源码不许出现 undefined」已过期，
+    // 改为守真正要守的：不把 undefined 当文案直接渲染到界面上。
+    expect(src).not.toMatch(/>\s*undefined\s*</);
   });
 
   it("主叙事/传音提示词读到的衣装上下文带姿态束缚痕迹（同一份 attire 流到所有推演）", () => {
