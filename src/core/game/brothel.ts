@@ -335,12 +335,31 @@ export const BROTHEL_CAST_DETAILS: Readonly<Record<string, BrothelCastDetail>> =
 });
 
 /** 生成八张「听雨楼驻场」角色卡底稿（key = 名字，形状与 saga.characterSheets 一致）。 */
+/**
+ * 八位驻场「手上真正在办的事」——接进原系统的 Pursuit（npc-line / 镜头挑人 / 自主章）：
+ *   · 引擎只给 `sheet.live === true`（或世界全开）且 `sheet.pursuit` 存在的人过日子、排自主章；
+ *   · 有 pursuit 的人每轮零模型往前走一步（advancePursuit），走到份上被镜头拍到写成一章；
+ *   · 那一章由主引擎的 noteNpcChapter 追加进 `sl_npc_${name}` 的暗线 —— 线才会自己长。
+ * 这里只给每个人一件「行当里的事」（不是剧情预设，也不写结果）；他怎么办、办成什么，交给推演。
+ */
+export const BROTHEL_LIFE_PURSUITS: Readonly<Record<string, { what: string; of: number }>> = Object.freeze({
+  九娘: { what: "盘清楼里这本越写越糊涂的私账", of: 4 },
+  小满: { what: "偷偷把白蘅那支新曲子的谱记全", of: 3 },
+  云姑: { what: "给新来的姑娘排一支拿得出手的新舞", of: 4 },
+  钱算子: { what: "把这个月的流水与私账对平", of: 3 },
+  白蘅: { what: "赶在挂花牌前写出一首不落俗套的新词", of: 3 },
+  柳眠: { what: "一厘一厘攒够给自己赎身的银子", of: 5 },
+  谢折枝: { what: "备好今晚茶席要用的器物与曲子", of: 3 },
+  铁牛: { what: "夜里沿后门暗巷走一圈，看谁总在门外探头", of: 4 },
+});
+
 export function brothelSheetsSeed(): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
   for (const p of BROTHEL_PEOPLE) {
     const d = BROTHEL_CAST_DETAILS[p.name];
     if (!d) continue;
     const zone = zoneDefOf(p.room);
+    const life = BROTHEL_LIFE_PURSUITS[p.name];
     out[p.name] = {
       name: p.name,
       role: p.role,
@@ -354,24 +373,52 @@ export function brothelSheetsSeed(): Record<string, Record<string, unknown>> {
       notes: `${p.motif}\n来历：${d.background}`,
       status: { location: `听雨楼·${zone.name}`, mood: d.mood },
       origin: "brothel-seed",
+      // 过日子 + 手上有件事：原系统挑自主章的两道硬门槛（shouldLive / focusList 的 `s.pursuit`）
+      live: true,
+      ...(life
+        ? { pursuit: { what: life.what, step: 0, of: life.of, since: 1, place: `听雨楼·${zone.name}` } }
+        : {}),
     };
   }
   return out;
 }
 
 /** 把听雨楼驻场落成角色卡：只补缺，不覆盖已有档案；返回新 sheets 与本次补进的名字。 */
-export function ensureBrothelCast(sheets: Record<string, any> | null | undefined): { sheets: Record<string, any>; added: string[] } {
+export function ensureBrothelCast(sheets: Record<string, any> | null | undefined): {
+  sheets: Record<string, any>;
+  added: string[];
+  /** 老存档里已补过、但缺了「过日子 / 手上有件事」的 brothel-seed 卡：本次补齐的名字 */
+  upgraded: string[];
+} {
   const base = sheets && typeof sheets === "object" && !Array.isArray(sheets) ? sheets : {};
   const out: Record<string, any> = { ...base };
   const added: string[] = [];
+  const upgraded: string[] = [];
   const seed = brothelSheetsSeed();
   for (const [name, card] of Object.entries(seed)) {
     if (!out[name]) {
       out[name] = card;
       added.push(name);
+    } else if (out[name]?.origin === "brothel-seed") {
+      // 只修自己种下的卡（origin === "brothel-seed"），且只在缺字段时补——绝不覆盖推演已经改过的东西
+      const cur = out[name] as Record<string, any>;
+      let touched = false;
+      const next = { ...cur };
+      if (typeof cur.live !== "boolean") {
+        next.live = true;
+        touched = true;
+      }
+      if (!cur.pursuit && (card as Record<string, any>).pursuit) {
+        next.pursuit = (card as Record<string, any>).pursuit;
+        touched = true;
+      }
+      if (touched) {
+        out[name] = next;
+        upgraded.push(name);
+      }
     }
   }
-  return { sheets: out, added };
+  return { sheets: out, added, upgraded };
 }
 
 export function peopleInRoom(room: BrothelRoomId): BrothelPersona[] {

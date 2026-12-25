@@ -44,8 +44,8 @@ async function ensureBrothelStorylines(sagaId: string, round: number): Promise<v
     const sg = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { causality: true } });
     if (!sg) return;
     const ledger = readNarrative(sg.causality);
-    const { ledger: next, added } = ensureBrothelNpcLines(ledger, { round });
-    if (!added.length) return;
+    const { ledger: next, added, updated } = ensureBrothelNpcLines(ledger, { round });
+    if (!added.length && !updated.length) return;
     await prisma.gameSaga.update({
       where: { id: sagaId },
       data: { causality: writeEnvelope(sg.causality, envelopeSeeds(sg.causality), next) as any },
@@ -106,7 +106,8 @@ export async function GET(req: Request) {
       try {
         const out = await stateWriter.updateSheets<Rec>(String(session.sagaId), ({ sheets: cur }) => {
           const r = ensureBrothelCast(cur);
-          return r.added.length ? { sheets: r.sheets, result: r.sheets } : { result: r.sheets };
+          // added = 新补进的八张卡；upgraded = 老存档里补上「过日子 / 手上有件事」的种子卡
+          return r.added.length + r.upgraded.length ? { sheets: r.sheets, result: r.sheets } : { result: r.sheets };
         });
         sheets = out.result || out.sheets || {};
       } catch {

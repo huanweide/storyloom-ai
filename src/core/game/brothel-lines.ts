@@ -1,20 +1,21 @@
 /**
  * 听雨楼 · 驻场的「自己的线」——接进原系统的故事线账本（叙事工作台的数据源）。
  *
- * 斯瑞的口径：「其他 NPC 有自己的、可能无限随机剧情线，LLM 驱动，只是显示在任务线工作台；
- * 之后可以在下方自己推演，找相关 NPC 询问」。
+ * 原系统里「一个人自己的线」真正怎么长（本次按源码对齐）：
+ *   1. 角色卡要有 `live: true`（或世界 `allLive` 全开）—— shouldLive() 才让他过日子；
+ *   2. 角色卡要有 `pursuit`（他手上在办的一件事）—— focusList 只收 `s.pursuit` 存在的人；
+ *   3. 每轮引擎 advancePursuit 零模型推进；够格的人被 pickFocusCandidates 挑中，
+ *      writeNpcChapter 用 LLM 写他这一章 → noteNpcChapter 追加进 `sl_npc_${name}` 的线。
+ *   （brothel.ts 的 brothelSheetsSeed / ensureBrothelCast 已负责第 1、2 步。）
  *
- * 原系统早就有「他过日子长出来的暗线」：narrative/storyline.ts 的 noteNpcChapter()
- * 会把 NPC 自己那一章追加进 id = `sl_npc_${name}` 的线（origin:"npc"），主引擎的 NPC 自主回合
- * （game-engine 的 [npc-turn] 章）已经在写；只是它对没有线的 NPC 不自动新建（allowCreate:false）。
+ * 这里只做两件事：
+ *   · ensureBrothelNpcLines：给八位驻场各开一条「自己的线」的起点（id 沿用 `sl_npc_${name}`，
+ *     这样引擎的 noteNpcChapter 会自然把他们的章节接进同一条线）；
+ *   · appendBrothelWorldEvents：世界推演（world/tick）新成真、点到驻场名字的事，记进那个人的线。
  *
- * 这里只做两件小事，不改原规则：
- *   1. ensureBrothelNpcLines：给听雨楼八位驻场各开一条自己的线（id 沿用 `sl_npc_${name}`，
- *      之后引擎的 noteNpcChapter 会自然把他们的章节接进同一条线 → 越走越长）。
- *   2. appendBrothelWorldEvents：世界推演（world/tick）新成真的事里，点到驻场名字的，
- *      记到那个人的线上；世界动，他们的线也跟着长。
- *
- * 线是 side + origin "npc" + visibility "open"（工作台里看得见；不是给玩家派任务）。
+ * 口径：这类线是**暗线**（visibility:"hidden"，origin:"npc"，type:"side"）——
+ * 只出现在故事线工作台的「暗线 · 仅上帝视角可见」分组里，不写进玩家故事书、不提前剧透。
+ * 起点节点只写「某人在某处当差、日子照旧」，不把心事当已发生的事；走向交给推演。
  */
 import { BROTHEL_CAST_DETAILS, BROTHEL_PEOPLE, zoneDefOf } from "./brothel";
 import { noteNpcChapter } from "./narrative/storyline";
@@ -25,30 +26,46 @@ export function brothelLineId(name: string): string {
   return `sl_npc_${String(name || "").trim()}`;
 }
 
+/** 与 noteNpcChapter 新建暗线时的命名一致。 */
+export function brothelLineTitle(name: string): string {
+  return `${String(name || "").trim()}的变局`;
+}
+
 export function isBrothelCastMember(name: string): boolean {
   return BROTHEL_PEOPLE.some((p) => p.name === String(name || "").trim());
 }
 
 export interface EnsureBrothelLinesResult<T extends NarrativeLedger = NarrativeLedger> {
   ledger: T;
-  /** 这次新开线的驻场名（空 = 八条都在，什么都没改） */
+  /** 这次新开线的驻场名 */
   added: string[];
+  /** 既有线中本次被纠偏（改回暗线 / 标题对齐）的驻场名 */
+  updated: string[];
 }
 
 export function ensureBrothelNpcLines<T extends NarrativeLedger>(
   ledger: T,
   opts: { round: number },
 ): EnsureBrothelLinesResult<T> {
-  const storylines = Array.isArray(ledger?.storylines) ? ledger.storylines : [];
+  const storylines: SagaStoryline[] = Array.isArray(ledger?.storylines) ? [...ledger.storylines] : [];
   const round = Math.max(1, Math.round(Number(opts?.round) || 1));
-  const have = new Set(storylines.map((s) => s.id));
   let order = storylines.reduce((m, s) => Math.max(m, Number(s.order) || 0), 0);
-  const fresh: SagaStoryline[] = [];
   const added: string[] = [];
+  const updated: string[] = [];
 
   for (const p of BROTHEL_PEOPLE) {
     const id = brothelLineId(p.name);
-    if (have.has(id)) continue;
+    const idx = storylines.findIndex((s) => s.id === id);
+    if (idx >= 0) {
+      // 老存档：上一版开的线可能是「明线 / 旧标题」。只纠偏带听雨楼种子节点的线，不动别人的线。
+      const cur = storylines[idx];
+      const isBrothelSeed = Array.isArray(cur.events) && cur.events.some((e) => String(e?.id || "").startsWith("ev_brothel_"));
+      if (isBrothelSeed && (cur.visibility !== "hidden" || cur.title !== brothelLineTitle(p.name))) {
+        storylines[idx] = { ...cur, visibility: "hidden", title: brothelLineTitle(p.name) };
+        updated.push(p.name);
+      }
+      continue;
+    }
     const det = BROTHEL_CAST_DETAILS[p.name];
     const zoneName = zoneDefOf(p.room).name;
     const want = det?.core?.want || p.motif;
@@ -59,17 +76,17 @@ export function ensureBrothelNpcLines<T extends NarrativeLedger>(
       kind: "EVENT",
       tag: "听雨楼",
       title: `${p.name}在听雨楼`,
-      content: `${p.name}（${p.role}）常在${zoneName}。心里想的是：${want}；怕的是：${fear}。旁人只当这是楼里的寻常日子，没人细问过。`,
+      content: `${p.name}（${p.role}）常在${zoneName}当差，${det?.mood || "照常"}。${p.motif}。这一段日子看着寻常，可心里那点没说出口的想头，没谁问过。`,
       position: 1,
       role: "advance",
       round,
       sourceRefs: [{ type: "brothel", ref: `${id}:seed` }],
     };
-    fresh.push({
+    storylines.push({
       id,
       type: "side",
-      title: `${p.name} · 自己的线`,
-      description: `${p.name}（${p.role}）在听雨楼过自己的日子：${want}。这条线会随她/他每一章自己走下去，主角未必知道。`,
+      title: brothelLineTitle(p.name),
+      description: `${p.name}（${p.role}）在听雨楼过自己的日子，${p.motif}。${toward ? `待人接物：${toward}。` : ""}这条线只在她/他自己的日子里往前走，主角未必知道。`,
       hook: want,
       status: "active",
       order: ++order,
@@ -81,25 +98,26 @@ export function ensureBrothelNpcLines<T extends NarrativeLedger>(
       events: [seedEvent],
       createdRound: round,
       updatedRound: round,
-      visibility: "open",
+      // 暗线：只给故事线工作台的「暗线 · 仅上帝视角可见」分组看，不进玩家故事书
+      visibility: "hidden",
       origin: "npc",
       priority: "normal",
       arcStage: "seed",
       cast: [p.name],
       lastTouchedStoryTime: `第${round}轮`,
     });
-    have.add(id);
     added.push(p.name);
   }
 
-  if (!added.length) return { ledger, added: [] };
+  if (!added.length && !updated.length) return { ledger, added: [], updated: [] };
   return {
     ledger: {
       ...ledger,
-      storylines: [...storylines, ...fresh],
+      storylines,
       updatedRound: Math.max(Number(ledger.updatedRound) || 0, round),
     },
     added,
+    updated,
   };
 }
 
@@ -138,9 +156,9 @@ export function appendBrothelWorldEvents<T extends NarrativeLedger>(
       appended += 1;
     }
   }
-  if (!ens.added.length && !appended) return { ledger, appended: 0 };
+  if (!ens.added.length && !ens.updated.length && !appended) return { ledger, appended: 0 };
   return {
-    ledger: { ...ledger, ...ens.ledger, storylines, updatedRound: Math.max(Number(ens.ledger.updatedRound) || 0, round) },
+    ledger: { ...ens.ledger, storylines, updatedRound: Math.max(Number(ens.ledger.updatedRound) || 0, round) },
     appended,
   };
 }
