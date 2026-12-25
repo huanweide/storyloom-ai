@@ -115,7 +115,7 @@ export function normalizeShopBuffs(raw: unknown): ShopBuff[] {
 
 export function normalizeTradeContracts(raw: unknown): TradeContract[] {
   if (!Array.isArray(raw)) return [];
-  return raw
+  const all = raw
     .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object" && c.withNpc && c.terms))
     .map((c) => ({
       id: String(c.id || `tc_${Math.random().toString(36).slice(2, 8)}`),
@@ -125,8 +125,17 @@ export function normalizeTradeContracts(raw: unknown): TradeContract[] {
       status: (c.status === "fulfilled" || c.status === "broken" ? c.status : "active") as TradeContract["status"],
       round: Math.max(1, Math.round(Number(c.round) || 1)),
       createdAt: String(c.createdAt || new Date().toISOString()),
-    }))
-    .slice(-24);
+    }));
+  if (all.length <= 24) return all;
+  // 优先保留未结契约（active / broken），只裁剪最旧的 fulfilled 条目，避免长期游玩把旧约/违约挤丢
+  const openIdx: number[] = [];
+  const doneIdx: number[] = [];
+  all.forEach((c, idx) => (c.status === "fulfilled" ? doneIdx.push(idx) : openIdx.push(idx)));
+  const keptOpen = openIdx.slice(-24);
+  const remainSlots = Math.max(0, 24 - keptOpen.length);
+  const keptDone = remainSlots > 0 ? doneIdx.slice(-remainSlots) : [];
+  const keepSet = new Set([...keptOpen, ...keptDone]);
+  return all.filter((_, idx) => keepSet.has(idx));
 }
 
 export function activeShopBuffs(buffs: ShopBuff[], shopkeeper: string, round: number): ShopBuff[] {
@@ -472,7 +481,7 @@ const RESTRAINT_RELEASE_WORDS: Array<[AttireRestraint, RegExp]> = [
   ["ankle", /(脚镣|脚铐|踝缚|脚腕.{0,4}绳|绑着脚踝|脚链|脚腕.{0,2}链)/],
 ];
 const RESTRAINT_RELEASE_VERB =
-  /(取下|摘下|解下|解开|拿掉|扯下|卸下|卸了|卸掉|除去|除掉|去掉|脱掉|脱了|拔出|取出|取走|收回|松开|松开了|放下来|解了|摘了|摘掉|拿下来|拆下|拆掉|褪下|褪去|脱去|取了下来|摘了下来|解了下来)/;
+  /(取下|摘下|解下|解开|拿掉|扯下|卸下|卸了|卸掉|除去|除掉|去掉|脱掉|脱了|拔出|取出|取走|收回|松开|松开了|放下来|解了|摘了|摘掉|拿下来|拆下|拆掉|褪下|褪去|脱去|取了下来|摘了下来|解了下来|落地|滑落|脱落|掉下来|掉落)/;
 const RESTRAINT_RELEASE_NEG =
   /(没有|没能|没把|没被|没将|没取|没摘|没解|没卸|没松|还没|仍没|并未|未曾|未把|未取|未摘|未解|未卸|不愿|不肯|不要|不用|别想|别再|别把|别给|别动|休想|拒绝|禁止|不准|不许|不能|莫想|无须|无需|免得|避免|不取下|不摘下|不解开|不卸下|不松开)/;
 /** 别人解开「自己的」东西，不是主角身上的束缚被解除 */

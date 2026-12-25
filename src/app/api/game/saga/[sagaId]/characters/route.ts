@@ -25,8 +25,9 @@ import { normalizeFamily } from "@/core/game/family-life";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { deriveArousalSnapshot, normalizeWorldStats } from "@/core/game/world-status";
-import { loadCapsules } from "@/core/game/capsule-memory";
+import { CAPSULE_CAP_PER_SAGA, readCapsuleDoc } from "@/core/game/capsule-memory";
 import { hydrateNpcProfile } from "@/core/game/npc-profile-seed";
+import { stateWriter } from "@/core/game/state-write";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -207,9 +208,10 @@ export async function GET(_req: Request, { params }: Params) {
       reputeBook = normalizeReputeBook(ext.repute);
     }
   } catch { /* ignore */ }
-  const capsules = (() => {
-    try { return loadCapsules(sagaId, { limit: 80 }); } catch { return []; }
+  const capsuleDoc = (() => {
+    try { return readCapsuleDoc(sagaId); } catch { return { version: 2 as const, capsules: [], _archive: {} }; }
   })();
+  const capsules = capsuleDoc.capsules.slice(-CAPSULE_CAP_PER_SAGA).reverse();
 
   const hydratedPatch: Record<string, any> = {};
   for (const s of dedupeRoster(sortRoster(Object.values(sheets).map((s) => s)))) {
@@ -230,6 +232,7 @@ export async function GET(_req: Request, { params }: Params) {
       .filter((c) => c.actor === s.name || c.target === s.name || (Array.isArray(c.knownBy) && c.knownBy.includes(s.name)))
       .slice(0, hy.memoryPolicy.capsuleKeep)
       .map((c) => ({ id: c.id, round: c.round, venue: c.venue, summary: c.summary, at: c.at }));
+    const townArchive = capsuleDoc._archive?.[s.name] || [];
     ordered[s.name] = {
       ...hy.sheet,
       worldStats: ws,
@@ -245,16 +248,31 @@ export async function GET(_req: Request, { params }: Params) {
       },
       memoryPolicy: hy.memoryPolicy,
       townMemories,
+      townArchive,
         } as unknown as CharacterSheet;
   }
 
   if (Object.keys(hydratedPatch).length > 0) {
     try {
-      await prisma.gameSaga.update({
-        where: { id: sagaId },
-        data: { characterSheets: { ...saved, ...hydratedPatch } },
+      await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
+        const next = { ...latest };
+        let any = false;
+        for (const [k, v] of Object.entries(hydratedPatch)) {
+          if (!next[k]) continue;
+          const hy = hydrateNpcProfile(next[k] as Record<string, any>);
+          if (hy.changed) {
+            next[k] = hy.sheet;
+            any = true;
+          } else if (v && !next[k].memoryPolicy && (v as any).memoryPolicy) {
+            next[k] = { ...next[k], memoryPolicy: (v as any).memoryPolicy };
+            any = true;
+          }
+        }
+        return any ? { sheets: next, result: true } : { result: false };
       });
-    } catch { /* ignore */ }
+    } catch (e: unknown) {
+      console.warn("[characters GET] hydrate updateSheets failed:", e instanceof Error ? e.message : e);
+    }
   }
 
   return NextResponse.json({

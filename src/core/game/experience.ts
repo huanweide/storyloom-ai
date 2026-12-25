@@ -20,6 +20,9 @@
  *   ③ **必须能被认出是谁**——第一人称 + 各自口气，不许写成"某某觉得"。
  */
 
+import { biographyToPromptText } from "./biography";
+import { resolveMemoryTier } from "./npc-profile-seed";
+
 export interface ExperienceEntry {
   round: number;
   /** 章号：哪一章记下的 */
@@ -214,4 +217,57 @@ export function experienceLines(
         `【${name}记在第 ${e.chapter} 章】${e.text}`
     ),
   ];
+}
+
+/**
+ * v3.102.0：在场核心 NPC 的「长期传记 + 最近个人经历」注入板。
+ *
+ * 以前章末花 LLM Token 总结出的 NPC `experiences` 与 `biography` 只在传音/角色卡读到，
+ * 主正文推演与开篇完全不读——这里按在场人物过滤，且只给 `core`（跳过 `regular` 路人），
+ * 控制预算上限，确保「胶囊 → 章末自述 → 传记 → 正文推演」真正闭环。
+ */
+export function buildNpcMemoryBoard(input: {
+  sheets: Record<string, any> | null | undefined;
+  presentNames: string[];
+  playerName?: string | null;
+  relevantTo?: string[];
+  maxPeople?: number;
+  maxChars?: number;
+}): string {
+  const sheets = input.sheets && typeof input.sheets === "object" ? input.sheets : {};
+  const me = String(input.playerName || "").trim();
+  const maxPeople = Math.max(1, Math.min(8, Number(input.maxPeople) || 5));
+  const maxChars = Math.max(200, Math.min(2400, Number(input.maxChars) || 1000));
+  const seenNames = new Set<string>();
+  const rows: string[] = [];
+  let totalChars = 0;
+
+  for (const rawName of input.presentNames || []) {
+    const name = String(rawName || "").trim();
+    if (!name || name === me || seenNames.has(name)) continue;
+    seenNames.add(name);
+    const sheet = sheets[name];
+    if (!sheet || typeof sheet !== "object" || sheet.dead === true) continue;
+    if (resolveMemoryTier(sheet) !== "core") continue;
+
+    const bio = biographyToPromptText(sheet.biography, 2).slice(0, 220);
+    const exps = pickExperiences(sheet, { relevantTo: input.relevantTo, limit: 1 });
+    const expLine = exps.length ? `第${exps[0].chapter}章自述「${String(exps[0].text || "").trim().slice(0, 120)}」` : "";
+    if (!bio && !expLine) continue;
+
+    const parts = [
+      bio ? `传记自述：${bio}` : "",
+      expLine ? `近期经历：${expLine}` : "",
+    ].filter(Boolean);
+    const block = `- **${name}**：${parts.join("；")}`;
+    if (rows.length >= maxPeople || (totalChars > 0 && totalChars + block.length > maxChars)) break;
+    rows.push(block);
+    totalChars += block.length;
+  }
+
+  if (!rows.length) return "";
+  return [
+    "## 在场核心人物的长期记忆与自述（主观记忆——写他们说话行事要顺着这些，但客观事实以正文和已发生事件为准）",
+    ...rows,
+  ].join("\n");
 }

@@ -730,11 +730,16 @@ export function DeskRecordsPanel({
   const [filter, setFilter] = useState<RecordFilter>("all");
   const [tick, setTick] = useState(0);
 
-  // 账本一变（谈妥/弃单/购货/角色卡记忆写入）就重读；切回标签页也兜底刷新一次
+  // 账本一变（谈妥/弃单/购货/角色卡记忆写入）就重读；切回标签页也兜底刷新一次（10s 节流防高频切屏冗余请求）
   useEffect(() => onLedgerChanged(() => setTick((t) => t + 1)), []);
   useEffect(() => {
+    let lastAt = 0;
     const onVis = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") setTick((t) => t + 1);
+      if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastAt < 10_000) return;
+      lastAt = now;
+      setTick((t) => t + 1);
     };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
@@ -747,17 +752,13 @@ export function DeskRecordsPanel({
     }
     let alive = true;
     setLoading(true);
-    Promise.all([
-      fetch(`/api/game/world/town?sessionId=${encodeURIComponent(sessionId)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-      fetch(`/api/game/world/karma?sessionId=${encodeURIComponent(sessionId)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-    ])
-      .then(([town, karma]) => {
+    // 10x 性能优化：直接由轻量 /world/karma 一并返回 capsules + promises，不再触发重型 /world/town 建卡与派生
+    fetch(`/api/game/world/karma?sessionId=${encodeURIComponent(sessionId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then((karma) => {
         if (!alive) return;
-        setCapsules(town?.ok && Array.isArray(town.capsules) ? (town.capsules as RecordCapsuleInput[]) : []);
+        setCapsules(karma?.ok && Array.isArray(karma.capsules) ? (karma.capsules as RecordCapsuleInput[]) : []);
         setPromises(karma?.ok && Array.isArray(karma.promises) ? (karma.promises as RecordPromiseInput[]) : []);
       })
       .finally(() => {

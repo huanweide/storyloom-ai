@@ -47,7 +47,7 @@ export interface CapsuleRecord {
   at: string;
 }
 
-const CAPSULE_CAP_PER_SAGA = 240;
+export const CAPSULE_CAP_PER_SAGA = 240;
 /** v3.92.0（P1/P4）：溢出/超出分级上限的胶囊不删除，按角色压成摘要存进 `_archive`。 */
 const ARCHIVE_ENTRY_CAP = 80;
 const ARCHIVE_SUMMARY_MAX = 600;
@@ -183,8 +183,8 @@ export function readCapsuleDoc(sagaId: string): CapsuleDoc {
         _archive: normalizeArchive(o._archive),
       };
     }
-  } catch {
-    /* 损坏文件按空账处理，不阻断核心结算 */
+  } catch (e: unknown) {
+    console.warn("[capsule-memory] readCapsuleDoc failed:", e instanceof Error ? e.message : e);
   }
   return { version: 2, capsules: [], _archive: {} };
 }
@@ -243,9 +243,10 @@ export function loadCapsules(sagaId: string, opts?: { sessionId?: string; venue?
     if (opts?.sessionId) list = list.filter((c) => c.sessionId === opts.sessionId);
     if (opts?.venue) list = list.filter((c) => c.venue === opts.venue);
     if (opts?.target) list = list.filter((c) => c.target === opts.target || c.actor === opts.target);
-    const lim = Math.max(1, Math.min(80, opts?.limit ?? 30));
+    const lim = Math.max(1, Math.min(CAPSULE_CAP_PER_SAGA, opts?.limit ?? 30));
     return list.slice(-lim).reverse();
-  } catch {
+  } catch (e: unknown) {
+    console.warn("[capsule-memory] loadCapsules failed:", e instanceof Error ? e.message : e);
     return [];
   }
 }
@@ -308,8 +309,8 @@ export function saveCapsule(
       doc.capsules = doc.capsules.slice(-CAPSULE_CAP_PER_SAGA);
     }
     fs.writeFileSync(fp, JSON.stringify(doc, null, 2), "utf8");
-  } catch {
-    /* 独立胶囊落盘失败不阻断核心结算 */
+  } catch (e: unknown) {
+    console.warn("[capsule-memory] saveCapsule failed:", e instanceof Error ? e.message : e);
   }
   return entry;
 }

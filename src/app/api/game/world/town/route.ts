@@ -357,36 +357,7 @@ export async function POST(req: Request) {
     }
     if (patch && grants.length) patch.items = grants;
 
-    // 真实回写 <world_patch>：attire 穿脱/解绑 + stats 堕落/性经历/露出 + shopBuffs + tradeContracts + items
-    let appliedNotes: string[] = [];
-    if (patch?.attire || patch?.stats) {
-      await stateWriter.updateSheets(sagaId, ({ sheets: latestSheets }) => {
-        const latestAll = { ...(latestSheets as Record<string, Rec>) };
-        const latestMe = latestAll[me] || {};
-        let changed = false;
-        const nextMe: Rec = { ...latestMe };
-        if (patch.attire) {
-          nextMe.attire = applyAttirePatch(latestMe.attire, patch.attire);
-          changed = true;
-          if (patch.attire.clearAllRestraints) appliedNotes.push("束缚已全部解除");
-          else if (patch.attire.removeRestraint?.length) appliedNotes.push(`解除${patch.attire.removeRestraint.length}项束缚`);
-          if (patch.attire.wear?.length) appliedNotes.push(`穿上「${patch.attire.wear.map((w) => w.name).join("、")}」`);
-          if (patch.attire.addMark?.length) appliedNotes.push(`留痕「${patch.attire.addMark.join("、")}」`);
-        }
-        if (patch.stats) {
-          const nextStats = applyWorldStatsPatch(latestMe.worldStats, patch.stats);
-          nextMe.worldStats = nextStats;
-          changed = true;
-          if (patch.stats.corruptionDelta) appliedNotes.push(`堕落 ${patch.stats.corruptionDelta > 0 ? "+" : ""}${patch.stats.corruptionDelta}`);
-          if (patch.stats.sexPartnersDelta) appliedNotes.push(`性爱人数 +${patch.stats.sexPartnersDelta}`);
-          if (patch.stats.exposureDelta) appliedNotes.push(`公开露出 +${patch.stats.exposureDelta}`);
-        }
-        if (!changed) return { result: false };
-        nextMe.updatedAt = new Date().toISOString();
-        return { sheets: { ...latestAll, [me]: nextMe }, result: true };
-      }).catch(() => {});
-    }
-
+    // 真实回写 <world_patch> 与对方关系摘要：合并为单次写卡（减少一半锁与序列开销）
     const visibility: CapsuleVisibility =
       venue === "arena" ? "public" : (venue === "dungeon" || venue === "blackmarket") ? "secret" : "witnessed";
     const summary = distillCapsuleLine({
@@ -407,22 +378,65 @@ export async function POST(req: Request) {
       action: text,
       detail: `${me}：${text}\n${target}：${reply}`,
       summary,
-    visibility,
-    knownBy: visibility === "public" ? [me, target, ...presentNames] : [me, target],
-}, { tiers: memoryTiersOf(sheets, me) });
+      visibility,
+      knownBy: visibility === "public" ? [me, target, ...presentNames] : [me, target],
+    }, { tiers: memoryTiersOf(sheets, me) });
+
+    let appliedNotes: string[] = [];
+    if (patch?.attire || patch?.stats || (!isSelf && sheets[target])) {
+      await stateWriter.updateSheets(sagaId, ({ sheets: latestSheets }) => {
+        const latestAll = { ...(latestSheets as Record<string, Rec>) };
+        let changed = false;
+        if (patch?.attire || patch?.stats) {
+          const latestMe = latestAll[me] || {};
+          const nextMe: Rec = { ...latestMe };
+          let meChanged = false;
+          if (patch.attire) {
+            nextMe.attire = applyAttirePatch(latestMe.attire, patch.attire);
+            meChanged = true;
+            if (patch.attire.clearAllRestraints) appliedNotes.push("束缚已全部解除");
+            else if (patch.attire.removeRestraint?.length) appliedNotes.push(`解除${patch.attire.removeRestraint.length}项束缚`);
+            if (patch.attire.wear?.length) appliedNotes.push(`穿上「${patch.attire.wear.map((w) => w.name).join("、")}」`);
+            if (patch.attire.addMark?.length) appliedNotes.push(`留痕「${patch.attire.addMark.join("、")}」`);
+          }
+          if (patch.stats) {
+            const nextStats = applyWorldStatsPatch(latestMe.worldStats, patch.stats);
+            nextMe.worldStats = nextStats;
+            meChanged = true;
+            if (patch.stats.corruptionDelta) appliedNotes.push(`堕落 ${patch.stats.corruptionDelta > 0 ? "+" : ""}${patch.stats.corruptionDelta}`);
+            if (patch.stats.sexPartnersDelta) appliedNotes.push(`性爱人数 +${patch.stats.sexPartnersDelta}`);
+            if (patch.stats.exposureDelta) appliedNotes.push(`公开露出 +${patch.stats.exposureDelta}`);
+          }
+          if (meChanged) {
+            nextMe.updatedAt = capsule.at;
+            latestAll[me] = nextMe;
+            changed = true;
+          }
+        }
+        if (!isSelf && latestAll[target]) {
+          const curSheet = latestAll[target];
+          const latestRs = seedRelationState({ existing: curSheet.relationState });
+          const nextRs = {
+            ...latestRs,
+            history: [...(latestRs.history || []), { at: capsule.at, kind: `capsule:${venue}`, text: summary, deltas: {} }].slice(-8),
+            updatedAt: capsule.at,
+          };
+          latestAll[target] = { ...curSheet, relationState: nextRs, updatedAt: capsule.at };
+          changed = true;
+        }
+        if (!changed) return { result: false };
+        return { sheets: latestAll, result: true };
+      }).catch((e: unknown) => {
+        console.warn("[town POST] updateSheets failed:", e instanceof Error ? e.message : e);
+      });
+    }
 
     // 把精简经历胶囊 + 交易 Buff + 契约写进 session extensions；v3.94：本回合获得的物品同步写进 GameState.items
     await stateWriter.updateSession(sessionId, ({ ext: latestExt, items: latestItems, stateId: latestStateId }) => {
       const le = latestExt as Rec;
-      const evKind = venue === "arena" ? "fight" : (venue === "shop" || venue === "blackmarket") ? "trade" : venue === "dungeon" ? (isSelf ? "pose" : "deed") : "talk";
-      const known = visibility === "public" ? [me, target, ...presentNames] : [me, target];
+      const evInput = capsuleToNpcEvent(capsule);
       const nextEvents = appendEvent(le.npcEvents, {
-        line: summary,
-        kind: evKind,
-        who: Array.from(new Set([me, target])).filter(Boolean),
-        knownBy: Array.from(new Set(known)).filter(Boolean),
-        round,
-        weight: "notable",
+        ...evInput,
         turnId: null,
         source: "panel",
         action: "town:chat",
@@ -486,24 +500,6 @@ export async function POST(req: Request) {
       }
       return { patch: extPatch, result: true, ...(stateWrites.length ? { stateWrites } : {}) };
     });
-
-    // 同步一句话记忆进对方真卡的 relationState.history
-    if (!isSelf && sheets[target]) {
-      await stateWriter.updateSheets(sagaId, ({ sheets: latestSheets }) => {
-        const curSheet = (latestSheets as Record<string, Rec>)[target];
-        if (!curSheet) return { result: false };
-        const latestRs = seedRelationState({ existing: curSheet.relationState });
-        const nextRs = {
-          ...latestRs,
-          history: [...(latestRs.history || []), { at: capsule.at, kind: `capsule:${venue}`, text: summary, deltas: {} }].slice(-8),
-          updatedAt: capsule.at,
-        };
-        return {
-          sheets: { ...(latestSheets as Record<string, Rec>), [target]: { ...curSheet, relationState: nextRs, updatedAt: capsule.at } },
-          result: true,
-        };
-      }).catch(() => {});
-    }
 
     return NextResponse.json({
       ok: true,

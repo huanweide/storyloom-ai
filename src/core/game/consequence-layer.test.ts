@@ -330,10 +330,11 @@ describe("v3.82.0 P0 · 存档形状与接线", () => {
     expect(normalizeConsequenceState({ transgression: "bad", beliefs: 1, dungeon: [] })).toEqual(emptyConsequenceState());
   });
 
-  it("主引擎每回合带上世界态度与信息差看板、合并写回 consequences、到点只在会话队列内投递传闻", () => {
+  it("主引擎每回合带上世界态度与信息差看板、不以回合初快照覆盖并发写入的 consequences、到点只在会话队列内投递传闻", () => {
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("ctx.consequenceBoard = buildConsequenceBoard((extParsed as any).consequences");
-    expect(engine).toContain("consequences: normalizeConsequenceState((extForWrite as any).consequences)");
+    expect(engine).toContain('await stateWriter.exclusive("session:" + session.id');
+    expect(engine).not.toContain("consequences: normalizeConsequenceState((extForWrite as any).consequences)");
     expect(engine).toContain("advanced = advanceBeliefs(cons.beliefs, newRound, sheets as Record<string, unknown>");
     expect(engine).toContain("line: beliefText(rec)");
     expect(engine).toContain("patch: { consequences: nextCons, npcEvents }");

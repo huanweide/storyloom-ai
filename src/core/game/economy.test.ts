@@ -116,7 +116,7 @@ describe("v3.49.0 P5 · 经济层（钱包 / 物价 / 钱财回执）", () => {
     for (const fn of ["createShop", "buyIncoming", "setPrice", "putOnShelf", "takeOffShelf", "refundItem", "roundArrivals", "grantDiscount", "chapterIncoming"]) {
       expect(shop).toContain(fn);
     }
-    expect(shop).toContain("mergeExtensions(session.extensions, { economy: nextEcon })");
+    expect(shop).toContain("stateWriter.updateSession(sessionId, () => ({ patch: { economy: nextEcon }, result: null }))");
   });
 });
 

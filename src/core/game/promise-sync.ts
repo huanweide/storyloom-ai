@@ -192,10 +192,20 @@ export function markTaskContractBroken(
   const list = normalizeTradeContracts(tradeContracts);
   const tcId = `tc_task_${clean(taskId, 60)}`;
   const titleKey = `委托「${clean(taskTitle, 60)}」`;
-  const hit = list.find((c) => c.id === tcId || c.terms.includes(titleKey));
+  // 先精确按 ID 匹配；回退按标题匹配时仅限 active 状态且从最新（数组末尾）往旧找，避免误伤同名旧单
+  let hit = list.find((c) => c.id === tcId);
+  if (!hit && titleKey.length > 4) {
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const c = list[i];
+      if (c.status === "active" && c.terms.includes(titleKey)) {
+        hit = c;
+        break;
+      }
+    }
+  }
   if (!hit) return { tradeContracts: list, contractId: null };
   return {
-    tradeContracts: list.map((c) => (c.id === hit.id ? { ...c, status: "broken" as const } : c)),
+    tradeContracts: list.map((c) => (c.id === hit!.id ? { ...c, status: "broken" as const } : c)),
     contractId: hit.id,
   };
 }

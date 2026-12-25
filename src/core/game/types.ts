@@ -306,6 +306,10 @@ economyBoard?: string;
   taskBoard?: string;
   /** v3.82.0：世界态度与在场者信息差（只演氛围，不播数值；未送达的不能提前知道） */
   consequenceBoard?: string;
+  /** v3.102.0：在场核心 NPC 的长期传记与最近个人经历（写了就要读） */
+  npcMemoryBoard?: string;
+  /** 内部复用快照：避免同一回合多次查同一张 GameSaga */
+  _sagaSnap?: Record<string, any>;
   /** 势力与身份（v3.39.0） */
   factionsBoard?: string;
   /** 此刻：时间 / 位置 / 刚被确定性用掉的物品。三件都是逻辑事，不是世界常识 */

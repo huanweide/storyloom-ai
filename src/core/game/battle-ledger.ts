@@ -124,10 +124,13 @@ export function stampBattleExposure(
   return { ...rec, venue, exposure, knownBy };
 }
 
-/** 读旧档时的最小归一：补 venue，缺 exposure 时不编造（UI 按「在场者」展示）。 */
+/** 读旧档时的最小归一：补 venue，knownBy 去重，缺 exposure 时不编造（UI 按「在场者」展示）。 */
 export function normalizeBattleRecord(raw: BattleRecord): BattleRecord {
   const venue = inferBattleVenue(raw);
-  return { ...raw, venue };
+  const knownBy = Array.isArray(raw.knownBy)
+    ? Array.from(new Set(raw.knownBy.map((s) => String(s || "").trim()).filter(Boolean)))
+    : raw.knownBy;
+  return { ...raw, venue, ...(knownBy ? { knownBy } : {}) };
 }
 
 /** 一行摘要（右栏 / 战录台 / 胶囊共用）：双方 + 结局。 */

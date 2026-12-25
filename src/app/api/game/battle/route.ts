@@ -13,11 +13,13 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/client";
 import { looksLikePersonName } from "@/core/game/character-admission";
-import { readBattles, getBattle, saveBattle } from "@/core/game/battle-store";
+import { readBattles, readBattleArchive, getBattle, saveBattle } from "@/core/game/battle-store";
 import type { BattleMove, BattleNewcomer, BattleRecord, BattleRound, BattleSide } from "@/core/game/battle-types";
 import { mergeBattleNarrative } from "@/core/game/battle-narrative";
 import { BATTLE_VENUE_LABEL, battleFactsOf, inferBattleVenue, stampBattleExposure } from "@/core/game/battle-ledger";
 import { saveCapsule } from "@/core/game/capsule-memory";
+import { memoryTiersOf } from "@/core/game/npc-profile-seed";
+import { stateWriter } from "@/core/game/state-write";
 import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { combatConstraint } from "@/core/game/combat";
@@ -214,18 +216,31 @@ function seedOf(text: string): number {
 async function settleBattleFacts(battle: BattleRecord): Promise<void> {
   if (battle.status === "active" || battle.factsSettledAt) return;
   const row = battle.sessionId
-    ? await prisma.gameSession.findUnique({ where: { id: battle.sessionId }, select: { extensions: true } }).catch(() => null)
+    ? await prisma.gameSession.findUnique({
+        where: { id: battle.sessionId },
+        select: { extensions: true, saga: { select: { characterSheets: true, playAsName: true } } },
+      }).catch((e: unknown) => {
+        console.warn("[battle] settleBattleFacts read session failed:", e instanceof Error ? e.message : e);
+        return null;
+      })
     : null;
   const ext: Record<string, any> = row ? (parseExtensions(row.extensions) as Record<string, any>) : {};
   const book = normalizeReputeBook(ext.repute);
   const fames = [...battle.left, ...battle.right].map((n) => Number(reputeOf(book, n).fame) || 0);
   Object.assign(battle, stampBattleExposure(battle, { fames }), { factsSettledAt: Date.now() });
-  await saveBattle(battle.sagaId, battle).catch(() => battle);
+  await saveBattle(battle.sagaId, battle).catch((e: unknown) => {
+    console.warn("[battle] saveBattle failed:", e instanceof Error ? e.message : e);
+    return battle;
+  });
   if (!battle.sessionId || !row) return;
   const venue = inferBattleVenue(battle);
   const facts = battleFactsOf(battle);
   if (!facts.length) return;
   const summary = facts[0].line.slice(0, 80);
+  const sheets = (row.saga?.characterSheets && typeof row.saga.characterSheets === "object"
+    ? row.saga.characterSheets
+    : {}) as Record<string, unknown>;
+  const playAsName = String(row.saga?.playAsName || "").trim();
   saveCapsule({
     sagaId: battle.sagaId,
     sessionId: battle.sessionId,
@@ -238,23 +253,26 @@ async function settleBattleFacts(battle: BattleRecord): Promise<void> {
     summary,
     visibility: battle.exposure === "public" ? "public" : "secret",
     knownBy: facts[0].knownBy,
+  }, { tiers: memoryTiersOf(sheets, playAsName) });
+  await stateWriter.updateSession(battle.sessionId, ({ ext: latestExt }) => {
+    let evs = normalizeNpcEvents(latestExt.npcEvents);
+    for (const f of facts) {
+      evs = appendEvent(evs, {
+        line: f.line,
+        kind: f.kind,
+        who: f.who,
+        knownBy: f.knownBy,
+        round: f.round,
+        weight: f.weight,
+        source: "world",
+        seed: seedOf(battle.id),
+      });
+    }
+    return { patch: { npcEvents: evs }, result: null };
+  }).catch((e: unknown) => {
+    console.warn("[battle] settleBattleFacts updateSession failed:", e instanceof Error ? e.message : e);
+    return null;
   });
-  let evs = normalizeNpcEvents(ext.npcEvents);
-  for (const f of facts) {
-    evs = appendEvent(evs, {
-      line: f.line,
-      kind: f.kind,
-      who: f.who,
-      knownBy: f.knownBy,
-      round: f.round,
-      weight: f.weight,
-      source: "world",
-      seed: seedOf(battle.id),
-    });
-  }
-  await prisma.gameSession
-    .update({ where: { id: battle.sessionId }, data: { extensions: JSON.stringify({ ...ext, npcEvents: evs }) } })
-    .catch(() => null);
 }
 
 /**
@@ -319,8 +337,10 @@ export async function GET(req: Request) {
     if (!one) return NextResponse.json({ error: "战斗不存在" }, { status: 404 });
     return NextResponse.json({ ok: true, battle: one });
   }
+  const includeArchive = url.searchParams.get("includeArchive") === "1";
   const list = await readBattles(sagaId);
-  return NextResponse.json({ ok: true, battles: list.slice().reverse() });
+  const archive = includeArchive ? await readBattleArchive(sagaId) : undefined;
+  return NextResponse.json({ ok: true, battles: list.slice().reverse(), ...(archive ? { archive } : {}) });
 }
 
 export async function POST(req: Request) {

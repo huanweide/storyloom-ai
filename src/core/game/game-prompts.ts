@@ -836,6 +836,7 @@ ${ctx.worldFacts}
         + (ctx.economyBoard ? `\n\n${ctx.economyBoard}` : "")
         + (ctx.taskBoard ? `\n\n${ctx.taskBoard}` : "")
         + (ctx.consequenceBoard ? `\n\n${ctx.consequenceBoard}` : "")
+        + (ctx.npcMemoryBoard ? `\n\n${ctx.npcMemoryBoard}` : "")
     )
     .replace("{memorySection}", buildMemorySummary(ctx))
     .replace("{historySection}", historySection)

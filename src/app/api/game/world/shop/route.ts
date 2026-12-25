@@ -17,7 +17,8 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
+import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy, type EconomyState } from "@/core/game/economy";
 import {
   buyIncoming, chapterIncoming, createShop, grantDiscount, putOnShelf, refundItem, roundArrivals, sellToCustomer, setPrice, takeOffShelf,
@@ -154,7 +155,6 @@ export async function POST(req: Request) {
   }
 
   const nextEcon: EconomyState = { ...econ, shops: Object.keys(shops).length ? shops : undefined };
-  const nextExt = mergeExtensions(session.extensions, { economy: nextEcon });
-  await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+  await stateWriter.updateSession(sessionId, () => ({ patch: { economy: nextEcon }, result: null }));
   return NextResponse.json({ ok: true, msg, wallet: econ.wallet, shops: Object.values(shops), chapter });
 }

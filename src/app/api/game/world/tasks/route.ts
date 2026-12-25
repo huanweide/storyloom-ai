@@ -13,7 +13,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/client";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
+import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy, type EconomyState } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { normalizeMarketState, wageIndex } from "@/core/game/market-ledger";
@@ -147,9 +148,8 @@ export async function GET(req: Request) {
   }
 }
 
-async function saveTasks(sessionId: string, rawExt: unknown, patches: Partial<ExtRec>): Promise<void> {
-  const nextExt = mergeExtensions(rawExt as any, patches as any);
-  await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+async function saveTasks(sessionId: string, _rawExt: unknown, patches: Partial<ExtRec>): Promise<void> {
+  await stateWriter.updateSession(sessionId, () => ({ patch: patches as Record<string, unknown>, result: null }));
 }
 
 export async function POST(req: Request) {
@@ -319,23 +319,26 @@ export async function POST(req: Request) {
       const { tradeContracts: nextCons } = markTaskContractBroken(ext.tradeContracts, t.id, t.title);
       let sheetsForBreach: Record<string, any> | null = null;
       if (sagaId) {
-        const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
-        const sheets = (saga?.characterSheets && typeof saga.characterSheets === "object" ? { ...(saga.characterSheets as Record<string, any>) } : {}) as Record<string, any>;
-        const curMe = sheets[me] || {};
-        const prevStats = curMe.worldStats && typeof curMe.worldStats === "object" ? curMe.worldStats : {};
-        sheets[me] = {
-          ...curMe,
-          worldStats: { ...prevStats, corruption: Math.min(100, (Number(prevStats.corruption) || 0) + 3), lastNote: `弃单「${t.title}」` },
-        };
-        if (sheets[t.giver]?.relationState?.axes) {
-          const ax = sheets[t.giver].relationState.axes;
-          sheets[t.giver] = {
-            ...sheets[t.giver],
-            relationState: { ...sheets[t.giver].relationState, axes: { ...ax, trust: Math.max(0, (ax.trust || 0) - 15), affection: Math.max(0, (ax.affection || 0) - 10) } },
+        const up = await stateWriter.updateSheets(sagaId, ({ sheets }) => {
+          const curMe = sheets[me] || {};
+          const prevStats = curMe.worldStats && typeof curMe.worldStats === "object" ? curMe.worldStats : {};
+          sheets[me] = {
+            ...curMe,
+            worldStats: { ...prevStats, corruption: Math.min(100, (Number(prevStats.corruption) || 0) + 3), lastNote: `弃单「${t.title}」` },
           };
-        }
-        await prisma.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: sheets } }).catch(() => {});
-        sheetsForBreach = sheets;
+          if (sheets[t.giver]?.relationState?.axes) {
+            const ax = sheets[t.giver].relationState.axes;
+            sheets[t.giver] = {
+              ...sheets[t.giver],
+              relationState: { ...sheets[t.giver].relationState, axes: { ...ax, trust: Math.max(0, (ax.trust || 0) - 15), affection: Math.max(0, (ax.affection || 0) - 10) } },
+            };
+          }
+          return { sheets, result: sheets };
+        }).catch((e: unknown) => {
+          console.warn("[tasks abandon] updateSheets failed:", e instanceof Error ? e.message : e);
+          return null;
+        });
+        sheetsForBreach = up?.sheets || null;
       }
       // v3.92.0（P2）：弃单跑路是明确的失信信号 → 契约转 broken 后统一走 recordTradeBreach：
       // 因果账（contract 越界 + 失信约定镜像）落一笔；即时只有雇主知道，不广播全城。

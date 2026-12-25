@@ -213,15 +213,14 @@ describe("ExploreMap · 格子地图", () => {
 });
 
 describe("ExploreMap · 源码接线（v3.32.0）", () => {
-  it("地图独立页改挂太吾式格子地图（不再挂旧的 SagaMapFull）", () => {
+  it("地图独立页统一挂接方案 A 嵌套树地图 SagaMapFull 并直连行动推演", () => {
     const page = read("src/app/gamesaga/[sagaId]/map/page.tsx");
-    expect(page).toContain('import { ExploreMap } from "@/components/game/saga/ExploreMap";');
-    expect(page).toContain("<ExploreMap");
-    expect(page).not.toContain("<SagaMapFull");
-    // v3.40.0：前往不再绕回输入框——地图页直接 POST /api/game/action 推演这一程
+    expect(page).toContain('import { SagaMapFull } from "@/components/game/saga/SagaMapFull";');
+    expect(page).toContain("<SagaMapFull");
+    // 地图页前往直连 SSE 推演并显式带 travelTo
     expect(page).toContain('fetch("/api/game/action"');
     expect(page).toContain('actionType: "custom"');
-    expect(page).toContain("autoHierarchy");
+    expect(page).toContain("travelTo: name");
     expect(page).toContain("goDirectly");
   });
   it("存档扩展层认得 exploreMap；接口走 expand / parseExpansion / applyExpansion，并合并最新 extensions", () => {

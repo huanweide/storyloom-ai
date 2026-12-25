@@ -245,7 +245,7 @@ describe("v3.67.0 · 接线（前后端 + 正文）", () => {
 
   it("任务路由：五个动作齐全，模型只负责说，价码夹取/入账/写 npcEvents 全在规则层", () => {
     const s = read("src/app/api/game/world/tasks/route.ts");
-    for (const k of ['"approach"', '"talk"', '"accept"', '"start"', '"complete"', "buildNegotiationPrompt", "parseNegotiationReply", "stockNegotiationReply", "applyNegotiationTurn", "acceptNegotiation", "startTask", "completeTask", "appendEvent", "applyMoneyChanges", "mergeExtensions"]) expect(s).toContain(k);
+    for (const k of ['"approach"', '"talk"', '"accept"', '"start"', '"complete"', "buildNegotiationPrompt", "parseNegotiationReply", "stockNegotiationReply", "applyNegotiationTurn", "acceptNegotiation", "startTask", "completeTask", "appendEvent", "applyMoneyChanges", "stateWriter.updateSession"]) expect(s).toContain(k);
     // 不把底价/上限写进前端视图
     expect(s).not.toContain("minPay: o.minPay");
     expect(s).not.toContain("请让正文");

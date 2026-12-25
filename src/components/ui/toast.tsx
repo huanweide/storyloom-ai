@@ -198,8 +198,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <>
       {children}
 
-      {/* Toast 容器 */}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[min(92vw,360px)] flex-col gap-2">
+      {/* Toast 容器：悬停在顶栏下方右上角，绝不遮挡坊市底部发送按钮与主界面结束本章按钮 */}
+      <div className="pointer-events-none fixed top-14 right-4 z-[100] flex w-[min(92vw,340px)] flex-col gap-2">
         {toasts.map((t) => {
           const s = TYPE_STYLES[t.type];
           return (

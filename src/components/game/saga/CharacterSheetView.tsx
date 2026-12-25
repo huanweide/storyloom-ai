@@ -76,6 +76,8 @@ export interface SheetLike {
   experiences?: Array<{ chapter: number; round?: number; text: string; at?: string }>;
   /** 城镇 / 商铺 / 黑市 / 竞技场 / 暗牢客观互动记忆胶囊（只读附加） */
   townMemories?: Array<{ id: string; round: number; venue: string; summary: string; at?: string }>;
+  /** 早期被按分级上限归档的胶囊摘要（v3.102.0：归档可见不丢失） */
+  townArchive?: Array<{ fromRound: number; toRound: number; count: number; summary: string; updatedAt: string }>;
   /** 长期记录：声望 / 堕落 / 世人评价 / 本性四刻面 / 双修统计 */
   repute?: {
     fame: number;
@@ -347,36 +349,62 @@ export function CharacterSheetView({
       </div>
 
       {/* ═══ 记忆：策略 + 坊市暗处胶囊 + 章末自述 ═══ */}
-      {tab === "exp" && (
+      {tab === "exp" && (() => {
+        const g = String(sheet.gender || "").trim();
+        const pronoun = /^(女|female|f)$/i.test(g) ? "她" : /^(男|male|m)$/i.test(g) ? "他" : "TA";
+        const isRegular = sheet.memoryPolicy?.tier === "regular";
+        const archiveList = sheet.townArchive || [];
+        return (
         <>
           {sheet.memoryPolicy?.summary && (
-            <Frame title="记忆规则" sub={sheet.memoryPolicy.tier === "core" ? "核心人物" : "路人轻量"}>
+            <Frame title="记忆规则" sub={isRegular ? "路人轻量" : "核心人物"}>
               <p className="font-[var(--zm-kai,serif)] text-[12.5px] leading-relaxed text-[var(--zm-gray,#6f675b)]">
                 {sheet.memoryPolicy.summary}
               </p>
             </Frame>
           )}
           <Frame title="坊市与暗处记忆" sub={(sheet.townMemories || []).length ? `${(sheet.townMemories || []).length} 条` : "暂无"}>
-            {(sheet.townMemories || []).length === 0 ? (
+            {(sheet.townMemories || []).length === 0 && archiveList.length === 0 ? (
               <p className="zm-cs-empty">
                 尚未在集市、商铺、黑市、擂台或暗牢留下互动记录。
               </p>
             ) : (
-              <ol className="zm-exp">
-                {(sheet.townMemories || []).map((m) => (
-                  <li key={m.id} className="zm-exp-item">
-                    <span className="zm-exp-when">第 {m.round} 轮 · {m.venue === "shop" ? "商铺" : m.venue === "blackmarket" ? "黑市" : m.venue === "arena" ? "擂台" : m.venue === "dungeon" ? "暗牢" : "集市"}</span>
-                    <p className="zm-exp-text" style={{ fontSize: 13.5 }}>{m.summary}</p>
-                  </li>
-                ))}
-              </ol>
+              <>
+                {(sheet.townMemories || []).length > 0 && (
+                  <ol className="zm-exp">
+                    {(sheet.townMemories || []).map((m) => (
+                      <li key={m.id} className="zm-exp-item">
+                        <span className="zm-exp-when">第 {m.round} 轮 · {m.venue === "shop" ? "商铺" : m.venue === "blackmarket" ? "黑市" : m.venue === "arena" ? "擂台" : m.venue === "dungeon" ? "暗牢" : "集市"}</span>
+                        <p className="zm-exp-text" style={{ fontSize: 13.5 }}>{m.summary}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {archiveList.length > 0 && (
+                  <details className="mt-2 border-t border-dashed border-[rgba(120,98,66,0.25)] pt-2">
+                    <summary className="cursor-pointer font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#6f675b)]">
+                      早期归档记忆摘要（{archiveList.reduce((sum, a) => sum + (a.count || 1), 0)} 笔 · 跨章保留）
+                    </summary>
+                    <ol className="zm-exp mt-1.5">
+                      {[...archiveList].reverse().map((a, idx) => (
+                        <li key={`${a.fromRound}-${a.toRound}-${idx}`} className="zm-exp-item">
+                          <span className="zm-exp-when">第 {a.fromRound}–{a.toRound} 轮 · 共 {a.count} 笔</span>
+                          <p className="zm-exp-text" style={{ fontSize: 12.5 }}>{a.summary}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
+              </>
             )}
           </Frame>
 
           <Frame title="章末自述经历" sub={(sheet.experiences || []).length ? `${(sheet.experiences || []).length} 条` : undefined}>
             {(sheet.experiences || []).length === 0 ? (
               <p className="zm-cs-empty">
-                他还没有记下什么。经历是每章收束后他自己写的一条——只在真影响到他的时候才写。
+                {isRegular
+                  ? `${pronoun}还是路人，暂不单写章末自述；多章反复出现后会自动升为核心人物。`
+                  : `${pronoun}还没有记下什么。经历是每章收束后${pronoun}自己写的一条——只在真影响到${pronoun}的时候才写。`}
               </p>
             ) : (
               <ol className="zm-exp">
@@ -399,13 +427,14 @@ export function CharacterSheetView({
             sub={
               (sheet.biography || []).length
                 ? `${(sheet.biography || []).length} 段 · 每 ${sheet.memoryPolicy?.compressEveryChapters || 3} 章压 1 段`
-                : "尚未压缩"
+                : isRegular ? "路人不压传记" : "尚未压缩"
             }
           >
             {(sheet.biography || []).length === 0 ? (
               <p className="zm-cs-empty">
-                他还没有长期传记。核心人物的经历每 {sheet.memoryPolicy?.compressEveryChapters || 3} 章（或每个故事季度）压缩成一段，
-                最多滚动保留 {sheet.memoryPolicy?.biographyMaxEntries ?? 20} 段；路人只留最近几条胶囊，不压传记。
+                {isRegular
+                  ? `路人轻量规则：${pronoun}仅保留最近 ${sheet.memoryPolicy?.capsuleKeep || 3} 条坊市与暗处胶囊，不压缩长期传记。`
+                  : `${pronoun}还没有长期传记。核心人物的经历每 ${sheet.memoryPolicy?.compressEveryChapters || 3} 章（或每个故事季度）压缩成一段，最多滚动保留 ${sheet.memoryPolicy?.biographyMaxEntries ?? 20} 段。`}
               </p>
             ) : (
               <ol className="zm-exp">
@@ -423,7 +452,8 @@ export function CharacterSheetView({
             )}
           </Frame>
         </>
-      )}
+        );
+      })()}
 
 
       {/* ═══ 属性 ═══ */}

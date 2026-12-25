@@ -316,8 +316,22 @@ export function hydrateNpcProfile<T extends Record<string, any>>(sheet: T): {
   const next: Record<string, any> = { ...sheet };
   let changed = false;
 
-  // 若无 attire，按性别/身份/境界自主生成
-  if (!next.attire || typeof next.attire !== "object" || !next.attire.worn || Object.keys(next.attire.worn).length === 0) {
+  // 若无明确 attire 记录，才按性别/身份/境界自主生成；
+  // 已有 attire（即使 worn 为空——代表全裸且往往伴随 off/restraints/marks/insertables）绝不覆写。
+  const rawAtt = next.attire;
+  const hasExplicitAttire = Boolean(
+    rawAtt &&
+      typeof rawAtt === "object" &&
+      !Array.isArray(rawAtt) &&
+      (Object.prototype.hasOwnProperty.call(rawAtt, "worn") ||
+        Object.prototype.hasOwnProperty.call(rawAtt, "off") ||
+        (Array.isArray(rawAtt.restraints) && rawAtt.restraints.length > 0) ||
+        (Array.isArray(rawAtt.insertables) && rawAtt.insertables.length > 0) ||
+        (Array.isArray(rawAtt.marks) && rawAtt.marks.length > 0) ||
+        (Array.isArray(rawAtt.wounds) && rawAtt.wounds.length > 0) ||
+        (rawAtt.pose && rawAtt.pose !== "stand")),
+  );
+  if (!hasExplicitAttire) {
     next.attire = generateNpcAttire(sheet);
     changed = true;
   }

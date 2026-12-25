@@ -218,10 +218,10 @@ describe("传记 · 接线（纯源码断言）", () => {
   it("过章后按周期替有来往的人写传记：材料来自他自己的传音/经历/事件，写到 sheet.biography 并清掉已回望的传音", () => {
     expect(engine).toContain('from "./biography"');
     expect(engine).toContain("const bioSettings = normalizeWorldSettings(saga?.worldSettings).biography;");
-    expect(engine).toContain("biographyPeriod({ settings: bioSettings, chapterIndex: chapter.index, day: storyDay, meta: biographyMetaOf(sheet) })");
+    expect(engine).toContain("biographyPeriod({ settings: bioSettings, chapterIndex: chapter.index, day: storyDay, meta: biographyMetaOf(baseSheet) })");
     expect(engine).toContain("buildBiographyPrompt({");
-    expect(engine).toContain("target[npcName] = appendBiographyEntry(sheet, entry, bioSettings.maxEntries, period.nextMeta);");
-    expect(engine).toContain("await prisma.gameSession.update({");
+    expect(engine).toContain("target[item.npcName] = appendBiographyEntry(cur, item.entry, bioSettings.maxEntries, item.nextMeta);");
+    expect(engine).toContain("stateWriter.updateSession");
     expect(engine).toContain("chatMemory: remainMemory");
     // 旧的「每章都把 notable 传音并进前 3 位 NPC 的 memory」已退役
     expect(engine).not.toContain("buildMemorySummaryPrompt(");

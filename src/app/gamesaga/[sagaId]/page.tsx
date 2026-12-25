@@ -28,7 +28,8 @@ import {
   type RollLogEntry,
 } from "@/components/game/saga/DeskPanels";
 import { pendingFromRollResponse, rollResultOf, type RollPending } from "@/core/game/roll-view";
-import type { TurnReceipt } from "@/core/game/turn-receipt";
+import { receiptDigest, type TurnReceipt } from "@/core/game/turn-receipt";
+import { buildRecordFeed, type RecordCapsuleInput, type RecordPromiseInput } from "@/core/game/record-feed";
 import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { AttireStatusBar } from "@/components/game/saga/AttireStatusBar";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
@@ -528,6 +529,10 @@ function SagaDetailInner() {
     shopBuffs: Array<{ id: string; label: string }>;
     lastCapsule?: string;
   }>({ partyMembers: [], partyBuffs: [], shopBuffs: [] });
+  const [karmaRecords, setKarmaRecords] = useState<{ capsules: RecordCapsuleInput[]; promises: RecordPromiseInput[] }>({
+    capsules: [],
+    promises: [],
+  });
   const pendingRollRef = useRef<RollPending | null>(null);
   const [rollLog, setRollLog] = useState<RollLogEntry[]>([]);
   /** 声音关闭提示：一次会话只提一次 */
@@ -917,15 +922,18 @@ function SagaDetailInner() {
       })
       .catch(() => { /* 读不到就保留上一份，下一次动作再读 */ });
     if (sessionId) {
-      fetch(`/api/game/world/town?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal: ac.signal })
+      fetch(`/api/game/world/karma?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal: ac.signal })
         .then((r) => r.json())
-        .then((tj) => {
-          if (!alive || !tj?.ok) return;
+        .then((kj) => {
+          if (!alive || !kj?.ok) return;
+          const caps = Array.isArray(kj.capsules) ? (kj.capsules as RecordCapsuleInput[]) : [];
+          const proms = Array.isArray(kj.promises) ? (kj.promises as RecordPromiseInput[]) : [];
+          setKarmaRecords({ capsules: caps, promises: proms });
           setSelfTownLink({
-            partyMembers: Array.isArray(tj.partyMembers) ? tj.partyMembers : [],
-            partyBuffs: Array.isArray(tj.partyBuffs) ? tj.partyBuffs : [],
-            shopBuffs: Array.isArray(tj.shopBuffs) ? tj.shopBuffs : [],
-            lastCapsule: tj.capsules?.[0]?.summary ? String(tj.capsules[0].summary) : undefined,
+            partyMembers: Array.isArray(kj.partyMembers) ? kj.partyMembers : [],
+            partyBuffs: Array.isArray(kj.partyBuffs) ? kj.partyBuffs : [],
+            shopBuffs: Array.isArray(kj.shopBuffs) ? kj.shopBuffs : [],
+            lastCapsule: (kj.capsules?.[0]?.summary) ? String(kj.capsules[0].summary) : undefined,
           });
         })
         .catch(() => { /* 忽略轻量联动失败 */ });
@@ -4666,7 +4674,18 @@ useEffect(() => {
             tab={deskTab}
             onChange={setDeskTab}
             npcCount={deskPresent.length}
-            logCount={rollLog.length + turns.filter((t) => t.turnReceipt).length}
+            logCount={buildRecordFeed({
+              rollLog,
+              turns: (turns || []).map((t) => ({
+                round: t.round,
+                playerAction: t.playerAction,
+                receiptDigest: t.turnReceipt ? receiptDigest(t.turnReceipt) : "",
+                worldBeat: t.worldBeat,
+              })),
+              capsules: karmaRecords.capsules,
+              promises: karmaRecords.promises,
+              battles: battles || [],
+            }).length}
           />
           {deskTab === "body" && (
             <div id="zd-panel-body" role="tabpanel" aria-labelledby="zd-tab-body" className="zd-bodypanel">

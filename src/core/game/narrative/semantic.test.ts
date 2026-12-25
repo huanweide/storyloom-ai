@@ -770,8 +770,9 @@ describe("接线：物品容器在账本那一拍应用", () => {
   it("剩下的那条有落点（不许 push 进没人读的数组）", () => {
     expect(engine).toContain("semanticLateOverflow.push(...it.overflow)");
     expect(engine).toContain("semanticLateOverflow.push(...fac.overflow)");
-    // 补写的那次 extensions 才是落点
-    expect(engine).toContain("mergeExtensions(extMerged, {");
+    // 补写的那次 extensions 走 stateWriter 并发安全落盘
+    expect(engine).toContain("stateWriter.updateSession(session.id, ({ ext: latestExt }) => ({");
+    expect(engine).toContain("...(latestExt.overflow || [])");
   });
 });
 

@@ -113,7 +113,7 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     }
   });
 
-  it("性别不明：不显示任何身体素材；确认后才出现对应模特，并且可以再改成另一个性别（写回角色卡）", async () => {
+  it("性别不明：不显示任何身体素材；确认后出现对应模特与只读徽章（改动统一去角色卡）", async () => {
     const calls = installFetch();
     const u = renderHub();
     await openCard(u, "青鸾");
@@ -123,15 +123,11 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
 
     fireEvent.click(u.getByRole("button", { name: "确认是女角色" }));
     await waitFor(() => expect(u.getByRole("img").getAttribute("aria-label")).toContain("女性人体模特"));
-    let patch = calls.filter((c) => c.init?.method === "PATCH").pop();
+    const patch = calls.filter((c) => c.init?.method === "PATCH").pop();
     expect(patch?.url).toContain("/api/game/saga/sg1/characters");
     expect(JSON.parse(String(patch?.init?.body))).toEqual({ name: "青鸾", patch: { gender: "女" } });
-
-    // 改判为男 → 换成男性素材
-    fireEvent.click(u.getByRole("button", { name: "男" }));
-    await waitFor(() => expect(u.getByRole("img").getAttribute("aria-label")).toContain("男性人体模特"));
-    patch = calls.filter((c) => c.init?.method === "PATCH").pop();
-    expect(JSON.parse(String(patch?.init?.body))).toEqual({ name: "青鸾", patch: { gender: "男" } });
+    expect(u.container.querySelector(".ih-gender-badge")?.textContent).toBe("女");
+    expect(u.container.querySelector(".ih-gender-badge")?.getAttribute("title")).toContain("编辑档案");
   });
 
   it("互动页顶部是「我自己」+ 此刻位置；返回能回角色卡列表", async () => {
@@ -319,10 +315,10 @@ describe("互动抽屉：接线（v3.31.0）", () => {
 
   it("v3.31.1 复盘：互动抽屉与其它大抽屉互斥（别的抽屉后开，互动自动收起；点互动会把别的都关了）", () => {
     expect(page).toContain(
-      "if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen || tasksOpen) setShowSocial(false);"
+      "if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen || tasksOpen || dungeonOpen) setShowSocial(false);"
     );
     expect(page).toContain(
-      "setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true);"
+      "setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false);"
     );
   });
 

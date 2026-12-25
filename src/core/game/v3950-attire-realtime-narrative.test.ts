@@ -55,11 +55,12 @@ describe("v3.95.0 · 此刻状态实时跟随正文（解除束缚的叙述对�
   it("接线：推演与开篇两条路都会剥 <world_patch>、用叙述兜底写回主角人物卡；无变化不写库", () => {
     const eng = read("src/core/game/game-engine.ts");
     expect(eng).toContain("hasRestraintReleaseCue(parsed.narrative)");
-    expect(eng).toContain("inferNarrativeAttirePatch(parsed.narrative, nextMe.attire ?? meS.attire, meForPatch)");
-    expect(eng).toContain("inferNarrativeAttirePatch(parsed.narrative, nextMe.attire ?? meS.attire, openingMe)");
+    expect(eng).toContain("inferNarrativeAttirePatch(narrative, nextMe.attire ?? base.attire, actorName)");
+    expect(eng).toContain("applyWorldPatchToSheet(latestSheets[meForPatch], mainWorldPatch, parsed.narrative, meForPatch)");
+    expect(eng).toContain("applyWorldPatchToSheet(latestSheets[openingMe], openingWorldPatch, parsed.narrative, openingMe)");
     expect(eng).toContain("extractWorldPatch(fullResponse)");
     expect(eng).toContain("openingWorldPatch");
-    expect(eng).toContain("if (!changed) return { result: false };");
+    expect(eng).toContain("if (!res.changed) return { result: false };");
     // 兜底只补 removeRestraint，绝不通过叙述兜底加束缚/写痕迹
     const ws = read("src/core/game/world-status.ts");
     const fn = ws.slice(ws.indexOf("export function inferNarrativeAttirePatch"), ws.indexOf("const VALID_SLOTS"));

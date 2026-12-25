@@ -348,12 +348,14 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(attire).toContain("collection,");
     const shot = readSrc("app/api/game/world/attire/shot/route.ts");
     expect(shot).toContain("generateImageWithReference(");
-    expect(shot).toContain("avatarFileHash(name)");
+    expect(shot).toContain("loadCharacterAvatarRef(");
     expect(shot).toContain("composeOutfitEditPrompt(");
     expect(shot).toContain("composeOutwardLook(");
     expect(shot).toContain("outfitShotKey(");
     expect(shot).toContain("data\", \"outfits\"");
     expect(shot).toContain("cached: true");
+    const avatarRef = readSrc("core/game/avatar-ref.ts");
+    expect(avatarRef).toContain("avatarFileHash(candidate)");
   });
 
   it("图像客户端有参考图编辑函数（images/generations + image + image_size）", () => {
@@ -441,8 +443,12 @@ describe("v3.48.0 · 盲测揪出的三处硬伤（回归）", () => {
   });
 
   it("画像参考图必须是完整 MIME（image/png）——写成 png 服务方会当文件路径去读（400 LoadImage）", () => {
+    const avatarRef = readSrc("core/game/avatar-ref.ts");
+    expect(avatarRef).toContain('png: "image/png"');
+    expect(avatarRef).toContain('jpeg: "image/jpeg"');
+    expect(avatarRef).toContain('webp: "image/webp"');
     const shot = readSrc("app/api/game/world/attire/shot/route.ts");
-    expect(shot).toContain('mime: ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"');
+    expect(shot).toContain("avRef.mime");
     const client = readSrc("core/llm/image-client.ts");
     expect(client).toContain('rawMime.startsWith("image/")');
     expect(client).toContain("`data:${mime};base64,");

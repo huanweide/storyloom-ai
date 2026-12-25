@@ -282,7 +282,7 @@ export async function POST(req: Request) {
             const label = "被强行囚禁，失去自由";
             const rec = recordTransgression(normalizeTransgressionState(cons.transgression), { kind: "captivity", severity: 2, actor: c.me, target, label, at: now, round, affiliations: snap.affiliations, id: `imprison:${target}:r${round}:${cons.transgression.incidents.length}` });
             const seeded = seedBeliefs(normalizeBeliefState(cons.beliefs), { eventId: rec.incident.id, actor: c.me, target, kind: "captivity", severity: 2, label, round }, { sheets: snap.sheets, witnesses: [], relayOrigins: [] });
-            patch = { npcEvents: nextEvents, consequences: { transgression: rec.next, beliefs: seeded.next, dungeon: registerImprisonment(normalizeDungeonState(cons.dungeon), target, round, now) } };
+            patch = { npcEvents: nextEvents, consequences: { ...cons, transgression: rec.next, beliefs: seeded.next, dungeon: registerImprisonment(normalizeDungeonState(cons.dungeon), target, round, now) } };
           }
           return { patch, result: null };
         });

@@ -36,7 +36,7 @@ function whoKnows(b: BattleRecord): string {
   const exposure = b.exposure || (inferBattleVenue(b) === "dungeon" ? "secret" : "witnessed");
   const label = BATTLE_EXPOSURE_LABEL[exposure];
   if (exposure === "public") return `知晓 · ${label}`;
-  const names = (b.knownBy || []).filter(Boolean);
+  const names = Array.from(new Set((b.knownBy || []).map((s) => String(s || "").trim()).filter(Boolean)));
   if (!names.length) return `知晓 · ${label}`;
   const short = names.length > 4 ? `${names.slice(0, 4).join("、")} 等 ${names.length} 人` : names.join("、");
   return `知晓 · ${label}：${short}`;
