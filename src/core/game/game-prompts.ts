@@ -836,6 +836,7 @@ ${ctx.worldFacts}
         + (ctx.economyBoard ? `\n\n${ctx.economyBoard}` : "")
         + (ctx.taskBoard ? `\n\n${ctx.taskBoard}` : "")
         + (ctx.townLifeBoard ? `\n\n${ctx.townLifeBoard}` : "")
+        + (ctx.courtyardBoard ? `\n\n${ctx.courtyardBoard}` : "")
         + (ctx.consequenceBoard ? `\n\n${ctx.consequenceBoard}` : "")
         + (ctx.npcMemoryBoard ? `\n\n${ctx.npcMemoryBoard}` : "")
     )

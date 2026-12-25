@@ -103,6 +103,7 @@ import { playerRelationships } from "./bond-stage";
 import { buildEconomyBoard, normalizeEconomy, settleMoneyReceipt } from "./economy";
 import { buildTaskBoard, normalizeTaskState } from "./task-core";
 import { buildTownLifeBoard, normalizeTownLifeState, settleTownLife } from "./town-life";
+import { buildCourtyardBoard, normalizeCourtyardState } from "./courtyard";
 import { buildConsequenceBoard, normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
 import { recordTransgression } from "./transgression";
 import { advanceBeliefs, beliefText, type BeliefRecord } from "./belief-propagation";
@@ -2009,9 +2010,15 @@ worldStateInjected?: boolean;
           }
           // v3.96.0：主角个人调教规矩 + 此刻状态（最高优先级）——钉在用户消息最末尾，不再只埋在长 system 的角色列表里
           if (selfSheet) {
-            const personalBlock = buildPersonalRulesBlock(who, selfSheet);
-            if (personalBlock) ctx.personalRulesBlock = personalBlock;
+          const personalBlock = buildPersonalRulesBlock(who, selfSheet);
+          if (personalBlock) ctx.personalRulesBlock = personalBlock;
           }
+          // v3.109.0：庭院近况——主推演要认得这处小院、同住的人与主角此刻的气力（未接房契时为空串，不污染提示词）。
+          ctx.courtyardBoard = buildCourtyardBoard(
+            normalizeCourtyardState((extParsed as Record<string, any>).courtyard, attireSheets as Record<string, any>),
+            attireSheets as Record<string, any>,
+            who,
+          );
           // v3.91：城镇公开处 vs 隐秘地下处常识与现任掌柜（正文与城镇同一份事实）
           const townLore = buildTownLoreBoard((extParsed as Record<string, any>).shopRegistry, attireSheets, who);
           if (townLore) {

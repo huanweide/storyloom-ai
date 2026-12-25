@@ -310,6 +310,8 @@ economyBoard?: string;
   taskBoard?: string;
   /** v3.106.0：百业志（铺面打工、铺子/斗兽场线索与赛程——正文必须认得，空板不出字） */
   townLifeBoard?: string;
+  /** v3.109.0：庭院近况（竹影小院、同住的人、主角此刻气血/心境/体力、院里待办支线——未接房契时为空） */
+  courtyardBoard?: string;
   /** v3.82.0：世界态度与在场者信息差（只演氛围，不播数值；未送达的不能提前知道） */
   consequenceBoard?: string;
   /** v3.102.0：在场核心 NPC 的长期传记与最近个人经历（写了就要读） */

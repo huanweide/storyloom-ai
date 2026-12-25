@@ -533,19 +533,20 @@ export function moveResidentOut(state: CourtyardState, name: string, round: numb
 export function restInCourtyard(
   state: CourtyardState,
   opts: { round: number; hp?: number | null; spirit?: number | null },
-): { state: CourtyardState; error?: string; hpGain: number; spiritGain: number; text: string } {
-  if (state.stage !== "settled") return { state, error: "还没有接过房契", hpGain: 0, spiritGain: 0, text: "" };
-  if (state.lastRestRound === opts.round) return { state, error: "这一轮已经在院里歇过了", hpGain: 0, spiritGain: 0, text: "" };
-  const hasCompany = state.rooms.some((r) => r.residents.length > 0);
-  const hpGain = hasCompany ? 30 : 22;
-  const spiritGain = hasCompany ? 24 : 16;
+): { state: CourtyardState; error?: string; hpGain: number; spiritGain: number; staminaGain: number; text: string } {
+  if (state.stage !== "settled") return { state, error: "还没有接过房契", hpGain: 0, spiritGain: 0, staminaGain: 0, text: "" };
+  if (state.lastRestRound === opts.round) return { state, error: "这一轮已经在院里歇过了", hpGain: 0, spiritGain: 0, staminaGain: 0, text: "" };
+  const plan = courtyardRestPlan(state);
+  const hpGain = plan.hp;
+  const spiritGain = plan.spirit;
   const now = Date.now();
-  const text = hasCompany
+  const text = plan.hasCompany
     ? "你在院里烧了壶水，和同住的人说了几句闲话，又回屋睡了个整觉。醒来时肩背松快了不少。"
     : "你关了院门，在西厢静室里坐了半晌，又回正屋睡了个整觉。醒来时肩背松快了不少。";
   return {
     hpGain,
     spiritGain,
+    staminaGain: plan.stamina,
     text,
     state: {
       ...state,
@@ -555,6 +556,261 @@ export function restInCourtyard(
       updatedAt: now,
     },
   };
+}
+
+/* ─────────────────────────────────────────────────────────────
+ * 庭勇气力联动（v3.109.0）
+ *
+ * 角色卡上有两套气力，以前各走各的：
+ *   · 外界（主推演「身体」行 / 角色卡 / 双修 / 背景折算）读 status.hp（气血）、status.spirit（灵力/心境）；
+ *   · 调教地牢读 trainingState.health（生命/气血）、stamina（体力）、mood（心境）、fainted（昏倒）。
+ * 庭院歇一轮必须两边一起动，同住的人也跟着缓过来——外面（主推演与地牢面板）立刻看得见。
+ * 全部是纯函数：不改入参，返回新 sheets 与「封顶后的真实增量」。
+ * ───────────────────────────────────────────────────────────── */
+
+function vitalsNum(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null;
+}
+
+function vitalsRec(v: unknown): Record<string, any> | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : null;
+}
+
+export interface SheetVitals {
+  /** 对外气血：角色卡 status.hp 优先，缺省回退到地牢生命 trainingState.health。 */
+  hp: number | null;
+  /** 对外灵力/心境：status.spirit 优先，缺省回退 trainingState.mood。 */
+  spirit: number | null;
+  /** trainingState.health / stamina / mood 原值。 */
+  health: number | null;
+  stamina: number | null;
+  moodNum: number | null;
+  /** status.mood 文案（如「松快」）。 */
+  mood: string;
+  fainted: boolean;
+}
+
+export function readSheetVitals(sheet: unknown): SheetVitals {
+  const s = vitalsRec(sheet);
+  const st = vitalsRec(s?.status);
+  const ts = vitalsRec(s?.trainingState);
+  const health = vitalsNum(ts?.health);
+  const stamina = vitalsNum(ts?.stamina);
+  const moodNum = vitalsNum(ts?.mood);
+  return {
+    hp: vitalsNum(st?.hp) ?? health,
+    spirit: vitalsNum(st?.spirit) ?? moodNum,
+    health,
+    stamina,
+    moodNum,
+    mood: typeof st?.mood === "string" ? st.mood : "",
+    fainted: Boolean(ts?.fainted),
+  };
+}
+
+export interface CourtyardRestPlan {
+  hasCompany: boolean;
+  hp: number;
+  spirit: number;
+  stamina: number;
+}
+
+/** 主角歇一轮的计划增益：有人同住时气血/心境回得更多；体力一并回。 */
+export function courtyardRestPlan(state: CourtyardState, overrides?: { hp?: number; spirit?: number }): CourtyardRestPlan {
+  const hasCompany = state.rooms.some((r) => r.residents.length > 0);
+  return {
+    hasCompany,
+    hp: overrides?.hp ?? (hasCompany ? 30 : 22),
+    spirit: overrides?.spirit ?? (hasCompany ? 24 : 16),
+    stamina: hasCompany ? 36 : 28,
+  };
+}
+
+/** 同住者按房间得不同的照拂：正屋回气更多、西厢心境更稳、东厢居中。 */
+export function courtyardResidentRestPlan(roomId: string): { hp: number; spirit: number; stamina: number } {
+  if (roomId === "main") return { hp: 26, spirit: 14, stamina: 30 };
+  if (roomId === "west") return { hp: 16, spirit: 22, stamina: 22 };
+  return { hp: 18, spirit: 14, stamina: 24 };
+}
+
+export interface CourtyardRestReport {
+  name: string;
+  roomId?: string;
+  roomName?: string;
+  skipped?: boolean;
+  /** 实际加上去的值（封顶 100 之后的真实增量，不虚报）。 */
+  hpGain: number;
+  spiritGain: number;
+  staminaGain: number;
+  faintedCleared: boolean;
+  hpBefore: number | null;
+  hpAfter: number | null;
+  spiritBefore: number | null;
+  spiritAfter: number | null;
+  staminaBefore: number | null;
+  staminaAfter: number | null;
+}
+
+const EMPTY_REST_REPORT: Omit<CourtyardRestReport, "name"> = {
+  hpGain: 0, spiritGain: 0, staminaGain: 0, faintedCleared: false,
+  hpBefore: null, hpAfter: null, spiritBefore: null, spiritAfter: null, staminaBefore: null, staminaAfter: null,
+};
+
+/**
+ * 把一次歇息落到一张角色卡上：status.hp / status.spirit / status.mood 与
+ * trainingState.health / stamina / mood / fainted 同步恢复，返回新卡与真实增量。
+ */
+export function restoreSheetByCourtyard(
+  sheet: unknown,
+  plan: { hp: number; spirit: number; stamina: number },
+  round: number,
+): { sheet: Record<string, any> | null; report: CourtyardRestReport } {
+  const src = vitalsRec(sheet);
+  if (!src) return { sheet: null, report: { ...EMPTY_REST_REPORT, name: "" } };
+  const prevSt = vitalsRec(src.status) ?? {};
+  const prevTs = vitalsRec(src.trainingState) ?? {};
+  const before = readSheetVitals(src);
+
+  // 缺省基线：没有对外气血就按角色卡满值 100；没有对外心境就按地牢默认心境 50；没有训练状态就按地牢默认（health 100 / stamina 80 / mood 50）。
+  const hpBefore = before.hp ?? 100;
+  const spiritBefore = before.spirit ?? before.moodNum ?? 50;
+  const healthBefore = before.health ?? 100;
+  const staminaBefore = before.stamina ?? 80;
+  const moodBefore = before.moodNum ?? 50;
+  const wasFainted = Boolean(prevTs.fainted);
+
+  const hpAfter = Math.min(100, hpBefore + plan.hp);
+  const spiritAfter = Math.min(100, spiritBefore + plan.spirit);
+  const healthAfter = Math.min(100, healthBefore + plan.hp);
+  const staminaRaw = Math.min(100, staminaBefore + plan.stamina);
+  const moodAfter = Math.min(100, moodBefore + plan.spirit);
+  // 昏倒的人睡了一整夜：体力至少回到能起身的 26，并自然醒转（与地牢「休息」同一口径）。
+  const staminaAfter = wasFainted ? Math.max(staminaRaw, 26) : staminaRaw;
+  const faintedAfter = wasFainted && staminaAfter >= 26 ? false : Boolean(prevTs.fainted);
+
+  const nextSheet: Record<string, any> = {
+    ...src,
+    status: {
+      ...prevSt,
+      hp: hpAfter,
+      spirit: spiritAfter,
+      mood: "松快",
+      restedAtRound: round,
+    },
+    trainingState: {
+      ...prevTs,
+      health: healthAfter,
+      stamina: staminaAfter,
+      mood: moodAfter,
+      fainted: faintedAfter,
+    },
+  };
+  return {
+    sheet: nextSheet,
+    report: {
+      name: "",
+      hpGain: hpAfter - hpBefore,
+      spiritGain: spiritAfter - spiritBefore,
+      staminaGain: staminaAfter - staminaBefore,
+      faintedCleared: wasFainted && !faintedAfter,
+      hpBefore, hpAfter,
+      spiritBefore, spiritAfter,
+      staminaBefore, staminaAfter,
+    },
+  };
+}
+
+/** 预览：现在歇一轮，画面上的气血 / 心境 / 体力各能涨多少（同样按封顶后的真实值）。 */
+export function previewCourtyardRest(sheet: unknown, state: CourtyardState): { hp: number; spirit: number; stamina: number } {
+  const plan = courtyardRestPlan(state);
+  const r = restoreSheetByCourtyard(sheet, plan, 0).report;
+  return { hp: r.hpGain, spirit: r.spiritGain, stamina: r.staminaGain };
+}
+
+export interface CourtyardRestApplyResult {
+  sheets: Record<string, any>;
+  me: CourtyardRestReport;
+  residents: CourtyardRestReport[];
+}
+
+/**
+ * 把主角与同住者的恢复一次性写进 sheets（纯函数，返回新对象）。
+ * 在押、已死或没有角色卡的人跳过；住客按房间得不同照拂，同住者仍是地牢在押的人，
+ * 只是这一轮的歇息在地牢面板、角色卡与主推演里同时生效。
+ */
+export function applyCourtyardRestToSheets(
+  sheets: Record<string, any>,
+  state: CourtyardState,
+  opts: { me: string; round: number; hpGain?: number; spiritGain?: number },
+): CourtyardRestApplyResult {
+  const out: Record<string, any> = { ...(sheets || {}) };
+  const plan = courtyardRestPlan(state, { hp: opts.hpGain, spirit: opts.spiritGain });
+  const meName = String(opts.me || "");
+  const meRest = restoreSheetByCourtyard(out[meName], plan, opts.round);
+  let me: CourtyardRestReport;
+  if (meRest.sheet) {
+    out[meName] = meRest.sheet;
+    me = { ...meRest.report, name: meName };
+  } else {
+    me = { ...EMPTY_REST_REPORT, name: meName, skipped: true };
+  }
+  const residents: CourtyardRestReport[] = [];
+  for (const room of state.rooms) {
+    for (const name of room.residents) {
+      if (!name || name === meName) continue;
+      const target = vitalsRec(out[name]);
+      if (!target || target?.relationState?.dead || target?.dead) {
+        residents.push({ ...EMPTY_REST_REPORT, name, roomId: room.id, roomName: room.name, skipped: true });
+        continue;
+      }
+      const gain = restoreSheetByCourtyard(target, courtyardResidentRestPlan(room.id), opts.round);
+      if (!gain.sheet) {
+        residents.push({ ...EMPTY_REST_REPORT, name, roomId: room.id, roomName: room.name, skipped: true });
+        continue;
+      }
+      out[name] = gain.sheet;
+      residents.push({ ...gain.report, name, roomId: room.id, roomName: room.name });
+    }
+  }
+  return { sheets: out, me, residents };
+}
+
+/** 主推演用的庭院近况板：没接过房契就什么都不说（返回空串），绝不污染提示词。 */
+export function buildCourtyardBoard(state: CourtyardState, sheets: Record<string, any>, me?: string): string {
+  if (!state || state.stage !== "settled") return "";
+  const lines: string[] = [];
+  lines.push(`## 庭院近况（${state.propertyName || "竹影小院"} · 地牢之上的掩身小院——正文里要有这处地方）`);
+  if (state.agentName) lines.push(`- 受托主事：${state.agentName}${state.agentRole ? `（${state.agentRole}）` : ""}`);
+  const housed: string[] = [];
+  for (const r of state.rooms) {
+    for (const n of r.residents) housed.push(`${n}住${r.name}`);
+  }
+  if (housed.length) {
+    lines.push(`- 与主角同住：${housed.join("；")}。他们白天在院里活动、夜里睡在各自房间，仍在地牢看管名下（地牢规矩照旧）；写到家宅起居时他们可以自然在场。`);
+  } else {
+    lines.push("- 院里还空着，没有同住的人。");
+  }
+  if (me) {
+    const v = readSheetVitals(sheets?.[me]);
+    const bits: string[] = [];
+    if (v.hp != null) bits.push(`气血 ${v.hp}/100`);
+    if (v.spirit != null) bits.push(`心境/灵力 ${v.spirit}/100`);
+    if (v.stamina != null) bits.push(`体力 ${v.stamina}/100`);
+    if (v.fainted) bits.push("此刻昏睡着");
+    if (bits.length) lines.push(`- 主角${me}此刻：${bits.join("，")}（与角色卡、地牢同一份数值）。`);
+  }
+  if (state.restCount > 0) {
+    lines.push(`- 已在院里歇过 ${state.restCount} 轮${state.lastRestRound ? `，最近一次是第 ${state.lastRestRound} 轮` : ""}。`);
+  }
+  const active = state.quests.filter((q) => q.status === "active").slice(0, 3);
+  if (active.length) {
+    const qLines = active.map((q) => {
+      const step = q.stages[Math.min(q.stage, Math.max(0, q.stages.length - 1))] || q.summary;
+      return `「${q.title}」（${q.stage}/${Math.max(1, q.stages.length)}）：${step}`;
+    });
+    lines.push(`- 院子里的待办支线：${qLines.join("；")}。`);
+  }
+  return lines.join("\n");
 }
 
 export function questViewOf(q: CourtyardQuest) {

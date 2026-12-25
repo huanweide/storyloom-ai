@@ -22,15 +22,19 @@ import {
   acceptHandover,
   activeQuests,
   appendCustomQuest,
+  applyCourtyardRestToSheets,
   advanceQuest,
   generateQuest,
   handoverOpening,
   moveResidentIn,
   moveResidentOut,
   normalizeCourtyardState,
+  previewCourtyardRest,
   questViewOf,
+  readSheetVitals,
   restInCourtyard,
   type CourtyardState,
+  type CourtyardRestReport,
 } from "@/core/game/courtyard";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +63,28 @@ function residentNames(state: CourtyardState): string[] {
 function buildView(state: CourtyardState, sheets: Record<string, Rec>, sagaId: string, me: string, round: number, wallet: Rec, econCurrency: string) {
   const meSheet = sheets[me] || {};
   const prisoners = prisonersOf(sheets, sagaId).filter((p) => !residentNames(state).includes(p.name));
+  const meVitals = readSheetVitals(meSheet);
+  const canRest = state.stage === "settled" && state.lastRestRound !== round;
+  // 与角色卡、地牢同一份数值：气血 = status.hp ?? trainingState.health；心境 = status.spirit ?? trainingState.mood
+  const residentDetails = state.rooms.flatMap((room) =>
+    room.residents.map((name) => {
+      const sh = sheets[name];
+      const v = readSheetVitals(sh);
+      return {
+        name,
+        roomId: room.id,
+        roomName: room.name,
+        avatarUrl: avatarOf(sagaId, name),
+        title: String(sh?.title || sh?.role || "同住"),
+        hp: v.hp,
+        spirit: v.spirit,
+        health: v.health,
+        stamina: v.stamina,
+        fainted: v.fainted,
+        dead: Boolean(sh?.relationState?.dead || sh?.dead),
+      };
+    }),
+  );
   return {
     state: {
       ...state,
@@ -76,11 +102,17 @@ function buildView(state: CourtyardState, sheets: Record<string, Rec>, sagaId: s
     wallet,
     currency: econCurrency,
     meStatus: {
-      hp: typeof meSheet.status?.hp === "number" ? meSheet.status.hp : null,
-      spirit: typeof meSheet.status?.spirit === "number" ? meSheet.status.spirit : null,
-      mood: typeof meSheet.status?.mood === "string" ? meSheet.status.mood : "",
+      hp: meVitals.hp,
+      spirit: meVitals.spirit,
+      mood: meVitals.mood || (meVitals.fainted ? "昏睡着" : ""),
+      health: meVitals.health,
+      stamina: meVitals.stamina,
+      fainted: meVitals.fainted,
     },
-    canRest: state.stage === "settled" && state.lastRestRound !== round,
+    // 歇一轮的预览：按封顶后的真实增量给前端（满的那一条就是 +0）
+    restPreview: canRest ? previewCourtyardRest(meSheet, state) : { hp: 0, spirit: 0, stamina: 0 },
+    residentDetails,
+    canRest,
     activeCount: activeQuests(state).length,
   };
 }
@@ -133,12 +165,12 @@ export async function POST(req: Request) {
       const useRound = Math.max(1, sessionRound || round || 1);
       const state = normalizeCourtyardState(ext.courtyard, sheets);
       const fail = (error: string) => ({ result: { ok: false, error } });
-      const finish = (next: CourtyardState, extra: Rec = {}, patchExtra: Rec = {}) => ({
+      const finish = (next: CourtyardState, extra: Rec = {}, patchExtra: Rec = {}, viewSheets: Record<string, Rec> = sheets) => ({
         patch: { courtyard: next, ...patchExtra },
         result: {
           ok: true,
           ...extra,
-          ...buildView(next, sheets, sagaId, me, useRound, (patchExtra.economy as Rec)?.wallet || econ.wallet, econ.wallet.currency || "灵石"),
+          ...buildView(next, viewSheets, sagaId, me, useRound, (patchExtra.economy as Rec)?.wallet || econ.wallet, econ.wallet.currency || "灵石"),
         },
       });
 
@@ -207,44 +239,47 @@ export async function POST(req: Request) {
       }
 
       if (op === "rest") {
-        const meSheet = sheets[me] || {};
-        const curHp = typeof meSheet.status?.hp === "number" ? meSheet.status.hp : null;
-        const curSpirit = typeof meSheet.status?.spirit === "number" ? meSheet.status.spirit : null;
-        const res = restInCourtyard(normalizeCourtyardState(ext.courtyard, sheets), { round: useRound, hp: curHp, spirit: curSpirit });
+        const res = restInCourtyard(state, { round: useRound });
         if (res.error) return fail(res.error);
-        const newHp = curHp != null ? Math.min(100, curHp + res.hpGain) : null;
-        const newSpirit = curSpirit != null ? Math.min(100, curSpirit + res.spiritGain) : null;
-        await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
-          const ls = latest as Record<string, Rec>;
-          const cur = ls[me] || {};
-          const st = (cur.status && typeof cur.status === "object" ? cur.status : {}) as Rec;
-          return {
-            sheets: {
-              ...ls,
-              [me]: {
-                ...cur,
-                status: {
-                  ...st,
-                  ...(newHp != null ? { hp: newHp } : {}),
-                  ...(newSpirit != null ? { spirit: newSpirit } : {}),
-                  mood: "松快",
-                  restedAtRound: useRound,
-                },
-                updatedAt: new Date().toISOString(),
-              },
-            },
-            result: true,
-          };
-        }).catch(() => {});
+        // v3.109.0：气血/心境/体力真正落到角色卡——主角与同住者一起恢复，外界（主推演、角色卡、地牢）立刻看得见。
+        // 先在同一把 saga 锁里读最新 sheets 再写回；写入失败就不推进庭院计数，避免「提示回血了、其实没写」。
+        let written: { sheets: Record<string, any>; result: { me: CourtyardRestReport; residents: CourtyardRestReport[] } };
+        try {
+          written = await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
+            const done = applyCourtyardRestToSheets(latest as Record<string, Rec>, state, { me, round: useRound });
+            return { sheets: done.sheets, result: { me: done.me, residents: done.residents } };
+          });
+        } catch {
+          return fail("这次歇息没写进角色卡，稍后再试一次。");
+        }
+        const applied = written.result;
+        const updatedSheets = written.sheets as Record<string, Rec>;
+        const meReport = applied.me;
+        const recoveredNames = applied.residents.filter((r) => !r.skipped).map((r) => r.name);
+        const meRecovered = meReport.hpGain > 0 || meReport.spiritGain > 0 || meReport.staminaGain > 0;
+        const woke = meReport.faintedCleared ? "（原本昏沉着，这一觉自然醒转了）" : "";
         const nextEvents = appendEvent(ext.npcEvents, {
-          line: `${me}在庭院歇了一轮，气血与心境都缓过来些。`,
+          line: `${me}在庭院歇了一轮，${meRecovered ? `气血 +${meReport.hpGain}、心境 +${meReport.spiritGain}、体力 +${meReport.staminaGain}` : "气力本已饱满，只松了松筋骨"}${woke}。${recoveredNames.length ? `同住的${recoveredNames.join("、")}也一起缓过来些。` : ""}`,
           kind: "panel",
-          who: [me],
-          knownBy: [me],
+          who: [me, ...recoveredNames],
+          knownBy: [me, ...recoveredNames],
           round: useRound,
           weight: "minor",
         });
-        return finish(res.state, { message: res.text, hpGain: res.hpGain, spiritGain: res.spiritGain }, { npcEvents: nextEvents });
+        return finish(
+          res.state,
+          {
+            message: res.text,
+            hpGain: meReport.hpGain,
+            spiritGain: meReport.spiritGain,
+            staminaGain: meReport.staminaGain,
+            faintedCleared: meReport.faintedCleared,
+            restReport: meReport,
+            residentReports: applied.residents,
+          },
+          { npcEvents: nextEvents },
+          updatedSheets,
+        );
       }
 
       if (op === "quest_advance") {
