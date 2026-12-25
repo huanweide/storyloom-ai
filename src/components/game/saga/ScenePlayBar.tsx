@@ -259,11 +259,22 @@ export function ScenePlayBar({
     };
   }, [loadRecent]);
 
+  // v3.107：聊天 / 推演记录自动贴底——所有内嵌 ScenePlayBar 的面板共用这一处（商店、城镇、地牢、衣柜、互动、竞技场、洞府）。
+  // 「看正文」展开、全屏大画布、开始推演时才新挂载记录区：旧 deps 只有 streamed/turns.length/theaterOpen，
+  // 新挂载的容器 scrollTop 停在 0，就停在最早一条。把 expanded、busy、turns 一并纳入，并在下一帧再贴一次底。
   useEffect(() => {
-    for (const el of [scrollRef.current, theaterScrollRef.current]) {
-      if (el) el.scrollTop = el.scrollHeight;
-    }
-  }, [streamed, turns.length, theaterOpen]);
+    const stickBottom = () => {
+      for (const el of [scrollRef.current, theaterScrollRef.current]) {
+        if (el) el.scrollTop = el.scrollHeight;
+      }
+    };
+    stickBottom();
+    if (typeof requestAnimationFrame !== "function") return;
+    const raf = requestAnimationFrame(stickBottom);
+    return () => {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    };
+  }, [streamed, turns, expanded, busy, theaterOpen]);
 
   const runTurn = async (rawText: string, selectedOption?: number) => {
     const clean = rawText.trim();

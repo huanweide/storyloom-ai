@@ -56,6 +56,15 @@ describe("全端同源大画幅 ScenePlayBar 回归护栏", () => {
     }
   });
 
+  it("聊天/推演记录自动贴底：展开看正文、全屏大画布、开始推演时新挂载的记录区也滚到最新一条", () => {
+    const bar = read("src/components/game/saga/ScenePlayBar.tsx");
+    // 复用既有贴底写法：scrollTop = scrollHeight（商店/城镇/地牢/衣柜/互动/竞技场/洞府共用本组件）
+    expect(bar).toContain("el.scrollTop = el.scrollHeight");
+    // 旧 deps 漏了 expanded / busy / turns，点「看正文」挂载后停在最早一条——回归护栏锁住依赖表
+    expect(bar).toContain("}, [streamed, turns, expanded, busy, theaterOpen]);");
+    expect(bar).toContain("requestAnimationFrame(stickBottom)");
+  });
+
   it("后端自动重定向旧节 sessionId，不再冷硬报错「游戏已结束」，且主舞台不插「自动续入 第N节」假标题", () => {
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("activeSessionId: sectionRolled?.newSessionId || session.id");
