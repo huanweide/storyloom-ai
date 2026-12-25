@@ -8,6 +8,7 @@
 |---|---|---|
 | `public/dolls/` | 本机自备的人偶模型（GLB）、换装贴图与肢体切片；`CREDITS.md`、`licenses/` 保留在仓库 | 否，已进 `.gitignore` |
 | `public/pose-ref/` | 本机渲染的姿势参考图 | 否，已进 `.gitignore` |
+| `data/pose-ref/` | 姿势参考图（运行时读取的副本；`/data/` 整目录已被 `.gitignore` 忽略） | 否，已进 `.gitignore` |
 | `storyloom-upgrade/_dl/` | 本地下载缓存 | 否，已进 `.gitignore` |
 | `_work/`、`.tdd-plus/` | 本地过程产物、测试与截图 | 否，已进 `.gitignore` |
 
@@ -23,4 +24,4 @@ npm run check:assets      # = node scripts/check-sensitive-assets.mjs
 
 ## 历史
 
-2026-12-25 已用 `git filter-repo` 从全部历史移除：`public/dolls/` 下的自备资产、`public/pose-ref/`、`docs/screenshots/` 与旧版 `docs/site/screenshots/`。仓库体积从 221MB 降到约 87MB。
+2026-12-25 已用 `git filter-repo` 从全部历史移除：`public/dolls/` 下的自备资产、`public/pose-ref/`、`data/pose-ref/`、`docs/screenshots/` 与旧版 `docs/site/screenshots/`。本地 `.git` 从 221MB 降到约 85MB。安装包（`electron-builder.yml`）同样排除 `public/dolls/**` 与 `public/pose-ref/**`；CI 里依赖这些真文件的测试会自动跳过，本地放回资产后照常校验。
