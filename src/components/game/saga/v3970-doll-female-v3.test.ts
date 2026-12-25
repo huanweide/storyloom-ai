@@ -6,6 +6,11 @@ import { isAnimeFaceMaterial } from "@/components/game/saga/doll-anime-look";
 import { inferHosieryStyle, pinkLayersFromAttire } from "@/core/game/pink-layers";
 
 const ROOT = path.resolve(__dirname, "../../../..");
+// 2026-12-25 脱敏：人偶模型与贴图是本地自备资产，不随公开仓库分发（见 docs/LOCAL_ASSETS.md）。
+// 本地放了资产就照常验证，CI 无资产时自动跳过依赖真文件的用例，纯逻辑用例继续跑。
+const hasDollAssets =
+  fs.existsSync(path.join(ROOT, "public/dolls/doll-female.glb")) &&
+  fs.existsSync(path.join(ROOT, "public/dolls/doll-female-v3.glb"));
 
 function readGlb(rel: string) {
   const buf = fs.readFileSync(path.join(ROOT, rel));
@@ -50,7 +55,7 @@ function pngSize(rel: string): [number, number] {
 }
 
 describe("v3.97.0 · 女偶 v3 精细化资产与回退链", () => {
-  it("v3 GLB 与裸体贴图完整存在，511 骨节点齐全且关键骨骼位置与 v1 一致", () => {
+  it.skipIf(!hasDollAssets)("v3 GLB 与裸体贴图完整存在，511 骨节点齐全且关键骨骼位置与 v1 一致", () => {
     const v1 = readGlb("public/dolls/doll-female.glb");
     const v3 = readGlb("public/dolls/doll-female-v3.glb");
     expect(v3.skins[0].joints.length).toBe(511);
@@ -83,15 +88,17 @@ describe("v3.97.0 · 女偶 v3 精细化资产与回退链", () => {
   });
 
   it("知识库黑丝 / 白短袜占位贴图齐全且分层推导正确", () => {
-    for (const rel of [
-      "public/dolls/doll-female-stockings-v3.png",
-      "public/dolls/doll-female-feet-stockings-v3.png",
-      "public/dolls/doll-female-socks-v3.png",
-      "public/dolls/doll-female-feet-socks-v3.png",
-    ]) {
-      const [w, h] = pngSize(rel);
-      expect(w).toBeGreaterThanOrEqual(1024);
-      expect(h).toBeGreaterThanOrEqual(1024);
+    if (hasDollAssets) {
+      for (const rel of [
+        "public/dolls/doll-female-stockings-v3.png",
+        "public/dolls/doll-female-feet-stockings-v3.png",
+        "public/dolls/doll-female-socks-v3.png",
+        "public/dolls/doll-female-feet-socks-v3.png",
+      ]) {
+        const [w, h] = pngSize(rel);
+        expect(w).toBeGreaterThanOrEqual(1024);
+        expect(h).toBeGreaterThanOrEqual(1024);
+      }
     }
     expect(inferHosieryStyle("薄黑丝袜", true)).toBe("stockings");
     expect(inferHosieryStyle("白蕾丝短袜", true)).toBe("socks");

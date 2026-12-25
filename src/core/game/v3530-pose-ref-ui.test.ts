@@ -4,9 +4,11 @@ import path from "node:path";
 
 const ROOT = path.resolve(__dirname, "../../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+// 2026-12-25 脱敏：姿势参考图本地自备，CI 无资产时跳过读真文件的用例（其余静态断言照跑）
+const hasPoseRefs = ["public/pose-ref/stand.png", "data/pose-ref/stand.png"].every((p) => fs.existsSync(path.join(ROOT, p)));
 
 describe("v3.55.0 · 姿势假人降级为可开关的参考图（默认关、不再可点）", () => {
-  it("九个姿态的假人参考图都在 public/pose-ref 与 data/pose-ref，且两边一致", () => {
+  it.skipIf(!hasPoseRefs)("九个姿态的假人参考图都在 public/pose-ref 与 data/pose-ref，且两边一致", () => {
     const poses = ["stand", "kneel", "prostrate", "bend", "sit", "lie", "spread", "legsUp", "armsBack"];
     for (const p of poses) {
       const a = path.join(ROOT, "public/pose-ref", `${p}.png`);

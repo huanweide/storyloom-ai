@@ -4,6 +4,10 @@ import path from "node:path";
 
 const ROOT = path.resolve(__dirname, "../../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
+// 2026-12-25 脱敏：人偶模型本地自备（docs/LOCAL_ASSETS.md），CI 无资产时只跳过读 GLB 真文件的用例
+const hasDollAssets =
+  fs.existsSync(path.join(ROOT, "public/dolls/doll-female.glb")) &&
+  fs.existsSync(path.join(ROOT, "public/dolls/doll-male.glb"));
 const CLIPS = ["Idle_Loop", "Idle_Talking_Loop", "Walk_Loop", "Walk_Formal_Loop", "Sitting_Idle_Loop", "Dance_Loop", "Interact", "Sword_Idle"];
 
 function readGlb(rel: string) {
@@ -26,7 +30,7 @@ function readGlb(rel: string) {
 }
 
 describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服可脱）", () => {
-  it("真资源：本地 GLB 全内嵌。女偶=CC0 pink_vtuber（VRoid 511 骨，无内置动作→程序化摆动，脱光换重绘素体贴图）；男偶=CC0 Quaternius（65 骨 + 8 段动作）", () => {
+  it.skipIf(!hasDollAssets)("真资源：本地 GLB 全内嵌。女偶=CC0 pink_vtuber（VRoid 511 骨，无内置动作→程序化摆动，脱光换重绘素体贴图）；男偶=CC0 Quaternius（65 骨 + 8 段动作）", () => {
     const female = readGlb("public/dolls/doll-female.glb");
     expect(female.buf.length).toBeGreaterThan(8_000_000);
     expect(female.buf.length).toBeLessThan(20_000_000);
@@ -150,14 +154,16 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(pkg.dependencies.three).toBeTruthy();
     expect(pkg.dependencies["@types/three"]).toBeTruthy();
     const pipeline = path.resolve(ROOT, "../storyloom-upgrade/asset-pipeline/build_dolls.py");
-    expect(fs.existsSync(pipeline)).toBe(true);
-    const py = fs.readFileSync(pipeline, "utf8");
-    expect(py).toContain("Universal Base Characters");
-    expect(py).toContain("Modular Character Outfits - Fantasy");
-    expect(py).toContain("Universal Animation Library");
-    expect(py).toContain("export_animation_mode=\"NLA_TRACKS\"");
-    expect(py).toContain("CLIPS = [\"Idle_Loop\"");
-    expect(py).toContain("doll.head");
-    expect(py).toContain("doll.hair");
+    // 资产管线是仓库外的本地工具目录（storyloom-upgrade 不入公开仓库），存在时才校验
+    if (fs.existsSync(pipeline)) {
+      const py = fs.readFileSync(pipeline, "utf8");
+      expect(py).toContain("Universal Base Characters");
+      expect(py).toContain("Modular Character Outfits - Fantasy");
+      expect(py).toContain("Universal Animation Library");
+      expect(py).toContain("export_animation_mode=\"NLA_TRACKS\"");
+      expect(py).toContain("CLIPS = [\"Idle_Loop\"");
+      expect(py).toContain("doll.head");
+      expect(py).toContain("doll.hair");
+    }
   });
 });

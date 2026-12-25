@@ -6,9 +6,11 @@ import { ATTIRE_POSES, normalizeAttire } from "./attire";
 import { composeOutfitEditPrompt, composeOutfitPoseEditPrompt, composeOutwardLook, poseRefFileName } from "./outfit-shot";
 
 const ROOT = process.cwd();
+// 2026-12-25 脱敏：姿势参考图是本地自备资产（docs/LOCAL_ASSETS.md），CI 无图时只跳过读真文件的用例
+const hasPoseRef = fs.existsSync(path.join(ROOT, "data", "pose-ref", "stand.png"));
 
 describe("v3.52.0 · 姿态参考接进画像（Xbot 假人 + 头像拼图）", () => {
-  it("九个姿态都有对应的开源假人姿势参考 PNG（真文件、是 PNG、不是空图）", () => {
+  it.skipIf(!hasPoseRef)("九个姿态都有对应的开源假人姿势参考 PNG（真文件、是 PNG、不是空图）", () => {
     expect(ATTIRE_POSES).toEqual(expect.arrayContaining(["stand", "kneel", "prostrate", "bend", "sit", "lie", "spread", "legsUp", "armsBack"]));
     for (const p of ATTIRE_POSES) {
       const f = path.join(ROOT, "data", "pose-ref", `${p}.png`);
@@ -57,7 +59,7 @@ describe("v3.52.0 · 姿态参考接进画像（Xbot 假人 + 头像拼图）", 
     expect(withRef).toContain("左右对照");
   });
 
-  it("sharp 拼图链路可用：两张 512×768 参考拼成一张 1024×768 PNG", async () => {
+  it.skipIf(!hasPoseRef)("sharp 拼图链路可用：两张 512×768 参考拼成一张 1024×768 PNG", async () => {
     const a = fs.readFileSync(path.join(ROOT, "data", "pose-ref", "stand.png"));
     const b = fs.readFileSync(path.join(ROOT, "data", "pose-ref", "spread.png"));
     const left = await sharp(a).resize(512, 768, { fit: "cover" }).png().toBuffer();

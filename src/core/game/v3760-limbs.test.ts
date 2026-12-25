@@ -10,13 +10,17 @@ import path from "node:path";
  */
 const ROOT = path.resolve(__dirname, "../../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8").replace(/\r\n/g, "\n");
+// 2026-12-25 脱敏：人偶资产本地自备（docs/LOCAL_ASSETS.md），CI 无资产时跳过真文件用例
+const hasDollAssets =
+  fs.existsSync(path.join(ROOT, "public/dolls/doll-female.glb")) &&
+  fs.existsSync(path.join(ROOT, "public/dolls/limbs"));
 
 const GENDERS = ["female", "male"] as const;
 const SIDES = ["front", "back"] as const;
 const PARTS = ["head", "torso", "arm_l", "arm_r", "leg_l", "leg_r"] as const;
 
 describe("妆阁「肢体」界面：3D 男/女玩偶", () => {
-  it("3D 玩偶资产：女偶 + 裸体贴图、男偶 + 裸体贴图都在本地 public/dolls；旧六张 PNG 仍保留作兜底", () => {
+  it.skipIf(!hasDollAssets)("3D 玩偶资产：女偶 + 裸体贴图、男偶 + 裸体贴图都在本地 public/dolls；旧六张 PNG 仍保留作兜底", () => {
     for (const f of ["doll-female.glb", "doll-female-opt.glb", "doll-female-nude.png", "doll-female-nude-v2.png", "doll-male.glb", "doll-male-nude.png"]) {
       const p = path.join(ROOT, "public/dolls", f);
       expect(fs.existsSync(p), p).toBe(true);
