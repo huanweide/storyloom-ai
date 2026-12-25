@@ -140,6 +140,10 @@ export function Doll3D({
   hideControls = false,
   reactionPulse = "none",
   pulseKey = 0,
+  contactMove = "none",
+  contactKey = 0,
+  penetrateMove = "none",
+  penetrateKey = 0,
   footPose,
   onImpact,
   freePose,
@@ -168,6 +172,12 @@ export function Doll3D({
   /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤 / spank 掌责 / whip 鞭打） */
   reactionPulse?: "none" | "climax" | "hit" | "shiver" | "spank" | "whip";
   pulseKey?: number;
+  /** v3.103：女施主手 / 足的虚空接触动画（foot=足交丝足虚踏 / hand=手交·撸动套弄；仅男偶裸体时可见） */
+  contactMove?: "none" | "foot" | "hand";
+  contactKey?: number;
+  /** v3.103.3：被插入的独立肉棒模块（仅女偶裸体时可见；vagina=前穴 / anus=后穴） */
+  penetrateMove?: "none" | "vagina" | "anus";
+  penetrateKey?: number;
   /** 打屁股/鞭打落痕回调（供衣柜把掌印/鞭痕写回人物卡） */
   onImpact?: (tool: "hand" | "whip", info?: { spot: string; count: number }) => void;
   /** v3.103.0：自由姿态库（高收益曲线姿态 / 男偶惩罚态） */
@@ -298,6 +308,14 @@ export function Doll3D({
   const stageRef = useRef<"ward" | "dungeon">(stage);
   stageRef.current = stage;
 
+  const contactRef = useRef<{ kind: "none" | "foot" | "hand"; key: number }>({ kind: "none", key: -1 });
+  useEffect(() => {
+    contactRef.current = { kind: contactMove && contactMove !== "none" ? contactMove : "none", key: contactKey };
+  }, [contactMove, contactKey]);
+  const penetrateRef = useRef<{ kind: "none" | "vagina" | "anus"; key: number }>({ kind: "none", key: -1 });
+  useEffect(() => {
+    penetrateRef.current = { kind: penetrateMove && penetrateMove !== "none" ? penetrateMove : "none", key: penetrateKey };
+  }, [penetrateMove, penetrateKey]);
   const apiRef = useRef<{
     play: (name: DollAnim) => void;
     applyWear: (next: WearState) => void;
@@ -2923,6 +2941,250 @@ const applyMalePose = (t: number, clip: string) => {
           suspLineL, suspLineR,
         );
 
+        // v3.103.2：女施主的手 / 足「虚空接触」动画 —— 不用任何手搓几何体，直接取项目自有 3D 女偶模型
+        // （public/dolls/doll-female-v3.glb）的真实部件：右脚 JadeFeet 玉足（叠丝足贴图）+ 右手小臂连五指（Body 皮肤）。
+        // 女偶资源懒加载（只有男偶第一次用到接触动画时才拉 16MB），运行时把 SkinnedMesh 目标骨骼烘焙成静态网格，
+        // 再转到 maleOrganGroup 局部空间（茎身沿 +Z）做虚踏 / 套弄；contactRig 每帧跟随男偶下体位姿。
+        const contactRig = new THREE.Group();
+        contactRig.name = "fx.contactRig";
+        contactRig.visible = false;
+        const realFoot = new THREE.Group();
+        realFoot.name = "fx.footModel";
+        realFoot.visible = false;
+        const realHand = new THREE.Group();
+        realHand.name = "fx.handModel";
+        realHand.visible = false;
+        const cxFootR = new THREE.Group();
+        const cxFootL = new THREE.Group();
+        cxFootR.name = "fx.cxFootR";
+        cxFootL.name = "fx.cxFootL";
+        realFoot.add(cxFootR, cxFootL);
+        contactRig.add(realFoot, realHand);
+        // 接触肢体专用的小补光：让玉足的足弓 / 趾缝 / 掌纹有明暗，而不是靠自发光糊成一片
+        const contactLight = new THREE.PointLight(0xffd9c4, 0.55, 0.9, 2);
+        contactLight.position.set(0.18, 0.12, 0.2);
+        contactRig.add(contactLight);
+        // v3.103.3：被插入时的「独立肉棒模块」——一枚自带根囊的直立肉棒，只在动作脉冲期间挂在穴口 / 后门
+        const insertRig = new THREE.Group();
+        insertRig.name = "fx.insertPenetrate";
+        insertRig.visible = false;
+        const insPivot = new THREE.Group();
+        {
+          const insMat = new THREE.MeshStandardMaterial({ color: 0xd8917e, roughness: 0.55, metalness: 0.02, emissive: 0x2a1210, emissiveIntensity: 0.2 });
+          const insShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.0185, 0.130, 18), insMat);
+          insShaft.rotation.x = Math.PI / 2;
+          insShaft.position.z = 0.064;
+          const insGlans = new THREE.Mesh(new THREE.SphereGeometry(0.0195, 18, 14), insMat);
+          insGlans.scale.set(0.98, 0.94, 1.24);
+          insGlans.position.z = 0.130;
+          const insBallL = new THREE.Mesh(new THREE.SphereGeometry(0.021, 14, 12), insMat);
+          insBallL.position.set(-0.018, -0.028, -0.002);
+          const insBallR = new THREE.Mesh(new THREE.SphereGeometry(0.021, 14, 12), insMat);
+          insBallR.position.set(0.018, -0.028, -0.002);
+          insPivot.add(insShaft, insGlans, insBallL, insBallR);
+          insertRig.add(insPivot);
+        }
+        gearGroup.add(insertRig);
+        gearGroup.add(
+          chestRope1, chestRope2, hipRope, collarRing, leashLine, blindfoldBand, gagGroup,
+          analPlug, analBeads, maleOrganGroup, fluidGroup,
+          contactRig,
+          wristCuffL, wristCuffR, wristLink, ankleCuffL, ankleCuffR, spreaderBar, ankleRope,
+          suspLineL, suspLineR,
+        );
+
+        let limbStarted = false;
+        let limbBuilt = false;
+        let contactShowKey = -1;
+        let contactShownAt = 0;
+        let penShowKey = -1;
+        let penShownAt = 0;
+        const startLimbAssets = () => {
+          if (limbStarted) return;
+          limbStarted = true;
+          void (async () => {
+            try {
+              const loadedF = await loadFemaleDoll(loader, textureLoader, ["v3"]);
+              if (disposed) return;
+              const fRoot = loadedF.gltf.scene;
+              const nudeF = prepTex(loadedF.nudeTex);
+              if (disposed) return;
+              fRoot.updateMatrixWorld(true);
+
+              // 把女偶某个 SkinnedMesh 里「指定骨骼主导」的三角面烘焙成世界坐标下的静态网格（保留原 UV / 贴图材质）。
+              const bakeLimb = (matPart: string, boneRe: RegExp, tex: import("three").Texture | null): import("three").Mesh | null => {
+                let src: any = null;
+                fRoot.traverse((o: any) => {
+                  if (src || !o.isSkinnedMesh) return;
+                  const mats = Array.isArray(o.material) ? o.material : [o.material];
+                  if (mats.some((mm: any) => String(mm?.name || "").includes(matPart))) src = o;
+                });
+                if (!src || !src.geometry || !src.skeleton || !src.applyBoneTransform) return null;
+                const geo = src.geometry;
+                const pos = geo.getAttribute("position");
+                const si = geo.getAttribute("skinIndex");
+                const sw = geo.getAttribute("skinWeight");
+                const uvA = geo.getAttribute("uv");
+                const idx = geo.getIndex();
+                if (!pos || !si || !sw) return null;
+                const bonesArr: any[] = src.skeleton.bones || [];
+                const keepBone = bonesArr.map((b: any) => boneRe.test(String(b?.name || "")));
+                const n = pos.count;
+                const keepV = new Uint8Array(n);
+                const swArr = sw.array as ArrayLike<number>;
+                const siArr = si.array as ArrayLike<number>;
+                for (let i = 0; i < n; i++) {
+                  let best = 0;
+                  let bw = -1;
+                  for (let k = 0; k < 4; k++) {
+                    const w = swArr[i * 4 + k] || 0;
+                    if (w > bw) { bw = w; best = siArr[i * 4 + k] || 0; }
+                  }
+                  if (keepBone[best]) keepV[i] = 1;
+                }
+                const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(n / 3);
+                const outIdx: number[] = [];
+                const remap = new Map<number, number>();
+                const positions: number[] = [];
+                const uvs: number[] = [];
+                const v = new THREE.Vector3();
+                const addV = (i: number) => {
+                  const had = remap.get(i);
+                  if (had !== undefined) return had;
+                  v.fromBufferAttribute(pos, i);
+                  src.applyBoneTransform(i, v);
+                  v.applyMatrix4(src.matrixWorld);
+                  const ni = positions.length / 3;
+                  positions.push(v.x, v.y, v.z);
+                  if (uvA) uvs.push(uvA.getX(i), uvA.getY(i));
+                  remap.set(i, ni);
+                  return ni;
+                };
+                for (let t = 0; t < triCount; t++) {
+                  const a = idx ? idx.getX(t * 3) : t * 3;
+                  const b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+                  const c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+                  if (!keepV[a] || !keepV[b] || !keepV[c]) continue;
+                  outIdx.push(addV(a), addV(b), addV(c));
+                }
+                if (!outIdx.length) return null;
+                const g = new THREE.BufferGeometry();
+                g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+                if (uvs.length) g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+                g.setIndex(outIdx);
+                g.computeVertexNormals();
+                const mats = Array.isArray(src.material) ? src.material : [src.material];
+                const srcMat: any = mats.find((mm: any) => String(mm?.name || "").includes(matPart)) || mats[0] || {};
+                const mat: any = srcMat && srcMat.isMeshStandardMaterial
+                  ? srcMat.clone()
+                  : new THREE.MeshStandardMaterial({ map: srcMat?.map || null, roughness: 0.5, metalness: 0.02 });
+                if (tex) mat.map = tex;
+                mat.color?.set?.(0xffffff);
+                mat.roughness = 0.5;
+                mat.metalness = 0.02;
+                mat.emissive?.set?.(0x33201c);
+                mat.emissiveIntensity = 0.13;
+                mat.side = THREE.DoubleSide;
+                if (mat.map) { mat.map.colorSpace = THREE.SRGBColorSpace; mat.map.needsUpdate = true; }
+                mat.needsUpdate = true;
+                const mesh = new THREE.Mesh(g, mat);
+                mesh.frustumCulled = false;
+                mesh.castShadow = false;
+                mesh.receiveShadow = false;
+                return mesh;
+              };
+
+              // —— 双足：女偶 v3 的 JadeFeet 玉足，左右脚各取一只（Foot/ToeBase 主导顶点，保留原皮贴图）；两脚分列茎身左右虚夹 ——
+              for (const sd of ["R", "L"] as const) {
+                const footMesh = bakeLimb("JadeFeet_SKIN", new RegExp(`^J_Bip_${sd}_(Foot|ToeBase)$`), null);
+                if (!footMesh) continue;
+                const ankleW = new THREE.Vector3();
+                const toeW = new THREE.Vector3();
+                (findNode(fRoot, `J_Bip_${sd}_Foot`) as any)?.getWorldPosition(ankleW);
+                (findNode(fRoot, `J_Bip_${sd}_ToeBase`) as any)?.getWorldPosition(toeW);
+                const fwd = toeW.clone().sub(ankleW);
+                fwd.y = 0; // 只取水平朝向：脚的长轴（脚跟→趾尖）在站姿里指向 +Z
+                if (fwd.lengthSq() < 1e-10) fwd.set(0, 0, 1);
+                fwd.normalize();
+                const up0 = new THREE.Vector3(0, 1, 0);
+                const up = up0.clone().addScaledVector(fwd, -up0.dot(fwd)).normalize();
+                const sideV = new THREE.Vector3().crossVectors(fwd, up).normalize();
+                const S = new THREE.Matrix4().makeBasis(fwd, up, sideV);
+                const tf = new THREE.Vector3(0, 1, 0);                                   // 趾尖朝上
+                const tu = new THREE.Vector3(sd === "R" ? 1 : -1, 0, 0);                 // 脚背朝外 → 脚底朝内（对向茎身）
+                const T = new THREE.Matrix4().makeBasis(tf, tu, new THREE.Vector3().crossVectors(tf, tu).normalize());
+                const Rm = T.clone().multiply(S.clone().transpose());
+                const fg: any = footMesh.geometry;
+                fg.applyMatrix4(Rm);
+                fg.computeBoundingBox();
+                const fb = fg.boundingBox;
+                if (fb) {
+                  const size = new THREE.Vector3();
+                  fb.getSize(size);
+                  const dx = sd === "R" ? 0.020 - fb.min.x : -0.020 - fb.max.x;
+                  fg.translate(dx, -((fb.min.y + fb.max.y) / 2) - size.y * 0.05, -((fb.min.z + fb.max.z) / 2));
+                  fg.computeBoundingBox();
+                }
+                (sd === "R" ? cxFootR : cxFootL).add(footMesh);
+              }
+
+              // —— 手：Body 皮肤网格里的右前臂 + 右手五指；先把手指弯成环握，再烘焙 ——
+              const curl = (name: string, rz: number) => {
+                const b: any = findNode(fRoot, name);
+                if (b) b.rotation.z += rz;
+              };
+              for (const fn of ["Index", "Middle", "Ring", "Little"]) {
+                curl(`J_Bip_R_${fn}1`, -1.05);
+                curl(`J_Bip_R_${fn}2`, -1.0);
+                curl(`J_Bip_R_${fn}3`, -0.55);
+              }
+              curl("J_Bip_R_Thumb1", -0.3);
+              curl("J_Bip_R_Thumb2", -0.4);
+              curl("J_Bip_R_Thumb3", -0.4);
+              fRoot.updateMatrixWorld(true);
+              const handMesh = bakeLimb(
+                "Body_00_SKIN",
+                /^J_Bip_R_(LowerArm|Hand|Index[123]|Middle[123]|Ring[123]|Little[123]|Thumb[123])$/,
+                nudeF,
+              );
+              if (handMesh) {
+                const hp = (nm: string) => {
+                  const v = new THREE.Vector3();
+                  (findNode(fRoot, nm) as any)?.getWorldPosition(v);
+                  return v;
+                };
+                const elbowW = hp("J_Bip_R_LowerArm");
+                const wristW = hp("J_Bip_R_Hand");
+                const kn = ["Index1", "Middle1", "Ring1", "Little1"].map((s) => hp(`J_Bip_R_${s}`));
+                const tips = ["Index3", "Middle3", "Ring3", "Little3"].map((s) => hp(`J_Bip_R_${s}`));
+                const meanOf = (arr: import("three").Vector3[]) => arr.reduce((acc, p) => acc.add(p), new THREE.Vector3()).multiplyScalar(1 / arr.length);
+                const knMean = meanOf(kn);
+                const tipMean = meanOf(tips);
+                const armDir = wristW.clone().sub(elbowW).normalize();
+                const gRaw = kn[3].clone().sub(kn[0]).normalize();
+                const gAxis = gRaw.clone().addScaledVector(armDir, -gRaw.dot(armDir)).normalize();
+                const aAxis = armDir.clone().addScaledVector(gAxis, -armDir.dot(gAxis)).normalize();
+                const S = new THREE.Matrix4().makeBasis(gAxis, aAxis, new THREE.Vector3().crossVectors(gAxis, aAxis).normalize());
+                const G = new THREE.Vector3(0, 0, 1);                         // 握持轴沿茎身 +Z
+                const A = new THREE.Vector3(-1, 0.14, 0.06).normalize();      // 小臂从画右探入、指向茎身
+                const N = new THREE.Vector3().crossVectors(G, A).normalize();
+                const T = new THREE.Matrix4().makeBasis(G, A, N);
+                const Rm = T.clone().multiply(S.clone().transpose());
+                const palmDir = tipMean.clone().sub(knMean).normalize();
+                const gripWorld = knMean.clone().addScaledVector(palmDir, 0.022);
+                const hg: any = handMesh.geometry;
+                hg.applyMatrix4(Rm);
+                const gripRot = gripWorld.clone().applyMatrix4(Rm);
+                hg.translate(-gripRot.x, -gripRot.y, -gripRot.z);
+                realHand.add(handMesh);
+              }
+              limbBuilt = true;
+            } catch {
+              /* 女偶资源缺失时仅不显示接触肢体，不影响主场景 */
+            }
+          })();
+        };
+
         // 缓存关键骨骼引用，避免每帧 traverse 全树
         const boneChest = findNode(root, isPink ? "J_Bip_C_Chest" : "spine_02");
         const boneHips = findNode(root, isPink ? "J_Bip_C_Hips" : "pelvis");
@@ -3657,6 +3919,78 @@ const applyMalePose = (t: number, clip: string) => {
  root.updateMatrixWorld(true);
  updateRestraintGear(poseTime, dt);
 }
+          // v3.103.3：女施主手 / 足 → 短时脉冲（每次动作只出现 ~1.6s 就收，不常驻）；足交改为双足左右虚夹、上下交错搓动
+          {
+            const cm = contactRef.current.kind;
+            const ckey = contactRef.current.key;
+            if (ckey !== contactShowKey) { contactShowKey = ckey; contactShownAt = poseTime; }
+            const cAge = poseTime - contactShownAt;
+            const organUp = !isPink && maleOrganGroup.visible && wearRef.current === "undressed";
+            if (organUp) startLimbAssets(); // 男偶裸体一出现就在后台预载女偶手/足部件，避免第一次动作的脉冲被加载耗时吃掉
+            const wantContact = organUp && cm !== "none" && cAge < 1.6;
+            contactRig.visible = wantContact && limbBuilt;
+            if (wantContact && limbBuilt) {
+              contactRig.position.copy(maleOrganGroup.position);
+              contactRig.quaternion.copy(maleOrganGroup.quaternion);
+              realFoot.visible = cm === "foot" && realFoot.children.length > 0;
+              realHand.visible = cm === "hand" && realHand.children.length > 0;
+              const lenNow = Math.max(0.5, Math.min(1.5, shaftPivot.scale.z || 1));
+              const zGrip = 0.068 * lenNow;
+              if (cm === "foot") {
+                const beat = Math.sin(cAge * 11.0);
+                const beat2 = Math.sin(cAge * 11.0 + 0.9);
+                realFoot.position.set(0, 0.004 * beat, zGrip + 0.012 + 0.040 * Math.sin(cAge * 6.6) * lenNow);
+                // 双足绕茎轴各转向镜头 ~29°，脚底相对虚夹；左右轻微交错搓动
+                cxFootR.rotation.set(0.05 * beat, 0.50 + 0.05 * Math.sin(cAge * 4.2), 0.05 + 0.06 * beat);
+                cxFootL.rotation.set(0.05 * beat2, -(0.50 + 0.05 * Math.sin(cAge * 4.2 + 0.8)), -(0.05 + 0.06 * beat2));
+                cxFootR.position.set(0, 0.008 * Math.sin(cAge * 11.0), 0.010 * beat);
+                cxFootL.position.set(0, -0.008 * Math.sin(cAge * 11.0), -0.010 * beat);
+              } else {
+                const beat = Math.sin(cAge * 11.0);
+                realHand.position.set(0.004 + 0.006 * Math.sin(cAge * 11.0 + 1), 0.002, zGrip + 0.048 * beat * lenNow);
+                realHand.rotation.set(0.10 * beat, 0.0, 0.10 + 0.05 * Math.sin(cAge * 11.0));
+              }
+            }
+          }
+          // v3.103.3：被插入（仅女偶裸体）→ 穴口 / 后门挂一枚独立的肉棒模块，脉冲期间 ~1.9s 短促抽插
+          {
+            const pk = penetrateRef.current.kind;
+            const pkey = penetrateRef.current.key;
+            if (pkey !== penShowKey) { penShowKey = pkey; penShownAt = poseTime; }
+            const pAge = poseTime - penShownAt;
+            const showIns = isPink && pk !== "none" && wearRef.current === "undressed" && pAge < 1.9 && !!boneHips && getBonePos(boneHips, vA);
+            insertRig.visible = showIns;
+            if (showIns) {
+              boneHips!.getWorldQuaternion(qHips);
+              qHips.multiply(hipsBindCorr);
+              const thrust = Math.sin(pAge * 17.0);
+              // 真实插入体位：肉棒「根与阴囊」留在体外，茎身沿穴道口斜着没入体内，只在穴口进出——不再把整根贴在耻骨表面或穿出别的皮肤
+              if (pk === "anus" && analAnchor) {
+                // 后穴：用 GLB 的 AnalAnchor 作肛口；肉棒从身后沿「向前微上」的方向插进去（背面视角可见）。根囊在肛口外 1.6cm
+                analAnchor.getWorldPosition(vB);
+                qProp.setFromEuler(new THREE.Euler(-0.30, 0, 0));
+                const qTip = qHips.clone().multiply(qProp);
+                const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(qTip);
+                insertRig.position.copy(vB).addScaledVector(dir, -0.016);
+                insertRig.quaternion.copy(qTip);
+              } else if (pk === "anus") {
+                vOff.set(0, -0.043, -0.091).applyQuaternion(qHips);
+                insertRig.position.copy(vA).add(vOff);
+                qProp.setFromEuler(new THREE.Euler(-0.30, 0, 0));
+                insertRig.quaternion.copy(qHips).multiply(qProp);
+              } else {
+                // 前穴：女偶髋骨实测 hips=(0,0.942,±0.004)、AnalAnchor=(0,0.899,∓0.071)；
+                // 穴口取髋下 0.070 / 向前 0.056，根囊点再沿外法线退 1.6cm → 髋系偏移 (0,-0.078,+0.070)
+                vOff.set(0, -0.078, 0.070).applyQuaternion(qHips);
+                insertRig.position.copy(vA).add(vOff);
+                // 茎尖朝「向上、向后（体内）」：Euler(-0.55, π, 0) → 局部 +Z 指向 (0, +0.52, -0.85)
+                qProp.setFromEuler(new THREE.Euler(-0.55, Math.PI, 0));
+                insertRig.quaternion.copy(qHips).multiply(qProp);
+              }
+              // 茎身 + 龟头沿插入轴小幅抽送（±0.6cm）：整根都在轴线上，龟头留在体内由身体表面遮挡，抽送时才露出多一点
+              insPivot.position.set(0, 0, -0.040 + 0.006 * thrust);
+            }
+          }
           const sitting = currentClip === "Sitting_Idle_Loop" || poseRef.current === "sit";
           stool.visible = sitting;
           if (sitting && pelvisNode) {

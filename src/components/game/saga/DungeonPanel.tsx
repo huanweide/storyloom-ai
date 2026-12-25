@@ -9,7 +9,7 @@
  * · 仍严格只读/写 /api/game/world/dungeon，不本地算数值、不调 LLM、不写浏览器持久存储。
  */
 import "@/styles/dungeon-hardcore.css";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Doll3D } from "./Doll3D";
 import { AttireStatusBar } from "./AttireStatusBar";
 import { ScenePlayBar } from "./ScenePlayBar";
@@ -145,6 +145,10 @@ export function DungeonPanel({
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [pulse, setPulse] = useState<{ kind: "none" | "climax" | "hit" | "shiver" | "whip" | "spank"; key: number }>({ kind: "none", key: 0 });
+  const [contact, setContact] = useState<{ kind: "none" | "foot" | "hand"; key: number }>({ kind: "none", key: 0 });
+  const [penetrate, setPenetrate] = useState<{ kind: "none" | "vagina" | "anus"; key: number }>({ kind: "none", key: 0 });
+  const contactTimer = useRef<number | null>(null);
+  const penTimer = useRef<number | null>(null);
   const [sfxOn, setSfxOn] = useState(true);
   const [intelMethod, setIntelMethod] = useState<InterrogationMethod>("press");
   const [intelQuestion, setIntelQuestion] = useState("");
@@ -239,6 +243,18 @@ export function DungeonPanel({
       playSfx(pickSfxFromResult(payload, j));
       if (j.pulse && j.pulse !== "none") {
         setPulse((prev) => ({ kind: j.pulse, key: prev.key + 1 }));
+      }
+      // v3.103.3：足交 / 手交 / 撸动 → 短时脉冲接触动画（约 1.7 秒后自动收起，不常驻）；被插入类动作 → 独立肉棒模块（约 1.95 秒）
+      if (payload.act === "train") {
+        const bid = String(payload.buttonId || "");
+        const nextKind: "none" | "foot" | "hand" = bid === "footjob" ? "foot" : (bid === "handjob" || bid === "edge_stroke") ? "hand" : "none";
+        setContact((prev) => ({ kind: nextKind, key: prev.key + 1 }));
+        if (contactTimer.current) window.clearTimeout(contactTimer.current);
+        contactTimer.current = window.setTimeout(() => setContact((p) => ({ kind: "none", key: p.key })), 1700);
+        const nextPen: "none" | "vagina" | "anus" = bid === "anal" ? "anus" : (bid === "vaginal" || bid === "rape" || bid === "voluntary_sex") ? "vagina" : "none";
+        setPenetrate((prev) => ({ kind: nextPen, key: prev.key + 1 }));
+        if (penTimer.current) window.clearTimeout(penTimer.current);
+        penTimer.current = window.setTimeout(() => setPenetrate((p) => ({ kind: "none", key: p.key })), 1950);
       }
       if (payload.act === "interrogate" && j.clue) {
         const topic = j.clue.topic ? `「${String(j.clue.topic)}」` : "";
@@ -1373,6 +1389,16 @@ export function DungeonPanel({
                   动作回响 · {PULSE_LABEL[pulse.kind] || pulse.kind}
                 </div>
               )}
+              {contact.kind !== "none" && (
+                <div key={`contact-${contact.key}`} className="dg-contact-pill" aria-live="polite">
+                  {contact.kind === "foot" ? "足交动画 · 双足虚夹" : "手交 / 撸动动画 · 指掌套弄"}
+                </div>
+              )}
+              {penetrate.kind !== "none" && (
+                <div key={`pen-${penetrate.key}`} className="dg-contact-pill" aria-live="polite">
+                  {penetrate.kind === "anus" ? "插入动画 · 后穴" : "插入动画 · 前穴"}
+                </div>
+              )}
               <div className="dg-figure">
                 {cur && (
                   <Doll3D
@@ -1390,6 +1416,10 @@ export function DungeonPanel({
                     arousal={st?.climaxGauge ?? cur.axes.desire ?? 0}
                             reactionPulse={pulse.kind}
                     pulseKey={pulse.key}
+                    contactMove={contact.kind}
+                    contactKey={contact.key}
+                    penetrateMove={penetrate.kind}
+                    penetrateKey={penetrate.key}
                     hideControls
                   />
                 )}

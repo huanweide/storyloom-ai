@@ -151,7 +151,7 @@ export async function POST(req: Request) {
         const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
           const curSheet = asRecord((sheets as AnyRec)[name]);
           if (!isSelf && !curSheet?.relationState?.imprisoned) {
-            return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+            return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
           }
           const baseRs = asRecord(curSheet.relationState);
           const curTraining = normalizeTrainingState(curSheet.trainingState, baseRs.axes);
@@ -627,7 +627,7 @@ knownBy: [c.me, name],
       const text = String(body.text || "").trim().slice(0, 160);
       if (!text) return NextResponse.json({ ok: false, error: "先对她说点什么。" }, { status: 400 });
       const curSheet0 = asRecord(c.sheets[name]);
-      if (!isSelf && !curSheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` }, { status: 400 });
+      if (!isSelf && !curSheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` }, { status: 400 });
       const curTraining0 = normalizeTrainingState(curSheet0.trainingState, asRecord(curSheet0.relationState).axes);
       const actorSheet0 = asRecord((c.sheets as AnyRec)[c.me]);
       const actorGender0 = normalizeTrainingGender(actorSheet0?.gender, "female");
@@ -647,7 +647,7 @@ knownBy: [c.me, name],
         const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
           const sheet = asRecord((sheets as AnyRec)[name]);
           if (!isSelf && !sheet?.relationState?.imprisoned) {
-            return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+            return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
           }
           const baseRs = asRecord(sheet.relationState);
           const curTraining = normalizeTrainingState(sheet.trainingState, baseRs.axes);
@@ -736,7 +736,7 @@ knownBy: [c.me, name],
       const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
         const curSheet = asRecord((sheets as AnyRec)[name]);
         if (!isSelf && !curSheet?.relationState?.imprisoned) {
-          return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+          return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
         }
         const curSt = normalizeTrainingState(curSheet.trainingState, curSheet.relationState?.axes);
         const nextSt = { ...curSt, customRules };
@@ -756,7 +756,7 @@ knownBy: [c.me, name],
       const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
         const curSheet = asRecord((sheets as AnyRec)[name]);
         if (!isSelf && !curSheet?.relationState?.imprisoned) {
-          return { result: { ok: false, error: `${name}不在暗牢里——得先在正文里战胜她掳走，或将她诱骗进来关押。` } };
+          return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
         }
         const curAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
         const worn = asRecord(curAttire.worn);
