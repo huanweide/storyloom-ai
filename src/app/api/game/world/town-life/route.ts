@@ -77,12 +77,12 @@ function buildView(state: TownLifeState, round: number, clock: { day: number; pe
   };
 }
 
-/** 真 NPC 落卡：百业志的掌柜/场主都有角色卡（已有真卡绝不覆盖，只补缺的 townVenue）。 */
+/** 真 NPC 落卡：百业志的掌柜/场主都有角色卡（已有真卡绝不覆盖，只补缺的 townVenue——补标也要落盘，不只看新建）。 */
 async function ensureNpcs(sagaId: string, nowIso = new Date().toISOString()): Promise<void> {
   try {
     await stateWriter.updateSheets(sagaId, ({ sheets }) => {
       const res = ensureLifeNpcSheets(sheets as Record<string, any>, nowIso);
-      return res.createdNames.length ? { sheets: res.sheets, result: res.createdNames } : { result: [] };
+      return res.changed ? { sheets: res.sheets, result: res.createdNames } : { result: [] };
     });
   } catch {
     /* 落卡失败不挡读面板 */
@@ -100,13 +100,17 @@ export async function GET(req: Request) {
     if (!session) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
     if (session.sagaId) await ensureNpcs(session.sagaId);
     const ext = parseExtensions(session.extensions) as Rec;
-    const state = normalizeTownLifeState(ext.townLife) || emptyTownLifeState();
     const econ = normalizeEconomy(ext.economy, "");
     const market = normalizeMarketState(ext.market);
     const wi = wageIndex(market);
     const clock = normClockOf(ext);
     const me = String(session.saga?.playAsName || "主角").trim();
     const round = Math.max(1, Number(session.currentRound) || 1);
+    // 读也按时钟推到当前时段（纯函数、不落库）：世界自己进账/开赛/晨间长线索，别等玩家先点一下按钮才看见。
+    const rawLife = normalizeTownLifeState(ext.townLife);
+    const state = rawLife
+      ? settleTownLife(rawLife, clock, { round, wageIndex: wi, now: Date.now() }).state
+      : emptyTownLifeState();
     return NextResponse.json(buildView(state, round, clock, wi, econ.wallet as Rec, me));
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "读取百业志失败" }, { status: 500 });

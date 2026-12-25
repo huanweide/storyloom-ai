@@ -102,7 +102,7 @@ import { findLink } from "./world-contacts";
 import { playerRelationships } from "./bond-stage";
 import { buildEconomyBoard, normalizeEconomy, settleMoneyReceipt } from "./economy";
 import { buildTaskBoard, normalizeTaskState } from "./task-core";
-import { buildTownLifeBoard, normalizeTownLifeState } from "./town-life";
+import { buildTownLifeBoard, normalizeTownLifeState, settleTownLife } from "./town-life";
 import { buildConsequenceBoard, normalizeConsequenceState, type ConsequenceState } from "./consequence-state";
 import { recordTransgression } from "./transgression";
 import { advanceBeliefs, beliefText, type BeliefRecord } from "./belief-propagation";
@@ -1924,7 +1924,15 @@ worldStateInjected?: boolean;
         // v3.67.0：任务区——主角接下的悬赏/短工与已了结的活计，必须被正文读到（不然「打了工」只停在面板上）。
         ctx.taskBoard = buildTaskBoard(normalizeTaskState((extParsed as any).tasks), { who });
         // v3.106.0：百业志——铺面打工、铺子/斗兽场线索与赛程，同样要被正文读到（空板不出字）。
-        ctx.townLifeBoard = buildTownLifeBoard((extParsed as any).townLife, { who });
+        // 注入前先按时钟把漏掉的时段推到位（与面板动作前 settleTownLife 同一套确定性规则）：
+        // 世界自己进账、开赛、晨间街面长出新线索——不靠玩家先点开面板。
+        {
+          const tlRaw = normalizeTownLifeState((extParsed as any).townLife);
+          const tlSettled = tlRaw
+            ? settleTownLife(tlRaw, normalizeClock((extParsed as any).clock), { round: session.currentRound }).state
+            : null;
+          ctx.townLifeBoard = tlSettled ? buildTownLifeBoard(tlSettled, { who }) : "";
+        }
         // v3.82.0 P0：世界态度与在场者信息差——只化氛围，不给全知视角。
         ctx.consequenceBoard = buildConsequenceBoard((extParsed as any).consequences, (ctx.characters || []).map((c) => c.name));
         const sagaRepute = (ctx._sagaSnap as any) || (session.sagaId ? await prisma.gameSaga.findUnique({ where: { id: session.sagaId }, select: { characterSheets: true, relations: true, sourceSnapshot: true } }) : null);
@@ -4256,7 +4264,9 @@ worldStateInjected?: boolean;
       intimacy: extForWrite.intimacy,
       custody: extForWrite.custody,
       brothel: extForWrite.brothel,
-      townLife: extForWrite.townLife,
+      // 百业志（v3.106.0）：townLife 只由 /api/game/world/town-life 面板路由改写，主推演从不改它——
+      // 不进这份补丁（同 v3.102.0 P0-2 的 consequences 处理）：mergeExtensions 以写前重读的 freshExt 为底，
+      // 不带键就是保留最新；带上 extForWrite.townLife（回合开始那份快照）会把回合运行期间面板刚写的打工/线索/闹事悄悄盖回旧值。
       links: extForWrite.links,
       threads: extForWrite.threads,
       actions: extForWrite.actions,

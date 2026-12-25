@@ -564,7 +564,7 @@ export function TownLifePanel({
                 {!arenaLife.entered && (
                   <div className={styles.bannedBox} data-banned="arena">
                     <span>
-                      你此刻不在斗兽场里{arenaLife.bannedUntil ? `（上回闹过一场，铁疤还没消气，${arenaLife.bannedUntil.day} 日${periodLabel(arenaLife.bannedUntil.period)}前不让进门）` : ""}。
+                      你此刻不在斗兽场里{arenaLife.bannedUntil ? `（上回闹过一场，${view.arena.keeper}还没消气，${arenaLife.bannedUntil.day} 日${periodLabel(arenaLife.bannedUntil.period)}前不让进门）` : ""}。
                     </span>
                     <button
                       type="button"

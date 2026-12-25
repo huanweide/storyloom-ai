@@ -137,9 +137,16 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
     expect(first.sheets["老瘸"].townVenue).toBe("arena");
     expect(first.sheets["老赵"].townVenue).toBe("shop");
     expect(first.sheets["锦娘"].gender).toBe("female");
-    // 再跑一次：不重复建卡
+    // 再跑一次：不重复建卡，changed=false
     const second = ensureLifeNpcSheets(first.sheets);
     expect(second.createdNames).toEqual([]);
+    expect(second.changed).toBe(false);
+    // 已有卡缺 townVenue：补标也要让路由感知（changed=true 才落盘，createdNames 为空也不行）
+    const missingVenue = { ...first.sheets, 沈老三: { ...first.sheets["沈老三"], townVenue: "" } };
+    const patched = ensureLifeNpcSheets(missingVenue);
+    expect(patched.changed).toBe(true);
+    expect(patched.createdNames).toEqual([]);
+    expect(patched.sheets["沈老三"].townVenue).toBe("shop");
     // 已有真卡（玩家改过 bio / 记忆）绝不被覆盖
     const existing = { ...first.sheets, 沈老三: { ...first.sheets["沈老三"], bio: "被玩家改过的卡", recall: "不可覆盖" } };
     const third = ensureLifeNpcSheets(existing);
@@ -319,6 +326,39 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
     expect(lv.state.arena.entered).toBe(false);
     expect(lv.state.arena.zone).toBe("box");
     expect(leaveArena(lv.state, { round: 3, now: 220 }).changed).toBe(false);
+  });
+
+  it("同一时间只在一处：进第二间铺子自动离开上一间、进斗兽场也离开铺子，别处留下离开记录", () => {
+    const s0 = emptyTownLifeState();
+    const a = enterShop(s0, "shop", { round: 1, now: 100 }).state;
+    const b = enterShop(a, "tea", { round: 1, now: 200 }).state;
+    expect(b.shops.tea.entered).toBe(true);
+    expect(b.shops.shop.entered).toBe(false);
+    expect(b.shops.shop.events.at(-1)).toMatchObject({ kind: "leave" });
+    expect(b.shops.shop.events.at(-1)!.text).toContain("回春堂");
+
+    const c = enterArena(b, { round: 1, now: 300 }).state;
+    expect(c.arena.entered).toBe(true);
+    expect(c.shops.tea.entered).toBe(false);
+    expect(SHOP_IDS.filter((id) => c.shops[id].entered)).toEqual([]);
+
+    const back = enterShop(c, "sword", { round: 1, now: 400 }).state;
+    expect(back.shops.sword.entered).toBe(true);
+    expect(back.arena.entered).toBe(false);
+    expect(SHOP_IDS.filter((id) => back.shops[id].entered)).toEqual(["sword"]);
+
+    // 已经在里头时再进同一处是幂等的，不会把别人也动掉
+    const again = enterShop(back, "sword", { round: 1, now: 500 });
+    expect(again.changed).toBe(false);
+    expect(again.state).toBe(back);
+    // 被冷脸期拦下时也不能把别处的 entered 清掉
+    const bannedState: TownLifeState = {
+      ...back,
+      shops: { ...back.shops, shop: { ...back.shops.shop, bannedUntil: { day: 2, period: 1 } } },
+    };
+    const blocked = enterShop(bannedState, "shop", { round: 1, now: 600, clock: { day: 1, period: 3 } });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.state.shops.sword.entered).toBe(true);
   });
 
   it("打工：先进门才有的做；工钱按指数与口碑算；同班次只结一次；账与事都落册", () => {
@@ -655,6 +695,27 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
     expect(ab).toContain("开场");
   });
 
+  it("提示词板：只闹过事（没打工没线索）也认账——被轰出门与冷脸期写进板里，正文不会当成没这回事", () => {
+    const noon = { day: 2, period: 1 };
+    const inShop = enterShop(emptyTownLifeState(), "shop", { round: 2, now: 100, clock: noon }).state;
+    const tb = causeTrouble(inShop, "shop", { round: 2, clock: noon, now: 200, note: "掀了药秤" }).state;
+    expect(buildTownLifeBoard(tb)).toContain("回春堂");
+    const board = buildTownLifeBoard(tb);
+    expect(board).toContain("闹过事");
+    expect(board).toContain("轰出门");
+    expect(board).toContain("冷脸期到第 2 日");
+    expect(board).not.toContain("霓裳阁");
+    expect(board).not.toContain("- 斗兽场：");
+
+    const inArena = enterArena(emptyTownLifeState(), { round: 2, now: 100, clock: noon }).state;
+    const at = causeTrouble(inArena, "arena", { round: 2, clock: noon, now: 200 }).state;
+    const ab = buildTownLifeBoard(at);
+    expect(ab).toContain("斗兽场");
+    expect(ab).toContain("闹过事");
+    expect(ab).toContain("铁疤");
+    expect(ab).toContain("冷脸期");
+  });
+
   it("extensions.townLife 单一状态：白名单往返不丢、跨章跟着人走、老档不夹带、写坏不生成", () => {
     let st = enteredShop("shop");
     st = workShift(st, "shop", "pick_herbs", { round: 2, clock: { day: 2, period: 1 }, wageIndex: 1, now: 300 }).state;
@@ -748,8 +809,10 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
 
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("townLife: rawExt.townLife");
-    expect(engine).toContain("townLife: extForWrite.townLife");
-    expect(engine).toContain("ctx.townLifeBoard = buildTownLifeBoard(");
+    // 主推演写回不拿回合初快照覆盖并发期间面板写入的 townLife（同 consequences 的 P0-2 处理）
+    expect(engine).not.toContain("townLife: extForWrite.townLife");
+    expect(engine).toContain("settleTownLife(tlRaw, normalizeClock(");
+    expect(engine).toContain("buildTownLifeBoard(tlSettled, { who })");
     const prompts = read("src/core/game/game-prompts.ts");
     expect(prompts).toContain("(ctx.townLifeBoard ? `\\n\\n${ctx.townLifeBoard}` : \"\")");
     const types = read("src/core/game/types.ts");

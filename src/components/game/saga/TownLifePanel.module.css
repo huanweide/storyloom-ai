@@ -231,27 +231,30 @@
   flex-direction: column;
   overflow: hidden;
   background:
-    radial-gradient(80% 55% at 50% 0%, rgba(217, 160, 94, 0.08), transparent 70%),
-    linear-gradient(180deg, rgba(24, 17, 11, 0.4), rgba(12, 9, 6, 0.65));
+    radial-gradient(80% 55% at 50% 0%, rgba(217, 160, 94, 0.07), transparent 70%),
+    linear-gradient(180deg, rgba(24, 17, 11, 0.18), rgba(12, 9, 6, 0.42));
 }
 
-/* 开源实拍舞台（沿用 public/game/ward/ 既有素材）+ 暗色遮罩：底图只做气氛，卡片仍是暗木可读 */
+/* 开源实拍舞台（沿用 public/game/ward/ 既有素材，与城镇街面/场地同一套底图）+ 暗色遮罩：
+   底图要看得见、卡片仍是暗木可读——和城镇舞台「文字浮在实拍底图上」是一路画风。 */
 .backdrop {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.32;
+  opacity: 0.62;
   pointer-events: none;
-  filter: saturate(0.92) brightness(0.8);
+  filter: saturate(0.95) brightness(0.86) contrast(1.02);
 }
 
 .scrim {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(12, 9, 6, 0.62), rgba(10, 8, 5, 0.84) 55%, rgba(8, 6, 4, 0.94));
+  background:
+    radial-gradient(120% 92% at 50% 44%, rgba(8, 6, 4, 0) 36%, rgba(8, 6, 4, 0.42) 74%, rgba(8, 6, 4, 0.82) 100%),
+    linear-gradient(180deg, rgba(10, 8, 5, 0.86) 0%, rgba(10, 8, 5, 0.42) 12%, rgba(10, 8, 5, 0.26) 32%, rgba(8, 6, 4, 0.44) 60%, rgba(8, 6, 4, 0.8) 88%, rgba(6, 5, 3, 0.92) 100%);
 }
 
 .stageScroll {
@@ -421,7 +424,7 @@
 .zoneCard {
   border: 1px solid rgba(190, 150, 90, 0.26);
   border-radius: 12px;
-  background: rgba(26, 18, 12, 0.72);
+  background: rgba(26, 18, 12, 0.82);
   padding: 11px 14px;
   margin-bottom: 14px;
 }
@@ -488,7 +491,7 @@
 .job {
   border: 1px solid rgba(190, 150, 90, 0.24);
   border-radius: 11px;
-  background: rgba(30, 21, 14, 0.78);
+  background: rgba(30, 21, 14, 0.84);
   padding: 10px 11px;
   display: flex;
   flex-direction: column;
@@ -552,14 +555,14 @@
   border: 1px solid rgba(180, 136, 84, 0.34);
   border-left: 3px solid #c99055;
   border-radius: 10px;
-  background: rgba(34, 24, 15, 0.82);
+  background: rgba(34, 24, 15, 0.86);
   padding: 10px 12px;
 }
 
 .plotDone {
   border-left-color: #6f8f7a;
-  background: rgba(24, 26, 20, 0.7);
-  opacity: 0.84;
+  background: rgba(24, 26, 20, 0.78);
+  opacity: 0.86;
 }
 
 .plotTop {
@@ -710,7 +713,7 @@
   border: 1px solid rgba(158, 134, 102, 0.34);
   border-left: 3px solid #b36a4c;
   border-radius: 9px;
-  background: rgba(26, 23, 19, 0.82);
+  background: rgba(26, 23, 19, 0.86);
   padding: 8px 11px;
   font-size: 12.5px;
   flex-wrap: wrap;
@@ -934,3 +937,17 @@
 
 .enterAgainBtn:hover:not(:disabled) { background: linear-gradient(180deg, #87502c, #5e361c); }
 .enterAgainBtn:disabled { opacity: 0.55; cursor: default; }
+
+/* 实拍底图亮起来之后：浮在舞台上的字补一层影，仍然清楚可读（卡片内不动） */
+.eyebrow,
+.heading,
+.keeper,
+.blurb,
+.motif,
+.zoneChip,
+.cue,
+.secHead h3,
+.secHead small,
+.empty {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 9px rgba(0, 0, 0, 0.55);
+}

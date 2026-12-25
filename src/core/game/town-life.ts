@@ -698,11 +698,19 @@ export const LIFE_NPC_SEEDS: ReadonlyArray<TownNpcSeed> = Object.freeze([
 /**
  * 幂等确保百业志里的真 NPC 都有角色卡：城镇默认 NPC（沈老三/周伯/陆青砚/陆九爷/柳姨/铁疤/…）
  * + 老赵 / 锦娘 / 老瘸 三位补种。已有真卡绝不覆盖（只补缺失的 townVenue 标记）。
+ * changed=true 表示有新建、或已有卡被补了 townVenue——调用方要凭这个落盘（只看 createdNames 会丢掉补标）。
  */
 export function ensureLifeNpcSheets(
   sheets: Record<string, any>,
   nowIso = new Date().toISOString(),
-): { sheets: Record<string, any>; createdNames: string[] } {
+): { sheets: Record<string, any>; createdNames: string[]; changed: boolean } {
+  const sig = (src: Record<string, any>) =>
+    JSON.stringify(
+      Object.keys(src || {})
+        .sort()
+        .map((n) => [n, src[n] && typeof src[n] === "object" ? src[n].townVenue || "" : ""]),
+    );
+  const before = sig(sheets);
   let out = ensureAllTownNpcs(sheets, nowIso);
   let next = out.sheets as Record<string, any>;
   const created = [...out.createdNames];
@@ -711,7 +719,7 @@ export function ensureLifeNpcSheets(
     next = r.sheets;
     if (r.created) created.push(seed.name);
   }
-  return { sheets: next, createdNames: created };
+  return { sheets: next, createdNames: created, changed: created.length > 0 || sig(next) !== before };
 }
 
 // ============================================================================
@@ -1230,6 +1238,34 @@ function banText(life: { bannedUntil: LifeClock | null }, clock?: Partial<LifeCl
   return null;
 }
 
+/**
+ * 进一处就离开别处：人在城里同一时间只待在一处（一间铺子或斗兽场）。
+ * 换地方时把别处的 entered 落下，并在那处留一笔「离开」——不然会出现同时「在回春堂里」又「在斗兽场里」。
+ */
+function vacateOthers(state: TownLifeState, keep: LifeBuildingId, round: number, now: number): TownLifeState {
+  let next = state;
+  for (const id of SHOP_IDS) {
+    if (id === keep) continue;
+    const s = next.shops[id];
+    if (!s.entered) continue;
+    const def = shopDef(id);
+    next = {
+      ...next,
+      shops: {
+        ...next.shops,
+        [id]: withEvent({ ...s, entered: false }, { at: now, round, kind: "leave", text: `出了${def.name}，回到街上。` }, now),
+      },
+    };
+  }
+  if (keep !== "arena" && next.arena.entered) {
+    next = {
+      ...next,
+      arena: withEvent({ ...next.arena, entered: false }, { at: now, round, kind: "leave", text: "出了斗兽场，回到街上。" }, now),
+    };
+  }
+  return next;
+}
+
 export function enterShop(
   state: TownLifeState,
   shopId: string,
@@ -1243,7 +1279,8 @@ export function enterShop(
   if (until) return { ok: false, changed: false, state, note: "", error: `上回在${def.name}闹过一场，${def.keeper}还没消气——${until}之前，伙计只当没看见你。` };
   if (cur.entered) return { ok: true, changed: false, state, note: `你已经在${def.name}里了。` };
   const next = withEvent({ ...cur, entered: true }, { at: now, round, kind: "enter", text: `推门进了${def.name}，${def.keeper}抬了下眼皮。` }, now);
-  return { ok: true, changed: true, state: { ...state, shops: { ...state.shops, [def.id]: next }, updatedAt: now }, note: `你推开了${def.name}的门。` };
+  const opened: TownLifeState = { ...state, shops: { ...state.shops, [def.id]: next } };
+  return { ok: true, changed: true, state: { ...vacateOthers(opened, def.id, round, now), updatedAt: now }, note: `你推开了${def.name}的门。` };
 }
 
 export function leaveShop(state: TownLifeState, shopId: string, opts: { round?: number; now?: number } = {}): LifeMoveOutcome {
@@ -1277,7 +1314,8 @@ export function enterArena(state: TownLifeState, opts: { round?: number; now?: n
   if (until) return { ok: false, changed: false, state, note: "", error: `上回在斗兽场闹过一场，铁疤还没消气——${until}之前，看场的不会放你进去。` };
   if (cur.entered) return { ok: true, changed: false, state, note: "你已经在斗兽场里了。" };
   const next = withEvent({ ...cur, entered: true }, { at: now, round, kind: "enter", text: "掀开厚重的布帘，斗兽场的声浪一下子涌了出来。" }, now);
-  return { ok: true, changed: true, state: { ...state, arena: next, updatedAt: now }, note: "你走进了斗兽场，看台上的人声压过铜锣。" };
+  const opened: TownLifeState = { ...state, arena: next };
+  return { ok: true, changed: true, state: { ...vacateOthers(opened, "arena", round, now), updatedAt: now }, note: "你走进了斗兽场，看台上的人声压过铜锣。" };
 }
 
 export function leaveArena(state: TownLifeState, opts: { round?: number; now?: number } = {}): LifeMoveOutcome {
@@ -1873,9 +1911,9 @@ export function buildTownLifeBoard(raw: unknown, opts: { who?: string; maxPlots?
 
   const touchedShops = SHOP_IDS.filter((id) => {
     const s = state.shops[id];
-    return s.jobsDone > 0 || s.plots.length > 0;
+    return s.jobsDone > 0 || s.plots.length > 0 || !!s.bannedUntil;
   });
-  const arenaTouched = state.arena.jobsDone > 0 || state.arena.plots.length > 0;
+  const arenaTouched = state.arena.jobsDone > 0 || state.arena.plots.length > 0 || !!state.arena.bannedUntil;
   if (!touchedShops.length && !arenaTouched) return "";
 
   lines.push("## 市井生涯（百业志 · 铺面与斗兽场——正文必须认得，别写成没这回事）");
@@ -1887,6 +1925,11 @@ export function buildTownLifeBoard(raw: unknown, opts: { who?: string; maxPlots?
       const lastLedger = [...s.ledger].reverse().find((l) => l.kind === "wage");
       lines.push(
         `- 打工：你在${def.name}做过 ${s.jobsDone} 班活${lastLedger ? `，最近一班工钱 ${lastLedger.amount} 灵石（${lastLedger.note}）` : ""}。`,
+      );
+    }
+    if (s.bannedUntil) {
+      lines.push(
+        `- 闹过事：你在${def.name}大闹了一场，被${def.keeper}当场轰出门、口碑掉了；冷脸期到第 ${s.bannedUntil.day} 日${periodLabel(s.bannedUntil.period)}，那之前再上门也进不去门。`,
       );
     }
     const acts = s.plots.filter((p) => p.status === "open").slice(0, maxPlots);
@@ -1901,11 +1944,16 @@ export function buildTownLifeBoard(raw: unknown, opts: { who?: string; maxPlots?
     const parts: string[] = [`热度 ${a.heat}`];
     if (a.jobsDone > 0) parts.push(`你在这儿做过 ${a.jobsDone} 班活`);
     lines.push(`- 斗兽场：${parts.join("；")}。`);
+    if (a.bannedUntil) {
+      lines.push(
+        `- 闹过事：你在斗兽场大闹了一场，被${ARENA_DEF.keeper}当场轰出门、场子热度掉了；冷脸期到第 ${a.bannedUntil.day} 日${periodLabel(a.bannedUntil.period)}，那之前再上门也进不去。`,
+      );
+    }
     for (const p of a.plots.filter((x) => x.status === "open").slice(0, maxPlots)) lines.push(...plotBoardLines(p));
   }
 
   lines.push(
-    "规矩：在铺子/斗兽场里大闹（砸货、动手、赖账、掀摊）会被当场轰出去，铺子口碑/斗兽场热度与主角声望一起掉，一阵子再上门伙计只当没看见。",
+    "规矩：在铺子/斗兽场里大闹（砸货、动手、赖账、掀摊）会被当场轰出去，铺子口碑/斗兽场热度与主角声望一起掉，冷脸期里连门都进不去。",
   );
   lines.push(
     "写法：线索只有开场、没有写好的结局；相关的人只带着一句模糊的记忆——问起来可以随口给、可以各说各的、前后对不上，每次答的都可以不一样；深层缘由按线索在推演里慢慢揭开，别在旁白里直接交代。",
