@@ -7,7 +7,7 @@
 <meta name="description" content="说书人 Storyloom 是一款本地优先的「活人江湖游戏本 × AI 长篇写作工坊」双模式开源引擎：写完长篇不崩人设，更能亲自走进书里当主角——三层记忆、微信传音、战录收账与多轮对手戏。">
 <meta property="og:title" content="说书人 Storyloom — 活人江湖游戏本 × AI 长篇写作工坊">
 <meta property="og:description" content="写完长篇不崩人设，更能直接走进书里当主角。">
-<meta property="og:image" content="screenshots/saga-v3101.png">
+<meta property="og:image" content="screenshots/home.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
   :root{
@@ -420,7 +420,7 @@
       <span class="hero-note">免费 · 开源 · 自带 Key</span>
     </div>
     <div class="hero-shot">
-      <img src="screenshots/saga-v3101.png" alt="说书人游戏本真机界面：第17章骨灯问夜、世界状态、此身状态、此地人物与九大互动入口">
+      <img src="screenshots/home.png" alt="说书人 Storyloom 首页：先造一个世界，再决定写成书，还是走进去">
     </div>
   </div>
 </header>
@@ -540,15 +540,11 @@
         </p>
         <ul class="checklist">
           <li><strong>真·三层角色记忆</strong>：重要互动实时记入胶囊（≤80 字），章末由角色自己写第一人称自述，每 3 章滚动压缩成长期传记；路人只留胶囊不占传记。</li>
-          <li><strong>战录一本账 + 已知者传播</strong>：街头交手、切磋、擂台、暗牢调教统一收账；每条写明胜负与「谁知情」——小场只有场边看见的人才记得，绝不离奇全城广播。</li>
-          <li><strong>规矩与此刻状态最高优先级</strong>：人物卡自定规矩钉在推演末尾，每句台词照做；正文写明卸下口球或换衣，右栏「此身」立刻同步对账。</li>
-          <li><strong>城镇坊市 + 多轮对手戏</strong>：回春堂买卖讲价、行商立约定（履约/违约全入账）、上擂台或进暗牢；切磋、赠礼、拜师先过招搭话再判定。</li>
+          <li><strong>战录一本账 + 已知者传播</strong>：街头交手、切磋、擂台与副本挑战统一收账；每条写明胜负与「谁知情」——小场只有场边看见的人才记得，绝不离奇全城广播。</li>
+          <li><strong>规矩与此刻状态最高优先级</strong>：人物卡自定规矩钉在推演末尾，每句台词照做；正文写明换装或状态变化，右栏「此身」立刻同步对账。</li>
+          <li><strong>城镇坊市 + 多轮对手戏</strong>：回春堂买卖讲价、行商立约定（履约/违约全入账）、上擂台或挑战副本；切磋、赠礼、拜师先过招搭话再判定。</li>
         </ul>
-        <div class="shot-pair">
-          <figure><img src="screenshots/card-memory-guyan.png" alt="角色卡三层记忆：顾砚立绘、暗处胶囊、章末自述与长期传记"><figcaption>角色卡三层记忆：胶囊 → 章末自述 → 3 章压缩传记。</figcaption></figure>
-          <figure><img src="screenshots/battlebook-v3101.png" alt="战录台：交手、切磋、擂台、暗牢调教一本账与已知者"><figcaption>战录台：每场交手与调教收成一本账，写明谁知情。</figcaption></figure>
-        </div>
-      </section>
+</section>
 
       <section class="doc reveal" id="living-world">
         <div class="eyebrow">LIVING WORLD</div>
@@ -563,11 +559,7 @@
           <li><strong>关系谱册</strong>：家谱、亲密关系、师徒结义、同门盟友与仇敌统一收拢，点开人名直达人物卡。</li>
           <li><strong>伏笔而非弹窗</strong>：目的、约定、传闻先记在账上，由正文决定何时演出；时机不合适就继续伏着，不会突然跳出战斗或申请框。</li>
         </ul>
-        <div class="shot-pair">
-          <figure><img src="screenshots/game-chat.png" alt="传音：微信式会话、联络人与结识推演"><figcaption>传音：会话、联络人、递名帖，陌生人先结识。</figcaption></figure>
-          <figure><img src="screenshots/game-sheet.png" alt="人物志：立绘、属性、关系与行装"><figcaption>人物志：他的欲望、底牌与关系，都有处可看。</figcaption></figure>
-        </div>
-      </section>
+</section>
 
       <section class="doc reveal" id="explore">
         <div class="eyebrow">EXPLORE MODE</div>
@@ -613,7 +605,7 @@
         <div class="eyebrow">DESKTOP APP</div>
         <h2>不想开终端？双击就开。</h2>
         <p class="lead">
-          同一套界面装进桌面壳：Windows 安装版装完自动更新，也有免安装的便携包。macOS 与 Web 共用同一份作品，换机器接着写。
+          同一套界面装进桌面壳：Windows 安装版装完自动更新，不用装 Node、不碰命令行，双击安装即用；作品存在本机 SQLite，换机器复制数据库文件就能接着写。
         </p>
         <div class="desktop-frame">
           <div class="win-bar">
@@ -623,25 +615,28 @@
           <img src="screenshots/desktop-scene.png" alt="说书人桌面版：Windows 窗口、桌面图标与自动更新提示">
         </div>
         <div class="desktop-meta">
-          <span>Storyloom-3.102.0-setup.exe · 装完自动更新</span>
-          <span>Storyloom-3.102.0.zip · 解压即用</span>
+          <span>Storyloom-3.102.0-setup.exe · 约 411 MB</span>
+          <span>Windows 安装版 · 装完自动更新</span>
           <span>作品存于本机 SQLite</span>
         </div>
       </section>
 
       <section class="doc reveal" id="install">
         <div class="eyebrow">INSTALL</div>
-        <h2>三种装法，挑一个。</h2>
-        <h3>桌面版（推荐）</h3>
-        <p>Windows / macOS 安装包，下载即用，自带更新。</p>
+        <h2>四种方式，挑一个顺手的。</h2>
+        <h3>1. Windows 桌面安装版（推荐 · 约 411 MB）</h3>
+        <p>无需装 Node、不碰命令行，下载 <code>Storyloom-3.102.0-setup.exe</code> 双击安装，支持自动更新（首次如遇 SmartScreen 提示，点「更多信息 → 仍要运行」）。</p>
         <pre><code>https://github.com/huanweide/storyloom-ai/releases/latest</code></pre>
-        <h3>源码运行</h3>
+        <h3>2. 源码本地运行（Windows / macOS / Linux）</h3>
         <pre><code>git clone https://github.com/huanweide/storyloom-ai.git
-cd novel-smith
+cd storyloom-ai
+cp .env.example .env
 npm install
-npm run dev</code></pre>
-        <h3>只想先看看界面</h3>
-        <p>打开<a href="../" style="color:var(--cinnabar)">静态界面预览</a>：首页、小说工作台、游戏本与传音都能直接点，内置示例数据，不调 AI、不保存输入；本页往下翻还有真实运行截图。完整写作与 AI 生成请下载桌面版或本地运行。</p>
+npm run dev:db</code></pre>
+        <h3>3. 免费云端私有部署（Vercel + Turso）</h3>
+        <p>不想在本地运行、希望手机电脑随时访问且数据归自己：用免费的 Vercel + Turso 建个人云库即可，详见仓库 README「免费云端部署」。</p>
+        <h3>4. 只想先看看界面（免安装在线预览）</h3>
+        <p>打开<a href="../" style="color:var(--cinnabar)">静态界面预览</a>：首页、小说工作台、游戏本与传音都能直接点，内置示例数据，不调 AI、不保存输入；本页往下翻还有真实运行截图。</p>
       </section>
 
       <section class="doc reveal" id="faq">
@@ -690,17 +685,13 @@ npm run dev</code></pre>
     <div class="eyebrow">REAL SCREENS</div>
     <h2>每一张，都是真界面。</h2>
   </div>
-  <div class="gallery-rail">
-    <figure><img src="screenshots/saga-v3101.png" alt="游戏本第17章骨灯问夜实况"><figcaption>游戏本 · 第17章正文、此身状态与九大入口</figcaption></figure>
-    <figure><img src="screenshots/battlebook-v3101.png" alt="战录台：交手、擂台与暗牢调教"><figcaption>战录台 · 切磋/擂台/暗牢一本账与已知者</figcaption></figure>
-    <figure><img src="screenshots/card-memory-guyan.png" alt="角色卡三层记忆"><figcaption>角色卡记忆 · 胶囊 → 章末自述 → 3章传记</figcaption></figure>
-    <figure><img src="screenshots/game-records-timeline.png" alt="右栏记录统一时间线"><figcaption>记录时间线 · 五类可筛，直跳记忆与战录</figcaption></figure>
-    <figure><img src="screenshots/game-reconcile.png" alt="此刻状态跟随正文"><figcaption>此刻状态 · 卸下口球与束缚立刻对账</figcaption></figure>
-    <figure><img src="screenshots/game-market.png" alt="城镇坊市入口"><figcaption>城镇坊市 · 行商谈约定、回春堂与暗牢</figcaption></figure>
-    <figure><img src="screenshots/game-chat.png" alt="游戏本传音"><figcaption>传音 · 会话、联络人与关系网裂变</figcaption></figure>
-    <figure><img src="screenshots/game-dice.png" alt="游戏本检定"><figcaption>检定 · 命运投掷，骰出什么是什么</figcaption></figure>
+    <div class="gallery-rail">
+    <figure><img src="screenshots/home.png" alt="说书人 Storyloom 首页"><figcaption>首页 · 先造一个世界，再决定写成书，还是走进去</figcaption></figure>
     <figure><img src="screenshots/workspace.png" alt="小说工作台"><figcaption>小说工作台 · 章纲、正文、审稿同屏</figcaption></figure>
     <figure><img src="screenshots/explore.png" alt="探讨模式"><figcaption>探讨 · 先聊明白，再收成卡</figcaption></figure>
+    <figure><img src="screenshots/settings.png" alt="设置页"><figcaption>设置 · 自带模型 Key，数据留在本机</figcaption></figure>
+    <figure><img src="screenshots/desktop-scene.png" alt="桌面版窗口"><figcaption>桌面版 · Windows 窗口、桌面图标与更新提示</figcaption></figure>
+    <figure><img src="screenshots/changelog.png" alt="更新面板"><figcaption>更新面板 · 每次改动都写清楚</figcaption></figure>
   </div>
 </section>
 

@@ -192,3 +192,13 @@ taste/_before/
 taste/_ref/
 taste/_check/
 _backup/
+
+# ── 2026-12-25 GitHub 脱敏：本地 3D 模型/贴图/姿势参考/过程产物永不入库 ──
+# 代码开源，资产本地放；CREDITS 与第三方许可文本保留在仓库里
+/public/dolls/*
+!/public/dolls/CREDITS.md
+!/public/dolls/licenses/
+/public/pose-ref/
+/storyloom-upgrade/_dl/
+/_work/
+/.tdd-plus/

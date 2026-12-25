@@ -28,7 +28,8 @@
     "rebuild:electron": "node scripts/fetch-native.mjs electron",
     "rebuild:node": "node scripts/fetch-native.mjs node",
     "audit:hover": "node tools/hover-geometry-check.mjs",
-    "audit:visual": "node tools/visual-audit.mjs"
+    "audit:visual": "node tools/visual-audit.mjs",
+    "check:assets": "node scripts/check-sensitive-assets.mjs"
   },
   "engines": {
     "node": ">=20"
