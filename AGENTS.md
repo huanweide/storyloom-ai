@@ -185,3 +185,23 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - `node scripts/devkit.mjs verify [--full] [测试文件…]`：tsc 0 + vitest；改逻辑只跑定向文件，收尾才全量。
 - 写测试：断言行为与关键接线串（函数名/字段/接口路径），别对整段中文提示词做精确匹配（中文一改就红，浪费时间）。
 <!-- END:devkit-rules -->
+
+<!-- BEGIN:parallel-rules (2026-12-25 并行线规约) -->
+## 🔴 并行协作规约（多 Agent 同机 · 2026-12-25 起）
+
+背景：多条 agent 线共用一个工作树曾在同一天造成：169 文件 8 万行的大杂烩提交、3001 被别的会话起 `next start` 顶掉（改码不生效）、better-sqlite3 ABI 被切（db=false）、同文件互改。**新线一律走独立 worktree**：
+
+- `node scripts/agent-parallel.mjs status`：主树 dirty + 所有 worktree 一览。
+- `node scripts/agent-parallel.mjs new <线名>`：建 `~/Projects/storyloom-wt/<线名>` + 分支 `feat/<线名>`；自动挂 node_modules / public 人偶资产，复制 .env 与 data 副本，打印建议端口。
+- `node scripts/agent-parallel.mjs merge <线名>`：要求主树干净 + 该线已 commit，`--no-ff` 合回。
+- `node scripts/agent-parallel.mjs remove <线名>`：合并后清理（dirty 会拒绝）。
+
+硬规矩：
+1. 只 `git add <自己动过的文件>`；禁止 `git add -A` / `git commit -a`；不把别人未提交的改动卷进自己的 commit；一条线一个 commit、提交信息写线名。
+2. 禁止 `git checkout -- .` / `git reset --hard` / `git clean`（会抹掉别人的活）。
+3. 端口：3001 只归主树 dev（`node scripts/devkit.mjs restart`）；并行线用 `PORT=31xx node scripts/devkit.mjs restart` 或只跑 tsc/vitest；**别在 3001 起 `next start`**（顶掉 dev、改码不生效、白测）。
+4. 原生模块 ABI：better-sqlite3 用与 dev 同一个 node 取（`node scripts/fetch-native.mjs node`）；切完看 `node scripts/devkit.mjs status` 的 db=true 才算好。
+5. 测试写库前 `node scripts/devkit.mjs probe <sessionId> --save=<file>`，测完 `--restore`。
+6. 历史大杂烩（如 53cc503b）不回滚不重写：已合入的线在 CHANGELOG 认领自己的部分即可。
+7. 记忆 / skill / MCP 的唯一同步入口：`~/.shared-agents/agent-sync.ps1 -Status`（十一道闸：G1 记忆 · G2 skill · G10 MCP · G11 记忆 lint 等）；`-Fix` 自动修、`-Push` 全量推。
+<!-- END:parallel-rules -->
