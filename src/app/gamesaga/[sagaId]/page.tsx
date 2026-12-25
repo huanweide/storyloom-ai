@@ -44,6 +44,7 @@ import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
 // v3.43.0：每章目标字数——默认 6000，出发前可自定义（1500–30000）
 import { CHAPTER_WORD_PRESETS, DEFAULT_CHAPTER_WORDS, clampChapterWords } from "@/core/game/chapter-words";
+import { toContextOnlyTurns } from "@/core/game/section-flow";
 import { PersonPanel } from "@/components/game/saga/PersonPanel";
 import { BattleStage } from "@/components/game/saga/BattleStage";
 import { BattleBook } from "@/components/game/saga/BattleBook";
@@ -228,6 +229,10 @@ interface TurnRec {
   worldBeat?: string[];
   /** v3.80.0：本回合的戏外回执（判定档位 / 关系 Δ / 物品 / 时钟），正文下折叠成卡 */
   turnReceipt?: TurnReceipt | null;
+  /** v3.107 无感续节：当前节之前留下的只读「上文」（负 round 占位，不参与本轮撤回/重掷/编辑） */
+  contextOnly?: boolean;
+  sectionIndex?: number;
+  sectionTitle?: string;
 }
 /** 两段式骰子浮层状态 */
 interface DiceState {
@@ -1116,7 +1121,8 @@ function SagaDetailInner() {
       return;
     }
     // 有可恢复的局就别抢：resumeChapter 会把轮次、背包、地点一起拉回来
-    if (live.some((c) => c.sessionId && c.sessionRound > 0)) return;
+    // v3.107：自动分节后的新节已有会话（第 0 轮待续写）也算可恢复的局，不能被当成新章抢着开场
+    if (live.some((c) => !!c.sessionId)) return;
     autoPickedRef.current = true;
     setActiveChapter(live[0]);
   }, [saga, activeChapter]);
@@ -2077,22 +2083,33 @@ useEffect(() => {
             if (fresh.length) setNewbornNotice(fresh.slice(-3));
           })
           .catch(() => {});
-        setTurns((prev) => [...prev, {
+        const appendedTurn: TurnRec = {
           round: newRound,
           playerAction: actionText,
-    narrative: done.narrative || "",
-    attemptOutcome: done.attemptOutcome,
-    attemptSource: done.attemptSource,
-    attemptLabel: done.attemptLabel,
-    attemptNote: done.attemptNote,
-    attemptHint: done.attemptHint,
+          narrative: done.narrative || "",
+          attemptOutcome: done.attemptOutcome,
+          attemptSource: done.attemptSource,
+          attemptLabel: done.attemptLabel,
+          attemptNote: done.attemptNote,
+          attemptHint: done.attemptHint,
           inspectBrief: done.inspectBrief,
           youLines: done.youLines,
           worldLines: done.worldLines,
           worldBeat: done.worldBeat,
           timeLine: done.timeLine,
           turnReceipt: (done as any).turnReceipt ?? null,
-        }]);
+        };
+        setTurns((prev) => {
+          if ((done as any).sectionRolled) {
+            // v3.107 无感续节：这一轮已经写进旧节；把它连同更早的上文改列为只读「上文」（负序号），
+            // 新节从第 1 轮重新计——不弹开场、不空白，旧正文继续留在阅读区最上面，可直接滑回去看。
+            return toContextOnlyTurns([...prev, appendedTurn], {
+              index: activeChapter?.index,
+              title: activeChapter?.title,
+            });
+          }
+          return [...prev, appendedTurn];
+        });
         // 生成完毕：这一轮的开头如果在视野里（玩家正跟着流式读），就**不动**——
         // 生成途中一直在跟随底部，正文落地时玩家已经读到那儿了，再跳一次就是「瞬移」；
         // 只有这一轮整段都不在视野（玩家中途翻走了）才把开头带回眼前，而且是平滑的。
@@ -2423,6 +2440,13 @@ useEffect(() => {
       const nextSid = String(detail.newSessionId || "").trim();
       if (!nextSid) return;
       setSessionId(nextSid);
+      setTotalWords(0);
+      setRound(0);
+      setStreamed("");
+      setPendingTurn(null);
+      relationDeltasRef.current = new Map();
+      // v3.107：切到新节后，主舞台内存里的旧轮次改列为只读上文（负序号），下一轮从第 1 轮重新计
+      setTurns((prev) => toContextOnlyTurns(prev));
       if (detail.newChapterId) {
         setActiveChapter((prev) => ({
           ...(prev || {
@@ -2545,13 +2569,25 @@ useEffect(() => {
       setItems((sm.items || []) as GItem[]);
       setEntities((sm.entities || []) as GEntity[]);
       setOptions((sm.options || []) as GameOption[]);
-      setTurns((sm.turns || []).map((t: any) => ({
-        round: t.round, playerAction: t.playerAction, narrative: t.narrative || "",
-  attemptLabel: t.attemptLabel, attemptNote: t.attemptNote,
-  attemptHint: t.attemptHint, attemptOutcome: t.attemptOutcome, attemptSource: t.attemptSource, inspectBrief: t.inspectBrief,
-        youLines: t.youLines, worldLines: t.worldLines, worldBeat: t.worldBeat, timeLine: t.timeLine,
-        turnReceipt: t.turnReceipt ?? null,
-      })));
+      // v3.107：turns = 最近几节的上文（只读、负序号） + 当前会话的正轮次。
+      // 自动分节后的新节 r0 只剩一条空快照：过滤掉；上文仍能读、输入框直接可写——不再退回去「开场」。
+      setTurns([
+        ...((Array.isArray((sm as any).contextTurns) ? (sm as any).contextTurns : []) as any[]).map((t: any) => ({
+          round: Number(t.round),
+          playerAction: String(t.playerAction || ""),
+          narrative: String(t.narrative || ""),
+          contextOnly: true as const,
+          ...(t.sectionIndex != null ? { sectionIndex: Number(t.sectionIndex) } : {}),
+          ...(t.sectionTitle ? { sectionTitle: String(t.sectionTitle) } : {}),
+        })),
+        ...(sm.turns || []).filter((t: any) => Number(t.round) >= 1).map((t: any) => ({
+          round: t.round, playerAction: t.playerAction, narrative: t.narrative || "",
+          attemptLabel: t.attemptLabel, attemptNote: t.attemptNote,
+          attemptHint: t.attemptHint, attemptOutcome: t.attemptOutcome, attemptSource: t.attemptSource, inspectBrief: t.inspectBrief,
+          youLines: t.youLines, worldLines: t.worldLines, worldBeat: t.worldBeat, timeLine: t.timeLine,
+          turnReceipt: t.turnReceipt ?? null,
+        })),
+      ]);
       /**
        * 归档章进来是**回看**，不是继续玩（2026-11-28）。
        * idle 才是只读态：行动框不渲染，只留一条「本章已收束」的说明。
@@ -2578,7 +2614,8 @@ useEffect(() => {
     // 第 2 章玩了 6 轮、第 3 章刚开 1 轮时，玩家最后玩的是第 3 章 —— 按轮次排会把他送回第 2 章。
     const at = (c: SagaChapter) => Date.parse(c.sessionUpdatedAt || "") || 0;
     const resumable = [...saga.chapters]
-      .filter((c) => c.sessionId && c.sessionRound > 0 && c.status !== "archived")
+      // v3.107：自动分节后的新节 sessionRound=0 但有 sessionId，仍是「接着上次」的活跃局
+      .filter((c) => !!c.sessionId && c.status !== "archived")
       .sort((a, b) => at(b) - at(a))[0];
     if (!resumable) return;
     autoResumedRef.current = true;
@@ -3795,7 +3832,8 @@ useEffect(() => {
             {saga.chapters.map((c) => {
               const isActive = activeChapter?.id === c.id;
               const archived = c.status === "archived";
-              const started = !!c.sessionId && c.sessionRound > 0;
+              // v3.107：自动分节后的新节已有会话（第 0 轮待续写）也算已开局——点行是接着写，不是重新开场
+                const started = !!c.sessionId;
               return (
                 <div key={c.id} className={`zm-chap${isActive ? " on" : ""}${archived ? " done" : ""}`}>
                   <button
@@ -3811,7 +3849,7 @@ useEffect(() => {
                     <span className="zm-chap-no">{c.index}</span>
                     <span className="zm-chap-t">{c.title}</span>
                     <span className="zm-chap-m">
-                      {archived ? "已收束" : started ? `第 ${c.sessionRound} 轮` : "未开始"}
+                      {archived ? "已收束" : started ? (c.sessionRound > 0 ? `第 ${c.sessionRound} 轮` : "待续写") : "未开始"}
                     </span>
                   </button>
                   <span className="zm-chap-ops">
@@ -3896,7 +3934,7 @@ useEffect(() => {
                     <i style={{ width: `${plotProgress}%` }} />
                   </div>
                 </div>
-                <p className="nv-sect-h mt-3">本章行动记录<span>{turns.length} 轮</span></p>
+                <p className="nv-sect-h mt-3">本章行动记录<span>{turns.filter((t) => !t.contextOnly).length} 轮</span></p>
                 {turns.length === 0 && <p className="mt-2 italic text-[var(--nv-text-muted)]">你做过的事会按轮次列在这里；点一条可跳回正文。</p>}
                 {turns.map((t) => (
                   <button
@@ -3905,7 +3943,7 @@ useEffect(() => {
                     title="点击跳到这一轮的正文"
                     className="mt-2 block w-full rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-2 py-1.5 text-left transition-colors hover:border-[var(--nv-creative-soft)]"
                   >
-                    <p className="text-[var(--nv-creative)]">第{t.round}轮</p>
+                    <p className="text-[var(--nv-creative)]">{t.contextOnly ? (t.sectionTitle || "上文") : `第${t.round}轮`}</p>
                     <p className="mt-0.5 line-clamp-2 text-[var(--nv-text-tertiary)]">{t.playerAction}</p>
                   </button>
                 ))}
@@ -3997,7 +4035,7 @@ useEffect(() => {
                 退出游戏模式，返回游戏本列表
               </button>
             </div>
-          ) : status === "idle" && activeChapter.sessionRound === 0 && activeChapter.status !== "archived" ? (
+          ) : status === "idle" && activeChapter.sessionRound === 0 && !activeChapter.sessionId && activeChapter.status !== "archived" ? (
             /* 出发前（2026-11-27）：点进游戏本先看清「这是什么世界、我是谁、这一章讲什么」，
                再决定从哪儿开笔。原先进来是「游戏本已就绪 · 从左侧选一章」的空台，
                左边明明列着章节，却一句话都没交代，还得再点两次才见到第一句。
@@ -4349,8 +4387,8 @@ useEffect(() => {
                                 }}
                                 className="flex w-full items-baseline gap-1.5 rounded-md px-2 py-1 text-left hover:bg-[var(--nv-surface-2)]"
                               >
-                                <span className="w-8 shrink-0 text-[10px] text-[var(--nv-creative)]/80">
-                                  第{t.round}轮
+                                <span className="w-12 shrink-0 text-[10px] text-[var(--nv-creative)]/80">
+                                  {t.contextOnly ? (t.sectionTitle || "上文") : `第${t.round}轮`}
                                 </span>
                                 <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--nv-text-secondary)]">
                                   {t.playerAction || "—"}
@@ -4511,7 +4549,7 @@ useEffect(() => {
                             )}
                             <div
                               className="zm-turn zm-prose nv-turn-enter"
-                              style={{ animationDelay: `${Math.min(t.round - 1, 6) * 45}ms` }}
+                              style={{ animationDelay: `${Math.max(0, Math.min(t.round - 1, 6)) * 45}ms` }}
                             >
         {stripProtocolBlocks(t.narrative).split(/\n+/).filter(Boolean).map((para, pi) => {
           if (/^[-*_]{3,}$/.test(para.trim())) {
@@ -4562,9 +4600,9 @@ useEffect(() => {
                                 （「与此同时」是唯一例外：它写世界发生了什么，不是你的账。） */}
                             {/* 编辑只在正在玩时给（2026-11-28）：归档章正文已写进
                                 chapter.content，改 GameState 不会同步过去，两份正文就开始漂。 */}
-                            {status === "playing" && (
+                            {status === "playing" && !t.contextOnly && (
                             <div className="mt-1 flex items-center gap-2 opacity-0 transition-opacity group-hover/turn:opacity-100">
-                              <span className="rounded-md border border-[var(--nv-border-2)]/60 px-1.5 py-0.5 text-[10px] text-[var(--nv-text-tertiary)]">第 {t.round} 轮</span>
+                              <span className="rounded-md border border-[var(--nv-border-2)]/60 px-1.5 py-0.5 text-[10px] text-[var(--nv-text-tertiary)]">{t.contextOnly ? (t.sectionTitle || "上文") : `第 ${t.round} 轮`}</span>
                               {/* 空过轮不显示操作文本：全篇空过时读起来就是连续小说 */}
                               {t.playerAction && t.playerAction !== "（空过）" && (
                                 <span className="text-[10px] text-[var(--nv-text-muted)]">{t.playerAction}</span>

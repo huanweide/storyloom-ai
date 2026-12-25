@@ -76,3 +76,59 @@ export function mergeCrossSectionRounds(input: {
   }));
   return [...bridged, ...cur];
 }
+
+/** v3.107：无感续节后留在阅读区里的「上文」（只读展示，不属于当前会话轮次） */
+export interface SectionContextTurn extends SectionTurn {
+  contextOnly: true;
+  sectionIndex?: number;
+  sectionTitle?: string;
+}
+
+/**
+ * 把已经写进正文的轮次改列为「上文」：
+ *   - round 改成负占位（-n … -1），只作排序 / DOM 锚点用，绝不拿来 PATCH / DELETE 当前会话；
+ *   - contextOnly=true，前端据此隐藏「编辑本轮」并显示节名而不是「第 -2 轮」；
+ *   - 空正文（如第 0 轮纯状态快照）一律剔除。
+ */
+export function toContextOnlyTurns<T extends { round: number; playerAction?: string; narrative?: string }>(
+  turns: T[],
+  section?: { index?: number; title?: string },
+): Array<T & SectionContextTurn> {
+  const list = (turns || []).filter((t) => String(t?.narrative || "").trim().length > 0);
+  return list.map((t, i) => ({
+    ...t,
+    round: i - list.length,
+    playerAction: String(t.playerAction || ""),
+    narrative: String(t.narrative || ""),
+    contextOnly: true as const,
+    ...(section?.index != null ? { sectionIndex: section.index } : {}),
+    ...(section?.title ? { sectionTitle: section.title } : {}),
+  })) as Array<T & SectionContextTurn>;
+}
+
+/**
+ * 上下文滑窗：「仅仅保留最新 maxSections 节（默认 5 节）可滑动看，再早的自动清理」。
+ * 传入按时间正序（旧→新）的节；只保留末尾 maxSections 节，展平为负序号的上文轮次。
+ * 旧节正文仍在章节归档里，不删除，只是不再往阅读区里堆。
+ */
+export function buildContextWindow(
+  sections: Array<{ index: number; title: string; turns: SectionTurn[] }>,
+  maxSections = 5,
+): SectionContextTurn[] {
+  const cap = Math.max(1, Math.trunc(Number(maxSections) || 5));
+  const keep = (sections || []).slice(-cap);
+  const flat: Array<{ round: number; playerAction: string; narrative: string; sectionIndex: number; sectionTitle: string }> = [];
+  for (const sec of keep) {
+    for (const t of sec.turns || []) {
+      if (!String(t?.narrative || "").trim()) continue;
+      flat.push({
+        round: 0,
+        playerAction: String(t.playerAction || ""),
+        narrative: String(t.narrative || ""),
+        sectionIndex: sec.index,
+        sectionTitle: sec.title || `第${sec.index}节`,
+      });
+    }
+  }
+  return flat.map((t, i) => ({ ...t, round: i - flat.length, contextOnly: true as const }));
+}

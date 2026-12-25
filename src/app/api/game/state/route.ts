@@ -7,6 +7,7 @@ import { normalizePlaces } from "@/core/game/place-ledger";
 import { mergeExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
 import { normalizeFamily } from "@/core/game/family-life";
+import { loadPreviousSectionsContext, RECENT_SECTION_CONTEXT_LIMIT } from "@/core/game/section-context";
 
 // PATCH /api/game/state —— 正文编辑（游戏本内直接修改某一轮叙事）
 // 入参：{ sessionId, round, narrative }
@@ -215,6 +216,11 @@ export async function GET(req: NextRequest) {
   let sessionId = searchParams.get("sessionId");
   const nodeId = searchParams.get("nodeId");
   const projectId = searchParams.get("projectId");
+  // v3.107：无感续节的上文窗口——店里内置只取最近 1 节（contextSections=1），正文页默认最新 5 节
+  const contextSections = Math.max(
+    1,
+    Math.min(8, Math.trunc(Number(searchParams.get("contextSections") || RECENT_SECTION_CONTEXT_LIMIT)) || RECENT_SECTION_CONTEXT_LIMIT),
+  );
 
   /**
    * 2026-11-27：允许按章节查最近一局（只给 sessionId 也行）。
@@ -255,6 +261,7 @@ export async function GET(req: NextRequest) {
       });
     }
     const summary = await getSessionSummary(sessionId);
+    const contextTurns = await loadPreviousSectionsContext(sessionId, contextSections);
     return NextResponse.json({
       ok: true,
       summary: {
@@ -271,6 +278,8 @@ export async function GET(req: NextRequest) {
         narrative: summary.allNarrative,
         options: summary.lastOptions,
         turns: summary.turns,
+        /** 无感续节：当前节之前最近若干节的已写正文（只读上文，负 round 占位，contextOnly=true） */
+        contextTurns,
       },
     });
   } catch (e) {
