@@ -18,7 +18,7 @@ import { stateWriter } from "@/core/game/state-write";
 import { normalizeEconomy } from "@/core/game/economy";
 import { normalizeClock, PERIOD_NAMES } from "@/core/game/world-clock";
 import { envelopeSeeds, readNarrative, writeEnvelope } from "@/core/game/narrative/ledger";
-import { ensureBrothelNpcLines } from "@/core/game/brothel-lines";
+import { ensureBrothelNpcLines, seedBrothelHazyMemories } from "@/core/game/brothel-lines";
 import {
   BROTHEL_KEEPER,
   BROTHEL_NAME,
@@ -100,6 +100,18 @@ export async function GET(req: Request) {
     const clock = normalizeClock(ext.clock);
     const me = String(session.saga?.playAsName || "主角").trim();
     const round = Math.max(1, Number(session.currentRound) || 1);
+    // 模糊旧闻：每开一局按 session id 给八位驻场各抽一条只有本人知道的旧事，灌进原系统 NPC 经历簿（ext.npcEvents）
+    // → world/chat 的 buildMemoryBlock 会把本人的那条放进【他最近经历过的】，其余七位与玩家都看不到（信息差）。
+    try {
+      await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt }) => {
+        const curExt = rawExt as Rec;
+        const r = seedBrothelHazyMemories(curExt.npcEvents, { sessionSeed: sessionId, round });
+        if (!r.added) return { result: { added: 0 } };
+        return { patch: { npcEvents: r.events }, result: { added: r.added } };
+      });
+    } catch (e) {
+      console.warn("[brothel hazy memories]", e);
+    }
     // 把驻场八人落成真正的角色卡（只补缺、不覆盖），让原系统（world/chat、world/memory、人物面板）都认他们
     let sheets: Rec = {};
     if (session.sagaId) {

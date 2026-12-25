@@ -2,10 +2,19 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { BROTHEL_LIFE_PURSUITS, BROTHEL_PEOPLE, brothelSheetsSeed, ensureBrothelCast } from "./brothel";
-import { appendBrothelWorldEvents, brothelLineId, brothelLineTitle, ensureBrothelNpcLines } from "./brothel-lines";
+import {
+  BROTHEL_HAZY_MEMORIES,
+  appendBrothelWorldEvents,
+  brothelLineId,
+  brothelLineTitle,
+  ensureBrothelNpcLines,
+  hazyMemoryOf,
+  seedBrothelHazyMemories,
+} from "./brothel-lines";
 import { noteNpcChapter } from "./narrative/storyline";
 import { emptyLedger } from "./narrative/ledger";
 import { DEFAULT_WORLD_SETTINGS, shouldLive } from "./npc-line";
+import { buildMemoryBlock } from "./world-memory";
 
 const root = (p: string) => resolve(process.cwd(), p);
 
@@ -169,5 +178,70 @@ describe("听雨楼驻场：真正接进原系统的过日子 / 自主章 / 暗�
     const seeded = readFileSync(root("src/core/game/brothel.ts"), "utf8");
     expect(seeded).toContain("live: true");
     expect(seeded).toContain("pursuit: { what: life.what");
+  });
+});
+
+describe("听雨楼驻场：模糊旧闻进原系统 NPC 经历簿（三层记忆 → world/chat prompt）", () => {
+  it("八位各有一池模糊旧闻（≥2 条）；对任意开局抽到的都是本人那一池里的一条", () => {
+    for (const p of BROTHEL_PEOPLE) {
+      const pool = BROTHEL_HAZY_MEMORIES[p.name];
+      expect(Array.isArray(pool)).toBe(true);
+      expect(pool.length).toBeGreaterThanOrEqual(2);
+      for (const sess of ["sess-a", "sess-b", "sess-c", "cmy2y4tdv0008sgslkdljzve3"]) {
+        expect(pool).toContain(hazyMemoryOf(p.name, sess));
+      }
+    }
+    expect(hazyMemoryOf("路人乙", "sess-a")).toBe("");
+  });
+
+  it("每次开局抽到的不同：同一人抽 40 个 session 至少出现两种不同旧闻", () => {
+    for (const p of BROTHEL_PEOPLE) {
+      const picks = new Set(Array.from({ length: 40 }, (_, i) => hazyMemoryOf(p.name, `session-${i}`)));
+      expect(picks.size).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("灌进 ext.npcEvents：只本人知道（who/knownBy 只有本人）、rumor、notable、legacy；同一局幂等、不同局不同", () => {
+    const r1 = seedBrothelHazyMemories([], { sessionSeed: "sess-a", round: 3 });
+    expect(r1.added).toBe(8);
+    expect(r1.events).toHaveLength(8);
+    for (const e of r1.events) {
+      expect(e.kind).toBe("rumor");
+      expect(e.weight).toBe("notable");
+      expect(e.source).toBe("legacy");
+      expect(e.who).toHaveLength(1);
+      expect(e.knownBy).toEqual(e.who);
+      expect(BROTHEL_PEOPLE.some((p) => p.name === e.who[0])).toBe(true);
+      expect(e.line).toContain("隐约记得");
+    }
+    // 同一局：第 9 轮再打开也不再重复补
+    const r2 = seedBrothelHazyMemories(r1.events, { sessionSeed: "sess-a", round: 9 });
+    expect(r2.added).toBe(0);
+    expect(r2.events).toHaveLength(8);
+    // 不同局（session）：抽到的片段至少有一人不同
+    const r3 = seedBrothelHazyMemories([], { sessionSeed: "sess-b", round: 3 });
+    expect(r1.events.map((e) => e.line).sort()).not.toEqual(r3.events.map((e) => e.line).sort());
+  });
+
+  it("原系统 buildMemoryBlock 真的把这条旧闻放进该驻场自己的对话记忆块，别的驻场读不到", () => {
+    const r = seedBrothelHazyMemories([], { sessionSeed: "sess-a", round: 3 });
+    for (const p of BROTHEL_PEOPLE) {
+      const ev = r.events.find((e) => e.who[0] === p.name)!;
+      const block = buildMemoryBlock({ events: r.events, name: p.name, viewer: "阮白", round: 3 });
+      expect(block).toContain("隐约记得一些旧事");
+      expect(block).toContain(ev.line.slice(-18));
+      const other = BROTHEL_PEOPLE.find((x) => x.name !== p.name)!;
+      const otherBlock = buildMemoryBlock({ events: r.events, name: other.name, viewer: "阮白", round: 3 });
+      expect(otherBlock).not.toContain(ev.line.slice(-18));
+    }
+  });
+
+  it("接线：听雨楼 GET 调 seedBrothelHazyMemories 并把 npcEvents 补丁写回原系统经历簿", () => {
+    const route = readFileSync(root("src/app/api/game/world/brothel/route.ts"), "utf8");
+    expect(route).toContain("seedBrothelHazyMemories(curExt.npcEvents");
+    expect(route).toContain("patch: { npcEvents: r.events }");
+    const chat = readFileSync(root("src/app/api/game/world/chat/route.ts"), "utf8");
+    expect(chat).toContain("buildMemoryBlock({");
+    expect(chat).toContain("events: ext.npcEvents");
   });
 });
