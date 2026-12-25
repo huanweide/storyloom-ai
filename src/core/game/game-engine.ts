@@ -17,6 +17,7 @@ import { getEffectiveConfig, createLLMClient, completeText } from "@/core/llm/cl
 import { evaluateConfirmEligibility, applyConfirm } from "@/core/confirm-guard";
 import { STATUS_COMPLETED, STATUS_CONFIRMED, STATUS_DRAFTING } from "@/core/story-status";
 import { buildGameSystemPrompt, buildActionPrompt, buildPlayerActionGrounding, parseGameOutput, buildPersonaContract, buildPersonaRoundAnchor, buildDirectorContract, buildDirectorRoundAnchor, isConfrontationalAction } from "./game-prompts";
+import { isSiliconflowRoute, pickExplicitAnchor, buildAdultNarrativeModeBlock, streamAdultNarrative } from "./adult-narrative-mode";
 import { combatConstraint } from "./combat";
 import { arbitrateRoll, computeAdjustments, nextRollStats, judgeRoll, rateLabel, type RollStats } from "./roll-arbiter";
 import { sheetBrief } from "./background-leverage";
@@ -2295,7 +2296,7 @@ worldStateInjected?: boolean;
    * 真机教训（尝试律那条）：模型会整块忽略长 system prompt 的尾随段。
    */
   // v3.96.0：主角个人规矩 + 此刻状态压到用户消息最末尾（离生成最近）；文风块之后再钉，优先级最高
-  const userPrompt = narrativeAction + (styleBlock.text ? `\n\n${styleBlock.text}` : "") + (ctx.personalRulesBlock ? `\n\n${ctx.personalRulesBlock}` : "");
+  let userPrompt = narrativeAction + (styleBlock.text ? `\n\n${styleBlock.text}` : "") + (ctx.personalRulesBlock ? `\n\n${ctx.personalRulesBlock}` : "");
 
   /**
    * 监测（2026-12-11）：把**真的拼进去了**的通道与层级报给前端。
@@ -2315,6 +2316,22 @@ worldStateInjected?: boolean;
   // 3. 获取 LLM 配置并创建客户端
   const llmConfig = await getEffectiveConfig();
   const client = createLLMClient(llmConfig);
+  // v3.103.0：硅基流动路由追加「成人向长篇 · 正文口径」（钉在用户消息最末尾，压过一切通用写作习惯）；
+  // 上文真写过的段落优先做语感参照，没写过才用静态参照。
+  const adultModeOn = isSiliconflowRoute(llmConfig);
+  if (adultModeOn) {
+    let recentExplicit = "";
+    try {
+      const prior = await prisma.gameState.findMany({
+        where: { sessionId: session.id },
+        orderBy: { round: "desc" },
+        take: 4,
+        select: { narrative: true },
+      });
+      recentExplicit = pickExplicitAnchor(prior.map((p) => p.narrative).reverse());
+    } catch { /* 读不到上文就只用静态参照，不影响这一轮 */ }
+    userPrompt += `\n\n${buildAdultNarrativeModeBlock({ recentExplicit })}`;
+  }
   // 4. 流式生成
   const messages = [
     { role: "system" as const, content: finalSystemPrompt },
@@ -2324,13 +2341,18 @@ worldStateInjected?: boolean;
   let fullResponse = "";
   let tailStartAt: number | null = null;
   try {
-    const stream = client.chatStream({
+    const stream = streamAdultNarrative(client, {
       model: llmConfig.writerModel,
       messages,
       temperature: 0.85,
       // 轻回合只写过场：预算压到 900（推理链仍吃预算）；正戏保留 4096
       maxTokens: input.light ? 900 : 4096,
       signal, // 阿游 P1-1：把前端透传的 abort 信号转发到底层 fetch，停止后 LLM 真正中断、灭 token 浪费
+    }, {
+      enabled: adultModeOn,
+      maxRetries: 1,
+      // 助手客套 / 被内容策略截断 / 空流：这一遍丢弃，口径重申续写一次；两次都没写成才报错不落库
+      onRetry: (n, why) => console.warn("[adult-mode] 正文未写成，口径重申续写", { attempt: n, why, sessionId: session.id }),
     });
     for await (const chunk of stream) {
       // 流式期用户停止：abort 信号透传进来后立即放弃本轮，停止消费并准备丢弃提交（阿游 P0-1）
@@ -5589,20 +5611,27 @@ export async function* processGameStart(
   }
   const llmConfig = await getEffectiveConfig();
   const client = createLLMClient(llmConfig);
+  const openingAdultMode = isSiliconflowRoute(llmConfig);
   const messages = [
     { role: "system" as const, content: openingSystem },
     // v3.96.0：开篇同样把主角个人规矩与此刻状态钉在用户消息最末尾（在文风注入之后，最高优先级）
     { role: "user" as const, content: `${openingUserFinal}${openingPersonalBlock ? `\n\n${openingPersonalBlock}` : ""}` },
   ];
+  // v3.103.0：硅基流动路由再追加成人向正文口径，从第一句起就按本作的尺度写（仍钉在 user 末尾）
+  if (openingAdultMode) messages[messages.length - 1].content += `\n\n${buildAdultNarrativeModeBlock()}`;
 
   let fullResponse = "";
   try {
-    const stream = client.chatStream({
+    const stream = streamAdultNarrative(client, {
       model: llmConfig.writerModel,
       messages,
       temperature: 0.85,
       maxTokens: 4096,
       signal,
+    }, {
+      enabled: openingAdultMode,
+      maxRetries: 1,
+      onRetry: (n, why) => console.warn("[adult-mode] 开篇未写成，口径重申续写", { attempt: n, why }),
     });
     for await (const chunk of stream) {
       if (signal?.aborted) return;
