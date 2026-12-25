@@ -236,3 +236,15 @@
   .cy-main { grid-template-columns: 1fr; overflow-y: auto; }
   .cy-col { overflow: visible; }
 }
+
+/* 暗色主题（html.theme-yunbi）的全局 header 规则会覆盖庭院羊皮纸顶栏，导致深字压在深蓝底上；
+   这里锁回羊皮纸金条，与城镇其它面板统一。 */
+html.theme-yunbi header.cy-top,
+html.theme-yunbi .cy-shell .cy-top {
+  background-color: #e2cda8;
+  background-image: linear-gradient(180deg, #efe0c2, #d4bd97);
+  color: #2b1e14;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.theme-yunbi header.cy-top small { color: #2b1e14; opacity: 0.8; }

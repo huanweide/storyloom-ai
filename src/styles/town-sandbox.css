@@ -519,3 +519,117 @@ body.dg-panel-open .nv-gbar-dock,
 body.dg-panel-open .nv-gbar-orb {
   display: none !important;
 }
+
+/* ── 任务告示栏：城镇内统一暗金皮（只作用于城镇弹层里的 .ts-tasks-sheet；正文侧任务区保持原样） ── */
+.ts-tasks-layer {
+  background: rgba(10, 8, 6, 0.74);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.ts-tasks-sheet {
+  width: min(1080px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: #1b1612;
+  border: 1.5px solid #9e7949;
+  color: #f1e5d3;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.ts-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid rgba(158, 121, 73, 0.32);
+  font-weight: 700;
+  font-size: 15px;
+  color: #f4e3c5;
+}
+.ts-tasks-h { display: inline-flex; align-items: center; gap: 9px; letter-spacing: 0.04em; }
+.ts-tasks-h i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3cf8e;
+  background: rgba(122, 64, 36, 0.42);
+  border: 1px solid #9e7949;
+}
+.ts-tasks-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 20px; }
+
+.ts-tasks-sheet .tk-root { color: #eadbc3; }
+.ts-tasks-sheet .tk-kicker { color: #d3a45f; }
+.ts-tasks-sheet .tk-title { color: #f7e8ca; }
+.ts-tasks-sheet .tk-refresh { border: 1px solid #7a5e3b; background: #2a2017; color: #f0dcb8; }
+.ts-tasks-sheet .tk-refresh:hover:not(:disabled) { background: #3a2b1c; border-color: #b78f58; }
+.ts-tasks-sheet .tk-purse { background: #211a14; border-color: rgba(158, 121, 73, 0.38); color: #c8b393; }
+.ts-tasks-sheet .tk-purse b { color: #f4c98a; }
+.ts-tasks-sheet .tk-purse span { color: #a89478; }
+.ts-tasks-sheet .tk-dim { color: #b29d80; }
+.ts-tasks-sheet .tk-err { background: rgba(140, 52, 40, 0.28); border-color: rgba(210, 120, 98, 0.5); color: #ffc8b8; }
+.ts-tasks-sheet .tk-notice { background: rgba(70, 104, 74, 0.22); border-color: rgba(124, 164, 114, 0.42); color: #cfe6c4; }
+.ts-tasks-sheet .tk-sec h4 { color: #d9ab68; }
+.ts-tasks-sheet .tk-sec h4::after { background: rgba(158, 121, 73, 0.32); }
+.ts-tasks-sheet .tk-offer,
+.ts-tasks-sheet .tk-task { background: #241d17; border-color: rgba(158, 121, 73, 0.32); }
+.ts-tasks-sheet .tk-offer.is-bounty { border-left: 3px solid #c06a4e; }
+.ts-tasks-sheet .tk-offer.is-open { box-shadow: 0 0 0 2px rgba(214, 170, 110, 0.35); }
+.ts-tasks-sheet .tk-offer-head b { color: #f7e8ca; }
+.ts-tasks-sheet .tk-kind.is-work { color: #bfe0b4; background: rgba(74, 120, 80, 0.24); border-color: rgba(122, 168, 120, 0.45); }
+.ts-tasks-sheet .tk-kind.is-bounty { color: #f4c3b0; background: rgba(150, 60, 46, 0.25); border-color: rgba(217, 130, 105, 0.45); }
+.ts-tasks-sheet .tk-pay { color: #f3bd8b; }
+.ts-tasks-sheet .tk-meta,
+.ts-tasks-sheet .tk-loc { color: #a89478; }
+.ts-tasks-sheet .tk-sum { color: #d8c6ac; }
+.ts-tasks-sheet .tk-flag { color: #e0b26e; }
+.ts-tasks-sheet .tk-detail { color: #c4b196; }
+.ts-tasks-sheet .tk-go { border: 1px solid #7a5e3b; background: #2a2017; color: #f1ddbe; }
+.ts-tasks-sheet .tk-go:hover:not(:disabled) { background: #3a2b1c; border-color: #b78f58; }
+.ts-tasks-sheet .tk-start,
+.ts-tasks-sheet .tk-accept { background: #8a3a26; border-color: #b05a3c; color: #fff3e2; }
+.ts-tasks-sheet .tk-start:hover:not(:disabled),
+.ts-tasks-sheet .tk-accept:hover:not(:disabled) { background: #a0452e; border-color: #d07a55; }
+.ts-tasks-sheet .tk-say { border: 1px solid #8a6a48; background: #2a2017; color: #f0d7a8; }
+.ts-tasks-sheet .tk-say:hover:not(:disabled) { background: #3a2b1f; border-color: #c99a5d; }
+.ts-tasks-sheet .tk-back { color: #b29d80; }
+.ts-tasks-sheet .tk-back:hover { color: #f0d7a8; }
+.ts-tasks-sheet .tk-nego { background: #201914; border-color: rgba(158, 121, 73, 0.36); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+.ts-tasks-sheet .tk-nego-head b { color: #f5e3c2; }
+.ts-tasks-sheet .tk-nego-head small { color: #b29d80; }
+.ts-tasks-sheet .tk-quote { border-left: 1px solid rgba(158, 121, 73, 0.36); }
+.ts-tasks-sheet .tk-quote span { color: #b29d80; }
+.ts-tasks-sheet .tk-quote b { color: #f3bd8b; }
+.ts-tasks-sheet .tk-who { color: #a8906c; }
+.ts-tasks-sheet .tk-msg.is-contact p { background: #2b231c; border-color: #4d3d2c; color: #ecdfc9; }
+.ts-tasks-sheet .tk-msg.is-player p { background: #7a3b25; border-color: #9c5638; color: #fff3e2; }
+.ts-tasks-sheet .tk-thinking { color: #b29d80; }
+.ts-tasks-sheet .tk-known { background: #1d1713; border-color: rgba(158, 121, 73, 0.45); color: #e6d6bd; }
+.ts-tasks-sheet .tk-known-h { color: #d9ab68; }
+.ts-tasks-sheet .tk-known li { color: #d6c4a9; }
+.ts-tasks-sheet .tk-known b { color: #f3d9a8; }
+.ts-tasks-sheet .tk-askhints { color: #b29d80; }
+.ts-tasks-sheet .tk-asks button { border: 1px solid #6b5437; background: #241d17; color: #e6d3b3; }
+.ts-tasks-sheet .tk-asks button:hover { background: #3a2b1f; border-color: #a98655; }
+.ts-tasks-sheet .tk-input { color: #f1e5d3; background: #120e0b; border-color: #5a4630; }
+.ts-tasks-sheet .tk-input::placeholder { color: #9c8a75; }
+.ts-tasks-sheet .tk-input:focus { border-color: #c69a5b; box-shadow: 0 0 0 2px rgba(198, 154, 91, 0.22); }
+.ts-tasks-sheet .tk-history li { background: #241d17; border-color: rgba(158, 121, 73, 0.28); color: #eadbc3; }
+.ts-tasks-sheet .tk-history em { color: #b29d80; }
+.ts-tasks-sheet .tk-who-btn:hover { color: #f0c98d; }
+.ts-tasks-sheet .tk-who-btn:focus-visible { outline: 2px solid #d9a25e; outline-offset: 1px; }
+.ts-tasks-sheet .rc-index { background: #2b2218; border-color: #6b5336; color: #f0d9b2; }
+.ts-tasks-sheet .rc-index:hover { background: #3a2c1d; border-color: #b78f58; }
+.ts-tasks-sheet .rc-index-txt b { color: #f6e1bb; }
+.ts-tasks-sheet .rc-index-txt small { color: #b49c7d; }
+.ts-tasks-sheet .rc-index-tag { background: #3d2c1d; border-color: #6b5336; color: #e6c48f; }
+.ts-tasks-sheet .rc-index:hover .rc-index-tag { background: #8a3a24; border-color: #b05a3c; color: #ffe8c2; }
+.ts-tasks-sheet .rc-index:focus-visible { outline: 2px solid #d9a25e; outline-offset: 1px; }

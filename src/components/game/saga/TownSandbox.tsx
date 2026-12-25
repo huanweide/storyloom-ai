@@ -522,13 +522,13 @@ export function TownSandbox({
       )}
 
       {tasksOpen && (
-        <div className="ts-sub-layer" style={{ backgroundColor: "#14100d", display: "flex", alignItems: "center", justifyContent: "center", padding: 18 }}>
-          <div style={{ width: "min(1080px, 95vw)", maxHeight: "90vh", display: "flex", flexDirection: "column", backgroundColor: "#f3eadb", border: "2px solid #7a5c3c", overflow: "hidden", color: "#2b1e14" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 18px", backgroundColor: "#e2cda8", borderBottom: "1px solid #9f7948", fontWeight: 700, fontSize: 15 }}>
-              <span>任务告示栏</span>
+        <div className="ts-sub-layer ts-tasks-layer" role="presentation">
+          <div className="ts-tasks-sheet" role="dialog" aria-modal="true" aria-label="任务告示栏">
+            <div className="ts-tasks-head">
+              <span className="ts-tasks-h"><i aria-hidden="true">榜</i>任务告示栏</span>
               <button type="button" className="ts-close" aria-label="关闭任务告示栏" onClick={() => { setTasksOpen(false); void load(); }}>返回 ✕</button>
             </div>
-            <div style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+            <div className="ts-tasks-body">
               <TaskPanel
                 sessionId={sessionId}
                 sagaId={data?.sagaId}

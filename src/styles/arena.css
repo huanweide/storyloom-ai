@@ -224,3 +224,15 @@
   .ar-stage { grid-template-columns: 1fr; }
   .ar-center { min-height: 70px; }
 }
+
+/* 暗色主题（html.theme-yunbi）会给所有 header 盖深蓝底+模糊，把竞技场羊皮纸顶栏压成深字深底看不清；
+   这里用更高特异性锁回羊皮纸金条，和城镇其它面板的顶栏统一。 */
+html.theme-yunbi header.ar-top,
+html.theme-yunbi .ar-shell .ar-top {
+  background-color: #e2cda8;
+  background-image: linear-gradient(180deg, #efe0c2, #d4bd97);
+  color: #2b1e14;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.theme-yunbi header.ar-top small { color: #2b1e14; opacity: 0.82; }
