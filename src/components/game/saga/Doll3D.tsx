@@ -17,7 +17,7 @@ import {
   FOOT_POSE_OPTIONS,
   M_SPREAD_HIP_DROP,
   M_SPREAD_ROTATIONS,
-  easeStep,
+  easeStepRealtime,
   type DollFootPose,
 } from "@/core/game/doll-foot-pose";
 import { FOOT_SHAPES, FREE_POSES, FREE_POSE_OPTIONS, DOLL_TWEAK_AXES, DOLL_TWEAK_DEFAULT, tweakRotations, type DollTweak, type FreePoseId } from "@/core/game/doll-poses";
@@ -235,7 +235,8 @@ export function Doll3D({
     const next = !sfxOn;
     setSfxOn(next);
     setDollSfxEnabled(next);
-    if (next) playVoice("female", "soft");
+    // v3.109.2：声音跟人偶性别走 —— 女偶只有女声，男偶只有男声
+    if (next) playVoice(gender === "female" ? "female" : "male", "soft");
   };
   const onImpactRef = useRef(onImpact);
   onImpactRef.current = onImpact;
@@ -248,11 +249,12 @@ export function Doll3D({
     setDemoKind(k);
     setDemoSeq((n) => n + 1);
     if (k === "spank" || k === "whip") onImpact?.(k === "spank" ? "hand" : "whip", { spot: "butt", count: 0 });
-    // v3.107.0：演示也带音效（拍击声 + 女声反应）
-    if (k === "spank") playStrikeSfx("hand", "female", "gasp", 1.25);
-    else if (k === "whip") playStrikeSfx("whip", "female", "gasp", 1.4);
-    else if (k === "climax") playVoice("female", "climax");
-    else if (k === "shiver") playVoice("female", "soft");
+    // v3.107.0：演示也带音效（拍击声 + 人声反应）；v3.109.2 声音按人偶性别走（女偶女声、男偶男声）
+    const vg: "female" | "male" = gender === "female" ? "female" : "male";
+    if (k === "spank") playStrikeSfx("hand", vg, vg === "female" ? "gasp" : "soft", 1.25);
+    else if (k === "whip") playStrikeSfx("whip", vg, "gasp", 1.4);
+    else if (k === "climax") playVoice(vg, "climax");
+    else if (k === "shiver") playVoice(vg, "soft");
   };
   // v3.106.0：头部染发
   const [localHairTint, setLocalHairTint] = useState<string>(() => readHairTintPref());
@@ -1566,7 +1568,8 @@ export function Doll3D({
               else if (combo % 4 === 2) mood = "moan";
               else if (combo % 4 === 0) mood = combo >= 4 ? "gasp" : "soft";
               else mood = "soft";
-              playVoice("female", mood);
+              // v3.109.2：落手的人声也跟人偶性别走（旧版无论男女都叫女声）
+              playVoice(gender === "female" ? "female" : "male", mood);
             }
           } catch { /* 没有 Web Audio 时静默 */ }
           onImpactRef.current?.(tool, { spot, count: strikeCountLocal });
@@ -1963,12 +1966,13 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
         ];
         // v3.103.0：足部三档 + M 字开腿的 0.25s 平滑插值状态（flat / 关 → 0，零回归）
         const footEase = { relaxed: 0, pointed: 0, mSpread: 0, free: 0, lastT: -1 };
-        const applyFemalePose = (t: number, clip: string) => {
+        // v3.109.1：easeDt = 真实经过时间（秒，上限 0.5）——低帧率下 M 字/足态/自由姿的缓动也不再拖成几秒
+        const applyFemalePose = (t: number, clip: string, easeDt = 0.05) => {
           if (!femBones.size) return;
           resetFemPose();
-          const footDt = footEase.lastT < 0 ? 1 : t - footEase.lastT;
+          const footDt = footEase.lastT < 0 ? 1 : Math.max(0, Math.min(easeDt, 0.5));
           footEase.lastT = t;
-          const fk = easeStep(footDt);
+          const fk = easeStepRealtime(footDt);
           const fp = footPoseRef.current;
           footEase.relaxed += ((fp === "relaxed" ? 1 : 0) - footEase.relaxed) * fk;
           footEase.pointed += ((fp === "pointed" ? 1 : 0) - footEase.pointed) * fk;
@@ -3817,7 +3821,11 @@ const applyMalePose = (t: number, clip: string) => {
         let raf = 0;
         const tick = () => {
           raf = requestAnimationFrame(tick);
-          const dt = Math.min(clock.getDelta(), 0.05);
+          const rawDt = clock.getDelta();
+          const dt = Math.min(rawDt, 0.05);
+          // v3.109.1：真实经过时间（上限 0.5s）。衣层淡入淡出 / 足态缓动用它——旧代码吃的是夹到 0.05s 的 dt，
+          // 帧率一低（软件渲染一帧 0.2–0.4s）0.45s 的淡出会拖成 3–8s，进场时就会看到半透明旧衣残影。
+          const easeDt = Math.min(rawDt, 0.5);
           if (!onScreen) return;
           poseTime += dt;
           // v3.90：暗牢火把自然微闪（增强冷石光影呼吸感）
@@ -3838,7 +3846,7 @@ const applyMalePose = (t: number, clip: string) => {
           root.rotation.y += diff * Math.min(1, dt * 10);
           mixer.update(dt);
           if (isPink) {
-            updateLayerFade(dt);
+            updateLayerFade(easeDt);
             updateStrikeMarks(dt, poseTime);
             // v3.106.0：头部染发（按发丝贴图明度重染，切色即刷）
             if (lastHairTint !== hairTintRef.current) {
@@ -3887,7 +3895,7 @@ const applyMalePose = (t: number, clip: string) => {
               demoYawHold = false;
               targetYaw = sideRef.current === "back" ? Math.PI : 0; // 演示红痕褪去后恢复原视角
             }
-            applyFemalePose(poseTime, currentClip);
+            applyFemalePose(poseTime, currentClip, easeDt);
             updateBreastJiggle(dt, poseTime, currentClip, root.rotation.y);
             const prKind = pulseRef.current.kind;
             const rsNow = restraintsRef.current || [];
@@ -4270,11 +4278,16 @@ const applyMalePose = (t: number, clip: string) => {
                 ))}
               </div>
             )}
-            {isFemale && (
+            {/* v3.109.2：音效块男女偶都显示；人声试听键只留与当前性别一致的那一个（女偶→女声，男偶→男声），拍击共用 */}
+            {(
               <div className="bm-seg at-side at-d3-seg" role="group" aria-label="音效" style={{ marginLeft: 8 }}>
                 <button type="button" data-sfx-toggle="1" title="拍击声 + 人声短音效总开关（Web Audio 实时合成，不加载音频文件）" aria-pressed={sfxOn} className={sfxOn ? "is-on" : ""} onClick={toggleSfx}>音效{sfxOn ? "·开" : "·关"}</button>
-                <button type="button" data-sfx-demo="female" title="试听女声短音效：低吟（连击还会出轻哼 / 惊呼 / 长吟）" onClick={() => playVoice("female", "moan")}>女声</button>
-                <button type="button" data-sfx-demo="male" title="试听男声短音效：低沉闷哼" onClick={() => playVoice("male", "moan")}>男声</button>
+                {/* v3.109.2：只保留与当前人偶性别一致的那一个试听键（女偶→女声；男偶→男声） */}
+                {isFemale ? (
+                  <button type="button" data-sfx-demo="female" title="试听女声短音效：低吟（连击还会出轻哼 / 惊呼 / 长吟）" onClick={() => playVoice("female", "moan")}>女声</button>
+                ) : (
+                  <button type="button" data-sfx-demo="male" title="试听男声短音效：低沉闷哼" onClick={() => playVoice("male", "moan")}>男声</button>
+                )}
                 <button type="button" data-sfx-demo="slap" title="试听拍击声（巴掌）" onClick={() => playSlap("hand")}>拍击</button>
               </div>
             )}

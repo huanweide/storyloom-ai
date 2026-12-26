@@ -16,6 +16,7 @@ import { optimisticAttire, suggestFullbody } from "@/core/game/attire-live";
 import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABEL, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
+import { wardrobeLookName } from "@/core/game/wardrobe-look";
 import { Doll3D } from "./Doll3D";
 import { LimbFigure } from "./LimbFigure";
 import { RelationDesk } from "./RelationDesk";
@@ -327,6 +328,19 @@ export function AttirePanel({
     return id;
   }, []);
 
+  /** v3.109.2：衣柜卡片上的「此刻穿着 / 已上身」跟着 attire 走 —— 换上一件立刻亮起，脱下的立刻熄灭 */
+  const syncCollectionWorn = useCallback((col: Collection | null | undefined, attire: { worn?: Partial<Record<SlotId, Worn>> } | null | undefined): Collection | null | undefined => {
+    if (!col || !attire) return col;
+    const w = attire.worn || {};
+    return {
+      ...col,
+      items: (col.items || []).map((it) => {
+        const on = w[it.slot]?.name === it.name;
+        return on === it.worn && (!on || it.everWorn) ? it : { ...it, worn: on, everWorn: it.everWorn || on };
+      }),
+    };
+  }, []);
+
   /** v3.71.0：手里的动作先落到眼前。本地写 attire + 重算遮挡；服务端回包再覆盖成权威值。 */
   const applyAttireLocal = useCallback((next: AttireState | Attire | null) => {
     if (!next) return;
@@ -334,8 +348,9 @@ export function AttirePanel({
       ...prev,
       attire: next as unknown as Attire,
       exposure: attireExposureOf(next as AttireState) as Exposure,
+      collection: syncCollectionWorn(prev.collection, next as unknown as { worn?: Partial<Record<SlotId, Worn>> }) ?? prev.collection,
     } : prev));
-  }, []);
+  }, [syncCollectionWorn]);
 
   const mergeAuthority = useCallback((res: {
     target?: { attire?: Attire };
@@ -347,13 +362,17 @@ export function AttirePanel({
       const nextAttire = res.target?.attire;
       return {
         ...prev,
-        ...(nextAttire ? { attire: nextAttire, exposure: attireExposureOf(nextAttire as unknown as AttireState) as Exposure } : {}),
+        ...(nextAttire ? {
+          attire: nextAttire,
+          exposure: attireExposureOf(nextAttire as unknown as AttireState) as Exposure,
+          collection: syncCollectionWorn(prev.collection, nextAttire) ?? prev.collection,
+        } : {}),
         ...(res.willingness ? { willingness: res.willingness } : {}),
         ...(res.gag ? { gag: res.gag } : {}),
       };
     });
     notifyLedgerChanged("attire");
-  }, []);
+  }, [syncCollectionWorn]);
 
   /** v3.105.0：3D 手动落手（掌/鞭）→ 人物卡 attire.marks 记一笔：本地先显，防抖 900ms 合并写回 */
   const markQueueRef = useRef<string[]>([]);
@@ -573,6 +592,23 @@ export function AttirePanel({
     if (!it.owned) return;
     setSel(it.slot);
     await act({ action: "wear", slot: it.slot, name: it.name });
+  }
+
+  /** v3.109.2：顺着换 —— 按衣柜里的顺序，每点一下把「下一件已得」的衣服换上身（跨槽位轮着切，一圈轮完重头来） */
+  const closetCycleRef = useRef<string>("");
+  async function wearNextInOrder() {
+    if (busy || !!fbBusy || atkBusy) return;
+    const owned = ((collection?.items || []) as ClosetItem[]).filter((it) => it.owned);
+    if (!owned.length) { setMsg("衣柜里还没有能换上的衣裳。"); return; }
+    // 上一件是顺着换出去的 → 接着它往后走；否则从此刻穿着那件之后开始；都没穿就从第一件起
+    let idx = owned.findIndex((it) => it.id === closetCycleRef.current);
+    if (idx < 0) idx = owned.findIndex((it) => it.worn);
+    let step = 1;
+    let next = owned[(idx + step) % owned.length];
+    while (next.worn && step < owned.length) { step += 1; next = owned[(idx + step) % owned.length]; }
+    closetCycleRef.current = next.id;
+    setSel(next.slot);
+    await act({ action: "wear", slot: next.slot, name: next.name });
   }
 
   /** v3.103.0：一键换装 —— 逐槽串行脱 / 穿，配 3D 布偶淡入淡出动画看效果 */
@@ -957,7 +993,7 @@ export function AttirePanel({
         <button type="button" className="at-slot-main" onClick={() => setSel(s.id)} aria-pressed={sel === s.id}>
           <span className="at-slot-label">{s.label}</span>
           <span className={`at-slot-state at-st-${w?.state || "off"}`}>{w ? STATE_LABEL[w.state] : "空"}</span>
-          <span className="at-slot-item">{w ? w.name : (attire.off[s.id] ? `已脱 · ${attire.off[s.id]}` : "—")}</span>
+          <span className="at-slot-item">{w ? wardrobeLookName(w.name, s.id) : (attire.off[s.id] ? `已脱 · ${wardrobeLookName(attire.off[s.id], s.id)}` : "—")}</span>
         </button>
         {w && (
           <div className="at-slot-acts">
@@ -1006,6 +1042,16 @@ export function AttirePanel({
           <div className="at-room-head">
             <h4 className="at-room-title">衣柜 · {targetName}的藏衣间</h4>
             <span className="at-room-sum">{collection?.summaryLine || "——"}</span>
+            <button
+              type="button"
+              className="at-room-next"
+              data-closet-next="1"
+              disabled={busy || !!fbBusy || atkBusy}
+              title="按衣柜顺序，每点一下换上下一件已得的衣裳（一件接一件顺着换）"
+              onClick={() => void wearNextInOrder()}
+            >
+              顺着换 ▸
+            </button>
           </div>
           <div className="at-room-tabs" role="tablist" aria-label="衣柜分类">
             {["全部", "已得", "未得", "甲胄", "外袍", "上衫", "下裳", "里衣", "内裤", "腿袜", "鞋袜", "配饰", "手持"].map((t) => (
@@ -1016,15 +1062,16 @@ export function AttirePanel({
             {(collection?.items || [])
               .filter((it) => roomTab === "全部" || (roomTab === "已得" && it.owned) || (roomTab === "未得" && !it.owned) || roomTab === it.slotLabel)
               .map((it) => (
-                <article key={it.id} className={`at-room-card at-rar-${it.rarity}${it.owned ? " is-owned" : " is-locked"}`} data-closet-item={it.id} data-owned={it.owned ? "1" : "0"}>
+                <article key={it.id} className={`at-room-card at-rar-${it.rarity}${it.owned ? " is-owned" : " is-locked"}${it.worn ? " is-worn" : ""}`} data-closet-item={it.id} data-owned={it.owned ? "1" : "0"} data-worn={it.worn ? "1" : "0"}>
                   <header className="at-room-card-top">
-                    <strong className="at-room-name">{it.name}</strong>
+                    <strong className="at-room-name">{wardrobeLookName(it.name, it.slot)}</strong>
                     <span className="at-room-rar">{it.rarityLabel}</span>
                   </header>
-                  <p className="at-room-meta">{it.slotLabel} · {it.kindLabel}{it.worn ? " · 此刻穿着" : ""}</p>
+                  <p className="at-room-orig">原名 · {it.name}</p>
+                  <p className="at-room-meta">{[it.slotLabel, it.kindLabel && it.kindLabel !== it.slotLabel ? it.kindLabel : "", it.everWorn ? "已上身" : "", it.worn ? "此刻穿着" : ""].filter(Boolean).join(" · ")}</p>
                   <p className="at-room-lore">{it.lore || it.note || "——"}</p>
                   {it.owned
-                    ? <button type="button" className="at-room-wear" disabled={working} onClick={() => void wearFromCloset(it)}>{it.worn ? "再穿一次" : "换上"}</button>
+                    ? <button type="button" className="at-room-wear" disabled={working} onClick={() => void wearFromCloset(it)}>{it.worn ? "正穿着" : "换上"}</button>
                     : <span className="at-room-lock">未得</span>}
                 </article>
               ))}
@@ -1179,6 +1226,16 @@ export function AttirePanel({
                         <p className="ft-sec-h">衣柜 · 给「{selLabel}」换一件</p>
                         <button
                           type="button"
+                          className="at-add-garment-btn at-next-garment-btn"
+                          data-closet-next-main="1"
+                          disabled={busy || !!fbBusy || atkBusy}
+                          title="按衣柜顺序，每点一下换上下一件已得的衣裳（一件接一件顺着换）"
+                          onClick={() => void wearNextInOrder()}
+                        >
+                          顺着换 ▸
+                        </button>
+                        <button
+                          type="button"
                           className={`at-add-garment-btn${addGarmentOpen ? " is-on" : ""}`}
                           onClick={() => setAddGarmentOpen((v) => !v)}
                         >
@@ -1271,7 +1328,8 @@ export function AttirePanel({
                                   />
                                 )}
                                 <span className="at-wk-kind">{it.custom ? "自制" : owned ? (KIND_LABEL[it.kind] || it.kind) : "未得"}</span>
-                                <span className="at-wk-name">{it.name}</span>
+                                <span className="at-wk-name" title={it.name}>{wardrobeLookName(it.name, it.slot)}</span>
+                                {wardrobeLookName(it.name, it.slot) !== it.name && <span className="at-wk-orig">{it.name}</span>}
                               </button>
                               <button
                                 type="button"

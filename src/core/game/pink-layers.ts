@@ -83,7 +83,10 @@ const normLayerState = (s?: unknown): PinkLayerState => (s === "loose" || s === 
 export function inferHosieryStyle(name?: string, on?: boolean): HosieryStyle {
   if (!on) return "none";
   const n = String(name || "");
-  if (/白.*袜|短袜|罗袜|棉袜|蕾丝袜|sock/i.test(n)) return "socks";
+  // v3.109.1：长袜/罗袜/绑腿先判为丝袜造型 —— 真实衣橱里「赤红罗袜」是长袜，「绑腿」也走丝袜造型；
+  // 旧正则把 /罗袜/ 归进 socks，赤红罗袜会显示成白短袜。只有白绫袜/短袜/棉袜/蕾丝袜才走 socks。
+  if (/黑丝|长袜|丝袜|罗袜|绑腿|裤袜|网袜|渔网|紧身裤/i.test(n)) return "stockings";
+  if (/白.*袜|短袜|棉袜|蕾丝袜|sock/i.test(n)) return "socks";
   return "stockings";
 }
 export const PINK_LAYER_OPTIONS: Array<{ id: "puffer" | "cardigan" | "skirt" | "accessory" | "shoes" | "hosiery"; label: string; cover: boolean }> = [

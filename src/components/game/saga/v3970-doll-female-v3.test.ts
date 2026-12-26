@@ -103,6 +103,11 @@ describe("v3.97.0 · 女偶 v3 精细化资产与回退链", () => {
     expect(inferHosieryStyle("薄黑丝袜", true)).toBe("stockings");
     expect(inferHosieryStyle("白蕾丝短袜", true)).toBe("socks");
     expect(inferHosieryStyle("白蕾丝短袜", false)).toBe("none");
+    // v3.109.1：真实衣橱里的长袜/罗袜/绑腿归丝袜造型；白绫袜仍是短袜
+    expect(inferHosieryStyle("赤红罗袜", true)).toBe("stockings");
+    expect(inferHosieryStyle("绑腿", true)).toBe("stockings");
+    expect(inferHosieryStyle("黑丝长袜", true)).toBe("stockings");
+    expect(inferHosieryStyle("白绫袜", true)).toBe("socks");
     expect(pinkLayersFromAttire({ worn: { hosiery: { name: "白短袜", state: "on" } } }).hosieryStyle).toBe("socks");
     expect(pinkLayersFromAttire({ worn: { hosiery: { name: "黑丝长袜", state: "on" } } }).hosieryStyle).toBe("stockings");
     expect(pinkLayersFromAttire({ worn: {} }).hosieryStyle).toBe("none");

@@ -13031,3 +13031,41 @@ body.dg-panel-open .nv-gbar-dock{display:none!important}
 .at-wk-draw { flex: 0 0 auto; padding: 0 7px; font-size: 11px; border: 1px solid rgba(138, 109, 75, .3); border-radius: 6px; background: rgba(255, 250, 242, .82); color: #6c5138; cursor: pointer; white-space: nowrap; }
 .at-wk-draw:hover:not(:disabled) { background: #f0e2cc; color: #3e2b1b; }
 .at-wk-draw:disabled { opacity: .5; cursor: not-allowed; }
+
+/* v3.109.2 · 衣柜面板整理：外观名当主标题、原名作副标；卡片紧凑等高、说明三行封顶；「顺着换」按钮 */
+.at-room{padding:18px 22px 22px}
+.at-room-head{align-items:center;gap:8px 12px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #eadcc4}
+.at-room-title{font-size:17px;font-weight:700;letter-spacing:.02em}
+.at-room-sum{font-size:12px;color:#8a6f4d}
+.at-room-next{margin-left:auto;font-size:12.5px;padding:5px 14px;border-radius:999px;border:1px solid #7a3b2e;background:#7a3b2e;color:#fff6e6;cursor:pointer;letter-spacing:.03em;white-space:nowrap}
+.at-room-next:hover:not(:disabled){background:#8f4737;border-color:#8f4737}
+.at-room-next:disabled{opacity:.5;cursor:not-allowed}
+.at-room-tabs{gap:4px;margin-bottom:12px}
+.at-room-tab{padding:4px 11px;font-size:12px;line-height:1.5}
+.at-room-grid{grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:10px;align-content:start}
+.at-room-card{min-height:0;padding:11px 12px 12px;border-radius:12px;gap:3px;transition:transform .15s ease,box-shadow .15s ease}
+.at-room-card:hover{transform:translateY(-1px);box-shadow:0 6px 14px rgba(80,50,20,.10)}
+.at-room-name{font-size:15px;font-weight:700;letter-spacing:.01em;line-height:1.3}
+.at-room-orig{margin:0;font-size:11px;color:#9a8468;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.at-room-meta{margin:1px 0 2px;font-size:11px;color:#8a6f4d}
+.at-room-lore{font-size:12px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.at-room-wear{margin-top:7px;padding:4px 14px;border-radius:999px}
+.at-room-back{margin-top:16px}
+.at-wk-orig{font-size:10.5px;color:#9a8468;letter-spacing:.02em}
+.at-next-garment-btn{color:#7a3b2e;border-color:#7a3b2e}
+@media (max-width:640px){.at-room{padding:12px}.at-room-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}.at-room-next{margin-left:0}}
+
+/* v3.109.2 · 右侧「衣柜换装」整理：一行一件、名字一行放得下、原名小字副标 */
+.at-panel.at-wide .at-wardrobe-list{gap:5px}
+.at-panel.at-wide .at-wk-wrap{flex:1 1 100%;align-items:stretch;gap:5px}
+.at-panel.at-wide .at-wk-wrap > .at-wardrobe-item{flex:1 1 auto;min-width:0;padding:6px 9px;gap:1px;border-radius:9px}
+.at-panel.at-wide .at-wk-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.4}
+.at-panel.at-wide .at-wk-orig{font-size:10px;color:var(--at-muted);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.at-panel.at-wide .at-wk-draw{padding:0 8px;border-radius:8px}
+.at-panel.at-wide .at-wardrobe-item.is-on{box-shadow:inset 3px 0 0 #9B3A2C}
+/* 大面板衣柜：正穿着的那张亮起来 */
+.at-room-card.is-worn{border-color:#9B3A2C;background:#fff8ee;box-shadow:0 0 0 2px rgba(155,58,44,.16),0 6px 14px rgba(80,50,20,.10)}
+.at-room-card.is-worn .at-room-name{color:#7a2f22}
+.at-room-card.is-worn .at-room-orig{color:#9B3A2C}
+.at-room-card.is-worn .at-room-wear{background:#9B3A2C;border-color:#9B3A2C;color:#fff6e6;cursor:default}
+.at-room-card.is-worn .at-room-rar{background:#f6dcd0;color:#7a2f22}

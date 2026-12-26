@@ -7,6 +7,7 @@ import {
   M_SPREAD_HIP_DROP,
   M_SPREAD_ROTATIONS,
   easeStep,
+  easeStepRealtime,
 } from "./doll-foot-pose";
 
 const ROOT = path.resolve(__dirname, "../../..");
@@ -55,6 +56,15 @@ describe("v3.103.0 · 女偶玉足三档姿态与 M 字开腿（flat 零回归 +
     expect(v).toBeLessThan(0.98);
     expect(easeStep(10)).toBe(easeStep(0.05));
     expect(easeStep(0)).toBe(0);
+  });
+
+  it("v3.109.1 真实时间缓动：低帧率下一帧 0.25s 也到位（≥95%），上限 0.5s 防跳变", () => {
+    // 旧 easeStep 会把 0.25s 夹成 0.05s → 只剩 45%，低帧率时要连吃多帧才收敛（真机实测 3–6s 才恢复）
+    expect(easeStepRealtime(0.25)).toBeGreaterThan(0.94);
+    expect(easeStep(0.25)).toBeLessThan(0.5);
+    expect(easeStepRealtime(0.5)).toBeGreaterThan(0.995);
+    expect(easeStepRealtime(10)).toBe(easeStepRealtime(0.5));
+    expect(easeStepRealtime(0)).toBe(0);
   });
 
   it("Doll3D.tsx 接线：ToeBase 入骨架、footPose prop、三档+M 字 UI、偏好持久化、贴图指纹", () => {

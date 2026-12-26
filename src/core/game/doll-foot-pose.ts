@@ -68,3 +68,12 @@ export const POSE_EASE_TAU = 1 / 12;
 export function easeStep(dt: number): number {
   return 1 - Math.exp(-Math.max(0, Math.min(dt, 0.05)) / POSE_EASE_TAU);
 }
+
+/**
+ * v3.109.1：按「真实经过时间」算缓动步长（上限 0.5s，防切后台回来跳变）。
+ * easeStep 把 dt 夹在 0.05s，低帧率（软件渲染 / 卡顿，一帧 0.2–0.4s）下
+ * M 字开腿退出、足态切换会拖成 3–6s；这里直接吃真实帧间隔，0.25s 内到位。
+ */
+export function easeStepRealtime(dt: number): number {
+  return 1 - Math.exp(-Math.max(0, Math.min(dt, 0.5)) / POSE_EASE_TAU);
+}
