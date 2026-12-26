@@ -1,0 +1,23 @@
+npm warn Unknown project config "better_sqlite3_binary_host". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown project config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> storyloom@3.110.0 dist
+> npm run build && node scripts/fetch-native.mjs electron && node scripts/deref-prisma-symlinks.mjs && electron-builder --win --publish never && node scripts/check-dist-version.mjs && node scripts/fetch-native.mjs node --abi=137
+
+npm warn Unknown env config "better-sqlite3-binary-host". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown env config "electron-mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown project config "better_sqlite3_binary_host". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+npm warn Unknown project config "electron_mirror". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> storyloom@3.110.0 build
+> node scripts/safe-build.mjs
+
+[safe-build] 3001 上没有服务，直接构建
+[safe-build] 版本漂移（构建被拦）：README.md 写的是 v3.102.0，但 package.json 是 v3.110.0。
+            先 bump README 的版本号再构建（这是第 N 次漂移了，别再手滑）。
+
+==== CI META ====
+run: 51928956128
+ref: v3.110.0
+sha: 489f6e50001a6a3fa557721e085cefbc9f8fcaac
+C: free bytes: 26251059200

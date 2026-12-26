@@ -1,0 +1,129 @@
+/**
+ * state-write.ts — 状态写入深模块（v3.70.0 · 候选 1）。
+ *
+ * 以前每个接口自己「先读一份整包快照 → 等模型 → 拿旧快照整本写回」，
+ * 中间别处写进去的改动会被后写盖掉（丢字段 / 覆盖性别 / 送礼半笔账都是这一族）。
+ *
+ * 现在外面只交「要改什么」（mutate 函数）；模块内部：
+ *   1. 同一个游戏本（saga）或同一个会话（session）的任务排同一队；
+ *   2. 轮到自己时**重读最新**一行；
+ *   3. 把最新状态交给 mutate，只拿回「这一点补丁」；
+ *   4. 用 mergeExtensions 合到最新那份上，**一次提交**（可同事务写 state 行）。
+ *
+ * mutate 可以在队列里 await 模型：等待期间同会话的其它写入排在后面，
+ * 等它落定后拿到的是最新状态，不会再拿旧账写回新账。
+ */
+import { prisma } from "@/lib/prisma";
+import { mergeExtensions, parseExtensions } from "./session-extensions";
+
+export class StateWriteError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "StateWriteError";
+    this.status = status;
+  }
+}
+
+export type StateStore = {
+  readSession(sessionId: string): Promise<{ raw: unknown; round: number; stateId: string | null; stateItems: unknown[] } | null>;
+  commitSession(sessionId: string, nextRaw: unknown, stateWrites: Array<{ id: string; items: unknown[] }>): Promise<void>;
+  readSheets(sagaId: string): Promise<Record<string, any> | null>;
+  commitSheets(sagaId: string, sheets: Record<string, any>): Promise<void>;
+};
+
+export type SessionCtx = { ext: Record<string, any>; round: number; stateId: string | null; items: any[] };
+export type SessionMutateResult<T> = { patch?: Record<string, unknown>; result?: T; stateWrites?: Array<{ id: string; items: any[] }> };
+export type SheetsCtx = { sheets: Record<string, any> };
+export type SheetsMutateResult<T> = { sheets?: Record<string, any>; result?: T };
+
+const prismaStore: StateStore = {
+  async readSession(sessionId: string) {
+    const row = await prisma.gameSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        extensions: true, currentRound: true,
+        states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
+      },
+    });
+    if (!row) return null;
+    const st: any = (row as any).states?.[0] || null;
+    return {
+      raw: (row as any).extensions,
+      round: Number((row as any).currentRound || 0),
+      stateId: st?.id || null,
+      stateItems: Array.isArray(st?.items) ? st.items : [],
+    };
+  },
+  async commitSession(sessionId, nextRaw, stateWrites) {
+    const ops: any[] = stateWrites.map((w) => prisma.gameState.update({ where: { id: w.id }, data: { items: w.items as any } }));
+    ops.push(prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextRaw as any } }));
+    await prisma.$transaction(ops);
+  },
+  async readSheets(sagaId: string) {
+    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
+    if (!saga) return null;
+    const raw: any = (saga as any).characterSheets;
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, any>) : {};
+  },
+  async commitSheets(sagaId, sheets) {
+    await prisma.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: sheets as any } });
+  },
+};
+
+export function createStateWriter(store: StateStore) {
+  const queues = new Map<string, Promise<void>>();
+
+  /** 同 key 的任务排同一队；前一个失败不挡后一个，但后一个一定等前一个落定才开始。 */
+  function exclusive<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = queues.get(key) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    queues.set(key, tail);
+    tail.then(() => { if (queues.get(key) === tail) queues.delete(key); });
+    return run;
+  }
+
+  async function updateSession<T>(
+    sessionId: string,
+    mutate: (ctx: SessionCtx) => Promise<SessionMutateResult<T>> | SessionMutateResult<T>,
+  ): Promise<{ ext: Record<string, any>; result: T }> {
+    if (!sessionId) throw new StateWriteError("缺少 sessionId", 400);
+    return exclusive("session:" + sessionId, async () => {
+      const row = await store.readSession(sessionId);
+      if (!row) throw new StateWriteError("找不到这个会话", 404);
+      const ext = parseExtensions(row.raw) as Record<string, any>;
+      const ctx: SessionCtx = { ext, round: row.round, stateId: row.stateId, items: Array.isArray(row.stateItems) ? row.stateItems : [] };
+      const out = (await mutate(ctx)) || {};
+      const patch = out.patch || {};
+      const keys = Object.keys(patch).filter((k) => patch[k] !== undefined);
+      const writes = Array.isArray(out.stateWrites) ? out.stateWrites : [];
+      if (!keys.length && !writes.length) return { ext, result: out.result as T };
+      const nextRaw = keys.length ? mergeExtensions(row.raw, patch as any) : row.raw;
+      await store.commitSession(sessionId, nextRaw, writes);
+      return { ext: parseExtensions(nextRaw) as Record<string, any>, result: out.result as T };
+    });
+  }
+
+  async function updateSheets<T>(
+    sagaId: string,
+    mutate: (ctx: SheetsCtx) => Promise<SheetsMutateResult<T>> | SheetsMutateResult<T>,
+  ): Promise<{ sheets: Record<string, any>; result: T }> {
+    if (!sagaId) throw new StateWriteError("缺少 sagaId", 400);
+    return exclusive("saga:" + sagaId, async () => {
+      const latest = await store.readSheets(sagaId);
+      if (!latest) throw new StateWriteError("找不到这个游戏本", 404);
+      const sheets = JSON.parse(JSON.stringify(latest)) as Record<string, any>;
+      const out = (await mutate({ sheets })) || {};
+      if (out.sheets && typeof out.sheets === "object") {
+        await store.commitSheets(sagaId, out.sheets);
+        return { sheets: out.sheets, result: out.result as T };
+      }
+      return { sheets: latest, result: out.result as T };
+    });
+  }
+
+  return { exclusive, updateSession, updateSheets };
+}
+
+export const stateWriter = createStateWriter(prismaStore);

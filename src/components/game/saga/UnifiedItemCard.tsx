@@ -1,0 +1,124 @@
+"use client";
+
+/**
+ * UnifiedItemCard —— 统一物品格子 & 物品信息卡
+ * 统一规范：固定尺寸格子、品级边框色、数量/穿戴角标、缩略图回退字形、点击图片放大灯箱。
+ */
+
+import { useState } from "react";
+import { UNIFIED_CATEGORY_LABEL, type UnifiedInventoryItem } from "@/core/game/unified-inventory";
+import type { LightboxPayload } from "./ImageLightbox";
+
+const RARITY_BORDER: Record<string, string> = {
+  common: "#b8a68c",
+  fine: "#4f7a5b",
+  rare: "#5b6f9a",
+  legend: "#9b3a2c",
+};
+
+const CAT_BADGE: Record<string, string> = {
+  clothing: "衣物",
+  tool: "器具",
+  goods: "货品",
+  consumable: "消耗",
+  currency: "货币",
+};
+
+export function UnifiedItemCard({
+  item,
+  selected,
+  onSelect,
+  onPreview,
+  compact = false,
+}: {
+  item: UnifiedInventoryItem;
+  selected?: boolean;
+  onSelect?: (item: UnifiedInventoryItem) => void;
+  onPreview?: (payload: LightboxPayload) => void;
+  compact?: boolean;
+}) {
+  const [imgErr, setImgErr] = useState(false);
+  const borderColor = RARITY_BORDER[item.rarity] || RARITY_BORDER.common;
+  const showImg = Boolean(item.imageUrl) && !imgErr;
+
+  const openPreview = (e: React.MouseEvent) => {
+    if (!showImg || !onPreview || !item.imageUrl) return;
+    e.stopPropagation();
+    onPreview({
+      url: item.imageUrl,
+      title: item.name,
+      subtitle: `${UNIFIED_CATEGORY_LABEL[item.category]} · ${item.rarityLabel}品${item.worn ? " · 穿戴中" : ""}`,
+      meta: [
+        `数量 ${item.quantity}`,
+        ...(item.price > 0 ? [`估价 ${item.price}`] : []),
+        ...(item.slotLabel ? [item.slotLabel] : []),
+        ...item.tags,
+      ],
+      description: item.description || undefined,
+    });
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect?.(item)}
+      className={`group relative flex flex-col items-stretch overflow-hidden rounded-lg border bg-[#fbf7f0] text-left transition-all ${
+        selected ? "ring-2 ring-[#9b3a2c]/60 shadow-sm" : "hover:bg-white hover:shadow-sm"
+      } ${compact ? "p-1.5" : "p-2"}`}
+      style={{ borderColor }}
+      data-unified-item={item.name}
+      data-category={item.category}
+      title={`${item.name} ×${item.quantity}${item.description ? ` — ${item.description}` : ""}`}
+    >
+      <div
+        className={`relative flex w-full items-center justify-center overflow-hidden rounded bg-[#ede3d4] ${
+          compact ? "h-[58px]" : "h-[74px]"
+        }`}
+        onClick={showImg ? openPreview : undefined}
+      >
+        {showImg ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={item.imageUrl}
+            alt={item.name}
+            onError={() => setImgErr(true)}
+            className="h-full w-full object-cover transition-transform group-hover:scale-105"
+          />
+        ) : (
+          <span className="-translate-y-1 font-[var(--zm-kai,serif)] text-[19px] font-semibold text-[#7a6350]">
+            {item.icon || item.name.slice(0, 1)}
+          </span>
+        )}
+        <span className="absolute left-1 top-1 rounded bg-black/55 px-1 text-[9.5px] leading-[15px] text-white">
+          {CAT_BADGE[item.category] || "物"}
+        </span>
+        <span
+          className="absolute right-1 top-1 rounded px-1 text-[9.5px] font-semibold leading-[15px] text-white"
+          style={{ backgroundColor: borderColor }}
+        >
+          {item.rarityLabel}
+        </span>
+        {item.worn && (
+          <span className="absolute bottom-0.5 left-1 rounded bg-[#9b3a2c]/90 px-1 text-[8.5px] leading-[13px] text-white">
+            穿戴中
+          </span>
+        )}
+        {item.quantity > 1 && (
+          <span className="absolute bottom-1 right-1 rounded bg-[#2c2117]/80 px-1 text-[9.5px] leading-[14px] text-[#f5e7d2]">
+            ×{item.quantity}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-1.5 flex min-w-0 flex-col gap-0.5">
+        <span className="truncate font-[var(--zm-kai,serif)] text-[12px] font-semibold text-[#2a1f16]">
+          {item.name}
+        </span>
+        <div className="flex items-center justify-between gap-1 text-[10px] text-[#7a6350]">
+          <span className="truncate">{item.slotLabel || (item.tags[0] ?? "—")}</span>
+          {item.price > 0 && <span className="shrink-0 text-[#8a6a2e]">{item.price}</span>}
+        </div>
+      </div>
+    </button>
+  );
+}

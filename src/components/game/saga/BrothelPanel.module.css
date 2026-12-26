@@ -1,0 +1,1041 @@
+/* BrothelPanel.module.css —— 听雨楼舞台 · 模块级样式（不碰全局 css，避免与并发改动打架）
+   夜色深棕底 + 暖金/朱砂点睛；accent 由分区 tone 注入（--accent / --accent-soft）。
+   v3.105 背景：中栏舞台铺「灯下水榭」夜景实拍（public/game/ward/brothel-pavilion-night.jpg），
+   压暗渐变 + 半透卡片保证正文可读；图随听雨楼整体，九区共用同一夜景、靠 accent 换调。 */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 16px;
+  background: radial-gradient(1100px 520px at 50% -10%, #3a1718 0%, #1a0c0d 46%, #080606 100%);
+  color: #f2e2c9;
+  font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  overflow: auto;
+}
+
+.shell {
+  width: min(1440px, 100%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #6d3d2d;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #241315 0%, #180d0e 46%, #10090a 100%);
+  box-shadow: 0 38px 90px rgba(0, 0, 0, 0.72), inset 0 0 0 1px rgba(255, 214, 160, 0.06);
+  overflow: hidden;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #4c2a21;
+  background: linear-gradient(90deg, #3a171b 0%, #251112 55%, #1a0d0e 100%);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.plaque {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  border: 1px solid #b98545;
+  background: linear-gradient(145deg, #5b1f25, #8c3a2c);
+  color: #ffe9c4;
+  font-size: 24px;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 2px rgba(20, 5, 5, 0.5), 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.brandText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: 0.22em;
+  color: #ffe0b0;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #d0b291;
+}
+
+.meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #e9d2af;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.dot {
+  color: #a6734a;
+}
+
+.leaveBtn {
+  flex: none;
+  min-height: 38px;
+  padding: 9px 14px;
+  border: 1px solid #8d4a38;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #4d1e21, #331215);
+  color: #ffe3c0;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.leaveBtn:hover:not(:disabled) {
+  border-color: #e0a45e;
+  color: #fff3df;
+  background: linear-gradient(180deg, #5e2629, #3d171a);
+}
+
+.leaveBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.leaveBtn:focus-visible,
+.zoneBtn:focus-visible {
+  outline: 2px solid #ffd18a;
+  outline-offset: 2px;
+}
+
+/* ---------- 三栏 ---------- */
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 312px;
+  overflow: hidden;
+}
+
+/* 左：九区 */
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 10px 16px;
+  border-right: 1px solid #3d211c;
+  background: linear-gradient(180deg, #1b0e10, #130a0b);
+  overflow: auto;
+}
+
+.railHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding: 2px 8px 8px;
+  border-bottom: 1px dashed #3d211c;
+  color: #d9b78f;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+}
+
+.railHead small {
+  color: #a58c72;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.zoneBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px 9px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #e7d3b6;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.zoneBtn:hover:not(:disabled) {
+  background: #2a1617;
+  border-color: #5a3428;
+}
+
+.zoneBtn:disabled {
+  cursor: not-allowed;
+}
+
+.zoneOn,
+.zoneOn:hover:not(:disabled) {
+  background: linear-gradient(90deg, var(--accent-soft) 0%, #2c1618 72%);
+  border-color: var(--accent);
+  color: #fff4e2;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.zoneGlyph {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid #77452f;
+  background: #261214;
+  color: #ffd9a1;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.zoneOn .zoneGlyph {
+  background: var(--accent);
+  color: #1b0d0d;
+  border-color: transparent;
+}
+
+.zoneText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.zoneText b {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+}
+
+.zoneText small {
+  max-width: 122px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #b99e82;
+  font-size: 11px;
+  line-height: 1.3;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.zoneOn .zoneText small {
+  color: #e3caa8;
+}
+
+/* 中：舞台 */
+
+.stage {
+  position: relative;
+  min-width: 0;
+  padding: 24px 28px 28px;
+  overflow: auto;
+  isolation: isolate;
+  background:
+    radial-gradient(560px 300px at 8% 0%, var(--accent-soft) 0%, transparent 72%),
+    url("/game/ward/brothel-pavilion-night.jpg") 62% 40% / cover no-repeat,
+    linear-gradient(180deg, #1b0f10 0%, #140b0c 100%);
+}
+
+.stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(18, 9, 10, 0.9) 0%,
+    rgba(18, 9, 10, 0.82) 24%,
+    rgba(16, 9, 10, 0.72) 50%,
+    rgba(13, 8, 9, 0.94) 100%
+  );
+}
+
+.stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(420px 260px at 100% 6%, rgba(120, 40, 30, 0.14), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(255, 220, 170, 0.03) 0 1px, transparent 1px 92px);
+  opacity: 0.9;
+  animation: lanternBreath 9s ease-in-out infinite;
+}
+
+.stage > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 舞台题景：把夜景里的水榭与湖面灯影单独裱成一条画幅（图同 public/game/ward/brothel-pavilion-night.jpg） */
+.scene {
+  position: relative;
+  height: 150px;
+  margin-bottom: 16px;
+  border: 1px solid #6d3d2d;
+  border-radius: 12px;
+  overflow: hidden;
+  background: url("/game/ward/brothel-pavilion-night.jpg") center 30% / cover no-repeat #120a0b;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 214, 160, 0.08);
+}
+
+.scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(15, 8, 9, 0.6) 0%, rgba(15, 8, 9, 0.12) 36%, transparent 62%),
+    linear-gradient(180deg, rgba(13, 7, 8, 0.08) 0%, transparent 45%, rgba(11, 6, 7, 0.82) 100%);
+}
+
+.sceneCaption {
+  position: absolute;
+  right: 18px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: #ffe6bd;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.82);
+}
+
+.sceneCaption b {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  line-height: 1.3;
+}
+
+.sceneCaption small {
+  color: #d8b88f;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+@keyframes lanternBreath {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.error,
+.flash {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.error {
+  border: 1px solid #a1503f;
+  background: #3a1614;
+  color: #ffdccf;
+}
+
+.flash {
+  border: 1px solid var(--accent);
+  background: rgba(36, 20, 22, 0.64);
+  color: #f6e3c6;
+  backdrop-filter: blur(8px);
+}
+
+.loading {
+  padding: 60px 0;
+  text-align: center;
+  color: #cbb08f;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+}
+
+.stageHead {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.glyph {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: linear-gradient(160deg, #341a1c, #1d0e10);
+  color: var(--accent);
+  font-size: 34px;
+  font-weight: 700;
+  box-shadow: 0 0 24px var(--accent-soft), inset 0 0 0 3px rgba(10, 4, 4, 0.45);
+}
+
+.eyebrow {
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.72);
+}
+
+.roomName {
+  margin: 0;
+  color: #f9ead2;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.1em;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.5);
+}
+
+.blurb {
+  margin: 0 0 14px;
+  max-width: 56em;
+  color: #e4d0b4;
+  font-size: 15px;
+  line-height: 1.95;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.62);
+}
+
+.cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+  padding: 6px 14px 6px 6px;
+  border: 1px solid #5a3529;
+  border-radius: 999px;
+  background: rgba(30, 17, 18, 0.68);
+  color: #f0d7b5;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  backdrop-filter: blur(8px);
+}
+
+.cue span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #1b0d0d;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.peopleBox,
+.membersBox {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid #4a2a22;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(31, 18, 19, 0.58), rgba(25, 14, 15, 0.7));
+  backdrop-filter: blur(8px) saturate(1.08);
+}
+
+.secHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.secHead h3 {
+  margin: 0;
+  color: #ffdcaa;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.secHead small {
+  color: #bda388;
+  font-size: 12px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.peopleGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.person {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid #54301f;
+  border-radius: 10px;
+  background: linear-gradient(170deg, rgba(44, 23, 25, 0.68), rgba(30, 17, 18, 0.8));
+}
+
+.personTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--accent);
+  background: radial-gradient(circle at 32% 28%, #4a2224, #211012);
+  color: #ffe2bb;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.personTop h4 {
+  margin: 0;
+  color: #fbe9cf;
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+}
+
+.role {
+  margin: 2px 0 0;
+  color: var(--accent);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.motif {
+  margin: 0;
+  color: #d6c1a5;
+  font-size: 13px;
+  line-height: 1.75;
+}
+
+.hint {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed #40251f;
+  color: #b9a287;
+  font-size: 12px;
+  line-height: 1.7;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.noneYet {
+  padding: 10px 12px;
+  border: 1px dashed #4a2a22;
+  border-radius: 8px;
+  background: rgba(24, 13, 14, 0.62);
+  color: #c4ad92;
+  font-size: 13px;
+  line-height: 1.7;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.memberList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.memberList li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid #4f2d23;
+  border-radius: 8px;
+  background: rgba(29, 16, 17, 0.7);
+}
+
+.memberList b {
+  color: #ffe4be;
+  font-size: 14px;
+}
+
+.memberList span {
+  color: #c3a98d;
+  font-size: 12px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+/* 右：概况 */
+
+.aside {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 14px 18px;
+  border-left: 1px solid #3d211c;
+  background: linear-gradient(180deg, #160c0d, #120a0b);
+  overflow: auto;
+}
+
+.card {
+  padding: 12px 13px;
+  border: 1px solid #432620;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #1e1113, #170d0e);
+}
+
+.card h3 {
+  margin: 0 0 9px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.staffList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.staffList li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px dotted #33201c;
+  color: #ecd7bb;
+  font-size: 13px;
+}
+
+.staffList li:last-child {
+  border-bottom: none;
+}
+
+.staffList small {
+  color: #b89e82;
+  font-size: 11px;
+  text-align: right;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 9px;
+}
+
+.stats div {
+  padding: 7px 9px;
+  border: 1px solid #3c221d;
+  border-radius: 8px;
+  background: #190e0f;
+}
+
+.stats dt {
+  margin-bottom: 2px;
+  color: #b69c80;
+  font-size: 11px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.stats dd {
+  margin: 0;
+  color: #ffe0b3;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.note {
+  margin: 0;
+  color: #c0a68a;
+  font-size: 12px;
+  line-height: 1.7;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.rules {
+  margin: 0;
+  padding-left: 1.15em;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #d6c1a6;
+  font-size: 12.5px;
+  line-height: 1.7;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.rules li::marker {
+  color: var(--accent);
+}
+
+.eventList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.eventList li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 1px 0 1px 8px;
+  border-left: 2px solid var(--accent);
+}
+
+.eventList span {
+  color: #c79a6c;
+  font-size: 11px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.eventList p {
+  margin: 0;
+  color: #e2ceb2;
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+/* ---------- 响应式 ---------- */
+
+@media (max-width: 1180px) {
+  .shell {
+    height: auto;
+  }
+
+  .body {
+    grid-template-columns: 172px minmax(0, 1fr);
+    overflow: visible;
+  }
+
+  .rail,
+  .stage,
+  .aside {
+    overflow: visible;
+  }
+
+  .aside {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-left: none;
+    border-top: 1px solid #3d211c;
+  }
+
+  .card {
+    flex: 1 1 240px;
+  }
+}
+
+@media (max-width: 820px) {
+  .overlay {
+    padding: 0;
+  }
+
+  .shell {
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+  }
+
+  .body {
+    display: block;
+  }
+
+  .rail {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    padding: 8px;
+    border-right: none;
+    border-bottom: 1px solid #3d211c;
+    overflow-x: auto;
+  }
+
+  .railHead {
+    display: none;
+  }
+
+  .zoneBtn {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 132px;
+  }
+
+  .stage {
+    padding: 18px 16px 22px;
+  }
+
+  .scene {
+    height: 108px;
+    margin-bottom: 12px;
+    border-radius: 10px;
+  }
+
+  .sceneCaption {
+    right: 12px;
+    bottom: 8px;
+  }
+
+  .sceneCaption b {
+    font-size: 14px;
+  }
+
+  .roomName {
+    font-size: 26px;
+  }
+
+  .aside {
+    padding: 12px;
+  }
+
+  .meta {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage::after {
+    animation: none;
+    opacity: 0.86;
+  }
+
+  .zoneBtn,
+  .leaveBtn {
+    transition: none;
+  }
+}
+
+/* ---------- 与驻场人对谈（走 /api/game/world/chat，真角色卡现写回复） ---------- */
+.talkBtn {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 10px;
+  padding: 4px 14px;
+  border-radius: 999px;
+  border: 1px solid #8a5a3a;
+  background: rgba(231, 176, 106, 0.06);
+  color: #ffe0b0;
+  font: inherit;
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.talkBtn:hover:not(:disabled) {
+  background: rgba(231, 176, 106, 0.18);
+  border-color: #e7b06a;
+}
+.talkBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.talkMask {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(8, 4, 5, 0.64);
+  backdrop-filter: blur(3px);
+  border-radius: inherit;
+}
+.talkBox {
+  width: min(560px, 100%);
+  max-height: min(72vh, 620px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: linear-gradient(180deg, #221214, #170c0e);
+  border: 1px solid #7b4a35;
+  border-radius: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.6);
+  color: #f6e3c6;
+}
+.talkHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 18px;
+  border-bottom: 1px solid rgba(231, 176, 106, 0.22);
+  background: rgba(40, 22, 24, 0.75);
+}
+.talkHead b {
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  color: #ffe6bd;
+}
+.talkHead small {
+  margin-left: 10px;
+  color: #c9a982;
+  font-size: 12px;
+}
+.talkClose {
+  border: none;
+  background: transparent;
+  color: #d9b48c;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.talkClose:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.talkLog {
+  flex: 1;
+  min-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+}
+.talkSys {
+  align-self: stretch;
+  padding: 6px 10px;
+  border-left: 2px solid rgba(231, 176, 106, 0.35);
+  background: rgba(255, 220, 170, 0.05);
+  border-radius: 4px;
+  color: #c4aa8d;
+  font-size: 12px;
+  line-height: 1.75;
+}
+.talkNpc,
+.talkMe {
+  max-width: 86%;
+  padding: 9px 13px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.talkNpc {
+  align-self: flex-start;
+  background: linear-gradient(170deg, rgba(70, 38, 34, 0.92), rgba(45, 25, 25, 0.94));
+  border: 1px solid rgba(231, 176, 106, 0.24);
+  border-bottom-left-radius: 3px;
+  color: #f6e3c8;
+}
+.talkMe {
+  align-self: flex-end;
+  background: rgba(231, 176, 106, 0.16);
+  border: 1px solid rgba(231, 176, 106, 0.36);
+  border-bottom-right-radius: 3px;
+  color: #ffe9c9;
+}
+.talkForm {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgba(231, 176, 106, 0.18);
+  background: rgba(18, 10, 11, 0.72);
+}
+.talkInput {
+  flex: 1;
+  resize: none;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid #6d4a37;
+  background: rgba(12, 7, 8, 0.82);
+  color: #f6e3c6;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.6;
+  outline: none;
+}
+.talkInput:focus {
+  border-color: #e7b06a;
+}
+.talkInput::placeholder {
+  color: #8f7660;
+}
+.talkSend {
+  align-self: flex-end;
+  padding: 9px 16px;
+  border-radius: 10px;
+  border: 1px solid #c98f56;
+  background: linear-gradient(180deg, #8a5a36, #6b4127);
+  color: #ffe9c9;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.talkSend:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+@media (max-width: 820px) {
+  .talkMask {
+    padding: 12px;
+  }
+  .talkBox {
+    max-height: 82vh;
+  }
+}
