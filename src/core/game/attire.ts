@@ -16,6 +16,8 @@
 
 import type { WillingnessLevel } from "./willingness";
 import { recognitionRule, refusalTemperRule } from "./interaction-context";
+// v3.110.0：痕迹的等级 / 合并 / 本人意识 / 旁人可见性（纯函数；与 mark-heal 的互相引用只在运行时调用，不影响初始化）
+import { markDetails, marksContextLines, MARKS_CONTEXT_RULES } from "./mark-heal";
 
 export type AttireSlot =
   | "armor"    // 甲胄（v3.47.0：最外层，可穿甲）
@@ -134,10 +136,25 @@ export const ATTIRE_RESTRAINT_LABEL: Record<AttireRestraint, string> = {
   gag: "口里含着口球",
 };
 
+/** 痕迹等级：轻 → 中 → 重（v3.110.0，自然恢复按「节」计，最重三节内消退） */
+export type MarkGrade = "light" | "mid" | "heavy";
+
 /** 身上留下的痕迹（掌印、绳痕、蜡痕、墨字……） */
 export interface AttireMark {
   label: string;
   at: number;
+  /** v3.110.0 痕迹种类（掌印 / 鞭痕 / 蜡痕 / 齿印 / 绳痕 / 墨字 …）；老档缺省时从 label 解析 */
+  kind?: string;
+  /** 部位（左臀 / 右臀 / 臀 / 胸 / 背 / 腿 / 足 …）；缺省时按种类取默认部位 */
+  part?: string;
+  /** 等级 */
+  grade?: MarkGrade;
+  /** 已自然流逝的「节」数 */
+  age?: number;
+  /** 同一处同类痕迹叠了几次（轻→中→重） */
+  count?: number;
+  /** 上次结算时的节号（章节 index）——用来算又过了几节 */
+  sec?: number;
 }
 export const ATTIRE_MARK_MAX = 8;
 
@@ -191,8 +208,10 @@ export interface AttireState {
   pose?: AttirePose;
   /** v3.48.0：身上的束缚 */
   restraints?: AttireRestraint[];
-  /** v3.48.0：身上的痕迹 */
+  /** v3.48.0：身上的痕迹（v3.110.0 起带等级 / 部位 / 已过节数） */
   marks?: AttireMark[];
+  /** v3.110.0：已按正文语义结算过痕迹治疗的轮次（防止同一段正文重复结算） */
+  marksStoryRound?: number;
   /** v3.54.0：身上的伤（攻击模式落下） */
   wounds?: AttireWound[];
 }
@@ -278,10 +297,31 @@ export function normalizeAttire(raw: unknown): AttireState {
     if (!m || typeof m !== "object") continue;
     const mo = m as Record<string, unknown>;
     const label = normName(mo.label);
-    if (label) mkOut.push({ label, at: Number(mo.at) || 0 });
+    if (label) {
+      const mk: AttireMark = { label, at: Number(mo.at) || 0 };
+      // v3.110.0：等级 / 部位 / 种类 / 已过节数 / 叠加次数 / 节号 都要活下来（别一落库就被剥掉）
+      const kind = normName(mo.kind);
+      const part = normName(mo.part);
+      if (kind) mk.kind = kind.slice(0, 12);
+      if (part) mk.part = part.slice(0, 12);
+      const g = String(mo.grade || "");
+      if (g === "light" || g === "mid" || g === "heavy") mk.grade = g;
+      const age = Number(mo.age);
+      if (Number.isFinite(age) && age > 0) mk.age = Math.min(99, Math.floor(age));
+      const cnt = Number(mo.count);
+      if (Number.isFinite(cnt) && cnt > 1) mk.count = Math.min(999, Math.floor(cnt));
+      const sec = Number(mo.sec);
+      if (Number.isFinite(sec) && sec >= 0) mk.sec = Math.floor(sec);
+      mkOut.push(mk);
+    }
     if (mkOut.length >= ATTIRE_MARK_MAX) break;
   }
   if (mkOut.length) out.marks = mkOut;
+  // v3.110.0：语义治疗结算到哪一轮（防重复结算）
+  {
+    const msr = Number(o.marksStoryRound);
+    if (Number.isFinite(msr) && msr > 0) out.marksStoryRound = Math.floor(msr);
+  }
   // v3.54.0：伤也要活下来
   const wdSrc = Array.isArray(o.wounds) ? o.wounds : [];
   const wdOut: AttireWound[] = [];
@@ -417,7 +457,11 @@ export function attireContextLine(name: string, attire: AttireState, pronoun?: s
   if (ins.length) parts.push(`　· 体内：${ins.join("，")}。`);
   if (ta.pose && ta.pose !== "stand") parts.push(`　· 姿态：${ATTIRE_POSE_LABEL[ta.pose]}`);
   if (ta.restraints?.length) parts.push(`　· 束缚：${ta.restraints.map((r) => ATTIRE_RESTRAINT_LABEL[r]).join("、")}`);
-  if (ta.marks?.length) parts.push(`　· 身上痕迹：${ta.marks.map((m) => m.label).join("、")}`);
+  // v3.110.0：痕迹带等级、带本人意识与旁人可见性（由 mark-heal 统一出文本）
+  if (ta.marks?.length) {
+    parts.push(`　· 身上痕迹（分级 · 本人清清楚楚 · 旁人只看得见露出来的部位；被衣料严实遮住的旁人看不见、也不知道疼）：`);
+    for (const line of marksContextLines(name, ta)) parts.push(`　　${line}`);
+  }
   if (ta.wounds?.length) parts.push(`　· 伤：${ta.wounds.map((w) => `${w.method}${w.partLabel}`).join("、")}（写实带着，别当没发生）`);
   return parts.join("\n");
 }
@@ -430,6 +474,7 @@ export const ATTIRE_CONTEXT_RULES = [
   "【姿态 · 束缚 · 痕迹 · 必须当真】上面若写着某人的姿态、束缚或外显痕迹，那是真实状态：挣不挣得脱、能不能动、说不说得话都按这些来写。",
   "【强弱与尊严边界】未被制服、未囚禁、未得亲密允准时，神君/魔尊/剑尊/妖王等高境界强者绝不容旁人随便宽衣解带；强行下手会当场触发对方的威压、躲避或震怒。",
   "【大人物离场自理】有身份、要脸面的 NPC 若在私密场合被弄乱或少穿衣物，只要没有被囚禁/束缚/明令不许穿，离开去见人时默认自己整好外袍衣冠。",
+  MARKS_CONTEXT_RULES,
 ].join("\n");
 
 export interface AttireBoardInput {
@@ -462,7 +507,7 @@ export function attireContinuitySnapshot(attire: AttireState | null | undefined)
   return {
     ...(ta.insertables.length ? { insertables: ta.insertables.map((i) => `${INSERT_WHERE_LABEL[i.where]}：${i.name}`) } : {}),
     ...(ta.restraints?.length ? { restraints: ta.restraints.map((r) => ATTIRE_RESTRAINT_LABEL[r]) } : {}),
-    ...(ta.marks?.length ? { marks: ta.marks.map((m) => m.label) } : {}),
+    ...(ta.marks?.length ? { marks: markDetails(ta).map((d) => d.text) } : {}),
     ...(ta.pose ? { pose: ta.pose } : {}),
   };
 }

@@ -160,7 +160,11 @@ describe("v3.48.0 · 全身状态寄存在衣装里：normalize 保留、穿脱�
     expect(line).toContain("顾砚");
     expect(line).toContain(`姿态：${ATTIRE_POSE_LABEL.kneel}`);
     expect(line).toContain(`束缚：${ATTIRE_RESTRAINT_LABEL.rope}、${ATTIRE_RESTRAINT_LABEL.gag}`);
-    expect(line).toContain("身上痕迹：掌印、蜡痕");
+    // v3.110.0：痕迹改为分级 + 带本人意识与旁人可见性的逐条状态（老的「掌印、蜡痕」平铺串换成合并后的带等级文本）
+  expect(line).toContain("身上痕迹（分级");
+  expect(line).toContain("屁股掌印（轻）");
+  expect(line).toContain("胸部蜡痕（轻）");
+  expect(line).toContain("顾砚本人清楚");
     const plain = attireContextLine("阮白", defaultAttire());
     expect(plain).not.toContain("姿态：");
     expect(plain).not.toContain("束缚：");
@@ -261,16 +265,16 @@ describe("v3.48.0 · 全身玩法（姿态 · 绳缚 · 调教）", () => {
     expect(off.attire.restraints).toEqual(["gag"]);
     expect(off.toggled).toBe("off");
     const spanked = applyFullbody(off.attire, "spank");
-    expect(spanked.attire.marks?.map((m) => m.label)).toContain("掌印");
+    expect(spanked.attire.marks?.map((m) => m.label)).toContain("掌印·臀");
     const released = applyFullbody(spanked.attire, "release");
     expect(released.attire.restraints).toBeUndefined();
     expect(released.attire.pose).toBe("stand");
-    expect(released.attire.marks?.map((m) => m.label)).toContain("掌印");
+    expect(released.attire.marks?.map((m) => m.label)).toContain("掌印·臀");
   });
 
   it("调教动作真落状态：打屁股留掌印、鞭打留鞭痕、蜡痕、窥检摆开腿、当马骑跪伏、游街顺手拴牵绳", () => {
-    expect(applyFullbody(base, "whip").attire.marks?.map((m) => m.label)).toContain("鞭痕");
-    expect(applyFullbody(base, "wax").attire.marks?.map((m) => m.label)).toContain("蜡痕");
+    expect(applyFullbody(base, "whip").attire.marks?.map((m) => m.label)).toContain("鞭痕·臀");
+    expect(applyFullbody(base, "wax").attire.marks?.map((m) => m.label)).toContain("蜡痕·胸");
     expect(applyFullbody(base, "inspect").attire.pose).toBe("spread");
     expect(applyFullbody(base, "ride").attire.pose).toBe("prostrate");
     const parade = applyFullbody(base, "parade");

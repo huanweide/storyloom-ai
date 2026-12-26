@@ -87,7 +87,7 @@ describe("自由姿态库 + 穿脱动画 + 效果演示（v3.103.0 → v3.105.0�
     const src = read("src/components/game/saga/Doll3D.tsx");
     expect(src).toContain("const fadeLayers = new Map");
     expect(src).toContain("const updateLayerFade =");
-    expect(src).toContain("updateLayerFade(dt);");
+    expect(src).toContain("updateLayerFade(easeDt);");
     expect(src).toContain("const retargetLayer =");
     expect(src).toContain('st.slideFrom = prevTarget < 0.01 ? -0.16 : st.slideCur');
     expect(src).toContain("const dressFx = { start: -99, dir: 0 }");
@@ -160,7 +160,7 @@ describe("自由姿态库 + 穿脱动画 + 效果演示（v3.103.0 → v3.105.0�
     expect(src).toContain("buttKickX");
     expect(src).toContain("clampZ");
     expect(src).toContain("playSlap(tool, { strength });");
-    expect(src).toContain("playVoice(\"female\", mood);");
+    expect(src).toContain('playVoice(gender === "female" ? "female" : "male", mood);');
     expect(src).toContain('data-sfx-toggle="1"');
     expect(src).toContain('data-sfx-demo="female"');
     expect(src).toContain('data-sfx-demo="male"');

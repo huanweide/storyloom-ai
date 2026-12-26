@@ -9,6 +9,7 @@ import { recordTransgression, type TransgressionState, type TransgressionInciden
 import { seedBeliefs, type BeliefState, type BeliefRecord } from "./belief-propagation";
 import type { ConsequenceState } from "./consequence-state";
 import { ATTIRE_POSES, ATTIRE_RESTRAINTS, ATTIRE_POSE_LABEL, ATTIRE_RESTRAINT_LABEL, normalizeAttire, attireOfSheetGendered, genderOfSheet, type AttirePose, type AttireRestraint, type AttireState } from "./attire";
+import { addAttireMark } from "./mark-heal";
 
 export type DungeonAct = "bind" | "dual" | "intimate" | "whip" | "wax" | "spank" | "humiliate" | "demand" | "talk" | "pose" | "restraint" | "release" | "kill";
 export const DUNGEON_ACTS: readonly DungeonAct[] = ["bind", "dual", "intimate", "whip", "wax", "spank", "humiliate", "demand", "talk", "pose", "restraint", "release", "kill"];
@@ -170,8 +171,8 @@ export interface DungeonActionResult {
   attire?: AttireState;
 }
 function addMark(attire: AttireState, label: string, nowMs: number): AttireState {
-  const marks = [...(attire.marks || []), { label, at: nowMs }].slice(-12);
-  return { ...attire, marks };
+  // v3.110.0：同部位同种类合并升级（轻→中→重），不再一堆同名的痕记叠满状态栏
+  return addAttireMark(attire, label, nowMs).attire;
 }
 export function applyDungeonAction(consequences: ConsequenceState, sheets: Record<string, unknown>, input: DungeonActionInput): DungeonActionResult {
   const cons: ConsequenceState = { ...consequences, dungeon: normalizeDungeonState(consequences.dungeon) };

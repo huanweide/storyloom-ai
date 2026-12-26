@@ -33,7 +33,14 @@ export function AttireStatusBar({
       {chips.length > 0 ? (
         <div className="asb-chips">
           {chips.map((c) => (
-            <span key={c.key} className={`asb-chip asb-${c.kind}`} data-status-kind={c.kind} title={`${c.tag}：${c.label}`}>
+            <span
+              key={c.key}
+              className={`asb-chip asb-${c.kind}${c.grade ? ` is-grade-${c.grade}` : ""}`}
+              data-status-kind={c.kind}
+              data-status-grade={c.grade || undefined}
+              title={c.detail || `${c.tag}：${c.label}`}
+              aria-label={c.detail || `${c.tag}：${c.label}`}
+            >
               <i>{c.tag}</i>
               {c.label}
             </span>

@@ -13,6 +13,7 @@ import { BODY_MODELS } from "./body-model-data";
 import { ATTIRE_POSE_LABEL, ATTIRE_RESTRAINT_LABEL, attireExposureOf, type AttirePose, type AttireRestraint, type AttireState } from "@/core/game/attire";
 import { FULLBODY_ACTIONS, FULLBODY_GROUP_LABEL, applyFullbody, type FullbodyGroup } from "@/core/game/fullbody";
 import { optimisticAttire, suggestFullbody } from "@/core/game/attire-live";
+import { addAttireMark } from "@/core/game/mark-heal";
 import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABEL, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
@@ -382,13 +383,15 @@ export function AttirePanel({
     // v3.107.0：落点部位细分（左臀 / 右臀 / 臀中 / 背 / 左腿 / 右腿 / 足）
     const SPOT_LABEL: Record<string, string> = { buttL: "左臀", buttR: "右臀", butt: "臀", back: "背", thighL: "左腿", thighR: "右腿", thigh: "腿", foot: "足" };
     const spotLabel = SPOT_LABEL[String(info?.spot || "butt")] || "臀";
-    const entry = { label: `${label}·${spotLabel}`, at: Date.now() };
+    const entry = { label: `${label}·${spotLabel}`, at: Date.now(), kind: label, part: spotLabel };
     setData((prev) => {
       if (!prev) return prev;
-      const curMarks = Array.isArray(prev.attire.marks) ? prev.attire.marks : [];
-      return { ...prev, attire: { ...prev.attire, marks: [...curMarks, entry].slice(-12) } };
+      // v3.110.0：本地即时按「同部位同种类→合并升级（轻→中→重）」显示，和服务器同一条规则
+      const nextAttire = addAttireMark(prev.attire, { label: entry.label, kind: label, part: spotLabel }, entry.at).attire;
+      return { ...prev, attire: nextAttire };
     });
-    markQueueRef.current.push(label);
+    // v3.110.0：把落点部位一起写回权威账本（以前只送「掌印」两字，服务器不知道打在哪儿）
+    markQueueRef.current.push(`${label}·${spotLabel}`);
     if (markTimerRef.current) clearTimeout(markTimerRef.current);
     markTimerRef.current = setTimeout(() => {
       const batch = markQueueRef.current.splice(0, 12);

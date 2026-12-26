@@ -5,12 +5,13 @@ import {
   ATTIRE_RESTRAINT_LABEL,
   INSERT_WHERE_LABEL,
   fadeAttireMarks,
+  normalizeAttire,
   type AttireInsertable,
-  type AttireMark,
-  type AttirePose,
   type AttireRestraint,
   type AttireWound,
+  type MarkGrade,
 } from "./attire";
+import { markDetails } from "./mark-heal";
 
 export type AttireStatusKind = "clothing" | "pose" | "restraint" | "insertable" | "mark" | "wound";
 
@@ -19,6 +20,10 @@ export interface AttireStatusChip {
   kind: AttireStatusKind;
   tag: string;
   label: string;
+  /** v3.110.0：悬浮态看的详细（痕迹的等级 / 已过几节 / 还剩几节 / 本人感受 / 旁人能否看见） */
+  detail?: string;
+  /** v3.110.0：痕迹等级（轻 / 中 / 重），其余 chip 无 */
+  grade?: MarkGrade;
 }
 
 const KIND_TAG: Record<AttireStatusKind, string> = {
@@ -33,6 +38,7 @@ const KIND_TAG: Record<AttireStatusKind, string> = {
 /**
  * 世界状态栏的统一数据源：面板/互动右侧状态条只读这一份，不各自猜字段。
  * 输入可以是人物卡上 attire 原始值（未经 normalize 也可以）。
+ * v3.110.0：痕迹按「种类 + 部位」合并成单独几条（带最高等级），不再一条一掌印地堆满状态栏。
  */
 export function attireStatusChips(raw: unknown, opts?: { clothing?: boolean }): AttireStatusChip[] {
   if (!raw || typeof raw !== "object") return [];
@@ -66,9 +72,18 @@ export function attireStatusChips(raw: unknown, opts?: { clothing?: boolean }): 
     const where = (INSERT_WHERE_LABEL as Record<string, string>)[it.where] || String(it.where || "");
     push("insertable", `${i}:${it.where}:${it.name}`, `${where}${where ? " · " : ""}${it.name}`);
   }
-  for (const [i, m] of (a.marks || []).entries()) {
-    const it = m as AttireMark;
-    push("mark", `${i}:${it.label}`, it.label);
+  // v3.110.0：痕迹合并——同部位同种类只占一条，带最高等级；详细在悬浮（title）里看
+  for (const g of markDetails(normalizeAttire(a))) {
+    const text = g.text.trim();
+    if (!text) continue;
+    chips.push({
+      key: `mark:${g.key}`,
+      kind: "mark",
+      tag: KIND_TAG.mark,
+      label: text,
+      detail: g.detail,
+      grade: g.grade,
+    });
   }
   for (const [i, w] of (a.wounds || []).entries()) {
     const it = w as AttireWound;
@@ -77,6 +92,15 @@ export function attireStatusChips(raw: unknown, opts?: { clothing?: boolean }): 
   return chips;
 }
 
+/**
+ * 正文状态行：痕迹类单独合并成带编号的一串（1. 屁股掌印（重） 2. 胸部鞭痕（轻）），
+ * 其余仍是「标签：内容」用 · 相连。
+ */
 export function attireStatusSummary(raw: unknown): string {
-  return attireStatusChips(raw).map((c) => `${c.tag}：${c.label}`).join(" · ");
+  const chips = attireStatusChips(raw);
+  const marks = chips.filter((c) => c.kind === "mark");
+  const rest = chips.filter((c) => c.kind !== "mark");
+  const parts = rest.map((c) => `${c.tag}：${c.label}`);
+  if (marks.length) parts.push(`痕迹：${marks.map((c, i) => `${i + 1}. ${c.label}`).join(" ")}`);
+  return parts.join(" · ");
 }

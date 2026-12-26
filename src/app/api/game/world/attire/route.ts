@@ -41,6 +41,8 @@ import {
   type WillingnessVerdict,
 } from "@/core/game/willingness";
 import { loadScene } from "@/lib/game-scene";
+// v3.110.0：痕迹分级 / 合并 / 按节恢复 / 语义治疗（纯函数）
+import { addAttireMark, healAttireMarksFromNarrative, tickAttireMarksBySection, treatAttireMarks, type MarkInput } from "@/core/game/mark-heal";
 import { splitBags } from "@/core/game/trade-bag";
 import { buildWardrobeView, mergeCustomIntoWardrobeView, mergeWardrobeOwned, normalizeCustomWardrobe, upsertCustomGarment } from "@/core/game/wardrobe";
 import { autoOutfitImageEnabled } from "@/core/game/avatar-service";
@@ -101,6 +103,8 @@ function loadSession(sessionId: string) {
       id: true,
       currentRound: true,
       extensions: true,
+      // v3.110.0：痕迹按「节」自然恢复，需要知道此刻在第几节
+      sagaChapterId: true,
       saga: { select: { id: true, characterSheets: true, playAsName: true, relations: true, sourceSnapshot: true } },
     },
   });
@@ -203,7 +207,54 @@ export async function GET(req: Request) {
   if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
 
   const hyGet = hydrateNpcProfile(targetSheet);
-  const attire = targetSheet.attire ? attireOfSheetGendered(targetSheet) : hyGet.sheet.attire;
+  let attire = targetSheet.attire ? attireOfSheetGendered(targetSheet) : hyGet.sheet.attire;
+  // v3.110.0：痕迹按「节」自然恢复 —— 读到这一节时结算已过去的节数（轻 1 / 中 2 / 重 3 节内必消）；
+  // 同时扫一遍最新正文：写明了上药/包扎（降一级）或治好/无痕（清掉）就按故事走。
+  try {
+    if (attire.marks?.length && session.saga?.id) {
+      let touched = false;
+      let cur = attire;
+      const chRow = session.sagaChapterId
+        ? await prisma.gameSagaChapter.findUnique({ where: { id: session.sagaChapterId }, select: { index: true } })
+        : null;
+      const secNow = Math.max(0, Math.floor(Number(chRow?.index) || 0));
+      // ① 语义治疗：最新一条正文（未结算过的轮次）里把治疗写完了 → 痕迹跟着降级 / 消失
+      try {
+        const lastGs = await prisma.gameState.findFirst({
+          where: { sessionId },
+          orderBy: { round: "desc" },
+          select: { round: true, narrative: true },
+        });
+        const lastRound = Number(lastGs?.round) || 0;
+        const doneRound = Number(cur.marksStoryRound) || 0;
+        const text = String(lastGs?.narrative || "");
+        if (lastRound > doneRound && text.trim()) {
+          const healedByStory = healAttireMarksFromNarrative(cur, text, secNow);
+          if (healedByStory.changed && healedByStory.mode) {
+            cur = { ...healedByStory.attire, marksStoryRound: lastRound };
+            touched = true;
+          } else if (healedByStory.mode === null && /(治好|痊愈|愈合|上药|敷药|涂药|抹药|擦药|药膏|包扎|冰敷|热敷|揉散|消肿)/.test(text)) {
+            // 正文提到了治疗但没治到痕迹：也记下已看的轮次，免得每读一次重扫
+            cur = { ...cur, marksStoryRound: lastRound };
+            touched = true;
+          }
+        }
+      } catch { /* 语义治疗失败不阻断衣装读取 */ }
+      // ② 按节自然消退
+      const tick = tickAttireMarksBySection(cur, secNow);
+      if (tick.changed) { cur = tick.attire; touched = true; }
+      if (touched) {
+        attire = cur;
+        const toSave = cur;
+        await stateWriter.updateSheets(session.saga.id, (ctx) => {
+          const curSheet = (ctx.sheets[target] as AnyRec | undefined) || targetSheet;
+          return { sheets: { ...ctx.sheets, [target]: { ...curSheet, attire: toSave, updatedAt: new Date().toISOString() } } };
+        });
+      }
+    }
+  } catch (e: unknown) {
+    console.error("[attire] marks section tick failed:", e instanceof Error ? e.message : e);
+  }
   const gender = genderOfSheet(targetSheet);
   const { perm, ext: extGet, link: linkGet, row: rowGet } = await permissionFor(session, me, target, sheets, false);
   // v3.59.0 · 意愿层次：她此刻肯不肯（抗拒 / 半推半就 / 主动）——不再只有一个「只能看」的硬锁
@@ -542,20 +593,64 @@ export async function POST(req: Request) {
   };
 
   // ── v3.105.0：手动落手落痕（掌印/鞭痕）——只往 attire.marks 追加痕记，不触发回应推演 ──
+  // v3.110.0：同部位同种类合并升级（轻→中→重）；落点部位随痕写入；带等级的「重 / 中 / 轻」可在 marks[].grade 指定
   if (action === "mark") {
     const raw = Array.isArray(body?.marks) ? (body.marks as unknown[]) : [];
-    const labels = raw.map((m) => String(m || "").trim().slice(0, 12)).filter(Boolean).slice(0, 12);
-    if (!labels.length) return NextResponse.json({ ok: false, error: "缺少痕记" }, { status: 400 });
+    const inputs: MarkInput[] = [];
+    for (const m of raw.slice(0, 12)) {
+      if (typeof m === "string") {
+        const s = m.trim().slice(0, 16);
+        if (s) inputs.push(s);
+      } else if (m && typeof m === "object") {
+        const mo = m as AnyRec;
+        const label = String(mo.label || "").trim().slice(0, 24);
+        const kind = String(mo.kind || "").trim().slice(0, 12);
+        const part = String(mo.part || "").trim().slice(0, 12);
+        const g = String(mo.grade || "");
+        const grade = g === "light" || g === "mid" || g === "heavy" ? g : undefined;
+        if (label || kind) inputs.push({ ...(label ? { label } : {}), ...(kind ? { kind } : {}), ...(part ? { part } : {}), ...(grade ? { grade } : {}) });
+      }
+    }
+    if (!inputs.length) return NextResponse.json({ ok: false, error: "缺少痕记" }, { status: 400 });
     const markAt = Date.now();
-    const nextMarks = [...(attire.marks || []), ...labels.map((label) => ({ label, at: markAt }))].slice(-ATTIRE_MARK_MAX);
-    next = { ...attire, marks: nextMarks };
+    // 当前在第几节：落痕时就记下 sec，之后按节恢复才有时钟起点
+    let secNow = 0;
+    try {
+      const chRow = session.sagaChapterId
+        ? await prisma.gameSagaChapter.findUnique({ where: { id: session.sagaChapterId }, select: { index: true } })
+        : null;
+      secNow = Math.max(0, Math.floor(Number(chRow?.index) || 0));
+    } catch { /* 节号取不到就按 0 起算 */ }
+    let cur = attire;
+    for (const inp of inputs) cur = addAttireMark(cur, inp, markAt, secNow).attire;
+    next = cur;
     await stateWriter.updateSheets(session.saga!.id, (ctx) => ({
       sheets: {
         ...ctx.sheets,
         [target]: { ...(ctx.sheets[target] as AnyRec), attire: next, updatedAt: new Date().toISOString() },
       },
     }));
-    return NextResponse.json({ ok: true, marks: nextMarks });
+    return NextResponse.json({ ok: true, marks: next.marks || [] });
+  }
+
+  // ── v3.110.0：痕迹治疗 —— 语义完成后（上药/包扎/揉散 → 降一级；治好/洗净/无痕 → 清掉）的结算入口 ──
+  if (action === "treat") {
+    const part = String(body?.part || "").trim().slice(0, 12) || undefined;
+    const kind = String(body?.kind || "").trim().slice(0, 12) || undefined;
+    const modeRaw = String(body?.mode || body?.level || "lighten");
+    const mode = modeRaw === "clean" || modeRaw === "cure" || modeRaw === "clear" || modeRaw === "remove" ? "clean" : "lighten";
+    const resTreat = treatAttireMarks(attire, { part, kind, mode });
+    if (!resTreat.changed) {
+      return NextResponse.json({ ok: true, marks: attire.marks || [], treated: [], mode, note: "没有可治的痕迹" });
+    }
+    next = resTreat.attire;
+    await stateWriter.updateSheets(session.saga!.id, (ctx) => ({
+      sheets: {
+        ...ctx.sheets,
+        [target]: { ...(ctx.sheets[target] as AnyRec), attire: next, updatedAt: new Date().toISOString() },
+      },
+    }));
+    return NextResponse.json({ ok: true, marks: next.marks || [], treated: resTreat.treated, mode, note: mode === "clean" ? "痕迹已洗净/治好" : "痕迹淡去一级" });
   }
 
   switch (action) {

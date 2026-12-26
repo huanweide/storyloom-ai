@@ -23,7 +23,7 @@ describe("v3.85.0 右侧状态栏 · 此刻状态统一读世界 attire", () => 
       "束缚·口里含着口球",
       "体内·后穴 · 玉塞",
       "体内·前穴 · 小珠",
-      "痕迹·掌印",
+      "痕迹·屁股掌印（轻）",
       "伤·砍下 · 右手",
     ]);
     expect(chips.map((c) => c.kind)).toEqual(["pose", "restraint", "restraint", "restraint", "insertable", "insertable", "mark", "wound"]);

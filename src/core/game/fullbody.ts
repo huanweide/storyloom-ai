@@ -15,6 +15,7 @@
  *   · 每个动作都真调 LLM 让对方（或主角自己的身体）给出第一人称反应；模型失败时有保底，绝不死寂。
  */
 
+import { addAttireMark } from "./mark-heal";
 import {
   ATTIRE_MARK_MAX,
   ATTIRE_RESTRAINTS,
@@ -202,9 +203,10 @@ export function applyFullbody(attire: AttireState, actId: string, text?: string,
   if (def.poseAfter) a.pose = def.poseAfter;
   if (def.alsoRestraint) a.restraints = addRestraint(a.restraints || [], def.alsoRestraint);
   if (def.mark) {
-    const marks = (a.marks || []).filter((m) => m.label !== def.mark);
-    marks.push({ label: def.mark, at: now });
-    a.marks = marks.slice(-ATTIRE_MARK_MAX);
+    // v3.110.0：同部位同种类合并升级（轻→中→重），带部位与等级（掌印落臀、蜡痕落胸、齿印落肩、鞭痕落臀…）
+    const bumped = addAttireMark(a, def.mark, now);
+    a.marks = bumped.attire.marks || [];
+    line = `${line}（${bumped.text}）`;
   }
   return { ok: true, attire: a, line };
 }
