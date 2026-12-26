@@ -20,6 +20,7 @@ import { stepToCategory, extractKeysFromText } from "@/core/explore/utils";
 import { buildGlobalPromptFromExplore } from "@/core/explore/build-prompt";
 import { syncGlobalPrompt } from "@/core/sync-global-prompt";
 import { upsertParsedSettingsToProject } from "@/core/settings";
+import { ALL_WORLD_CATEGORIES } from "@/lib/world-category-classifier";
 import { jsonError } from "@/lib/api-error";
 import { safeJson } from "@/lib/api-body";
 
@@ -85,11 +86,43 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // ── 导入已采纳内容为世界书词条 ──
+    // ── 导入已采纳内容：保留用户选的注入层级(depth 0-4)、分类与触发词；角色同步入角色表 ──
     for (let i = 0; i < adopted.length; i++) {
       const item = adopted[i];
-      const category = stepToCategory(item.step);
-      const keys = extractKeysFromText(item.title + " " + item.content);
+      const validCat = item.category && (ALL_WORLD_CATEGORIES as readonly string[]).includes(item.category)
+        ? item.category
+        : undefined;
+      const category = validCat || stepToCategory(item.step);
+      const keys = Array.isArray(item.keys) && item.keys.length > 0
+        ? item.keys.map((k) => String(k).trim()).filter(Boolean).slice(0, 12)
+        : extractKeysFromText(item.title + " " + item.content);
+      const explicitDepth = typeof item.depth === "number" && Number.isInteger(item.depth) && item.depth >= 0 && item.depth <= 4
+        ? item.depth
+        : undefined;
+      const depth = explicitDepth ?? (category === "worldview" ? 2 : 3);
+      const maxLen = item.injectMode === "direct" ? 20000 : 2500;
+
+      if (item.kind === "character" && item.injectMode !== "direct") {
+        const charName = (item.name || item.title || "").trim().slice(0, 30);
+        if (charName) {
+          const existsChar = await prisma.characterCard.findFirst({
+            where: { projectId: project.id, name: charName },
+            select: { id: true },
+          });
+          if (!existsChar) {
+            await prisma.characterCard.create({
+              data: {
+                projectId: project.id,
+                name: charName,
+                role: item.role === "protagonist" || item.role === "antagonist" ? item.role : "supporting",
+                background: item.content.slice(0, 2000),
+                tags: ["📥探讨模式"],
+                currentStatus: "alive",
+              },
+            });
+          }
+        }
+      }
 
       await prisma.lorebookEntry.create({
         data: {
@@ -97,7 +130,8 @@ export async function POST(req: NextRequest) {
           title: item.title.slice(0, 60),
           category,
           keys,
-          content: item.content.slice(0, 2500),
+          content: item.content.slice(0, maxLen),
+          depth,
           insertionOrder: 50 + i,
           enabled: true,
         },

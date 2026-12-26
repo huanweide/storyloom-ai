@@ -298,6 +298,36 @@ export interface AdoptCard {
   polishOf?: string;
 }
 
+/** 注入层级选项（对齐 prisma LorebookEntry.depth 0-4 语义，单源真相） */
+export type InjectDepth = 0 | 1 | 2 | 3 | 4;
+
+export interface InjectDepthOption {
+  depth: InjectDepth;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  alwaysOn: boolean;
+}
+
+export const INJECT_DEPTH_OPTIONS: readonly InjectDepthOption[] = [
+  { depth: 0, label: "第 0 层 · 正文前强效", shortLabel: "层0·强效", desc: "最贴近输出（用户指令下方），权重最高，常驻生效", alwaysOn: true },
+  { depth: 1, label: "第 1 层 · 指令上方", shortLabel: "层1·指令前", desc: "紧贴撰写/探讨指令之前，常驻生效", alwaysOn: true },
+  { depth: 2, label: "第 2 层 · 系统上下文", shortLabel: "层2·常驻", desc: "作为世界观与核心规则常驻生效（推荐）", alwaysOn: true },
+  { depth: 3, label: "第 3 层 · 背景设定", shortLabel: "层3·触发", desc: "按关键词触发，不占常驻上下文（默认）", alwaysOn: false },
+  { depth: 4, label: "第 4 层 · 深层背景", shortLabel: "层4·深层", desc: "按关键词触发，排在背景设定最后", alwaysOn: false },
+] as const;
+
+export function normalizeInjectDepth(value: unknown, fallback: InjectDepth = 2): InjectDepth {
+  const n = typeof value === "number" ? value : Number(value);
+  if (Number.isInteger(n) && n >= 0 && n <= 4) return n as InjectDepth;
+  return fallback;
+}
+
+export function getInjectDepthOption(depth?: number): InjectDepthOption | undefined {
+  if (typeof depth !== "number" || !Number.isInteger(depth) || depth < 0 || depth > 4) return undefined;
+  return INJECT_DEPTH_OPTIONS[depth];
+}
+
 /** 已采纳项 */
 export interface AdoptedItem {
   id: string;
@@ -318,6 +348,13 @@ export interface AdoptedItem {
   category?: string;
   /** 触发词（解析引擎按原文提取）。世界书靠它「踩到词就翻出来」。 */
   keys?: string[];
+  /**
+   * 上下文注入层级（对齐 LorebookEntry.depth 0-4）：
+   * 0=正文前强效 1=指令上方 2=系统上下文(常驻) 3=背景触发 4=深层背景。
+   */
+  depth?: InjectDepth;
+  /** 来源方式：direct=用户跳过解析直接注入上下文；parsed=解析提取 */
+  injectMode?: "direct" | "parsed";
 }
 
 // ============================================================

@@ -39,6 +39,8 @@ interface Props {
   kicker?: string;
   /** 起点墙说明（默认是小说口径；游戏设定页传世界口径） */
   guide?: string;
+  /** 起点墙下方的快捷动作区（如「自我构筑设定」「一键构筑」） */
+  quickActions?: React.ReactNode;
 }
 
 /** 草稿键：换步骤、切模式都不该把写了一半的话弄丢 */
@@ -62,6 +64,7 @@ export function ChatPanel({
   userBubbleColor,
   kicker = "EXPLORE · 小说探讨",
   guide = "不用先想好世界观。说一个画面、一句台词、一条规矩，AI 每轮都会把能用的做成卡；收下才是你的。",
+  quickActions,
 }: Props) {
   const L = labels ?? STEP_LABELS;
   const P = prompts ?? STEP_PROMPTS;
@@ -464,7 +467,7 @@ export function ChatPanel({
                   ))}
                 </div>
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <span className="text-[11px] text-[var(--nv-text-muted)]">也可以直接粘贴整段设定或大纲</span>
+                  {quickActions ? quickActions : <span className="text-[11px] text-[var(--nv-text-muted)]">也可以直接粘贴整段设定或大纲</span>}
                 </div>
               </div>
             )}

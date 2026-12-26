@@ -20,9 +20,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { jsonError } from "@/lib/api-error";
 import { safeJson } from "@/lib/api-body";
-import type { BuildConfig, ExploreStep } from "@/core/explore/types";
+import type { BuildConfig, ExploreStep, InjectDepth } from "@/core/explore/types";
 import { resolveAssetKind, normalizeAssetTitle } from "@/core/explore/assets";
 import { syncGlobalPrompt } from "@/core/sync-global-prompt";
+import { ALL_WORLD_CATEGORIES } from "@/lib/world-category-classifier";
 import {
   stepToCategory,
   tryExtractStructured,
@@ -38,7 +39,16 @@ export async function POST(req: NextRequest) {
     const { projectId, config, card } = r.body as {
       projectId?: string;
       config?: BuildConfig;
-      card?: { title: string; content: string; step: ExploreStep; kind?: "character" | "item" | "world" };
+      card?: {
+        title: string;
+        content: string;
+        step: ExploreStep;
+        kind?: "character" | "item" | "world" | "story";
+        category?: string;
+        keys?: string[];
+        depth?: InjectDepth;
+        injectMode?: "direct" | "parsed";
+      };
     };
 
     if (!card || !card.title) {
@@ -74,13 +84,15 @@ export async function POST(req: NextRequest) {
       pid = project.id;
     }
 
-    // ── 判断实体类型：kind 优先，正文结构兜底；step 只是来源，不决定角色/词条 ──
+    // ── 判断实体类型：direct 直注一律入世界书保留层级；其余 kind 优先、结构兜底 ──
     const preStructured = tryExtractStructured(card);
     const kind = resolveAssetKind(card);
-    const hasExplicitKind = card.kind === "character" || card.kind === "item" || card.kind === "world";
-    const entityType: "character" | "lore" = hasExplicitKind
-      ? (kind === "character" ? "character" : "lore")
-      : (kind === "character" || (preStructured && preStructured.name && preStructured.role) ? "character" : "lore");
+    const hasExplicitKind = card.kind === "character" || card.kind === "item" || card.kind === "world" || card.kind === "story";
+    const entityType: "character" | "lore" = card.injectMode === "direct"
+      ? "lore"
+      : hasExplicitKind
+        ? (kind === "character" ? "character" : "lore")
+        : (kind === "character" || (preStructured && preStructured.name && preStructured.role) ? "character" : "lore");
 
     let entityId: string | undefined;
     let message = "";
@@ -128,28 +140,38 @@ export async function POST(req: NextRequest) {
       // title 用 card.title，content 保留 card.content 原文，category 按 step 简单映射
       // （worldview/faction/plot 等），触发词从标题/结构化提取
       const title = (card.title || "未命名词条").slice(0, 60);
-      const content = (card.content || "").slice(0, 2500);
-      const category = stepToCategory(card.step) || "custom";
+      const maxLen = card.injectMode === "direct" ? 20000 : 2500;
+      const content = (card.content || "").slice(0, maxLen);
+      const validCat = card.category && (ALL_WORLD_CATEGORIES as readonly string[]).includes(card.category)
+        ? card.category
+        : undefined;
+      const category = validCat || stepToCategory(card.step) || "custom";
       const existingEntries = await prisma.lorebookEntry.findMany({
         where: { projectId: pid },
         select: { id: true, title: true },
       });
       const normalizedTitle = normalizeAssetTitle(title);
       const existing = existingEntries.find((entry) => normalizeAssetTitle(entry.title) === normalizedTitle);
-      const keys = (() => {
-        try {
-          return extractCharacterKeys(title, preStructured ?? {}) || [];
-        } catch {
-          return [];
-        }
-      })();
+      const keys = Array.isArray(card.keys) && card.keys.length > 0
+        ? card.keys.map((k) => String(k).trim()).filter(Boolean).slice(0, 12)
+        : (() => {
+            try {
+              return extractCharacterKeys(title, preStructured ?? {}) || [];
+            } catch {
+              return [];
+            }
+          })();
       const isWorldviewCat = category === "worldview";
+      const explicitDepth = typeof card.depth === "number" && Number.isInteger(card.depth) && card.depth >= 0 && card.depth <= 4
+        ? card.depth
+        : undefined;
+      const depth = explicitDepth ?? (isWorldviewCat ? 2 : 3);
       const entryData = {
         title,
         category,
         keys,
         content,
-        depth: isWorldviewCat ? 2 : 3,
+        depth,
         insertionOrder: 50,
         enabled: true,
       };

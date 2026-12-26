@@ -12,7 +12,7 @@
  * 装配与建本全在 src/lib/fanfic/（cards / create-novel / start-game），
  * 页面只收集与展示——判据不进 UI，才能被单测钉住。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,8 @@ import { assembleFanficCards, type ImportedCharacter, type ImportedLore } from "
 import { buildFanficConfig, createFanficNovel } from "@/lib/fanfic/create-novel";
 import { startFanficGame } from "@/lib/fanfic/start-game";
 import { mergeBundles, type ParsedBundle } from "@/core/parsing/unified";
+import { INGEST_ACCEPT_ATTR } from "@/core/parsing/file-ingest";
+import { uploadFilesToIngest } from "@/lib/parsing/upload-files";
 import {
   buildFanficAdopted,
   FANFIC_ALL_CAST,
@@ -70,8 +72,13 @@ export default function FanficPage() {
   const [lore, setLore] = useState<ImportedLore[]>([]);
   const [bundle, setBundle] = useState<ParsedBundle | null>(null);
   const [addText, setAddText] = useState("");
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [importingFiles, setImportingFiles] = useState(false);
+  const [importFilesHint, setImportFilesHint] = useState("");
+  const [highlightImport, setHighlightImport] = useState(false);
+  const fileInputId = useId();
+  const folderInputId = useId();
   const importRef = useRef<HTMLDivElement>(null);
+  const skipNextAutoParseRef = useRef(false);
   // 开局节点存在 ref 里，避免改一个字就把实时解析的回调换掉、反复触发解析
   const openingRef = useRef(FANFIC_DEFAULT_OPENING);
 
@@ -106,6 +113,39 @@ export default function FanficPage() {
     });
   }, []);
 
+  const applyParsedBundle = useCallback((next: ParsedBundle, merge: boolean) => {
+    setBundle((prev) => (merge && prev ? mergeBundles(prev, next) : next));
+
+    const nextChars: ImportedCharacter[] = next.characters.map((c) => {
+      const r = next.reveal?.[`char:${c.name}`];
+      return {
+        name: c.name,
+        role: c.role,
+        background: c.background,
+        // 后期人物即使 role=protagonist 也不给开场在场——渐进式剧情的第一道闸
+        present: c.role === "protagonist" && r?.knownAtStart !== false,
+        reveal: r,
+        selected: true,
+      };
+    });
+    const nextLore: ImportedLore[] = next.loreEntries.map((l) => ({
+      title: l.title,
+      category: l.category,
+      keys: l.keys,
+      content: l.content,
+      reveal: next.reveal?.[`lore:${l.title}`],
+      selected: true,
+    }));
+    setChars((prev) => (merge ? mergeBy(prev, nextChars, (c) => c.name) : nextChars));
+    setLore((prev) => (merge ? mergeBy(prev, nextLore, (l) => l.title) : nextLore));
+    setParseMsg(
+      `已解析：角色 ${next.characters.length} · 世界卡 ${next.loreEntries.length} · ` +
+        `地图 ${next.geoChain ? "1 组" : "0"} · 时间线 ${next.timeline.length} · 故事线 ${next.storylines.length}` +
+        `（${(next.meta.elapsedMs / 1000).toFixed(1)}s）`,
+    );
+    if (merge) toastInfo(`新设定已并入：新增 ${nextChars.length} 位角色、${nextLore.length} 条设定`);
+  }, []);
+
   /**
    * 大一统解析：规则层零 LLM，切一章也能跑完。
    * merge=false 覆盖（正文改动后重算）；merge=true 用于「解析新加入设定」追加。
@@ -126,46 +166,20 @@ export default function FanficPage() {
         toastError(data?.error || `解析失败（HTTP ${res.status}）`);
         return;
       }
-      const next = data.bundle as ParsedBundle;
-      setBundle((prev) => (merge && prev ? mergeBundles(prev, next) : next));
-
-      const nextChars: ImportedCharacter[] = next.characters.map((c) => {
-        const r = next.reveal?.[`char:${c.name}`];
-        return {
-          name: c.name,
-          role: c.role,
-          background: c.background,
-          // 后期人物即使 role=protagonist 也不给开场在场——渐进式剧情的第一道闸
-          present: c.role === "protagonist" && r?.knownAtStart !== false,
-          reveal: r,
-          selected: true,
-        };
-      });
-      const nextLore: ImportedLore[] = next.loreEntries.map((l) => ({
-        title: l.title,
-        category: l.category,
-        keys: l.keys,
-        content: l.content,
-        reveal: next.reveal?.[`lore:${l.title}`],
-        selected: true,
-      }));
-      setChars((prev) => (merge ? mergeBy(prev, nextChars, (c) => c.name) : nextChars));
-      setLore((prev) => (merge ? mergeBy(prev, nextLore, (l) => l.title) : nextLore));
-      setParseMsg(
-        `已解析：角色 ${next.characters.length} · 世界卡 ${next.loreEntries.length} · ` +
-          `地图 ${next.geoChain ? "1 组" : "0"} · 时间线 ${next.timeline.length} · 故事线 ${next.storylines.length}` +
-          `（${(next.meta.elapsedMs / 1000).toFixed(1)}s）`,
-      );
-      if (merge) toastInfo(`新设定已并入：新增 ${nextChars.length} 位角色、${nextLore.length} 条设定`);
+      applyParsedBundle(data.bundle as ParsedBundle, merge);
     } catch (err) {
       toastError(err instanceof Error ? err.message : "解析中断");
     } finally {
       setParsing(false);
     }
-  }, []);
+  }, [applyParsedBundle]);
 
   // 左侧一改就解析：防抖 900ms，输入停稳才跑；清空则把结果一起清掉。
   useEffect(() => {
+    if (skipNextAutoParseRef.current) {
+      skipNextAutoParseRef.current = false;
+      return;
+    }
     const text = rawText.trim();
     if (text.length < 30) {
       setBundle(null);
@@ -187,21 +201,48 @@ export default function FanficPage() {
       toastError("写一句设定或人设再解析——太短认不出东西");
       return;
     }
+    skipNextAutoParseRef.current = true;
     setRawText((prev) => `${prev.trim()}\n\n${text}`.trim());
     await runParse(text, true);
     setAddText("");
   }, [addText, runParse]);
 
-  const onPickFile = useCallback(async (file: File | null) => {
-    if (!file) return;
-    if (file.size > 4 * 1024 * 1024) {
-      toastError("文件太大——建议先截取设定与人设部分（4MB 以内）");
-      return;
+  /**
+   * 选文件 / 选文件夹统一走共享后端 /api/parsing/files（与探讨模式同一个后端）。
+   * 彻底修复旧版 file.text() 乱码、仅限 .txt、未重置 input、hidden input 偶发点击无效等问题。
+   */
+  const onPickFiles = useCallback(async (fileList: File[] | FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setImportingFiles(true);
+    setParsing(true);
+    setParseMsg("正在读取文件并解析人物、世界卡、地图与时间线…");
+    try {
+      const data = await uploadFilesToIngest(fileList, {
+        mode: "parse",
+        openingText: openingRef.current,
+      });
+      skipNextAutoParseRef.current = true;
+      setRawText(data.combinedText);
+      const summary =
+        `已导入 ${data.files.length} 个文件（${data.totalChars.toLocaleString()} 字）` +
+        (data.skipped.length ? ` · 跳过 ${data.skipped.length} 个` : "");
+      setImportFilesHint(summary);
+      if (data.bundle) {
+        applyParsedBundle(data.bundle, false);
+      } else {
+        setParseMsg(summary);
+      }
+      if (data.warnings[0]) toastInfo(data.warnings[0]);
+      else toastInfo(summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "导入文件失败";
+      toastError(msg);
+      setParseMsg(msg);
+    } finally {
+      setImportingFiles(false);
+      setParsing(false);
     }
-    const text = await file.text();
-    setRawText(text.replace(/\r\n/g, "\n"));
-    toastInfo(`已读入 ${file.name}（${text.length.toLocaleString()} 字）`);
-  }, []);
+  }, [applyParsedBundle]);
 
   // 扮演角色卡：预设角色 + 本次解析出的角色，都能直接点选看提示词
   const castCandidates = [...new Set([...(presetOn ? FANFIC_ALL_CAST : []), ...chars.filter((c) => c.selected !== false).map((c) => c.name)])];
@@ -425,6 +466,8 @@ export default function FanficPage() {
               onClick={() => {
                 togglePreset(false);
                 importRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                setHighlightImport(true);
+                window.setTimeout(() => setHighlightImport(false), 1800);
               }}
               className="group flex items-center gap-3 rounded-xl border border-dashed border-[var(--nv-border-3)] bg-[var(--nv-surface-1)] p-3 text-left transition-colors hover:border-[var(--nv-accent)]/50"
             >
@@ -434,9 +477,9 @@ export default function FanficPage() {
               <div className="min-w-0">
                 <div className="text-[13.5px] font-medium text-[var(--nv-text-primary)]">导入我的原作</div>
                 <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                  贴原作设定或整本 txt。只精简提取人设与世界卡，剧情正文不进世界。
+                  贴设定、选文件或从文件夹批量导入（txt / md / docx / epub），自动识别 GBK/UTF-8。
                 </p>
-                <div className="mt-1.5 text-[10px] text-[var(--nv-text-muted)]">支持几百章长文 · 只做精简提取</div>
+                <div className="mt-1.5 text-[10px] text-[var(--nv-text-muted)]">支持多文件 / 文件夹 · 与探讨模式同一后端</div>
               </div>
             </button>
           </div>
@@ -473,25 +516,59 @@ export default function FanficPage() {
               )}
             </div>
 
-            <div className="mt-3 rounded-lg border border-dashed border-[var(--nv-border-3)] px-3 py-2.5">
-              <div className="flex items-center justify-between gap-2">
+            <div
+              className={`mt-3 rounded-lg border border-dashed px-3 py-2.5 transition-all ${
+                highlightImport
+                  ? "border-[var(--nv-accent)] bg-[var(--nv-accent)]/5 ring-2 ring-[var(--nv-accent)]/25"
+                  : "border-[var(--nv-border-3)]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-[12.5px] text-[var(--nv-text-primary)]">导入原作小说 / 设定</div>
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="flex shrink-0 items-center gap-1 rounded-md border border-[var(--nv-border-2)] px-2 py-1 text-[10.5px] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-secondary)]"
-                >
-                  <Icon name="upload" size={11} /> 选 txt
-                </button>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".txt,text/plain"
-                  className="hidden"
-                  onChange={(e) => void onPickFile(e.target.files?.[0] ?? null)}
-                />
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor={fileInputId}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-2 py-1 text-[10.5px] text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-accent)]/50 hover:text-[var(--nv-text-primary)]"
+                  >
+                    <Icon name={importingFiles ? "loader" : "upload"} size={11} className={importingFiles ? "animate-spin" : ""} />
+                    {importingFiles ? "读取中…" : "选文件"}
+                  </label>
+                  <input
+                    id={fileInputId}
+                    type="file"
+                    multiple
+                    accept={INGEST_ACCEPT_ATTR}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const files = e.target.files ? Array.from(e.target.files) : [];
+                      e.target.value = "";
+                      if (files.length) void onPickFiles(files);
+                    }}
+                  />
+                  <label
+                    htmlFor={folderInputId}
+                    className="flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[var(--nv-accent)]/35 bg-[var(--nv-accent)]/10 px-2 py-1 text-[10.5px] text-[var(--nv-accent)] transition-colors hover:bg-[var(--nv-accent)]/20"
+                    title="可进入文件夹，批量合并读取里面的 txt / md / docx / epub / json"
+                  >
+                    <Icon name="inbox" size={11} /> 选文件夹
+                  </label>
+                  <input
+                    id={folderInputId}
+                    type="file"
+                    multiple
+                    {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const files = e.target.files ? Array.from(e.target.files) : [];
+                      e.target.value = "";
+                      if (files.length) void onPickFiles(files);
+                    }}
+                  />
+                </div>
               </div>
-              <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">{FANFIC_IMPORT_HINT}</p>
+              <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">
+                {importFilesHint ? `${importFilesHint} · ` : ""}{FANFIC_IMPORT_HINT}（支持 txt / md / docx / epub / json 与文件夹导入）
+              </p>
               <textarea
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}

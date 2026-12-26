@@ -12,6 +12,9 @@ interface Props {
   labels?: Record<ExploreStep, string>;
   /** 模式专属步骤表（游戏世界设定没有「货币体系」） */
   steps?: readonly ExploreStep[];
+  /** 可选：右侧快速完成探讨按钮（有设定时可跳过剩余步骤直接建项目） */
+  onQuickFinish?: () => void;
+  quickFinishLabel?: string;
 }
 
 const FREE_TALK: ExploreStep = "free_talk";
@@ -24,7 +27,7 @@ const FREE_TALK: ExploreStep = "free_talk";
  * - 自由讨论步骤始终创意色（独立终点，欢迎随时进）
  * - 当 10 步全完成时，自由讨论步骤变"🎉 全部完成"创意完成态
  */
-export function StepProgress({ currentStep, adopted, onStepChange, labels, steps }: Props) {
+export function StepProgress({ currentStep, adopted, onStepChange, labels, steps, onQuickFinish, quickFinishLabel }: Props) {
   const L = labels ?? STEP_LABELS;
   const ALL_STEPS = steps ?? EXPLORE_STEPS;
   const ORDERED_STEPS = ALL_STEPS.filter((s) => s !== "free_talk") as readonly ExploreStep[];
@@ -122,6 +125,16 @@ export function StepProgress({ currentStep, adopted, onStepChange, labels, steps
             </div>
           );
         })}
+        {onQuickFinish && (
+          <button
+            type="button"
+            onClick={onQuickFinish}
+            className="ml-auto shrink-0 rounded-full border border-[var(--nv-success)]/35 bg-[var(--nv-success)]/10 px-2.5 py-1 text-[10px] font-medium text-[var(--nv-success)] transition-colors hover:bg-[var(--nv-success)]/20 whitespace-nowrap"
+            title="不用走完 11 步——直接用当前设定创建项目"
+          >
+            {quickFinishLabel || "完成探讨 →"}
+          </button>
+        )}
       </div>
     </div>
   );

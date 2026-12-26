@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { AdoptedItem } from "@/core/explore/types";
+import type { AdoptedItem, InjectDepth } from "@/core/explore/types";
+import { getInjectDepthOption, INJECT_DEPTH_OPTIONS } from "@/core/explore/types";
 import { Icon } from "@/components/ui/icons";
 import { toastError } from "@/components/ui/toast";
 import { detectCardKind } from "@/core/explore/adopt";
@@ -16,9 +17,11 @@ interface Props {
   pendingItems?: AdoptedItem[];
   onRemove: (id: string) => void;
   onRemovePending?: (id: string) => void;
-  onEditItem?: (id: string, patch: Partial<Pick<AdoptedItem, "title" | "content" | "kind">>) => void;
+  onEditItem?: (id: string, patch: Partial<Pick<AdoptedItem, "title" | "content" | "kind" | "depth">>) => void;
   onEditPending?: (id: string, patch: Partial<Pick<AdoptedItem, "title" | "content">>) => void;
   onDeepDive?: (item: AdoptedItem) => void;
+  /** 快速打开「自我构筑设定」弹窗 */
+  onOpenSelfBuild?: (mode?: "inject" | "parse") => void;
   creating: boolean;
   /** 待确认项落库进行中（确认按钮的禁用态） */
   confirming?: boolean;
@@ -44,6 +47,7 @@ export function AdoptedContentPanel({
   onEditItem,
   onEditPending,
   onDeepDive,
+  onOpenSelfBuild,
   creating,
   confirming = false,
   createdProjectId,
@@ -106,9 +110,19 @@ export function AdoptedContentPanel({
           已导入设定
         </h3>
         {total > 0 && (
-          <span className="text-[10px] text-[var(--nv-text-muted)] ml-auto">
+          <span className="text-[10px] text-[var(--nv-text-muted)]">
             {total} 项
           </span>
+        )}
+        {onOpenSelfBuild && (
+          <button
+            type="button"
+            onClick={() => onOpenSelfBuild("inject")}
+            className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--nv-creative)]/35 bg-[var(--nv-creative)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/20"
+            title="快速粘贴/选文件/从文件夹导入，解析或直接注入上下文"
+          >
+            <Icon name="plus" size={10} /> 构筑
+          </button>
         )}
       </div>
 
@@ -270,19 +284,28 @@ export function AdoptedContentPanel({
         ) : (
           <>
             <p className="text-[10px] tracking-[0.04em] text-[var(--nv-text-muted)] text-center">
-              先和 AI 聊出设定并采纳，再生成项目
+              {pendingItems.length > 0 && adopted.length === 0
+                ? "核对上方待确认项，或点「确认写入项目」直接完成"
+                : adopted.length > 0
+                  ? `已备好 ${adopted.length} 项设定${adopted.some((a) => a.injectMode === "direct" || (typeof a.depth === "number" && a.depth <= 2)) ? "（含常驻直注）" : ""}，随时完成探讨`
+                  : "导入/注入设定，或和 AI 聊出卡后即可开始写"}
             </p>
             <button
-              onClick={() => onCreateProject("direct")}
-              disabled={creating || adopted.length === 0}
+              onClick={() => {
+                if (pendingItems.length > 0 && onConfirmPending) onConfirmPending();
+                else onCreateProject("direct");
+              }}
+              disabled={creating || confirming || (adopted.length === 0 && pendingItems.length === 0)}
               className={`w-full py-2.5 rounded-xl text-[13px] font-medium tracking-[0.06em] active:scale-[0.98] btn-primary ${
-                creating || adopted.length === 0 ? "opacity-60 cursor-not-allowed" : ""
+                creating || confirming || (adopted.length === 0 && pendingItems.length === 0) ? "opacity-60 cursor-not-allowed" : ""
               }`}
             >
-              {creating ? (
+              {creating || confirming ? (
                 <span className="flex items-center justify-center gap-1.5"><Icon name="loader" size={12} className="animate-spin" /> 正在生成…</span>
+              ) : pendingItems.length > 0 ? (
+                <span className="flex items-center justify-center gap-1.5"><Icon name="check" size={13} /> 确认并完成探讨（{adopted.length + pendingItems.length}）</span>
               ) : (
-                <span className="flex items-center justify-center gap-1.5"><Icon name="pencil" size={13} /> 开始写这本书</span>
+                <span className="flex items-center justify-center gap-1.5"><Icon name="pencil" size={13} /> 完成探讨 · 开始写这本书</span>
               )}
             </button>
           </>
@@ -302,11 +325,12 @@ function AdoptedItemCard({
   item: AdoptedItem;
   onRemove: () => void;
   onDeepDive?: (item: AdoptedItem) => void;
-  onEdit?: (patch: Partial<Pick<AdoptedItem, "title" | "content" | "kind">>) => void;
+  onEdit?: (patch: Partial<Pick<AdoptedItem, "title" | "content" | "kind" | "depth">>) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(item.title);
   const [draftContent, setDraftContent] = useState(item.content);
+  const depthMeta = getInjectDepthOption(item.depth);
 
   const save = () => {
     onEdit?.({ title: draftTitle.trim() || item.title, content: draftContent });
@@ -343,6 +367,17 @@ function AdoptedItemCard({
             <option value="item">物品</option>
             <option value="world">世界/势力/规则</option>
           </select>
+          <label htmlFor={`asset-depth-${item.id}`} className="ml-1 text-[9px] text-[var(--nv-text-muted)]">层级</label>
+          <select
+            id={`asset-depth-${item.id}`}
+            value={item.depth ?? 3}
+            onChange={(e) => onEdit?.({ depth: Number(e.target.value) as InjectDepth })}
+            className="rounded border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-1.5 py-1 text-[10px] text-[var(--nv-text-secondary)] focus:outline-none focus:border-[var(--nv-creative)]/40"
+          >
+            {INJECT_DEPTH_OPTIONS.map((o) => (
+              <option key={o.depth} value={o.depth}>{o.shortLabel}</option>
+            ))}
+          </select>
         </div>
         <div className="flex items-center justify-end gap-1.5">
           <button
@@ -368,10 +403,24 @@ function AdoptedItemCard({
         <span className="min-w-0 flex-1 text-[11px] font-medium text-[var(--nv-text-secondary)] leading-tight">
           {item.title}
         </span>
-        {/* 是什么卡：角标跟着类型走（人=角色/物=物品/地=地区），不看分区也能认 */}
-        <span className="shrink-0 rounded-full border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[8.5px] text-[var(--nv-text-muted)]">
-          {item.kind === "character" ? "角色" : item.kind === "item" ? "物品" : item.kind === "world" ? "地区" : "设定"}
-        </span>
+        {/* 是什么卡 + 若设置了注入层级则显示醒目小徽标 */}
+        <div className="flex shrink-0 items-center gap-1">
+          {depthMeta && (
+            <span
+              className={`rounded-full border px-1.5 py-0.5 text-[8.5px] ${
+                depthMeta.alwaysOn
+                  ? "border-[var(--nv-creative)]/40 bg-[var(--nv-creative)]/12 text-[var(--nv-creative)]"
+                  : "border-[var(--nv-border-2)] text-[var(--nv-text-muted)]"
+              }`}
+              title={depthMeta.desc}
+            >
+              {depthMeta.shortLabel}
+            </span>
+          )}
+          <span className="rounded-full border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[8.5px] text-[var(--nv-text-muted)]">
+            {item.injectMode === "direct" ? "直注" : item.kind === "character" ? "角色" : item.kind === "item" ? "物品" : item.kind === "world" ? "地区" : "设定"}
+          </span>
+        </div>
         <div className="flex items-center gap-1 shrink-0">
           {onDeepDive && (
             <button

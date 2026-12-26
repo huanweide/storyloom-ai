@@ -64,8 +64,37 @@ export function buildExploreSystemPrompt(
     if (summary) parts.push("", "【已填写的构建配置】", summary);
   }
 
-  if (adopted && adopted.length > 0) {
-    const overview = buildAssetOverview(adopted);
+  // 直接注入的上下文设定：按层级（0/1/2/3+）分位，对齐 assembly/engine 的 depth 0-4 语义。
+  // depth<=2 不走 150 字摘要截断，确保用户贴进来的规则/人设在探讨中真实生效。
+  const directItems = (adopted || []).filter(
+    (a) => a.injectMode === "direct" || (typeof a.depth === "number" && a.depth <= 2),
+  );
+  const directByDepth = (d: number) => directItems.filter((a) => (a.depth ?? 2) === d);
+  const formatDirect = (items: AdoptedItem[]) =>
+    items.map((a) => `### ${a.title}\n${a.content.slice(0, 8000)}`).join("\n\n");
+  const depth2Items = directByDepth(2);
+  const depth1Items = directByDepth(1);
+  const depth0Items = directByDepth(0);
+  const depthLowItems = directItems.filter((a) => (a.depth ?? 2) >= 3);
+
+  if (depth2Items.length > 0) {
+    parts.push(
+      "",
+      "【作者直接注入 · 第 2 层 · 系统上下文（常驻生效，必须遵守）】",
+      formatDirect(depth2Items),
+    );
+  }
+  if (depthLowItems.length > 0) {
+    parts.push(
+      "",
+      "【作者直接注入 · 第 3-4 层 · 背景参考】",
+      formatDirect(depthLowItems),
+    );
+  }
+
+  const regularAdopted = (adopted || []).filter((a) => !directItems.includes(a));
+  if (regularAdopted.length > 0) {
+    const overview = buildAssetOverview(regularAdopted);
     parts.push(
       "",
       "【作者已经选择的卡片——必须记住并作为后续讨论的事实】",
@@ -74,9 +103,17 @@ export function buildExploreSystemPrompt(
       "【可能还缺的故事资产——只是引导候选，不是任务，也不是质量审判】",
       renderAssetGaps(overview),
     );
-  } else {
+  } else if (directItems.length === 0) {
     const overview = buildAssetOverview([]);
     parts.push("", "【已选资产】", renderAssetOverview(overview), "", "【讨论原则】", renderAssetGaps(overview));
+  }
+
+  if (depth1Items.length > 0) {
+    parts.push(
+      "",
+      "【作者直接注入 · 第 1 层 · 指令上方（高优先级，紧贴本轮任务）】",
+      formatDirect(depth1Items),
+    );
   }
 
   parts.push(
@@ -123,6 +160,14 @@ export function buildExploreSystemPrompt(
     "- 作者点名某部作品时，先按该作品的规则和气质给方案；需要提醒原创边界时最多一句话，不擅自改名换皮。",
     "- 不复述作者原话，不写“这个想法很棒”“好问题”等空话，不替作者做最终决定。",
   );
+
+  if (depth0Items.length > 0) {
+    parts.push(
+      "",
+      "【作者直接注入 · 第 0 层 · 强效优先（位于指令最末端，优先级最高，不得违背）】",
+      formatDirect(depth0Items),
+    );
+  }
 
   return parts.join("\n");
 }

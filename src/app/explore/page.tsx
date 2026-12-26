@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback, useId } from "react";
 import Link from "next/link";
 import { BuildConfigPanel } from "@/components/explore/BuildConfigPanel";
 import { AdoptedContentPanel } from "@/components/explore/AdoptedContentPanel";
+import { SelfBuildModal, type SelfBuildMode } from "@/components/explore/SelfBuildModal";
 import { itemsFromAnyBundle } from "@/core/transfer/world-setup-transfer";
 import { ChatPanel } from "@/components/explore/ChatPanel";
 import { StepProgress } from "@/components/explore/StepProgress";
@@ -78,6 +79,29 @@ export default function ExplorePage() {
   const [generatingAll, setGeneratingAll] = useState(false);
   // AI 一键构筑：方向提示词弹窗 + 构筑结果预览（右侧待确认区）
   const [buildModalOpen, setBuildModalOpen] = useState(false);
+  // 自我构筑设定弹窗（粘贴 / 选文件 / 从文件夹导入 → 解析 或 按层级直接注入上下文）
+  const [selfBuildOpen, setSelfBuildOpen] = useState(false);
+  const [selfBuildMode, setSelfBuildMode] = useState<SelfBuildMode>("inject");
+  const openSelfBuild = useCallback((mode: SelfBuildMode = "inject") => {
+    setSelfBuildMode(mode);
+    setSelfBuildOpen(true);
+  }, []);
+  // 顶栏「更多」菜单（导出 / 重开 / 教程收进二级，主路径一眼看清）
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onClick = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMoreMenuOpen(false); };
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
   // 一键构筑弹窗：ESC 关闭（遮罩点击已支持）
   useEffect(() => {
     if (!buildModalOpen) return;
@@ -547,9 +571,117 @@ export default function ExplorePage() {
     }
   }, [config, adopted, generatingAll]);
 
+  // ─── 自我构筑设定：加入设定（直注或解析卡）并按需同步落库 ──
+  const handleAddSelfBuildItems = useCallback(
+    async (items: AdoptedItem[], opts?: { syncToProject?: boolean }) => {
+      if (!items.length) return;
+      setAdopted((prev) => [...prev, ...items]);
+      setShowAdopted(true);
+      setRightDrawerOpen(true);
+
+      const directCount = items.filter((i) => i.injectMode === "direct").length;
+      if (directCount > 0) {
+        const layers = [...new Set(items.filter((i) => i.injectMode === "direct").map((i) => `第 ${i.depth ?? 2} 层`))].join("、");
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "agent",
+            content: `已直接注入 ${directCount} 项设定到上下文（${layers}）。接下来的每一轮探讨都会按你选的层级生效。`,
+          },
+        ]);
+        toastSubtle(`已直接注入 ${directCount} 项设定（${layers}）`);
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "agent",
+            content: `已从自我构筑解析加入 ${items.length} 项设定卡，可在右侧核对层级或直接点「完成探讨 · 开始写这本书」。`,
+          },
+        ]);
+        toastSubtle(`已加入 ${items.length} 项设定卡`);
+      }
+
+      if (opts?.syncToProject && createdProjectId) {
+        let synced = 0;
+        let failed = 0;
+        for (const item of items) {
+          try {
+            const res = await fetch("/api/explore/adopt", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                projectId: createdProjectId,
+                config,
+                card: {
+                  title: item.title,
+                  content: item.content,
+                  step: item.step,
+                  kind: item.kind,
+                  category: item.category,
+                  keys: item.keys,
+                  depth: item.depth,
+                  injectMode: item.injectMode,
+                },
+              }),
+            });
+            if (res.ok) synced += 1;
+            else failed += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+        if (failed > 0) toastError(`已加入本地设定，但有 ${failed} 项同步到项目失败（${synced} 项成功）`);
+        else toastSubtle(`已同步 ${synced} 项到当前项目`);
+      }
+    },
+    [createdProjectId, config],
+  );
+
   // ─── 探讨结果导出 / 导入（同一份开局可复用到新书或新游戏本） ─────────
   const importRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+
+  const importSnapshotFromText = useCallback((rawText: string): boolean => {
+    let raw: any;
+    try {
+      raw = JSON.parse(rawText);
+    } catch {
+      return false;
+    }
+    const bundle = itemsFromAnyBundle(raw);
+    if (bundle && raw?.kind !== EXPLORE_SNAPSHOT_KIND) {
+      if (!bundle.items.length) throw new Error("这个文件里没有可导入的设定");
+      setAdopted(bundle.items);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "agent" as const,
+          content: `已导入「${bundle.label}」的设定 ${bundle.items.length} 项（世界 / 角色 / 物品）。这些卡已经收下，可以直接在讨论里继续改；不满意就告诉我改哪张。`,
+        },
+      ]);
+      setCreatedProjectId(null);
+      setGeneratePreview([]);
+      lastSavedRef.current = "";
+      toastSubtle(`已导入「${bundle.label}」${bundle.items.length} 项设定`);
+      return true;
+    }
+    if (raw?.kind !== EXPLORE_SNAPSHOT_KIND) return false;
+    if (typeof raw.version !== "number" || raw.version > EXPLORE_SNAPSHOT_VERSION) {
+      throw new Error("文件版本比当前应用新，请升级应用后再导入");
+    }
+    const snap = raw as ExploreSnapshot;
+    setConfig({ ...DEFAULT_BUILD_CONFIG, ...(snap.config || {}) });
+    setAdopted(Array.isArray(snap.adopted) ? snap.adopted : []);
+    if (Array.isArray(snap.messages) && snap.messages.length > 0) setMessages(snap.messages);
+    if (snap.currentStep && (EXPLORE_STEPS as readonly string[]).includes(snap.currentStep)) {
+      setCurrentStep(snap.currentStep);
+    }
+    setCreatedProjectId(null);
+    setGeneratePreview([]);
+    lastSavedRef.current = "";
+    toastSubtle(`已导入探讨结果：${Array.isArray(snap.adopted) ? snap.adopted.length : 0} 项设定 · ${Array.isArray(snap.messages) ? snap.messages.length : 0} 条对话`);
+    return true;
+  }, []);
 
   const handleExportSnapshot = () => {
     try {
@@ -580,44 +712,9 @@ export default function ExplorePage() {
   const handleImportSnapshot = async (file: File) => {
     setImporting(true);
     try {
-      const raw = JSON.parse(await file.text());
-      /**
-       * 跨模式 / 跨书导入（2026-12-05）：游戏本导出的 `novel-smith-world-setup`
-       * 也在这里吃。先转成已收设定卡，讨论模式里就能继续改、继续收卡、直接建书。
-       */
-      const bundle = itemsFromAnyBundle(raw);
-      if (bundle && raw?.kind !== EXPLORE_SNAPSHOT_KIND) {
-        if (!bundle.items.length) throw new Error("这个文件里没有可导入的设定");
-        setAdopted(bundle.items);
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "agent" as const,
-            content: `已导入「${bundle.label}」的设定 ${bundle.items.length} 项（世界 / 角色 / 物品）。这些卡已经收下，可以直接在讨论里继续改；不满意就告诉我改哪张。`,
-          },
-        ]);
-        setCreatedProjectId(null);
-        setGeneratePreview([]);
-        lastSavedRef.current = "";
-        toastSubtle(`已导入「${bundle.label}」${bundle.items.length} 项设定`);
-        return;
-      }
-      if (raw?.kind !== EXPLORE_SNAPSHOT_KIND) throw new Error("不是探讨结果文件（标识不匹配）");
-      if (typeof raw.version !== "number" || raw.version > EXPLORE_SNAPSHOT_VERSION) {
-        throw new Error("文件版本比当前应用新，请升级应用后再导入");
-      }
-      const snap = raw as ExploreSnapshot;
-      setConfig({ ...DEFAULT_BUILD_CONFIG, ...(snap.config || {}) });
-      setAdopted(Array.isArray(snap.adopted) ? snap.adopted : []);
-      if (Array.isArray(snap.messages) && snap.messages.length > 0) setMessages(snap.messages);
-      if (snap.currentStep && (EXPLORE_STEPS as readonly string[]).includes(snap.currentStep)) {
-        setCurrentStep(snap.currentStep);
-      }
-      // 导入的是「开局探讨结果」：尚未创建产物，重置创建相关的临时态
-      setCreatedProjectId(null);
-      setGeneratePreview([]);
-      lastSavedRef.current = "";
-      toastSubtle(`已导入探讨结果：${Array.isArray(snap.adopted) ? snap.adopted.length : 0} 项设定 · ${Array.isArray(snap.messages) ? snap.messages.length : 0} 条对话`);
+      const rawText = await file.text();
+      const handled = importSnapshotFromText(rawText);
+      if (!handled) throw new Error("不是探讨结果文件（标识不匹配）");
     } catch (e: any) {
       toastError("导入失败：" + (e?.message || "文件格式不对"));
     } finally {
@@ -725,11 +822,11 @@ export default function ExplorePage() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setShowTutorial(true)}
-              className="rounded-xl border border-[var(--nv-accent)]/30 bg-[var(--nv-accent)]/10 px-3 py-1.5 text-xs font-medium text-[var(--nv-accent)] transition-all duration-200 hover:bg-[var(--nv-accent)]/20 active:scale-95"
-              title="探讨模式怎么玩：三个区域、候选卡、一键构筑、生成项目"
+              onClick={() => openSelfBuild("inject")}
+              className="btn-creative px-3.5 py-1.5 text-xs flex items-center gap-1"
+              title="粘贴设定、选文件或从文件夹导入——可选择解析成设定卡，或按层级直接注入上下文"
             >
-              <span className="flex items-center gap-1"><Icon name="lightbulb" size={12} /> 教程</span>
+              <Icon name="zap" size={13} /> 自我构筑设定
             </button>
             <button
               onClick={() => {
@@ -737,10 +834,10 @@ export default function ExplorePage() {
                 setBuildModalOpen(true);
               }}
               disabled={generatingAll || aiConfigured === false}
-              className="btn-creative px-3.5 py-1.5 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
+              className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3 py-1.5 text-xs font-medium text-[var(--nv-text-secondary)] transition-all duration-200 hover:border-[var(--nv-creative)]/40 hover:text-[var(--nv-creative)] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
               title={aiConfigured === false ? "AI 未配置，先去设置页填 Key" : "让 AI 按你的方向一键补齐全部设定（角色/世界观/势力/力量体系/货币/地图/情节）"}
             >
-              {generatingAll ? <span className="flex items-center gap-1"><Icon name="loader" size={12} className="animate-spin" /> 生成中...</span> : <span className="flex items-center gap-1"><Icon name="bot" size={13} /> 一键构筑所有设定</span>}
+              {generatingAll ? <span className="flex items-center gap-1"><Icon name="loader" size={12} className="animate-spin" /> 生成中...</span> : <span className="flex items-center gap-1"><Icon name="bot" size={13} /> AI 一键构筑</span>}
             </button>
             {/* 窄屏：抽屉切换 */}
             <button
@@ -751,24 +848,16 @@ export default function ExplorePage() {
             >
               <Icon name="sliders" size={13} />
             </button>
-            <button
-              onClick={() => setRightDrawerOpen(o => !o)}
-              className="lg:hidden rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3 py-1.5 text-xs text-[var(--nv-text-tertiary)] transition-all duration-200 hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)] active:scale-95"
-              title="切换已采纳（窄屏）"
-              aria-label="切换已采纳（窄屏）"
-            >
-              <Icon name="check" size={13} />
-            </button>
             {/* 桌面：内联配置开关 */}
             <button
               onClick={() => setShowConfig(!showConfig)}
-              className={`hidden lg:inline-flex rounded-xl border px-3.5 py-1.5 text-xs font-medium transition-all duration-200 active:scale-95 ${
+              className={`hidden lg:inline-flex rounded-xl border px-3 py-1.5 text-xs font-medium transition-all duration-200 active:scale-95 ${
                 showConfig
                   ? "border-[var(--nv-primary)]/20 bg-[var(--nv-primary-soft)] text-[var(--nv-primary)]"
                   : "border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] text-[var(--nv-text-tertiary)] hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
               }`}
             >
-              {showConfig ? "隐藏配置" : "构建配置"}
+              {showConfig ? "隐藏配置" : "配置"}
             </button>
             <button
               onClick={() => {
@@ -785,44 +874,86 @@ export default function ExplorePage() {
               <Icon name="check" size={12} />
               {generatePreview.length > 0 ? `待确认 ${generatePreview.length}` : `设定 · ${adopted.length}`}
             </button>
-            <button
-              onClick={handleExportSnapshot}
-              disabled={adopted.length === 0 && messages.length <= 1}
-              title="把当前探讨结果导出为 json——可在别的设备/项目导入，复用同一份开局"
-              className="rounded-xl border border-transparent px-2.5 py-1.5 text-xs text-[var(--nv-text-tertiary)] transition-all duration-200 hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              导出探讨
-            </button>
-            <button
-              onClick={() => importRef.current?.click()}
-              disabled={importing}
-              title="导入之前导出的探讨结果（json），接着聊或直接创建"
-              className="rounded-xl border border-transparent px-2.5 py-1.5 text-xs text-[var(--nv-text-tertiary)] transition-all duration-200 hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] active:scale-95 disabled:opacity-50"
-            >
-              {importing ? "导入中…" : "导入探讨"}
-            </button>
+            {/* 更多操作（导出/导入快照/教程/重开）收进下拉，保持顶栏干净 */}
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-2.5 py-1.5 text-xs text-[var(--nv-text-tertiary)] transition-colors hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+              >
+                更多 <Icon name="chevronDown" size={12} />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-44 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-1.5 shadow-xl z-30"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setMoreMenuOpen(false); openSelfBuild("parse"); }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-2)]"
+                  >
+                    <Icon name="upload" size={12} /> 导入并解析设定
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setMoreMenuOpen(false); importRef.current?.click(); }}
+                    disabled={importing}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-2)] disabled:opacity-50"
+                  >
+                    <Icon name="file" size={12} /> {importing ? "导入中…" : "导入探讨快照 (.json)"}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setMoreMenuOpen(false); handleExportSnapshot(); }}
+                    disabled={adopted.length === 0 && messages.length <= 1}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-2)] disabled:opacity-40"
+                  >
+                    <Icon name="download" size={12} /> 导出探讨快照
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setMoreMenuOpen(false); setShowTutorial(true); }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-2)]"
+                  >
+                    <Icon name="lightbulb" size={12} /> 玩法教程
+                  </button>
+                  <div className="my-1 h-px bg-[var(--nv-border-2)]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setConfig(DEFAULT_BUILD_CONFIG);
+                      setAdopted([]);
+                      setGeneratePreview([]);
+                      setMessages([messages[0]]);
+                      setCreatedProjectId(null);
+                      setCurrentStep("opening");
+                      lastSavedRef.current = "";
+                      localStorage.removeItem("explore_state");
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-danger hover:bg-danger/10"
+                  >
+                    <Icon name="refresh" size={12} /> 重开探讨
+                  </button>
+                </div>
+              )}
+            </div>
             <input
               ref={importRef}
               type="file"
               accept=".json,application/json"
-              className="hidden"
+              className="sr-only"
               aria-label="导入探讨结果 json"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportSnapshot(f); }}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void handleImportSnapshot(f); }}
             />
-            <button
-              onClick={() => {
-                setConfig(DEFAULT_BUILD_CONFIG);
-                setAdopted([]);
-                setMessages([messages[0]]);
-                setCreatedProjectId(null);
-                setCurrentStep("opening");
-                lastSavedRef.current = "";
-                localStorage.removeItem("explore_state");
-              }}
-              className="rounded-xl border border-transparent px-2.5 py-1.5 text-xs text-[var(--nv-text-tertiary)] transition-all duration-200 hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] active:scale-95"
-            >
-              重开
-            </button>
           </div>
         </div>
       </header>
@@ -852,9 +983,22 @@ export default function ExplorePage() {
         </button>
       </Modal>
 
-      {/* ── 11 步探讨进度条 ── */}
+      {/* ── 11 步探讨进度条（可选参考，有设定即可随时完成） ── */}
       <div inert={leftDrawerOpen || rightDrawerOpen}>
-        <StepProgress currentStep={currentStep} adopted={adopted} onStepChange={handleStepChange} />
+        <StepProgress
+          currentStep={currentStep}
+          adopted={adopted}
+          onStepChange={handleStepChange}
+          onQuickFinish={
+            !createdProjectId && (adopted.length > 0 || generatePreview.length > 0)
+              ? () => {
+                  if (generatePreview.length > 0) void handleConfirmPending();
+                  else void handleCreateProject("direct");
+                }
+              : undefined
+          }
+          quickFinishLabel={creating || confirming ? "生成中…" : `完成探讨 (${adopted.length + generatePreview.length}) →`}
+        />
       </div>
 
       {/* ── 构思步骤引导：让新手清楚每一步该聊什么 ── */}
@@ -909,6 +1053,24 @@ export default function ExplorePage() {
             onStepChange={handleStepChange}
             onAdoptCard={handleAdoptCard}
             onReroll={handleReroll}
+            quickActions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => openSelfBuild("inject")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nv-creative)]/45 bg-[var(--nv-creative)]/12 px-3.5 py-1.5 text-xs font-medium text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/20"
+                >
+                  <Icon name="zap" size={12} /> 自我构筑设定（文件 / 文件夹 / 直注）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSelfBuild("parse")}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3.5 py-1.5 text-xs text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-primary)]/40 hover:text-[var(--nv-primary)]"
+                >
+                  <Icon name="upload" size={12} /> 导入并解析设定
+                </button>
+              </>
+            }
           />
         </main>
 
@@ -939,6 +1101,7 @@ export default function ExplorePage() {
               setGeneratePreview((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)))
             }
             onDeepDive={handleDeepDive}
+            onOpenSelfBuild={openSelfBuild}
             creating={creating}
             confirming={confirming}
             createdProjectId={createdProjectId}
@@ -952,6 +1115,17 @@ export default function ExplorePage() {
           <div aria-hidden="true" className="fixed inset-0 z-30 bg-[var(--nv-veil)] lg:hidden" onClick={() => { setLeftDrawerOpen(false); setRightDrawerOpen(false); }} />
         )}
       </div>
+
+      {/* ── 自我构筑设定：粘贴 / 选文件 / 从文件夹导入 → 解析或直注上下文 ── */}
+      <SelfBuildModal
+        open={selfBuildOpen}
+        initialMode={selfBuildMode}
+        currentStep={currentStep}
+        hasProject={Boolean(createdProjectId)}
+        onClose={() => setSelfBuildOpen(false)}
+        onAddItems={handleAddSelfBuildItems}
+        onImportJsonSnapshot={importSnapshotFromText}
+      />
 
       {/* ── AI 一键构筑：方向提示词弹窗 ── */}
       {buildModalOpen && (
