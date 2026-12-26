@@ -571,7 +571,7 @@ function SagaDetailInner() {
     } catch { /* 战斗记录读不到不影响正文 */ }
   }, [sagaId]);
   useEffect(() => { void loadBattles(); }, [loadBattles]);
-  const startBattle = async (rightName: string, opts?: { leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar" }) => {
+  const startBattle = async (rightName: string, opts?: { leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar"; resolveNow?: boolean }) => {
     const right = String(rightName || "").trim();
     if (!right) return;
     const left = String(opts?.leftName || saga?.playAsName || "").trim()
@@ -587,16 +587,53 @@ function SagaDetailInner() {
           ...(opts?.openingNarrative ? { openingNarrative: opts.openingNarrative.slice(0, 3000) } : {}),
           ...(opts?.triggerRound != null ? { triggerRound: opts.triggerRound } : {}),
           ...(opts?.sessionId || sessionId ? { sessionId: opts?.sessionId || sessionId } : {}),
+          // v3.111.0：玩家不在场 → 后端开局即瞬时判定收束，不开交互舞台、不占正文推进
+          ...(opts?.resolveNow ? { resolveNow: true } : {}),
         }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.battle) throw new Error(d.error || "开战失败");
-      setActiveBattle(d.battle as BattleRecord);
+      const nb = d.battle as BattleRecord;
+      if (nb.status === "active") {
+        setActiveBattle(nb);
+      } else if (opts?.resolveNow) {
+        toastInfo(`玩家不在场 · 后端瞬时判定：${nb.result || "已分胜负"}`);
+      }
       void loadBattles();
     } catch (e) {
       toastError(e instanceof Error ? e.message : "开战失败");
     }
   };
+  // v3.111.0：还卡着的「玩家不在场」战录（旧档 / 自动接起的旁人对打）→ 纯后端瞬时判定收束，不再卡住正文推进
+  const autoResolveRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const me = String(saga?.playAsName || "").trim();
+    if (!me) return;
+    for (const b of battles) {
+      if (b.status !== "active") continue;
+      const inBattle = [...(b.left || []), ...(b.right || [])].includes(me);
+      if (inBattle) continue;
+      if (autoResolveRef.current.has(b.id)) continue;
+      autoResolveRef.current.add(b.id);
+      void (async () => {
+        let ok = false;
+        try {
+          const res = await fetch("/api/game/battle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "resolve", sagaId, battleId: b.id }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (d?.battle?.status === "finished") {
+            ok = true;
+            toastInfo(`玩家不在场 · 后端瞬时判定：「${b.title}」${d.battle.result || "已分胜负"}`);
+          }
+        } catch { /* 判定失败：移除标记，下次列表刷新再试 */ }
+        if (!ok) autoResolveRef.current.delete(b.id);
+        void loadBattles();
+      })();
+    }
+  }, [battles, saga?.playAsName, sagaId, loadBattles]);
   /**
    * 自动接战（2026-12-05 用户令）：正文里谁打起来，就把这一场接进战斗舞台。
    * 优先玩家 vs 目标；玩家不在场时，取正文里同时出现的两个有名有姓的人。
@@ -622,6 +659,22 @@ function SagaDetailInner() {
     });
     if (!pair) return;
     autoBattleRoundsRef.current.add(roundNo);
+    // v3.111.0：玩家不在场（正文里是旁人对旁人动手）→ 不弹确认、不进战斗舞台、不等玩家点招：
+    // 直接交给后端瞬时判定胜负并收束战录（同一瞬间落进战录），正文照常往下推进。
+    const me = String(saga?.playAsName || "").trim();
+    const playerInBattle = !!me && (pair.left === me || pair.right === me);
+    if (!playerInBattle) {
+      const mode: "battle" | "spar" = /(切磋|比武|比试|过招|试招|拆招|点到为止)/.test(actionText) ? "spar" : "battle";
+      void startBattle(pair.right, {
+        leftName: pair.left,
+        openingNarrative: narrative,
+        triggerRound: roundNo,
+        sessionId: sessionId || undefined,
+        mode,
+        resolveNow: true,
+      });
+      return;
+    }
     /**
      * 不硬拉（2026-12-05 用户令）：
      * 检测到战斗只是「可以进入战斗推演」，由玩家确认；

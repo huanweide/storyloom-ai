@@ -16,6 +16,7 @@ import { looksLikePersonName } from "@/core/game/character-admission";
 import { readBattles, readBattleArchive, getBattle, saveBattle } from "@/core/game/battle-store";
 import type { BattleMove, BattleNewcomer, BattleRecord, BattleRound, BattleSide } from "@/core/game/battle-types";
 import { mergeBattleNarrative } from "@/core/game/battle-narrative";
+import { quickResolveBattle } from "@/core/game/battle-quick";
 import { BATTLE_VENUE_LABEL, battleFactsOf, inferBattleVenue, stampBattleExposure } from "@/core/game/battle-ledger";
 import { saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
@@ -394,7 +395,27 @@ export async function POST(req: Request) {
         updatedAt: now,
       };
       await saveBattle(sagaId, battle);
+      // v3.111.0：玩家不在场的战斗不进交互舞台 —— 开局即由纯后端瞬时判定胜负并收束战录，正文照常推进
+      if (body.resolveNow === true) {
+        const r = quickResolveBattle(battle);
+        await saveBattle(sagaId, r.battle);
+        await syncBattleNarrative(r.battle).catch(() => 0);
+        await settleBattleFacts(r.battle).catch(() => {});
+        return NextResponse.json({ ok: true, battle: r.battle, round: r.round, autoResolved: true });
+      }
       return NextResponse.json({ ok: true, battle });
+    }
+
+    // v3.111.0：战录 · 纯后端瞬时判定（零 LLM、零等待）。用于玩家不在场却还 active 的战录，避免卡住正文推进。
+    if (action === "resolve") {
+      const battle = await getBattle(sagaId, String(body.battleId || ""));
+      if (!battle) return NextResponse.json({ error: "战斗不存在" }, { status: 404 });
+      if (battle.status !== "active") return NextResponse.json({ ok: true, battle, alreadySettled: true });
+      const r = quickResolveBattle(battle);
+      await saveBattle(sagaId, r.battle);
+      await syncBattleNarrative(r.battle).catch(() => 0);
+      await settleBattleFacts(r.battle).catch(() => {});
+      return NextResponse.json({ ok: true, battle: r.battle, round: r.round, autoResolved: true });
     }
 
     if (action === "stop") {
