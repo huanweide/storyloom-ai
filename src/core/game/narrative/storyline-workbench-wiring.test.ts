@@ -62,7 +62,11 @@ describe("LLM 驱动闭环接线", () => {
 
   it("game-engine.ts 章末异步触发编审，且不再允许 noteNpcChapter 随意新建暗线", () => {
     const engine = read("src/core/game/game-engine.ts");
-    expect(engine).toContain("runStorylineOrchestrator(session.sagaId)");
+    // 2026-12-26：两处章末触发（自动分节 / 无上限阶段）先把 sagaId 落到局部常量再传（闭包里 session 可能已被重赋值）
+    expect(engine).toContain("const endedSagaId = session.sagaId;");
+    expect(engine).toContain("await runStorylineOrchestrator(endedSagaId).catch((e) => {");
+    expect(engine).toContain("const curSagaId = session.sagaId;");
+    expect(engine).toContain("await runStorylineOrchestrator(curSagaId).catch((e) => {");
     expect(engine).toContain("allowCreate: false");
   });
 });

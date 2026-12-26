@@ -117,9 +117,14 @@ describe("v3.63.0 · 常驻菜单不再摆出极端项", () => {
     expect(m.greyCount).toBe(0);
   });
 
-  it("初见（事实档位 1）连赠予/触碰都不出现；dark 缺省仍兼容旧 v3.62 测试形状", () => {
+  it("初见（事实档位 1）日常往来已开放，极端四件仍不出现；dark 缺省仍兼容旧 v3.62 测试形状", () => {
+    // 2026-12-26：v3.106 起 ask/gift/touch/invite 的 minStage 降回 1（初见即可打交道）；steal/threaten/detain/crossline 仍要阶段 3
     const fresh = buildVerbMenu(ctx({ stage: 1, dark: false, hasGift: false }));
-    expect(fresh.groups.flatMap((g) => g.verbs.map((v) => v.id))).toEqual(["look", "talk", "leave"]);
+    expect(fresh.groups.flatMap((g) => g.verbs.map((v) => v.id))).toEqual(["look", "talk", "ask", "gift", "touch", "invite", "leave"]);
+    const freshDark = buildVerbMenu(ctx({ stage: 1, dark: true, hasGift: false }));
+    for (const darkId of ["steal", "threaten", "detain", "crossline"]) {
+      expect(freshDark.groups.flatMap((g) => g.verbs.map((v) => v.id))).not.toContain(darkId);
+    }
     const legacy = buildVerbMenu({ actor: { name: ME }, target: { id: SHE, name: SHE, kind: "npc", alive: true, present: true, trust: 50 }, stage: 3 });
     expect(legacy.groups.map((g) => g.name)).toContain("极端");
   });

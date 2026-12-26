@@ -104,7 +104,8 @@ describe("归档章能回看，且是只读", () => {
 
   it("归档章不落入「出发前」那张表（真机：收尾完点留在这章，正文一个字都看不见）", () => {
     // 「出发前」= idle + sessionRound 0；归档章必须被排除在外
-    expect(page).toContain('status === "idle" && activeChapter.sessionRound === 0 && activeChapter.status !== "archived"');
+    // 2026-12-26：v3.107 起，待续写的新节（已有 sessionId、0 轮）也不算「出发前」
+    expect(page).toContain('status === "idle" && activeChapter.sessionRound === 0 && !activeChapter.sessionId && activeChapter.status !== "archived"');
   });
 
   it("开局与归档都把 sessionRound 写回 activeChapter（不写就永远停在「未开局」）", () => {

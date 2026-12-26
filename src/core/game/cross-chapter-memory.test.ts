@@ -101,7 +101,9 @@ describe("跨章记忆继承", () => {
     // 首次开局不能再次清空目标/事实；开场提示词也要读到继承值。
     expect(engine).toContain("goals: openingCarriedExt?.goals || []");
     expect(engine).toContain("declaredFacts: openingCarriedExt?.declaredFacts || []");
-    expect(engine).toContain("...openingExtBefore,");
+    // 2026-12-26：开场写回不再整块展开 openingExtBefore，而是以它为底 mergeExtensions 只覆盖本章因果/时钟/地点/世界史/缘链，其余原样保留
+    expect(engine).toContain("mergeExtensions(freshOpeningRow?.extensions ?? openingExtBefore, {");
+    expect(engine).toContain("只重置本章因果；目标、长期资产以及开篇 commitWorldOutcomePatch 刚写入的 shopRegistry/npcBiases/consequences 全部保留");
     expect(engine).not.toContain("declaredFacts: [],\n        goals: [],");
   });
 });

@@ -350,7 +350,13 @@ describe("v3.82.0 P0 · 存档形状与接线", () => {
     expect(relation).toContain("relayOrigins: [target]");
     const dungeon = read("src/app/api/game/world/dungeon/route.ts");
     expect(dungeon).toContain("applyDungeonAction(cons, sheets");
-    expect(dungeon.indexOf("applyDungeonAction(cons, sheets")).toBeLessThan(dungeon.indexOf("completeText(prompt.system"));
+    // 2026-12-26：dungeon route 里 completeText(prompt.system 还有别的分支更早出现，不能拿全文件 indexOf 比先后；
+    // 改为从确定性结算点往后找反应提示词与模型调用，钉「先落账、再演反应」的因果顺序。
+    const idxSettleDungeon = dungeon.indexOf("applyDungeonAction(cons, sheets");
+    const idxReactionPrompt = dungeon.indexOf("buildDungeonReactionPrompt(", idxSettleDungeon);
+    const idxReactModel = dungeon.indexOf("await completeText(prompt.system", idxSettleDungeon);
+    expect(idxReactionPrompt).toBeGreaterThan(idxSettleDungeon);
+    expect(idxReactModel).toBeGreaterThan(idxReactionPrompt);
     expect(dungeon).toContain("cleanDungeonReaction(raw, res.stockLine)");
     expect(dungeon).toContain("consequences.transgression");
     const fullbody = read("src/app/api/game/world/fullbody/route.ts");

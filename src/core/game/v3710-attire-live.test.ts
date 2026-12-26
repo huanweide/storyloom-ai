@@ -68,10 +68,15 @@ describe("v3.71.0 · 妆阁即时反馈（本地先动，回包再校准）", ()
     expect(ui).toContain("at-rail at-rail-bottom");
     expect(ui).toContain("at-dollcol");
     expect(ui).toContain("at-console");
-    expect(ui).toContain("at-fullbody at-care");
-    expect(ui).toContain("at-dungeon-link");
+    // 2026-12-26：v3.104 互动页重构后妆阁职责收窄（只穿脱/器具/生图/换装推演），
+    // 全身调教坞与暗牢直达入口已删——这两条改作封条，防止旧入口回流
+    expect(ui).not.toContain("at-fullbody at-care");
+    expect(ui).not.toContain("at-dungeon-link");
+    expect(ui).toContain("衣柜职责纯净：只负责穿脱、器具佩戴、生图与换装推演，不设任何跨场景暗牢直达入口");
     expect(ui).toContain('data-console-tab={t.id}');
-    expect(ui).not.toContain("undefined");
+    // 2026-12-26：源码允许类型标注里出现 undefined；这里只钉「不把 undefined 当文本渲染进界面」
+    expect(ui).not.toMatch(/>\s*undefined\s*</);
+    expect(ui).not.toContain('"undefined"');
   });
 
   it("样式：全屏四列包围 + 窄槽位 + 动效克制", () => {

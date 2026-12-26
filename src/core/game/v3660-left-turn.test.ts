@@ -128,7 +128,9 @@ describe("v3.66.0 · 左转：收回上帝之手，市道回到幕后", () => {
     for (const gone of ["setScale", "adjust", "reset", "priceScale", "anchors", "startingMoney"]) {
       expect(s).not.toContain(gone);
     }
-    expect(s).toContain("wallet: econ.wallet");
+    // 2026-12-26：货币已物品化（unified-inventory），GET 回的是按最新背包迁移后的 walletView；只读契约不变
+    expect(s).toContain("wallet: walletView");
+    expect(s).toContain("readCurrencyAmount(mig.items, me, curName)");
     expect(s).toContain("contacts");
   });
 

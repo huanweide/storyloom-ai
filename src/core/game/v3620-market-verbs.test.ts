@@ -214,15 +214,18 @@ describe("通用交互 · 渐进式动词菜单", () => {
     expect(stageName(4)).toBe("熟络");
   });
 
-  it("初见只有看、说、走；越往后动词才逐个出现，未到阶段完全不出现", () => {
+  it("初见就能看、说、打听、赠予、触碰、邀请、走；极端四件锁到阶段 2 以后，未到阶段完全不出现", () => {
+    // 2026-12-26：v3.106 起日常往来（打听/赠予/触碰/邀请）的 minStage 降回 1，初见即开放；
+    // 偷窃/威胁/羁留/越界仍是 minStage 3，阶段 2 也见不到。
     const one = buildVerbMenu(ctxOf({ stage: 1 }));
-    expect(one.groups.flatMap((g) => g.verbs).map((v) => v.id)).toEqual(["look", "talk", "leave"]);
+    expect(one.groups.flatMap((g) => g.verbs).map((v) => v.id)).toEqual(["look", "talk", "ask", "gift", "touch", "invite", "leave"]);
     const two = buildVerbMenu(ctxOf({ stage: 2 }));
     const ids2 = two.groups.flatMap((g) => g.verbs).map((v) => v.id);
-    expect(ids2).toEqual(["look", "talk", "ask", "gift", "touch", "leave"]);
+    expect(ids2).toEqual(["look", "talk", "ask", "gift", "touch", "invite", "leave"]);
     const three = buildVerbMenu(ctxOf({ stage: 3 }));
     const ids3 = three.groups.flatMap((g) => g.verbs).map((v) => v.id);
     expect(ids3).toEqual(["look", "talk", "ask", "gift", "touch", "invite", "steal", "threaten", "detain", "crossline", "leave"]);
+    expect(ids3.filter((id) => !ids2.includes(id))).toEqual(["steal", "threaten", "detain", "crossline"]);
     expect(three.groups.map((g) => g.name)).toEqual(["交流", "行动", "极端", "离开"]);
     expect(VERB_DEFS.length).toBeGreaterThanOrEqual(12);
   });

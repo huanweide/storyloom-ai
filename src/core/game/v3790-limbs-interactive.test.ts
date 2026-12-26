@@ -32,24 +32,39 @@ describe("妆阁肢体 3D 玩偶可互动 + 砍肢可见", () => {
     expect(src).not.toContain("HOT_POS");
   });
 
-  it("点玩偶即选部位：调 onPickPart，妆阁同时开攻击模式并写 atkPart，与右侧按钮状态一致", () => {
+  // 2026-12-26：v3.104 互动页重构后，妆阁不再承接攻击（只展示伤势，LimbFigure 的交互回调是空桩、attackMode={false}）；
+  // 攻击部位/手法坞迁进互动页「恶意」面板，并与下方人偶部位选择联动。断言随之改钉新位置与旧位置封条。
+  it("点人偶即选部位：互动页人偶选区同步攻击部位；妆阁只展示伤势、不再重复开攻击模式", () => {
     expect(src).toContain("onPickPart?: (id: string) => void");
     expect(src).toContain("pickRef.current = onPickPart");
-    expect(ui).toContain("onPickPart={(id) => { if (!attackBlocked) { setAtkWay(true); setAtkPart(id); } }}");
-    expect(ui).toContain("attackMode={atkWay}");
+    expect(ui).toContain("attackMode={false}");
     expect(ui).toContain("attackPart={atkPart}");
     expect(ui).toContain("wounds={attire.wounds || []}");
+    expect(ui).toContain("onPickPart={() => {}}");
+    expect(ui).toContain("onPickMethod={() => {}}");
+    expect(ui).toContain("onAttack={() => {}}");
+    expect(ui).not.toContain("attackMode={atkWay}");
+    const hub = read("src/components/game/saga/InteractionHub.tsx");
+    expect(hub).toContain('data-testid="hub-attack-btn"');
+    expect(hub).toContain("const zoneToPart: Record<string, string> = {");
+    expect(hub).toContain("if (zoneToPart[key]) setAtkPart(zoneToPart[key]);");
   });
 
-  it("手法坞：图上直接列手法 + 下手按钮，与右侧共用同一套 ATTACK_METHODS/customMethods 和 atkMethod", () => {
-    expect(ui).toContain("methods={[...ATTACK_METHODS, ...customMethods]}");
-    expect(ui).toContain("onPickMethod={(id) => setAtkMethod(id)}");
-    expect(ui).toContain("onAttack={() => void runAttack()}");
+  it("手法坞：互动页「恶意」面板里列部位与手法 + 下手按钮，用同一套 ATTACK_METHODS/customMethods 和 atkMethod", () => {
+    const hub = read("src/components/game/saga/InteractionHub.tsx");
+    expect(hub).toContain('data-testid="malice-attack-panel"');
+    expect(hub).toContain("role=\"group\" aria-label=\"攻击部位\"");
+    expect(hub).toContain("role=\"group\" aria-label=\"攻击手法\"");
+    expect(hub).toContain("[...ATTACK_METHODS, ...customMethods].map((m) => (");
+    expect(hub).toContain("onClick={() => setAtkMethod(m.id)}");
+    expect(hub).toContain("onClick={() => setAtkPart(p.id)}");
+    expect(hub).toContain('fetch("/api/game/world/attack"');
+    expect(hub).toContain("body: JSON.stringify({ sessionId, with: activeName, partId: atkPart, methodId: atkMethod })");
+    // LimbFigure 自身仍保留手法坞渲染能力（样式与组件不删），只是妆阁里不再启用
     expect(src).toContain('className={`atl-atk-method atl-atk-${m.kind}${methodId === m.id ? " is-on" : ""}`}');
     expect(src).toContain('className="atl-atk-go"');
     expect(src).toContain("onClick={() => onAttack?.()}");
     expect(src).toContain('{busy ? "下手…" : activeLabel ?');
-    expect(ui).toContain("busy={atkBusy || busy}");
   });
 
   it("伤口上屏：整肢 sever → 上段骨骼缩到 .001；手/脚 sever → 只缩远端；废掉 → 缩到 .74；折断/贯穿/所有伤口挂断/废/折/穿小标；伤口来自 attire.wounds", () => {

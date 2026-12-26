@@ -185,7 +185,8 @@ describe("v3.43.0 接线：传音↔互动互通 / 详细互动面板 / 关系�
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     expect(page).toMatch(/<ChatCenter[\s\S]{0,400}onOpenInteract=/);
     expect(page).toMatch(/onOpenInteract=\{\(who\) => \{[\s\S]{0,160}setShowSocial\(true\)/);
-    expect(page).toMatch(/<InteractionHub[\s\S]{0,1400}onOpenChat=\{\(who\) => \{[\s\S]{0,160}setShowSocial\(false\)/);
+    // 2026-12-26：InteractionHub 的 props 随版本增多（onAct 内联大段），窗口从 1400 放宽到 4200，仍要求同一组件上挂 onOpenChat 且会收起互动抽屉
+    expect(page).toMatch(/<InteractionHub[\s\S]{0,4200}onOpenChat=\{\(who\) => \{[\s\S]{0,160}setShowSocial\(false\)/);
   });
   it("详细互动接口存在且会真正落账：结缘改 links、修为改人物卡、索要进背包", () => {
     const route = read("src/app/api/game/world/bond/route.ts");

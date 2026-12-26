@@ -48,7 +48,9 @@ describe("v3.86.0 世界动静收进传音 · 外侧此身状态", () => {
     expect(prompt).toContain("姿态：双腿大张");
     expect(prompt).toContain("束缚：架着分腿器、龟甲缚");
     expect(prompt).toContain("体内：后穴塞着「玉塞」。");
-    expect(prompt).toContain("身上痕迹：鞭痕");
+    // 2026-12-26：v3.110.0 痕迹分级后，上下文抬头改成分级长句，逐条由 marksContextLines 给出（带等级/可见性/消退）
+    expect(prompt).toContain("身上痕迹（分级 · 本人清清楚楚 · 旁人只看得见露出来的部位");
+    expect(prompt).toMatch(/鞭痕（轻）/);
     expect(prompt).toContain("伤：砍下右手（写实带着，别当没发生）");
     expect(prompt).toContain("被衣物挡着的部位与体内物，只有当事人知道");
   });

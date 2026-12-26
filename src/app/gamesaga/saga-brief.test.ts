@@ -15,7 +15,8 @@ describe("游戏本 · 出发前", () => {
 
   it("章节已选但没开局时，中栏是出发前，不是「从左侧选一章」的空台", () => {
     // 2026-11-28：加了「归档章不算出发前」的判据（否则回看会退回这张表，收尾看不见）
-    expect(page).toContain('status === "idle" && activeChapter.sessionRound === 0 && activeChapter.status !== "archived" ? (');
+    // 2026-12-26：v3.107 起，待续写的新节（已有 sessionId、0 轮）不算「出发前」，条件补了 !sessionId
+    expect(page).toContain('status === "idle" && activeChapter.sessionRound === 0 && !activeChapter.sessionId && activeChapter.status !== "archived" ? (');
     // 2026-11-29 文案规范：前端一律书面语（用户：「不能使用口语化前端」）
     expect(page).toContain("开场方式");
     expect(page).toContain("当前角色");
@@ -48,7 +49,8 @@ describe("游戏本 · 进入时落到哪", () => {
 
   it("有进度的章让给「接着玩」，别被自动选章抢掉", () => {
     // 抢了的话：resumeChapter 因为 activeChapter 已存在直接 return，进度就停在空正文上
-    expect(page).toContain("if (live.some((c) => c.sessionId && c.sessionRound > 0)) return;");
+    // 2026-12-26：v3.107 起，自动分节后的新节（sessionRound=0 但已有 sessionId）也算可恢复的局，判据放宽为 !!c.sessionId
+    expect(page).toContain("if (live.some((c) => !!c.sessionId)) return;");
   });
 
   it("?fresh=1 不再偷偷开场（一次模型调用要玩家自己点）", () => {
@@ -94,7 +96,8 @@ describe("游戏本 · 正文排版", () => {
   const page = read("src/app/gamesaga/[sagaId]/page.tsx");
 
   it("历史轮次按行拆段（纸本段首要缩进）", () => {
-    expect(page).toContain("{t.narrative.split(/\\n+/).filter(Boolean).map((para, pi) => (");
+    // 2026-12-26：历史轮次改由回合级 narrative 直接渲染（不再从 t. 取）
+    expect(page).toContain("{narrative.split(/\\n+/).filter(Boolean).map((para, pi) => (");
   });
 
   it("流式正文也拆段，末段才挂光标", () => {

@@ -467,7 +467,17 @@ describe("叙事账本注入提示词 · 协同闭环", () => {
       plantedSeeds: [{ id: "cs_1", type: "羁绊", subject: "老陈", description: "当年欠他一条命", plantedRound: 1, triggered: false }],
       triggeredSeeds: [],
     });
-    const context = buildNarrativeContext(r.ledger, { chapterIndex: 0, totalChapters: 1 });
+    // 2026-12-26：故事线段只在账本真有故事线（selectLinesForPrompt 路由后非空）时输出；
+    // 补一条活跃主线验证注入与占位符替换，不再指望空账本凭空出现标题。
+    const ledgerWithMain = {
+      ...r.ledger,
+      storylines: [{
+        id: "sl_main_1", type: "main" as const, parentId: null, title: "旧命偿还", description: "",
+        status: "active" as const, order: 0, sevenElements: {}, events: [],
+        createdRound: 1, updatedRound: 1, visibility: "open" as const, origin: "player" as const,
+      }],
+    };
+    const context = buildNarrativeContext(ledgerWithMain, { chapterIndex: 0, totalChapters: 1 });
     const prompt = buildGameSystemPrompt({ ...baseCtx, narrativeContext: context });
     // 2026-11-29：因果与伏笔合成一段（原来「## 待收伏笔」与「## 因果脉络」是相邻两段同义话）
     expect(prompt).toContain("## 因果与伏笔");

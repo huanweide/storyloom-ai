@@ -67,7 +67,8 @@ describe("v3.83 调教状态延续：任何后续动作都不丢已有状态", (
     expect(snap.insertables?.[0]).toContain("玉塞");
     expect(snap.restraints).toEqual(expect.arrayContaining(["架着分腿器"]));
     expect(snap.pose).toBe("lie");
-    expect(snap.marks?.[0]).toBe("掌印");
+    // 2026-12-26：v3.110.0 痕迹分级 + 部位：快照改存 markDetails 的完整文本（部位 + 分级）
+    expect(snap.marks?.[0]).toBe("屁股掌印（轻）");
   });
 });
 
@@ -143,7 +144,8 @@ describe("v3.83 一次写不完分多次：前因后果与续写段", () => {
     expect(panel).toContain("at-body-wardrobe");
     expect(panel).toContain("让正文接着推演");
     expect(panel).toContain("onAct?: (text: string) => void");
-    expect(read("src/components/game/saga/InteractionHub.tsx")).toContain("onAct={onAct}");
+    // 2026-12-26：v3.104 换装推演要带 commitOutfit，InteractionHub 不再把 onAct 原样转传，而是转成带选项的调用
+    expect(read("src/components/game/saga/InteractionHub.tsx")).toContain("return onAct(text, { commitOutfit: true });");
     expect(read("src/app/globals.css")).toContain(".at-body.at-body-wardrobe");
   });
 });

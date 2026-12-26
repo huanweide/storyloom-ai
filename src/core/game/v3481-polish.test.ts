@@ -25,8 +25,9 @@ const dressed = normalizeAttire({
 });
 
 describe("v3.48.1 · 衣装小志与套集（非色情文案由阿里的 deepseek-v4.1-flash-1214 撰写，玩法接线在主 agent）", () => {
-  it("58 件衣裳每一件都有小志，且提到材质/工艺/场合之类的实词", () => {
-    expect(WARDROBE_LIBRARY.length).toBe(58);
+  it("每件衣裳都有小志，且提到材质/工艺/场合之类的实词", () => {
+    // 2026-12-26：衣橱随服装库扩充而增长（v3.48.1 时 58 件，现 65 件）——钉当前件数，防丢衣或漏志
+    expect(WARDROBE_LIBRARY.length).toBe(65);
     for (const w of WARDROBE_LIBRARY) {
       const lore = WARDROBE_LORE[w.name];
       expect(lore, `缺少 ${w.name} 的小志`).toBeTruthy();

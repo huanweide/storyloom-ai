@@ -56,11 +56,22 @@ describe("v3.95.0 · 此刻状态实时跟随正文（解除束缚的叙述对�
     const eng = read("src/core/game/game-engine.ts");
     expect(eng).toContain("hasRestraintReleaseCue(parsed.narrative)");
     expect(eng).toContain("inferNarrativeAttirePatch(narrative, nextMe.attire ?? base.attire, actorName)");
-    expect(eng).toContain("applyWorldPatchToSheet(latestSheets[meForPatch], mainWorldPatch, parsed.narrative, meForPatch)");
-    expect(eng).toContain("applyWorldPatchToSheet(latestSheets[openingMe], openingWorldPatch, parsed.narrative, openingMe)");
+    // 2026-12-26：v3.95.0+P2 起写回统一经 commitWorldOutcomePatch（内部对主角调 applyWorldPatchToSheet，另结算世界后果），
+    // 引擎不再原地调 applyWorldPatchToSheet(latestSheets[meForPatch], …)。
+    expect(eng).toContain("await commitWorldOutcomePatch({");
+    expect(eng).toContain("patch: mainWorldPatch,");
+    expect(eng).toContain("patch: openingWorldPatch,");
+    expect(eng.indexOf("const { cleanText: rawWithoutWorldPatch, patch: mainWorldPatch } = extractWorldPatch(fullResponse);"))
+      .toBeLessThan(eng.indexOf("patch: mainWorldPatch,"));
+    expect(eng.indexOf("const { cleanText: openingCleanText, patch: openingWorldPatch } = extractWorldPatch(fullResponse);"))
+      .toBeLessThan(eng.indexOf("patch: openingWorldPatch,"));
+    expect(eng).toContain("const selfRes = applyWorldPatchToSheet(nextSheets[playerName], patch, narrative, playerName);");
+    expect(eng).toContain("if (selfRes.changed) {");
     expect(eng).toContain("extractWorldPatch(fullResponse)");
     expect(eng).toContain("openingWorldPatch");
-    expect(eng).toContain("if (!res.changed) return { result: false };");
+    // 2026-12-26：无变化不写库现在在 commitWorldOutcomePatch 里用 anyChanged 汇总判定（selfRes.changed 才替换人物卡；都没变就直接返回 nextSheets，不写 sheets）
+    expect(eng).toContain("if (!anyChanged) return { result: nextSheets };");
+    expect(eng).not.toContain("if (!res.changed) return { result: false };");
     // 兜底只补 removeRestraint，绝不通过叙述兜底加束缚/写痕迹
     const ws = read("src/core/game/world-status.ts");
     const fn = ws.slice(ws.indexOf("export function inferNarrativeAttirePatch"), ws.indexOf("const VALID_SLOTS"));

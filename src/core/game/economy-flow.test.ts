@@ -268,10 +268,17 @@ describe("v3.49.1 · 引擎 / 提示词 / 界面接线", () => {
   });
 
   it("面板与路由：钱囊入口、露骨度三档按钮、钱囊只读（v3.66 左转）、店铺动作齐全", () => {
-    const hub = read("components/game/saga/InteractionHub.tsx");
-    expect(hub).toContain("MoneyPanel");
-    expect(hub).toContain("💰 钱囊");
-    expect(hub).toContain("<MoneyPanel sessionId={sessionId} meName={selfName}");
+    // 2026-12-26：v3.104 起互动页不再挂钱囊（见 v3104-upgrade.test.ts「移除钱囊」）；
+    // 钱囊入口统一走页面的坊市（MarketPanel）→ 建筑群（WardCluster）→ 行商街（MerchantPanel），当前余额显示在行商街钱囊位。
+    const page = read("app/gamesaga/[sagaId]/page.tsx");
+    expect(page).toContain("<MarketPanel sessionId={sessionId}");
+    const market = read("components/game/saga/MarketPanel.tsx");
+    expect(market).toContain("<WardCluster onEnter={enterBuilding}");
+    expect(market).toContain('if (id === "merchant-street") { setMerchantOpen(true); return; }');
+    expect(market).toContain("<MerchantPanel");
+    const merchant = read("components/game/saga/MerchantPanel.tsx");
+    expect(merchant).toContain("钱囊");
+    expect(merchant).toContain('data-wallet');
     const panel = read("components/game/saga/MoneyPanel.tsx");
     for (const s of ["/api/game/world/economy", "/api/game/world/shop", "开一家行商店", "特惠气运", "八折 · 店长卖了人情", "一折 · 全店大放血", "本轮到店 5 件", "本期想进的货", "退掉"]) {
       expect(panel).toContain(s);

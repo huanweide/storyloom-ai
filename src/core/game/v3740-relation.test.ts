@@ -323,12 +323,16 @@ describe("v3.74.0 接线：后端一道门，前端两种走法，右下角实�
     expect(panel).toContain("syncAttireRelation(payload)");
     expect(panel).toContain('action: "attire", cmd:');
     expect(panel).toContain("deedLocked");
-    expect(panel).toContain("at-dungeon-link");
-    expect(panel).toContain("硬核调教已迁入暗牢");
+    // 2026-12-26：v3.104 互动页重构后妆阁不再挂暗牢入口（职责纯净），改作封条
+    expect(panel).not.toContain("at-dungeon-link");
+    expect(panel).not.toContain("硬核调教已迁入暗牢");
     expect(panel).toContain("if (res.relation) setRelView(res.relation as RelationView)");
     expect(panel).toContain("rememberLine(res.reaction)");
-    expect(panel).toContain("onOpenDungeon");
-    expect(panel).not.toContain("undefined");
+    // 2026-12-26：暗牢跨场景入口已从妆阁移除（攻击/暗牢统一并入互动页），衣柜内不得再出现 onOpenDungeon 透传
+    expect(panel).not.toContain("onOpenDungeon");
+    // 2026-12-26：只钉界面不渲染 undefined 文本，不禁止类型标注里的 undefined
+    expect(panel).not.toMatch(/>\s*undefined\s*</);
+    expect(panel).not.toContain('"undefined"');
   });
 
   it("关系台：四条体感轴 + Δ 回执 + 两扇门 + 实时对话（输入、快捷话、等回、错误态）", () => {

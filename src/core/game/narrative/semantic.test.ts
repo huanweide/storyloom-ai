@@ -317,7 +317,8 @@ describe("接线：抽出来要用上", () => {
   const prompts = readFileSync(join(__dirname, "../game-prompts.ts"), "utf8");
 
   it("引擎在回合里真的调了抽取（且能在设置里关）", () => {
-    expect(engine).toContain("if (worldSettings.semanticExtract)");
+    // 2026-12-26：默认改走「每章填表」（省 token + 少噪点），实时抽取要设置开关 + 环境变量 STORYLOOM_REALTIME_SEMANTIC=1 双开
+    expect(engine).toContain('if (worldSettings.semanticExtract && process.env.STORYLOOM_REALTIME_SEMANTIC === "1")');
     expect(engine).toContain("buildSemanticPrompt(scope)");
     expect(engine).toContain("parseSemanticChanges(raw, scope, parsed.narrative)");
     expect(engine).toContain("applySemanticChanges({");

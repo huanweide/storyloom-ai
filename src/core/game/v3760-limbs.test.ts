@@ -72,7 +72,9 @@ describe("妆阁「肢体」界面：3D 男/女玩偶", () => {
     expect(ui).toContain("<LimbFigure");
     expect(ui).toContain(">肢体</button>");
     expect(ui).toContain(">布偶</button>");
-    expect(ui).toContain("可互动 · 点手脚、胳膊或腿这里就能砍下 / 废掉 / 折断 / 贯穿");
+    // 2026-12-26：v3.104 起攻击合并进互动页「恶意」并与部位联动；妆阁肢体区只展示衣装/伤势与迁移说明
+    expect(ui).toContain("攻击功能已统一合并至互动页「恶意」中，与人偶部位选择联动");
+    expect(ui).not.toContain("可互动 · 点手脚、胳膊或腿这里就能砍下 / 废掉 / 折断 / 贯穿");
     expect(ui).toContain("at-limb-figure");
     expect(ui).not.toContain(">平面</button>");
     expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire}");

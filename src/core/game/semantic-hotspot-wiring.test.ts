@@ -102,7 +102,8 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
 
   it("⑩ 进本自动接着玩（有进度的章），且 ?fresh=1 优先", () => {
     expect(page).toContain("const autoResumedRef = useRef(false)");
-    expect(page).toContain("c.sessionId && c.sessionRound > 0");
+    // 2026-12-26：v3.107 起，自动分节后的新节（0 轮但有 sessionId）同样算「有进度的章」
+    expect(page).toContain('!!c.sessionId && c.status !== "archived"');
     expect(page).toContain("void resumeChapter(resumable)");
     expect(page).toContain('window.location.search).get("fresh") === "1"');
   });
