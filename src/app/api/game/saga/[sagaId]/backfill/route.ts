@@ -1,3 +1,4 @@
+import {sharedAssets} from "@/core/dissect/shared";
 /**
  * POST /api/game/saga/[sagaId]/backfill —— 追加填表（2026-12-12 用户令
  * 「打开游戏模式也有追加填表的功能，目前没有」）。
@@ -18,7 +19,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { jsonError } from "@/lib/api-error";
-import { extractAssets } from "@/lib/import/extract-assets";
+
 import { minCharacterMentionsFor } from "@/lib/import/seed-run";
 import { resolveEntityCategory } from "@/lib/entity-auto-creator";
 import { cardsFromMaterials, mergeMaterials } from "@/core/game/materials";
@@ -67,7 +68,7 @@ export async function POST(req: Request, { params }: Params) {
 
     // 短篇门槛放宽：千来字的样章里名字只出现两三次，用长书门槛会一个人都抽不到
     const minMentions = minCharacterMentionsFor(usable.length);
-    const assets = extractAssets(
+    const assets = await sharedAssets(
       usable.map((c) => ({
         index: c.index,
         title: c.title,
@@ -84,15 +85,15 @@ export async function POST(req: Request, { params }: Params) {
         return {
           title,
           content: String(l.content || ""),
-          category: resolveEntityCategory(l.type, title),
-          keys: [title].filter(Boolean),
+          category: l.keys&&title.includes(" → ")?"character_relationship":l.type==="story"?"history":resolveEntityCategory(l.type, title),
+          keys: l.keys?.length?l.keys:[title].filter(Boolean),
           insertionOrder: 50,
         };
       })
       .filter((x) => x.title && x.content);
 
     const ledger = readNarrative(saga.causality);
-    const built = loreItems.length ? cardsFromMaterials({ lore: loreItems }).cards : [];
+    const built = loreItems.length ? cardsFromMaterials({ lore: loreItems },{chapterMemory:assets.source==="chapter-memory"}).cards : [];
     const merged = built.length ? mergeMaterials(ledger.worldCards, built) : null;
     const worldCards = (merged?.cards ?? ledger.worldCards) as any[];
     const anchors = buildWorldAnchors(worldCards);
@@ -102,12 +103,12 @@ export async function POST(req: Request, { params }: Params) {
     for (const c of assets.characters) {
       const name = String(c.name || "").trim();
       if (!name || sheets[name]) continue;
-      if (isGenericName(name) || isWorldFragmentName(name, anchors)) continue;
+      if (isGenericName(name) || (!c.bio&&isWorldFragmentName(name, anchors))) continue;
       sheets[name] = {
         name,
         role: "",
         title: "",
-        background: "",
+        background: c.bio||"", aliases:c.aliases??[],
         notes: `来自第 ${c.firstChapter} 章 · 正文提及 ${c.mentions} 次`,
       };
       addedNames.push(name);

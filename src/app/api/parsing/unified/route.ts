@@ -2,11 +2,11 @@
  * POST /api/parsing/unified —— 大一统解析入口（规则层，零 LLM）
  *
  * 同人页左侧边打字边调它；导入/小说模式也认它产出的 ParsedBundle。
- * 只用本地规则，几百万字也只处理前 20 万字，秒级返回；LLM 深精修走
+ * 只用本地规则，按原章序分散抽取最多 20 万字符；LLM 深精修走
  * /api/import/refine，是显式动作，不随打字触发。
  */
 import { NextResponse } from "next/server";
-import { buildParsedBundle } from "@/core/parsing/unified";
+import { sharedParse } from "@/core/dissect/shared";
 
 export const maxDuration = 30;
 
@@ -21,6 +21,7 @@ export async function POST(request: Request) {
   if (text.length < 12) {
     return NextResponse.json({ error: "文本太短——至少贴一段设定或正文" }, { status: 400 });
   }
-  const bundle = buildParsedBundle(text.slice(0, 200_000), { openingText: String(body.openingText ?? "") });
+  if (text.length > 8_000_000) return NextResponse.json({error:"粘贴超过 800 万字符，请使用文件导入"}, {status:413});
+  const bundle = await sharedParse(text, { openingText: String(body.openingText ?? "") });
   return NextResponse.json({ ok: true, bundle });
 }

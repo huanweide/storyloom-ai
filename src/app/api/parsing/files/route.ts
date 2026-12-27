@@ -10,7 +10,7 @@
 
 import { NextResponse } from "next/server";
 import { ingestFiles, type IncomingFile } from "@/core/parsing/file-ingest";
-import { buildParsedBundle } from "@/core/parsing/unified";
+import { sharedParse } from "@/core/dissect/shared";
 
 export const maxDuration = 60;
 
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
   }
 
   if (mode === "parse" && result.combinedText.trim().length >= 12) {
-    const bundle = buildParsedBundle(result.combinedText.slice(0, 200_000), { openingText });
+    const bundle = await sharedParse(result.combinedText, { openingText });
     return NextResponse.json({
       ok: true,
       mode: "parse",

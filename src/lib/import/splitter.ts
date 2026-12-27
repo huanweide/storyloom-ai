@@ -61,7 +61,7 @@ const MIN_PREAMBLE_WORDS = 80;
 const SENTENCE_END_RE = /[。！？!?…]["'』」）)]?\s*$/;
 
 /** 判断是否章节标题；返回命中的标题文本或 null */
-function matchTitle(line: string, maxLen: number): string | null {
+export function matchTitle(line: string, maxLen = 60): string | null {
   const trimmed = line.trim();
   if (!trimmed) return null;
   // 标题必须短：长行几乎一定是正文

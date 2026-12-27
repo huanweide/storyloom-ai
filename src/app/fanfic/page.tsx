@@ -12,6 +12,7 @@
  * 装配与建本全在 src/lib/fanfic/（cards / create-novel / start-game），
  * 页面只收集与展示——判据不进 UI，才能被单测钉住。
  */
+import { Sources } from "./Sources";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -23,6 +24,7 @@ import { assembleFanficCards, type ImportedCharacter, type ImportedLore } from "
 import { buildFanficConfig, createFanficNovel } from "@/lib/fanfic/create-novel";
 import { startFanficGame } from "@/lib/fanfic/start-game";
 import { mergeBundles, type ParsedBundle } from "@/core/parsing/unified";
+import { ParseEvidence } from "@/components/import/ParseEvidence";
 import { INGEST_ACCEPT_ATTR } from "@/core/parsing/file-ingest";
 import { uploadFilesToIngest } from "@/lib/parsing/upload-files";
 import {
@@ -64,7 +66,9 @@ export default function FanficPage() {
   const router = useRouter();
 
   // 原作来源：左侧一改就实时解析（防抖 900ms），结果统一来自一个大界面包
-  const [presetOn, setPresetOn] = useState(true);
+  const [presetOn, setPresetOn] = useState(false);
+  const [active,setActive]=useState(false);
+  const [pendingSource,setPendingSource]=useState(false);
   const [rawText, setRawText] = useState("");
   const [parsing, setParsing] = useState(false);
   const [parseMsg, setParseMsg] = useState("");
@@ -78,14 +82,15 @@ export default function FanficPage() {
   const fileInputId = useId();
   const folderInputId = useId();
   const importRef = useRef<HTMLDivElement>(null);
+  const parseVersion = useRef(0);
   const skipNextAutoParseRef = useRef(false);
   // 开局节点存在 ref 里，避免改一个字就把实时解析的回调换掉、反复触发解析
-  const openingRef = useRef(FANFIC_DEFAULT_OPENING);
+  const openingRef = useRef("");
 
   // 同人需求
   const [titleTouched, setTitleTouched] = useState(false);
-  const [titleInput, setTitleInput] = useState("诡秘之主 · 同人");
-  const [playAs, setPlayAs] = useState("克莱恩·莫雷蒂");
+  const [titleInput, setTitleInput] = useState("");
+  const [playAs, setPlayAs] = useState("");
   const [landingPlace, setLandingPlace] = useState("");
   const [openingNode, setOpeningNode] = useState("");
   const [direction, setDirection] = useState("");
@@ -93,10 +98,10 @@ export default function FanficPage() {
   const [confirmedCast, setConfirmedCast] = useState<string[]>([]);
 
   useEffect(() => {
-    openingRef.current = [landingPlace.trim(), openingNode.trim(), FANFIC_DEFAULT_OPENING]
+    openingRef.current = [landingPlace.trim(), openingNode.trim(), presetOn ? FANFIC_DEFAULT_OPENING : ""]
       .filter(Boolean)
       .join(" · ");
-  }, [landingPlace, openingNode]);
+  }, [landingPlace, openingNode,presetOn]);
 
   const [entering, setEntering] = useState<"novel" | "game" | null>(null);
 
@@ -114,12 +119,14 @@ export default function FanficPage() {
   }, []);
 
   const applyParsedBundle = useCallback((next: ParsedBundle, merge: boolean) => {
+    if(!merge){setActive(false);setPendingSource(false)}
     setBundle((prev) => (merge && prev ? mergeBundles(prev, next) : next));
 
     const nextChars: ImportedCharacter[] = next.characters.map((c) => {
       const r = next.reveal?.[`char:${c.name}`];
       return {
         name: c.name,
+        aliases:c.aliases,
         role: c.role,
         background: c.background,
         // 后期人物即使 role=protagonist 也不给开场在场——渐进式剧情的第一道闸
@@ -139,7 +146,7 @@ export default function FanficPage() {
     setChars((prev) => (merge ? mergeBy(prev, nextChars, (c) => c.name) : nextChars));
     setLore((prev) => (merge ? mergeBy(prev, nextLore, (l) => l.title) : nextLore));
     setParseMsg(
-      `已解析：角色 ${next.characters.length} · 世界卡 ${next.loreEntries.length} · ` +
+      `${next.meta.source==="chapter-memory"?"已复用拆书记忆（缺 "+(next.meta.missing?.length||0)+" 节）":"已解析"}：角色 ${next.characters.length} · 世界卡 ${next.loreEntries.length} · ` +
         `地图 ${next.geoChain ? "1 组" : "0"} · 时间线 ${next.timeline.length} · 故事线 ${next.storylines.length}` +
         `（${(next.meta.elapsedMs / 1000).toFixed(1)}s）`,
     );
@@ -153,24 +160,29 @@ export default function FanficPage() {
   const runParse = useCallback(async (text: string, merge: boolean) => {
     const src = text.trim();
     if (src.length < 12) return;
+    const requestId = ++parseVersion.current;
     setParsing(true);
     setParseMsg("正在解析人物、世界卡、地图与时间线…");
     try {
       const res = await fetch("/api/parsing/unified", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: src.slice(0, 200_000), openingText: openingRef.current }),
+        body: JSON.stringify({ text: src, openingText: openingRef.current }),
       });
       const data = await res.json().catch(() => ({}));
+      if (requestId !== parseVersion.current) return;
       if (!res.ok || !data?.ok || !data.bundle) {
+        setParseMsg(data?.error || "解析失败，请重试");
         toastError(data?.error || `解析失败（HTTP ${res.status}）`);
         return;
       }
       applyParsedBundle(data.bundle as ParsedBundle, merge);
     } catch (err) {
+      if (requestId !== parseVersion.current) return;
+      setParseMsg("解析中断，请重试");
       toastError(err instanceof Error ? err.message : "解析中断");
     } finally {
-      setParsing(false);
+      if (requestId === parseVersion.current) setParsing(false);
     }
   }, [applyParsedBundle]);
 
@@ -188,8 +200,9 @@ export default function FanficPage() {
       setParseMsg("");
       return;
     }
+    const version = parseVersion.current;
     const timer = window.setTimeout(() => {
-      void runParse(text, false);
+      if (version === parseVersion.current) void runParse(text, false);
     }, 900);
     return () => window.clearTimeout(timer);
   }, [rawText, runParse]);
@@ -213,6 +226,7 @@ export default function FanficPage() {
    */
   const onPickFiles = useCallback(async (fileList: File[] | FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    const requestId = ++parseVersion.current;
     setImportingFiles(true);
     setParsing(true);
     setParseMsg("正在读取文件并解析人物、世界卡、地图与时间线…");
@@ -221,6 +235,7 @@ export default function FanficPage() {
         mode: "parse",
         openingText: openingRef.current,
       });
+      if (requestId !== parseVersion.current) return;
       skipNextAutoParseRef.current = true;
       setRawText(data.combinedText);
       const summary =
@@ -240,7 +255,7 @@ export default function FanficPage() {
       setParseMsg(msg);
     } finally {
       setImportingFiles(false);
-      setParsing(false);
+      if (requestId === parseVersion.current) setParsing(false);
     }
   }, [applyParsedBundle]);
 
@@ -268,6 +283,7 @@ export default function FanficPage() {
     });
 
   const guardEmpty = useCallback((): boolean => {
+    if(pendingSource||parsing||importingFiles){toastError(pendingSource?"所选原作或章节已改变，请先载入新设定或保留当前卡片":"正在解析，请稍候");return false}
     const hasImported =
       chars.filter((c) => c.selected !== false).length > 0 || lore.filter((l) => l.selected !== false).length > 0;
     if (!presetOn && !hasImported) {
@@ -279,14 +295,14 @@ export default function FanficPage() {
       return false;
     }
     return true;
-  }, [presetOn, chars, lore, playAs, customs]);
+  }, [pendingSource,parsing,importingFiles,presetOn, chars, lore, playAs, customs]);
 
   const enterNovel = useCallback(async () => {
     if (entering || !guardEmpty()) return;
     setEntering("novel");
     try {
       const config = buildFanficConfig({ title, playAs, direction, presetOn, customRoles: customs });
-      const r = await createFanficNovel({ config, cards: cards(), openingNode: opening, direction });
+      const r = await createFanficNovel({ config, cards: cards(), openingNode: opening || (presetOn ? FANFIC_DEFAULT_OPENING : "依照所选人物和世界设定展开"), direction });
       if (!r.ok && !r.projectId) {
         toastError(r.error || "建项目失败");
         return;
@@ -304,7 +320,9 @@ export default function FanficPage() {
     try {
       const r = await startFanficGame({
         presetOn,
-        openingNode,
+        openingNode: [opening,direction.trim()].filter(Boolean).join("\n"),
+        bundle: bundle ?? undefined,
+        geoChain: bundle?.geoChain,
         playAs,
         title,
         customRoles: customs,
@@ -320,22 +338,22 @@ export default function FanficPage() {
     } finally {
       setEntering(null);
     }
-  }, [entering, guardEmpty, presetOn, openingNode, landingPlace, bundle, playAs, title, customs, chars, lore, router]);
+  }, [entering, guardEmpty, presetOn, direction, opening, bundle, playAs, title, customs, chars, lore, router]);
 
   const selectedChars = chars.filter((c) => c.selected !== false).length;
   const selectedLore = lore.filter((l) => l.selected !== false).length;
 
   return (
-    <div className="relative min-h-screen">
+    <div className="fan-studio relative min-h-screen">
       {/* 顶部氛围：极淡主题色渐隐，不抢内容 */}
       <div
         aria-hidden
         className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-[var(--nv-accent)]/10 via-[var(--nv-accent)]/[0.03] to-transparent"
       />
 
-      <div className="relative mx-auto w-full max-w-6xl px-4 pb-10 pt-7 sm:px-6">
+      <div className="relative mx-auto w-full max-w-[1380px] px-4 pb-10 pt-7 sm:px-6">
         {/* ── HERO ─────────────────────────────────── */}
-        <header className="mb-7 flex flex-col-reverse items-start gap-6 sm:flex-row sm:items-center sm:justify-between">
+        <header className="loom-fan-hero mb-7 flex flex-col-reverse items-start gap-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0 max-w-xl">
             <div className="mb-3 flex items-center gap-1.5 text-[11px] text-[var(--nv-text-muted)]">
               <Link href="/" className="hover:text-[var(--nv-text-secondary)]">首页</Link>
@@ -343,154 +361,33 @@ export default function FanficPage() {
               <span className="text-[var(--nv-text-tertiary)]">同人小说</span>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nv-accent)]/40 bg-[var(--nv-accent-soft)] px-2.5 py-1 text-[10.5px] tracking-[0.14em] text-[var(--nv-accent)]">
-              <Icon name="sparkles" size={11} /> 功能特色 · 独立入口
+              <Icon name="sparkles" size={11} /> 原作世界
             </span>
-            <h1 className="mt-3 text-[28px] font-semibold leading-tight tracking-wide text-[var(--nv-text-primary)] sm:text-[32px]">
+            <h1 className="mt-3 text-[28px] font-semibold leading-tight tracking-wide text-[var(--nv-text-primary)] sm:text-[42px]">
               同人小说
             </h1>
             <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--nv-text-secondary)]">
-              原作是世界的底，你加进去的那个人才是故事的主角。角色初期人设、地图、力量体系与蝴蝶效应法则先立好，
-              剩下的交给你的选择。
+              选择原作或导入设定。写下新角色的经历，或亲自扮演这个角色。
             </p>
-            <div className="mt-4 flex flex-wrap gap-2 text-[11px]">
-              {[
-                { icon: "users" as const, text: "只收人设与设定，不收剧情正文" },
-                { icon: "gitBranch" as const, text: "剧情可被蝴蝶效应改写" },
-                { icon: "gamepad" as const, text: "小说 / 游戏 双模式进入" },
-              ].map((it) => (
-                <span
-                  key={it.text}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-2.5 py-1 text-[var(--nv-text-tertiary)]"
-                >
-                  <Icon name={it.icon} size={11} className="text-[var(--nv-accent)]" /> {it.text}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* 展示：三张叠放的世界卡（纯 CSS，不加载图片） */}
-          <div aria-hidden className="relative h-[188px] w-[300px] shrink-0 self-center sm:self-auto">
-            <div className="absolute left-0 top-8 z-10 h-[150px] w-[104px] -rotate-[8deg] overflow-hidden rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] shadow-[0_12px_26px_rgba(0,0,0,0.10)] transition-transform duration-300 hover:-translate-y-1">
-              <div className="absolute inset-x-0 top-0 h-[2px] bg-[var(--nv-text-tertiary)]/30" />
-              <div className="border-b border-[var(--nv-border-2)] px-2.5 py-1.5 text-[9px] tracking-[0.22em] text-[var(--nv-text-muted)]">
-                人设
-              </div>
-              <div className="space-y-1.5 p-2.5 text-[9.5px] leading-tight text-[var(--nv-text-tertiary)]">
-                <div>克莱恩</div>
-                <div>邓恩</div>
-                <div>老尼尔</div>
-                <div>莎莉丝特</div>
-              </div>
-            </div>
-            <div className="absolute left-[88px] top-0 z-20 h-[170px] w-[112px] rotate-[2deg] overflow-hidden rounded-lg border border-[var(--nv-accent)]/35 bg-[var(--nv-surface-1)] shadow-[0_16px_34px_rgba(0,0,0,0.14)] transition-transform duration-300 hover:-translate-y-1">
-              <div className="absolute inset-x-0 top-0 h-[2px] bg-[var(--nv-accent)]/50" />
-              <div className="border-b border-[var(--nv-border-2)] px-2.5 py-1.5 text-[9px] tracking-[0.22em] text-[var(--nv-accent)]">
-                世界
-              </div>
-              <div className="space-y-2 p-2.5 text-[9.5px] leading-snug text-[var(--nv-text-tertiary)]">
-                <div>鲁恩王国 › 廷根</div>
-                <div>贝克兰德</div>
-                <div>序列 9 → 1</div>
-                <div>值夜者 · 黑夜教会</div>
-              </div>
-            </div>
-            <div className="absolute left-[184px] top-10 z-10 h-[142px] w-[102px] rotate-[8deg] overflow-hidden rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] shadow-[0_12px_26px_rgba(0,0,0,0.10)] transition-transform duration-300 hover:-translate-y-1">
-              <div className="absolute inset-x-0 top-0 h-[2px] bg-[var(--nv-text-tertiary)]/30" />
-              <div className="border-b border-[var(--nv-border-2)] px-2.5 py-1.5 text-[9px] tracking-[0.22em] text-[var(--nv-text-muted)]">
-                规则
-              </div>
-              <div className="p-2.5 text-[9px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                蝴蝶效应：
-                <br />
-                不去阻止，
-                <br />
-                该来的照样来；
-                <br />
-                改了成因，
-                <br />
-                世界随之改写。
-              </div>
-            </div>
           </div>
         </header>
-
-        {/* ── ① 选原作 ─────────────────────────────── */}
-        <section className="mb-4">
-          <div className="mb-2 flex items-baseline justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-wide text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />① 选一个原作</h2>
-            <span className="text-[11px] text-[var(--nv-text-muted)]">内置预设只是示例，也可以导入自己的原作</span>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            {/* 示例预设：诡秘之主 */}
-            <button
-              type="button"
-              onClick={() => togglePreset(!presetOn)}
-              aria-pressed={presetOn}
-              className={`group flex items-stretch gap-3 rounded-xl border p-3 text-left transition-all ${
-                presetOn
-                  ? "border-[var(--nv-accent)]/60 bg-[var(--nv-surface-2)] ring-1 ring-[var(--nv-accent)]/40"
-                  : "border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] hover:border-[var(--nv-border-3)]"
-              }`}
-            >
-              <div className="relative h-[86px] w-[64px] shrink-0 overflow-hidden rounded-md border border-black/20 bg-[linear-gradient(155deg,#26324a,#121a28_55%,#2b211a)]">
-                <span className="absolute inset-0 flex items-center justify-center font-serif text-[26px] text-white/85">诡</span>
-                <span className="absolute inset-x-0 bottom-1 text-center text-[6.5px] tracking-[0.16em] text-white/45">
-                  LORD OF MYSTERY
-                </span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[13.5px] font-medium text-[var(--nv-text-primary)]">诡秘之主</span>
-                  <span className="rounded-full border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[9.5px] text-[var(--nv-text-muted)]">
-                    示例预设
-                  </span>
-                  {presetOn && <Icon name="check" size={13} className="ml-auto text-[var(--nv-accent)]" />}
-                </div>
-                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                  蒸汽与神秘并存的鲁恩王国：值夜者、序列途径、灰雾之上。角色只给开局那一刻的性格与位置。
-                </p>
-                <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] text-[var(--nv-text-muted)]">
-                  <span>{FANFIC_PRESET_STATS.characters} 位角色</span>
-                  <span>·</span>
-                  <span>{FANFIC_PRESET_STATS.world} 张世界卡</span>
-                  <span>·</span>
-                  <span>蝴蝶效应</span>
-                </div>
-              </div>
-            </button>
-
-            {/* 导入自己的原作 */}
-            <button
-              type="button"
-              onClick={() => {
-                togglePreset(false);
-                importRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-                setHighlightImport(true);
-                window.setTimeout(() => setHighlightImport(false), 1800);
-              }}
-              className="group flex items-center gap-3 rounded-xl border border-dashed border-[var(--nv-border-3)] bg-[var(--nv-surface-1)] p-3 text-left transition-colors hover:border-[var(--nv-accent)]/50"
-            >
-              <span className="flex h-[86px] w-[64px] shrink-0 items-center justify-center rounded-md border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] text-[var(--nv-text-muted)]">
-                <Icon name="upload" size={18} />
-              </span>
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-medium text-[var(--nv-text-primary)]">导入我的原作</div>
-                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                  贴设定、选文件或从文件夹批量导入（txt / md / docx / epub），自动识别 GBK/UTF-8。
-                </p>
-                <div className="mt-1.5 text-[10px] text-[var(--nv-text-muted)]">支持多文件 / 文件夹 · 与探讨模式同一后端</div>
-              </div>
-            </button>
-          </div>
-        </section>
-
+        <Sources raw={rawText} disabled={!!entering||parsing} active={active} dirty={()=>{if(active)setPendingSource(true);setActive(false)}}
+          upload={()=>{importRef.current?.scrollIntoView({behavior:"smooth"});setHighlightImport(true);window.setTimeout(()=>setHighlightImport(false),1600)}}
+          begin={game=>void(game?enterGame():enterNovel())}
+          apply={(book,mode,pack)=>{
+            parseVersion.current++;skipNextAutoParseRef.current=!!rawText;setRawText("");setImportFilesHint("");
+            setPresetOn(false);setBundle(null);setChars(pack.chars);setLore(pack.lore);
+            setPlayAs(pack.hero);setOpeningNode(pack.opening);setLandingPlace("");setConfirmedCast([]);
+            setTitleInput(book+" · "+mode);setTitleTouched(true);setActive(true);setPendingSource(false);
+            setParseMsg("已载入 "+book+" · "+mode+"，可在下方调整。");
+          }}/>
+        {pendingSource&&<div role="status" className="mb-4 rounded-lg bg-amber-50 p-4 text-amber-950">新选择尚未载入，下方仍是原来的卡片。<button className="ml-3 underline" onClick={()=>setPendingSource(false)}>保留当前卡片</button></div>}
         {/* ── ② 两栏：原作素材 / 同人需求 ─────────────── */}
         <div className="grid gap-4 lg:grid-cols-2">
           {/* 左：原作素材 */}
           <section ref={importRef} className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-4">
             <div className="mb-3 flex items-baseline justify-between gap-2">
-              <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-wide text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />② 原作素材</h2>
+              <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-wide text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />原作素材</h2>
               <span className="text-[11px] text-[var(--nv-text-muted)]">人设 + 世界卡</span>
             </div>
 
@@ -571,7 +468,7 @@ export default function FanficPage() {
               </p>
               <textarea
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
+                onChange={(e) => { setPendingSource(false);setActive(false);parseVersion.current++; setParsing(false); setRawText(e.target.value); }}
                 rows={4}
                 placeholder="把原作的人物设定、世界观、势力、地图贴在这里；也可以直接贴全书。"
                 aria-label="原作设定文本"
@@ -588,6 +485,7 @@ export default function FanficPage() {
               </div>
               {parseMsg && <p className="mt-1.5 text-[10.5px] text-[var(--nv-text-tertiary)]">{parseMsg}</p>}
 
+              {bundle && <ParseEvidence bundle={bundle} />}
               {/* 唯一的加设定入口：任意文本都行，不再拆「加角色 / 加设定」 */}
               <div className="mt-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-2.5">
                 <div className="text-[11.5px] text-[var(--nv-text-secondary)]">解析新加入设定</div>
@@ -740,7 +638,7 @@ export default function FanficPage() {
           {/* 右：同人需求 */}
           <section className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-4">
             <div className="mb-3 flex items-baseline justify-between gap-2">
-              <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-wide text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />③ 你的同人需求</h2>
+              <h2 className="flex items-center gap-1.5 text-[13px] font-medium tracking-wide text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />你的故事</h2>
               <span className="text-[11px] text-[var(--nv-text-muted)]">设定圆满即可开演</span>
             </div>
 
@@ -754,7 +652,7 @@ export default function FanficPage() {
                 setTitleTouched(true);
                 setTitleInput(e.target.value);
               }}
-              placeholder="诡秘之主 · 同人"
+              placeholder="给新作品取名"
               className="input-glass w-full rounded-lg px-3 py-2 text-[12.5px]"
             />
 
@@ -786,7 +684,7 @@ export default function FanficPage() {
                 ))}
               </div>
             )}
-            <p className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">{FANFIC_PLAYER_HINT}</p>
+            <p className="mt-1.5 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">{presetOn?FANFIC_PLAYER_HINT:"选择已载入的人物，或在下方创建新角色。"}</p>
 
             {/* 扮演角色是一张卡：已有卡看提示词，没有就确认建卡 */}
             <div className="mt-3 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] p-2.5">
@@ -848,7 +746,7 @@ export default function FanficPage() {
               id="fanfic-landing"
               value={landingPlace}
               onChange={(e) => setLandingPlace(e.target.value)}
-              placeholder="例：廷根市 · 值夜者小队驻地"
+              placeholder="例：山门外 · 旧驿站"
               className="input-glass w-full rounded-lg px-3 py-2 text-[12.5px]"
             />
 
@@ -859,7 +757,7 @@ export default function FanficPage() {
               id="fanfic-opening"
               value={openingNode}
               onChange={(e) => setOpeningNode(e.target.value)}
-              placeholder={FANFIC_DEFAULT_OPENING}
+              placeholder={presetOn?FANFIC_DEFAULT_OPENING:"选择分岔点或写下开场局面"}
               className="input-glass w-full rounded-lg px-3 py-2 text-[12.5px]"
             />
             <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">
@@ -874,7 +772,7 @@ export default function FanficPage() {
               value={direction}
               onChange={(e) => setDirection(e.target.value)}
               rows={3}
-              placeholder="例如：主角带着原作记忆重来一次，先救下队长，再看塔罗会怎么变。"
+              placeholder="例如：主角带着原作记忆重来一次，尝试改变一场旧事的结局。"
               className="input-glass w-full resize-y rounded-lg px-3 py-2 text-[12.5px] leading-relaxed"
             />
           </section>
@@ -884,7 +782,7 @@ export default function FanficPage() {
         <section className="mt-4 overflow-hidden rounded-xl border border-[var(--nv-accent)]/25 bg-[var(--nv-surface-2)]">
           <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />④ 选一种进入方式</div>
+              <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--nv-text-primary)]"><span className="h-3 w-[2px] rounded-full bg-[var(--nv-accent)]/70" />选一种进入方式</div>
               <p className="mt-0.5 text-[10.5px] leading-relaxed text-[var(--nv-text-tertiary)]">
                 小说模式：进写作台，角色卡与世界书已落库，按脉络自己写。 游戏模式：第一视角进去扮演，世界每轮都在动。
               </p>

@@ -1,3 +1,4 @@
+import {NARRATIVE_CAPS as MEMORY_LIMITS} from "./narrative/types";
 /**
  * 世界素材池 · 把「作者已经写好的东西」变成游戏本能用的世界卡
  *
@@ -67,7 +68,7 @@ export const BACKBONE_CATEGORIES: ReadonlySet<WorldCategory> = new Set<WorldCate
 /** 常驻名额上限（触发位还要留给"这轮真提到了"的卡） */
 export const RESIDENT_QUOTA = 12;
 
-/** 一次继承的条数软上限：跟 NARRATIVE_CAPS.worldCards 一致，超了要报出来，不静默吞 */
+/** 普通素材单次继承的软上限，逐章记忆另用存档上限，超了要报出来，不静默吞 */
 export const MAX_IMPORT = 400;
 
 /** 表格里不算"实体"的表类：属性表、时间线是给填表引擎用的，转成卡只会稀释语义 */
@@ -362,7 +363,7 @@ export interface ImportStats {
  */
 export function cardsFromMaterials(
   bundle: MaterialBundle | null | undefined,
-  opts: { round?: number } = {},
+  opts: { round?: number; chapterMemory?:boolean } = {},
 ): { cards: SagaWorldCard[]; stats: ImportStats } {
   const round = opts.round ?? 0;
   const stats: ImportStats = {
@@ -406,7 +407,7 @@ export function cardsFromMaterials(
     }
   }
 
-  const kept = cards.slice(0, MAX_IMPORT);
+  const kept = cards.slice(0, opts.chapterMemory?MEMORY_LIMITS.worldCards:MAX_IMPORT);
   stats.truncated = cards.length - kept.length;
   stats.total = kept.length;
   return { cards: kept, stats };

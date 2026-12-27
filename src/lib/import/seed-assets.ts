@@ -144,7 +144,7 @@ export async function seedAssets(
        *  · 世界专名的碎片——『青云门的长老说』会被切成「云门」+「长老」，
        *    「云门」是「青云门」的子串，它不是一个人。
        */
-      if (isGenericName(cand.name) || isWorldFragmentName(cand.name, preAnchors)) {
+      if (isGenericName(cand.name) || (!cand.bio && isWorldFragmentName(cand.name, preAnchors))) {
         result.charactersSkipped += 1;
         continue;
       }
@@ -153,7 +153,7 @@ export async function seedAssets(
         result.charactersSkipped += 1;
         continue;
       }
-      if (existingCharNames.has(charNameKey(cand.name))) {
+      if ([cand.name,...cand.aliases??[]].some(n=>existingCharNames.has(charNameKey(n)))) {
         result.charactersSkipped += 1;
         continue;
       }
@@ -161,13 +161,13 @@ export async function seedAssets(
         data: {
           projectId,
           name: cand.name,
-          aliases: [],
+          aliases: cand.aliases??[],
           // 规则提炼判断不了主角/反派——频次最高的那个最有可能是主角，
           // 但也只是「可能」。一律先落 supporting，由作者改。
           role: "supporting",
-          background: buildCharacterBackground(cand, importSourceKey),
+          background: cand.bio || buildCharacterBackground(cand, importSourceKey),
           tags: buildCharacterTags(cand),
-          currentStatus: "alive",
+          currentStatus: cand.bio?.startsWith("【已故")?"dead":"alive",
           reviewStatus: "pending",
         },
         select: { id: true },
@@ -199,7 +199,7 @@ export async function seedAssets(
           projectId,
           title: cand.name,
           category,
-          keys: [cand.name],
+          keys: cand.keys?.length?cand.keys:[cand.name],
           content: cand.content,
           insertionOrder: 50,
           // 深度 3 = 关键词触发。导入提炼的条目还没确认，
@@ -224,7 +224,7 @@ export async function seedAssets(
     //
     // 只补：门派 / 功法 / 兵器 / 境界 / 出身（每条都带原句）。
     // 不补：年龄、性别、外貌、性格、口吻（规则法分不清那句话写的是他还是旁人）。
-    if (input.chapters?.length && result.characterIds.length > 0) {
+    if (assets.source!=="chapter-memory" && input.chapters?.length && result.characterIds.length > 0) {
       const anchors = buildWorldAnchors(loreRows);
       const sheets: Record<string, SheetLike> = {};
       for (const c of result.characterIds) sheets[c.name] = { name: c.name };
@@ -349,6 +349,8 @@ function buildCharacterTags(cand: CharacterCandidate): string[] {
 /** entity-detector 类型 → 世界书分类；未知类型安全回落到 custom */
 function safeCategory(cand: LoreCandidate): string {
   try {
+    if(cand.keys&&cand.name.includes(" → "))return "character_relationship";
+    if(cand.type==="story")return "history";
     return resolveEntityCategory(cand.type, cand.name);
   } catch {
     return "custom";

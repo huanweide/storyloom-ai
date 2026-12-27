@@ -109,13 +109,13 @@ export async function POST(req: NextRequest) {
         // 成功完成——读最终状态
         const final = await prisma.dissectionTask.findUnique({
           where: { id: taskId },
-          select: { totalChapters: true },
+          select: { totalChapters: true,status:true,error:true },
         });
 
-        send("done", {
+        send(final?.status==="failed"?"error":"done", {
           taskId,
           totalChapters: final?.totalChapters || 0,
-          message: "拆解完成",
+          message: final?.error||"拆解完成",
         });
       } catch (err: any) {
         send("error", {

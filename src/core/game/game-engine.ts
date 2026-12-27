@@ -6038,8 +6038,8 @@ export async function* processGameStart(
     : "";
 
   const finalUserPrompt = `${personaAnchor}${
-    input.concept
-      ? `${userPrompt}${sagaRecap}${sagaWorldSeed}\n\n【构思参考】玩家已采用以下开场构思，请据此展开本章开场叙事，自然融入而非照抄原文：${input.concept}`
+    (input.concept || chapterOutline?.startsWith("【原作交接】"))
+      ? `${userPrompt}${sagaRecap}${sagaWorldSeed}\n\n【构思参考】玩家已采用以下开场构思，请据此展开本章开场叙事，自然融入而非照抄原文：${chapterOutline?.startsWith("【原作交接】") ? chapterOutline+"\n玩家补充（优先）："+(input.concept||"无") : input.concept}`
       : `${userPrompt}${sagaRecap}${sagaWorldSeed}`
   }`;
 
