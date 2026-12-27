@@ -1,0 +1,154 @@
+import { destinationOf, checkSearch, chooseParty, readTrip, type IntelTrip } from "./dungeon-trail";
+export type Intel = {
+  id: string;
+  claim: string;
+  about: string;
+  source: string;
+  destination: string;
+  verdict: "unverified" | "confirmed" | "false" | "trap";
+  used?: string;
+  trip?: IntelTrip;
+  value: number;
+  due?: number;
+  income?: number;
+  shared?: string[];
+};
+const clean = (s: unknown, n = 36) => (typeof s === "string" ? s.trim().slice(0, n) : "");
+const identity = (s: string) => s.replace(/[\s，。！？、,.!?]/g, "");
+export function readIntel(raw: unknown): Intel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(-120)
+    .filter((x) => x && clean(x.claim) && clean(x.id, 90))
+    .map((x) => ({
+      id: clean(x.id, 90),
+      claim: clean(x.claim, 220),
+      about: clean(x.about),
+      source: clean(x.source),
+      destination: clean(x.destination),
+      verdict: ["confirmed", "false", "trap"].includes(x.verdict) ? x.verdict : "unverified",
+      used: clean(x.used),
+      value: Math.max(1, Math.min(300, Number(x.value) || 10)),
+      trip: readTrip(x.trip),
+      income: Math.max(0, Math.min(100, Number(x.income) || 0)),
+      due: Number(x.due) || 0,
+      shared: Array.isArray(x.shared) ? x.shared.filter((n: unknown) => typeof n === "string").slice(-40) : [],
+    }));
+}
+export function noteIntel(
+  book: Intel[],
+  data: { claim: string; source: string; about?: string; destination?: string; value?: number },
+) {
+  const claim = clean(data.claim, 220);
+  if (identity(claim).length < 4 || book.some((x) => identity(x.claim) === identity(claim))) return book;
+  const about = clean(data.about);
+  const destination = destinationOf({ claim, about, destination: clean(data.destination) }, []);
+  const item: Intel = {
+    id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2),
+    claim,
+    source: clean(data.source),
+    about,
+    destination,
+    verdict: "unverified",
+    value: Math.min(300, Math.max(5, Math.floor(data.value || 30))),
+  };
+  const result = [...book, item];
+  if (result.length > 120)
+    result.splice(
+      Math.max(
+        0,
+        result.findIndex((x) => x.used && !x.income),
+      ),
+      1,
+    );
+  return result;
+}
+export function disclose(book: Intel[], line: string, who: string) {
+  const text = identity(line);
+  return book.map((x) => {
+    if (!who || x.source === who || x.used || x.shared?.includes(who) || !text.includes(identity(x.claim)))
+      return x;
+    return { ...x, value: Math.max(1, Math.floor(x.value * 0.75)), shared: [...(x.shared || []), who].slice(-40) };
+  });
+}
+export function harvest(book: Intel[], text: string, source: string, known: string[], people: string[]) {
+  for (const claim of text
+    .split(/[。！？\n]/)
+    .map((s) => s.trim())
+    .filter(
+      (s) =>
+        s.length >= 8 &&
+        /听说|传闻|听闻|秘密|藏在|暗中|据说|密信|私会|有人说|线索|行踪|把柄|丑闻|密道|据传|目睹|亲眼|埋在|密谋|暗号/.test(
+          s,
+        ),
+    )
+    .slice(0, 3)) {
+    const about = people.find((n) => n !== source && claim.includes(n)) || "";
+    book = noteIntel(book, {
+      claim,
+      source,
+      about,
+      destination: destinationOf({ claim, about }, known),
+      value: about ? 45 : 25,
+    });
+  }
+  return book;
+}
+export function intelAction(
+  raw: Intel[],
+  id: string,
+  op: string,
+  ctx: {
+    session: string;
+    party: string[];
+    available: string[];
+    current: string;
+    round: number;
+    verdict?: Intel["verdict"];
+    day?: number;
+    result?: string;
+  },
+) {
+  const book = readIntel(raw),
+    item = book.find((x) => x.id === id);
+  if (!item) throw Error("消息不存在");
+  let destination = "",
+    money = 0;
+  const day = ctx.day || 1;
+  if (op === "collect") {
+    if (!item.income || day < Number(item.due)) throw Error("还未到收款日");
+    money = item.income;
+    item.due = day + 3;
+  } else if (op === "depart" || op === "search") {
+    if (item.verdict !== "unverified" || !item.destination) throw Error("缺少确切地点或已经查过");
+    if (op === "depart") {
+      const party = chooseParty(ctx.party, ctx.available);
+      if (!party) throw Error("同行人不能出发");
+      destination = item.destination;
+      item.trip = { party, session: ctx.session, origin: ctx.current, destination };
+    } else {
+      const why = checkSearch(item.trip, ctx.session, ctx.current, ctx.available);
+      if (why || item.trip?.destination !== item.destination) throw Error(why || "请先赶到现场");
+      if (!ctx.verdict || ctx.verdict === "unverified") throw Error("查证尚无结果");
+      item.verdict = ctx.verdict;
+    }
+  } else {
+    if (item.used || ["false", "trap"].includes(item.verdict)) throw Error("这条消息已经失去交易价值");
+    const price = item.verdict === "confirmed" ? item.value * 3 : item.value;
+    if (op === "sell") {
+      if (item.source === "自述" && item.verdict !== "confirmed") throw Error("自述需要先查证或交涉");
+      money = price;
+      item.used = "已售";
+    } else if (op === "exchange") item.used = "已交换";
+    else if (op === "leverage") {
+      item.used = ctx.result || "遭拒";
+      if (ctx.result === "封口") money = price * 2;
+      if (ctx.result === "供养") {
+        money = Math.ceil(price / 2);
+        item.income = Math.min(100, money);
+        item.due = day + 3;
+      }
+    } else throw Error("无此操作");
+  }
+  return { book, destination, money, item };
+}

@@ -9,7 +9,7 @@ interface AIChatHeaderProps {
 }
 
 /**
- * 墨灵 — Agent 头部（活现化重设计 v0.46.59）
+ * 织梦人 — Agent 头部（活现化重设计 v0.46.59）
  * 渐变发光头像 + 就绪标语 + 能力说明 + 项目统计条 + 模式徽标。
  */
 const CAPABILITIES: { icon: string; label: string; desc: string }[] = [
@@ -31,7 +31,7 @@ export function AIChatHeader({ loading, readonlyMode }: AIChatHeaderProps) {
         <div className="flex items-center gap-2.5">
           <div className="relative shrink-0">
             <div
-              className="btn-creative w-9 h-9 rounded-xl flex items-center justify-center"
+              className="weave-face w-11 h-11 rounded-full flex items-center justify-center"
             >
               <Icon name="bot" size={18} className="text-white" />
             </div>
@@ -47,12 +47,12 @@ export function AIChatHeader({ loading, readonlyMode }: AIChatHeaderProps) {
               <span
                 className="text-sm font-bold text-gradient"
               >
-                墨灵
+                织梦人
               </span>
-              <span className="text-[11px] font-semibold text-[var(--nv-text-primary)]">AI 写作助手就绪</span>
+              <span className="text-[11px] font-semibold text-[var(--nv-text-primary)]">{loading ? "正在梳理…" : "天机织机之灵"}</span>
             </div>
             <p className="text-[10px] leading-snug text-[var(--nv-text-tertiary)] mt-0.5">
-              我能直接查角色卡、世界书、大纲来回答你——不猜正文，只看数据
+              我替你理清线索，落笔由你。
             </p>
           </div>
 
@@ -74,14 +74,14 @@ export function AIChatHeader({ loading, readonlyMode }: AIChatHeaderProps) {
           onClick={() => setShowHelp((v) => !v)}
           className="mt-2 inline-flex items-center gap-0.5 text-[10px] text-[var(--nv-creative)] hover:text-[var(--nv-creative)]/70 transition-colors"
         >
-          <Icon name="sparkles" size={10} /> {showHelp ? "收起能力说明" : "墨灵能做什么？"}
+          <Icon name="sparkles" size={10} /> {showHelp ? "收起能力说明" : "工具与权限"}
         </button>
       </div>
 
       {showHelp && (
         <div className="px-3 pb-3 space-y-1">
           <p className="text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">
-            墨灵是会使用项目工具的写作 Agent——直接说需求即可，例如：「把huanweide的性格改成更外放」「列出本章与角色卡不一致的地方」。
+            可查人物、世界书、大纲与伏笔。试试「找出本章与角色卡冲突的地方」。
           </p>
           <div className="grid grid-cols-2 gap-1">
             {CAPABILITIES.map((c) => (
@@ -95,8 +95,8 @@ export function AIChatHeader({ loading, readonlyMode }: AIChatHeaderProps) {
           </div>
           <p className="text-[9px] leading-relaxed text-[var(--nv-text-muted)]">
             {readonlyMode
-              ? "当前为只读模式（设置 → Agent 模式）：墨灵只查不改，速度更快。开启「可操作」后可执行填写/修改/生成类动作。"
-              : "当前为可操作模式：墨灵可查询并修改角色/词条等数据（设置 → Agent 模式可改为只读提速）。"}
+              ? "只读 · 14 项查询和分析工具。当前不会修改项目。"
+              : "可操作 · 14 项查询分析，另有 13 项写入及生成工具。普通请求可直接修改项目。可在设置切回只读。"}
           </p>
         </div>
       )}

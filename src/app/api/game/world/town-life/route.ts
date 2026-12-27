@@ -51,6 +51,7 @@ import {
   type TownLifeState,
 } from "@/core/game/town-life";
 
+import {isShut,visitTime,visitState} from "@/core/game/town-visit";
 export const dynamic = "force-dynamic";
 
 type Rec = Record<string, any>;
@@ -147,14 +148,19 @@ export async function POST(req: Request) {
       const state0 = settled.state;
 
       const finish = (next: TownLifeState, message: string, moneyDelta = 0, reason = "") => {
-        const patch: Rec = { townLife: next };
+        const patch: Rec = { townLife: next, ...(["work","trouble","close_plot"].includes(op)?visitTime(ext,op==="work"?3:1):{}) };
+        if(ext.townVisit&&["move_shop","move_arena","enter_shop","enter_arena"].includes(op)){
+          const arena=op.endsWith("arena");
+          const venue=arena?"arena":shopId==="erotic"?"erotic-shop":shopId==="black"||shopId==="slave"?"blackmarket":shopId==="tea"?"market":"merchant-street";
+          patch.townVisit=visitState({...ext.townVisit,venue,room:arena||shopId==="erotic"?zone:shopId,zone:arena||shopId==="erotic"?"":zone,revision:ext.townVisit.revision+1});
+        }
         let wallet = econ.wallet as Rec;
         if (moneyDelta !== 0) {
           const nextEcon = { ...econ, wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta: moneyDelta, reason: reason || message.slice(0, 40) }]).next };
           patch.economy = nextEcon;
           wallet = nextEcon.wallet as Rec;
         }
-        return { patch, result: { ...buildView(next, useRound, clock, wi, wallet, me), message } };
+        return { patch, result: { ...buildView(next, useRound, patch.clock||clock, wi, wallet, me), message } };
       };
       const fail = (error: string) => ({ result: { ok: false as const, error } });
 
@@ -163,6 +169,7 @@ export async function POST(req: Request) {
       const building = String(body.building || "").trim();
       const jobId = String(body.job || "").trim();
 
+      if (["work","enter_shop","enter_arena","move_shop","move_arena","close_plot"].includes(op)&&isShut(String(body.building||shopId||(op.includes("arena")?"arena":"")),clock.period))return fail("此处已经打烊，请换个时段再来");
       if (op === "enter_shop") {
         const r = enterShop(state0, shopId, { round: useRound, now, clock });
         if (!r.ok) return fail(r.error || "进不去");

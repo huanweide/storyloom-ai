@@ -1,0 +1,23 @@
+.desk{width:min(1200px,96vw);max-height:92dvh;overflow:auto;position:fixed;inset:0;margin:auto;padding:24px;border-radius:20px;background:var(--nv-surface-1,#fffefa);color:var(--nv-text-primary,#232924);border:1px solid var(--nv-border-2,#ddd);font-size:14px;line-height:1.6;box-shadow:0 24px 90px #0003}
+.desk::backdrop{background:rgb(10 20 28 / 48%);backdrop-filter:blur(5px)}
+.desk header,.desk nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.desk header strong{font-size:20px}.desk header span,.desk nav span{flex:1;overflow-wrap:anywhere}
+.desk nav{margin:12px 0}.desk p{margin:7px 0;color:var(--nv-text-secondary)}.desk p[role=alert]{color:#c65b30}
+.desk :is(button,select,textarea,input:not([type=checkbox])){padding:8px 12px;border:1px solid var(--nv-border-2,#dedad4);border-radius:9px;background:var(--nv-surface-1);color:inherit;font:inherit;min-width:0}
+.desk :is(button,summary,a){cursor:pointer}.desk button:hover{border-color:var(--nv-accent,#258465)}.desk button:disabled{opacity:.46;cursor:default}
+.grid{display:grid;grid-template-columns:minmax(170px,21%) minmax(0,1fr) minmax(214px,23%);gap:16px}
+.grid :is(aside,article){min-width:0;display:flex;flex-direction:column;gap:10px;background:var(--nv-surface-2,#f5f5ee);padding:16px;border-radius:15px;overflow-wrap:anywhere}
+.list{max-height:54dvh;overflow:auto}
+.list button{display:block;width:100%;text-align:left;margin-bottom:5px}
+.desk .primary,.list button[aria-current=true]{background:#155849;color:white}
+.desk small{display:block;font-size:12px;opacity:.82}
+.desk a{color:var(--nv-accent,#196456);text-decoration:underline}
+.grid textarea{width:100%;resize:vertical;line-height:1.85}
+.grid article textarea{flex:1;min-height:38dvh;font-size:16px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.list{max-height:130px}.desk{padding:14px}.grid article textarea{min-height:220px}}
+
+.desk.desk{--nv-surface-1:#fff;--nv-surface-2:#edf2f4;--nv-text-primary:#192831;--nv-text-secondary:#435462;--nv-border-2:#a0b1bc;--nv-void:#fff;--nv-accent:#11574f;background:#fafbfc!important;color:#192831!important;color-scheme:light;backdrop-filter:none!important}
+.desk.desk::backdrop{background:#101925b8;backdrop-filter:none}
+.desk.desk :is(input,textarea,select){background:#fff!important;color:#192831!important}
+.desk.desk :is(input,textarea)::placeholder{color:#546772;opacity:1}
+.desk.desk header{background:#fafbfc!important;color:#192831!important}

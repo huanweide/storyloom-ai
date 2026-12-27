@@ -20,7 +20,7 @@
  *      一屏装得下，这才是"不堆积"的正解（前三版都是靠间距掩盖堆积）；
  *   ② **细行**：`标签左 · 数值右 · 虚线分隔`，鬼谷的属性页就是这个节奏；
  *   ③ **格子行囊**：物品不是一个卡片一行字，是**方格**，边框颜色＝品类；
- *   ④ **品质色**：本事按加成数字分五档（微/下/中/上/绝），本色是朱、赭、紫、蓝、绿；
+ *   ④ 本事由剧情与经历增量更新，面板只读。
  *   ⑤ **好感点**：人际一栏每个人后面五个点，一档一点；
  *   ⑥ **装裱角标**：一页一块，四角留两个朱色角标——像装裱，不像卡片。
  *
@@ -28,6 +28,10 @@
  * 判据（谁在上一代、谁算家族）全在 `@/core/game/kin-tree`，这里只管画。
  */
 
+import { ShowPossession } from "./WorldCommissions";
+import { careerOf, CharacterLife } from "./CharacterLife";
+import { packVerb } from "@/core/game/pack-operation";
+import { normalizeGender } from "@/core/game/character-gender";
 import { useEffect, useMemo, useState } from "react";
 import {
   GEN_LABEL,
@@ -63,9 +67,31 @@ export interface SheetItemLike {
   effect?: string;
   hidden?: boolean;
   quantity?: number;
+  equipped?: boolean;
 }
 
-export interface SheetLike {
+import { PracticePanel } from "./PracticePanel";
+import type { PracticeCard } from "@/core/game/practice";
+export interface TownSheetFields extends PracticeCard {
+  avatarPrompt?:string;
+  origin?: string;
+  portrait?: string;
+  profile?: string;
+  voice?: string;
+  cares?: string;
+  innMemory?: string[];
+  innRelationship?: string;
+  cityMemory?: string[];
+  cityPersonal?: string[];
+  cityRelations?: string[];
+  cityChapter?: string;
+}
+
+function cityNotes(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((s): s is string => typeof s === "string" && !!s.trim()) : [];
+}
+
+export interface SheetLike extends TownSheetFields {
   /** v3.92.0（P1）：长期传记——每 3 章 / 每个故事季度把经历压成一段，核心人物最多滚动保留 20 段 */
   biography?: Array<{
     id?: string;
@@ -118,7 +144,7 @@ export interface SheetLike {
   name: string;
   role?: string;
   title?: string;
-  age?: string;
+  age?: string | number;
   gender?: string;
   faction?: string;
   realm?: string;
@@ -173,27 +199,6 @@ const CAT_LABEL: Record<string, string> = {
   other: "杂物",
 };
 const CAT_ORDER = ["equipment", "quest", "consumable", "currency", "other"];
-
-/**
- * 本事的品阶：按加成数字分五档。
- *
- * 为什么不写死品阶——档案里只有「断岳九式（近战 +25）」这一行字，
- * 没有"绝品/上品"字段。凭空标品阶是编数据；按数字分档是读数据。
- * 图例里明写「按加成分档」，玩家看得见依据。
- */
-const GRADES = [
-  { min: 25, label: "绝", color: "#9B3A2C" },
-  { min: 20, label: "上", color: "#B5713C" },
-  { min: 15, label: "中", color: "#6B4E7D" },
-  { min: 10, label: "下", color: "#3F6E8C" },
-  { min: -999, label: "微", color: "#4F7A5B" },
-];
-function gradeOf(ability: string) {
-  const m = ability.match(/[+＋]\s*(\d+)/);
-  const n = m ? Number(m[1]) : 0;
-  const g = GRADES.find((x) => n >= x.min)!;
-  return { ...g, bonus: m ? `+${m[1]}` : "" };
-}
 
 /** 一页一块：四角朱角标 */
 function Frame({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
@@ -288,10 +293,14 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 }
 
 export function CharacterSheetView({
-  sheet, grouped, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
+  allLive = false,
+  sheet, grouped, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
 }: {
   sheet: SheetLike | null;
+  allLive?: boolean;
   grouped: Record<string, SheetItemLike[]>;
+  sessionId?: string | null;
+  contextSessionId?: string | null;
   onUseItem?: (name: string) => void;
   onPickPerson?: (name: string) => void;
   onToggleLive?: (next: boolean) => void;
@@ -306,7 +315,6 @@ export function CharacterSheetView({
   useEffect(() => {
     if (focusTab) setTab(focusTab);
   }, [focusTab, focusNonce]);
-  const [openChapter, setOpenChapter] = useState<number | null>(null);
   const [pickItem, setPickItem] = useState<string | null>(null);
   const [bagCat, setBagCat] = useState<UnifiedCategory>("all");
   const [lightbox, setLightbox] = useState<LightboxPayload | null>(null);
@@ -341,12 +349,12 @@ export function CharacterSheetView({
         category: it.category || "other",
         source: it.effect || "",
         acquiredRound: 0,
-        owner: it.owner || sheet.name,
+        owner: sheet.name,
         damaged: Boolean(it.broken),
         hidden: Boolean(it.hidden),
         description: it.effect || "",
         price: Number((it as any).price) || 0,
-        equipped: Boolean((it as any).equipped),
+        equipped: Boolean(it.equipped),
       })),
       owner: sheet.name,
       attire: (sheet as any).attire,
@@ -356,17 +364,13 @@ export function CharacterSheetView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheet.name, (sheet as any).attire, sagaId, drawTick, allItems.length]);
   const unifiedItems = bagCat === "all" ? unifiedItemsAll : unifiedItemsAll.filter((x) => x.category === bagCat);
-  const abilities = sheet.abilities || [];
   const fam = familyLine(groups.kin);
   const kinByGen = GEN_ORDER.map((gen) => ({
     gen,
     people: groups.kin.filter((r) => (genOf(r.relation, r.name) || "same") === gen),
   }));
 
-  const hp = sheet.status?.hp;
-  const spirit = sheet.status?.spirit;
-  const hasLine =
-    !!sheet.pursuit || (sheet.deeds && sheet.deeds.length > 0) || (sheet.chapters && sheet.chapters.length > 0);
+  const career = tab === "life" ? careerOf(sheet) : null;
 
   const selectedUnified = unifiedItems.find((i) => i.name === pickItem) || unifiedItems[0] || null;
   const drawItemImage = async (itemName: string, category: string, note: string) => {
@@ -388,13 +392,23 @@ export function CharacterSheetView({
     }
   };
 
+  const town = sheet.origin === "town-night" || sheet.origin === "town-resident";
+  const bio = town ? sheet.background || sheet.profile : undefined;
+  const speech = sheet.speech || (town ? sheet.voice : undefined);
+  const personality = bio && sheet.personality === bio ? undefined : sheet.personality;
+  const cityChapter = typeof sheet.cityChapter === "string" ? sheet.cityChapter.trim() : "";
+  const cityRelations = cityNotes(sheet.cityRelations);
+  const shared = cityNotes(sheet.cityMemory).reverse();
+  const personal = cityNotes(sheet.cityPersonal).reverse();
+  const inn = town ? cityNotes(sheet.innMemory).reverse().filter((m) => !shared.includes(m)) : [];
+  const memories = [...shared, ...inn, ...personal];
   const TABS: Array<{ k: TabKey; label: string; n?: number }> = [
-    { k: "attr", label: "属性" },
-    { k: "skill", label: "本事", n: abilities.length },
+    { k: "attr", label: "概览" },
+    { k: "skill", label: "本事" },
     { k: "bag", label: "物品栏", n: unifiedItemsAll.length },
     { k: "social", label: "人际", n: relCount },
     { k: "life", label: "生涯" },
-    { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length },
+    { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length + memories.length },
   ];
 
   return (
@@ -421,6 +435,15 @@ export function CharacterSheetView({
         const archiveList = sheet.townArchive || [];
         return (
         <>
+          {[{ title: "与你的共同经历", notes: shared }, { title: "酒馆见闻", notes: inn }, { title: "个人经历", notes: personal }].map(({ title, notes }) => notes.length > 0 && (
+            <Frame key={title} title={title} sub="最近的在前">
+              <ol className="space-y-2 text-sm leading-relaxed">
+                {notes.map((m, i) => (
+                  <li key={i} className="break-words border-l-2 border-[var(--zm-zhu,#9B3A2C)]/50 pl-2">{m}</li>
+                ))}
+              </ol>
+            </Frame>
+          ))}
           {sheet.memoryPolicy?.summary && (
             <Frame title="记忆规则" sub={isRegular ? "路人轻量" : "核心人物"}>
               <p className="font-[var(--zm-kai,serif)] text-[12.5px] leading-relaxed text-[var(--zm-gray,#6f675b)]">
@@ -524,17 +547,14 @@ export function CharacterSheetView({
       {/* ═══ 属性 ═══ */}
       {tab === "attr" && (
         <>
+          <PracticePanel key={sheet.name} sheet={sheet} compact sessionId={contextSessionId||sessionId} sagaId={sagaId}/>
           <Frame title="名牒">
             {sheet.gender || sheet.faction || sheet.realm || sheet.role || sheet.title || sheet.age ? (
               <>
-                <Row k="性别" v={sheet.gender || "待确认"} />
+                <Row k="性别" v={(town && normalizeGender(sheet.gender)) || sheet.gender || "待确认"} />
                 <Row k="势力" v={sheet.faction} />
-                <Row
-                  k="境界"
-                  v={sheet.realm ? <span className="text-[15px] text-[var(--zm-zhu,#9B3A2C)]">{sheet.realm}</span> : undefined}
-                />
                 <Row k="身份" v={[sheet.role, sheet.title].filter(Boolean).join(" · ")} />
-                <Row k="年岁" v={sheet.age} />
+                <Row k="年岁" v={town && /^\d+$/.test(String(sheet.age)) ? `${sheet.age} 岁` : sheet.age} />
                 {sheet.dead && <Row k="名号" v="已殁" />}
               </>
             ) : (
@@ -544,6 +564,26 @@ export function CharacterSheetView({
             )}
           </Frame>
 
+          {((town && (bio || sheet.cares || sheet.innRelationship)) || cityChapter || cityRelations.length > 0 || memories.length > 0) && (
+            <Frame title="人物小传">
+              {bio && <p className="mb-2 break-words text-sm leading-relaxed text-[var(--zm-ink,#1F1B15)]">{bio}</p>}
+              {town && <Row k="牵挂" v={sheet.cares} />}
+              {town && <Row k="与你" v={sheet.innRelationship} />}
+              {cityChapter && <p className="mt-2 break-words text-sm leading-relaxed"><b>生活近况　</b>{cityChapter}</p>}
+              {cityRelations.length > 0 && <div className="mt-2 break-words text-sm leading-relaxed">
+                <b>城中往来</b>
+                {cityRelations.map((note, i) => <p key={i}>{note}</p>)}
+              </div>}
+              {memories.length > 0 && (
+                <div className="mt-2 border-t border-[var(--nv-border-2)] pt-2">
+                  <button type="button" onClick={() => setTab("exp")} className="text-sm font-semibold text-[var(--zm-zhu,#9B3A2C)] hover:underline">
+                    最近见闻 · 查看全部（{memories.length}）
+                  </button>
+                  <p className="mt-1 break-words text-sm leading-relaxed">{memories[0]}</p>
+                </div>
+              )}
+            </Frame>
+          )}
           <Frame title="名望与风月" sub="长期记录 · 跨章保留">
             {(() => {
               const fame = sheet.repute?.fame ?? 0;
@@ -590,37 +630,24 @@ export function CharacterSheetView({
             })()}
           </Frame>
 
-          <Frame title="此刻" sub="五层分开看">
-            <div className="zm-cs-row">
-              <span className="zm-cs-k">体力</span>
-              <span className="zm-cs-bar">
-                <i style={{ width: `${Math.max(0, Math.min(100, hp ?? 0))}%`, background: "var(--zm-zhu,#9B3A2C)" }} />
-              </span>
-              <span className="zm-cs-num">{typeof hp === "number" ? hp : "—"}</span>
-            </div>
-            <div className="zm-cs-row">
-              <span className="zm-cs-k">精神</span>
-              <span className="zm-cs-bar">
-                <i style={{ width: `${Math.max(0, Math.min(100, spirit ?? 0))}%`, background: "var(--zm-green,#223B34)" }} />
-              </span>
-              <span className="zm-cs-num">{typeof spirit === "number" ? spirit : "—"}</span>
-            </div>
+          <Frame title="此刻">
+            {sheet.lastAct?.line&&<Row k="最近行动" v={sheet.lastAct.line}/>}
             <Row k="伤势" v={sheet.status?.injury} />
             <Row k="情绪" v={sheet.status?.mood} />
             <Row k="所在" v={sheet.status?.location} />
           </Frame>
 
-          {(sheet.appearance || sheet.personality || sheet.speech) && (
+          {(sheet.appearance || personality || speech) && (
             <Frame title="此人">
               <Row k="外貌" v={sheet.appearance} />
-              <Row k="性格" v={sheet.personality} />
-              <Row k="说话" v={sheet.speech} />
+              <Row k="性格" v={personality} />
+              <Row k="说话" v={speech} />
             </Frame>
           )}
 
-          {(sheet.background || sheet.notes || sheet.revealed?.insight) && (
+          {((!town && sheet.background) || sheet.notes || sheet.revealed?.insight) && (
             <Frame title="来历">
-              {sheet.background && <p className="mb-1.5 font-[var(--zm-kai,serif)] text-[13px] leading-[1.95] text-[var(--zm-ink,#1F1B15)]">{sheet.background}</p>}
+              {!town && sheet.background && <p className="mb-1.5 font-[var(--zm-kai,serif)] text-[13px] leading-[1.95] text-[var(--zm-ink,#1F1B15)]">{sheet.background}</p>}
               {sheet.revealed?.insight && (
                 <p className="mb-1 border-l-2 border-[var(--zm-zhu,#9B3A2C)]/40 pl-2 font-[var(--zm-kai,serif)] text-[12px] leading-relaxed text-[var(--zm-gray,#8a8578)]">
                   你看出来的：{sheet.revealed.insight}
@@ -637,56 +664,8 @@ export function CharacterSheetView({
       )}
 
       {/* ═══ 本事 ═══ */}
-      {tab === "skill" && (
-        <>
-          {Array.isArray(sheet.weapons) && sheet.weapons.length > 0 && (
-            <Frame title="随身兵刃与法宝" sub={`${sheet.weapons.length} 件`}>
-              <div className="flex flex-wrap gap-1.5">
-                {sheet.weapons.map((w) => (
-                  <span key={w} className="border border-[rgba(155,58,44,0.38)] bg-[#f7efe0] px-2.5 py-1 font-[var(--zm-kai,serif)] text-[13px] text-[var(--zm-ink,#1F1B15)]">
-                    {w}
-                  </span>
-                ))}
-              </div>
-            </Frame>
-          )}
-          <Frame title="本事" sub={abilities.length ? `${abilities.length} 项 · 按加成分档 · 检定时真加成` : "还没有"}>
-          {abilities.length === 0 ? (
-            <p className="py-6 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
-              尚无能力记录。点击左侧「补全设定」。
-            </p>
-          ) : (
-            <div className="grid gap-1.5 sm:grid-cols-2">
-              {abilities.map((a) => {
-                const g = gradeOf(a);
-                const label = a.replace(/[（(][^）)]*[）)]/g, "").trim();
-                const note = (a.match(/[（(]([^）)]*)[）)]/) || [])[1] || "";
-                return (
-                  <div
-                    key={a}
-                    className="flex items-stretch gap-2 border border-[rgba(120,98,66,0.28)] bg-white/30"
-                    style={{ borderLeft: `3px solid ${g.color}` }}
-                  >
-                    <div className="min-w-0 flex-1 py-1.5 pl-2">
-                      <p className="truncate font-[var(--zm-kai,serif)] text-[13px] text-[var(--zm-ink,#1F1B15)]">{label}</p>
-                      {note && (
-                        <p className="mt-0.5 truncate font-[var(--zm-kai,serif)] text-[11px] text-[var(--zm-gray,#8a8578)]">{note}</p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 flex-col items-center justify-center px-2" style={{ color: g.color }}>
-                      <span className="font-[var(--zm-kai,serif)] text-[14px] leading-none">{g.label}</span>
-                      <span className="mt-0.5 font-[var(--zm-mono,monospace)] text-[10.5px] leading-none opacity-80">{g.bonus}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Frame>
-        </>
-      )}
+      {tab === "skill" && <PracticePanel key={sheet.name} sheet={sheet} sessionId={contextSessionId||sessionId} sagaId={sagaId}/>}
 
-      {/* ═══ 统一物品栏（衣物/器具/货品/消耗/货币）═══ */}
       {tab === "bag" && (
         <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>
           <div className="mb-2.5 flex flex-wrap gap-1.5" role="tablist" aria-label="物品分类筛选">
@@ -757,17 +736,19 @@ export function CharacterSheetView({
                           {drawBusyName === selectedUnified.name ? "绘图中…" : "绘制外观"}
                         </button>
                       )}
-                      {onUseItem && selectedUnified.category !== "currency" && (
+                      {onUseItem && (
                         <button
                           type="button"
                           onClick={() => onUseItem(selectedUnified.name)}
                           className="rounded border border-[#9b3a2c]/60 bg-[#9b3a2c] px-2.5 py-0.5 text-[11px] text-white hover:opacity-90"
                         >
-                          {selectedUnified.category === "clothing" ? "穿戴 / 调整" : "使用"}
+                          {packVerb(allItems.find(i => i.name === selectedUnified.name) || {})}
                         </button>
                       )}
                     </div>
                   </div>
+                  {onUseItem && sessionId && <ShowPossession key={sessionId + selectedUnified.name}
+                    sessionId={sessionId} item={selectedUnified.name} />}
                   {selectedUnified.tags.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {selectedUnified.tags.map((t) => (
@@ -843,36 +824,11 @@ export function CharacterSheetView({
       )}
 
       {/* ═══ 生涯 ═══ */}
-      {tab === "life" && (
+      {tab === "life" && career && (
         <>
-          {!sheet.isPlayer && (
-            <Frame title="自主行动" sub="关着＝一次模型都不调">
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="mt-[3px] shrink-0"
-                  checked={!!sheet.live}
-                  disabled={liveSaving}
-                  onChange={(e) => onToggleLive?.(e.target.checked)}
-                />
-                <span className="min-w-0 flex-1 font-[var(--zm-kai,serif)] text-[13px] leading-relaxed text-[var(--zm-ink,#1F1B15)]">
-                  你不在场时，他也会自行活动
-                  <span className="mt-0.5 block text-[11.5px] text-[var(--zm-gray,#8a8578)]">
-                    想不出会留下什么后果，他就什么也不做——不会为了生成而生成。
-                  </span>
-                </span>
-              </label>
-              {sheet.lastAct?.line && (
-                <p className="mt-1.5 border-t border-dashed border-[rgba(120,98,66,0.2)] pt-1.5 font-[var(--zm-kai,serif)] text-[11.5px] leading-relaxed text-[var(--zm-gray,#8a8578)]">
-                  最近（第 {sheet.lastAct.round} 轮）：{sheet.lastAct.line}
-                </p>
-              )}
-            </Frame>
-          )}
-
-          {hasLine && (
-            <Frame title="手上那件事" sub="你不在场时也在走">
-              {sheet.pursuit && (
+          <CharacterLife name={sheet.name} career={career} busyWith={sheet.pursuit?.what} />
+          {sheet.pursuit && (
+            <Frame title="手上那件事" sub="进行中">
                 <div className="mb-2">
                   <div className="flex items-baseline gap-2">
                     <span className="min-w-0 flex-1 font-[var(--zm-kai,serif)] text-[13px] leading-relaxed text-[var(--zm-ink,#1F1B15)]">
@@ -897,57 +853,22 @@ export function CharacterSheetView({
                     </p>
                   )}
                 </div>
-              )}
-
-              {sheet.deeds && sheet.deeds.length > 0 && (
-                <ul className="space-y-1">
-                  {sheet.deeds.slice(-4).reverse().map((d, i) => (
-                    <li key={i} className="flex gap-2 border-b border-dashed border-[rgba(120,98,66,0.14)] pb-1 last:border-0 last:pb-0">
-                      <span className="zm-cs-num shrink-0">{d.round}</span>
-                      <span className="min-w-0 flex-1 font-[var(--zm-kai,serif)] text-[12px] leading-relaxed text-[var(--zm-ink,#1F1B15)]">
-                        {d.text}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
             </Frame>
           )}
-
-          {sheet.chapters && sheet.chapters.length > 0 && (
-            <Frame title="他这一世" sub={`${sheet.chapters.length} 章`}>
-              <div className="space-y-1">
-                {sheet.chapters.map((c, i) => (
-                  <div key={`${c.round}-${i}`} className="border border-[rgba(120,98,66,0.24)] bg-white/25">
-                    <button
-                      onClick={() => setOpenChapter(openChapter === i ? null : i)}
-                      className="flex w-full items-baseline gap-2 px-2 py-1 text-left"
-                    >
-                      <span className="zm-cs-num shrink-0">{i + 1}</span>
-                      <span className="min-w-0 flex-1 truncate font-[var(--zm-kai,serif)] text-[13px] text-[var(--zm-ink,#1F1B15)]">
-                        《{c.title}》
-                      </span>
-                      <span className="zm-cs-num shrink-0">第 {c.round} 轮</span>
-                    </button>
-                    {openChapter === i && (
-                      <div className="space-y-1 border-t border-dashed border-[rgba(120,98,66,0.2)] px-2.5 py-1.5">
-                        {c.text.split(/\n+/).filter(Boolean).map((p, k) => (
-                          <p key={k} className="font-[var(--zm-kai,serif)] text-[13px] leading-[1.95] text-[var(--zm-ink,#1F1B15)]">
-                            {p}
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
+          {!sheet.isPlayer && (
+            <Frame title="自主行动" sub="查看生涯不调用模型">
+              <label className="flex items-start gap-2 text-sm leading-relaxed">
+                <input type="checkbox" className="mt-1 shrink-0" checked={!!sheet.live}
+                  disabled={liveSaving || allLive || !onToggleLive} onChange={e => onToggleLive?.(e.target.checked)} />
+                <span>
+                  单独开启自主行动
+                  <span className="mt-1 block text-[13px]">
+                    {allLive ? "当前已开启「众生自行」，个人开关暂不生效。自主行动可能消耗模型额度。" :
+                      sheet.live ? "已允许该角色自行行动，可能消耗模型额度。" : "已关闭。已知经历照常记录。"}
+                  </span>
+                </span>
+              </label>
             </Frame>
-          )}
-
-          {!sheet.isPlayer && !hasLine && (
-            <p className="py-8 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
-              他还没开始自己的事——你不在的时候，他也可能整天什么也没干
-            </p>
           )}
         </>
       )}

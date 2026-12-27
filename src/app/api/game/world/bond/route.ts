@@ -33,13 +33,10 @@ export const dynamic = "force-dynamic";
 type AnyRec = Record<string, any>;
 const asRec = (v: unknown): AnyRec => (v && typeof v === "object" && !Array.isArray(v) ? (v as AnyRec) : {});
 
-function pointsOf(sheet: unknown): number {
-  const s = asRec(sheet);
-  const c = s.cultivation;
-  if (typeof c === "number") return Number.isFinite(c) && c > 0 ? Math.floor(c) : 0;
-  const n = Number(asRec(c).points);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
+import {pointsOfCard} from "@/core/game/practice"
+import {refreshPower} from "@/core/game/power-server"
+import {settleGrowthCards} from "@/core/game/practice-server"
+function pointsOf(sheet:unknown){return pointsOfCard(asRec(sheet))}
 
 function loadSession(sessionId: string) {
   return prisma.gameSession.findUnique({
@@ -213,12 +210,18 @@ export async function POST(req: Request) {
   }
 
   // ② 修为到账 → 主角人物卡
-  let nextSheets: AnyRec | null = null;
-  if (s.gains.cultivation && s.after) {
-    const sheets = asRec(session.saga?.characterSheets);
-    const pSheet = asRec(sheets[me]);
-    const oldCult = typeof pSheet.cultivation === "string" ? {} : asRec(pSheet.cultivation);
-    nextSheets = { ...sheets, [me]: { ...pSheet, cultivation: { ...oldCult, points: s.after.points, realm: s.after.realm } } };
+  if (s.gains.cultivation && s.after && session.sagaId) {
+    const key=String(body.requestId||seed).slice(0,160)
+    const award=await settleGrowthCards(session.sagaId,me,target,s.gains.cultivation,action==="dual","bond/"+sessionId+"/"+key)
+    if(!award)return NextResponse.json({error:"本次互动已经结算"},{status:409})
+    const {growth,lines}=award
+    s.gains.cultivation=growth.gain
+    s.after=growth
+    if(action==="dual"&&lines.length)void refreshPower(session.sagaId,sessionId,[me,target]).catch(()=>console.warn("[power] 保留旧档"))
+    {
+      s.lines=s.lines.filter(line=>!line.startsWith("修为 +")&&!line.includes(" · 修为 ")&&!line.startsWith("破境"))
+      s.lines.push(...lines)
+    }
   }
 
   // ③ 索要所得 → 最新一轮的背包
@@ -233,9 +236,7 @@ export async function POST(req: Request) {
     }
   }
 
-  if (nextSheets && session.sagaId) {
-    await prisma.gameSaga.update({ where: { id: session.sagaId }, data: { characterSheets: nextSheets as any } });
-  }
+
   if (Object.keys(patch).length) {
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(session.extensions, patch) as any } });
   }

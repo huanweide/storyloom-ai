@@ -8,6 +8,7 @@
  * v3.47.0：衣柜库（多款常服/礼服/劲装/寝衣/甲胄/兵刃）可换装；攒一批操作后点「结算」→ 一次 LLM 结算
  * （主角自己也有心声与身体反应：会害羞、会觉得不知廉耻……）。
  */
+import { insertionBlock } from "@/core/game/doll-equipment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BODY_MODELS } from "./body-model-data";
 import { ATTIRE_POSE_LABEL, ATTIRE_RESTRAINT_LABEL, attireExposureOf, type AttirePose, type AttireRestraint, type AttireState } from "@/core/game/attire";
@@ -17,7 +18,9 @@ import { addAttireMark } from "@/core/game/mark-heal";
 import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABEL, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
+import {actualItems} from "@/core/game/wear-memory";
 import { wardrobeLookName } from "@/core/game/wardrobe-look";
+import { impactMark, useDollMarks, type Impact } from "./use-doll-marks";
 import { Doll3D } from "./Doll3D";
 import { LimbFigure } from "./LimbFigure";
 import { RelationDesk } from "./RelationDesk";
@@ -34,6 +37,7 @@ type StateV = "worn" | "loose" | "half" | "off";
 interface Worn { slot: SlotId; name: string; state: StateV }
 interface Insert { name: string; where: "rear" | "front" | "mouth"; at: number }
 interface Attire {
+  memory?:AttireState["memory"];
   worn: Partial<Record<SlotId, Worn>>;
   off: Partial<Record<SlotId, string>>;
   insertables: Insert[];
@@ -221,6 +225,9 @@ export function AttirePanel({
   const [reactTag, setReactTag] = useState<"" | "settle" | "now">("");
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<SlotId>("outer");
+  const [wetAllowed,setWetAllowed]=useState(false);
+  useEffect(()=>setWetAllowed(false),[targetName,sessionId]);
+  const [viewKey,changeView]=useState(0);
   const [side, setSide] = useState<"front" | "back">("front");
   const [insName, setInsName] = useState("");
   const [insWhere, setInsWhere] = useState<Insert["where"]>("rear");
@@ -247,6 +254,9 @@ export function AttirePanel({
     if (localStorage.getItem("storyloom_attire_doll3d") === "1") { setDollMode(true); setLimbMode(false); }
     } catch { /* 无存储 */ }
   }, []);
+  const [roomQuery,searchRoom]=useState("");
+  const [ownedOnly,filterOwned]=useState(false);
+  useEffect(()=>{searchRoom("");filterOwned(false);setRoomTab("全部")},[targetName,sessionId]);
   const [roomTab, setRoomTab] = useState("全部");
   const [atkWay, setAtkWay] = useState(false);
   const [atkPart, setAtkPart] = useState("leftHand");
@@ -375,34 +385,13 @@ export function AttirePanel({
     notifyLedgerChanged("attire");
   }, [syncCollectionWorn]);
 
-  /** v3.105.0：3D 手动落手（掌/鞭）→ 人物卡 attire.marks 记一笔：本地先显，防抖 900ms 合并写回 */
-  const markQueueRef = useRef<string[]>([]);
-  const markTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleDollImpact = useCallback((tool: "hand" | "whip", info?: { spot?: string; count?: number }) => {
-    const label = tool === "whip" ? "鞭痕" : "掌印";
-    // v3.107.0：落点部位细分（左臀 / 右臀 / 臀中 / 背 / 左腿 / 右腿 / 足）
-    const SPOT_LABEL: Record<string, string> = { buttL: "左臀", buttR: "右臀", butt: "臀", back: "背", thighL: "左腿", thighR: "右腿", thigh: "腿", foot: "足" };
-    const spotLabel = SPOT_LABEL[String(info?.spot || "butt")] || "臀";
-    const entry = { label: `${label}·${spotLabel}`, at: Date.now(), kind: label, part: spotLabel };
-    setData((prev) => {
-      if (!prev) return prev;
-      // v3.110.0：本地即时按「同部位同种类→合并升级（轻→中→重）」显示，和服务器同一条规则
-      const nextAttire = addAttireMark(prev.attire, { label: entry.label, kind: label, part: spotLabel }, entry.at).attire;
-      return { ...prev, attire: nextAttire };
-    });
-    // v3.110.0：把落点部位一起写回权威账本（以前只送「掌印」两字，服务器不知道打在哪儿）
-    markQueueRef.current.push(`${label}·${spotLabel}`);
-    if (markTimerRef.current) clearTimeout(markTimerRef.current);
-    markTimerRef.current = setTimeout(() => {
-      const batch = markQueueRef.current.splice(0, 12);
-      if (!batch.length) return;
-      void fetch("/api/game/world/attire", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, with: targetName, action: "mark", marks: batch }),
-      }).catch(() => { /* 网络不稳就只留本地痕迹 */ });
-    }, 900);
-  }, [sessionId, targetName]);
+  const saveImpact=useDollMarks(sessionId,targetName,setErr);
+  const handleDollImpact = useCallback((tool:"hand"|"whip",info?:Impact)=>{
+    const entry=impactMark(tool,info);
+    const now=Date.now();
+    setData(prev=>prev ? {...prev,attire:addAttireMark(prev.attire,entry,now).attire} : prev);
+    saveImpact(entry);
+  },[saveImpact]);
 
   /** v3.74.0：她此刻的关系台（读不到不影响衣装，关系台自己显示加载/重试态）。 */
   const loadRelation = useCallback(async () => {
@@ -547,6 +536,7 @@ export function AttirePanel({
       if (res.change) { setPending((p) => [...p, String(res.change)].slice(-20)); setIsSettled(false); setReactTag(""); }
       if (res.reaction) pushHistory("act", String(res.change || actWord), res.reaction, { prompt: `你伸手动她的衣装：${String(payload.action || "")} ${String(payload.slot || "")}`.trim(), outcome: String(res.change || actWord) });
       mergeAuthority(res);
+      if (["cloud_set","wash_piece","wet"].includes(String(payload.action))) await load();
       void syncAttireRelation(payload);
       if (res.gag && res.gag.level !== "none") {
         setErr(res.gag.talk || "");
@@ -959,6 +949,23 @@ export function AttirePanel({
   const selLabel = SLOT_DEFS.find((s) => s.id === sel)?.label || sel;
   const quickGroupLabel = QUICK_GROUPS.find((g) => g.id === quickGroup)?.label || "全身";
   const wardrobe = data?.wardrobe || [];
+  const wornNow=actualItems(attire as AttireState);
+  const catalog = data?.collection?.items ?? [];
+  // 旧档里的自定义衣物和叠穿的同名袜子不一定有独立图鉴条目。穿戴页按实例展示。
+  const roomSource = roomTab === "穿戴中" ? wornNow.map((w, index): ClosetItem => {
+    const entry = catalog.find(it => it.slot === w.slot && it.name === w.name);
+    const id = "worn:" + w.itemId + ":" + index;
+    if (entry) return { ...entry, id, worn: true, owned: true };
+    return {
+      id, slot: w.slot, name: w.name, slotLabel: SLOT_DEFS.find(s => s.id === w.slot)?.label ?? w.slot,
+      kind: "", kindLabel: "", rarity: "common", rarityLabel: "随身", note: "随角色保存的衣物",
+      source: "attire", owned: true, worn: true, everWorn: false,
+    };
+  }) : catalog;
+  const roomItems=roomSource.filter(it=>
+    (!ownedOnly||it.owned)&&(roomTab==="全部"||roomTab==="穿戴中"&&it.worn||roomTab==="已得"&&it.owned||roomTab==="未得"&&!it.owned||roomTab===it.slotLabel)
+    &&(it.name+wardrobeLookName(it.name,it.slot)).includes(roomQuery.trim()));
+  const unwashed=Array.from(new Map(data?.attire?.memory?.events.filter(t=>!t.cleaned).map(t=>[t.itemId,t])).values());
   const slotWardrobe = wardrobe.filter((w) => w.slot === sel);
   const collection = data?.collection || null;
   // v3.48.0：衣橱收藏要有分量——没得手的衣裳只摆橱窗、不能凭空取来穿（去故事里寻，或从别人身上扒）
@@ -984,6 +991,9 @@ export function AttirePanel({
     });
   };
   const working = busy || !!fbBusy || shot.busy || atkBusy;
+  const cloudButton = gender === "female" && <button type="button" className="at-chip"
+    disabled={working||touchingLocked} data-cloud-set title="穿上云汐八件，单件保留在衣柜中"
+    onClick={()=>void act({action:"cloud_set"})}>云汐 · 一键换装</button>;
   const waitLine = atkBusy ? "下手…" : busyLabel || (fbBusy ? "调教中…" : shot.busy ? "作画中…" : "");
 
   const zoneClass = (slug: string) => `at-z-${zoneVisual(slug, worn)}`;
@@ -1044,7 +1054,8 @@ export function AttirePanel({
         <div className="at-room custom-scrollbar" data-room="wardrobe">
           <div className="at-room-head">
             <h4 className="at-room-title">衣柜 · {targetName}的藏衣间</h4>
-            <span className="at-room-sum">{collection?.summaryLine || "——"}</span>
+            {cloudButton}
+            <span className="at-room-sum">{collection ? `图鉴已收 ${collection.ownedCount} / ${collection.total} 件` : "——"}</span>
             <button
               type="button"
               className="at-room-next"
@@ -1056,30 +1067,42 @@ export function AttirePanel({
               顺着换 ▸
             </button>
           </div>
+          <div style={{display:"grid",gap:6,paddingBlock:8,fontSize:13}}>
+            <div data-worn-summary>穿戴中 {wornNow.length} 件 · {wornNow.map(w=>wardrobeLookName(w.name,w.slot)).join("、")||"暂无"}</div>
+            {!!unwashed.length&&<div>{unwashed.map((t,i)=><button className="at-room-tab" key={t.itemId??"skin"} type="button"
+              data-wash-piece={t.itemId??"skin"} disabled={working||touchingLocked} onClick={()=>void act({action:"wash_piece",itemId:t.itemId})}>
+              {t.garment||"身体"}{unwashed.filter(x=>x.garment===t.garment).length>1?" · "+(i+1):""} · 第{t.round}轮 · 清洗</button>)}</div>}
+            <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:10}}>
+              <input type="search" aria-label="搜索藏衣间" placeholder="按名称查找" value={roomQuery} onChange={e=>searchRoom(e.target.value)}
+                style={{minWidth:90,flex:1,padding:"6px 10px",border:"1px solid #aa8b5b66",borderRadius:6,background:"#98826012",color:"inherit"}}/>
+              <label><input type="checkbox" checked={ownedOnly} onChange={e=>{filterOwned(e.target.checked);if(roomTab==="未得")setRoomTab("全部")}}/> 仅已得</label>
+              {(roomQuery||ownedOnly||roomTab!=="全部")&&<button type="button" data-reset-filter className="at-room-tab" onClick={()=>{setRoomTab("全部");filterOwned(false);searchRoom("")}}>重置筛选</button>}
+              <span aria-live="polite">{roomItems.length} 件</span>
+            </div>
+          </div>
           <div className="at-room-tabs" role="tablist" aria-label="衣柜分类">
-            {["全部", "已得", "未得", "甲胄", "外袍", "上衫", "下裳", "里衣", "内裤", "腿袜", "鞋袜", "配饰", "手持"].map((t) => (
-              <button key={t} type="button" role="tab" aria-selected={roomTab === t} className={`at-room-tab${roomTab === t ? " is-on" : ""}`} data-room-tab={t} onClick={() => setRoomTab(t)}>{t}</button>
+            {["全部", "穿戴中", "已得", "未得", "甲胄", "外袍", "上衫", "下裳", "里衣", "内裤", "腿袜", "鞋袜", "配饰", "手持"].map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={roomTab === t} className={`at-room-tab${roomTab === t ? " is-on" : ""}`} data-room-tab={t} onClick={() => {setRoomTab(t);if(t==="未得")filterOwned(false)}}>{t}</button>
             ))}
           </div>
           <div className="at-room-grid">
-            {(collection?.items || [])
-              .filter((it) => roomTab === "全部" || (roomTab === "已得" && it.owned) || (roomTab === "未得" && !it.owned) || roomTab === it.slotLabel)
+            {!roomItems.length&&<button type="button" className="at-room-tab" onClick={()=>{setRoomTab("全部");filterOwned(false);searchRoom("")}}>当前无匹配衣物 · 清除筛选</button>}
+            {roomItems
               .map((it) => (
                 <article key={it.id} className={`at-room-card at-rar-${it.rarity}${it.owned ? " is-owned" : " is-locked"}${it.worn ? " is-worn" : ""}`} data-closet-item={it.id} data-owned={it.owned ? "1" : "0"} data-worn={it.worn ? "1" : "0"}>
                   <header className="at-room-card-top">
                     <strong className="at-room-name">{wardrobeLookName(it.name, it.slot)}</strong>
                     <span className="at-room-rar">{it.rarityLabel}</span>
                   </header>
-                  <p className="at-room-orig">原名 · {it.name}</p>
+                  {wardrobeLookName(it.name,it.slot)!==it.name&&<p className="at-room-orig">原名 · {it.name}</p>}
                   <p className="at-room-meta">{[it.slotLabel, it.kindLabel && it.kindLabel !== it.slotLabel ? it.kindLabel : "", it.everWorn ? "已上身" : "", it.worn ? "此刻穿着" : ""].filter(Boolean).join(" · ")}</p>
                   <p className="at-room-lore">{it.lore || it.note || "——"}</p>
                   {it.owned
-                    ? <button type="button" className="at-room-wear" disabled={working} onClick={() => void wearFromCloset(it)}>{it.worn ? "正穿着" : "换上"}</button>
+                    ? <button type="button" className="at-room-wear" disabled={working || it.worn} onClick={() => void wearFromCloset(it)}>{it.worn ? "正穿着" : "换上"}</button>
                     : <span className="at-room-lock">未得</span>}
                 </article>
               ))}
           </div>
-          {collection && !(collection.items || []).some((it) => roomTab === "全部" || (roomTab === "已得" && it.owned) || (roomTab === "未得" && !it.owned) || roomTab === it.slotLabel) && <p className="at-note">这一格还空着。</p>}
           <button type="button" className="at-room-back" onClick={() => setRoom("main")}>‹ 回妆阁</button>
         </div>
       )}
@@ -1102,8 +1125,8 @@ export function AttirePanel({
                       <button type="button" aria-pressed={dollMode} className={dollMode ? "is-on" : ""} onClick={() => toggleDollMode(true)}>布偶</button>
                     </div>
                     <div className="bm-seg at-side" role="group" aria-label="模特朝向">
-                      <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={() => setSide("front")}>正面</button>
-                      <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={() => setSide("back")}>背面</button>
+                      <button type="button" aria-pressed={side === "front"} className={side === "front" ? "is-on" : ""} onClick={()=>{setSide("front");changeView(v=>v+1)}}>正面</button>
+                      <button type="button" aria-pressed={side === "back"} className={side === "back" ? "is-on" : ""} onClick={()=>{setSide("back");changeView(v=>v+1)}}>背面</button>
                     </div>
                     <div className="bm-seg at-side" role="group" aria-label="全脱全穿范围">
                       {QUICK_GROUPS.map((g) => (
@@ -1134,9 +1157,10 @@ export function AttirePanel({
                   {(attire.wounds || []).map((w) => <span key={w.id} className="at-wound-tag" data-wound-part={w.part}>伤 · {w.method}{w.partLabel}</span>)}
                 </p>
 
+                {dollMode&&<label style={{fontSize:12}}><input type="checkbox" checked={wetAllowed} onChange={e=>setWetAllowed(e.target.checked)}/> 轻抚与湿润互动 · 确认参与者均已成年且自愿</label>}
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} viewKey={viewKey} allowTouch={wetAllowed} onWet={(point,itemId)=>void act({action:"wet",point,itemId,confirmedAdults:wetAllowed})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
                   ) : (
                     <LimbFigure
                       gender={gender}
@@ -1227,6 +1251,7 @@ export function AttirePanel({
                     <section className="at-wardrobe" aria-label="衣柜换装">
                       <div className="at-wardrobe-head">
                         <p className="ft-sec-h">衣柜 · 给「{selLabel}」换一件</p>
+                        {cloudButton}
                         <button
                           type="button"
                           className="at-add-garment-btn at-next-garment-btn"
@@ -1370,6 +1395,10 @@ export function AttirePanel({
                     </section>
 
                     {/* v3.48.0：衣橱 · 藏衣阁 */}
+                    {data?.attire?.memory?.events.some(x=>!x.cleaned)&&<div className="at-wardrobe-list">
+                      {[...new Map(data.attire.memory.events.filter(x=>!x.cleaned).map(x=>[x.itemId,x])).values()].map(x=>
+                        <button type="button" className="at-wardrobe-item" key={x.itemId??"skin"} onClick={()=>void act({action:"wash_piece",itemId:x.itemId})}>{x.garment||"身体"} · 有残留 · 清洗</button>)}
+                    </div>}
                     <section className="at-closet" aria-label="藏衣阁">
                       <button type="button" className="at-closet-toggle" aria-expanded={showCloset} onClick={() => setShowCloset((v) => !v)}>
                         <span className="ft-sec-h">衣橱 · 藏衣阁</span>
@@ -1520,9 +1549,12 @@ export function AttirePanel({
                 {consoleTab === "body" && (
                   <section className="at-insert">
                     <p className="ft-sec-h">体内与随身器具</p>
+                    {insertionBlock(attire,"front")?.includes("下装") && <p className="at-note">下装与贴身下装都需半脱或脱下。口部、眼罩、项圈和取出操作不受影响。</p>}
                     <div className="mb-2 flex flex-wrap gap-1.5" aria-label="快捷佩戴或摘除器具">
                       {[
                         { name: "假阳具", where: (gender === "male" ? "rear" : "front") as Insert["where"] },
+                        { name: "自慰棒", where: (gender === "male" ? "rear" : "front") as Insert["where"] },
+                        { name: "黑钻金属肛塞", where: "rear" as Insert["where"] },
                         { name: "羊脂玉塞", where: "rear" as Insert["where"] },
                         { name: "紫晶水滴肛塞", where: "rear" as Insert["where"] },
                         { name: "口球", where: "mouth" as Insert["where"] },
@@ -1534,7 +1566,8 @@ export function AttirePanel({
                           <button
                             key={q.name}
                             type="button"
-                            disabled={working || touchingLocked}
+                            title={!already && !q.asRestraint ? insertionBlock(attire,q.where) || undefined : undefined}
+                            disabled={working || touchingLocked || (!already && !q.asRestraint && !!insertionBlock(attire,q.where))}
                             onClick={() => {
                               if (already) {
                                 if (q.asRestraint) void act({ action: "restraint", restraint: q.asRestraint, on: false });
@@ -1579,7 +1612,8 @@ export function AttirePanel({
                       <button
                         type="button"
                         className="ft-send at-ins-btn"
-                        disabled={working || touchingLocked || !insName.trim()}
+                        disabled={working || touchingLocked || !insName.trim() || !!insertionBlock(attire,insWhere)}
+                        title={insertionBlock(attire,insWhere) || undefined}
                         onClick={() => { void act({ action: "insert", name: insName.trim(), where: insWhere }).then((ok) => { if (ok) setInsName(""); }); }}
                       >
                         塞入

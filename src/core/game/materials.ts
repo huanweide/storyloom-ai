@@ -204,12 +204,14 @@ function materialId(title: string): string {
  * 世界设定全军覆没。默认值不能当作者的意愿读。
  */
 function depthOf(category: WorldCategory, originalDepth: unknown): number {
-  const explicit = typeof originalDepth === "number" ? Math.trunc(originalDepth) : null;
-  if (BACKBONE_CATEGORIES.has(category)) {
-    if (explicit === 4) return 4;
-    return 2;
+  const explicit = typeof originalDepth === "number" && Number.isFinite(originalDepth)
+    ? Math.trunc(originalDepth)
+    : null;
+  // 显式选择的强效层级（0/1/2）或深层背景（4）一律尊重，绝不改写掉用户的注入意图
+  if (explicit === 0 || explicit === 1 || explicit === 2 || explicit === 4) {
+    return explicit;
   }
-  if (explicit !== null) return Math.max(3, Math.min(4, explicit));
+  if (BACKBONE_CATEGORIES.has(category)) return 2;
   return 3;
 }
 
@@ -297,7 +299,8 @@ function cardFromLore(l: MaterialLore, round: number): SagaWorldCard | null {
     title,
     category,
     keys: normKeys(l.keys, title),
-    content: str(l.content, 500),
+    // 不再硬截断到 500 字：按需保留长设定与完整禁令
+    content: str(l.content, 8000),
     depth: depthOf(category, l.depth),
     enabled: true,
     // 作者已经确认过的东西不需要玩家再点一遍确认——那是 60 次无意义的点击

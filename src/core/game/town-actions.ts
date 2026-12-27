@@ -17,7 +17,7 @@ export type TownVenueId =
   | "arena"
   | "courtyard"
   | "brothel"
-  | "dungeon";
+  | "workshop" | "bank" | "inn" | "manor" | "homes" | "dungeon";
 
 export type MarketTab = "shop" | "tea" | "sword" | "merchant" | "cloth" | "erotic" | "black" | "slave";
 export type TownPanelId = "tasks" | "arena" | "dungeon" | "courtyard" | "brothel" | "caps" | "shops" | "arena-life";
@@ -43,7 +43,7 @@ export const API_VENUE_MAP: Record<TownVenueId, string> = {
   arena: "arena",
   courtyard: "courtyard",
   brothel: "brothel",
-  dungeon: "dungeon",
+  inn:"inn",manor:"manor",homes:"homes",workshop:"workshop", bank:"bank", dungeon: "dungeon",
 };
 
 export const MARKET_TABS: ReadonlyArray<MarketTab> = ["shop", "tea", "sword", "merchant", "cloth", "erotic", "black", "slave"];
@@ -51,6 +51,11 @@ export const TOWN_PANELS: ReadonlyArray<TownPanelId> = ["tasks", "arena", "dunge
 
 /** 场地动作总表：新增按钮只往这里加，runAction 自动认识。 */
 export const VENUE_ACTIONS: Record<TownVenueId, TownAction[]> = {
+  inn:[{ico:"巷",label:"去民居巷",sub:"沿街前往",go:"homes"}],
+  manor:[{ico:"酒",label:"去栖云酒馆",sub:"沿街前往",go:"inn"}],
+  homes:[{ico:"宅",label:"去裴宅",sub:"沿街前往",go:"manor"}],
+  workshop:[{ico:"行",label:"去商业街备料",sub:"行商百货",go:"merchant-street"},{ico:"院",label:"回庭院",sub:"验收",go:"courtyard"}],
+  bank:[{ico:"行",label:"去商业街验货",sub:"行商百货",go:"merchant-street"}],
   market: [
     { ico: "榜", label: "任务告示栏", sub: "短工与悬赏", open: "tasks" },
     { ico: "行", label: "行商街", sub: "药铺、布庄、茶寮与兵刃", open: "merchant" },

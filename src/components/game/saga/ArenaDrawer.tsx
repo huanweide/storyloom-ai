@@ -84,7 +84,8 @@ function Sparks({ heavy, tier }: { heavy: boolean; tier: string }) {
   );
 }
 
-export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+import { wardImage, type WardLight } from "./ward-art";
+export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: { townPlace?:string;light?: WardLight; sessionId: string; onClose: () => void }) {
   const [view, setView] = useState<ArenaView | null>(null);
   const [choices, setChoices] = useState<ArenaChoice[]>([]);
   const [busy, setBusy] = useState("");
@@ -284,7 +285,7 @@ export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose
         {/* ── 左：擂台 ── */}
         <section className="ar-ring">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="ar-backdrop" src="/game/ward/arena-night.jpg" alt="" aria-hidden="true" />
+          <img className="ar-backdrop" src={wardImage("arena", light)} alt="" aria-hidden="true" />
           <div className="ar-ring-inner">
             {err && <div className="ar-msg is-err" role="alert">{err}</div>}
             {note && !err && <div className="ar-msg" role="status">{note}</div>}
@@ -605,9 +606,9 @@ export function ArenaDrawer({ sessionId, onClose }: { sessionId: string; onClose
           </form>
           <ScenePlayBar
             sessionId={sessionId}
-            sceneLabel="地下竞技场"
+            townScene={!!townPlace} sceneLabel={townPlace||"地下竞技场"}
             tone="dark"
-            backdropImage="/game/ward/arena-night.jpg"
+            backdropImage={wardImage("arena", light)}
             quickPrompts={["扫视场边押客与暗桩", "压低声音打听擂主底细", "制造骚动寻找可乘之机"]}
             placeholder="承接上文推演擂台内外…"
             onTurnDone={() => {

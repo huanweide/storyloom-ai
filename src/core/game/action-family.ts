@@ -60,7 +60,7 @@ export interface FamilyProfile {
 const FAMILY_WORDS: Array<{ family: ActionFamily; re: RegExp }> = [
   {
     family: "violence",
-    re: /(杀|砍|捅|刺|劈|砸|揍|殴打|痛打|扇|耳光|踹|踢|推下|推落|掐|勒|摔|毒杀|下毒|下药|迷药|蒙汗药|烧死|毁掉|打伤|打断|打昏|打晕|砍死|捅死|揍死|动手)/,
+    re: /(抢劫|抢走|抢夺|打劫|劫财|杀|砍|捅|刺|劈|砸|揍|殴打|痛打|扇|耳光|踹|踢|推下|推落|掐|勒|摔|毒杀|下毒|下药|迷药|蒙汗药|烧死|毁掉|打伤|打断|打昏|打晕|砍死|捅死|揍死|动手)/,
   },
   {
     family: "coercion",

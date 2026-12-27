@@ -38,6 +38,10 @@ import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
 import { MarketPanel } from "@/components/game/saga/MarketPanel";
 import { TownSandbox } from "@/components/game/saga/TownSandbox";
 import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
+import "./play-surface.css";
+import { ShowPossession } from "@/components/game/saga/WorldCommissions";
+import { PactBar, PactWorkspace, usePacts } from "@/components/game/saga/PactDesk";
+import { PactScene } from "@/components/game/saga/PactScene";
 import { TaskPanel } from "@/components/game/saga/TaskPanel";
 import { OPEN_CHARACTER_CARD_EVENT } from "@/core/game/character-card-bus";
 import type { FamilyChild } from "@/core/game/narrative/types";
@@ -69,7 +73,7 @@ import { CausalityDrawerPanel } from "@/components/game/saga/CausalityDrawerPane
 import { WorldWorkbench } from "@/components/game/saga/WorldWorkbench";
 import type { WorldCategory } from "@/lib/world-category-classifier";
 import { resolveClickTarget } from "@/core/game/card-target";
-import { parseDiscovery, staggerDelays, type DiscoveryKind } from "@/core/game/discovery-view";
+import { parseDiscovery, type DiscoveryKind } from "@/core/game/discovery-view";
 import { NameGlyph, Figure } from "@/components/game/NameGlyph";
 import { checkActionInput, shouldSendOnKey } from "@/core/game/action-input";
 import { SagaMapPanel } from "@/components/game/saga/SagaMapPanel";
@@ -88,6 +92,7 @@ import { DiceCubes3D } from "@/components/game/saga/DiceCubes3D";
 import { RollingDiceBox } from "@/components/game/saga/RollingDiceBox";
 import { DiceGauge } from "@/components/game/saga/DiceToss";
 import { explainRoll } from "@/core/game/roll-explain";
+import { packVerb } from "@/core/game/pack-operation";
 import { applyFrontendItemChanges, isLocalPlayerItem } from "@/core/game/reconcile";
 import { shouldEnterCompare } from "@/lib/compare-mode";
 import { normalizeClock, type WorldClock } from "@/core/game/world-clock";
@@ -788,6 +793,7 @@ function SagaDetailInner() {
   const [tasksOpen, setTasksOpen] = useState(false);
   const [taskFocus, setTaskFocus] = useState<string | null>(null);
   const openTaskDesk = (taskId?: string) => {
+    pactDesk.start("board");
     setTaskFocus(taskId || null);
     setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowVoice(false);
     setShowSocial(false); setAssistantOpen(false); setFamilyOpen(false); setMarketOpen(false);
@@ -942,6 +948,11 @@ function SagaDetailInner() {
 
   // ── 游戏面板状态（移植自旧游戏模式，数据源 = 同一引擎的 SSE 事件）──
   const [round, setRound] = useState(0);
+  const pactDesk = usePacts(sessionId, round, status === "playing");
+  const openPacts = (menu:"journal"|"draft"|"public"|"board", text="") => {
+    openTaskDesk();
+    pactDesk.start(menu,text);
+  };
   const [totalWords, setTotalWords] = useState(0);
   // v3.43.0：每章目标字数——默认 6000（斯瑞：3000/4500 太少），出发前可自己改
   const [wordTarget, setWordTarget] = useState<number>(DEFAULT_CHAPTER_WORDS);
@@ -1065,6 +1076,16 @@ function SagaDetailInner() {
   /** 背包类别筛选（2026-11-26 鬼谷式网格）：按物的门类看，而不是按归属 */
   const [backpackCat, setBackpackCat] = useState<"all" | "consumable" | "equipment" | "quest" | "currency">("all");
   /** 点开的单件物品详情（2026-11-26）：格子太小放不下来历，点开看 */
+  const [openShow, setOpenShow] = useState(false);
+  function inspectPack(i: GItem, show = false) {
+    setOpenShow(show);
+    setItemDetail(i);
+  }
+  function usePackItem(i: GItem) {
+    void act("use_item", packVerb(i) + "「" + i.name + "」", undefined, {
+      targetItem: i.name, worldOp: { kind: "use", item: i.name, owner: i.owner },
+    });
+  }
   const [itemDetail, setItemDetail] = useState<GItem | null>(null);
   // 物品详情浮层：ESC 关闭（遮罩点击已支持）
   useEffect(() => {
@@ -1079,7 +1100,7 @@ function SagaDetailInner() {
     return items.find((i) => i.name === itemDetail.name && (i.owner || "主角") === (itemDetail.owner || "主角")) || null;
   }, [itemDetail, items]);
   const [showTutorial, setShowTutorial] = useState(false);
-  /** 墨灵管家（2026-12-05）：入口在左下角工具坞，面板状态由页面统一管理 */
+  /** 织梦人管家（2026-12-05）：入口在左下角工具坞，面板状态由页面统一管理 */
   const [assistantOpen, setAssistantOpen] = useState(false);
 
   // 发现提示（及时演算）+ 新物品高亮 + 粒子 + 音效
@@ -1259,8 +1280,8 @@ useEffect(() => {
   }, []);
 
   // 点一下立即收起：发现提示不该是不可消散的强制世界态出口
-  const dismissDiscovery = useCallback((id: number) => {
-    setDiscoveries((prev) => prev.filter((d) => d.id !== id));
+  const dismissDiscovery = useCallback(() => {
+    setDiscoveries([]);
   }, []);
 
   // 新物品高亮 + 音效 + 自动切到背包页
@@ -1651,7 +1672,9 @@ useEffect(() => {
    * 若原文一字未改地提交，仍按原选项走（保留选项编号）；改过一个字，就按自由声明走。
    */
   const pendingOptionRef = useRef<{ index: number; text: string } | null>(null);
+  const huntActionRef=useRef<{name:string;session:string|null}|null>(null);
   const fillIntoAction = (text: string, opt?: { index: number; text: string }) => {
+    huntActionRef.current=null;
     setCustomInput(text);
     pendingOptionRef.current = opt ?? null;
     focusCustomAction();
@@ -1667,7 +1690,10 @@ useEffect(() => {
     const asOption = !!po && po.text === sent;
     pendingOptionRef.current = null;
     setCustomInput("");
-    void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined).then((accepted) => {
+    const hunt=huntActionRef.current;
+    huntActionRef.current=null;
+    const bound=!asOption&&hunt&&hunt.session===sessionId&&sent.includes(hunt.name)?{target:hunt.name}:undefined;
+    void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined,bound).then((accepted) => {
       // 被战斗闸门/地点可达性拦下时恢复原话；若玩家已经写了新草稿，绝不覆盖。
       if (!accepted) setCustomInput((prev) => (prev.trim() ? prev : sent));
     });
@@ -2484,10 +2510,10 @@ useEffect(() => {
       // v3.94：城镇面板里点角色卡时不能卸载 TownSandbox，否则未发送的对话/输入、
       // 当前铺子和进度都会丢，关掉角色卡还会直接掉回正文。角色卡是 z-1950 浮层，
       // 会盖在城镇（z-1820）上方；关掉后城镇仍在原处，onClose 的账本广播会让它刷新四轴。
-    setTasksOpen(false);
-    setSheetFocusTab(null);
-    setSheetName(nm);
-    setSheetOpen(true);
+      // 洽谈中查阅对接人，角色卡退回后继续使用同一份问话草稿。
+      setSheetFocusTab(null);
+      setSheetName(nm);
+      setSheetOpen(true);
     };
     window.addEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
     return () => window.removeEventListener(OPEN_CHARACTER_CARD_EVENT, onCardRequest);
@@ -3466,31 +3492,8 @@ useEffect(() => {
         .nv-zen .zm-edge { display: none; }
       `}</style>
 
-      {/* 渲染填表 · 正文右侧「检索到的信息」：一条一色（物品朱/线索靛/角色卡金褐…），
-          显示 4 秒后自己消失，不用点确定。骰盘打开时整体让位淡出，不与投掷动画抢戏。 */}
-      {discoveries.length > 0 && (
-        <div className="zm-float-stack" data-dice={dice ? "1" : "0"}>
-          {discoveries.map((d, i) => {
-            const dv = parseDiscovery(d.label, d.kind ? { kind: d.kind } : undefined);
-            return (
-              <div
-                key={d.id}
-                className={`zm-float ${dv.kind}`}
-                style={{ animationDelay: `${staggerDelays(discoveries.length)[i] || 0}ms` }}
-                onClick={() => dismissDiscovery(d.id)}
-                title="点一下收起"
-              >
-                <span className="zm-float-cat">{dv.cat}</span>
-                <span className="zm-float-text">{dv.text}</span>
-                {dv.sub && <span className="zm-float-sub">{dv.sub}</span>}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       {/* 顶栏：纸本薄条（不是暗色玻璃） */}
-      <div className="relative z-40 mb-0 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--nv-border-2)] px-4 py-1.5">
+      <div className="loom-play-tools relative z-40 mb-0 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--nv-border-2)] px-4 py-1.5">
         <div className="flex min-w-0 items-center gap-3">
           {/* 退出游戏：用户反馈「进去退不出去」——从 16px 图标改为带文字的明显按钮 */}
           <button
@@ -3580,7 +3583,7 @@ useEffect(() => {
               }}
             />
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 saga-identity">
             {/* 用户反馈：原 text-lg 粗黑太大太丑——书名收成一行小楷（书脊口径），信息行缩到 10px */}
             {editingTitle ? (
               <input
@@ -3600,6 +3603,23 @@ useEffect(() => {
                 style={{ fontFamily: "var(--zm-kai)" }}
                 className="truncate text-[15px] font-semibold leading-tight tracking-wide text-[var(--nv-text-primary)] cursor-pointer hover:text-[var(--zm-zhu)]"
               >{saga.title}</h1>
+            )}
+            {/* 收录反馈与元数据共用一行，不在人物和行动入口上盖浮层。 */}
+            {discoveries.length > 0 && !dice && (
+              <div className="zm-float-stack" data-dice={dice ? "1" : "0"} aria-live="polite">
+                {discoveries.slice(-1).map((d) => {
+                  const dv = parseDiscovery(d.label, d.kind ? { kind: d.kind } : undefined);
+                  return (
+                    <button key={d.id} type="button" className={`zm-float ${dv.kind}`} onClick={dismissDiscovery}
+                      title={discoveries.map((item) => item.label).join("\n")} aria-label={`收起提示，${discoveries.length}条新消息，${dv.text}`}>
+                      <span className="zm-float-cat">{dv.cat}</span>
+                      <span className="zm-float-text">{dv.text}</span>
+                      {discoveries.length > 1 && <strong>共 {discoveries.length} 条</strong>}
+                      <Icon name="x" size={11} />
+                    </button>
+                  );
+                })}
+              </div>
             )}
             <p className="truncate text-[11px] leading-tight text-[var(--nv-text-tertiary)]">
               {saga.sourceBookName ? `${saga.projectId ? "前传" : "世界书"}：《${saga.sourceBookName}》 · ` : ""}{saga.chapters.length} 章
@@ -3654,6 +3674,7 @@ useEffect(() => {
               return (
                 <button
                   key={m.v}
+                  aria-pressed={on}
                   onClick={() => { if (!on) setNarrativeMode(m.v); }}
                   className={on ? (m.v === "god" ? "on-god" : "on") : ""}
                 >
@@ -3665,6 +3686,7 @@ useEffect(() => {
           {/* 叙事体制（2026-12-01）：主角制/群像制。群像=多视角，无固定主角，
               镜头可随时跟随任何人——多反派视角、主角死了镜头自然挪走，都不用走闸门。 */}
           <button
+            aria-pressed={!!saga.ensemble}
             onClick={() => void setEnsemble(!saga.ensemble)}
             className={`zm-topctl${saga.ensemble ? " text-[var(--nv-creative)]" : ""}`}
             title={saga.ensemble
@@ -3709,24 +3731,26 @@ useEffect(() => {
           {/* 重骰难度档：简单=无限重骰 / 困难=3 次 / 真实=不可重骰 */}
           {saga.rollMode === "tabletop" && (
             <select
+              aria-label="重骰难度"
               value={saga.rollDifficulty || "hard"}
               onChange={async (e) => {
+                const difficulty = e.currentTarget.value;
                 try {
                   const res = await fetch(`/api/game/saga/${sagaId}`, {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ rollDifficulty: e.target.value }),
+                    body: JSON.stringify({ rollDifficulty: difficulty }),
                   });
                   if (!res.ok) throw new Error();
-                  const label = e.target.value === "easy" ? "简单（无限重骰）" : e.target.value === "real" ? "真实（不可重骰）" : "困难（3 次重骰）";
+                  const label = difficulty === "easy" ? "简单（无限重骰）" : difficulty === "real" ? "真实（不可重骰）" : "困难（3 次重骰）";
                   toastSuccess(`难度已调为${label}`);
                   gameAudio.playSfx("story");
-        load();
+                  await load();
                 } catch {
-                  toastError("切换失败");
+                  toastError("难度切换失败，请重试");
                 }
               }}
-              title="简单=无限重骰；困难=每章 3 次重骰；真实=骰出什么是什么，不能重骰"
+              title="简单可无限重骰，困难有 3 次，真实不可重骰"
               className="zm-topctl"
             >
               <option value="easy">难度：简单</option>
@@ -3774,7 +3798,7 @@ useEffect(() => {
               ))}
             </select>
           )}
-          <button onClick={() => setShowNewChapter((v) => !v)} className="zm-topctl">
+          <button onClick={() => setShowNewChapter((v) => !v)} aria-expanded={showNewChapter} className="zm-topctl saga-new">
             <Icon name="plus" size={12} /> 新章
           </button>
         </div>
@@ -3791,13 +3815,13 @@ useEffect(() => {
         </div>
       )}
 
-      <div className="relative z-10 flex min-h-0 flex-1">
+      <div className="saga-layout relative z-10 flex min-h-0 flex-1">
         {/* 左栏：章节 + 情节/角色/势力 */}
         {/* 书脊：常驻。这一栏回答「我在这本书的哪儿」 */}
         <aside className="zm-spine">
-          <div className="zm-spine-brand">NS</div>
+          <div className="zm-spine-brand" aria-hidden="true">织梦</div>
           <div className="zm-spine-name" title={saga.title}>{saga.title.replace(/^游戏本\s*[·・]\s*/, "").slice(0, 12)}</div>
-          <div className="zm-spine-vol">卷 一</div>
+          <div className="zm-spine-vol">{saga.chapters.length} 章</div>
           <div className="zm-scale" title={`共 ${saga.chapters.length} 章`}>
             {/* 章号刻度要能看出"玩过 / 没开始"（2026-11-27）：多开章节时，
                 光一根横线分不出哪章在跑，玩家会以为进度丢了 */}
@@ -4303,7 +4327,7 @@ useEffect(() => {
                     onClick={() => void startChapter(activeChapter, openingIdea)}
                     className="btn-creative px-8 py-2 font-serif text-[15px] font-medium"
                   >
-                    开写
+                    开始本章
                   </button>
                 </div>
               </div>
@@ -4808,18 +4832,22 @@ useEffect(() => {
 
               {/* 选项 + 快捷动作 + 输入区 */}
               {status === "playing" && (
-                <div className="mt-3 shrink-0 space-y-2">
+                <div className="saga-actions mt-3 shrink-0 space-y-2">
+                  {status === "playing" && <PactScene view={pactDesk.view} onDesk={()=>openPacts("journal")}
+                    onMap={()=>setMapOpen(true)} onAct={fillIntoAction}
+                    onTalk={()=>fillIntoAction("我上前说明来意，想问一问")}
+                    onItems={()=>{setShowPushDrawer(false);setShowRightDrawer(true);setRightTab("backpack")}}/>}
                   {options.length > 0 && status === "playing" && (
                     /* 选项不该像聊天软件的功能键。它们是「路」——用衬线体排在正文同一列，
                        一眼能看出"这不是正文，是可走的方向"，点了就走，不弹确认。 */
                     <div className="zm-walk">
                       <div className="zm-walk-h">
-                        <span>可 往 之 处</span>
+                        <span>可往之处</span>
                         <i />
                         <span className="zm-opt-keys" aria-live="polite">键盘 · {optionCursorHint(options.length, optionCursor)}</span>
                         <em>{String(options.length).padStart(2, "0")}</em>
                       </div>
-                      <p className="zm-walk-hint">点一条路只是填进下面的行动框——改到合意再发；要掷骰的事，先看裁定再决定。</p>
+                      <p className="zm-walk-hint">选一条填入行动框，改好再发送。需要掷骰的行动可先看裁定。</p>
                       {options.map((opt, oi) => (
                         <button
                           key={opt.index}
@@ -4837,6 +4865,7 @@ useEffect(() => {
                           <div className="zm-opt-row">
                             <span className="zm-opt-n">{cnNum(oi + 1)}</span>
                             <span className="zm-opt-m">{opt.text}</span>
+                            <Icon name="arrowRight" size={16} className="saga-choice-arrow" />
                           </div>
                         </button>
                       ))}
@@ -4845,15 +4874,17 @@ useEffect(() => {
                   {/* 空过（2026-12-05）：不指定行动，也不假装「观察」——
                       直接交给 AI 按当前局势自行合理推进，只让角色做不改变走向的最小反应。 */}
                   <button
+                    title="空过，让剧情自己往下走"
                     onClick={() => act("pass", "（空过）")}
                     disabled={status !== "playing"}
                     className="flex w-full items-baseline gap-2 border-l border-[var(--nv-creative)]/40 py-1 pl-2.5 text-left font-serif text-[11px] italic text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-creative)] disabled:opacity-40"
                   >
-                    <span>空过，让剧情自己往下走</span>
-                    <span className="ml-auto font-sans text-[9px] not-italic opacity-60">AI 按局势自行推进</span>
+                    <span>空过本轮</span>
+                    <span className="ml-auto font-sans text-[9px] not-italic opacity-60">立即推进剧情 →</span>
                   </button>
                                     {/* 快捷条：上帝视角=导演编排（点击填入半成品，补完再发），其余=角色行动（点了即发） */}
-                  <div className="flex items-end gap-2">
+                  <PactBar desk={pactDesk} onOpen={openPacts} text={customInput}/>
+                  <div className="saga-compose flex items-end gap-2">
                     {/* 行动框（2026-11-28）：input → textarea。
                         两件事：① 组合态的 Enter 不再是发送（打「（」不会把半个括号发出去）；
                         ② 能写两行——行动描述本来就常常要带一句括号里的语气/动作。
@@ -4881,6 +4912,7 @@ useEffect(() => {
                             ? `替「${saga.playAsName || "你的角色"}」决定下一步…`
                             : "描述你的行动…"
                       }
+                      aria-label="本轮行动或镜头编排"
                       className="zm-input max-h-24 min-h-[30px] flex-1 resize-none overflow-y-auto leading-6"
                     />
                     <Button
@@ -4892,9 +4924,10 @@ useEffect(() => {
                     </Button>
                   </div>
                   <p className="zm-desk-hint">
-                    点一条路或桌面的声明模板会先填进上面的框里，接着写、改到合意，再按回车才算数。
+                    Enter 发送 · Shift + Enter 换行
                   </p>
                   <button
+                    aria-expanded={showQuickBar}
                     onClick={() => setShowQuickBar((v) => !v)}
                     className="self-start font-serif text-[10.5px] tracking-[0.18em] text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-creative)]"
                   >
@@ -5116,8 +5149,15 @@ useEffect(() => {
             <ul className="zm-side-list">
               {myItemsList.slice(0, 6).map((it, i) => (
                 <li key={`${it.name}-${i}`} title={it.source || undefined}>
-                  <span className={it.damaged ? "zm-side-broken" : undefined}>{it.name}</span>
+                  <button type="button" className="wc-quick-item" onClick={() => inspectPack(it)}
+                    title={"查看或展示" + it.name}><span className={it.damaged ? "zm-side-broken" : undefined}>{it.name}</span></button>
                   {it.quantity > 1 && <em>×{it.quantity}</em>}
+                  <div className="wc-pair">
+                    <button type="button" disabled={status !== "playing"} onClick={() => usePackItem(it)}
+                      aria-label={packVerb(it) + it.name}>{packVerb(it)}</button>
+                    <button type="button" disabled={status !== "playing"} onClick={() => inspectPack(it, true)}
+                      aria-label={"展示" + it.name}>展示</button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -5262,7 +5302,7 @@ useEffect(() => {
 
         {/* 书口只回答「此身在哪」。故事里的时间由叙事决定（可能一跳就是五百年），
             引擎不再拿轮次冒充「第几日」，也不把这个位置让给它。 */}
-        <aside className="zm-edge">
+        <aside className="zm-edge" aria-label="游戏工具">
           <div className="zm-edge-time">
             <span>此身</span>
             <span className="now" title={places.current ? `所在：${places.current}` : "所在不详"} style={{ maxHeight: 132, overflow: "hidden" }}>
@@ -5271,15 +5311,17 @@ useEffect(() => {
           </div>
           <div className="zm-edge-track"><i style={{ height: `${Math.max(3, Math.min(100, plotProgress))}%` }} /></div>
           <div className="zm-edge-pg">{cnNum(Math.max(1, round))}</div>
-          <div className="zm-edge-group zm-edge-group-private" aria-label="坊市、纪事与墨灵">
+          <div className="zm-edge-group zm-edge-group-private" aria-label="任务、坊市、纪事与织梦人">
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-tasks${tasksOpen ? " on" : ""}`}
               onClick={() => openTaskDesk()}
-              title="任务区 · 悬赏与短工：和对接人谈价、问底细、接活、动身、交差"
+              disabled={!sessionId || status !== "playing" || sessionEnded}
+              title={status === "generating" ? "本轮完成后可查榜" : !sessionId || status !== "playing" || sessionEnded
+                ? "先进入进行中的章节，再查看悬赏榜" : "悬赏榜 · 看酬金、谈条件、接单与交差"}
               aria-label="打开任务区"
               aria-expanded={tasksOpen}
-            ><small>任务</small></button>
+            ><Icon name="scroll" size={17} /><small>任务</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-market${marketOpen ? " on" : ""}`}
@@ -5287,7 +5329,7 @@ useEffect(() => {
               title="坊市 · 唯一入口（集市 / 商业街 / 黑市·奴隶市场 / 地下竞技场 / 暗牢）"
               aria-label="打开坊市面板"
               aria-expanded={marketOpen}
-            ><small>坊市</small></button>
+            ><Icon name="landmark" size={17} /><small>坊市</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-chronicle${familyOpen ? " on" : ""}`}
@@ -5295,24 +5337,25 @@ useEffect(() => {
               title="纪事 · 家事与心事：血脉、姻缘、人情、儿女教养；心愿、因果账、幕后台、势力、闭关"
               aria-label="打开纪事面板"
               aria-expanded={familyOpen}
-            ><small>纪事</small></button>
+            ><Icon name="bookmarked" size={17} /><small>纪事</small></button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-spirit${assistantOpen ? " on" : ""}`}
               onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setMarketOpen(false); setFamilyOpen(false); setAssistantOpen((v) => !v); }}
-              title="墨灵 · 再点一次关闭"
-              aria-label="打开或关闭墨灵"
+              title="织梦人 · 再点一次关闭"
+              aria-label="打开或关闭织梦人"
               aria-expanded={assistantOpen}
-            ><small>墨灵</small></button>
+            ><Icon name="sparkles" size={17} /><small>织梦人</small></button>
           </div>
           <div className="zm-edge-sep" aria-hidden="true" />
           <button
             className="zm-edge-btn zm-edge-btn-chat"
+            aria-expanded={showChat}
             style={{ position: "relative" }}
             onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setMarketOpen(false); setChatWith(undefined); setShowChat(true); }}
             title="传音：相识即可传音——回不回、理不理，由对方自己定。"
           >
-            <small>传音</small>            {chatBadge > 0 && (
+            <Icon name="messageCircle" size={17} /><small>传音</small>            {chatBadge > 0 && (
               <i
                 style={{
                   position: "absolute", top: -3, right: -4, minWidth: 13, height: 13,
@@ -5327,28 +5370,32 @@ useEffect(() => {
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-voice"
+            aria-expanded={showVoice}
             onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setMarketOpen(false); setShowVoice(true); }}
             title="语气 · 提示词中心：给所有对话与正文定调子（默认＝本世界的规则+那个人的人设）。改完全站生效。"
           >
-            <small>语气</small>
+            <Icon name="sliders" size={17} /><small>语气</small>
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-social"
+            aria-expanded={showSocial}
             onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false); }}
             title="互动：递帖、切磋、结盟、赠礼。NPC 依自身动机行动，并非原地等待指令。"
           >
-            <small>互动</small>
+            <Icon name="users" size={17} /><small>互动</small>
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-world"
+            aria-expanded={showPushDrawer}
             onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setMarketOpen(false); setShowPushDrawer((v) => !v); }}
             title="世情：NPC 自行推进、势力消长、大事件。可看可不看，不打扰扮演。"
-          ><small>世情</small></button>
+          ><Icon name="globe" size={17} /><small>世情</small></button>
           <button
             className="zm-edge-btn zm-edge-btn-menu"
+            aria-expanded={showRightDrawer}
             onClick={() => { setTasksOpen(false); setShowPushDrawer(false); setMarketOpen(false); setShowRightDrawer(true); }}
             title="背包 · 世界设定 · 地图 · 正文：这一局攒下的东西都在这里。"
-          ><small>行装</small></button>
+          ><Icon name="backpack" size={17} /><small>行装</small></button>
         </aside>
 
         {/* 世界推演：单独的一扇窗。关掉时，页面上一点世界态都不剩。 */}
@@ -5455,15 +5502,7 @@ useEffect(() => {
                   /* 这一页只有我的东西（2026-11-28）。owner 空白的也算我的——
                      引擎给玩家入账时有时不写 owner，按「无主即玩家」的老口径接上，
                      否则刚捡的东西会忽然不在背包里。 */
-                  const visibleItems = items.filter((i) => isLocalPlayerItem(i, saga.playAsName));                  // 确定性操作：引擎先扣这一件，模型只写后果（不再靠它记不记得打 CI|）
-                  const useItem = (i: GItem, verb: "使用" | "装备") =>
-                    act("use_item", `${verb}：${i.name}`, undefined, {
-                      worldOp: { kind: "use", item: i.name, owner: i.owner },
-                    });
-                  const discardItem = (i: GItem) =>
-                    act("custom", `丢掉「${i.name}」`, undefined, {
-                      worldOp: { kind: "discard", item: i.name, owner: i.owner },
-                    });
+                  const visibleItems = myItemsList;
                   /**
                    * 背包网格（2026-11-26 参考鬼谷物品页）：一格一件，类别色边、数量角标，
                    * 悬停才出操作。此前是"一行一件 + 每行两个按钮"，一屏看不了几件东西。
@@ -5482,8 +5521,7 @@ useEffect(() => {
                       <div className="bp-grid">
                         {shown.map((i, idx) => {
                           const cat = catOf(i);
-                          const action: "使用" | "装备" | null =
-                            cat === "equipment" ? "装备" : cat === "consumable" ? "使用" : null;
+                          const action = packVerb(i);
                           /** 这个词条有外观图就显示它，没有才回退到「一个字」的占位 */
                           const itemCard = itemCardByName.get(i.name);
                           const imgUrl =
@@ -5493,10 +5531,9 @@ useEffect(() => {
                           return (
                             <div
                               key={idx}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => setItemDetail(i)}
-                              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setItemDetail(i); } }}
+                              role="group"
+                              aria-label={i.name}
+                              onClick={() => inspectPack(i)}
                               className={`bp-cell bp-${cat}${newItemKeys.has(`${i.name}|${i.owner || "主角"}`) ? " bp-new" : ""}`}
                               title={`${i.name}${i.source ? `\n${i.source}` : ""}${i.owner && i.owner !== "主角" ? `\n归属：${i.owner}` : ""}${(i.aura || itemCard?.aura) ? `\n气运：${i.aura || itemCard?.aura}` : ""}\n点开看详情`}
                             >
@@ -5513,23 +5550,13 @@ useEffect(() => {
                               {i.equipped && <em className="bp-eq" title="已装备">着</em>}
                               {(i.aura || itemCard?.aura) && <em className="bp-aura" title={`气运：${i.aura || itemCard?.aura}`}>气</em>}
                               {i.quantity > 1 && <i className="bp-qty">{i.quantity}</i>}
+                              <button className="wc-inspect" type="button" aria-label={"查看" + i.name + "详情"} />
                               <div className="bp-ops">
-                                {action && (
-                                  <button
-                                    onClick={(e) => { e.stopPropagation(); useItem(i, action); }}
-                                    disabled={status !== "playing"}
-                                    title={`${action}「${i.name}」——立刻从背包划掉，正文只写后果`}
-                                  >
-                                    {action === "装备" && i.equipped ? "卸" : action}
-                                  </button>
-                                )}
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); discardItem(i); }}
-                                  disabled={status !== "playing"}
-                                  title={`丢掉「${i.name}」——确定性操作，不靠模型记`}
-                                >
-                                  丢
-                                </button>
+                                <button type="button" disabled={status !== "playing"} aria-label={action + i.name}
+                                  title={i.category === "consumable" ? "消耗一件" : "保留原物"}
+                                  onClick={e => { e.stopPropagation(); usePackItem(i); }}>{action}</button>
+                                <button type="button" disabled={status !== "playing"} aria-label={"展示" + i.name}
+                                  onClick={e => { e.stopPropagation(); inspectPack(i, true); }}>展示</button>
                               </div>
                             </div>
                           );
@@ -5713,6 +5740,8 @@ useEffect(() => {
                 </div>
               ) : null}
             </dl>
+            {sessionId && status === "playing" && isLocalPlayerItem(detailItem, saga.playAsName) &&
+              <ShowPossession key={sessionId + detailItem.name} startOpen={openShow} sessionId={sessionId} item={detailItem.name} />}
             <footer className="bp-detail-ops">
               {/*
                 画外观（2026-11-30）：只有确实有物品词条时才给这个按钮。
@@ -5723,21 +5752,10 @@ useEffect(() => {
                   {itemDrawing ? "绘制中…" : detailItemCard.avatarVersion ? "重画" : "画一张"}
                 </button>
               )}
-              {(detailItem.category === "equipment" || detailItem.category === "consumable"
-                || !detailItem.category || detailItem.category === "other") && (
-                <button
-                  disabled={status !== "playing"}
-                  onClick={() => {
-                    const verb = detailItem.category === "equipment" ? "装备" : "使用";
-                    act("use_item", `${verb}：${detailItem.name}`, undefined, {
-                      worldOp: { kind: "use", item: detailItem.name, owner: detailItem.owner },
-                    });
-                    setItemDetail(null);
-                  }}
-                >
-                  {detailItem.category === "equipment" ? (detailItem.equipped ? "卸下" : "装备") : "使用"}
-                </button>
-              )}
+              <button type="button" disabled={status !== "playing"} onClick={() => {
+                usePackItem(detailItem);
+                setItemDetail(null);
+              }}>{packVerb(detailItem)}</button>
               {/*
                 背包物品 ↔ 世界卡对应（2026-11-30 用户：「包括物品都需要有对应」）。
                 以前这两套各走各的：背包里点开只有数量/归属/丢掉，看不到「这是什么东西」。
@@ -5753,7 +5771,7 @@ useEffect(() => {
                 看设定
               </button>
               <button
-                disabled={status !== "playing"}
+                disabled={status !== "playing" || !!detailItem.bound || detailItem.category === "currency"}
                 onClick={() => {
                   act("custom", `丢掉「${detailItem.name}」`, undefined, {
                     worldOp: { kind: "discard", item: detailItem.name, owner: detailItem.owner },
@@ -5765,7 +5783,7 @@ useEffect(() => {
               </button>
             </footer>
             {itemDrawErr && <p className="bp-detail-err">{itemDrawErr}</p>}
-            <p className="bp-detail-note">确定性操作：点了就从背包划掉，正文只写后果。</p>
+            <p className="bp-detail-note">{detailItem.category === "consumable" ? "使用会消耗一件。" : "使用后仍保留原物。"}展示只给在场人物看。</p>
           </div>
         </div>
       )}
@@ -6005,7 +6023,7 @@ useEffect(() => {
         initialName={sheetName}
         fallbackSheet={sheetFallback}
         isPlayerView
-        items={items.map((i) => ({ name: i.name, category: i.category, owner: i.owner, broken: i.damaged, effect: i.source, hidden: (i as any).hidden }))}
+        items={items.map((i) => ({ name: i.name, category: i.category, owner: i.owner, quantity: i.quantity, equipped: i.equipped, broken: i.damaged, effect: i.source, hidden: (i as any).hidden }))}
     onClose={() => { setSheetOpen(false); setSheetFallback(null); setSheetFocusTab(null); notifyLedgerChanged("card"); }}
     focusTab={sheetFocusTab}
     focusNonce={sheetFocusNonce}
@@ -6013,11 +6031,19 @@ useEffect(() => {
         onRosterChanged={() => { void load(); notifyLedgerChanged("card"); }}
         protagonistDead={protagonistDead}
         onDeathChoice={(mode, target) => { void doSwitchView(mode, target); }}
-        onUseItem={(itemName) => { setSheetOpen(false); void act("custom", `使用「${itemName}」`); }}
+        onUseItem={status === "playing" ? (itemName) => {
+          setSheetOpen(false);
+          const it = myItemsList.find(i => i.name === itemName);
+          if (it) usePackItem(it);
+          else void act("custom", "调整身上穿戴的「" + itemName + "」");
+        } : undefined}
       />
 
-      {/* 墨灵 · 游戏本管家（2026-12-05）：入口在左侧书脊，提案逐条采纳后才落库 */}
+      {/* 织梦人 · 游戏本管家（2026-12-05）：入口在左侧书脊，提案逐条采纳后才落库 */}
       <GameAssistantPanel
+        key={sagaId}
+        player={saga?.playAsName || ""}
+        chapter={activeChapter?.title || ""}
         sagaId={sagaId}
         open={assistantOpen}
         onClose={() => setAssistantOpen(false)}
@@ -6108,6 +6134,10 @@ useEffect(() => {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
             <div style={{ fontWeight: 700, fontSize: 15 }}>是否前往坊市？</div>
             <button type="button" onClick={cancelTownDeparture} aria-label="关闭" style={{ border: 0, background: "transparent", color: "#7a5e3b", fontSize: 16, cursor: "pointer", padding: "2px 6px" }}>×</button>
+          </div>
+          <div style={{fontSize:14,lineHeight:1.6,color:"#624621"}}>
+            出发前 · 第{clock.day}日{["清晨","午间","黄昏","夜间"][clock.period]}。路上照常推演，以抵达时辰为准。
+            坊市内每三次短行动过一个时段，进门和换房不耗时。
           </div>
           <input
             type="text"
@@ -6225,7 +6255,6 @@ useEffect(() => {
       {marketOpen && sessionId && (
         <TownSandbox
           sessionId={sessionId}
-          initialVenue="market"
           onClose={handleTownPanelClose}
         />
       )}
@@ -6236,19 +6265,24 @@ useEffect(() => {
         </Modal>
       )}
 
-      <Modal open={tasksOpen} onClose={closeTaskDesk} bare labelledBy="tasks-modal-title" panelClassName="nv-wb nv-task-modal w-full max-w-[900px] max-h-[88vh] flex flex-col overflow-hidden">
+      <Modal open={tasksOpen} suspended={sheetOpen} onClose={closeTaskDesk} bare labelledBy="tasks-modal-title" panelClassName="nv-wb nv-task-modal w-full max-w-[900px] max-h-[88vh] flex flex-col overflow-hidden">
         <div className="nv-wb-head shrink-0">
-          <h2 id="tasks-modal-title" className="nv-wb-title"><Icon name="bookmarked" size={17} /> 任务区</h2>
+          <h2 id="tasks-modal-title" className="nv-wb-title"><Icon name="scroll" size={22} />悬赏榜<small>悬赏与短工</small></h2>
           <button className="nv-wb-x" onClick={closeTaskDesk} aria-label="关闭任务区" title="关闭"><Icon name="x" size={15} /></button>
         </div>
-        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-                <TaskPanel
-                  sessionId={sessionId}
-                  sagaId={sagaId}
-                  initialTaskId={taskFocus}
-                  onClose={closeTaskDesk}
+        <div className="tk-scroll custom-scrollbar min-h-0 flex-1 overflow-y-auto">
+          <PactWorkspace desk={pactDesk} onMap={()=>{closeTaskDesk();setMapOpen(true)}} onScene={(name,line)=>{
+            closeTaskDesk();fillIntoAction(line);huntActionRef.current={name,session:sessionId};
+          }}>
+          <TaskPanel
+            sessionId={sessionId}
+            sagaId={sagaId}
+            initialTaskId={taskFocus}
+            onChat={(name) => { closeTaskDesk(); setChatWith(name); setShowChat(true); }}
+            onClose={closeTaskDesk}
             onAct={(text) => { void act("custom", text); }}
           />
+          </PactWorkspace>
         </div>
       </Modal>
 
@@ -6316,8 +6350,8 @@ useEffect(() => {
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">
                 <p className="text-xs font-medium text-[var(--nv-text-primary)]">面板速览</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：「目」只管章节；「事」看进度与行动记录；「人」打开角色卡；「伏」记伏笔；「线」打开故事线；「世」改世界设定。左下角「在此」统一打开处境、行动牌、自由目标与家室；右侧「墨灵」是唯一的管家入口，再点一次可关闭。</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：上方 <b>家室</b> 打开道侣、儿女与成长时间线，<b>墨灵</b> 管理角色卡、世界卡与背包；中间 <b>传音</b> 找人说事（要先互加传音）、<b>互动</b> 身边的人与走动；下方 <b>语气</b> 给对话定调子、<b>世情</b> 看世界自行推演、<b>行装</b> 使用或装备身上的东西。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：「目」只管章节；「事」看进度与行动记录；「人」打开角色卡；「伏」记伏笔；「线」打开故事线；「世」改世界设定。左下角「在此」统一打开处境、行动牌、自由目标与家室；右侧「织梦人」是唯一的管家入口，再点一次可关闭。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：上方 <b>任务</b> 打开悬赏榜，先洽谈再接单。<b>坊市</b> 可前往城镇，<b>纪事</b> 查看家事与心事，<b>织梦人</b> 打开助手。<b>传音</b> 找相识的人说话，<b>语气</b> 调整对话与正文，<b>互动</b> 打开人物互动。<b>世情</b> 查看世界推演，<b>行装</b> 管理物品与设定。</p>
                 <p className="text-xs">正文里带下划线的词都能点：<span className="text-[#9B3A2C]">朱红实线=人</span>、<span className="text-[#35506B]">黛蓝虚线=地点</span>、<span className="text-[#7F6126]">赭色点线=物品</span>、<span className="text-[#2F5D50]">墨绿波浪=势力</span>、灰=设定。</p>
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">

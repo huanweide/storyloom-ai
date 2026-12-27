@@ -932,7 +932,7 @@ export function FamilyPanel({
             disabled={nameLoading}
             onClick={() => void generateNames()}
           >
-            {nameLoading ? "正在想…" : "让墨灵给几个候选名"}
+            {nameLoading ? "正在想…" : "让织梦人给几个候选名"}
           </button>
           {nameCandidates.length > 0 && (
             <div className="nv-family-names">

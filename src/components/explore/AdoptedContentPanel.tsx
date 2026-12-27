@@ -12,6 +12,8 @@ import { detectCardKind } from "@/core/explore/adopt";
 type ItemKind = NonNullable<AdoptedItem["kind"]>;
 
 interface Props {
+  leadName?: string;
+  onSetLead?: (item: AdoptedItem) => void;
   adopted: AdoptedItem[];
   /** AI 一键构筑生成的「待确认」项——可视化展示，确认后才落库 */
   pendingItems?: AdoptedItem[];
@@ -47,6 +49,7 @@ export function AdoptedContentPanel({
   onEditItem,
   onEditPending,
   onDeepDive,
+  leadName, onSetLead,
   onOpenSelfBuild,
   creating,
   confirming = false,
@@ -121,7 +124,7 @@ export function AdoptedContentPanel({
             className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--nv-creative)]/35 bg-[var(--nv-creative)]/10 px-2 py-0.5 text-[10px] font-medium text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/20"
             title="快速粘贴/选文件/从文件夹导入，解析或直接注入上下文"
           >
-            <Icon name="plus" size={10} /> 构筑
+            <Icon name="plus" size={10} /> 新建卡片
           </button>
         )}
       </div>
@@ -224,6 +227,8 @@ export function AdoptedContentPanel({
                     <AdoptedItemCard
                       key={item.id}
                       item={item}
+                      leadName={leadName}
+                      onSetLead={onSetLead}
                       onRemove={() => onRemove(item.id)}
                       onDeepDive={onDeepDive}
                       onEdit={onEditItem ? (patch) => onEditItem(item.id, patch) : undefined}
@@ -317,12 +322,15 @@ export function AdoptedContentPanel({
 
 // ─── 已采纳项卡片（支持行内编辑 / 删除 / 深入探讨） ──
 function AdoptedItemCard({
+  leadName, onSetLead,
   item,
   onRemove,
   onDeepDive,
   onEdit,
 }: {
   item: AdoptedItem;
+  leadName?: string;
+  onSetLead?: (item: AdoptedItem) => void;
   onRemove: () => void;
   onDeepDive?: (item: AdoptedItem) => void;
   onEdit?: (patch: Partial<Pick<AdoptedItem, "title" | "content" | "kind" | "depth">>) => void;
@@ -402,6 +410,13 @@ function AdoptedItemCard({
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 flex-1 text-[11px] font-medium text-[var(--nv-text-secondary)] leading-tight">
           {item.title}
+          {item.kind === "character" && onSetLead && (
+            <button type="button" aria-pressed={leadName === (item.name || item.title).trim()}
+              className="mt-2 block rounded-lg border border-[var(--nv-creative)] px-2 py-1.5 text-xs text-[var(--nv-creative)] aria-pressed:bg-[var(--nv-creative)] aria-pressed:text-white"
+              onClick={() => onSetLead(item)}>
+              {leadName === (item.name || item.title).trim() ? "✓ 已指定主角" : "指定主角"}
+            </button>
+          )}
         </span>
         {/* 是什么卡 + 若设置了注入层级则显示醒目小徽标 */}
         <div className="flex shrink-0 items-center gap-1">

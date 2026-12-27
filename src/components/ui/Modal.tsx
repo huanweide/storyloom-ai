@@ -50,6 +50,7 @@ export function Modal({
   size = "md",
   children,
   footer,
+  suspended = false,
   closeOnOverlay = true,
   showClose = false,
   bare = false,
@@ -80,17 +81,19 @@ export function Modal({
    * - ariaLabel：调用方直接传入的语义名称（无可见标题元素时使用）。
    * 二者均缺时读屏仅报「对话框」，故关键 bare 弹窗应至少传其一。
    */
+  /** 上方另开面板时保留子组件与草稿，焦点和退出键交给顶层。 */
+  suspended?: boolean;
   labelledBy?: string;
   ariaLabel?: string;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  useFocusTrap(panelRef, open, onClose);
+  useFocusTrap(panelRef, open && !suspended, onClose);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !suspended) onClose();
     };
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -99,7 +102,7 @@ export function Modal({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [open, onClose]);
+  }, [open, onClose, suspended]);
 
   if (!open) return null;
 
@@ -135,6 +138,7 @@ export function Modal({
 
   const modal = (
     <div
+      inert={suspended || undefined}
       className="fixed inset-0 z-[110] flex items-center justify-center bg-[var(--nv-veil)] p-4 backdrop-blur-[2px]"
       onClick={() => closeOnOverlay && onClose()}
     >

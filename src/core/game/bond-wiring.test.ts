@@ -93,11 +93,10 @@ describe("关系请求 · 接线（真机功能必须在这几处都通）", () 
     expect(css).toContain(".zg-map");
     expect(css).toContain(".rt-lines");
 
-    // 五层属性也要真接进概览页
-    expect(person).toContain("AttributeLayersPanel");
-    // 2026-11-26 五层属性从手风琴改成并排卡片：展开态样式随之改名
-    expect(css).toContain(".al-card.open");
-    expect(css).toContain(".al-grid {");
+    // 概览和完整本事共用同一张动态卡片。
+    expect(person).toContain("<PracticePanel key={name} sheet={sheet} compact")
+    expect(person).not.toContain("<AttributeLayersPanel")
+    expect(person).not.toContain("zp-stat-bar")
 
     // NPC 主动行动的「结果 / 详情」分层也要真接进交互面板。
     // 2026-11-29：删掉「让他动」与「详推」开关，过程改成另开一页。

@@ -10,12 +10,15 @@
  *      - 不锁头像 = 自由推演；
  *      - 点一下某人头像 = 偏向对话（interactionBias="talk" + target），周围人仍可自然介入；
  *      - 再点一次同一头像 = 切回自由推演；全程同一条时间河，实时联动。
- *   4. GalGame 沉浸视觉：文字直接浮在场地背景图渐变衬底上，不闷死黑盒、不挡上方画卷。
+ *   4. GalGame 沉浸视觉：文字直接浮在场地原图上，不闷死黑盒、不挡上方画卷。
  *   5. 自然承接：绝不把场景名硬拼进玩家 actionText，仅作轻量 scenePlace 传给后端。
  */
 
+import { createPortal } from "react-dom";
+import "@/styles/scene-ink.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stripProtocolBlocks } from "@/core/game/narrative-stream-filter";
+import { requestCharacterCard } from "@/core/game/character-card-bus";
 
 interface MiniOption {
   index: number;
@@ -38,6 +41,11 @@ export interface ScenePlayBarProps {
   sessionId: string | null | undefined;
   /** 当前所在场景/地区名（仅作轻量认知传给后端 scenePlace，不硬拼进玩家输入） */
   sceneLabel: string;
+  sceneTime?: string;
+  roomRounds?:number[];
+  sceneHint?: string;
+  scenePeople?: string;
+  townScene?:boolean;onBusyChange?:(busy:boolean)=>void;onDraftChange?:(draft:string)=>void;
   /** 快捷动作胶囊（可选） */
   quickPrompts?: string[];
   /** 在场可点击头像（点一下偏向与TA对话，再点一下回到自由推演） */
@@ -173,7 +181,7 @@ function MiniPersonAvatar({ name, avatarUrl }: { name: string; avatarUrl?: strin
 
 export function ScenePlayBar({
   sessionId,
-  sceneLabel,
+  sceneLabel,roomRounds,sceneTime,sceneHint,scenePeople,townScene,onBusyChange,onDraftChange,
   quickPrompts = [],
   quickPeople = [],
   talkTarget,
@@ -198,6 +206,11 @@ export function ScenePlayBar({
   const [err, setErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(variant === "stage");
   const [theaterOpen, setTheaterOpen] = useState(false);
+  const [fontSize,setFontSize]=useState(20);
+  const [clearView,setClearView]=useState(false);
+  const follow=useRef(true);
+  const exitRef=useRef<HTMLButtonElement>(null);
+  const expandRef=useRef<HTMLButtonElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const theaterScrollRef = useRef<HTMLDivElement | null>(null);
@@ -228,29 +241,53 @@ export function ScenePlayBar({
 
   useEffect(() => {
     if (!theaterOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    exitRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTheaterOpen(false);
+      if (e.key === "Escape") {e.stopPropagation();setClearView(false);setTheaterOpen(false);}
+      if (e.key === "Tab") {
+        const buttons = document.querySelectorAll<HTMLElement>(".scene-full :is(button:not(:disabled),input:not(:disabled),[tabindex='0'])");
+        const items=Array.from(buttons).filter(x=>x.getClientRects().length);
+        const start=items[0], end=items.at(-1);
+        if (e.shiftKey && document.activeElement===start) {e.preventDefault();end?.focus();}
+        if (!e.shiftKey && document.activeElement===end) {e.preventDefault();start?.focus();}
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey,true);
+    return () => {document.body.style.overflow=previous;window.removeEventListener("keydown",onKey,true);expandRef.current?.focus({preventScroll:true});};
   }, [theaterOpen]);
 
+  useEffect(()=>{onBusyChange?.(busy)},[busy,onBusyChange]);
+  const draftCallback=useRef(onDraftChange);draftCallback.current=onDraftChange;
+  useEffect(()=>{draftCallback.current?.(draft)},[draft]);
+  // TownSandbox 按存档和门牌重建组件，重进时只恢复本门牌的正文。
+  const firstRounds=useRef(roomRounds);
+  // 自由推演中换门牌，保留刚落地的正文、选项与全屏状态。
+  const previousScene=useRef(sceneLabel);
+  useEffect(()=>{
+    if(townScene && previousScene.current!==sceneLabel)setTurns(prev=>prev.slice(-1));
+    previousScene.current=sceneLabel;
+  },[sceneLabel,townScene]);
+  const wrote=useRef(false);
   const loadRecent = useCallback(async () => {
-    if (!currentSessionId) return;
+    if (!currentSessionId || (townScene && !firstRounds.current?.length)) return;
     try {
       const r = await fetch(`/api/game/state?sessionId=${encodeURIComponent(currentSessionId)}`, { cache: "no-store" });
       if (!r.ok) return;
       const d = await r.json().catch(() => null);
       const sum = (d && typeof d === "object" && d.summary && typeof d.summary === "object") ? d.summary : d;
       const list = Array.isArray(sum?.turns) ? (sum.turns as MiniTurn[]) : [];
-      const valid = list.filter((t) => String(t?.narrative || "").trim().length > 0);
+      if (townScene && wrote.current) return;
+      const valid = list.filter(t=>(!townScene || firstRounds.current?.includes(t.round)) && String(t?.narrative || "").trim().length > 0);
       setTurns(valid.slice(-10));
+      if (townScene) return; // 旧选项不跨时段、场地或回合重复结算
       const opts = normalizeOptions(sum?.options);
       if (opts.length) setOptions(opts);
     } catch {
       /* 静默容错，不影响当前面板 */
     }
-  }, [currentSessionId]);
+  }, [currentSessionId,townScene]);
 
   useEffect(() => {
     void loadRecent();
@@ -264,6 +301,7 @@ export function ScenePlayBar({
   // 新挂载的容器 scrollTop 停在 0，就停在最早一条。把 expanded、busy、turns 一并纳入，并在下一帧再贴一次底。
   useEffect(() => {
     const stickBottom = () => {
+      if (!follow.current) return;
       for (const el of [scrollRef.current, theaterScrollRef.current]) {
         if (el) el.scrollTop = el.scrollHeight;
       }
@@ -283,6 +321,8 @@ export function ScenePlayBar({
     setBusy(true);
     setErr(null);
     setStreamed("");
+    wrote.current=true;
+    follow.current=true;
     setPendingAction(clean);
     setExpanded(true);
 
@@ -302,6 +342,7 @@ export function ScenePlayBar({
           ...(effectiveTarget ? { target: effectiveTarget } : {}),
           ...(activeTalkName ? { interactionBias: "talk" as const } : {}),
           ...(sceneLabel ? { scenePlace: sceneLabel } : {}),
+          ...(townScene?{townScene:true}:{}),
         }),
         signal: ac.signal,
       });
@@ -369,7 +410,7 @@ export function ScenePlayBar({
           narrative: finalNarrative,
         },
       ]);
-      if (nextOpts.length) setOptions(nextOpts);
+      setOptions(nextOpts);
       setDraft("");
       setStreamed("");
       setPendingAction("");
@@ -386,7 +427,7 @@ export function ScenePlayBar({
 
   if (!sessionId && !currentSessionId) return null;
 
-  const isDark = tone === "dark" || variant === "stage";
+  const isDark = theaterOpen || tone === "dark" || variant === "stage";
   const serifFont = 'Georgia, "Noto Serif SC", "Songti SC", "STSong", "Microsoft YaHei", serif';
   const mutedColor = isDark ? "#d6c3a4" : "#78634a";
 
@@ -399,12 +440,29 @@ export function ScenePlayBar({
       >
         {quickPeople.slice(0, 7).map((p) => {
           const active = activeTalkName === p.name;
+          const label = active ? "再点一下切回自由推演" : `点一下偏向与${p.name}对话（周围人仍可介入）`;
+          if (townScene) {
+            return (
+              <span key={p.name} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <button type="button" title={`查看${p.name}的角色卡`} aria-label={`查看${p.name}的角色卡`}
+                  style={{ display: "inline-flex", alignItems: "center", padding: 4, cursor: "pointer" }}
+                  onClick={() => requestCharacterCard(p.name, { name: p.name, role: p.title })}>
+                  <MiniPersonAvatar name={p.name} avatarUrl={p.avatarUrl} />
+                </button>
+                <button type="button" title={label} aria-pressed={active} onClick={() => toggleTalkTarget(p.name)}
+                  style={{ padding: "5px 8px", cursor: "pointer", fontSize: 14, color: active ? "#fff6e5" : isDark ? "#edd8b6" : "#38281b",
+                    backgroundColor: active ? "rgba(140,51,38,0.85)" : isDark ? "rgba(20,15,11,0.62)" : "#efe4d0" }}>
+                  {p.name}
+                </button>
+              </span>
+            );
+          }
           return (
             <button
               key={p.name}
               type="button"
               onClick={() => toggleTalkTarget(p.name)}
-              title={active ? `再点一下切回自由推演` : `点一下偏向与${p.name}对话（周围人仍可介入）`}
+              title={label}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -501,7 +559,7 @@ export function ScenePlayBar({
               fontFamily: serifFont,
               border: `1px solid ${isDark ? "rgba(222,182,118,0.42)" : "#c5ad89"}`,
               backgroundColor: isDark ? "rgba(22,16,12,0.68)" : "#efe4d0",
-              backdropFilter: isDark ? "blur(4px)" : undefined,
+              
               color: isDark ? "#faecd6" : "#2f2217",
               cursor: busy ? "wait" : "pointer",
               borderRadius: 4,
@@ -649,197 +707,56 @@ export function ScenePlayBar({
     );
   };
 
-  const renderTheaterOverlay = () => {
-    if (!theaterOpen) return null;
-    return (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${sceneLabel} · GalGame 大画幅推演`}
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 2200,
-          backgroundColor: "#0a0807",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
-      >
-        {backdropImage && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={backdropImage}
-            alt=""
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              opacity: isDark ? 0.56 : 0.24,
-              pointerEvents: "none",
-            }}
-          />
-        )}
-        <div
-          style={{
-            position: "relative",
-            zIndex: 2,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            padding: "12px 24px",
-            background: "linear-gradient(180deg, rgba(12,9,7,0.82), rgba(12,9,7,0))",
-            color: "#f5e4c8",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <span style={{ fontFamily: serifFont, fontSize: 16.5, fontWeight: 700, letterSpacing: "0.05em", textShadow: "0 1px 6px rgba(0,0,0,0.85)" }}>
-              {sceneLabel}
-            </span>
-            {renderModeBadge()}
-            <span style={{ fontSize: 12, color: "#cbb79a" }}>共 {turns.length} 轮</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTheaterOpen(false)}
-            style={{
-              padding: "5px 15px",
-              fontSize: 13,
-              border: "1px solid rgba(218,180,122,0.55)",
-              backgroundColor: "rgba(32,22,16,0.78)",
-              color: "#f6e5c8",
-              cursor: "pointer",
-              borderRadius: 4,
-            }}
-          >
-            收起 ✕
+  // 整页阅读挂在 body 上，避免被各场景的遮罩、裁剪和层级影响。
+  const reader = (full: boolean) => (
+    <section className={"scene-ink" + (full ? " scene-full" : "")}
+      role={full ? "dialog" : undefined} aria-modal={full || undefined}
+      aria-label={sceneLabel + (full ? " · 全屏推演" : " · 正文推演")}
+      data-variant={full ? "theater" : "stage"}
+      data-testid={full ? "scene-play-theater" : "scene-play-bar"}
+      style={{"--ink-size": fontSize + "px"} as React.CSSProperties}>
+      {full && backdropImage && <img alt="" className="scene-original" src={backdropImage}/>}
+      <div className="scene-cap">
+        <div className="scene-location">
+          <strong>{sceneLabel}</strong>
+          {full && sceneTime && <span>{sceneTime}</span>}
+        </div>
+        <div className="scene-tools">
+          {full && <>
+            <button type="button" aria-label="缩小字号" disabled={fontSize<=16} onClick={()=>setFontSize(n=>n-2)}>字−</button>
+            <button type="button" aria-label="放大字号" disabled={fontSize>=30} onClick={()=>setFontSize(n=>n+2)}>字＋</button>
+            <button type="button" aria-pressed={clearView} onClick={()=>setClearView(v=>!v)}>{clearView?"看文":"赏景"}</button>
+          </>}
+          <button type="button" ref={full?exitRef:expandRef} aria-label={full?"退出全屏":"全屏大画布"}
+            onClick={()=>{setClearView(false);setTheaterOpen(!full)}}>
+            {full ? "退出全屏" : "全屏阅读"}
           </button>
         </div>
-        <div
-          ref={theaterScrollRef}
-          style={{
-            position: "relative",
-            zIndex: 2,
-            flex: 1,
-            overflowY: "auto",
-            padding: "24px max(28px, 8vw) 16px",
-            scrollbarWidth: "thin",
-            scrollbarColor: "rgba(206,167,108,0.45) transparent",
-            background: isDark
-              ? "linear-gradient(180deg, rgba(10,8,7,0.08) 0%, rgba(10,8,7,0.58) 28%, rgba(10,8,7,0.82) 100%)"
-              : "linear-gradient(180deg, rgba(250,245,235,0.62) 0%, rgba(246,238,224,0.88) 40%, rgba(244,235,217,0.95) 100%)",
-          }}
-        >
-          {renderFeedBody(turns, true)}
-        </div>
-        <div
-          style={{
-            position: "relative",
-            zIndex: 2,
-            padding: "10px max(24px, 8vw) 18px",
-            background: isDark ? "rgba(10,8,7,0.84)" : "rgba(244,235,217,0.95)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          {err && <div role="alert" style={{ fontSize: 12.5, color: isDark ? "#ffb0a3" : "#9b2a1e" }}>{err}</div>}
-          {renderPeopleChips()}
-          {renderOptionsRow(false)}
-          {renderInputForm(true)}
+      </div>
+      <div className="scene-scroll" ref={full?theaterScrollRef:scrollRef} hidden={full&&clearView}
+        onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<70;}}
+        tabIndex={0} aria-label="当前场景正文">
+        <div className="scene-page">
+          {!turns.length && !busy && townScene ?
+            <div className="scene-intro">
+              <p>{sceneHint || "四下静了片刻。"}</p>
+              {scenePeople && <span>{scenePeople}</span>}
+            </div> : renderFeedBody(full ? turns : turns.slice(-5),true)}
         </div>
       </div>
-    );
-  };
-
-  // ── 形态 A：GalGame 无边框浮字舞台（直接铺在场地背景图上，文字浮于渐暗墨底，上方画卷全透出）──
-  if (variant === "stage") {
-    return (
-      <>
-        <section
-          aria-label={`${sceneLabel} · 正文推演`}
-          data-testid="scene-play-bar"
-          data-variant="stage"
-          style={{
-            position: "relative",
-            zIndex: 4,
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "flex-end",
-            color: "#f5ebd8",
-            overflow: "hidden",
-            background: "linear-gradient(180deg, rgba(10,8,7,0.0) 0%, rgba(10,8,7,0.22) 18%, rgba(10,8,7,0.62) 48%, rgba(10,8,7,0.86) 100%)",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              padding: "8px 26px 4px",
-              gap: 10,
-              flexWrap: "wrap",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span style={{ fontFamily: serifFont, color: "#f8e2bd", fontWeight: 700, fontSize: 14, textShadow: "0 1px 6px rgba(0,0,0,0.9)" }}>
-                {sceneLabel}
-              </span>
-              {renderModeBadge()}
-              {renderPeopleChips()}
-            </div>
-            <button
-              type="button"
-              onClick={() => setTheaterOpen(true)}
-              style={{
-                fontSize: 12,
-                padding: "3px 11px",
-                border: "1px solid rgba(218,180,122,0.5)",
-                backgroundColor: "rgba(24,17,12,0.62)",
-                color: "#f6e0ba",
-                cursor: "pointer",
-                borderRadius: 4,
-              }}
-            >
-              全屏大画布
-            </button>
-          </div>
-          <div
-            ref={scrollRef}
-            style={{
-              flex: 1,
-              minHeight: 180,
-              maxHeight: "62vh",
-              overflowY: "auto",
-              padding: "10px max(24px, 5vw) 8px",
-              scrollbarWidth: "thin",
-              scrollbarColor: "rgba(206,167,108,0.45) transparent",
-            }}
-          >
-            {renderFeedBody(turns.slice(-5), true)}
-          </div>
-          <div
-            style={{
-              padding: "8px max(22px, 5vw) 14px",
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-            }}
-          >
-            {err && <div role="alert" style={{ fontSize: 12.5, color: "#ffb0a3" }}>{err}</div>}
-            {renderOptionsRow(false)}
-            {renderInputForm(true)}
-          </div>
-        </section>
-        {renderTheaterOverlay()}
-      </>
-    );
-  }
+      <div className="scene-command" hidden={full&&clearView}>
+        {err && <div className="scene-alert" role="alert">{err}</div>}
+        <div className="scene-cast">{activeTalkName && renderModeBadge()}{renderPeopleChips()}
+        {townScene && !busy && options.length>0 &&
+          <button className="scene-listen" type="button" onClick={()=>void runTurn("留意此地的动静，看看有什么意外的事。")}>留意动静</button>}
+        </div>
+        {renderOptionsRow(false)}
+        {renderInputForm(true)}
+      </div>
+    </section>
+  );
+  if (theaterOpen && typeof document !== "undefined") return createPortal(reader(true), document.body);
+  if (variant === "stage") return reader(false);
 
   // ── 形态 B：面板内嵌舒展版（带完整正文 + 真实选项 + 头像偏向 + 一键全屏 GalGame 大画布）──
   const boxStyle: React.CSSProperties = isDark
@@ -931,7 +848,7 @@ export function ScenePlayBar({
         {renderOptionsRow(true)}
         {renderInputForm(false)}
       </section>
-      {renderTheaterOverlay()}
+      
     </>
   );
 }

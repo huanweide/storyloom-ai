@@ -186,7 +186,7 @@ async function startServer() {
    */
   try {
     execFileSync(
-      "powershell.exe",
+      "pwsh.exe",
       ["-NoProfile", "-NonInteractive", "-Command", `Start-ScheduledTask -TaskName '${TASK_NAME}'`],
       { stdio: "ignore", windowsHide: true, timeout: 30_000 },
     );

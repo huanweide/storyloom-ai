@@ -8,6 +8,7 @@
  *   3. 反馈层：输出格式要求（NE| CI| PROGRESS| 选项）
  */
 
+import type { PackOperation } from "./pack-operation";
 import type { GameSessionContext, GameActionInput } from "./types";
 import { ACTION_LABELS } from "./types";
 import { buildCausalityContext } from "./causality-ledger";
@@ -17,6 +18,38 @@ import { buildGoalsContext } from "./goals";
 import { resolveAttempt, type AttemptResult } from "./attempt";
 import { isEntityTypeWord } from "./state-proposal";
 import { stripRevealTag } from "../parsing/reveal";
+import { choiceDensityDirective } from "./style-channels";
+
+/** 按 depth 0-4 把世界观设定分层（不硬截断，全量按需写出） */
+export function splitGameWorldLoreByDepth(
+  worldLore: GameSessionContext["worldLore"] | undefined,
+): {
+  depth0Block: string;
+  depth1Block: string;
+  depth2Block: string;
+  backgroundBlock: string;
+} {
+  const list = Array.isArray(worldLore) ? worldLore : [];
+  const d0: typeof list = [];
+  const d1: typeof list = [];
+  const d2: typeof list = [];
+  const bg: typeof list = [];
+  for (const item of list) {
+    const d = typeof item.depth === "number" && Number.isFinite(item.depth) ? Math.trunc(item.depth) : 3;
+    if (d <= 0) d0.push(item);
+    else if (d === 1) d1.push(item);
+    else if (d === 2) d2.push(item);
+    else bg.push(item);
+  }
+  const render = (items: typeof list) =>
+    items.map((l) => `- **${l.title}**：${stripRevealTag(l.content)}`).join("\n");
+  return {
+    depth0Block: d0.length ? `## 正文前强效设定（第 0 层 · 最高优先级，不得违背）\n${render(d0)}` : "",
+    depth1Block: d1.length ? `## 指令上方强效规则（第 1 层 · 常驻生效）\n${render(d1)}` : "",
+    depth2Block: d2.length ? `## 核心世界观与常驻规则（第 2 层 · 全量生效）\n${render(d2)}` : "",
+    backgroundBlock: bg.length ? `## 背景与触发设定（第 3–4 层）\n${render(bg)}` : "",
+  };
+}
 
 // ─── 操作归一化（阿游 P0：唯一归一化点）────────────────────────────
 // AI 产出中文操作（CI|获得|…/CI|消耗|/CI|装备|/CI|丢弃|），而引擎(game-engine.ts)、
@@ -397,7 +430,7 @@ WG|{"summary":"这一拍世界变了什么（一句话）","entities":{"upsert":
 
 21. **亲密回执（发生了亲密/性事就必写；没发生就整段省略）**：在选项之后另起一行写段头 ===亲密回执===，下一行写 INTIMACY| 加一行 JSON，形如：
 INTIMACY|{"partners":["柳如烟"],"acts":["kiss","foreplay","vaginal"],"positions":["传教士"],"protection":"none","ejaculation":"inside","climax":true,"exposure":"secret","summary":"两人在厢房缠了一场，都很尽兴"}
-- partners：参与者的名字（群交就把所有人都列上，用字符串数组）；acts：至少一个——kiss 亲吻 / foreplay 爱抚前戏 / oral 口交 / vaginal 插入做爱 / anal 肛交 / group 群交（多人）/ dual 双修 / other 其他；positions：体位（如 传教士、后入、女上、侧入、口交、骑乘…可多条）；protection：none 无防护 / condom 用了套 / pill 用了避孕药 / unknown 不详；ejaculation：inside 射在体内 / outside 体外 / none 没到那一步 / unknown 不详；climax：是否尽兴（true/false）；exposure（v3.44.0，必写）：secret 无人知晓（私下、没被人看见）/ witnessed 被人撞见或偷看到 / rumor 已经传开成了流言 / public 当众或人尽皆知——这决定它给声望添多少、把女子的堕落又推几步；summary：一句话写清这一场发生了什么、气氛如何。
+- partners：参与者的名字（群交就把所有人都列上，用字符串数组）；acts：至少一个——kiss 亲吻 / foreplay 爱抚前戏 / oral 口交 / foot 足交 / vaginal 插入做爱 / anal 肛交 / group 群交（多人）/ dual 双修 / other 其他；positions：体位（如 传教士、后入、女上、侧入、口交、骑乘…可多条）；protection：none 无防护 / condom 用了套 / pill 用了避孕药 / unknown 不详；ejaculation：inside 射在体内 / outside 体外 / none 没到那一步 / unknown 不详；climax：是否尽兴（true/false）；exposure（v3.44.0，必写）：secret 无人知晓（私下、没被人看见）/ witnessed 被人撞见或偷看到 / rumor 已经传开成了流言 / public 当众或人尽皆知——这决定它给声望添多少、把女子的堕落又推几步；summary：一句话写清这一场发生了什么、气氛如何。
 - 写过的事要被记住、要有回应：这条会带回之后的每一轮——角色记得和谁做过什么、在什么体位、是否尽兴。正文要写身体的余韵与情绪（酸痛、倦意、气息、痕迹、羞赧、依恋、吃醋…），之后各轮 NPC 的态度也必须带着这份记忆，不能当作没发生；同时按系统「亲密记忆」里记下的继续演。
 - 怀孕不是当场宣布的：只要写到「没戴套也没吃药（protection 为 none 或 unknown）+ 插入/群交/双修 + 射在体内（inside，或没写明）+ 尽兴」，系统就记一次受孕尝试，按家庭面板里可调的怀孕概率结算；可能怀上的是成年的女性参与者（对方；主角是女性时主角自己也可能）。生父说不清（多人/不详）时血脉会记成「？？」。不要自行写「她怀上了」「他怀上了」。
 {intimacySection}
@@ -552,13 +585,11 @@ export function buildGameSystemPrompt(ctx: GameSessionContext): string {  const 
     ? `\n## 本章已有正文（${ctx.existingContent.length} 字——游戏从这段内容之后续接，不得重复或推翻）\n${ctx.existingContent.slice(0, 3000)}`
     : "";
 
-  const worldSection =
-    ctx.worldLore.length > 0
-      ? `\n## 世界观设定\n${ctx.worldLore
-          .slice(0, 8)
-          .map((l) => `- **${l.title}**：${stripRevealTag(l.content).slice(0, 150)}`)
-          .join("\n")}`
-      : "";
+  const loreBuckets = splitGameWorldLoreByDepth(ctx.worldLore);
+  const worldSection = [loreBuckets.depth2Block, loreBuckets.backgroundBlock]
+    .filter(Boolean)
+    .map((b) => `\n${b}`)
+    .join("\n");
 
   // 人物段：在简介之外补「好感账本现值」与「玩家定义关系」。
   // 此前 AI 对好感一无所知——玩家把好感刷到 +40，AI 依旧按陌生人演。
@@ -849,7 +880,8 @@ ${ctx.worldFacts}
     .replace("{goalsSection}", buildGoalsContext(ctx.goals || []))
     .replace("{playerFreedomGuide}", buildPlayerFreedomGuide())
     .replace("{intimacySection}", ctx.intimacySection || "")
-    .replace("{secretSection}", `${secretSection}${worldStateSection}`);
+    .replace("叙事结束后单独一行给出 3-4 个编号选项", choiceDensityDirective(ctx.choiceDensity))
+    .replace("{secretSection}", `${secretSection}${worldStateSection}${loreBuckets.depth1Block ? `\n\n${loreBuckets.depth1Block}` : ""}`);
 }
 
 /**
@@ -882,7 +914,7 @@ export function buildPlayerActionGrounding(): string {
   ].join("\n");
 }
 
-export function buildActionPrompt(input: GameActionInput): string {
+export function buildActionPrompt(input: GameActionInput, pack?: PackOperation): string {
   const template =
     ACTION_PROMPTS[input.actionType] ?? ACTION_PROMPTS.custom;
 
@@ -892,7 +924,7 @@ export function buildActionPrompt(input: GameActionInput): string {
 
   let prompt = template
     .replace("{customText}", customText)
-    .replace("{itemHint}", input.targetItem ? `使用：${input.targetItem}` : "请列出可以使用的物品");
+    .replace("{itemHint}", pack ? pack.verb + "「" + pack.name + "」" : input.targetItem ? `使用：${input.targetItem}` : "请列出可以使用的物品");
 
   /**
    * 括号是行动的一部分（2026-11-28）。
@@ -921,7 +953,9 @@ export function buildActionPrompt(input: GameActionInput): string {
 
   // 玩家对**自己背包 / 自己脚步**的确定性操作：引擎已经先改了状态，模型只负责演绎后果。
   // 必须显式说明「不要再打一遍 CI|」，否则模型会再扣一次，背包出现双扣（真机最容易踩的静默错位）。
-  if (input.worldOp?.item) {
+  if (pack && !pack.spends) {
+    prompt = "【物品栏】玩家" + pack.verb + "「" + pack.name + "」，保留原物，不扣数量、不转移、不付款。只演绎用途与后果，勿重复写这件物品的 CI| 行。\n" + prompt;
+  } else if (input.worldOp?.item) {
     const verb = input.worldOp.kind === "discard" ? "丢掉了" : "用掉了";
     prompt =
       `【已经发生·不必再结算】玩家${verb}「${input.worldOp.item}」：背包已划掉这一件，不要再为它写 CI| 行、也不要写它还在手上。只写这一下带来的后果、旁人的反应、以及还留在手里的东西。\n` +

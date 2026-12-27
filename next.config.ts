@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
   //   表现为「程序能开、但数据库全挂」。显式列入 serverExternalPackages 后，Turbopack 会按真实包名
   //   "@prisma/client/runtime/client" 解析，运行时从 node_modules 正常 require。
   serverExternalPackages: [
+    "undici",
     "better-sqlite3",
     "@prisma/adapter-better-sqlite3",
     "@prisma/client",

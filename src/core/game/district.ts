@@ -16,7 +16,7 @@ export type DistrictBuildingId =
   | "brothel"
   | "dungeon"
   | "workshop"
-  | "bank";
+  | "bank" | "inn" | "manor" | "homes";
 
 export type DistrictBuildingStatus = "open" | "sealed";
 export type DistrictTone = "amber" | "gold" | "crimson" | "steel" | "iron" | "mist" | "stone";
@@ -136,24 +136,27 @@ export const DISTRICT_BUILDINGS: ReadonlyArray<DistrictBuilding> = Object.freeze
     id: "workshop",
     name: "工坊",
     glyph: "工",
-    eyebrow: "留白 · 待添",
-    blurb: "炉火还没生。日后的打造与修补，会在这里开张。",
-    status: "sealed",
+    eyebrow: "坊市 · 营业",
+    blurb: "木工台可修补庭院，料房核对用料。",
+    status: "open",
     tone: "mist",
-    actionLabel: "尚未开张",
+    actionLabel: "进入",
     bgUrl: "/game/ward/town-street.jpg",
   },
-  {
+  { 
     id: "bank",
     name: "钱庄",
     glyph: "兑",
-    eyebrow: "留白 · 待添",
-    blurb: "门板还上着。存兑与汇划，留给往后的日子。",
-    status: "sealed",
+    eyebrow: "坊市 · 营业",
+    blurb: "存取灵石、托管运费，凭单结账。",
+    status: "open",
     tone: "stone",
-    actionLabel: "尚未开张",
+    actionLabel: "进入",
     bgUrl: "/game/ward/town-street.jpg",
   },
+  {id:"inn",name:"栖云酒楼",glyph:"酒",eyebrow:"酒楼 · 留宿",blurb:"白日请客听故事，入夜凭约访客。楼上有三间客房。",status:"open",tone:"amber",actionLabel:"入店",bgUrl:"/weaver/ward/night/inn.webp"},
+  {id:"manor",name:"裴宅",glyph:"宅",eyebrow:"长宁巷 · 宅邸",blurb:"门前有人来取戏票。门里各有各的难处。",status:"open",tone:"crimson",actionLabel:"到门前",bgUrl:"/weaver/ward/night/manor.webp"},
+  {id:"homes",name:"民居巷",glyph:"巷",eyebrow:"民居 · 寻访",blurb:"找一户人家敲门，或站在巷口听动静。",status:"open",tone:"mist",actionLabel:"寻访",bgUrl:"/weaver/ward/night/house1.webp"},
 ]);
 
 /** 给界面的一份干净副本：外部怎么改都动不到机器正本 */

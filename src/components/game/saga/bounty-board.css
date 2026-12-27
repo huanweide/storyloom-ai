@@ -1,0 +1,127 @@
+/* 游戏本 · 榜框在弹层上，纸张在正文中。面板也能嵌在坊市内。 */
+.nv-wb.surface-floating.nv-task-modal[role="dialog"] {
+  width: min(1060px, 100%); max-width: 1060px; max-height: min(92dvh, 980px);
+  --timber: repeating-linear-gradient(2deg,#d1975b0a 0 1px,#21130612 2px 3px,transparent 4px 7px),
+    linear-gradient(110deg,#513122,#7d4d32 22%,#583622 57%,#6d442e 78%,#432817);
+  background: var(--timber); color:#34271c; padding: 9px;
+  border:1px solid #432817; border-radius: 7px;
+  box-shadow: inset 0 0 0 2px #ab805c,inset 0 0 0 4px #563521,0 24px 62px #21180e55;
+}
+.nv-task-modal .nv-wb-head {
+  background:linear-gradient(104deg,#163a34,#235147 60%,#163b34);
+  padding:10px 15px; min-height:56px; border:1px solid #c8a367; box-shadow:inset 0 0 0 3px #183b35,inset 0 0 0 4px #ceb47b73;
+}
+.nv-task-modal .nv-wb-title {font:600 23px/1.35 var(--zm-kai, KaiTi, serif);display:flex;align-items:center;gap:11px;letter-spacing:.22em;color:#ffedc3}
+.nv-task-modal .nv-wb-title small {font:400 12px/1.5 system-ui;letter-spacing:.12em;border-left:1px solid #d1ba8180;padding-left:13px;color:#f8eacb}
+.nv-task-modal .nv-wb-x {border:1px solid #cfba8880;color:#ffefd0;background:#ffffff08;width:34px;height:34px;border-radius:3px}
+.nv-task-modal .nv-wb-x:hover {background:#f9ecd2;color:#183b35}
+.nv-task-modal .tk-scroll {padding:0;overscroll-behavior:contain;scrollbar-color:#9d704a #e5d2ad;background:#f5ebd5;scrollbar-gutter:stable}
+.tk-root.bounty-board {
+  --ink:#253d36; --cinnabar:#943323; --ochre:#765031; --hair:#cdb993; --fill:#fff7e3;
+  font-family:var(--zm-song,SimSun,serif);color:#362e24;
+  background:linear-gradient(100deg,#f8efdfe6,#f9efd9db),url(/weaver/ward/110.webp) top center/cover #f5ead0;
+  padding: 14px clamp(13px,2vw,24px) 21px;gap:15px; min-width:0; overflow-wrap:anywhere;
+}
+.bounty-board :is(button,textarea) {font-family:inherit}
+.bounty-board button:not(:disabled) {cursor:pointer}
+.bounty-board button:disabled {opacity:.58;cursor:not-allowed}
+.bounty-board :is(button,textarea):focus-visible,.nv-task-modal .nv-wb-x:focus-visible {outline:3px solid #b87825;outline-offset:3px}
+.bounty-board .tk-head,.bounty-board .tk-account,.bounty-board .tk-filters,.bounty-board .tk-purse,.bounty-board .tk-bill-top,.bounty-board .tk-confirm {
+  display:flex;align-items:center;flex-wrap:wrap;gap:10px;
+}
+.bounty-board .tk-head {justify-content:space-between;padding:0 0 11px;border-bottom:1px solid var(--hair)}
+.bounty-board .tk-filters {gap:4px}
+.bounty-board .tk-filters button,.bounty-board .tk-back-link,.bounty-board .tk-refresh,.bounty-board .tk-asks button,
+.bounty-board .tk-back,.bounty-board .tk-say,.bounty-board .tk-ghost {
+  display:inline-flex;align-items:center;gap:6px;justify-content:center;min-height:35px;padding:6px 11px;font:600 13px/1.45 var(--zm-song,serif);
+  background:#fff9ea;border:1px solid #b8a078;border-radius:3px;color:var(--ink);
+}
+.bounty-board .tk-filters button {background:none;border:1px solid transparent;padding-inline:10px}
+.bounty-board .tk-filters button span {font:500 12px/1.5 system-ui;font-variant-numeric:tabular-nums}
+.bounty-board .tk-filters button[aria-pressed=true],.bounty-board .tk-say {background:var(--ink);color:#fff7dc;border-color:var(--ink)}
+.bounty-board .tk-account {gap:15px}
+.bounty-board .tk-purse {padding:0; border:0; background:none; margin:0;gap:6px;font-size:13px;color:#59412a}
+.bounty-board .tk-purse b {color:var(--cinnabar);font-size:15px}
+.bounty-board .tk-purse span {margin:0 8px 0 0;color:#6c513b}
+.bounty-board .tk-purse svg {color:#906628}
+.bounty-board .tk-sec {margin:0;padding:0;border:0;background:transparent}
+.bounty-board .tk-sec>h4 {font-size:16px;color:var(--ink);margin:0 0 9px}
+.bounty-board .tk-sec>h4 small {font-size:12px;font-weight:400;letter-spacing:normal;color:#6c513b}
+.bounty-board .tk-offers {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px 16px;padding-top:3px}
+.bounty-board .tk-offer {
+  position:relative;isolation:isolate;display:flex;flex-direction:column;gap:8px;min-width:0;
+  padding:18px 17px 15px;border-radius:2px;border:1px solid #b99a6d;
+  background:linear-gradient(125deg,#fff9e9 20%,#f8eccf 90%);box-shadow:0 3px 6px #59402422,0 1px 1px #62452422;
+}
+.bounty-board .tk-offer.is-work {background:linear-gradient(120deg,#fffdf3,#f7f1df);border-color:#bfae8b}
+.bounty-board .tk-offer::before {content:"";position:absolute;inset:5px;border:1px solid #b799623f;pointer-events:none;z-index:-1}
+.bounty-board .tk-offer::after {content:"";position:absolute;top:-4px;left:calc(50% - 5px);width:10px;height:10px;border:1px solid #8e6435;border-radius:50%;background:radial-gradient(circle at 35% 25%,#ffecac,#ab783b 64%,#74532d);box-shadow:0 2px 3px #51381e55}
+.bounty-board .tk-bill-top {gap:8px;min-height:26px}
+.bounty-board .tk-kind {
+  display:inline-flex;align-items:center;font:600 12px/1.6 var(--zm-song,serif);white-space:nowrap;
+  padding:1px 7px;letter-spacing:.15em;border-radius:1px;color:#fff4db;background:#28584c;border:1px solid #26564c;
+}
+.bounty-board .tk-kind.is-bounty {color:#fff3d7;background:#7b4a26;border-color:#724120}
+.bounty-board .tk-loc {display:inline-flex;align-items:center;gap:3px;color:#684e35;font-size:12px}
+.bounty-board .tk-seal {display:inline-block;transform:rotate(-6deg);padding:2px 4px;font:700 14px/1.2 var(--zm-kai,KaiTi,serif);letter-spacing:.08em;color:var(--cinnabar);border:2px solid currentColor;outline:1px solid currentColor;outline-offset:-4px;border-radius:3px}
+.bounty-board .tk-bill-top .tk-seal {margin-left:auto}
+.bounty-board .tk-offer h4 {margin:0;letter-spacing:.035em;color:#2a3027;font:700 clamp(17px,1.4vw,20px)/1.45 var(--zm-kai,KaiTi,serif)}
+.bounty-board .tk-sum {flex:1 0 auto;font:14px/1.7 var(--zm-song,serif);color:#594734;margin:0}
+.bounty-board .tk-meta-card {margin:0;min-width:0}
+.bounty-board .tk-meta-card .rc-index {border-radius:3px;border-color:#b1986e70;background:#fffdf477;max-width:100%;min-height:34px}
+.bounty-board .tk-offer-foot {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding-top:10px;margin:2px 0 0;border-top:1px dashed #b9a277}
+.bounty-board .tk-pay {color:var(--ochre);font-size:13px;display:inline-flex;align-items:baseline;gap:4px;margin:0}
+.bounty-board .tk-pay small {font-size:12px}
+.bounty-board .tk-pay b {font:600 23px/1.1 Georgia,serif;color:var(--cinnabar);font-variant-numeric:tabular-nums}
+.bounty-board .tk-go,.bounty-board .tk-accept {display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #1d443b;color:#fffae9;background:#225348;min-height:36px;border-radius:3px;padding:7px 13px;font:600 14px/1.35 var(--zm-song,serif);box-shadow:inset 0 0 0 2px #ffffff14,0 2px 2px #5033191f}
+.bounty-board .tk-accept,.bounty-board .tk-done {background:#923928;border-color:#843021}
+.bounty-board .tk-task,.bounty-board .tk-nego,.bounty-board .tk-history li,.bounty-board .tk-empty,.bounty-board .tk-confirm {border:1px solid var(--hair);border-radius:3px;background:#fffaeb;padding:14px}
+.bounty-board .tk-task {display:block;border-left:4px solid var(--cinnabar)}
+.bounty-board .tk-task .tk-meta-card {margin:9px 0}
+.bounty-board .tk-task :is(.tk-ghost,.tk-go){margin:6px 8px 0 0}
+.bounty-board .tk-ghost {background:none;color:var(--cinnabar);border-color:#cda692}
+.bounty-board .tk-confirm,.bounty-board .tk-err {margin-top:8px;color:#832a1f;background:#fff2df}
+.bounty-board .tk-err,.bounty-board .tk-notice,.bounty-board .tk-empty {font-size:14px;line-height:1.6}
+.bounty-board .tk-err button,.bounty-board .tk-empty button {margin-left:12px}
+.bounty-board .tk-nego {display:grid;gap:12px}
+.bounty-board .tk-nego-head {margin:0;align-items:center}
+.bounty-board .tk-title {font-size:20px;line-height:1.5;color:var(--ink)}
+.bounty-board .tk-quote b {font-size:21px;color:var(--cinnabar)}
+.bounty-board .tk-msgs {max-height:clamp(125px,22dvh,280px);overscroll-behavior:contain}
+.bounty-board .tk-msg p,.bounty-board .tk-input,.bounty-board .tk-known,.bounty-board .tk-dim,.bounty-board .tk-askhints {font-size:14px;line-height:1.7;border-radius:3px}
+.bounty-board .tk-msg.is-player p {color:#fffcf1;background:#26554b}
+.bounty-board .tk-input {background:#fffdf5;border-radius:3px;min-height:64px}
+.bounty-board .tk-acts {gap:9px}
+.bounty-board .tk-history li {padding:9px 12px}
+@media (hover:hover) {
+  .bounty-board .tk-offer:is(:hover,:focus-within) {border-color:#9a7440;box-shadow:0 5px 12px #66442330}
+  .bounty-board :is(.tk-asks button,.tk-filters button,.tk-refresh,.tk-back,.tk-back-link,.tk-ghost):not(:disabled,[aria-pressed=true]):hover {background:#f2e2be;border-color:#98713c;color:#382717}
+  .bounty-board :is(.tk-go,.tk-say,.tk-accept):not(:disabled):hover {background:#103a31;color:white;box-shadow:0 3px 7px #44301a40}
+  .bounty-board :is(.tk-done,.tk-accept):not(:disabled):hover {background:#752819}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .bounty-board :is(button,.tk-offer) {transition:background-color .15s,border-color .15s,box-shadow .16s,transform .15s}
+  .bounty-board button:not(:disabled):active {transform:translateY(1px)}
+  .bounty-board .tk-go svg {transition:transform .15s}
+  .bounty-board .tk-go:hover svg {transform:translateX(2px)}
+}
+@media(max-width:940px) {.bounty-board .tk-offers {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px) {
+  .nv-wb.surface-floating.nv-task-modal[role="dialog"] {padding:5px;max-height:94dvh}
+  .nv-task-modal .nv-wb-title {font-size:20px;gap:7px}
+  .nv-task-modal .nv-wb-title small {display:none}
+  .tk-root.bounty-board {padding:10px;gap:12px}
+  .bounty-board .tk-offers {grid-template-columns:minmax(0,1fr)}
+  .bounty-board .tk-filters {flex:1 0 100%;display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+  .bounty-board .tk-filters button {padding:5px 1px;gap:3px;font-size:12px}
+  .bounty-board .tk-account {justify-content:space-between;width:100%;gap:5px}
+  .bounty-board .tk-purse {font-size:12px;gap:4px}
+  .bounty-board .tk-purse span {margin-right:3px}
+  .bounty-board .tk-refresh {padding:6px}
+  .bounty-board .tk-filters button,.bounty-board .tk-go,.bounty-board .tk-acts button {min-height:40px}
+  .bounty-board .tk-nego {padding:10px}
+  .bounty-board .tk-nego-head {align-items:flex-start}
+  .bounty-board .tk-input {font-size:16px}
+  .bounty-board .tk-offer-head {flex-wrap:wrap}
+  .bounty-board .tk-history em {margin:0}
+}

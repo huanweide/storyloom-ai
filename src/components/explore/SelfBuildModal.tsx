@@ -11,11 +11,26 @@ import {
 } from "@/core/explore/types";
 import { INGEST_ACCEPT_ATTR, type IngestedFileSummary, type SkippedFile } from "@/core/parsing/file-ingest";
 import { bundleToAdopted, type ParsedBundle } from "@/core/parsing/unified";
+import { ParseEvidence } from "@/components/import/ParseEvidence";
 import { uploadFilesToIngest } from "@/lib/parsing/upload-files";
 
 export type SelfBuildMode = "inject" | "parse";
 
+const cardTypes = {
+  worldview: ["世界规则", "world", "law"],
+  protagonist: ["人物", "character", ""],
+  plot_thread: ["前史故事", "story", "history"],
+  map: ["地点", "world", "geography"],
+  factions: ["势力", "world", "faction"],
+  power_system: ["力量体系", "world", "magic_system"],
+  item: ["物品", "item", "item"],
+  custom: ["其他设定", "world", "custom"],
+} as const;
+type CardType = keyof typeof cardTypes;
+
 interface Props {
+  novelCards?: boolean;
+  gameCards?: boolean;
   open: boolean;
   initialMode?: SelfBuildMode;
   currentStep: ExploreStep;
@@ -42,6 +57,8 @@ function guessDirectTitle(inputTitle: string, files: IngestedFileSummary[], text
 }
 
 export function SelfBuildModal({
+  novelCards = false,
+  gameCards = false,
   open,
   initialMode = "inject",
   currentStep,
@@ -54,6 +71,9 @@ export function SelfBuildModal({
   const folderInputId = useId();
 
   const [mode, setMode] = useState<SelfBuildMode>(initialMode);
+  const [chosen, setChosen] = useState<CardType | null>(null);
+  const type = chosen ?? (Object.hasOwn(cardTypes, currentStep) ? currentStep as CardType : "worldview");
+  const person = gameCards && type === "protagonist";
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [depth, setDepth] = useState<InjectDepth>(2);
@@ -168,7 +188,7 @@ export function SelfBuildModal({
       const res = await fetch("/api/parsing/unified", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: src.slice(0, 200_000) }),
+        body: JSON.stringify({ text: src }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok || !data.bundle) {
@@ -192,26 +212,31 @@ export function SelfBuildModal({
     }
     setSubmitting(true);
     try {
+      if (gameCards && !title.trim()) { toastError("请填写卡片名称"); return; }
+      if (novelCards && person && src.length > 2000) { toastError("角色表最多保存 2000 字，较长的经历可单独建背景卡。"); return; }
+      if (gameCards && src.length > 20000) { toastError("单张卡最多 20000 字，请拆成多张"); return; }
       const finalTitle = guessDirectTitle(title, loadedFiles, src);
       const item: AdoptedItem = {
         id: `direct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        step: currentStep,
+        step: gameCards ? (type === "item" ? "power_system" : type === "custom" ? currentStep : type) : currentStep,
         title: finalTitle,
         content: src.slice(0, 20000),
         timestamp: Date.now(),
-        kind: "world",
-        category: "custom",
+        kind: gameCards ? cardTypes[type][1] : "world",
+        category: gameCards ? cardTypes[type][2] || undefined : "custom",
+        ...(person ? { name: finalTitle } : {}),
         keys: [finalTitle],
-        depth,
-        injectMode: "direct",
+        depth: person ? undefined : depth,
+        injectMode: person && novelCards ? undefined : "direct",
       };
       await onAddItems([item], { syncToProject: hasProject && syncToProject });
+      setChosen(null);
       clearInputs();
       onClose();
     } finally {
       setSubmitting(false);
     }
-  }, [text, title, loadedFiles, currentStep, depth, hasProject, syncToProject, onAddItems, clearInputs, onClose]);
+  }, [gameCards, novelCards, person, type, text, title, loadedFiles, currentStep, depth, hasProject, syncToProject, onAddItems, clearInputs, onClose]);
 
   /** 执行「加入已选解析卡」 */
   const handleAddParsed = useCallback(async () => {
@@ -285,7 +310,7 @@ export function SelfBuildModal({
               <Icon name="zap" size={15} className="text-[var(--nv-creative)]" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-[var(--nv-text-primary)]">自我构筑设定</h3>
+              <h3 className="text-sm font-semibold text-[var(--nv-text-primary)]">{gameCards ? "新建卡片" : "自我构筑设定"}</h3>
               <p className="text-[10.5px] text-[var(--nv-text-muted)]">
                 粘贴文本、选文件或从文件夹批量导入——可直接注入上下文（选层级），或解析成设定卡
               </p>
@@ -316,9 +341,9 @@ export function SelfBuildModal({
             >
               <div className="flex items-center gap-1.5 text-xs font-semibold">
                 <Icon name="zap" size={13} className="text-[var(--nv-creative)]" />
-                ① 直接注入上下文
+                {gameCards ? "自己建卡" : "① 直接注入上下文"}
               </div>
-              <p className="mt-0.5 text-[10px] text-[var(--nv-text-muted)]">不拆解原文，自选层级位置立刻生效</p>
+              <p className="mt-0.5 text-[10px] text-[var(--nv-text-muted)]">{gameCards ? "选择类型，填写名称与设定" : "不拆解原文，自选层级位置立刻生效"}</p>
             </button>
             <button
               type="button"
@@ -425,6 +450,14 @@ export function SelfBuildModal({
             )}
           </div>
 
+          {gameCards && mode === "inject" && (
+            <label className="flex items-center gap-3 text-sm font-medium">卡片类型
+              <select className="flex-1 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-abyss)] p-2" value={type}
+                onChange={e => setChosen(e.target.value as CardType)}>
+                {Object.entries(cardTypes).map(([key, value]) => <option key={key} value={key}>{value[0]}</option>)}
+              </select>
+            </label>
+          )}
           {/* 3. 文本输入区 */}
           <div className="space-y-2">
             {mode === "inject" && (
@@ -432,7 +465,7 @@ export function SelfBuildModal({
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="标题（选填，留空自动用文件名或首行）"
+                placeholder={gameCards ? person ? "人物姓名，例如：林舟" : "卡片名称，例如：潮汐钟" : "标题（选填，留空自动用文件名或首行）"}
                 maxLength={60}
                 className="w-full rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-3 py-2 text-xs text-[var(--nv-text-secondary)] placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50 focus:outline-none"
               />
@@ -448,7 +481,7 @@ export function SelfBuildModal({
                 }
               }}
               rows={mode === "parse" && parsedCards.length > 0 ? 4 : 6}
-              placeholder="把你的世界观、人物小传、硬规则、背景设定或整章内容贴在这里，也可以直接点上方「选文件导入」或「从文件夹导入」…"
+              placeholder={person && mode === "inject" ? "人物设定：身份、经历、目标、能力、与其他人的关系…" : "把你的世界观、人物小传、硬规则、背景设定或整章内容贴在这里，也可以直接点上方「选文件导入」或「从文件夹导入」…"}
               aria-label="自我构筑设定内容"
               className="w-full resize-y rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-3 py-2.5 text-xs leading-relaxed text-[var(--nv-text-secondary)] placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50 focus:outline-none"
             />
@@ -459,7 +492,8 @@ export function SelfBuildModal({
           </div>
 
           {/* 4A. 直接注入 → 选择层级位置 */}
-          {mode === "inject" && (
+          {person && mode === "inject" && <p className="text-xs">人物姓名和人设将写入角色表。建卡后可在清单中{novelCards ? "指定主角" : "指定为我"}。</p>}
+          {mode === "inject" && !person && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-[var(--nv-text-primary)]">选择注入层级位置</span>
@@ -526,6 +560,7 @@ export function SelfBuildModal({
 
               {bundle && (
                 <div className="space-y-2 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/40 p-3">
+                  <ParseEvidence bundle={bundle} />
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="text-[var(--nv-text-secondary)]">
                       解析结果：角色 {bundle.characters.length} · 世界 {bundle.loreEntries.length} · 时间线 {bundle.timeline.length} · 故事线 {bundle.storylines.length}（{(bundle.meta.elapsedMs / 1000).toFixed(1)}s）
@@ -621,7 +656,7 @@ export function SelfBuildModal({
                 className="btn-creative inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting ? <Icon name="loader" size={12} className="animate-spin" /> : <Icon name="zap" size={12} />}
-                直接注入到第 {depth} 层
+                {person ? "创建人物卡" : <>直接注入到第 {depth} 层</>}
               </button>
             ) : (
               <button

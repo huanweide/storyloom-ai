@@ -1,4 +1,5 @@
 "use client";
+import {RainDesk} from "./RainDesk";
 
 /**
  * CharacterSheetPanel —— 游戏本「角色卡 / 个人界面」
@@ -34,16 +35,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icons";
 import { toastError, toastSubtle, confirmDialog } from "@/components/ui/toast";
-import { CharacterSheetView } from "./CharacterSheetView";
+import { word } from "@/core/game/power-panel";
+import { CharacterSheetView, type TownSheetFields } from "./CharacterSheetView";
 import { Figure, NameGlyph } from "@/components/game/NameGlyph";
 import { looksLikePersonName } from "@/core/game/character-admission";
 import { isLocalPlayerItem } from "@/core/game/reconcile";
 import { normalizeGender } from "@/core/game/character-gender";
 import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
+import {PortraitStudio} from "./PortraitStudio";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
 
-export interface CharacterSheet {
+export interface CharacterSheet extends TownSheetFields {
   /**
    * 他自己记下的经历（2026-11-30）。
    * 章纲是客观台账，这是「他用自己的话记的那一条」——第一人称、带口气、只给他本人看。
@@ -52,7 +55,7 @@ export interface CharacterSheet {
   name: string;
   role?: string;
   title?: string;
-  age?: string;
+  age?: string | number;
   /** 性别：优先读取已确认的值；未写时由后端依档案/立绘核对写回（高/中置信才落账），玩家随时可改。 */
   gender?: string;
   appearance?: string;
@@ -121,8 +124,20 @@ export interface CharacterSheet {
   updatedAt?: string;
 }
 
+/** 城镇立绘是本地静态素材。头像和衣柜各自优先保留玩家的图。 */
+export function sheetPortrait(sheet: CharacterSheet | null, mode: "avatar" | "fullbody", avatarUrl: string) {
+  const portrait = typeof sheet?.portrait === "string" ? sheet.portrait : "";
+  const townUrl = /^\/weaver\/ward\/city\/(?:fe)?male-[0-5]\.webp$/.test(portrait) ||
+    (sheet?.origin === "town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(portrait)) ? portrait : "";
+  const outfit = mode === "fullbody" ? sheet?.latestOutfitShot?.url : "";
+  const url = outfit || avatarUrl || townUrl;
+  return { url, outfit: !!outfit, town: !!townUrl && townUrl === url };
+}
+
 interface SheetItem {
   name: string;
+  quantity?: number;
+  equipped?: boolean;
   category?: string;
   owner?: string;
   broken?: boolean;
@@ -209,14 +224,14 @@ export function CharacterSheetPanel({
   useEffect(() => {
     if (!open) return;
     return onLedgerChanged((d) => {
-      if (!d?.source || ["attire", "interact", "person", "market", "focus", "visible"].includes(d.source)) {
+      if (!d?.source || ["attire", "interact", "person", "market", "focus", "visible","card","world","action","game"].includes(d.source)) {
         setSheetRev((v) => v + 1);
       }
     });
   }, [open]);
   useEffect(() => {
     if (!open || !sagaId || sheetRev === 0) return;
-    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, { cache: "no-store" })
+    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? "?sessionId="+encodeURIComponent(sessionId) : ""}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((cr) => {
         if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
@@ -224,7 +239,7 @@ export function CharacterSheetPanel({
         }
       })
       .catch(() => { /* keep previous */ });
-  }, [open, sagaId, sheetRev]);
+  }, [open, sagaId, sheetRev,sessionId]);
   /** 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子 */
   const [world, setWorld] = useState<{
     allLive: boolean;
@@ -306,9 +321,8 @@ export function CharacterSheetPanel({
 
   const sheet: CharacterSheet | null = name ? sheets[name] || { name } : null;
 
-  // 打开一张没写性别的卡：让后端依据已有档案核对一次；高/中置信且有依据才写回。
-  // 低置信/未知保持手动确认按钮；玩家已经选了或填写了的绝不被覆盖。
-  useEffect(() => {
+  // 阅读角色卡不触发模型。玩家可以直接选性别，或明确点按模型核对。
+  const checkGender = () => {
     if (!open || !name || editing) return;
     const sh = sheets[name];
     if (!sh || normalizeGender(sh.gender)) return;
@@ -329,8 +343,11 @@ export function CharacterSheetPanel({
         });
       })
       .catch(() => { genderTriedRef.current.delete(key); /* 核对失败不算错：保留手动确认，下次还能再问 */ })
-      .finally(() => setGenderProbingName((cur) => (cur === name ? null : cur)));
-  }, [open, name, sagaId, sheets, editing]);
+      .finally(() => {
+        genderTriedRef.current.delete(key);
+        setGenderProbingName((cur) => (cur === name ? null : cur));
+      });
+  };
 
   /**
    * 个人背包：owner 匹配（空 owner 视为玩家）；货币单独归组。
@@ -572,15 +589,8 @@ export function CharacterSheetPanel({
     }
   };
 
-  /**
-   * 画头像（2026-11-27）：一张脸不该靠玄学。
-   *
-   * 提示词留空 → 后端按档案（外貌/势力/境界/性格）自己写一句，可重 roll 换构图；
-   * 玩家写了 → **原样用**，不让模型"改良"成另一句。
-   */
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [avatarPrompt, setAvatarPrompt] = useState("");
-  const [promptOpen, setPromptOpen] = useState(false);
+  const [redraw,setRedraw]=useState("")
+  useEffect(()=>{setRedraw("")},[open,name,sagaId])
   /**
    * 补全档案的确认态（2026-12-02 用户令「不知道要补哪里→智能检测；要确认态+提示词」）：
    * 与后端同一张字段清单，缺哪几样摆出来给人看——补的是设定，按钮写清楚。
@@ -610,44 +620,6 @@ export function CharacterSheetPanel({
   }, [sheet]);
   const [afOpen, setAfOpen] = useState(false);
   const [afHint, setAfHint] = useState("");
-  const drawAvatar = async () => {
-    if (!name || avatarBusy) return;
-    setAvatarBusy(true);
-    try {
-      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          generate: true,
-          roll: Date.now(),
-          ...(avatarPrompt.trim() ? { prompt: avatarPrompt.trim() } : {}),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "画不出来");
-      setSheets((prev) => ({
-        ...prev,
-        [name]: {
-          ...(prev[name] || { name }),
-          avatarVersion: data.avatarVersion,
-          // v3.69.0：生图时若后端依档案确认了性别，一并写回本卡状态（互动假人立刻可用）
-          ...(data.gender ? { gender: String(data.gender) } : {}),
-        },
-      }));
-      toastSubtle(data.genderInferred
-        ? `画好了 · 已按档案确认为${data.gender}角色（可随时修改）`
-        : "画好了");
-      // 画完顺手把「写一句」面板弹出来（2026-12-02 用户令：写一句不该是并排的
-      // 第二个莫名按钮，而是画完之后想调整时的那一步——不满意就写一句再重 roll）
-      setPromptOpen(true);
-    } catch (e: any) {
-      toastError(e.message || "画不出来");
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
   /**
    * 换人（2026-11-26 重做）：不再自己 PATCH playAsName 瞬间换人——那是 bug。
    * 统一交给父级走服务端闸门：主角没死会拒，死了才换且自动切下一章。
@@ -932,6 +904,10 @@ export function CharacterSheetPanel({
               {!normalizeGender(sheet.gender) && (
                 <span className="px-1 text-[var(--nv-text-tertiary)]">
                   {genderProbingName === name ? "核对中…" : "待确认"}
+                  <button type="button" className="ml-1 underline" disabled={!!genderProbingName || editing}
+                    title="仅在点击后调用模型，也可以直接选性别" onClick={checkGender}>
+                    AI 核对（耗额度）
+                  </button>
                 </span>
               )}
               {normalizeGender(sheet.gender) === "其他" && (
@@ -1009,22 +985,25 @@ export function CharacterSheetPanel({
               const avatarUrl = sheet?.avatarVersion && name
                 ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`
                 : "";
-              const outfitUrl = sheet?.latestOutfitShot?.url || "";
-              const activePortraitUrl = portraitMode === "fullbody" ? (outfitUrl || avatarUrl) : avatarUrl;
-              const isShowingOutfit = portraitMode === "fullbody" && Boolean(outfitUrl);
+              const { url: activePortraitUrl, outfit: isShowingOutfit, town } = sheetPortrait(sheet, portraitMode, avatarUrl);
+              const preview = () => setPortraitLightbox({
+                url: activePortraitUrl,
+                title: `${name}${isShowingOutfit ? " · 全身穿搭立绘" : town ? " · 城镇立绘" : " · 角色头像"}`,
+                description: isShowingOutfit ? sheet?.latestOutfitShot?.look : town ? sheet?.background || sheet?.profile : sheet?.appearance,
+              });
               return (
                 <div className="relative">
                   <button
-                    onClick={() => void drawAvatar()}
-                    disabled={avatarBusy || !name}
-                    title={isShowingOutfit ? "当前显示衣柜换装立绘 · 点击重绘原始头像" : sheet?.avatarVersion ? "重绘立绘" : "绘制立绘"}
+                    onClick={activePortraitUrl?preview:()=>setRedraw(name||"")}
+                    disabled={!name}
+                    title={activePortraitUrl?"放大查看立绘":"绘制立绘"}
                     className="group relative block w-full overflow-hidden rounded-xl border border-[var(--nv-border-2)] bg-[#f4ece0] shadow-[inset_0_1px_0_rgba(255,255,255,.45),0_14px_30px_-20px_rgba(0,0,0,.45)] disabled:opacity-60"
                   >
                     {activePortraitUrl && name ? (
                       <Figure
                         src={activePortraitUrl}
                         name={name}
-                        alt={isShowingOutfit ? `${name} 的全身穿搭立绘` : `${name} 的头像`}
+                        alt={isShowingOutfit ? `${name} 的全身穿搭立绘` : town ? `${name}的城镇立绘` : `${name} 的头像`}
                         shape="frame"
                         imgClassName={
                           portraitMode === "fullbody"
@@ -1053,7 +1032,7 @@ export function CharacterSheetPanel({
                       </span>
                     )}
                     <span className="absolute inset-x-0 bottom-0 bg-black/55 py-0.5 text-center text-[10.5px] text-white opacity-0 transition-opacity group-hover:opacity-100">
-                      {avatarBusy ? "绘制中…" : sheet?.avatarVersion ? "重绘" : "绘立绘"}
+                      {activePortraitUrl?"放大查看":"绘立绘"}
                     </span>
                   </button>
                   {activePortraitUrl && name && (
@@ -1061,11 +1040,7 @@ export function CharacterSheetPanel({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setPortraitLightbox({
-                          url: activePortraitUrl,
-                          title: `${name}${isShowingOutfit ? " · 全身穿搭立绘" : " · 角色头像"}`,
-                          description: isShowingOutfit ? sheet?.latestOutfitShot?.look : sheet?.appearance,
-                        });
+                        preview();
                       }}
                       title="放大查看立绘"
                       aria-label="放大查看立绘"
@@ -1078,47 +1053,22 @@ export function CharacterSheetPanel({
               );
             })()}
 
-            {/* 画一张：点下去先弹提示词（可空＝按档案默认画）——写一句是画完之后
-                想调整时的那一步，不再并排两个莫名按钮（2026-12-02 用户令） */}
-            <div className="mt-1 flex items-center gap-1">
-              <button
-                onClick={() => void drawAvatar()}
-                disabled={avatarBusy || !name}
-                className="min-w-0 flex-1 rounded border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[11.5px] text-[var(--nv-text-tertiary)] hover:border-[var(--nv-creative)]/50 hover:text-[var(--nv-creative)] disabled:opacity-50"
-              >
-                {avatarBusy ? "绘制中…" : sheet?.family?.childId ? "绘当前年龄阶段" : sheet?.avatarVersion ? "重绘" : "绘立绘"}
-              </button>
-            </div>
-            {sheet?.family?.childId && (
-              <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                {sheet.family.age ?? sheet.age} 岁 · {sheet.family.stage === "adult" ? "成年" : sheet.family.stage === "youth" ? "少年" : "幼年"}阶段。每个年龄阶段单独保存，长大不会覆盖旧立绘。
-              </p>
-            )}
-            {promptOpen && (
-              <div className="mt-1 flex items-center gap-1">
-                <input
-                  value={avatarPrompt}
-                  onChange={(e) => setAvatarPrompt(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !avatarBusy && name) void drawAvatar();
-                  }}
-                  placeholder="写一句画面提示（可空，回车就画）：雪夜，青衫，半张脸在灯影里"
-                  className="min-w-0 flex-1 rounded border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-1.5 py-0.5 text-[11.5px] text-[var(--nv-text-primary)] outline-none focus:border-[var(--nv-creative)]/50"
-                />
-                <button
-                  onClick={() => void drawAvatar()}
-                  disabled={avatarBusy || !name}
-                  className="shrink-0 rounded border border-[var(--nv-creative)]/50 px-1.5 py-0.5 text-[11.5px] text-[var(--nv-creative)] disabled:opacity-50"
-                >
-                  {avatarBusy ? "画着…" : sheet?.avatarVersion ? "按这句重画" : "就按这句画"}
-                </button>
-              </div>
-            )}
-
+            <button type="button" disabled={!name} onClick={()=>setRedraw(name||"")}
+              className="mt-2 w-full rounded-lg border border-[#b9916c] bg-[#fff7e8] px-2 py-1.5 text-xs text-[#793827] hover:bg-[#f2e4cb]">
+              {sheet?.avatarVersion||sheet?.portrait?"重绘立绘":"绘制立绘"} · 提示词
+            </button>
+            {sheet?.family?.childId&&<p className="mt-1 text-xs">按当前年龄阶段单独保存，保留旧阶段画像。</p>}
+            {redraw&&redraw===name&&sheet&&<PortraitStudio key={sagaId+name} sagaId={sagaId} sheet={sheet}
+              current={sheetPortrait(sheet,"avatar",sheet.avatarVersion?`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`:"").url}
+              close={()=>setRedraw("")} onSaved={data=>{
+                setSheets(prev=>({...prev,[name]:{...prev[name],name,avatarVersion:data.avatarVersion,avatarPrompt:data.avatarPrompt,...(data.gender ? { gender: String(data.gender) } : {})}}))
+                switchPortraitMode("avatar")
+                toastSubtle(data.genderInferred?"立绘已保存，已核对档案性别":"立绘与提示词已保存")
+              }}/>}
             {/* 人物速览：左栏不再只有一张脸和名单，一行能认出「他是谁、跟谁、多强」 */}
             {(sheet?.faction || sheet?.realm || sheet?.role || sheet?.age) && (
               <div className="mt-2 flex flex-wrap gap-1">
-                {[sheet?.faction, sheet?.realm, sheet?.age].filter(Boolean).map((v, i) => (
+                {[sheet?.origin === "town-night" ? sheet.role : "", sheet?.faction, (sheet as any)?.powerPanel?.realm, sheet?.age].filter(Boolean).map((v, i) => (
                   <span
                     key={`${v}-${i}`}
                     className="rounded-md border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/70 px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--nv-text-tertiary)]"
@@ -1248,13 +1198,17 @@ export function CharacterSheetPanel({
                   </p>
                 )}
                 {orderedNames.map((n) => {
-                  const sh = sheets[n];
+                  const entry = sheets[n];
+                  const sh = entry && {...entry,realm:word((entry as any).powerPanel?.realm||entry.realm)};
                   const on = n === name;
                   /* 称号是卡自带的字段，不并进名字：名字一行、身份/境界一行。
                      数据里若被模型写成「陈九渊·漕帮帮主」，这里拆开显示；
                      改名走编辑表单，不靠显示层改数据。 */
                   const [bareName, inlineTitle] = n.split(/[·・]/);
                   const sub = [sh?.role || inlineTitle?.trim(), sh?.realm].filter(Boolean).join(" · ");
+                  const thumbnail = sheetPortrait(sh, "avatar", sh?.avatarVersion
+                    ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}&v=${sh.avatarVersion}`
+                    : "");
                   return (
                     <button
                       key={n}
@@ -1268,13 +1222,11 @@ export function CharacterSheetPanel({
                       {/* 名册里也显示立绘：全人物统一视觉，不再是一排首字色块 */}
                       <span className="h-[28px] w-[28px] shrink-0 overflow-hidden rounded-full border border-[var(--nv-border-2)]">
                         <Figure
-                          src={sh?.avatarVersion
-                            ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}&v=${sh.avatarVersion}`
-                            : null}
+                          src={thumbnail.url || null}
                           name={n}
                           shape="circle"
                           size={12}
-                          imgClassName="h-full w-full object-cover object-top"
+                          imgClassName={`h-full w-full object-cover object-top${thumbnail.town && thumbnail.url.includes("/night/") ? " origin-top scale-150" : ""}`}
                         />
                       </span>
                       <span className="min-w-0 flex-1">
@@ -1423,6 +1375,7 @@ export function CharacterSheetPanel({
               </div>
             )}
 
+            {!loading&&!editing&&!isSelf&&name&&<RainDesk sessionId={sessionId} focus={name}/>}
             {loading ? (
               <p className="py-16 text-center text-xs text-[var(--nv-text-muted)]">读取角色卡…</p>
             ) : roster.length === 0 && !name ? (
@@ -1432,8 +1385,10 @@ export function CharacterSheetPanel({
             ) : (
               <CharacterSheetView
                 sheet={sheet as any}
+                allLive={world.allLive}
                 grouped={grouped}
-                onUseItem={onUseItem}
+                onUseItem={isSelf ? onUseItem : undefined}
+                sessionId={isSelf ? sessionId : null} contextSessionId={sessionId}
                 onPickPerson={(n) => { if (sheets[n]) { setName(n); setEditing(false); } }}
                 onToggleLive={toggleLive}
                 liveSaving={liveSaving}
@@ -1568,14 +1523,8 @@ function EditForm({ form, setForm, saving, onSave, onCancel }: {
         {/* 势力与境界（2026-11-27）：他是哪一边的人、这个世界怎么量他的强弱 */}
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">势力 / 门派</span>
           <input value={form.faction || ""} onChange={(e) => set({ faction: e.target.value })} className={inputCls} placeholder="如：漕帮 / 青云宗 / 无门无派" /></label>
-        <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">境界 / 修为 / 官阶</span>
-          <input value={form.realm || ""} onChange={(e) => set({ realm: e.target.value })} className={inputCls} placeholder="如：炼气三层 / 后天 / 从六品" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">所在位置</span>
           <input value={form.status?.location || ""} onChange={(e) => setStatus({ location: e.target.value })} className={inputCls} placeholder="如：城南破庙" /></label>
-        <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">体力（0-100）</span>
-          <input type="number" min={0} max={100} value={form.status?.hp ?? ""} onChange={(e) => setStatus({ hp: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} /></label>
-        <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">精神（0-100）</span>
-          <input type="number" min={0} max={100} value={form.status?.spirit ?? ""} onChange={(e) => setStatus({ spirit: e.target.value === "" ? undefined : Number(e.target.value) })} className={inputCls} /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">伤势</span>
           <input value={form.status?.injury || ""} onChange={(e) => setStatus({ injury: e.target.value })} className={inputCls} placeholder="如：左臂刀伤" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">情绪</span>
@@ -1626,16 +1575,6 @@ function EditForm({ form, setForm, saving, onSave, onCancel }: {
           {form.memory || "还没写。等他攒够值得记的经历，模型会自己总结一段。"}
         </div>
       </div>
-      <label className="block">
-        <span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">能力 / 金手指（一行一个，检定时作为加成依据）</span>
-        <textarea
-          rows={3}
-          value={(form.abilities || []).join("\n")}
-          onChange={(e) => set({ abilities: e.target.value.split("\n").map((s) => s.trim()).filter(Boolean) })}
-          className={inputCls}
-          placeholder={"如：\n寒潭剑意（近战 +15）\n过目不忘（调查 +10）"}
-        />
-      </label>
       <div className="grid gap-2 lg:grid-cols-2">
         <label className="block">
           <span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">兵刃 / 法宝（一行一件，战斗模块直接调用）</span>

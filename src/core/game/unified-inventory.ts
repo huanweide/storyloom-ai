@@ -9,6 +9,7 @@
  */
 
 import type { GameItem } from "./types";
+import { isCityRelic } from "./city-relic";
 
 export type UnifiedCategory = "all" | "clothing" | "tool" | "goods" | "consumable" | "currency";
 
@@ -202,7 +203,7 @@ export function buildUnifiedInventory(input: {
       (sagaId ? unifiedItemImageUrl(sagaId, name, { personName: owner, category }) : undefined);
 
     out.push({
-      id: stableId(owner, name, category),
+      id: isCityRelic(raw) ? raw.cityRelic.id : stableId(owner, name, category),
       name,
       owner,
       quantity: qty,

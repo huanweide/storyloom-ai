@@ -1,3 +1,5 @@
+/* 城中生活 */
+import {syncCity} from "@/core/game/city-server";
 /**
  * /api/game/world/town —— 城镇沙盒统一接口（v3.88.0）
  *
@@ -72,7 +74,7 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
     role: String(sheet?.role || ""),
     faction: String(sheet?.faction || ""),
     gender: sheet?.gender === "male" ? "male" : "female",
-    bio: String(sheet?.bio || "").slice(0, 120),
+    bio: String(sheet?.bio || (sheet?.origin==="town-night" ? sheet?.profile : "") || "").slice(0, 120),
     townVenue: sheet?.townVenue ? String(sheet.townVenue) : undefined,
     isTownNpc: Boolean(sheet?.isTownNpc),
     forSale: Boolean(sheet?.forSale),
@@ -81,10 +83,14 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
     imprisoned: Boolean(rs.imprisoned),
     dead: Boolean(sheet?.dead || rs.dead),
     axes: rs.axes,
-    avatarUrl: `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`,
+    avatarUrl: sheet?.origin==="town-resident" && !sheet.avatarVersion && /^\/weaver\/ward\/city\/(?:female|male)-[0-5]\.webp$/.test(sheet.portrait) ? sheet.portrait :
+      sheet?.origin==="town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(sheet?.portrait)?sheet.portrait:`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`,
   };
 }
 
+import {publicVisit,syncNightCast} from "@/core/game/night-story-server";
+import {streetCast} from "@/core/game/town-residents";
+import {visitView} from "@/core/game/town-visit";
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
@@ -98,6 +104,7 @@ export async function GET(req: Request) {
         sagaId: true,
         currentRound: true,
         extensions: true,
+        states:{take:1,orderBy:{round:"desc"},select:{items:true}},
         saga: { select: { id: true, playAsName: true, characterSheets: true, sourceSnapshot: true } },
       },
     });
@@ -118,8 +125,29 @@ export async function GET(req: Request) {
       }).catch(() => {});
     }
     const sheets = ensured.sheets;
-
+    if(Object.keys(streetCast(sagaId,sheets,me)).length){
+      const seeded=await stateWriter.updateSheets(sagaId,({sheets:latest})=>{
+        const added=streetCast(sagaId,latest,me)
+        return Object.keys(added).length?{sheets:{...latest,...added}}:{}
+      })
+      Object.assign(sheets,seeded.sheets)
+    }
     const ext = parseExtensions(session.extensions) as Rec;
+    let nightView=visitView(ext,me,sheets);
+    if(nightView.v.venue==="manor"&&JSON.stringify(ext.townVisit?.estate)!==JSON.stringify(nightView.entry.estate)){
+      await stateWriter.updateSession(sessionId,({ext:latest,round})=>{
+        const local=visitView(latest,me,sheets);
+        if(round!==session.currentRound||local.v.revision!==nightView.v.revision)return {};
+        return {patch:{townVisit:local.v}};
+      });
+    }
+    if(sagaId&&["manor","inn","homes"].includes(nightView.v.venue)){
+      const updated=await syncNightCast(sagaId,nightView,session.currentRound);
+      if(updated)Object.assign(sheets,updated);
+    }
+
+
+    if(sagaId)nightView=await syncCity(sagaId,ext,me,sheets,session.currentRound);
     const econ = normalizeEconomy(ext.economy, typeof session.saga.sourceSnapshot === "string" ? session.saga.sourceSnapshot : "");
     const cons = normalizeConsequenceState(ext.consequences);
     const att = deriveWorldAttitude(cons.transgression);
@@ -170,6 +198,7 @@ export async function GET(req: Request) {
       sagaId,
       me,
       round: Math.max(1, Number(session.currentRound) || 1),
+      visit: publicVisit(nightView,sheets,Array.isArray(session.states[0]?.items)?session.states[0].items:[]),
       currentPlace,
       presentNames,
       journey,

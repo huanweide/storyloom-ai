@@ -11,6 +11,9 @@
 import { NextResponse } from "next/server";
 import { processGameTurn } from "@/core/game/game-engine";
 import type { GameActionType } from "@/core/game/types";
+import {prisma} from "@/lib/prisma";
+import {visitView} from "@/core/game/town-visit";
+import {parseExtensions} from "@/core/game/session-extensions";
 import { verifyIntent, weighIntent } from "@/core/game/jev";
 import { toSnapshot } from "@/core/game/scene";
 import { loadScene } from "@/lib/game-scene";
@@ -71,6 +74,15 @@ export async function POST(req: Request) {
         items: Array.isArray(scene?.items) ? scene.items : undefined,
         reachable: Array.isArray(scene?.reachable) ? scene.reachable : undefined,
       };
+  if(body.townScene===true&&scenePlace){
+    const current=await prisma.gameSession.findUnique({where:{id:sessionId},select:{extensions:true,saga:{select:{playAsName:true,characterSheets:true}}}});
+    if(!current?.saga)return NextResponse.json({error:"找不到存档"},{status:404});
+    const local=visitView(parseExtensions(current.extensions),current.saga.playAsName||"主角",(current.saga.characterSheets||{}) as Record<string,any>);
+    if(local.place!==scenePlace)return NextResponse.json({error:"地点已改变，请回到当前房间再推演"},{status:409});
+    sceneSnap.presentNames=local.people;
+    loaded.scene.place=local.place;
+    loaded.scene.time=local.time;
+  }
   const isPass = actionType === "pass";
   const intentText = isPass ? "" : (declareText || actionText || "");
   /**
@@ -169,6 +181,7 @@ export async function POST(req: Request) {
             costPeriods,
             townTravel,
             ...(scenePlace ? { scenePlace } : {}),
+            ...(scenePlace && body.townScene===true?{townScene:true}:{}),
             ...(interactionBias ? { interactionBias } : {}),
           },
           req.signal

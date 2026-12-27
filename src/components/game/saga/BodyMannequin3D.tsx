@@ -1,12 +1,9 @@
 "use client";
 
 /**
- * v3.98.0 · 互动抽屉的 3D 裸体假人 —— 直接挂载妆阁/暗牢同一尊 Doll3D
+ * v3.98.0 · 互动抽屉的 3D 角色模型 —— 直接挂载妆阁/暗牢同一尊 Doll3D
  *
- * 不再维护第二套 Three.js 场景（旧那套女偶没有后来的程序化站姿，男偶没有
- * maleOrganGroup 挺起/射精与暗棕肤色，导致互动抽屉与内部界面裸模不同步）。
- * 现在这里只负责：
- *   · 以「全裸素体」的衣装层挂载 <Doll3D>（女=粉偶裸体贴图，男=带阳物男偶）；
+ *   · 与衣柜共用当前人物卡的衣装记录；
  *   · 保住身体部位拾取（点模特就近取部位）、自定义部位落点与失败回退。
  * 正面/背面继续由父组件 side 控制；WebGL 不可用或布偶加载失败时回调 onFail 回退平面图。
  */
@@ -32,6 +29,7 @@ export interface MannequinDraftPoint {
 }
 
 interface Props {
+  attire?: import("@/core/game/pink-layers").DollAttireLike | null;
   gender: BodyGender;
   side: BodySide;
   pins: BodyPinDef[];
@@ -46,9 +44,6 @@ interface Props {
 }
 
 type Spot = { key: string; xPct: number; yPct: number };
-
-/** 空 worn + 配饰也记成脱过 = pinkLayersFromAttire 推成全裸（外披/上衣/下裳/鞋袜/配饰全空）。 */
-const NUDE_ATTIRE = { worn: {}, off: { accessory: "无" } };
 
 /** 快捷部位在全身立像上的近似落点（百分比，与 viewBox 映射来的关键点混合取最近）。 */
 const FRONT_EXTRA: Record<BodyGender, Array<{ key: string; x: number; y: number }>> = {
@@ -136,13 +131,13 @@ export function BodyMannequin3D(props: Props) {
       className="bm3 bm3-doll"
       onClick={handleClick}
       role="group"
-      aria-label={`${gender === "female" ? "女性" : "男性"}裸体假人（${side === "front" ? "正面" : "背面"}）`}
+      aria-label={`${gender === "female" ? "女性" : "男性"}角色模型（${side === "front" ? "正面" : "背面"}）`}
       data-bm3-status="ready"
       data-bm3-engine="doll3d"
       data-gender={gender}
       data-side={side}
     >
-      <Doll3D gender={gender} pose="stand" side={side} attire={NUDE_ATTIRE} showcase={false} hideControls />
+      <Doll3D gender={gender} pose="stand" side={side} attire={props.attire} showcase={false} hideControls />
     </div>
   );
 }

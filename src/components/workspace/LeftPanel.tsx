@@ -90,13 +90,14 @@ export function LeftPanel({
   const moreActive = moreTabs.some((t) => t.key === activeTab);
 
   return (
-    <aside className="w-64 h-full border-r border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] backdrop-blur-sm flex flex-col shrink-0 overflow-hidden">
+    <aside className="desk-library w-64 h-full border-r border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] backdrop-blur-sm flex flex-col shrink-0 overflow-hidden">
       <div className="flex items-end gap-0.5 overflow-x-auto border-b border-[var(--nv-border-2)] px-1.5 pt-1.5 bg-[var(--nv-surface-1)] scrollbar-hide">
         {visibleTabs.map((t) => {
           const active = activeTab === t.key;
           return (
             <button
               key={t.key}
+              aria-pressed={active}
               onClick={() => onTabChange(t.key)}
               className={`flex shrink-0 items-center justify-center gap-1 rounded-t-lg px-2.5 py-1.5 text-[11px] transition-all ${
                 active
@@ -113,6 +114,7 @@ export function LeftPanel({
         {/* 更多▾：规则收起，故事线已置顶常显 */}
         <div className="relative z-50 shrink-0" ref={moreBtnRef}>
           <button
+            aria-expanded={moreMenuOpen} aria-pressed={moreActive}
             onClick={() => setMoreMenuOpen((o) => !o)}
             className={`flex items-center gap-0.5 rounded-t-lg px-2.5 py-1.5 text-[11px] transition-all ${
               moreActive || moreMenuOpen

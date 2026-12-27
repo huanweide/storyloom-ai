@@ -11,12 +11,12 @@ import path from "node:path";
 const ROOT = path.resolve(__dirname, "../../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8").replace(/\r\n/g, "\n");
 
-describe("互动抽屉 3D 假人（挂载 Doll3D · 无红点 · 纯悬浮 · 与内部裸模同步）", () => {
+describe("互动抽屉 3D 假人（挂载 Doll3D · 无红点 · 纯悬浮 · 与衣柜同步）", () => {
   const src = read("src/components/game/saga/BodyMannequin3D.tsx");
 
   it("直接挂载妆阁 / 暗牢同一尊 Doll3D，不再自建 Three.js 或加载旧女偶 v3/v2 资源", () => {
     expect(src).toContain('import { Doll3D } from "./Doll3D";');
-    expect(src).toContain("<Doll3D gender={gender} pose=\"stand\" side={side} attire={NUDE_ATTIRE} showcase={false} hideControls />");
+    expect(src).toContain("<Doll3D gender={gender} pose=\"stand\" side={side} attire={props.attire} showcase={false} hideControls />");
     expect(src).not.toContain("new THREE.WebGLRenderer");
     expect(src).not.toContain("loadFemaleDoll(");
     expect(src).not.toContain("doll-assets");
@@ -24,14 +24,15 @@ describe("互动抽屉 3D 假人（挂载 Doll3D · 无红点 · 纯悬浮 · �
     expect(src).not.toContain("Superhero_Male");
   });
 
-  it("全裸衣层：空 worn + 配饰也记脱过 → pinkLayersFromAttire 推成全裸（女偶走裸体贴图、男偶默认 undressed）", () => {
-    expect(src).toContain('const NUDE_ATTIRE = { worn: {}, off: { accessory: "无" } };');
+  it("互动跟随当前角色的衣装和已脱记录", () => {
+    expect(src).not.toContain("NUDE_ATTIRE");
+    expect(read("src/components/game/saga/InteractionHub.tsx")).toContain("attire={sheets[activeName]?.attire}");
     const pink = read("src/core/game/pink-layers.ts");
     expect(pink).toContain('const accessory = attire.worn?.accessory ? active("accessory") : !attire.off?.accessory;');
     expect(pink).toContain("nude: onCount === 0");
   });
 
-  it("去掉红点标识：不渲染任何 bm3-pin / bm3-markers / 圆点；正常裸体上 0 个覆盖元素", () => {
+  it("去掉红点标识：不渲染任何 bm3-pin / bm3-markers / 圆点；模型上 0 个覆盖元素", () => {
     expect(src).not.toContain('className="bm3-markers"');
     expect(src).not.toContain('className={`bm3-pin');
     expect(src).not.toContain("bm3-draft-pin");

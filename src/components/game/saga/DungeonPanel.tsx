@@ -1715,7 +1715,7 @@ export function DungeonPanel({townPlace,
                   </div>
                   <ScenePlayBar
                     sessionId={sessionId}
-                    sceneLabel={townPlace||(isSelf ? "暗牢" : `暗牢 · ${cur.name}`)}
+                    townScene={!!townPlace} sceneLabel={townPlace||(isSelf ? "暗牢" : `暗牢 · ${cur.name}`)}
                     tone="dark"
                     backdropImage="/game/ward/dungeon-passage.jpg"
                     target={isSelf ? undefined : cur.name}

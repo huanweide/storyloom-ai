@@ -32,6 +32,10 @@ export interface TravelEstimate {
   far: boolean;
   /** 给正文的一句话，不是给玩家看的数值 */
   phrase: string;
+  /** 离开当前地点、进入目标区域时实际经过的地点。大界域不作为中转落脚点。 */
+  via?: string[];
+  /** 从区域外前往内部地点时必须先停在入口。 */
+  entry?: string;
 }
 
 /** 远行门槛。到了这一步，正文必须写出路上的一段 */
@@ -65,7 +69,7 @@ function phraseOf(steps: number, to: string, goingOut: boolean, targetTier: numb
 export function estimateTravel(tree: PlaceTree, from: string, to: string): TravelEstimate {
   const a = String(from || "").trim();
   const b = String(to || "").trim();
-  if (!a || !b || a === b) {
+  if (!b || a === b) {
     return { from: a, to: b, steps: 0, far: false, phrase: phraseOf(0, b || a, false, 4) };
   }
 
@@ -88,6 +92,15 @@ export function estimateTravel(tree: PlaceTree, from: string, to: string): Trave
   // 给 1 会让 AI 一句"拐个弯"就跨了州。
   if (common === 0 && steps <= 2) steps = 3;
   if (steps <= 0) steps = 1;
+  const host = tree.nodes[b]?.parent;
+  const gate = host && tree.nodes[host]?.children.find(x => /(?:山门|大门|北门|入口)$/.test(x));
+  const entry = gate && b !== gate && (!la.includes(host) || a === gate || a === host) ? gate : undefined;
+  if (entry && a !== entry) steps = Math.max(steps, a === host ? 3 : FAR_STEPS);
+  const via = [
+    ...la.slice(common, -1).reverse(),
+    ...lb.slice(common, -1).filter(node => !entry || node !== host),
+    ...(entry ? [entry] : []),
+  ].filter(x => x !== a && x !== b && tree.nodes[x]?.tier >= 3);
 
   let far = steps >= FAR_STEPS || targetTier <= 1;
   // 判成远行就把档位抬到远行档：不然会出现"far=true 但 steps=3"，提示词里
@@ -101,12 +114,14 @@ export function estimateTravel(tree: PlaceTree, from: string, to: string): Trave
     steps,
     far,
     phrase: phraseOf(steps, b, up > 0, targetTier, far),
+    ...(via.length ? { via } : {}),
+    ...(entry ? { entry } : {}),
   };
 }
 
 /** 给提示词的一行硬约束：不许瞬移 */
 export function travelDirective(e: TravelEstimate): string {
-  if (!e.to || e.steps <= 0) return "";
+  if (!e.from || !e.to || e.steps <= 0) return "";
   if (e.far) {
     return `从${e.from}到${e.to}是远行（${e.phrase}）。正文必须写出路上的一段，不能一句话就已抵达；`
       + `路上可能遇到人、天气、盘查或变故，但不得因此把玩家拦在原地。`;

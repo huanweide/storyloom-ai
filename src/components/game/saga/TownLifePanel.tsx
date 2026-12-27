@@ -14,11 +14,12 @@
  *
  * 面板只做：走进、离开、换区、打工、自开/收线、闹事；买卖盘铺上台比斗仍是原面板的事，正文推演不在这里。
  */
+import {wardImage} from "./ward-art";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import styles from "./TownLifePanel.module.css";
 import {
-  backdropOf,
+
   jobPayOf,
   periodLabel,
   type ArenaCard,
@@ -64,13 +65,13 @@ const ENTRY_LABEL: Record<string, string> = { wage: "工钱", income: "进账", 
 export function TownLifePanel({
   sessionId,
   initialTab = "shops",
-  initialShop = "shop",
+  initialShop = "shop",initialZone,
   onClose,
   onDraft,
 }: {
   sessionId: string;
   initialTab?: Tab;
-  initialShop?: ShopId;
+  initialShop?: ShopId;initialZone?:string;
   onClose: () => void;
   /** 「随时随地推演」才是核心：把一句要问的话/第一步带回下方正文推演（由主推演 LLM 来演） */
   onDraft?: (text: string) => void;
@@ -118,7 +119,7 @@ export function TownLifePanel({
     booted.current = true;
     void (async () => {
       const j = await call(initialTab === "arena" ? { op: "enter_arena" } : { op: "enter_shop", shop: initialShop }, true);
-      if (j) return;
+      if(j){if(initialZone)await call(initialTab==="arena"?{op:"move_arena",zone:initialZone}:{op:"move_shop",shop:initialShop,zone:initialZone});return}
       try {
         const r = await fetch(`/api/game/world/town-life?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
         const g = (await r.json().catch(() => ({}))) as LifeView;
@@ -132,7 +133,7 @@ export function TownLifePanel({
         setErr("翻不开百业志。");
       }
     })();
-  }, [call, initialShop, initialTab, sessionId]);
+  }, [call, initialShop, initialTab, initialZone,sessionId]);
 
   const switchTab = useCallback(
     (next: Tab) => {
@@ -457,7 +458,7 @@ export function TownLifePanel({
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               className={styles.backdrop}
-              src={tab === "arena" ? backdropOf("arena") : backdropOf((shopDef?.id || shopId) as ShopId)}
+              src={wardImage(tab==="arena"?"arena":shopDef?.id||shopId, (view?.clock?.period??0)>=2?"night":"day")}
               alt=""
               aria-hidden="true"
             />

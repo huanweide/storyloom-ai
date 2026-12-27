@@ -43,6 +43,8 @@ export function rankForContribution(contribution: number): string {
  * 投帖被收下时授了「亲传弟子」，不能因为归一化时按贡献重算就被悄悄降回外门弟子；功绩涨过授的位阶，照样升。
  */
 export function resolveFactionRank(granted: string | undefined, contribution: number): string {
+  // 客卿是永久礼聘，不参与门内弟子按贡献晋级的序列。
+  if (granted === "永久客卿") return granted;
   const derived = rankForContribution(contribution);
   const g = clean(granted, 12);
   const ranks = FACTION_RANKS as readonly string[];
@@ -118,7 +120,7 @@ export function normalizeMyFactions(raw: unknown): MyFaction[] {
     out.push({
       name,
       contribution,
-      rank: resolveFactionRank(typeof o.rank === "string" ? o.rank : undefined, contribution),
+      rank: name==="听雨楼" && /^(粗使|清倌|红倌|头牌|花魁|掌事|楼主)$/.test(String(o.rank)) ? String(o.rank) : resolveFactionRank(typeof o.rank === "string" ? o.rank : undefined, contribution),
       joinedRound: Math.max(0, Math.trunc(Number(o.joinedRound) || 0)),
     });
   }

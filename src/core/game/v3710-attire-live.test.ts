@@ -34,6 +34,8 @@ describe("v3.71.0 · 妆阁即时反馈（本地先动，回包再校准）", ()
 
   it("体内物预演：塞入 / 取出", () => {
     const before = defaultAttire();
+    expect(optimisticAttire(before,{action:"insert",name:"玉塞",where:"rear"})).toBeNull();
+    for(const slot of ["bottom","underwear"] as const) if(before.worn[slot]) before.worn[slot]!.state="half";
     const in1 = optimisticAttire(before, { action: "insert", name: "玉塞", where: "rear" });
     expect(in1?.insertables.some((i) => i.name === "玉塞" && i.where === "rear")).toBe(true);
     const back = optimisticAttire(in1!, { action: "pullout", where: "rear", name: "玉塞" });

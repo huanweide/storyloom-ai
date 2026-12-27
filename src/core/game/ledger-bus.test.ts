@@ -86,7 +86,9 @@ describe("ledger-bus · 右侧面板与跑团桌面之间的账本广播", () =>
     expect(page).toContain('notifyLedgerChanged("world")');
     expect(page).toContain('notifyLedgerChanged("pack")');
     // v3.81.0：角色卡里「使用物品」也走 act（跑团模式先过裁定卡），不再直通 runAction 绕开检定
-    expect(page).toContain("onUseItem={(itemName) => { setSheetOpen(false); void act(\"custom\", `使用「${itemName}」`); }}");
+    expect(page).toMatch(/onUseItem=\{status === "playing"[\s\S]{0,220}if \(it\) usePackItem\(it\)/);
+    expect(page).toMatch(/function usePackItem\(i: GItem\)[\s\S]{0,100}void act\("use_item"/);
+    expect(page).toContain('worldOp: { kind: "use", item: i.name, owner: i.owner }');
     expect(page).not.toContain('void runAction("custom", `使用「${itemName}」`');
   });
 });

@@ -42,7 +42,7 @@ export default async function ChangelogPage({
           <div className="flex items-center gap-3">
             <Icon name="clipboard" size={20} className="text-[var(--nv-text-secondary)]" />
             <h1 className="text-base font-bold text-[var(--nv-text-primary)]">更新面板</h1>
-            <span className="text-xs text-[var(--nv-text-muted)]">说书人 Storyloom 版本与更新记录</span>
+            <span className="text-xs text-[var(--nv-text-muted)]">织梦人 Storyloom 版本与更新记录</span>
           </div>
           <Link href="/" className="text-sm text-[var(--nv-text-muted)] hover:text-[var(--nv-text-secondary)] transition-colors inline-flex items-center gap-1.5">
             <Icon name="arrowLeft" size={14} /> 回首页

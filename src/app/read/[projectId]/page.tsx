@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { FanqieDesk } from "@/components/workspace/FanqieDesk";
 import { Icon } from "@/components/ui/icons";
 import { toastError } from "@/components/ui/toast";
 import { Loading, EmptyState } from "@/components/ui/States";
@@ -276,6 +277,7 @@ export default function ReadPage() {
           >
             {READER_THEME_LABEL[theme]}
           </button>
+          <FanqieDesk projectId={projectId} currentId={currentId} />
           <Link
             href={`/workspace/${projectId}`}
             className="btn-ghost text-xs px-2 py-1.5 rounded-lg flex items-center gap-1 ml-1"

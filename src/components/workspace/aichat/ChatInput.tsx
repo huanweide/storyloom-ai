@@ -41,7 +41,7 @@ export function ChatInput({ message, loading, selectedText, onMessageChange, onS
           </button>
         ) : (
           <button
-            onClick={onSend}
+            onClick={() => onSend()}
             disabled={!message.trim()}
             className="btn-primary w-8 h-8 rounded-lg flex items-center justify-center shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
             title="发送"

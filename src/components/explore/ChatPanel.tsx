@@ -204,7 +204,7 @@ export function ChatPanel({
       )}
 
       {/* ── 对话列表 ── */}
-      <div className="relative flex-1 min-h-0">
+      <div className="weave-chat relative flex-1 min-h-0">
         {/* 空状态背景水印：一个淡朱砂「说」字，给首屏一点纸面之外的气口 */}
         {messages.length <= 1 && aiConfigured !== false && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-start justify-end overflow-hidden pr-8 pt-20">
@@ -218,7 +218,7 @@ export function ChatPanel({
                 opacity: 0.10,
               }}
             >
-              说
+              织
             </span>
           </div>
         )}
@@ -281,7 +281,7 @@ export function ChatPanel({
                   style={{ animation: "nf-bubble-in 0.3s var(--ease-spring) both" }}
                 >
                   {!isUser && (
-                    <div className="w-7 h-7 rounded-full bg-[var(--nv-creative)]/15 border border-[var(--nv-creative)]/30 flex items-center justify-center shrink-0 mb-1 shadow-[0_0_12px_var(--nv-creative-soft)]">
+                    <div role="img" aria-label="织梦人" title="织梦人 · 天机织机之灵" className="weave-face w-7 h-7 rounded-full bg-[var(--nv-creative)]/15 border border-[var(--nv-creative)]/30 flex items-center justify-center shrink-0 mb-1 shadow-[0_0_12px_var(--nv-creative-soft)]">
                       <Icon name="bot" size={14} className="text-[var(--nv-creative)]" />
                     </div>
                   )}
@@ -418,19 +418,19 @@ export function ChatPanel({
 
             {/* 开场引导：把「第一句话说什么」做成一块能一眼看懂的起点墙 */}
             {messages.length <= 1 && !loading && aiConfigured !== false && (
-              <div className="flex min-h-[52vh] animate-[nf-card-in_0.5s_ease-out_both] flex-col items-center justify-center px-2 py-4 text-center">
+              <div className="flex min-h-[38vh] animate-[nf-card-in_0.5s_ease-out_both] flex-col items-center justify-center px-2 py-4 text-center">
                 <div className="text-[10px] font-bold tracking-[0.3em] text-[var(--nv-creative)]">
-                  {kicker}
+                  <span className="weave-face mx-auto mb-2 block h-12 w-12 rounded-full" aria-hidden="true" />织梦人 · {kicker}
                 </div>
                 <h2
-                  className="mt-4 text-[32px] font-black leading-[1.22] text-[var(--nv-text-primary)] sm:text-[44px]"
+                  className="mt-2 text-[24px] font-black leading-[1.22] text-[var(--nv-text-primary)] sm:text-[32px]"
                   style={{ fontFamily: 'var(--zm-song, "Noto Serif SC", "Songti SC", STSong, SimSun, serif)' }}
                 >
                   先聊明白，
                   <br className="sm:hidden" />
                   再收成卡。
                 </h2>
-                <p className="mx-auto mt-4 max-w-[30em] text-[14px] leading-relaxed text-[var(--nv-text-tertiary)]">
+                <p className="mx-auto mt-2 max-w-[36em] text-[14px] leading-relaxed text-[var(--nv-text-tertiary)]">
                   {guide}
                 </p>
                 {/* 三步流程：先聊清楚 → AI 出卡 → 点收下才生效。
@@ -442,13 +442,13 @@ export function ChatPanel({
                   <span aria-hidden="true">→</span>
                   <span className="rounded-full border border-[var(--nv-border-2)] px-2.5 py-1">③ 点「收下这张」才生效</span>
                 </div>
-                <div className="mx-auto mt-6 grid max-w-3xl gap-4 text-left sm:grid-cols-3">
+                <div className="mx-auto mt-4 grid max-w-3xl gap-3 text-left sm:grid-cols-3">
                   {P[currentStep].slice(0, 3).map((p, i) => (
                     <button
                       key={p}
-                      onClick={() => onSend(p)}
+                      onClick={() => { setDraft(old => old ? old + "\n" + p : p); taRef.current?.focus(); }}
                       disabled={loading}
-                      className="group relative min-h-[168px] overflow-hidden rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/75 p-5 pb-11 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--nv-creative)]/40 hover:shadow-[0_20px_44px_-26px_var(--nv-creative-soft)] active:scale-[0.98] disabled:opacity-50"
+                      className="group relative min-h-[124px] sm:min-h-[158px] overflow-hidden rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/75 p-5 pb-11 transition-all duration-300 hover:-translate-y-1 hover:border-[var(--nv-creative)]/40 hover:shadow-[0_20px_44px_-26px_var(--nv-creative-soft)] active:scale-[0.98] disabled:opacity-50"
                     >
                       <span className="font-mono text-[10px] tracking-[0.2em] text-[var(--nv-creative)]">
                         0{i + 1}
@@ -461,14 +461,14 @@ export function ChatPanel({
                       </span>
                       <span className="absolute inset-x-5 bottom-4 flex items-center gap-2 text-[10px] tracking-[0.08em] text-[var(--nv-text-muted)]">
                         <span className="h-px flex-1 bg-[var(--nv-border-2)]" />
-                        从这句开始
+                        填入草稿
                       </span>
                     </button>
                   ))}
                 </div>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  {quickActions ? quickActions : <span className="text-[11px] text-[var(--nv-text-muted)]">也可以直接粘贴整段设定或大纲</span>}
-                </div>
+                {!quickActions && <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <span className="text-[11px] text-[var(--nv-text-muted)]">也可以直接粘贴整段设定或大纲</span>
+                </div>}
               </div>
             )}
 
@@ -509,6 +509,7 @@ export function ChatPanel({
 
       {/* ── 输入区：一块能写长句的地方（不是一条输入框） ── */}
       <div className="border-t border-[var(--nv-border-2)] px-4 py-3 shrink-0 bg-[var(--nv-void)]/80 backdrop-blur-sm">
+        {quickActions}
         <div
           className={`rounded-[22px] border transition-all duration-200 ${
             focused
@@ -516,7 +517,7 @@ export function ChatPanel({
               : "border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] shadow-[0_12px_36px_-30px_rgba(0,0,0,.4)]"
           }`}
         >
-          <div className="flex items-start gap-2 px-3 pt-2.5">
+          <div className="weave-compose flex items-start gap-2 px-3 pt-2.5">
             <span className="mt-0.5 flex shrink-0 items-center gap-1 rounded-md border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-1.5 py-0.5 text-[9px] text-[var(--nv-text-tertiary)]">
               <Icon name={STEP_LUCIDE[currentStep]} size={10} className="text-[var(--nv-creative)]" />
               {L[currentStep]}

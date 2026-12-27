@@ -25,6 +25,8 @@
  * 解析失败按"没有增量"处理：抽取不许影响聊天。
  */
 
+import { disclose, harvest,readIntel } from "@/core/game/world-intelligence";
+import { hatredPrompt } from "@/core/game/world-hatred";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
@@ -294,6 +296,8 @@ export async function POST(req: NextRequest) {
   const persist = async (
     list: typeof nextThreads,
     mutate?: (latest: {
+      places: GameExtensions["places"];
+      worldIntel: GameExtensions["worldIntel"];
       events: NonNullable<GameExtensions["npcEvents"]>;
       moods: MoodState[];
       promises: ChatPromise[];
@@ -314,6 +318,7 @@ export async function POST(req: NextRequest) {
     const latest = parseExtensions(raw);
     const patch = mutate
       ? mutate({
+          places:latest.places,worldIntel:latest.worldIntel,
           events: latest.npcEvents || [],
           moods: normalizeMoods(latest.moods as MoodState[] | undefined),
           promises: normalizePromises(latest.promises as ChatPromise[] | undefined),
@@ -486,6 +491,7 @@ export async function POST(req: NextRequest) {
       ...(selfGag !== "none"
         ? [`【收到的传音异常】${selfName0}此刻嘴里被塞着东西——只能发出含混的呜咽，说不出整话。你收到的是闷响与手势，凭语气猜测意思；回复照常，但开头用半句描写察觉对方的异常（如「见你半晌挤不出一句整话」）。`]
         : []),
+      hatredPrompt(sheets[speaker]||{}),
       buildChatVoiceBlock({ persona, customVoicePrompt: customVoice }),
       `你们的关系：${bond ? BOND_LABEL[bond] : "相识"}${level ? `，好感 ${level}` : ""}${
         link?.status === "accepted" ? "，已经互通传音" : ""
@@ -552,6 +558,7 @@ export async function POST(req: NextRequest) {
       };
       const ac = new AbortController();
 
+      const intelligenceLines:{speaker:string;text:string}[]=[];
       let anyFallback = false;
       let repliedThread = withMine;
       /** 每个回话者抽出来的尾巴（等全部说完再统一落地：两个人同时改同一份账会互相覆盖） */
@@ -601,6 +608,7 @@ export async function POST(req: NextRequest) {
 
         // 拆分：台词给玩家，增量留给引擎（解析失败就当没有增量，台词照常落库）
         const parsed = parseChatDelta(reply);
+        if(parsed.text) intelligenceLines.push({speaker,text:parsed.text});
         let deltaObj = parsed.delta;
         let via: "tail" | "fallback" | "none" = deltaObj ? "tail" : "none";
         let deltaErr = parsed.error;
@@ -831,6 +839,7 @@ export async function POST(req: NextRequest) {
           offersAfter = offers;
           return {
             npcEvents: events, moods, promises, heard, chatMemos, offers, itemRumors, consequences,
+            worldIntel: intelligenceLines.reduce((list,line)=>harvest(disclose(list,text,line.speaker),line.text,line.speaker,latest.places?.known||[],Object.keys(sheets)),readIntel(latest.worldIntel)),
             acquaintances: acqNext, chatMemory: memStep.memory,
           };
         });

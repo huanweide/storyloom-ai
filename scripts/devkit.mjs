@@ -105,7 +105,16 @@ async function cmdRestart() {
   fs.mkdirSync(UPGRADE, { recursive: true });
   const log = path.join(UPGRADE, "dev.log");
   const out = fs.openSync(log, "w");
-  const child = spawn("cmd.exe", ["/c", "npx", "next", "dev", "-p", String(PORT)], { cwd: ROOT, detached: true, stdio: ["ignore", out, out], windowsHide: true });
+  // 仅给本项目的 Gemini 客户端复用当前 Windows 回环代理，其他服务仍走原网络。
+  const env = { ...process.env };
+  if (process.platform === "win32" && env.GEMINI_API_KEY && !env.STORYLOOM_GEMINI_PROXY) {
+    const local = spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command",
+      "$p=[Net.WebRequest]::GetSystemWebProxy().GetProxy([uri]'https://generativelanguage.googleapis.com'); if($p.IsLoopback -and $p.Scheme -eq 'http'){$p.GetLeftPart([UriPartial]::Authority)}"],
+      { encoding:"utf8", windowsHide:true, timeout:4000 });
+    const proxy = local.stdout?.trim();
+    if (proxy && /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(proxy)) env.STORYLOOM_GEMINI_PROXY=proxy;
+  }
+  const child = spawn("cmd.exe", ["/c", "npx", "next", "dev", "-p", String(PORT)], { cwd: ROOT, env, detached: true, stdio: ["ignore", out, out], windowsHide: true });
   child.unref();
   fs.closeSync(out);
   console.log(`[restart] 已后台启动（日志 ${log}），等 health…`);

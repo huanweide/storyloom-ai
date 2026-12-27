@@ -1,0 +1,40 @@
+.writer{width:min(1080px,96vw);max-height:92dvh;overflow:auto;margin:auto;padding:0;border:1px solid var(--nv-border-2);border-radius:20px;background:var(--nv-surface-1);color:var(--nv-text-primary);box-shadow:0 30px 90px #0004;font-size:14px;line-height:1.65;text-align:left}
+.writer::backdrop{background:#10172285;backdrop-filter:blur(4px)}
+.writer header,.writer nav,.chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.writer header{justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--nv-border-2)}
+.writer h2{font-size:19px;font-weight:650;overflow-wrap:anywhere}
+.writer small,.writer p{font-size:12px;color:var(--nv-text-secondary)}
+.writer p{margin:10px 0}
+.writer>p{padding:18px}
+.grid{display:grid;grid-template-columns:40% minmax(0,1fr)}
+.grid>fieldset,.grid>section{padding:20px 24px;min-width:0}
+.grid>fieldset{background:var(--nv-surface-2)}
+.writer fieldset{min-width:0}
+.writer label,.writer details,.writer nav{display:block;margin-bottom:14px;font-size:13px}
+.writer nav{display:flex}
+.writer summary{cursor:pointer;font-weight:600;margin:10px 0}
+.writer :is(input,textarea,select,button,a){font:inherit;border:1px solid var(--nv-border-2);border-radius:9px;color:inherit;background:var(--nv-surface-1);padding:7px 11px}
+.writer :is(input,textarea){display:block;width:100%;margin:6px 0 10px;resize:vertical;background:var(--nv-void)}
+.writer :is(button,a){cursor:pointer;font-size:13px}
+.writer :is(button,a):hover,.writer button[aria-pressed=true]{border-color:var(--nv-primary);color:var(--nv-primary);background:var(--nv-primary-soft)}
+.writer button.primary{background:var(--nv-primary);color:var(--nv-abyss);font-weight:650}
+.writer button:disabled{opacity:.48;cursor:not-allowed}
+.writer textarea.paper{font-size:15px;line-height:1.95;min-height:clamp(225px,38vh,460px);padding:16px}
+.writer pre{font:inherit;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid var(--nv-primary);padding-left:10px;margin:10px 0}
+.writer :focus-visible{outline:2px solid var(--nv-primary);outline-offset:2px}
+.chips{margin:10px 0 16px}
+@media(max-width:740px){.grid{grid-template-columns:minmax(0,1fr)}.grid>fieldset,.grid>section,.writer header{padding:14px}.writer header{position:sticky;top:0;background:var(--nv-surface-1);z-index:1}}
+
+/* 不依赖玻璃主题的透明色。正文、控件和遮罩分开设色。 */
+.writer.writer,.writer.writer header{background:#fffaf1!important;color:#253a33!important;backdrop-filter:none!important}
+.writer.writer{--nv-primary:#126057;--nv-primary-soft:#def1eb;--nv-abyss:#fff;--nv-text-secondary:#615542;--nv-void:#fff;--nv-surface-1:#fff;--nv-surface-2:#f6efdf;--nv-border-2:#d3c5aa;color-scheme:light}
+.writer.writer::backdrop{background:#101925b8;backdrop-filter:none}
+.writer.writer :is(input,textarea,select){background:#fffdf8!important;color:#28251f!important}
+.writer.writer :is(input,textarea)::placeholder{color:#586974;opacity:1}
+.writer.writer button.primary{background:#125d54!important;color:white!important}
+.writer.writer .guest{display:flex;align-items:center;gap:6px;margin:0}
+.writer.writer .guest input{margin:0;width:16px;height:16px;accent-color:#125d54}
+.writer.writer [role=status]{color:#144e4a;font-weight:600}
+
+.audit{padding:12px 14px;margin:10px 0;background:#eef2e7;border:1px solid #cad6be;border-radius:10px;color:#264e43;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.audit p{margin:4px 0}

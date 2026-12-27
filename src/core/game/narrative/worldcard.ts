@@ -105,7 +105,8 @@ export function registerCard(
     // 引擎自动登记的（实体/物品）默认关键词触发（3），免得一局下来 prompt 被杂物塞满。
     depth: input.depth ?? (input.source === "player" ? 2 : 3),
     enabled: true,
-    reviewStatus: input.approved ? "approved" : "pending",
+    // 默认即生效（无需用户再点「全确认」）；不想要可随时停用/编辑/删除
+    reviewStatus: input.approved === false ? "pending" : "approved",
     createdRound: input.round,
     source: input.source,
   };
@@ -203,10 +204,10 @@ export function groupCardsByCategory(cards: SagaWorldCard[]): Array<{
   }));
 }
 
-/** 只取已确认且启用的卡（给提示词注入用），按 depth 升序（常驻优先） */
+/** 只取未停用的卡（给提示词注入用），历史 pending 卡同样默认生效；按 depth 升序（常驻优先） */
 export function approvedCards(cards: SagaWorldCard[]): SagaWorldCard[] {
   return (cards || [])
-    .filter((c) => c.reviewStatus === "approved" && c.enabled)
+    .filter((c) => c.enabled !== false)
     .sort((a, b) => a.depth - b.depth || a.createdRound - b.createdRound);
 }
 

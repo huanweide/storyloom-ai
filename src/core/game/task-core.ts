@@ -58,6 +58,8 @@ export type ActiveTask = {
   acceptedRound: number;
   startedRound?: number;
   completedRound?: number;
+  /** 老存档曾把交差与弃单都写成 done，缺少凭据不能推定已领钱。 */
+  outcome?: "paid" | "abandoned";
 };
 
 export type TaskState = {
@@ -233,6 +235,7 @@ function normTask(raw: any, expectedStage?: TaskStage): ActiveTask | null {
   const cr = numOrUndef(raw.completedRound);
   if (sr !== undefined) out.startedRound = sr;
   if (cr !== undefined) out.completedRound = cr;
+  if (stage === "done" && (raw.outcome === "paid" || raw.outcome === "abandoned")) out.outcome = raw.outcome;
   return out;
 }
 
@@ -400,7 +403,7 @@ export function completeTask(
 ): { ok: true; state: TaskState; task: ActiveTask } | { ok: false; error: string } {
   const idx = state.active.findIndex((t) => t.id === taskId && t.stage === "active");
   if (idx < 0) return { ok: false, error: "手上没有正在办着的这件事。" };
-  const done: ActiveTask = { ...state.active[idx], stage: "done", completedRound: Math.max(0, Math.round(Number(round) || 0)) };
+  const done: ActiveTask = { ...state.active[idx], stage: "done", outcome: "paid", completedRound: Math.max(0, Math.round(Number(round) || 0)) };
   const active = state.active.filter((_, i) => i !== idx);
   return { ok: true, state: { ...state, active, history: [...state.history, done].slice(-TASK_MAX_HISTORY) }, task: done };
 }
@@ -421,8 +424,16 @@ export function buildTaskBoard(state: TaskState, opts: { who?: string } = {}): s
   }
   if (s.history.length) {
     const recent = s.history.slice(-5);
-    lines.push("## 近日已了结的活计（主角真的做过这些事，别当成没发生）");
+    lines.push("## 近日已了结的活计（按结算记录叙述，未注明的结果不可推断）");
     for (const t of recent) {
+      if (t.outcome === "abandoned") {
+        lines.push(`- 【${taskKindLabel(t.kind)} · 弃单】「${t.title}」｜未向${t.giver}交付，未领酬劳。`);
+        continue;
+      }
+      if (!t.outcome) {
+        lines.push(`- 【${taskKindLabel(t.kind)} · 旧档】「${t.title}」｜${t.giver}，结算结果未记载。`);
+        continue;
+      }
       lines.push(`- 【${taskKindLabel(t.kind)} · 已办完】「${t.title}」｜${t.giver}处已交差｜实得 ${t.pay} ${t.currency}。`);
     }
   }

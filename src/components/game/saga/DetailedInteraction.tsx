@@ -11,6 +11,7 @@
  *       （印章、大数字 +修为、条目逐条落下、一段描写）。结算数字与落账都在
  *       /api/game/world/bond（纯函数在 core/game/detailed-bond.ts），这里只负责演出。
  */
+import {notifyLedgerChanged} from "@/core/game/ledger-bus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DetailActionId, DetailedBondId, DetailSettlement } from "@/core/game/detailed-bond";
 import { FaceTalkPanel } from "./FaceTalkPanel";
@@ -134,7 +135,7 @@ export function DetailedInteraction({
         fetch("/api/game/world/bond", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId, with: targetName, action, ...(bond ? { bond } : {}) }),
+          body: JSON.stringify({ sessionId, with: targetName, requestId:crypto.randomUUID(), action, ...(bond ? { bond } : {}) }),
         }).then((r) => r.json()),
         new Promise((resolve) => setTimeout(resolve, 1900)),
       ]);
@@ -144,6 +145,7 @@ export function DetailedInteraction({
         setStage("idle");
         return;
       }
+      notifyLedgerChanged("interact");
       setSettlement(res.settlement as DetailSettlement);
       if (res.state) setView(res.state as ViewState);
       setStage("result");
@@ -189,13 +191,8 @@ export function DetailedInteraction({
             </div>
             <div className="di-who">
               <p className="di-name">{targetName}<em>{view.target.title || view.target.role || "人物卡"}</em></p>
-              <p className="di-meta">{view.target.realm}{view.target.title && view.target.role ? ` · ${view.target.role}` : ""}</p>
-              <div className="di-meter-row">
-                <span>修为</span>
-                <div className="di-meter"><i style={{ width: `${view.target.progressPct}%` }} /></div>
-                <b>{view.target.points}</b>
-              </div>
-              <p className="di-score">情分 <b>{view.score}</b>{view.stage ? ` · ${STAGE_LABEL[view.stage] || view.stage}` : ""}　关系 <b>{view.bond.label}</b></p>
+              <p className="di-meta">{view.target.title && view.target.role ? view.target.role : ""}</p>
+              <p className="di-score">情分{view.stage ? ` · ${STAGE_LABEL[view.stage] || view.stage}` : ""}　关系 <b>{view.bond.label}</b></p>
               {view.repute?.target?.line && <p className="di-repute" data-repute="target">{view.repute.target.line}</p>}
             </div>
           </section>
@@ -204,12 +201,7 @@ export function DetailedInteraction({
           <section className="di-me">
             <div className="di-me-top">
               <span>你 · {view.player.name}</span>
-              <b>{view.player.realm} · {view.player.points}{view.player.nextAt ? ` / ${view.player.nextAt}` : ""}</b>
             </div>
-            <div className="di-meter di-meter-me"><i style={{ width: `${view.player.progressPct}%` }} /></div>
-            <p className="di-me-next">
-              {view.player.nextName ? `距 ${view.player.nextName} 还差 ${Math.max(0, (view.player.nextAt || 0) - view.player.points)} 修为` : "已至此界巅峰"}
-            </p>
             {view.repute?.me?.line && <p className="di-repute di-repute-me" data-repute="me">{view.repute.me.line}</p>}
           </section>
 
@@ -258,7 +250,7 @@ export function DetailedInteraction({
                 </div>
               </div>
               {typeof settlement.gains.cultivation === "number" && settlement.gains.cultivation > 0 && (
-                <div className="di-gain-big"><span>修为</span><b>+{settlement.gains.cultivation}</b></div>
+                <div className="di-gain-big"><span>本事</span><b>已有新经历</b></div>
               )}
               {settlement.gains.item && (
                 <div className="di-gain-item"><span>{settlement.gains.item.quantity}×</span><b>{settlement.gains.item.name}</b></div>

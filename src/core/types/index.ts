@@ -478,6 +478,7 @@ export interface FallbackModel {
 }
 
 export interface LLMConfig {
+  townGemini?: boolean;
   architectModel: string;         // Agent A 大纲模型（推荐：deepseek-chat）
   writerModel: string;            // Agent C 主笔模型（推荐：deepseek-chat，长上下文）
   reviewerModel: string;          // Agent D 审校模型（推荐：deepseek-chat）

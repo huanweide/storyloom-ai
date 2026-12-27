@@ -3481,7 +3481,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
                 const kn = ["Index1", "Middle1", "Ring1", "Little1"].map((s) => hp(`J_Bip_R_${s}`));
                 const tips = ["Index3", "Middle3", "Ring3", "Little3"].map((s) => hp(`J_Bip_R_${s}`));
                 const meanOf = (arr: import("three").Vector3[]) => arr.reduce((acc, p) => acc.add(p), new THREE.Vector3()).multiplyScalar(1 / arr.length);
-
+                
                 const tipMean = meanOf(tips);
                 const armDir = wristW.clone().sub(elbowW).normalize();
                 const gRaw = kn[3].clone().sub(kn[0]).normalize();

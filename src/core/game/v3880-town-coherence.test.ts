@@ -106,11 +106,19 @@ describe("v3.88.0 · 沙盒 RPG 城镇、开源实拍背景、全员真卡与时
     expect(r.sheets["厉行云"]?.arenaRank).toBe("D");
   });
 
-  it("真实开源背景图已落盘且为合法 JPEG（零 AI 绘图）", () => {
+  it("原十处保持开源 JPEG，三处新夜访场景为独立 WebP", () => {
     const open = listDistrictBuildings().filter((b) => b.status === "open");
-    expect(open.length).toBe(8);
+    expect(open.length).toBe(13);
+    const night = open.filter(b=>["inn","manor","homes"].includes(b.id));
+    expect(new Set(night.map(b=>b.bgUrl)).size).toBe(3);
+    for(const b of night){
+      const file=fs.readFileSync(path.join(ROOT,"public",b.bgUrl));
+      expect(file.length).toBeGreaterThan(100*1024);
+      expect(file.subarray(0,4).toString()).toBe("RIFF");
+      expect(file.subarray(8,12).toString()).toBe("WEBP");
+    }
     const seen = new Set<string>();
-    for (const b of open) {
+    for (const b of open.filter(b=>!night.includes(b))) {
       const fp = path.join(ROOT, "public", b.bgUrl.replace(/^\//, ""));
       expect(fs.existsSync(fp), fp).toBe(true);
       const buf = fs.readFileSync(fp);

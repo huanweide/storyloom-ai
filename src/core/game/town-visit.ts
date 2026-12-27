@@ -1,0 +1,1529 @@
+/* 城中生活 */
+import {cityState,cityHere,cityAct,cityPanel,cityPrompt,personNote,isCitizen} from "./city-life";
+import {companionAct} from "./town-companion";
+import {
+  advanceClock,
+  normalizeClock,
+  PERIOD_NAMES,
+  type WorldClock,
+} from "./world-clock";
+import { normalizeCourtyardState } from "./courtyard";
+import { listDistrictBuildings } from "./district";
+import { innCard } from "./inn-cast";
+import {
+  innState,
+  innPanel,
+  innOps,
+  innRoster,
+  remember,
+  innPrompt,
+  innAct,
+  advanceInn,
+} from "./inn-life";
+import { SHOPS, ARENA_ZONES } from "./town-life";
+import { BROTHEL_ZONES, peopleInRoom } from "./brothel";
+import { applyMoneyChanges, normalizeEconomy } from "./economy";
+
+import {
+  nightState,
+  nightView,
+  nightRoll,
+  innRooms,
+  homes,
+} from "./town-night";
+import { normalizeManorEstate, applyManorEstate } from "./manor-estate";
+
+type Rec = Record<string, any>;
+type Door = { id: string; name: string; hint: string };
+type Choice = {
+  id: string;
+  label: string;
+  hint: string;
+  cost: number;
+  target?: string;
+};
+const make = (rows: string[]): Door[] =>
+  rows.map((row) => {
+    const [id, name, hint] = row.split("|");
+    return { id, name, hint };
+  });
+const interiors: Record<string, Door[]> = {
+  market: make([
+    "board|告示栏|委托与悬赏",
+    "tea|周伯茶摊|辨印与闲话",
+    "watch|巡街处|报案与交证",
+  ]),
+  "merchant-street": make([
+    "shop|回春堂|问方取药",
+    "sword|青砚剑斋|验剑磨刃",
+    "merchant|行商百货|查单备料",
+    "cloth|霓裳阁|量体裁衣",
+  ]),
+  blackmarket: make([
+    "black|黑门暗铺|辨认货记",
+    "slave|牙行|查契寻人",
+    "lane|巷口|听暗号",
+  ]),
+  "erotic-shop": SHOPS.find((x) => x.id === "erotic")!.zones.map((z) => ({
+    id: z.id,
+    name: z.name,
+    hint: z.cue,
+  })),
+  arena: ARENA_ZONES.map((z) => ({ id: z.id, name: z.name, hint: z.cue })),
+  courtyard: make([
+    "main|正屋|歇息与会客",
+    "east|东厢|访客与书信",
+    "west|西厢|静养与旧簿",
+  ]),
+  brothel: BROTHEL_ZONES.map((z) => ({
+    id: z.id,
+    name: z.name,
+    hint: z.blurb.slice(0, 16),
+  })),
+  dungeon: make([
+    "guard|值房|查值守记录",
+    "passage|外廊|探视与交谈",
+    "records|卷宗室|口供查证",
+  ]),
+  workshop: make(["bench|木工台|院落修缮", "stores|料房|交付木料"]),
+  inn: make([
+    "lobby|酒馆大堂|探听消息 · 购夜行囊",
+    "plum|梅字房|西廊客房",
+    "bamboo|竹字房|临窗客房",
+    "rain|听雨间|楼上客房",
+  ]),
+  manor: make([
+    "hall|正厅|家宴与访客",
+    "library|书房|书信与旧账",
+    "garden|后园|花架下的私语",
+    "wing|西院|仆役的住处",
+  ]),
+  homes: make([
+    "willow|柳巷小院|门楣下悬着一串铜铃",
+    "bridge|石桥旧屋|窗前有盏小灯",
+    "mill|水磨人家|有水声从后院传来",
+  ]),
+  bank: make(["counter|存兑柜台|存取灵石", "escrow|保管柜|货单托管"]),
+};
+export function doorsFor(venue: string, room = ""): Door[] {
+  const shop = SHOPS.find((x) => x.id === room);
+  if (shop && venue !== "erotic-shop")
+    return shop.zones.map((z) => ({ id: z.id, name: z.name, hint: z.cue }));
+  return Object.hasOwn(interiors, venue) ? interiors[venue] : [];
+}
+const str = (x: unknown) => (typeof x === "string" ? x.slice(0, 80) : "");
+const num = (x: unknown) =>
+  Math.min(1e9, Math.max(0, Math.floor(Number(x) || 0)));
+const lines = (x: unknown, n: number): string[] =>
+  Array.isArray(x)
+    ? x
+        .filter((s) => typeof s === "string")
+        .slice(-n)
+        .map((s) => s.slice(0, 180))
+    : [];
+import {streetState, streetView, streetAct, streetPrompt, streetAlive} from "./town-residents";
+export function visitState(input: unknown) {
+  const o = (input && typeof input === "object" ? input : {}) as Rec;
+  const venue = Object.hasOwn(interiors, str(o.venue))
+    ? str(o.venue)
+    : "market";
+  const room = doorsFor(venue).find((d) => d.id === o.room)?.id || "";
+  const zone =
+    room && SHOPS.some((s) => s.id === room)
+      ? doorsFor(venue, room).find((d) => d.id === o.zone)?.id || ""
+      : "";
+  return {
+    venue,
+    room,
+    zone,
+    revision: num(o.revision),
+    night: nightState(o.night),
+    inn: innState(o.inn),
+    city: cityState(o.city),
+    street: streetState(o.street),
+    estate: normalizeManorEstate(o.estate),
+    step: num(o.step) % 3,
+    day: num(o.day),
+    period: num(o.period) % 4,
+    trail: lines(o.trail, 24),
+    roomTurns: lines(o.roomTurns, 64),
+    hot: num(o.hot),
+    awake: lines(o.awake, 12),
+    alarm: lines(o.alarm, 20),
+    caseId: str(o.caseId),
+    supply: num(o.supply),
+    deposit: num(o.deposit),
+    escrow: num(o.escrow),
+    job: str(o.job),
+    serial: num(o.serial),
+    side: num(o.side) % 4,
+    marks: lines(o.marks, 60),
+    key: str(o.key),
+    stolen: lines(o.stolen, 50),
+    tokens: lines(o.tokens, 60),
+    last: str(o.last),
+    quote: num(o.quote),
+    bond: lines(o.bond, 30),
+  };
+}
+
+function relation(me: string, name: string, ext: Rec) {
+  return ext.links?.find(
+    (k: Rec) =>
+      k && ((k.a === me && k.b === name) || (k.b === me && k.a === name)),
+  )?.bond;
+}
+function alive(s: Rec) {
+  return s && s.alive!==false && !s.dead && !s.relationState?.dead;
+}
+export function eligibleResident(
+  me: string,
+  name: string,
+  sheets: Rec,
+  ext: Rec,
+) {
+  if (!Object.hasOwn(sheets, name) || !alive(sheets[name])) return "";
+  const sh = sheets[name],
+    rs = sh.relationState || {},
+    tie = relation(me, name, ext);
+  if (name === me) return "本人";
+  if (tie === "spouse") return "配偶";
+  if (tie === "lover") return "道侣";
+  if (ext.partyMembers?.includes(name)) return "队友";
+  if (rs.imprisoned) return "在押";
+  if (
+    ["guard", "disciple", "follower", "sworn"].includes(tie) ||
+    rs.following === me ||
+    rs.isFollower ||
+    sh.isFollower ||
+    /随从|跟随者|侍从|护卫/.test(String(sh.role || ""))
+  )
+    return "随行";
+  return "";
+}
+export function isShut(id: string, p: number) {
+  if (
+    [
+      "black",
+      "slave",
+      "blackmarket",
+      "erotic",
+      "erotic-shop",
+      "brothel",
+    ].includes(id)
+  )
+    return p === 0;
+  return (
+    p === 3 &&
+    [
+      "merchant-street",
+      "shop",
+      "sword",
+      "merchant",
+      "cloth",
+      "tea",
+      "bank",
+      "workshop",
+      "arena",
+    ].includes(id)
+  );
+}
+function synced(raw: unknown, clock: WorldClock) {
+  const v = visitState(raw);
+  advanceInn(v.inn, clock.day);
+  if (!(raw as Rec)?.inn) v.inn.seed = v.night.skin;
+  if (
+    v.night.rentDay === clock.day &&
+    innRooms.includes(v.night.rentRoom) &&
+    !v.inn.rentals.includes(v.night.rentRoom)
+  )
+    v.inn.rentals.push(v.night.rentRoom);
+  if (v.day !== clock.day || v.period !== clock.period) {
+    v.step = 0;
+    v.inn.beat = 0;
+    if (v.day && (v.period !== clock.period || v.day !== clock.day)) {
+      if (
+        v.night.access === "inside" &&
+        !["manor", "inn", "homes"].includes(v.venue)
+      )
+        v.night.access = "";
+      if (v.day !== clock.day && v.venue === "inn") {
+        v.night.access = "";
+        v.night.scene = null;
+      }
+    }
+    v.awake = [];
+    v.quote = 0;
+    if (v.day !== clock.day) {
+      v.marks = [];
+      v.hot = Math.max(0, v.hot - 1);
+    }
+    v.day = clock.day;
+    v.period = clock.period;
+  }
+  return v;
+}
+function placeKey(v: ReturnType<typeof visitState>) {
+  return (
+    [v.venue, v.room, v.zone].join("/") +
+    (v.venue === "inn" && innRooms.includes(v.room)
+      ? "/" +
+        v.day +
+        "/" +
+        (v.inn.rentals.includes(v.room) ? "rent" : v.night.access || "door")
+      : "")
+  );
+}
+function summarizeExchange(name: string, prose: string) {
+  const lines = prose
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const said = lines.filter((s) => s.includes(name) || /[“”]/.test(s));
+  return (said.slice(-2).join(" ") || lines.at(-1) || "").slice(-118);
+}
+export function visitTime(
+  ext: Rec,
+  cost: number,
+  round?: number,
+  turn?: { name: string; action: string; prose: string },
+  fastForward = false,
+) {
+  const start = normalizeClock(ext.clock),
+    v = synced(ext.townVisit, start);
+  if(turn?.name && v.city.people[turn.name])personNote(v.city,turn.name,start.day,turn.action.slice(0,50)+" → "+summarizeExchange(turn.name,turn.prose));
+  if (turn?.name && v.venue === "inn") {
+    remember(
+      v.inn,
+      turn.name,
+      start.day,
+      turn.action.slice(0, 50) +
+        " → " +
+        summarizeExchange(turn.name, turn.prose),
+    );
+  }
+  // 客房内夜谈按三小步计一次行动，整段等待仍精确跨到目标时段。
+  if (
+    !fastForward &&
+    cost === 1 &&
+    v.venue === "inn" &&
+    innRooms.includes(v.room) &&
+    start.period === 3 &&
+    ["inside", "invited"].includes(v.night.access)
+  ) {
+    v.inn.beat++;
+    if (v.inn.beat < 3) cost = 0;
+    else v.inn.beat = 0;
+  }
+  const ticks = v.step + cost,
+    periods = Math.floor(ticks / 3);
+  const clock = periods ? advanceClock(start, periods) : start;
+  const next = synced(v, clock);
+  // 只索引轮次，正文仍以 GameState 为准。回退后重写同一轮要丢弃之后的旧指针。
+  if (round && round > 0) {
+    next.roomTurns = next.roomTurns
+      .filter((s) => Number(s.split("|")[0]) < round)
+      .concat(round + "|" + placeKey(v))
+      .slice(-64);
+  }
+  next.step = ticks % 3;
+  next.revision++;
+  return { clock, townVisit: next };
+}
+// 各分区交付的凭据可在下一站使用。地点编号和接力关系固定，任务按完成次数轮转。
+const stops = [
+  ["market", "board", "抄下缺药榜", "回春堂", "领到医棚缺药单"],
+  ["merchant-street", "shop", "配齐药包", "竞技场医棚", "药包已封好"],
+  [
+    "arena",
+    "clinic",
+    "交药查伤册",
+    "听雨楼账房",
+    "医师交给你一张落款模糊的收条",
+  ],
+  ["brothel", "ledger", "核对收条", "霓裳阁", "查出一批未送到的绸缎"],
+  ["merchant-street", "cloth", "核对布样", "幽阁缝阁", "取到原版绣样"],
+  ["erotic-shop", "tailor", "比对针脚", "黑门暗铺", "夹层藏着暗铺的货记"],
+  ["blackmarket", "black", "辨认货记", "暗牢卷宗室", "暗铺交出一份寄存凭证"],
+  ["dungeon", "records", "查证寄存人", "行商百货", "原单在行商货栈"],
+  ["merchant-street", "merchant", "补齐货单", "钱庄保管柜", "货单已盖印"],
+  ["bank", "escrow", "核销货单", "工坊木工台", "领取一张修补工票"],
+  ["workshop", "bench", "修好货箱", "庭院东厢", "修好箱底，发现一封家书"],
+  ["courtyard", "east", "交还家书", "周伯茶摊", "家书物归原主，得了一包新茶"],
+  ["market", "tea", "沏茶问路", "青砚剑斋", "茶客托你送还剑穗"],
+  [
+    "merchant-street",
+    "sword",
+    "交还剑穗",
+    "集市告示栏",
+    "剑斋愿意出资悬赏下一趟差事",
+  ],
+];
+const details: Record<string, string[]> = {
+  shop: ["核药方", "查百子柜", "翻晒药材", "看火熬膏"],
+  tea: ["听茶客谈资", "煮新茶", "问旧事"],
+  sword: ["验剑铭", "磨钝刃", "拓剑谱"],
+  merchant: ["验成色", "点货箱", "对账目"],
+  cloth: ["挑布样", "试剪裁", "描衣样"],
+  black: ["询暗价", "辨封蜡", "记接头号"],
+  slave: ["查牌价", "寻当事人", "核旧契"],
+  "erotic-shop": ["查货样", "量尺寸", "缝暗扣"],
+  arena: ["看赛程", "记招式", "探伤势", "递药", "查赔率", "抄名次"],
+  brothel: [
+    "问客单",
+    "留请柬",
+    "听曲辨人",
+    "旁听排练",
+    "理衣冠",
+    "访旧客",
+    "查账册",
+    "跟踪脚印",
+    "听密谈",
+  ],
+  dungeon: ["抄值守表", "探视", "整理证词"],
+  market: ["访榜主", "听茶客", "向巡捕问讯"],
+  blackmarket: ["问路", "访当事人", "辨暗号"],
+  courtyard: ["整理寝具", "换客房灯芯", "静坐调息"],
+  workshop: ["制榫卯", "盘点木料"],
+  bank: ["查票根", "查保管单"],
+};
+export function visitView(ext: Rec, me: string, sheets: Rec) {
+  const clock = normalizeClock(ext.clock),
+    v = synced(ext.townVisit, clock),
+    { venue, room, zone } = v;
+  const home = normalizeCourtyardState(ext.courtyard, sheets);
+  const own = home.stage === "settled",
+    inHome = venue === "courtyard",
+    night = clock.period === 3;
+  const building = listDistrictBuildings().find((x) => x.id === venue)!;
+  const doors = doorsFor(venue).map((d) => {
+    const c = inHome ? home.rooms.find((x) => x.id === d.id) : null;
+    return c
+      ? {
+          ...d,
+          name: c.name.split("·")[0].trim(),
+          hint: d.hint + " · " + c.residents.length + "/" + c.capacity + " 人",
+        }
+      : d;
+  });
+  const shop = SHOPS.find(
+    (x) => x.id === (venue === "erotic-shop" ? "erotic" : room),
+  );
+  const zones = shop && venue !== "erotic-shop" ? doorsFor(venue, room) : [];
+  const door = doors.find((d) => d.id === room),
+    inside = zones.find((d) => d.id === zone);
+  const label = [
+    building.name,
+    door?.name || (venue === "inn" && !room ? "大堂" : ""),
+    inside?.name,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const closed =
+    isShut(shop?.id || venue, clock.period) &&
+    !(venue === "merchant-street" && !room);
+  const entry = nightView(v, clock, me, sheets, closed);
+  v.estate = entry.estate;
+  const place =
+    label + (entry.outside ? " · 门前" : entry.infiltrated ? " · 潜入" : "");
+  const roster =
+    venue === "inn"
+      ? innRoster(v.inn, clock.day, sheets, me, [
+          ...home.rooms.flatMap((r) => r.residents),
+          ...(ext.partyMembers || []),
+        ])
+      : ({} as Record<string, string>);
+  if (venue === "inn" && entry.type === "inn") {
+    const who = innCard(roster[room]);
+    entry.guest = who
+      ? { name: who.name, role: who.role }
+      : { name: "", role: "无人入住" };
+  }
+  const innGuests =
+    entry.type === "inn"
+      ? entry.paid
+        ? []
+        : night || v.night.access === "invited"
+          ? [entry.guest.name].filter(Boolean)
+          : []
+      : [
+          ...new Set([
+            "罗掌柜",
+            ...Object.entries(roster)
+              .filter(([id]) => !night || v.inn.rentals.includes(id))
+              .map(([, n]) => n),
+            ...Object.entries(v.inn.people)
+              .filter(
+                ([name, r]) =>
+                  !home.rooms.some((r) => r.residents.includes(name)) &&
+                  !(ext.partyMembers||[]).includes(name) && (r.date === clock.day || r.stay === clock.day) &&
+                  !night &&
+                  innCard(name),
+              )
+              .map(([n]) => n),
+          ]),
+        ].filter(
+          (n) =>
+            !!n &&
+            n !== me &&
+            !sheets[n]?.dead &&
+            sheets[n]?.alive !== false &&
+            !sheets[n]?.relationState?.dead &&
+            !sheets[n]?.relationState?.imprisoned,
+        );
+  const privateStaff =
+    venue === "inn"
+      ? innGuests
+      : venue === "manor"
+        ? entry.occupants.filter(
+            (n, i) =>
+              !room ||
+              room === "hall" ||
+              (room === "garden"
+                ? [0, 3]
+                : room === "library"
+                  ? [1, 2]
+                  : [3]
+              ).includes(i),
+          )
+        : venue === "homes" && room && !entry.paid
+          ? [entry.guest.name]
+          : [];
+  const residents = home.rooms.find((x) => x.id === room)?.residents || [];
+  const housed = home.rooms.flatMap((x) => x.residents);
+  const here = (n: string) => n !== me && alive(sheets[n]);
+  const staff = shop
+    ? [shop.keeper]
+    : venue === "brothel" && room
+      ? peopleInRoom(room as Parameters<typeof peopleInRoom>[0]).map(
+          (x) => x.name,
+        )
+      : Object.keys(sheets).filter((n) => {
+          const s = sheets[n];
+          return venue === "dungeon"
+            ? s?.relationState?.imprisoned && !housed.includes(n)
+            : s?.townVenue === venue || s?.relationState?.townVenue === venue;
+        });
+  const regular = Array.from(
+    new Set<string>(
+      inHome
+        ? room
+          ? residents
+          : [...housed,...(ext.partyMembers||[]).filter((n:string)=>!sheets[n]?.relationState?.imprisoned)]
+        : [
+            ...(closed || entry.outside
+              ? []
+              : staff.filter((n) => !housed.includes(n))),
+            ...v.bond,
+            ...(ext.partyMembers || []).filter(
+              (n: string) => !housed.includes(n),
+            ),
+          ],
+    ),
+  ).filter(here);
+  const street=streetView(v,clock,me,sheets,ext.partyMembers||[],housed,closed||entry.outside||entry.infiltrated)
+  v.street=street.state
+  const people = Array.from(
+    new Set([
+      ...cityHere(v,clock,sheets,me,[...housed,...(ext.partyMembers||[])],closed||entry.outside||entry.infiltrated),
+      ...street.locals.map(r=>r.name),
+      ...(entry.infiltrated ||
+      (entry.type === "inn" && !entry.outside && !entry.paid)
+        ? []
+        : regular),
+      ...(entry.outside
+        ? []
+        : privateStaff.filter(
+            (n) =>
+              n !== me &&
+              !sheets[n]?.dead &&
+              !sheets[n]?.relationState?.dead &&
+              sheets[n]?.alive !== false,
+          )),
+    ]),
+  ).filter(n=>sheets[n]?.origin!=='town-resident'||streetAlive(sheets[n]));
+  const sleeping =
+    (inHome || entry.privateDoor) && night
+      ? people.filter(
+          (n) =>
+            !v.awake.includes(n) &&
+            (inHome || privateStaff.includes(n)) &&
+            (venue !== "inn" || !["池鹭", "闻澜"].includes(n)),
+        )
+      : [];
+  const choices: Choice[] = [];
+  const add = (
+    id: string,
+    label: string,
+    hint: string,
+    cost = 1,
+    target?: string,
+  ) => choices.push({ id, label, hint, cost, target });
+  const alternatives = [
+    ["market", "watch", "核验转托回执", "巡街处", "巡捕托你下次留心路引"],
+    [
+      "blackmarket",
+      "lane",
+      "找巷口接头人",
+      "黑市巷口",
+      "有人暗中接应，街面警觉下降",
+    ],
+    ["brothel", "alley", "从后巷送还旧物", "听雨楼后巷", "掌事人留下一封密信"],
+  ];
+  const stop = v.side
+    ? alternatives[v.side - 1]
+    : stops[v.serial % stops.length];
+  const available = !closed && !entry.outside && (!inHome || own);
+  const check = venue + "/" + room + "/" + zone;
+  const stepId = venue === stop[0] && room === stop[1];
+  if (available && stepId) {
+    if (v.side) add("rejoin", stop[2], "核实后回原商路 · 警觉 −1 · 赏钱 3");
+    else {
+      add("relay", stop[2], "交付后去" + stop[3] + " · 工钱 8");
+      add(
+        "delegate",
+        "转托他人 · " + stop[2],
+        "少领 4，改走" +
+          alternatives[v.hot ? 1 : (v.serial + clock.day) % 2 ? 0 : 2][3],
+      );
+    }
+  }
+  if (venue === "market" && v.bond.length) {
+    add("walk", "相伴游街", "沿灯市走到茶摊 · 可能遇见熟人");
+    add("quiet", "沿僻静小路回家", "一同回庭院正屋，避开人群");
+  }
+  if (venue === "market" && night)
+    add("nightwalk", "按当前衣着夜游", "经过灯火明亮的街口 · 留意路人目光");
+
+  if (
+    available &&
+    room &&
+    (!zones.length || zone) &&
+    !v.marks.includes(check)
+  ) {
+    const group = zone ? room : venue,
+      index = (zone ? zones : doors).findIndex((d) => d.id === (zone || room));
+    const task = details[group]?.[index];
+    if (task) add("inspect", task, "取得本地见闻，三处可到巡街处交证");
+  }
+  if (
+    venue === "market" &&
+    room === "watch" &&
+    v.tokens.filter((t) => t.startsWith("见闻·")).length >= 3
+  )
+    add("report", "汇报三处见闻", "赏钱 15 · 街面警觉降低");
+  if (inHome && own) {
+    if (room === "west" && !v.caseId) {
+      add("copy", "拓下旧簿印记", "去周伯茶摊查旧账");
+      add("letter", "留信约见主事者", "去东厢收取回信");
+    }
+    if (room === "east" && v.caseId === "letter")
+      add("reply", "拆开回信", "领取库房钥匙，去工坊修屋");
+    if (room === "west" && v.caseId === "fixed")
+      add("tea", "开窗读书", "修缮后的静室 · 获取新见闻", 1);
+    for (const n of room ? people : []) {
+      if (sleeping.includes(n)) {
+        add("wake", "轻声唤醒" + n, "醒来后才能交谈", 1, n);
+        if (!v.stolen.includes("客房/" + n))
+          add(
+            "steal",
+            "偷取" + n + "的随身钱袋",
+            "熟睡 · 有惊醒风险，失主会记得",
+            1,
+            n,
+          );
+      } else {
+        if (
+          ["spouse", "lover"].includes(relation(me, n, ext)) &&
+          !sheets[n]?.relationState?.imprisoned
+        ) {
+          add(
+            "date",
+            "邀" + n + (night ? "一同夜游" : "一同出游"),
+            "前往集市 · 街上可能遇见熟人",
+            1,
+            n,
+          );
+          if (people.length === 1)
+            add(
+              "private",
+              "邀" + n + "共度良宵",
+              "私下询问意愿 · 由对方回应",
+              0,
+              n,
+            );
+        }
+        if (v.stolen.includes("客房/" + n))
+          add("return", "归还" + n + "的钱袋", "归还原物，缓和警觉", 1, n);
+      }
+    }
+  }
+  if (!closed && room === "tea" && v.caseId === "copy")
+    add("verify", "请周伯辨印", "核实后追回 55 灵石，得到托运单");
+  if (!closed && room === "merchant" && v.caseId === "verified")
+    add("freight", "查托运单", "追回两份木料，交工坊");
+  if (!closed && room === "merchant")
+    add("wood", "购买一份木料", "支付 12 灵石");
+  if (
+    available &&
+    venue === "workshop" &&
+    room === "bench" &&
+    ["keys", "loaded"].includes(v.caseId) &&
+    v.supply
+  )
+    add("fix", "修补屋顶", "消耗一份木料 · 解锁西厢读书", 3);
+  if (available && venue === "bank" && room === "counter") {
+    add("deposit", "存入 20 灵石", "已有存款 " + v.deposit);
+    if (v.deposit >= 20) add("withdraw", "取回 20 灵石", "可取 " + v.deposit);
+  }
+  if (available && venue === "bank" && room === "escrow") {
+    if (!v.escrow) add("pledge", "托管运费 20", "行商验货后领回运费和工钱");
+    else {
+      add("refund", "取消托管", "原路退回 20");
+      if (v.job === "checked")
+        add("redeem", "凭验货单结款", "取回 20，另得工钱 6");
+    }
+  }
+  if (!closed && room === "merchant" && v.escrow && v.job !== "checked")
+    add("check", "代钱庄验货", "带验货单回钱庄");
+  if (
+    available &&
+    venue === "erotic-shop" &&
+    room === "shopfront" &&
+    !v.tokens.includes("铜扣")
+  ) {
+    if (!v.quote) add("offer", "向柳姨议价", "铜扣标价 30，询价不扣款", 0);
+    else {
+      add("buy", "确认买下铜扣", "支付 24 灵石 · 本时段有效");
+      add("cancel", "取消报价", "不扣款", 0);
+    }
+  }
+  if (
+    available &&
+    venue === "erotic-shop" &&
+    room === "backroom" &&
+    v.tokens.includes("铜扣") &&
+    !v.tokens.includes("试戴过")
+  )
+    add("try", "试戴铜扣", "去缝阁调整");
+  if (
+    available &&
+    venue === "erotic-shop" &&
+    room === "tailor" &&
+    v.tokens.includes("试戴过") &&
+    !v.tokens.includes("合身铜扣")
+  )
+    add("fit", "调整铜扣", "换成合身铜扣");
+  if (entry.infiltrated && entry.privateDoor)
+    for (const name of privateStaff.filter((n) => people.includes(n))) {
+      if (sleeping.includes(name) && !v.stolen.includes("客房/" + name))
+        add(
+          "steal",
+          "取走" + name + "的钱袋",
+          "可能惊醒失主 · 可去巡街处归还",
+          1,
+          name,
+        );
+      if (!sleeping.includes(name) && v.stolen.includes("客房/" + name))
+        add("return", "归还" + name + "的钱袋", "交还原物", 1, name);
+    }
+  if (
+    closed &&
+    entry.infiltrated &&
+    shop &&
+    !v.stolen.includes("店/" + shop.id)
+  )
+    add(
+      "steal",
+      "取走封存货包 · " + shop.name,
+      "打烊中 · 有惊动巡夜人的风险",
+      1,
+      shop.id,
+    );
+  if (v.stolen.length && venue === "market" && room === "watch")
+    add("surrender", "交还全部失物", "不取报酬，消除警觉");
+  const clue =
+    (
+      {
+        copy: "带拓片去周伯茶摊",
+        letter: "东厢有回信",
+        keys: "备木料去工坊修屋",
+        verified: "去行商百货核单",
+        loaded: "去工坊修屋",
+        fixed: "屋顶修好，西厢可读书",
+      } as Record<string, string>
+    )[v.caseId] || "";
+  return {
+    v,
+    clock,
+    place,
+    doors:
+      entry.outside &&
+      ["manor", "bank", "workshop", "arena", "brothel", "erotic-shop"].includes(
+        venue,
+      )
+        ? []
+        : doors,
+    zones: entry.outside ? [] : zones,
+    entry,
+    city:cityPanel(v,clock,people,sheets,ext.partyMembers||[],home,sleeping,me),
+    tavern: innPanel(
+      v,
+      clock.day,
+      night,
+      people,
+      sleeping,
+      entry,
+      sheets,
+      me,
+      roster,
+    ),
+    closed,
+    street,
+    people,
+    sleeping,
+    choices: entry.outside ? [] : choices,
+    own,
+    roomRounds: v.roomTurns
+      .filter((s) => s.split("|")[1] === placeKey(v))
+      .map((s) => Number(s.split("|")[0]))
+      .slice(-10),
+    shopId: shop?.id,
+    roomHint: inside?.hint || door?.hint || building.blurb,
+    time:
+      "第 " +
+      clock.day +
+      " 日 · " +
+      PERIOD_NAMES[clock.period] +
+      " · " +
+      (3 - v.step) +
+      " 行动" +
+      (venue === "inn" &&
+      entry.type === "inn" &&
+      night &&
+      !entry.outside &&
+      !entry.paid
+        ? " · 夜谈 " + (3 - v.inn.beat) + "/3"
+        : ""),
+    goal: {
+      venue: stop[0],
+      room: stop[1],
+      label: stop[2],
+      name: doorsFor(stop[0]).find((d) => d.id === stop[1])!.name,
+    },
+    clue,
+  };
+}
+
+// 按游戏时钟结算。按钮操作和正文推演共用，刷新页面不会多算一次。
+export function advanceStreet(view: ReturnType<typeof visitView>, next: ReturnType<typeof visitTime>, me:string, party:string[], sheets:Rec) {
+  const street=view.street;
+  if (view.clock.period===next.clock.period && view.clock.day===next.clock.day) return;
+  if (street.goal || street.state.partners.length) return;
+  const ask=street.locals.find(p=>p.kind==="rob")||street.locals.find(p=>p.kind==="date")||street.locals.find(p=>p.kind==="invite");
+  if (!ask || !street.locals.some(p=>p.name!==ask.name&&!p.joined)) return;
+  const apart=streetAct(street,"streetPass",ask.name,me,party,sheets);
+  // 从换班后起算，留出一个时段能在目的地遇到他们。
+  if(apart.state.partners.length)apart.state.due=next.clock.day*4+next.clock.period+1;
+  next.townVisit.street=apart.state;
+}
+
+export function visitAction(
+  ext: Rec,
+  me: string,
+  sheets: Rec,
+  body: Rec,
+  round: number,
+  roll = Math.random(),
+) {
+  const view = visitView(ext, me, sheets),
+    { v, clock } = view;
+  const op = str(body.op),
+    target = str(body.target);
+  const econ = normalizeEconomy(ext.economy, "");
+  const patch: Rec = {};
+  const party:string[]=(ext.partyMembers||[]).filter((n:string)=>sheets[n]?.origin!=="town-resident"||streetAlive(sheets[n]))
+  if(party.length!==(ext.partyMembers||[]).length)patch.partyMembers=party
+  const bag: Record<string, number> = { ...ext.townBag };
+  let msg = "",
+    cost = 0;
+  function pay(delta: number, reason: string) {
+    if (econ.wallet.amount + delta < 0)
+      throw Error("钱袋不足，需 " + -delta + " " + econ.wallet.currency);
+    patch.economy = {
+      ...econ,
+      wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }])
+        .next,
+    };
+  }
+  function item(name: string, n: number) {
+    const count = num(bag[name]) + n;
+    if (count < 0) throw Error("物品已不在背包");
+    if (count) bag[name] = count;
+    else delete bag[name];
+    patch.townBag = bag;
+  }
+  if(["recruit","settle","depart","moveOut"].includes(op)){
+    if(!isCitizen(sheets[target])||v.night.scene||view.entry.outside)throw Error("先在现场见到对方")
+    const draft:Rec={...ext,partyMembers:party}
+    msg=companionAct(draft,me,sheets,{...view,round},op,target,str(body.room))
+    patch.partyMembers=draft.partyMembers
+    if(draft.courtyard)patch.courtyard=draft.courtyard
+    if(op==="recruit"&&v.inn.people[target]){v.inn.people[target].date=0;v.inn.people[target].stay=0;v.inn.people[target].invite=0}
+    personNote(v.city,target,clock.day,msg,0,true)
+    cost=1
+  }else if(["greet","support","mediate","introduce"].includes(op)){
+    msg=cityAct(view,op,target,str(body.other));cost=1
+  }else if(op==="streetMeet") {
+    if(!view.street.guest||view.street.guest.name!==target) throw Error("过客已经离开")
+    msg="结识了"+target+"，往后可从人物卡认出。"
+  } else if (op==="streetSnatch") {
+    if(!view.street.locals.some(p=>p.name===target&&p.weak)||v.stolen.length>=50)
+      throw Error("此处没有可抢的钱袋")
+    v.street.done.push(target)
+    cost=1
+    // 复用夜访失物账、城镇背包和巡街处归还流程，同一钱袋只能在一处。
+    const owner="客房/"+target
+    if(roll<Math.min(0.92,0.28+v.hot*0.14)){
+      v.hot+=2
+      msg=target+"呼救，抢夺失败。警觉 +2"
+    }else{
+      v.hot++
+      v.stolen.push(owner)
+      item(lootName(owner),1)
+      msg="夺走"+lootName(owner)+"，可到巡街处归还。警觉 +1"
+    }
+    v.street.news=msg
+    personNote(v.city,target,clock.day,msg,-3,true)
+    const victim=v.city.people[target]
+    if(victim){
+      victim.wrong={day:clock.day,note:msg}
+      victim.needs.risk=85
+      if(v.inn.people[target])remember(v.inn,target,clock.day,msg,-3)
+    }
+  } else if (op.startsWith("street")) {
+    const out=streetAct(view.street,op,target,me,party,sheets,"","",roll)
+    if(out.reward)pay(out.reward,out.msg)
+    if(op==="streetPay")pay(-2,target+"拦路索财")
+    v.street=out.state
+    patch.partyMembers=out.team
+    msg=out.msg
+    cost=1
+  } else if (innOps.has(op)) {
+    ({ msg, cost } = innAct(view, op, target, pay, roll));
+  } else if (op === "enter") {
+    const next = visitState({
+      venue: body.venue,
+      room: body.room,
+      zone: body.zone,
+    });
+    if (
+      next.venue !== body.venue ||
+      next.room !== (body.room || "") ||
+      next.zone !== (body.zone || "")
+    )
+      throw Error("这里没有这道门");
+    if (next.venue === "courtyard" && next.room && !view.own)
+      throw Error("请先接过房契");
+    const movingInside = next.venue === v.venue && next.room === v.room;
+    const projected = visitView(
+      {
+        ...ext,
+        townVisit: {
+          ...v,
+          venue: next.venue,
+          room: next.room,
+          zone: "",
+          night: { ...v.night, access: "" },
+        },
+      },
+      me,
+      sheets,
+    );
+    const singleBuilding = [
+      "bank",
+      "workshop",
+      "arena",
+      "brothel",
+      "erotic-shop",
+    ].includes(next.venue);
+    const internalBuilding =
+      singleBuilding && next.venue === v.venue && view.entry.infiltrated;
+    // 委托可导航到闭店门外；室内去向与交易仍受 entry.outside 限制。
+    const internalManor =
+      v.venue === "manor" && next.venue === "manor" && !view.entry.outside;
+    if (
+      next.venue === "manor" &&
+      next.room &&
+      !internalManor &&
+      !projected.entry.mine
+    )
+      throw Error("请先在宅门外拜访或潜入");
+    if (
+      next.zone &&
+      ((movingInside && view.entry.outside) ||
+        (projected.entry.outside && !(movingInside && view.entry.infiltrated)))
+    )
+      throw Error("门已落锁，无法直达室内");
+    if (!movingInside && !internalManor && !internalBuilding)
+      v.night.access = "";
+    if (!movingInside || v.night.scene?.seed==="cityTalk") {
+      v.night.scene = null;
+      v.night.lastRoll = "";
+    }
+    if (next.venue === "manor" && !next.room && v.room) v.night.access = "";
+    if (
+      next.venue === "homes" &&
+      v.venue !== "homes" &&
+      !v.night.seen.includes("初访民居")
+    ) {
+      v.night.skin = roll < 0.5 ? 0 : 1;
+      v.night.seen.push("初访民居");
+    }
+    Object.assign(v, { venue: next.venue, room: next.room, zone: next.zone });
+  } else if (op === "endScene") {
+    msg = v.night.scene?.seed==="cityTalk"?"暂别对方，交谈已记入人物生涯。":"你收回目光，仍在原处。已得到的线索留在见闻中。";
+    v.night.scene = null;
+  } else if (op === "withdraw") {
+    if (!view.entry.infiltrated && !view.entry.privateDoor)
+      throw Error("已在门外");
+    v.night.access = "outside";
+    v.night.scene = null;
+    v.zone = "";
+    if (
+      ["bank", "workshop", "arena", "brothel", "erotic-shop", "manor"].includes(
+        v.venue,
+      )
+    )
+      v.room = "";
+    msg = "已退到门外";
+  } else if (op === "cross") {
+    if (!view.entry.outside || view.entry.gate || view.closed)
+      throw Error("门没有开");
+    v.night.access = "";
+    v.night.scene = null;
+    msg = "已跨过门槛";
+  } else if (op === "sneak" || op === "sneakKit") {
+    const test = nightRoll(view.entry, op === "sneakKit", roll);
+    if (op === "sneakKit") v.night.kit--;
+    cost = 1;
+    v.night.practice = Math.min(6, v.night.practice + 1);
+    v.night.lastRoll = test.line;
+    msg = test.line;
+    if (test.ok) {
+      v.night.access = "inside";
+      v.night.scene = null;
+      msg += " · 可以查看屋内了";
+    } else {
+      v.hot = Math.min(20, v.hot + 2);
+      v.night.access = "outside";
+      v.alarm.push(view.place);
+      msg += " · 警觉 +2，仍在门外";
+    }
+  } else if (op === "buyKit") {
+    if (
+      v.venue !== "inn" ||
+      view.entry.outside ||
+      (!!v.room && v.room !== "lobby") ||
+      v.night.kit >= 5
+    )
+      throw Error("请在酒馆大堂购买，最多五份");
+    msg = "购得夜行囊";
+    pay(-12, msg);
+    v.night.kit++;
+    cost = 1;
+  } else if (op === "rent") {
+    if (v.venue !== "inn" || !innRooms.includes(v.room) || !view.entry.outside)
+      throw Error("请选择未租住的客房");
+    msg = "包下客房至次日，掌柜领原客另住";
+    pay(-30, msg);
+    v.inn.rentals.push(v.room);
+    v.night.rentDay = clock.day;
+    v.night.rentRoom = v.room;
+    v.night.scene = null;
+    v.night.access = "";
+  } else if (op === "sleepInn") {
+    if (!view.entry.paid) throw Error("请先租房");
+    cost = (4 - clock.period) * 3 - v.step;
+    msg = "在栖云酒馆歇到天明";
+    v.room = "lobby";
+    v.night.scene = null;
+    v.night.access = "";
+  } else if (op === "findHome") {
+    if (v.venue !== "homes") throw Error("请先到民居巷");
+    v.room =
+      homes.filter((id) => id !== v.room)[
+        Math.floor(roll * (v.room ? 2 : 3))
+      ] || "willow";
+    v.night.access = "";
+    v.night.scene = null;
+    v.night.lastRoll = "";
+    v.zone = "";
+    msg = "寻到一户人家";
+  } else if (op === "deedBuy" || op === "deedGift") {
+    if (v.venue !== "manor") throw Error("请到宅邸办理交割");
+    const deal = applyManorEstate(
+      view.entry.estate,
+      sheets,
+      clock.day,
+      op === "deedBuy"
+        ? { op: "buy", me, balance: econ.wallet.amount }
+        : { op: "gift", me, target },
+    );
+    if (!deal.ok) throw Error(deal.error || deal.message);
+    v.estate = deal.state;
+    msg = deal.message;
+    if (deal.delta) pay(deal.delta, msg);
+    v.night.access = "";
+    v.night.scene = null;
+    v.room = "";
+  } else if (op === "dawn" || op === "night" || op === "wait") {
+    v.night.scene = null;
+    cost =
+      op === "wait"
+        ? 3 - v.step
+        : ((op === "dawn" ? 4 : 3) - clock.period) * 3 - v.step;
+    if (cost <= 0) throw Error("已是夜间");
+    msg = "等候至下一时段";
+  } else {
+    const action = view.choices.find(
+      (c) => c.id === op && (c.target || "") === target,
+    );
+    if (!action) throw Error("条件已经改变，请重新查看这里的行动");
+    cost = action.cost;
+    msg = action.label;
+    switch (op) {
+      case "delegate": {
+        v.side = v.hot ? 2 : (v.serial + clock.day) % 2 ? 1 : 3;
+        v.serial++;
+        pay(4, msg);
+        msg +=
+          "，收下转托单。工钱 +4，得去" +
+          ["", "巡街处", "黑市巷口", "听雨楼后巷"][v.side] +
+          "查验。";
+        break;
+      }
+      case "rejoin": {
+        pay(3, msg);
+        v.hot = Math.max(0, v.hot - 1);
+        v.tokens.push("见闻·" + action.label);
+        v.side = 0;
+        msg += "，已回商路。赏钱 +3";
+        break;
+      }
+      case "relay": {
+        const step = stops[v.serial % stops.length];
+        v.serial++;
+        pay(8, msg);
+        msg = step[4] + "。工钱 +8，下一站：" + step[3];
+        break;
+      }
+      case "inspect": {
+        const mark = v.venue + "/" + v.room + "/" + v.zone;
+        v.marks.push(mark);
+        const clue = "见闻·" + action.label;
+        if (!v.tokens.includes(clue)) v.tokens.push(clue);
+        msg += "，记下" + view.place + "的见闻。集齐三种可到集市交证。";
+        break;
+      }
+      case "report": {
+        const facts = v.tokens.filter((x) => x.startsWith("见闻·")).slice(0, 3);
+        if (facts.length < 3) throw Error("需要三处不同见闻");
+        v.tokens = v.tokens.filter((t) => !facts.includes(t));
+        pay(15, msg);
+        v.hot = Math.max(0, v.hot - 1);
+        msg = "交证完毕，赏钱 +15";
+        break;
+      }
+      case "copy":
+        v.caseId = "copy";
+        msg = "取得拓片，去周伯茶摊问印记来历。";
+        break;
+      case "letter":
+        v.caseId = "letter";
+        msg = "留信后一封回信送到东厢。";
+        break;
+      case "reply":
+        v.caseId = "keys";
+        msg = "收下库房钥匙，去行商百货买木料。";
+        break;
+      case "verify":
+        v.caseId = "verified";
+        pay(55, msg);
+        msg = "追回 55 灵石，商队的托运单已交给你。";
+        break;
+      case "freight":
+        v.caseId = "loaded";
+        v.supply += 2;
+        item("木料", 2);
+        msg = "追回木料两份，可去工坊修屋。";
+        break;
+      case "wood":
+        pay(-12, msg);
+        v.supply++;
+        item("木料", 1);
+        break;
+      case "fix":
+        v.caseId = "fixed";
+        v.supply--;
+        item("木料", -1);
+        msg = "屋顶修好了。西厢不再漏雨，可安静读书。";
+        break;
+      case "tea":
+        if (!v.tokens.includes("见闻·旧主手札")) v.tokens.push("见闻·旧主手札");
+        msg = "从旧主手札中读到街面的旧事。";
+        break;
+      case "wake":
+        v.awake.push(target);
+        msg = target + "醒来，可以交谈了。";
+        break;
+      case "walk": {
+        const seen = roll < 0.45;
+        msg =
+          "与" +
+          v.bond.join("、") +
+          "游街，" +
+          (seen
+            ? "被茶客认出，明晨街上会有人提起。"
+            : "借灯影穿过街角，到了茶摊。");
+        if (seen) v.hot++;
+        v.room = "tea";
+        break;
+      }
+      case "quiet":
+        v.venue = "courtyard";
+        v.room = "main";
+        v.zone = "";
+        msg = "避开人群，两人回到正屋。";
+        break;
+      case "nightwalk": {
+        const worn = sheets[me]?.attire?.worn || {};
+        const exposed =
+          sheets[me]?.attire?.nude === true ||
+          (sheets[me]?.attire?.worn &&
+            !Object.keys(worn).some((k) => worn[k]?.name));
+        if (exposed || roll < 0.25) {
+          v.hot++;
+          msg = "街口灯光明亮，有人记下了你的衣着。警觉 +1";
+        } else msg = "沿着河边走过，巡夜人没有留意。";
+        break;
+      }
+      case "date":
+        v.venue = "market";
+        v.room = "";
+        v.zone = "";
+        v.bond = [target];
+        msg = "与" + target + "一同走到街上。";
+        break;
+      case "private":
+        msg = "待询问" + target + "的意愿，尚未发生其他行动。";
+        break;
+      case "deposit":
+        pay(-20, msg);
+        v.deposit += 20;
+        break;
+      case "withdraw":
+        pay(20, msg);
+        v.deposit -= 20;
+        break;
+      case "pledge":
+        pay(-20, msg);
+        v.escrow = 20;
+        v.job = "pending";
+        msg = "20 灵石已托管，去行商百货验货。";
+        break;
+      case "refund":
+      case "redeem":
+        pay(v.escrow + (op === "redeem" ? 6 : 0), msg);
+        v.escrow = 0;
+        v.job = "";
+        break;
+      case "check":
+        v.job = "checked";
+        msg = "取得验货单，回钱庄结款。";
+        break;
+      case "offer":
+        v.quote = 24;
+        msg = "柳姨报价 24 灵石，本时段有效，未付款。";
+        break;
+      case "cancel":
+        v.quote = 0;
+        break;
+      case "buy":
+        pay(-24, msg);
+        item("铜扣", 1);
+        v.quote = 0;
+        v.tokens.push("铜扣");
+        break;
+      case "try":
+        v.tokens.push("试戴过");
+        msg = "铜扣略松，可去缝阁调整。";
+        break;
+      case "fit":
+        item("铜扣", -1);
+        item("合身铜扣", 1);
+        v.tokens.push("合身铜扣");
+        break;
+      case "steal": {
+        const guest = v.venue === "courtyard" || view.entry.privateDoor;
+        const owner = (guest ? "客房/" : "店/") + target;
+        if (
+          roll <
+          Math.min(
+            0.92,
+            0.28 + v.hot * 0.14 + (v.alarm.includes(owner) ? 0.22 : 0),
+          )
+        ) {
+          if (guest) v.awake.push(target);
+          v.hot += 2;
+          v.alarm.push(owner);
+          msg =
+            (guest ? target + "惊醒了" : "巡夜人发现了动静") +
+            "，空手而回。警觉 +2";
+        } else {
+          v.stolen.push(owner);
+          v.hot++;
+          item(lootName(owner), 1);
+          msg = "取得" + lootName(owner) + "，失主会查找。警觉 +1";
+        }
+        break;
+      }
+      case "return":
+      case "surrender": {
+        const returned = v.stolen.filter(
+          (x) => op === "surrender" || x === "客房/" + target,
+        );
+        for (const key of returned) item(lootName(key), -1);
+        v.stolen = v.stolen.filter((k) => !returned.includes(k));
+        v.hot = op === "surrender" ? 0 : Math.max(0, v.hot - 1);
+        msg = "失物已归还。";
+        break;
+      }
+      default:
+        throw Error("未知行动");
+    }
+  }
+  if (v.venue === "courtyard" || v.venue === "dungeon") v.bond = [];
+  if (v.venue === "inn" && view.entry.type === "inn" && view.entry.guest.name) {
+    const who = view.entry.guest.name;
+    if (op === "steal" && v.awake.includes(who))
+      remember(v.inn, who, clock.day, "当场发现你翻动钱袋", -3);
+    if (op === "return") remember(v.inn, who, clock.day, "你归还了钱袋", 1);
+    if ((op === "sneak" || op === "sneakKit") && v.night.access === "outside")
+      remember(v.inn, who, clock.day, "听见有人在门外弄响了门闩，没看清是谁");
+  }
+  if(target&&["streetMeet","streetDate","streetFinish","streetJoin","streetQuit","streetPass","streetPay"].includes(op))personNote(v.city,target,clock.day,msg,["streetMeet","streetDate","streetFinish"].includes(op)?1:0)
+  if(target&&innOps.has(op)&&v.inn.people[target]&&v.city.people[target]){
+    personNote(v.city,target,clock.day,msg)
+    v.city.people[target].trust=v.inn.people[target].trust
+  }
+  const next = visitTime(
+    { ...ext, townVisit: v },
+    cost,
+    undefined,
+    undefined,
+    ["wait", "night", "dawn", "sleepInn"].includes(op),
+  );
+  if(!op.startsWith("street")) advanceStreet(view,next,me,party,sheets);
+  next.townVisit.estate = nightView(
+    next.townVisit,
+    next.clock,
+    me,
+    sheets,
+    false,
+  ).estate;
+  if (op === "enter")
+    msg = "已到" + visitView({ ...ext, ...next }, me, sheets).place;
+  else {
+    if (["dawn", "night", "wait"].includes(op))
+      msg = "等到第" + next.clock.day + "日" + PERIOD_NAMES[next.clock.period];
+    next.townVisit.trail = [
+      ...v.trail,
+      "第" +
+        clock.day +
+        "日" +
+        PERIOD_NAMES[clock.period] +
+        " · " +
+        view.place +
+        " · " +
+        msg,
+    ].slice(-24);
+  }
+  next.townVisit.last = msg;
+  cityHere(next.townVisit,next.clock,sheets,me,[...normalizeCourtyardState(patch.courtyard||ext.courtyard,sheets).rooms.flatMap(r=>r.residents),...(patch.partyMembers||party)],true);
+  return { patch: { ...patch, ...next }, msg };
+}
+function lootName(key: string) {
+  return key.startsWith("客房/")
+    ? key.slice(3) + "的随身钱袋"
+    : (SHOPS.find((s) => s.id === key.slice(2))?.name || "店铺") + "的封存货包";
+}
+export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
+  const x = visitView(ext, me, sheets);
+  return [
+    "城镇当前事实优先于旧场景。地点：" + x.place,
+    x.time,
+    x.entry.infiltrated
+      ? "已经潜入室内，避免惊动住户，不可正常交易"
+      : x.entry.outside
+        ? "尚在门外，不能隔门看见室内或默认潜入成功"
+        : x.closed
+          ? "已打烊，不能正常交易"
+          : "可活动",
+    innPrompt(x),
+    cityPrompt(x),
+    streetPrompt(x.street,target),
+    "已知见闻：" + x.v.night.clues.slice(-4).join("；"),
+    x.v.night.scene ? "刚才亲历：" + x.v.night.scene.text : "",
+    "此地人物：" +
+      (x.people.join("、") || "未见其他人") +
+      "。熟睡：" +
+      (x.sleeping.join("、") || "无"),
+    "街面警觉 " +
+      x.v.hot +
+      "，待找回：" +
+      (x.v.stolen.map(lootName).join("、") || "无"),
+    "近况：" + x.v.trail.slice(-3).join("；"),
+    x.clue,
+    "按当前地点承接，不把上一处的人带进来。一次推演为一次短行动，不擅自跳时。已结算的交易、交付和物品不再重复发放。亲密邀约需双方成年、清醒并自愿，询问不代表同意。",
+  ].join("\n");
+}
+
+// 只处理明确的本人移动，问路、引用、跟别人说“去某处”均不换景。
+export function townDestination(input: string, raw: unknown) {
+  const v = visitState(raw);
+  const text = input
+    .replace(
+      /(?:我)?(?:没|不|别|并未|不要|不想|不打算|不愿)[^，。；！？]*/g,
+      "",
+    )
+    .replace(/[“「『"][^”」』"]*[”」』"]/g, "")
+    .trim();
+  const verbs =
+    /(?:我(?:们)?|^|[，。；、]\s*)(?:(?:悄悄|偷偷|沿街|径直|转身|慢慢|随即|再|先|决定|想要|要|便|直接|一路|向前|试着|继续|往前|小心地|向前走了几步|从[^，。]{1,12}?出来)[，、 ]*)*(?:走到|来到了?|走近|走向|前往|赶到|到达|去|回到|到了?|进入|走进|推门进|进了|走了几步到|移步到|潜入|停在|来到|站在|沿着?[^。；，]{1,12}?走到)(?:了)?\s*([^。！？?；，、]{1,28})/g;
+  const aliases: [string, string, string][] = [
+    ["栖云酒楼", "inn", ""],
+    ["酒楼", "inn", ""],
+    ["栖云酒馆", "inn", ""],
+    ["裴宅", "manor", ""],
+    ["客栈", "inn", ""],
+    ["酒店", "inn", ""],
+    ["酒馆", "inn", ""],
+    ["府邸", "manor", ""],
+    ["宅邸", "manor", ""],
+    ["裴府", "manor", ""],
+    ["裴家", "manor", ""],
+    ["住宅", "homes", ""],
+    ["民居", "homes", ""],
+    ["大街", "merchant-street", ""],
+    ["街上", "merchant-street", ""],
+    ["街口", "market", ""],
+    ["药铺", "merchant-street", "shop"],
+    ["药店", "merchant-street", "shop"],
+    ["茶摊", "market", "tea"],
+    ["剑斋", "merchant-street", "sword"],
+    ["布庄", "merchant-street", "cloth"],
+    ["行商铺", "merchant-street", "merchant"],
+  ];
+  for (const b of listDistrictBuildings()) {
+    aliases.push([b.name, b.id, ""]);
+    for (const d of doorsFor(b.id))
+      if (
+        d.name.length >= 2 &&
+        (v.venue === b.id ||
+          ["merchant-street", "market", "inn", "homes"].includes(b.id))
+      )
+        aliases.push([d.name, b.id, d.id]);
+  }
+  aliases.sort((a, b) => b[0].length - a[0].length);
+  let result: { venue: string; room: string; outside: boolean } | undefined;
+  for (const match of text.matchAll(verbs)) {
+    const part = match[1];
+    if (/怎么|附近吗|吗$|在哪|打听怎么去/.test(part)) continue;
+    const local = part.replace(
+      /^(?:那家|一家|那座|坊市的|商业街的?|大街上的?|街角的?|街边的?|一间|一家名叫)+(?=.{2})/,
+      "",
+    );
+    const hit =
+      aliases.find(([s]) => local.startsWith(s)) ||
+      aliases.find(([s]) => part.startsWith(s));
+    if (!hit) continue;
+    const [, venue, room] = hit;
+    if (venue === "manor" && room) continue;
+    const outside =
+      (!!room ||
+        ["inn", "bank", "workshop", "arena", "brothel", "erotic-shop"].includes(
+          venue,
+        )) &&
+      /门口|门前|店前|门外|铺前|店外/.test(part);
+    result = { venue, room, outside };
+  }
+  // 明确要求随机挑店时，先定门牌再开写，避免模型临时虚构一间无法互动的店。
+  if (
+    !result &&
+    /(?:走到|来到|挑|找|选|去|走近|看看)(?:一家|一间|某个|某家|附近的|路边的|个|一处)[^。！？]{0,12}(?:店|铺)/.test(
+      text,
+    ) &&
+    !/问路|打听|怎么|哪里|在哪|吗[？?]?$/.test(text)
+  ) {
+    const shops = doorsFor("merchant-street").filter((d) => d.id !== v.room);
+    return {
+      venue: "merchant-street",
+      room: shops[Math.floor(Math.random() * shops.length)].id,
+      outside: true,
+    };
+  }
+  if (
+    !result ||
+    (v.venue === result.venue && v.room === result.room && !result.outside)
+  )
+    return;
+  return result;
+}
+
+export function walkTo(ext: Rec, dest: ReturnType<typeof townDestination>) {
+  if (!dest) return ext;
+  const v = visitState(ext.townVisit);
+  v.night.scene = null;
+  v.night.access = dest.outside ? "outside" : "";
+  v.night.lastRoll = "";
+  v.last = "";
+  v.venue = dest.venue;
+  v.room = dest.room;
+  v.zone = "";
+  if (
+    ["bank", "workshop", "arena", "brothel", "erotic-shop"].includes(v.venue) &&
+    isShut(v.venue, normalizeClock(ext.clock).period)
+  )
+    v.room = "";
+  if (v.venue === "courtyard" || v.venue === "dungeon") v.bond = [];
+  return { ...ext, townVisit: v };
+}
+
+// 玩家只说沿街走时，接受正文中本人明确停步的门牌。提及店名、路人移动和备选动作都不算抵达。
+export function narratedDoor(
+  action: string,
+  prose: string,
+  raw: unknown,
+  hero: string,
+) {
+  const walk = action.replace(/[“「『"][^”」』"]*[”」』"]/g, "");
+  if (
+    !/(走走|逛|漫步|散步|沿街走|转转|往前走|沿[^。]{0,10}街[^。]{0,5}走|随便走)/.test(
+      walk,
+    ) ||
+    /别走|没走|不走|不想|不去|留在|原地|问路/.test(walk)
+  )
+    return;
+  const body = prose.replace(/[“「『"][^”」』"]*[”」』"]/g, "");
+  const lines = body.split(/[。！\n]/).reverse();
+  for (const sentence of lines) {
+    const s = hero ? sentence.replaceAll(hero, "你") : sentence;
+    const m = s.match(
+      /(?:^|[，；])\s*(?:你|我)(?:终于|缓缓|慢慢|不知不觉|恰好|已|已经|又|便|正好|最后|径直|也)*?(?:来到|走到|停在|站在|驻足在|停步在)(?:了)?([^，。；]{1,20}(?:门口|门前|店前|门外|铺前|店外))/,
+    );
+    if (!m) continue;
+    const d = townDestination("我走到" + m[1], raw);
+    if (d?.outside || d?.venue === "manor") return d;
+  }
+}

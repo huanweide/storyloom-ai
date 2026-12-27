@@ -50,11 +50,11 @@ describe("世界书条目 → 世界卡", () => {
     expect(depth["裴钧传"]).toBe(3);
   });
 
-  it("小说侧标了常驻、但不是骨相类 → 降为触发（一把剑不配每轮占位）", () => {
+  it("用户显式标了注入层级（0/1/2/4）一律尊重，不被静默降为触发", () => {
     const { cards } = cardsFromMaterials({
       lore: [{ title: "青锋剑", category: "item", content: "断剑。", depth: 1 }],
     });
-    expect(cards[0].depth).toBe(3);
+    expect(cards[0].depth).toBe(1);
   });
 
   /**

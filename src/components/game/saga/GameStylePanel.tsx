@@ -23,6 +23,7 @@ import {
   renderNarrativeStyleText,
 } from "@/core/game/narrative-style";
 import {
+  CHOICE_DENSITY_OPTIONS,
   STYLE_CHANNELS,
   STYLE_CHANNEL_HINT,
   STYLE_CHANNEL_LABEL,
@@ -31,6 +32,8 @@ import {
   buildStyleBlocks as buildCombatBlocks,
   countGameStyle,
   isGameStyleEmpty,
+  normalizeChoiceDensity,
+  type ChoiceDensity,
   type GameStyleConfig,
   type StyleChannel,
 } from "@/core/game/style-channels";
@@ -775,6 +778,39 @@ export function GameStylePanel({ open, sessionId, projectId, onClose, onSaved }:
                 这里写的是<b>战斗笔法</b>：怎么描写，不改剧情走向、不改判定结果、不新增设定。
                 攻势与守势在交锋时同时生效——一轮里双方各出手一次。留空即不附加。
               </p>
+
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+                <span style={{ fontSize: 11, color: "var(--nv-text-tertiary)", marginRight: 2 }}>选项密度</span>
+                {CHOICE_DENSITY_OPTIONS.map((opt) => {
+                  const cur: ChoiceDensity = normalizeChoiceDensity(cfg.choiceDensity);
+                  const on = cur === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => {
+                        setCfg((prev) => ({ ...prev, choiceDensity: opt.value }));
+                        setMsg("");
+                      }}
+                      aria-pressed={on}
+                      title={opt.desc}
+                      style={{
+                        padding: "4px 10px",
+                        fontSize: 11,
+                        cursor: "pointer",
+                        border: `1px solid ${on ? "var(--zm-zhu, #9B3A2C)" : "var(--nv-border-2)"}`,
+                        background: on ? "rgba(155,58,44,0.12)" : "transparent",
+                        color: on ? "var(--zm-zhu, #9B3A2C)" : "var(--nv-text-secondary)",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                <span style={{ fontSize: 10, color: "var(--nv-text-tertiary)" }}>
+                  {CHOICE_DENSITY_OPTIONS.find((o) => o.value === normalizeChoiceDensity(cfg.choiceDensity))?.desc}
+                </span>
+              </div>
 
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
                 {STYLE_CHANNELS.map((ch) => {

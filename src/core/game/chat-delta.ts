@@ -718,7 +718,10 @@ export function applyChatDelta(input: ApplyChatDeltaInput): ApplyChatDeltaResult
     if (!rp || !kw || !status) {
       out.rejected.push({ item: "resolve_promise", reason: "缺少旧约定关键词或状态" });
     } else {
-      const idx = out.promises.findIndex((p) => (p.status === "open" || p.status === "due") && (p.what.includes(kw) || kw.includes(p.what)));
+      // 同名承诺可能来自不同委托人，传音只能修改说话双方的那一份。
+      const idx = out.promises.findIndex(p =>
+        ((p.by === speaker && p.to === viewer) || (p.by === viewer && p.to === speaker)) &&
+        (p.status === "open" || p.status === "due") && (p.what.includes(kw) || kw.includes(p.what)));
       if (idx >= 0) {
         const hit = out.promises[idx];
         const nextStatus = status === "cancelled" ? "broken" : status === "kept" ? "kept" : hit.status;
