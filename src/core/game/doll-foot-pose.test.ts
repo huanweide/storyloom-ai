@@ -98,7 +98,7 @@ describe("v3.103.0 · 女偶玉足三档姿态与 M 字开腿（flat 零回归 +
     expect(look).toContain("const skinB = 0.742;");
     // 缓存指纹已递增，防浏览器吃旧 GLB/贴图
     const assets = read("src/components/game/saga/doll-assets.ts");
-    expect(assets).toContain("?v=peach_g2_feetproto");
+    expect(assets).toContain("?v=polish_c3d9bd7ba50f");
     expect(assets).not.toContain("?v=peach_g1\"");
   });
 });

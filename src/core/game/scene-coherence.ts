@@ -24,6 +24,7 @@ export interface JourneyState {
   startedRound: number;
   updatedRound: number;
   phrase: string;
+  waypoint?: string;
 }
 
 export function normalizeJourney(raw: unknown): JourneyState | null {
@@ -47,6 +48,7 @@ export function normalizeJourney(raw: unknown): JourneyState | null {
     startedRound: Math.max(0, Math.trunc(Number(o.startedRound) || 0)),
     updatedRound: Math.max(0, Math.trunc(Number(o.updatedRound) || 0)),
     phrase: String(o.phrase || "").trim().slice(0, 120),
+    ...(o.waypoint ? { waypoint: String(o.waypoint).trim().slice(0, 24) } : {}),
   };
 }
 

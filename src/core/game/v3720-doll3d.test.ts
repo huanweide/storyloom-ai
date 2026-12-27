@@ -91,9 +91,13 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(src).toContain("textureLoader.loadAsync(`/dolls/doll-${gender}-nude.png`)");
     expect(src).toContain('"outfit.torso"');
     expect(src).toContain("const node = findNode(root, n)");
-    expect(src).toContain("if (state === \"undressed\")");
+    expect(src).toContain("const showBody = !upper || !lower || !clothes.shoes");
     expect(src).toContain("ACCESSORY.has(n)");
-    expect(src).toContain('dom.addEventListener("pointerdown", onDown)');
+    const view = read("src/components/game/saga/doll-view.ts");
+    expect(src).toContain("bindDollView(THREE,camera,dom,mount");
+    expect(view).toContain('dom.addEventListener("pointerdown",down,opts)');
+    expect(src).toContain("view.dispose()");
+    expect(view).toContain("listeners.abort()");
     expect(src).toContain("new ResizeObserver(resize)");
     expect(src).toContain("new IntersectionObserver");
     expect(src).toContain("raf = requestAnimationFrame(tick)");

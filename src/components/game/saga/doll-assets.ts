@@ -6,7 +6,7 @@
 export type FemaleDollVer = "v3" | "v2" | "v1";
 
 export const FEMALE_DOLL_ASSETS: Record<FemaleDollVer, { glb: string; nude: string }> = {
-  v3: { glb: "/dolls/doll-female-v3.glb?v=peach_g2_feetproto", nude: "/dolls/doll-female-nude-v3.png?v=peach_g2_feetproto" },
+  v3: { glb: "/dolls/doll-female-v3.glb?v=polish_c3d9bd7ba50f", nude: "/dolls/doll-female-nude-v3.png?v=polish_c3d9bd7ba50f" },
   v2: { glb: "/dolls/doll-female-opt.glb", nude: "/dolls/doll-female-nude-v2.png" },
   v1: { glb: "/dolls/doll-female.glb", nude: "/dolls/doll-female-nude.png" },
 };

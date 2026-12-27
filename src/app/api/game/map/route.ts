@@ -1,3 +1,4 @@
+import { acceptPlaceName } from "@/core/game/map-place-admission";
 /**
  * /api/game/map —— 单数据源嵌套树地图接口（方案 A 重构 · 2026-12-24）
  *
@@ -19,11 +20,8 @@ import { prisma } from "@/lib/prisma";
 import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { buildPlaceTree, type PlaceTree } from "@/core/game/place-tree";
 import { TIER_LABEL } from "@/core/game/place-grammar";
-import { isNameablePlace } from "@/core/game/world-places";
 import { placeImageEnabled } from "@/core/game/avatar-service";
 import {
-  BOOKISH_PLACE_NAME,
-  TITLE_ONLY_PLACE,
   cleanPlaceName,
   normalizePlaces,
 } from "@/core/game/place-ledger";
@@ -92,17 +90,7 @@ function normalizeEntryName(raw: string): { name: string; inferredParent?: strin
   return { name: first };
 }
 
-function acceptPlaceName(name: string, peopleNames: Set<string>, forceKeep = false): boolean {
-  if (!name) return false;
-  if (BOOKISH_PLACE_NAME.test(name)) return false;
-  if (TITLE_ONLY_PLACE.test(name)) return false;
-  if (peopleNames.has(name)) return false;
-  if (forceKeep) return true;
-  if (!isNameablePlace(name)) return false;
-  if (/[。！？!?，,]/.test(name)) return false;
-  if (!PLACE_NAME_TAIL.test(name)) return false;
-  return true;
-}
+
 
 function breadcrumbJoin(tree: PlaceTree, name: string): string {
   const out: string[] = [];

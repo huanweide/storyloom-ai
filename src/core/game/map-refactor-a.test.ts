@@ -89,7 +89,8 @@ describe("方案 A · 单数据源地图与前往闭环回归", () => {
     expect(mapRoute).toContain("ext.exploreMap");
     expect(mapRoute).toContain("isContainerOnlyNode(");
     expect(mapRoute).toContain("estimateTravel(");
-    expect(mapRoute).toContain("TITLE_ONLY_PLACE");
+    expect(mapRoute).toContain("acceptPlaceName(raw, peopleNames, raw === current)");
+    expect(read("src/core/game/map-place-admission.ts")).toContain("TITLE_ONLY_PLACE");
     expect(mapRoute).toContain("loadMs: Date.now() - started");
   });
 

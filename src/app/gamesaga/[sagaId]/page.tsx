@@ -977,20 +977,27 @@ function SagaDetailInner() {
     if (!sessionId) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const refreshItems = () => {
+    let revision = 0;
+    const refreshLedger = () => {
+      const requested = revision;
       fetch(`/api/game/state?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
         .then((r) => r.json())
         .then((j) => {
-          if (!alive) return;
+          if (!alive || requested !== revision) return;
+          // 地牢出发后地图优先显示主页面传入的位置，需与行囊读同一份摘要。
+          if (j?.ok && j.summary?.places) setPlaces(normalizePlaces(j.summary.places));
           if (j?.ok && Array.isArray(j?.summary?.items)) setItems(j.summary.items as GItem[]);
         })
         .catch(() => {});
     };
     const off = onLedgerChanged((d) => {
       const src = d?.source;
+      // 主推演已直接写入新地点，丢弃仍在途中的旧账本结果。
+      if (src === "place") { revision += 1; return; }
       if (src && !["dungeon", "market", "pack", "attire", "interact", "world", "arena"].includes(src)) return;
+      revision += 1;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(refreshItems, 220);
+      timer = setTimeout(refreshLedger, 220);
     });
     return () => {
       alive = false;
