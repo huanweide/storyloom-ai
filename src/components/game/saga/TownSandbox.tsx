@@ -25,6 +25,8 @@ import {
 } from "@/core/game/district";
 import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { TownStillLife } from "./TownStillLife";
+import roomPaintings from "./room-paintings.json";
 import { wardImage, type WardLight } from "./ward-art";
 import { TownMarketDrawer } from "./TownMarketDrawer";
 import { TaskPanel } from "./TaskPanel";
@@ -202,9 +204,17 @@ export function TownSandbox({
         : venue === "brothel" && room
           ? "hall"
           : "";
-  const curBg = nightPicture(visit) || (picture
+  const site=visit?.site
+  const focus=!!visit&&!visit.closed&&!visit.entry.outside&&!visit.entry.infiltrated&&!v?.night.scene&&
+    ["market","merchant-street","blackmarket","erotic-shop","arena","bank","workshop"].includes(venue)
+  const sidebar=useRef<HTMLElement>(null)
+  useEffect(()=>{if(focus&&sidebar.current)sidebar.current.scrollTop=0},[focus,key])
+  const fallbackBg = nightPicture(visit) || (picture
     ? "/weaver/ward/" + picture + ".webp"
     : wardImage(activeShop || venue, light));
+  const [failedRoom,setFailedRoom]=useState("")
+  const interior=site&&roomPaintings.includes(site.code)?"/weaver/ward/rooms/"+site.code.replace("/","-")+".webp":""
+  const curBg=interior&&failedRoom!==interior?interior:fallbackBg
   const [targetName, setTargetName] = useState<string>(initialTarget || "");
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
@@ -519,14 +529,19 @@ export function TownSandbox({
             aria-current={venue === b.id ? "location" : undefined}
             onClick={() => enter(b.id)}
           >
-            <img alt="" width="34" height="34" src={["inn","manor","homes"].includes(b.id)?"/weaver/ward/night/"+(b.id==="homes"?"house1":b.id)+".webp":wardImage(b.id, "badge")} />
+            <img alt="" width="34" height="34" onError={e=>{const el=e.currentTarget;const badge=wardImage(b.id,"badge");if(!el.src.endsWith(badge))el.src=badge;else el.hidden=true}} src={["inn","manor","homes"].includes(b.id)?"/weaver/ward/night/"+(b.id==="homes"?"house1":b.id)+".webp":wardImage(b.id, "badge")} />
             {b.name}
           </button>
         ))}
       </nav>
       <div className="fv-body">
         <section className="fv-view">
-          <img className="ts-bg-img" src={curBg} alt={place} />
+          <img className="ts-bg-img" key={curBg} src={curBg} alt={place} onError={()=>{if(interior)setFailedRoom(interior)}} />
+          {site&&!reading&&curBg===fallbackBg&&<TownStillLife code={site.code} open={()=>{
+            const button=sidebar.current?.querySelector<HTMLButtonElement>(".fv-local button:enabled")
+            button?.focus({preventScroll:true})
+            button?.scrollIntoView({block:"center"})
+          }}/>}
           <div className="fv-lead" hidden={!!v?.night.scene}>
             <div className="fv-path">
               {room && (
@@ -585,8 +600,8 @@ export function TownSandbox({
                 if (name) setTargetName(name);
               }}
               quickPrompts={[
-                "留意此地的动静",
-                "细看身边的物件",
+                site?.ask||"留意此地的动静",
+                site?"我在"+site.title+"仔细查找刚有人动过的痕迹。":"细看身边的物件",
                 venueCards.length ? "问问在场的人近况" : "听听远处的声音",
               ]}
               placeholder={"在" + place + "，你打算做什么？"}
@@ -677,7 +692,7 @@ export function TownSandbox({
             </div>
           )}
         </section>
-        <aside className="fv-side">
+        <aside className="fv-side" ref={sidebar}>
           <div className="fv-switch">
             <button aria-pressed={!reading} onClick={() => setReading(false)}>
               {visit?.entry.outside?"门前行动":"现场行动"}
@@ -698,6 +713,34 @@ export function TownSandbox({
           </div>
           {visit && v && (
             <>
+              {focus && <fieldset className="fv-controls fv-local" disabled={blocked} data-site={site?.code||activeShop||venue}>
+                <legend>{site?.title||place.split(" · ").at(-1)} <small>· {3-v.step} 行动可用</small></legend>
+                {site?<p>{site.scene}</p>:<div className="fv-local-doors">
+                  {(visit.zones.length?visit.zones:visit.doors).map(d=>
+                    <button key={d.id} onClick={()=>visit.zones.length?enter(venue,room,d.id):enter(venue,d.id)}>
+                      {d.name} ›<small>{d.hint}</small>
+                    </button>)}
+                </div>}
+                {visit.choices.map(c=><button key={c.id+"-"+c.target} data-op={c.id} onClick={()=>void perform(c.id,{target:c.target})}>
+                  {c.label}<small>{c.hint}{c.cost?" · 耗 "+c.cost:""}</small>
+                </button>)}
+                {venue==="market"&&room==="board"&&<button onClick={()=>setTasksOpen(true)}>翻阅告示，挑一份委托 ›</button>}
+                {venue==="arena"&&["stand","ring","box"].includes(room)&&<button onClick={()=>setArenaOpen(true)}>{room==="ring"?"上擂台挑战":room==="box"?"查看场次与下注":"看一场比武"} ›</button>}
+                {activeShop&&<button onClick={()=>setMarketTab(activeShop)}>查看{venue==="erotic-shop"?"幽阁":visit.doors.find(d=>d.id===room)?.name}货架与交易 ›</button>}
+                {(activeShop||venue==="arena")&&<button onClick={()=>activeShop?setShopsOpen(true):setArenaLifeOpen(true)}>查{site?.title||"此处"}的短工与委托 ›</button>}
+                {site&&<button className="fv-local-ask" title={site.ask} onClick={()=>{
+                  const previous=drafts.current.get(key)?.trim()
+                  setTalkTarget(null);setTargetName("")
+                  setDraftSeed(previous&&!previous.includes(site.ask)?previous+"\n"+site.ask:previous||site.ask)
+                  setReading(true)
+                }}>自由推演 · 拟稿<small>{site.ask}</small></button>}
+                {!!site?.links.length&&<div className="fv-local-links">
+                  <b>顺路可办</b>
+                  {site.links.map(l=><button key={l.code+l.item} disabled={l.shut}
+                    onClick={()=>enter(l.venue,l.room,l.zone)}>{l.place}{l.shut?" · 已打烊":" ›"}
+                    <small>{l.held?"携带":"可取"}{l.item} · {l.label}{l.need?"（需"+l.need+"）":""}</small></button>)}
+                </div>}
+              </fieldset>}
               <CityCompany sessionId={sessionId} select={selectGuest} x={visit} selected={selectedGuest} busy={blocked} act={perform} talk={name=>{setTalkTarget(name);setTargetName(name);setReading(true)}}/>
               {visit.street&&!v.night.scene&&<TownResidents street={visit.street} people={visit.city?.rows} busy={blocked} act={perform} open={requestCharacterCard}
                 enter={(venue,room)=>void perform("enter",{venue,room})}
@@ -727,7 +770,7 @@ export function TownSandbox({
                     )}
                   </>
                 )}
-                {visit.choices.map((c) => (
+                {!focus&&visit.choices.map((c) => (
                   <button
                     key={c.id + "-" + c.target}
                     data-op={c.id}
@@ -740,7 +783,7 @@ export function TownSandbox({
                     </small>
                   </button>
                 ))}
-                {activeShop && !visit.entry.outside && !visit.closed && (
+                {!focus && activeShop && !visit.entry.outside && !visit.closed && (
                   <>
                     <button onClick={() => setMarketTab(activeShop)}>
                       查看货架与交易
@@ -750,17 +793,15 @@ export function TownSandbox({
                     </button>
                   </>
                 )}
-                {venue === "market" && (
+                {venue === "market" && !(focus&&room==="board") && (
                   <button onClick={() => setTasksOpen(true)}>任务告示栏</button>
                 )}
-                {venue === "arena" && !visit.entry.outside && !visit.closed && (
+                {venue === "arena" && !visit.entry.outside && !visit.closed && (!focus||!["stand","ring","box"].includes(room)) && (
                   <>
                     <button onClick={() => setArenaOpen(true)}>
                       进入擂台与观战
                     </button>
-                    <button onClick={() => setArenaLifeOpen(true)}>
-                      赛程与场内差事
-                    </button>
+                    {!focus&&<button onClick={() => setArenaLifeOpen(true)}>赛程与场内差事</button>}
                   </>
                 )}
                 {venue === "dungeon" && (
@@ -835,6 +876,7 @@ export function TownSandbox({
                   <summary>行囊与近况 · {v.trail.length}</summary>
                   <p>
                     {v.tokens.join("、") || "暂无见闻"}
+                    {!!visit.roomItems?.length&&<><br/>随身物件 · {visit.roomItems.join("、")}</>}
                     <br />
                     木料 {v.supply} · 存款 {v.deposit} · 托管 {v.escrow}
                   </p>

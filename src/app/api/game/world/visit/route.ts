@@ -7,6 +7,7 @@ import {syncCity} from "@/core/game/city-server";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { stateWriter } from "@/core/game/state-write";
+import {bindWound} from "@/core/game/town-rooms";
 import { visitAction, visitView } from "@/core/game/town-visit";
 import {
   generateNightScene,
@@ -91,6 +92,17 @@ export async function POST(req: Request) {
         const wallet=("economy" in patch&&patch.economy)?normalizeEconomy(patch.economy).wallet:undefined
         const bag=townPossessions(batch.items,me,round,next.v.estate.deed,wallet)
         if(!stateId&&bag!==items)throw Error("还没有可交割的行囊，请先进入正文。")
+        if(body.op==="dress"){
+          const name=String(body.target||"")
+          if(!row.sagaId||!name)throw Error("请先选择伤员")
+          const healed=await stateWriter.updateSheets(row.sagaId,({sheets:latest})=>{
+            const updated=bindWound(latest[name],round)
+            if(!updated)throw Error("伤势已经变化，请重新查看")
+            return {sheets:{...latest,[name]:updated}}
+          })
+          Object.assign(sheets,healed.sheets)
+          next=visitView({...ext,...patch},me,sheets)
+        }
         const events =
           body.op === "enter"
             ? {}
@@ -98,7 +110,7 @@ export async function POST(req: Request) {
                 npcEvents: appendEvent(ext.npcEvents, {
                   line: view.place + " · " + msg,
                   kind: "panel",
-                  who: body.op.startsWith("street")&&body.target?[me,body.target]:[me],
+                  who: (body.op.startsWith("street")||body.op==="dress")&&body.target&&body.target!==me?[me,body.target]:[me],
                   knownBy: [
                     me,
                     ...view.people.filter((n) => !view.sleeping.includes(n)),

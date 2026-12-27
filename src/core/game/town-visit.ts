@@ -1,5 +1,6 @@
 /* 城中生活 */
 import {cityState,cityHere,cityAct,cityPanel,cityPrompt,personNote,isCitizen} from "./city-life";
+import {roomBook,roomCode,roomLinks,roomOffers,settleRoom} from "./town-rooms";
 import {companionAct} from "./town-companion";
 import {
   advanceClock,
@@ -574,6 +575,23 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     ? alternatives[v.side - 1]
     : stops[v.serial % stops.length];
   const available = !closed && !entry.outside && (!inHome || own);
+  const code=roomCode(v)
+  const page=available&&!entry.infiltrated&&!v.night.scene?roomBook[code]:undefined
+  const local=page?roomOffers(code,ext.townBag||{},me,ext.partyMembers||[],sheets):[]
+  for(const a of local)add(a.id,a.label,a.hint,a.cost,a.target)
+  const site=page?{
+    code,scene:page.scene,ask:page.ask,
+    title:inside?.name||door?.name||building.name,
+    links:roomLinks(code,ext.townBag||{}).map(link=>{
+      const [group,id]=link.code.split("/")
+      const shop=SHOPS.find(s=>s.id===group)
+      const venue=shop?Object.keys(interiors).find(k=>interiors[k].some(d=>d.id===group))!:group
+      const room=shop?group:id
+      const zone=shop?id:""
+      const dest=shop?.zones.find(z=>z.id===id)?.name||interiors[venue].find(d=>d.id===room)?.name
+      return {...link,venue,room,zone,place:(shop?.name||listDistrictBuildings().find(b=>b.id===venue)?.name)+" · "+dest,shut:isShut(group,clock.period)}
+    })
+  }:null
   const check = venue + "/" + room + "/" + zone;
   const stepId = venue === stop[0] && room === stop[1];
   if (available && stepId) {
@@ -782,6 +800,8 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     street,
     people,
     sleeping,
+    site,
+    roomItems:Object.keys(ext.townBag||{}).filter(k=>ext.townBag[k]>0).slice(-50),
     choices: entry.outside ? [] : choices,
     own,
     roomRounds: v.roomTurns
@@ -1299,8 +1319,12 @@ export function visitAction(
         msg = "失物已归还。";
         break;
       }
-      default:
-        throw Error("未知行动");
+      default:{
+        const offer=roomOffers(roomCode(v),bag,me,party,sheets).find(a=>a.id===op&&a.target===target)
+        if(!offer||!view.site)throw Error("未知行动")
+        msg=settleRoom(offer,roll,v,pay,item)
+        break
+      }
     }
   }
   if (v.venue === "courtyard" || v.venue === "dungeon") v.bond = [];
@@ -1363,6 +1387,7 @@ export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
   return [
     "城镇当前事实优先于旧场景。地点：" + x.place,
     x.time,
+    ...(x.site?[x.site.scene]:[]),
     x.entry.infiltrated
       ? "已经潜入室内，避免惊动住户，不可正常交易"
       : x.entry.outside
