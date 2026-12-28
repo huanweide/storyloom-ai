@@ -10,6 +10,7 @@
 import "@/styles/courtyard.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { requestCharacterCard } from "@/core/game/character-card-bus";
 
 interface CyRoom {
   id: string; name: string; glyph: string; desc: string; capacity: number; residents: string[]; bonus: string;
@@ -52,22 +53,25 @@ interface CyView {
   residents: string[];
   meStatus: CyMeStatus;
   restPreview?: { hp: number; spirit: number; stamina: number };
+  washing?:Array<{name:string;itemId?:string;label:string}>;
   residentDetails?: CyResidentDetail[];
   canRest: boolean;
   activeCount: number;
 }
 
-function Avatar({ url, name, size = 40 }: { url?: string; name: string; size?: number }) {
+function Avatar({ url, name, size = 40, role }: { url?: string; name: string; size?: number; role?: string }) {
   const [bad, setBad] = useState(false);
   useEffect(() => { setBad(false); }, [url]);
   return (
-    <span className="cy-agent-av" style={{ width: size, height: size, fontSize: Math.round(size * 0.4) }}>
+    <button type="button" className="cy-agent-av" title={`查看${name}的角色卡`} aria-label={`查看${name}的角色卡`}
+      onClick={() => requestCharacterCard(name, { name, role })}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.4), padding: 0, cursor: "pointer" }}>
       <span>{(name || "?").slice(0, 1)}</span>
       {!bad && url && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt={name} onError={() => setBad(true)} />
       )}
-    </span>
+    </button>
   );
 }
 
@@ -143,12 +147,12 @@ function gainPill(label: string, gain: number): string {
   return gain > 0 ? `${label} +${gain}` : `${label} 已满`;
 }
 
-export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,onEnter }: { sessionId: string; onClose: () => void;initialRoom?:string;onAccepted?:()=>void;onEnter?:(id:string)=>void }) {
   const [view, setView] = useState<CyView | null>(null);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
   const [pickPerson, setPickPerson] = useState("");
-  const [pickRoom, setPickRoom] = useState("");
+  const [pickRoom, setPickRoom] = useState(initialRoom);
   const [customText, setCustomText] = useState("");
   const [lastRest, setLastRest] = useState<CyLastRest | null>(null);
   const sceneRef = useRef<HTMLDivElement | null>(null);
@@ -192,6 +196,7 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
       const j = await r.json();
       if (!r.ok || !j?.ok) { setMsg({ text: j?.error || "未成", err: true }); return; }
       setView(j as CyView);
+      if(payload.op==="accept")onAccepted?.();
       const parts: string[] = [];
       if (okText) parts.push(okText);
       if (j.message && payload.op !== "rest") parts.push(String(j.message));
@@ -208,7 +213,7 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
         });
       }
       notifyLedgerChanged("courtyard");
-      void load();
+      void load();return true;
     } catch {
       setMsg({ text: "网络不稳", err: true });
     } finally {
@@ -284,7 +289,7 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
             <div className="cy-handover-card">
               <div className="cy-handover-ribbon" aria-hidden="true">一纸房契 · 半院月色</div>
               <div className="cy-agent-row">
-                <Avatar url={view.agent.avatarUrl} name={view.agent.name} size={78} />
+                <Avatar url={view.agent.avatarUrl} name={view.agent.name} role={view.agent.role} size={78} />
                 <div>
                   <div className="cy-agent-name">{view.agent.name}</div>
                   <div className="cy-agent-role">{view.agent.role}</div>
@@ -323,7 +328,7 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
                   <small>竹影扫阶，檐灯未熄</small>
                 </h1>
                 <div className="cy-agent-line">
-                  <Avatar url={view.agent.avatarUrl} name={view.agent.name} size={38} />
+                  <Avatar url={view.agent.avatarUrl} name={view.agent.name} role={view.agent.role} size={38} />
                   <div>
                     <b>{state!.agentName}</b>
                     <small>{state!.agentRole}</small>
@@ -344,6 +349,12 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
               </div>
             </section>
 
+            {!!view?.washing?.length&&<section className="cy-hero-meta" aria-label="庭院清洗">
+              {view.washing.map((w,i)=><button type="button" className="cy-chip" key={i}
+                onClick={()=>void act({op:"wash",name:w.name,itemId:w.itemId},"wash:"+i)}>
+                清洗 · {w.name} · {w.label}{view.washing!.filter(y=>w.label===y.label&&w.name===y.name).length>1?" #"+(i+1):""}
+              </button>)}
+            </section>}
             {lastRest && (
               <div className="cy-rest-report" role="status" aria-label="歇息收成">
                 <b>这一觉的收成</b>
@@ -380,22 +391,15 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
                         </span>
                         <span className="cy-room-cap">{room.residents.length}/{room.capacity}</span>
                       </div>
-                      <div className="cy-room-desc">{room.desc}</div>
+                      {onEnter&&<button type="button" className="cy-btn cy-btn-primary" disabled={!!busy} onClick={()=>onEnter(room.id)}>进入{room.name.split("·")[0]}</button>}<div className="cy-room-desc">{room.desc}</div>
                       <div className="cy-residents">
                         {room.residents.length === 0 ? (
                           <span className="cy-empty">还空着，等一个愿意住进来的人。</span>
                         ) : room.residents.map((n) => {
                           const d = detailOf(n);
                           return (
-                            <button
-                              key={n}
-                              type="button"
-                              className="cy-resident"
-                              title={`点一下让${n}搬出${room.name}`}
-                              disabled={!!busy}
-                              onClick={() => void act({ op: "move_out", name: n }, `out:${n}`, `${n}搬出了${room.name}。`)}
-                            >
-                              <Avatar url={d?.avatarUrl} name={n} size={32} />
+                            <div key={n} className="cy-resident" style={{ cursor: "default" }}>
+                              <Avatar url={d?.avatarUrl} name={n} role={d?.title} size={36} />
                               <span className="cy-resident-main">
                                 <b>{n}</b>
                                 <small>
@@ -404,8 +408,12 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
                                     : "同住"}
                                 </small>
                               </span>
-                              <span className="cy-resident-x" aria-hidden="true">×</span>
-                            </button>
+                              <button type="button" aria-label={`将${n}搬出${room.name}`} disabled={!!busy}
+                                className="rounded border border-current px-2 py-1 text-sm disabled:opacity-50"
+                                onClick={() => window.confirm("确认搬出 "+n+" 吗？") && void act({ op: "move_out", name: n }, `out:${n}`, `${n}搬出了${room.name}。`)}>
+                                搬出
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -415,22 +423,22 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
 
                 <div className="cy-panel cy-panel-move">
                   <div className="cy-panel-h">
-                    <span>从地牢带上庭院</span>
-                    <span className="cy-panel-sub">在押 {view.prisoners.length} 人</span>
+                    <span>安排入住或换房</span>
+                    <span className="cy-panel-sub">可选 {view.prisoners.length} 人</span>
                   </div>
                   {view.prisoners.length === 0 ? (
-                    <div className="cy-empty">地牢里暂时没有能带上来的人。</div>
+                    <div className="cy-empty">暂无可入住的角色。</div>
                   ) : (
                     <>
                       <div className="cy-row">
                         <select
                           className="cy-select"
-                          aria-label="选择要带上庭院的人"
+                          aria-label="选择入住的人"
                           value={pickPerson}
                           onChange={(e) => setPickPerson(e.target.value)}
                           style={{ flex: 1 }}
                         >
-                          <option value="">选一个在押的人…</option>
+                          <option value="">选择入住的人…</option>
                           {view.prisoners.map((p) => <option key={p.name} value={p.name}>{p.name} · {p.title}</option>)}
                         </select>
                         <select
@@ -453,16 +461,16 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
                           onClick={() => {
                             const who = pickPerson;
                             const room = state!.rooms.find((r) => r.id === pickRoom);
-                            void act({ op: "move_in", name: who, roomId: pickRoom }, "move_in", `${who}住进了${room?.name || "房间"}。`).then(() => {
-                              setPickPerson("");
+                            void act({ op: "move_in", name: who, roomId: pickRoom }, "move_in", `${who}住进了${room?.name || "房间"}。`) .then(ok => {
+                              if(!ok)return;setPickPerson("");
                               setPickRoom("");
                             });
                           }}
                         >
-                          {busy === "move_in" ? "带入中…" : "带进庭院同住"}
+                          {busy === "move_in" ? "安排中…" : "确认入住"}
                         </button>
                       </div>
-                      <div className="cy-hint">被带上庭院的人白天在院里活动，夜里睡在你安排的房间；地牢的看管规矩照旧。</div>
+                      <div className="cy-hint">本人、同伴和住客可以换房。夜里先唤醒再交谈，房间满员仍能探访。</div>
                     </>
                   )}
                 </div>
@@ -603,7 +611,7 @@ export function CourtyardPanel({ sessionId, onClose }: { sessionId: string; onCl
                 {view.canRest ? (
                   <>
                     <b>这一觉能缓过来：气血 {preview.hp > 0 ? `+${preview.hp}` : "已满"} · 心境 {preview.spirit > 0 ? `+${preview.spirit}` : "已满"} · 体力 {preview.stamina > 0 ? `+${preview.stamina}` : "已满"}</b>
-                    <small>{housedNames.length > 0 ? `同住的 ${housedNames.join("、")} 也会一起缓过来（正屋回气更多，西厢心境更稳）` : "院里还空着；带上地牢里的人来住，歇息时回得更多、也有人一起缓过来。"}</small>
+                    <small>{housedNames.length > 0 ? `同住的 ${housedNames.join("、")} 也会一起缓过来（正屋回气更多，西厢心境更稳）` : "院里还空着；邀请同伴来住，歇息时回得更多、也有人一起缓过来。"}</small>
                   </>
                 ) : (
                   <small>这一轮的歇息已经用过了。推演推进到下一轮后，再回院里歇脚。</small>

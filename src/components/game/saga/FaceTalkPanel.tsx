@@ -9,6 +9,7 @@
  * 模型以她的身份回话（/api/game/world/face）→ 她的回话、身体反应、松动度涨落、三条下一拍建议。
  * 她不点头就继续磨；点了头 / 翻了脸 / 你收手 → 一张结算卡（大成功 / 成功 / 失败 / 大失败）。
  */
+import {notifyLedgerChanged} from "@/core/game/ledger-bus";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 interface FaceSuggestion {
@@ -171,6 +172,7 @@ export function FaceTalkPanel({
       if (!aliveRef.current) return;
       if (!res?.ok) { setErr(res?.error || "这一句没有说出去。"); return; }
       if (res.state) setView(res.state as FaceView);
+      if(res.settle)notifyLedgerChanged("interact");
       setSay(""); setAct(""); setItem("");
     } catch {
       if (aliveRef.current) setErr("网络不稳，这一句没有说出去。");
@@ -229,8 +231,7 @@ export function FaceTalkPanel({
                 <span className={`di-bondchip di-bond-${view.bond.detailed || "none"}`}>{view.bond.label}</span>
               </p>
               <p className="di-meta">
-                {view.target.realm} · 修为 {view.target.points}
-                {view.stage ? `　情分 ${view.score} · ${STAGE_LABEL[view.stage] || view.stage}` : `　情分 ${view.score}`}
+                {view.stage ? STAGE_LABEL[view.stage] || view.stage : view.target.title}
               </p>
               {view.repute?.target?.line && <p className="di-repute" data-repute="target">{view.repute.target.line}</p>}
             </div>
@@ -306,7 +307,7 @@ export function FaceTalkPanel({
                 </div>
               </div>
               {settle.cultivation && settle.cultivation.gain > 0 && (
-                <div className="di-gain-big"><span>修为</span><b>+{settle.cultivation.gain}</b></div>
+                <div className="di-gain-big"><span>本事</span><b>已有新经历</b></div>
               )}
               <ul className="di-lines">
                 {settle.lines.map((l, i) => <li key={i} style={{ animationDelay: `${120 + i * 140}ms` }}>{l}</li>)}

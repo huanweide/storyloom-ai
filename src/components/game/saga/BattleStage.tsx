@@ -297,7 +297,7 @@ export function BattleStage({
           background:
             radial-gradient(ellipse at 20% 20%, color-mix(in oklch, #D96C5F 14%, transparent), transparent 55%),
             radial-gradient(ellipse at 80% 20%, color-mix(in oklch, #6FB3D2 14%, transparent), transparent 55%),
-            linear-gradient(180deg, #12151c 0%, #0b0e14 70%, #07090d 100%);
+            linear-gradient(180deg, #12151cac, #0b0e1466 60%, #07090dee), url(/weaver/ward/139.webp) center/cover #10141c;
           color: #efe7d6; overflow: hidden; }
         .battle-inline { position: relative; inset: auto; z-index: 1; height: 540px; max-height: 72vh;
           margin: 14px 0 6px; border-radius: 14px; border: 1px solid rgba(228,184,99,.28); box-shadow: 0 18px 50px -24px rgba(0,0,0,.55); }

@@ -1,3 +1,8 @@
+import {sourceKey} from "./source-key";
+import {createHash} from "node:crypto";
+import {readMemory} from "./ledger";
+import {excerpt, spread} from "@/lib/import/coverage";
+import {matchTitle} from "@/lib/import/splitter";
 // ============================================================
 // 拆书引擎 —— 分章 + 多维提取 + 进度追踪
 //
@@ -76,7 +81,7 @@ async function withConcurrency<T, R>(
 // ─── 文本预处理 ──────────────────────────────────────────
 
 /** 清理文本：统一编码、合并断行、去页眉页脚 */
-function preprocessText(raw: string): string {
+export function preprocessText(raw: string): string {
   return raw
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
@@ -95,34 +100,18 @@ function preprocessText(raw: string): string {
  * 返回章节信息列表，每项含 index/title/startPos/endPos。
  */
 export function detectChapters(text: string): ChapterInfo[] {
-  // 第1层：正则匹配章节标题
-  const patterns = [
-    /第[零一二三四五六七八九十百千万\d]+[章节卷篇回]/g,
-    /Chapter\s+\d+/gi,
-    /^\s*[#＃]\s*\d+/gm,
-    /^第[零一二三四五六七八九十百千万\d]+[章节卷篇回]/gm,
-  ];
-
-  let matches: Array<{ index: number; title: string }> = [];
-
-  for (const pattern of patterns) {
-    const found = Array.from(text.matchAll(pattern));
-    if (found.length >= 3) {
-      // 至少3个匹配才算有效
-      matches = found.map((m) => ({
-        index: m.index!,
-        title: m[0].trim(),
-      }));
-      break;
-    }
+  // 与导入共用整行判断。保留源文件偏移，供逐章分析定位。
+  let matches: Array<{ index:number; title:string }> = [];
+  for (const m of text.matchAll(/^[^\r\n]+/gm)) {
+    const line=m[0].trim();
+    const title=matchTitle(line) || (/^[#＃]\s*\d+.{0,50}$/.test(line)?line:null);
+    if(title) matches.push({index:m.index!,title});
   }
-
-  // 第2层：如果正则匹配不足，按固定字数切分
-  if (matches.length < 3) {
+  if (matches.length < 2) {
     const CHUNK_SIZE = 4000;
     const chunks: typeof matches = [];
     for (let i = 0; i < text.length; i += CHUNK_SIZE) {
-      const end = Math.min(i + CHUNK_SIZE, text.length);
+
       chunks.push({
         index: i,
         title: `第${chunks.length + 1}章`,
@@ -138,13 +127,7 @@ export function detectChapters(text: string): ChapterInfo[] {
     const startPos = matches[i].index;
     const endPos =
       i < matches.length - 1 ? matches[i + 1].index : text.length;
-    // 尝试提取更完整的标题行（取匹配位置到该行结束）
-    const lineEnd = text.indexOf("\n", matches[i].index);
-    const title =
-      lineEnd > 0 && lineEnd < startPos + 80
-        ? text.slice(matches[i].index, lineEnd).trim()
-        : matches[i].title;
-
+    const title = matches[i].title;
     chapters.push({
       index: i + 1,
       title: title || `第${i + 1}章`,
@@ -205,19 +188,40 @@ export async function runDissection(options: DissectOptions): Promise<void> {
     const client = createLLMClient(config);
     const model = config.extractorModel || config.writerModel;
 
-    // 4. 准备原文样本（智能截取——按维度定向采样）
-    const textSample = buildTextSample(cleanText, chapters);
+    // 先做已勾选的逐章摘要，复用同一轮结果，维度分析不再额外调用模型。
+    const dimensionStart = extractChapterSummaries ? 55 : 15;
+    if (extractChapterSummaries && chapters.length) {
+      const previous = await prisma.dissectionTask.findFirst?.({
+        where:{id:{not:taskId},bookName:task.bookName,bookAuthor:task.bookAuthor,status:{in:["completed","failed"]},extractChapterSummaries:true},
+        orderBy:{updatedAt:"desc"},select:{chapterList:true}
+      });
+      const cached = new Map<string,ChapterInfo>();
+      if(Array.isArray(previous?.chapterList))for(const c of previous.chapterList as unknown as ChapterInfo[]){
+        if(c?.fingerprint && c.memory && c.summary)cached.set(c.fingerprint,c);
+      }
+      for(const c of chapters){
+        c.sourceKey=sourceKey(cleanText.slice(c.startPos,c.endPos));
+        c.fingerprint=createHash("sha256").update("ledger-v2:"+model+"\n"+cleanText.slice(c.startPos,c.endPos).trim()).digest("hex");
+        const prior=cached.get(c.fingerprint);
+        if(prior){c.summary=prior.summary;c.memory=prior.memory;c.reused=true;}
+      }
+      report(10, "extracting", "正在整理 " + chapters.length + " 章的原文笔记");
+      await extractChapterSummariesConcurrent(client, model, taskId, chapters, cleanText, 10, dimensionStart);
+    }
+    const notes = chapterNotes(chapters);
+    const attachNotes = (sample:string) => notes ? excerpt(sample,60000-notes.length) + notes : sample;
+
 
     // 5. 并行维度提取
     const dimensions: Record<string, DimensionResult> = {};
 
     if (depth === "quick") {
       // 快速模式：单次 LLM 全提（无法并行——本身就是一次调用）
-      report(15, "extracting", "快速模式：一次性提取全部15维度...");
+      report(dimensionStart, "extracting", "快速模式：一次性提取全部15维度...");
       try {
         const group = DIMENSION_GROUPS.quick[0];
         const result = await extractDimensionsBatch(
-          client, model, group, textSample, chapters.length,
+          client, model, group, attachNotes(buildTextSample(cleanText, chapters, 80000)), chapters.length,
         );
         Object.assign(dimensions, result);
       } catch (err: any) {
@@ -246,7 +250,7 @@ export async function runDissection(options: DissectOptions): Promise<void> {
       const totalDims = allDims.length;
       let completedDims = 0;
 
-      report(15, "extracting", `并行提取 ${totalDims} 个维度（并发${LLM_CONCURRENCY}）...`);
+      report(dimensionStart, "extracting", `并行提取 ${totalDims} 个维度（并发${LLM_CONCURRENCY}）...`);
 
       // 并发池——所有维度同时跑，limit 控制并发数
       const results = await withConcurrency(
@@ -255,10 +259,10 @@ export async function runDissection(options: DissectOptions): Promise<void> {
           // 为每个维度构建定向文本样本
           const dimSample = buildDimensionTextSample(cleanText, chapters, dim);
           const result = await extractSingleDimension(
-            client, model, dim, dimSample, chapters.length,
+            client, model, dim, attachNotes(dimSample), chapters.length,
           );
           completedDims++;
-          const pct = 15 + Math.round((completedDims / totalDims) * 75);
+          const pct = dimensionStart + Math.round((completedDims / totalDims) * (90 - dimensionStart));
           // 每完成一个维度就更新 DB（让前端看到实时进度）
           dimensions[dim] = result;
           await prisma.dissectionTask.update({
@@ -291,21 +295,20 @@ export async function runDissection(options: DissectOptions): Promise<void> {
       }
     }
 
-    // 6. 可选：逐章摘要提取（并发池加速）
-    if (extractChapterSummaries && chapters.length > 0) {
-      report(90, "extracting", `并发提取章节摘要（${chapters.length}章，并发${LLM_CONCURRENCY}）...`);
-      await extractChapterSummariesConcurrent(
-        client, model, taskId, chapters, cleanText, 90, 99,
-      );
-    }
 
     // 7. 完成
-    report(100, "completed", "拆解完成");
+    const failed=Object.values(dimensions).filter(d=>d.status==="failed");
+    const missing=extractChapterSummaries?chapters.filter(c=>!c.memory).length:0;
+    const fatal=failed.length>0&&failed.length===Object.keys(dimensions).length;
+    const warning=[failed.length?failed.length+" 个分析维度失败":"",missing?missing+" 节缺少结构化记忆":"",failed.some(d=>d.error?.includes("402"))?"模型余额不足（402）":""].filter(Boolean).join(" · ");
+    report(100, fatal?"failed":"completed", warning||"拆解完成");
     await prisma.dissectionTask.update({
       where: { id: taskId },
       data: {
         progress: 100,
-        status: "completed",
+        chapterList: chapters as any,
+        status: fatal?"failed":"completed",
+        error:warning||null,
         dimensions: dimensions as any,
       },
     });
@@ -479,77 +482,87 @@ async function extractChapterSummariesConcurrent(
   progressEnd: number,
 ): Promise<void> {
   const total = chapters.length;
-  let completedCount = 0;
-
-  await withConcurrency(
-    chapters,
-    async (ch, i) => {
+  let completedCount = chapters.filter(c=>c.reused).length;
+  let stopped=false;
+  const pending=chapters.filter(c=>!c.reused);
+  const read=async(ch:ChapterInfo)=>{
+      if(stopped)return;
+      const i=ch.index-1;
+      if(!ch.reused){
       const chapterText = fullText.slice(ch.startPos, ch.endPos);
       const prompt = buildChapterSummaryPrompt(ch.title, chapterText, i + 1, total);
 
-      try {
-        const response = await client.chat({
-          model,
-          messages: [
-            { role: "system", content: "你是一个精准的小说分析师。只返回要求的JSON，不要额外文字。" },
-            { role: "user", content: prompt },
-          ],
-          temperature: 0.2,
-          maxTokens: 1024,
-        });
-
-        const content = response.content || "";
+      for(let attempt=0;attempt<2;attempt++){
         try {
-          const jsonMatch = content.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]);
-            ch.summary = parsed.summary || content.slice(0, 200);
-          } else {
-            ch.summary = content.slice(0, 200);
-          }
-        } catch {
-          ch.summary = content.slice(0, 200);
+          const response=await client.chat({
+            model,
+            messages:[
+              {role:"system",content:"你是小说分析师。只返回一个合法 JSON 对象，字符串内引用原文请使用中文引号。"},
+              {role:"user",content:prompt+(attempt?"\n上次格式无效。简化内容，保留 summary、people、world、links、clues，禁止尾逗号。":"")},
+            ],
+            json:true,temperature:attempt?0:0.2,maxTokens:3400,
+          });
+          const raw=response.content?.match(/\{[\s\S]*\}/)?.[0];
+          if(!raw)continue;
+          const parsed=JSON.parse(raw.replace(/,\s*([}\]])(?=\s*[,}\]]|\s*$)/g,"$1"));
+          if(typeof parsed.summary!=="string"||!parsed.summary.trim())continue;
+          ch.summary=parsed.summary.trim().slice(0,500);
+          if(Array.isArray(parsed.people))ch.memory=readMemory(parsed,chapterText);
+          break;
+        }catch(error){
+          // 网络错误由客户端处理，这里仅补救格式错误。
+          if(/\b402\b|余额不足|insufficient balance/i.test(String(error)))stopped=true;
+          if(!(error instanceof SyntaxError))break;
         }
-      } catch {
-        ch.summary = `第${i + 1}章摘要提取失败`;
       }
-
-      completedCount++;
+      if(!ch.summary)ch.summary=`第${i+1}章摘要提取失败`;
+      }
+      if(ch.memory)completedCount++;
       const pct = progressStart + Math.round((completedCount / total) * (progressEnd - progressStart));
-      // 静默更新进度（不阻塞并发）
+      // 长篇只定期保存整份列表，收尾统一写回，避免每章重写整本。
+      if(total>20&&completedCount%5!==0)return;
       await prisma.dissectionTask.update({
         where: { id: taskId },
         data: {
           progress: pct,
+          status:"extracting",
           completedChapters: completedCount,
           chapterList: chapters as any,
         },
       }).catch(() => {});
-    },
-    LLM_CONCURRENCY,
-  );
+    };
+  // 先用一个实际缺失章节确认服务可用，不额外发送探测请求。
+  if(pending.length)await read(pending.shift()!);
+  if(!stopped)await withConcurrency(pending,read,LLM_CONCURRENCY);
+  await prisma.dissectionTask.update({where:{id:taskId},data:{chapterList:chapters as any,completedChapters:completedCount}});
+  if(stopped)throw Error("AI 服务余额不足（402），已保留 "+completedCount+"/"+total+" 节记忆。");
+}
+
+/** 摘要只作导航。保留原始章序，跳过失败项，严格限制额外上下文。 */
+export function chapterNotes(chapters:ChapterInfo[]):string {
+  const valid = chapters.filter(c=>typeof c.summary==="string" && c.summary.trim() && !/^第\d+章摘要提取失败$/.test(c.summary));
+  if(!valid.length) return "";
+  const selected = spread(valid,80);
+  const size = Math.floor(11800/selected.length);
+  const rows = selected.map(c=>("[原序 "+c.index+"] "+c.summary!.trim()).slice(0,size-1));
+  return "\n\n【逐章笔记 · 仅供定位，以原文为准，勿将摘要当作引文】\n"+rows.join("\n");
 }
 
 // ─── 原文样本构建 ────────────────────────────────────────
 
 /**
- * 智能截取原文：首部+每章标题+尾部。
+ * 按章节原序均匀抽取，每个长章保留首、中、尾。
  * 对于大文本，无法全部放进 LLM 上下文，需要做策略性截取。
  */
-function buildTextSample(fullText: string, chapters: ChapterInfo[]): string {
-  const MAX_SAMPLE = 80000; // 最多 8 万字符
-  if (fullText.length <= MAX_SAMPLE) return fullText;
-
-  const head = fullText.slice(0, 15000);
-  const tail = fullText.slice(-10000);
-
-  // 每章取开头 300 字作为样本
-  const chapterSamples = chapters.slice(0, 50).map((ch) => {
-    const chText = fullText.slice(ch.startPos, Math.min(ch.startPos + 300, ch.endPos));
-    return `[${ch.title}]\n${chText}...\n`;
-  });
-
-  return `${head}\n\n...（中间省略）...\n\n${chapterSamples.join("\n")}\n\n...（尾部）...\n\n${tail}`;
+function buildTextSample(fullText: string, chapters: ChapterInfo[], budget=60000): string {
+  if (fullText.length <= budget) return fullText;
+  if (!chapters.length) return excerpt(fullText,budget);
+  const selected=spread(chapters, Math.min(80, Math.floor(budget/400)));
+  const per=Math.floor(budget/selected.length)-2;
+  return selected.map(ch=>{
+    const label="[原序 "+ch.index+" · "+ch.title.slice(0,50)+"]\n";
+    return label+excerpt(fullText.slice(ch.startPos,ch.endPos),per-label.length);
+  }).join("\n\n");
 }
 
 /**
@@ -565,7 +578,7 @@ function buildDimensionTextSample(
   dimension: DimensionKey,
 ): string {
   const MAX_SAMPLE = 60000;
-  const base = buildTextSample(fullText, chapters);
+  const base = buildTextSample(fullText, chapters, 20000);
 
   // 如果全文已经够小，直接返回
   if (fullText.length <= MAX_SAMPLE) return fullText;
@@ -578,7 +591,7 @@ function buildDimensionTextSample(
       const firstChapters = chapters.slice(0, 5).map((ch) =>
         fullText.slice(ch.startPos, Math.min(ch.startPos + 800, ch.endPos))
       ).join("\n---\n");
-      return `【角色出场段落】\n${firstChapters}\n\n【对话密集段落】\n${dialogues}\n\n${base.slice(0, 20000)}`;
+      return `【角色出场段落】\n${firstChapters}\n\n【对话密集段落】\n${dialogues}\n\n${base}`;
     }
 
     case "style_analysis": {
@@ -594,11 +607,11 @@ function buildDimensionTextSample(
 
     case "plot_thread": {
       // 情节维度：每章开头段落（情节通常在章首引入）
-      const openings = chapters.slice(0, 40).map((ch) => {
+      const openings = spread(chapters, 40).map((ch) => {
         const snippet = fullText.slice(ch.startPos, Math.min(ch.startPos + 400, ch.endPos));
         return `[${ch.title}] ${snippet.slice(0, 200)}...`;
       }).join("\n");
-      return `【各章开头】\n${openings}\n\n${base.slice(0, 30000)}`;
+      return `【各章开头】\n${openings}\n\n${buildTextSample(fullText,chapters,30000)}`;
     }
 
     case "map":
@@ -606,7 +619,7 @@ function buildDimensionTextSample(
       // 地图/势力：搜索含地名/势力名的段落
       const locationTerms = /(?:城|宗|山|谷|殿|阁|府|界|域|国|派|门|族|盟|会|楼|堂|峰|海|林|原|境)/g;
       const relevantSections = extractRelevantSections(fullText, locationTerms, 4000);
-      return `【地点/势力相关段落】\n${relevantSections}\n\n${base.slice(0, 20000)}`;
+      return `【地点/势力相关段落】\n${relevantSections}\n\n${base}`;
     }
 
     case "power_system":
@@ -614,7 +627,7 @@ function buildDimensionTextSample(
       // 力量/功法：搜索修炼相关段落
       const powerTerms = /(?:修炼|突破|境界|功法|灵气|丹田|元婴|金丹|筑基|炼气|化神|渡劫|秘籍|法术|神通|力量|等级|阶|品|层|重|星|环)/g;
       const relevantSections = extractRelevantSections(fullText, powerTerms, 4000);
-      return `【修炼/功法相关段落】\n${relevantSections}\n\n${base.slice(0, 20000)}`;
+      return `【修炼/功法相关段落】\n${relevantSections}\n\n${base}`;
     }
 
     case "currency":
@@ -622,7 +635,7 @@ function buildDimensionTextSample(
       // 货币/物品：搜索交易和物品描述段落
       const itemTerms = /(?:灵石|金币|银两|丹药|法宝|神器|兵器|材料|购买|交易|价格|价值|拍卖|坊市|店铺)/g;
       const relevantSections = extractRelevantSections(fullText, itemTerms, 3000);
-      return `【物品/交易相关段落】\n${relevantSections}\n\n${base.slice(0, 20000)}`;
+      return `【物品/交易相关段落】\n${relevantSections}\n\n${base}`;
     }
 
     default:

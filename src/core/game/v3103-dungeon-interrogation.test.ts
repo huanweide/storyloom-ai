@@ -380,16 +380,16 @@ describe("v3.103 真实前往 + 严格过滤（斯瑞纠正）", () => {
     const out = parsePursueReply(raw);
     expect(out?.place).toBe("");
   });
-  it("buildPursuePrompt 要求真实离开当前所在前往目的地，输出含 place", () => {
+  it("buildPursuePrompt 只裁定已抵达的现场，不重复移动", () => {
     const p = buildPursuePrompt({
       actor: "阮白", target: "苏婉", round: 3,
       clue: { id: "c1", topic: "藏着什么", claim: "城西有一座废宅，宅里藏着东西。", about: "城西废宅", reality: "verified", from: "苏婉", method: "press", round: 3, at: "2026-12-25T00:00:00.000Z", verdict: "unverified" },
       world: { place: "地牢", knownPlaces: ["地牢", "黑市"], items: [], townProps: [], wallet: "100 灵石" },
       profile: { name: "苏婉", identity: "落难世家女", brief: "识字", recent: [] },
     });
-    expect(p.system).toContain("必须真实前往");
+    expect(p.system).toContain("不再次移动");
     expect(p.system).toContain("\"place\"");
-    expect(p.user).toContain("动身离开「地牢」");
+    expect(p.user).toContain("已抵达「地牢」");
   });
   it("路线：无论裁定如何都真实走过去（places 总是写回、current 改变）", () => {
     const src = readFileSync(new URL("../../app/api/game/world/dungeon/route.ts", import.meta.url), "utf8");
@@ -404,7 +404,8 @@ describe("v3.103 真实前往 + 严格过滤（斯瑞纠正）", () => {
     expect(src).toContain("return actionReadiness(b.id, st, coachOpts).status !== \"locked\";");
     expect(src).toContain("visible.map((b) => {");
     expect(src).not.toContain("g.buttons.map((b) => {");
-    expect(src).toContain("动身去查证 · 按这条口供推演");
-    expect(src).toContain("位置已切换");
+    expect(src).toContain("独自前往");
+    expect(src).toContain("结伴前往");
+    expect(src).toContain("寻找");
   });
 });

@@ -26,7 +26,7 @@ export interface PhysiologyResult {
   pregnancyNotice?: string;
 }
 
-const INTERNAL_ACTS = new Set(["vaginal", "rape", "voluntary_sex"]);
+const INTERNAL_ACTS = new Set(["vaginal", "rape", "voluntary_sex","cowgirl"]);
 
 /** 稳定伪随机 0~1：同一角色/轮次/动作得到相同结果，便于回放与测试 */
 export function roll01(seed: string): number {
@@ -44,6 +44,9 @@ export function applyPhysiology(
     round: number;
     actionId: string;
     climax: boolean;
+    released?:boolean;
+    confirmedInside?:boolean;
+    partner?:string;
     target: string;
     /** v3.92：未传时按历史默认（施加者男 / 目标女 / 非自调）兼容旧用例；地牢路由永远传真实性别与 isSelf */
     actorGender?: unknown;
@@ -73,12 +76,13 @@ export function applyPhysiology(
   }
 
   // 内射：插入式高潮里约七成；自己调教自己 / 非男施主 / 男体一律不进入此分支
-  if (canSeed && INTERNAL_ACTS.has(opts.actionId) && opts.climax) {
-    const hit = roll01(`${opts.target}|${round}|${opts.actionId}|creampie|${s.creampieCount || 0}`) < 0.72;
+  if (canSeed && (opts.confirmedInside || INTERNAL_ACTS.has(opts.actionId)) && (opts.released??opts.climax)) {
+    const hit = opts.confirmedInside || roll01(`${opts.target}|${round}|${opts.actionId}|creampie|${s.creampieCount || 0}`) < 0.72;
     if (hit) {
       creampie = true;
       s.creampieCount = Math.max(0, Math.trunc(Number(s.creampieCount) || 0)) + 1;
       s.lastCreampieRound = round;
+      s.creampieHistory=[...(s.creampieHistory??[]),{round,partner:(opts.partner??"").slice(0,80),action:opts.actionId}].slice(-12);
       s.hygiene = Math.max(0, s.hygiene - 3);
       if (!s.pregnancy) {
         const conceive = roll01(`${opts.target}|${round}|${opts.actionId}|conceive|${s.creampieCount}`) < 0.18;

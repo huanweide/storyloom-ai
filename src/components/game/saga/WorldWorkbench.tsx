@@ -105,9 +105,9 @@ export function WorldSummary({
 }) {
   const { data } = useLedger(sagaId, refreshKey);
   const cards = (data?.ledger?.worldCards || []) as SagaWorldCard[];
-  const approved = cards.filter((c) => c.reviewStatus === "approved" && c.enabled);
+  const approved = cards.filter((c) => c.enabled !== false);
   const residentN = approved.filter((c) => c.depth <= 2).length;
-  const pendingN = cards.filter((c) => c.reviewStatus === "pending").length;
+  const pendingN = cards.filter((c) => c.reviewStatus === "pending" && c.enabled !== false).length;
   return (
     <div>
       <p className="nv-stage-note">
@@ -142,8 +142,7 @@ export function WorldSummary({
         打开世界卡工作台
       </button>
       <p className="nv-hint">
-        工作台为整页视图：左侧分类，中间条目，右侧编辑。
-        {pendingN > 0 ? `有 ${pendingN} 条待确认，尚未参与叙事。` : ""}
+        工作台为整页视图：左侧分类，中间条目，右侧编辑。未停用的卡默认生效，可随时修改、停用或删除。
       </p>
       {data?.seeded === false && (data?.seedable || 0) > 0 && (
         <p className="nv-mat-miss" style={{ marginTop: 8 }}>
@@ -316,10 +315,10 @@ export function WorldWorkbench({ sagaId, open, onClose, refreshKey, initialModul
 
   const current = cards.find((c) => c.id === openId) || null;
 
-  // ── 统计 ────────────────────────────────────────────────
-  const approved = cards.filter((c) => c.reviewStatus === "approved" && c.enabled);
+  // ── 统计（未停用即生效，不再要求点全确认） ────────────────────────
+  const approved = cards.filter((c) => c.enabled !== false);
   const residentN = approved.filter((c) => c.depth <= 2).length;
-  const pendingN = cards.filter((c) => c.reviewStatus === "pending").length;
+  const pendingN = cards.filter((c) => c.reviewStatus === "pending" && c.enabled !== false).length;
   const countOf = (cat: WorldCategory) => cards.filter((c) => c.category === cat).length;
 
   // ── 板块内筛选 ──────────────────────────────────────────
@@ -411,16 +410,6 @@ export function WorldWorkbench({ sagaId, open, onClose, refreshKey, initialModul
               </>
             )}
           </button>
-          {pendingN > 0 && (
-            <button
-              className="nv-wb-gen"
-              disabled={busy === "approve"}
-              onClick={() => void act({ action: "bulkApprove" }, "approve", "已全部确认。")}
-              title="把待定的卡一次性确认收录"
-            >
-              全确认（{pendingN}）
-            </button>
-          )}
           <button className="nv-wb-x" onClick={onClose} aria-label="关闭" title="关闭">
             <Icon name="x" size={15} />
           </button>

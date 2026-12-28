@@ -11,6 +11,9 @@
  * 后端零改动：仍走 /api/explore/chat 的聊天流，最后落到 /api/game/saga 的 explore 模式。
  */
 
+import "./setup.css";
+import { ExploreActions } from "@/components/explore/ExploreActions";
+import { SelfBuildModal } from "@/components/explore/SelfBuildModal";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -43,6 +46,8 @@ import {
   normalizeAdoptedSteps,
   mapOutlineToAdopted,
   primaryIntent,
+  preferredPlayerCard,
+  characterNameFrom,
   setupReadiness,
 } from "@/core/game/world-setup";
 
@@ -96,6 +101,10 @@ function WorldSetupInner() {
   // 一次问多件事时，把没被结构化收下的意图摆出来，别让它悄悄丢掉
   const [multiIntents, setMultiIntents] = useState<ExploreStep[]>([]);
   const [flow, setFlow] = useState<"step" | "free" | "outline">("step");
+  const [entryMode, setEntryMode] = useState<"inject" | "parse">("inject");
+  const [preview, setPreview] = useState(false);
+  const [selfOpen, setSelfOpen] = useState(false);
+  const [showCards, setShowCards] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   // 导入大纲弹窗：ESC 关闭（遮罩点击已支持）
   useEffect(() => {
@@ -164,25 +173,38 @@ function WorldSetupInner() {
   }), [title]);
 
   const readiness = setupReadiness(adopted);
-  const characterCards = adopted.filter((a) => a.kind === "character" || inferCardStep(a) === "protagonist");
-  const selectedPlayerCard = adopted.find((a) => a.id === playAsCardId);
-  const playerName = playAsName.trim() || selectedPlayerCard?.name || selectedPlayerCard?.title || "";
-
-  const stepIntro = useCallback((step: ExploreStep) => {
-    setMessages((prev) => [
-      ...prev,
-      {
-        role: "agent" as const,
-        content: `${WORLD_SETUP_PURPOSES[step].why}\n${WORLD_SETUP_PURPOSES[step].helps}`,
-        stepIntro: step,
-      },
-    ]);
-  }, []);
+  const latest = messages[messages.length - 1];
+  const candidates = !streaming && latest?.role === "agent" ? (latest.cards ?? []).filter(card =>
+    !card.adopted && adoptStatus[card.id] !== "adopted" &&
+    (!card.polishOf || adopted.some(a => a.id === card.polishOf)) &&
+    !adopted.some(a => a.title === card.title && a.content === card.content)
+  ) : [];
+  const characterCards = adopted.filter((a) => a.kind === "character" || (!a.kind && (a.step === "protagonist" || inferCardStep(a) === "protagonist")));
+  const selectedPlayerCard = characterCards.find(a => a.id === playAsCardId);
+  const activePlayer = selectedPlayerCard ?? preferredPlayerCard(characterCards);
+  const playerName = (!selectedPlayerCard && playAsName.trim()) || activePlayer?.name ||
+    (activePlayer && characterNameFrom(activePlayer.title, activePlayer.content)) || "";
+  const mapPreview = useMemo(() => buildSagaPayload(adopted.filter(a => a.step === "map" || a.category === "geography")).geoChain, [adopted]);
+  const cardList = useRef<HTMLDivElement>(null);
+  const priorCount = useRef(0);
+  useEffect(() => {
+    if (adopted.length > priorCount.current && priorCount.current > 0) {
+      cardList.current?.scrollIntoView({ block: "nearest" });
+    }
+    priorCount.current = adopted.length;
+  }, [adopted.length]);
+  const openCard = () => { setEntryMode("inject"); setSelfOpen(true); };
+  const assign = (id: string) => {
+    setPlayAsName("");
+    setPlayAsCardId(id);
+    toastSuccess("已指定扮演角色");
+  };
 
   const handleStepChange = useCallback((step: ExploreStep) => {
     setCurrentStep(step);
-    stepIntro(step);
-  }, [stepIntro]);
+    setPreview(false);
+    setShowCards(false);
+  }, []);
 
   // 与探讨页同构的流式聊天：字到了就上屏，可以中途停。
   const runChat = useCallback(async (
@@ -408,7 +430,7 @@ function WorldSetupInner() {
     if (card.polishOf) return;
     // 收卡不跳步骤：用户可能连续比较多张角色卡，也可能马上转去聊势力或剧情。
     // 当前步骤只作为卡片来源，后续话题由用户输入与共享缺口分析决定。
-  }, [currentStep, stepIntro]);
+  }, []);
 
   const handleReroll = useCallback((hint?: string) => {
     // 换一批＝用户明确否掉了上一批。要求给新的、侧重不同，但不为凑数硬给三张。
@@ -431,12 +453,13 @@ function WorldSetupInner() {
   const saveEdit = () => {
     if (!editingId || !editTitle.trim() || !editContent.trim()) return;
     setAdopted((prev) => prev.map((a) =>
-      a.id === editingId ? { ...a, title: editTitle.trim(), content: editContent.trim(), kind: editKind } : a,
+      a.id === editingId ? { ...a, title: editTitle.trim(), content: editContent.trim(), kind: editKind, ...(editKind === "character" && a.injectMode === "direct" ? { name: editTitle.trim() } : {}) } : a,
     ));
     setEditingId(null);
   };
 
   const removeItem = (id: string) => {
+    if (id === playAsCardId) { setPlayAsCardId(""); setPlayAsName(""); }
     setAdopted((prev) => prev.filter((a) => a.id !== id));
     if (editingId === id) setEditingId(null);
   };
@@ -476,9 +499,9 @@ function WorldSetupInner() {
     try {
       const payload = buildSagaPayload(adopted, {
         title,
-        geoChain,
-        playAsName: playAsName.trim(),
-        playAsCardId: playAsCardId || undefined,
+        geoChain: mapPreview || geoChain,
+        playAsName: selectedPlayerCard ? undefined : playAsName.trim(),
+        playAsCardId: selectedPlayerCard?.id,
       });
       const res = await fetch("/api/game/saga", {
         method: "POST",
@@ -558,6 +581,7 @@ function WorldSetupInner() {
       }
       if (d?.kind !== EXPORT_KIND) throw new Error("不是世界设定导出文件");
       if (!Array.isArray(d.adopted)) throw new Error("文件里没有设定");
+      if ((adopted.length || messages.length > 1 || title || geoChain || playAsName) && !window.confirm("恢复游戏快照将替换当前设定、聊天与世界信息。继续恢复？")) return;
       setTitle(typeof d.title === "string" ? d.title : "");
       if (typeof d.geoChain === "string") setGeoChain(d.geoChain);
       if (typeof d.playAsName === "string") setPlayAsName(d.playAsName);
@@ -624,9 +648,9 @@ function WorldSetupInner() {
   };
 
   return (
-    <div data-game-theme="paper" className="flex h-screen flex-col overflow-hidden bg-[var(--zm-paper)] text-[var(--nv-text-primary)]">
+    <div data-game-theme="paper" className="world-setup flex h-dvh flex-col overflow-hidden bg-[var(--zm-paper)] text-[var(--nv-text-primary)]">
       <header className="shrink-0 border-b border-[var(--nv-border-2)]">
-        <div className="flex items-center gap-3 px-4 py-2.5">
+        <div className="flex items-center gap-2 px-3 py-2.5">
           <Link href="/gamesaga" className="shrink-0 text-[11px] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-creative)]">
             ← 游戏本
           </Link>
@@ -635,45 +659,22 @@ function WorldSetupInner() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="世界名称，可不填"
-            className="w-44 shrink-0 border-b border-transparent bg-transparent px-0.5 py-1 text-sm font-semibold outline-none placeholder:font-normal placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50"
+            className="min-w-0 flex-1 md:max-w-52 border-b border-transparent bg-transparent px-0.5 py-1 text-sm font-semibold outline-none placeholder:font-normal placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50"
           />
-          {/* 前置地理骨架：一行一条链，最外面的在前。留空就退回"走到才长"。 */}
-          <input
-            value={geoChain}
-            onChange={(e) => setGeoChain(e.target.value)}
-            placeholder="地理：东荒 › 天神州 › 天临城"
-            title="一行一条链，最外面的写在最前（分隔符用 › > → / — 都行）。留空也行——那就走到才长。"
-            className="hidden w-56 shrink-0 border-b border-transparent bg-transparent px-0.5 py-1 text-[11px] outline-none placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50 lg:block"
-          />
-          <input
-            value={playAsName}
-            onChange={(e) => { setPlayAsName(e.target.value); if (e.target.value.trim()) setPlayAsCardId(""); }}
-            list="game-play-as-candidates"
-            placeholder="扮演谁：填名字，或选人物卡"
-            title="这是“你”在世界里的名字。留空时会使用你扮演谁步骤收下的第一张人物卡；若没有人物卡，开场可能只能写一个无名者。"
-            className="hidden w-52 shrink-0 border-b border-transparent bg-transparent px-0.5 py-1 text-[11px] outline-none placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50 xl:block"
-          />
-          <datalist id="game-play-as-candidates">
-            {characterCards.map((a) => <option key={a.id} value={a.name || a.title} />)}
-          </datalist>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] text-[var(--nv-text-tertiary)]">
-              先把世界立住，再进去扮演 · 采纳 {readiness.count} 条设定
-            </p>
-          </div>
+          <button className="ml-auto shrink-0 text-xs text-[var(--nv-creative)] lg:hidden" onClick={() => setShowCards(true)}><span className="lg:hidden">已收设定 · {adopted.length}</span></button>
           <Button
-            onClick={() => void handleCreate()}
-            disabled={!readiness.ready || creating || aiConfigured === false}
+            onClick={() => { setPreview(true); setShowCards(true); }}
+            disabled={creating}
             title={!readiness.ready ? "先聊出世界 + 一段已经发生过的事，再收下至少 3 条设定" : "把设定变成可玩的游戏本，进去就是第一幕"}
-            className="shrink-0 rounded-lg bg-[var(--nv-creative)] px-4 py-2 text-xs font-medium text-[#F6EFE1] disabled:opacity-40"
+            className="shrink-0 rounded-lg bg-[var(--nv-creative)] px-3 py-2 lg:ml-auto text-xs font-medium text-[#F6EFE1] disabled:opacity-40"
           >
-            {creating ? <LoadingDots label="开世界" /> : <><Icon name="gamepad" size={13} /> 设定好了，进去</>}
+            {creating ? <LoadingDots label="开世界" /> : <><Icon name="gamepad" size={13} /> 开局预览</>}
           </Button>
         </div>
         {/* 流程选择 + 大纲导入 + 导出/导入：和小说探讨同样的入口，但口径是游戏世界 */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--nv-border-2)] px-4 py-2 text-[11px] text-[var(--nv-text-tertiary)]">
           <label className="flex items-center gap-1.5">
-            流程
+            探讨流程
             <select
               value={flow}
               onChange={(e) => {
@@ -689,8 +690,11 @@ function WorldSetupInner() {
             </select>
           </label>
           <button onClick={() => setOutlineOpen(true)} className="hover:text-[var(--nv-creative)]">大纲导入</button>
+          <details className="relative">
+            <summary className="cursor-pointer py-1">更多工具</summary>
+            <div className="absolute right-0 z-30 flex w-40 flex-col gap-4 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-4 text-xs shadow-xl">
           <button onClick={exportSetup} className="hover:text-[var(--nv-creative)]">导出设定</button>
-          <button onClick={() => importRef.current?.click()} className="hover:text-[var(--nv-creative)]">导入设定</button>
+          <button onClick={() => importRef.current?.click()} className="hover:text-[var(--nv-creative)]">设定包 / 快照</button>
           <button
             onClick={() => void resetChat()}
             disabled={streaming || creating}
@@ -699,6 +703,8 @@ function WorldSetupInner() {
           >
             重新聊
           </button>
+            </div>
+          </details>
           <input
             ref={importRef}
             type="file"
@@ -708,7 +714,7 @@ function WorldSetupInner() {
           />
           <Link href="/settings" className="ml-auto hover:text-[var(--nv-creative)]">设置 →</Link>
         </div>
-        <div className="px-2 pb-1">
+        <div className="px-2 pb-1 xl:hidden">
           <StepProgress
             currentStep={currentStep}
             adopted={adopted}
@@ -717,25 +723,30 @@ function WorldSetupInner() {
             steps={WORLD_SETUP_STEPS}
           />
         </div>
-        {/* 流程说明（2026-12-05 用户令）：先探讨清楚，再让 AI 给卡做选择；
-            没收下＝不采用，不重复硬推。写在最显眼处，不用去猜。 */}
-        <div className="border-t border-[var(--nv-border-2)] px-4 py-1.5 text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">
-          <span className="text-[var(--nv-creative)]">流程：</span>
-          聊清楚 → AI 每轮都给卡 → 点「收下这张」才算数。没收下的不记进来，也不会重复推给你。
-        </div>
       </header>
 
       <div className="flex min-h-0 flex-1">
+        <nav aria-label="设定主题" className="hidden w-44 shrink-0 overflow-y-auto border-r border-[var(--nv-border-2)] p-3 xl:block">
+          <h2 className="px-3 py-4 text-xs tracking-widest text-[var(--nv-text-muted)]">设定主题</h2>
+          {WORLD_SETUP_STEPS.map((step, index) => {
+            const count = adopted.filter(a => a.step === step).length;
+            return <button key={step} aria-pressed={step === currentStep} onClick={() => handleStepChange(step)}
+              className="mb-1 flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-sm hover:bg-[var(--nv-surface-2)] aria-pressed:bg-[var(--nv-creative)]/10 aria-pressed:font-semibold aria-pressed:text-[var(--nv-creative)]">
+              <span className="font-mono text-[10px] opacity-60">{String(index+1).padStart(2,"0")}</span>{WORLD_SETUP_LABELS[step]}
+              {count > 0 && <span className="ml-auto text-xs">{count}</span>}
+            </button>;
+          })}
+        </nav>
         <section className="flex min-w-0 flex-1 flex-col">
           {/* 每一步先讲清目的：为什么现在聊它、它帮后面的故事什么。
               玩家不该在点「收下」时还不知道这张卡以后干什么用。 */}
           <div className="shrink-0 border-b border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-5 py-3">
-            <div className="flex items-baseline gap-2">
+            <details key={currentStep} className="max-h-[22dvh] overflow-auto"><summary className="flex cursor-pointer items-baseline gap-2">
               <span className="font-mono text-[10px] text-[var(--nv-creative)]">
                 {String(WORLD_SETUP_STEPS.indexOf(currentStep) + 1).padStart(2, "0")}/{WORLD_SETUP_STEPS.length}
               </span>
-              <h2 className="text-sm font-bold text-[var(--nv-text-primary)]">{WORLD_SETUP_LABELS[currentStep]}</h2>
-            </div>
+              <h2 className="text-sm font-bold text-[var(--nv-text-primary)]">{WORLD_SETUP_LABELS[currentStep]}</h2><span className="ml-auto text-xs text-[var(--nv-creative)]">思路与示例 ▾</span>
+            </summary>
             <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--nv-text-secondary)]">
               <strong className="text-[var(--nv-creative)]">为什么聊：</strong>{WORLD_SETUP_PURPOSES[currentStep].why}
             </p>
@@ -747,6 +758,7 @@ function WorldSetupInner() {
                 例如：{WORLD_SETUP_PURPOSES[currentStep].example}
               </p>
             )}
+            </details>
           </div>
           {multiIntents.length > 0 && (
             <div className="shrink-0 border-b border-[var(--nv-border-2)] bg-[var(--nv-creative)]/[0.05] px-5 py-2 text-[11px]">
@@ -780,74 +792,71 @@ function WorldSetupInner() {
             onReroll={handleReroll}
             labels={WORLD_SETUP_LABELS}
             prompts={WORLD_SETUP_PROMPTS}
+            quickActions={<ExploreActions items={adopted} streaming={streaming} candidateCount={candidates.length} ready={readiness.ready} onOpen={mode => { setEntryMode(mode); setSelfOpen(true); }} />}
             draftKey="game_world_draft"
             hideModeSwitch
             userBubbleColor="#F6EFE1"
             kicker="WORLD · 世界设定"
-            guide="先聊清楚世界怎么运转、有哪些人；每轮都会给你卡，聊到能用了就收下。"
+            guide="选一句展开探讨，或自己写入设定。收下的卡片会留在开局清单里。"
           />
         </section>
 
-        <aside className="hidden w-[300px] shrink-0 flex-col border-l border-[var(--nv-border-2)] lg:flex">
-          <div className="border-b border-[var(--nv-border-2)] px-4 py-3">
-            <h2 className="text-sm font-semibold">这个世界已经立住的</h2>
-            <p className="mt-1 text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">
-              采纳的设定会变成游戏里的规则、人物和已经发生过的历史。
-            </p>
-            <ul className="mt-2 space-y-1 text-[11px]">
-              <li className={playerName ? "text-[var(--nv-text-secondary)]" : "text-[var(--nv-danger)]"}>
-                {playerName ? "✓" : "○"} 你扮演谁{playerName ? `：${playerName}` : "（未指定，开场可能把旧事中的 NPC 当成你）"}
-              </li>
-              <li className={readiness.hasWorld ? "text-[var(--nv-text-secondary)]" : "text-[var(--nv-text-muted)]"}>
-                {readiness.hasWorld ? "✓" : "○"} 世界基调或规则
-              </li>
-              <li className={readiness.hasStory ? "text-[var(--nv-text-secondary)]" : "text-[var(--nv-text-muted)]"}>
-                {readiness.hasStory ? "✓" : "○"} 一段已经发生过的事（事例故事）
-              </li>
-              <li className={readiness.count >= 3 ? "text-[var(--nv-text-secondary)]" : "text-[var(--nv-text-muted)]"}>
-                {readiness.count >= 3 ? "✓" : "○"} 至少 3 条设定（当前 {readiness.count}）
-              </li>
-              {readiness.geoChains > 0 && (
-                <li className="text-[var(--nv-text-secondary)]">
-                  ✓ 地图（聊出 {readiness.geoChains} 段层级，进去就能往外看）
-                </li>
-              )}
-            </ul>
-            {/* 写作必需清单：哪些还没聊到一眼看见，而不是等开局才发现缺口 */}
-            <p className="mt-3 border-t border-[var(--nv-border-2)] pt-2 text-[10px] text-[var(--nv-text-muted)]">开局设定清单</p>
-            <ul className="mt-1 flex flex-wrap gap-1">
-              {WORLD_SETUP_STEPS.map((s) => {
-                const got = adopted.some((a) => a.step === s || inferCardStep(a) === s);
-                return (
-                  <li key={s}>
-                    <button
-                      onClick={() => handleStepChange(s)}
-                      title={got ? "已聊到" : `还没聊到：${WORLD_SETUP_PURPOSES[s].why}`}
-                      className={`rounded-full border px-1.5 py-0.5 text-[9px] ${
-                        got
-                          ? "border-[var(--nv-success)]/40 text-[var(--nv-success)]"
-                          : "border-[var(--nv-border-2)] text-[var(--nv-text-muted)]"
-                      }`}
-                    >
-                      {got ? "✓" : "○"} {WORLD_SETUP_LABELS[s]}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+        <aside className={(showCards ? "fixed inset-0 z-40 flex lg:static" : "hidden") + " w-full shrink-0 flex-col border-l border-[var(--nv-border-2)] bg-[var(--zm-paper)] lg:flex lg:w-[320px] xl:w-[350px]"}>
+          <button className="shrink-0 p-3 text-left text-sm lg:hidden" onClick={() => { setShowCards(false); setPreview(false); }}>← 返回探讨</button>
+          <div className="min-h-0 overflow-y-auto" key={String(preview)}>
+          <div className="space-y-3 border-b border-[var(--nv-border-2)] p-4">
+            <h2 className="flex items-center justify-between text-sm font-semibold">{preview ? "开局预览" : "开局设定清单"}
+              <span className="text-xs text-[var(--nv-creative)]">{readiness.ready ? "设定已齐" : "已收 " + readiness.count + " 条"}</span>
+            </h2>
+            <div className="grid grid-cols-3 gap-1" aria-hidden="true">
+              {[readiness.hasWorld, readiness.hasStory, readiness.count >= 3].map((ok,i) => <span key={i} className={ok ? "h-1 rounded bg-[var(--nv-creative)]" : "h-1 rounded bg-[var(--nv-border-2)]"} />)}
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <button onClick={() => handleStepChange("worldview")}>{readiness.hasWorld ? "✓" : "＋"} 世界规则</button>
+              <button onClick={() => handleStepChange("plot_thread")}>{readiness.hasStory ? "✓" : "＋"} 事例故事</button>
+              <span>{readiness.count >= 3 ? "✓" : "○"} 至少 3 条</span>
+            </div>
+            <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[var(--nv-text-tertiary)]">{selectedPlayerCard ? "我扮演" : playerName ? "默认扮演" : "选择扮演角色"}</span>
+                <button onClick={openCard} className="rounded-lg bg-[var(--nv-creative)] px-3 py-1.5 text-xs font-medium text-white">＋ 新建卡片</button>
+              </div>
+              {playerName && <p className="mt-1 text-base font-semibold">{playerName}</p>}
+              {activePlayer && !playAsName.trim() && <p className="mt-1 line-clamp-3 break-words text-xs leading-relaxed">{activePlayer.content}</p>}
+              {!characterCards.length && <button className="mt-2 text-left text-xs leading-relaxed text-[var(--nv-creative)]" onClick={() => handleStepChange("protagonist")}>和 AI 探讨人物，或新建人物卡后指定为我 →</button>}
+            </div>
+            <button className="block text-xs text-[var(--nv-text-secondary)]" onClick={() => handleStepChange("map")}>地理据点 · {adopted.filter(a => a.step === "map").length} 张地图卡 · 去探讨 →</button>
+            {(mapPreview || geoChain) && <p className="break-words rounded-lg bg-[var(--nv-surface-1)] px-3 py-2 text-xs leading-relaxed">{mapPreview || geoChain}</p>}
+            {preview && <div className="space-y-2 rounded-xl bg-[var(--nv-creative)]/10 p-3 text-xs">
+              <strong>{title.trim() || "未命名世界"} · {playerName || "未指定角色"}</strong>
+              <p>{!readiness.ready ? "点上方缺项补充世界规则或前史，共需至少三条设定。" : aiConfigured === false ? "请先配置 AI。" : "创建后先选择开场方式，点击「开始本章」生成第一幕。"}</p>
+              <button disabled={!readiness.ready || creating || aiConfigured === false} onClick={() => void handleCreate()} className="rounded-lg bg-[var(--nv-creative)] px-3 py-2 text-white disabled:opacity-40">{creating ? "正在创建…" : "创建游戏，去选开场"}</button>
+              <button className="ml-3" onClick={() => { setPreview(false); setShowCards(false); }}>继续探讨</button>
+            </div>}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            {candidates.length > 0 && !preview && <section className="mb-4 space-y-2">
+              <h3 className="text-xs font-semibold text-[var(--nv-creative)]">本轮待选 · {candidates.length}</h3>
+              {candidates.map(card => <article key={card.id} className="rounded-xl border border-dashed border-[var(--nv-creative)]/50 p-3">
+                <details>
+                  <summary className="cursor-pointer break-words text-sm font-medium">{card.title}</summary>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed">{card.content}</p>
+                </details>
+                <button className="mt-2 rounded-lg bg-[var(--nv-creative)]/10 px-3 py-1.5 text-xs text-[var(--nv-creative)]" onClick={() => handleAdopt(card)}>{card.polishOf || findExistingAsset(adopted, card) ? "更新原卡" : "收下这张"}</button>
+              </article>)}
+            </section>}
+            <div ref={cardList} className="mb-2 scroll-mt-24 text-xs font-semibold">已收设定 · {adopted.length}</div>
             {adopted.length === 0 ? (
               <p className="px-1 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
-                还没有。跟 AI 聊到能用的东西时，下面会出现卡片——点「收下这张」它就进这里。
+                还没有已收设定。点「收下这张」或自己写一条规则。
               </p>
             ) : (
               <ul className="space-y-2">
-                {adopted.map((a, i) => (
-                  <li key={a.id} className="rounded-lg border border-[var(--nv-border-2)] px-3 py-2">
+                {[...adopted].reverse().map((a, i) => (
+                  <li key={a.id} data-player={selectedPlayerCard?.id === a.id} className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 shadow-sm">
                     <div className="flex items-start gap-2">
                       <span className="mt-0.5 shrink-0 font-mono text-[10px] text-[var(--nv-creative)]">
-                        {String(i + 1).padStart(2, "0")}
+                        {String(adopted.length - i).padStart(2, "0")}
                       </span>
                       <div className="min-w-0 flex-1">
                         {editingId === a.id ? (
@@ -883,9 +892,9 @@ function WorldSetupInner() {
                           </div>
                         ) : (
                           <>
-                            <p className="text-[11px] font-semibold">{a.title}</p>
-                            <p className="mt-0.5 text-[10px] text-[var(--nv-text-muted)]">{ASSET_KIND_LABELS[resolveAssetKind(a)]} · 来源：{WORLD_SETUP_LABELS[a.step]}</p>
-                            <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">{a.content}</p>
+                            <p className="break-words text-sm font-semibold">{a.title}</p>
+                            <p className="mt-0.5 text-[10px] text-[var(--nv-text-muted)]">{ASSET_KIND_LABELS[resolveAssetKind(a)]} · {WORLD_SETUP_LABELS[a.step]}{a.depth != null && " · 第 " + a.depth + " 层"}</p>
+                            <details className="mt-1 text-xs leading-relaxed"><summary className="cursor-pointer break-words text-[var(--nv-text-secondary)]">{a.content.slice(0, 64)}{a.content.length > 64 ? "… 展开" : ""}</summary>{a.content.length > 64 && <p className="whitespace-pre-wrap break-words">{a.content.slice(64)}</p>}</details>
                             {polishingId === a.id ? (
                               <div className="mt-1.5 space-y-1.5 rounded border border-[var(--nv-creative)]/30 bg-[var(--nv-creative)]/[0.04] p-1.5">
                                 <p className="text-[9px] text-[var(--nv-text-tertiary)]">打磨侧重点（写给 AI 的提示词，一句话就够）</p>
@@ -910,11 +919,17 @@ function WorldSetupInner() {
                                 </div>
                               </div>
                             ) : (
+                              <>
+                              {characterCards.some(c => c.id === a.id) && (
+                                <button type="button" aria-pressed={selectedPlayerCard?.id === a.id}
+                                  className="mt-2 rounded-lg border border-[var(--nv-creative)] px-3 py-1.5 text-xs font-semibold text-[var(--nv-creative)] aria-pressed:bg-[var(--nv-creative)] aria-pressed:text-white"
+                                  onClick={() => assign(a.id)}>{selectedPlayerCard?.id === a.id ? "✓ 已指定为我" : "指定为我"}</button>
+                              )}
                               <div className="mt-1.5 flex gap-2">
                                 <button onClick={() => startEdit(a)} className="text-[10px] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-creative)]">改</button>
                                 <button onClick={() => startPolish(a)} className="text-[10px] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-creative)]">让 AI 打磨</button>
                                 <button onClick={() => removeItem(a.id)} className="ml-auto text-[10px] text-[var(--nv-text-muted)] hover:text-[var(--nv-danger)]">去掉</button>
-                              </div>
+                              </div></>
                             )}
                           </>
                         )}
@@ -930,9 +945,22 @@ function WorldSetupInner() {
               设定够了再进去 —— 开场会照着这些写，不会凭空给你一个陌生地方。
             </p>
           </div>
+          </div>
         </aside>
       </div>
 
+      <SelfBuildModal
+        gameCards
+        open={selfOpen}
+        initialMode={entryMode}
+        currentStep={currentStep}
+        hasProject={false}
+        onClose={() => setSelfOpen(false)}
+        onAddItems={(items) => {
+          setAdopted(prev => [...prev, ...items]);
+          setPreview(false);
+        }}
+      />
       {outlineOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--nv-veil)] p-4" onClick={() => setOutlineOpen(false)}>
           <div className="w-full max-w-2xl rounded-xl border border-[var(--nv-border-2)] bg-[var(--zm-paper)] p-5" onClick={(e) => e.stopPropagation()}>

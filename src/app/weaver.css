@@ -1,0 +1,488 @@
+/* 背景图只用于场景层，弹窗和输入区使用实底。 */
+html[data-weave-avatar] .weave-face {background: var(--weave-avatar) center/cover no-repeat;box-shadow:0 0 0 2px #c7a56d77}
+html[data-weave-avatar] .weave-face svg {display:none}
+html[data-weave-avatar="9"] .weave-face,html[data-weave-avatar="7"] .weave-face,html[data-weave-avatar="12"] .weave-face{background-size:140%}
+html[data-weave-home] .yb-hero .yb-inner{
+  position:relative; isolation:isolate; border-radius:24px;
+  background:linear-gradient(90deg,#081727e8 0%,#091927b0 33%,transparent 69%),var(--weave-home) center/cover no-repeat;
+  color:#fffaf0; --nv-text-primary:#fffaf0;--nv-text-secondary:#f6edd9;--nv-text-tertiary:#eaddc9;--nv-text-muted:#e1d7c5;
+}
+html[data-weave-home] .yb-inner .yb-copy{max-width:510px;text-shadow:0 1px 4px #05111e}
+html[data-weave-home] .yb-inner .yb-btn-ghost {background:#132e3e;color:#fff}
+@media(min-width:1025px) {
+ html[data-weave-home] .yb-inner {grid-template-columns:minmax(0,1fr) minmax(340px,42%);min-height:min(54vw,790px);align-items:center}
+ html[data-weave-home] .yb-inner .yb-stage {align-self:end;justify-self:end;width:min(100%,430px);position:relative;height:auto}
+ html[data-weave-home] .yb-stage > .yb-float {position:relative;width:100%}
+ html[data-weave-home] .yb-stage .yb-term {background:#12283a;color:#fff;min-height:0}
+ html[data-weave-home] .yb-stage .yb-term-body {padding:14px 20px}
+ html[data-weave-home] .yb-stage .yb-book-title {font-size:21px}
+}
+html[data-weave-home] .yb-inner .yb-title {color:#fffaf0}
+html[data-weave-home] .yb-inner .yb-grad-text{background:linear-gradient(90deg,#96e6de,#f5d8a1,#fac5d8);background-clip:text;color:transparent}
+.novel-explore { --weave-base:var(--nv-void); --weave-panel:color-mix(in srgb,var(--nv-abyss) 97%,var(--nv-text-primary)); }
+html .novel-explore > header,html .novel-explore aside,html .novel-explore [role="dialog"] > div.relative,html .novel-explore header .absolute,html .novel-explore .fixed > div[class*="rounded-2xl"] {background-color:var(--weave-panel)!important;backdrop-filter:none}
+.novel-explore .weave-chat {--nv-surface-2:var(--weave-panel)}
+.novel-explore [role="status"]:not(.sr-only){background-color:var(--weave-panel)}
+html[data-weave-novel] .novel-explore .weave-chat{--scene:var(--weave-novel)}
+html[data-weave-setup] .world-setup .weave-chat{--scene:var(--weave-setup)}
+html[data-weave-novel] .novel-explore .weave-chat,html[data-weave-setup] .world-setup .weave-chat{
+  background:linear-gradient(120deg,color-mix(in srgb,var(--nv-void) 78%,transparent),color-mix(in srgb,var(--nv-void) 90%,transparent) 57%,color-mix(in srgb,var(--nv-void) 58%,transparent)),var(--scene) center / cover no-repeat;
+}
+html[data-weave-novel="10"] .novel-explore .weave-chat,html[data-weave-setup="10"] .world-setup .weave-chat{background-size:cover,auto 100%;background-position:center,right center}
+html[data-weave-lobby] .weave-lobby{background:linear-gradient(90deg,#faf3e47a,#faf3e4f7 25%,#faf3e4f7 75%,#faf3e47a),var(--weave-lobby) center/cover fixed}
+html[data-weave-game] main.nv-saga-body{--scene:var(--weave-game);--sheet:#f5ecda}
+html[data-weave-writing] .weave-writing{--scene:var(--weave-writing);--sheet:var(--nv-void)}
+html[data-weave-game] main.nv-saga-body,html[data-weave-writing] .weave-writing{
+  background-color:var(--sheet);
+  background-image:linear-gradient(90deg, color-mix(in srgb,var(--sheet) 42%,transparent),var(--sheet) 16%,var(--sheet) 84%,color-mix(in srgb,var(--sheet) 42%,transparent)),var(--scene);
+  background-size:cover,cover;background-repeat:no-repeat;background-position:center;
+}
+html[data-weave-game="10"] main.nv-saga-body,html[data-weave-writing="10"] .weave-writing{
+  background-size:cover,auto 100%;background-position:center,right center;
+  background-image:linear-gradient(90deg,var(--sheet) 48%,color-mix(in srgb,var(--sheet) 94%,transparent) 78%,color-mix(in srgb,var(--sheet) 52%,transparent)),var(--scene);
+}
+@media(max-width:1024px){
+  html[data-weave-home] .yb-hero .yb-inner{background-position:65% center;grid-template-columns:1fr;gap:8px}
+  html[data-weave-home] .yb-inner .yb-stage{transform:none;width:100%;justify-content:center}
+  html[data-weave-home] .yb-inner .yb-copy{background:#081727b8;border-radius:18px;padding:18px}
+  html[data-weave-game] main.nv-saga-body,html[data-weave-writing] .weave-writing{background-image:linear-gradient(color-mix(in srgb,var(--sheet) 94%,transparent),color-mix(in srgb,var(--sheet) 94%,transparent)),var(--scene)}
+}
+@media(max-width:640px){
+  html[data-weave-home] .yb-hero .yb-inner{background-size:cover,auto 290px;background-position:center,74% top;background-color:#091a28;padding-top:228px}
+  .novel-explore > header {padding:8px}
+}
+/* 壁纸自带主体，不再叠加旧的单字水印。 */
+html[data-weave-novel] .novel-explore .weave-chat > div[aria-hidden="true"]:first-child,
+html[data-weave-setup] .world-setup .weave-chat > div[aria-hidden="true"]:first-child {display:none}
+html[data-weave-novel] .novel-explore .weave-chat {
+ background-image:linear-gradient(105deg,color-mix(in srgb,var(--nv-void) 88%,transparent) 12%,color-mix(in srgb,var(--nv-void) 90%,transparent) 55%,color-mix(in srgb,var(--nv-void) 74%,transparent)),var(--scene);
+}
+html[data-weave-novel] .novel-explore .weave-chat button.group {background-color:var(--weave-panel)}
+
+.weaver-game {
+  --nv-abyss:#fff9ed; --nv-surface-1:#fffdf6; --nv-surface-2:#f2e9d7; --nv-surface-3:#e7dac3;
+  background:#fff9ed; color:#36281f; isolation:isolate;
+}
+.weaver-game > div:first-child {background:linear-gradient(100deg,#fffaef 25%,#fff9edde),url(/weaver/11.png) center right/cover; min-height:78px}
+.weaver-game p {font-size:12px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap}
+.weaver-game button {min-height:30px;font-size:12px}
+.weaver-game textarea {background:#fffdf6;font-size:14px;line-height:1.55}
+.weaver-game button:focus-visible,.weaver-novel button:focus-visible {outline:2px solid var(--nv-creative);outline-offset:1px}
+.weaver-novel {background:var(--nv-abyss);color:var(--nv-text-primary)}
+.weaver-novel > div:first-child {max-height:38%;overflow-y:auto}
+.weaver-novel .weave-face {flex-shrink:0}
+@media(max-height:650px){.weaver-game > section,.weaver-novel > section{max-height:72px;overflow:auto}}
+
+html.theme-yunbi .weave-lobby .weave-lobby-title {background:transparent;backdrop-filter:none}
+.ts-overlay .ts-tbtn {display:inline-grid;place-items:center;padding:0;overflow:hidden}
+.ts-overlay .ts-tbtn img {border-radius:50%}
+.ts-overlay .ts-tbtn.is-on {outline:1px solid #ebbd70;outline-offset:1px}
+.ts-overlay[data-light=day] .ts-bg-img {filter:brightness(.94)}
+.ts-overlay[data-light=night] .ts-bg-img {filter:brightness(1.1)}
+html.theme-yunbi .ts-overlay .ts-top {background:#f1e4c9;backdrop-filter:none}
+.ts-overlay[data-light=day]{--ward-court:url(/weaver/ward/15.webp)}
+.ts-overlay[data-light=night]{--ward-court:url(/weaver/ward/75.webp)}
+.ts-overlay[data-light=day]{--ward-cell:url(/weaver/ward/80.webp)}
+.ts-overlay[data-light=night]{--ward-cell:url(/weaver/ward/81.webp)}
+.ts-overlay[data-light=day]{--ward-lake:url(/weaver/ward/132.webp)}
+.ts-overlay[data-light=night]{--ward-lake:url(/weaver/ward/117.webp)}
+
+/* 底色保持不透明，竖景贴边，正文中央留白 */
+html .zp-panel {--drawer-image:url(/weaver/ward/48.webp)}
+html .zc-panel {--drawer-image:url(/weaver/ward/135.webp)}
+html .zp-panel,html .zc-panel {
+  background:linear-gradient(90deg,#f8efdf 42%,#f8efdfd9),var(--drawer-image) right center/auto 100% no-repeat #f8efdf;
+}
+html .di-panel.ec-panel {background:linear-gradient(#fffaf0ed,#fffaf0cf),url(/weaver/ward/36.webp) center/cover #fffaf0}
+html .tk-root {background:linear-gradient(#fcf3e1eb,#fcf3e1cd),url(/weaver/ward/110.webp) top center/cover #fcf3e1;padding:12px}
+html .nv-wbw-body {--desk-image:url(/weaver/ward/50.webp)}
+html .nv-wb-body {--desk-image:url(/weaver/ward/19.webp)}
+html .nv-wbw-body,html .nv-wb-body {
+  background:linear-gradient(110deg,#fffaf2fa 20%,#fcf5e8e6 80%,#f7eddacc),var(--desk-image) center/cover no-repeat #fcf5e8;
+  background-size:cover;background-position:center;
+}
+/* 纸面首页 */
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-hero .yb-inner {
+ background:linear-gradient(90deg,#fcf8eef2 0%,#fcf8eea3 42%,#fcf8ee0a 80%),var(--weave-home) right center/cover;
+ color:#243e3a;--nv-text-primary:#243e3a;--nv-text-secondary:#524b3f;
+ border:1px solid #cfb992;box-shadow:0 14px 38px #64431a13,inset 0 0 0 5px #fff9ec99;
+ min-height:clamp(480px,40vw,610px);
+}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-copy {background:none;text-shadow:none}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner :is(.yb-title,.yb-char,.yb-sub,.yb-pill,.loom-counts) {color:#243e3a;-webkit-text-fill-color:currentColor;text-shadow:none}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-pill {border:0;background:none;padding-left:0;letter-spacing:.2em}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-title {font-family:STKaiti,KaiTi,"Songti SC",serif;font-size:clamp(38px,4.6vw,76px);line-height:1.25;letter-spacing:.06em}
+html .yb-inner .yb-cta {display:flex;gap:16px;flex-wrap:wrap}
+html .yb-inner .yb-cta .yb-btn {display:inline-flex;align-items:center;justify-content:center;gap:12px;padding:0 25px;height:58px;border-radius:15px;font-weight:650;font-size:17px;letter-spacing:.08em;transition:transform .2s,box-shadow .2s; text-shadow:none}
+html .yb-inner .yb-cta .yb-btn-primary {background:linear-gradient(145deg,#30655e,#103e39);border:1px solid #1c4840;color:#fff5db;box-shadow:inset 0 0 0 3px #15463e,inset 0 0 0 4px #dfc48994,0 4px 0 #0b302a,0 10px 18px #153f3938}
+html .yb-inner .yb-cta .yb-btn-ghost {background:linear-gradient(#fffef8,#f5e8ce);border:1px solid #c6ac80;color:#554326;box-shadow:inset 0 0 0 3px #fff9e9,0 3px 0 #bfa683,0 8px 16px #56360e20}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ html .yb-inner .yb-cta .yb-btn:hover {transform:perspective(500px) translateY(-4px) rotateX(var(--pitch,0deg)) rotateY(var(--yaw,0deg))}
+ html .yb-inner .yb-cta .yb-btn:active{transform:translateY(2px)}
+}
+.loom-counts{display:flex;align-items:center;gap:24px;margin-top:28px;font-size:14px;font-weight:500}
+.loom-counts b{font:600 30px Georgia,serif;font-variant-numeric:tabular-nums;margin-right:4px}
+html[data-weave-home] .yb-stage .yb-term {background:#fffaf0;border:1px solid #ceb88f;box-shadow:0 14px 32px #34240c24; color:#233e38}
+html[data-weave-home] .yb-stage .yb-term :is(.yb-book-title,.yb-book-meta,.yb-book-meta b,.yb-term-path,.yb-term-tilt,.yb-term-foot,.yb-term-continue){color:#29433d;text-shadow:none}
+html[data-weave-home] .yb-term .yb-term-bar{background:#f0e6d2}
+html[data-weave-home] .yb-stage .yb-term .yb-book-meta{gap:14px;flex-wrap:wrap}
+@media(max-width:700px){
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-hero .yb-inner{padding:24px 12px;background-position:65% center;background-image:linear-gradient(#fffaf0de,#fffaf0cc),var(--weave-home)}
+ html .yb-inner .yb-cta .yb-btn{padding:0 12px;font-size:15px;gap:5px;height:50px}
+ html .yb-inner .yb-cta{gap:10px}
+}
+html .tm-drawer .ward-stock nav {max-height:100%;overflow:auto}
+html .tm-drawer section > div:has(> button[aria-pressed]) {flex-wrap:nowrap!important;overflow-x:auto;flex:none;padding-bottom:5px!important}
+html .tm-drawer section > div > button[aria-pressed]{white-space:nowrap;flex:none;border-radius:9px}
+html .tm-drawer section > div > button[aria-pressed=false],html .tm-drawer .ward-stock nav button {background:#fff8e9!important;color:#372c1d!important;border:1px solid #bda47d!important;border-radius:8px}
+html .tm-drawer .ward-stock nav button[aria-pressed=true] {background:#903c2d!important;color:#fffaf1!important}
+html .tm-drawer .ward-stock > div,html .tm-drawer .ward-stock :is(table,thead,tbody,tr,td,th,div):not([role=progressbar]) {background-color:#fff9ec!important;color:#33271f!important;border-color:#d6c2a1!important}
+html .tm-drawer .ward-stock > div{border-radius:10px;box-shadow:0 6px 22px #321b1326}
+html .tm-drawer .ward-stock > div :is(p,span,strong,b,small,label){color:#4f392b!important}
+html .tm-drawer .ward-stock > div :is(input,textarea,select){background:#fff!important;color:#30271c!important}
+html .tm-drawer .ward-stock button{border-radius:5px}
+html .tm-drawer section > div:last-child {border-radius:10px;background:#fff8e8}
+@media(max-width:1100px){html .tm-drawer{grid-template-columns:minmax(0,1fr) 198px!important}html .tm-drawer .ward-stock nav{width:134px!important}}
+@media(max-width:760px){html .tm-drawer{display:flex!important;flex-direction:column;overflow:auto}html .tm-drawer > section{flex:none; height:calc(100dvh - 55px)}html .tm-drawer .ward-stock{flex-direction:column;gap:6px!important;padding:6px!important}html .tm-drawer .ward-stock nav{width:100%!important;flex-direction:row!important;overflow:auto}html .tm-drawer .ward-stock nav button{white-space:nowrap}html .tm-drawer .ward-stock>div{width:100%;min-height:0}}
+
+html .tm-drawer .ward-stock > div :is(span,small,b)[style*="background"] {background:#f4e4c7!important;color:#5b3c1d!important}
+html .tm-drawer .ward-stock > div :is(h2,h3,h4,em,s){color:#793a22!important}
+html .tm-drawer .ward-stock > div button :is(b,span){color:inherit!important}
+html .tm-drawer .ward-stock > div button[disabled]{opacity:.78}
+html .tm-drawer .ward-stock > div tr:hover td {background:#f3e6cd!important}
+html .tm-drawer .ward-stock > div :is(td,th) {white-space:nowrap}
+html .tm-drawer .ward-stock > div :is(td,th):nth-child(2){white-space:normal;min-width:8em}
+html .tm-drawer .ward-stock > div {scrollbar-color:#ae9264 #f9eed8}
+
+html .ward-stock [data-testid] :is(h4,article,article p,article span,article b) {color:#49331f!important}
+html .ward-stock [data-testid] article {background:#f6eddb!important;border-color:#d6bc97!important}
+html .ward-stock [data-testid] article span {background-color:#f2e1be!important}
+html .ward-stock [data-testid] article button span {background:transparent!important;color:inherit!important}
+html .ward-stock [data-testid] input::placeholder {color:#725c4b}
+
+html .tm-drawer .ward-stock [data-testid="cloth-shop-view"] span.rounded{background:#f3e1bf!important;color:#523516!important}
+html .tm-drawer .ward-stock [data-testid="cloth-shop-view"] button.underline{color:#804318!important}
+
+/* 作品手记保持固定布局，悬浮只改变姿态 */
+html .yb-inner .yb-stage .yb-term {
+  border-radius: 8px 18px 18px 8px;
+  border-left: 4px solid #276156;
+  background: linear-gradient(110deg,#fffdf6,#faf3e5);
+  box-shadow: 0 12px 28px #52391b1a,0 3px 0 #e7d9bc;
+}
+html .yb-inner .yb-stage .yb-term-bar {
+  padding: 16px 22px 0; background:none;border:0;display:flex;justify-content:space-between;gap:8px
+}
+html .yb-inner .yb-stage .yb-term-path {margin:0;font:13px/1.5 system-ui;color:#705e46}
+html .yb-inner .yb-stage .yb-term-tilt {font:13px/1.5 serif;letter-spacing:.13em;color:#85512e}
+html .yb-inner .yb-stage .yb-term-body {padding:12px 22px 16px}
+html .yb-inner .yb-stage .yb-book-title {
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:700 clamp(19px,1.55vw,24px)/1.45 "Songti SC",SimSun,serif
+}
+html .yb-inner .yb-stage .yb-book-meta {margin:6px 0 0;font-size:13px;gap:12px}
+html .yb-inner .yb-stage .yb-term-foot {display:flex;justify-content:flex-end;margin-top:14px;padding-top:10px;border-top:1px solid #d9c9a9}
+html .yb-inner .yb-stage .yb-term-continue {font:600 14px/1.6 system-ui;color:#17564c}
+html .yb-inner .yb-stage .yb-term:hover {border-color:#518070;box-shadow:0 16px 32px #4e391f24,0 3px 0 #dfcfaf}
+html .yb-inner .yb-term:focus-visible,.weave-lobby [aria-label="开始游戏"] > :focus-visible {outline:3px solid #176a60;outline-offset:4px}
+html .yb-stage,.yb-stage .yb-float {min-width:0;max-width:100%}
+html .weave-lobby .weave-lobby-title {padding:6px 0 12px;border-bottom:1px solid #b89c684f}
+.weave-lobby .weave-lobby-title h1 {font-family:"Songti SC",SimSun,serif;letter-spacing:.09em}
+.weave-lobby [aria-label="开始游戏"] > * {
+  min-width:0;justify-content:center;gap:3px;min-height:116px;
+  box-shadow:inset 0 3px #bc985968,0 5px 14px #573f1c09;
+  transition:box-shadow .2s,border-color .2s,transform .2s;
+}
+.weave-lobby [aria-label="开始游戏"] > button.group {background:linear-gradient(120deg,#1c5149,#2c685b);border-color:#20554b;box-shadow:inset 0 3px #c6a66e}
+.weave-lobby [aria-label="开始游戏"] > * > :first-child {font-size:12px;letter-spacing:.05em}
+.weave-lobby [aria-label="开始游戏"] > * > :nth-child(2) {font-size:18px;max-width:100%}
+.weave-lobby [aria-label="开始游戏"] > * > :last-child {font-size:13px;line-height:1.55}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .weave-lobby [aria-label="开始游戏"] > *:hover {transform:translateY(-3px);border-color:#537a68;box-shadow:inset 0 3px #b09360,0 8px 20px #51371419}
+}
+html.light .weave-compose {padding:12px 14px 4px;gap:10px}
+html.light .weave-compose > span {font-size:12px;line-height:1.6;color:#285449;background:#e4eee5;border-color:#bdcfc1}
+html.light .weave-compose textarea {font-size:15px;line-height:1.7;color:#332b20}
+html.light div:has(> .weave-compose) {background:#fffcf5;border:1px solid #cbba9f;box-shadow:0 6px 20px #5338190c}
+html.light div:has(> .weave-compose):focus-within {border-color:#427565;box-shadow:0 0 0 3px #39755d20}
+html.theme-xuan .weave-writing .paper-sheet {max-width:48rem;margin-inline:auto;background:#fffaf0;color:#30281e;border:1px solid #dacbae;box-shadow:0 8px 28px #6a4a2410}
+html.theme-xuan .weave-writing .nv-prose-edit:focus {outline:2px solid #567e70;outline-offset:5px}
+@media(max-width:640px){
+ .weave-lobby [aria-label="开始游戏"] > * {min-height:92px;gap:0}
+ html .yb-inner .yb-stage .yb-term-body {padding:10px 15px 12px}
+ html .yb-inner .yb-stage .yb-term-bar {padding:14px 15px 0}
+ html.light .weave-compose {padding:9px;gap:6px}
+ html.light .weave-compose textarea {font-size:16px}
+}
+
+html .yb-stage .yb-float {animation:none}
+
+/* 书架和同人入口 */
+.loom-fan-entry,.loom-shelf,.loom-fan-hero,.game-root {
+  --jade:#22584e;--rice:#fffbf2;--brass:#b59356;--rule:#d8c9ad;
+}
+html .loom-fan-entry,html .loom-fan-hero {
+  color:#213f37;background:linear-gradient(95deg,#fcf7eaff 6%,#fcf7eae8 37%,#f4ead758 70%,#f4ead718),url(/weaver/ward/91.webp) center 48%/cover;
+  border:1px solid #cebd99;border-radius:16px;box-shadow:0 7px 22px #422d100d;
+}
+.loom-fan-entry{position:relative;display:flex;align-items:center;justify-content:space-between;gap:18px;width:min(calc(100% - 64px),1536px);margin:30px auto 0;padding:30px clamp(20px,3vw,46px);text-decoration:none}
+.loom-fan-entry h2,.loom-shelf-head h2{font:700 24px/1.45 "Songti SC",SimSun,serif;letter-spacing:.08em}
+.loom-fan-entry p{margin-top:6px;font-size:15px;line-height:1.7;color:#494332}
+.loom-fan-entry>span,.loom-shelf-head>div:last-child>a:first-child {background:#24564d;color:#fff8e9;border:1px solid #194b40;border-radius:10px;padding:11px 19px;white-space:nowrap;font-size:14px;box-shadow:inset 0 0 0 3px #24564d,inset 0 0 0 4px #dfc48980}
+.loom-fan-entry>span span{margin-left:12px}
+.loom-fan-hero{padding:clamp(18px,3.5vw,48px);overflow:hidden}
+.loom-fan-hero>div:first-child :is(h1,p,span,a){color:#253f37}
+.loom-shelf-head>div:first-child>span:first-child{display:none}
+.loom-shelf-head>div:first-child>div{padding:3px;background:#ede6d6;border-color:#cbbda3}
+.loom-shelf-head button[aria-pressed]{font-size:13px;border-radius:7px;padding:7px 13px;color:#534b3e}
+.loom-shelf-head button[aria-pressed=true]{background:#fffdf6;color:#174c42;box-shadow:0 1px 4px #41331d29}
+.loom-shelf-head>div:last-child>:is(button,a){border:1px solid #c5b598;color:#254a41;background:#fffaf0;padding:9px 15px;border-radius:9px;min-height:39px;font-size:14px;display:inline-flex;align-items:center;text-decoration:none}
+html .loom-shelf .nf-bookshelf{background:none;box-shadow:none;border:0;padding:0;perspective:none}
+.loom-shelf .nf-bookshelf::before,.loom-shelf .nf-bookshelf::after{display:none}
+.loom-shelf .loom-games{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px}
+html .loom-shelf .loom-games .nf-book3d {
+  min-width:0;min-height:144px;padding:24px 24px 20px 28px;border:1px solid var(--rule);border-radius:6px 15px 15px 6px;
+  background:linear-gradient(100deg,#fffaf0 40%,#fffaf0cc 76%,#fffaf0a8),var(--cover) right center/cover;
+  box-shadow:0 3px 0 #daceb5,0 9px 18px #4833120d;transform:none;isolation:isolate;overflow:hidden;
+}
+.loom-games a{--cover:url(/weaver/ward/88.webp)}
+.loom-games a:nth-child(3n+2){--cover:url(/weaver/ward/47.webp)}
+.loom-games a:nth-child(3n){--cover:url(/weaver/ward/132.webp)}
+html .loom-games .nf-book3d::before{content:"";position:absolute;inset:0 auto 0 0;width:9px;transform:none;background:linear-gradient(90deg,#153c35,#37685a 70%,#ba985b 70%);border:none;border-radius:0;box-shadow:none}
+html .loom-games .nf-book3d::after{display:none}
+.loom-games .nf-book3d>span:first-child span {font:700 19px/1.55 "Songti SC",SimSun,serif;color:#213e36}
+.loom-games .nf-book3d>span:last-child span{font:14px/1.6 system-ui;color:#544936}
+.loom-games .nf-book3d svg{color:#27584e}
+@media(max-width:700px){
+ .loom-fan-entry{width:calc(100% - 32px);align-items:start;flex-direction:column;padding:22px}
+ .loom-fan-entry p{max-width:16em}
+ .loom-fan-hero>div[aria-hidden]{display:none}
+ .loom-shelf-head>div:last-child{gap:6px}
+ .loom-shelf-head>div:last-child>:is(button,a){padding:8px 10px;font-size:13px}
+}
+/* 正文两侧书口 */
+.game-root .zm-spine {background:linear-gradient(98deg,#163933,#214e44);box-shadow:inset -3px 0 #a38953}
+.game-root .zm-spine-tools button,.game-root .zm-spine-btn {color:#f9edd3;background:#ffffff08;border-color:#d2c09659}
+.game-root .zm-spine-tools button:is(.on,:hover),.game-root .zm-spine-btn:hover{background:#f1deb5;color:#1f433b;border-color:#f1deb5}
+.game-root .zm-edge {background:linear-gradient(90deg,#f0e5cd,#fffaf0 18%);padding:14px 0 16px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#c7af84 transparent}
+body:has(nextjs-portal) .game-root .zm-edge {padding-bottom:60px}
+.game-root .zm-edge>*:not(.zm-edge-track),.game-root .zm-edge-btn{flex-shrink:0}
+.game-root .zm-edge .zm-edge-btn{border:1px solid #cfbea0;background:#fffaf1;color:#244d44;box-shadow:0 2px 0 #6d4f2212;margin-top:6px}
+.game-root .zm-edge .zm-edge-btn small{font:600 12px/1.2 system-ui}
+.game-root .zm-edge .zm-edge-btn:is(.on,:hover,[aria-expanded=true]){color:#fff4d9;background:#21534b;border-color:#18453d}
+.game-root .zm-edge .zm-edge-btn:is(.on,:hover,[aria-expanded=true]) :is(b,small){color:inherit}
+.game-root .zm-edge-track{margin:10px 0;min-height:12px}
+.game-root .zm-edge-sep{margin:8px 0 2px}
+.game-root .zm-drawer,.game-root .ih-drawer,.game-root .zc-panel,body:has(.game-root) .surface-floating[role=dialog] {
+ background:#fffaf0;color:#332a20;border-color:#c3af89;box-shadow:0 15px 50px #241c1233;
+}
+.game-root .zm-mask{background:rgba(30,36,30,.32);backdrop-filter:blur(3px)}
+.game-root .zm-turn.zm-prose{line-height:1.96;letter-spacing:.02em}
+.game-root .zm-walk .zm-opt{background:#fffcf6;border-color:#d6c8ae;color:#273e37}
+.game-root .zm-walk .zm-opt:hover{background:#edf4eb;border-color:#437663}
+.game-root .zd-tab[aria-selected=true]{background:#214f47;color:#fff7e1}
+.game-root .zm-topctl:hover{background:#e1ede4;color:#183f37}
+.game-root :is(.zm-edge-btn,.zm-spine button,.zm-opt,.zd-tab,.zm-topctl):focus-visible,
+:is(.loom-fan-entry,.loom-shelf a,.loom-shelf button):focus-visible{outline:3px solid #b18b43;outline-offset:2px}
+/* 用背景层扫光，避免覆盖链接、裁掉菜单或占用已有伪元素 */
+@keyframes loom-glint{from{background-position:135% 0}to{background-position:-35% 0}}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ :is(.loom-fan-entry>span,.loom-shelf-head button,.loom-shelf-head a,.game-root .zm-topctl,.game-root .zm-edge-btn,.game-root .zm-spine-tools button,.game-root .zm-opt,.weave-lobby [aria-label="开始游戏"]>a,.yb-door,.yb-cta .yb-btn,.loom-fan-hero a):hover,.loom-fan-entry:hover>span {
+   background-image:linear-gradient(110deg,transparent 39%,#ffda8326 46%,#fff6d35c 50%,transparent 60%);
+   background-size:320% 100%;background-repeat:no-repeat;animation:loom-glint .7s ease-out both;
+ }
+ html .loom-shelf .loom-games .nf-book3d:hover,.loom-fan-entry:hover{border-color:#ad8b52;box-shadow:0 4px 0 #d4c39d,0 12px 24px #775c2824}
+}
+
+.game-root .loom-play-tools {background:#fbf6eb;gap:8px;flex-wrap:wrap}
+.game-root .loom-play-tools>div:first-child{flex:1 1 410px;max-width:100%;gap:7px}
+.game-root .loom-play-tools>div:first-child>button{flex:none}
+.game-root .loom-play-tools>div:nth-child(2){gap:6px;max-width:100%;justify-content:flex-start}
+.game-root .loom-play-tools .zm-topctl{min-height:30px;padding:4px 8px;font-size:12px}
+.game-root .loom-play-tools select.zm-topctl{max-width:146px}
+.game-root .loom-play-tools .zm-topctl:hover{border-color:#a9986c}
+@media(max-width:1180px){
+ .game-root .loom-play-tools>div:nth-child(2){width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin;padding-bottom:3px}
+ .game-root .loom-play-tools>div:nth-child(2)>*{flex:none}
+}
+@media(max-width:620px){
+ .game-root .loom-play-tools{padding:6px 8px;gap:4px}
+ .game-root .loom-play-tools>div:first-child{overflow-x:auto;scrollbar-width:thin}
+}
+html .yb-cta .yb-btn-primary:hover{background-color:#214f46}
+html .yb-cta .yb-btn-ghost:hover{background-color:#fff8e8}
+html .loom-shelf .loom-games .nf-book3d:hover::after{
+  display:block;content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,transparent 40%,#ffda8333,transparent 60%) 135% 0/320% 100%;animation:loom-glint .75s ease-out both;
+}
+@media(prefers-reduced-motion:reduce){html .loom-shelf .loom-games .nf-book3d:hover::after{display:none}}
+
+/* 窄屏复用同一组功能键，避免隐藏整列 */
+@media(max-width:900px){
+ .game-root:not(.nv-zen) > div:has(> .zm-edge) {display:grid;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .game-root:not(.nv-zen) .zm-edge,body:has(nextjs-portal) .game-root:not(.nv-zen) .zm-edge{
+   grid-row:1;grid-column:1/-1;display:flex;flex-direction:row;width:100%;min-width:0;gap:6px;
+   border-left:none;border-bottom:1px solid var(--rule);padding:5px 9px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;
+ }
+ .game-root .zm-edge :is(.zm-edge-track,.zm-edge-time,.zm-edge-pg,.zm-edge-sep){display:none}
+ .game-root .zm-edge .zm-edge-group{display:contents}
+ .game-root .zm-edge .zm-edge-btn {margin:0;min-width:54px;width:auto;height:34px;padding:0 8px;flex-direction:row;gap:4px}
+ .game-root .zm-edge .zm-edge-btn b{display:none}
+ .game-root .zm-edge .zm-edge-btn small{font-size:13px}
+ .game-root:not(.nv-zen) .zm-col {min-height:0;grid-row:2;grid-column:2}
+ .game-root:not(.nv-zen) .zm-spine {grid-row:2;grid-column:1;min-height:0;overflow-y:auto}
+}
+
+/* 首页开场，浅色文字区与影片分别布局 */
+.loom-arrival{display:none}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-stage .yb-float{padding-top:0}
+
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-hero .yb-inner {
+  background:#fbf6e9;overflow:hidden;grid-template-columns:37% minmax(0,1fr);
+  grid-template-rows:auto auto;align-content:center;gap:32px;padding:70px 4%;
+}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .loom-arrival {
+  display:block;position:absolute;inset:0 0 0 32%;background:#102930 url(/weaver/arrival.webp) center/cover;
+}
+.loom-arrival video {width:100%;height:100%;display:block;object-fit:cover;object-position:50% center}
+.loom-arrival::after {content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 45% 118% at -7% 54%,#fbf6e9 39%,#faf5e9f7 47%,#e1eadfba 61%,#a1caca45 79%,transparent 100%),linear-gradient(90deg,#fbf6e9,transparent 17%)}
+.loom-arrival {pointer-events:none}
+html[data-weave-home="11"]:not([data-arrival-seen]) .yb-inner .loom-arrival:not([data-finished]) {background-image:url(/weaver/arrival-first.webp)}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-term{box-shadow:0 10px 24px #50391813,0 2px 5px #5039180a;border-radius:16px}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-cta{gap:12px;flex-wrap:wrap}
+
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner :is(.yb-copy,.yb-stage) {grid-column:1;position:relative;width:100%;align-self:center;justify-self:start}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-title{font-size:clamp(40px,4.2vw,62px)}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-cta .yb-btn{height:50px;padding:0 16px;font-size:16px}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-stage .yb-term-body{padding:8px 18px 12px}
+html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-stage .yb-term-foot {margin-top:8px;padding-top:7px}
+@media(max-width:1100px){
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-hero .yb-inner{display:flex;flex-direction:column;padding:0 0 24px;gap:15px;align-items:center}
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .loom-arrival{position:relative;inset:auto;width:100%;aspect-ratio:16/9}
+ .loom-arrival::after{background:linear-gradient(0deg,#fbf6e9 0%,#fbf6e9ba 5%,#d1e7df50 11%,transparent 22%)}
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner :is(.yb-copy,.yb-stage){width:min(92%,660px);max-width:92%;padding:0}
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-title{font-size:clamp(26px,7vw,42px);text-wrap:balance;margin:8px 0}
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-title br{display:none}
+ html:is([data-weave-home="11"],[data-weave-home="124"]) .yb-inner .yb-cta .yb-btn{font-size:15px;padding:0 12px}
+}
+/* 小说写作台 */
+.novel-desk {--writing-green:#23564c;--writing-edge:#dac9ac;--writing-ink:#302a20}
+html.light .novel-desk {background:#f4edde;color:var(--writing-ink)}
+.novel-desk > div > header {height:auto;min-height:52px;flex-wrap:wrap;gap:6px;padding-block:7px}
+.novel-desk > div > header > div:last-child {flex-wrap:wrap;row-gap:5px;min-width:0}
+.novel-desk :is(.desk-library,.desk-companion)>div:first-child {flex:none;padding:8px;gap:5px;align-items:start}
+.novel-desk .desk-library >div:first-child,.novel-desk .desk-companion >div:first-child>div {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:visible}
+.novel-desk .desk-library >div:first-child button,.novel-desk .desk-companion >div:first-child button {width:100%;min-width:0;height:34px;justify-content:center;padding:0 2px;font-size:12px;border:1px solid transparent;border-radius:7px;gap:3px}
+.novel-desk .desk-companion >div:first-child>button {width:26px}
+html.light .novel-desk :is(.desk-library,.desk-companion)>div:first-child button {background:#fffaf0;border-color:#e3d7c1;color:#51473a;box-shadow:none}
+html.light .novel-desk :is(.desk-library,.desk-companion)>div:first-child button[aria-pressed=true] {color:#fff6df;background:var(--writing-green);border-color:#1a493d;box-shadow:inset 0 -2px #c2a366}
+html.light .novel-desk :is(.desk-library,.desk-companion)>div:first-child button[aria-pressed=true] svg {color:inherit;opacity:1}
+html.light .novel-desk .desk-library{background:linear-gradient(#f9f3e8 20%,#f9f3e8da 72%,#f9f3e8a8),url(/weaver/ward/91.webp) 85% bottom/auto 40% no-repeat #f9f3e8}
+html.light .novel-desk .desk-companion {background:#fbf6eb}
+html.light .novel-desk .weaver-novel > div.overflow-y-auto {background:linear-gradient(#fffaf0fa,#fffaf0d9),url(/weaver/ward/48.webp) center bottom/cover #fffaf0}
+html.light .novel-desk > div > header,html.light .novel-desk :is(.desk-library,.desk-companion)>div:first-child {background:#f6edde;border-color:var(--writing-edge)}
+html.light .novel-desk > div > header button {min-height:31px;border-radius:7px}
+html.light .novel-desk :is(.weave-writing,.desk-library,.desk-companion) {scrollbar-width:thin;scrollbar-color:#b4a383 transparent}
+.novel-desk .desk-blank {
+ width:min(92%,530px);padding:clamp(32px,6vw,72px) 20px;background:linear-gradient(100deg,#fffcf3ed,#fffaf0bb),url(/weaver/3.png) right bottom/cover;
+ color:#32483e;border:1px solid #d6c8aa;border-radius:14px;box-shadow:0 12px 30px #5a401111
+}
+.desk-blank h2{font:600 26px/1.5 "Songti SC",SimSun,serif;letter-spacing:.06em;overflow-wrap:anywhere}
+.desk-blank p{margin:10px 0 18px;font-size:14px;color:#5c5041;line-height:1.8}
+.desk-blank button{background:#23564c;border-radius:9px;padding:10px 22px;color:#fff8e5;font-weight:600;box-shadow:0 3px #153b32}
+html.light .novel-desk .weave-writing .paper-sheet{border-radius:6px;box-shadow:0 3px #e2d6bf,0 16px 42px #5339120d}
+html.light .novel-desk .nv-prose-edit:empty::before {content:"从这里写下第一句…";pointer-events:none;color:#796c59}
+html.light body:has(.novel-desk) .surface-floating[role=dialog] {background:#fffbf2;color:#302a20;border:1px solid #cbb997;border-radius:16px;box-shadow:0 22px 65px #3026163b;scrollbar-width:thin}
+html.light body:has(.novel-desk) .surface-floating[role=dialog] > .flex.items-start:first-child {background:linear-gradient(95deg,#fbf4e6,#fbf4e6b8),url(/weaver/ward/88.webp) center 48%/cover;padding:18px 22px;border-bottom:1px solid #dac9ac}
+html.light body:has(.novel-desk) .surface-floating[role=dialog] :is(textarea,input:not([type=range],[type=color],[type=checkbox],[type=radio]),select) {background-color:#fffdf7;color:#302a20;border-color:#ccbda1}
+html.light .novel-desk :is(header,.desk-library,.desk-companion) button:not(:disabled):hover {box-shadow:inset 0 0 0 1px #aa8b51}
+body:has(.novel-desk) :is(button,a,textarea,input,select):focus-visible {outline:2px solid #508170;outline-offset:2px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .novel-desk :is(header,.desk-library,.desk-companion,.desk-blank) button:not(:disabled):hover {background-image:linear-gradient(110deg,transparent 40%,#f7ce7c4d,transparent 60%);background-size:320% 100%;animation:loom-glint .65s ease-out both}
+}
+@media(max-width:1000px){.novel-desk>div>header {padding:6px 10px}.novel-desk>div>header>div:last-child{gap:4px}.novel-desk>div>header button{font-size:12px}}
+
+.novel-desk>div>header>div:first-child{flex:1;min-width:110px}
+.novel-desk>div>header>div:last-child{max-width:100%}
+.novel-desk .desk-quickbar{flex-wrap:wrap}
+.novel-desk main:has(.weave-writing) {min-width:0}
+.novel-desk .desk-actions {flex-wrap:wrap}
+.novel-desk .desk-actions>input:last-child{min-width:130px}
+.novel-desk main .desk-heading{max-height:48%;overflow:auto;scrollbar-width:thin}
+.novel-desk .desk-heading:has(.desk-actions){max-height:none;overflow:visible}
+@media(max-width:1100px){
+ .novel-desk>div>header{padding:4px 9px;flex-wrap:nowrap;min-height:44px}
+ .novel-desk>div>header>div:first-child{min-width:0;flex:0 0 auto;gap:5px}
+ .novel-desk>div>header>div:first-child>span{display:none}
+ .novel-desk>div>header>div:last-child{flex:1;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+ .novel-desk>div>header>div:last-child>*{flex:none;white-space:nowrap}
+ .novel-desk>div>header .absolute.top-full{position:fixed;top:44px;max-height:65dvh}
+ .novel-desk>div>header .absolute.left-0{left:10px}
+ .novel-desk>div>header .absolute.right-0{right:12px}
+ .novel-desk .desk-quickbar{padding:5px 8px;gap:5px}
+ .novel-desk .desk-quickbar button{white-space:nowrap;font-size:12px;padding:6px}
+ .novel-desk .desk-heading{padding:8px}
+ .novel-desk .desk-actions{gap:5px;padding:5px;margin-bottom:4px}
+ .novel-desk .desk-actions>button{white-space:nowrap;font-size:12px;padding-inline:6px}
+ .novel-desk .desk-actions>input:last-child{flex-basis:100%}
+}
+@media(max-width:600px){
+ .novel-desk .desk-quickbar>div:first-child{max-width:100%}
+ .novel-desk .desk-actions input{font-size:16px}
+ .novel-desk .weave-writing {padding:12px 8px}
+ .novel-desk .weave-writing .paper-sheet {padding:22px 18px}
+}
+
+/* 书架与写作台共用暖纸、墨绿和铜金。画面贴右，保留整幅原图。 */
+html[data-weave-writing] .novel-desk .weave-writing {
+  background:linear-gradient(105deg,#fbf6edc7,#fbf6eda3 64%,#fbf6ed42),var(--scene) right center/contain no-repeat #faf6ec;
+}
+.novel-desk .desk-edit-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 10px;background:#f7f1e4;border:1px solid #deceb2;border-radius:12px;color:#254d44;font-size:13px}
+.desk-edit-actions span{margin-right:auto}
+.desk-edit-actions button,.desk-memory{border:1px solid #cfbea0;background:#fffaf2;color:#36574d;padding:6px 13px;border-radius:8px}
+.desk-edit-actions button:last-child,.desk-memory:hover{background:#24574e;color:#fff9ea;border-color:#24574e}
+.desk-edit-actions button:disabled{opacity:.6}
+.desk-memory{font-size:12px;white-space:nowrap;padding:6px 10px}
+html .loom-shelf .novel-cases{
+ display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:26px 22px;padding:clamp(14px,2vw,32px) clamp(14px,2vw,32px) 40px;
+ background:linear-gradient(100deg,#f5efdfdf,#f9f4e598),url(/weaver/ward/91.webp) center/cover no-repeat #efe6d3;
+ border:1px solid #dac8a8;border-radius:22px;box-shadow:inset 0 3px 12px #7d663415,0 4px #d3bea1,0 14px 26px #49371812
+}
+.novel-cases>div{grid-column:span 2;perspective:1050px;min-width:0}
+.novel-cases>div:nth-child(-n+2){grid-column:span 3}
+html .novel-cases>div:hover{transform:none;z-index:2}
+html .novel-cases .nf-book3d.nf-newbook{display:flex;flex-direction:row;gap:12px;min-height:66px;padding:10px 16px;background:#fffaf1ee;border:1px solid #d2bf9c;border-radius:12px;color:#274c44;box-shadow:0 3px #dac9ad;transform:none}
+.novel-cases .nf-newbook :first-child{height:32px;width:32px;color:#26544c;background:#e6eddf;border:0;border-radius:50%}
+.novel-cases .nf-newbook span:last-child{color:#64543d}
+.novel-cases .nf-newbook::before,.novel-cases .nf-newbook::after,.novel-cases :is(.nf-bookmark,.nf-void){display:none}
+html .novel-cases .novel-volume{
+ --cloth:#235448;--art:url(/weaver/3.png);
+ min-height:246px;min-width:0;padding:23px 19px 18px 36px;border:1px solid #c8b493;border-radius:5px 15px 13px 5px;
+ background:linear-gradient(105deg,#fffaf0fc 12%,#fffaf0c9 62%,#fffaf03b),var(--art) right center/cover no-repeat #fbf4e6;
+ box-shadow:inset 0 1px #fff,0 2px #ae9770,0 4px #fff8e9,0 5px #d3c3a5,0 7px #fff7e4,0 9px var(--cloth),0 19px 21px -10px #4c371b66;
+ transform:rotateY(-4deg) rotateX(2deg);transition:transform .32s ease,box-shadow .32s ease
+}
+html .novel-cases>div:nth-child(3n+1) .novel-volume{--cloth:#834836;--art:url(/weaver/11.png)}
+html .novel-cases>div:nth-child(3n+2) .novel-volume{--cloth:#38566c;--art:url(/weaver/5.png)}
+html .novel-cases .novel-volume::before{width:18px;background:linear-gradient(90deg,#0003,#fff2 25%,transparent 55%,#0004 86%,#c9a86b 88% 94%,#0003 96%),var(--cloth);border-radius:4px 0 0 4px;box-shadow:3px 0 5px #55381126}
+html .novel-cases .novel-volume::after{inset:17px auto auto 2px;width:13px;height:9px;border-block:2px solid #e8c88e;background:none;transform:none}
+html .novel-cases .novel-volume h3{font:700 21px/1.55 "Songti SC",SimSun,serif;color:var(--cloth)}
+html .novel-cases .novel-volume :is(p,.nf-stat,button,a){color:#504334}
+html .novel-cases .novel-volume .nf-stat{background:#fffbefeb;border:1px solid #e3d7bf}
+html .novel-cases .novel-volume a:last-child{color:#fffaf1;background:var(--cloth);padding:7px 10px;border-radius:8px}
+.novel-cases .novel-volume>div:last-child{flex-wrap:wrap;gap:6px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ html .novel-cases .novel-volume:is(:hover,:focus-within){transform:translateY(-6px) rotateY(2deg) rotateX(0deg) translateZ(12px)}
+ html .novel-cases .nf-newbook:hover{background:#fffdf7;transform:translateY(-2px)}
+}
+@media(max-width:1180px){.novel-cases>div{grid-column:span 3}}
+@media(max-width:760px){
+ .novel-cases>div:nth-child(n+3){grid-column:1/-1}
+ html .novel-cases .nf-book3d.nf-newbook{min-height:52px;padding:6px;gap:4px}
+ .novel-cases .nf-newbook span:last-child{display:none}
+ html .loom-shelf .novel-cases{column-gap:8px}
+}
+@media(hover:none),(prefers-reduced-motion:reduce),(max-width:760px){
+ html .novel-cases .nf-book3d.novel-volume{transform:none;transition:none}
+ .novel-cases .novel-volume button{opacity:1}
+}
+
+@media(hover:none),(max-width:760px){.novel-cases .novel-volume button[aria-label]{display:grid;place-items:center;min-width:36px;min-height:38px}.novel-cases .novel-volume button[aria-label="删除项目"]{color:#933f2e}}

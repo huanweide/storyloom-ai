@@ -728,9 +728,9 @@ export function NarrativeLorePanel({ sagaId, refreshKey }: Props) {
     });
   };
 
-  const approved = cards.filter((c) => c.reviewStatus === "approved" && c.enabled);
+  const approved = cards.filter((c) => c.enabled !== false);
   const residentN = approved.filter((c) => c.depth <= 2).length;
-  const pendingN = cards.filter((c) => c.reviewStatus === "pending").length;
+  const pendingN = cards.filter((c) => c.reviewStatus === "pending" && c.enabled !== false).length;
 
   /**
    * 召回预览走的是**引擎同一套**选卡逻辑（pickSagaLore，同一组预算参数），不是界面上另算一份。
@@ -1014,11 +1014,6 @@ export function NarrativeLorePanel({ sagaId, refreshKey }: Props) {
         >
           再导一次
         </button>
-        {pendingN > 0 && (
-          <button disabled={busy === "approve"} onClick={() => act({ action: "bulkApprove" }, "approve", "全部确认了。")}>
-            全确认（{pendingN}）
-          </button>
-        )}
       </div>
 
       <div className="nv-add-row">

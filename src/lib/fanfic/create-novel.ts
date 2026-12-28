@@ -68,7 +68,8 @@ export function buildOpeningOutline(openingNode?: string, direction?: string): s
     .replace(/^第\s*[0-9一二三四五六七八九十百千零两]+\s*章\s*[:：]?\s*/, "")
     .replace(/^[·、，,。:：\s]+/, "")
     .replace(/第(?=\s*[0-9一二三四五六七八九十百千零两]+\s*章)/g, "第 ");
-  const head = `第一章：${cleaned || "开篇"}。原作脉络仅作参照，主角的行动可以提前、阻止或彻底改变后续走向。`;
+  const label=cleaned.startsWith("从末尾动作之后续写")?"余波":cleaned.startsWith("从所选章末分岔")?"岔路":cleaned.startsWith("仅沿用世界设定")?"初见":"";
+  const head = `第一章：${label?label+"。\n":""}${cleaned || "开篇"}。原作脉络仅作参照，主角的行动可以提前、阻止或彻底改变后续走向。`;
   return direction?.trim() ? `${head}\n方向：${direction.trim()}` : head;
 }
 

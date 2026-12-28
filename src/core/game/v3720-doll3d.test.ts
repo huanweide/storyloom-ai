@@ -91,9 +91,13 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(src).toContain("textureLoader.loadAsync(`/dolls/doll-${gender}-nude.png`)");
     expect(src).toContain('"outfit.torso"');
     expect(src).toContain("const node = findNode(root, n)");
-    expect(src).toContain("if (state === \"undressed\")");
+    expect(src).toContain("const showBody = !upper || !lower || !clothes.shoes");
     expect(src).toContain("ACCESSORY.has(n)");
-    expect(src).toContain('dom.addEventListener("pointerdown", onDown)');
+    const view = read("src/components/game/saga/doll-view.ts");
+    expect(src).toContain("bindDollView(THREE,camera,dom,mount");
+    expect(view).toContain('dom.addEventListener("pointerdown",down,opts)');
+    expect(src).toContain("view.dispose()");
+    expect(view).toContain("listeners.abort()");
     expect(src).toContain("new ResizeObserver(resize)");
     expect(src).toContain("new IntersectionObserver");
     expect(src).toContain("raf = requestAnimationFrame(tick)");
@@ -125,7 +129,8 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(ui).not.toContain(">平面</button>");
     expect(ui).toContain(">肢体</button>");
     expect(ui).toContain(">布偶</button>");
-    expect(ui).toContain("<Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />");
+    const binding=ui.match(/<Doll3D [^\n]+/)?.[0]??"";
+    for(const prop of ["gender={gender}","pose={attire.pose}","side={side}","attire={attire}","viewKey={viewKey}","key={targetName}","restraints={attire.restraints || []}","insertables={attire.insertables || []}","arousal={targetArousal}","onImpact={handleDollImpact}","onWet="])expect(binding).toContain(prop);
     expect(ui).toContain('{dollMode ? "拖动转身" : "衣装示意"}');
     // 旧穿衣平面 SVG 不再出现（v3.76 斯瑞确认：要的就是那张旧图不穿衣服；改由无衣素体呈现）
     expect(ui).not.toContain('<svg className="at-doll" viewBox={model.viewBox}');

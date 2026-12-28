@@ -17,8 +17,10 @@
 import type { WillingnessLevel } from "./willingness";
 import { recognitionRule, refusalTemperRule } from "./interaction-context";
 // v3.110.0：痕迹的等级 / 合并 / 本人意识 / 旁人可见性（纯函数；与 mark-heal 的互相引用只在运行时调用，不影响初始化）
-import { markDetails, marksContextLines, MARKS_CONTEXT_RULES } from "./mark-heal";
+import { MARKS_CONTEXT_RULES } from "./mark-context-rules";
+import { markDetails, marksContextLines } from "./mark-heal";
 
+import {memoryContext,type WearMemory,type WearPiece,pieceId} from "./wear-memory";
 export type AttireSlot =
   | "armor"    // 甲胄（v3.47.0：最外层，可穿甲）
   | "outer"    // 外袍大氅
@@ -84,6 +86,7 @@ export function stateVisual(state: AttireStateV): number {
 }
 
 export interface AttireWorn {
+  itemId?:string;
   slot: AttireSlot;
   name: string;
   state: AttireStateV;
@@ -140,7 +143,17 @@ export const ATTIRE_RESTRAINT_LABEL: Record<AttireRestraint, string> = {
 export type MarkGrade = "light" | "mid" | "heavy";
 
 /** 身上留下的痕迹（掌印、绳痕、蜡痕、墨字……） */
+export type MarkPoint=[number,number,number];
+export function markPoint(raw:unknown):MarkPoint|undefined{
+  if(!Array.isArray(raw)||raw.length!==3||!raw.every(Number.isFinite))return;
+  const [x,y,z]=raw;
+  if(Math.abs(x)>.88||y<-.12||y>1.95||Math.abs(z)>.45)return;
+  return [x,y,z];
+}
 export interface AttireMark {
+  point?:MarkPoint;
+  /** 同一部位最近的实际落点；状态栏仍按部位合并。 */
+  traces?:MarkPoint[];
   label: string;
   at: number;
   /** v3.110.0 痕迹种类（掌印 / 鞭痕 / 蜡痕 / 齿印 / 绳痕 / 墨字 …）；老档缺省时从 label 解析 */
@@ -156,7 +169,7 @@ export interface AttireMark {
   /** 上次结算时的节号（章节 index）——用来算又过了几节 */
   sec?: number;
 }
-export const ATTIRE_MARK_MAX = 8;
+export const ATTIRE_MARK_MAX = 24;
 
 /**
  * 痕迹自然淡去时限（默认 3 日 = 259,200,000ms）。
@@ -201,6 +214,11 @@ export interface AttireWound {
 export const ATTIRE_WOUND_MAX = 16;
 
 export interface AttireState {
+  memory?:WearMemory;
+  pieces?:WearPiece[];
+  sockLayers?:AttireWorn[];
+  offIds?:Partial<Record<AttireSlot,string>>;
+  presets?:{name:string;ids:string[]}[];
   worn: Partial<Record<AttireSlot, AttireWorn>>;
   off: Partial<Record<AttireSlot, string>>;
   insertables: AttireInsertable[];
@@ -247,6 +265,12 @@ export function normalizeAttire(raw: unknown): AttireState {
   const out: AttireState = { worn: {}, off: {}, insertables: [] };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaultAttire();
   const o = raw as Record<string, unknown>;
+  const extra=o as unknown as AttireState;
+  if(Array.isArray(extra.memory?.events))out.memory={events:extra.memory.events.filter(t=>t&&Array.isArray(t.knownBy))};
+  if(extra.offIds)out.offIds={...extra.offIds};
+  if(Array.isArray(extra.pieces))out.pieces=extra.pieces.filter(x=>x?.itemId&&ATTIRE_SLOT_IDS.includes(x.slot));
+  if(Array.isArray(extra.presets))out.presets=extra.presets.filter(x=>x?.name&&Array.isArray(x.ids));
+  if(Array.isArray(extra.sockLayers))out.sockLayers=extra.sockLayers.filter(x=>x?.itemId&&x.slot==="hosiery"&&x.state!=="off");
   const wornSrc = (o.worn && typeof o.worn === "object" && !Array.isArray(o.worn) ? o.worn : {}) as Record<string, unknown>;
   const offSrc = (o.off && typeof o.off === "object" && !Array.isArray(o.off) ? o.off : {}) as Record<string, unknown>;
   for (const slot of ATTIRE_SLOT_IDS) {
@@ -258,8 +282,9 @@ export function normalizeAttire(raw: unknown): AttireState {
       const state: AttireStateV = stRaw === "loose" || stRaw === "half" || stRaw === "off" ? stRaw : "worn";
       if (state === "off") {
         out.off[slot] = name;
+        if(typeof wo.itemId==="string")out.offIds={...out.offIds,[slot]:wo.itemId};
       } else {
-        out.worn[slot] = { slot, name, state };
+        out.worn[slot] = { slot, name, state,...(typeof wo.itemId==="string"?{itemId:wo.itemId}:{}) };
       }
     }
     const offName = aliasCloth(normName(offSrc[slot]));
@@ -299,6 +324,12 @@ export function normalizeAttire(raw: unknown): AttireState {
     const label = normName(mo.label);
     if (label) {
       const mk: AttireMark = { label, at: Number(mo.at) || 0 };
+      const point=markPoint(mo.point);
+      if(point) mk.point=point;
+      if(Array.isArray(mo.traces)){
+        const points=mo.traces.slice(-8).map(markPoint).filter((v):v is MarkPoint=>!!v);
+        if(points.length)mk.traces=points;
+      }
       // v3.110.0：等级 / 部位 / 种类 / 已过节数 / 叠加次数 / 节号 都要活下来（别一落库就被剥掉）
       const kind = normName(mo.kind);
       const part = normName(mo.part);
@@ -367,13 +398,16 @@ export function attireOfSheet(sheet: unknown): AttireState {
 }
 
 /** 穿上/换上：off 里有的先回收，否则新建 */
-export function wearItem(attire: AttireState, slot: AttireSlot, name: string): AttireState {
+export function wearItem(attire: AttireState, slot: AttireSlot, name: string,itemId?:string): AttireState {
   const next: AttireState = copyAttire(attire);
   const cleanName = name.trim().slice(0, 24) || DEFAULT_WORN[slot] || slotLabel(slot);
   const fromOff = next.off[slot];
   delete next.off[slot];
-  void fromOff;
-  next.worn[slot] = { slot, name: cleanName, state: "worn" };
+  const cur=attire.worn[slot];
+  const id=itemId||(fromOff===cleanName?attire.offIds?.[slot]:undefined)||(cur?.name===cleanName?cur.itemId:undefined)||attire.pieces?.find(x=>x.slot===slot&&x.name===cleanName)?.itemId;
+  if(slot==="hosiery"&&cleanName!==(fromOff||cur?.name))delete next.sockLayers;
+  if(id&&!next.pieces?.some(x=>x.itemId===id))next.pieces=[...next.pieces??[],{itemId:id,slot,name:cleanName}];
+  next.worn[slot] = { slot, name: cleanName, state: "worn",...(id?{itemId:id}:{}) };
   return next;
 }
 
@@ -382,6 +416,8 @@ export function removeSlot(attire: AttireState, slot: AttireSlot): AttireState {
   const next: AttireState = copyAttire(attire);
   const cur = next.worn[slot];
   if (!cur) return next;
+  if(cur.itemId)next.offIds={...next.offIds,[slot]:pieceId(cur)};
+  else if(next.offIds?.[slot]){next.offIds={...next.offIds};delete next.offIds[slot]}
   delete next.worn[slot];
   const offNames = Object.values(next.off).filter(Boolean).length;
   if (offNames < ATTIRE_OFF_MAX) next.off[slot] = cur.name;
@@ -484,7 +520,7 @@ export interface AttireBoardInput {
 
 export function buildAttireContext(input: AttireBoardInput): string {
   if (!input.present.length) return "";
-  const lines = input.present.map((p) => attireContextLine(p.name, p.attire));
+  const lines = input.present.flatMap(p=>[attireContextLine(p.name,p.attire),memoryContext(p.name,p.attire)].filter(Boolean));
   return [
     "【此刻身上的衣着】",
     ...lines,

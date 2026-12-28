@@ -1,0 +1,148 @@
+.box {
+  margin: 0.65rem 0;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #bf965877;
+  border-radius: 10px;
+  color: #faecd7;
+  background: linear-gradient(140deg, #2b211afa, #171716ee);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.box legend {
+  padding: 0 8px;
+  color: #f6ce8a;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+}
+.box p {
+  margin: 6px 0;
+  font-size: 15px;
+  color: #f3e6cf;
+  overflow-wrap: anywhere;
+}
+.box button {
+  min-height: 40px;
+  line-height: 1.4;
+  font: inherit;
+  padding: 6px 11px;
+  color: #ffe8bf;
+  border-radius: 6px;
+  border: 1px solid #ac8755a6;
+  background: #4434269c;
+  cursor: pointer;
+  text-align: left;
+}
+.box button:focus-visible,
+.box button:hover,
+.tabs button[aria-pressed="true"] {
+  outline: 1px solid #ecc386;
+  color: #fff;
+  background: #614930;
+}
+.box:disabled button {
+  opacity: 0.65;
+  cursor: wait;
+}
+.box button.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 0;
+  font-size: 17px;
+  background: none;
+  border: none;
+}
+.head img {
+  width: 46px;
+  height: 46px;
+  object-fit: cover;
+  object-position: 50% 16%;
+  border-radius: 50%;
+  border: 1px solid #c8a36e;
+}
+.head b {
+  margin-left: auto;
+  font-size: 23px;
+}
+.box small {
+  font-size: 14px;
+  color: #e1cdac;
+}
+.actions,
+.tabs,
+.links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 7px 0;
+}
+.links button {
+  background: #213b35;
+  color: #cbebe0;
+  border-color: #60938288;
+}
+.actions button[data-company="recruit"],
+.actions button[data-company="settle"] {
+  background: #e4bd7a;
+  color: #2f210e;
+  font-weight: 650;
+}
+.box summary {
+  padding: 8px 0;
+  cursor: pointer;
+  color: #ecce94;
+}
+.box details {
+  margin-top: 10px;
+  border-top: 1px solid #82694a75;
+}
+.box details p {
+  padding-left: 9px;
+  border-left: 2px solid #7c6740;
+}
+
+.box .head b {
+  font-size: 14px;
+  color: #ffdc9e;
+  white-space: nowrap;
+}
+.signal {
+  color: #a8dcd0;
+}
+.actions button[data-company="cityTalk"],
+.ask button {
+  background: #efd098;
+  color: #2c2011;
+  font-weight: 700;
+  border-color: #f5d49a;
+}
+.actions button[data-company="cityTake"] {
+  color: #ffb8a6;
+  border-color: #be725e;
+}
+.ask {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ask input {
+  min-width: 0;
+  flex: 1 1 160px;
+  background: #170f0d;
+  color: #fff8e8;
+  font: inherit;
+  border: 1px solid #ac8755;
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+.ask input::placeholder {
+  color: #d8c7b0;
+}
+.tabs {
+  max-height: 144px;
+  overflow: auto;
+  padding: 3px;
+}

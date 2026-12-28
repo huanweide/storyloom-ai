@@ -19,8 +19,9 @@ import { fileURLToPath } from "node:url";
 
 describe("亲密记忆 / 亲密回执（v3.26.0）", () => {
   it("动作中英文都认：亲吻、前戏、口交、插入、肛交、群交、双修、其他", () => {
-    expect(normalizeActTokens(["kiss", "foreplay", "oral", "vaginal", "anal", "group", "dual", "other"])).toEqual([...INTIMACY_ACTS]);
+    expect(normalizeActTokens(["kiss", "foreplay", "oral", "foot", "vaginal", "anal", "group", "dual", "other"])).toEqual([...INTIMACY_ACTS]);
     expect(normalizeActTokens("亲吻、爱抚、口交、做爱、肛交、群交、双修")).toEqual(["kiss", "foreplay", "oral", "vaginal", "anal", "group", "dual"]);
+    expect(normalizeActTokens(["足交", "足技", "foot"])).toEqual(["foot"]);
     expect(normalizeActTokens(["小穴", "屁眼", "sex"])).toEqual(["vaginal", "anal"]);
     expect(normalizeActTokens(["不存在的动作"])).toEqual([]);
   });

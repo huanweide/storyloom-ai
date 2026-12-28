@@ -189,16 +189,21 @@ export async function POST(req: Request) {
     };
 
     if (action === "refresh") {
-      if (meta.left <= 0) {
+      // 多个窗口共享一个会话。轮次与剩余次数都在同一个写入队列里重读。
+      const { ext: updated, result } = await stateWriter.updateSession(sessionId, ({ ext: latest, round: current }) => {
+        const fresh = readRefreshMeta(latest, current);
+        if (fresh.left <= 0) return { result: null };
+        const next = { round: current, count: fresh.count + 1, seed: fresh.seed + 1 };
+        return { patch: { taskRefresh: next }, result: next };
+      });
+      if (!result) {
         return NextResponse.json({ ok: false, error: `本轮刷新次数已用完（${MAX_TASK_REFRESH}/${MAX_TASK_REFRESH}）。` }, { status: 409 });
       }
-      const nextMeta = { round, count: meta.count + 1, seed: meta.seed + 1 };
-      const nextExt = { ...ext, taskRefresh: nextMeta };
-      await saveTasks(sessionId, session.extensions, { taskRefresh: nextMeta });
+      const batch = buildTaskOffers(wageIndex(normalizeMarketState(updated.market)), result.seed);
       return NextResponse.json({
         ok: true,
-        msg: `已换上一批新告示（本轮剩余 ${MAX_TASK_REFRESH - nextMeta.count}/${MAX_TASK_REFRESH} 次）。`,
-        view: viewNow(state, nextExt),
+        msg: `已换上一批新告示（本轮剩余 ${MAX_TASK_REFRESH - result.count}/${MAX_TASK_REFRESH} 次）。`,
+        view: buildView(updated, normalizeTaskState(updated.tasks), batch, result.round, sagaId),
       });
     }
 
@@ -309,7 +314,7 @@ export async function POST(req: Request) {
       if (idx < 0) return NextResponse.json({ ok: false, error: "手上没有这桩委托" }, { status: 404 });
       const t = state.active[idx];
       const nextActive = state.active.filter((_, i) => i !== idx);
-      const nextHistory = [...state.history, { ...t, stage: "done" as const, completedRound: round }];
+      const nextHistory = [...state.history, { ...t, stage: "done" as const, outcome: "abandoned" as const, completedRound: round }];
       const nextState: TaskState = { ...state, active: nextActive, history: nextHistory };
       const ev = appendEvent((ext.npcEvents || []) as any, {
         line: `${me}半途弃单跑路，未向${t.giver}交付「${t.title}」。`,

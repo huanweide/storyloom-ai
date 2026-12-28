@@ -1,3 +1,5 @@
+import {cleanTrace} from "@/core/game/wear-memory";
+import {attireOfSheetGendered} from "@/core/game/attire";
 /**
  * /api/game/world/courtyard —— 庭院（地牢之上的掩身之所）v3.104.0
  *
@@ -17,7 +19,7 @@ import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
-import { seedRelationState } from "@/core/game/relation-state";
+import { residentSheet } from "@/core/game/town-companion";
 import {
   acceptHandover,
   activeQuests,
@@ -45,12 +47,13 @@ function avatarOf(sagaId: string, name: string): string {
   return `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`;
 }
 
-function prisonersOf(sheets: Record<string, Rec>, sagaId: string) {
+import {eligibleResident,visitTime} from "@/core/game/town-visit";
+function prisonersOf(sheets: Record<string, Rec>, sagaId: string, me:string,ext:Rec) {
   return Object.entries(sheets)
-    .filter(([name, s]) => name && s && s.relationState?.imprisoned && !s.relationState?.dead && !s?.dead)
+    .filter(([name]) => eligibleResident(me,name,sheets,ext))
     .map(([name, s]) => ({
       name,
-      title: String(s.title || s.role || "在押"),
+      title: eligibleResident(me,name,sheets,ext),
       roomId: (s.relationState?.courtyardRoom as string) || "",
       avatarUrl: avatarOf(sagaId, name),
     }));
@@ -60,9 +63,9 @@ function residentNames(state: CourtyardState): string[] {
   return state.rooms.flatMap((r) => r.residents);
 }
 
-function buildView(state: CourtyardState, sheets: Record<string, Rec>, sagaId: string, me: string, round: number, wallet: Rec, econCurrency: string) {
+function buildView(state: CourtyardState, sheets: Record<string, Rec>, sagaId: string, me: string, round: number, wallet: Rec, econCurrency: string,ext:Rec) {
   const meSheet = sheets[me] || {};
-  const prisoners = prisonersOf(sheets, sagaId).filter((p) => !residentNames(state).includes(p.name));
+  const prisoners = prisonersOf(sheets,sagaId,me,ext);
   const meVitals = readSheetVitals(meSheet);
   const canRest = state.stage === "settled" && state.lastRestRound !== round;
   // 与角色卡、地牢同一份数值：气血 = status.hp ?? trainingState.health；心境 = status.spirit ?? trainingState.mood
@@ -101,6 +104,10 @@ function buildView(state: CourtyardState, sheets: Record<string, Rec>, sagaId: s
     round,
     wallet,
     currency: econCurrency,
+    washing:[...new Set([me,...residentNames(state)])].flatMap(name=>{
+      const events=attireOfSheetGendered(sheets[name]).memory?.events??[];
+      return [...new Map(events.filter(t=>!t.cleaned).map(t=>[t.itemId,{name,itemId:t.itemId,label:t.garment||"身体"}])).values()];
+    }),
     meStatus: {
       hp: meVitals.hp,
       spirit: meVitals.spirit,
@@ -138,7 +145,7 @@ export async function GET(req: Request) {
       ok: true,
       sagaId,
       me,
-      ...buildView(state, sheets, sagaId, me, round, econ.wallet, econ.wallet.currency || "灵石"),
+      ...buildView(state, sheets, sagaId, me, round, econ.wallet, econ.wallet.currency || "灵石",ext),
     });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "读取庭院失败" }, { status: 500 });
@@ -166,14 +173,26 @@ export async function POST(req: Request) {
       const state = normalizeCourtyardState(ext.courtyard, sheets);
       const fail = (error: string) => ({ result: { ok: false, error } });
       const finish = (next: CourtyardState, extra: Rec = {}, patchExtra: Rec = {}, viewSheets: Record<string, Rec> = sheets) => ({
-        patch: { courtyard: next, ...patchExtra },
+        patch: { courtyard: next, ...(op==="rest"?visitTime(ext,3):op==="quest_advance"?visitTime(ext,1):{}), ...patchExtra },
         result: {
           ok: true,
           ...extra,
-          ...buildView(next, viewSheets, sagaId, me, useRound, (patchExtra.economy as Rec)?.wallet || econ.wallet, econ.wallet.currency || "灵石"),
+          ...buildView(next, viewSheets, sagaId, me, useRound, (patchExtra.economy as Rec)?.wallet || econ.wallet, econ.wallet.currency || "灵石",ext),
         },
       });
 
+      if(op==="wash"){
+        const name=String(body.name||"").trim();
+        if(name!==me&&!residentNames(state).includes(name))return fail("此人不在庭院");
+        const itemId=typeof body.itemId==="string"&&body.itemId?body.itemId:undefined;
+        const changed=await stateWriter.updateSheets<Record<string,Rec>>(sagaId,({sheets:fresh})=>{
+          const p=fresh[name] as Rec;
+          if(!p||!Object.hasOwn(fresh,name))return {result:fresh as Record<string,Rec>};
+          const updated={...fresh,[name]:{...p,attire:cleanTrace(attireOfSheetGendered(p),itemId)}};
+          return {sheets:updated,result:updated as Record<string,Rec>};
+        });
+        return finish(state,{message:"已清洗，经历保留。"}, {},changed.result);
+      }
       if (op === "accept") {
         if (state.stage === "settled") return finish(state);
         const next = acceptHandover(state, useRound, me, `${sagaId}|${me}`);
@@ -192,50 +211,40 @@ export async function POST(req: Request) {
       if (op === "move_in") {
         const name = String(body.name || "").trim();
         const roomId = String(body.roomId || "").trim();
-        if (!name || !sheets[name]) return fail("没有这个人");
-        if (!sheets[name]?.relationState?.imprisoned || sheets[name]?.relationState?.dead) {
-          return fail("只能带暗牢在押的人进庭院");
+        if (!name || !Object.hasOwn(sheets, name) || !sheets[name]) return fail("没有这个人");
+        const job = ext.townVisit?.street?.job;
+        if (job?.added && job.lead === name) return fail("请先办完或结束这趟临时同行");
+        if (!eligibleResident(me,name,sheets,ext)) {
+          return fail("只能安排本人、队友、随行者、伴侣或在押者入住");
         }
         const prev = normalizeCourtyardState(ext.courtyard, sheets);
         const res = moveResidentIn(prev, name, roomId, useRound);
         if (res.error || !res.ok) return fail(res.error || "没能住进来");
-        let moved = false;
-        await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
+        const moved = await stateWriter.updateSheets<boolean>(sagaId, ({ sheets: latest }) => {
           const ls = latest as Record<string, Rec>;
           const cur = ls[name];
-          if (!cur) return { result: false };
-          const rs = seedRelationState({ existing: cur.relationState });
-          moved = true;
+          if (!cur || cur.alive === false || !eligibleResident(me,name,ls,ext)) return { result: false };
           return {
-            sheets: {
-              ...ls,
-              [name]: {
-                ...cur,
-                relationState: { ...rs, courtyardRoom: roomId, courtyardAtRound: useRound },
-                updatedAt: new Date().toISOString(),
-              },
-            },
+            sheets: { ...ls, [name]: residentSheet(cur, roomId, useRound) },
             result: true,
           };
-        }).catch(() => {});
-        if (!moved) return fail("此人不在角色卡里");
-        return finish(res.state, { message: res.text || `${name}住进了房间。` });
+        });
+        if (!moved.result) return fail("此人已不符合入住条件");
+        return finish(res.state, { message: res.text || `${name}住进了房间。` }, {}, moved.sheets);
       }
 
       if (op === "move_out") {
         const name = String(body.name || "").trim();
         const res = moveResidentOut(normalizeCourtyardState(ext.courtyard, sheets), name, useRound);
         if (res.error || !res.ok) return fail(res.error || "没能搬出");
-        await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
+        const moved = await stateWriter.updateSheets<boolean>(sagaId, ({ sheets: latest }) => {
           const ls = latest as Record<string, Rec>;
           const cur = ls[name];
-          if (!cur || !cur.relationState) return { result: false };
-          const rs = { ...cur.relationState };
-          delete rs.courtyardRoom;
-          delete rs.courtyardAtRound;
-          return { sheets: { ...ls, [name]: { ...cur, relationState: rs, updatedAt: new Date().toISOString() } }, result: true };
-        }).catch(() => {});
-        return finish(res.state, { message: res.text || `${name}搬出了房间。` });
+          // 已无人物卡时仍须允许清理旧档空床，写库异常则不提交庭院变更。
+          if (!Object.hasOwn(ls, name) || !cur) return { result: true };
+          return { sheets: { ...ls, [name]: residentSheet(cur, "", useRound) }, result: true };
+        });
+        return finish(res.state, { message: res.text || `${name}搬出了房间。` }, {}, moved.sheets);
       }
 
       if (op === "rest") {

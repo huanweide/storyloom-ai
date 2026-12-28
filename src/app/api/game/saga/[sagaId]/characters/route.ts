@@ -29,6 +29,7 @@ import { deriveArousalSnapshot, normalizeWorldStats } from "@/core/game/world-st
 import { CAPSULE_CAP_PER_SAGA, readCapsuleDoc } from "@/core/game/capsule-memory";
 import { hydrateNpcProfile } from "@/core/game/npc-profile-seed";
 import { stateWriter } from "@/core/game/state-write";
+import { visiblePromises } from "@/core/game/visible-career";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -136,7 +137,10 @@ export interface CharacterSheet {
 
 export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
-  const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId } });
+  const saga = await prisma.gameSaga.findUnique({
+    where: { id: sagaId },
+    select: { sourceSnapshot: true, characterSheets: true, projectId: true, playAsName: true, worldSettings: true },
+  });
   if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
   let snapshot: any = {};
@@ -196,18 +200,23 @@ export async function GET(_req: Request, { params }: Params) {
   // 只影响列目录，不删库：老黄 卡还在，只是不再重复占一行。
   let reputeBook = normalizeReputeBook(null);
   // v3.105.0：交合账本（按 NPC 累计次数 + 最近一次），供角色卡「风月」只读展示
+  let streetXp:Record<string,number>={}
   let intimacyLedger: ReturnType<typeof buildIntimacyLedger> = {};
+  const viewer = saga.playAsName || "";
+  let knownAgreements = visiblePromises(viewer);
   try {
     const reqSessionId = new URL(_req.url).searchParams.get("sessionId")?.trim() || "";
     const targetSession = reqSessionId
-      ? await prisma.gameSession.findUnique({ where: { id: reqSessionId }, select: { extensions: true } })
+      ? await prisma.gameSession.findFirst({ where: { id: reqSessionId, sagaId }, select: { extensions: true } })
       : await prisma.gameSession.findFirst({
           where: { sagaId },
           orderBy: [{ currentRound: "desc" }, { updatedAt: "desc" }],
           select: { extensions: true },
         });
     if (targetSession?.extensions) {
-      const ext = parseExtensions(targetSession.extensions) as unknown as Record<string, unknown>;
+      const ext = parseExtensions(targetSession.extensions);
+      streetXp = ext.townVisit?.street.xp || {};
+      knownAgreements = visiblePromises(viewer, ext.pacts, ext.promises);
       reputeBook = normalizeReputeBook(ext.repute);
       intimacyLedger = buildIntimacyLedger(ext.intimacy);
     }
@@ -215,7 +224,9 @@ export async function GET(_req: Request, { params }: Params) {
   const capsuleDoc = (() => {
     try { return readCapsuleDoc(sagaId); } catch { return { version: 2 as const, capsules: [], _archive: {} }; }
   })();
-  const capsules = capsuleDoc.capsules.slice(-CAPSULE_CAP_PER_SAGA).reverse();
+  const capsules = capsuleDoc.capsules.slice(-CAPSULE_CAP_PER_SAGA).reverse().filter((c) =>
+    c.visibility === "public" || (viewer && (c.actor === viewer || c.knownBy?.includes(viewer))),
+  );
 
   const hydratedPatch: Record<string, any> = {};
   for (const s of dedupeRoster(sortRoster(Object.values(sheets).map((s) => s)))) {
@@ -239,6 +250,9 @@ export async function GET(_req: Request, { params }: Params) {
     const townArchive = capsuleDoc._archive?.[s.name] || [];
     ordered[s.name] = {
       ...hy.sheet,
+      isPlayer: !!viewer && viewer === s.name,
+      knownAgreements: knownAgreements.get(s.name) ?? [],
+      streetXp:streetXp[s.name]||0,
       worldStats: ws,
       intimacyLedger: intimacyLedger[s.name] || null,
       arousal,

@@ -13,7 +13,7 @@ import type { TravelEstimate } from "./travel";
 export interface JourneyState {
   from: string;
   to: string;
-  /** 总共需要几段主回合才能抵达（近路 1、出城 2、远行 3） */
+  /** 主回合按路程推进，遇阻或改道可额外花费时间。 */
   totalLegs: number;
   /** 还剩几段（> 0 时绝不把 places.current 改成终点） */
   remainingLegs: number;
@@ -24,6 +24,11 @@ export interface JourneyState {
   startedRound: number;
   updatedRound: number;
   phrase: string;
+  /** 启程后固定途经点。途中所见变化不应倒推更改之前的路。 */
+  stops?: string[];
+  waypoint?: string;
+  interruption?: string;
+  entry?: string;
 }
 
 export function normalizeJourney(raw: unknown): JourneyState | null {
@@ -47,18 +52,24 @@ export function normalizeJourney(raw: unknown): JourneyState | null {
     startedRound: Math.max(0, Math.trunc(Number(o.startedRound) || 0)),
     updatedRound: Math.max(0, Math.trunc(Number(o.updatedRound) || 0)),
     phrase: String(o.phrase || "").trim().slice(0, 120),
+    ...(Array.isArray(o.stops) ? { stops: o.stops.slice(0, 5).map(v => String(v || "").trim().slice(0, 24)) } : {}),
+    ...(o.waypoint ? { waypoint: String(o.waypoint).trim().slice(0, 24) } : {}),
+    ...(o.interruption ? { interruption: String(o.interruption).trim().slice(0, 120) } : {}),
+    ...(o.entry ? { entry: String(o.entry).trim().slice(0, 24) } : {}),
   };
 }
 
-/** 按距离估算出需要几段回合：近路 1（当轮到）、出城 2、远行/界域 3 */
+/** 近路 1、出城 2、远行 3 至 6。入口与终点至少隔一轮。 */
 export function requiredJourneyLegs(estimate: TravelEstimate): number {
   if (estimate.steps <= 0) return 0;
-  if (estimate.far || estimate.steps >= 4) return 3;
+  if (estimate.far || estimate.steps >= 4) return Math.min(6, Math.max(3, estimate.steps - 1));
   if (estimate.steps >= 3) return 2;
   return 1;
 }
 
 export interface JourneyStepResult {
+  /** 本段实际停靠的非终点地点。只有新移动时返回，避免原地等待反复增加访问数。 */
+  waypoint?: string;
   /** true = 本轮已真正抵达终点，可以改写 places.current = to */
   arrived: boolean;
   /** 若仍在途中，返回新的 JourneyState 存入 session.extensions.journey；抵达则为 null */
@@ -69,17 +80,100 @@ export interface JourneyStepResult {
   statusLine: string;
 }
 
-/**
- * 推进一次前往：
- *  - 若已有同目标的 journey，就往前迈一段；
- *  - 否则按 estimate 决定是立刻抵达（1 段）还是进入多段赶路（2–3 段）。
- */
-export function advanceJourney(input: {
+interface JourneyInput {
   estimate: TravelEstimate;
   existing: JourneyState | null;
   round: number;
   leftPeople?: string[];
-}): JourneyStepResult {
+  seed?: string;
+  action?: string;
+}
+
+/** 决定途中是否遇事。只在走上新路段时评估，重试、翻地图和读档不重抽。 */
+function roadEvent(seed: string | undefined, leg: JourneyState): string {
+  if (!seed) return "";
+  let pick = 0;
+  for (const c of [seed, leg.from, leg.to, leg.startedRound, leg.legIndex].join("/")) {
+    pick = (Math.imul(pick, 31) + c.charCodeAt(0)) >>> 0;
+  }
+  const events = [
+    "前路被落石堵住，先找路绕开或清理碎石。",
+    "路边有人急切求助，先停下问询或绕开。",
+    "浓雾遮去路标，先问路、探路或等雾散。",
+    "一队行人争执挡住去路，先交涉或另寻通道。",
+  ];
+  return pick % 13 < events.length ? events[pick % 13] : "";
+}
+
+function pending(j: JourneyState): JourneyStepResult {
+  return {
+    arrived: false, nextJourney: j,
+    directive: `【途中停步】仍在${j.waypoint || "路上"}。未解变故：${j.interruption} 不得写成抵达「${j.to}」。给出本地可采取的行动，等本人决定。`,
+    statusLine: `行程暂停 · ${j.interruption}`,
+  };
+}
+
+function tookAction(raw = "") {
+  // 位置和目的地不是解决方式。只指定目的地、重复点击继续均留在原处。
+  const text = raw.replace(/^前往[^（(]+/, "").replace(/继续赶路|接着赶路|继续前行|往前走|上路|赶路/g, "").trim();
+  const affirmed = text.replace(/(?:不|没|别|无须|无需|拒绝)(?:用|想|必|要|曾|肯|打算)?[^，。；、（(）)]+/g, "");
+  return /绕|另寻|清理|相助|查看|施法|探路|等候|等雾|问|亮|通报|说明|交涉|出示|拜见|拜访|递|引见|求见|避开|查验|凭信|开路|通行|破阵|潜入|穿过|飞越|解围/.test(affirmed);
+}
+
+export function advanceJourney(input: JourneyInput): JourneyStepResult {
+  const { existing, estimate: e, action, round } = input;
+  const same = existing && e.to === existing.to && existing.remainingLegs > 0;
+  if (same && existing.interruption && !tookAction(action)) return pending(existing);
+  // 尚未遇到有正式地名的中转点，位置账仍记最后出发地。原路折返仍须走完已行的路。
+  if (existing && !existing.waypoint && e.to === existing.from && e.to === e.from) {
+    const total = same ? existing.totalLegs : Math.max(1, existing.legIndex);
+    const remaining = (same ? existing.remainingLegs : total) - 1;
+    return {
+      arrived: remaining === 0, statusLine: remaining ? `原路折返 · 还剩 ${remaining} 程` : `已返回${e.to}`,
+      directive: remaining
+        ? `沿原路返回「${e.to}」，还剩 ${remaining} 程，仍在途中，不能写作已经回到原地。`
+        : `本轮沿原路走完最后一程，回到「${e.to}」。`,
+      nextJourney: remaining ? {
+        from: e.from, to: e.to, totalLegs: total, remainingLegs: remaining, legIndex: total - remaining,
+        startedRound: same ? existing.startedRound : round, updatedRound: round, phrase: "原路折返", leftPeople: [],
+      } : null,
+    };
+  }
+  if (!same && e.entry && e.entry === e.from && !tookAction(action)) {
+    return pending({ from:e.from, to:e.to, startedRound:round, updatedRound:round, totalLegs:1,
+      remainingLegs:1, legIndex:0, leftPeople:[], phrase:e.phrase, waypoint:e.entry, entry:e.entry,
+      interruption: `在${e.entry}先问明去向，请人通报或出示凭信。` });
+  }
+  const result = advanceLeg(input);
+  const j = result.nextJourney;
+  if (same && existing.interruption) {
+    result.directive = `先写玩家如何处理眼前的事（${existing.interruption}），交代为此付出的代价，再承接行程。` + result.directive;
+  }
+  if (!j) return result;
+  delete j.interruption;
+  if (!same) {
+    j.stops = (e.via || []).slice(-(j.totalLegs - 1));
+    if (e.entry) j.entry = e.entry;
+  }
+  const stops = j.stops || [];
+  const index = j.legIndex - (j.totalLegs - stops.length);
+  const waypoint = stops[index];
+  if (waypoint && waypoint !== e.from && waypoint !== j.to) {
+    result.waypoint = j.waypoint = waypoint;
+    result.directive += `本段实际停在「${waypoint}」，尚未抵达目的地。`;
+  }
+  const incident = waypoint && j.entry === waypoint
+    ? `在${waypoint}先问明去向，请人通报或出示凭信。`
+    : roadEvent(input.seed, j);
+  if (incident) {
+    j.interruption = incident;
+    result.directive += `【途中事件】${incident} 写到这里即停，等玩家表态，不可替玩家处置。`;
+    result.statusLine += " · " + incident;
+  }
+  return result;
+}
+
+function advanceLeg(input: JourneyInput): JourneyStepResult {
   const { estimate, existing, round } = input;
   const to = String(estimate.to || "").trim();
   const from = String(estimate.from || "").trim();

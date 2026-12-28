@@ -95,7 +95,8 @@ export interface DimensionResult {
 }
 
 /** 章节信息 */
-export interface ChapterInfo {
+import type {Note} from "./ledger";
+export interface ChapterInfo extends Note {
   index: number;
   title: string;
   startPos: number;

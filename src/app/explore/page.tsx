@@ -5,8 +5,11 @@ import Link from "next/link";
 import { BuildConfigPanel } from "@/components/explore/BuildConfigPanel";
 import { AdoptedContentPanel } from "@/components/explore/AdoptedContentPanel";
 import { SelfBuildModal, type SelfBuildMode } from "@/components/explore/SelfBuildModal";
+import { NovelSetupModal, type NovelSetupConfirmPayload, type NovelSetupReason } from "@/components/explore/NovelSetupModal";
 import { itemsFromAnyBundle } from "@/core/transfer/world-setup-transfer";
 import { ChatPanel } from "@/components/explore/ChatPanel";
+import { novelCards } from "@/core/explore/novel-cards";
+import { ExploreActions } from "@/components/explore/ExploreActions";
 import { StepProgress } from "@/components/explore/StepProgress";
 import { Icon } from "@/components/ui/icons";
 import type {
@@ -69,8 +72,33 @@ export default function ExplorePage() {
   const rightDrawerRef = useRef<HTMLElement>(null);
   const leftDrawerTitleId = useId();
   const rightDrawerTitleId = useId();
-  useFocusTrap(leftDrawerRef, leftDrawerOpen, () => setLeftDrawerOpen(false));
-  useFocusTrap(rightDrawerRef, rightDrawerOpen, () => setRightDrawerOpen(false));
+  // 响应式判断：桌面端（>=1024px）右侧是静态栏，绝不可置 rightDrawerOpen=true 锁死页面为 inert！
+  const [isNarrow, setIsNarrow] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const sync = () => {
+      setIsNarrow(mq.matches);
+      if (!mq.matches) {
+        setLeftDrawerOpen(false);
+        setRightDrawerOpen(false);
+      }
+    };
+    sync();
+    mq.addEventListener?.("change", sync);
+    return () => mq.removeEventListener?.("change", sync);
+  }, []);
+  const drawerLocked = isNarrow && (leftDrawerOpen || rightDrawerOpen);
+  const revealAdoptedPanel = useCallback(() => {
+    setShowAdopted(true);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setRightDrawerOpen(true);
+    } else {
+      setRightDrawerOpen(false);
+    }
+  }, []);
+  useFocusTrap(leftDrawerRef, isNarrow && leftDrawerOpen, () => setLeftDrawerOpen(false));
+  useFocusTrap(rightDrawerRef, isNarrow && rightDrawerOpen, () => setRightDrawerOpen(false));
 
   // ── 系统健康：AI 是否配置（决定探讨模式是否真的能对话） ──
   const health = useHealth();
@@ -85,6 +113,15 @@ export default function ExplorePage() {
   const openSelfBuild = useCallback((mode: SelfBuildMode = "inject") => {
     setSelfBuildMode(mode);
     setSelfBuildOpen(true);
+  }, []);
+  // 进入前 / 创建前的小说设置确认弹窗（无小说名时弹出，含类型选择与背景/世界观）
+  const [hydrated, setHydrated] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupReason, setSetupReason] = useState<NovelSetupReason>("enter");
+  const pendingCreateRef = useRef<null | { kind: "direct" | "ai_refine" | "confirm_pending" }>(null);
+  const openNovelSetup = useCallback((reason: NovelSetupReason) => {
+    setSetupReason(reason);
+    setSetupOpen(true);
   }, []);
   // 顶栏「更多」菜单（导出 / 重开 / 教程收进二级，主路径一眼看清）
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -137,17 +174,32 @@ export default function ExplorePage() {
          */
         if (Array.isArray(state.generatePreview) && state.generatePreview.length > 0) {
           setGeneratePreview(state.generatePreview);
-          setShowAdopted(true);
-          setRightDrawerOpen(true);
+          revealAdoptedPanel();
         }
         // 旧版本存过 mode: "cards"/"outline"（双模式已并成一个讨论），直接忽略
         if (state.currentStep) setCurrentStep(state.currentStep);
       }
     } catch {
       /* localStorage 损坏，忽略 */
+    } finally {
+      setHydrated(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 进入探讨页时若没有小说名字（且本会话未跳过），先弹出轻量设置确认窗
+  useEffect(() => {
+    if (!hydrated || createdProjectId) return;
+    if (config.novelName.trim()) return;
+    try {
+      if (sessionStorage.getItem("explore_setup_dismissed") === "1") return;
+    } catch {
+      /* ignore */
+    }
+    setSetupReason("enter");
+    setSetupOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
 
   // ── 从首页带入的上下文：文体（genre）+ 灵感火花（inspiration，v3.1.61 新增） ──
   useEffect(() => {
@@ -405,6 +457,16 @@ export default function ExplorePage() {
       if (adoptStatus[card.id] === "writing") return;
 
       const item = adoptedFromCard(card);
+      // 新书在确认前仅更新已有的本地草稿，避免首次采纳提前建书。
+      if (!createdProjectId) {
+        setAdopted(prev => {
+          const prior = findExistingAsset(prev, card);
+          return prior ? prev.map(a => a.id === prior.id ? mergeAssetRevision(a, item) : a) : [...prev, item];
+        });
+        setMessages(prev => prev.map(m => ({ ...m, cards: m.cards?.map(c => c.id === card.id ? { ...c, adopted: true } : c) })));
+        setAdoptStatus(prev => ({ ...prev, [card.id]: "adopted" }));
+        return;
+      }
       const existing = findExistingAsset(adoptedRef.current, card);
 
       try {
@@ -454,19 +516,21 @@ export default function ExplorePage() {
 
   // ─── 一键构筑结果确认落库（大纲模式删除后，确认台移到右侧「待确认」区） ──
 
-  const handleConfirmPending = useCallback(async () => {
+  const handleConfirmPending = useCallback(async (overrideConfig?: BuildConfig, extraItems?: AdoptedItem[]) => {
     if (!generatePreview.length || creatingRef.current) return;
     creatingRef.current = true;
     setConfirming(true);
+    const activeConfig = overrideConfig ?? config;
+    const baseAdopted = extraItems?.length ? [...adopted, ...extraItems] : adopted;
 
     try {
-      const all = [...adopted, ...generatePreview];
+      const all = [...baseAdopted, ...generatePreview];
       if (!createdProjectId) {
         // 首次确认：建项目骨架 + 批量写入全部设定（已采纳 + 待确认一次落库）
         const res = await fetch("/api/explore/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ config, adopted: all, mode: "direct" }),
+          body: JSON.stringify({ config: activeConfig, adopted: novelCards(all, activeConfig.protagonistName), mode: "direct" }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "创建失败");
@@ -491,9 +555,9 @@ export default function ExplorePage() {
       }
 
       // 待确认项转正
-      setAdopted((prev) => [...prev, ...generatePreview]);
+      setAdopted((prev) => [...prev, ...(extraItems || []), ...generatePreview]);
       setGeneratePreview([]);
-      toastCreated(config.novelName || "小说项目", "项目");
+      toastCreated(activeConfig.novelName || "小说项目", "项目");
     } catch (err: any) {
       toastError(err?.message || "写入失败");
     } finally {
@@ -504,17 +568,19 @@ export default function ExplorePage() {
 
   // ─── 一键AI构建 ────────────────────────────────────
 
-  const handleGenerateAll = useCallback(async (direction?: string) => {
+  const handleGenerateAll = useCallback(async (direction?: string, overrideConfig?: BuildConfig, extraAdopted?: AdoptedItem[]) => {
     if (generatingAll) return;
     setGeneratingAll(true);
+    const activeConfig = overrideConfig ?? config;
+    const allContext = extraAdopted?.length ? [...adopted, ...extraAdopted] : adopted;
     try {
       const res = await fetch("/api/explore/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "generate_all",
-          config,
-          adopted,
+          config: activeConfig,
+          adopted: allContext,
           buildPrompt: direction?.trim() || undefined,
         }),
       });
@@ -525,38 +591,51 @@ export default function ExplorePage() {
           const patch = data.configPatch as Record<string, unknown>;
           setConfig((prev) => ({ ...prev, ...patch } as BuildConfig));
         }
-        // ② 把生成结果转为「待确认」项——右侧「已导入设定（待确认）」区可视化展示，确认后才真正落库
+        // ② 把生成结果转为「待确认」项——保留 kind / role / name / category / depth，
+        // 核对无误后才由用户亲手点确认落库（绝不自动直接进入！）
         const ts = Date.now();
         const preview: AdoptedItem[] = [];
+        const RESIDENT_CATS = new Set(["worldview", "faction", "magic_system", "economy", "law", "geography"]);
         (data.characters || []).forEach((c: any, i: number) => {
+          const charName = (c.name || `角色${i + 1}`).trim();
+          const roleStr = typeof c.role === "string" ? c.role : "supporting";
           preview.push({
             id: `gen_char_${ts}_${i}`,
-            step: c.role === "protagonist" ? ("protagonist" as ExploreStep) : ("free_talk" as ExploreStep),
-            title: c.name || `角色${i + 1}`,
+            step: roleStr === "protagonist" ? ("protagonist" as ExploreStep) : ("free_talk" as ExploreStep),
+            title: charName,
+            name: charName,
+            role: roleStr,
+            kind: "character",
             content: c.background || JSON.stringify(c.personality || "") || "",
             timestamp: ts,
+            injectMode: "parsed",
           });
         });
         (data.loreEntries || []).forEach((l: any, i: number) => {
+          const cat = typeof l.category === "string" ? l.category : "worldview";
+          const explicitDepth = typeof l.depth === "number" && Number.isInteger(l.depth) && l.depth >= 0 && l.depth <= 4
+            ? (l.depth as 0 | 1 | 2 | 3 | 4)
+            : (RESIDENT_CATS.has(cat) ? 2 : 3);
           preview.push({
             id: `gen_lore_${ts}_${i}`,
-            step: "worldview" as ExploreStep,
+            step: cat === "geography" ? "map" : cat === "faction" ? "factions" : cat === "magic_system" ? "power_system" : cat === "economy" ? "currency" : ("worldview" as ExploreStep),
             title: l.title || `设定${i + 1}`,
+            kind: cat === "item" ? "item" : "world",
+            category: cat,
+            keys: Array.isArray(l.keys) && l.keys.length ? l.keys : [l.title || `设定${i + 1}`],
+            depth: explicitDepth,
             content: l.content || "",
             timestamp: ts,
+            injectMode: "parsed",
           });
         });
         setGeneratePreview(preview);
-        // 一键构筑的结果只在右侧确认台里；不自动展开的话，玩家只看到一句
-        // 「在右侧核对」，却找不到「确认写入项目」——2026-12-05 真机踩到。
-        setShowAdopted(true);
-        setRightDrawerOpen(true);
-        // ② 右侧「AI 构筑结果 · 待确认」区就是确认台：核对 → 点「确认写入项目」
+        revealAdoptedPanel();
         setMessages((prev) => [
           ...prev,
           {
             role: "agent",
-            content: data.reply || `已按${direction?.trim() ? `「${direction.trim().slice(0, 30)}」方向` : "你的配置"}生成 ${preview.length} 项设定，已在右侧「AI 构筑结果 · 待确认」摆好——核对后点「确认写入项目」。`,
+            content: data.reply || `已按${direction?.trim() ? `「${direction.trim().slice(0, 30)}」方向` : "你的配置与已注入设定"}构筑 ${preview.length} 项设定（含主角卡与核心地点），已在右侧「AI 构筑结果 · 待确认」摆好——请核对后亲手点「确认并完成探讨」。`,
           },
         ]);
       } else {
@@ -569,18 +648,19 @@ export default function ExplorePage() {
     } finally {
       setGeneratingAll(false);
     }
-  }, [config, adopted, generatingAll]);
+  }, [config, adopted, generatingAll, revealAdoptedPanel]);
 
   // ─── 自我构筑设定：加入设定（直注或解析卡）并按需同步落库 ──
   const handleAddSelfBuildItems = useCallback(
     async (items: AdoptedItem[], opts?: { syncToProject?: boolean }) => {
       if (!items.length) return;
       setAdopted((prev) => [...prev, ...items]);
-      setShowAdopted(true);
-      setRightDrawerOpen(true);
+      revealAdoptedPanel();
 
       const directCount = items.filter((i) => i.injectMode === "direct").length;
-      if (directCount > 0) {
+      if (items.length === 1 && items[0].kind === "character" && !items[0].injectMode) {
+        toastSubtle("已建人物卡 · 可在卡片上指定主角");
+      } else if (directCount > 0) {
         const layers = [...new Set(items.filter((i) => i.injectMode === "direct").map((i) => `第 ${i.depth ?? 2} 层`))].join("、");
         setMessages((prev) => [
           ...prev,
@@ -634,7 +714,7 @@ export default function ExplorePage() {
         else toastSubtle(`已同步 ${synced} 项到当前项目`);
       }
     },
-    [createdProjectId, config],
+    [createdProjectId, config, revealAdoptedPanel],
   );
 
   // ─── 探讨结果导出 / 导入（同一份开局可复用到新书或新游戏本） ─────────
@@ -726,20 +806,23 @@ export default function ExplorePage() {
   // ─── 创建项目 ──────────────────────────────────────
 
   const handleCreateProject = useCallback(
-    async (createMode: "direct" | "ai_refine") => {
+    async (createMode: "direct" | "ai_refine", overrideConfig?: BuildConfig, extraItems?: AdoptedItem[]) => {
       if (creatingRef.current) return;
       creatingRef.current = true;
       setCreating(true);
+      const activeConfig = overrideConfig ?? config;
+      const allAdopted = extraItems?.length ? [...adopted, ...extraItems] : adopted;
       try {
         const res = await fetch("/api/explore/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ config, adopted, mode: createMode }),
+          body: JSON.stringify({ config: activeConfig, adopted: novelCards(allAdopted, activeConfig.protagonistName), mode: createMode }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
+          if (extraItems?.length) setAdopted((prev) => [...prev, ...extraItems]);
           setCreatedProjectId(data.projectId);
-          toastCreated(config.novelName || "小说项目", "项目");
+          toastCreated(activeConfig.novelName || "小说项目", "项目");
         } else {
           const failure = describeHttpError(res.status, data);
           toastError(failure.description, failure.title);
@@ -754,6 +837,158 @@ export default function ExplorePage() {
     },
     [config, adopted],
   );
+
+  // 严格检查：是否已明确主角名字 + 对应主角卡（杜绝无主角裸进导致游戏模式瞎脑补）
+  const hasProtagonistCard = useCallback((cfg: BuildConfig, items: AdoptedItem[]) => {
+    const pName = cfg.protagonistName.trim();
+    if (!pName) return false;
+    return items.some(
+      (i) =>
+        i.kind === "character" &&
+        (String(i.name || "").trim() === pName || String(i.title || "").trim() === pName),
+    );
+  }, []);
+
+  // 创建前守卫：没小说名 或 没主角名字 或 没主角卡 → 先弹出双路确认窗（自我设定 / 一键构筑进待确认）
+  const requestCreateProject = useCallback(
+    (createMode: "direct" | "ai_refine") => {
+      if (!config.novelName.trim() || !hasProtagonistCard(config, adopted)) {
+        pendingCreateRef.current = { kind: createMode };
+        openNovelSetup("create");
+        return;
+      }
+      void handleCreateProject(createMode);
+    },
+    [config, adopted, hasProtagonistCard, openNovelSetup, handleCreateProject],
+  );
+
+  const requestConfirmPending = useCallback(() => {
+    const all = [...adopted, ...generatePreview];
+    if (!createdProjectId && (!config.novelName.trim() || !hasProtagonistCard(config, all))) {
+      pendingCreateRef.current = { kind: "confirm_pending" };
+      openNovelSetup("create");
+      return;
+    }
+    void handleConfirmPending();
+  }, [createdProjectId, config, adopted, generatePreview, hasProtagonistCard, openNovelSetup, handleConfirmPending]);
+
+  const handleNovelSetupConfirm = useCallback(
+    (payload: NovelSetupConfirmPayload) => {
+      const { config: nextConfig, worldNote, protagonistBio, selectedProtagonistItemId } = payload;
+      const mergedConfig: BuildConfig = worldNote && !nextConfig.direction.trim()
+        ? { ...nextConfig, direction: worldNote.slice(0, 400) }
+        : nextConfig;
+      setConfig(mergedConfig);
+
+      const extraItems: AdoptedItem[] = [];
+      if (worldNote) {
+        extraItems.push({
+          id: `setup_world_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          step: "worldview",
+          title: `${mergedConfig.novelName.trim() || "本书"} · 背景与世界观`,
+          content: worldNote.slice(0, 20000),
+          timestamp: Date.now(),
+          kind: "world",
+          category: "custom",
+          keys: ["世界观", "背景"],
+          depth: 2,
+          injectMode: "direct",
+        });
+      }
+
+      // 若用户明确了主角名且尚无同名角色卡，自动为其建立一张主角卡（支持直接从已有设定卡片转化）
+      const pName = mergedConfig.protagonistName.trim();
+      const allNow = [...adopted, ...generatePreview, ...extraItems];
+      if (pName && !hasProtagonistCard(mergedConfig, allNow)) {
+        const picked = selectedProtagonistItemId
+          ? allNow.find((i) => i.id === selectedProtagonistItemId)
+          : undefined;
+        extraItems.push({
+          id: `setup_protag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          step: "protagonist",
+          title: pName,
+          name: pName,
+          role: "protagonist",
+          kind: "character",
+          content: protagonistBio || picked?.content || `主角「${pName}」，待进一步补充经历与能力。`,
+          timestamp: Date.now(),
+          injectMode: "parsed",
+        });
+      }
+
+      if (extraItems.length && !pendingCreateRef.current) {
+        setAdopted((prev) => [...prev, ...extraItems]);
+        revealAdoptedPanel();
+      }
+      try {
+        sessionStorage.setItem("explore_setup_dismissed", "1");
+      } catch {
+        /* ignore */
+      }
+      setSetupOpen(false);
+
+      const pending = pendingCreateRef.current;
+      pendingCreateRef.current = null;
+      if (pending) {
+        if (pending.kind === "confirm_pending") {
+          void handleConfirmPending(mergedConfig, extraItems);
+        } else {
+          void handleCreateProject(pending.kind, mergedConfig, extraItems);
+        }
+      } else {
+        toastSubtle(
+          mergedConfig.novelName.trim()
+            ? `已保存「${mergedConfig.novelName.trim()}」设定${extraItems.length ? "（含背景/主角卡）" : ""}`
+            : `已更新设定${extraItems.length ? "（含背景/主角卡）" : ""}`,
+        );
+      }
+    },
+    [adopted, generatePreview, hasProtagonistCard, handleConfirmPending, handleCreateProject, revealAdoptedPanel],
+  );
+
+  // 第二个默认路径：一键构筑全部设定 → 放进右侧「待确认」区，绝不直接创建/进入！
+  const handleOneClickBuildFromSetup = useCallback(
+    (nextConfig: BuildConfig, worldNote: string, buildHint: string) => {
+      const mergedConfig: BuildConfig = worldNote && !nextConfig.direction.trim()
+        ? { ...nextConfig, direction: worldNote.slice(0, 400) }
+        : nextConfig;
+      setConfig(mergedConfig);
+      const extra: AdoptedItem[] = worldNote
+        ? [{
+            id: `setup_world_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            step: "worldview",
+            title: `${mergedConfig.novelName.trim() || "本书"} · 背景与世界观`,
+            content: worldNote.slice(0, 20000),
+            timestamp: Date.now(),
+            kind: "world",
+            category: "custom",
+            keys: ["世界观", "背景"],
+            depth: 2,
+            injectMode: "direct",
+          }]
+        : [];
+      if (extra.length) setAdopted((prev) => [...prev, ...extra]);
+      try {
+        sessionStorage.setItem("explore_setup_dismissed", "1");
+      } catch {
+        /* ignore */
+      }
+      pendingCreateRef.current = null;
+      setSetupOpen(false);
+      void handleGenerateAll(buildHint, mergedConfig, extra);
+    },
+    [handleGenerateAll],
+  );
+
+  const handleSkipNovelSetup = useCallback(() => {
+    try {
+      sessionStorage.setItem("explore_setup_dismissed", "1");
+    } catch {
+      /* ignore */
+    }
+    pendingCreateRef.current = null;
+    setSetupOpen(false);
+  }, []);
 
   // ─── 深入探讨已采纳内容 ──────────────────────────────
   const handleDeepDive = useCallback(
@@ -774,7 +1009,7 @@ export default function ExplorePage() {
 
   return (
     <div
-      className="h-screen flex flex-col text-[var(--nv-text-secondary)] animate-in fade-in overflow-hidden"
+      className="novel-explore h-dvh flex flex-col text-[var(--nv-text-secondary)] animate-in fade-in overflow-hidden"
       style={{
         background:
           "radial-gradient(1100px 620px at 50% -14%, var(--nv-creative-soft), transparent 64%), radial-gradient(800px 520px at 100% 100%, var(--nv-primary-soft), transparent 68%), var(--nv-void)",
@@ -795,7 +1030,7 @@ export default function ExplorePage() {
         </div>
       )}
       {/* ── 顶栏 ── */}
-      <header className="sticky top-0 z-10 border-b border-[var(--nv-border-2)] bg-[var(--nv-abyss)]/80 px-5 py-3 backdrop-blur-sm shrink-0" inert={leftDrawerOpen || rightDrawerOpen}>
+      <header className="sticky top-0 z-10 border-b border-[var(--nv-border-2)] bg-[var(--nv-abyss)]/80 px-5 py-3 backdrop-blur-sm shrink-0" inert={drawerLocked}>
         <div className="max-w-full mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
@@ -809,13 +1044,14 @@ export default function ExplorePage() {
               <Icon name="target" size={20} className="text-[var(--nv-creative)]" />
               <h1 className="text-base font-bold text-[var(--nv-text-primary)]">小说探讨</h1>
             </div>
-            <span
-              className="rounded-full border px-2 py-0.5 text-[9.5px] tracking-wider"
-              style={{ borderColor: "rgba(217,164,65,.35)", color: "var(--nv-creative)" }}
-              title="这就是小说模式的讨论——聊出设定、收卡、生成项目，一条路"
+            <button
+              type="button"
+              onClick={() => openNovelSetup("edit")}
+              className="rounded-full border border-[var(--nv-creative)]/35 bg-[var(--nv-creative)]/10 px-2.5 py-0.5 text-[10px] tracking-wide text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/20"
+              title="点击快速设置书名、类型与简单背景世界观（LLM 会直接知道）"
             >
-              小说模式讨论
-            </span>
+              {config.novelName.trim() ? `《${config.novelName.trim()}》· ${config.genre}` : `未命名 · ${config.genre}（点此设定）`}
+            </button>
             <span className="hidden text-[10px] text-[var(--nv-text-tertiary)] sm:inline">
               聊着把书开出来——粘贴长设定/大纲也一样抽取
             </span>
@@ -938,6 +1174,8 @@ export default function ExplorePage() {
                       setCurrentStep("opening");
                       lastSavedRef.current = "";
                       localStorage.removeItem("explore_state");
+                      try { sessionStorage.removeItem("explore_setup_dismissed"); } catch { /* ignore */ }
+                      openNovelSetup("enter");
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-danger hover:bg-danger/10"
                   >
@@ -984,7 +1222,7 @@ export default function ExplorePage() {
       </Modal>
 
       {/* ── 11 步探讨进度条（可选参考，有设定即可随时完成） ── */}
-      <div inert={leftDrawerOpen || rightDrawerOpen}>
+      <div inert={drawerLocked}>
         <StepProgress
           currentStep={currentStep}
           adopted={adopted}
@@ -992,8 +1230,8 @@ export default function ExplorePage() {
           onQuickFinish={
             !createdProjectId && (adopted.length > 0 || generatePreview.length > 0)
               ? () => {
-                  if (generatePreview.length > 0) void handleConfirmPending();
-                  else void handleCreateProject("direct");
+                  if (generatePreview.length > 0) requestConfirmPending();
+                  else requestCreateProject("direct");
                 }
               : undefined
           }
@@ -1022,7 +1260,7 @@ export default function ExplorePage() {
         )}
 
         {/* 中栏 */}
-        <main className="flex-1 flex flex-col min-w-0 min-h-0" inert={leftDrawerOpen || rightDrawerOpen}>
+        <main className="flex-1 flex flex-col min-w-0 min-h-0" inert={drawerLocked}>
           {/* 结果丢失兜底：消息里说「已生成」，但本机没有待确认卡（刷新/清缓存过）时，
               不让玩家在空面板里找按钮——直接给一个重新生成的入口。 */}
           {!createdProjectId
@@ -1041,6 +1279,7 @@ export default function ExplorePage() {
               </button>
             </div>
           )}
+          {createdProjectId && <a className="block rounded-lg bg-[var(--nv-creative)] px-4 py-2 text-center text-sm font-semibold text-white" href={"/workspace/" + createdProjectId}>《{config.novelName}》已创建 · 进入写作台 →</a>}
           <ChatPanel
             messages={messages}
             loading={loading}
@@ -1053,24 +1292,7 @@ export default function ExplorePage() {
             onStepChange={handleStepChange}
             onAdoptCard={handleAdoptCard}
             onReroll={handleReroll}
-            quickActions={
-              <>
-                <button
-                  type="button"
-                  onClick={() => openSelfBuild("inject")}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nv-creative)]/45 bg-[var(--nv-creative)]/12 px-3.5 py-1.5 text-xs font-medium text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/20"
-                >
-                  <Icon name="zap" size={12} /> 自我构筑设定（文件 / 文件夹 / 直注）
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openSelfBuild("parse")}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3.5 py-1.5 text-xs text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-primary)]/40 hover:text-[var(--nv-primary)]"
-                >
-                  <Icon name="upload" size={12} /> 导入并解析设定
-                </button>
-              </>
-            }
+            quickActions={<ExploreActions items={adopted} streaming={streaming} candidateCount={messages[messages.length - 1]?.cards?.length ?? 0} onOpen={openSelfBuild} />}
           />
         </main>
 
@@ -1086,6 +1308,12 @@ export default function ExplorePage() {
         >
           <h2 id={rightDrawerTitleId} className="sr-only">已采纳</h2>
           <AdoptedContentPanel
+            leadName={config.protagonistName}
+            onSetLead={item => {
+              const name = (item.name || item.title).trim();
+              setConfig(prev => ({ ...prev, protagonistName: name }));
+              toastSubtle("已指定主角 · " + name);
+            }}
             adopted={adopted}
             pendingItems={generatePreview}
             onRemove={(id) =>
@@ -1094,9 +1322,12 @@ export default function ExplorePage() {
             onRemovePending={(id) =>
               setGeneratePreview((prev) => prev.filter((a) => a.id !== id))
             }
-            onEditItem={(id, patch) =>
-              setAdopted((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)))
-            }
+            onEditItem={(id, patch) => {
+              const old = adopted.find(a => a.id === id);
+              const rename = old?.kind === "character" && patch.title && (!old.name || old.name === old.title);
+              if (rename && config.protagonistName === old.title) setConfig(prev => ({ ...prev, protagonistName: patch.title!.trim() }));
+              setAdopted(prev => prev.map(a => a.id === id ? { ...a, ...patch, ...(rename ? { name: patch.title!.trim() } : {}) } : a));
+            }}
             onEditPending={(id, patch) =>
               setGeneratePreview((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)))
             }
@@ -1105,19 +1336,37 @@ export default function ExplorePage() {
             creating={creating}
             confirming={confirming}
             createdProjectId={createdProjectId}
-            onCreateProject={handleCreateProject}
-            onConfirmPending={handleConfirmPending}
+            onCreateProject={requestCreateProject}
+            onConfirmPending={requestConfirmPending}
           />
         </aside>
         )}
         {/* 窄屏抽屉遮罩 */}
-        {(leftDrawerOpen || rightDrawerOpen) && (
+        {drawerLocked && (
           <div aria-hidden="true" className="fixed inset-0 z-30 bg-[var(--nv-veil)] lg:hidden" onClick={() => { setLeftDrawerOpen(false); setRightDrawerOpen(false); }} />
         )}
       </div>
 
+      {/* ── 进入前 / 创建前的小说设置与主角卡确认窗（二选一：自我设定 / 一键构筑进待确认） ── */}
+      <NovelSetupModal
+        open={setupOpen}
+        reason={setupReason}
+        config={config}
+        existingItems={[...adopted, ...generatePreview]}
+        generatingAll={generatingAll}
+        aiConfigured={aiConfigured}
+        onSkip={handleSkipNovelSetup}
+        onClose={() => {
+          pendingCreateRef.current = null;
+          setSetupOpen(false);
+        }}
+        onConfirm={handleNovelSetupConfirm}
+        onOneClickBuild={handleOneClickBuildFromSetup}
+      />
+
       {/* ── 自我构筑设定：粘贴 / 选文件 / 从文件夹导入 → 解析或直注上下文 ── */}
       <SelfBuildModal
+        gameCards novelCards
         open={selfBuildOpen}
         initialMode={selfBuildMode}
         currentStep={currentStep}

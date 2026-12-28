@@ -100,6 +100,7 @@ export function buildDungeonChatPrompt(args: {
   actor: string; target: string; text: string; state: TrainingState; round: number;
   /** v3.92：目标性别与是否自调（缺省兼容旧调用） */
   targetGender?: unknown; isSelf?: boolean;
+  recent?: {kind:string;part:string;count:number;grade:string;visible:boolean;age:number}[];
 }): { system: string; user: string } {
   const { actor, target, text, state: s, round } = args;
   const targetGender = resolveTargetGender(args.targetGender);
@@ -118,6 +119,9 @@ export function buildDungeonChatPrompt(args: {
     ? `${roleLine}。只写 1~3 句你自己此刻的回应（可带极少量动作或镜中神态），用第一人称「我」或对镜自称「你」；不要写成第二人，不要把${actor}当成闯进来的外人，不许出现「别过来／不要靠近／你是谁」这类话；不要替${actor}说话，不要讲系统/数值，不要写长段旁白。${customRuleTexts.length ? "你亲口给自己立下的规矩是有意识的：说话时必须照规矩自称/称呼；若因害羞、难为情或抗拒做不到，不要装作没这回事——必须在回应里明确写出自我认知，例如“好害羞，不想自称……”并承认自己破了规矩（系统会照实记违约并改数值）。" : ""}`
     : `${roleLine}${targetGender === "male" ? "（男体，代词一律用「他」）" : ""}。只写 1~3 句${who}的回应（可带极少量动作神态），用第一人称或第三人称都可以，但不要替${actor}说话，不要跳出角色讲系统/数值，不要写长段旁白。`;
   const user = [
+    ...(args.recent?.length ? ["人物卡最近的痕迹，按新到旧排列。按当前感受自然回应，衣物挡住的地方不能凭视觉判断，避免复述数字。",
+      ...args.recent.map(m=>[m.part,m.kind, m.count+"次",m.grade==="heavy"?"重":m.grade==="mid"?"中":"轻",
+        m.visible?"可见":"衣物遮挡",m.age>0?"恢复中":"近期"].join("·"))] : []),
     `第 ${round} 轮。${target}此刻：心境 ${s.mood}、体力 ${s.stamina}、畏惧 ${s.fear}、抵抗 ${s.resistance}、依赖 ${s.dependency}、驯服 ${s.taming}、自尊 ${s.pride}、特质「${s.trait}」。`,
     ruleTexts.length
       ? (isSelf ? `你给自己立下的规矩：${ruleTexts.join("；")}。请让回应贴合你此刻的状态与规矩。` : `${who}身上生效的规矩：${ruleTexts.join("；")}。请让回应贴合${who}此刻的状态与规矩。`)

@@ -69,7 +69,7 @@ export function pickSagaLore(
    * 这里把 geography 无条件并入，封顶 geoFloor 条。
    */
   const geo = pool
-    .filter((c) => c.category === "geography" && c.reviewStatus === "approved" && c.enabled !== false)
+    .filter((c) => c.category === "geography" && c.enabled !== false)
     .filter((c) => !taken.has(c.id || c.title))
     .slice(0, geoFloor);
 

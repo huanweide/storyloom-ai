@@ -48,25 +48,27 @@ export function CountUp({
       : null;
     const reduce = mq?.matches ?? false;
     if (reduce) { setN(to); return; }
+    let frame = 0;
+    const stop = () => cancelAnimationFrame(frame);
     const run = () => {
       if (started.current) return;
       started.current = true;
       const t0 = performance.now();
       const tick = (t: number) => {
-        const k = Math.min(1, (t - t0) / duration);
+        const k = Math.max(0, Math.min(1, (t - t0) / duration));
         setN(to * (1 - Math.pow(1 - k, 3)));
-        if (k < 1) requestAnimationFrame(tick);
+        if (k < 1) frame = requestAnimationFrame(tick);
       };
-      requestAnimationFrame(tick);
+      frame = requestAnimationFrame(tick);
     };
-    if (start) { run(); return; }
-    if (typeof IntersectionObserver !== "function") { run(); return; }
+    if (start) { run(); return stop; }
+    if (typeof IntersectionObserver !== "function") { run(); return stop; }
     const io = new IntersectionObserver(
       (entries) => entries.forEach((e) => e.isIntersecting && run()),
       { threshold: 0.35 }
     );
     io.observe(el);
-    return () => io.disconnect();
+    return () => { io.disconnect(); stop(); };
   }, [to, duration, start]);
 
   return (
@@ -116,10 +118,10 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
     };
   }, []);
 
-  const title = book?.title ?? "诡秘之主 · 同人";
-  const chapters = book?.chapters ?? 43;
-  const characters = book?.characters ?? 6;
-  const lore = book?.lore ?? 99;
+  const title = book?.title ?? "第一部作品";
+  const chapters = book?.chapters ?? 0;
+  const characters = book?.characters ?? 0;
+  const lore = book?.lore ?? 0;
   const updated = book?.updatedLabel ?? "刚刚";
   const href = book?.href ?? "/explore";
 
@@ -129,60 +131,27 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
         ref={cardRef}
         href={href}
         className="yb-term"
-        aria-label={`${title}，${chapters} 章。鼠标移到哪边就往哪边倒，点开继续写`}
+        aria-label={`${title}，${chapters} 章。点击打开作品`}
       >
-        <div className="yb-dial" aria-hidden="true">
-          <span className="yb-knob">
-            <span className="yb-knob-mark" />
-          </span>
-        </div>
-
         <div className="yb-term-bar">
-          <i /><i /><i />
-          <span className="yb-term-path">最近在写 · {updated}</span>
-          <span className="yb-term-tilt">跟随鼠标</span>
+          <span className="yb-term-path">{book ? "最近在写 · "+updated : "从一个念头开始"}</span>
+          <span className="yb-term-tilt">作品手记</span>
         </div>
 
         <div className="yb-term-body">
           <p className="yb-book-title">{title}</p>
           <p className="yb-book-meta">
-            <span><b>{chapters}</b> 章</span>
-            <span className="yb-dot-sep" aria-hidden="true">·</span>
-            <span><b>{characters}</b> 位人物</span>
-            <span className="yb-dot-sep" aria-hidden="true">·</span>
-            <span><b>{lore}</b> 条世界设定</span>
+            <span><b><CountUp to={chapters} start /></b> 章</span>
+            <span><b><CountUp to={characters} start /></b> 位人物</span>
+            <span><b><CountUp to={lore} start /></b> 条世界设定</span>
           </p>
-
-          <div className="yb-chips">
-            <span className="yb-chip" style={{ animationDelay: "160ms" }}>
-              <b><CountUp to={312} duration={1000} start /></b> 本轮字数
-            </span>
-            <span className="yb-chip" style={{ animationDelay: "280ms" }}>
-              <b><CountUp to={6} duration={900} start /></b> 条伏笔
-            </span>
-            <span className="yb-chip" style={{ animationDelay: "400ms" }}>
-              <b><CountUp to={99.2} decimals={1} duration={1300} suffix="%" start /></b> 细节一致
-            </span>
-          </div>
-
-          <div className="yb-bars" aria-hidden="true">
-            <span style={{ width: "72%" }} />
-            <span style={{ width: "46%" }} />
-            <span style={{ width: "88%" }} />
-          </div>
-
           <div className="yb-term-foot">
-            <span>接着上次的断点，从这一章继续</span>
-            <span className="yb-term-continue">继续写 →</span>
+            <span className="yb-term-continue">{book ? "继续写 →" : "开始探讨 →"}</span>
           </div>
         </div>
       </Link>
 
-      <p className="yb-hint" aria-hidden="true">
-        <span>悬浮到哪边就往哪边倒</span>
-        <span className="yb-hint-sep">·</span>
-        <span>点开继续写</span>
-      </p>
+
     </div>
   );
 }

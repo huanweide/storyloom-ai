@@ -2,6 +2,16 @@
 
 import type { GameItem, GameEntity, GameOption } from "./types";
 import { isUniqueItem } from "./item-gate";
+import { applyCityRelicChange } from "./city-relic";
+
+// 旧赠礼只写新主人，优先取主角手里的同名物。抢夺必须指定原主。
+export function transferSource(items: GameItem[], c: {name:string; owner?:string; fromOwner?:string; quantity?:number}) {
+  const to=c.owner||"主角", q=c.quantity??1
+  if(!Number.isSafeInteger(q)||q<1)return
+  const matches=items.filter(i=>i.name===c.name&&i.quantity>0&&(i.owner||"主角")!==to&&(!c.fromOwner||(i.owner||"主角")===c.fromOwner))
+  const source=matches.length===1?matches[0]:matches.find(i=>(i.owner||"主角")==="主角")
+  if(source&&source.quantity>=q)return source
+}
 
 // 后端 GET /api/game/state 返回的权威摘要（字段子集，兼容性宽松）
 export interface BackendGameSummary {
@@ -70,12 +80,13 @@ export function isLocalPlayerItem(
 
 export function applyFrontendItemChanges(
   prevItems: GameItem[],
-  changes: Array<{ operation: string; name: string; quantity?: number; owner?: string; category?: string }>,
+  changes: Array<{ fromOwner?:string; operation: string; name: string; quantity?: number; owner?: string; category?: string }>,
   newRound: number
 ): GameItem[] {
   const DEFAULT_OWNER = "主角";
   let items: GameItem[] = prevItems.map((i) => ({ ...i }));
   for (const change of changes) {
+    if (applyCityRelicChange(items, change, newRound)) continue;
     const owner = change.owner || DEFAULT_OWNER;
     const match = (i: GameItem) =>
       i.name === change.name && (i.owner || DEFAULT_OWNER) === owner;
@@ -140,10 +151,8 @@ export function applyFrontendItemChanges(
       }
     } else if (change.operation === "transfer") {
       // P1 万物可交互（与后端 applyItemChanges transfer 对齐）：归属转移。
-      // change.owner = 新归属者；原持有者按物品名查账扣减（同名多人取持量>0 且非新归属的第一人）。
-      const prevOwnerEntry = items.find(
-        (i) => i.name === change.name && (i.owner || DEFAULT_OWNER) !== owner && i.quantity > 0
-      );
+      const prevOwnerEntry = transferSource(items, change);
+      if (!prevOwnerEntry) continue;
       if (prevOwnerEntry) {
         const idx = items.findIndex((i) => i === prevOwnerEntry);
         const q = items[idx].quantity - (change.quantity || 1);

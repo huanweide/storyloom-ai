@@ -1,0 +1,185 @@
+/* 主对话上方的行旅实景。宽度随正文栏走，左右侧栏开合不挤压操作。 */
+.pact-scene {
+  --pc-jade:#17483f;
+  --pc-gilt:#e6c590;
+  --pc-ivory:#fff7e5;
+  container-type:inline-size;
+  position:relative;
+  isolation:isolate;
+  margin:1rem auto;
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  overflow:hidden;
+  border:1px solid #ac9066;
+  border-radius:5px;
+  background:#faf2df;
+  box-shadow:0 5px 18px #46371712,0 1px 3px #4b352514;
+  text-align:left;
+  font:500 16px/1.55 var(--zm-song,"Songti SC","STSong","SimSun",serif);
+  letter-spacing:.025em;
+}
+.pact-scene, .pact-scene * { box-sizing:border-box }
+.pact-scene button {
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  cursor:pointer;
+  min-height:42px;
+  border:1px solid transparent;
+  border-radius:3px;
+  background:transparent;
+  box-shadow:none;
+  color:inherit;
+  font:inherit;
+  letter-spacing:.03em;
+  line-height:1.25;
+  white-space:nowrap;
+  padding:6px 12px;
+  transition:background-color .16s,color .16s,border-color .16s,box-shadow .16s;
+}
+.pact-scene button:focus-visible { outline:3px solid #b45f2e;outline-offset:-3px }
+.pact-scene .pact-scene__art button:focus-visible { outline-color:var(--pc-gilt) }
+.pact-scene button:active { box-shadow:inset 0 2px 4px #20150938 }
+.pact-scene button svg { flex:none;stroke-width:1.65 }
+.pact-scene__art {
+  position:relative;
+  isolation:isolate;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:20px;
+  min-height:clamp(164px,23cqw,248px);
+  padding:clamp(10px,1.7cqw,19px) clamp(12px,2.3cqw,25px);
+  color:var(--pc-ivory);
+  background-color:#23453f;
+  background-position:50% 47%;
+  background-size:cover;
+}
+.pact-scene__art::before,.pact-scene__art::after {
+  content:"";
+  position:absolute;
+  pointer-events:none;
+  z-index:-1;
+}
+.pact-scene__art::before {
+  inset:0;
+  background:
+    linear-gradient(0deg,#071e1ce8 0%,#0b23209c 27%,#11292408 64%),
+    linear-gradient(105deg,#071f1fc9 0%,#102a264f 34%,#10292305 75%),
+    linear-gradient(180deg,#0a1f1d66,transparent 30%);
+}
+.pact-scene__art::after { inset:5px;border:1px solid #ffedc142 }
+.pact-scene__head {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:12px;
+  min-width:0;
+}
+.pact-scene .pact-scene__toggle {
+  justify-content:flex-start;
+  padding:2px;
+  gap:12px;
+  min-width:0;
+  max-width:100%;
+  flex:1 1 auto;
+  text-shadow:0 1px 6px #0a1712cc;
+}
+.pact-scene__seal {
+  flex:none;
+  padding:3px 7px;
+  color:#fff5dd;
+  font:600 15px/1.3 var(--zm-kai,"KaiTi","STKaiti",serif);
+  text-shadow:none;
+  background:#9c3324;
+  border:1px solid #ffc99e;
+  box-shadow:0 0 0 2px #933421da;
+  letter-spacing:.08em;
+  border-radius:1px;
+}
+.pact-scene__name {
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font:600 clamp(25px,4.65cqw,40px)/1.2 var(--zm-kai,"KaiTi","STKaiti",serif);
+  letter-spacing:.055em;
+}
+.pact-scene__toggle svg { color:#edd8b0;transition:transform .18s }
+.pact-scene[data-open=true] .pact-scene__toggle svg { transform:rotate(180deg) }
+.pact-scene .pact-scene__map { color:#fff5df;font-size:15px;background-color:#0d302bc7;border-color:#ebd5a599 }
+.pact-scene__caption {
+  max-width:min(100%,49rem);
+  overflow-wrap:anywhere;
+  text-shadow:0 1px 5px #000c;
+  text-wrap:pretty;
+}
+.pact-scene__title {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px 13px;
+  font:600 clamp(18px,2.6cqw,23px)/1.4 var(--zm-kai,"KaiTi","STKaiti",serif);
+}
+.pact-scene__title small { color:#f3d9af;font-size:15px;font-weight:500 }
+.pact-scene .pact-scene__caption p { color:#fff5de;margin:5px 0 1px;font:500 clamp(15px,1.9cqw,18px)/1.55 var(--zm-song,"SimSun",serif) }
+.pact-scene__stops { display:flex;align-items:center;gap:6px;padding:0 2px }
+.pact-scene__stops i {
+  width:9px;
+  height:9px;
+  transform:rotate(45deg);
+  border:1px solid var(--pc-gilt);
+  background:#192e26;
+}
+.pact-scene__stops i[data-done=true] { background:var(--pc-gilt) }
+.pact-scene__tools:not([hidden]) {
+  display:flex;
+  align-items:center;
+  gap:clamp(4px,.7cqw,10px);
+  padding:8px clamp(8px,1.6cqw,19px);
+  border-top:1px solid #ad8f60;
+  color:#203d34;
+  background:linear-gradient(102deg,#f7ecd4,#fff9eb 60%,#f7ecd7);
+}
+.pact-scene__tools button { font-size:clamp(16px,2.2cqw,18px);padding-inline:clamp(6px,1.4cqw,17px) }
+.pact-scene__tools svg { width:18px;height:18px }
+.pact-scene .pact-scene__main {
+  margin-left:auto;
+  color:var(--pc-ivory);
+  background:var(--pc-jade);
+  border-color:#16362f;
+  padding-inline:clamp(12px,2cqw,23px);
+  box-shadow:inset 0 0 0 2px var(--pc-jade),inset 0 0 0 3px #ebd7a767;
+}
+.pact-scene__main svg { margin-left:3px;transition:transform .16s }
+.pact-scene[data-open=false] .pact-scene__art { min-height:0;padding:7px 14px }
+.pact-scene[data-open=false] .pact-scene__name { font-size:23px }
+.pact-scene[data-open=false] .pact-scene__art::before { background:linear-gradient(95deg,#0d322ef5,#0c2f28aa 64%,#1529235e) }
+@media(hover:hover) {
+  .pact-scene .pact-scene__toggle:hover { color:#ffe3ac }
+  .pact-scene .pact-scene__map:hover { background-color:#244c42;border-color:#ffe2a6 }
+  .pact-scene__tools button:hover { color:#783a20;background:#ac6e2120;border-color:#b59868 }
+  .pact-scene .pact-scene__main:hover { color:white;background:#285d50;border-color:#0c2923 }
+  .pact-scene__main:hover svg { transform:translateX(3px) }
+}
+@container (max-width:540px) {
+  .pact-scene__art { gap:40px;min-height:179px;background-position:50% 45%;padding:10px 14px 14px }
+  .pact-scene .pact-scene__toggle { gap:9px }
+  .pact-scene .pact-scene__map { padding:6px 8px }
+  .pact-scene__tools:not([hidden]) { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px }
+  .pact-scene__tools:has(> :nth-child(5)) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .pact-scene__tools button { min-width:0;min-height:44px;gap:4px;padding-inline:3px }
+  .pact-scene .pact-scene__main { grid-column:1/-1;width:100% }
+}
+@container (max-width:301px) {
+  .pact-scene__tools button:not(.pact-scene__main) { flex-direction:column;font-size:15px }
+  .pact-scene .pact-scene__map svg { display:none }
+  .pact-scene__seal { font-size:14px;padding:2px 4px }
+  .pact-scene .pact-scene__toggle { gap:6px }
+}
+@media(prefers-reduced-motion:reduce) {
+  .pact-scene button,.pact-scene button svg { transition:none }
+}
+

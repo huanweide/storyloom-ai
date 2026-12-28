@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor as waitForCount } from "@testing-library/react";
 import { HomeHero } from "./home-hero";
 
 /**
@@ -14,12 +14,13 @@ import { HomeHero } from "./home-hero";
  *   3) 组件不接受 theme 参数——配色必须来自主题令牌，而不是分支。
  */
 describe("首页 Hero：一套结构，所有主题共用", () => {
-  it("只有一个 h1，且标题是那三行", () => {
+  it("只有一个 h1，且标题分两句", () => {
     const { container } = render(<HomeHero />);
     const h1 = container.querySelectorAll("h1");
     expect(h1).toHaveLength(1);
-    expect(h1[0].textContent).toContain("先造一个世界");
-    expect(h1[0].textContent).toContain("还是走进去");
+    expect(container.querySelector(".yb-dial, .yb-knob, .yb-bars")).toBeNull();
+    expect(h1[0].textContent).toContain("一念成书");
+    expect(h1[0].textContent).toContain("一步入梦");
   });
 
   it("终端显示最近在写的那本书，点开能继续", () => {
@@ -35,16 +36,17 @@ describe("首页 Hero：一套结构，所有主题共用", () => {
         }}
       />,
     );
+    expect(screen.getByText("继续写 →")).toBeTruthy();
     expect(screen.getByText("青崖纪")).toBeTruthy();
     expect(screen.getByText(/3 分钟前/)).toBeTruthy();
     const link = screen.getByRole("link", { name: /青崖纪/ });
     expect(link.getAttribute("href")).toBe("/workspace/p1");
-    expect(link.getAttribute("aria-label")).toContain("鼠标移到哪边就往哪边倒");
+    expect(link.getAttribute("aria-label")).toContain("点击打开作品");
   });
 
-  it("没有项目时退回示例，也还能点进创作", () => {
+  it("没有项目时显示空书架，也还能点进创作", () => {
     render(<HomeHero />);
-    const link = screen.getByRole("link", { name: /诡秘之主/ });
+    const link = screen.getByRole("link", { name: /第一部作品/ });
     expect(link.getAttribute("href")).toBe("/explore");
   });
 
@@ -54,19 +56,18 @@ describe("首页 Hero：一套结构，所有主题共用", () => {
     expect(screen.getByText("走进一个世界")).toBeTruthy();
   });
 
-  it("体量说法体现的是能力，不是流水账", () => {
-    render(<HomeHero />);
-    expect(screen.getByText(/300 万字/)).toBeTruthy();
-    expect(screen.getByText(/100 万字/)).toBeTruthy();
-    expect(screen.getByText(/数十条世界线/)).toBeTruthy();
-    // 数字是滚动增长的（jsdom 无 IO 时同步跑完 rAF），这里钉的是"有这块体量牌"
-    expect(screen.getByText(/累计验证过的长篇体量/)).toBeTruthy();
-    expect(document.querySelector(".yb-stat-num")).toBeTruthy();
+  it("只展示书架和游戏存档的实际数量", async () => {
+    render(<HomeHero games={7} novels={12} />);
+    expect(screen.queryByText(/300 万字|99.2%/)).toBeNull();
+    await waitForCount(() => {
+      expect(screen.getByText(/游戏存档/).textContent).toContain("7");
+      expect(screen.getByText(/书架作品/).textContent).toContain("12");
+    }, { timeout: 4500 });
   });
 
   it("真实指针事件 → 卡片姿态变量被写（接线层）", async () => {
     render(<HomeHero />);
-    const term = screen.getByRole("link", { name: /诡秘之主/ });
+    const term = screen.getByRole("link", { name: /第一部作品/ });
     term.getBoundingClientRect = () =>
       ({ left: 100, top: 200, width: 640, height: 300, right: 740, bottom: 500, x: 100, y: 200, toJSON: () => ({}) }) as DOMRect;
 

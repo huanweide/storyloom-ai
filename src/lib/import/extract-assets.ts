@@ -1,3 +1,4 @@
+import {excerpt, spread} from "./coverage";
 /**
  * 导入小说 · 前史资产提炼（M3 内核）
  *
@@ -38,7 +39,7 @@ export interface SampleOptions {
   head?: number;
   /** 之后每隔 N 章采一章 */
   stride?: number;
-  /** 单章最多取多少字（超长章掐头去尾，取中段密度最高的部分） */
+  /** 单章最多取多少字（超长章按首、中、尾取样） */
   perChapterWords?: number;
 }
 
@@ -51,9 +52,7 @@ export interface SampledChapter {
 function clip(text: string, maxChars: number): string {
   const t = text.trim();
   if (t.length <= maxChars) return t;
-  // 取中段：开头常有环境铺垫、结尾常是作者抒发，中段信息密度最高
-  const start = Math.floor((t.length - maxChars) * 0.3);
-  return t.slice(start, start + maxChars);
+  return excerpt(t,maxChars);
 }
 
 /** 从章节列表里采样出适合规则扫描的文本集合。 */
@@ -68,13 +67,14 @@ export function sampleChapters(
   const total = chapters.length;
   if (total === 0) return out;
 
+  const last = chapters.findLastIndex(c=>c.content.trim().length>0);
   for (let i = 0; i < total; i++) {
     const c = chapters[i]!;
     const inHead = i < head;
-    const strideHit = head > 0 && (i - head) % stride === 0;
+    const strideHit = (i - head) % stride === 0;
     // 采样不足 head 时全采，避免短书只提炼了前几章
     const tooFew = total <= head * 2;
-    if (!inHead && !strideHit && !tooFew) continue;
+    if (!inHead && !strideHit && !tooFew && i !== last) continue;
     if (!c.content.trim()) continue;
     out.push({
       index: c.index,
@@ -129,6 +129,8 @@ const NON_PERSON_WORDS = new Set([
 ]);
 
 export interface CharacterCandidate {
+  aliases?:string[];
+  bio?:string;
   name: string;
   /** 0-1，投票得分归一 */
   confidence: number;
@@ -308,10 +310,12 @@ function collectHonorific(samples: SampledChapter[]): Map<string, number> {
  * 一屏「证据=称谓」的空壳卡却要一条条删。
  */
 export function shouldKeepCharacter(c: {
+  bio?:string;
   name: string;
   confidence: number;
   evidence: string[];
 }): boolean {
+  if(c.bio?.trim())return true;
   if (!isPlausibleName(c.name)) return false;
   const hard = c.evidence.includes("speech") || c.evidence.includes("honorific");
   // 主角补位是唯一的软证据通道：它已经过了「最高频 + 跨六成章节」两道闸
@@ -571,6 +575,7 @@ function findFirstChapter(samples: SampledChapter[], name: string): number {
 // ─── 世界书词条 ────────────────────────────────────────────
 
 export interface LoreCandidate {
+  keys?:string[];
   name: string;
   /** artifact/pill/technique/location/material */
   type: string;
@@ -1034,10 +1039,11 @@ export function buildTimelineDigest(
 ): string {
   const maxChars = opts.maxChars ?? 4000;
   const lines: string[] = [];
-  for (const s of samples) {
-    const line = `第${s.index}章《${s.title}》：${pickRepresentativeSentence(s.text)}`;
-    lines.push(line);
-    if (lines.join("\n").length > maxChars) break;
+  const chosen = spread(samples,Math.min(40,Math.max(1,Math.floor(maxChars/90))));
+  const limit = Math.floor((maxChars+1)/Math.max(1,chosen.length))-1;
+  for (const s of chosen) {
+    const line = "第"+s.index+"章《"+s.title.slice(0,40)+"》："+pickRepresentativeSentence(s.text);
+    lines.push(line.slice(0,Math.max(0,limit)));
   }
   return lines.join("\n");
 }
@@ -1063,6 +1069,7 @@ export function buildStorylineDigest(
 // ─── 统一入口 ──────────────────────────────────────────────
 
 export interface ExtractedAssets {
+  source?:'chapter-memory';
   characters: CharacterCandidate[];
   lore: LoreCandidate[];
   commitments: CommitmentCandidate[];

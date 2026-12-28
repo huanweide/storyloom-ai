@@ -13,6 +13,7 @@ import { describeHttpError } from "@/lib/stream-error";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { toastError } from "@/components/ui/toast";
 import type { AIChatBarProps, AnalysisDiff, MessageItem, PendingStep } from "./aichat/types";
+import { ThreadHint } from "@/components/ThreadHint";
 import { AIChatHeader } from "./aichat/AIChatHeader";
 import { ChatMessageList } from "./aichat/ChatMessageList";
 import { ChatThinking } from "./aichat/ChatThinking";
@@ -25,6 +26,7 @@ import { ChatInput } from "./aichat/ChatInput";
 // ═══════════════════════════════════════════
 
 export function AIChatBar({ projectId, chapterContent, selectedText, className = "" }: AIChatBarProps) {
+  const [hintDraft, setHintDraft] = useState(false);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -70,6 +72,7 @@ export function AIChatBar({ projectId, chapterContent, selectedText, className =
 
   /** 采纳分析建议——更新角色卡 */
   const handleAdoptSuggestion = async (d: AnalysisDiff) => {
+    if (readonlyMode || localStorage.getItem("nf-agent-mode") === "readonly") { setError("当前为只读模式，未写入角色卡。"); return; }
     if (!d.characterId) return;
     try {
       const res = await fetch(`/api/characters/${d.characterId}`, { method: "GET" });
@@ -145,9 +148,11 @@ export function AIChatBar({ projectId, chapterContent, selectedText, className =
     const text = (overrideText ?? message).trim();
     if (!text || loading) return;
 
+    const queryOnly = readonlyMode || (hintDraft && !overrideText);
+    if (!overrideText) setHintDraft(false);
     const userMsg: MessageItem = { role: "user", text, ts: Date.now() };
     setMessages((prev) => [...prev, userMsg]);
-    setMessage("");
+    if (!overrideText) setMessage("");
     setLoading(true);
     setError("");
     // 初始思考步骤——体现分叉决策
@@ -163,7 +168,7 @@ export function AIChatBar({ projectId, chapterContent, selectedText, className =
       const res = await fetch("/api/generate/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, message: text, context: context || undefined, mode: readonlyMode ? "readonly" : "operate" }),
+        body: JSON.stringify({ projectId, message: text, context: context || undefined, mode: queryOnly ? "readonly" : "operate" }),
         signal: controller.signal,
       });
 
@@ -258,7 +263,7 @@ export function AIChatBar({ projectId, chapterContent, selectedText, className =
             setPendingSteps([]);
           }
           // ── 关系同步动作 ──
-          if (action.type === "relation_sync" && action.payload?.chapterContent) {
+          if (!queryOnly && localStorage.getItem("nf-agent-mode") !== "readonly" && action.type === "relation_sync" && action.payload?.chapterContent) {
             setPendingSteps([{ text: "正在提取角色关系 → 写入世界书…", done: false }]);
             try {
               const syncRes = await fetch("/api/agent/sync-relations", {
@@ -324,12 +329,20 @@ export function AIChatBar({ projectId, chapterContent, selectedText, className =
     handleSend(prompt);
   };
 
+  useEffect(() => { if (!message) setHintDraft(false); }, [message]);
   const hasHistory = messages.length > 0;
 
   return (
-    <div className={`flex flex-col min-h-0 flex-1 ${className}`}>
+    <div className={`weaver-novel flex flex-col min-h-0 flex-1 ${className}`}>
       <AIChatHeader loading={loading} readonlyMode={readonlyMode} />
+      <ThreadHint text={selectedText?.trim()
+        ? "对照角色卡，检查选中片段里人物的言行是否一致。只分析，不修改。"
+        : chapterContent?.trim()
+          ? "从本章找一处值得接续的伏笔，标明依据。只分析，不改正文。"
+          : "看看已有角色和故事线，给我两个开篇切入点，只提建议。"}
+        onPick={hint => { setHintDraft(true); setMessage(prev => prev ? prev + " " + hint : hint); inputRef.current?.focus(); }} />
 
+      {hintDraft && message && <p className="px-3 py-1 text-xs text-[var(--nv-creative)]">本次仅分析 · 不改项目</p>}
       {/* ═══ 快捷芯片条（一键触发常用动作） ═══ */}
       <div className="flex flex-wrap gap-1.5 border-b border-[var(--nv-border-2)] px-3 py-2">
         {PRESETS.map((p) => (

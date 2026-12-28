@@ -20,6 +20,9 @@ import type { TurnReceipt } from "./turn-receipt";
 import type { FamilyLedger } from "./narrative/types";
 import { CAUSALITY_TYPES } from "./causality-ledger";
 import { isGameStyleEmpty, normalizeGameStyle } from "./style-channels";
+import { readBook, type CommissionBook } from "./commission-book";
+import { readPacts, type PactBook } from "./pact-ledger";
+import { readPactNews, type PactNews } from "./pact-news";
 import { normalizeClock, type WorldClock } from "./world-clock";
 import { normalizeAssets, type PlaceAsset } from "./world-places";
 import { normalizePlaces, type PlaceState } from "./place-ledger";
@@ -64,9 +67,11 @@ import { normalizeConsequenceState, type ConsequenceState } from "./consequence-
 import { normalizeJourney, type JourneyState } from "./scene-coherence";
 import { normalizeTradeContracts, normalizeShopBuffs, normalizeNpcBiases, type TradeContract, type ShopBuff, type NpcBiasEntry } from "./world-status";
 import { normalizeShopRegistry, type ManagedShopId, type ShopEntry } from "./shop-registry";
+import { normalizeBlackMarketShop, type BlackMarketShopState } from "./black-market-shop";
 import { normalizePartyMembers, normalizePartyBuffs, type PartyBuff } from "./town-gameplay";
 import { normalizeArenaState, type ArenaState } from "./arena";
 import { normalizeCourtyardState, type CourtyardState } from "./courtyard";
+import { readIntel, type Intel } from "./world-intelligence";
 import { normalizeBrothelState, type BrothelState } from "./brothel";
 import { normalizeTownLifeState, type TownLifeState } from "./town-life";
 import { normalizeCustodyMap, type CustodyState } from "./custody";
@@ -88,7 +93,14 @@ export interface SeclusionRecord {
  * 逐轮回执。**全部可选**，因为老存档里没有这些键——`emptyExtensions()` 仍只返回三件套，
  * 老测试与老存档都不受影响；新键只在确实存在时才被读写。
  */
+import { visitState } from "./town-visit";
+function savedBag(input:unknown):Record<string,number>{
+ return Object.fromEntries(Object.entries(input&&typeof input==="object"?input:{}).filter(([k,v])=>k.length<=100&&Number.isSafeInteger(v)&&Number(v)>0).slice(0,1000));
+}
 export interface GameExtensions {
+  townVisit?: ReturnType<typeof visitState>;
+  townBag?: Record<string,number>;
+  townProps?: string[];
   /** 未了因果种子库（鬼谷八荒式：种下的因，后面结果） */
   causality: CausalitySeed[];
   /** 玩家声明事实（FATE Core 式共享叙事权威） */
@@ -286,6 +298,11 @@ export interface GameExtensions {
   verbs?: VerbState;
   /** 任务区（v3.67.0）：悬赏与短工——谈价中的草稿、手上待动身/进行中的事、已了结的活计 */
   tasks?: TaskState;
+  commissions?: CommissionBook;
+  pacts?: PactBook;
+  pactNews?: PactNews;
+  /** 换榜只计当前局的轮次，开新章不继承。 */
+  taskRefresh?: { round: number; count: number; seed: number };
   /** v3.82.0：不可逆后果层（越界累积 / 信念传播 / 地牢附属记录），跨章保留。 */
   consequences?: ConsequenceState;
   /** v3.88.0：多段赶路状态机（远行未抵达时绝不瞬移改写 places.current） */
@@ -299,6 +316,7 @@ export interface GameExtensions {
   shopBuffs?: ShopBuff[];
   /** P2：统一店铺归属/掌柜账本（此前未进白名单会被 mergeExtensions 静默丢掉） */
   shopRegistry?: Record<ManagedShopId, ShopEntry>;
+  blackMarketShop?: BlackMarketShopState;
   /** P2：带当事人作用域的持久偏见/印象（跨换装保留，可化解） */
   npcBiases?: NpcBiasEntry[];
   /** 提示词工坊（v3.51.0）：玩家改过的固化提示词（只存与默认不同的那几条，跨章携带） */
@@ -312,6 +330,7 @@ export interface GameExtensions {
   /** 庭院：交接/房间/住客/随机支线（v3.104.0） */
   courtyard?: CourtyardState;
   /** 听雨楼（v3.105.0 · M1）：进出、分区与名册/项目/班表/账本；老存档未写过时不生成 */
+  worldIntel?: Intel[];
   brothel?: BrothelState;
   /** 百业志（v3.106.0 · M1）：八间铺面与斗兽场的口碑/人气/赛程/打工/线索；老存档未写过时不生成 */
   townLife?: TownLifeState;
@@ -608,6 +627,11 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (obj.verbs && typeof obj.verbs === "object") {
     out.verbs = normalizeVerbState(obj.verbs);
   }
+  if (obj.commissions) out.commissions = readBook(obj.commissions);
+  if (obj.pacts) out.pacts = readPacts(obj.pacts);
+  if (obj.pactNews) out.pactNews = readPactNews(obj.pactNews);
+  const refresh = normalizeTaskRefresh(obj.taskRefresh);
+  if (refresh) out.taskRefresh = refresh;
   if (obj.tasks && typeof obj.tasks === "object") {
     out.tasks = normalizeTaskState(obj.tasks);
   }
@@ -623,6 +647,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (obj.shopRegistry && typeof obj.shopRegistry === "object" && !Array.isArray(obj.shopRegistry)) {
     out.shopRegistry = normalizeShopRegistry(obj.shopRegistry);
   }
+  if (obj.blackMarketShop) out.blackMarketShop = normalizeBlackMarketShop(obj.blackMarketShop);
   if (Object.prototype.hasOwnProperty.call(obj, "partyMembers")) {
     const pm = normalizePartyMembers((obj as any).partyMembers);
     if (pm.length) out.partyMembers = pm;
@@ -639,10 +664,14 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const cy = normalizeCourtyardState((obj as any).courtyard);
     if (cy.stage === "settled" || (cy.log && cy.log.length > 0)) out.courtyard = cy;
   }
+  if (Array.isArray(obj.worldIntel)) out.worldIntel=readIntel(obj.worldIntel);
   if (Object.prototype.hasOwnProperty.call(obj, "brothel")) {
     const br = normalizeBrothelState((obj as any).brothel);
     if (br) out.brothel = br;
   }
+  if(obj.townVisit) out.townVisit=visitState(obj.townVisit);
+  if(obj.townBag) out.townBag=savedBag(obj.townBag);
+  if(Array.isArray(obj.townProps))out.townProps=obj.townProps.filter((x:unknown)=>typeof x==="string").slice(0,1000);
   if (Object.prototype.hasOwnProperty.call(obj, "townLife")) {
     const tl = normalizeTownLifeState((obj as any).townLife);
     if (tl) out.townLife = tl;
@@ -946,10 +975,14 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
     if (ar) out.arena = ar;
   }
   if (ext.courtyard) out.courtyard = normalizeCourtyardState(ext.courtyard);
+  if (ext.worldIntel) out.worldIntel=readIntel(ext.worldIntel);
   if (ext.brothel) {
     const br = normalizeBrothelState(ext.brothel);
     if (br) out.brothel = br;
   }
+  if(ext.townVisit) out.townVisit=visitState(ext.townVisit);
+  if(ext.townBag) out.townBag=savedBag(ext.townBag);
+  if(ext.townProps) out.townProps=ext.townProps;
   if (ext.townLife) {
     const tl = normalizeTownLifeState(ext.townLife);
     if (tl) out.townLife = tl;
@@ -993,6 +1026,11 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.verbs && typeof ext.verbs === "object") {
     out.verbs = normalizeVerbState(ext.verbs);
   }
+  if (ext.commissions) out.commissions = readBook(ext.commissions);
+  if (ext.pacts) out.pacts = readPacts(ext.pacts);
+  if (ext.pactNews) out.pactNews = readPactNews(ext.pactNews);
+  const refresh = normalizeTaskRefresh(ext.taskRefresh);
+  if (refresh) out.taskRefresh = refresh;
   if (ext.tasks && typeof ext.tasks === "object") {
     out.tasks = normalizeTaskState(ext.tasks);
   }
@@ -1008,6 +1046,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.shopRegistry && typeof ext.shopRegistry === "object" && !Array.isArray(ext.shopRegistry)) {
     out.shopRegistry = normalizeShopRegistry(ext.shopRegistry);
   }
+  if (ext.blackMarketShop) out.blackMarketShop = normalizeBlackMarketShop(ext.blackMarketShop);
   if (Array.isArray(ext.npcBiases)) {
     const nb = normalizeNpcBiases(ext.npcBiases);
     if (nb.length) out.npcBiases = nb;
@@ -1126,18 +1165,28 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     // v3.49.0：钱囊与店铺账跟着人走，换章不清空
     ...(ext.economy ? { economy: normalizeEconomy(ext.economy) } : {}),
     // 听雨楼是城镇里的固定屋宇：名册、账本与分区跟着人换章走（老档没写过就不生成）
+    ...(ext.worldIntel ? {worldIntel:readIntel(ext.worldIntel)} : {}),
     ...(normalizeBrothelState(ext.brothel) ? { brothel: normalizeBrothelState(ext.brothel)! } : {}),
     // 百业志是城镇铺面与斗兽场的活账：打过工、追过的线索与榜上积分跟着人换章走（老档没写过就不生成）
+    ...(ext.courtyard?{courtyard:ext.courtyard}:{}),
+    ...(ext.townVisit?{townVisit:ext.townVisit}:{}),
+    ...(ext.partyMembers?.length?{partyMembers:normalizePartyMembers(ext.partyMembers)}:{}),
+    ...(ext.townBag?{townBag:ext.townBag}:{}),
+    ...(ext.townProps?{townProps:ext.townProps}:{}),
     ...(normalizeTownLifeState(ext.townLife) ? { townLife: normalizeTownLifeState(ext.townLife)! } : {}),
     // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空
     ...(ext.market ? { market: normalizeMarketState(ext.market) } : {}),
     ...(ext.verbs ? { verbs: normalizeVerbState(ext.verbs) } : {}),
+    ...(ext.commissions ? { commissions: readBook(ext.commissions) } : {}),
+    ...(ext.pacts ? { pacts: readPacts(ext.pacts) } : {}),
+    ...(ext.pactNews ? { pactNews: readPactNews(ext.pactNews) } : {}),
     ...(ext.tasks ? { tasks: normalizeTaskState(ext.tasks) } : {}),
     ...(ext.consequences ? { consequences: normalizeConsequenceState(ext.consequences) } : {}),
     // v3.92.0：约定与店长优惠是「人」的账，跨章跟着走（已兑现/失信的也留着，因果账要认）
     ...(ext.tradeContracts?.length ? { tradeContracts: normalizeTradeContracts(ext.tradeContracts) } : {}),
     ...(ext.shopBuffs?.length ? { shopBuffs: normalizeShopBuffs(ext.shopBuffs) } : {}),
     ...(ext.shopRegistry ? { shopRegistry: normalizeShopRegistry(ext.shopRegistry) } : {}),
+    ...(ext.blackMarketShop ? { blackMarketShop: normalizeBlackMarketShop(ext.blackMarketShop) } : {}),
     ...(ext.npcBiases?.length ? { npcBiases: normalizeNpcBiases(ext.npcBiases) } : {}),
     ...(normalizeJourney(ext.journey) ? { journey: normalizeJourney(ext.journey)! } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
@@ -1161,4 +1210,11 @@ export function causalityOnly(raw: unknown): CausalitySeed[] {
   }
   if (Array.isArray(v)) return parseExtensions({ causality: v }).causality;
   return parseExtensions(v).causality;
+}
+
+function normalizeTaskRefresh(value: unknown): GameExtensions["taskRefresh"] {
+  if (!value || typeof value !== "object") return;
+  const { round, count, seed } = value as Record<string, unknown>;
+  const valid = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (valid(round) && valid(count) && valid(seed)) return { round, count, seed };
 }

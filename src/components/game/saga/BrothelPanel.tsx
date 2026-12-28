@@ -1,4 +1,5 @@
 "use client";
+import {RainDesk} from "./RainDesk";
 
 /**
  * BrothelPanel —— 听雨楼（城镇青楼）舞台面板 · M1 骨架
@@ -92,7 +93,7 @@ const ENTRY_LABEL: Record<string, string> = {
   debt: "抵债",
 };
 
-export function BrothelPanel({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:string; sessionId: string; onClose: () => void }) {
   const [view, setView] = useState<BrothelView | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -139,7 +140,7 @@ export function BrothelPanel({ sessionId, onClose }: { sessionId: string; onClos
     booted.current = true;
     void (async () => {
       const j = await call({ op: "enter" }, true);
-      if (j) return;
+      if(j){if(initialRoom&&j.state.room!==initialRoom)await call({op:"move",room:initialRoom});return}
       // 进楼接口不顺时退回只读，不至于让面板空着
       try {
         const r = await fetch(`/api/game/world/brothel?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
@@ -154,13 +155,17 @@ export function BrothelPanel({ sessionId, onClose }: { sessionId: string; onClos
         setErr("推不开听雨楼的门。");
       }
     })();
-  }, [call, sessionId]);
+  }, [call, sessionId,initialRoom]);
 
   const leave = useCallback(async () => {
     if (busy) return;
+    try {
+      const pending=await fetch("/api/game/world/rain?sessionId="+encodeURIComponent(sessionId),{cache:"no-store"});
+      if(pending.ok&&(await pending.json()).seat){setErr("还有一席未散。请从「花名册 · 挂牌」结账或提前散席。");return}
+    } catch { setErr("暂时无法核对席位，请稍后再试。");return }
     await call({ op: "leave" }, true);
     onClose();
-  }, [busy, call, onClose]);
+  }, [busy, call, onClose,sessionId]);
 
   const move = useCallback(
     (room: string) => {
@@ -296,6 +301,7 @@ export function BrothelPanel({ sessionId, onClose }: { sessionId: string; onClos
               <span>正在推门……</span>
             )}
           </div>
+          <RainDesk house sessionId={sessionId} onExit={onClose} onSync={v=>setView(prev=>prev?{...prev,clock:v.clock,periodName:["晨","午","暮","夜"][v.clock.period],wallet:{...prev.wallet,amount:v.balance}}:prev)}/>
           <button type="button" className={styles.leaveBtn} onClick={() => void leave()} disabled={busy} data-action="leave-brothel">
             离楼 ✕
           </button>

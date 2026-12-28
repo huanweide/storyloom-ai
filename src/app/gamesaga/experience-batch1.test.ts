@@ -88,12 +88,14 @@ describe("⑤ 列表页显示「玩到第几章」", () => {
 });
 
 describe("⑥ 书口入口看得懂", () => {
-  it("教程按家室/墨灵/往来分组解释，并保留下划线配色说明", () => {
+  it("教程与九个工具按钮一致，并保留下划线配色说明", () => {
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     expect(page).toContain("右侧书口");
-    expect(page).toContain("<b>家室</b>");
-    expect(page).toContain("<b>墨灵</b>");
-    expect(page).toContain("<b>传音</b> 找人说事");
+    for (const label of ["任务", "坊市", "纪事", "织梦人", "传音", "语气", "互动", "世情", "行装"]) {
+      expect(page).toContain(`<small>${label}</small>`);
+      expect(page).toContain(`<b>${label}</b>`);
+    }
+    expect(page).toContain("打开悬赏榜，先洽谈再接单");
     expect(page).toContain("朱红实线=人");
   });
 });

@@ -373,7 +373,9 @@ export default function WorkspacePage() {
   };
 
   // 保存当前章节：PUT 回写 selectedNode.content（与编辑器落库同源端点）
+  const inlineSaveRef = useRef<(() => Promise<void>) | null>(null);
   const handleSaveNode = async () => {
+    if (inlineSaveRef.current) return inlineSaveRef.current();
     if (!selectedNode) {
       toastInfo("请先选中一个章节再保存");
       return;
@@ -1509,10 +1511,11 @@ export default function WorkspacePage() {
 
   return (
     <ErrorBoundary name="工作台">
-    <div className="h-screen bg-[var(--nv-void)] text-foreground flex flex-col overflow-hidden animate-in fade-in">
+    <div className="novel-desk h-screen bg-[var(--nv-void)] text-foreground flex flex-col overflow-hidden animate-in fade-in">
       <OnboardingModal />
       <div inert={leftDrawerOpen || rightDrawerOpen} className={`${zenMode ? "hidden" : ""}`}>
       <Toolbar
+        chapterId={selectedNode?.id} chapterText={selectedNode?.content}
         projectName={project.name} onBack={() => router.push("/")}
         onGenerateOutline={() => setShowOutlineDialog(true)}
         onImportChapters={() => { setImportWizardMode("auto"); setShowImportWizard(true); }}
@@ -1537,7 +1540,7 @@ export default function WorkspacePage() {
       )}
       </div>
 
-      <div className={`px-4 py-2 border-b border-[var(--nv-border-2)] flex items-center gap-2 ${zenMode ? "hidden" : ""}`} inert={leftDrawerOpen || rightDrawerOpen}>
+      <div className={`desk-quickbar px-4 py-2 border-b border-[var(--nv-border-2)] flex items-center gap-2 ${zenMode ? "hidden" : ""}`} inert={leftDrawerOpen || rightDrawerOpen}>
         {/* ROADMAP P1 #4：多项目快捷切换（原先必须回首页再选） */}
         <ProjectSwitcher currentId={projectId} currentName={project?.name} />
         {/* ROADMAP P2 #6：世界书冲突检测可视化（此前冲突只有 API、无常驻入口） */}
@@ -1607,7 +1610,7 @@ export default function WorkspacePage() {
         {/* 中间列：正文 + 分析面板 */}
         <ErrorBoundary name="编辑器">
         <div className="flex flex-col flex-1 overflow-hidden" inert={leftDrawerOpen || rightDrawerOpen}>
-          <CenterPanel zen={zenMode} onEnterZen={() => setZenMode(true)} selectedNode={selectedNode}
+          <CenterPanel inlineSaveRef={inlineSaveRef} zen={zenMode} onEnterZen={() => setZenMode(true)} selectedNode={selectedNode}
             isGenerating={isGenerating || continueLoading} reviewResult={reviewResult}
             narrativeStage={narrativeStage}
             focusText={conflictFocus?.text ?? null} focusSeq={conflictFocus?.seq ?? 0}

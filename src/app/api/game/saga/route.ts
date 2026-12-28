@@ -166,10 +166,22 @@ export async function POST(req: Request) {
       derivedAt: new Date().toISOString(),
     };
 
+    const buildCfg = (project.buildConfig && typeof project.buildConfig === "object"
+      ? project.buildConfig
+      : {}) as Record<string, unknown>;
+    const cfgProtagonist = typeof buildCfg.protagonistName === "string" ? buildCfg.protagonistName.trim() : "";
+    const matchedProtagonist = cfgProtagonist
+      ? characters.find((c: any) => String(c.name || "").trim() === cfgProtagonist)
+      : characters.find((c: any) => c.role === "protagonist");
+    const derivedPlayAsName = matchedProtagonist?.name || cfgProtagonist || null;
+    const derivedPlayAsId = matchedProtagonist?.id || null;
+
     const saga = await prisma.gameSaga.create({
       data: {
         projectId,
         title: (body.title || "").trim() || `游戏本 · ${project.name}`,
+        ...(derivedPlayAsName ? { playAsName: derivedPlayAsName } : {}),
+        ...(derivedPlayAsId ? { playAsCharacterId: derivedPlayAsId } : {}),
         sourceSnapshot: JSON.stringify(snapshot),
         // 整库继承：世界书条目 + 结构化表格行，建本那一刻全部变成这张世界卡池。
         // 玩家进游戏先看到"这个世界已经有什么"，而不是一张要他填的空表。

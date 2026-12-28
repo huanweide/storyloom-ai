@@ -263,6 +263,9 @@ export async function GET(req: Request) {
   }
 }
 
+import {isShut,visitTime,visitView} from "@/core/game/town-visit";
+import { marketPartyAct } from "@/core/game/town-companion";
+import {normalizeClock} from "@/core/game/world-clock";
 export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as Rec;
@@ -288,6 +291,8 @@ export async function POST(req: Request) {
       const bag = readBag(ext);
       const props = readProps(ext);
       const nowIso = new Date().toISOString();
+      const shopForTime=op.startsWith("erotic_")?"erotic":op.startsWith("black_")||op.startsWith("slave_")?"black":"shop";
+      if(["shop_buy","shop_sell","dyn_buy","dyn_sell","black_buy","slave_buy","slave_sell","erotic_buy","erotic_try","heal_service","buy_shop"].includes(op)&&isShut(shopForTime,normalizeClock(ext.clock).period))return {result:{ok:false,error:"此刻已打烊，请等开门再来。"}};
       const charge = (delta: number, reason: string) => ({ ...econ, wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }]).next });
 
       if (op === "shop_buy" || op === "shop_sell") {
@@ -305,7 +310,7 @@ export async function POST(req: Request) {
           const summary = distillCapsuleLine({ venue: "shop", actor: me, target: "沈老三", action: `购入「${good.name}」(-${pay})${discNote}` });
           saveCapsule({ sagaId, sessionId, venue: "shop", round, actor: me, target: "沈老三", action: `购入${good.name}`, detail: summary, summary, visibility: "witnessed", knownBy: [me, "沈老三"], effects: { coinsDelta: -pay } }, { tiers: tiersForCapsules });
           const nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: "trade", who: [me, "沈老三"], knownBy: [me, "沈老三"], round, weight: "notable" });
-          return { patch: { economy: nextEcon, townBag: bag, shopBuffs: nextBuffs, npcEvents: nextEvents }, result: { ok: true, msg: `购入「${good.name}」(-${pay} ${econ.wallet.currency})${discNote}`, summary } };
+          return { patch: { ...visitTime(ext,1), economy: nextEcon, townBag: bag, shopBuffs: nextBuffs, npcEvents: nextEvents }, result: { ok: true, msg: `购入「${good.name}」(-${pay} ${econ.wallet.currency})${discNote}`, summary } };
         }
         if ((bag[good.name] || 0) <= 0) return { result: { ok: false, error: `你手头没有「${good.name}」可卖` } };
         const nextEcon = charge(good.sellPrice, `商业街售出${good.name}`);
@@ -314,7 +319,7 @@ export async function POST(req: Request) {
         const summary = distillCapsuleLine({ venue: "shop", actor: me, target: "沈老三", action: `售出「${good.name}」(+${good.sellPrice})` });
         saveCapsule({ sagaId, sessionId, venue: "shop", round, actor: me, target: "沈老三", action: `售出${good.name}`, detail: summary, summary, visibility: "witnessed", knownBy: [me, "沈老三"], effects: { coinsDelta: good.sellPrice } }, { tiers: tiersForCapsules });
         const nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: "trade", who: [me, "沈老三"], knownBy: [me, "沈老三"], round, weight: "notable" });
-        return { patch: { economy: nextEcon, townBag: bag, npcEvents: nextEvents }, result: { ok: true, msg: `售出「${good.name}」(+${good.sellPrice} ${econ.wallet.currency})`, summary } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, townBag: bag, npcEvents: nextEvents }, result: { ok: true, msg: `售出「${good.name}」(+${good.sellPrice} ${econ.wallet.currency})`, summary } };
       }
 
       if (op === "erotic_buy" || op === "erotic_try") {
@@ -344,7 +349,7 @@ export async function POST(req: Request) {
         const summary = distillCapsuleLine({ venue: "blackmarket", actor: me, target: "柳姨", action: `购入「${good.name}」(-${pay})${discNote}` });
         saveCapsule({ sagaId, sessionId, venue: "blackmarket", round, actor: me, target: "柳姨", action: `购入${good.name}`, detail: summary, summary, visibility: "secret", knownBy: [me, "柳姨"], effects: { coinsDelta: -pay, itemsAdded: [good.name] } }, { tiers: tiersForCapsules });
         const nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: "trade", who: [me, "柳姨"], knownBy: [me, "柳姨"], round, weight: "notable" });
-        return { patch: { economy: nextEcon, townProps: nextProps, shopBuffs: nextBuffs, npcEvents: nextEvents }, result: { ok: true, msg: `幽阁入手「${good.name}」(-${pay} ${econ.wallet.currency})${discNote}，可随时试戴或回暗牢使用。`, summary } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, townProps: nextProps, shopBuffs: nextBuffs, npcEvents: nextEvents }, result: { ok: true, msg: `幽阁入手「${good.name}」(-${pay} ${econ.wallet.currency})${discNote}，可随时试戴或回暗牢使用。`, summary } };
       }
 
       if (op === "black_buy") {
@@ -364,7 +369,7 @@ export async function POST(req: Request) {
         const summary = distillCapsuleLine({ venue: "blackmarket", actor: me, target: "陆九爷", action: `购入「${good.name}」(-${pay})${discNote}` });
         saveCapsule({ sagaId, sessionId, venue: "blackmarket", round, actor: me, target: "陆九爷", action: `购入${good.name}`, detail: summary, summary, visibility: "secret", knownBy: [me, "陆九爷"], effects: { coinsDelta: -pay, itemsAdded: [good.name] } }, { tiers: tiersForCapsules });
         const nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: "trade", who: [me, "陆九爷"], knownBy: [me, "陆九爷"], round, weight: "notable" });
-        return { patch: { economy: nextEcon, townProps: nextProps, shopBuffs: nextBuffs, consequences: nextCons, npcEvents: nextEvents }, result: { ok: true, msg: `黑市入手「${good.name}」(-${pay} ${econ.wallet.currency})${discNote}，已同步暗牢/妆阁。`, summary } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, townProps: nextProps, shopBuffs: nextBuffs, consequences: nextCons, npcEvents: nextEvents }, result: { ok: true, msg: `黑市入手「${good.name}」(-${pay} ${econ.wallet.currency})${discNote}，已同步暗牢/妆阁。`, summary } };
       }
 
       if (op === "slave_buy") {
@@ -398,7 +403,7 @@ export async function POST(req: Request) {
         });
         saveCapsule({ sagaId, sessionId, venue: "blackmarket", round, actor: me, target: targetName, action: `买下${targetName}`, detail: summary, summary, visibility: "secret", knownBy: [me, "陆九爷", targetName], effects: { coinsDelta: -price } }, { tiers: tiersForCapsules });
         const nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: "betray", who: [me, targetName, "陆九爷"], knownBy: [me, targetName, "陆九爷"], round, weight: "notable" });
-        return { patch: { economy: nextEcon, consequences: nextCons, npcEvents: nextEvents }, result: { ok: true, msg: `已买下「${targetName}」，押入暗牢总览！`, summary } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, consequences: nextCons, npcEvents: nextEvents }, result: { ok: true, msg: `已买下「${targetName}」，押入暗牢总览！`, summary } };
       }
 
       if (op === "slave_sell") {
@@ -435,7 +440,7 @@ export async function POST(req: Request) {
         });
         saveCapsule({ sagaId, sessionId, venue: "blackmarket", round, actor: me, target: targetName, action: `转卖${targetName}`, detail: summary, summary, visibility: "secret", knownBy: [me, "陆九爷", targetName], effects: { coinsDelta: sellPrice } }, { tiers: tiersForCapsules });
         const nextEvents = appendEvent(ext.npcEvents, { line: summary, kind: "betray", who: [me, targetName, "陆九爷"], knownBy: [me, targetName, "陆九爷"], round, weight: "notable" });
-        return { patch: { economy: nextEcon, consequences: nextCons, npcEvents: nextEvents }, result: { ok: true, msg: `已出售「${targetName}」(+${sellPrice} ${econ.wallet.currency})；其真卡与被转卖记忆已保留。`, summary } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, consequences: nextCons, npcEvents: nextEvents }, result: { ok: true, msg: `已出售「${targetName}」(+${sellPrice} ${econ.wallet.currency})；其真卡与被转卖记忆已保留。`, summary } };
       }
 
       if (op === "dyn_buy" || op === "dyn_sell") {
@@ -453,13 +458,13 @@ export async function POST(req: Request) {
           const nextEcon = pay > 0 ? charge(-pay, `购入${good.name}`) : econ;
           const nextBuffs = pr.appliedBuff ? consumeShopBuff(curBuffs, pr.appliedBuff.id) : curBuffs;
           bag[good.name] = (bag[good.name] || 0) + 1;
-          return { patch: { economy: nextEcon, townBag: bag, shopBuffs: nextBuffs }, result: { ok: true, msg: `购入${good.name} -${pay} ${econ.wallet.currency}` } };
+          return { patch: { ...visitTime(ext,1), economy: nextEcon, townBag: bag, shopBuffs: nextBuffs }, result: { ok: true, msg: `购入${good.name} -${pay} ${econ.wallet.currency}` } };
         }
         if ((bag[good.name] || 0) <= 0) return { result: { ok: false, error: "行囊里没有此物" } };
         const nextEcon = charge(dp.sellPrice, `售出${good.name}`);
         bag[good.name] -= 1;
         if (bag[good.name] <= 0) delete bag[good.name];
-        return { patch: { economy: nextEcon, townBag: bag }, result: { ok: true, msg: `售出${good.name} +${dp.sellPrice} ${econ.wallet.currency}` } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, townBag: bag }, result: { ok: true, msg: `售出${good.name} +${dp.sellPrice} ${econ.wallet.currency}` } };
       }
 
       if (op === "use_item") {
@@ -492,22 +497,23 @@ export async function POST(req: Request) {
         const nextEcon = charge(-fee, "药铺治疗");
         const curBuffs = normalizePartyBuffs(ext.partyBuffs);
         const nextBuffs = [...curBuffs, { id: `pb_heal_${Date.now().toString(36)}`, label: "药铺调理 · 气血+30", hpBonus: 30, uses: 1 }].slice(-8);
-        return { patch: { economy: nextEcon, partyBuffs: nextBuffs }, result: { ok: true, msg: `掌柜替你施针敷药，气息平稳 -${fee} ${econ.wallet.currency}` } };
+        return { patch: { ...visitTime(ext,1), economy: nextEcon, partyBuffs: nextBuffs }, result: { ok: true, msg: `掌柜替你施针敷药，气息平稳 -${fee} ${econ.wallet.currency}` } };
       }
 
       if (op === "invite_party" || op === "leave_party") {
         const who = String(body.name || "").trim();
-        if (!who || who === me) return { result: { ok: false, error: "需指定他人" } };
-        const cur = normalizePartyMembers(ext.partyMembers);
-        if (op === "leave_party") {
-          const next = cur.filter((x) => x !== who);
-          return { patch: { partyMembers: next }, result: { ok: true, msg: `${who}已先行离队` } };
+        const sheets = (sagaRow?.characterSheets || {}) as Rec;
+        const draft = { ...ext };
+        let msg: string;
+        try {
+          msg = marketPartyAct(draft, me, sheets, visitView(ext, me, sheets), op, who);
+        } catch (error) {
+          return { result: { ok: false, error: error instanceof Error ? error.message : "无法变更队伍" } };
         }
-        if (cur.includes(who)) return { result: { ok: false, error: `${who}已在队伍中` } };
-        if (cur.length >= 4) return { result: { ok: false, error: "同行队伍已满" } };
-        const next = [...cur, who];
+        const next = draft.partyMembers;
+        if (op === "leave_party") return { patch: { partyMembers: next }, result: { ok: true, msg } };
         const nextEvents = appendEvent(ext.npcEvents, { line: `${who}应邀与${me}同行。`, kind: "help", who: [me, who], knownBy: [me, who], round, weight: "notable" });
-        return { patch: { partyMembers: next, npcEvents: nextEvents }, result: { ok: true, msg: `${who}答应与你同行` } };
+        return { patch: { partyMembers: next, npcEvents: nextEvents }, result: { ok: true, msg } };
       }
 
       if (op === "buy_shop" || op === "rename_shop" || op === "set_theme" || op === "set_manager" || op === "replace_manager") {
@@ -519,7 +525,7 @@ export async function POST(req: Request) {
           if (econ.wallet.amount < curShop.buyPrice) return { result: { ok: false, error: `${econ.wallet.currency}不足` } };
           const nextEcon = charge(-curShop.buyPrice, `收购「${curShop.name}」`);
           const nextReg = { ...reg, [sid]: { ...curShop, ownerName: me } };
-          return { patch: { economy: nextEcon, shopRegistry: nextReg }, result: { ok: true, msg: `已买下「${curShop.name}」` } };
+          return { patch: { ...visitTime(ext,1), economy: nextEcon, shopRegistry: nextReg }, result: { ok: true, msg: `已买下「${curShop.name}」` } };
         }
         if (op === "replace_manager") {
           const sheetsNow = (sagaRow?.characterSheets && typeof sagaRow.characterSheets === "object" ? sagaRow.characterSheets : {}) as Record<string, Rec>;

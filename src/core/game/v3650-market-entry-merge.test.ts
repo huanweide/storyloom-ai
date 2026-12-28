@@ -12,7 +12,7 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     const p = page();
     const market = p.indexOf('aria-label="打开坊市面板"');
     const chronicle = p.indexOf('aria-label="打开纪事面板"');
-    const spirit = p.indexOf('aria-label="打开或关闭墨灵"');
+    const spirit = p.indexOf('aria-label="打开或关闭织梦人"');
     expect(market).toBeGreaterThan(0);
     expect(chronicle).toBeGreaterThan(market);
     expect(spirit).toBeGreaterThan(chronicle);
@@ -20,7 +20,7 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     expect(p).toContain("zm-edge-btn-chronicle");
     expect(p).toContain("import { MarketPanel }");
     expect(p).toContain("<TownSandbox");
-    expect(p).toContain('initialVenue="market"');
+    expect(p).not.toContain('initialVenue="market"');
     expect(p).toContain("<MarketPanel sessionId={sessionId}");
   });
 

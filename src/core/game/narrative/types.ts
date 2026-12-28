@@ -503,7 +503,7 @@ export const NARRATIVE_CAPS = {
   storylines: 30,
   eventsPerLine: 60,
   commitments: 40,
-  worldCards: 400,
+  worldCards: 4096,
   chronicle: 30,
 } as const;
 

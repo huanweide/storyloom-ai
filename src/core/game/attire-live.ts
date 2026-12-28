@@ -5,6 +5,7 @@
  * 1. optimisticAttire —— 手一落下，先在本地把衣装状态改掉（等服务端确认再用权威快照覆盖）。
  * 2. suggestFullbody —— 顺着她此刻的姿态 / 束缚 / 痕迹，给 3 个「顺手」的下一步。
  */
+import { insertionBlock } from "@/core/game/doll-equipment";
 import {
   ATTIRE_SLOT_IDS,
   insertItem,
@@ -62,7 +63,7 @@ export function optimisticAttire(attire: AttireState, cmd: AttireCommand): Attir
     case "insert": {
       const where = asWhere(cmd.where);
       const name = String(cmd.name ?? "").trim();
-      return where && name ? insertItem(attire, name, where) : null;
+      return where && name && !insertionBlock(attire,where) ? insertItem(attire, name, where) : null;
     }
     case "pullout": {
       const where = asWhere(cmd.where) ?? undefined;

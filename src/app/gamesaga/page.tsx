@@ -20,6 +20,7 @@
  * 视觉：data-game-theme="paper"（纸本朱墨）。
  */
 
+import { NovelImportLauncher } from "@/components/import/NovelImportLauncher";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -148,6 +149,8 @@ function SampleProse() {
 function SagaGateInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const [importOpen, setImportOpen] = useState(false);
+  const [pickBook, setPickBook] = useState(false);
   const projectId = searchParams.get("projectId");
   const projectName = searchParams.get("projectName");
 
@@ -234,7 +237,7 @@ function SagaGateInner() {
   return (
     <div
       data-game-theme="paper"
-      className="min-h-screen bg-[var(--zm-paper)] text-[var(--nv-text-primary)]"
+      className="weave-lobby min-h-screen bg-[var(--zm-paper)] text-[var(--nv-text-primary)]"
     >
       <div className="mx-auto max-w-3xl px-5 py-8">
         {/* 顶栏：回家，以及去另一道门（两边互不遮挡，别让人猜怎么切） */}
@@ -253,7 +256,7 @@ function SagaGateInner() {
         {/* 门头：一句话说清规矩（2026-12-05 用户令「太繁琐，一进去找不到重点」：
             原来三块说明 + 示例 + 宗旨 + 九项清单全堆在首屏，主行动被挤到第二屏）。
             现在首屏只有：一句定性 + 三个入口 + 你的世界线。解释与示例都折起。 */}
-        <header className="mb-5">
+        <header className="weave-lobby-title mb-5">
           <div className="flex items-center gap-2.5">
             <Icon name="gamepad" size={20} className="text-[var(--nv-creative)]" />
             <h1 className="text-2xl font-bold tracking-wide">游戏模式</h1>
@@ -267,7 +270,7 @@ function SagaGateInner() {
         </header>
 
         {/* 主行动：继续最近 / 新开一个 / 同人开局——三个入口，一眼看完 */}
-        <section className="mb-6 grid gap-2 sm:grid-cols-3" aria-label="开始游戏">
+        <section className={recentSaga ? "mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4" : "mb-4 grid gap-3 sm:grid-cols-3"} aria-label="开始游戏">
           {recentSaga && (
             <button
               onClick={() => router.push(`/gamesaga/${recentSaga.id}`)}
@@ -287,18 +290,68 @@ function SagaGateInner() {
             className="flex flex-col items-start rounded-xl border border-[var(--nv-creative)]/40 bg-[var(--nv-surface-1)] px-4 py-3 no-underline transition-colors hover:border-[var(--nv-creative)]"
           >
             <span className="text-[10px] tracking-[0.14em] text-[var(--nv-text-muted)]">从头开始</span>
-            <span className="mt-1 block text-[15px] font-semibold text-[var(--nv-text-primary)]">新开一个世界</span>
-            <span className="mt-1 block text-[11px] text-[var(--nv-text-tertiary)]">开始设定世界 · 九项聊出来，不用写</span>
+            <span className="mt-1 block text-[15px] font-semibold text-[var(--nv-text-primary)]">新建游戏</span>
+            <span className="mt-1 block text-[11px] text-[var(--nv-text-tertiary)]">探讨、自己写或导入设定</span>
           </Link>
+          <button type="button" aria-expanded={pickBook || !!projectId} onClick={() => projectId ? setImportOpen(true) : setPickBook(v => !v)}
+            className="flex flex-col items-start rounded-xl border border-[var(--nv-creative)]/40 bg-[var(--nv-surface-1)] px-4 py-3 text-left hover:border-[var(--nv-creative)]">
+            <span className="text-[10px] text-[var(--nv-text-muted)]">从已有故事开始</span>
+            <strong className="mt-1 text-[15px]">导入小说游戏</strong>
+            <span className="mt-1 text-[11px] text-[var(--nv-text-tertiary)]">从书架选择或导入本地小说</span>
+          </button>
           <Link
             href="/fanfic"
             className="flex flex-col items-start rounded-xl border border-[var(--nv-accent)]/40 bg-[var(--nv-accent-soft)] px-4 py-3 no-underline transition-colors hover:border-[var(--nv-accent)]"
           >
             <span className="text-[10px] tracking-[0.14em] text-[var(--nv-accent)]/80">不想从零立</span>
             <span className="mt-1 block text-[15px] font-semibold text-[var(--nv-text-primary)]">同人 · 从原作开局</span>
-            <span className="mt-1 block text-[11px] text-[var(--nv-text-tertiary)]">诡秘之主等预设，直接进去</span>
+            <span className="mt-1 block text-[11px] text-[var(--nv-text-tertiary)]">选一本原作，从任意章节改写</span>
           </Link>
         </section>
+        <NovelImportLauncher open={importOpen} onClose={() => setImportOpen(false)} />
+        {(pickBook || projectId) && (
+          <section className="mb-5 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">以一本书的世界开局</h2>
+              <button onClick={() => setImportOpen(true)} className="rounded-lg border border-[var(--nv-creative)]/50 px-3 py-2 text-xs text-[var(--nv-creative)]">导入本地小说</button>
+            </div>
+            <p className="mt-1 text-xs text-[var(--nv-text-tertiary)]">章节成为前史，角色和世界书随游戏保留。游戏进度独立，原书不变。</p>
+            {projectId ? (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <span className="text-xs text-[var(--nv-text-secondary)]">
+                  正在以{projectName ? `《${projectName}》` : "这本书"}为前传
+                </span>
+                <Button
+                  onClick={() => void deriveFrom(projectId)}
+                  disabled={deriving}
+                  className="rounded-lg bg-[var(--nv-creative)] px-4 py-2 text-sm font-medium text-[#F6EFE1] hover:opacity-90"
+                >
+                  {deriving ? <LoadingDots label="冻结前传" /> : <><Icon name="gamepad" size={13} /> 开一局</>}
+                </Button>
+              </div>
+            ) : projects.length ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <select
+                  value={pickedProject}
+                  onChange={(e) => setPickedProject(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-[var(--nv-border-2)] bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--nv-creative)]/60"
+                >
+                  <option value="">选一本书…</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <Button
+                  onClick={() => void deriveFrom(pickedProject)}
+                  disabled={!pickedProject || deriving}
+                  className="shrink-0 rounded-lg border border-[var(--nv-creative)]/45 px-3.5 py-2 text-xs font-medium text-[var(--nv-creative)] disabled:opacity-40"
+                >
+                  {deriving ? <LoadingDots label="冻结前传" /> : "开一局"}
+                </Button>
+              </div>
+            ) : <p className="mt-3 text-xs">可从本地导入小说。</p>}
+          </section>
+        )}
 
         {/* 三条宗旨：折成一行，不再占一整块（自由 / 变化 / 随意） */}
         <p className="mb-6 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[11.5px] text-[var(--nv-text-tertiary)]">
@@ -439,7 +492,7 @@ function SagaGateInner() {
             <div className="py-6"><LoadingDots label="读取世界线" /></div>
           ) : sagas.length === 0 ? (
             <p className="rounded-lg border border-dashed border-[var(--nv-border-2)] px-4 py-6 text-center text-xs text-[var(--nv-text-muted)]">
-              还没有世界线——上面选「新开一个世界」或「同人」，聊几句就开一条。
+              还没有世界线。选择「新建游戏」或「导入小说游戏」，也可以从同人世界开始。
             </p>
           ) : (
             <>
@@ -501,55 +554,7 @@ function SagaGateInner() {
           )}
         </section>
 
-        {/* 五、以一本书为前传：给已经有书的人，不摆主位（那是「进入已有世界」，不是开局） */}
-        {(projectId || projects.length > 0) && (
-          <section className="mt-8 border-t border-[var(--nv-border-2)] pt-5">
-            <h2 className="text-sm font-semibold">以一本书的世界开局</h2>
-            <p className="mt-1 text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
-              把这本书的世界<span className="text-[var(--nv-text-secondary)]">吸收</span>成这一局的地基：
-              书名、总纲、全部章节、角色卡、世界书（连地点分类与触发词）一起冻成前传快照。
-              小说本体一个字都不会动，玩完可以导出回去。
-            </p>
-            <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--nv-text-muted)]">
-              设定是现成的，所以这条不用再走上面九项——书里已经发生过的事就是这一局的前传。
-            </p>
 
-            {projectId ? (
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <span className="text-xs text-[var(--nv-text-secondary)]">
-                  正在以{projectName ? `《${projectName}》` : "这本书"}为前传
-                </span>
-                <Button
-                  onClick={() => void deriveFrom(projectId)}
-                  disabled={deriving}
-                  className="rounded-lg bg-[var(--nv-creative)] px-4 py-2 text-sm font-medium text-[#F6EFE1] hover:opacity-90"
-                >
-                  {deriving ? <LoadingDots label="冻结前传" /> : <><Icon name="gamepad" size={13} /> 开一局</>}
-                </Button>
-              </div>
-            ) : (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <select
-                  value={pickedProject}
-                  onChange={(e) => setPickedProject(e.target.value)}
-                  className="min-w-0 flex-1 rounded-lg border border-[var(--nv-border-2)] bg-transparent px-3 py-2 text-xs outline-none focus:border-[var(--nv-creative)]/60"
-                >
-                  <option value="">选一本书…</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-                <Button
-                  onClick={() => void deriveFrom(pickedProject)}
-                  disabled={!pickedProject || deriving}
-                  className="shrink-0 rounded-lg border border-[var(--nv-creative)]/45 px-3.5 py-2 text-xs font-medium text-[var(--nv-creative)] disabled:opacity-40"
-                >
-                  {deriving ? <LoadingDots label="冻结前传" /> : "开一局"}
-                </Button>
-              </div>
-            )}
-          </section>
-        )}
 
         <p className="mt-10 text-[10px] leading-relaxed text-[var(--nv-text-muted)]">
           游戏模式自成一体：进度不写回小说，玩完想用再导出。想接着写书，去「写小说模式」——两边共用同一份世界设定，流程各走各的。

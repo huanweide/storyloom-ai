@@ -295,15 +295,17 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(css).toContain(".bp-cell:hover .bp-ops");
   });
 
-  it("㉙ 本事页：能力按门类成条目（武/术/体/艺/杂），不是一排 chips", () => {
-    const person = read("src/components/game/saga/PersonPanel.tsx");
-    expect(person).toContain("const SKILL_KINDS");
-    expect(person).toContain('className="zp-skills"');
-    expect(person).toContain("zp-skill-tag");
-    expect(person).toContain("不判断强弱");
-    const css = read("src/app/globals.css");
-    expect(css).toContain(".zp-skills {");
-    expect(css).toContain(".zp-skill-tag.martial");
+  it("㉙ 本事页由同一动态面板显示，不能退回手填数值或固定门类", () => {
+    const card=read("src/components/game/saga/PracticePanel.tsx")
+    for(const file of ["PersonPanel","CharacterSheetView"]){
+      const view=read("src/components/game/saga/"+file+".tsx")
+      expect(view).toContain("<PracticePanel")
+      expect(view).not.toMatch(/const SKILL_KINDS|function gradeOf/)
+    }
+    for(const key of ["p.traits","p.arts","p.ultimate","p.growth","p.unknowns","p.history","推演成长"])expect(card).toContain(key)
+    expect(card).not.toMatch(/<input|<select|<textarea|\.xp\b|\.points\b|\.bonus\b/)
+    const form=read("src/components/game/saga/CharacterSheetPanel.tsx")
+    expect(form).not.toMatch(/value=\{form\.(?:realm|status\?\.(?:hp|spirit))|value=\{\(form\.abilities/)
   });
 
   it("㉚ 物品详情：点格子开来历/状态/操作，永远读当前背包那一件", () => {
@@ -312,8 +314,11 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(page).toContain("setItemDetail(i)");
     expect(page).toContain('className="bp-detail-mask"');
     expect(page).toContain('className="bp-detail-rows"');
-    // 用/丢按钮不能冒泡触发详情
-    expect(page).toContain("e.stopPropagation(); useItem(i, action)");
+    // 快捷操作不能冒泡触发默认详情。展示应直接展开对象选择，不能自动提交。
+    expect(page).toContain("e.stopPropagation(); usePackItem(i)");
+    expect(page).toContain("e.stopPropagation(); inspectPack(i, true)");
+    expect(page).toContain("startOpen={openShow}");
+    expect(page).toContain('worldOp: { kind: "discard", item: detailItem.name');
     const css = read("src/app/globals.css");
     expect(css).toContain(".bp-detail {");
     expect(css).toContain(".bp-detail-rows dt");

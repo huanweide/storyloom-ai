@@ -60,16 +60,7 @@ interface MarketData {
   stockThemes: Array<{ id: string; label: string }>;
 }
 
-const TAB_BG: Record<MarketTab, string> = {
-  shop: "/game/ward/shop-apothecary.jpg",
-  tea: "/game/ward/town-street.jpg",
-  sword: "/game/ward/arena-night.jpg",
-  merchant: "/game/ward/shop-apothecary.jpg",
-  cloth: "/game/ward/shop-apothecary.jpg",
-  erotic: "/game/ward/blackmarket-alley.jpg",
-  black: "/game/ward/blackmarket-alley.jpg",
-  slave: "/game/ward/blackmarket-alley.jpg",
-};
+import { wardImage, type WardLight } from "./ward-art";
 const TAB_VENUE: Record<MarketTab, string> = {
   shop: "shop", tea: "shop", sword: "shop", merchant: "shop", cloth: "shop",
   erotic: "erotic", black: "blackmarket", slave: "blackmarket",
@@ -94,9 +85,10 @@ function SquareAvatar({ url, name }: { url: string; name: string }) {
   );
 }
 
-export function TownMarketDrawer({
+export function TownMarketDrawer({townPlace,
   sessionId,
   sagaId,
+  light,
   initialTab = "shop",
   onClose,
   onChanged,
@@ -104,6 +96,7 @@ export function TownMarketDrawer({
 }: {
   sessionId: string;
   sagaId?: string;
+  light: WardLight;townPlace?:string;
   initialTab?: MarketTab;
   onClose: () => void;
   onChanged?: () => void;
@@ -207,7 +200,7 @@ export function TownMarketDrawer({
   });
 
   return (
-    <div className="tm-drawer" style={{ position: "fixed", inset: 0, zIndex: 1860, backgroundColor: "#120e0b", display: "grid", gridTemplateRows: "46px 1fr", gridTemplateColumns: "1fr 276px", gridTemplateAreas: '"top right" "stage right"', color: "#f3e7d3", fontFamily: 'Georgia, "Songti SC", "Microsoft YaHei", serif' }}>
+    <div className="tm-drawer" data-light={light} style={{ position: "fixed", inset: 0, zIndex: 1860, backgroundColor: "#120e0b", display: "grid", gridTemplateRows: "46px 1fr", gridTemplateColumns: "1fr 276px", gridTemplateAreas: '"top right" "stage right"', color: "#f3e7d3", fontFamily: 'Georgia, "Songti SC", "Microsoft YaHei", serif' }}>
       <header className="tm-top" style={{ gridArea: "top", display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 18px", backgroundColor: "#e2cda8", backgroundImage: "linear-gradient(180deg,#efe0c2,#d4bd97)", color: "#2b1e14", borderBottom: "2px solid #2b211a", fontWeight: 700, fontSize: 14.5 }}>
         <span>{titleLabel}　{data ? `钱囊 ${data.wallet.amount} ${cur}　关注 ${data.attitude.enforcementAttention}` : ""}</span>
         <button type="button" onClick={onClose} style={{ padding: "5px 14px", backgroundColor: "#3a271b", color: "#f6e4c4", border: "1px solid #7a5c3c", cursor: "pointer", fontSize: 13.5 }}>出去 ✕</button>
@@ -215,8 +208,8 @@ export function TownMarketDrawer({
 
       <section style={{ gridArea: "stage", position: "relative", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", justifyContent: "space-between", overflow: "hidden", backgroundColor: "#14100d" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={TAB_BG[tab]} alt={titleLabel} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", opacity: 0.54, pointerEvents: "none" }} />
-        <div aria-hidden="true" style={{ position: "absolute", inset: 0, pointerEvents: "none", background: "linear-gradient(90deg,rgba(14,10,8,0.8) 0%,rgba(14,10,8,0.34) 45%,rgba(14,10,8,0.5) 100%),linear-gradient(180deg,rgba(12,9,7,0.4) 0%,rgba(12,9,7,0.16) 55%,rgba(12,9,7,0.92) 100%)" }} />
+        <img src={wardImage(tab, light)} alt={titleLabel} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", opacity: 1, filter: light === "night" ? "brightness(1.32)" : "brightness(1.08)", pointerEvents: "none" }} />
+        <div aria-hidden="true" style={{ position: "absolute", inset: 0, pointerEvents: "none", background: "linear-gradient(180deg,#29170925,transparent 45%,#29170933)" }} />
 
         <div style={{ position: "relative", zIndex: 2, display: "flex", gap: 8, padding: "12px 16px 0", flexWrap: "wrap" }}>
           {([
@@ -228,17 +221,17 @@ export function TownMarketDrawer({
             ["erotic", data?.shops.find((s) => s.shopId === "erotic")?.name || "幽阁"],
             ["black", data?.shops.find((s) => s.shopId === "black")?.name || "黑门暗铺"],
             ["slave", "奴隶市场"],
-          ] as Array<[MarketTab, string]>).map(([id, label]) => (
-            <button key={id} type="button" onClick={() => { setTab(id); setMode("goods"); setMsg(null); setReply(null); }} style={{ padding: "7px 14px", fontSize: 13.5, fontWeight: 600, cursor: "pointer", border: tab === id ? "1.5px solid #f2b48f" : "1px solid #8a6c48", backgroundColor: tab === id ? "#8c3326" : "#1c1510", color: tab === id ? "#fff4ee" : "#e8d5b8" }}>
-              {label}
+          ] as Array<[MarketTab, string]>).filter(([id])=>!townPlace||initialTab===id).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={id === tab} onClick={() => { setTab(id); setMode("goods"); setMsg(null); setReply(null); }} style={{ padding: "7px 14px", fontSize: 13.5, fontWeight: 600, cursor: "pointer", border: tab === id ? "1.5px solid #f2b48f" : "1px solid #8a6c48", backgroundColor: tab === id ? "#8c3326" : "#1c1510", color: tab === id ? "#fff4ee" : "#e8d5b8" }}>
+              <img alt="" src={wardImage(id, "badge")} width={22} height={22} style={{display:"inline-block",verticalAlign:"middle",marginRight:6,borderRadius:"50%"}} />{label}
             </button>
           ))}
         </div>
 
-        <div style={{ position: "relative", zIndex: 2, flex: 1, minHeight: 0, display: "flex", gap: 16, padding: "14px 16px 10px", alignItems: "flex-start" }}>
+        <div style={{ position: "relative", zIndex: 2, flex: 1, minHeight: 0, display: "flex", gap: 16, padding: "14px 16px 10px", alignItems: "flex-start" }} className="ward-stock">
           <nav aria-label="铺内" style={{ width: 192, flex: "none", display: "flex", flexDirection: "column", gap: 8 }}>
-            <button type="button" onClick={() => { setMode("goods"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "goods" ? "#6e2920" : "#1a130f", border: mode === "goods" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>货架</button>
-            <button type="button" onClick={() => { setMode("bag"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "bag" ? "#6e2920" : "#1a130f", border: mode === "bag" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>随身行囊</button>
+            <button type="button" aria-pressed={mode === "goods"} onClick={() => { setMode("goods"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "goods" ? "#6e2920" : "#1a130f", border: mode === "goods" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>货架</button>
+            <button type="button" aria-pressed={mode === "bag"} onClick={() => { setMode("bag"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "bag" ? "#6e2920" : "#1a130f", border: mode === "bag" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>随身行囊</button>
             {tab === "shop" && (
               <button type="button" disabled={!!busy} onClick={() => void act({ op: "heal_service" }, "heal")} style={{ padding: "11px 14px", backgroundColor: "#1d352a", border: "1.5px solid #69b092", color: "#e8fff3", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>掌柜治疗 · 35</button>
             )}
@@ -247,20 +240,20 @@ export function TownMarketDrawer({
                 {isInParty ? "请其离队" : "邀其同行"}
               </button>
             )}
-            <button type="button" onClick={() => { setMode("deal"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "deal" ? "#6e2920" : "#1a130f", border: mode === "deal" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>议价交涉</button>
+            <button type="button" aria-pressed={mode === "deal"} onClick={() => { setMode("deal"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "deal" ? "#6e2920" : "#1a130f", border: mode === "deal" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>议价交涉</button>
             {(tab === "shop" || tab === "erotic" || tab === "black") && (
-              <button type="button" onClick={() => { setMode("manage"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "manage" ? "#6e2920" : "#1a130f", border: mode === "manage" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>
+              <button type="button" aria-pressed={mode === "manage"} onClick={() => { setMode("manage"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "manage" ? "#6e2920" : "#1a130f", border: mode === "manage" ? "1.5px solid #f3c486" : "1.5px solid #967244", color: "#f5e2c4", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>
                 {shop?.ownedByMe ? "掌铺经营" : "盘下此铺"}
               </button>
             )}
             {tab === "black" && (
-              <button type="button" data-testid="black-openstore-btn" onClick={() => { setMode("openstore"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "openstore" ? "#6e2920" : "#221810", border: mode === "openstore" ? "1.5px solid #f3c486" : "1.5px solid #c99958", color: "#f8dfc0", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>
+              <button type="button" data-testid="black-openstore-btn" aria-pressed={mode === "openstore"} onClick={() => { setMode("openstore"); setMsg(null); }} style={{ padding: "11px 14px", backgroundColor: mode === "openstore" ? "#6e2920" : "#221810", border: mode === "openstore" ? "1.5px solid #f3c486" : "1.5px solid #c99958", color: "#f8dfc0", fontSize: 14.5, fontWeight: 700, textAlign: "left", cursor: "pointer" }}>
                 开店经营
               </button>
             )}
           </nav>
 
-          <div style={{ flex: 1, maxWidth: 880, maxHeight: "100%", overflowY: "auto", backgroundColor: "#16110e", border: "1.5px solid #7d6140", padding: 15 }}>
+          <div style={{ flex: 1, minWidth: 0, maxWidth: 880, maxHeight: "100%", overflowY: "auto", backgroundColor: "#16110e", border: "1.5px solid #7d6140", padding: 15 }}>
             {msg && <div style={{ marginBottom: 10, padding: "9px 12px", backgroundColor: msg.err ? "#4b1f1a" : "#162d24", borderLeft: `3px solid ${msg.err ? "#e07a66" : "#69b092"}`, fontSize: 13.5 }}>{msg.text}</div>}
 
             {tab === "cloth" && mode === "goods" ? (
@@ -442,13 +435,13 @@ export function TownMarketDrawer({
         </div>
 
         {/* 宽幅同源推演区（移出右侧 250px 窄栏，占满左侧 ~960px 宽幅：单行选项、输入框无截断） */}
-        <div style={{ position: "relative", zIndex: 2, margin: "0 16px 12px" }}>
+        <div style={{ position: "relative", zIndex: 2, margin: "0 16px 12px", maxHeight:"34%", overflowY:"auto", flexShrink:0 }}>
           <ScenePlayBar
             sessionId={sessionId}
-            tone="dark"
-            backdropImage={tab === "black" || tab === "erotic" || tab === "slave" ? "/game/ward/blackmarket-alley.jpg" : "/game/ward/shop-apothecary.jpg"}
+            tone="paper"
+            backdropImage={wardImage(tab, light)}
             target={keeperName || undefined}
-            sceneLabel={titleLabel}
+            townScene={!!townPlace} sceneLabel={townPlace||titleLabel}
             quickPrompts={
               keeperName
                 ? [`试探${keeperName}口风`, `强硬压价交易`, `当场动手抢劫`, `在附近街角四处逛逛`]

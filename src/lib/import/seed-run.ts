@@ -9,7 +9,8 @@
  * 现在两条路都走这里：口径只有一处（提及门槛、是否带正文），
  * 想改「提炼完到底建什么卡」只改这个文件。
  */
-import { extractAssets, summarizeAssets, type ExtractedAssets } from "./extract-assets";
+import {sharedAssets} from "@/core/dissect/shared";
+import { summarizeAssets, type ExtractedAssets } from "./extract-assets";
 import { seedAssets, type SeedAssetsResult } from "./seed-assets";
 import type { ParsedChapter } from "./types";
 
@@ -53,7 +54,7 @@ export async function extractAndSeedAssets(
   chapters: ParsedChapter[],
   options: ExtractSeedOptions,
 ): Promise<ExtractSeedResult> {
-  const assets = extractAssets(chapters, {
+  const assets = await sharedAssets(chapters, {
     minCharacterMentions: options.minCharacterMentions ?? minCharacterMentionsFor(chapters.length),
     ...(options.maxCharacters ? { maxCharacters: options.maxCharacters } : {}),
     ...(options.maxLore ? { maxLore: options.maxLore } : {}),

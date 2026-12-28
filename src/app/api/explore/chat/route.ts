@@ -412,7 +412,12 @@ async function handleGenerateAll(
 ): Promise<NextResponse> {
   const configSummary = config ? buildConfigSummary(config) : "";
   const adoptedSummary = adopted && adopted.length > 0
-    ? adopted.map(a => `[${STEP_LABELS[a.step]}] ${a.title}: ${a.content.slice(0, 100)}`).join("\n")
+    ? adopted.map(a => {
+        const isDirect = a.injectMode === "direct" || (typeof a.depth === "number" && a.depth <= 2);
+        const limit = isDirect ? 4000 : 600;
+        const depthTag = typeof a.depth === "number" ? `｜层${a.depth}` : "";
+        return `[${STEP_LABELS[a.step]}${depthTag}${a.kind === "character" ? "｜角色" : ""}] ${a.title}: ${a.content.slice(0, limit)}`;
+      }).join("\n\n")
     : "";
 
   // 识别用户还没填的配置字段——这些必须由 AI 补齐
@@ -433,13 +438,13 @@ ${configSummary || "默认：玄幻小说，男频青年向，长篇"}
 
 ${missing.length > 0 ? `【必须补齐的配置】\n以下字段用户未填写，你必须设计并填入：\n${missing.join("\n")}\n` : ""}
 
-${adoptedSummary ? `【已采纳设定——不可冲突，只可衔接】\n${adoptedSummary}\n` : ""}
+${adoptedSummary ? `【已采纳与直接注入的设定——不可冲突，必须衔接并尊重其核心规则与人名】\n${adoptedSummary}\n` : ""}
 
-【输出格式——严格JSON，一次输出全部步骤的设定】
+【输出格式——严格JSON，一次输出支撑小说与游戏模式完整体验的全部骨架设定】
 {
   "configPatch": {
     "novelName": "（若未填才给，已填则省略该键）",
-    "protagonistName": "（若未填才给）",
+    "protagonistName": "（若未填才给，必须与下方 characters 中 role=protagonist 的 name 一致）",
     "direction": "（若未填才给）",
     "powerSystem": "（若未填才给）",
     "goldenFinger": "（若未填才给）",
@@ -454,7 +459,7 @@ ${adoptedSummary ? `【已采纳设定——不可冲突，只可衔接】\n${ad
       "role": "protagonist|antagonist|mentor|supporting|love_interest|comic_relief|background",
       "appearance": {"hair":"","eyes":"","height":"","build":"","features":"","attire":""},
       "personality": ["性格标签1","性格标签2"],
-      "background": "背景故事——至少100字，包含出身/经历/当前处境/卷入主线原因",
+      "background": "背景故事——至少120字，包含出身/经历/当前处境/性格弱点/卷入主线原因（游戏开局直接据此扮演）",
       "abilities": ["能力名·描述"],
       "hiddenMotives": ["隐藏动机"],
       "relations": [{"targetName":"其他角色名","relation":"关系","dynamic":"互动模式"}]
@@ -463,9 +468,10 @@ ${adoptedSummary ? `【已采纳设定——不可冲突，只可衔接】\n${ad
   "loreEntries": [
     {
       "title": "词条名",
-      "category": "worldview|geography|faction|magic_system|history|culture|creature|item|economy|plot|custom",
+      "category": "worldview|geography|faction|magic_system|history|culture|creature|item|economy|plot|law|custom",
+      "depth": 2,
       "keys": ["触发词1","触发词2"],
-      "content": "设定内容——200字以上，包含定义/特征/关联/在故事中的作用",
+      "content": "设定内容——200字以上，包含定义/特征/规则边界/在故事中的作用",
       "insertionOrder": 80
     }
   ],
@@ -473,18 +479,19 @@ ${adoptedSummary ? `【已采纳设定——不可冲突，只可衔接】\n${ad
 }
 
 要求：
-- 生成 3-5 个主要角色（含 1 主角 1 反派），每个角色字段填满不精简
-- 生成 8-12 条世界书设定，必须覆盖以下全部维度（每条 200 字以上）：
-  ① 世界观总纲（worldview）：世界基本规则、灵气/科技/法则水平、危险与机遇
-  ② 地理格局（geography）：2-3 个核心地点及关系
-  ③ 势力阵营（faction）：2-3 个势力，立场、目标、关系
-  ④ 力量体系（magic_system）：等级划分、提升方式、规则限制
-  ⑤ 货币经济（economy）：货币种类、兑换、稀缺资源
-  ⑥ 核心冲突（plot）：主角vs什么、冲突层次、紧迫性
-  ⑦ 历史背景（history）或文化风俗（culture）：至少 1 条
-  ⑧ 金手指规则（item 或 magic_system）：主角金手指的规则与限制
+- 生成 3-5 个主要角色（**必须恰好含 1 名 role=protagonist 主角 + 至少 1 名对手/反派**）；如果已注入设定里已经点明了主角或关键人物（如阿飞、林仙儿），必须把他们建为完整角色卡，不要改名另起！
+- 生成 8-12 条世界书设定，必须覆盖游戏模式完整开局所需维度：
+  ① 世界观总纲（worldview，depth=2 常驻）
+  ② 地理格局（geography，2-3 个具体开局与周边核心地点及关系，depth=2 或 3，必须有真实地名避免开局落回默认镇子）
+  ③ 势力阵营（faction，depth=2）
+  ④ 力量体系（magic_system，depth=2）
+  ⑤ 货币经济（economy，depth=2）
+  ⑥ 核心冲突/主线（plot，depth=3）
+  ⑦ 历史背景或文化风俗（history/culture，depth=3）
+  ⑧ 金手指规则（item 或 magic_system，depth=2）
+  ⑨ 世界铁律（law，depth=2）
 - 角色名必须是 2-4 字中文名，不要用"主角""反派"等标签
-- 所有设定必须与用户已填配置、已采纳设定自洽，不得冲突
+- 所有设定必须与用户已填配置、已注入/已采纳设定完全自洽，不得冲突
 - 只输出JSON，不输出任何说明文字`;
 
   try {

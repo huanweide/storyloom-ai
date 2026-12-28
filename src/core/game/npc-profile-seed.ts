@@ -96,6 +96,7 @@ export function generateNpcAttire(sheet: NpcSeedInput | null | undefined): Attir
   const g = genderOfSheet(s);
   const blob = `${sheet?.name || ""} ${sheet?.faction || ""} ${sheet?.realm || ""} ${sheet?.role || ""} ${sheet?.title || ""} ${sheet?.bio || ""} ${sheet?.background || ""}`;
 
+  if (g === "unknown") return makeAttire({outer:"素色外袍",top:"布衣",bottom:"长裤",shoes:"布鞋"});
   if (g === "male") {
     if (/神君|玄天神宫|天尊|仙尊/.test(blob)) {
       return makeAttire({

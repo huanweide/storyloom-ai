@@ -270,7 +270,7 @@
   isolation: isolate;
   background:
     radial-gradient(560px 300px at 8% 0%, var(--accent-soft) 0%, transparent 72%),
-    url("/game/ward/brothel-pavilion-night.jpg") 62% 40% / cover no-repeat,
+    var(--ward-lake, url("/game/ward/brothel-pavilion-night.jpg")) 62% 40% / cover no-repeat,
     linear-gradient(180deg, #1b0f10 0%, #140b0c 100%);
 }
 
@@ -315,7 +315,7 @@
   border: 1px solid #6d3d2d;
   border-radius: 12px;
   overflow: hidden;
-  background: url("/game/ward/brothel-pavilion-night.jpg") center 30% / cover no-repeat #120a0b;
+  background: var(--ward-lake, url("/game/ward/brothel-pavilion-night.jpg")) center 30% / cover no-repeat #120a0b;
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 214, 160, 0.08);
 }
 

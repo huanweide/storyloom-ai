@@ -61,6 +61,7 @@ export interface GameEntity {
 // ─── 背包物品 ─────────────────────────────────────────────────
 
 export interface GameItem {
+  manorTitle?: string; // 对应宅务唯一地契
   name: string;
   quantity: number;
   category: string;   // consumable | equipment | quest | currency | other
@@ -175,6 +176,7 @@ export interface GameActionInput {
   townTravel?: TownTravelRequest;
   /** 轻量地区/场景认知（不拼入玩家输入前缀，只作为承接上文的地点感知提示） */
   scenePlace?: string;
+  townScene?: boolean;
   /** 交互侧重：talk=偏向与 target 对话/互动（同源推演，旁人仍可自然介入）；缺省=自由推演 */
   interactionBias?: "talk" | "act";
 }
@@ -224,7 +226,11 @@ export interface GameSessionContext {
     keys?: unknown;
     /** 世界书分类（15 类）。用来区分"临江渡"（地理）与"银两"（货币）——不带这个就没法安全地认地点。 */
     category?: string;
+    /** 注入层级 0-4：0=正文前强效 1=指令上方 2=系统上下文常驻 3=背景触发 4=深层背景 */
+    depth?: number;
   }>;
+  /** 选项密度提示词档位：many 多选择 / balanced 平衡 / few 少选择 */
+  choiceDensity?: "many" | "balanced" | "few";
   previousTurns: Array<{
     round: number;
     playerAction: string;

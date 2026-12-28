@@ -19,6 +19,8 @@ export interface PlaceState {
   current: string;
   /** 已知可去的地方（按首次听到排序，地图据此长格子） */
   known: string[];
+  /** 已经获知的任务落点，独立于最近 24 处听闻。任务结束只撤标，保留地名。 */
+  landmarks?: string[];
   /** 每处去过几次（按地名） */
   visits: Record<string, number>;
   /**
@@ -118,6 +120,7 @@ export function normalizePlaces(raw: unknown): PlaceState {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...EMPTY_PLACES, known: [], visits: {} };
   const o = raw as Record<string, unknown>;
   const known = Array.from(new Set(asStringArray(o.known))).slice(0, MAX_KNOWN_PLACES);
+  const landmarks = Array.from(new Set(asStringArray(o.landmarks))).filter(n => !(n in Object.prototype)).slice(-240);
   const visits: Record<string, number> = {};
   if (o.visits && typeof o.visits === "object" && !Array.isArray(o.visits)) {
     for (const [k, v] of Object.entries(o.visits as Record<string, unknown>)) {
@@ -178,6 +181,7 @@ export function normalizePlaces(raw: unknown): PlaceState {
     current,
     // 当前所在地必须在「可去」清单里，否则地图会把玩家画到格子里却不给格子
     known: current && !known.includes(current) ? [current, ...known].slice(0, MAX_KNOWN_PLACES) : known,
+    ...(landmarks.length ? { landmarks } : {}),
     visits,
     parents,
     ...(Object.keys(cappedStates).length ? { states: cappedStates } : {}),
@@ -204,10 +208,10 @@ export function resolvePlaceName(
   const p = normalizePlaces(prev);
   const name = cleanPlaceName(rawName);
   if (!name) return { name: "", replace: null };
-  if (p.known.includes(name)) return { name, replace: null };
+  if (p.known.includes(name) || p.landmarks?.includes(name)) return { name, replace: null };
   const longer = p.known.filter((k) => k.length > name.length && k.endsWith(name));
   if (longer.length === 1) return { name: longer[0], replace: null };
-  const shorter = p.known.filter((k) => name.length > k.length && name.endsWith(k));
+  const shorter = p.known.filter((k) => name.length > k.length && name.endsWith(k) && !p.landmarks?.includes(k));
   if (shorter.length === 1) return { name, replace: shorter[0] };
   return { name, replace: null };
 }

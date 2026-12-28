@@ -1,0 +1,54 @@
+.list {
+  min-width: 0;
+  margin: 10px 0;
+  padding: 8px 11px;
+  border: 1px solid #9b784e66;
+  border-radius: 8px;
+  color: inherit;
+  line-height: 1.55;
+}
+.list legend {
+  padding: 0 6px;
+  font-weight: bold;
+}
+.list article {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #a4875f55;
+}
+.list p {
+  font-size: 13px;
+  opacity: 0.86;
+  margin: 3px 0;
+}
+.list strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.list button {
+  font: inherit;
+  font-size: 13px;
+  margin: 4px 5px 1px 0;
+  padding: 4px 7px;
+  border: 1px solid #ac845d88;
+  background: #b6956215;
+  color: inherit;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.list button:hover,
+.list button:focus-visible {
+  background: #b6956240;
+}
+.list button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.list .name {
+  font-size: 16px;
+  font-weight: 700;
+  border: none;
+  background: none;
+  padding: 0;
+}

@@ -8922,29 +8922,6 @@ html.theme-yunbi .nf-card-glow { position: relative; }
    空闲时始终悬浮，悬停时暂停漂浮——这两件事不冲突。 */
 .yb-float.is-hovering { animation-play-state: paused; }
 
-.yb-dial {
-  position: absolute; top: -58px; left: 50%; z-index: 4;
-  transform: translateX(-50%);
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.yb-knob {
-  position: relative;
-  width: 58px; height: 58px;
-  display: grid; place-items: center;
-  border-radius: 50%;
-  border: 1px solid var(--nv-border-3);
-  background:
-    radial-gradient(circle at 34% 28%, var(--nv-surface-3), transparent 46%),
-    linear-gradient(160deg, var(--nv-surface-3), var(--nv-abyss) 70%);
-  box-shadow: inset 0 1px 0 var(--nv-surface-3);
-  transition: box-shadow 0.25s ease, border-color 0.25s ease;
-}
-
-.yb-knob-mark {
-  width: 2px; height: 16px; border-radius: 2px;
-  background: linear-gradient(180deg, var(--nv-accent), var(--nv-primary));
-}
-
 .yb-term {
   /* 关键：<a> 默认 display:inline，而非替换行内盒的 transform 会被浏览器
      静默忽略（CSS Transforms L1）。不写这一行，变量、矩阵、测试全对，
@@ -8996,10 +8973,6 @@ html.theme-yunbi .nf-card-glow { position: relative; }
   border-bottom: 1px solid var(--nv-border-1);
   background: var(--nv-surface-1);
 }
-.yb-term-bar i { width: 8px; height: 8px; border-radius: 50%; }
-.yb-term-bar i:nth-child(1) { background: var(--nv-danger); }
-.yb-term-bar i:nth-child(2) { background: var(--nv-warning); }
-.yb-term-bar i:nth-child(3) { background: var(--nv-success); }
 .yb-term-path { margin-left: 8px; font-size: 11.5px; color: var(--nv-text-muted); font-family: ui-monospace, monospace; }
 .yb-term-tilt { margin-left: auto; font-size: 11px; color: var(--nv-accent); font-family: ui-monospace, monospace; }
 
@@ -9150,7 +9123,7 @@ html.theme-yunbi .nf-card-glow { position: relative; }
   .yb-rise, .yb-char { animation: none !important; opacity: 1 !important; transform: none !important; }
   .yb-float { animation: none !important; }
   .yb-chip { animation: none !important; opacity: 1 !important; transform: none !important; }
-  .yb-term, .yb-dial { transition: none !important; }
+  .yb-term { transition: none !important; }
 }
 
 /* ────────────────────────────────────────────────────────────────

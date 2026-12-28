@@ -1,3 +1,4 @@
+import {pairBlock} from "@/core/game/pair-runtime";
 /**
  * 地牢 API（v3.82.0 → v3.89.0 确定性调教层 + 规则/工作/烙印）
  *  GET  /api/game/world/dungeon?sessionId=…
@@ -7,17 +8,28 @@
  *         act: "toggle_rule" + ruleId → 开关持续规则条款
  *         act: "set_work" + work      → 分配石室工作
  */
+import { trainingAccess } from "@/core/game/doll-equipment";
+import { activeStreet, runWorldRound, worldView, worldAction } from "./world-round";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/client";
-import { parseExtensions } from "@/core/game/session-extensions";
+import { normalizePartyMembers } from "@/core/game/town-gameplay";
+import { destinationOf, chooseParty, checkSearch, readyToTravel, trailStatus } from "@/core/game/dungeon-trail";
+import { acceptPlaceName } from "@/core/game/map-place-admission";
+import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { appendEvent } from "@/core/game/world-memory";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { deriveWorldAttitude } from "@/core/game/transgression";
 import { ENCOUNTER_INFO } from "@/core/game/encounter";
 import { normalizeEconomy } from "@/core/game/economy";
-import { normalizeAttire, attireOfSheetGendered } from "@/core/game/attire";
+import { addAttireMark, markDetails } from "@/core/game/mark-heal";
+import {splitBags} from "@/core/game/trade-bag";
+import {memoryContext,recordTrace,cleanTrace,places,type PendingFinish} from "@/core/game/wear-memory";
+import {closetPieces,outfit,eligible} from "@/core/game/wear-closet";
+import {applyPhysiology} from "@/core/game/training-physiology";
+import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
+import { ATTIRE_MARK_MAX, markPoint, normalizeAttire, attireOfSheetGendered } from "@/core/game/attire";
 import {
   applyDungeonAction, buildDungeonReactionPrompt, buildSelfDungeonView, cleanDungeonReaction,
   DUNGEON_ACTION_DEFS, isDungeonAct, listPrisoners, type DungeonRecord,
@@ -26,11 +38,11 @@ import {
   applyTrainingButton, calcWorkOutput, normalizeTrainingState, punishThresholdOf, TRAINING_BUTTONS,
   RULE_DEFS, WORK_DEFS, type RuleId, type WorkId, type TrainingState,
 } from "@/core/game/training-buttons";
-import { normalizePlaces, cleanPlaceName, travelTo, registerPlace } from "@/core/game/place-ledger";
+import { resolvePlaceName, normalizePlaces, cleanPlaceName, travelTo, registerPlace } from "@/core/game/place-ledger";
 import {
-  INTERROGATION_METHODS, METHOD_LABEL, applyInterrogation, buildInterrogationPrompt, buildPursuePrompt,
-  parseInterrogationReply, parsePursueReply, settleClue,
-  type IntelClue, type InterrogationMethod, type InterrogationProfile,
+  buildPursuePrompt,
+  parsePursueReply, settleClue,
+  type IntelClue, type InterrogationProfile,
 } from "@/core/game/dungeon-interrogation";
 import { applyFreeChat, buildDungeonChatPrompt, normalizeCustomRules } from "@/core/game/dungeon-chat";
 import { normalizeTrainingGender, trainingPronoun } from "@/core/game/training-gender";
@@ -50,9 +62,34 @@ function readOwnedProps(ext: AnyRec): string[] {
 }
 
 /** 口供给前端看的版本：剥掉被审者自己的「内情」（reality 只留在服务端给查证推演做依据）。 */
+function intelError(reason:unknown) {
+  const message = reason instanceof Error ? reason.message : "";
+  if (/402|余额不足|balance is insufficient/i.test(message)) return "推演服务余额不足。当前进度已保留，服务恢复后可重试。";
+  if (/429|rate limit/i.test(message)) return "推演服务暂时限流，稍后可重试。";
+  return "推演暂未返回结果，当前进度已保留。请重试。";
+}
+
+function intelParty(ext:AnyRec, sheets:AnyRec, actor:string) {
+  return normalizePartyMembers(ext.partyMembers).filter(n => {
+    const person = sheets[n];
+    return n !== actor && readyToTravel(person);
+  });
+}
+
+function cluePlace(clue:IntelClue, places:ReturnType<typeof normalizePlaces>, sheets:AnyRec) {
+  const oldPlace = cleanPlaceName(clue.about);
+  const raw = destinationOf(clue, places.known) || (oldPlace && clue.claim.includes(oldPlace) ? oldPlace : "");
+  const canonical = resolvePlaceName(places,raw).name;
+  return raw && acceptPlaceName(canonical,new Set(Object.keys(sheets))) ? canonical : "";
+}
+
 function publicClue(c: IntelClue): IntelClue {
   const copy: AnyRec = { ...c };
   delete copy.reality;
+  if (copy.trip) {
+    const { destination, origin, party } = copy.trip;
+    copy.trip = { destination, origin, party };
+  }
   return copy as IntelClue;
 }
 function publicTraining(t: TrainingState): TrainingState {
@@ -66,6 +103,11 @@ function interrogationProfileOf(sheet: AnyRec, name: string): InterrogationProfi
   const identity = str(sheet.identity || sheet.role || sheet.title || sheet.occupation).slice(0, 80);
   const brief = str(sheet.description || sheet.briefDescription || sheet.bio || sheet.background || sheet.summary || sheet.profile || sheet.persona).slice(0, 400);
   const recent: string[] = [];
+  // 仅传递本人已收到的见闻，不能把尚在传递中的传闻当成已知事实。
+  const history=sheet.relationState?.history;
+  if(Array.isArray(history)) for (const entry of history.slice(-8).reverse()) {
+    if(["heard","rumor"].includes(entry?.kind) && typeof entry.text==="string")recent.push(str(entry.text).slice(0,140));
+  }
   for (const key of ["recentEvents", "personalEvents", "timeline", "memoryDigest"]) {
     const arr = sheet[key];
     if (!Array.isArray(arr)) continue;
@@ -84,21 +126,25 @@ function interrogationProfileOf(sheet: AnyRec, name: string): InterrogationProfi
 function attachTraining<T extends { name: string; axes: { fear: number; affection: number; trust: number } }>(p: T, sheets: AnyRec) {
   const s = asRecord(sheets[p.name]);
   const training = publicTraining(normalizeTrainingState(s.trainingState, p.axes));
+  if (s.relationState?.imprisoned && training.health<=30) training.fainted=true;
   return {
     ...p,
     // v3.92：把人物卡真实性别带到前端（Doll3D 与调教门槛共用，不再默认全员女体）
     gender: normalizeTrainingGender(s?.gender, "female"),
     training,
+    attire:attireOfSheetGendered(s),
+    canParticipate:eligible(s,true,true),
+    pending:s.pendingFinish??null,
     punishThreshold: punishThresholdOf(training),
     output: calcWorkOutput(training),
   };
 }
 
 async function loadCtx(sessionId: string) {
-  const session = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { id: true, currentRound: true, extensions: true, sagaId: true, saga: { select: { id: true, playAsName: true, characterSheets: true } } } });
+  const session = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { id: true, currentRound: true, extensions: true, sagaChapterId:true, sagaId: true, saga: { select: { id: true, playAsName: true, characterSheets: true } } } });
   if (!session || !session.saga) throw new StateWriteError("找不到这个会话", 404);
   const saga = session.saga as AnyRec;
-  return { sagaId: String(session.sagaId || saga.id), me: String(saga.playAsName || "主角").trim(), round: Math.max(0, Math.round(Number(session.currentRound) || 0)), ext: parseExtensions(session.extensions) as AnyRec, sheets: asRecord(saga.characterSheets) };
+  return { chapterId:session.sagaChapterId,sagaId: String(session.sagaId || saga.id), me: String(saga.playAsName || "主角").trim(), round: Math.max(0, Math.round(Number(session.currentRound) || 0)), ext: parseExtensions(session.extensions) as AnyRec, sheets: asRecord(saga.characterSheets) };
 }
 
 export async function GET(req: Request) {
@@ -109,12 +155,35 @@ export async function GET(req: Request) {
     const cons = normalizeConsequenceState(c.ext.consequences);
     const selfRaw = buildSelfDungeonView(c.me, c.sheets[c.me], cons.dungeon);
     const prisonersRaw = listPrisoners(cons.dungeon, c.sheets);
+    const world = normalizePlaces(c.ext.places);
+    const party = intelParty(c.ext,c.sheets,c.me);
+    const travel = trailStatus(c.ext.journey,world.current);
+    const view = worldView(c.sheets,c.ext,c.me,sessionId,clue=>{
+      const destination = cluePlace(clue,world,c.sheets);
+      const arrived = !!destination && !travel.onRoad && clue.trip?.destination===destination &&
+        !checkSearch(clue.trip,sessionId,world.current,party);
+      return { destination, arrived, party:arrived ? clue.trip?.party : undefined };
+    });
     return NextResponse.json({
       ok: true,
       me: c.me,
       self: selfRaw ? attachTraining(selfRaw, c.sheets) : null,
       round: c.round,
-      prisoners: prisonersRaw.map((p) => attachTraining(p, c.sheets)),
+      world: {...view,...travel},
+      currentPlace: world.current || "地牢", party,
+      prisoners: prisonersRaw.map(p => {
+        const entry = attachTraining(p, c.sheets);
+        const source = normalizeTrainingState(c.sheets[p.name]?.trainingState, p.axes);
+        if (entry.training.interrogation) {
+          entry.training.interrogation.clues = (source.interrogation?.clues || []).map(clue => {
+            const safe = publicClue(clue);
+            safe.destination = cluePlace(clue,world,c.sheets);
+            if (clue.trip?.session !== sessionId) delete safe.trip;
+            return safe;
+          });
+        }
+        return entry;
+      }),
       attitude: deriveWorldAttitude(cons.transgression),
       actions: DUNGEON_ACTION_DEFS,
       enforcement: cons.encounters,
@@ -129,6 +198,12 @@ export async function GET(req: Request) {
   }
 }
 
+// 老档缺少年龄或意愿字段，允许本场明确确认；已知不符合条件的角色不能覆盖。
+function allowed(me:AnyRec,other:AnyRec,self:boolean,b:AnyRec){
+  const check=(x:AnyRec,npc:boolean)=>eligible(x,npc,b.confirmedAdults===true);
+  return check(me,false)&&(self||check(other,true));
+}
+
 export async function POST(req: Request) {
   try {
     const body = asRecord(await req.json().catch(() => ({})));
@@ -139,6 +214,104 @@ export async function POST(req: Request) {
 
     const c = await loadCtx(sessionId);
     const isSelf = name === c.me;
+
+    if (worldAction(action,body) && !isSelf) {
+      const result = await runWorldRound({sessionId, sagaId:c.sagaId, actor:c.me, name, action, body,
+        profile:interrogationProfileOf, destination:cluePlace, message:intelError});
+      if(result.ok) {
+        const latest=await loadCtx(sessionId);
+        const cons=normalizeConsequenceState(latest.ext.consequences);
+        result.prisoners=listPrisoners(cons.dungeon,latest.sheets).map(p=>attachTraining(p,latest.sheets));
+      }
+      return NextResponse.json(result,{status:result.ok ? 200 : result.status || 400});
+    }
+    if (isSelf && action==="train" && String(body.buttonId||"").trim()==="naked_walk")
+      return NextResponse.json({ok:false,error:"请先选择在押角色。"},{status:400});
+    if (action==="interrogate") return NextResponse.json({ok:false,error:"不能审讯自己。"},{status:400});
+    const targetSheet=asRecord(c.sheets[name]);
+    const outing=activeStreet(c.sheets,sessionId);
+    if (outing && !(["wardrobe","outfit","wash"].includes(action) && (body.forSelf===true || isSelf)))
+      return NextResponse.json({ok:false,error:"请先结束"+outing+"的示众。"},{status:400});
+    const isTrail=action==="depart_intel"||action==="pursue_intel";
+    if (!isSelf && targetSheet.dungeonWorld?.session===sessionId && targetSheet.dungeonWorld?.phase==="street" &&
+        !(["wardrobe","outfit","wash"].includes(action)&&body.forSelf===true))
+      return NextResponse.json({ok:false,error:"请先结束示众，返回地牢。"},{status:400});
+    if (!isSelf && !isTrail && targetSheet.relationState?.dead)
+      return NextResponse.json({ok:false,error:"角色已经死亡。"},{status:400});
+    if (!isSelf && !isTrail && targetSheet.trainingState?.health<=30 && targetSheet.relationState?.imprisoned &&
+        !["release","wardrobe","outfit","cancel_finish"].includes(action))
+      return NextResponse.json({ok:false,error:"重伤昏迷，需先救治。"},{status:400});
+
+    if(["wardrobe","outfit","wash","wet","finish","cancel_finish"].includes(action)){
+      const bag=["wardrobe","outfit"].includes(action)?(await prisma.gameState.findFirst({where:{sessionId},orderBy:{round:"desc"},select:{items:true}}))?.items:[];
+      const {mine}=splitBags((Array.isArray(bag)?bag:[]) as never[],[c.me,"主角","我","自己"],"");
+      const saved=await stateWriter.updateSheets<AnyRec>(c.sagaId,({sheets})=>{
+        const me=asRecord(sheets[c.me]),subject=asRecord(sheets[name]);
+        const fail=(error:string)=>({result:{ok:false,error}});
+        if(!Object.hasOwn(sheets,name)||!Object.hasOwn(sheets,c.me)||(!isSelf&&!subject.relationState?.imprisoned))return fail("角色不在本次互动中");
+        const pending=me.pendingFinish as PendingFinish|undefined;
+        if(action==="cancel_finish"){
+          if(!pending||pending.subject!==name||pending.id!==body.ticket)return fail("这次选择已处理，请刷新");
+          const next={...me};
+          delete next.pendingFinish;
+          return {sheets:{...sheets,[c.me]:next},result:{ok:true,notice:"已取消待选，未写入结算。"}};
+        }
+        const selfLook=body.forSelf===true&&["wardrobe","outfit","wash"].includes(action);
+        const receiver=selfLook||(pending?.subject===name&&pending.receiver===c.me)?c.me:name;
+        if(receiver!==c.me&&["outfit","wash"].includes(action)&&!allowed(me,subject,false,body))
+          return fail("请先确认参与者均已成年且自愿参与");
+        const person=asRecord(sheets[receiver]);
+        const a=attireOfSheetGendered(person);
+        const catalog=closetPieces(a,person,me,mine.map(row=>({...row})));
+        if(action==="wardrobe")return {result:{ok:true,catalog,attire:a,receiver}};
+        const write=(attire:typeof a)=>({sheets:{...sheets,[receiver]:{...person,attire}},result:{ok:true,attire,receiver}});
+        try{
+          if(action==="outfit"){
+            if(a.insertables?.length&&body.ids?.some?.((id:string)=>catalog.some(x=>x.itemId===id&&["underwear","bottom"].includes(x.slot))))return fail("请先取下器具");
+            return write(outfit(a,catalog,body.ids,typeof body.preset==="string"?body.preset:undefined));
+          }
+          if(action==="wash")return write(cleanTrace(a,body.itemId||undefined));
+          if(action==="wet"){
+            if(receiver!==name)return fail("请先完成待选结算");
+            if(!allowed(me,subject,isSelf,body))return fail("仅限双方自愿参与的成年角色");
+            return write(recordTrace(a,"lick",body.itemId||undefined,[c.me,name],c.round,body.point));
+          }
+          if(!pending||pending.subject!==name||pending.id!==body.ticket||!allowed(me,subject,isSelf,body))return fail("这次选择已处理，请刷新");
+          if(!Object.hasOwn(places,body.place))return fail("请在五项中选择");
+          const attire=recordTrace(a,body.place,body.itemId||undefined,[c.me,name],c.round);
+          const source=asRecord(sheets[pending.actor]);
+          const male=normalizeTrainingState(source.trainingState,source.relationState?.axes);
+          const female=normalizeTrainingState(person.trainingState,person.relationState?.axes);
+          const inside=body.place==="inside";
+          const next=inside?applyPhysiology(female,{round:c.round,actionId:pending.button,actorGender:"male",targetGender:"female",
+            partner:pending.actor,target:receiver,climax:false,released:true,confirmedInside:true}).state:female;
+          const result:AnyRec={...sheets,[receiver]:{...person,attire,trainingState:next},
+            [pending.actor]:{...source,trainingState:{...male,climaxGauge:0,climaxCount:male.climaxCount+1,refractoryRounds:2}}};
+          delete result[c.me].pendingFinish;
+          return {sheets:result,result:{ok:true,creampie:inside,notice:"已记录 · "+places[body.place as keyof typeof places]}};
+        }catch(e){return fail(e instanceof Error?e.message:"未能应用更改")}
+      });
+      return NextResponse.json(saved.result,{status:saved.result?.ok?200:409});
+    }
+
+    // 自由鞭打和掌印只走当前地牢名单，不依赖正文同场判定，也不触发另一轮训练。
+    if(action==="mark"){
+      const items=Array.isArray(body.marks)?body.marks.slice(0,12):[];
+      const hits=items.map(asRecord).filter(m=>(m.kind==="鞭痕" || m.kind==="掌印") && typeof m.part==="string" && m.part.trim() && markPoint(m.point));
+      if(!hits.length || hits.length!==items.length) return NextResponse.json({ok:false,error:"缺少有效落点"},{status:400});
+      const chapter=c.chapterId?await prisma.gameSagaChapter.findUnique({where:{id:c.chapterId},select:{index:true}}):null;
+      const written=await stateWriter.updateSheets<AnyRec>(c.sagaId,({sheets})=>{
+        const sheet=asRecord(sheets[name]);
+        if(!Object.hasOwn(sheets,name)||(!isSelf && !sheet.relationState?.imprisoned))
+          return {result:{ok:false,error:"目标不在地牢内"}};
+        if(!allowed(asRecord(sheets[c.me]),sheet,isSelf,body))return {result:{ok:false,error:"本场需成年且自愿参与"}};
+        let attire=attireOfSheetGendered(sheet);
+        const now=Date.now();
+        for(const m of hits)attire=addAttireMark(attire,{kind:m.kind,part:m.part.trim().slice(0,12),point:markPoint(m.point)},now,chapter?.index??0).attire;
+        return {sheets:{...sheets,[name]:{...sheet,attire,updatedAt:new Date(now).toISOString()}},result:{ok:true,marks:attire.marks}};
+      });
+      return NextResponse.json(written.result,{status:written.result?.ok?200:409});
+    }
 
     // ── v3.89：确定性调教按钮（1ms 结算，零 LLM）──
     if (action === "train") {
@@ -162,11 +335,19 @@ export async function POST(req: Request) {
           // v3.93：施加者（玩家/女施主）自己的高潮值、体力、生命值也存在本人人物卡的 trainingState 里
           const actorTraining = normalizeTrainingState(actorSheet.trainingState, asRecord(actorSheet.relationState).axes);
           const preAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
+          if(actorSheet.pendingFinish)return {result:{ok:false,error:"请先完成与"+actorSheet.pendingFinish.subject+"的待选结算"}};
+          const intimate=TRAINING_BUTTONS.some(x=>x.id===buttonId&&x.tab==="sex")||["handjob","edge_stroke","footjob"].includes(buttonId);
+          if(intimate&&(/rape/.test(buttonId)||!allowed(actorSheet,curSheet,isSelf,body)))return {result:{ok:false,error:"仅限双方自愿参与的成年角色，请确认本场条件"}};
+          const gearBlock=(!isSelf&&actorGender!==targetGender?
+            pairBlock(buttonId,actorGender==="female"?attireOfSheetGendered(actorSheet):preAttire,
+              actorGender==="male"?attireOfSheetGendered(actorSheet):preAttire):null)||trainingAccess(preAttire,buttonId);
+          if(gearBlock) return {result:{ok:false,error:gearBlock}};
           const curBead = (preAttire.insertables || []).find((i) => i.where === "rear" && /珠|bead/i.test(String(i.name || "")));
           const currentBeadDepth = curBead ? Math.max(1, Math.min(5, Math.round(Number(curBead.depth) || 1))) : 0;
           const curWorldStats = asRecord(curSheet.worldStats);
           const curCorruption = Math.max(0, Math.min(100, Math.round(Number(curWorldStats.corruption) || 0)));
           const res = applyTrainingButton({
+            deferFinish:true,
             state: curTraining,
             buttonId,
             actor: c.me,
@@ -184,9 +365,26 @@ export async function POST(req: Request) {
             paceMode: true,
           });
           if (!res.ok) return { result: res };
-          let nextAttire = preAttire;
+          if(!isSelf && res.state.health<=30) {
+            res.state.fainted=true; res.fainted=true; res.fixedReply="重伤昏迷，需要先救治。";
+          }
+          let nextAttire = buttonId==="bath"?cleanTrace(preAttire):preAttire;
+          const reverse=actorGender==="female"&&targetGender==="male";
+          const peak=!isSelf&&(reverse?res.climax:actorGender==="male"&&targetGender==="female"&&res.actorClimax);
+          let pending:PendingFinish|undefined;
+          if(peak&&res.actorState&&!res.fainted&&!res.actorFainted){
+            if(!allowed(actorSheet,curSheet,false,body))return {result:{ok:false,error:"仅限双方自愿参与的成年角色"}};
+            pending={id:crypto.randomUUID(),subject:name,actor:reverse?name:c.me,receiver:reverse?c.me:name,button:buttonId,round};
+            const male=reverse?res.state:res.actorState,previous=reverse?curTraining:actorTraining;
+            male.climaxCount=previous.climaxCount;
+            male.climaxGauge=100;
+            male.refractoryRounds=previous.refractoryRounds;
+            res.fixedReply="射精值已满，等待选择。";
+            res.deltas=[];res.actorDeltas=[];res.pulse="none";
+            if(reverse)res.climax=false;else res.actorClimax=false;
+          }
           if (res.markLabel) {
-            const marks = [...(nextAttire.marks || []), { label: res.markLabel, at: Date.now() }].slice(-12);
+            const marks = [...(nextAttire.marks || []), { label: res.markLabel, at: Date.now() }].slice(-ATTIRE_MARK_MAX);
             nextAttire = { ...nextAttire, marks };
           }
           // v3.90.0 / v3.96.0：确定性塞入/取出与拉珠多节 depth 同步到同一张 attire.insertables
@@ -194,7 +392,7 @@ export async function POST(req: Request) {
             const at = Date.now();
             let insertables = [...(nextAttire.insertables || [])];
             for (const p of res.insertablePatch as Array<{ name: string; where: "rear" | "front" | "mouth"; depth?: number }>) {
-              insertables = insertables.filter((i) => !(i.where === p.where && i.name === p.name));
+              insertables = insertables.filter((i) => i.where !== p.where);
               insertables.push({ name: p.name, where: p.where, at, ...(p.depth != null ? { depth: p.depth } : {}) });
             }
             nextAttire = { ...nextAttire, insertables: insertables.slice(-6) };
@@ -232,7 +430,8 @@ export async function POST(req: Request) {
           if (!isSelf && res.actorState && (sheets as AnyRec)[c.me]) {
             nextSheets[c.me] = { ...actorSheet, name: c.me, trainingState: res.actorState, updatedAt: now };
           }
-          return { sheets: nextSheets, result: { ...res, sheets: nextSheets, attire: nextAttire } };
+          if(pending)nextSheets[c.me].pendingFinish=pending;
+          return { sheets: nextSheets, result: { ...res, pending, sheets: nextSheets, attire: nextAttire } };
         });
         const res = written.result;
         if (!res?.ok) return { result: res };
@@ -255,8 +454,11 @@ knownBy: [c.me, name],
         // publicEvent（示众）才写成人人皆知。胶囊与认知已由上面的 saveCapsule/appendEvent 落过，
         // 这里标 factsSettledAt 防止其它入口重复落事实。
         try {
-          const battleId = `dun_${name}_${round}`;
-          const prev = await getBattle(c.sagaId, battleId);
+          // 同轮公开事件分开存，不能把此前的私密记录一并公开。
+          const battleId = `dun_${name}_${round}${res.publicEvent?"_public":""}`;
+          const existing=await getBattle(c.sagaId,battleId);
+          const key=existing?.exposure==="public"&&!res.publicEvent?battleId+"_private":battleId;
+          const prev=key===battleId?existing:await getBattle(c.sagaId,key);
           const btnLabel = TRAINING_BUTTONS.find((b) => b.id === buttonId)?.label || buttonId;
           const move: BattleMove = {
             actor: c.me,
@@ -288,7 +490,7 @@ knownBy: [c.me, name],
           const rec: BattleRecord = prev
             ? { ...prev, rounds: [...prev.rounds, brow], updatedAt: atMs }
             : {
-                id: battleId,
+                id: key,
                 sagaId: c.sagaId,
                 title: isSelf ? `暗牢调教 · ${name} 自调` : `暗牢调教 · ${c.me} 对 ${name}`,
                 mode: "battle",
@@ -308,10 +510,6 @@ knownBy: [c.me, name],
                 createdAt: atMs,
                 updatedAt: atMs,
               };
-          if (prev && res.publicEvent) {
-            rec.exposure = "public";
-            rec.knownBy = [BATTLE_PUBLIC];
-          }
           await saveBattle(c.sagaId, rec);
         } catch { /* 战录落盘失败不影响调教结算 */ }
 
@@ -353,6 +551,7 @@ knownBy: [c.me, name],
             self: selfRaw ? attachTraining(selfRaw, res.sheets) : null,
             prisoners: prisonersRaw.map((p) => attachTraining(p, res.sheets)),
             reply: res.fixedReply,
+            pending:res.pending,
             deltas: res.deltas,
             climax: res.climax,
             pulse: res.pulse,
@@ -409,96 +608,15 @@ knownBy: [c.me, name],
       return NextResponse.json(written.result);
     }
 
-    // ── v3.103：审讯 · 问话（LLM 扮演被审者；问什么、招什么、真假与埋伏全部由模型推演，不设情报模板）──
-    if (action === "interrogate") {
-      if (isSelf) return NextResponse.json({ ok: false, error: "不能审讯自己——选一个被关押的人。" }, { status: 400 });
-      const method = String(body.method || "press").trim() as InterrogationMethod;
-      if (!INTERROGATION_METHODS.some((m) => m.id === method)) return NextResponse.json({ ok: false, error: "不认识的审讯手段。" }, { status: 400 });
-      const question = String(body.question || "").replace(/\s+/g, " ").trim().slice(0, 120);
-      const fresh = await stateWriter.updateSheets<{ sheet: AnyRec }>(c.sagaId, ({ sheets }) => ({
-        result: { sheet: asRecord((sheets as AnyRec)[name] || c.sheets[name]) },
-      }));
-      const sheet0 = fresh.result.sheet;
-      if (!sheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在暗牢里——得先在正文里把 TA 掳走或诱骗进来关押。` }, { status: 400 });
-      const curTraining0 = normalizeTrainingState(sheet0.trainingState, asRecord(sheet0.relationState).axes);
-      const targetGender0 = normalizeTrainingGender(sheet0.gender, "female");
-      if (curTraining0.fainted) return NextResponse.json({ ok: false, error: "对方已经昏过去了——先让其醒来（洗浴/休整）再问。" }, { status: 400 });
-      if (method === "torture" && curTraining0.health <= 30) return NextResponse.json({ ok: false, error: "再拷打下去人要没命了——先让人缓过来（洗浴/休整/安抚）再问。" }, { status: 400 });
-      const prompt = buildInterrogationPrompt({
-        actor: c.me, target: name, targetGender: targetGender0, round: c.round, method, question,
-        state: curTraining0, profile: interrogationProfileOf(sheet0, name),
-      });
-      let raw = "";
-      try {
-        raw = await completeText(prompt.system, prompt.user, { temperature: 0.82, maxTokens: 520, json: true });
-      } catch (e) {
-        return NextResponse.json({ ok: false, error: `推演没有回上来（${e instanceof Error ? e.message.slice(0, 70) : "模型调用失败"}）——再问一次。` }, { status: 502 });
-      }
-      const utterance = parseInterrogationReply(raw);
-      if (!utterance) return NextResponse.json({ ok: false, error: "推演回执读不出来（模型没有按约定给出 JSON）——再问一次。" }, { status: 502 });
-      const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
-        const now = new Date().toISOString();
-        const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
-          const sheet = asRecord((sheets as AnyRec)[name]);
-          if (!sheet?.relationState?.imprisoned) return { result: { ok: false, error: `${name}不在暗牢里。` } };
-          const baseRs = asRecord(sheet.relationState);
-          const curTraining = normalizeTrainingState(sheet.trainingState, baseRs.axes);
-          const res = applyInterrogation({ state: curTraining, target: name, round, method, utterance, at: now });
-          if (!res.ok) return { result: res };
-          const prevAxes = asRecord(baseRs.axes);
-          const nextRs = {
-            ...baseRs,
-            axes: {
-              affection: Number(prevAxes.affection) || 0,
-              trust: Math.max(0, Math.min(100, res.state.taming)),
-              desire: Number(prevAxes.desire) || 0,
-              fear: res.state.fear,
-            },
-            history: [
-              ...(Array.isArray(baseRs.history) ? baseRs.history : []),
-              { at: now, kind: `interrogate:${method}`, text: res.capsuleLine, deltas: {} },
-            ].slice(-8),
-            updatedAt: now,
-          };
-          const nextSheets: AnyRec = { ...(sheets as AnyRec), [name]: { ...sheet, name, trainingState: res.state, relationState: nextRs, updatedAt: now } };
-          return { sheets: nextSheets, result: { ...res, sheets: nextSheets, reply: utterance.reply } };
-        });
-        const res = written.result;
-        if (!res?.ok) return { result: res };
-        saveCapsule({
-          sagaId: c.sagaId, sessionId, venue: "dungeon", round, actor: c.me, target: name,
-          action: `interrogate:${method}`,
-          detail: `问：「${question || "（默问）"}」→ ${String(utterance.reply).slice(0, 300)}`,
-          summary: res.capsuleLine, visibility: "secret", knownBy: [c.me, name],
-        }, { tiers: memoryTiersOf((res.sheets || {}) as AnyRec, c.me) });
-        const clueLine = res.clue ? `｜口供「${res.clue.topic}」${res.clue.claim}` : "";
-        const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
-          line: `${c.me}审问${name}（${METHOD_LABEL[method]}）：${String(utterance.reply).slice(0, 140)}${clueLine}`.slice(0, 280),
-          kind: "deed", who: [c.me, name], knownBy: [c.me], round, weight: "notable", turnId: null,
-          source: "panel", action: `dungeon:interrogate:${method}`, target: name, outcome: res.capsuleLine,
-        });
-        return {
-          patch: { npcEvents: nextEvents },
-          result: {
-            ok: true, reply: utterance.reply, speaks: res.speaks, deltas: res.deltas, pulse: res.pulse,
-            capsuleLine: res.capsuleLine, method, methodLabel: METHOD_LABEL[method],
-            clue: res.clue ? publicClue(res.clue) : null,
-          },
-        };
-      });
-      const result = out.result || { ok: false, error: "审讯未成" };
-      return NextResponse.json(result, { status: result.ok ? 200 : 400 });
-    }
-
     // ── v3.103：按口供去查证（LLM 裁定真伪与收益；物品进主线背包、钱进钱囊、地点进地图、中伏伤身全部真实落账）──
-    if (action === "pursue_intel") {
+    if (action === "depart_intel" || action === "pursue_intel") {
       const clueId = String(body.clueId || "").trim();
       if (!clueId) return NextResponse.json({ ok: false, error: "缺少要查证的口供。" }, { status: 400 });
       const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round, items, stateId }) => {
         const read = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
           const sheet = asRecord((sheets as AnyRec)[name]);
           const st = normalizeTrainingState(sheet?.trainingState, asRecord(sheet?.relationState).axes);
-          return { result: { sheet, clues: st.interrogation?.clues || [] } };
+          return { result: { sheet, sheets, clues: st.interrogation?.clues || [] } };
         });
         const sheet = asRecord(read.result.sheet);
         const clues = (Array.isArray(read.result.clues) ? read.result.clues : []) as IntelClue[];
@@ -507,6 +625,67 @@ knownBy: [c.me, name],
         if (clue.verdict !== "unverified") return { result: { ok: false, error: "这条口供已经查证过了。" } };
         const econ = normalizeEconomy((ext as AnyRec).economy);
         const places = normalizePlaces((ext as AnyRec).places);
+        // 行旅途中 current 可能仍为出发地。只有实际停靠才可原地寻找，不能覆盖原行程。
+        if (activeStreet(read.result.sheets, sessionId))
+          return {result:{ok:false,error:"请先结束示众。"}};
+        if (!readyToTravel(read.result.sheets[c.me]))
+          return {result:{ok:false,error:"你现在无法出发或寻找，请先恢复行动能力。"}};
+        const travel = trailStatus(ext.journey,places.current);
+        if (travel.onRoad || (action==="depart_intel" && travel.travelling))
+          return { result: { ok: false, error: "尚有行程未结束，请先完成行程或在目的地停靠后寻找。" } };
+        if (isSelf || (!sheet.relationState?.imprisoned && !(sheet.relationState?.dead && sheet.dungeonWorld?.session===sessionId)))
+          return { result:{ok:false,error:"本局没有这条口供。"} };
+        const available = intelParty(ext,read.result.sheets,c.me);
+        const here = places.current || "地牢";
+        const destination = cluePlace(clue,places,read.result.sheets);
+        if (!destination) return {result:{ok:false,error:"地点还不明确，请先追问具体地名。"}};
+
+        // 在会话、人物卡两把现有写锁内提交。模型请求始终在数据库事务之外。
+        async function commitIntel(sheets:AnyRec, patch:AnyRec, inventory?:AnyRec[]) {
+          await prisma.$transaction(async tx => {
+            const live = await tx.gameSession.findUniqueOrThrow({where:{id:sessionId},select:{extensions:true,currentRound:true,sagaId:true}});
+            const saga = await tx.gameSaga.findUniqueOrThrow({where:{id:c.sagaId},select:{characterSheets:true}});
+            if (live.sagaId !== c.sagaId || live.currentRound !== round ||
+                JSON.stringify(parseExtensions(live.extensions)) !== JSON.stringify(ext) ||
+                JSON.stringify(saga.characterSheets) !== JSON.stringify(read.result.sheets))
+              throw new StateWriteError("人物或世界已变化，请刷新后重试。",409);
+            if (inventory && stateId) {
+              const row = await tx.gameState.findFirst({where:{sessionId},orderBy:{round:"desc"},select:{id:true,items:true}});
+              if (row?.id !== stateId || JSON.stringify(row.items) !== JSON.stringify(items))
+                throw new StateWriteError("行囊已经变化，请重新寻找。",409);
+              await tx.gameState.update({where:{id:stateId},data:{items:inventory}});
+            }
+            await tx.gameSaga.update({where:{id:c.sagaId},data:{characterSheets:sheets}});
+            await tx.gameSession.update({where:{id:sessionId},data:{extensions:mergeExtensions(live.extensions,patch) as AnyRec}});
+          });
+        }
+
+        if (action === "depart_intel") {
+          const party = chooseParty(body.party,available);
+          if (!party) return {result:{ok:false,error:"同行人不在队伍中或无法出行。"}};
+          if (!checkSearch(clue.trip,sessionId,places.current,available))
+            return {result:{ok:false,error:"已抵达，请直接寻找。"}};
+          const walked = travelTo(places, destination, round);
+          const trip = {session:sessionId,origin:here,destination:walked.to,party};
+          const status = await stateWriter.updateSheets<AnyRec>(c.sagaId, async ({sheets}) => {
+            const st = normalizeTrainingState(sheet.trainingState,sheet.relationState.axes);
+            const target = st.interrogation?.clues.find(item => item.id === clueId);
+            if (!target) return { result:{ok:false,error:"这条口供已失效。"} };
+            target.trip = trip;
+            const next = {...sheets,[name]:{...sheet,trainingState:st}};
+            const label = party.length ? "与"+party.join("、")+"同行" : "独行";
+            const line = `${c.me}${label}，从「${here}」抵达「${walked.to}」，准备寻找「${clue.topic}」。`;
+            const npcEvents = appendEvent(ext.npcEvents,{line,kind:"deed",who:[c.me,...party],knownBy:[c.me,...party],
+              round,weight:"notable",turnId:null,source:"panel",action:"dungeon:depart_intel",target:name,outcome:label});
+            await commitIntel(next,{places:walked.moved ? walked.next : places,npcEvents});
+            return {result:{ok:true,notice:"已到场，点击寻找。",reply:line,place: walked.to, placeFrom: walked.from,party}};
+          });
+          return { result:status.result };
+        }
+        const blocked = checkSearch(clue.trip,sessionId,places.current,available);
+        if (blocked || clue.trip?.destination !== destination)
+          return {result:{ok:false,error:blocked || "口供地点已变化，请重新出发。"}};
+        const party = clue.trip.party;
         const prompt = buildPursuePrompt({
           actor: c.me, target: name, clue, round, profile: interrogationProfileOf(sheet, name),
           world: {
@@ -521,20 +700,19 @@ knownBy: [c.me, name],
         try {
           raw = await completeText(prompt.system, prompt.user, { temperature: 0.65, maxTokens: 760, json: true });
         } catch (e) {
-          return { result: { ok: false, error: `推演没有回上来（${e instanceof Error ? e.message.slice(0, 70) : "模型调用失败"}）——再试一次。` } };
+          return { result: { ok: false, error: intelError(e) } };
         }
         const outcome = parsePursueReply(raw);
         if (!outcome) return { result: { ok: false, error: "推演回执读不出来（模型没有按约定给出 JSON）——再试一次。" } };
 
-        // 真实出行：必须离开当前所在（不能在地牢里原地查证）。模型给的目的地无效时依次回退到口供牵涉地、当前所在之外。
-        const here = places.current || "地牢";
-        let destination = cleanPlaceName(outcome.place);
-        if (!destination || destination === here) {
-          const alt = cleanPlaceName(clue.about);
-          destination = alt && alt !== here ? alt : `${here}之外`;
-        }
-        const walked = travelTo(places, destination, round);
-
+        if (clue.reality?.startsWith("【明确编造】") && outcome.verdict==="confirmed")
+          return {result:{ok:false,error:"推演与已记录的事实冲突，本次未结算。请重新寻找。"}};
+        if (outcome.place && resolvePlaceName(places,outcome.place).name !== here)
+          return {result:{ok:false,error:"推演返回的地点与现场不符，请重新寻找。"}};
+        if (outcome.gains.items.length && !stateId)
+          return {result:{ok:false,error:"本局还没有行囊记录，请先完成开局再寻找。"}};
+        outcome.gains.places = [...new Set(outcome.gains.places.map(p => cleanPlaceName(p)))]
+          .filter(p => acceptPlaceName(p,new Set(Object.keys(read.result.sheets))) && !places.known.includes(p));
         // 物品先算好（只在 confirmed 时给）：写进主线当前回合的真实背包 items
         const baseItems: AnyRec[] = Array.isArray(items) ? items.map((i) => ({ ...(i as AnyRec) })) : [];
         const nextItems: AnyRec[] = [...baseItems];
@@ -556,7 +734,23 @@ knownBy: [c.me, name],
         }
         const gotItems = gainedItems.length > 0;
         const now = new Date().toISOString();
-        const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
+        // 真实过账：钱进钱囊 / 新地点进地图（只有 confirmed 才有）
+        let nextEcon = econ;
+        let grantedPlaces: string[] = [];
+        if (outcome.verdict === "confirmed") {
+          if (outcome.gains.money > 0) nextEcon = { ...econ, wallet: { ...econ.wallet, amount: Math.max(0, Math.round(econ.wallet.amount + outcome.gains.money)) } };
+          grantedPlaces = outcome.gains.places.map((p) => cleanPlaceName(p)).filter(Boolean).filter((p) => !places.known.includes(p));
+        }
+        let nextPlaces = places;
+        for (const g of grantedPlaces) nextPlaces = registerPlace(nextPlaces, g);
+        const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
+          line: `查证口供「${clue.topic}」（从${name}嘴里问出）：在「${here}」${party.length ? "与"+party.join("、")+"共同寻找" : "独自寻找"}，${outcome.verdict === "confirmed" ? "属实" : outcome.verdict === "trap" ? "是饵，中了埋伏" : "落空"}｜${outcome.narration.slice(0, 130)}`.slice(0, 290),
+          kind: "deed", who: [c.me, ...party], knownBy: [c.me, ...party], round, weight: "notable", turnId: null,
+          source: "panel", action: "dungeon:pursue_intel", target: name, outcome: outcome.verdict,
+        });
+        const patch: Record<string, unknown> = { npcEvents: nextEvents, places: nextPlaces };
+        if (outcome.verdict === "confirmed") patch.economy = nextEcon;
+        const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, async ({ sheets }) => {
           const cur = asRecord((sheets as AnyRec)[name]);
           const curSt = normalizeTrainingState(cur.trainingState, asRecord(cur.relationState).axes);
           const settled = settleClue(curSt, clueId, outcome);
@@ -575,41 +769,23 @@ knownBy: [c.me, name],
               actorDamage.push(`你的生命值-${dh}`, `你的体力-${ds}`);
             }
           }
-          return { sheets: nextSheets, result: { ...settled, sheets: nextSheets, actorDamage } };
+          await commitIntel(nextSheets,patch,gotItems ? nextItems : undefined);
+          return { result: { ...settled, sheets: nextSheets, actorDamage } };
         });
         const res = written.result;
         if (!res?.ok) return { result: res };
 
-        // 真实过账：钱进钱囊 / 新地点进地图（只有 confirmed 才有）
-        let nextEcon = econ;
-        let grantedPlaces: string[] = [];
-        if (outcome.verdict === "confirmed") {
-          if (outcome.gains.money > 0) nextEcon = { ...econ, wallet: { ...econ.wallet, amount: Math.max(0, Math.round(econ.wallet.amount + outcome.gains.money)) } };
-          grantedPlaces = outcome.gains.places.map((p) => cleanPlaceName(p)).filter(Boolean).filter((p) => !places.known.includes(p) && p !== walked.to);
-        }
-        // 位置自动切换：无论属实、落空还是中伏，人都已经真实动身抵达目的地（places.current 随之改变，visits 累加）
-        let nextPlaces = walked.next;
-        for (const g of grantedPlaces) nextPlaces = registerPlace(nextPlaces, g);
-        const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
-          line: `查证口供「${clue.topic}」（从${name}嘴里问出）：离开「${walked.from || here}」前往「${walked.to}」，${outcome.verdict === "confirmed" ? "属实" : outcome.verdict === "trap" ? "是饵，中了埋伏" : "落空"}｜${outcome.narration.slice(0, 130)}`.slice(0, 290),
-          kind: "deed", who: [c.me, name], knownBy: [c.me], round, weight: "notable", turnId: null,
-          source: "panel", action: "dungeon:pursue_intel", target: name, outcome: outcome.verdict,
-        });
         saveCapsule({
           sagaId: c.sagaId, sessionId, venue: "dungeon", round, actor: c.me, target: name,
           action: "pursue_intel",
           detail: `口供「${clue.topic}」${clue.claim} → ${outcome.narration.slice(0, 260)}`,
-          summary: `查证${name}的口供「${clue.topic}」：前往「${walked.to}」，${outcome.verdict === "confirmed" ? "属实兑现" : outcome.verdict === "trap" ? "中了埋伏" : "落空"}${gotItems ? `，得 ${gainedItems.map((g) => g.name).join("、")}` : ""}${outcome.verdict === "confirmed" && outcome.gains.money ? `，进账 ${outcome.gains.money}` : ""}`.slice(0, 110),
-          visibility: "secret", knownBy: [c.me, name],
+          summary: `查证${name}的口供「${clue.topic}」：在「${here}」${party.length ? "与"+party.join("、")+"同行" : "独行"}，${outcome.verdict === "confirmed" ? "属实兑现" : outcome.verdict === "trap" ? "中了埋伏" : "落空"}${gotItems ? `，得 ${gainedItems.map((g) => g.name).join("、")}` : ""}${outcome.verdict === "confirmed" && outcome.gains.money ? `，进账 ${outcome.gains.money}` : ""}`.slice(0, 110),
+          visibility: "secret", knownBy: [c.me, ...party],
         }, { tiers: memoryTiersOf((res.sheets || {}) as AnyRec, c.me) });
-        const patch: Record<string, unknown> = { npcEvents: nextEvents, places: nextPlaces };
-        if (outcome.verdict === "confirmed") patch.economy = nextEcon;
         return {
-          patch,
-          ...(gotItems && stateId ? { stateWrites: [{ id: stateId, items: nextItems }] } : {}),
           result: {
             ok: true, reply: outcome.narration, verdict: outcome.verdict,
-            place: walked.to, placeFrom: walked.from || here, placeMoved: walked.moved, placeIsNew: walked.isNew,
+            place: here, party,
             gains: { items: gainedItems.map((g) => g.name), money: outcome.verdict === "confirmed" ? outcome.gains.money : 0, places: grantedPlaces },
             // 只有真实写进 GameState 背包的才算「入包」；没有当前回合状态行时不虚报
             itemsGained: stateId ? gainedItems : [], actorDamage: res.actorDamage || [],
@@ -637,11 +813,19 @@ knownBy: [c.me, name],
         return NextResponse.json({ ok: false, error: isSelf ? "你已经昏倒，听不进话——先洗浴休整醒来。" : `${who0}已昏倒，听不进话——先洗浴休整让${who0}醒来。` }, { status: 400 });
       }
       let replyOverride = "";
+      const recent=markDetails(attireOfSheetGendered(curSheet0))
+          .filter(m=>["掌印","鞭痕"].includes(m.kind) && /^[左右前后臀臂腿足手颈部外阴肛周腹胸背小头面大]{1,6}$/.test(m.part))
+          .sort((a,b)=>b.at-a.at).slice(0,5);
       try {
-        const p = buildDungeonChatPrompt({ actor: c.me, target: name, text, state: curTraining0, round: c.round, targetGender: targetGender0, isSelf });
-        const raw = await completeText(p.system, p.user, { temperature: 0.85, maxTokens: 140 }).catch(() => "");
+        const p = buildDungeonChatPrompt({ actor: c.me, target: name, text, state: curTraining0, round: c.round, targetGender: targetGender0, isSelf, recent });
+        const scene=memoryContext(name,attireOfSheetGendered(curSheet0));
+        const raw = await completeText(p.system, [p.user,scene].filter(Boolean).join("\n"), { temperature: 0.85, maxTokens: 140 }).catch(() => "");
         replyOverride = cleanDungeonReaction(raw, "");
       } catch { replyOverride = ""; }
+      const last=recent[0];
+      const localResponse=body.impactFeedback===true && last
+        ? last.grade==="heavy" ? "我的"+last.part+"还疼，先停一下。" : "刚才是"+last.part+"，"+(last.count>1?"这几下都在同一处。":"现在还有一点感觉。")
+        : "";
       const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
         const now = new Date().toISOString();
         const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
@@ -654,7 +838,7 @@ knownBy: [c.me, name],
           const res = applyFreeChat({
             state: curTraining, text, actor: c.me, target: name, round, nowIso: now,
             actorGender: actorGender0, targetGender: targetGender0, isSelf,
-            ...(replyOverride ? { replyOverride } : {}),
+            ...(replyOverride || localResponse ? { replyOverride:replyOverride||localResponse } : {}),
           });
           if (!res.ok) return { result: res };
           const prevAxes = asRecord(baseRs.axes);
@@ -711,6 +895,7 @@ knownBy: [c.me, name],
           result: {
             ok: true,
             reply: res.fixedReply,
+            replySource: replyOverride ? "model" : "local",
             deltas: res.deltas,
             climax: res.climax,
             pulse: res.pulse,
@@ -750,7 +935,7 @@ knownBy: [c.me, name],
 
     // ── v3.91：一键宽衣/穿衣（直接改同一份 attire，3D 粉偶的衣层随 worn/off 变化）──
     if (action === "set_dress") {
-      const mode = body.mode === "nude" ? "nude" : "clothed";
+      const mode = body.mode === "piece" ? "piece" : body.mode === "nude" ? "nude" : "clothed";
       const CLOTH_SLOTS = ["armor", "outer", "top", "bottom", "intimate", "underwear", "hosiery", "shoes", "accessory"];
       const FALLBACK: Record<string, string> = { outer: "外袍", top: "月白束袖上衣", bottom: "同色下裙", shoes: "绣鞋" };
       const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
@@ -761,7 +946,28 @@ knownBy: [c.me, name],
         const curAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
         const worn = asRecord(curAttire.worn);
         const off = asRecord(curAttire.off);
-        if (mode === "nude") {
+        if(mode==="piece"){
+          const slot=CLOUD_SLOTS.find(k=>k===body.slot);
+          const state=body.state;
+          if(!slot || (state!=="off" && state!=="worn" && state!=="half") ||
+            (state==="half"&&!["bottom","outer","top","intimate","underwear"].includes(slot))){
+            return {result:{ok:false,error:"衣物或穿着状态无效。"}};
+          }
+          const item=asRecord(worn[slot]);
+          const active=item.name&&item.state!=="off";
+          if(curSheet.gender==="male" || (active?item.name:off[slot])!==CLOUD_SET[slot]){
+            return {result:{ok:false,error:"请先在衣柜换上对应的云汐单件。"}};
+          }
+          worn[slot]={...item,slot,name:CLOUD_SET[slot],state};
+          if(state==="off")off[slot]=CLOUD_SET[slot];
+          else {
+            if(!item.itemId&&curAttire.offIds?.[slot])worn[slot].itemId=curAttire.offIds[slot];
+            delete off[slot];
+          }
+          const attire={...curAttire,worn,off};
+          const notice=(state==="off"?"脱下":state==="half"?"半褪":"穿好")+CLOUD_SET[slot];
+          return {sheets:{...sheets,[name]:{...curSheet,name,attire}},result:{ok:true,attire,notice}};
+        }else if (mode === "nude") {
           for (const slot of CLOTH_SLOTS) {
             const w = asRecord(worn[slot]);
             if (w.name) {
@@ -774,7 +980,7 @@ knownBy: [c.me, name],
           for (const slot of CLOTH_SLOTS) {
             const nm = String(off[slot] || "").trim();
             if (nm && nm !== "发饰") {
-              worn[slot] = { slot, name: nm, state: "worn" };
+              worn[slot] = { slot, name: nm, state: "worn",itemId:curAttire.offIds?.[slot as keyof typeof curAttire.worn] };
             }
             delete off[slot];
           }

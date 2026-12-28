@@ -37,6 +37,7 @@ export function gradeForRemaining(remaining: number): MarkGrade | null {
 
 /** 部位词（长的在前，前缀匹配用） */
 const PART_WORDS = [
+  "左胸", "右胸", "左小腿", "右小腿", "外阴", "肛周",
   "左臀", "右臀", "臀中", "屁股", "后臀", "臀",
   "胸口", "前胸", "胸部", "胸乳", "胸", "乳",
   "后背", "背部", "背", "后腰", "腰间", "腰侧", "腰",
@@ -188,7 +189,7 @@ export function mergeAttireMarks(marks: AttireMark[] | undefined | null): Merged
 }
 
 /** 落一处痕迹（同部位同种类合并升级：轻→中→重；每落一次 age 归零重新计时） */
-export type MarkInput = string | { label?: string; kind?: string; part?: string; grade?: MarkGrade };
+export type MarkInput = string | { point?: import("./attire").MarkPoint; label?: string; kind?: string; part?: string; grade?: MarkGrade };
 
 export function addAttireMark(
   attire: AttireState,
@@ -209,6 +210,8 @@ export function addAttireMark(
   const kind = (parsed.kind || "痕").trim();
   const part = (parsed.part || "").trim();
   const incoming: MarkGrade = parsed.grade || "light";
+  const point=typeof input!=="string"?input.point:undefined;
+  const location=point ? {point} : {};
   const idx = marks.findIndex((m) => {
     const r = resolveMark(m);
     return r.kind === kind && r.part === part;
@@ -217,7 +220,8 @@ export function addAttireMark(
     const cur = resolveMark(marks[idx]);
     const top = GRADE_ORDER.indexOf(incoming) > GRADE_ORDER.indexOf(cur.grade) ? incoming : cur.grade;
     const next: AttireMark = {
-      ...marks[idx],
+      ...marks[idx], ...location,
+      ...((kind==="鞭痕"||kind==="掌印") && point ? {traces:[...(marks[idx].traces??(marks[idx].point?[marks[idx].point!]:[])),point].slice(-8)}:{}),
       kind, part,
       grade: bumpGrade(top),
       age: 0,
@@ -229,6 +233,8 @@ export function addAttireMark(
     return { attire: { ...a, marks: marks.slice(-ATTIRE_MARK_MAX) }, merged: true, text: resolveMark(next).text };
   }
   const mk: AttireMark = {
+    ...location,
+    ...((kind==="鞭痕"||kind==="掌印") && point ? {traces:[point]}:{}),
     label: `${kind}${part ? `·${part}` : ""}`,
     at: nowMs,
     kind, part,
@@ -387,7 +393,7 @@ type PartClass = "butt" | "chest" | "back" | "belly" | "leg" | "foot" | "arm" | 
 function partClass(part: string): PartClass {
   const p = part || "";
   if (!p) return "other";
-  if (/(臀|屁股)/.test(p)) return "butt";
+  if (/(臀|屁股|肛周|外阴)/.test(p)) return "butt";
   if (/(胸|乳)/.test(p)) return "chest";
   if (/背/.test(p)) return "back";
   if (/(腰|腹)/.test(p)) return "belly";
@@ -420,8 +426,8 @@ export function markCoverInfo(attire: AttireState, part: string): { visible: boo
   };
   let cover = "";
   switch (cls) {
-    case "butt": cover = pick(["bottom", "outer"]); break;
-    case "chest": cover = pick(["top", "intimate", "underwear", "outer", "armor"]); break;
+    case "butt": cover = pick(["bottom", "underwear", "outer"]); break;
+    case "chest": cover = pick(["top", "intimate", "outer", "armor"]); break;
     case "back": cover = pick(["outer", "top", "intimate", "armor"]); break;
     case "belly": cover = pick(["intimate", "top", "bottom", "outer", "armor"]); break;
     case "leg": cover = pick(["bottom", "hosiery"]); break;
@@ -482,9 +488,4 @@ export function marksContextLines(name: string, attire: AttireState): string[] {
 }
 
 /** 痕迹相关的正文规则（附在衣着可见性段后） */
-export const MARKS_CONTEXT_RULES = [
-  "【痕迹 · 本人有意识 · 旁人只看得见露出来的】",
-  "痕迹是有等级的（轻 / 中 / 重）：轻只剩淡印；中泛红一碰就疼；重红肿火辣辣地疼。同处同类痕每次再落一下升一级；自然消退按节算，轻 1 节、中 2 节、重 3 节必定消尽；若正文里已经把治疗写完（上药、敷药、包扎、揉散 → 降一级；治好、痊愈、愈合、无痕 → 消掉），痕迹就按写明的事实走。",
-  "被打的人自己清清楚楚：哪一处挨的、多重、碰一下什么滋味——坐下去会抽气、走路会侧着身子避开、不自觉护着那处、被衣料擦到会皱眉。掌印在屁股就会坐不住；鞭痕在背就不敢靠；蜡痕在胸腹被衣料一蹭就缩。本人绝不会装作没挨过。",
-  "旁人不会凭空知道：被衣物严实穿好盖住的部位，旁人绝对看不见痕迹，也不知道那里疼；只有该部位裸露在外（脱着、半褪、掀开、走光）旁人才一眼看见那张掌印 / 鞭痕 / 蜡痕。就算看不见，中度以上的疼也会从动作、坐姿、抽气里透出来，让人察觉「好像很痛」。",
-].join("\n");
+export { MARKS_CONTEXT_RULES } from "./mark-context-rules";

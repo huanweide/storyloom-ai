@@ -1,3 +1,5 @@
+import {excerpt, spread} from "@/lib/import/coverage";
+import {matchTitle} from "@/lib/import/splitter";
 /**
  * 大一统解析门面（2026-12-03）——同人 / 导入 / 小说三入口共用的一套后端逻辑。
  *
@@ -70,7 +72,8 @@ export interface ParsedBundle {
    */
   reveal: Record<string, RevealInfo>;
   digest: { timeline: string; storyline: string };
-  meta: { chapters: number; words: number; elapsedMs: number };
+  evidence?: Record<string,{ chapter:number; title:string; quote:string }>;
+  meta: { source?:"chapter-memory";missing?:number[]; chapters: number; words: number; elapsedMs: number; sampled?:number; clipped?:boolean };
 }
 
 export function emptyBundle(): ParsedBundle {
@@ -89,7 +92,7 @@ export function emptyBundle(): ParsedBundle {
 
 /* ────────────────────────── 文本 → 章节 ────────────────────────── */
 
-const CHAPTER_HEAD = /^\s*(?:第[0-9一二三四五六七八九十百零〇两]+[章节回卷部篇][^\n]{0,40}|Chapter\s+\d+[^\n]{0,40}|[0-9]+[、.．][^\n]{0,30})\s*$/;
+const CHAPTER_HEAD = /^\s*第\s*[0-9一二三四五六七八九十百千万零〇两]+\s*[卷部篇][^。！？!?\n]{0,40}$/;
 
 /** 网页/百科的导航词不是章节，也不该进时间线 */
 const NOISE_SECTION = new Set([
@@ -105,7 +108,7 @@ export function textToChapters(text: string, perChapter = 1800): ParsedChapter[]
   const lines = src.split("\n");
   const heads: number[] = [];
   lines.forEach((l, i) => {
-    if (CHAPTER_HEAD.test(l)) heads.push(i);
+    if (matchTitle(l) || CHAPTER_HEAD.test(l)) heads.push(i);
   });
   if (heads.length >= 2) {
     const out: ParsedChapter[] = [];
@@ -117,7 +120,7 @@ export function textToChapters(text: string, perChapter = 1800): ParsedChapter[]
       if (!content) continue;
       out.push({ index: k + 1, title, content, wordCount: content.length });
     }
-    return out.slice(0, 400);
+    return out;
   }
   // 无章标：百科/设定文本有「创作背景 / 角色介绍 / 黑夜教会 / 封印物」这类节标题，
   // 拿它当章名；真机旧实现一律叫「片段 N」，时间线里全是「片段 1/2/3」，等于没解析。
@@ -146,7 +149,7 @@ export function textToChapters(text: string, perChapter = 1800): ParsedChapter[]
     buf += `${para}\n`;
   }
   flush();
-  return out.slice(0, 400);
+  return out;
 }
 
 /* ────────────────────────── 候选 → 统一契约 ────────────────────────── */
@@ -332,9 +335,16 @@ function toStorylines(assets: ExtractedAssets, chapters: ParsedChapter[], timeli
 
 export function buildParsedBundle(text: string, opts: { openingText?: string } = {}): ParsedBundle {
   const t0 = Date.now();
-  const chapters = textToChapters(text);
+  const source = textToChapters(text);
+  const total = source.at(-1)?.index ?? 0;
+  const selected = spread(source,400);
+  const budget = Math.floor(200_000 / Math.max(1,selected.length));
+  const chapters = selected.map(c=>({...c,content:excerpt(c.content,Math.min(budget,12000))}));
+  const clipped = selected.length !== source.length || chapters.some(c=>c.content.length!==c.wordCount);
+  if (clipped) text = chapters.map(c=>c.title+"\n"+c.content).join("\n\n");
   if (!chapters.length) return emptyBundle();
   const assets = extractAssets(chapters, {
+    stride: 1,
     maxCharacters: 30,
     maxLore: 60,
     maxCommitments: 30,
@@ -379,10 +389,19 @@ export function buildParsedBundle(text: string, opts: { openingText?: string } =
   // 时序注解：规则层只靠章号 + 终局词判，不依赖 LLM。
   // 角色只看名字首次出现的章节——背景里写了「序列0」不代表开局就身处序列0，
   // 那是后期形态，应该拆成后期卡而不是把人整张判成剧透。
+  const evidence: NonNullable<ParsedBundle["evidence"]> = {};
+  const locate = (key:string,name:string) => {
+    const chapter = chapters.find(c=>c.content.includes(name));
+    if (!chapter) return;
+    const pos=chapter.content.indexOf(name);
+    const quote=chapter.content.slice(Math.max(0,pos-42),pos+name.length+65).split("\n…\n").find(t=>t.includes(name))?.trim() ?? name;
+    evidence[key]={chapter:chapter.index,title:chapter.title,quote};
+    return chapter;
+  };
   const reveal: Record<string, RevealInfo> = {};
   for (const c of characters) {
-    const ch = chapters.find((x) => x.content.includes(c.name));
-    const at = ch ? chapters.indexOf(ch) + 1 : null;
+    const ch = locate("char:"+c.name,c.name);
+    const at = ch?.index ?? null;
     // 百科式人物表把全书人物都写在第一章，光靠章号会全判开局；
     // 取名字所在的那句话，「尚未与主角碰面 / 不在廷根开场」这类提示才认得出后期人物。
     const sentences = ch?.content.split(/(?<=[。！？\n])/) ?? [];
@@ -394,7 +413,7 @@ export function buildParsedBundle(text: string, opts: { openingText?: string } =
       { firstChapter: at || null },
       // 角色背景常写「后来成为序列0」——那是后期形态，不能把人整张判成剧透；
       // 但「尚未与主角碰面 / 不在开局地点」这类提示必须拦住。
-      { text: `${c.background} ${around}`, totalChapters: chapters.length, ignoreEndgame: true },
+      { text: `${c.background} ${around}`, totalChapters: total, ignoreEndgame: true },
     );
     // 百科把全书人物都塞在「角色介绍」一节，章号全等于 1。改看地点：
     // 角色所在句明确写了开局节点里没有的地方（贝克兰德/外海/神弃之地），
@@ -415,20 +434,21 @@ export function buildParsedBundle(text: string, opts: { openingText?: string } =
   for (const l of loreEntries) {
     // 规则草稿的 content 是占位句（「出现约 N 次，详情待补」），不含判据；
     // 必须读该词条在原文里的那一句，否则「后期才成立」的组织会被判开局已知。
-    const sourceLine = chapters.flatMap((c) => c.content.split(/(?<=[。！？\n])/)).find((s) => s.includes(l.title)) ?? "";
+    const origin = locate("lore:"+l.title,l.title);
+    const sourceLine = origin?.content.split(/(?<=[。！？\n])/).find(s=>s.includes(l.title)) ?? "";
     reveal[`lore:${l.title}`] = normalizeReveal(
-      {},
-      { text: `${l.title}。${l.content} ${sourceLine}`, totalChapters: chapters.length },
+      {firstChapter:origin?.index ?? null},
+      { text: `${l.title}。${l.content} ${sourceLine}`, totalChapters: total },
     );
   }
   for (const t of timeline) {
     reveal[`time:${t.chapter}:${t.title}`] = normalizeReveal(
       { firstChapter: t.chapter },
-      { text: t.title, totalChapters: chapters.length },
+      { text: t.title, totalChapters: total },
     );
   }
   for (const s of storylines) {
-    reveal[`story:${s.title}`] = normalizeReveal({}, { text: `${s.title}。${s.description}`, totalChapters: chapters.length });
+    reveal[`story:${s.title}`] = normalizeReveal({}, { text: `${s.title}。${s.description}`, totalChapters: total });
   }
   return {
     characters,
@@ -438,10 +458,11 @@ export function buildParsedBundle(text: string, opts: { openingText?: string } =
     storylines,
     hooks: assets.commitments.map((c) => c.description).slice(0, 20),
     reveal,
+    evidence,
     digest: { timeline: assets.timelineDigest, storyline: assets.storylineDigest },
     meta: {
-      chapters: chapters.length,
-      words: chapters.reduce((n, c) => n + c.wordCount, 0),
+      chapters: source.length, sampled: assets.sampledChapters, clipped,
+      words: source.reduce((n, c) => n + c.wordCount, 0),
       elapsedMs: Date.now() - t0,
     },
   };
@@ -635,12 +656,15 @@ export function mergeBundles(base: ParsedBundle, extra: ParsedBundle): ParsedBun
     hooks: uniq(base.hooks, extra.hooks, (h) => h),
     // 时序注解同源合并：先来的判定优先（同名不覆盖），新增段落的判定按 key 补进
     reveal: { ...extra.reveal, ...base.reveal },
+    evidence: {...extra.evidence,...base.evidence},
     geoChain: [...new Set([base.geoChain, extra.geoChain].filter(Boolean).flatMap((s) => s.split("｜")))].join("｜"),
     digest: {
       timeline: [base.digest.timeline, extra.digest.timeline].filter(Boolean).join("\n"),
       storyline: [base.digest.storyline, extra.digest.storyline].filter(Boolean).join("\n"),
     },
     meta: {
+      sampled: (base.meta.sampled ?? base.meta.chapters) + (extra.meta.sampled ?? extra.meta.chapters),
+      clipped: !!(base.meta.clipped || extra.meta.clipped),
       chapters: base.meta.chapters + extra.meta.chapters,
       words: base.meta.words + extra.meta.words,
       elapsedMs: base.meta.elapsedMs + extra.meta.elapsedMs,

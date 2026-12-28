@@ -46,11 +46,14 @@ import { deadSeal, isGenericName } from "@/core/game/character-admission";
 import { semanticBrief } from "@/core/game/play-switch";
 import { INSPECT_CHANNELS, type InspectChannel } from "@/core/game/inspect";
 import type { ExtendedAction } from "@/core/game/verbs";
+import {PracticePanel} from "./PracticePanel"
+import {PortraitStudio} from "./PortraitStudio"
+import {onLedgerChanged,notifyLedgerChanged} from "@/core/game/ledger-bus"
 import type { CharacterSheet } from "./CharacterSheetPanel";
 import { BodyTouchPanel } from "./BodyTouchPanel";
 import { ItemEditor, type EditableItem } from "./ItemEditor";
 import { SocialActions } from "./SocialPanel";
-import { AttributeLayersPanel } from "./AttributeLayersPanel";
+
 import { Figure } from "@/components/game/NameGlyph";
 
 /**
@@ -120,18 +123,6 @@ const BOND_ASK_LABEL: Record<string, string> = {
  * 求关系的分组（2026-11-26）：七个按钮平铺像一排开关，看不出"这是三种不同的事"。
  * 按人情世故分三组——师门讲传承、盟约讲利害、情缘讲私情。
  */
-/**
- * 本事的门类（2026-11-26 参考鬼谷技能页的分栏，不抄名词）：
- * 能力是自由文本，这里只按字面归个类，**不判断强弱、不补数值**。
- */
-const SKILL_KINDS: Array<{ key: string; label: string; test: RegExp }> = [
-  { key: "martial", label: "武", test: /刀|剑|枪|棍|拳|掌|指|腿|弓|弩|暗器|鞭|锤|斧|钺|钩|叉/ },
-  { key: "art", label: "术", test: /术|法|咒|符|阵|丹|炼|蛊|毒|医|巫/ },
-  { key: "body", label: "体", test: /身法|轻功|步|体|气|功|心法|内息|筋骨|目力|耳力/ },
-  { key: "craft", label: "艺", test: /机关|锻|铸|烹|画|琴|棋|书|算|商|鉴|盗|锁/ },
-  { key: "other", label: "杂", test: /$^/ },
-];
-
 const BOND_GROUPS: Array<{ label: string; hint: string; keys: Array<keyof typeof BOND_ASK_LABEL> }> = [
   { label: "师门", hint: "传承", keys: ["master", "disciple", "peer"] },
   { label: "盟约", hint: "利害", keys: ["sworn", "ally", "comrade"] },
@@ -239,12 +230,17 @@ function Field({ label, value, masked }: { label: string; value?: string; masked
   );
 }
 
+
 export function PersonPanel({
   open, name, sagaId, level, items, extSlots, disabled, fallbackBrief, isSelf, onAct, suggestions, onExtChange, sessionId, onOpenChat, onSpar, onClose,
 }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
-  const [sheet, setSheet] = useState<CharacterSheet | null>(null);
+  const [sheet,setSheet]=useState<CharacterSheet|null>(null)
+  const [redraw,setRedraw]=useState("")
+  const [revision,setRevision]=useState(0)
+  useEffect(()=>{setRedraw("");setSheet(null)},[open,name,sagaId,sessionId])
+  useEffect(()=>{if(open)return onLedgerChanged(()=>setRevision(x=>x+1))},[open])
   /** 自定义物品修改器（2026-12-19）：正在编辑的物品；保存后先本地覆盖显示，库里同时已落盘 */
   const [editingItem, setEditingItem] = useState<SheetItem | null>(null);
   const [itemOverlay, setItemOverlay] = useState<Record<string, Partial<SheetItem>>>({});
@@ -433,10 +429,9 @@ export function PersonPanel({
   useEffect(() => {
     if (!open || !name) return;
     let alive = true;
-    setSheet(null);
     (async () => {
       try {
-        const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`);
+        const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? "?sessionId="+encodeURIComponent(sessionId) : ""}`);
         if (!res.ok) return;
         const data = await res.json();
         // 接口返回的是 { ok, playAsName, sheets: Record<名字, 人物卡>, candidates }
@@ -449,7 +444,7 @@ export function PersonPanel({
       }
     })();
     return () => { alive = false; };
-  }, [open, name, sagaId]);
+  }, [open, name, sagaId, sessionId,revision]);
 
   useEffect(() => {
     if (!open) { setTab("overview"); setCustom(""); setFillMsg(null); setAvatarMsg(null); setAvatarBusy(null); setRelNote(""); setRelSaved(false); setFineWrite(false); setDetailKey(null); setDetailText(""); }
@@ -503,7 +498,7 @@ export function PersonPanel({
   const self = !!isSelf || !!sheet?.isPlayer;
   const avatarUrl = sheet?.avatarVersion
     ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`
-    : null;
+    : /^\/weaver\/ward\/(city|night)\/[a-z0-9-]+\.webp$/.test(sheet?.portrait||"")?sheet?.portrait:null;
   /** 导入 / 生成统一入口。重 roll 带随机 roll 值，后端据此换一个构图变体。 */
   const postAvatar = async (
     payload: { generate?: boolean; image?: string; roll?: number },
@@ -520,7 +515,8 @@ export function PersonPanel({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data?.error || "头像保存失败");
-      setSheet((prev) => (prev ? { ...prev, avatarVersion: data.avatarVersion } : prev));
+      setSheet((prev) => (prev?.name===name ? { ...prev, avatarVersion: data.avatarVersion } : prev));
+      notifyLedgerChanged("person",name);
       setAvatarMsg(busy === "gen" ? "立绘已成" : "头像已导入");
     } catch (e: any) {
       setAvatarMsg(`${busy === "gen" ? "生成失败" : "导入失败"}：${e?.message || "未知错误"}`);
@@ -531,13 +527,13 @@ export function PersonPanel({
   // 自动生成：开关开着 + 这个人还没头像 + 本次打开没试过 → 生一张（只试一次，失败不反复烧钱）
   useEffect(() => {
     if (!open || !name || !autoAvatar || !self) return;
-    if (sheet?.avatarVersion) return;
+    if (!sheet||sheet.name!==name||sheet.avatarVersion||avatarUrl) return;
     const key = `${sagaId}:${name}`;
     if (autoTried === key) return;
     setAutoTried(key);
     void postAvatar({ generate: true, roll: Date.now() }, "gen");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, name, autoAvatar, sheet?.avatarVersion, autoTried]);
+  }, [open, name, autoAvatar, sheet?.avatarVersion, autoTried,sheet?.name,avatarUrl,sagaId,self]);
 
   // 最近一条与他的往来：按轮次取，不按数组顺序——
   // 数组顺序是存储顺序（老线程在前），直接取末尾会一直停在旧线程上（真机踩到：
@@ -819,14 +815,10 @@ export function PersonPanel({
               >
                 {avatarBusy === "import" ? "导入中…" : "导入"}
               </button>
-              <button
-                className="zp-avatar-btn gen"
-                disabled={!!avatarBusy}
-                onClick={() => void postAvatar({ generate: true, roll: Date.now() }, "gen")}
-                title={avatarUrl ? "换一张：按档案重新生成立绘（每次不同）" : "按档案生成立绘（五要素提示词，生图服务在设置里配置）"}
-              >
-                {avatarBusy === "gen" ? "生成中…" : avatarUrl ? "重 roll" : "AI 生成"}
-              </button>
+              <button type="button" className="zp-avatar-btn gen" disabled={!!avatarBusy||!sheet}
+                onClick={()=>setRedraw(name)} title="重绘立绘与编辑提示词">重绘</button>
+              {redraw&&redraw===name&&sheet&&<PortraitStudio key={sagaId+name} sheet={sheet} sagaId={sagaId} current={avatarUrl||""}
+                close={()=>setRedraw("")} onSaved={patch=>{setSheet(prev=>prev?.name===name?{...prev,avatarVersion:patch.avatarVersion,avatarPrompt:patch.avatarPrompt,gender:patch.gender||prev.gender}:prev);setAvatarMsg("立绘已更新")}}/>}
               <button
                 className={`zp-avatar-btn${autoAvatar ? " on" : ""}`}
                 onClick={toggleAutoAvatar}
@@ -854,6 +846,7 @@ export function PersonPanel({
             {titleLine
               ? <p className="zp-title">{titleLine}</p>
               : !sheet && <p className="zp-title">{semantic.brief}</p>}
+
             {/* 退场死亡印章：垫后不删除，卡永远打得开 */}
             {seal && <span className="zp-dead-seal inline">{seal}</span>}
             {!self && (
@@ -1000,41 +993,9 @@ export function PersonPanel({
               {/* ── 概览：状态 + 属性速览 + 探查回执 ── */}
               {tab === "overview" && (
                 <div className="zp-sect">
-                  {/* 五层属性：把散在各页的档案按"影响什么决策"归位，不新增字段 */}
-                  <AttributeLayersPanel
-                    inputs={{
-                      status: sheet?.status,
-                      abilities: sheet?.abilities,
-                      personality: sheet?.personality,
-                      core: sheet?.core,
-                      relationNote: sheet?.relationNote,
-                      itemCount: theirs.length,
-                    }}
-                  />
+                  {sheet&&<PracticePanel key={name} sheet={sheet} compact sessionId={sessionId} sagaId={sagaId}/>}
                   {sheet?.status && (
                     <div className="zp-status">
-                      {typeof sheet.status.hp === "number" && (
-                        <div className="zp-stat">
-                          <span className="zp-stat-k">体力</span>
-                          <span className="zp-stat-bar">
-                            {Array.from({ length: 10 }, (_, i) => (
-                              <i key={i} className={i < Math.round((sheet.status!.hp || 0) / 10) ? "on hp" : ""} />
-                            ))}
-                          </span>
-                          <span className="zp-stat-n">{sheet.status.hp}</span>
-                        </div>
-                      )}
-                      {typeof sheet.status.spirit === "number" && (
-                        <div className="zp-stat">
-                          <span className="zp-stat-k">精神</span>
-                          <span className="zp-stat-bar">
-                            {Array.from({ length: 10 }, (_, i) => (
-                              <i key={i} className={i < Math.round((sheet.status!.spirit || 0) / 10) ? "on sp" : ""} />
-                            ))}
-                          </span>
-                          <span className="zp-stat-n">{sheet.status.spirit}</span>
-                        </div>
-                      )}
                       <div className="zp-stat-tags">
                         {sheet.status.injury && <span className="zp-tag inj">{sheet.status.injury}</span>}
                         {sheet.status.mood && <span className="zp-tag mood">{sheet.status.mood}</span>}
@@ -1369,60 +1330,7 @@ export function PersonPanel({
               )}
 
               {/* ── 本事：功法神通（检定时按它给探查/判定加成） ── */}
-              {tab === "skills" && (
-                <div className="zp-sect">
-                  <p className="zp-sect-h">本事<span>　他会什么，按门类分</span></p>
-                  {sheet?.abilities && sheet.abilities.length > 0 ? (
-                    <ul className="zp-skills">
-                      {sheet.abilities.map((a, idx) => {
-                        const k = SKILL_KINDS.find((x) => x.test.test(a)) || SKILL_KINDS[SKILL_KINDS.length - 1];
-                        return (
-                          <li key={idx} className="zp-skill">
-                            <span className={`zp-skill-tag ${k.key}`}>{k.label}</span>
-                            <span className="zp-skill-name">{a}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : (
-                    <p className="zp-empty">档案里没记他会什么——底细页「一键填充」可补。</p>
-                  )}
-                  {!!(sheet?.weapons?.length || sheet?.moves?.length) && (
-                    <div className="mt-3 space-y-2">
-                      {!!sheet?.weapons?.length && (
-                        <div>
-                          <p className="zp-sect-h">兵刃<span>　战斗时直接调用</span></p>
-                          <ul className="zp-skills">
-                            {sheet.weapons.map((w, i) => (
-                              <li key={i} className="zp-skill">
-                                <span className="zp-skill-tag">兵刃</span>
-                                <span className="zp-skill-name">{w}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                      {!!sheet?.moves?.length && (
-                        <div>
-                          <p className="zp-sect-h">招式<span>　战斗时按这些出招</span></p>
-                          <ul className="zp-skills">
-                            {sheet.moves.map((m, i) => (
-                              <li key={i} className="zp-skill">
-                                <span className="zp-skill-tag">招式</span>
-                                <span className="zp-skill-name">{m}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {!self && (
-                    <p className="zp-hint">探查他时，你自己的本事（这一页是<b>他的</b>）决定看多清。</p>
-                  )}
-                </div>
-              )}
-
+              {tab==="skills"&&sheet&&<PracticePanel key={name} sheet={sheet} sessionId={sessionId} sagaId={sagaId}/>}
               {/* ── 交往：他跟谁、做过什么（2026-11-28） ──
                   用户要"工整的一行一件"，也要"完整过程不是一堆流水账"。
                   两者不矛盾，只是**分两层**：

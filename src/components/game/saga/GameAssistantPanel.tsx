@@ -1,18 +1,19 @@
 "use client";
 
 /**
- * 游戏本 · 墨灵管家（2026-12-05）
+ * 游戏本 · 织梦人管家（2026-12-05）
  *
  * 移植小说模式的 AI 助手，但权限落在游戏本的数据上：
  *   角色卡（改名/删除/改属性/新增）、世界卡（增删改，15 类）、
  *   故事卡、物品/背包、世界名。
  *
  * 两条硬规矩：
- *   ① 墨灵只给提案，不直接改库；每条都要玩家点「采纳」才执行（确定态）。
+ *   ① 织梦人只给提案，不直接改库；每条都要玩家点「采纳」才执行（确定态）。
  *   ② 聊天记录存本机（按游戏本分开），只有点「清空」才没。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ThreadHint } from "@/components/ThreadHint";
 import { Icon } from "@/components/ui/icons";
 import { toastError } from "@/components/ui/toast";
 
@@ -60,10 +61,10 @@ const OP_LABEL: Record<string, string> = {
 };
 
 const QUICK = [
-  "检查人物名录，哪些不是人？",
-  "把误建成人物的规则/概念删掉",
-  "给背包加一把钥匙",
-  "这个世界的名字改一下",
+  "核对人物名录",
+  "梳理世界规则",
+  "拟一张故事卡",
+  "检查角色关系",
 ];
 
 function uid() {
@@ -87,11 +88,14 @@ function opHeadline(op: AssistantOp): string {
 }
 
 export function GameAssistantPanel({
+  player, chapter,
   sagaId,
   open,
   onClose,
   onChanged,
 }: {
+  player?: string;
+  chapter?: string;
   sagaId: string;
   open: boolean;
   onClose: () => void;
@@ -102,6 +106,14 @@ export function GameAssistantPanel({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [usage, setUsage] = useState({ total: 0, calls: 0, prompt: 0, completion: 0 });
+  const pending = messages.reduce((n,m) => n + (m.ops?.filter(op => op.status === "pending").length || 0),0);
+  const applying = useRef(new Set<string>());
+  useEffect(() => {
+    if (!open) return;
+    function escape(e: KeyboardEvent) { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }
+    document.addEventListener("keydown", escape, true);
+    return () => document.removeEventListener("keydown", escape, true);
+  }, [open, onClose]);
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -110,7 +122,7 @@ export function GameAssistantPanel({
       const raw = localStorage.getItem(`${STORE_PREFIX}${sagaId}`);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setMessages(parsed);
+        if (Array.isArray(parsed)) setMessages(parsed.map((m: Msg) => ({ ...m, ops: m.ops?.map(op => op.status === "running" ? { ...op, status: "error", error: "执行结果未知，请核对存档后再决定是否重试" } : op) })));
       }
       const u = localStorage.getItem(`${USAGE_PREFIX}${sagaId}`);
       if (u) {
@@ -161,7 +173,7 @@ export function GameAssistantPanel({
         body: JSON.stringify({ message: content, history }),
       });
       const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "墨灵没接上话");
+      if (!res.ok) throw new Error(d.error || "织梦人没接上话");
       const ms = Date.now() - started;
       const ops: AssistantOp[] = Array.isArray(d.ops) ? d.ops.map((o: any) => ({ ...o, status: "pending" as const })) : [];
       setMessages((prev) => [...prev, {
@@ -185,7 +197,7 @@ export function GameAssistantPanel({
         });
       }
     } catch (e: any) {
-      toastError(e?.message || "墨灵没接上话");
+      toastError(e?.message || "织梦人没接上话");
       setMessages((prev) => [...prev, { id: uid(), role: "agent", content: `出错了：${e?.message || "没接上话"}` }]);
     } finally {
       setBusy(false);
@@ -196,6 +208,10 @@ export function GameAssistantPanel({
     const msg = messages.find((m) => m.id === msgId);
     const op = msg?.ops?.[idx];
     if (!op || op.status === "running" || op.status === "done") return;
+    const requestId = msgId + ":" + idx;
+    if (!Object.hasOwn(OP_LABEL, op.op) || applying.current.has(requestId)) return;
+    if (op.op.startsWith("delete_") && !window.confirm("确认删除「" + opHeadline(op) + "」？这会修改当前游戏存档。")) return;
+    applying.current.add(requestId);
     const setOp = (patch: Partial<AssistantOp>) => {
       setMessages((prev) => prev.map((m) => m.id === msgId
         ? { ...m, ops: m.ops?.map((o, i) => (i === idx ? { ...o, ...patch } : o)) }
@@ -214,10 +230,11 @@ export function GameAssistantPanel({
       onChanged?.();
     } catch (e: any) {
       setOp({ status: "error", error: e?.message || "执行失败" });
-    }
+    } finally { applying.current.delete(requestId); }
   }, [messages, sagaId, onChanged]);
 
   const clearAll = () => {
+    if (!window.confirm("清空本游戏的助手聊天与用量统计？")) return;
     setMessages([]);
     try {
       localStorage.removeItem(`${STORE_PREFIX}${sagaId}`);
@@ -229,16 +246,16 @@ export function GameAssistantPanel({
   return (
     <>
       {open && (
-        <div className="fixed right-0 top-0 z-[76] flex h-full w-[380px] max-w-[92vw] flex-col border-l border-[var(--nv-border-2)] bg-[var(--nv-abyss)] shadow-[-18px_0_44px_-30px_rgba(0,0,0,.6)]">
+        <div role="complementary" aria-label="织梦人游戏助手" className="weaver-game fixed right-0 top-0 z-[76] flex h-dvh w-[420px] max-w-full flex-col border-l border-[var(--nv-border-2)] bg-[var(--nv-abyss)] shadow-[-18px_0_44px_-30px_rgba(0,0,0,.6)]">
           <div className="flex shrink-0 items-center gap-2 border-b border-[var(--nv-border-2)] px-4 py-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--nv-creative)]/15 text-[var(--nv-creative)]">
+            <span className="weave-face flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--nv-creative)]/15 text-[var(--nv-creative)]">
               <Icon name="sparkles" size={14} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-bold text-[var(--nv-text-primary)]">墨灵 · 游戏本管家</p>
-              <p className="text-[10px] text-[var(--nv-text-muted)]">只给提案，你点采纳才动手</p>
+              <p className="truncate text-[13px] font-bold text-[var(--nv-text-primary)]">织梦人 · 天机织机之灵</p>
+              <p className="text-[10px] text-[var(--nv-text-muted)]">仅提案 · 逐条采纳后写入 {pending > 0 && " · 待处理 " + pending}</p>
             </div>
-            <button onClick={onClose} aria-label="关闭墨灵" title="关闭" className="rounded p-1 text-[var(--nv-text-muted)] hover:text-[var(--nv-text-primary)]">
+            <button onClick={onClose} aria-label="关闭织梦人" title="关闭" className="rounded p-1 text-[var(--nv-text-muted)] hover:text-[var(--nv-text-primary)]">
               <Icon name="x" size={15} />
             </button>
           </div>
@@ -247,7 +264,7 @@ export function GameAssistantPanel({
             {([
               ["chat", "助手"],
               ["usage", `统计 · ${usage.total} tokens`],
-              ["guide", "教程"],
+              ["guide", "权限说明"],
             ] as const).map(([k, label]) => (
               <button
                 key={k}
@@ -261,10 +278,14 @@ export function GameAssistantPanel({
 
           {tab === "chat" && (
             <>
+              <ThreadHint text={!player
+                ? "检查现有人物，推荐适合扮演的角色，先不修改。"
+                : "围绕" + player + (chapter ? "在《" + chapter + "》" : "") + "的处境，核对已有设定，提示一条可能的后果。只分析，不改存档。"}
+                onPick={hint => { setDraft(old => old ? old + "\n" + hint : hint); }} />
               <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
                 {messages.length === 0 && (
                   <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/60 p-3">
-                    <p className="text-[12px] font-medium text-[var(--nv-text-primary)]">墨灵可以替你打理这些事</p>
+                    <p className="text-[12px] font-medium text-[var(--nv-text-primary)]">你来决定走哪条路，我帮你理清线索。</p>
                     <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10.5px] leading-relaxed text-[var(--nv-text-tertiary)]">
                       <span className="rounded bg-[var(--nv-surface-2)]/70 px-2 py-1">角色卡改名与档案</span>
                       <span className="rounded bg-[var(--nv-surface-2)]/70 px-2 py-1">清理误建人物</span>
@@ -305,13 +326,21 @@ export function GameAssistantPanel({
                               ) : (
                                 <button
                                   onClick={() => void apply(m.id, i)}
-                                  disabled={op.status === "running"}
+                                  disabled={op.status === "running" || !Object.hasOwn(OP_LABEL, op.op)}
                                   className="rounded bg-[var(--nv-creative)]/15 px-1.5 py-0.5 text-[9px] font-medium text-[var(--nv-creative)] disabled:opacity-50"
                                 >
                                   {op.status === "running" ? "执行中" : op.status === "error" ? "重试" : "采纳"}
                                 </button>
                               )}
                             </div>
+                            {(op.content || op.desc || op.background || op.patch || op.owner || op.category) && (
+                              <div className="my-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--nv-surface-2)] p-2 text-xs leading-relaxed">
+                                {op.category && <p>分类 · {String(op.category)}</p>}
+                                {op.owner && <p>持有者 · {String(op.owner)}</p>}
+                                {String(op.content || op.desc || op.background || "")}
+                                {op.patch && Object.entries(op.patch).map(([field,value]) => <p key={field}>{field} → {String(value)}</p>)}
+                              </div>
+                            )}
                             {op.reason && <p className="mt-1 text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">{op.reason}</p>}
                             {op.error && <p className="mt-1 text-[10px] text-[var(--nv-danger)]">{op.error}</p>}
                           </div>
@@ -339,7 +368,7 @@ export function GameAssistantPanel({
                   {QUICK.map((q) => (
                     <button
                       key={q}
-                      onClick={() => void send(q)}
+                      onClick={() => setDraft(old => old ? old + "\n" + q : q)}
                       disabled={busy}
                       className="rounded-full border border-[var(--nv-border-2)] px-1.5 py-0.5 text-[9px] text-[var(--nv-text-tertiary)] hover:border-[var(--nv-creative)]/45 hover:text-[var(--nv-creative)] disabled:opacity-40"
                     >
@@ -358,7 +387,7 @@ export function GameAssistantPanel({
                         void send();
                       }
                     }}
-                    placeholder="让墨灵改点什么…（Enter 发送）"
+                    placeholder="询问设定，或描述想改的内容…"
                     className="min-h-[34px] flex-1 resize-none rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-2 py-1.5 text-[12px] text-[var(--nv-text-primary)] outline-none placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/45"
                   />
                   <button
@@ -402,7 +431,9 @@ export function GameAssistantPanel({
 
           {tab === "guide" && (
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-[12px] leading-relaxed text-[var(--nv-text-secondary)]">
-              <p className="text-[13px] font-bold text-[var(--nv-text-primary)]">墨灵能做什么</p>
+              <p className="text-[13px] font-bold text-[var(--nv-text-primary)]">能查看什么</p>
+              <p>当前游戏的世界名、扮演角色、人物和世界卡摘要、最近 12 条对话。没有读取整部正文。</p>
+              <p className="font-semibold">10 类提案 · 仅当前游戏</p>
               <ul className="list-disc space-y-1 pl-4 text-[11px]">
                 <li>改角色名；把被误建成人物的规则/地点直接删掉。</li>
                 <li>改角色档案里的身份、称号、背景、性格。</li>
@@ -413,12 +444,12 @@ export function GameAssistantPanel({
               </ul>
               <p className="text-[13px] font-bold text-[var(--nv-text-primary)]">怎么保证不乱改</p>
               <p className="text-[11px]">
-                墨灵只出提案，每条都写着要改谁、为什么。你点「采纳」才会真正执行；
+                织梦人只出提案，每条都写着要改谁、为什么。你点「采纳」才会真正执行；
                 不点就一直不动。执行结果会立刻刷新到左侧面板。
               </p>
               <p className="text-[13px] font-bold text-[var(--nv-text-primary)]">聊天记录</p>
               <p className="text-[11px]">
-                记录与 token 统计都存在本机，切章、切工作台、刷新都不会丢；只有点「清空记录与统计」才会清掉。
+                记录与 token 统计都存在本机，切章、切工作台、刷新都不会丢；本机保留最近 60 条消息，清除站点数据也会清空。
               </p>
             </div>
           )}

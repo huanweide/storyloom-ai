@@ -1,4 +1,5 @@
 "use client";
+import {RainDesk} from "./RainDesk";
 
 /**
  * 跑团桌面（v3.80.0）：标签页头 + 人物页 + 衣装页 + 记录页。
@@ -790,6 +791,7 @@ export function DeskRecordsPanel({
 
   return (
     <div id="zd-panel-log" role="tabpanel" aria-labelledby="zd-tab-log" className="zd-panel" data-testid="desk-records">
+      <RainDesk sessionId={sessionId}/>
       <div className="zd-log-links">
         <span>这一局发生过的，都在这一条时间线上。</span>
         {onOpenWorld && (

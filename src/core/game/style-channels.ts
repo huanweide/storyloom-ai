@@ -26,7 +26,37 @@ export const STYLE_TEXT_LIMIT = 300;
 /** 总注入上限：四段全满 1200 字，仍小于世界观段，不会反客为主 */
 export const STYLE_TOTAL_LIMIT = 1200;
 
-export type GameStyleConfig = Partial<Record<StyleChannel, string>>;
+export const CHOICE_DENSITIES = ["many", "balanced", "few"] as const;
+export type ChoiceDensity = (typeof CHOICE_DENSITIES)[number];
+
+export const CHOICE_DENSITY_OPTIONS: ReadonlyArray<{
+  value: ChoiceDensity;
+  label: string;
+  desc: string;
+}> = [
+  { value: "many", label: "多选择", desc: "每轮给 4-6 个差异鲜明的选项（稳妥/激进/试探/旁观/另辟蹊径）" },
+  { value: "balanced", label: "平衡", desc: "每轮给 3-4 个贴合局势的选项（默认）" },
+  { value: "few", label: "少选择", desc: "只给 1-2 个关键抉择，鼓励自由输入行动" },
+];
+
+export function normalizeChoiceDensity(raw: unknown): ChoiceDensity {
+  return raw === "many" || raw === "few" || raw === "balanced" ? raw : "balanced";
+}
+
+export function choiceDensityDirective(density?: ChoiceDensity): string {
+  const mode = normalizeChoiceDensity(density);
+  if (mode === "many") {
+    return "叙事结束后单独一行给出 4-6 个编号选项（覆盖稳妥、激进、试探、旁观或另辟蹊径等明显不同的方向，提示而非硬限制）";
+  }
+  if (mode === "few") {
+    return "叙事结束后仅给出 1-2 个高张力的关键抉择编号选项（留足自由输入空间，不凑数）";
+  }
+  return "叙事结束后单独一行给出 3-4 个编号选项";
+}
+
+export type GameStyleConfig = Partial<Record<StyleChannel, string>> & {
+  choiceDensity?: ChoiceDensity;
+};
 
 export const STYLE_CHANNEL_LABEL: Record<StyleChannel, string> = {
   narrative: "正文叙事",
@@ -123,7 +153,7 @@ function toStr(raw: unknown, limit: number): string {
   return raw.trim().slice(0, limit);
 }
 
-/** 只收白名单四个通道——新字段不登记就是落库即丢（老坑） */
+/** 只收白名单四个通道与 choiceDensity——新字段不登记就是落库即丢（老坑） */
 export function normalizeGameStyle(raw: unknown): GameStyleConfig {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const out: GameStyleConfig = {};
@@ -136,13 +166,16 @@ export function normalizeGameStyle(raw: unknown): GameStyleConfig {
     budget -= v.length;
     if (budget <= 0) break;
   }
+  if (Object.prototype.hasOwnProperty.call(obj, "choiceDensity")) {
+    out.choiceDensity = normalizeChoiceDensity(obj.choiceDensity);
+  }
   return out;
 }
 
 /** 是否一段都没设（界面用来显示「默认」） */
 export function isGameStyleEmpty(cfg: GameStyleConfig | undefined): boolean {
   if (!cfg) return true;
-  return STYLE_CHANNELS.every((ch) => !(cfg[ch] || "").trim());
+  return STYLE_CHANNELS.every((ch) => !(cfg[ch] || "").trim()) && (!cfg.choiceDensity || cfg.choiceDensity === "balanced");
 }
 
 /** 设了几段（监测用） */

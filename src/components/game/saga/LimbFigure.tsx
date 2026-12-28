@@ -17,6 +17,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BODY_PARTS, type AttackMethod } from "@/core/game/body-attack";
 import type { AttireWound } from "@/core/game/attire";
+import { FOOT_SHELLS } from "./doll-footwear";
 import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
 import { applyAnimeLook } from "./doll-anime-look";
 import { createExpressionDriver } from "./doll-expressions";
@@ -211,7 +212,9 @@ export function LimbFigure({
         const exprDriver = gender === "female" ? createExpressionDriver(root) : null;
 
         if (gender === "female") {
-          for (const nm of ["Puffer", "Cardigan", "Skirt", "Choker"]) {
+          const outerwear = ["Puffer", "Cardigan", "Skirt", "Choker"];
+          const footwear = [...FOOT_SHELLS, "BellAnklet_L", "BellAnklet_R"];
+          for (const nm of [...outerwear, ...footwear]) {
             const n = findNode(root, nm);
             if (n) n.visible = false;
           }

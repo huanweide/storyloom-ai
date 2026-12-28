@@ -56,13 +56,10 @@ export const dynamic = "force-dynamic";
 type AnyRec = Record<string, any>;
 const asRec = (v: unknown): AnyRec => (v && typeof v === "object" && !Array.isArray(v) ? (v as AnyRec) : {});
 
-function pointsOf(sheet: unknown): number {
-  const s = asRec(sheet);
-  const c = s.cultivation;
-  if (typeof c === "number") return Number.isFinite(c) && c > 0 ? Math.floor(c) : 0;
-  const n = Number(asRec(c).points);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
+import {pointsOfCard} from "@/core/game/practice"
+import {refreshPower} from "@/core/game/power-server"
+import {settleGrowthCards} from "@/core/game/practice-server"
+function pointsOf(sheet:unknown){return pointsOfCard(asRec(sheet))}
 
 function loadSession(sessionId: string) {
   return prisma.gameSession.findUnique({
@@ -308,7 +305,7 @@ export async function POST(req: Request) {
   talk.at = now;
 
   let events = ext.npcEvents;
-  let nextSheets: AnyRec | null = null;
+
   let settle: FaceSettle | null = null;
 
   if (agree) {
@@ -354,27 +351,19 @@ export async function POST(req: Request) {
       });
       const gain = ds.gains.cultivation || 0;
       if (gain > 0 && ds.after) {
-        const sheets = asRec(session.saga?.characterSheets);
-        const pSheet = asRec(sheets[me]);
-        const oldCult = typeof pSheet.cultivation === "string" ? {} : asRec(pSheet.cultivation);
-        nextSheets = { ...sheets, [me]: { ...pSheet, cultivation: { ...oldCult, points: ds.after.points, realm: ds.after.realm } } };
-        lines.push(`修为 +${gain}`);
-        if (ds.after.breakthrough) lines.push(`破境：${ds.before?.realm || view.player.realm} → ${ds.after.realm}`);
+        if(!session.sagaId)return NextResponse.json({error:"缺少游戏本"},{status:400})
+        const award=await settleGrowthCards(session.sagaId,me,target,gain,moveId==="dual","face/"+sessionId+"/"+talk.id)
+        if(!award)return NextResponse.json({error:"本次互动已经结算"},{status:409})
+        if(award.lines.length)lines.push(...award.lines)
+        else lines.push("交流所得已记入经历")
+        if(moveId==="dual"&&award.lines.length)void refreshPower(session.sagaId,sessionId,[me,target]).catch(()=>console.warn("[power] 保留旧档"))
         settle = {
           verdict,
           verdictLabel: verdictLabelOf(verdict),
           headline: moveId === "discuss" ? "论道有得" : moveId === "wedding" ? "洞房花烛 · 礼成" : "双修一场",
           lines,
           narrative: ans.npcSay,
-          cultivation: {
-            gain,
-            points: ds.after.points,
-            realm: ds.after.realm,
-            nextAt: ds.after.nextAt ?? null,
-            nextName: ds.after.nextName ?? null,
-            progressPct: ds.after.progressPct ?? 0,
-            breakthrough: !!ds.after.breakthrough,
-          },
+          cultivation: award.growth,
         };
         if (moveId === "dual" || moveId === "wedding") {
           events = appendEvent(events, {
@@ -479,9 +468,7 @@ export async function POST(req: Request) {
     talk.suggests = [];
   }
 
-  if (nextSheets && session.sagaId) {
-    await prisma.gameSaga.update({ where: { id: session.sagaId }, data: { characterSheets: nextSheets as any } });
-  }
+
   patch.faceTalk = upsertFaceTalk(talks, talk);
   await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(session.extensions, patch) as any } });
 

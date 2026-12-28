@@ -12,6 +12,7 @@
  * 在任何主题下都是同一套 CSS。
  */
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/ui/icons";
 import { CountUp, LoomTerminal, type LoomBook } from "./loom-terminal";
@@ -40,88 +41,130 @@ const DOORS: {
   go: string;
 }[] = [
   {
-    href: "/explore",
-    icon: "book",
-    title: "写成一本书",
-    kicker: "01 · NOVEL",
-    desc: "世界观、主角、冲突、势力、地图 —— 先聊透，再动笔。",
-    items: ["章纲 · 先立结构", "正文 · 逐章推进", "成稿 · EPUB / DOCX"],
-    go: "开始写 →",
-  },
-  {
     href: "/gamesaga",
     icon: "gamepad",
     title: "走进一个世界",
-    kicker: "02 · GAME",
-    desc: "同一份人物与势力，换成第一人称的后果：你走进去，它就真的发生。",
+    kicker: "01 · GAME",
+    desc: "从零建世界，或带着已有小说的角色和前史开局。",
     items: ["地图 · 分区嵌套", "传音 · 关系网传开", "后果 · 由正文落笔"],
-    go: "选一个世界 →",
+    go: "进入游戏大厅 →",
+  },
+  {
+    href: "/explore",
+    icon: "book",
+    title: "写成一本书",
+    kicker: "02 · NOVEL",
+    desc: "世界观、主角、冲突、势力、地图 —— 先聊透，再动笔。",
+    items: ["章纲 · 先立结构", "正文 · 逐章推进", "成稿 · EPUB / DOCX"],
+    go: "开始写 →",
   },
 ];
 
 /** 六大核心能力 */
 const ABILITIES: { icon: IconName; title: string; desc: string; metric: string }[] = [
-  { icon: "pencil", title: "AI 智能续写", desc: "基于你的文风与设定，接着往下写，不断人物语气。", metric: "单次 300 字" },
-  { icon: "users", title: "AI 角色生成", desc: "外貌、性格、背景、关系网，一键生成能用的档案。", metric: "6 位在场" },
-  { icon: "scroll", title: "AI 大纲规划", desc: "先把故事脉络与章纲排清楚，再动笔写正文。", metric: "章纲 / 卷纲" },
-  { icon: "palette", title: "AI 文风润色", desc: "古风、冷叙事、轻喜剧，一键换成你要的腔调。", metric: "多文风" },
-  { icon: "zap", title: "剧情冲突推演", desc: "给几个把人物逼到墙角的选项，让故事不停在原地。", metric: "3 条分支" },
-  { icon: "shield", title: "一致性审核", desc: "人称、时间线、势力关系跨章核对，漂移提交前拦住。", metric: "99.2% 一致" },
+  { icon: "pencil", title: "AI 智能续写", desc: "基于你的文风与设定，接着往下写，不断人物语气。", metric: "延续文风" },
+  { icon: "users", title: "AI 角色生成", desc: "外貌、性格、背景、关系网，一键生成能用的档案。", metric: "人物关系" },
+  { icon: "scroll", title: "AI 大纲规划", desc: "先把故事脉络与章纲排清楚，再动笔写正文。", metric: "分卷规划" },
+  { icon: "palette", title: "AI 文风润色", desc: "古风、冷叙事、轻喜剧，一键换成你要的腔调。", metric: "前后呼应" },
+  { icon: "zap", title: "剧情冲突推演", desc: "给几个把人物逼到墙角的选项，让故事不停在原地。", metric: "情节分支" },
+  { icon: "shield", title: "一致性审核", desc: "人称、时间线、势力关系跨章核对，漂移提交前拦住。", metric: "设定核对" },
 ];
 
-export function HomeHero({ recent }: { recent?: LoomBook }) {
+// 同一文档内回到首页时保留定格，刷新后重新播放。
+function Arrival() {
+  const [playing, setPlaying] = useState<boolean | null>(null);
+  const player = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    // 主题可能晚于首页就绪。只在真正起播后消耗本次刷新的机会。
+    const sync = () => {
+      if (root.dataset.weaveHome !== "11") setPlaying(false);
+      else if (!root.dataset.arrivalSeen) setPlaying(true);
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-weave-home"] });
+    sync();
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const video = player.current;
+    if (!video || !playing) return;
+    video.defaultMuted = video.muted = true;
+    const start = () => {
+      if (document.hidden || video.ended || !video.paused) return;
+      video.play()?.catch(error => {
+        // 浏览器拦截自动播放时，等页面重新可见或首次交互再试。
+        if (error.name === "NotSupportedError" && player.current === video) setPlaying(false);
+      });
+    };
+    start();
+    document.addEventListener("visibilitychange", start);
+    document.addEventListener("pointerdown", start);
+    document.addEventListener("keydown", start);
+    return () => {
+      document.removeEventListener("visibilitychange", start);
+      document.removeEventListener("pointerdown", start);
+      document.removeEventListener("keydown", start);
+    };
+  }, [playing]);
+
+  return <div className="loom-arrival" data-finished={playing === false ? "" : undefined} aria-hidden="true">
+    {playing && <video ref={player} muted playsInline disablePictureInPicture preload="auto"
+      poster="/weaver/arrival-first.webp"
+      onPlaying={() => { document.documentElement.dataset.arrivalSeen = "1"; }}
+      onEnded={() => setPlaying(false)} onError={() => setPlaying(false)}>
+      <source src="/weaver/arrival.webm" type="video/webm" />
+      <source src="/weaver/arrival.mp4" type="video/mp4" />
+    </video>}
+  </div>;
+}
+
+export function HomeHero({ recent, games = 0, novels = 0 }: { recent?: LoomBook; games?:number; novels?:number }) {
   return (
     <section className="yb-hero" aria-label="欢迎">
       <div className="yb-glow" aria-hidden="true" />
       <div className="yb-grid" aria-hidden="true" />
 
       <div className="yb-inner">
+        <Arrival />
         <div className="yb-copy">
           <span className="yb-pill yb-rise" style={{ animationDelay: "0ms" }}>
             <i className="yb-dot" />
-            AI 驱动的世界构建引擎
+            织梦人　·　故事工坊
           </span>
 
           <h1 className="yb-title yb-rise" style={{ animationDelay: "120ms" }}>
-            <Chars text="先造一个世界，" delay={260} step={28} />
+            <Chars text="一念成书，" delay={260} step={65} />
             <br />
-            <Chars text="再决定写成书，" delay={600} step={28} />
-            <br />
-            <span className="yb-grad-text yb-glow3d">
-              <Chars text="还是走进去" delay={840} step={28} />
-            </span>
-            <Chars text="。" delay={1100} step={28} />
+            <Chars text="一步入梦" delay={600} step={65} />
+            <Chars text="。" delay={900} step={40} />
           </h1>
 
           <p className="yb-sub yb-rise" style={{ animationDelay: "420ms" }}>
-            同一份人物、势力与力量体系。写成书，是章纲与正文；
-            <br className="hidden md:block" />
-            走进去，是第一人称的后果。
+            写下一个世界，或成为故事里的人。
           </p>
 
-          <div className="yb-cta yb-rise" style={{ animationDelay: "540ms" }}>
-            <Link href="/explore" className="yb-btn yb-btn-primary">
-              开始创作 <span aria-hidden="true">→</span>
+          <div onPointerMove={e => {
+            if(e.pointerType !== "mouse") return;
+            const el = (e.target as Element).closest("a");
+            if(!el) return;
+            const r = el.getBoundingClientRect();
+            el.style.setProperty("--yaw", ((e.clientX-r.left)/r.width*10-5)+"deg");
+            el.style.setProperty("--pitch", (5-(e.clientY-r.top)/r.height*10)+"deg");
+          }} className="yb-cta yb-rise" style={{ animationDelay: "540ms" }}>
+            <Link href="/gamesaga" className="yb-btn yb-btn-primary">
+              <Icon name="gamepad" size={23} /> 开启冒险 <span aria-hidden="true">→</span>
             </Link>
-            <Link href="/gamesaga" className="yb-btn yb-btn-ghost">
-              进入一个世界
+            <Link href="/explore" className="yb-btn yb-btn-ghost">
+              <Icon name="pencil" size={20} /> 创作小说
             </Link>
           </div>
 
-          <div className="yb-trust yb-rise" style={{ animationDelay: "660ms" }}>
-            <span>供验证 <b>300 万字</b>长篇小说写作</span>
-            <span className="yb-sep" aria-hidden="true">·</span>
-            <span><b>100 万字</b>长篇小说整理</span>
-            <span className="yb-sep" aria-hidden="true">·</span>
-            <span>数十条世界线</span>
-          </div>
-
-          {/* 2000 万字：数字从 0 升上来，字身带蓝光与 3D 叠影（渲染后逐层上叠） */}
-          <div className="yb-hero-stat yb-rise" style={{ animationDelay: "820ms" }}>
-            <span className="yb-stat-num yb-glow3d">
-              <CountUp to={2000} duration={2200} suffix=" 万字" />
-            </span>
-            <span className="yb-stat-label">累计验证过的长篇体量 · 单本最长 32 条世界线</span>
+          <div className="loom-counts">
+            <span><b><CountUp start to={games} duration={1050}/></b> 游戏存档</span>
+            <span><b><CountUp start to={novels} duration={1250}/></b> 书架作品</span>
           </div>
         </div>
 

@@ -38,6 +38,8 @@ export interface ReputeEntry {
   name: string;
   /** 0–100 知名度 */
   fame: number;
+  /** 社会评价和知名度分账，旧档从中性开始。 */
+  standing?: number;
   /** 0–100 淫乱/淫荡（旧字段，保留兼容；恒等于 tend.lust） */
   corruption?: number;
   /** v3.46.0：私域本性四刻面（淫荡 / 纯净 / 邪恶 / 善良），各 0–100、互不抵消 */
@@ -154,6 +156,7 @@ export function normalizeReputeBook(raw: unknown): ReputeBook {
     const name = cleanName(r.name || key);
     if (!name) continue;
     const entry: ReputeEntry = { name, fame: clampRepute(r.fame) };
+    if(Number.isFinite(r.standing)) entry.standing=Math.max(-100,Math.min(100,Math.round(r.standing)));
     const hadCorruption = r.corruption !== undefined && r.corruption !== null;
     const tend = normalizeTendency(r.tend ?? (hadCorruption ? { lust: r.corruption } : undefined));
     if (r.tend !== undefined && r.tend !== null) {
@@ -377,6 +380,7 @@ export interface ReputeLineOptions {
  */
 export function reputeLine(entry: ReputeEntry, opts: ReputeLineOptions): string {
   const parts: string[] = [`声望 ${clampRepute(entry.fame)}（${fameTier(entry.fame)}）`];
+  if (entry.standing !== undefined) parts.push(`名声 ${entry.standing}（与知名度分开，仅知情者按见闻反应）`);
   if (Array.isArray(entry.marks) && entry.marks.length) parts.push(`世人称：${entry.marks.join("、")}`);
   const tend = tendencyOfEntry(entry);
   if (hasTendency(tend)) parts.push(`本性：${tendencyWords(tend)}`);

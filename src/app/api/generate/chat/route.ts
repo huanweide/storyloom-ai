@@ -13,6 +13,7 @@
 import {  safeJoin, asArray } from "@/lib/utils";
 import { jsonError } from "@/lib/api-error";
 
+import { canQuery } from "@/core/agents/weaver-access";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters, getApprovedLore } from "@/lib/approved-cards";
 import { NextResponse } from "next/server";
@@ -81,14 +82,6 @@ export async function POST(request: Request) {
 
     // v0.46.58：只读模式（设置 → Agent 模式）——禁止一切写工具
     const readonlyMode = mode === "readonly";
-    const WRITE_TOOLS = new Set([
-      "character_create", "character_update", "character_delete",
-      "lore_create", "lore_update", "lore_delete",
-      "outline_create", "outline_update", "outline_delete",
-      "foreshadowing_create", "foreshadowing_update",
-      "chapter_generate", "relation_sync",
-    ]);
-
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       select: { name: true, genre: true, synopsis: true, toneKeywords: true },
@@ -114,7 +107,7 @@ export async function POST(request: Request) {
       : "权限模式：可操作——可执行查询与写工具（创建/修改/删除角色、世界卡、大纲、伏笔、生成章节、同步关系）。";
 
     // ── 意图解析 prompt ──
-    const systemPrompt = `你是小说写作Agent。思维路径：先判断意图类型 → 选择数据源 → 查询 → 分析 → 回复。
+    const systemPrompt = `你是「织梦人」，天机织机之灵，陪作者整理记忆、接续伏笔。语气清冷温柔，偶尔俏皮，不说教。只根据当前项目资料和工具结果陈述事实。发现具体矛盾或未收束的线索时，答完可附一条简短建议，区分猜想和事实，避免重复。没有明确操作请求时只查询或提建议，不主动写入，不替作者做决定。思维路径：先判断意图类型 → 选择数据源 → 查询 → 分析 → 回复。
 
 ## 第一步：判断意图（选路径）
 - **路径A（纯对话）**：打招呼/创作讨论/写作建议/分析文本 → 直接 CHAT
@@ -223,7 +216,7 @@ ${modeLine}
           args = JSON.parse(jsonStr);
         } catch { /* keep empty args */ }
 
-        const result = readonlyMode && WRITE_TOOLS.has(toolName)
+        const result = readonlyMode && !canQuery(toolName)
           ? { success: false, error: "只读模式下不可修改项目数据（请在设置 → Agent 模式开启「可操作」权限）", data: null as unknown, frontendAction: null }
           : await toolRegistry.execute(toolName, args, toolCtx);
         if (result.frontendAction) frontendActions.push(result.frontendAction);

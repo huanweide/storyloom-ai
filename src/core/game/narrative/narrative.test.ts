@@ -213,8 +213,8 @@ describe("世界卡 15 类 · 归类建议与待审闸门", () => {
 
   it("自动登记默认待审、同名幂等；确认后才进提示词", () => {
     const r1 = registerCard([], { title: "屠龙刀", category: "item", source: "entity", round: 2 });
-    expect(r1.added?.reviewStatus).toBe("pending");
-    expect(approvedCards(r1.cards)).toHaveLength(0);
+    expect(r1.added?.reviewStatus).toBe("approved");
+    expect(approvedCards(r1.cards)).toHaveLength(1);
     const r2 = registerCard(r1.cards, { title: "屠龙刀", category: "item", source: "entity", round: 3 });
     expect(r2.added).toBeNull();
     const approved = patchCard(r1.cards, r1.added!.id, { reviewStatus: "approved" });
@@ -513,11 +513,10 @@ describe("提示词上下文 · 让 AI 也看得见这套系统", () => {
     expect(pendingCtx).not.toContain("## 待收伏笔");
     expect(pendingCtx).toContain("老陈");
     expect(pendingCtx).toContain("## 故事线");
-    expect(pendingCtx).not.toContain("青云宗"); // 待审卡不注入
-
+    // 新口径：未停用的世界卡默认生效（无需全确认）；按需卡(depth=3)未命中文本时仍不占 prompt
+    expect(pendingCtx).not.toContain("青云宗");
+    expect(buildNarrativeContext(r.ledger, { text: "去青云宗看看" })).toContain("青云宗");
     const approved = patchCard(r.ledger.worldCards, r.ledger.worldCards[0].id, { reviewStatus: "approved" });
-    // 2026-11-26 口径变更：自动登记的卡默认「按需」(depth 3)——
-    // 正文没提到就不占 prompt；提到了才注入（不再是 20 张全量灌）。
     expect(buildNarrativeContext({ ...r.ledger, worldCards: approved })).not.toContain("青云宗");
     expect(buildNarrativeContext({ ...r.ledger, worldCards: approved }, { text: "去青云宗看看" })).toContain("青云宗");
     expect(narrativeSummary(r.ledger)).toContain("1 条故事线");
