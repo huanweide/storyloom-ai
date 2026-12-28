@@ -85,7 +85,7 @@ describe("实体兜底 · 从正文捞项目角色", () => {
     const engine = read("src/core/game/game-engine.ts");
     // 回合路径
     expect(engine).toContain("const rescuedEntities = rescueEntitiesFromNarrative({");
-    expect(engine).toContain("const newEntities = [...acceptedEntities, ...rescuedEntities];");
+    expect(engine).toContain("const newEntities = [...acceptedEntities, ...rescuedEntities]");
     expect(engine).toContain("narrative: parsed.narrative");
     expect(engine).toContain("firstSeenRound: session.currentRound + 1");
     // 开局路径（真机踩过：第一轮走的是这条路，只接回合路径等于没接）
