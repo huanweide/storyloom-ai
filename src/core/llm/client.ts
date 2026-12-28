@@ -8,6 +8,7 @@
  *    用户设置页改什么模型，所有 API 调用即时生效。
  */
 
+import { geminiRequest } from "./town-gemini";
 import { getSettings, mapLLMError, recordLlmCall, assertValidApiKey } from "@/lib/llm";
 import type { LLMConfig, FallbackModel } from "@/core/types";
 import { createRequestId, describeFailure, retryBudget } from "./telemetry";
@@ -238,7 +239,7 @@ async function attemptChat(
 
   let response: Response;
   try {
-    response = await fetch(`${target.baseURL}/chat/completions`, {
+    response = await (config.townGemini ? geminiRequest : fetch)(`${target.baseURL}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -358,7 +359,7 @@ async function establishStream(
 
   let response: Response;
   try {
-    response = await fetch(`${target.baseURL}/chat/completions`, {
+    response = await (config.townGemini ? geminiRequest : fetch)(`${target.baseURL}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

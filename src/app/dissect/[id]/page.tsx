@@ -265,6 +265,8 @@ export default function DissectDetailPage() {
         )}
 
         {/* 完成状态——结果展示 */}
+        {task.status==="completed"&&task.error&&<p role="alert">{task.error}</p>}
+        {(task.status === "completed"||task.status==="failed"&&task.completedChapters>0) && <Link href={"/fanfic?source="+id} className="block my-4 rounded-xl bg-[#21534c] px-6 py-4 text-lg text-white">带入作品 · 同人开局 / 续写 / 借用世界观 →</Link>}
         {task.status === "completed" && !convertSuccess && (
           <>
             {/* 两个选择——顶部醒目 */}

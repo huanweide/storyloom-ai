@@ -47,6 +47,11 @@ export async function startFanficGame(opts: StartFanficOptions = {}): Promise<Fa
       geoChain: resolveGeoChain(opts.presetOn, opts.geoChain),
     });
 
+    if(opts.presetOn===false && opts.openingNode?.trim()){
+      // 详细设定保留在世界书，首屏和章纲共用用户选定的分岔点。
+      payload.synopsis=opts.openingNode.trim();
+      payload.outline="【原作交接】"+payload.synopsis;
+    }
     const res = await fetch("/api/game/saga", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

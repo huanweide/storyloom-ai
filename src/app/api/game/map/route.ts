@@ -19,16 +19,13 @@ import { prisma } from "@/lib/prisma";
 import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { buildPlaceTree, type PlaceTree } from "@/core/game/place-tree";
 import { TIER_LABEL } from "@/core/game/place-grammar";
-import { isNameablePlace } from "@/core/game/world-places";
+import { acceptPlaceName } from "@/core/game/map-place-admission";
 import { placeImageEnabled } from "@/core/game/avatar-service";
-import {
-  BOOKISH_PLACE_NAME,
-  TITLE_ONLY_PLACE,
-  cleanPlaceName,
-  normalizePlaces,
-} from "@/core/game/place-ledger";
+import { cleanPlaceName, normalizePlaces } from "@/core/game/place-ledger";
 import { parseGeoChain } from "@/core/game/geo-chain";
 import { estimateTravel, isContainerOnlyNode } from "@/core/game/travel";
+import { normalizeClock } from "@/core/game/world-clock";
+import { requiredJourneyLegs } from "@/core/game/scene-coherence";
 import { completeText } from "@/core/llm/client";
 
 export interface MapNodeDto {
@@ -54,14 +51,8 @@ export interface MapNodeDto {
   /** 是否允许直接点击「前往」落脚 */
   travelable: boolean;
   /** 从当前位置出发的语义路程（纯树距，无坐标） */
-  distance?: { steps: number; far: boolean; phrase: string };
+  distance?: { steps: number; far: boolean; phrase: string; legs: number; via?: string[]; entry?: string };
 }
-
-/**
- * 地点尾字白名单（展示层清洗用）：
- * 末字是「地方词」才信它是地名——宁可少画，不画句子与人名。
- */
-const PLACE_NAME_TAIL = /(界|域|洲|郡|城|镇|村|关|堡|寨|门|厅|殿|阁|楼|塔|桥|井|庙|寺|观|窟|洞|谷|林|园|台|崖|涧|坡|渡|坊|巷|街|市|店|铺|馆|斋|居|山|河|湖|海|原|荒|漠|疆|境|区|墓|墙|碑|库|房|堂|院|狱|渊|坑|穴|棚|屋|舍|栈|驿|墟|滩|岛|峰|岭|川|泉|泽|港|湾|矿|场|厂|营|哨|站|座|地|处|所|圃|宫|府|宅|宗|派|教|帮|盟|庄|坪|阶|梁|亭|池|坛|陵|室|廊|司|署)$/;
 
 function extractRawPlaceNames(raw: unknown): string[] {
   if (Array.isArray(raw)) {
@@ -90,18 +81,6 @@ function normalizeEntryName(raw: string): { name: string; inferredParent?: strin
   }
   const first = (stripped.split(/\s+/)[0] || "").trim();
   return { name: first };
-}
-
-function acceptPlaceName(name: string, peopleNames: Set<string>, forceKeep = false): boolean {
-  if (!name) return false;
-  if (BOOKISH_PLACE_NAME.test(name)) return false;
-  if (TITLE_ONLY_PLACE.test(name)) return false;
-  if (peopleNames.has(name)) return false;
-  if (forceKeep) return true;
-  if (!isNameablePlace(name)) return false;
-  if (/[。！？!?，,]/.test(name)) return false;
-  if (!PLACE_NAME_TAIL.test(name)) return false;
-  return true;
 }
 
 function breadcrumbJoin(tree: PlaceTree, name: string): string {
@@ -235,6 +214,9 @@ async function loadMapBundle(sessionId: string) {
   // ④ saga.knownLocations + ext.places.known
   for (const p of extractRawPlaceNames(session.saga?.knownLocations)) pushRaw(p);
   for (const p of places.known) pushRaw(p);
+  const landmarks = new Set(places.landmarks || []);
+  // 押送到“某人家”、前往“破碎遗迹”等已核实的终点不一定在普通地名后缀表内。
+  for (const p of landmarks) rawPlaces.push(p);
 
   // ⑤ 旧存档 exploreMap 只读兼容迁移：保留玩家过去探索出来的合理节点，不丢数据
   const legacyMap = ext.exploreMap;
@@ -286,7 +268,7 @@ async function loadMapBundle(sessionId: string) {
   // 清洗去重
   const cleaned = new Set<string>();
   for (const raw of rawPlaces) {
-    if (acceptPlaceName(raw, peopleNames, raw === current)) {
+    if (!(raw in Object.prototype) && acceptPlaceName(raw, peopleNames, raw === current || landmarks.has(raw))) {
       cleaned.add(raw);
     }
   }
@@ -361,7 +343,7 @@ export async function GET(req: NextRequest) {
       const m = meta[name];
       const isContainer = isContainerOnlyNode(n.tier, n.children.length);
       const travelable = !isContainer;
-      const dist = current && current !== name && travelable
+      const dist = current !== name && travelable
         ? estimateTravel(tree, current, name)
         : undefined;
       nodes[name] = {
@@ -378,7 +360,10 @@ export async function GET(req: NextRequest) {
         visits: Number(places.visits?.[name] || 0),
         isContainer,
         travelable,
-        ...(dist ? { distance: { steps: dist.steps, far: dist.far, phrase: dist.phrase } } : {}),
+        ...(dist ? { distance: {
+          steps: dist.steps, far: dist.far, phrase: dist.phrase, legs: requiredJourneyLegs(dist),
+          via: dist.via, entry: dist.entry,
+        } } : {}),
       };
     }
 
@@ -387,6 +372,12 @@ export async function GET(req: NextRequest) {
       world,
       current,
       suggestedCurrent: suggestedCurrent || "",
+      clock: normalizeClock(bundle.ext.clock),
+      journey: bundle.ext.journey && {
+        to: bundle.ext.journey.to, from: bundle.ext.journey.from, legIndex: bundle.ext.journey.legIndex,
+        totalLegs: bundle.ext.journey.totalLegs, remainingLegs: bundle.ext.journey.remainingLegs,
+        waypoint: bundle.ext.journey.waypoint, interruption: bundle.ext.journey.interruption,
+      },
       address: current ? (tree.nodes[current] ? breadcrumbJoin(tree, current) : current) : "",
       // 设置里的「地图地点生图」开关：关掉＝前端收起画图按钮（与 POST image 的 409 同一把闸）
       imageOn,
@@ -471,7 +462,10 @@ export async function POST(req: NextRequest) {
     const freshPlaces = normalizePlaces(freshExt.places);
     const mergedPlaces = normalizePlaces({
       ...freshPlaces,
-      parents: { ...(freshPlaces.parents || {}), ...addedParents },
+      // 手动补全层级也不能把已约定的目的地移到另一座城。
+      parents: { ...(freshPlaces.parents || {}), ...Object.fromEntries(
+        Object.entries(addedParents).filter(([name]) => !freshPlaces.landmarks?.includes(name))
+      ) },
     });
     const mergedExt = mergeExtensions(fresh?.extensions ?? null, { places: mergedPlaces });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergedExt as any } });

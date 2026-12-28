@@ -40,7 +40,7 @@ describe("v3.106.0 · 情趣内衣 3D（钓网连体 / 蕾丝胸罩 / 丁字裤�
     expect(lingerieTintFor("蕾丝胸衣", "lace")).toBe("#1f1e24");
   });
 
-  it("外层遮住时不画：上衫/下裳穿好或只松了松 → visible=false；上衫/下裳半褪或没穿 → 露出", () => {
+  it("上衫遮挡里衣，裙下贴身层随体表保留", () => {
     const covered = lingeriePlanFromAttire({
       worn: {
         top: { name: "月白束袖上衣", state: "worn" },
@@ -50,7 +50,7 @@ describe("v3.106.0 · 情趣内衣 3D（钓网连体 / 蕾丝胸罩 / 丁字裤�
       },
     });
     expect(covered.bra).toMatchObject({ kind: "lace", tint: "#1f1e24", visible: false, slip: false });
-    expect(covered.panty).toMatchObject({ kind: "lace", visible: false, slip: false });
+    expect(covered.panty).toMatchObject({ kind: "lace", visible: true, slip: false });
 
     const revealed = lingeriePlanFromAttire({
       worn: {
@@ -116,17 +116,16 @@ describe("v3.106.0 · 情趣内衣 3D（钓网连体 / 蕾丝胸罩 / 丁字裤�
     expect(src).toContain("pink.lingerie");
     expect(src).toContain("const applyLingerie");
     expect(src).toContain("applyLingerie(next.lingerie)");
-    expect(src).toContain("buildThong(\"thong\")");
-    expect(src).toContain("buildThong(\"string\")");
-    expect(src).toContain("buildThong(\"lace\")");
+    const surface = read("src/components/game/saga/doll-surface.ts");
+    expect(surface).toContain("fabricAt(vRestSkin,diffuseColor.rgb)");
+    expect(surface).toContain('["brief","thong","string","lace","gauze"]');
+    expect(src).not.toContain("lingeriePantySets");
     expect(src).toContain("lingerieBraSets.net");
     expect(src).toContain("lingerieBraSets.lace");
     expect(src).toContain("lingerieBraSets.dudou");
     expect(src).toContain("lingerieBraSets.wrap");
-    expect(src).toContain("lingeriePantySets.gauze");
     expect(src).toContain("new THREE.CanvasTexture(c)");
     expect(src).toContain("anchorLingerie(g, \"J_Bip_C_UpperChest\")");
-    expect(src).toContain("anchorLingerie(g, \"J_Bip_C_Hips\")");
     expect(src).toContain("if (p.slip && (part === \"cup\" || part === \"band\" || part === \"front\")) vis = false;");
     expect(src).toContain("const lingerieSig = lingeriePlanKey(layers.lingerie)");
     expect(src).toContain("data-lingerie-bra={isFemale");

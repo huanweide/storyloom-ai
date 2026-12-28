@@ -204,7 +204,7 @@ export interface SagaCreatePayload {
   title: string;
   synopsis: string;
   characters: Array<{ name: string; role: string; background: string }>;
-  lore: Array<{ title: string; content: string; category?: string; keys?: string[] }>;
+  lore: Array<{ title: string; content: string; category?: string; keys?: string[]; depth?: number }>;
   /**
    * 前置地理骨架（2026-11-28）：一行一条链，最外层在前。
    * 原样传给建本接口，存进快照——开局第一次进地图就是三层。
@@ -425,11 +425,12 @@ export function buildSagaPayload(
    */
   const mapCards = pick(list, ["map"]);
   const typedChain = String(opts.geoChain || "").trim();
-  const fromCards = mapCards
-    .map((a) => `${a.title || ""}${/[›>→／\/—]/.test(a.title || "") ? "" : ` ${a.content || ""}`}`)
-    .filter((s) => /[›>→／\/—]/.test(s))
-    .join("\n")
-    .trim();
+  // 标题与正文分开取层级，避免把地名重复拼接，或把随后整段描写当作末级地名。
+  const fromCards = mapCards.flatMap(a => [a.title, a.content])
+    .flatMap(text => (text || "").split(/[。！？；，,;\n]/))
+    .map(line => line.trim().replace(/^.*?[：:]/, "").trim())
+    .filter(line => /[›>→／/—]/.test(line) && !line.includes("——"))
+    .join("\n");
   const fromPlaces = chainsFromMapCards(mapCards.map((a) => ({ title: a.title, content: a.content })));
   const cardChains = Array.from(
     new Set([...fromCards.split("\n").map((s) => s.trim()).filter(Boolean), ...fromPlaces]),
@@ -452,6 +453,7 @@ export function buildSagaPayload(
         content: a.content,
         ...(category ? { category } : {}),
         ...(a.keys?.length ? { keys: a.keys } : {}),
+        ...(a.depth != null ? { depth: a.depth } : {}),
       };
     });
 

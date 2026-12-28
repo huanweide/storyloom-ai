@@ -14,9 +14,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { indexPactPins, journeyDeadline, type PactPin } from "@/core/game/pact-map";
+import { describeClock, type WorldClock } from "@/core/game/world-clock";
+import { resolveScene } from "@/core/game/scene-catalog";
+import { onLedgerChanged } from "@/core/game/ledger-bus";
+import type { JourneyState } from "@/core/game/scene-coherence";
+import "./pact-map.css";
 import {
   MAP_W,
   MAP_H,
+  MAP_PAGE,
   FOCUS_FILL_ENTER,
   FOCUS_FILL_SELECT,
   focusTransform,
@@ -35,7 +42,7 @@ export interface MapNodeDto extends MapNodeLite {
   visits: number;
   isContainer?: boolean;
   travelable?: boolean;
-  distance?: { steps: number; far: boolean; phrase: string };
+  distance?: { steps: number; far: boolean; phrase: string; legs?: number; via?: string[]; entry?: string };
 }
 
 interface MapData {
@@ -48,6 +55,8 @@ interface MapData {
   loadMs?: number;
   nodes: Record<string, MapNodeDto>;
   roots: string[];
+  clock?: WorldClock;
+  journey?: Pick<JourneyState, "to" | "from" | "legIndex" | "totalLegs" | "remainingLegs" | "waypoint" | "interruption">;
 }
 
 export interface GotoMeta {
@@ -92,6 +101,11 @@ export function SagaMapFull({
   gotoBusy = false,
 }: Props) {
   const [data, setData] = useState<MapData | null>(null);
+  const [pins, setPins] = useState<PactPin[]>([]);
+  const [pinError, setPinError] = useState(false);
+  const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
+  const request = useRef(0);
+  const groups = useMemo(() => indexPactPins(pins, data?.nodes || {}), [pins, data]);
   const [loadState, setLoadState] = useState<"idle" | "loading" | "error">("idle");
   const [loadErr, setLoadErr] = useState("");
   const [focusId, setFocusId] = useState(""); // ""＝世界根层
@@ -116,11 +130,27 @@ export function SagaMapFull({
 
   const load = useCallback(async () => {
     if (!sessionId) return;
+    const seq = ++request.current;
     setLoadState("loading");
     setLoadErr("");
+    // 榜单与地图并行读。暂时无法读取约定时，普通地图仍可导航。
+    void fetch(`/api/game/world/pacts?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
+      .then(async r => {
+        const result = r.ok ? await r.json() : null;
+        if (!Array.isArray(result?.view?.pins)) throw new Error("任务地点未就绪");
+        if (seq !== request.current) return;
+        setPins(result.view.pins);
+        setPinError(false);
+      })
+      .catch(() => {
+        if (seq !== request.current) return;
+        setPins([]);
+        setPinError(true);
+      });
     try {
-      const r = await fetch(`/api/game/map?sessionId=${encodeURIComponent(sessionId)}`);
+      const r = await fetch(`/api/game/map?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
       const d = await r.json().catch(() => null);
+      if (seq !== request.current) return;
       if (!r.ok || !d?.ok) {
         setLoadState("error");
         setLoadErr(String(d?.error || `地图加载失败（${r.status}）`));
@@ -135,16 +165,35 @@ export function SagaMapFull({
         loadMs: typeof d.loadMs === "number" ? d.loadMs : undefined,
         nodes: d.nodes || {},
         roots: d.roots || [],
+        clock: d.clock,
+        journey: d.journey,
       });
       setLoadState("idle");
     } catch (e: any) {
+      if (seq !== request.current) return;
       setLoadState("error");
       setLoadErr(e?.message || "网络异常，地图没能铺开");
     }
   }, [sessionId]);
 
   useEffect(() => {
-    if (open) void load();
+    setData(null);
+    setPins([]);
+    setFailedImages(new Set());
+    setFocusId("");
+    setSelId(null);
+    setHint("");
+    setPages({});
+    setLodDepth(1);
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!open) return;
+    void load();
+    const off = onLedgerChanged(({ source }) => {
+      if (/pact|place|commission|quest|task/.test(source || "")) void load();
+    });
+    return () => { request.current++; off(); };
   }, [open, load, round]);
 
   // 舞台实测尺寸（fit 的基准）
@@ -344,13 +393,39 @@ export function SagaMapFull({
   if (!open) return null;
 
   const sel = selId ? data?.nodes[selId] : null;
-  const current = currentPlace || data?.current || "";
-  const isHere = (name: string) => !!current && name === current;
+  const current = data?.current || currentPlace || "";
+  const onRoad = !!data?.journey && !data.journey.waypoint;
+  const isHere = (name: string) => !!current && name === current && !onRoad;
   const focusNode = focusId ? data?.nodes[focusId] : null;
   const backdropImg = focusNode && focusNode.avatarVersion > 0 ? focusNode.avatarVersion : 0;
+  const backdrop = focusNode ? (backdropImg
+    ? `/api/game/places/image?sessionId=${encodeURIComponent(sessionId)}&place=${encodeURIComponent(focusId)}&v=${backdropImg}`
+    : resolveScene(focusId, focusNode.parent).url) : "";
   const selIsContainer = !!sel && !!sel.isContainer && sel.children.length > 0;
+  const journey = data?.journey;
+  const continuing = !!journey && sel?.name === journey.to;
+  const selectedPins = sel ? groups.get(sel.name) || [] : [];
+  const returning = onRoad && !!sel && sel.name === current;
+  const remaining = continuing ? journey?.remainingLegs || 0 : returning ? journey?.legIndex || 1 : sel?.distance?.legs || 0;
+  const eta = data?.clock && remaining > 0 ? journeyDeadline(data.clock, remaining, pins) : null;
+  const stops = sel?.distance?.via?.slice(-Math.max(1, remaining - 1)) || [];
+  const showRoute = (name: string) => {
+    const node = data?.nodes[name];
+    if (!node || !data) { showToast("目的地尚未登记，尝试重新读取。"); void load(); return; }
+    const parent = node.parent;
+    const index = (data.nodes[parent]?.children || data.roots).indexOf(name);
+    setPages(p => ({ ...p, ["p:" + (parent || "world")]: Math.max(0, Math.floor(index / MAP_PAGE)) }));
+    setFocusId(parent);
+    setLodDepth((data.nodes[parent]?.depth ?? -1) + 2);
+    setSelId(name);
+    setHint("");
+  };
   const triggerGoto = () => {
     if (!sel || !selId || selIsContainer || isHere(selId) || busy || gotoBusy) return;
+    if (continuing && journey?.interruption && !hint.trim()) {
+      showToast("路上遇到了变故。先选一种应对，或写下打算。");
+      return;
+    }
     if (onGotoWithMeta) {
       onGotoWithMeta(sel.name, hint.trim() || undefined, {
         far: !!sel.distance?.far,
@@ -366,16 +441,16 @@ export function SagaMapFull({
   return (
     <div
       className="fixed inset-0 z-[80] flex flex-col items-center overflow-auto"
-      style={{ background: "rgba(231, 220, 196, 0.94)", backdropFilter: "blur(2px)" }}
+      style={{ background: "linear-gradient(#ede2c9cc,#ede2c9cc), url(/weaver/ward/74.webp) center/cover", backdropFilter: "blur(2px)" }}
       role="dialog"
       aria-label="世界嵌套地图"
       data-map-open="1"
     >
       <div
-        className="flex min-h-0 flex-col"
+        className="pact-atlas flex min-h-0 flex-col"
         style={{
-          width: "min(96vw, 900px)",
-          height: "min(92vh, 700px)",
+          width: "min(96vw, 1160px)",
+          height: "min(94dvh, 890px)",
           margin: "auto",
           background: "#F2EAD9",
           border: "1px solid rgba(126,104,72,.42)",
@@ -384,7 +459,7 @@ export function SagaMapFull({
       >
         {/* ── 顶栏：面包屑（精简不重复书名） + 所在 + 可选整理 + 独立页 + 关闭 ── */}
         <header className="flex shrink-0 flex-col border-b" style={{ borderColor: "rgba(126,104,72,.3)", background: "rgba(242,234,217,.97)" }}>
-          <div className="flex items-center gap-2.5 px-5" style={{ height: 48 }}>
+          <div className="atlas-head flex items-center gap-2.5 px-5" style={{ minHeight: 48 }}>
             <span className="shrink-0 text-[12px] font-semibold tracking-[0.22em]" style={{ color: "#9B3A2C" }}>
               地图
             </span>
@@ -414,12 +489,7 @@ export function SagaMapFull({
             </nav>
             {data?.address && (
               <span className="shrink-0 font-serif text-[12px]" style={{ color: "#4A4238" }} title={data.address}>
-                身在 <b style={{ color: "#9B3A2C" }}>{current}</b>
-              </span>
-            )}
-            {typeof data?.loadMs === "number" && (
-              <span className="shrink-0 text-[10px]" style={{ color: "#8C7F6D" }} title="本次地图接口加载耗时">
-                {data.loadMs}ms
+                {onRoad ? "离开" : "身在"} <b style={{ color: "#9B3A2C" }}>{current}</b>
               </span>
             )}
             <button
@@ -460,6 +530,25 @@ export function SagaMapFull({
               收起
             </button>
           </div>
+          {(pins.length > 0 || pinError) && <nav className="atlas-pins" aria-label="约定地点">
+            <b>约定</b>
+            {pinError && <button onClick={() => void load()}>地点暂未读到 · 重试</button>}
+            {Array.from(new Set(pins.map(p => p.name))).map(name => {
+              const jobs = pins.filter(pin => pin.name === name);
+              return <button key={name} onClick={() => showRoute(name)} aria-pressed={name === selId}
+                title={jobs.map(j => j.title).join("、")}>
+                <span>{name}</span>
+                <small>{jobs.length > 1 ? jobs.length + " 桩" : jobs[0]?.title}</small>
+              </button>;
+            })}
+          </nav>}
+          {journey && <div className="atlas-journey" data-stopped={!!journey.interruption}>
+            <button onClick={() => showRoute(journey.to)}>往 {journey.to} ›</button>
+            {journey.from && journey.from !== journey.to && <button onClick={() => showRoute(journey.from)}>折返 {journey.from}</button>}
+            <progress value={journey.legIndex} max={journey.totalLegs} aria-label="行程" />
+            <span>余 {journey.remainingLegs} 程</span>
+            {journey.interruption && <strong>{journey.interruption}</strong>}
+          </div>}
           {focusNode && (focusNode.brief || focusNode.note) && (
             <div
               className="flex items-center gap-2 border-t px-5 py-1.5 font-serif text-[11.5px]"
@@ -502,7 +591,7 @@ export function SagaMapFull({
         {/* ── 舞台 ── */}
         <div
           ref={stageRef}
-          className="relative min-h-0 flex-1 overflow-hidden"
+          className="atlas-stage relative min-h-0 flex-1 overflow-hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget && focusId && !selId) enter(data?.nodes[focusId]?.parent || "");
           }}
@@ -531,9 +620,10 @@ export function SagaMapFull({
             </div>
           )}
 
-          <div ref={fitElRef} style={{ position: "absolute", left: 0, top: 0, transformOrigin: "0 0" }}>
+          <div ref={fitElRef} className="atlas-fit" style={{ position: "absolute", left: 0, top: 0, transformOrigin: "0 0" }}>
             <div
               ref={worldRef}
+              className="atlas-world"
               style={{
                 position: "relative",
                 width: MAP_W,
@@ -546,19 +636,14 @@ export function SagaMapFull({
             >
               {focusNode && (
                 <div className="nvmap-backdrop" style={{ pointerEvents: "none" }}>
-                  {backdropImg > 0 && (
+                  {backdrop && !failedImages.has(backdrop) && (
                     <>
                       <img
                         className="nvmap-bimg"
-                        src={`/api/game/places/image?sessionId=${encodeURIComponent(sessionId)}&place=${encodeURIComponent(focusId)}&v=${backdropImg}`}
+                        src={backdrop}
                         alt=""
                         draggable={false}
-                        onError={(e) => {
-                          const img = e.currentTarget;
-                          img.style.display = "none";
-                          const mask = img.nextElementSibling as HTMLElement | null;
-                          if (mask) mask.style.display = "none";
-                        }}
+                        onError={() => setFailedImages(prev => new Set(prev).add(backdrop))}
                       />
                       <span className="nvmap-bmask" />
                     </>
@@ -588,7 +673,14 @@ export function SagaMapFull({
                 if (!node) return null;
                 const here = isHere(t.name);
                 const selected = selId === t.name;
-                const hasImage = node.avatarVersion > 0 && t.w >= 150 && t.h >= 90;
+                const marked = groups.get(t.name);
+                // 玩家自己的地点图优先；其余地点复用常驻场景，不向模型发请求。
+                const ownImage = node.avatarVersion > 0
+                  ? `/api/game/places/image?sessionId=${encodeURIComponent(sessionId)}&place=${encodeURIComponent(t.name)}&v=${node.avatarVersion}`
+                  : "";
+                const tileImage = ownImage && !failedImages.has(ownImage)
+                  ? ownImage : resolveScene(t.name, node.parent).url;
+                const hasImage = !failedImages.has(tileImage) && t.w >= 150 && t.h >= 90;
                 const glyphSize = Math.round(Math.max(34, Math.min(140, Math.min(t.w, t.h) * 0.5)));
                 const glyphChar = (t.name || "地").replace(/\s/g, "").charAt(0) || "地";
                 return (
@@ -602,6 +694,8 @@ export function SagaMapFull({
                     className={`nvmap-tile${hasImage ? " has-img" : ""}`}
                     data-depth={t.depth}
                     data-node-name={t.name}
+                    data-marked={!!marked?.length}
+                    aria-pressed={selected}
                     style={{
                       left: t.x,
                       top: t.y,
@@ -615,15 +709,11 @@ export function SagaMapFull({
                     {hasImage && (
                       <img
                         className="nvmap-ph"
-                        src={`/api/game/places/image?sessionId=${encodeURIComponent(sessionId)}&place=${encodeURIComponent(t.name)}&v=${node.avatarVersion}`}
+                        src={tileImage}
+                        loading="lazy"
                         alt=""
                         draggable={false}
-                        onError={(e) => {
-                          const img = e.currentTarget;
-                          img.style.display = "none";
-                          const mask = img.nextElementSibling as HTMLElement | null;
-                          if (mask) mask.style.display = "none";
-                        }}
+                        onError={() => setFailedImages(prev => new Set(prev).add(tileImage))}
                       />
                     )}
                     {hasImage && <span className="nvmap-mask" />}
@@ -633,8 +723,8 @@ export function SagaMapFull({
                       </span>
                     )}
                     <span className="nvmap-meta" style={{ position: "absolute", left: 10, top: 8 }}>
-                      {node.tierLabel}
-                      {node.visits > 0 ? " · 熟路" : ""}
+                      {marked?.length ? <span className="atlas-seal">约 {marked.length}</span> : node.tierLabel}
+                      {node.visits > 0 && !here ? " · 熟路" : ""}
                     </span>
                     {here && <span className="nvmap-here">所在</span>}
                     {t.childCount > 0 && (
@@ -689,7 +779,7 @@ export function SagaMapFull({
                             }}
                             title={`选定${k}`}
                           >
-                            {k}
+                            {groups.has(k) ? "约 · " : ""}{k}
                           </span>
                         ))}
                       </span>
@@ -706,8 +796,29 @@ export function SagaMapFull({
         </div>
 
         {/* ── 底栏 ── */}
+        {sel && <div className="atlas-route" aria-live="polite">
+          <div>
+            {isHere(sel.name) ? <b>身在 {sel.name}</b> : selIsContainer ?
+              <b>{sel.name} · 展开查看内部地点</b> :
+              <><b>{onRoad ? "途中" : current || "此地"}</b>{stops.map(stop => <span key={stop}> → {stop}</span>)} → <b>{sel.name}</b>
+                {eta && <span>　{remaining} 程 · 最早 {describeClock(eta.earliest)}</span>}
+              </>}
+          </div>
+          {continuing && journey?.interruption && <div className="atlas-route-orders">
+            {(journey.interruption.includes("通报") ? ["请人通报", "说明来意", "请熟人引见"] : ["问清情况", "另寻绕路", "等候时机"]).map(text =>
+              <button type="button" key={text} onClick={() => setHint(text)}>{text}</button>
+            )}
+          </div>}
+          {selectedPins.length > 0 && <div className="atlas-route-orders">{selectedPins.map(pin =>
+            <button key={pin.id} onClick={() => showRoute(pin.name)}>
+              {pin.title}{pin.name !== sel.name ? " · " + pin.name + " ›" : ""}
+              {pin.until != null && <small> 最迟第 {pin.until} 日</small>}
+            </button>
+          )}</div>}
+          {!!eta?.late.length && <strong>按此行程可能误期 · {eta.late.map(pin => pin.title).join("、")}</strong>}
+        </div>}
         <footer
-          className="flex shrink-0 items-center gap-3 border-t px-5"
+          className="atlas-actions flex shrink-0 items-center gap-3 border-t px-5"
           style={{
             minHeight: 54,
             borderColor: "rgba(126,104,72,.25)",
@@ -743,7 +854,8 @@ export function SagaMapFull({
                       triggerGoto();
                     }
                   }}
-                  placeholder="怎么去、去干啥——可不填，不影响前往判定"
+                  placeholder={continuing && journey?.interruption ? "先写应对，例如请人通报或绕路" : "可补充行程安排"}
+                  aria-label="行程安排"
                   className="min-w-0 flex-1 border px-3 py-1.5 font-serif text-[12.5px] outline-none"
                   style={{ borderColor: "rgba(126,104,72,.35)", background: "rgba(251,245,232,.75)", color: "#1F1B15" }}
                 />
@@ -765,12 +877,13 @@ export function SagaMapFull({
                 ) : (
                   <button
                     onClick={triggerGoto}
+                    data-travel-confirm
                     disabled={busy || gotoBusy || isHere(selId!)}
                     className="px-3.5 py-1.5 text-[13px] tracking-wide disabled:opacity-50"
                     style={{ border: "1px solid rgba(155,58,44,.5)", background: "rgba(155,58,44,.06)", color: "#9B3A2C" }}
                     title="显式携带目的地发一趟正文判定——到不到由世界回合演算判"
                   >
-                    {gotoBusy ? "前往中…" : isHere(selId!) ? "就在脚下" : "前往"}
+                    {gotoBusy ? "前往中…" : isHere(selId!) ? "就在脚下" : continuing ? "继续赶路" : returning ? "原路折返" : journey ? "改道前往" : "前往"}
                   </button>
                 )}
                 {!selIsContainer && sel.children.length > 0 && (
@@ -805,7 +918,7 @@ export function SagaMapFull({
             </>
           ) : (
             <div className="flex w-full flex-wrap items-center gap-x-4 font-serif text-[12.5px]" style={{ color: "#7C7161" }}>
-              <span>点一块选定（顺势滑向中心）→ 底栏「前往」走正文判定</span>
+              <span>选地点看路线，点「前往」才动身。</span>
               {selId === null && focusId && (
                 <span>
                   点空白处回上一层 · <kbd style={kbdStyle}>Esc</kbd> 逐级退

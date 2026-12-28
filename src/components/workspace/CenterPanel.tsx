@@ -1,7 +1,8 @@
 "use client";
+import { GeminiWriter } from "./GeminiWriter";
 import { describeHttpError } from "@/lib/stream-error";
 
-import { useState, useEffect, useRef, useMemo, useCallback, memo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback, useImperativeHandle, memo } from "react";
 import { Button } from "@/components/ui/button";
 import { MarkdownViewer } from "./MarkdownViewer";
 import { Icon } from "@/components/ui/icons";
@@ -187,7 +188,7 @@ export function CenterPanel({
   onBatchWrite,
   onEditCharacter, onEditLore,   todayWords = 0,
   loadProject,
-  onContentSaved,
+  inlineSaveRef, onContentSaved,
   zen = false, onExitZen, onEnterZen,
   narrativeStage,
   locateEntityId,
@@ -221,6 +222,7 @@ export function CenterPanel({
   todayWords?: number;
   loadProject?: () => void | Promise<void>;
   /** 正文成功落库后通知父层（自动保存 / 点完成都走这里），用于自动起章名、自动备下一章 */
+  inlineSaveRef?: React.RefObject<(() => Promise<void>) | null>;
   onContentSaved?: (info: { nodeId: string; content: string; committed?: boolean }) => void;
   zen?: boolean;
   onExitZen?: () => void;
@@ -279,6 +281,9 @@ export function CenterPanel({
   const [inlineEditing, setInlineEditing] = useState(false);
   const [inlineDraft, setInlineDraft] = useState("");
   const [savingInline, setSavingInline] = useState(false);
+  const autoFlight = useRef<Promise<void> | null>(null);
+  const cancelDraftTimer = useRef<(() => void) | null>(null);
+  const finishing = useRef(false);
   const inlineRef = useRef<HTMLDivElement>(null);
   // ── 三层自动保存（5.1）：手动编辑正文时实时防丢 + 状态指示 + 崩溃恢复 ──
   const [saveState, setSaveState] = useState<"idle" | "unsaved" | "saving" | "saved">("idle");
@@ -320,15 +325,25 @@ export function CenterPanel({
     setInlineEditing(true);
   };
   const cancelInlineEdit = () => {
+    cancelDraftTimer.current?.();
+    if (selectedNode) clearDraftLocal(selectedNode.id);
     setInlineEditing(false);
     setInlineDraft("");
+    if (loadProject) void loadProject();
     setSaveState("idle");
   };
   const saveInlineEdit = async () => {
     if (!selectedNode || !inlineRef.current) return;
-    const newContent = inlineRef.current.textContent ?? "";
+    if (finishing.current) return;
+    finishing.current = true;
+    const editor = inlineRef.current;
+    const newContent = editor.textContent ?? "";
+    cancelDraftTimer.current?.();
+    saveDraftLocal(selectedNode.id, newContent);
     setSavingInline(true);
     try {
+      await autoFlight.current;
+      if (editor !== inlineRef.current) return;
       // v3.1.84：字段名必须是 expectedVersion（后端只读它做乐观锁），不是 editVersion
       const body = {
         content: newContent,
@@ -341,6 +356,7 @@ export function CenterPanel({
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => null);
+      if (editor !== inlineRef.current) return;
       // v3.1.84：撞编辑冲突不再只弹一句「保存失败」——交给父组件冲突面板，
       // 让用户看清库里那版是什么，自己决定「用我的 / 用库里的 / 保留双方」。
       if (res.status === 409 && data?.conflict) {
@@ -369,9 +385,13 @@ export function CenterPanel({
       setSaveState("unsaved");
       toastError("保存失败：" + (err?.message || "请重试"));
     } finally {
+      finishing.current = false;
       setSavingInline(false);
     }
   };
+
+  // 全局保存快捷键与完成按钮共用当前编辑区，避免旧正文抢先提交。
+  useImperativeHandle(inlineEditing ? inlineSaveRef : null, () => saveInlineEdit);
 
   // v3.1.114：给「本地过审自检」面板用的写回通道。
   //
@@ -417,16 +437,32 @@ export function CenterPanel({
 
   // 三层自动保存 · 层2（Server 3s 防抖落库）：进入编辑态后监听正文输入，
   // 500ms 写本地兜底、3s 自动 PUT 落库（不退出编辑态、光标不跳），成功后清本地草稿。
-  // 层1（LocalStorage 500ms）由本 effect 内的 lsTimer 触发；层3（手动点完成）见 saveInlineEdit。
+  // 层1（本地草稿）停止输入后保存，切章或离页立即补存；层3（手动点完成）见 saveInlineEdit。
   useEffect(() => {
     if (!inlineEditing || !inlineRef.current) return;
-    let lsTimer: ReturnType<typeof setTimeout> | null = null;
+    let active = true;
+    let revision = 0;
+    const el = inlineRef.current;
+    const nodeId = selectedNode?.id;
+    let localTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelLocal = () => {
+      clearTimeout(localTimer);
+      localTimer = undefined;
+    };
+    const persistLocal = () => {
+      if (localTimer !== undefined && nodeId) saveDraftLocal(nodeId, el.textContent ?? "");
+      cancelLocal();
+    };
+    cancelDraftTimer.current = cancelLocal;
+    window.addEventListener("pagehide", persistLocal);
     let srvTimer: ReturnType<typeof setTimeout> | null = null;
 
     const flush = async () => {
       if (!selectedNode || !inlineRef.current) return;
       // 已撞过真冲突：暂停后续自动请求，等用户在冲突面板里处理完（切章会重置）
-      if (autoSavePausedRef.current) return;
+      await autoFlight.current;
+      if (!active || finishing.current || autoSavePausedRef.current || !inlineRef.current) return;
+      const sent = revision;
       const text = inlineRef.current.textContent ?? "";
       setSaveState("saving");
       try {
@@ -441,6 +477,7 @@ export function CenterPanel({
             expectedVersion: editVersionRef.current ?? (selectedNode as any).editVersion,
           }),
         });
+        if (!active) return;
         // v3.1.84：409 是「这一章在别处被改过」的真冲突，不再是「带旧版本号撞自己」。
         // 停掉后续自动保存，明确告诉用户去处理，而不是静默吞掉让他以为存上了。
         if (res.status === 409) {
@@ -455,12 +492,15 @@ export function CenterPanel({
         if (!res.ok) throw new Error("save failed");
         const saved = await res.json().catch(() => null);
         // 关键：服务端每次成功保存都 editVersion+1，必须回写基准，否则下一拍必然自己撞自己
+        if (!active) return;
         if (saved?.editVersion != null) editVersionRef.current = saved.editVersion;
+        if (sent !== revision || finishing.current) return;
         autoSaveWarnedRef.current = false;
         if (selectedNode) clearDraftLocal(selectedNode.id);
         setSaveState("saved");
         onContentSaved?.({ nodeId: selectedNode.id, content: text });
       } catch {
+        if (!active) return;
         // 落库失败仍有 localStorage 兜底，不阻塞写作；但要让用户看见，别以为已经存进去了
         if (!autoSaveWarnedRef.current) {
           autoSaveWarnedRef.current = true;
@@ -472,19 +512,21 @@ export function CenterPanel({
 
     const onInput = () => {
       if (!selectedNode || !inlineRef.current) return;
-      const text = inlineRef.current.textContent ?? "";
       setSaveState("unsaved");
-      if (lsTimer) clearTimeout(lsTimer);
+      revision++;
       if (srvTimer) clearTimeout(srvTimer);
-      lsTimer = setTimeout(() => saveDraftLocal(selectedNode.id, text), 500);
-      srvTimer = setTimeout(flush, 3000);
+      cancelLocal();
+      localTimer = setTimeout(persistLocal, 500);
+      srvTimer = setTimeout(() => { autoFlight.current = flush(); }, 3000);
     };
 
-    const el = inlineRef.current;
     el.addEventListener("input", onInput);
     return () => {
       el.removeEventListener("input", onInput);
-      if (lsTimer) clearTimeout(lsTimer);
+      active = false;
+      window.removeEventListener("pagehide", persistLocal);
+      persistLocal();
+      cancelDraftTimer.current = null;
       if (srvTimer) clearTimeout(srvTimer);
     };
   }, [inlineEditing, selectedNode?.id]);
@@ -509,6 +551,9 @@ export function CenterPanel({
   // selectedNode 是父组件传入的 prop，切章只换 prop、CenterPanel 不卸载；
   // 若不主动清，旧章的查找词/替换词会带进新章，误触「替换全部」会跨章改写正文。
   useEffect(() => {
+    setInlineEditing(false);
+    setInlineDraft("");
+    setSaveState("idle");
     setNodeQuery("");
     setReplaceQuery("");
     setMatchIdx(0);
@@ -529,6 +574,7 @@ export function CenterPanel({
   useEffect(() => {
     if (inlineEditing && inlineRef.current) {
       inlineRef.current.textContent = inlineDraft;
+      inlineRef.current.focus();
     }
   }, [inlineEditing]);
 
@@ -563,6 +609,13 @@ export function CenterPanel({
   }, [zen, inlineEditing]);
 
   const displayContent = streamContent || selectedNode?.content || "";
+  const geminiWriter = selectedNode && selectedNode.type !== "volume" && !inlineEditing && !isGenerating && !pendingDraft && !streamContent ? (
+    <GeminiWriter key={projectId + ":" + selectedNode.id} projectId={projectId} node={selectedNode}
+      append={(text) => {
+        startInlineEdit();
+        setInlineDraft([displayContent, text].filter(Boolean).join("\n\n"));
+      }} />
+  ) : null;
   // v3.1.77 章内查找：实时统计当前章命中数 + 上一处/下一处跳转（复用浏览器原生高亮，零侵入正文渲染）
   const matchCount = useMemo(() => countMatches(displayContent, nodeQuery), [displayContent, nodeQuery]);
   const goNextMatch = useCallback(() => {
@@ -831,7 +884,7 @@ export function CenterPanel({
               </div>
             </div>
           ) : (
-          <div className="border-b border-[var(--nv-border-2)] px-4 py-3 shrink-0">
+          <div className="desk-heading border-b border-[var(--nv-border-2)] px-4 py-3 shrink-0">
             <div className="flex items-center justify-between mb-2">
               <h2 className="font-semibold text-sm">{selectedNode.title}</h2>
               <span className="text-xs text-[var(--nv-text-tertiary)] flex items-center gap-2 flex-wrap justify-end">
@@ -850,7 +903,7 @@ export function CenterPanel({
               </span>
             </div>
             {/* ── 写作工具区：默认收起（单行），展开才显示完整工具 ── */}
-            {toolsExpanded && (
+            {toolsExpanded && !inlineEditing && (
               <div className="flex justify-end mb-1.5">
                 <button onClick={() => setToolsExpanded(false)}
                   className="flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)] hover:bg-[var(--nv-surface-2)] transition-colors"
@@ -859,7 +912,13 @@ export function CenterPanel({
                 </button>
               </div>
             )}
-            {toolsExpanded ? (<>
+            {inlineEditing ? (
+              <div className="desk-edit-actions mb-3" role="group" aria-label="正文编辑">
+                <span role="status">{savingInline || saveState==="saving" ? "保存中…" : saveState==="saved" ? "已自动保存" : saveState==="unsaved" ? "有未保存的修改" : "编辑正文中"}</span>
+                <button onClick={cancelInlineEdit} disabled={savingInline || saveState==="saving"} title="退出编辑，已自动保存的内容会保留">取消</button>
+                <button onClick={saveInlineEdit} disabled={savingInline} title="保存并结束编辑 (Ctrl+S)">完成</button>
+              </div>
+            ) : toolsExpanded ? (<>
             {/* 下一步建议：首写引导（v3.1.62，纯展示、只读 state，降低首写决策成本 · 痛点#3） */}
             {(() => {
               if (isGenerating) return null;
@@ -990,6 +1049,7 @@ export function CenterPanel({
                         <Icon name="gamepad" size={12} /> 玩着写
                       </button>
                     )}
+                    {geminiWriter}
                     {!isGenerating && !inlineEditing && (
                       <button onClick={startInlineEdit}
                         className="flex items-center gap-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)] hover:border-[var(--nv-border-3)] hover:bg-[var(--nv-surface-1)] transition-colors"
@@ -1012,18 +1072,7 @@ export function CenterPanel({
                         <Icon name="target" size={12} /> 专注
                       </button>
                     )}
-                    {inlineEditing && (
-                      <>
-                        <button onClick={saveInlineEdit} disabled={savingInline}
-                          className="flex items-center gap-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--nv-success)]/50 text-[var(--nv-success)] bg-[var(--nv-success-soft)] hover:bg-[var(--nv-success)]/15 transition-colors disabled:opacity-50">
-                          <Icon name="check" size={12} /> {savingInline ? "保存中…" : "完成"}
-                        </button>
-                        <button onClick={cancelInlineEdit}
-                          className="flex items-center gap-1 h-8 px-2.5 text-xs rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)] hover:border-[var(--nv-border-3)] hover:bg-[var(--nv-surface-1)] transition-colors">
-                          <Icon name="x" size={12} /> 取消
-                        </button>
-                      </>
-                    )}
+
                   </>
                 )}
                 <div className="flex items-center gap-1 ml-auto">
@@ -1042,7 +1091,7 @@ export function CenterPanel({
             </div>
             </>) : (
             /* ── 收起态：单行工具条——生成 / 目标字数 / 作者指令 / 展开工具，正文首屏最大化 ── */
-            <div className="mb-3 flex items-center gap-2 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/40 px-2.5 py-1.5">
+            <div className="desk-actions mb-3 flex items-center gap-2 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/40 px-2.5 py-1.5">
               <button onClick={() => setToolsExpanded(true)}
                 className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)] hover:bg-[var(--nv-surface-2)] transition-colors shrink-0"
                 title="展开写作工具（章纲 / 微调 / 批量写作 / 游戏模式 / 过审自检 / 专注）">
@@ -1058,6 +1107,7 @@ export function CenterPanel({
               {refineMode && (
                 <Button size="sm" onClick={onRefine} className="btn-ghost h-7 text-xs rounded-lg shrink-0 text-[var(--nv-accent)] border-[var(--nv-accent)]/40"><Icon name="wrench" size={11} /> 微调</Button>
               )}
+              {geminiWriter}
               {!isGenerating && !inlineEditing && (
                 <button onClick={startInlineEdit}
                   className="flex items-center gap-1 h-7 px-2.5 text-xs rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] transition-colors shrink-0"
@@ -1084,8 +1134,8 @@ export function CenterPanel({
           </div>
           )}
           {/* 正文显示区 */}
-          <div ref={contentRef} className="flex-1 overflow-y-auto px-4 py-6 lg:px-8" onMouseUp={handleEditorSelection} onScroll={() => setSelToolbar(null)}>
-            {displayContent ? (
+          <div ref={contentRef} className="weave-writing flex-1 overflow-y-auto px-4 py-6 lg:px-8" onMouseUp={handleEditorSelection} onScroll={() => setSelToolbar(null)}>
+            {displayContent || inlineEditing ? (
               <div className="max-w-[860px] mx-auto">
                 {/* 纸面容器：只保留版式；颜色继承当前主题的 paper-sheet 令牌，
                     深色主题是深底亮字，浅色主题是浅底深字，不再强制一套浅色内联变量。 */}
@@ -1161,7 +1211,8 @@ export function CenterPanel({
                   // 内联编辑态：无外框，页面其余完全不变，仅正文变为可直接修改的可编辑区
                   <div
                     ref={inlineRef}
-                    contentEditable
+                    contentEditable={savingInline ? false : "plaintext-only"}
+                    role="textbox" aria-label="正文编辑区" aria-multiline="true"
                     suppressContentEditableWarning
                     spellCheck={false}
                     className="nv-prose-edit text-[18.5px] leading-[1.95] tracking-[0.015em] [font-family:var(--nv-prose-font)] text-[var(--nv-prose)] whitespace-pre-wrap break-words outline-none rounded-lg px-2 -mx-2 min-h-[60vh] focus:bg-[var(--nv-surface-2)]/40"
@@ -1218,9 +1269,10 @@ export function CenterPanel({
                     )}
                   </div>
                 ) : (
-                  <div className="text-center">
-                    <p className="mb-2">选择左侧大纲节点，设置大纲后点击「生成」</p>
-                    <p className="text-xs">或先让 AI 生成大纲</p>
+                  <div className="desk-blank text-center">
+                    <h2>{selectedNode?.title || "从第一章开始"}</h2>
+                    <p>{selectedNode ? "从第一句写起，或设置章纲后生成。" : "从大纲选择章节，或先创建一章。"}</p>
+                    {selectedNode && !isGenerating && <button type="button" onClick={startInlineEdit}>开始写作</button>}
                   </div>
                 )}
               </div>
@@ -1305,7 +1357,7 @@ export function CenterPanel({
       ) : (
         <div className="flex-1 flex items-center justify-center text-[var(--nv-text-tertiary)]">
           <div className="text-center">
-            <p className="text-lg mb-2">欢迎使用说书人</p>
+            <p className="text-lg mb-2">欢迎使用织梦人</p>
             <p className="text-sm">从左侧大纲树选择节点开始写作，或先生成大纲</p>
           </div>
         </div>

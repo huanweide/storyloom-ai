@@ -3,7 +3,7 @@
  * 不改动既有 pink-layers 的 5 层覆盖契约；只根据 attire.worn 的里衣(intimate)/内裤(underwear)
  * 与外层 上衫(top)/下裳(bottom) 的状态，推导出：
  *   1) 款式 kind（拿来做 3D 造型）与色值 tint（按名字颜色词）；
- *   2) 何时能看见（外层穿好/松了松仍遮住，外层半褪/脱掉/根本没穿才露出）；
+ *   2) 绘制方式（上衣可隐藏里衣，裙下始终保留贴身衣料）；
  *   3) 自身半脱（half）时罩杯掉落 / 前片拨到一边（只留肩带、侧带、后绳），露点露私处。
  * 参考款：黑色渔网连体（挂脖、胸前三处镂空系带、高开叉露髋连腿网）+ 黑色蕾丝胸罩（细肩带蝴蝶结）+ 蕾丝宽腰丁字裤。
  */
@@ -26,7 +26,7 @@ export interface LingeriePiecePlan {
   kind: BraKind | PantyKind;
   tint: string;
   state: LingerieSlotState;
-  /** 外层已褪开 / 根本没有外层遮盖 → 3D 里显示这件内衣 */
+  /** 是否参与绘制。上衣遮住里衣时可跳过，裙下的贴身层保留。 */
   visible: boolean;
   /** 自身半褪：罩杯滑落到胸下 / 丁字裤前片拨到一边（露出来） */
   slip: boolean;
@@ -100,8 +100,8 @@ const normState = (s?: string): LingerieSlotState =>
   s === "loose" || s === "half" || s === "off" ? s : "worn";
 
 /**
- * 内衣计划：外层(top/bottom) 穿好时内衣被遮住不可见（visible=false，3D 不画免得穿模）；
- * 外层松了松仍遮（visible=false）；外层半褪/脱掉/根本没穿 → 露出内衣（visible=true）。
+ * 内衣计划：上衣遮住里衣时跳过里衣，贴身下装始终按衣柜记录绘制；
+ * 上衣松开仍遮住里衣，半褪或脱掉后显示里衣。
  * 自身 state=half → slip（罩杯掉落 / 前片拨开），state=loose → loose（只松一边）。
  */
 export function lingeriePlanFromAttire(attire?: LingerieAttireInput | null): DollLingeriePlan {
@@ -116,8 +116,8 @@ export function lingeriePlanFromAttire(attire?: LingerieAttireInput | null): Dol
   const braPiece = piece("intimate");
   const pantyPiece = piece("underwear");
   const top = piece("top");
-  const bottom = piece("bottom");
-  // 外层状态：没穿 → 露；穿好/松了松 → 仍遮住；半褪 → 露出（外层自己裁到胸下/髋上）
+  // 裙子由深度测试遮挡贴身层，裙摆抬起时仍应看到穿着的布料。
+  // 上衣松开仍遮住里衣。
   const revealedBy = (outer: { state: LingerieSlotState } | null): boolean => !outer || outer.state === "half";
   const toPlan = (p: { name: string; state: LingerieSlotState } | null, kind: BraKind | PantyKind, visible: boolean): LingeriePiecePlan | null => {
     if (!p) return null;
@@ -133,7 +133,7 @@ export function lingeriePlanFromAttire(attire?: LingerieAttireInput | null): Dol
   };
   return {
     bra: toPlan(braPiece, braPiece ? braKindFromName(braPiece.name) : "band", revealedBy(top)),
-    panty: toPlan(pantyPiece, pantyPiece ? pantyKindFromName(pantyPiece.name) : "brief", revealedBy(bottom)),
+    panty: toPlan(pantyPiece, pantyPiece ? pantyKindFromName(pantyPiece.name) : "brief", true),
   };
 }
 

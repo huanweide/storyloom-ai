@@ -22,7 +22,7 @@
   content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
   background-image:
     linear-gradient(180deg, rgba(6, 14, 20, .50) 0%, rgba(8, 18, 20, .70) 44%, rgba(5, 12, 11, .95) 100%),
-    url("/game/ward/town-street.jpg");
+    var(--ward-court, url("/game/ward/town-street.jpg"));
   background-size: cover; background-position: center 44%;
   filter: saturate(.55) hue-rotate(-16deg) brightness(.9) contrast(1.05) blur(1.1px);
   opacity: .62;
@@ -459,4 +459,19 @@ html.theme-yunbi header.cy-top .cy-close:hover { background: rgba(140, 58, 40, .
   .cy-lantern-l, .cy-lantern-r, .cy-bamboo-l, .cy-bamboo-r, .cy-cloud, .cy-loading-moon { animation: none !important; }
   .cy-vital-fill { transition: none; }
   .cy-msg, .cy-handover-card, .cy-rest-report { animation: none; }
+}
+
+/* 窄屏下三栏随内容展开，由正文统一滚动，避免后续卡片覆盖选房按钮。 */
+@media (max-width:1180px){
+ .cy-shell .cy-body{overflow-y:auto;scroll-padding-block:18px;overscroll-behavior:contain}
+ .cy-shell .cy-main{flex:none;min-height:auto;overflow:visible;grid-auto-rows:max-content}
+ .cy-shell .cy-col{min-height:auto;overflow:visible;min-width:0}
+ .cy-shell .cy-body>*{flex-shrink:0}
+}
+@media(max-width:900px){
+ .cy-shell .cy-main,.cy-shell .cy-col,.cy-shell .cy-col:last-child{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;height:auto}
+ .cy-shell .cy-col:last-child>.cy-panel{flex:none;min-width:0}
+ .cy-shell .cy-panel-move .cy-row{display:grid;grid-template-columns:minmax(0,1fr)}
+ .cy-shell .cy-panel-move :is(select,button){min-width:0;width:100%;min-height:44px;scroll-margin-block:22px;font-size:16px}
+ .cy-shell :is(.cy-hint,.cy-about-text,.cy-panel-sub,.cy-room-desc,.cy-empty){font-size:14px}
 }

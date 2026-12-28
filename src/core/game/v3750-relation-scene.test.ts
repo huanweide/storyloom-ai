@@ -52,8 +52,8 @@ describe("v3.75.0 推演：前因、经过、结果，可重看也可进正文",
     expect(panel).not.toContain('aria-label="当场回放"');
     expect(panel).not.toContain('>当场回放 <');
     const doll = read("src/components/game/saga/Doll3D.tsx");
-    expect(doll).toContain('useState<WearState>("undressed")');
-    expect(doll).toContain('wearRef.current = "undressed"');
+    expect(doll).toContain('const wear = dollWearFromLayers(layers)');
+    expect(doll).not.toContain('wearRef.current = "undressed"');
     expect(doll).not.toContain("WEAR_OPTIONS.map");
     expect(panel).toContain("onScene={(s) => { pushHistory(\"chat\"");
     const tools = panel.indexOf("at-stage-tools");

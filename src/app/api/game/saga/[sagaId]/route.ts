@@ -2,7 +2,7 @@
  * 游戏本（Saga）—— 详情 / 更新 / 删除
  *
  * GET    /api/game/saga/[sagaId]：详情（含章节列表，含每章会话状态）
- * PATCH  /api/game/saga/[sagaId]：{ title?, playAsCharacterId?, playAsName?, rollMode? }
+ * PATCH  /api/game/saga/[sagaId]：{ title?, playAsCharacterId?, playAsName?, rollMode?, rollDifficulty? }
  * DELETE /api/game/saga/[sagaId]：删除游戏本（级联删章节与会话；不可逆）
  */
 
@@ -218,6 +218,7 @@ export async function GET(_req: Request, { params }: Params) {
         } catch { return false; }
       })(),
       rollMode: saga.rollMode,
+      rollDifficulty: saga.rollDifficulty,
       /** 世界开关（含章名风格）：目录抽屉里那一行"章名 古典/白描/悬念"读的就是它 */
       worldSettings: normalizeWorldSettings((saga as any).worldSettings),
       // 好感账：人物卡要显示"他对你什么态度"。此前该字段只被 saga-map 读去上色，界面从不显示。
@@ -326,6 +327,13 @@ export async function PATCH(req: Request, { params }: Params) {
     if (typeof body.playAsCharacterId === "string" || body.playAsCharacterId === null) data.playAsCharacterId = body.playAsCharacterId;
     if (typeof body.playAsName === "string" || body.playAsName === null) data.playAsName = body.playAsName;
     if (body.rollMode === "free" || body.rollMode === "tabletop") data.rollMode = body.rollMode;
+    if (body.rollDifficulty !== undefined) {
+      if (!["easy", "hard", "real"].includes(body.rollDifficulty)) {
+        return NextResponse.json({ error: "请选择简单、困难或真实难度" }, { status: 400 });
+      }
+      // 只切换本次检定规则，保留困难档已经消耗的重骰次数。
+      data.rollDifficulty = body.rollDifficulty;
+    }
     // 叙事体制（2026-12-01）：群像制开关。开着时 playAsName 语义=「当前镜头位的人」，
     // 顶栏换跟随走这里，不设死亡闸门、不切章。
     if (typeof body.ensemble === "boolean") data.ensemble = body.ensemble;

@@ -118,6 +118,7 @@ export function ImportWizard({
 }) {
   const [step, setStep] = useState<Step>("input");
   const [rawText, setRawText] = useState("");
+  const [reuseMemory,setReuseMemory]=useState(true);
   const [volumeMode, setVolumeMode] = useState(true);
   const [importMode, setImportMode] = useState<ImportMode>(initialMode);
   /** 「识别章节」这一档的切章报告：全书章数、被截断的预览、切章警告 */
@@ -545,7 +546,7 @@ export function ImportWizard({
       const res = await fetch("/api/import/parse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, rawText, volumeMode, importMode, charactersOnly }),
+        body: JSON.stringify({ projectId, rawText, volumeMode, importMode, charactersOnly,reuseMemory }),
       });
 
       if (!res.ok) {
@@ -922,6 +923,7 @@ export function ImportWizard({
                     </Button>
                   ) : (
                     <div className="flex gap-2">
+                      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reuseMemory} onChange={e=>setReuseMemory(e.target.checked)}/>优先复用拆书卡片（取消可重析文风）</label>
                       <Button
                         onClick={() => handleParse(false)}
                         disabled={rawText.trim().length < 50}

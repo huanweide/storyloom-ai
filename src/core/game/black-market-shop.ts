@@ -90,6 +90,7 @@ export interface InTransitOrder {
 
 export interface ShelfListing {
   id: string;
+  cityRelicId?: string;
   name: string;
   category: "clothing" | "tool" | "goods" | "consumable";
   rarity: BlackRarity;
@@ -103,6 +104,8 @@ export interface ShelfListing {
 
 export interface SaleReceipt {
   id: string;
+  cityRelicId?: string;
+  shelfId?: string;
   round: number;
   itemName: string;
   qty: number;
@@ -421,6 +424,7 @@ export function settleConsignmentRound(input: {
       const buyer = BUYERS[Math.floor(roll() * BUYERS.length) % BUYERS.length];
       const hook = HOOKS[Math.floor(roll() * HOOKS.length) % HOOKS.length];
       const rec: SaleReceipt = {
+        ...(item.cityRelicId ? { cityRelicId: item.cityRelicId, shelfId: item.id } : {}),
         id: `rec_${input.currentRound}_${soldCount}_${Date.now() % 9999}`,
         round: input.currentRound,
         itemName: item.name,

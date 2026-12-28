@@ -110,7 +110,7 @@ export function loreToAdopted(l: ImportedLore): AdoptedItem {
   const m = l.reveal;
   return {
     id: `imported-lore-${l.title}`,
-    step: "worldview",
+    step: l.category==="faction"?"factions":l.category==="story"?"plot_thread":"worldview",
     title: l.title,
     content: m ? decorateContent(l.content ?? "", m) : (l.content ?? ""),
     timestamp: 1,

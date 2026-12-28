@@ -1,5 +1,6 @@
 "use client";
 
+import { WeaverGallery } from "@/components/WeaverTheme";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/ui/icons";
@@ -509,7 +510,7 @@ export default function SettingsPage() {
         {/* 说明 */}
         <div className="p-4 rounded-2xl surface-elevated">
           <p className="text-sm text-[var(--nv-text-tertiary)] leading-relaxed">
-            说书人不自带任何 API Key。填入你自己的 Key，选择模型，所有 AI 写作功能即可使用。
+            织梦人不自带任何 API Key。填入你自己的 Key，选择模型，所有 AI 写作功能即可使用。
             <br />
             <span className="text-[var(--nv-text-muted)] text-xs">
               Key 保存在本地数据库，不会上传到任何第三方。切换提供商后会自动检索该服务商的可用模型。
@@ -522,6 +523,7 @@ export default function SettingsPage() {
           <SectionHeader icon="palette">
             0. 外观
           </SectionHeader>
+          <WeaverGallery />
           <div className="flex items-center justify-between p-4 rounded-2xl surface-elevated">
             <div>
               <p className="text-sm text-[var(--nv-text-primary)] font-medium">界面风格</p>
@@ -1215,18 +1217,18 @@ export default function SettingsPage() {
         {/* Agent 助手模式（v0.46.58） */}
         <section>
           <SectionHeader icon="sparkles">
-            7. Agent 助手 · 墨灵
+            7. 织梦人 · 小说写作权限
           </SectionHeader>
           <div className="p-4 rounded-2xl surface-elevated space-y-3">
             <p className="text-xs text-[var(--nv-text-tertiary)] leading-relaxed">
-              墨灵是会使用项目工具的写作 Agent：能查询角色/词条/大纲，也能直接填写、修改、生成（如「把huanweide的性格改成更外放」）。
-              开启「可操作」时墨灵可修改项目数据；改为「只读」后仅查信息、不写任何数据，速度更快。
+              织梦人是会使用项目工具的写作 Agent：能查询角色/词条/大纲，也能直接填写、修改、生成（如「核对本章人物的性格变化」）。
+              小说「只读」开放 14 项查询与分析工具。「可操作」额外开放 13 项写入与生成工具。游戏助手独立使用逐条采纳，线索提醒只填草稿。
             </p>
             <button
               type="button"
               role="switch"
               aria-checked={agentOperate}
-              aria-label={agentOperate ? "墨灵 Agent 当前为可操作模式，点击切换为只读" : "墨灵 Agent 当前为只读模式，点击切换为可操作"}
+              aria-label={agentOperate ? "织梦人 Agent 当前为可操作模式，点击切换为只读" : "织梦人 Agent 当前为只读模式，点击切换为可操作"}
               onClick={() => {
                 const next = agentOperate ? "readonly" : "operate";
                 try { localStorage.setItem("nf-agent-mode", next); } catch { /* ignore */ }
@@ -1241,7 +1243,7 @@ export default function SettingsPage() {
                   {agentOperate ? "可操作模式（当前）" : "只读模式（当前）"}
                 </span>
                 <span className="text-[10px] text-[var(--nv-text-muted)]">
-                  {agentOperate ? "墨灵可查询并修改项目数据" : "墨灵仅查信息，不改数据，响应更快"}
+                  {agentOperate ? "织梦人可查询并修改项目数据" : "织梦人仅查信息，不改数据，响应更快"}
                 </span>
               </span>
               {/* 外层本身是 button，不能嵌套 Switch 的 button——手写但用同一套 flex 定界正解：

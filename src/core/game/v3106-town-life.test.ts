@@ -758,7 +758,7 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
     expect(resolveTownAction(VENUE_ACTIONS.arena.find((a) => a.open === "arena-life")!)).toEqual({ kind: "open", panel: "arena-life" });
     expect(auditTownActions()).toMatchObject({ ok: true, problems: [] });
 
-    const town = read("src/components/game/saga/TownSandbox.tsx");
+    const town = read("src/components/game/saga/TownSandbox.tsx").replace(/\s+/g, " ");
     expect(town).toContain('import { TownLifePanel } from "./TownLifePanel"');
     expect(town).toContain("<TownLifePanel");
     expect(town).toContain('initialTab="shops"');
@@ -783,7 +783,7 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
     expect(panel).toContain("data-enter-again");
     expect(panel).toContain("data-ask-npc=");
     expect(panel).toContain("data-send-draft");
-    expect(panel).toContain("backdropOf(");
+    expect(panel).toContain("wardImage(");
     expect(panel).toContain("onDraft?: (text: string) => void;");
     expect(panel).toContain('op: "work"');
     expect(panel).toContain('op: "close_plot"');

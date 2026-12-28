@@ -19,7 +19,7 @@ import { jsonError } from "@/lib/api-error";
 import { badRequest } from "@/lib/validators";
 import { parseToNovel, splitChapters } from "@/lib/import/parsers";
 import { checkHealth, countWords } from "@/lib/import/types";
-import { commitImport } from "@/lib/import/commit";
+import { commitImport,pickChapters } from "@/lib/import/commit";
 import { normalizeProse } from "@/lib/import/normalize-prose";
 import { summarizeAssets, type ExtractedAssets } from "@/lib/import/extract-assets";
 import { extractAndSeedAssets } from "@/lib/import/seed-run";
@@ -184,7 +184,7 @@ export async function POST(request: Request) {
     if (wantExtract) {
       try {
         // 口径统一在 extractAndSeedAssets（短篇门槛、正文必传都在那一条路上）
-        const run = await extractAndSeedAssets(novel.chapters, {
+        const run = await extractAndSeedAssets(pickChapters(novel,chapterIndices).chapters, {
           projectId,
           importSourceKey: result.sourceKey ?? null,
         });

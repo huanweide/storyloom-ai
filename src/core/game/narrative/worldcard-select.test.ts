@@ -91,12 +91,12 @@ describe("世界卡选卡 · depth/keys 真的生效", () => {
     expect(got.every((c) => c.depth === 1)).toBe(true);
   });
 
-  it("未确认 / 停用的卡一律不带", () => {
+  it("历史 pending 卡未停用也默认生效；停用（enabled=false）一律不带", () => {
     const cards = [
-      card({ title: "待审", depth: 2, reviewStatus: "pending" }),
+      card({ title: "历史待审", depth: 2, reviewStatus: "pending" }),
       card({ title: "停用", depth: 2, enabled: false }),
     ];
-    expect(selectCardsForContext(cards, "待审 停用")).toEqual([]);
+    expect(selectCardsForContext(cards, "历史待审 停用").map((c) => c.title)).toEqual(["历史待审"]);
   });
 
   it("玩家手写的设定默认常驻（2），引擎自动登记的默认触发（3）", () => {

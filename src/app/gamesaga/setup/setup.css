@@ -1,0 +1,44 @@
+.world-setup[data-game-theme="paper"] {
+  --zm-paper: #f6eddb;
+  --nv-void: #f5ecda;
+  --nv-abyss: #fffaf0;
+  --nv-surface-1: #fffaf0;
+  --nv-surface-2: #f1e6d2;
+  --nv-surface-3: #e8dac1;
+  --nv-text-muted: #63513c;
+  --nv-text-tertiary: #594934;
+  --nv-veil: rgba(35,26,17,.54);
+  background: radial-gradient(ellipse at 48% 12%, #fffaf0, #f2e7d1 75%);
+  color-scheme: light;
+  isolation: isolate;
+}
+.world-setup[data-game-theme="paper"] > header {
+  background: #fff9ed;
+  color: #33281b;
+  backdrop-filter: none;
+  box-shadow: 0 2px 8px #49310e0c;
+  z-index: 15;
+}
+.world-setup > header > div:first-child { background: #f8efdd; border-top: 3px solid #953e2c; }
+.world-setup > header select, .world-setup select option { background: #fffaf0; color:#30261d; }
+.world-setup > header summary { font-weight: 600; }
+.world-setup > header details > div { background:#fffaf0; color:#30261d; }
+.world-setup > header details > div button { min-height: 28px; }
+.world-setup [role="dialog"] > .relative { background: #fffaf0; color:#30261d; }
+.world-setup :is(input,textarea,select):focus-visible { outline:2px solid #985037; outline-offset:2px; }
+.world-setup aside { background:#f2e7d2; }
+.world-setup aside li { box-shadow: 0 2px 5px #49310e09; }
+.world-setup aside li button { font-size:12px; min-height:26px; }
+.world-setup nav[aria-label="设定主题"] { background:#f4ead7; }
+.world-setup nav button[aria-pressed="true"] { background:#e9d7bc; box-shadow: inset 3px 0 #953e2c; }
+.world-setup [role="status"]:not(.sr-only) { background-color:#fffaf0; }
+@media (max-width: 640px) {
+  .world-setup > header > div:nth-child(2) { padding: 4px 8px; gap: 8px; }
+  .world-setup > header details > div { right: -20px; }
+}
+.world-setup aside li[data-player="true"] {
+  border-color: #326052;
+  box-shadow: inset 3px 0 #326052;
+  background: #f6f9ed;
+}
+.world-setup aside li[data-player="true"] button[aria-pressed="true"] { background:#254b42; color:white; border-color:#254b42; }

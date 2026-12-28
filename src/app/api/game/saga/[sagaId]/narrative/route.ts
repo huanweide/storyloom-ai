@@ -21,6 +21,7 @@
  */
 
 import { NextResponse } from "next/server";
+import { guardManorRevision, manorRevisionInstruction } from "@/core/game/manor-story";
 import { prisma } from "@/lib/prisma";
 import {
   normalizeLedger,
@@ -379,7 +380,7 @@ export async function PATCH(req: Request, { params }: Params) {
         const unlinedHistory = (next.history || []).filter((h) => !h.lineId);
         const revRes = await reviseLineWithLLM({
           line: target,
-          instruction,
+          instruction: manorRevisionInstruction(target, instruction),
           sagaTitle: saga.title,
           playerName: saga.playAsName || "",
           chapters: revChapters,
@@ -389,21 +390,22 @@ export async function PATCH(req: Request, { params }: Params) {
         if (!revRes.patch) {
           return NextResponse.json({ error: revRes.error || "没能理解或生成修改，请换个说法再试" }, { status: 502 });
         }
-        const revised = applyLineRevision(next.storylines, lineId, revRes.patch, round);
+        const patch = guardManorRevision(lineId, instruction, revRes.patch);
+        const revised = applyLineRevision(next.storylines, lineId, patch, round);
         let nextCommits = next.commitments;
         let nextHistory = next.history || [];
         let linkedC = 0;
         let linkedH = 0;
-        if (revRes.patch.linkCommitmentIds?.length) {
-          const cSet = new Set(revRes.patch.linkCommitmentIds);
+        if (patch.linkCommitmentIds?.length) {
+          const cSet = new Set(patch.linkCommitmentIds);
           nextCommits = nextCommits.map((c) => {
             if (!cSet.has(c.id) || c.lineId) return c;
             linkedC += 1;
             return { ...c, lineId };
           });
         }
-        if (revRes.patch.linkHistoryIds?.length) {
-          const hSet = new Set(revRes.patch.linkHistoryIds);
+        if (patch.linkHistoryIds?.length) {
+          const hSet = new Set(patch.linkHistoryIds);
           nextHistory = nextHistory.map((h) => {
             if (!hSet.has(h.id) || h.lineId) return h;
             linkedH += 1;
@@ -418,7 +420,7 @@ export async function PATCH(req: Request, { params }: Params) {
         };
         receipt = {
           revised: true,
-          summary: revRes.patch.summary,
+          summary: patch.summary,
           lineId,
           addedEventCount: revised.addedEventCount,
           linkedCommitments: linkedC,

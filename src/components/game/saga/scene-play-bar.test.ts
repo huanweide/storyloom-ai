@@ -29,7 +29,9 @@ describe("全端同源大画幅 ScenePlayBar 回归护栏", () => {
     expect(bar).toContain("自由推演");
     expect(bar).toContain("展开大画布");
     expect(bar).toContain("全屏大画布");
-    expect(bar).toContain("linear-gradient");
+    expect(bar).toContain("createPortal(reader(true), document.body)");
+    expect(bar).toContain("scene-original");
+    expect(bar).not.toContain("linear-gradient");
 
     const town = read("src/components/game/saga/TownSandbox.tsx");
     expect(town).toContain("<ScenePlayBar");

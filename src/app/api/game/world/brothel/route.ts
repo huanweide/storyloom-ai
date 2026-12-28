@@ -55,6 +55,7 @@ async function ensureBrothelStorylines(sagaId: string, round: number): Promise<v
   }
 }
 
+import {visitState} from "@/core/game/town-visit";
 export const dynamic = "force-dynamic";
 
 type Rec = Record<string, any>;
@@ -173,7 +174,7 @@ export async function POST(req: Request) {
       const now = Date.now();
 
       const finish = (next: BrothelState, message: string) => ({
-        patch: { brothel: next },
+        patch: { brothel: next,...(op==="move"&&ext.townVisit?.venue==="brothel"?{townVisit:visitState({...ext.townVisit,room:next.room,revision:ext.townVisit.revision+1})}:{}) },
         result: { ...buildView(next, useRound, clock, econ.wallet as Rec, me), message },
       });
       const fail = (error: string) => ({ result: { ok: false as const, error } });

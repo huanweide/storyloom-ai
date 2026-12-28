@@ -1,3 +1,4 @@
+import {sharedAssets} from "@/core/dissect/shared";
 /**
  * POST /api/game/saga/[sagaId]/chapters/import
  *
@@ -22,7 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { jsonError } from "@/lib/api-error";
 import { splitChapters } from "@/lib/import/splitter";
 import { normalizeProse } from "@/lib/import/normalize-prose";
-import { extractAssets, shouldKeepCharacter } from "@/lib/import/extract-assets";
+import { shouldKeepCharacter } from "@/lib/import/extract-assets";
 import { minCharacterMentionsFor } from "@/lib/import/seed-run";
 import { cardsFromMaterials, mergeMaterials } from "@/core/game/materials";
 import { envelopeSeeds, readNarrative, writeEnvelope } from "@/core/game/narrative/ledger";
@@ -139,8 +140,8 @@ export async function POST(req: Request, { params }: Params) {
     const groundStats = { places: 0, factions: 0, techniques: 0, items: 0, people: 0, fields: 0 };
     try {
       // 短篇要放宽门槛：默认 5 次提及，三章的样章里名字只出现 2-3 次就被全滤掉了。
-      const minMentions = minCharacterMentionsFor(novel.chapters.length);
-      const assets = extractAssets(novel.chapters, { maxCharacters: 30, maxLore: 40, minCharacterMentions: minMentions });
+      const minMentions = minCharacterMentionsFor(wanted.length);
+      const assets = await sharedAssets(wanted, { maxCharacters: 30, maxLore: 40, minCharacterMentions: minMentions });
       const sagaRow = await prisma.gameSaga.findUnique({
         where: { id: sagaId },
         select: { characterSheets: true, causality: true },
@@ -158,8 +159,8 @@ export async function POST(req: Request, { params }: Params) {
           title,
           content: String(l.content || ""),
           // 规则提炼的 type → 世界卡 15 类（与小说侧共用同一份判定，不各写一套）
-          category: resolveEntityCategory(l.type, title),
-          keys: [title].filter(Boolean),
+          category: l.keys&&title.includes(" → ")?"character_relationship":l.type==="story"?"history":resolveEntityCategory(l.type, title),
+          keys: l.keys?.length?l.keys:[title].filter(Boolean),
           insertionOrder: 50,
         } as const;
       }).map((x) => ({ ...x }));
@@ -169,7 +170,7 @@ export async function POST(req: Request, { params }: Params) {
       // 池子里没有的名字，人物卡上就不许出现。顺序颠倒（先补人再立世界）
       // 只能得到一堆猜出来的门派——那正是上一版角色卡全错的原因。
       const built = loreItems.filter((x) => x.title && x.content).length
-        ? cardsFromMaterials({ lore: loreItems.filter((x) => x.title && x.content) }).cards
+        ? cardsFromMaterials({ lore: loreItems.filter((x) => x.title && x.content) },{chapterMemory:assets.source==="chapter-memory"}).cards
         : [];
 
       const ledger = readNarrative(sagaRow?.causality);
@@ -195,12 +196,12 @@ export async function POST(req: Request, { params }: Params) {
         // 置信度闸：宁可少几个人，也不要一册没有内容的空卡
         if (!shouldKeepCharacter(c)) continue;
         // 世界专名的碎片不建卡（云门 / 门主 / 云宗）
-        if (isWorldFragmentName(name, anchors)) continue;
+        if ((!c.bio&&isWorldFragmentName(name, anchors))) continue;
         sheets[name] = {
           name,
           role: "",
           title: "",
-          background: "",
+          background: c.bio||"", aliases:c.aliases??[],
           // 只写有据可查的两件事：第一次出现在哪章、正文提了多少次
           notes: `导入自第 ${c.firstChapter} 章 · 正文提及 ${c.mentions} 次`,
         };

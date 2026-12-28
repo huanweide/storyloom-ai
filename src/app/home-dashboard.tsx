@@ -26,26 +26,6 @@ import { LoomTerminal } from "@/components/home/loom-terminal";
 
 // ─── 页面组件 ────────────────────────────────────────────────
 
-// 进入视口逐张播放 nf-card-in 上浮入场（间隔 60ms；reduced-motion 直接显示）
-// v0.46.54 修复：不再依赖 IntersectionObserver 触发时序——曾导致卡片停在 opacity:0 永不可见
-// （观察器挂载时机/10% 阈值/滚动拦截任一环节失败即全隐）。改为 ready 后直接逐张播放：
-// 动画在页面加载后即播完，用户滚动到「我的作品」时看到的必定是完整可见的书。
-function useStaggerOnView(ready: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!ready) return;
-    const el = ref.current;
-    if (!el) return;
-    const items = Array.from(el.querySelectorAll<HTMLElement>("[data-stagger-item]"));
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    items.forEach((c, i) => {
-      if (!reduce) c.style.animationDelay = `${i * 60}ms`;
-      c.classList.add("is-visible");
-    });
-  }, [ready]);
-  return ref;
-}
-
 /**
  * 数字渐进滚动（2026-12-05 用户令「数字可以渐进性滚动」）。
  * 首屏直接播放；尊重 reduced-motion（直接落到目标值）。
@@ -223,7 +203,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
   // 同一次 fetch 把整份列表留下来，作品区下面单独一格书架，不再只藏在游戏门里
   const [sagaShelf, setSagaShelf] = useState<Array<{ id: string; title: string; chapterCount?: number; playAsName?: string | null; updatedAt?: string }>>([]);
   /** 作品区分层页签（2026-12-02 用户令「小说模式、游戏模式都是作品，分层选择」）：小说 | 游戏 */
-  const [shelfTab, setShelfTab] = useState<"novel" | "game">("novel");
+  const [shelfTab, setShelfTab] = useState<"novel" | "game">("game");
   useEffect(() => {
     let alive = true;
     fetch("/api/game/saga", { cache: "no-store" })
@@ -310,7 +290,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
   };
 
   const router = useRouter();
-  const staggerRef = useStaggerOnView(!loading && projects.length > 0);
+
   const [loadingSample, setLoadingSample] = useState(false);
   const loadSample = async () => {
     setLoadingSample(true);
@@ -383,10 +363,10 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
         <div className="mx-auto max-w-[1600px] px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <span className="nf-logo shrink-0" aria-hidden="true">
-              <img src="/icon.svg" alt="" width={34} height={34} />
+              <img src="/icon-192.png" style={{borderRadius:9}} alt="" width={34} height={34} />
             </span>
             <div className="leading-tight min-w-0">
-            <h1 className="text-xl font-bold tracking-tight text-foreground truncate">说书人</h1>
+            <h1 className="text-xl font-bold tracking-tight text-foreground truncate">织梦人</h1>
             <p className="hidden sm:block text-[11px] text-[var(--nv-text-tertiary)] tracking-[0.22em]">STORYLOOM · 长篇写作工坊</p>
             </div>
           </div>
@@ -453,11 +433,11 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
       </header>
 
             {/* 单一 Hero：结构、动效、位置不随主题变化，主题只换令牌 */}
-      <HomeHero
+      <HomeHero games={sagaShelf.length} novels={projects.length}
         recent={
-          initialProjects && initialProjects.length > 0
+          projects.length > 0
             ? (() => {
-                const latest = [...initialProjects].sort(
+                const latest = [...projects].sort(
                   (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
                 )[0];
                 return {
@@ -486,31 +466,16 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
       />
 
       {/* 同人小说：独立功能入口（诡秘之主只是其中一个示例预设） */}
-      <Link
-        href="/fanfic"
-        className="nf-hover-lift group flex items-center justify-between gap-4 rounded-xl border border-[var(--nv-accent)]/30 bg-[var(--nv-surface-2)] px-5 py-4 no-underline"
-      >
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-[var(--nv-text-primary)]">
-              <Icon name="sparkles" size={14} className="mr-1 inline-block align-text-bottom text-[var(--nv-accent)]" />
-              同人小说
-            </span>
-            <span className="rounded-full border border-[var(--nv-accent)]/40 px-2 py-0.5 text-[10px] tracking-[0.08em] text-[var(--nv-accent)]">
-              独立功能
-            </span>
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--nv-text-tertiary)]">
-            原作的角色、地图与力量体系先立好，你加进去的那个人才是主角。示例预设：诡秘之主 · 6 位角色 / 11 张世界卡 / 蝴蝶效应法则。
-          </p>
+      <Link href="/fanfic" className="loom-fan-entry">
+        <div>
+          <h2>同人小说</h2>
+          <p>走进熟悉的世界，用自己的角色改写故事。</p>
         </div>
-        <span className="shrink-0 rounded-lg border border-[var(--nv-border-2)] px-3 py-1.5 text-xs text-[var(--nv-text-secondary)] transition-colors group-hover:text-[var(--nv-text-primary)]">
-          进入同人小说 →
-        </span>
+        <span>选择原作 <span aria-hidden="true">→</span></span>
       </Link>
 
       {/* 主区 */}
-      <main className="relative z-10 max-w-[1600px] mx-auto px-8 py-14">
+      <main className="loom-shelf relative z-10 max-w-[1600px] mx-auto px-4 sm:px-8 py-8">
         {loading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -532,15 +497,64 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
               重试
             </button>
           </div>
-        ) : projects.length === 0 ? (
+        ) : (
+          <>
+            <div className="loom-shelf-head flex items-center justify-between mb-5 flex-wrap gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-1 h-4 rounded-full bg-primary/70" />
+                <h2 className="text-sm font-semibold tracking-[0.18em] text-[var(--nv-text-secondary)]">我的作品</h2>
+                {/* 分层页签：小说与游戏都是作品——一个格子都不空（旧版书架与作品网格抢同一个
+                    stagger ref，作品卡片永远停在 opacity:0，这就是「必然有一个空空如也」） */}
+                <div className="ml-2 flex items-center gap-0.5 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-0.5">
+                  {([["game", "游戏", sagaShelf.length], ["novel", "小说", projects.length]] as const).map(([k, label, n]) => (
+                    <button
+                      key={k}
+                      aria-pressed={shelfTab === k} onClick={() => setShelfTab(k)}
+                      className={`rounded-md px-2.5 py-0.5 text-[10.5px] font-medium transition-all duration-200 active:scale-95 ${
+                        shelfTab === k
+                          ? "bg-[var(--nv-creative)]/18 text-[var(--nv-creative)] shadow-sm"
+                          : "text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)] hover:bg-[var(--nv-surface-3)]"
+                      }`}
+                    >
+                      {label} {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {shelfTab === "game" && <>
+                  <Link href="/gamesaga/setup" className="rounded-lg bg-[var(--nv-creative)] px-3 py-2 text-xs font-medium text-white">＋ 新建游戏</Link>
+                  <Link href="/gamesaga" className="text-xs text-[var(--nv-text-secondary)] hover:underline">游戏大厅</Link>
+                </>}
+                {shelfTab === "game" && <button
+                  onClick={() => setNovelImportOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--nv-accent)]/45 px-2.5 py-1 text-[11px] text-[var(--nv-accent)] transition-colors hover:bg-[var(--nv-accent-soft)]"
+                >
+                  <Icon name="upload" size={11} />
+                  导入小说
+                </button>}
+                {residueList.length > 0 && (
+                  <button
+                    onClick={() => { setHygieneSel([]); setHygieneOpen(true); }}
+                    className="text-[11px] px-2.5 py-1 rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)] inline-flex items-center gap-1 transition-colors"
+                    title="识别出疑似历史测试残留的空壳项目，移入回收站（可恢复）"
+                  >
+                    <Icon name="trash" size={11} />
+                    清理测试残留 · {residueList.length}
+                  </button>
+                )}
+  
+              </div>
+            </div>
+            {shelfTab === "novel" && projects.length === 0 ? (
           <div className="py-10">
             <p className="text-center text-[var(--nv-text-tertiary)] text-sm mb-8">
-              还没有小说项目。写书用探讨模式；想直接玩，去 Hero 右边的「走进一个世界」。
+              还没有小说项目。写书用探讨模式；想直接玩，点首页的「进入游戏模式」。
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <FeatureCard icon="upload" title="导入小说" desc="已有 txt / epub / docx 稿子？导入后直接变成可读可续写的作品，并自动提炼角色、世界观、伏笔" cta="导入我的小说" onClick={() => setNovelImportOpen(true)} />
               <FeatureCard featured icon="sparkles" title="探讨模式" desc="写小说的前置：对话式聊出世界观、角色、势力与情节脉络，聊完进写作台。玩游戏走另一条路——先设定世界，再进去扮演" href="/explore" cta="开始探讨" />
-              <FeatureCard icon="sparkles" title="同人小说" desc="原作的角色、地图与力量体系先立好，你加进去的那个人才是主角。内置示例预设《诡秘之主》，也可以导入自己的原作——小说 / 游戏双模式进入" href="/fanfic" cta="进入同人小说" />
+              <FeatureCard icon="sparkles" title="同人小说" desc="导入原作或使用已拆书目，选择章节，进入小说或游戏。" href="/fanfic" cta="进入同人小说" />
               <FeatureCard icon="book" title="拆书分析" desc="逆向学习别人的结构与文风，不生成正文——想「变成我的作品」请用导入小说" href="/dissect" cta="去拆书" />
               <FeatureCard icon="shield" title="去 AI 味检测" desc="粘贴一段文字，本地扫描机器味、逐段给改法——不需要 API Key 就能用" href="/detector" cta="立刻试试" />
             </div>
@@ -557,61 +571,16 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
               </button>
             </div>
           </div>
-        ) : (
-          <>
-            <div className="flex items-center justify-between mb-5">
-              <div className="flex items-center gap-2.5">
-                <span className="w-1 h-4 rounded-full bg-primary/70" />
-                <h2 className="text-sm font-semibold tracking-[0.18em] text-[var(--nv-text-secondary)]">我的作品</h2>
-                {/* 分层页签：小说与游戏都是作品——一个格子都不空（旧版书架与作品网格抢同一个
-                    stagger ref，作品卡片永远停在 opacity:0，这就是「必然有一个空空如也」） */}
-                <div className="ml-2 flex items-center gap-0.5 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-0.5">
-                  {([["novel", "小说", projects.length], ["game", "游戏", sagaShelf.length]] as const).map(([k, label, n]) => (
-                    <button
-                      key={k}
-                      onClick={() => setShelfTab(k)}
-                      className={`rounded-md px-2.5 py-0.5 text-[10.5px] font-medium transition-all duration-200 active:scale-95 ${
-                        shelfTab === k
-                          ? "bg-[var(--nv-creative)]/18 text-[var(--nv-creative)] shadow-sm"
-                          : "text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)] hover:bg-[var(--nv-surface-3)]"
-                      }`}
-                    >
-                      {label} {n}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => setNovelImportOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--nv-accent)]/45 px-2.5 py-1 text-[11px] text-[var(--nv-accent)] transition-colors hover:bg-[var(--nv-accent-soft)]"
-                >
-                  <Icon name="upload" size={11} />
-                  导入小说
-                </button>
-                {residueList.length > 0 && (
-                  <button
-                    onClick={() => { setHygieneSel([]); setHygieneOpen(true); }}
-                    className="text-[11px] px-2.5 py-1 rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)] inline-flex items-center gap-1 transition-colors"
-                    title="识别出疑似历史测试残留的空壳项目，移入回收站（可恢复）"
-                  >
-                    <Icon name="trash" size={11} />
-                    清理测试残留 · {residueList.length}
-                  </button>
-                )}
-                <span className="text-[11px] text-[var(--nv-text-muted)]">{projects.length} 部</span>
-              </div>
-            </div>
-            {shelfTab === "novel" ? (
-              <div ref={staggerRef} className="home-stagger nf-bookshelf grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                <div data-stagger-item data-stagger-index={0} className="home-stagger-item nf-hover-lift rounded-2xl">
+            ) : shelfTab === "novel" ? (
+              <div className="home-stagger nf-bookshelf novel-cases">
+                <div className="home-stagger-item is-visible nf-hover-lift rounded-2xl">
                   <NewBookCard />
                 </div>
-                <div data-stagger-item data-stagger-index={0.5} className="home-stagger-item nf-hover-lift rounded-2xl">
+                <div style={{ animationDelay: "60ms" }} className="home-stagger-item is-visible nf-hover-lift rounded-2xl">
                   <ImportBookCard onClick={() => setNovelImportOpen(true)} />
                 </div>
                 {projects.map((p, i) => (
-                  <div key={p.id} data-stagger-item data-stagger-index={i + 1} className="home-stagger-item nf-hover-lift rounded-2xl">
+                  <div key={p.id} style={{ animationDelay: Math.min(i + 2, 6) * 60 + "ms" }} className="home-stagger-item is-visible nf-hover-lift rounded-2xl">
                     <ProjectCard project={p} index={i} onDelete={() => deleteProject(p.id, p.name)} deletingId={deletingId} onRenamed={() => loadProjects()} />
                   </div>
                 ))}
@@ -619,7 +588,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
             ) : (
               /* 游戏页签：与小说书架同一套「立着的书」外观（同一份 3D 规则） */
               <div className="nf-bookshelf">
-                <div className="nf-shelf-row">
+                <div className="nf-shelf-row loom-games">
                   {sagaShelf.map((g) => (
                     <Link
                       key={g.id}
@@ -633,7 +602,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
                       </span>
                       <span className="mt-2 flex items-end justify-between gap-2">
                         <span className="min-w-0 truncate text-[11px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                          {g.playAsName ? `你扮演${g.playAsName}` : "还没落角色"} · 点开接着玩
+                          {g.playAsName ? `你扮演${g.playAsName}` : "尚未指定角色"}
                         </span>
                         <span className="shrink-0 font-mono text-[10px] text-[var(--nv-text-muted)]">{g.chapterCount || 0} 章</span>
                       </span>
@@ -641,7 +610,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
                   ))}
                   {sagaShelf.length === 0 && (
                     <div className="col-span-full rounded-2xl border border-dashed border-[var(--nv-border-2)] p-10 text-center text-xs text-[var(--nv-text-muted)]">
-                      还没有游戏世界——从探讨模式聊完设定点「以这本书开一局」，或在游戏门一句话开局
+                      还没有游戏世界。去游戏大厅新建游戏，或导入一本小说开局。
                     </div>
                   )}
                 </div>
@@ -988,7 +957,7 @@ function ProjectCard({ project, onDelete, deletingId, onRenamed, index = 0 }: { 
 
   return (
     <div
-      className="group nf-book3d flex flex-col overflow-hidden rounded-2xl p-5 pl-8"
+      className="group nf-book3d novel-volume flex flex-col overflow-hidden rounded-2xl p-5 pl-8"
       style={{ "--spine": spine, "--vx": `${vx}%`, "--vy": `${vy}%` } as React.CSSProperties}
     >
       <span className="nf-void" aria-hidden="true" />

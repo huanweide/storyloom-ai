@@ -29,6 +29,7 @@ export const dynamic = "force-dynamic";
 // 模块重载 = 新值，语义不变、零抖动。
 const STARTED_AT = Date.now();
 
+import { townWriter } from "@/core/llm/town-gemini";
 export async function GET() {
   // 运行态判定：打包态 Electron 内 main.js 注入了 NS_IS_PACKAGED，或能探测到 electron 运行时。
   // 据此决定给用户的修复文案——桌面端没有 npm/源码，「npx prisma db push」是死命令。
@@ -94,5 +95,5 @@ export async function GET() {
   // 服务进程启动时间（2026-12-02）：safe-build 每次构建后拉回服务＝进程重启＝它必变。
   // 前端 NewBuildBanner 轮询它，变了就提示刷新——「更新后旧页面 chunk 404、布局塌」的永久修复。
   const startedAt = STARTED_AT;
-  return NextResponse.json({ version: LATEST_VERSION, startedAt, db, llm });
+  return NextResponse.json({ version: LATEST_VERSION, startedAt, db, llm, townModel: townWriter(true)?.writerModel ?? "default" });
 }

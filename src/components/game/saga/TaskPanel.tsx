@@ -7,6 +7,9 @@
  *      → 办完点「已办完 · 交差」，酬劳入钱囊，活计进了正文记忆。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "@/components/ui/icons";
+import "./bounty-board.css";
+import { WorldCommissions } from "./WorldCommissions";
 import { RoleCardIndex, RoleCardPortrait, roleCardToSheetData, type RoleCardData } from "./RoleCard";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
@@ -17,6 +20,7 @@ type Props = {
   initialTaskId?: string | null;
   onClose?: () => void;
   onAct?: (text: string) => void;
+  onChat?: (name: string) => void;
 };
 
 type OfferInfo = { key: string; label: string; known: boolean; text: string };
@@ -34,6 +38,7 @@ type ContactView = {
 type TaskView = {
   id: string; offerId: string; kind: "work" | "bounty"; title: string; giver: string; location: string; summary: string;
   pay: number; currency: string; details: string[]; stage: "accepted" | "active" | "done";
+  outcome?: "abandoned" | "paid";
   acceptedRound: number; startedRound?: number; completedRound?: number;
 };
 type View = {
@@ -43,7 +48,8 @@ type View = {
   refreshLeft?: number; refreshMax?: number;
 };
 
-export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: Props) {
+export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct, onChat }: Props) {
+  const [letters, setLetters] = useState(0);
   const [view, setView] = useState<View | null>(null);
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
@@ -51,20 +57,38 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
   const [openId, setOpenId] = useState<string>("");
   const [draft, setDraft] = useState("");
   const autoRef = useRef(false);
+  const [filter, setFilter] = useState<"all" | "bounty" | "work" | "negotiating">("all");
+  const [leaving, setLeaving] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const conversation = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<string>("");
+  const request = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setErr("");
     if (!sessionId) { setErr("找不到这个会话"); return; }
     try {
-      const r = await fetch(`/api/game/world/tasks?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" }).then((x) => x.json());
+      const r = await fetch(`/api/game/world/tasks?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal: controller.signal }).then((x) => x.json());
+      if (controller.signal.aborted) return;
       if (r?.ok) { setView(r); setErr(""); } else setErr(String(r?.error || "任务区还没开张"));
-    } catch { setErr("任务区没回话——稍后再看"); }
+    } catch { if (!controller.signal.aborted) setErr("暂时取不到榜单，请重试。"); }
   }, [sessionId]);
 
-  useEffect(() => { setView(null); setErr(""); setNotice(""); setOpenId(""); autoRef.current = false; void load(); }, [load]);
+  useEffect(() => {
+    setView(null); setNotice(""); setOpenId(""); setLeaving(""); setDraft(""); setFilter("all");
+    autoRef.current = false;
+    void load();
+    return () => request.current?.abort();
+  }, [load]);
 
   async function post(action: string, taskId: string, extra: Record<string, unknown> = {}) {
     if (!sessionId) { setErr("找不到这个会话"); return null; }
+    if (busy) return null;
     const key = `${action}:${taskId}`;
+    setNotice("");
     setBusy(key); setErr("");
     try {
       const r = await fetch("/api/game/world/tasks", {
@@ -83,24 +107,25 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
   async function approach(o: OfferView) {
     setNotice("");
     setOpenId(o.id);
+    setLeaving(""); setDraft(""); setErr("");
     if (o.state !== "open" && o.state !== "negotiating") return;
     if (view?.negotiations[o.id]) return;
     const r = await post("approach", o.id);
-    if (r?.ok) setDraft("");
+    if (!r?.ok) { returnTo.current = o.id; setOpenId(""); }
   }
 
   async function talk(o: OfferView) {
     const message = draft.trim();
     if (!message || busy) return;
     const r = await post("talk", o.id, { message });
-    if (r?.ok) setDraft("");
+    if (r?.ok) setDraft((current) => current.trim() === message ? "" : current);
   }
 
   async function accept(o: OfferView) {
     const r = await post("accept", o.id);
     if (r?.ok && r.task) {
       setNotice(`和${r.task.giver}谈妥了：按 ${r.task.pay} ${r.task.currency} 接下这桩${r.task.kind === "bounty" ? "悬赏" : "短工"}，已记入约定与心事。`);
-      setOpenId("");
+      setOpenId(""); setDraft(""); setFilter("all");
       notifyLedgerChanged("tasks");
     }
   }
@@ -111,6 +136,7 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
     const r = await post("refresh", "board");
     if (r?.ok) {
       setNotice(String(r.msg || "已刷新告示。"));
+      setFilter("all"); setDraft(""); setLeaving("");
       setOpenId("");
     }
   }
@@ -129,6 +155,7 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
   }
 
   async function abandon(task: TaskView) {
+    setLeaving("");
     const r = await post("abandon", task.id);
     if (r?.ok) { setNotice(String(r.msg || "已弃单。")); notifyLedgerChanged("tasks"); }
   }
@@ -139,13 +166,37 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
     autoRef.current = true;
     const o = view.offers.find((x) => x.id === initialTaskId || x.taskId === initialTaskId);
     if (!o) return;
-    setOpenId(o.id);
-    if (o.state === "open" && !view.negotiations[o.id]) void approach(o);
+    if (o.state === "open" || o.state === "negotiating") void approach(o);
   }, [view, initialTaskId]);
 
   const opens = view ? view.offers.filter((o) => o.state === "open" || o.state === "negotiating") : [];
-  const openOffer = view && openId ? view.offers.find((o) => o.id === openId) || null : null;
+  const openOffer = opens.find((o) => o.id === openId) ?? null;
+  const categories = [
+    ["all", "全部"], ["bounty", "悬赏"], ["work", "短工"], ["negotiating", "洽谈中"],
+  ] as const;
+  const matches = (o: OfferView, k: typeof filter) => k === "all" || o.kind === k || o.state === k;
+  const visible = opens.filter((o) => matches(o, filter)).sort((a, b) => Number(b.kind === "bounty") - Number(a.kind === "bounty"));
+  const backToBoard = () => {
+    returnTo.current = openId;
+    setOpenId(""); setDraft(""); setErr(""); setNotice("");
+  };
   const nego = openOffer && view ? view.negotiations[openOffer.id] || null : null;
+  useEffect(() => {
+    if (openId) {
+      const scroller = root.current?.parentElement;
+      if (scroller?.classList.contains("tk-scroll")) scroller.scrollTop = 0;
+      root.current?.querySelector<HTMLElement>(".tk-back-link")?.focus({ preventScroll: true });
+    } else if (returnTo.current) {
+      const origin = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-offer]") ?? [])
+        .find((el) => el.dataset.offer === returnTo.current);
+      origin?.querySelector<HTMLButtonElement>(".tk-go")?.focus();
+      returnTo.current = "";
+    }
+  }, [openId]);
+  useEffect(() => {
+    const log = conversation.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [nego, busy]);
   const cur = view?.wallet.currency || "灵石";
   const roleSagaId = sagaId || view?.sagaId || "";
 
@@ -177,39 +228,53 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
   const openCard = (name: string) => requestCharacterCard(name, roleCardToSheetData(cardFor(name)));
 
   return (
-    <div className="tk-root" data-testid="task-panel" role="dialog" aria-label="任务区">
+    <div className="tk-root bounty-board" ref={root} data-testid="task-panel" aria-label="任务区" role="region" aria-busy={!!busy}>
       <div className="tk-head">
-        <div>
-          <p className="tk-kicker">任务区 · 悬赏与短工</p>
-          <h3 className="tk-title">今日的活计</h3>
+        {openOffer ? (
+          <button type="button" className="tk-back-link" disabled={!!busy} onClick={backToBoard}>
+            <Icon name="arrowLeft" size={15} /> 返回榜单
+          </button>
+        ) : (
+          <nav className="tk-filters" aria-label="筛选榜单">
+            {categories.map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={key === filter} disabled={!view || !!busy}
+                onClick={() => { setFilter(key); setLeaving(""); }}>
+                {label}{view && <span>{opens.filter((o) => matches(o, key)).length + (key === "all" || key === "bounty" ? letters : 0)}</span>}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className="tk-account">
+          {view && <p className="tk-purse"><span>第 {view.day} 轮</span><Icon name="coins" size={15} />钱囊 <b>{view.wallet.amount} {cur}</b></p>}
+          {!openOffer && view && (
+            <button type="button" className="tk-refresh" disabled={!!busy || view.refreshLeft === 0}
+              onClick={() => void refreshOffers()} title="只换普通告示，人物来信保留">
+              <Icon name="refresh" size={13} />
+              {busy === "refresh:board" ? "换榜中…" : view.refreshLeft === 0 ? "本轮已用完" : `换榜 ${view.refreshLeft ?? 3}/${view.refreshMax ?? 3}`}
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          className="tk-refresh"
-          disabled={!!busy || (typeof view?.refreshLeft === "number" && view.refreshLeft <= 0)}
-          onClick={() => void refreshOffers()}
-          title="每轮限刷新 3 次，换一批委托与行市报酬"
-        >
-          {busy === "refresh:board"
-            ? "刷新中…"
-            : `刷新 (${view?.refreshLeft ?? 3}/${view?.refreshMax ?? 3})`}
-        </button>
       </div>
-
-      {view && (
-        <p className="tk-purse">钱囊 <b>{view.wallet.amount} {view.wallet.currency}</b><span>第 {view.day} 日</span></p>
-      )}
-      {err && <p className="tk-err" role="alert">{err}</p>}
+      {err && <p className="tk-err" role="alert">{err}
+        {!view && <button type="button" className="tk-back-link" onClick={() => void load()}>重新揭榜</button>}
+      </p>}
       {notice && <p className="tk-notice" role="status">{notice}</p>}
       {!view && !err && <p className="tk-dim">正在揭榜……</p>}
 
-      {view && view.active.length > 0 && (
+      {sagaId && sessionId && view && (
+        <WorldCommissions key={sessionId} sessionId={sessionId} locked={!!busy}
+          hidden={!!openOffer || filter === "work" || filter === "negotiating"}
+          onCount={setLetters} onBusy={setBusy} onChat={onChat} onClose={onClose} onAct={onAct} onChange={load} />
+      )}
+
+      {!openOffer && view && view.active.length > 0 && (
         <section className="tk-sec" aria-label="手上的事">
-          <h4>手上的事</h4>
+          <h4>手上的事 <small>普通告示限接一份，人物委托另计。</small></h4>
           <div className="tk-tasks">
             {view.active.map((t) => (
               <article key={t.id} className={`tk-task is-${t.stage}`} data-task={t.id}>
                 <div className="tk-offer-head">
+                  <span className="tk-seal">{t.stage === "accepted" ? "已接" : "在办"}</span>
                   <span className={`tk-kind is-${t.kind}`}>{t.kind === "bounty" ? "悬赏" : "短工"}</span>
                   <b>{t.title}</b>
                   <span className="tk-pay">{t.pay} {t.currency}</span>
@@ -222,7 +287,7 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
                 {t.details.length > 0 && <p className="tk-detail">{t.details.join("；")}</p>}
                 {t.stage === "accepted" && (
                   <button type="button" className="tk-go tk-start" disabled={!!busy} onClick={() => void start(t)}>
-                    {busy === `start:${t.id}` ? "动身中……" : "开始行动"}
+                    {busy === `start:${t.id}` ? "动身中……" : "开始行动 · 进入正文"}
                   </button>
                 )}
                 {t.stage === "active" && (
@@ -230,9 +295,15 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
                     {busy === `complete:${t.id}` ? "交差中……" : "已办完 · 交差"}
                   </button>
                 )}
-                <button type="button" className="tk-ghost" disabled={!!busy} onClick={() => void abandon(t)}>
-                  弃单跑路
-                </button>
+                {leaving === t.id ? (
+                  <div className="tk-confirm" role="group" aria-label="确认弃单">
+                    <span>弃单将记为失信，无法领取酬劳。</span>
+                    <button type="button" className="tk-back" disabled={!!busy} onClick={() => setLeaving("")}>继续履约</button>
+                    <button type="button" className="tk-ghost" disabled={!!busy} onClick={() => void abandon(t)}>确认弃单</button>
+                  </div>
+                ) : (
+                  <button type="button" className="tk-ghost" disabled={!!busy} onClick={() => setLeaving(t.id)}>弃单</button>
+                )}
               </article>
             ))}
           </div>
@@ -242,43 +313,42 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
       {/* 正在和对接人说话时先把告示收起来：聊天、底细与「说 / 接下」都在一屏内，不用滚动找按钮 */}
       {!openOffer && (
       <section className="tk-sec" aria-label="任务区告示">
-        <h4>告示上的活计</h4>
-        {opens.length === 0 ? (
-          <p className="tk-dim">告示上的活计都接完了，等下一拨。</p>
+        {view && (visible.length === 0 ? (
+          <p className="tk-empty">{opens.length ? "此类暂无告示。" : "榜上暂时没有新委托。"}
+            {filter !== "all" && <button type="button" className="tk-back-link" onClick={() => setFilter("all")}>查看全部</button>}
+          </p>
         ) : (
           <div className="tk-offers">
-            {opens.map((o) => (
-              <article key={o.id} className={`tk-offer is-${o.kind}${openId === o.id ? " is-open" : ""}`} data-offer={o.id}>
-                <div className="tk-offer-head">
+            {visible.map((o) => (
+              <article key={o.id} className={`tk-offer is-${o.kind}`} data-offer={o.id}>
+                <div className="tk-bill-top">
                   <span className={`tk-kind is-${o.kind}`}>{o.kind === "bounty" ? "悬赏" : "短工"}</span>
-                  <b>{o.title}</b>
-                  <span className="tk-pay">{o.basePay} 起</span>
+                  <span className="tk-loc"><Icon name="mapPin" size={13} />{o.location}</span>
+                  {o.state === "negotiating" && <span className="tk-seal">洽谈</span>}
                 </div>
+                <h4>{o.title.replace(/^(悬赏|短工)\s*[·：:]\s*/, "")}</h4>
+                <p className="tk-sum">{o.summary}</p>
                 <div className="tk-meta tk-meta-card">
                   <RoleCardIndex card={cardFor(o.giver)} sagaId={roleSagaId} size={24} />
-                  <span className="tk-loc">{o.location}</span>
                 </div>
-                <p className="tk-sum">{o.summary}</p>
-                {o.state === "negotiating" && typeof o.currentPay === "number" && (
-                  <p className="tk-flag">正在谈 · 对方现报 {o.currentPay} {cur}</p>
-                )}
                 <div className="tk-offer-foot">
-                  <button type="button" className="tk-go" disabled={!!busy} onClick={() => void approach(o)}>
-                    {busy === `approach:${o.id}` ? "……" : o.state === "negotiating" ? "接着谈" : o.kind === "bounty" ? "接悬赏" : "去打工"}
+                  <div className="tk-pay">
+                    <small>{o.state === "negotiating" ? "现价" : "酬金"}</small>
+                    <b>{o.currentPay ?? o.basePay}</b> {cur}
+                  </div>
+                  <button type="button" className="tk-go" disabled={!!busy} onClick={() => void approach(o)}
+                    title={`${o.kind === "bounty" ? "接悬赏" : "去打工"}前先和${o.giver}谈条件`}>
+                    {o.state === "negotiating" ? "接着谈" : "去洽谈"} <Icon name="arrowRight" size={14} />
                   </button>
                 </div>
               </article>
             ))}
           </div>
-        )}
+        ))}
       </section>
       )}
 
-      {openOffer && openOffer.state !== "open" && (
-        <p className="tk-dim">「{openOffer.title}」已经在手上——在上面「手上的事」里接着办。</p>
-      )}
-
-      {openOffer && (openOffer.state === "open" || openOffer.state === "negotiating") && (
+      {openOffer && (
         <section className="tk-nego" aria-label={`与${openOffer.giver}谈${openOffer.title}`}>
           {!nego ? (
             <p className="tk-dim">正在等{openOffer.giver}开口……</p>
@@ -286,7 +356,8 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
             <>
               <div className="tk-nego-head">
                 <div className="tk-nego-who">
-                  <p className="tk-kicker">正在谈 · {openOffer.location}</p>
+                  <p className="tk-kicker">洽谈中 · {openOffer.location}</p>
+                  <h3 className="tk-title">{openOffer.title}</h3>
                   <RoleCardIndex card={cardFor(openOffer.giver)} sagaId={roleSagaId} size={42} />
                 </div>
                 <div className="tk-quote">
@@ -294,7 +365,7 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
                   <b>{nego.currentPay} {cur}</b>
                 </div>
               </div>
-              <div className="tk-msgs" role="log" aria-live="polite">
+              <div ref={conversation} className="tk-msgs" role="log" aria-live="polite">
                 {nego.messages.map((m, i) => (
                   <div key={i} className={`tk-msg is-${m.role}`}>
                     <span className="tk-who">
@@ -342,16 +413,17 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
                   value={draft}
                   maxLength={200}
                   onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void talk(openOffer); } }}
+                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void talk(openOffer); } }}
                 />
+                {view?.active.length ? <p className="tk-dim">手上还有委托，交差或弃单后才能接下新单。</p> : null}
                 <div className="tk-acts">
                   <button type="button" className="tk-say" disabled={!!busy || !draft.trim()} onClick={() => void talk(openOffer)}>
-                    {busy === `talk:${openOffer.id}` ? "……" : "说"}
+                    {busy === `talk:${openOffer.id}` ? "对方思量中…" : "送出问话"}
                   </button>
-                  <button type="button" className="tk-accept" disabled={!!busy} onClick={() => void accept(openOffer)}>
+                  <button type="button" className="tk-accept" disabled={!!busy || !!view?.active.length} onClick={() => void accept(openOffer)}>
                     {busy === `accept:${openOffer.id}` ? "立契中……" : `就按 ${nego.currentPay} ${cur} 接下`}
                   </button>
-                  <button type="button" className="tk-back" disabled={!!busy} onClick={() => { setOpenId(""); setDraft(""); }}>先搁着</button>
+                  <button type="button" className="tk-back" disabled={!!busy} onClick={backToBoard}>先搁着</button>
                 </div>
               </div>
             </>
@@ -359,9 +431,9 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
         </section>
       )}
 
-      {view && view.history.length > 0 && (
+      {!openOffer && view && view.history.length > 0 && (
         <section className="tk-sec" aria-label="已了结">
-          <h4>已经了结的活计</h4>
+          <h4>结单簿</h4>
           <ul className="tk-history">
             {view.history.slice(-6).reverse().map((h) => (
               <li key={`${h.id}-${h.completedRound ?? 0}`}>
@@ -369,7 +441,7 @@ export function TaskPanel({ sessionId, sagaId, initialTaskId, onClose, onAct }: 
                 {h.title}
                 <em className="tk-history-by">
                   <RoleCardIndex card={cardFor(h.giver)} sagaId={roleSagaId} size={18} showSub={false} showTag={false} />
-                  <span>处交差 · 实得 {h.pay} {h.currency}</span>
+                  <span>{h.outcome === "abandoned" ? "弃单 · 未领酬劳" : h.outcome === "paid" ? `交差 · 实得 ${h.pay} ${h.currency}` : `旧档 · 约定 ${h.pay} ${h.currency}，结算未记载`}</span>
                 </em>
               </li>
             ))}

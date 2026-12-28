@@ -323,10 +323,10 @@ describe("v3.97 · 男性调教增强：乳首责 / 囊袋抚弄 / 前列腺按�
     // 男偶骨骼缓存与每帧驱动
     expect(doll).toContain("const maleBoneNames = [");
     expect(doll).toContain("const maleBones = new Map<string, MaleBone>();");
-    expect(doll).toContain("applyMalePose(poseTime, currentClip);");
+    expect(doll).toContain("applyMalePose(poseTime, currentClip, easeDt);");
     // Idle_Loop 不再直接拿歪头耸肩原姿硬叠：站姿改由静息骨架程序化生成
     expect(doll).toContain('const proceduralBase = clip === "Idle_Loop" || !clip;');
-    expect(doll).toContain("if (special || proceduralBase) {");
+    expect(doll).toContain("if (special || proceduralBase || side) {");
     expect(doll).toContain("resetMaleRest();");
     // 呼吸、重心、头部微动与高潮弓背/受击/惊颤
     expect(doll).toContain('let spineLeanX = 0, chestLeanX = 0, hipSway = 1.2 * sway;');

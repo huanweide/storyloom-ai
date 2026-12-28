@@ -46,13 +46,14 @@ export function MemoryDecayDialog({
 
   const loadPreview = useCallback(async () => {
     setLoadingPreview(true);
+    setPreview(null);
     setError(null);
     try {
       const res = await fetch(
         `/api/cron/memory-decay?projectId=${encodeURIComponent(projectId)}&dryRun=true`,
       );
       const d = await res.json();
-      if (res.ok) setPreview(d);
+      if (res.ok && d.dryRun && d.project?.id === projectId) setPreview(d);
       else setError(d.error || "预览失败");
     } catch {
       setError("预览请求失败");
@@ -105,7 +106,7 @@ export function MemoryDecayDialog({
         </div>
 
         <p className="mb-4 text-xs leading-relaxed text-[var(--nv-text-secondary)]">
-          模拟人类遗忘曲线：越久远的楼层记忆越模糊，按重要度自动降级或清理。S 级核心记忆永久保留。衰减只影响章节摘要里的重要性事件，不改动正文与未收尾线索。
+          这里只统计章节摘要中的事件，与「记忆自检」中的全书规则和暗账分开。清理会降级或移除旧事件，保留 S 级记忆、正文和未收尾线索。
         </p>
 
         {loadingPreview && <div className="text-xs text-[var(--nv-text-muted)]">加载预览…</div>}
@@ -174,10 +175,11 @@ export function MemoryDecayDialog({
         )}
 
         <div className="flex items-center justify-end gap-2">
+          {!result && <button onClick={loadPreview} disabled={loadingPreview || running} className="btn-ghost rounded-xl px-4 py-2 text-xs">重新检测</button>}
           {!result ? (
             <button
               onClick={runDecay}
-              disabled={running || loadingPreview}
+              disabled={running || loadingPreview || !preview?.summaryCount}
               className="btn-primary rounded-xl px-4 py-2 text-xs disabled:opacity-50"
             >
               {running ? "清理中…" : "执行衰减清理"}

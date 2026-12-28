@@ -10,6 +10,7 @@ datasource db {
 // ─── 项目 (Project) ────────────────────────────────────────
 
 model Project {
+  geminiWritingMemory GeminiWritingMemory[]
   id              String @id @default(uuid())
   name            String
   description     String @default("")
@@ -1185,4 +1186,14 @@ model NarrativeForecast {
 
   @@index([projectId])
   @@index([nodeId])
+}
+
+// 作品文风和暗账使用 book，候选稿使用 chapter:<id>。独立版本防止多窗口覆盖。
+model GeminiWritingMemory {
+  projectId String
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scope String
+  payload String
+  revision Int @default(1)
+  @@id([projectId, scope])
 }

@@ -4,15 +4,18 @@ import { describeHttpError } from "@/lib/stream-error";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { FanqieDesk } from "@/components/workspace/FanqieDesk";
 import { Icon } from "@/components/ui/icons";
 import { getTemplate } from "@/core/templates";
 
 export function Toolbar({
+  chapterId, chapterText,
   projectName, onBack, onGenerateOutline, onImportChapters,
   onEditStyle, onOpenExport, onBackup, isGenerating, outlineGenerating,
   projectId, styleTemplateId,
   onOpenAutomation, onOpenSnapshots, onOpenRefill,
 }: {
+  chapterId?: string; chapterText?: string | null;
   projectName: string; onBack: () => void; onGenerateOutline: () => void;
   onImportChapters: () => void;
   onEditStyle: () => void; onOpenExport: () => void; onBackup: () => void;
@@ -214,6 +217,7 @@ export function Toolbar({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-[var(--nv-text-secondary)] transition-colors hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] disabled:opacity-50">
                   <Icon name="upload" size={13} /> 导出文件
                 </button>
+                <FanqieDesk menu projectId={projectId} currentId={chapterId} editorText={chapterText} />
                 <button onClick={handleCopyMarkdown} disabled={copying || isGenerating}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-[var(--nv-text-secondary)] transition-colors hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] disabled:opacity-50">
                   <Icon name="clipboard" size={13} /> {copying ? "复制中…" : "复制全文"}

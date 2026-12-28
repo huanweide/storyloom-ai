@@ -239,7 +239,7 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
   });
 
   it("源码接线串：外壳面板、路由、白名单、主推演写回全对上", () => {
-    const town = read("src/components/game/saga/TownSandbox.tsx");
+    const town = read("src/components/game/saga/TownSandbox.tsx").replace(/\s+/g, " ");
     expect(town).toContain("import { BrothelPanel }");
     expect(town).toContain("<BrothelPanel");
     expect(town).toContain('if (p === "brothel") { setBrothelOpen(true);');
@@ -258,7 +258,8 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
 
     const route = read("src/app/api/game/world/brothel/route.ts");
     expect(route).toContain("stateWriter.updateSession<Rec>");
-    expect(route).toContain("patch: { brothel: next }");
+    expect(route).toMatch(/patch:\s*\{\s*brothel:\s*next,/);
+    expect(route).toMatch(/townVisit:\s*visitState\(\{[^}]*room:\s*next\.room/);
     expect(route).toContain('op === "enter"');
     expect(route).toContain('op === "leave"');
     expect(route).toContain('op === "move"');

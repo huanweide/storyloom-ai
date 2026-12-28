@@ -12,6 +12,7 @@
  * 档案 JSON 里只记 avatarVersion。data/ 整目录 gitignore，用户数据不出本机。
  */
 import { NextResponse } from "next/server";
+import {stateWriter} from "@/core/game/state-write";
 import { prisma } from "@/lib/prisma";
 import { readFile, writeFile, mkdir } from "fs/promises";
 import path from "path";
@@ -91,7 +92,7 @@ export async function POST(req: Request, { params }: Params) {
   try {
     const body = await req.json().catch(() => ({}));
     const name = typeof body.name === "string" ? body.name.trim() : "";
-    if (!name) return NextResponse.json({ error: "缺少角色名" }, { status: 400 });
+    if (!name||["__proto__","prototype","constructor"].includes(name)||!/^[a-zA-Z0-9_-]+$/.test(sagaId)) return NextResponse.json({ error: "角色或游戏本无效" }, { status: 400 });
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
@@ -105,6 +106,8 @@ export async function POST(req: Request, { params }: Params) {
         : {};
     const sheet = all[name] || { name };
 
+    let usedPrompt=""
+    const minor=sheet.family?.childId && (sheet.family.stage!=="adult"||Number(sheet.family.age??sheet.age??0)<18)
     let bytes: Buffer;
     let mime: "png" | "jpeg" | "webp";
     let inferredGender: "男" | "女" | "" = "";
@@ -129,10 +132,10 @@ export async function POST(req: Request, { params }: Params) {
        */
       const custom = String(body.prompt || "").trim();
       const family = sheet?.family;
-      const minor = !!family?.childId && (Number(family.age ?? sheet.age ?? 0) || 0) < 18;
+
       // v3.69.0：档案没写性别时，生图同时从已有档案核对一次；成功且高/中置信才在落盘后写回。
       // 不阻断生图：核对失败/低置信只返回图片，性别仍留给角色卡手动确认。
-      const genderGuess = !normalizeGender(sheet.gender) && !family?.childId
+      const genderGuess = !body.preview && !normalizeGender(sheet.gender) && !family?.childId
         ? inferCharacterGender(sheet).catch(() => null)
         : Promise.resolve(null);
       // 未成年人不允许用玩家自定义提示词绕过安全边界，只使用固定的年龄阶段描述。
@@ -153,6 +156,7 @@ export async function POST(req: Request, { params }: Params) {
         const variants = ["构图略微侧身", "光线偏暖侧光", "背景加一株竹影", "衣纹更飘逸", "神色更沉静", "机位稍仰"];
         prompt = `${prompt}。${variants[body.roll % variants.length]}`;
       }
+      usedPrompt=prompt;
       const result = await generateImage(
         {
           baseUrl: settings?.imageBaseUrl || IMAGE_DEFAULTS.baseUrl,
@@ -168,15 +172,33 @@ export async function POST(req: Request, { params }: Params) {
       inferredGender = acceptedGender(await genderGuess);
       bytes = result.bytes;
       mime = result.mime || sniffMime(undefined, bytes);
+      if(body.preview===true){
+        if(bytes.length>4*1024*1024)return NextResponse.json({error:"预览超过 4 MB，请降低出图尺寸"},{status:413})
+        return NextResponse.json({ok:true,preview:"data:image/"+mime+";base64,"+bytes.toString("base64"),prompt,version:Number(sheet.avatarVersion||0),stage:sheet.family?.stage||""},{headers:{"Cache-Control":"no-store"}})
+      }
     } else {
       // ── 导入本地图片：魔数校验，不看扩展名 ──
       const parsed = parseImageUpload(String(body.image || ""));
       if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
       bytes = parsed.bytes;
       mime = parsed.mime;
+      if(body.adopt===true&&!minor){
+        usedPrompt=String(body.prompt||"").trim().slice(0,500)
+        if(!normalizeGender(sheet.gender)&&!sheet.family?.childId)inferredGender=acceptedGender(await inferCharacterGender(sheet).catch(()=>null))
+      }
     }
 
     // ── 落盘 + 版本号 ──
+    // 文件替换与卡片写入共享同一把锁，等待绘图期间不占锁。
+    return await stateWriter.exclusive("saga:"+sagaId,async()=>{
+    const latestSaga = await prisma.gameSaga.findUnique({where:{id:sagaId},select:{characterSheets:true}})
+    if(!latestSaga)return NextResponse.json({error:"游戏本已经移除"},{status:404})
+    const current={...(latestSaga.characterSheets as Record<string,any>||{})}
+    const freshSheet=current[name]||sheet
+    const prevVersion = Number(freshSheet.avatarVersion || 0);
+    if(body.adopt===true&&(body.version!==prevVersion||body.stage!==(freshSheet.family?.stage||""))){
+      return NextResponse.json({error:"立绘或年龄阶段已变，请重新预览"},{status:409})
+    }
     const dir = avatarsDir(sagaId);
     await mkdir(dir, { recursive: true });
     // 孩子按阶段分文件：童年/少年/成年各一张，长大不覆盖旧像。
@@ -193,14 +215,6 @@ export async function POST(req: Request, { params }: Params) {
       }
     }
 
-    // 写回前重读：生图几秒内若主流程/补全/玩家已改过这张卡，不能拿旧快照把新字段盖掉
-    const latestSaga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
-    const current: Record<string, any> =
-      latestSaga?.characterSheets && typeof latestSaga.characterSheets === "object" && !Array.isArray(latestSaga.characterSheets)
-        ? { ...(latestSaga.characterSheets as Record<string, any>) }
-        : { ...all };
-    const freshSheet = current[name] && typeof current[name] === "object" ? current[name] : sheet;
-    const prevVersion = Number(freshSheet.avatarVersion || 0);
     const family = freshSheet?.family
       ? { ...freshSheet.family, avatarKey: storageName, avatarVersion: prevVersion + 1 }
       : undefined;
@@ -209,24 +223,19 @@ export async function POST(req: Request, { params }: Params) {
       ...freshSheet,
       name,
       avatarVersion: prevVersion + 1,
+      ...(usedPrompt?{avatarPrompt:usedPrompt}:{}),
       ...(writeGender ? { gender: writeGender } : {}),
       ...(family ? { family } : {}),
       updatedAt: new Date().toISOString(),
     };
     current[name] = savedSheet;
-    await prisma.gameSaga.update({
-      where: { id: sagaId },
-      data: { characterSheets: current },
-      select: { characterSheets: true },
-    });
-
+    await prisma.gameSaga.update({where:{id:sagaId},data:{characterSheets:current},select:{id:true}})
     return NextResponse.json({
-      ok: true,
-      avatarVersion: prevVersion + 1,
-      avatarKey: storageName,
-      gender: normalizeGender(savedSheet.gender) || null,
-      genderInferred: !!writeGender,
-    });
+      ok:true,avatarVersion:prevVersion+1,avatarKey:storageName,
+      gender: normalizeGender(savedSheet.gender) || null, genderInferred: !!writeGender,
+      avatarPrompt:savedSheet.avatarPrompt||""
+    })
+    })
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "头像保存失败" }, { status: 500 });
   }

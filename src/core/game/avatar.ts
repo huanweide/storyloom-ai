@@ -48,7 +48,7 @@ export function avatarFilePath(sagaId: string, name: string): string {
  */
 export function composePortraitPrompt(sheet: PortraitSource, synopsis?: string): string {
   const block = (label: string, value: string | undefined, max: number): string | null => {
-    const v = (value || "").trim();
+    const v = String(value ?? "").trim();
     return v ? `${label}${v.slice(0, max)}` : null;
   };
   const five = [
@@ -63,7 +63,7 @@ export function composePortraitPrompt(sheet: PortraitSource, synopsis?: string):
   if (ability) five.push(`随身线索：${ability.trim().slice(0, 28)}`);
   // 有明确性别/年龄就直接写进去（小说侧有这两个字段，别让模型去猜）
   const g = (sheet.gender || "").trim();
-  const age = (sheet.age || "").trim();
+  const age = String(sheet.age ?? "").trim();
   const who = [g && g !== "未知" ? g : "", age && age !== "未知" ? age : ""].filter(Boolean).join("，");
   if (who) five.push(`性别年龄：${who}`);
   if (synopsis) five.push(`画风贴合：${synopsis.slice(0, 56)}`);

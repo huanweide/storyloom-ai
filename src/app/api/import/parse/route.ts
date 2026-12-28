@@ -1,3 +1,5 @@
+import {rememberedBook,memoryBundle} from "@/core/dissect/shared";
+import {textToChapters} from "@/core/parsing/unified";
 /**
  * POST /api/import/parse
  *
@@ -242,8 +244,10 @@ export async function POST(request: Request) {
   }
   const { projectId, rawText, volumeMode, importMode: userMode, charactersOnly } = body;
 
+  const remembered=body.reuseMemory===true&&typeof rawText==="string"&&rawText.length<=8_000_000&&projectId
+    ? await rememberedBook(textToChapters(rawText)):null;
   // L2-002：rawText 上限（必须在 SSE 流创建前拦截，才能正确返回 413）
-  if (typeof rawText === "string" && rawText.length > 500000) {
+  if (typeof rawText === "string" && rawText.length > 500000 && !remembered) {
     return new Response(JSON.stringify({ error: "导入文本过长（上限 500000 字）" }), { status: 413 });
   }
 
@@ -282,6 +286,19 @@ export async function POST(request: Request) {
         const pGenre = project.genre;
         const isCharOnly = charactersOnly === true;
 
+        if(remembered){
+          const pack=memoryBundle(remembered);
+          const chapters=userMode==="settings"?[]:splitChapters(text,{splitVolumes:volumeMode===true}).chapters.map((c,i)=>({
+            chapterTitle:c.title,order:i,content:c.content,wordCount:c.wordCount,contentSnippet:c.content.slice(0,120)
+          }));
+          const lore=isCharOnly?[]:pack.loreEntries;
+          const missing=pack.meta.missing??[];
+          const status=missing.length?"partial":"completed";
+          if(taskId)await prisma.importTask.update({where:{id:taskId},data:{status,progress:100,result:{characters:pack.characters,lore,chapters,style:null,missing} as any}});
+          send({type:"done",status,detectedChapters:chapters,extractedCharacters:pack.characters,extractedLoreEntries:lore,extractedStyle:null,
+            meta:{importMode,chapterCount:chapters.length,characterCount:pack.characters.length,loreCount:lore.length,rawCharCount:text.length,inputTokens:0,modelUsed:"已拆章节记忆 · 缺 "+missing.length+" 节",totalTimeSeconds:0,extractTimeSeconds:0,missing}});
+          return;
+        }
         const settings = await getSettings();
         const dsKey = settings.apiKey || process.env.LLM_API_KEY || "";
         const { model, baseUrl } = settings;

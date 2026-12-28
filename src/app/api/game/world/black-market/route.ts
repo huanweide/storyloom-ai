@@ -30,6 +30,7 @@ import {
   readCurrencyAmount,
 } from "@/core/game/unified-inventory";
 import type { GameItem } from "@/core/game/types";
+import { cityRelicById, isCityRelic, transferCityRelic } from "@/core/game/city-relic";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,8 @@ async function loadCtx(sessionId: string) {
   const rawItems = Array.isArray(latestState?.items) ? (latestState!.items as unknown as GameItem[]) : [];
   const sheets = (session.saga?.characterSheets || {}) as Record<string, any>;
   const mig = migrateLegacyEconomyToItems({
-    items: rawItems,
+    items: rawItems.map(it => isCityRelic(it) && ["主角", "自己", "我"].includes(it.owner || "主角")
+      ? { ...it, owner: me } : it),
     meName: me,
     currencyName: curName,
     legacyWalletAmount: econ.wallet.amount,
@@ -73,7 +75,7 @@ export async function GET(req: Request) {
   if (!ctx) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
 
   const balance = readCurrencyAmount(ctx.items, ctx.me, ctx.curName);
-  const myItems = ctx.items.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && i.quantity > 0);
+  const myItems = ctx.items.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
   const clothGoods = rollClothShopStock(ctx.session.currentRound || 1);
 
   return NextResponse.json({
@@ -112,18 +114,22 @@ export async function POST(req: Request) {
 
     const saveAll = async () => {
       const mirrored = mirrorWalletFromItems(nextItems, ctx.me, ctx.curName);
-      if (ctx.latestState) {
-        await prisma.gameState.update({
-          where: { id: ctx.latestState.id },
-          data: { items: nextItems as any },
-        });
-      }
-      await stateWriter.updateSession(sessionId, (sCtx) => ({
-        patch: {
-          blackMarketShop: nextShop,
-          economy: { ...normalizeEconomy(sCtx.ext.economy, ""), wallet: mirrored },
-        },
-      }));
+      // 寄售与原袋一次提交。队列等待期间如已成交，不用旧快照覆盖后续物品。
+      await stateWriter.updateSession(sessionId, (sCtx) => {
+        const prior = Array.isArray(ctx.latestState?.items) ? ctx.latestState.items : [];
+        if (!sCtx.stateId || sCtx.stateId !== ctx.latestState?.id ||
+            JSON.stringify(sCtx.items) !== JSON.stringify(prior) ||
+            JSON.stringify(normalizeBlackMarketShop(sCtx.ext.blackMarketShop)) !== JSON.stringify(ctx.shop)) {
+          throw Error("货架或背包已变化，请刷新后再办理");
+        }
+        return {
+          stateWrites: [{ id: sCtx.stateId, items: nextItems }],
+          patch: {
+            blackMarketShop: nextShop,
+            economy: { ...normalizeEconomy(sCtx.ext.economy, ""), wallet: mirrored },
+          },
+        };
+      });
     };
 
     if (action === "generateBatch") {
@@ -165,12 +171,17 @@ export async function POST(req: Request) {
       const askPrice = Math.max(1, Math.round(Number(body?.askPrice) || 0));
       const qty = Math.max(1, Math.round(Number(body?.qty) || 1));
       const idx = nextItems.findIndex(
-        (i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && i.quantity >= qty,
+        (i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity >= qty,
       );
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包中该物品数量不足" }, { status: 400 });
       const src = nextItems[idx];
+      const listingId = `sh_${Date.now()}_${nextShop.shelf.length}`;
       const left = src.quantity - qty;
-      if (left <= 0) nextItems.splice(idx, 1);
+      if (isCityRelic(src)) {
+        if (qty !== 1 || !transferCityRelic(nextItems, src.cityRelic.id, ctx.me, "黑市寄售·" + listingId, round))
+          return NextResponse.json({ ok: false, error: "这件旧物已不在手上" }, { status: 409 });
+        cityRelicById(nextItems, src.cityRelic.id)!.hidden = true;
+      } else if (left <= 0) nextItems.splice(idx, 1);
       else nextItems[idx] = { ...src, quantity: left };
       const mv = Math.max(20, Math.round(Number(src.price) || askPrice));
       nextShop = {
@@ -178,7 +189,8 @@ export async function POST(req: Request) {
         shelf: [
           ...nextShop.shelf,
           {
-            id: `sh_${Date.now()}_${nextShop.shelf.length}`,
+            id: listingId,
+            ...(isCityRelic(src) ? { cityRelicId: src.cityRelic.id } : {}),
             name: src.name,
             category: (["clothing", "tool", "goods", "consumable"].includes(src.category) ? src.category : "goods") as any,
             rarity: "fine" as BlackRarity,
@@ -201,7 +213,10 @@ export async function POST(req: Request) {
       const listing = nextShop.shelf[sIdx];
       nextShop = { ...nextShop, shelf: nextShop.shelf.filter((s) => s.id !== sid) };
       const existIdx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === listing.name);
-      if (existIdx >= 0) nextItems[existIdx] = { ...nextItems[existIdx], quantity: nextItems[existIdx].quantity + listing.qty };
+      if (listing.cityRelicId) {
+        if (!transferCityRelic(nextItems, listing.cityRelicId, "黑市寄售·" + sid, ctx.me, round))
+          return NextResponse.json({ ok: false, error: "原物已不在货架，无法重复领回" }, { status: 409 });
+      } else if (existIdx >= 0) nextItems[existIdx] = { ...nextItems[existIdx], quantity: nextItems[existIdx].quantity + listing.qty };
       else {
         nextItems.push({
           name: listing.name,
@@ -222,6 +237,13 @@ export async function POST(req: Request) {
       nextShop = arrRes.shop;
       nextItems = arrRes.items;
       const saleRes = settleConsignmentRound({ shop: nextShop, currentRound: targetRound });
+      for (const rec of saleRes.receipts) {
+        if (!rec.cityRelicId) continue;
+        // 匿名买客按本次成交区分，不能把同称谓的路人误当成同一位旧主。
+        if (!transferCityRelic(nextItems, rec.cityRelicId, "黑市寄售·" + rec.shelfId, rec.buyerType + "·" + rec.id, targetRound))
+          return NextResponse.json({ ok: false, error: "寄售原物状态已变化，未结算" }, { status: 409 });
+        cityRelicById(nextItems, rec.cityRelicId)!.hidden = true;
+      }
       nextShop = saleRes.shop;
       if (saleRes.revenue > 0) {
         const pay = adjustCurrencyItem(nextItems, ctx.me, ctx.curName, saleRes.revenue, targetRound);
@@ -235,10 +257,12 @@ export async function POST(req: Request) {
       const itemName = String(body?.name || "").trim();
       const askPrice = Math.max(1, Math.round(Number(body?.askPrice) || 0));
       const pitchText = String(body?.pitchText || "");
-      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && i.quantity > 0);
+      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包中没有这件货" }, { status: 400 });
       const it = nextItems[idx];
       const sh = ctx.sheets[npc] || {};
+      if (isCityRelic(it) && (!Object.hasOwn(ctx.sheets, npc) || npc === ctx.me || sh.dead || sh.alive === false || sh.relationState?.dead))
+        return NextResponse.json({ ok: false, error: "找不到可接手的买家" }, { status: 400 });
       const persona = `${sh.title || ""} ${sh.role || ""} ${sh.personality || ""}`;
       const trust = Number(sh.relationState?.axes?.trust) || 10;
       const verdict = evaluateNpcPitch({
@@ -260,13 +284,18 @@ export async function POST(req: Request) {
           nextItems = npcPay.items;
           const meGain = adjustCurrencyItem(nextItems, ctx.me, ctx.curName, askPrice, round);
           nextItems = meGain.items;
-          const left = it.quantity - 1;
-          if (left <= 0) nextItems = nextItems.filter((x) => !((x.owner || "主角") === ctx.me && x.name === it.name));
-          else {
-            const pIdx = nextItems.findIndex((x) => (x.owner || "主角") === ctx.me && x.name === it.name);
-            if (pIdx >= 0) nextItems[pIdx] = { ...nextItems[pIdx], quantity: left };
+          if (isCityRelic(it)) {
+            if (!transferCityRelic(nextItems, it.cityRelic.id, ctx.me, npc, round))
+              return NextResponse.json({ ok: false, error: "原物无法交割，未收款" }, { status: 409 });
+          } else {
+            const left = it.quantity - 1;
+            if (left <= 0) nextItems = nextItems.filter((x) => !((x.owner || "主角") === ctx.me && x.name === it.name));
+            else {
+              const pIdx = nextItems.findIndex((x) => (x.owner || "主角") === ctx.me && x.name === it.name);
+              if (pIdx >= 0) nextItems[pIdx] = { ...nextItems[pIdx], quantity: left };
+            }
+            nextItems.push({ name: it.name, quantity: 1, category: it.category, owner: npc, source: `购自${ctx.me}`, acquiredRound: round, price: it.price, description: it.description });
           }
-          nextItems.push({ name: it.name, quantity: 1, category: it.category, owner: npc, source: `购自${ctx.me}`, acquiredRound: round, price: it.price, description: it.description });
           msg = `兜售成功！${npc}付了 ${askPrice} ${ctx.curName}买走「${it.name}」`;
           extra = { verdict };
           await saveAll();
@@ -304,12 +333,15 @@ export async function POST(req: Request) {
       msg = `已根据偏好「${pref || "全品类"}」精选 ${recommendClothGoods(pref).length} 件推荐货品`;
     } else if (action === "sellCloth") {
       const itemName = String(body?.name || "").trim();
-      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && i.quantity > 0);
+      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包里没有这件衣物" }, { status: 400 });
       const it = nextItems[idx];
       const payout = Math.max(10, Math.round((Number(it.price) || 80) * 0.6));
       const left = it.quantity - 1;
-      if (left <= 0) nextItems.splice(idx, 1);
+      if (isCityRelic(it)) {
+        if (!transferCityRelic(nextItems, it.cityRelic.id, ctx.me, "霓裳阁·收购", round))
+          return NextResponse.json({ok:false,error:"原物已不在手上，未结算"}, {status:409});
+      } else if (left <= 0) nextItems.splice(idx, 1);
       else nextItems[idx] = { ...it, quantity: left };
       const gain = adjustCurrencyItem(nextItems, ctx.me, ctx.curName, payout, round);
       nextItems = gain.items;
@@ -325,7 +357,7 @@ export async function POST(req: Request) {
       currency: ctx.curName,
       balance: readCurrencyAmount(nextItems, ctx.me, ctx.curName),
       shop: nextShop,
-      myItems: nextItems.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && i.quantity > 0),
+      myItems: nextItems.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0),
       ...extra,
     });
   } catch (e: any) {

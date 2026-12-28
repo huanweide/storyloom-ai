@@ -166,6 +166,7 @@ export interface TrainingState {
   /** v3.91：累计被内射次数 / 最近一次轮次 */
   creampieCount: number;
   lastCreampieRound?: number;
+  creampieHistory?: {round:number;partner:string;action:string}[];
   /** v3.91：受孕（未显脉前 UI 不显示） */
   pregnancy?: PregnancyState;
   /** v3.91：自由聊天推演的本轮投入与历史 */
@@ -279,6 +280,10 @@ export function normalizeTrainingState(raw: unknown, seedAxes?: { fear?: number;
     customRules,
     fainted: Boolean(o.fainted),
     creampieCount: Math.max(0, Math.trunc(Number(o.creampieCount) || 0)),
+    ...(Array.isArray(o.creampieHistory)?{creampieHistory:o.creampieHistory.slice(-12).flatMap(v=>{
+      if(!v || typeof v!=="object" || !Number.isSafeInteger(v.round)||v.round<0 ||typeof v.partner!=="string"||typeof v.action!=="string")return [];
+      return [{round:v.round,partner:v.partner.slice(0,80),action:v.action.slice(0,32)}];
+    })}:{}),
     ...(o.lastCreampieRound != null ? { lastCreampieRound: Math.max(0, Math.trunc(Number(o.lastCreampieRound) || 0)) } : {}),
     ...(pregnancy ? { pregnancy } : {}),
     chatRound: Math.max(0, Math.trunc(Number(o.chatRound) || 0)),
@@ -417,6 +422,7 @@ export interface TrainingOutcome {
 
 /** 执行一次确定性调教按钮（纯函数，1ms 完成，不调 LLM） */
 export function applyTrainingButton(input: {
+  deferFinish?:boolean;
   state: TrainingState;
   buttonId: string;
   actor: string;
@@ -796,16 +802,22 @@ export function applyTrainingButton(input: {
   }
 
   // v3.91：身体事件（内射/受孕/延迟显脉/昏倒）
-  const phys = applyPhysiology(s, { round, actionId: buttonId, climax, target, isSelf, actorGender, targetGender });
+  // 地牢有双方仪表，旧调用缺少施加者卡时保留旧的单表判定。
+  const phys = applyPhysiology(s, { round, actionId: buttonId, climax, target, isSelf, actorGender, targetGender,
+    released:input.deferFinish?false:input.actorState?meters.actorClimax:undefined,partner:actor });
+  const rider=buttonId==="cowgirl"&&meters.actorState&&!isSelf&&actorGender==="female"&&targetGender==="male"
+    ?applyPhysiology(meters.actorState,{round,actionId:buttonId,climax,target:actor,partner:target,isSelf:false,
+      actorGender:targetGender,targetGender:actorGender,released:input.deferFinish?false:meters.targetClimax}):undefined;
+  const receiver=rider??phys;
   let finalReply = fixedReply;
   const targetFaintedNow = Boolean(phys.fainted || meters.targetFainted);
   if (targetFaintedNow) finalReply += `……${target}眼前一黑，软软地昏倒下去。`;
-  if (phys.pregnancyNotice) finalReply += `\n${phys.pregnancyNotice}`;
+  if (receiver.pregnancyNotice) finalReply += `\n${receiver.pregnancyNotice}`;
   finalReply = adaptTrainingText(finalReply, { target, targetGender, isSelf });
   const localizedRuleBreach = ruleBreach ? adaptTrainingText(ruleBreach, { target, targetGender, isSelf }) : undefined;
   const localizedPublicEvent = publicEvent ? adaptTrainingText(publicEvent, { target, targetGender, isSelf }) : undefined;
   const finalDeltas = [...deltas, ...(pace?.note ? [pace.note] : []), ...meters.targetDeltas, ...meters.actorDeltas];
-  if (phys.creampie) finalDeltas.push("被内射（是否受孕要过些轮次才知）");
+  if (receiver.creampie) finalDeltas.push((rider?"你":"")+"被内射（是否受孕要过些轮次才知）");
 
   const capsuleLine = `${actor}在暗牢${isSelf ? "对自己" : `对${target}`}执行了「${def.label}」${deltas.length ? `（${deltas.slice(0, 4).join("、")}）` : ""}。`.slice(0, 80);
 
@@ -820,9 +832,9 @@ export function applyTrainingButton(input: {
     markLabel,
     ruleBreach: localizedRuleBreach,
     fainted: targetFaintedNow,
-    creampie: phys.creampie,
-    ...(phys.pregnancyNotice ? { pregnancyNotice: phys.pregnancyNotice } : {}),
-    ...(meters.actorState ? { actorState: meters.actorState } : {}),
+    creampie: receiver.creampie,
+    ...(receiver.pregnancyNotice ? { pregnancyNotice: receiver.pregnancyNotice } : {}),
+    ...(meters.actorState ? { actorState: rider?.state??meters.actorState } : {}),
     ...(meters.actorClimax ? { actorClimax: true } : {}),
     ...(meters.actorFainted ? { actorFainted: true } : {}),
     ...(meters.actorDeltas.length ? { actorDeltas: meters.actorDeltas } : {}),

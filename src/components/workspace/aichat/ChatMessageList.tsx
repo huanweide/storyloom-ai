@@ -27,7 +27,7 @@ interface ChatMessageListProps {
 export function ChatMessageList({ messages, onAdoptSuggestion }: ChatMessageListProps) {
   return (
     <>
-      {/* 消息列表（空状态由 AIChatHeader 统一展示，避免「墨灵就绪」重复） */}
+      {/* 消息列表（空状态由 AIChatHeader 统一展示，避免「织梦人就绪」重复） */}
       {messages.map((msg, i) => (
         <div key={i} className={`px-3 py-2.5 border-b border-[var(--nv-border-1)] ${msg.role === "user" ? "bg-[var(--nv-surface-1)] backdrop-blur-sm" : "bg-[var(--nv-surface-1)]"}`}>
           <div className="flex items-start gap-2">
@@ -37,7 +37,7 @@ export function ChatMessageList({ messages, onAdoptSuggestion }: ChatMessageList
                 {msg.role === "user" ? (
                   <span className="text-[10px] font-medium text-[var(--nv-text-secondary)]">你</span>
                 ) : (
-                  <span className="text-[10px] font-bold text-gradient">墨灵</span>
+                  <span className="text-[10px] font-bold text-gradient">织梦人</span>
                 )}
                 {msg.trace && msg.trace.length > 0 && (
                   <span className="text-[10px] text-[var(--nv-text-tertiary)]">

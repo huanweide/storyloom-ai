@@ -4,14 +4,24 @@
  * 外披=甲胄|外袍；上衣=上衣|里衣；下裳=下装|内裤；鞋=鞋履；腿袜=腿袜。
  * 配饰：配饰槽有物则跟它；槽空且没脱过→展位默认饰套；脱过→空。
  */
+import { lowerClear } from "@/core/game/doll-equipment";
 import { lingeriePlanFromAttire, type DollLingeriePlan } from "./doll-lingerie";
 
-export interface DollAttireWorn { name?: string; state?: string }
+export interface DollAttireWorn { itemId?:string; name?: string; state?: string }
 export interface DollAttireLike {
+  sockLayers?: DollAttireWorn[];
+  memory?:import("./wear-memory").WearMemory;
   worn?: Partial<Record<string, DollAttireWorn | undefined>>;
   off?: Partial<Record<string, string | undefined>>;
   /** v3.105：人物卡上的痕迹（掌印/鞭痕…），3D 布偶据此在臀上显淡疤 */
   marks?: Array<{ label?: string; at?: number }>;
+}
+// 银链属于足饰，叠穿顺序由衣物实例的顺序决定。
+export function outerSock(a?:DollAttireLike|null) {
+  const base=a?.worn?.hosiery;
+  if(!base?.name||base.state==="off")return undefined;
+  const socks=[base,...a?.sockLayers??[]];
+  return socks.filter(x=>x.name&&x.name!==CLOUD_SET.hosiery&&x.state!=="off").at(-1);
 }
 export type HosieryStyle = "none" | "stockings" | "socks";
 
@@ -20,8 +30,19 @@ export type PinkLayerState = "worn" | "loose" | "half" | "off";
 export type PinkLayerKey = "puffer" | "cardigan" | "skirt" | "shoes" | "hosiery" | "accessory";
 export type PinkLayerStates = Record<PinkLayerKey, PinkLayerState>;
 
+// 以衣柜槽位和全名匹配，混搭时仅替换对应的网格。
+export const CLOUD_SET = {
+  outer: "云汐·流云广袖纱衣", top: "云汐·交领素绫衫", bottom: "云汐·玉结百褶长裙",
+  intimate: "云汐·云纹挂颈肚兜", underwear: "云汐·系带白绫亵裤",
+  shoes: "云汐·描金绣鞋", hosiery: "云汐·银链玉铃", accessory: "云汐·玉簪耳坠与玄金颈饰",
+} as const;
+export type XianxiaWear = Partial<Record<keyof typeof CLOUD_SET, PinkLayerState>>;
+export const CLOUD_SLOTS = Object.keys(CLOUD_SET) as (keyof typeof CLOUD_SET)[];
+
 export interface PinkShowcaseLayers {
+  xianxia?: XianxiaWear;
   puffer: boolean;
+  outerStyle?: "quilt" | "armor";
   cardigan: boolean;
   skirt: boolean;
   shoes: boolean;
@@ -39,6 +60,7 @@ export interface PinkShowcaseLayers {
   /** v3.106：上衫(top)/下裳(bottom) 各自是否在穿与褪衣态（3D 衣层只画真正的上衣/下裳，内衣交给 lingerie 3D） */
   topOn: boolean;
   bottomOn: boolean;
+  lowerOpen?: boolean;
   topState: PinkLayerState;
   bottomState: PinkLayerState;
   /** v3.106：情趣内衣 3D 计划（里衣/内裤款式、色、外层是否已褪开、自身半脱） */
@@ -85,7 +107,8 @@ export function inferHosieryStyle(name?: string, on?: boolean): HosieryStyle {
   const n = String(name || "");
   // v3.109.1：长袜/罗袜/绑腿先判为丝袜造型 —— 真实衣橱里「赤红罗袜」是长袜，「绑腿」也走丝袜造型；
   // 旧正则把 /罗袜/ 归进 socks，赤红罗袜会显示成白短袜。只有白绫袜/短袜/棉袜/蕾丝袜才走 socks。
-  if (/黑丝|长袜|丝袜|罗袜|绑腿|裤袜|网袜|渔网|紧身裤/i.test(n)) return "stockings";
+  if (/针织|厚棉/.test(n)) return "socks";
+  if (/连体袜|黑丝|白丝(?!绸)|长袜|丝袜|罗袜|绑腿|裤袜|网袜|渔网|紧身裤/i.test(n)) return "stockings";
   if (/白.*袜|短袜|棉袜|蕾丝袜|sock/i.test(n)) return "socks";
   return "stockings";
 }
@@ -107,7 +130,21 @@ export function pinkLayersFromAttire(attire?: DollAttireLike | null): PinkShowca
     lingerie: { bra: null, panty: null },
     nude: false, onCount: 4, total: 5,
   };
+  // 首次打开和旧空记录按全套显示。明确脱下的物品仍留在 off 中。
   if (!attire) return base;
+  const pieces: XianxiaWear = {};
+  for(const slot of CLOUD_SLOTS){
+    const item=attire.worn?.[slot];
+    if(item?.name===CLOUD_SET[slot] && item.state!=="off") pieces[slot]=normLayerState(item.state);
+  }
+  if(Object.keys(pieces).length) base.xianxia=pieces;
+  const recorded = ["armor","outer","top","bottom","intimate","underwear","shoes","hosiery"]
+    .some(slot => attire.worn?.[slot]?.name || attire.off?.[slot]);
+  if (!recorded) {
+    const accessory = attire.worn?.accessory ? attire.worn.accessory.state !== "off" : !attire.off?.accessory;
+    return {...base, accessory, choker: accessory, layerStates: {...base.layerStates, accessory: accessory ? normLayerState(attire.worn?.accessory?.state) : "off"},
+      heldWeapon: attire.worn?.held?.state === "off" ? "" : attire.worn?.held?.name || ""};
+  }
   const active = (slot: string): boolean => {
     const w = attire.worn?.[slot];
     return !!w && !!w.name && w.state !== "off";
@@ -127,7 +164,9 @@ export function pinkLayersFromAttire(attire?: DollAttireLike | null): PinkShowca
   const skirt = active("bottom") || active("underwear");
   const shoes = active("shoes");
   const hosiery = active("hosiery");
-  const hosieryStyle = inferHosieryStyle(attire.worn?.hosiery?.name, hosiery);
+  const sock=outerSock(attire);
+  if(hosiery&&attire.sockLayers?.some(w=>w.name===CLOUD_SET.hosiery&&w.state!=="off"))base.xianxia={...pieces,hosiery:"worn"};
+  const hosieryStyle = inferHosieryStyle(sock?.name, !!sock);
   const accessory = attire.worn?.accessory ? active("accessory") : !attire.off?.accessory;
   const accessoryState: PinkLayerState = attire.worn?.accessory
     ? (active("accessory") ? normLayerState(attire.worn.accessory.state) : "off")
@@ -145,6 +184,8 @@ export function pinkLayersFromAttire(attire?: DollAttireLike | null): PinkShowca
   const topOn = active("top");
   const bottomOn = active("bottom");
   return {
+    ...(base.xianxia ? {xianxia:pieces}:{}),
+    outerStyle: active("armor") ? "armor" : "quilt",
     puffer, cardigan, skirt, shoes, hosiery, hosieryStyle, choker: accessory, accessory, heldWeapon,
     layerStates: {
       puffer: layerStateOf(["armor", "outer"]),
@@ -155,10 +196,15 @@ export function pinkLayersFromAttire(attire?: DollAttireLike | null): PinkShowca
       accessory: accessoryState,
     },
     tints,
-    topOn, bottomOn,
+    topOn, bottomOn, lowerOpen:lowerClear(attire),
     topState: layerStateOf(["top"]),
     bottomState: layerStateOf(["bottom"]),
     lingerie: lingeriePlanFromAttire(attire),
     nude: onCount === 0, onCount, total: cover.length,
   };
+}
+
+export function dollWearFromLayers(layers: PinkShowcaseLayers) {
+  if (!layers.puffer && !layers.cardigan && !layers.skirt) return "undressed";
+  return layers.puffer ? "full" : "unstrapped";
 }

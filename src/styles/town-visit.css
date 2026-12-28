@@ -1,0 +1,514 @@
+.ts-overlay.fv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 1.6vw 1.4vw;
+  background: #101c1d;
+  isolation: isolate;
+  color: #fff3dc;
+  font:
+    16px/1.55 "Microsoft YaHei",
+    sans-serif;
+}
+.fv .ts-top {
+  margin: 0 -1.6vw;
+  min-height: 46px;
+  flex-shrink: 0;
+}
+.fv .ts-top-left {
+  flex-wrap: wrap;
+}
+.fv button {
+  cursor: pointer;
+  font: inherit;
+}
+.fv button:focus-visible,
+.fv summary:focus-visible {
+  outline: 3px solid #cf803a;
+  outline-offset: 2px;
+}
+.fv :is(button, summary):hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  filter: brightness(1.1);
+}
+.fv button:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+.fv-nav {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+.fv .fv-nav button {
+  min-height: 56px;
+  background: #203132;
+  color: #fff3d9;
+  border: 1px solid #52605a;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 4px;
+}
+.fv-nav img {
+  border-radius: 50%;
+}
+.fv .fv-nav button[aria-current] {
+  background: #efd9aa;
+  color: #312219;
+  border-color: #ffe2a5;
+  box-shadow: inset 0 -4px #b86b3f;
+}
+.fv-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 27vw, 440px);
+  flex: 1;
+  min-height: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #857456;
+}
+.fv-view {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.fv .fv-view > .ts-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+
+.fv-lead,
+.fv-bottom {
+  padding: 22px 28px;
+}
+.fv-path,
+.fv-people {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: #ffe0a1;
+  font-size: 15px;
+}
+.fv .fv-path button,
+.fv .fv-people button {
+  min-height: 44px;
+  padding: 6px 13px;
+  border: 1px solid #d5be8b88;
+  border-radius: 5px;
+  background: #122223e8;
+  color: #fff1cd;
+}
+.fv .fv-lead h1 {
+  font:
+    700 clamp(32px, 3.5vw, 58px)/1.24 KaiTi,
+    STKaiti,
+    serif;
+  letter-spacing: 4px;
+  color: #fff5de;
+  margin: 10px 0;
+  text-shadow: 0 1px 8px #000;
+}
+.fv-lead h1 em {
+  font: 600 16px sans-serif;
+  background: #863e30;
+  padding: 4px 10px;
+  vertical-align: middle;
+  border-radius: 5px;
+}
+.fv .fv-lead p {
+  font-size: 17px;
+  max-width: 34em;
+  margin: 0;
+  background: #0b181bde;
+  color: #fff5dc;
+  display: inline-block;
+  padding: 8px 12px;
+  border-left: 3px solid #d6af70;
+}
+.fv-bottom {
+  margin-top: auto;
+}
+.fv-sub {
+  color: #fdd796;
+  font-size: 15px;
+  letter-spacing: 1px;
+  margin: 12px 0 8px;
+  font-weight: 600;
+}
+.fv-doors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(172px, 100%), 1fr));
+  gap: 8px;
+}
+.fv .fv-doors button {
+  border: 1px solid #af976c;
+  border-radius: 6px;
+  color: #fff5dd;
+  text-align: left;
+  min-height: 84px;
+  background: #132325f5;
+  padding: 11px 14px;
+}
+.fv .fv-doors button[aria-pressed="true"] {
+  background: #553125;
+  border-color: #ffdf98;
+}
+.fv-doors b {
+  font:
+    700 20px KaiTi,
+    serif;
+  display: block;
+}
+.fv-doors b:after {
+  content: "›";
+  float: right;
+  color: #f9c682;
+}
+.fv-doors span {
+  display: block;
+  color: #f5d9aa;
+  font-size: 15px;
+}
+.fv-side {
+  background: #f5ead2;
+  color: #30251b;
+  overflow: auto;
+  padding: 15px 22px;
+  scrollbar-width: thin;
+}
+.fv-side .fv-sub {
+  color: #774d2e;
+}
+.fv-switch,
+.fv-time {
+  display: flex;
+  gap: 6px;
+}
+.fv-switch {
+  position: sticky;
+  top: -15px;
+  padding: 10px 0;
+  background: #f5ead2;
+  z-index: 2;
+}
+.fv-side button,
+.fv-side summary {
+  border: 1px solid #b29972;
+  border-radius: 5px;
+  padding: 9px 12px;
+  min-height: 44px;
+  width: 100%;
+  text-align: left;
+  background: #fff9e9;
+  color: #382619;
+  font-weight: 600;
+  font-size: 16px;
+  cursor: pointer;
+}
+.fv-side button small {
+  display: block;
+  font-size: 14px;
+  font-weight: 400;
+}
+.fv-side button[aria-pressed="true"],
+.fv-side .fv-controls > button:first-child {
+  background: #883d2e;
+  color: #fff6e2;
+  border-color: #743023;
+}
+.fv-side .fv-switch button,
+.fv-side .fv-time button {
+  text-align: center;
+}
+.fv-side details button {
+  margin-top: 5px;
+}
+.fv-controls {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.fv-result,
+.fv-controls p {
+  background: #e3e5ce;
+  color: #224c43;
+  padding: 10px;
+  font-size: 15px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.fv-result.bad {
+  background: #fce0d2;
+  color: #881e12;
+}
+.fv-story:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 385px;
+  background:transparent;
+  flex-direction: column;
+}
+.fv-view:has(.fv-story:not([hidden])) .fv-lead {
+  padding-block: 10px;
+}
+.fv-view:has(.fv-story:not([hidden])) h1 {
+  display: none;
+}
+.fv .ts-right-dock {
+  top: 155px;
+}
+@media (max-width: 1180px) {
+  .fv-nav {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .fv .fv-nav button {
+    min-height: 46px;
+  }
+  .fv-lead,
+  .fv-bottom {
+    padding: 14px;
+  }
+  .fv-side {
+    padding: 12px 15px;
+  }
+  .fv-switch {
+    top: -12px;
+  }
+}
+@media (max-width: 820px) {
+  .ts-overlay.fv {
+    overflow-y: auto;
+    gap: 6px;
+    padding-bottom: 0;
+  }
+  .fv-body {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    flex: none;
+  }
+  .fv-view {
+    min-height: 355px;
+    overflow: visible;
+  }
+  .fv-side {
+    overflow: visible;
+  }
+  .fv .ts-top {
+    padding: 7px 10px;
+    height: auto;
+    font-size: 14px;
+  }
+  .fv .ts-top-left {
+    gap: 3px 10px;
+  }
+  .fv .ts-top-sep,
+  .fv-nav img,
+  .fv .ts-top-place {
+    display: none;
+  }
+  .fv .ts-close {
+    white-space: nowrap;
+    padding: 5px;
+  }
+  .fv .fv-nav button {
+    font-size: 15px;
+    padding: 1px;
+  }
+  .fv-nav {
+    gap: 3px;
+  }
+  .fv-doors {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .fv .fv-doors button {
+    min-height: 68px;
+    padding: 6px 9px;
+  }
+  .fv-doors b {
+    font-size: 18px;
+  }
+  .fv-story:not([hidden]) {
+    min-height: 65dvh;
+  }
+  .fv-view:has(.fv-path button):not(:has(.fv-story:not([hidden]))) {
+    min-height: 0;
+  }
+  .fv .fv-lead p {
+    font-size: 15px;
+  }
+  .fv .fv-lead h1 {
+    margin: 5px 0;
+  }
+  .fv .fv-bottom {
+    padding-top: 0;
+  }
+  .fv .ts-right-dock {
+    top: 200px;
+  }
+  .fv .fv-switch {
+    position: static;
+  }
+}
+
+.fv .fv-jump {
+  display: none;
+}
+@media (max-width: 820px) {
+  .fv .fv-jump {
+    display: block;
+    color: #ffedc0;
+    background: #172b2bee;
+    border: 1px solid #a18860;
+    border-radius: 6px;
+    width: 100%;
+    padding: 9px 13px;
+    min-height: 44px;
+    margin-top: 7px;
+  }
+  .fv-choices.folded {
+    display: none;
+  }
+  .fv .fv-view:has(.fv-jump) {
+    min-height: 0;
+  }
+  .fv-view .fv-people {
+    max-height: 100px;
+    overflow: auto;
+  }
+  .fv-side .fv-switch {
+    position: sticky;
+    top: 0;
+  }
+}
+
+/* 推演占满原图，现场操作留在左上角。 */
+.fv .fv-view > .ts-bg-img {filter:none;opacity:1;transform:none}
+.fv .fv-view::before {content:none}
+.fv .fv-lead,.fv .fv-path {text-shadow:0 1px 3px black,0 0 7px #090805}
+.ts-overlay.fv .ts-top {background:#142426;border-bottom:1px solid #b1946499;box-shadow:none}
+.ts-overlay.fv .ts-top span {color:#ffeccc}
+.ts-overlay.fv .ts-top [data-testid=town-clock] {color:#ffcf89}
+.fv[data-reading=true] .fv-body {grid-template-columns:minmax(0,1fr);position:relative}
+.fv[data-reading=true] .fv-view {overflow:hidden;min-height:0}
+.fv[data-reading=true] .fv-lead {display:none}
+.fv[data-reading=true] .fv-side {position:absolute;left:16px;top:12px;background:none;padding:0;overflow:visible;z-index:6;border:0;box-shadow:none}
+.fv[data-reading=true] .fv-side>:not(.fv-switch),
+.fv[data-reading=true] .fv-switch [data-testid=town-play] {display:none}
+.fv[data-reading=true] .fv-switch {position:static;padding:0;background:none}
+.fv[data-reading=true] .fv-switch>button {background:#102021e6;border:1px solid #debf8e;color:#fff0ce;min-height:38px;padding:6px 12px;white-space:nowrap;border-radius:6px}
+.fv[data-reading=true] .fv-switch>button:before {content:"‹ "}
+.fv[data-reading=true] .fv-story:not([hidden]) {background:transparent;min-height:0}
+.fv[data-reading=true] .scene-cap {padding-left:142px;padding-right:58px}
+.fv[data-reading=true] .scene-scroll,.fv[data-reading=true] .scene-command {padding-inline:max(5vw,55px)}
+.fv[data-reading=true] .scene-location span {display:none}
+.fv .fv-side {background:#172728;color:#f7e9cc;border:1px solid #be9e6752}
+.fv .fv-side .fv-sub {color:#e6c78f}
+.fv .fv-side .fv-switch {background:#172728}
+.fv .fv-side button,.fv .fv-side summary {background:#233737;color:#fff1d6;border-color:#987d55}
+.fv .fv-side button small {color:#dfcfb2}
+.fv .fv-side button[aria-pressed=true],.fv .fv-side .fv-controls>button:first-child {background:#803e2c;color:#ffe9c5}
+.fv .fv-side .fv-result,.fv .fv-side .fv-controls p {background:#0d1c1edb;color:#e1dbbc}
+.fv .fv-side .fv-result.bad {color:#ffbfaa}
+@media(max-width:820px){
+  .ts-overlay.fv[data-reading=true] {height:100dvh; min-height:0; overflow:hidden}
+  .fv[data-reading=true] .fv-body {flex:1; min-height:0}
+  .fv[data-reading=true] .fv-view {flex:1;min-height:0!important}
+  .fv[data-reading=true] .fv-side {top:10px;left:9px}
+  .fv[data-reading=true] .fv-switch>button {font-size:14px;padding:5px 9px}
+  .fv[data-reading=true] .scene-cap {padding-inline:110px 9px;flex-wrap:nowrap;min-height:59px}
+  .fv[data-reading=true] .scene-location strong {font-size:15px;letter-spacing:0}
+  .fv[data-reading=true] .scene-location strong:before {display:none}
+  .fv[data-reading=true] .scene-scroll,.fv[data-reading=true] .scene-command {padding-inline:12px}
+  .fv[data-reading=true] .ts-right-dock {display:none}
+}
+
+.fv .fv-nav {grid-template-columns:repeat(13,minmax(0,1fr))}
+.fv .fv-nav button {padding:4px 2px;gap:4px;white-space:nowrap}
+.fv .fv-nav button img {width:28px;height:28px;object-fit:cover;border-radius:5px}
+.fv .fv-view:has(.fv-night) {overflow:hidden}
+.fv .fv-night {margin:auto 0 0;padding:clamp(18px,3vw,44px);overflow:auto;color:#fff4df;text-shadow:0 1px 4px #0c0805,0 1px 8px black;background:linear-gradient(0deg,#0c1112f2,#0c1112b5 75%,transparent);scrollbar-width:thin}
+.fv-night h2{font:600 clamp(23px,2vw,34px) serif;margin:8px 0}
+.fv-night p{max-width:46em;font:500 clamp(17px,1.36vw,23px)/1.94 "Songti SC",SimSun,serif;white-space:pre-line;letter-spacing:.04em;margin:14px 0}
+.fv-night strong{color:#ffdb8d}
+.fv-night fieldset {display:flex;gap:10px;border:0;flex-wrap:wrap;padding:0;margin-top:20px;min-width:0}
+.fv .fv-night button {min-height:46px;padding:10px 16px;color:#ffe7ba;background:#1a2829ef;border:1px solid #c19b60;border-radius:5px;text-align:left;white-space:normal}
+.fv .fv-night button[data-branch]{flex:1 1 42%;font-size:17px}
+.fv .fv-night button:hover,.fv .fv-night button:focus-visible {background:#7f412c;color:white}
+.fv .fv-resident summary {display:flex;align-items:center;gap:9px;cursor:pointer}
+.fv-resident summary img{width:42px;height:52px;object-fit:cover;object-position:50% 6%;border-radius:4px}
+.fv-resident>img{display:block;height:min(40vh,400px);width:100%;object-fit:contain;margin-top:10px}
+.fv .fv-controls select{padding:8px;color:#ffe7ba;background:#122428;font:inherit}
+.fv .fv-lead p.fv-opening {max-width:38em;line-height:1.9;color:#fff5e3}
+@media (max-width:1560px) {.fv .fv-nav button{flex-direction:column;font-size:15px;min-height:62px}}
+@media (max-width:1050px) {.fv .fv-nav {display:flex;overflow-x:auto;scrollbar-width:thin}.fv .fv-nav button{min-width:82px;flex:1 0 auto}}
+@media (max-width:720px) {.fv .fv-nav button{min-width:70px;min-height:44px}.fv .fv-night{background:#0b171a90}.fv .fv-night button[data-branch]{flex-basis:100%;font-size:16px}.fv .fv-view:has(.fv-night){height:64dvh}.fv .fv-night p{line-height:1.7}}
+
+/* 酒楼。桌位选择固定显示姓名和状态，头像之外整块桌牌都可点。 */
+.fv .inn-tables {display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.fv .inn-tables button,.fv .inn-profile {display:flex;align-items:center;gap:11px;text-align:left;background:#102323f5;color:#f3e2c1;border:1px solid #a89465;border-radius:7px;padding:6px 15px 6px 6px;cursor:pointer}
+.fv .inn-tables button[aria-pressed=true]{background:#803e2c;border-color:#ffe0a5;box-shadow:0 0 0 1px #ffe0a5}
+.fv .inn-tables button:focus-visible,.fv .inn-grid button:focus-visible{outline:3px solid #ffe0a5;outline-offset:2px}
+.fv .inn-tables img,.fv .inn-profile img{display:block;width:50px;height:62px;object-fit:cover;object-position:50% 5%;border-radius:4px}
+.fv .inn-tables b,.fv .inn-profile b{display:block;font:700 19px KaiTi,serif;letter-spacing:.06em}
+.fv .inn-tables small,.fv .inn-profile small,.fv .inn-bar small{display:block;font-size:14px;margin-top:4px;color:#f9e5bd}
+.fv .inn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.fv .inn-grid button{padding:9px;text-align:center;white-space:normal;line-height:1.45}
+.fv .inn-grid button:only-child,.fv [data-inn=assist]{grid-column:1/-1}
+.fv .inn-dossier,.fv .inn-bar{display:grid;gap:8px;min-width:0;padding-bottom:10px;border-bottom:1px solid #9a865a66}
+.fv .inn-dossier .inn-profile {background:#1a3536;border:1px solid #877450;width:100%}
+.fv .inn-profile img{width:69px;height:86px}
+.fv .inn-dossier p{line-height:1.65;margin:0}
+.fv .inn-dossier summary{padding:6px 0}
+@media(max-width:850px){.fv .inn-tables{flex-wrap:nowrap;overflow-x:auto;gap:6px}.fv .inn-tables button{flex-shrink:0;padding-right:10px}.fv .inn-tables img{width:36px;height:50px}.fv .inn-tables b{font-size:17px}}
+
+.inn-improvise{display:flex;gap:8px;margin-top:10px}.fv-night .inn-improvise input{padding:10px 13px;border-radius:6px;background:#101c1ef0;color:#fff1d7;border:1px solid #b89961;min-width:0;flex:1;font:inherit}.fv-night .inn-improvise input::placeholder{color:#cebea1}
+
+/* 普通门牌先办事，再与街坊交谈。门牌和可去的下家都复用同一套按钮。 */
+.fv .fv-local {padding:0 0 16px;border-bottom:1px solid #ab905a66;margin-bottom:15px}
+.fv .fv-local legend {padding:0 0 8px;color:#f3ce8e;font-size:20px;font-weight:700}
+.fv .fv-local legend small {font-size:13px;font-weight:400}
+.fv .fv-local p {margin:0;line-height:1.65;font-size:15px;border-left:2px solid #ac8957}
+.fv .fv-local button {line-height:1.5;overflow-wrap:anywhere}
+.fv .fv-local-doors {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(144px,100%),1fr));gap:6px}
+.fv .fv-side .fv-local button[data-op]:first-of-type {background:#853e2a;border-color:#eac083}
+.fv .fv-side .fv-local button:not(:disabled):hover {background:#365044;border-color:#f8d18a}
+.fv .fv-side .fv-local button:focus-visible {outline:2px solid #f8d18a;outline-offset:1px}
+.fv .fv-side .fv-local-links {display:grid;gap:5px;color:#dfc088;margin-top:5px}
+.fv .fv-side .fv-local-links button {background:#112325;border-color:#516b60}
+.fv .fv-side .fv-local-links button:disabled {opacity:.67}
+.fv[data-light="night"] .fv-view>.ts-bg-img[src*="/rooms/"] {filter:brightness(.78) saturate(.87) hue-rotate(-6deg)}
+
+/* 横向滚动的门牌栏不可被下方行动列表挤到零高。 */
+.fv .fv-nav {flex-shrink:0}
+
+.fv .fv-view:has(.fv-still)>.ts-bg-img {object-position:65% center;filter:brightness(.78) saturate(.85)}
+.fv .fv-still {position:absolute;right:0;top:38%;transform:translateY(-44%);width:min(43%,57vh);padding:0;border:0;color:#f8dea4;background:none;filter:drop-shadow(-9px 9px 14px #120f0ddb)}
+.fv .fv-still svg {display:block;width:100%;pointer-events:none}
+.fv .fv-still span {position:absolute;bottom:0;right:4%;padding:4px 13px;background:#162728;border:1px solid #ba9458;font-weight:600}
+.fv .fv-view:has(.fv-still) :is(.fv-lead,.fv-bottom) {position:relative}
+.fv .fv-view:has(.fv-still) .fv-lead {pointer-events:none;max-width:64%}
+.fv .fv-view:has(.fv-still) .fv-lead button {pointer-events:auto}
+@media(max-width:820px){
+  .fv .fv-still {width:min(44%,248px);top:37%}
+  .fv .fv-still span {font-size:13px;padding:1px 8px}
+  .fv .fv-view:has(.fv-still) .fv-lead {max-width:62%;padding-right:0}
+}

@@ -64,6 +64,7 @@ export interface HubItem {
 }
 
 interface SheetLite {
+  attire?: import("@/core/game/attire").AttireState;
   name?: string;
   gender?: string;
   role?: string;
@@ -839,6 +840,8 @@ export function InteractionHub({
                     >
                       {useMannequin3d && (
                         <BodyMannequin3D
+                          key={activeName}
+                          attire={sheets[activeName]?.attire}
                           gender={gender}
                           side={side}
                           pins={pins}
@@ -1124,6 +1127,7 @@ export function InteractionHub({
         )}
         {attireOpen && activeName && (
           <AttirePanel
+            key={activeName}
             sessionId={sessionId}
             sagaId={sagaId}
             targetName={activeName}

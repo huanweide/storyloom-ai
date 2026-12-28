@@ -221,7 +221,7 @@ export function DissectUpload({ onStart, loading }: DissectUploadProps) {
         <span className="text-sm text-[var(--nv-text-tertiary)]">
           提取章节摘要
           <span className="text-[var(--nv-text-muted)] ml-1">
-            （为每一章独立提取一条大纲摘要，默认关闭）
+            （先逐章提炼，再结合原文分析。每章多一次模型请求，长书耗时较长）
           </span>
         </span>
       </label>

@@ -49,7 +49,7 @@ interface RightPanelProps {
 }
 
 const TOP_TABS: Array<{ key: TopTab; icon: IconName; label: string }> = [
-  { key: "ai", icon: "bot", label: "AI助手" },
+  { key: "ai", icon: "bot", label: "织梦人" },
   { key: "entities", icon: "search", label: "实体" },
   { key: "coach", icon: "sparkles", label: "教练" },
   { key: "toolbox", icon: "wrench", label: "工具箱" },
@@ -138,7 +138,7 @@ export function RightPanel(props: RightPanelProps) {
 
   // ── 展开状态 ──
   return (
-    <aside className="flex w-80 max-h-full shrink-0 flex-col overflow-hidden border-l border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] backdrop-blur-sm">
+    <aside className="desk-companion flex w-80 max-h-full shrink-0 flex-col overflow-hidden border-l border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] backdrop-blur-sm">
       {/* 顶部三tab */}
       <div className="flex shrink-0 items-start border-b border-[var(--nv-border-2)]">
         <div className="flex flex-1 flex-wrap">
@@ -146,6 +146,7 @@ export function RightPanel(props: RightPanelProps) {
           <button
             key={t.key}
             onClick={() => setTopTab(t.key)}
+            aria-pressed={topTab === t.key}
             className={`flex flex-1 min-w-[5.5rem] items-center justify-center gap-1.5 px-1 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
               topTab === t.key
                 ? "border-b-2 border-[var(--nv-primary)] bg-[var(--nv-primary-soft)] text-[var(--nv-primary)] shadow-[0_0_12px_color-mix(in_oklch,var(--nv-primary)_28%,transparent)]"
@@ -161,7 +162,7 @@ export function RightPanel(props: RightPanelProps) {
 
       {/* Tab 内容 */}
       <div className="flex-1 overflow-hidden flex flex-col">
-        {/* ── AI助手 tab ── */}
+        {/* ── 织梦人 tab ── */}
         {topTab === "ai" && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <AIChatBar
@@ -315,7 +316,7 @@ export function RightPanel(props: RightPanelProps) {
         {/* ── 统计 tab（去重：统计条 + 监测三块 section + 上下文监控） ── */}
         {topTab === "stats" && (
           <div className="flex-1 overflow-y-auto">
-            {/* 统计条（原底部 StatRow 移入此处，避免与 AI助手 tab 重复） */}
+            {/* 统计条（原底部 StatRow 移入此处，避免与 织梦人 tab 重复） */}
             <div className="px-4 py-2 space-y-1">
               <StatRow label="总字数" value={String(project.storyNodes.reduce((sum, n) => sum + (n.wordCount || 0), 0))} />
               <StatRow label="角色" value={String(project.characters.length)} />
@@ -395,7 +396,7 @@ export function RightPanel(props: RightPanelProps) {
             </div>
             <div>
               <p className="font-medium text-[var(--nv-text-primary)]">右栏 · 辅助区</p>
-              <p>「AI助手」随时问答；「实体」看本章人物/伏笔/一致性检查；「工具箱」是便捷入口合集（下面每个工具与对应页面功能完全相同）；「统计」看全书数据；「发布」做投稿前检查。</p>
+              <p>「织梦人」随时问答；「实体」看本章人物/伏笔/一致性检查；「工具箱」是便捷入口合集（下面每个工具与对应页面功能完全相同）；「统计」看全书数据；「发布」做投稿前检查。</p>
             </div>
             <div>
               <p className="font-medium text-[var(--nv-text-primary)]">结构化表格 · AI 的记忆库</p>

@@ -10,12 +10,13 @@
  * 是否真的怀上仍由家庭账（resolveConceptions）按日子与概率结算，不在本轮宣布。
  */
 
-export const INTIMACY_ACTS = ["kiss", "foreplay", "oral", "vaginal", "anal", "group", "dual", "other"] as const;
+export const INTIMACY_ACTS = ["kiss", "foreplay", "oral", "foot", "vaginal", "anal", "group", "dual", "other"] as const;
 export type IntimacyAct = (typeof INTIMACY_ACTS)[number];
 
 export const INTIMACY_ACT_LABEL: Record<IntimacyAct, string> = {
   kiss: "亲吻",
   foreplay: "爱抚前戏",
+  foot: "足交",
   oral: "口交",
   vaginal: "插入做爱",
   anal: "肛交",
@@ -27,6 +28,7 @@ export const INTIMACY_ACT_LABEL: Record<IntimacyAct, string> = {
 const ACT_ALIASES: Record<string, IntimacyAct> = {
   kiss: "kiss", kissing: "kiss", 亲吻: "kiss", 接吻: "kiss", 亲: "kiss", 吻: "kiss",
   foreplay: "foreplay", 前戏: "foreplay", 爱抚: "foreplay", 抚摸: "foreplay", 摸: "foreplay",
+  foot:"foot",足交:"foot",足技:"foot",
   oral: "oral", 口交: "oral", 口: "oral", 舔: "oral",
   vaginal: "vaginal", sex: "vaginal", intercourse: "vaginal", 插入: "vaginal", 性交: "vaginal",
   做爱: "vaginal", 性爱: "vaginal", 小穴: "vaginal", 插入做爱: "vaginal",
@@ -321,6 +323,7 @@ export function inferIntimacyDraftFromText(input: {
   if (KISS_RE.test(text)) acts.push("kiss");
   if (FOREPLAY_RE.test(text) || /衣裳|宽衣|解.{0,3}衣带/.test(text)) acts.push("foreplay");
   if (GROUP_RE.test(text)) acts.push("group");
+  if (/足交/.test(text)) acts.push("foot");
   if (ORAL_RE.test(text)) acts.push("oral");
   if (VAGINAL_RE.test(text)) acts.push("vaginal");
   if (ANAL_RE.test(text)) acts.push("anal");

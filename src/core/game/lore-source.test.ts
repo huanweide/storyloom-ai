@@ -75,13 +75,14 @@ describe("地名词表兜底", () => {
     expect(geo.length).toBeLessThanOrEqual(5 + SAGA_GEO_FLOOR);
   });
 
-  it("待审 / 停用的地理不补——没确认的不该偷偷进提示词", () => {
+  it("历史 pending 地理卡未停用也会补；停用的地理不补", () => {
     const ledger = [
-      card({ title: "待审地名", category: "geography", depth: 3, reviewStatus: "pending", keys: ["不会命中"] }),
+      card({ title: "历史地名", category: "geography", depth: 3, reviewStatus: "pending", keys: ["不会命中"] }),
       card({ title: "停用地名", category: "geography", depth: 3, enabled: false, keys: ["不会命中"] }),
     ];
     const r = pickSagaLore(ledger, [], "一句都不命中的话", { max: 5 });
-    expect(r.cards).toEqual([]);
+    expect(r.cards.map((c) => c.title)).toEqual(["历史地名"]);
+    // 历史 pending 地理卡直接进入主选兜底池生效，无需二次补漏
     expect(r.geoFilled).toBe(0);
   });
 });

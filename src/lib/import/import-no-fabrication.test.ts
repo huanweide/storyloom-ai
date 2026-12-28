@@ -68,7 +68,9 @@ describe("落库：不把「未知」写成事实", () => {
 describe("游戏本导入：不必重粘，且用规则提炼", () => {
   const route = read("src/app/api/game/saga/[sagaId]/chapters/import/route.ts");
   it("导入章节时顺带规则提炼（零 LLM）", () => {
-    expect(route).toContain("extractAssets(novel.chapters");
+    expect(route).toContain("await sharedAssets(wanted,");
+    expect(route).not.toMatch(/(?:extractAssets|sharedAssets)\(novel\.chapters/);
+    expect(read("src/app/api/import/novel/route.ts")).toContain("extractAndSeedAssets(pickChapters(novel,chapterIndices).chapters");
     expect(route).toContain("cardsFromMaterials");
     expect(route).toContain("mergeMaterials");
   });

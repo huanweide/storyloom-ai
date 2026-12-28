@@ -1,5 +1,5 @@
 /**
- * 游戏本 · 墨灵操作执行（2026-12-05）
+ * 游戏本 · 织梦人操作执行（2026-12-05）
  *
  * 一条提案一次执行。前端必须逐条点「采纳」才会走到这里；
  * 服务端再校验一次字段与权限，拒绝非法改动。
@@ -38,12 +38,16 @@ export async function POST(req: Request, { params }: Params) {
         ? { ...(saga.characterSheets as Record<string, any>) }
         : {};
 
+    const hasCharacter = (name: string) => Object.hasOwn(sheets, name) ||
+      (Array.isArray(snapshot.characters) && snapshot.characters.some((c: { name?: string }) => c?.name === name));
     // ── 角色：改名 / 删除 / 修改 / 新增 ───────────────────────
     if (type === "rename_character") {
       const name = str(op.name, 30);
       const newName = str(op.newName, 30);
       if (!name || !newName) return bad("改名需要旧名和新名");
       if (!looksLikePersonName(newName)) return bad("新名字不像人物名，换一个吧");
+      if (!hasCharacter(name)) return bad("未找到原角色，请重新核对人物卡");
+      if (hasCharacter(newName)) return bad("新名字已被占用，不能覆盖另一张角色卡");
       const prev = sheets[name] || { name };
       delete sheets[name];
       sheets[newName] = { ...prev, name: newName, updatedAt: new Date().toISOString() };
@@ -66,6 +70,7 @@ export async function POST(req: Request, { params }: Params) {
     if (type === "delete_character") {
       const name = str(op.name, 30);
       if (!name) return bad("缺少角色名");
+      if (!hasCharacter(name)) return bad("未找到角色，请重新核对人物卡");
       if (saga.playAsName === name) return bad("这是当前扮演的角色，先换人再删");
       delete sheets[name];
       if (Array.isArray(snapshot.characters)) {
@@ -81,6 +86,7 @@ export async function POST(req: Request, { params }: Params) {
     if (type === "update_character") {
       const name = str(op.name, 30);
       if (!name) return bad("缺少角色名");
+      if (!hasCharacter(name)) return bad("未找到角色，请重新核对人物卡");
       const patch = op.patch && typeof op.patch === "object" ? op.patch : {};
       const allowed = ["role", "title", "background", "personality", "appearance", "speech", "faction", "realm", "notes"];
       const next: any = { ...(sheets[name] || { name }), name, updatedAt: new Date().toISOString() };
@@ -93,7 +99,7 @@ export async function POST(req: Request, { params }: Params) {
     if (type === "add_character") {
       const name = str(op.name, 30);
       if (!name || !looksLikePersonName(name)) return bad("这个名字不像人物名");
-      if (sheets[name]) return bad("这个角色已经存在");
+      if (hasCharacter(name)) return bad("这个角色已经存在");
       sheets[name] = {
         name,
         role: str(op.role, 60) || undefined,
@@ -166,7 +172,7 @@ export async function POST(req: Request, { params }: Params) {
           if (state) {
             const items = Array.isArray(state.items) ? (state.items as any[]) : [];
             if (!items.some((i) => i?.name === title)) {
-              items.push({ name: title, qty: 1, source: "墨灵" });
+              items.push({ name: title, qty: 1, source: "织梦人" });
               await prisma.gameState.update({ where: { id: state.id }, data: { items } });
             }
           }

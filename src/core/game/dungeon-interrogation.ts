@@ -12,6 +12,7 @@
  *
  * 没有任何情报模板池、没有情报种类枚举、没有哈希随机真假。
  */
+import { readTrip, type IntelTrip } from "./dungeon-trail";
 import type { TrainingState } from "./training-buttons";
 import { cleanPlaceName } from "./place-ledger";
 
@@ -60,6 +61,8 @@ export interface IntelClue {
   claim: string;
   /** 牵涉的人 / 地 / 物（自由文本） */
   about: string;
+  destination?: string;
+  trip?: IntelTrip;
   /** 从谁嘴里问出来的 */
   from: string;
   method: InterrogationMethod;
@@ -127,6 +130,8 @@ export function normalizeInterrogationState(raw: unknown): InterrogationState {
         topic: cleanText(c.topic, 16) || "口供",
         claim,
         about: cleanText(c.about, 40),
+        ...(cleanPlaceName(c.destination) ? {destination:cleanPlaceName(c.destination)} : {}),
+        ...(c.trip ? {trip:readTrip(c.trip)} : {}),
         from: cleanText(c.from, 40),
         method: method as InterrogationMethod,
         round: Math.max(0, Math.trunc(Number(c.round) || 0)),
@@ -204,7 +209,7 @@ export function buildInterrogationPrompt(input: InterrogationPromptInput): { sys
   const def = INTERROGATION_METHODS.find((m) => m.id === method);
   const male = String(input.targetGender ?? "").toLowerCase() === "male";
   const who = male ? "他" : "她";
-  const question = cleanText(input.question, 120) || "（你没有明说问什么，只是盯着对方，等其自己交代知道的要紧事。）";
+  const question = cleanText(input.question, 240) || "（你没有明说问什么，只是盯着对方，等其自己交代知道的要紧事。）";
   const methodLine = def ? `${def.label}——${def.hint}` : METHOD_LABEL.press;
 
   const system = [
@@ -213,7 +218,8 @@ export function buildInterrogationPrompt(input: InterrogationPromptInput): { sys
     `你只知道你亲历、亲耳听过或合理推断得出的事；不知道的就说不知道，或者硬编一个（硬编时在 reality 里写明「这是我编的」）。`,
     `不要替${actor}说话，不要写系统提示/数值/选项/旁白总结。回应 1~3 句，带极少量动作神态，口吻贴合这个人的身份。`,
     `输出必须是一个严格 JSON 对象（不要 markdown 围栏、不要解释），字段如下：`,
-    `{"reply":"${who}此刻的回应（第一人称台词＋极少量动作）","speaks":true或false,"topic":"若吐露了情报，给它一个你自己给的短标签（≤12字）","claim":"若吐露了情报：用一句话说明你说了什么具体内容（可以是人名、去处、机关、约定、把柄、暗号、计划、弱点、财物下落等任何东西，不限于物品或宝藏）","about":"这条情报牵涉的人/地/物（没有可留空）","reality":"你心里清楚的实情：这条 claim 里哪些是真的、哪些是假的、你是不是在设伏；若 speaks=false 写「未开口」"}`,
+    `{"reply":"${who}此刻的回应（第一人称台词＋极少量动作）","speaks":true或false,"topic":"若吐露了情报，给它一个你自己给的短标签（≤12字）","claim":"若吐露了情报：用一句话说明你说了什么具体内容（可以是人名、去处、机关、约定、把柄、暗号、计划、弱点、财物下落等任何东西，不限于物品或宝藏）","about":"这条情报牵涉的人/地/物（没有可留空）","destination":"可实地寻找的地名，必须原样出现在公开的 claim 里。只知道范围就填范围地名。不知道就留空，不揭露隐情。","reality":"你心里清楚的实情：这条 claim 里哪些是真的、哪些是假的、你是不是在设伏；若 speaks=false 写「未开口」"}`,
+    `另给 knows 和 lied 两个布尔值。knows 是你是否真知道答案，lied 是你是否在撒谎。不知情且没编造时，即便有台词也要 speaks=false，不生成线索。只有公开说出的具体说法才算口供。压力不会凭空产生知识。`,
     `speaks=false 时 topic/claim/about 可以留空字符串，reality 写「未开口」。`,
   ].join("\n");
 
@@ -247,6 +253,7 @@ export interface InterrogationUtterance {
   topic?: string;
   claim?: string;
   about?: string;
+  destination?: string;
   reality?: string;
 }
 
@@ -266,6 +273,7 @@ export function parseInterrogationReply(raw: string): InterrogationUtterance | n
     reply,
     ...(claim ? { topic, claim } : {}),
     ...(about ? { about } : {}),
+    ...(cleanPlaceName(j.destination) ? {destination:cleanPlaceName(j.destination)} : {}),
     reality,
   };
 }
@@ -293,6 +301,8 @@ export function applyInterrogation(input: {
   round: number;
   method: InterrogationMethod;
   utterance: InterrogationUtterance;
+  /** 动作已在同一轮结算，只记录回答。 */
+  recordedAction?: boolean;
   at?: string;
 }): InterrogationApplyResult {
   const { state, target, method, utterance } = input;
@@ -304,7 +314,7 @@ export function applyInterrogation(input: {
   });
   if (!def) return fail("不认识的审讯手段。");
   if (state.fainted) return fail("对方已经昏过去了——先让 TA 醒来（洗浴/休整）再问。");
-  if (method === "torture" && state.health <= 30) return fail("再拷打下去人要没命了——先让 TA 缓过来（洗浴/休整/安抚）再问。");
+  if (!input.recordedAction && method === "torture" && state.health <= 30) return fail("再拷打下去人要没命了——先让 TA 缓过来（洗浴/休整/安抚）再问。");
 
   const next: TrainingState = { ...state };
   const deltas: string[] = [];
@@ -315,20 +325,21 @@ export function applyInterrogation(input: {
     if (diff !== 0) deltas.push(`${label} ${diff > 0 ? "+" : ""}${diff}`);
   };
 
-  if (method === "press") {
-    bump("fear", 3, "畏惧"); bump("pride", -1, "自尊"); bump("mood", -2, "心境");
-  } else if (method === "torture") {
-    bump("health", -6, "生命"); bump("stamina", -8, "体力"); bump("fear", 5, "畏惧");
-    bump("despair", 2, "绝望"); bump("pride", -2, "自尊");
-    const painBefore = next.pain ?? 0;
-    next.pain = clamp100(painBefore + 8);
-    if (next.pain > painBefore) deltas.push(`痛感 +${next.pain - painBefore}`);
-  } else if (method === "trick") {
-    bump("mood", -2, "心境"); bump("pride", 1, "自尊");
-  } else {
-    bump("spoiling", 2, "娇惯"); bump("dependency", 1, "依赖"); bump("mood", 1, "心境");
+  if (!input.recordedAction) {
+    if (method === "press") {
+      bump("fear", 3, "畏惧"); bump("pride", -1, "自尊"); bump("mood", -2, "心境");
+    } else if (method === "torture") {
+      bump("health", -6, "生命"); bump("stamina", -8, "体力"); bump("fear", 5, "畏惧");
+      bump("despair", 2, "绝望"); bump("pride", -2, "自尊");
+      const painBefore = next.pain ?? 0;
+      next.pain = clamp100(painBefore + 8);
+      if (next.pain > painBefore) deltas.push(`痛感 +${next.pain - painBefore}`);
+    } else if (method === "trick") {
+      bump("mood", -2, "心境"); bump("pride", 1, "自尊");
+    } else {
+      bump("spoiling", 2, "娇惯"); bump("dependency", 1, "依赖"); bump("mood", 1, "心境");
+    }
   }
-
   const prev = state.interrogation?.clues ?? [];
   const asked = (state.interrogation?.asked ?? 0) + 1;
   let clue: IntelClue | undefined;
@@ -345,6 +356,7 @@ export function applyInterrogation(input: {
       clue = {
         id, topic, claim,
         about: cleanText(utterance.about, 40),
+        ...(utterance.destination ? {destination:cleanPlaceName(utterance.destination)} : {}),
         from: target, method, round, at,
         verdict: "unverified",
         reality: cleanText(utterance.reality, 200),
@@ -400,8 +412,8 @@ export function buildPursuePrompt(input: PursuePromptInput): { system: string; u
     `- false：落空。线索是错的、已被转移、查无此事，或只是一句空话。`,
     `- trap：中伏。口供是饵，${actor}按它行事会遭埋伏。`,
     `收益（gains）只在 confirmed 时填写：items 是最多 2 件由此得到的实物（用故事里的具体名称，没有就留空数组）；money 是进账的钱数（0~800 整数，没有就 0）；places 是由此新得知的地点名（最多 2 个，没有就留空数组）。若口供指向的是某人的下落、约定、把柄、计划等「非实物」情报，items/money/places 留空即可——它本身就是已证实的情报。`,
-    `【必须真实前往】这次查证要由${actor}亲自离开当前所在（${world.place || "地牢"}），真实动身走到口供指向或线索所在的地方去，不能原地（当前所在）完成。place 字段给这次实际前往的目的地（一个具体地名：优先从已知地点里选最合适的；需要新地方就起一个合理的具体地名，例如「城西药铺」「黑市地窖」）；即便口供指向的就是当前所在，也必须给出一个要离开去往的地点。`,
-    `narration 用第二人称「你」（指${actor}），120~260 字，按「动身离开 → 路上/抵达 → 现场查证 → 结果」写清过程与结果，不写系统字眼、不写回执格式。`,
+    `你已在「${world.place}」，place 必须原样返回当前位置。只写现场寻找经过与结果，不再次移动，不替未在场的人行动。独行与同伴的观察、掩护应有实际区别，不凭空增加报酬。`,
+    `narration 用第二人称「你」（指${actor}），120~260 字，写清在哪寻找、发现或错过了什么。不给出隐藏的裁定依据。`,
     `输出严格 JSON：{"place":"目的地名","verdict":"confirmed|false|trap","narration":"...","gains":{"items":["..."],"money":0,"places":["..."]}}`,
   ].join("\n");
 
@@ -411,7 +423,7 @@ export function buildPursuePrompt(input: PursuePromptInput): { system: string; u
     `【${clue.from}自己知道的内情】${clue.reality || "（未说明）"}`,
     `【${clue.from}的档案】${[profile.identity, profile.brief, ...(profile.recent || []).slice(0, 4)].filter(Boolean).join("；") || "（无更多）"}`,
     `【世界此刻】所在：${world.place || "不详"}；已知地点：${world.knownPlaces.slice(0, 16).join("、") || "（未知）"}；随身物品：${world.items.slice(0, 16).join("、") || "（无）"}；地牢持有物：${world.townProps.slice(0, 12).join("、") || "（无）"}${world.wallet ? `；钱囊：${world.wallet}` : ""}。`,
-    `${actor}决定按这条口供去查证，动身离开「${world.place || "地牢"}」前往目的地。`,
+    `${actor}已抵达「${world.place}」，${clue.trip?.party.length ? "同行者："+clue.trip.party.join("、") : "独自寻找"}。现在查证口供。`,
     `请给出裁定与叙事，只输出 JSON。`,
   ].join("\n");
 

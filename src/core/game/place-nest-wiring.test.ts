@@ -86,7 +86,7 @@ describe("面板：前往与进入分开", () => {
 
   it("在别处 → 前往（带提示词）；在自己脚下 → 不发前往（白烧模型的老坑不再踩）", () => {
     expect(full).toContain("onGoto(sel.name, hint.trim() || undefined)");
-    expect(full).toContain('isHere(selId!) ? "就在脚下" : "前往"');
+    expect(full).toContain('isHere(selId!) ? "就在脚下" : continuing ? "继续赶路" : returning ? "原路折返" : journey ? "改道前往" : "前往"');
     // 脚下这格：按钮直接禁用，点了没反应就是没反应（不是多发一轮）；前往途中也锁死防连点
     expect(full).toContain("disabled={busy || gotoBusy || isHere(selId!)}");
     // 窄栏不 own 全屏地图了（2026-12-02 翻面）：展开＝跳独立页，前往的机器在游戏页
@@ -109,11 +109,12 @@ describe("面板：前往与进入分开", () => {
     expect(full).toContain("onClose();");
   });
 
-  it("面包屑可点回上层；所在高亮跟着权威位置走（props 空时兜底 map API 的 current）", () => {
+  it("面包屑可点回上层；所在高亮跟着权威位置走（优先地图位置，行旅途中不高亮出发地）", () => {
     expect(full).toContain("onClick={() => enter(b.name)}");
     // 真机踩过：page 侧 places 没轮到更新时 props 是空的，「身在」「所在」徽标全空
-    expect(full).toContain('const current = currentPlace || data?.current || "";');
-    expect(full).toContain("const isHere = (name: string) => !!current && name === current;");
+    expect(full).toContain('const current = data?.current || currentPlace || "";');
+    expect(full).toContain("const onRoad = !!data?.journey && !data.journey.waypoint;");
+    expect(full).toContain("const isHere = (name: string) => !!current && name === current && !onRoad;");
   });
 });
 

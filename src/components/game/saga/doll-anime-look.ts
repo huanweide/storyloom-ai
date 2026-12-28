@@ -118,7 +118,7 @@ export function applyAnimeLook(
         : orig.color
           ? orig.color.clone()
           : new THREE.Color(0xffffff),
-      vertexColors: isAnus ? Boolean(meshRef?.geometry?.getAttribute?.("color")) : false,
+      vertexColors: isJadeFeet ? !!meshRef?.geometry?.getAttribute("color") : isAnus ? Boolean(meshRef?.geometry?.getAttribute?.("color")) : false,
       // GLB 里 FootFill_SKIN 误带 alphaMode:MASK（GLTFLoader → alphaTest=0.5），
       // 不归零会把不透明脚背按 alpha 裁出破洞；玉足与脚背填充统一单面渲染，
       // 避免 doubleSided 把 0.0018m 体素微起伏在 Toon 色阶下放大成竖条纹色块。

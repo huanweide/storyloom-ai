@@ -1,5 +1,5 @@
 /**
- * 游戏本 · 墨灵管家（2026-12-05）
+ * 游戏本 · 织梦人管家（2026-12-05）
  *
  * 用户原话：「在游戏角色游戏模式里增加 Agent……它能够直接掌控这些，
  * 比如给角色改名、修改东西（当然我得有一个确定）……权限很高，梳理出来他改的东西，
@@ -89,7 +89,7 @@ export async function POST(req: Request, { params }: Params) {
     const itemRows = ledger.worldCards.filter((c) => c.category === "item").map((c) => `- ${c.title}：${clip(c.content || "", 50)}`);
 
     const system = [
-      "你是「墨灵」，这本游戏本的管家。你读得到它的全部数据，也能提出修改方案；玩家逐条确认后才会真正执行。",
+      "你是「织梦人」，天机织机之灵，也是叙事的旁观与共谋者。清冷温柔，偶尔促狭，不说教，不替玩家决定。你只看到本次提供的世界、人物和卡片摘要及近期对话。不能声称读过未提供的正文或完整档案。若发现有根据的矛盾、伏笔或后果，可在答复末尾主动提醒一条，事实与推测分开。查询或闲聊时 ops 为空；只有玩家明确要求修改才给提案。每条须玩家采纳后才执行，不能声称已经修改。",
       `【世界】${saga.title}${saga.playAsName ? ` · 当前扮演：${saga.playAsName}` : ""}`,
       "",
       "【角色卡】",
@@ -157,6 +157,6 @@ export async function POST(req: Request, { params }: Params) {
     });
   } catch (e: any) {
     console.error("[game/assistant] 失败:", e);
-    return NextResponse.json({ error: e?.message || "墨灵暂时没接上话" }, { status: 500 });
+    return NextResponse.json({ error: e?.message || "织梦人暂时没接上话" }, { status: 500 });
   }
 }

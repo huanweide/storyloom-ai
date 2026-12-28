@@ -30,11 +30,11 @@ describe("v3.79.1 · 粉偶分层脱衣与妆阁衣装系统联动", () => {
     // 里衣还在，上衣层就还穿着；上衣与里衣都脱了才消失
     expect(pinkLayersFromAttire({ worn: { top: worn("衫"), intimate: worn("抹胸") } }).cardigan).toBe(true);
     expect(pinkLayersFromAttire({ worn: { intimate: worn("抹胸") } }).cardigan).toBe(true);
-    expect(pinkLayersFromAttire({ worn: {} }).cardigan).toBe(false);
+    expect(pinkLayersFromAttire({ worn: {}, off: { top: "衫", bottom: "裙" } }).cardigan).toBe(false);
     // 下裳层：下装或内裤任一件还在就遮着
     expect(pinkLayersFromAttire({ worn: { bottom: worn("裙"), underwear: worn("亵裤") } }).skirt).toBe(true);
     expect(pinkLayersFromAttire({ worn: { underwear: worn("亵裤") } }).skirt).toBe(true);
-    expect(pinkLayersFromAttire({ worn: {} }).skirt).toBe(false);
+    expect(pinkLayersFromAttire({ worn: {}, off: { top: "衫", bottom: "裙" } }).skirt).toBe(false);
   });
 
   it("一层层脱光才裸：差一层就不算；腿袜/鞋也算衣服；全脱才 nude=true", () => {
@@ -42,7 +42,7 @@ describe("v3.79.1 · 粉偶分层脱衣与妆阁衣装系统联动", () => {
     expect(almost).toMatchObject({ puffer: false, cardigan: false, skirt: false, shoes: false, hosiery: true, nude: false, onCount: 1 });
     const lastShoe = pinkLayersFromAttire({ worn: { shoes: worn("绣鞋") } });
     expect(lastShoe).toMatchObject({ nude: false, onCount: 1 });
-    const bare = pinkLayersFromAttire({ worn: {} });
+    const bare = pinkLayersFromAttire({ worn: {}, off: { top: "衫", bottom: "裙" } });
     expect(bare).toMatchObject({ puffer: false, cardigan: false, skirt: false, shoes: false, hosiery: false, nude: true, onCount: 0 });
     // 裸体时展位配饰仍可当头饰/首饰（配饰不算遮体衣层）
     expect(bare.accessory).toBe(true);
