@@ -1,0 +1,105 @@
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+  background: #142531;
+}
+.plate,
+.stage > svg,
+.stage::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.plate {
+  background-position: center;
+  background-size: cover;
+}
+.shore .plate {
+  background-image: url("/dungeon-scenes/river.webp");
+  filter: grayscale(0.58) brightness(1.08) contrast(0.92);
+}
+.forge .plate {
+  background-image: url("/dungeon-scenes/house.webp");
+  filter: sepia(0.85) brightness(0.51);
+}
+.shrine .plate {
+  background-image: url("/dungeon-scenes/sky-isle.webp");
+  filter: grayscale(0.7) brightness(0.65);
+}
+.stage::after {
+  content: "";
+  background:
+    linear-gradient(180deg, #080f1b69, transparent 22%, transparent 68%, #090b14b3),
+    radial-gradient(ellipse at 50% 48%, transparent 42%, #080b1952 80%, #070713ac);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dust {
+    animation: snowfall 13s linear infinite;
+  }
+  .dust:nth-child(even) {
+    animation-duration: 8s;
+    animation-delay: -5s;
+  }
+  .forge .dust {
+    animation: sparks 5s ease-out infinite;
+  }
+  .forge .dust:nth-child(even) {
+    animation-duration: 3.8s;
+    animation-delay: -2s;
+  }
+  .glow {
+    animation: glimmer 5s ease-in-out infinite alternate;
+  }
+  .forge .glow {
+    animation-duration: 0.72s;
+  }
+  .ring {
+    transform-origin: 800px 331px;
+    animation: revolve 96s linear infinite;
+  }
+}
+@keyframes snowfall {
+  0% {
+    transform: translate(-48px, -104px);
+    opacity: 0;
+  }
+  30%,
+  70% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(64px, 104px);
+    opacity: 0;
+  }
+}
+@keyframes sparks {
+  0% {
+    transform: translate(0, 54px);
+    opacity: 0;
+  }
+  25%,
+  65% {
+    opacity: 0.96;
+  }
+  100% {
+    transform: translate(42px, -145px);
+    opacity: 0;
+  }
+}
+@keyframes glimmer {
+  from {
+    opacity: 0.66;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes revolve {
+  to {
+    transform: rotate(360deg);
+  }
+}

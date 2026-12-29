@@ -36,6 +36,7 @@ import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
 import { MarketPanel } from "@/components/game/saga/MarketPanel";
+import { LivingScene } from "@/components/game/saga/LivingScene";
 import { TownSandbox } from "@/components/game/saga/TownSandbox";
 import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
 import "./play-surface.css";
@@ -777,6 +778,15 @@ function SagaDetailInner() {
   const [chronicleTab, setChronicleTab] = useState<"family" | "heart">("family");
   /** 坊市：右侧书口独立入口，只此一处；不再藏在互动抽屉或角色卡里。 */
   const [marketOpen, setMarketOpen] = useState(false);
+  const [visiting, setVisiting] = useState(false);
+  const [fromLoft,setFromLoft]=useState(false);
+  const visited = useRef(false);
+  useEffect(() => {
+    if (sessionId && status === "playing" && !sessionEnded && !visited.current && new URLSearchParams(location.search).get("scene") === "1") {
+      visited.current = true;
+      setVisiting(true);
+    }
+  }, [sessionId, status, sessionEnded]);
   /** v3.96：正文⇄坊市的出行确认与推演状态（先确认+可选提示词，支持强行突围，去掉机械次数感）。 */
   const [townTrip, setTownTrip] = useState<{
     stage: "idle" | "confirm" | "departing" | "blocked" | "inside" | "returning";
@@ -5331,6 +5341,9 @@ useEffect(() => {
               aria-label="打开坊市面板"
               aria-expanded={marketOpen}
             ><Icon name="landmark" size={17} /><small>坊市</small></button>
+            <button className="zm-edge-btn" type="button" title="游历" aria-label="打开游历场景" disabled={!sessionId || status !== "playing" || sessionEnded} onClick={() => setVisiting(true)}>
+              <Icon name="landmark" size={17} /><small>游历</small>
+            </button>
             <button
               type="button"
               className={`zm-edge-btn zm-edge-btn-chronicle${familyOpen ? " on" : ""}`}
@@ -6025,7 +6038,7 @@ useEffect(() => {
         fallbackSheet={sheetFallback}
         isPlayerView
         items={items}
-    onClose={() => { setSheetOpen(false); setSheetFallback(null); setSheetFocusTab(null); notifyLedgerChanged("card"); }}
+    onClose={() => { setSheetOpen(false); setSheetFallback(null); setSheetFocusTab(null); if (!sheetFallback?.encounterView) notifyLedgerChanged("card"); }}
     focusTab={sheetFocusTab}
     focusNonce={sheetFocusNonce}
         onPlayAsChanged={() => { void load(); notifyLedgerChanged("card"); }}
@@ -6253,8 +6266,13 @@ useEffect(() => {
           </div>
         </div>
       )}
+      {visiting && sessionId && (
+        <LivingScene fromLoft={fromLoft} key={sessionId} sessionId={sessionId}
+          onClose={()=>{setFromLoft(false);setVisiting(false);notifyLedgerChanged("world");void load()}} />
+      )}
       {marketOpen && sessionId && (
         <TownSandbox
+          onEncounter={(loft)=>{handleTownPanelClose();setFromLoft(loft);setVisiting(true)}}
           sessionId={sessionId}
           onClose={handleTownPanelClose}
         />

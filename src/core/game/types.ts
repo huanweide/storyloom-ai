@@ -61,6 +61,8 @@ export interface GameEntity {
 // ─── 背包物品 ─────────────────────────────────────────────────
 
 export interface GameItem {
+  /** 游历旅人穿戴的工坊实物，编号与物主同时匹配才有效。 */
+  residentId?: string;
   /** 双坊实物。编号跟随物件，主人用 owner，穿戴位置用角色卡。 */
   craft?: {
     id: string; slot: import("./attire").AttireSlot; maker: string; city: string;

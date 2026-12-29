@@ -1,3 +1,4 @@
+import { playerItems } from "@/core/game/field-inventory";
 /**
  * GET  /api/game/saga/[sagaId]/narrative  → 叙事账本（故事线 / 伏笔 / 世界卡 / 世界线 / 阶段）
  * PATCH /api/game/saga/[sagaId]/narrative → 玩家手动编辑
@@ -126,7 +127,7 @@ export async function GET(_req: Request, { params }: Params) {
     level: Number((v as any)?.level ?? 0) || 0,
   }));
   const threads = collectThreads({
-    items: (lastState?.items as any[]) || [],
+    items: session ? await playerItems(session.id,(lastState?.items as any[]) || []) : [],
     relations: relArr,
     places: (ext as any)?.places,
     events: (ext as any)?.worldEvents,

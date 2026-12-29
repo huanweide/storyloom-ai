@@ -275,11 +275,12 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 }
 
 export function CharacterSheetView({
-  allLive = false,
+  allLive = false, fieldOnly = false,
   sheet, grouped, concealed, playerName, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
 }: {
   sheet: SheetLike | null;
   allLive?: boolean;
+  fieldOnly?: boolean;
   grouped: Record<string, SheetItemLike[]>;
   concealed?: ReadonlySet<string>;
   playerName?: string | null;
@@ -382,7 +383,7 @@ export function CharacterSheetView({
   return (
     <div>
       {/* ── 页签：属性 / 本事 / 行囊 / 人际 / 生涯 ── */}
-      <div className={`zm-cs-tabs ${styles.tabs}`} aria-label="档案栏目">
+      {!fieldOnly && <div className={`zm-cs-tabs ${styles.tabs}`} aria-label="档案栏目">
         {TABS.map((t) => (
           <button
             key={t.k}
@@ -394,7 +395,7 @@ export function CharacterSheetView({
             {t.n ? <em>{t.n}</em> : null}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* ═══ 记忆：策略 + 坊市暗处胶囊 + 章末自述 ═══ */}
       {tab === "exp" && (() => {
@@ -522,6 +523,7 @@ export function CharacterSheetView({
               <Row k="别名" v={cityNotes(sheet.aliases).join("、")} />
               <Row k="性别" v={(town && normalizeGender(sheet.gender)) || sheet.gender || "待确认"} />
               <Row k="年岁" v={ageMark(age)} />
+              {fieldOnly && <Row k="外貌" v={sheet.appearance} />}
               <Row k="势力" v={sheet.faction} />
               <Row k="任职" v={workshopDuty(sheet.craftPost)} />
               {!!sheet.knownAgreements?.length && <Row k="约定" v={
@@ -544,6 +546,7 @@ export function CharacterSheetView({
               } />}
             </Frame>
           </div>
+          {!fieldOnly && <>
           <EquippedList inventory={unifiedItemsAll} onPick={id => {
             setPickItem(id); setBagCat("all"); setTab("bag");
           }}/>
@@ -637,6 +640,7 @@ export function CharacterSheetView({
               )}
             </Frame>
           )}
+          </>}
         </>
       )}
 

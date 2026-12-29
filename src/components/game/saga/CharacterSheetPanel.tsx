@@ -172,10 +172,29 @@ interface Props {
   focusNonce?: number;
 }
 
-export function CharacterSheetPanel({
+/** 现场身份和正式名册分别挂载，避免上一张卡的数据、编辑状态及请求跨来源复用。 */
+export function CharacterSheetPanel(props: Props) {
+  const fb = props.fallbackSheet;
+  if (fb?.encounterView !== true) return <SheetBody key="roster" {...props} />;
+  if (!props.open || !props.initialName || fb.name !== props.initialName) return null;
+  const source = typeof fb.actorId === "string" ? fb.actorId : "unbound";
+  const fieldCard: CharacterSheet = {
+    name: props.initialName,
+    role: typeof fb.role === "string" ? fb.role : "",
+    gender: typeof fb.gender === "string" ? fb.gender : "",
+    age: typeof fb.age === "number" ? fb.age : undefined,
+    appearance: typeof fb.appearance === "string" ? fb.appearance : "",
+    location: typeof fb.location === "string" ? fb.location : "",
+    portrait: typeof fb.portrait === "string" && /^\/portraits\/ancient\/(?:spare-[a-z-]+|jiuniang|baiheng|xiaoman)\.webp$/.test(fb.portrait) ? fb.portrait : "",
+  };
+  return <SheetBody key={"field:" + props.sessionId + ":" + source} {...props} fieldCard={fieldCard}
+    items={[]} fallbackSheet={null} protagonistDead={false} onUseItem={undefined} focusTab={null} />;
+}
+
+function SheetBody({
   sagaId, sessionId, open, initialName, isPlayerView, items, onClose, onUseItem,
-  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce,
-}: Props) {
+  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard,
+}: Props & {fieldCard?: CharacterSheet}) {
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
     if (!open) return;
@@ -196,6 +215,7 @@ export function CharacterSheetPanel({
   const [genderProbingName, setGenderProbingName] = useState<string | null>(null);
   const genderTriedRef = useRef<Set<string>>(new Set());
   // 角色卡立绘模式：头像 / 全身（默认全身零裁切，记住用户偏好）
+  const [failedFieldPortrait, setFailedFieldPortrait] = useState("");
   const [portraitMode, setPortraitMode] = useState<"avatar" | "fullbody">("fullbody");
   const [portraitFit, setPortraitFit] = useState<"contain" | "cover">("contain");
   const [portraitLightbox, setPortraitLightbox] = useState<LightboxPayload | null>(null);
@@ -218,15 +238,15 @@ export function CharacterSheetPanel({
   };
   // 监听账本广播：衣柜换装立绘/穿脱变更后实时刷新角色卡
   useEffect(() => {
-    if (!open) return;
+    if (!open || fieldCard) return;
     return onLedgerChanged((d) => {
       if (!d?.source || ["attire", "interact", "person", "market", "focus", "visible","card","world","action","game"].includes(d.source)) {
         setSheetRev((v) => v + 1);
       }
     });
-  }, [open]);
+  }, [open, fieldCard]);
   useEffect(() => {
-    if (!open || !sagaId || sheetRev === 0) return;
+    if (!open || fieldCard || !sagaId || sheetRev === 0) return;
     let active = true;
     fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? "?sessionId="+encodeURIComponent(sessionId) : ""}`, { cache: "no-store" })
       .then((r) => r.json())
@@ -237,7 +257,7 @@ export function CharacterSheetPanel({
       })
       .catch(() => { /* 读取失败，保留已显示的档案。 */ });
     return () => { active = false; };
-  }, [open, sagaId, sheetRev,sessionId]);
+  }, [open, sagaId, sheetRev,sessionId,fieldCard]);
   /** 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子 */
   const [world, setWorld] = useState<{
     allLive: boolean;
@@ -266,7 +286,7 @@ export function CharacterSheetPanel({
   const [addBrief, setAddBrief] = useState("");
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || fieldCard) return;
     setName(initialName);
     let active = true;
     void (async () => {
@@ -312,7 +332,7 @@ export function CharacterSheetPanel({
       }
     })();
     return () => { active = false; };
-  }, [open, initialName, sagaId, sessionId, fallbackSheet]);
+  }, [open, initialName, sagaId, sessionId, fallbackSheet, fieldCard]);
 
   useEffect(() => {
     if (!open) {
@@ -322,7 +342,7 @@ export function CharacterSheetPanel({
     }
   }, [open]);
 
-  const sheet: CharacterSheet | null = name ? sheets[name] || { name } : null;
+  const sheet: CharacterSheet | null = fieldCard ?? (name ? sheets[name] || { name } : null);
 
   // 阅读角色卡不触发模型。玩家可以直接选性别，或明确点按模型核对。
   const checkGender = () => {
@@ -858,7 +878,7 @@ export function CharacterSheetPanel({
               已殁
             </span>
           )}
-          {sheet && !editing && (
+          {!fieldCard && sheet && !editing && (
             <span
               role="group"
               aria-label="角色卡性别（可改）"
@@ -901,7 +921,7 @@ export function CharacterSheetPanel({
             </span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            {!editing && (
+            {!fieldCard && !editing && (
               <button
                 onClick={startEdit}
                 className="rounded-lg border border-[var(--nv-border-2)] px-2.5 py-1 text-[12px] text-[var(--nv-text-secondary)] hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
@@ -909,7 +929,7 @@ export function CharacterSheetPanel({
                 编辑档案
               </button>
             )}
-            {!editing && name && name !== playAsName && (
+            {!fieldCard && !editing && name && name !== playAsName && (
               <button
                 onClick={() => void removePerson()}
                 title="如果它不是人物（规则/地点/概念被误建），从这里移出；不动世界卡"
@@ -988,7 +1008,13 @@ export function CharacterSheetPanel({
               const avatarUrl = sheet?.avatarVersion && name
                 ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`
                 : "";
-              const { url: activePortraitUrl, outfit: isShowingOutfit, town } = sheetPortrait(sheet, portraitMode, avatarUrl);
+              const { url: activePortraitUrl, outfit: isShowingOutfit, town } = fieldCard ? {url:fieldCard.portrait || "",outfit:false,town:true} : sheetPortrait(sheet, portraitMode, avatarUrl);
+              if (fieldCard && (!activePortraitUrl || failedFieldPortrait === activePortraitUrl))
+                return (
+                  <div aria-label={fieldCard.name + "的姓名占位"} className="aspect-[3/4] w-full overflow-hidden rounded-xl">
+                    <NameGlyph name={fieldCard.name} kind="person" shape="frame" size={66} />
+                  </div>
+                );
               const preview = () => setPortraitLightbox({
                 url: activePortraitUrl,
                 title: `${name}${isShowingOutfit ? " · 全身穿搭立绘" : town ? " · 城镇立绘" : " · 角色头像"}`,
@@ -998,6 +1024,7 @@ export function CharacterSheetPanel({
                 <div className="relative">
                   <button
                     onClick={activePortraitUrl?preview:()=>setRedraw(name||"")}
+                    onErrorCapture={fieldCard ? () => setFailedFieldPortrait(activePortraitUrl) : undefined}
                     disabled={!name}
                     title={activePortraitUrl?"放大查看立绘":"绘制立绘"}
                     className="group relative block w-full overflow-hidden rounded-xl border border-[var(--nv-border-2)] bg-[#f4ece0] shadow-[inset_0_1px_0_rgba(255,255,255,.45),0_14px_30px_-20px_rgba(0,0,0,.45)] disabled:opacity-60"
@@ -1056,6 +1083,7 @@ export function CharacterSheetPanel({
               );
             })()}
 
+            {!fieldCard && <>
             <button type="button" disabled={!name} onClick={()=>setRedraw(name||"")}
               className="mt-2 w-full rounded-lg border border-[#b9916c] bg-[#fff7e8] px-2 py-1.5 text-xs text-[#793827] hover:bg-[#f2e4cb]">
               {sheet?.avatarVersion||sheet?.portrait?"重绘立绘":"绘制立绘"} · 提示词
@@ -1347,6 +1375,7 @@ export function CharacterSheetPanel({
                 </label>
               </div>
             </div>
+            </>}
           </aside>
 
           {/* ── 右栏：档案本体。一块内容一个卡 ── */}
@@ -1369,8 +1398,10 @@ export function CharacterSheetPanel({
               </div>
             )}
 
-            {!loading&&!editing&&!isSelf&&name&&<RainDesk sessionId={sessionId} focus={name}/>}
-            {loading ? (
+            {!fieldCard&&!loading&&!editing&&!isSelf&&name&&<RainDesk sessionId={sessionId} focus={name}/>}
+            {fieldCard ? (
+              <CharacterSheetView sheet={fieldCard} grouped={{}} fieldOnly />
+            ) : loading ? (
               <p className="py-16 text-center text-xs text-[var(--nv-text-muted)]">读取角色卡…</p>
             ) : roster.length === 0 && !name ? (
               <CreateSheet onCreate={(newName, prompt) => void createPerson(newName, prompt || "", { protagonist: true })} />
@@ -1425,7 +1456,7 @@ export function CharacterSheetPanel({
             </p>
           </div>
         )}
-        {!editing && !protagonistDead && name && name !== playAsName && (
+        {!fieldCard && !editing && !protagonistDead && name && name !== playAsName && (
           <div className="shrink-0 border-t border-[var(--nv-border-2)] px-5 py-1.5 text-center text-[11.5px] text-[var(--nv-text-muted)]">
             换人锁定：主角死亡判定成立后才可换视角
           </div>

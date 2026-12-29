@@ -1,3 +1,4 @@
+import { playerItems } from "@/core/game/field-inventory";
 /**
  * 游戏本 · 自定义物品修改器接口（2026-12-19）
  *
@@ -54,12 +55,13 @@ export async function GET(req: NextRequest, { params }: Params) {
   if (!latest) {
     return NextResponse.json({ ok: true, sessionId: sessionId || null, round: 0, items: [], customItems: [] });
   }
+  const visible = await playerItems(latest.sessionId, latest.items);
   return NextResponse.json({
     ok: true,
     sessionId: latest.sessionId,
     round: latest.round,
-    items: latest.items,
-    customItems: listCustomItems(latest.items),
+    items: visible,
+    customItems: listCustomItems(visible),
   });
 }
 
@@ -80,6 +82,8 @@ export async function POST(req: NextRequest, { params }: Params) {
       return NextResponse.json({ ok: false, error: "还没有可修改的回合（先玩一轮）" }, { status: 404 });
     }
 
+    // 校验只用可见范围，写回须从完整底账出发。
+    const allowed = await playerItems(latest.sessionId, latest.items);
     let next: GameItem[] = latest.items;
     if (action === "create") {
       const input = body.item && typeof body.item === "object" ? body.item : {};
@@ -96,6 +100,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       const dup = next.findIndex(
         (i) => i.name === created.name && (i.owner || "主角") === (created.owner || "主角"),
       );
+      if (dup >= 0 && (next[dup] as GameItem & {sceneKey?:string}).sceneKey) return NextResponse.json({ok:false,error:"物件不可合并"},{status:409});
       if (dup >= 0) {
         next = next.map((i, idx) => (idx === dup ? { ...i, quantity: i.quantity + created.quantity } : i));
       } else {
@@ -106,7 +111,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       const owner = typeof body.owner === "string" && body.owner ? body.owner : "主角";
       const patch: CustomItemPatch = (body.patch && typeof body.patch === "object" ? body.patch : {}) as CustomItemPatch;
       if (!name) return NextResponse.json({ ok: false, error: "update 需要 name" }, { status: 400 });
-      if (!next.some((i) => i.name === name && (i.owner || "主角") === owner)) {
+      if (!allowed.some((i) => i.name === name && (i.owner || "主角") === owner)) {
         return NextResponse.json({ ok: false, error: "背包里找不到这件物品" }, { status: 404 });
       }
       next = editCustomItem(next, { name, owner }, patch);
@@ -117,12 +122,13 @@ export async function POST(req: NextRequest, { params }: Params) {
       data: { items: next as any },
     });
 
+    const visible = await playerItems(latest.sessionId,next);
     return NextResponse.json({
       ok: true,
       sessionId: latest.sessionId,
       round: latest.round,
-      items: next,
-      customItems: listCustomItems(next),
+      items: visible,
+      customItems: listCustomItems(visible),
     });
   } catch (e: unknown) {
     return NextResponse.json(

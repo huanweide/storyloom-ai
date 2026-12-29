@@ -8,7 +8,7 @@ import type { Discovery } from "./workshop-research";
 import { patterns, produce, type Produced, type Recipe } from "./workshop-patterns";
 import type { CraftContext, Shop, WorkshopBook } from "./workshop";
 
-type Receipt = { id:string; name:string; buyer:string; price:number; currency:string; day:number };
+type Receipt = { id:string; name:string; buyer:string; buyerId?:string; price:number; currency:string; day:number };
 export type Market = {
   throughDay:number;
   /** 这里仅保存货架上的实物编号。归属、损耗和工艺始终去行囊查。 */
@@ -100,10 +100,10 @@ export function novelShelf(c:CraftContext,shop:Shop):{id:string;name:string;pric
 }
 
 // 调用方完成钱袋核验后才交割，不另造同名物。只有居民会自动穿到空着的部位。
-function handOver(c:CraftContext,shop:Shop,offer:Offer,buyer:string,day:number,currency:string) {
+function handOver(c:CraftContext,shop:Shop,offer:Offer,buyer:string,day:number,currency:string,label=buyer) {
   const {item,price,discovery}=offer,market=shop.market!;
   const {id,slot}=item.craft;
-  const line="第"+day+"日，"+buyer+"在"+shop.city+"向"+shop.keeper+"购得"+item.name+"〔"+id+"〕，付"+price+currency+"。";
+  const line="第"+day+"日，"+label+"在"+shop.city+"向"+shop.keeper+"购得"+item.name+"〔"+id+"〕，付"+price+currency+"。";
   item.owner=buyer;
   item.from=shop.keeper;
   item.fromRound=c.round;
@@ -114,7 +114,7 @@ function handOver(c:CraftContext,shop:Shop,offer:Offer,buyer:string,day:number,c
   }
   if (discovery) discovery.sold++;
   market.onShelf=market.onShelf.filter(n=>n!==id);
-  market.receipts=[...market.receipts,{day,id,name:item.name,buyer,price,currency}].slice(-12);
+  market.receipts=[...market.receipts,{day,id,name:item.name,buyer:label,...(buyer!==label?{buyerId:buyer}:{}),price,currency}].slice(-12);
   return line;
 }
 
@@ -211,4 +211,18 @@ export function tickMarket(c:CraftContext,book:WorkshopBook,shop:Shop,fromDay:nu
     news.push("第"+day+"日，"+maker+(novel?"":"用"+recipe.needs.join("、"))+"制成"+made.name+"〔"+made.craft.id+"〕，在"+shop.city+"上架。"+purpose);
   }
   return news.slice(-12);
+}
+
+// 旅人到柜前才从真实货架挑选。账本用永久身份作键，交易文案只用显示名。
+export function sellToVisitor(c:CraftContext, shop:Shop, buyer:string, label:string, cash:number, owned:Set<string>){
+  const day=shelfDay(c,shop),currency=normalizeEconomy(c.ext.economy).wallet.currency;
+  if (!shop.market || !Number.isSafeInteger(cash) || cash<0 || buyer===shop.keeper ||
+      !workshopLocal(c,shop,shop.keeper,day) || !workshopLocal(c,shop,buyer,day)) return;
+  const sale=offers(c,shop,day).filter(o=>o.price<=cash&&!owned.has(o.item.craft.recipe))
+    .sort((a,b)=>Number(!!b.discovery)-Number(!!a.discovery)||a.price-b.price)[0];
+  const seller=balance(c,shop.keeper,currency);
+  if (!sale || seller===null || !Number.isSafeInteger(seller+sale.price)) return;
+  transferBalance(c,shop.keeper,currency,seller+sale.price);
+  handOver(c,shop,sale,buyer,day,currency,label);
+  return {item:sale.item, cash:cash-sale.price, currency};
 }

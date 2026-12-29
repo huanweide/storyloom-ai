@@ -1,3 +1,4 @@
+import { playerItems } from "@/core/game/field-inventory";
 /**
  * GET /api/game/world/trace?sessionId=…&with=某人
  *
@@ -68,7 +69,7 @@ export async function GET(req: Request) {
     socialLog: (ext.socialLog || []) as SocialLogEntry[],
     deeds: sheet.deeds,
     chapters: sheet.chapters,
-    items,
+    items: await playerItems(sessionId,items),
     /** 「他这一章里见了谁」靠名字：这一局认得的全部人（含他自己，函数里会排除） */
     knownNames: Object.keys(sheets),
   });

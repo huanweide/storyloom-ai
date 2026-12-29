@@ -1,4 +1,5 @@
 "use client";
+import {FieldVisitors} from "./FieldVisitors";
 import {ageMark} from "./role-age";
 
 /**
@@ -177,6 +178,7 @@ export type {
 } from "@/core/game/town-actions";
 
 export function TownSandbox({
+  onEncounter,
   sessionId,
   initialVenue,
   initialTarget,
@@ -185,6 +187,7 @@ export function TownSandbox({
   sessionId: string;
   initialVenue?: TownVenueId;
   initialTarget?: string;
+  onEncounter?: (loft:boolean)=>void;
   onClose: () => void;
 }) {
   const [data, setData] = useState<TownData | null>(null);
@@ -661,6 +664,7 @@ export function TownSandbox({
             </span>
           )}
         </div>
+        {onEncounter && <button type="button" className="ts-close" disabled={blocked || !!v?.night.scene} onClick={()=>onEncounter(!!rain && room==="loft" && rain.people.some(x=>x.name==="白蘅") && !visit?.sleeping.includes("白蘅"))}>游历</button>}
         <button type="button" className="ts-close" onClick={onClose}>
           返回正文 ✕
         </button>
@@ -710,6 +714,7 @@ export function TownSandbox({
               setReading(true);
             }}
             actions={<fieldset disabled={blocked} className="stage-actions">
+              {inWorkshop && !restriction && !visit.entry.outside && !visit.closed && (room==="cloth"||room==="sword") && <FieldVisitors key={shopKey} sessionId={sessionId} counter={room}/>}
               {inWorkshop&&focus&&<button disabled={!!restriction} onClick={()=>setWorkshop(shopKey)}>{room==="sword"?"锻造坊":"制衣坊"}<small>托师傅包办 · 查报价 · 选图样亲制</small></button>}
               {visit.choices.map(c=><button key={c.id+"-"+c.target} data-op={c.id} onClick={()=>void perform(c.id,{target:c.target})}>
                   {c.label}<small>{c.hint}{c.cost?" · 耗 "+c.cost:""}</small>

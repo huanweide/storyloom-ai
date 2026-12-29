@@ -1,3 +1,4 @@
+import { playerItems } from "@/core/game/field-inventory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionSummary } from "@/core/game/game-engine";
@@ -58,7 +59,7 @@ export async function PATCH(req: NextRequest) {
         // 刷新/重进章节时前端靠这两个字段恢复世界层；漏传会把已抵达的位置重置成“所在未详”。
         clock: summary.clock,
         places: summary.places,
-        items: summary.items,
+        items: await playerItems(sessionId, summary.items),
         entities: summary.entities,
         narrative: summary.allNarrative,
         options: summary.lastOptions,
@@ -192,7 +193,7 @@ export async function DELETE(req: NextRequest) {
       plotProgress,
       clock,
       places,
-      items: (last?.items as unknown as any[]) || [],
+      items: await playerItems(sessionId,(last?.items as unknown as any[]) || []),
       entities: (last?.entities as unknown as any[]) || [],
       narrative: remaining.map((r) => r.narrative).filter(Boolean).join("\n\n"),
       options: (last?.options as unknown as any[]) || [],
@@ -273,7 +274,7 @@ export async function GET(req: NextRequest) {
         // 刷新/重进章节时前端靠这两个字段恢复世界层；漏传会把已抵达的位置重置成“所在未详”。
         clock: summary.clock,
         places: summary.places,
-        items: summary.items,
+        items: await playerItems(sessionId, summary.items),
         entities: summary.entities,
         narrative: summary.allNarrative,
         options: summary.lastOptions,

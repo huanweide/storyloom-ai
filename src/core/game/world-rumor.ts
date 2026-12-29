@@ -18,6 +18,8 @@ import { isPlayerAlias } from "./world-social";
 export type RumorCredence = "high" | "mid" | "low";
 
 export interface ItemRumor {
+  /** 游历中已绑定唯一实物。 */
+  sceneLinked?: boolean;
   name: string;
   saidBy: string[];
   details: string[];
@@ -62,6 +64,7 @@ export function normalizeRumors(raw: unknown): ItemRumor[] {
       mentions: Math.max(1, Math.trunc(Number(o.mentions) || 1)),
       firstRound: Math.max(0, Math.trunc(Number(o.firstRound) || 0)),
       lastRound: Math.max(0, Math.trunc(Number(o.lastRound) || 0)),
+      ...(o.sceneLinked === true ? {sceneLinked:true} : {}),
       stage: o.stage === "established" ? "established" : "whisper",
       ...(credence ? { credence } : {}),
     });
@@ -130,7 +133,7 @@ export function promotableRumors(
 
   return (list || [])
     .filter((r) => {
-      if (r.stage !== "whisper" || !r.saidBy.length) return false;
+      if (r.sceneLinked || r.stage !== "whisper" || !r.saidBy.length) return false;
       if (r.credence === "high" && r.mentions >= 2) return true;
       return r.mentions >= 3 || r.saidBy.length >= 2;
     })
@@ -149,6 +152,7 @@ export function establishRumor(input: {
   items: GameItem[];
   worldEvents: WorldEvent[];
 } {
+  if (input.rumor.sceneLinked) return input;
   const owner = input.rumor.saidBy[0] || "江湖传闻";
   const detailText = input.rumor.details.length
     ? `据说${input.rumor.details.join("；")}`

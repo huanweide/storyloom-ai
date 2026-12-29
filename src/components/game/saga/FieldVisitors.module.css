@@ -1,0 +1,56 @@
+.list,
+.guest,
+.talk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.list {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #98714155;
+  padding-bottom: 6px;
+  color: #563423;
+}
+.guest {
+  gap: 0;
+}
+.list .guest button {
+  padding: 2px 6px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+}
+.list .guest button[aria-pressed="true"] {
+  color: #893924;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.guest img {
+  display: block;
+  object-fit: cover;
+  object-position: 50% 20%;
+  border-radius: 50%;
+  border: 1px solid #ae8954;
+}
+.guest small {
+  display: block;
+  font-size: 11px;
+}
+.talk {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.talk input {
+  flex: 1;
+  min-width: 0;
+  background: #fffaf0;
+  border: 1px solid #ae8954;
+  padding: 6px;
+  color: #432510;
+}
+.list span {
+  flex-basis: 100%;
+  font-size: 14px;
+}
