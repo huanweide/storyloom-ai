@@ -3,8 +3,17 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { costs, services } from "@/core/game/rain-service";
 import { RainMusic } from "./RainMusic";
 import { tempos, type tempoOf } from "@/core/game/rain-beat";
+import { resolveActionForButton } from "@/core/game/action-model-registry";
+import { ActionStage3D } from "./ActionStage3D";
 import css from "./RainDesk.module.css";
 const Chamber = lazy(() => import("./RainChamber"));
+
+const PRIVATE_MOVE_GROUPS: ReadonlyArray<{ id: string; title: string; ids: string[] }> = [
+  { id: "tease", title: "抚慰挑逗", ids: ["titjob", "handjob", "footjob", "nipple_play", "ball_massage"] },
+  { id: "oral", title: "口唇缠绵", ids: ["oral", "deepthroat", "cunnilingus", "rimming"] },
+  { id: "main", title: "交合正戏", ids: ["vaginal", "cowgirl", "voluntary_sex", "anal", "intercrural", "prostate_massage", "self_masturbation"] },
+  { id: "edge", title: "寸止留春", ids: ["edge_start", "edge_stroke", "edge_hold", "edge_abort"] },
+];
 type Row = Record<string, any>;
 type Props = {
   v: Row;
@@ -60,6 +69,12 @@ function TeaTable(props: Props) {
   const program = s.work || "席上才艺";
   return (
     <section aria-label="普通席面" data-testid="rain-public">
+      {(s.only || s.art || !s.canClose) && (
+        <div className={css.artOnlyBadge} data-testid="rain-art-only-badge">
+          <b>清倌 · 只卖艺不卖身</b>
+          <span>本席仅开放清谈、茶叙与才艺，不开放私密合欢或高潮/射精数值</span>
+        </div>
+      )}
       <div className={`${css.salonRow} ${css.tabs}`}>
         {["席间", s.host ? "献艺" : "行令", "邀约", "看人物"]
           .filter((x) => x !== "邀约" || (!s.only && s.canClose && !s.refused && !s.declinedInvite))
@@ -212,6 +227,7 @@ function PrivateTable({ v, busy, button }: Props) {
   const [lead, choose] = useState(s.lead === "partner" ? "partner" : "me"),
     [tab, select] = useState("相依"),
     [model, toggle] = useState(false),
+    [stageView, setStageView] = useState(false),
     [tempo, pace] = useState<ReturnType<typeof tempoOf>>(s.beat?.tempo || "even"),
     [note, setNote] = useState("");
   const high = s.beat?.level === 100;
@@ -236,6 +252,9 @@ function PrivateTable({ v, busy, button }: Props) {
         </b>
         <span className={css.seatTools}>
           {button("stop", "停下 · 回到交谈")}
+          <button type="button" aria-pressed={stageView} disabled={busy} onClick={() => setStageView((v) => !v)}>
+            {stageView ? "收起视窗" : "演出视窗"}
+          </button>
           <button disabled={busy} onClick={() => toggle(!model)}>
             {model ? "收起 3D" : "看 3D"}
           </button>
@@ -248,6 +267,40 @@ function PrivateTable({ v, busy, button }: Props) {
         </div>
         <progress aria-label="情动" value={s.beat?.level || 0} max={100} />
       </div>
+      {/* 仅可私邀且已入帘内者才可视化双人高潮值 / 射精值 */}
+      {!s.only && !s.art && (() => {
+        const otherVal = Math.max(0, Math.min(100, Math.round(Number(s.beat?.level) || 0)));
+        const selfVal = Math.max(0, Math.min(100, Math.round(Number(s.beat?.selfLevel ?? otherVal * 0.72) || 0)));
+        const otherLabel = s.gender === "male" ? "射精值" : "高潮值";
+        const selfLabel = s.mine === "male" ? "射精值" : "高潮值";
+        const toneOf = (n: number) => (n >= 90 ? "peak" : n >= 70 ? "hot" : "calm");
+        return (
+          <div className={css.climaxDual} data-testid="rain-climax-meters">
+            <div className={`${css.climaxRow} ${css[`climax_${toneOf(otherVal)}`]}`}>
+              <div className={css.climaxHead}>
+                <b>{s.name} · {otherLabel}</b>
+                <span>
+                  {otherVal} / 100
+                  {s.gender === "male" && s.beat?.edge ? " · 寸止红线 70+" : ""}
+                </span>
+              </div>
+              <div className={css.climaxTrack}>
+                <i style={{ width: `${otherVal}%` }} />
+                {s.gender === "male" && s.beat?.edge && <em className={css.edgeTick} style={{ left: "70%" }} title="寸止线 70" />}
+              </div>
+            </div>
+            <div className={`${css.climaxRow} ${css[`climax_${toneOf(selfVal)}`]}`}>
+              <div className={css.climaxHead}>
+                <b>{a.name} · {selfLabel}</b>
+                <span>{selfVal} / 100 · 余力 {a.stamina}</span>
+              </div>
+              <div className={css.climaxTrack}>
+                <i style={{ width: `${selfVal}%` }} />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {high && (
         <div className={`${css.invite} ${css.critical}`}>
           <p>{s.name}停下来看着你。先说好这一回如何收势。</p>
@@ -267,6 +320,22 @@ function PrivateTable({ v, busy, button }: Props) {
           </div>
         </div>
       )}
+      {stageView && (() => {
+        const slot = resolveActionForButton(s.last || s.gesture || "titjob")?.slot || "titjob";
+        const phase = high || beatState === "ended" ? "climax" : tempo === "fast" ? "fast" : "slow";
+        return (
+          <div className={css.stageWrap}>
+            <ActionStage3D
+              actionSlot={slot}
+              phase={phase}
+              actorNames={`${a.name} · ${s.name}`}
+              compact
+              stageHeight={215}
+              showSkinPicker
+            />
+          </div>
+        );
+      })()}
       {model && (
         <div className={css.stageWrap}>
           <Suspense fallback={<p>载入中…</p>}>
@@ -344,17 +413,60 @@ function PrivateTable({ v, busy, button }: Props) {
             ))}
           </div>
           {s.beat?.edge && <p className={css.hint}>留春令 · 七成以上可留春，收弦退出。</p>}
-          <div className={css.moves}>
-            {moves.map((x) => (
-              <span key={x.id}>
-                {button(
-                  "move",
-                  (s.requested === x.id ? "对方想选 · " : "") + x.label + " −" + x.cost,
-                  { id: x.id, name: s.name, lead, tempo },
-                  a.stamina < x.cost || (x.id === "edge_hold" && (s.beat?.level || 0) < 70),
-                )}
-              </span>
-            ))}
+          <div className={css.moveGroups}>
+            {PRIVATE_MOVE_GROUPS.map((grp) => {
+              const items = grp.ids
+                .map((id) => moves.find((m) => m.id === id))
+                .filter((x): x is { id: string; label: string; cost: number } => Boolean(x));
+              if (!items.length) return null;
+              return (
+                <div key={grp.id} className={css.moveGroup}>
+                  <h4 className={css.moveGroupTitle}>{grp.title}</h4>
+                  <div className={css.moveGrid}>
+                    {items.map((x) => {
+                      const slotDef = resolveActionForButton(x.id);
+                      const isWish = s.requested === x.id;
+                      return (
+                        <span
+                          key={x.id}
+                          className={isWish ? css.wishMove : undefined}
+                          title={slotDef ? `动作：${slotDef.label}（${slotDef.slot}）` : undefined}
+                        >
+                          {button(
+                            "move",
+                            (isWish ? "★ " : "") + x.label + " −" + x.cost,
+                            { id: x.id, name: s.name, lead, tempo },
+                            a.stamina < x.cost || (x.id === "edge_hold" && (s.beat?.level || 0) < 70),
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+            {(() => {
+              const groupedIds = new Set(PRIVATE_MOVE_GROUPS.flatMap((g) => g.ids));
+              const rest = moves.filter((m) => !groupedIds.has(m.id));
+              if (!rest.length) return null;
+              return (
+                <div className={css.moveGroup}>
+                  <h4 className={css.moveGroupTitle}>其他招式</h4>
+                  <div className={css.moveGrid}>
+                    {rest.map((x) => (
+                      <span key={x.id}>
+                        {button(
+                          "move",
+                          (s.requested === x.id ? "★ " : "") + x.label + " −" + x.cost,
+                          { id: x.id, name: s.name, lead, tempo },
+                          a.stamina < x.cost,
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -366,5 +478,6 @@ function PrivateTable({ v, busy, button }: Props) {
   );
 }
 export function RainTableActions(props: Props) {
-  return props.v.seat.agreed ? <PrivateTable {...props} /> : <TeaTable {...props} />;
+  const s = props.v.seat;
+  return s.agreed && !s.only && !s.art ? <PrivateTable {...props} /> : <TeaTable {...props} />;
 }

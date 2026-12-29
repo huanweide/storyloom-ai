@@ -132,6 +132,7 @@ export async function POST(req: Request) {
       lead: String(body.lead || "").slice(0, 16),
       tempo: String(body.tempo || "").slice(0, 12),
       id: String(body.id || "").slice(0, 90),
+      choice: String(body.choice || "").slice(0, 32),
       name: String(body.name || "").slice(0, 50),
       place: String(body.place || "").slice(0, 40),
       text: String(body.text || "")

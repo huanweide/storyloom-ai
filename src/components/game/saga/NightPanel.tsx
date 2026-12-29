@@ -4,6 +4,8 @@ import type { publicVisit } from "@/core/game/night-story-server";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { CityPactButton } from "./CityPactButton";
 import { ageMark } from "./role-age";
+import { SleepRoomStage } from "./SleepRoomStage";
+import type { SleepSceneView } from "@/core/game/sleep-scene";
 import "./NightPanel.css";
 
 type Visit = ReturnType<typeof publicVisit>;
@@ -281,6 +283,21 @@ export function NightActions(props: Props) {
   const canKnock = gate && e.privateDoor && !e.paid && (!manor || e.occupants.length > 0);
   const canExit = !e.outside && (e.infiltrated || (e.privateDoor && !e.mine && !e.paid));
   const scoped = manor || homes || e.outside || e.privateDoor || e.infiltrated;
+  const crime = (x as any).crime as {
+    masked?: boolean;
+    hasMask?: boolean;
+    hasSedative?: boolean;
+    rumorAlert?: number;
+    hotRumors?: Array<{ id: string; headline: string; reach: string; heat: number; credibility: number; linkedToPlayer: boolean }>;
+    chatter?: string[];
+    target?: { name: string; role: string; gender: string; adult: boolean; married: boolean; temper: string; sleeping: boolean; sedated: boolean } | null;
+  } | undefined;
+  const sleepScene = (x as any).sleepScene as SleepSceneView | undefined;
+  const [markOpen, setMarkOpen] = useState(false);
+  const [markAlias, setMarkAlias] = useState("采花大盗");
+  const [markMsg, setMarkMsg] = useState("");
+  const target = crime?.target || null;
+  const canNightCrime = Boolean((e.infiltrated || (e.privateDoor && !e.outside && !e.paid && !e.mine)) && target);
 
   return <section className={"nv-porch" + (scoped ? " nv-home" : "")}
     aria-label={scoped ? "到访" + label : "现场见闻"} aria-busy={busy}>
@@ -288,9 +305,19 @@ export function NightActions(props: Props) {
       <i aria-hidden="true">{sign?.[0] || (manor ? "裴" : street ? "巷" : e.type === "inn" ? "宿" : "夜")}</i>
       <div><h3>{label}</h3>
         <small>{e.access}{!e.outside && e.privateDoor && here.length > 0 && " · " + here.length + " 人在此"}
-          {watch.noise > 0 && " · 动静 " + watch.noise}</small></div>
+          {watch.noise > 0 && " · 动静 " + watch.noise}
+          {crime?.masked ? " · 已蒙面" : ""}</small></div>
     </header>}
     {receipt}
+    {sleepScene?.active && (
+      <SleepRoomStage
+        scene={sleepScene}
+        busy={busy}
+        compact
+        onInspectActor={(name) => requestCharacterCard(name)}
+        onStealGuardKey={() => act("nightStealGuard")}
+      />
+    )}
     {(manor || homes) && <VisitCast {...props} canKnock={canKnock} here={here}/>}
     {busy && <p role="status">正在留意周围的动静…</p>}
     <div className="nv-layout">
@@ -298,7 +325,7 @@ export function NightActions(props: Props) {
         {canExit && action("withdraw","退回门外")}
         {!manor && !homes && canKnock && action("knock","敲门拜访","等主人应门 · 1 行动")}
         {e.outside && !e.gate && !x.closed && action("cross","进门")}
-        {action("observe", "观察", scoped ? (sign && e.outside ? x.roomHint : "留意动静") + " · 1 行动" : undefined)}
+        {action("observe", v.venue==="palace"?"听动静":"观察", v.venue==="palace"?"留心近处的见闻":scoped ? (sign && e.outside ? x.roomHint : "留意动静") + " · 1 行动" : undefined)}
         {manor && !e.infiltrated && awake.length > 0 && action("talkHouse","问起往事","打听宅中旧事 · 1 行动")}
         {homes && action("findHome",street ? "寻访民居" : "沿巷换一家",street ? "随缘走到一户门前" : undefined)}
         {v.venue === "inn" && !e.outside && (!v.room || v.room === "lobby") &&
@@ -306,10 +333,98 @@ export function NightActions(props: Props) {
         {e.type === "inn" && e.outside &&
           action("rent","租下客房",rentShort ? "钱囊不足" : "30 " + currency + " · 住到天明",rentShort)}
         {e.paid && action("sleepInn","一觉到天亮")}
+        {sleepScene?.canStealGuardKey && (
+          <button type="button" data-night="nightStealGuard" disabled={busy} onClick={() => act("nightStealGuard")}>
+            趁打盹摸钥匙
+            <small>d20 检定 · 得手后潜入 +4</small>
+          </button>
+        )}
+        {(scoped || crime?.hasMask || crime?.masked) && (
+          <button
+            type="button"
+            data-night="nightMask"
+            className={crime?.masked ? "nv-mask-on" : ""}
+            disabled={busy || (!crime?.masked && !crime?.hasMask)}
+            onClick={() => act("nightMask", { masked: !crime?.masked })}
+          >
+            {crime?.masked ? "摘下面具" : "戴上面具"}
+            <small>{crime?.masked ? "隐匿真容中 · 只记神秘名号" : crime?.hasMask ? "覆面防识破" : "先去黑市巷口购置"}</small>
+          </button>
+        )}
       </div>
       {gate && <Threshold {...props} />}
     </div>
+    {canNightCrime && target && (
+      <div className="nv-crime-bar" aria-label="夜行操作">
+        <div className="nv-title">
+          <b>暗夜行动 · {target.name}（{target.sedated ? "已迷睡" : target.sleeping ? "熟睡中" : "清醒"}）</b>
+          <span>{crime?.masked ? "已蒙面" : "未蒙面 · 失手会露脸"}</span>
+        </div>
+        <div className="nv-inline">
+          <button type="button" data-night="nightSteal" disabled={busy} onClick={() => act("nightSteal", { target: target.name })}>
+            摸索偷窃
+            <small>d20 检定 · 偷财物与随身物</small>
+          </button>
+          <button
+            type="button"
+            data-night="nightSedate"
+            disabled={busy || !crime?.hasSedative || target.sedated}
+            onClick={() => act("nightSedate", { target: target.name })}
+          >
+            迷香催眠
+            <small>{target.sedated ? "已迷睡" : crime?.hasSedative ? "耗迷香/配好的药" : "需备迷香或配好的药"}</small>
+          </button>
+          {target.adult && (
+            <>
+              <button type="button" data-night="nightPluck-tease" disabled={busy} onClick={() => act("nightPluck", { target: target.name, mode: "tease" })}>
+                趁睡轻挑
+                <small>得信物或生暗夜情愫</small>
+              </button>
+              <button type="button" data-night="nightPluck-bold" disabled={busy} onClick={() => act("nightPluck", { target: target.name, mode: "bold" })}>
+                大胆采花
+                <small>高风险 · 发酵采花传闻</small>
+              </button>
+            </>
+          )}
+          <button type="button" data-night="nightRummage" disabled={busy} onClick={() => act("nightRummage", { target: target.name })}>
+            翻查私密
+            <small>寻把柄/书信供公堂与游说</small>
+          </button>
+          <button type="button" data-night="nightMarkToggle" disabled={busy} onClick={() => setMarkOpen((o) => !o)}>
+            {markOpen ? "收起留字" : "留字造势"}
+            <small>署名留话 · 炒热名号或嫁祸</small>
+          </button>
+        </div>
+        {markOpen && (
+          <form
+            className="nv-mark-form"
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              if (busy) return;
+              act("nightMark", { alias: markAlias.trim() || "采花大盗", message: markMsg.trim() });
+              setMarkMsg("");
+              setMarkOpen(false);
+            }}
+          >
+            <input aria-label="留字署名" value={markAlias} onChange={(ev) => setMarkAlias(ev.target.value)} maxLength={20} placeholder="署名（如 采花大盗 / 炸天帮）" />
+            <input aria-label="留字内容" value={markMsg} onChange={(ev) => setMarkMsg(ev.target.value)} maxLength={80} placeholder="留话（可选）" />
+            <button type="submit" disabled={busy}>留下字条</button>
+          </form>
+        )}
+      </div>
+    )}
     {manor && <Deed {...props}/>}
+    {scoped && crime?.hotRumors && crime.hotRumors.length > 0 && (
+      <details className="nv-archive nv-rumors">
+        <summary>坊间风声 · {crime.hotRumors.length} 条{crime.rumorAlert ? `（夜锁戒备 +${crime.rumorAlert}）` : ""}</summary>
+        {crime.hotRumors.slice(0, 3).map((r) => (
+          <p key={r.id}>
+            <b>{r.headline}</b>（热度 {r.heat} · 可信 {r.credibility}{r.linkedToPlayer ? " · 已牵连你" : " · 未露真名"}）
+          </p>
+        ))}
+        {crime.chatter?.slice(-2).map((line, idx) => <p key={idx} className="nv-chatter-line">{line}</p>)}
+      </details>
+    )}
     {n.clues.length > 0 && <details className="nv-archive">
       <summary>见闻簿 · {n.clues.length} 条</summary>
       {[...n.clues].reverse().map((line,i) => <p key={i}>{line}</p>)}

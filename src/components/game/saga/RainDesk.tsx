@@ -7,6 +7,7 @@ import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import css from "./RainDesk.module.css";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { costs, minEnergy } from "@/core/game/rain-service";
+import { REST_ACTIVITIES, type RestActivityId } from "@/core/game/rest-activities";
 import { RainTableActions } from "./RainTableActions";
 type Row = Record<string, any>;
 export type RainSection = "book" | "work" | "ledger" | "rest" | "intel" | "hatred";
@@ -69,6 +70,8 @@ export function RainDesk({
     [text, write] = useState(""),
     [place, locate] = useState(""),
     [party, invite] = useState<string[]>([]);
+  const [restPartner, setRestPartner] = useState("");
+  const [restChoiceMap, setRestChoiceMap] = useState<Record<string, string>>({});
   const dialog = useRef<HTMLDialogElement>(null),
     active = useRef(false);
   const unit = v?.currency || "文";
@@ -337,12 +340,92 @@ export function RainDesk({
                       </nav>
                     )}
                     {section === "rest" && (
-                      <article>
-                        <h3>留宿歇息</h3>
-                        <p>
-                          歇一时段恢复 40 点体力，上限 100。
-                          {v.actor.stamina >= 100 ? "此刻精力充沛。" : "可在上方确认歇息。"}
-                        </p>
+                      <article className={css.restStage} data-testid="rain-fun-rest">
+                        <div className={css.restHead}>
+                          <h3>榻畔温存 · 趣味歇息</h3>
+                          <p>
+                            不再只有干巴巴的「体力+40」：挑一位共憩伴侣或独处听雨，做一次小抉择——可套出情报风声、洗净红痕、清不应期或涨琴艺经验。
+                            {v.actor.stamina >= 100 ? "（此刻体力已满，仍可体验互动剧情与线索。）" : ""}
+                          </p>
+                        </div>
+                        <div className={css.restToolbar}>
+                          <label className={css.restPartnerLabel}>
+                            <span>共憩伴侣</span>
+                            <select
+                              value={restPartner}
+                              onChange={(e) => setRestPartner(e.target.value)}
+                              aria-label="共憩伴侣"
+                            >
+                              <option value="">独处（无需伴侣）</option>
+                              {people.filter((x: Row) => x.alive).map((x: Row) => (
+                                <option key={x.name} value={x.name}>
+                                  {x.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className={css.restGrid}>
+                          {REST_ACTIVITIES.map((act) => {
+                            const selectedChoice = restChoiceMap[act.id] || act.choices[0].id;
+                            const missingPartner = act.needsPartner && !restPartner;
+                            return (
+                              <article key={act.id} className={css.restCard} data-rest-activity={act.id}>
+                                <div className={css.restCardTitle}>
+                                  <i aria-hidden="true">{act.glyph}</i>
+                                  <h4>{act.label}</h4>
+                                </div>
+                                <p className={css.restCardDesc}>{act.tagline}</p>
+                                <div className={css.restTagRow}>
+                                  {act.rewardTags.map((tag) => (
+                                    <span key={tag}>{tag}</span>
+                                  ))}
+                                </div>
+                                <div className={css.restChoices}>
+                                  {act.choices.map((ch) => (
+                                    <button
+                                      key={ch.id}
+                                      type="button"
+                                      disabled={busy}
+                                      aria-pressed={selectedChoice === ch.id}
+                                      title={ch.hint}
+                                      onClick={() =>
+                                        setRestChoiceMap((prev) => ({ ...prev, [act.id]: ch.id }))
+                                      }
+                                    >
+                                      {ch.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {button(
+                                  "rest_activity",
+                                  missingPartner ? "请先选择共憩伴侣" : `就这样做 · ${act.choices.find((c) => c.id === selectedChoice)?.label || ""}`,
+                                  {
+                                    id: act.id as RestActivityId,
+                                    name: restPartner,
+                                    choice: selectedChoice,
+                                  },
+                                  missingPartner,
+                                  css.primary,
+                                )}
+                              </article>
+                            );
+                          })}
+                        </div>
+                        {v.lastRest && (
+                          <article className={css.restEcho} data-testid="rain-last-rest">
+                            <h4>
+                              上一次歇息 · {v.lastRest.label}（{v.lastRest.choiceLabel}）
+                            </h4>
+                            <p>{v.lastRest.narrative}</p>
+                            {v.lastRest.partnerReply && <blockquote>{v.lastRest.partnerReply}</blockquote>}
+                            <div className={css.restTagRow}>
+                              {(v.lastRest.effectBadges || []).map((b: string) => (
+                                <span key={b}>{b}</span>
+                              ))}
+                            </div>
+                          </article>
+                        )}
                       </article>
                     )}
                     {section === "ledger" && v.receipt && (

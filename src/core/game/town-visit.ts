@@ -1,7 +1,13 @@
+import {palaceAct,palaceDoors,palaceState,palaceView,palacePrompt,refreshPalace,departPalace} from "./palace";
+import {manuscriptAct} from "./manuscript";
 import {parseAge} from "./family-life";
+import { workshopKeeper, workshopPost } from "./workshop-site";
 import {checkDoor,confined,patrolFor,tickPrison,aliveHere} from "./justice-prison";
-import {normalizeJustice,openCase,setCaseStatus} from "./justice";
+import {normalizeJustice,openCase,setCaseStatus,setMask,unmaskCases} from "./justice";
 import {buildWantedMarks} from "./justice-marks";
+import {buildRumorBoard,exposeRumorAlias,nightAlertBonusFromRumors,normalizeRumorMill,recordCrimeRumor,tickRumorMill} from "./rumor-engine";
+import {createNightMark,die20,nightTargetProfile,rollMaskExposure,rollNightPluck,rollNightRummage,rollNightSedate,rollNightSteal} from "./crime-engine";
+import {buildSleepScene,hasSleepingRoom,resolveRandomHomeOccupants,rollStealGuardKey} from "./sleep-scene";
 import {floorCast} from "./rain-presence";
 /* 城中生活 */
 import {cityState,cityHere,cityAct,cityPanel,cityPrompt,personNote,isCitizen} from "./city-life";
@@ -74,6 +80,7 @@ const make = (rows: string[]): Door[] =>
     return { id, name, hint };
   });
 const interiors: Record<string, Door[]> = {
+  palace: palaceDoors,
   market: make([
     "board|告示栏|委托与悬赏",
     "tea|周伯茶摊|辨印与闲话",
@@ -176,6 +183,7 @@ export function visitState(input: unknown) {
     room,
     zone,
     revision: num(o.revision),
+    palace: palaceState(o.palace),
     night: nightState(o.night),
     inn: innState(o.inn),
     city: cityState(o.city),
@@ -271,6 +279,7 @@ export function isShut(id: string, p: number) {
 }
 function synced(raw: unknown, clock: WorldClock) {
   const v = visitState(raw);
+  refreshPalace(v,clock.day);
   if(v.night.heatDay!==clock.day){
     v.night.heatDay=clock.day;v.night.attempts=[];v.night.noise=0;v.night.slip="";
   }
@@ -482,8 +491,16 @@ function cofferView(vault: BankVault, day: number, closed: boolean) {
 }
 export function visitView(ext: Rec, me: string, sheets: Rec) {
   const clock = normalizeClock(ext.clock),
-    v = synced(ext.townVisit, clock),
-    { venue, room, zone } = v;
+    v = synced(ext.townVisit, clock);
+  refreshPalace(v,clock.day,me);
+  const { venue, room, zone } = v;
+  const palace=venue==="palace"?palaceView(v,ext,me,sheets,clock):null;
+  // 路过异地只构造现场人物，首笔实质往来才入档。不能补回已失踪的在任掌柜。
+  if(venue==="merchant-street" && (room==="sword"||room==="cloth")){
+    const post=workshopPost(ext,room,sheets);
+    if(!Object.hasOwn(sheets,post.name)&&!ext.workshops?.shops?.some((s:Rec)=>s.keeper===post.name))
+      sheets={...sheets,[post.name]:post};
+  }
   const j=ext.justice;
   const held=!!j?.cases?.some((c:Rec)=>["custody","trial"].includes(c.status));
 
@@ -510,7 +527,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     inside = zones.find((d) => d.id === zone);
   const label = [
     building.name,
-    door?.name || (venue === "inn" && !room ? "大堂" : ""),
+    door?.name || (venue==="palace"?"承明门":"") || (venue === "inn" && !room ? "大堂" : ""),
     inside?.name,
   ]
     .filter(Boolean)
@@ -521,7 +538,9 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
   // 柜房（原钱庄）与酒楼同作息：白日营业，入夜落闩
   const cofferShut = venue === "inn" && room === "coffer" && clock.period === 3;
   const closed = baseClosed || cofferShut;
-  const entry = nightView(v, clock, me, sheets, baseClosed);
+  const rumorMill = normalizeRumorMill(ext.rumorMill);
+  const rumorAlert = nightAlertBonusFromRumors(rumorMill);
+  const entry = nightView(v, clock, me, sheets, baseClosed, rumorAlert);
   const doorReason=!entry.remaining?"今日机会已尽":entry.dc>=18&&entry.skill+(ext.townBag?.["撬锁工具"]>0?2:0)<2?"重锁 · 需身法或撬锁工具":"";
   v.estate = entry.estate;
   const place =
@@ -571,6 +590,25 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
             !sheets[n]?.relationState?.dead &&
             !sheets[n]?.relationState?.imprisoned,
         );
+  const homeOccupants =
+    venue === "homes" && room
+      ? resolveRandomHomeOccupants({
+          room,
+          day: clock.day,
+          skin: v.night.skin,
+          me,
+          sheets,
+          excluded: [
+            ...home.rooms.flatMap((r) => r.residents),
+            ...(ext.partyMembers || []),
+            ...Object.keys(v.inn.people || {}),
+          ],
+          fallback: entry.guest,
+        })
+      : null;
+  if (homeOccupants && homeOccupants.fromRandomCard) {
+    entry.guest = homeOccupants.primary;
+  }
   const privateStaff =
     venue === "inn"
       ? innGuests
@@ -587,13 +625,15 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
               ).includes(i),
           )
         : venue === "homes" && room && !entry.paid
-          ? [entry.guest.name]
+          ? homeOccupants
+            ? homeOccupants.names
+            : [entry.guest.name]
           : [];
   const residents = home.rooms.find((x) => x.id === room)?.residents || [];
   const housed = home.rooms.flatMap((x) => x.residents);
   const here = (n: string) => n !== me && alive(sheets[n]);
   const staff = shop
-    ? [shop.keeper]
+    ? [room==="sword"||room==="cloth"?workshopKeeper(ext,room,sheets):shop.keeper]
     : venue === "brothel" && room
       ? peopleInRoom(room as Parameters<typeof peopleInRoom>[0]).map(
           (x) => x.name,
@@ -651,8 +691,12 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
       if(at<0&&room===hereRoom&&here(n))people.push(n);
     }
   }
+  if(palace){
+    people.splice(0,people.length,...palace.staff);
+    street.locals=[];
+  }
   const guards=patrolFor(j?.career?.seats,sheets,clock).filter(name=>!confined(j,name,clock.day));
-  const streetNight=night && !entry.infiltrated && !["justice","courtyard","dungeon"].includes(venue) && (!room||entry.outside||venue==="market"||venue==="merchant-street");
+  const streetNight=night && !entry.infiltrated && !["justice","courtyard","dungeon","palace"].includes(venue) && (!room||entry.outside||venue==="market"||venue==="merchant-street");
   const patrol=streetNight?guards:[];
   if(v.night.patrol&&!guards.includes(v.night.patrol))v.night.patrol=guards[0]||"";
   // 游荡者复用真实在场者，不将任意角色从别处移来。
@@ -661,15 +705,31 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
   for(const name of patrol)if(!people.includes(name))people.push(name);
   for(let i=people.length-1;i>=0;i--)if(confined(j,people[i],clock.day))people.splice(i,1);
   street.locals=street.locals.filter(x=>!confined(j,x.name,clock.day));
-  const sleeping =
-    (inHome || entry.privateDoor) && night
-      ? people.filter(
-          (n) =>
-            !v.awake.includes(n) &&
-            (inHome || privateStaff.includes(n)) &&
-            (venue !== "inn" || !["池鹭", "闻澜"].includes(n)),
-        )
-      : [];
+  const canSleepHere = night && !entry.outside && (inHome || entry.privateDoor || hasSleepingRoom(venue, room, zone));
+  const sleeping = canSleepHere
+    ? people.filter((n) => !v.awake.includes(n) && !patrol.includes(n) && n !== me)
+    : [];
+  const sleepScene = buildSleepScene({
+    venue,
+    room,
+    zone,
+    night,
+    outside: entry.outside,
+    infiltrated: entry.infiltrated,
+    noise: v.night.noise,
+    guardAlerted: Boolean(v.night.patrol),
+    people,
+    sleeping,
+    sedated: v.night.sedated || [],
+    awake: v.awake,
+    patrol,
+    sheets,
+    me,
+    place,
+    hasGuardKey: (ext.townBag?.["门房钥匙"] || 0) > 0,
+    skin: v.night.skin,
+    privateDoor: entry.privateDoor,
+  });
   const choices: Choice[] = [];
   const add = (
     id: string,
@@ -903,11 +963,12 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     )[v.caseId] || "";
   return {
     v,
+    palace,
     watch:{ages:Object.fromEntries([...new Set([me,...people,...patrol,v.night.patrol,...(entry.type==="manor"?entry.occupants:[])])].filter(Boolean).map(n=>[n,parseAge(sheets[n]?.age)])),doorReason,patrol,wanderer,held,masked:!!j?.masked,hasMask:!!ext.townBag?.["面具"],guard:v.night.patrol,noise:v.night.noise,
       flower:night&&entry.infiltrated&&entry.skill>=5&&!v.night.slip?people.filter(name=>aliveHere(sheets[name])&&Number(sheets[name]?.age)>=18&&Number(sheets[me]?.age)>=18):[]},
     clock,
     place,
-    doors:
+    doors:palace?doors.filter(d=>palace.allowed.includes(d.id)):
       entry.outside &&
       ["manor", "workshop", "arena", "brothel", "erotic-shop"].includes(
         venue,
@@ -929,6 +990,30 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
       roster,
     ),
     closed,
+    sleepScene,
+    crime: {
+      masked: Boolean(j?.masked),
+      hasMask: (ext.townBag?.["面具"] || 0) > 0,
+      hasSedative: (ext.townBag?.["迷香"] || 0) > 0 || (ext.townBag?.["配好的药"] || 0) > 0,
+      rumorAlert,
+      hotRumors: rumorMill.topics.filter((t) => t.active && t.heat >= 10).sort((a, b) => b.heat - a.heat).slice(0, 5),
+      chatter: rumorMill.recentChatter.slice(-4),
+      target: (() => {
+        const candName = people.find((n) => n !== me && !patrol.includes(n) && aliveHere(sheets[n])) || "";
+        if (!candName) return null;
+        const prof = nightTargetProfile(candName, sheets[candName]?.title || entry.guest?.role || "住户", sheets[candName]);
+        return {
+          name: candName,
+          role: prof.role,
+          gender: prof.gender,
+          adult: prof.adult,
+          married: prof.married,
+          temper: prof.temper,
+          sleeping: sleeping.includes(candName),
+          sedated: (v.night.sedated || []).includes(candName),
+        };
+      })(),
+    },
     vault:
       venue === "inn" && room === "coffer"
         ? cofferView(bankVaultOf(ext, v.deposit, clock.day), clock.day, closed)
@@ -938,14 +1023,14 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     sleeping,
     site,
     roomItems:Object.keys(ext.townBag||{}).filter(k=>ext.townBag[k]>0).slice(-50),
-    choices: entry.outside ? [] : choices,
+    choices: entry.outside||palace ? [] : choices,
     own,
     roomRounds: v.roomTurns
       .filter((s) => s.split("|")[1] === placeKey(v))
       .map((s) => Number(s.split("|")[0]))
       .slice(-10),
     shopId: shop?.id,
-    roomHint: inside?.hint || door?.hint || building.blurb,
+    roomHint: palace?.hint || inside?.hint || door?.hint || building.blurb,
     time:
       "第 " +
       clock.day +
@@ -991,6 +1076,7 @@ export function visitAction(
   body: Rec,
   round: number,
   roll = Math.random(),
+  items:readonly unknown[]=[],
 ) {
   const view = visitView(ext, me, sheets),
     { v, clock } = view;
@@ -1072,7 +1158,18 @@ export function visitAction(
       msg+=" · "+patrol+"循声赶来，横刀拦住去路。";
     }else msg+=" · 巷口传来梆子声，再响一次就会招来巡夜人。";
   };
-  if(op==="wearMask"){
+  if(op==="manuscriptWrite"||op==="manuscriptGive"){
+    if(view.palace?.hidden||view.entry.infiltrated)throw Error("身在暗处不便落笔或送礼。");
+    const present=view.people.filter(n=>!view.sleeping.includes(n)&&!ext.deaths?.[n]);
+    const written=manuscriptAct(items,me,sheets,present,body,round);
+    patch.__writtenItems=written.items;patch.__reader=written.target;
+    msg=written.msg;cost=1;
+  }else if(op.startsWith("palace")){
+    const out=palaceAct(v,ext,me,sheets,clock,body,die,round,items,view.entry);
+    msg=out.msg;cost=out.cost;Object.assign(patch,out.patch);
+    if(op==="palaceVisit"&&body.food===true)pay(-3,"诏狱送饭");
+    if(patch.justice)patch.worldMarks=buildWantedMarks(ext.worldMarks,patch.justice,me,round,econ.wallet.currency);
+  }else if(op==="wearMask"){
     if(!view.watch.hasMask||!view.entry.outside&&clock.period!==3)throw Error("身上没有面具或不在夜路上。");
     law.masked=!law.masked;patch.justice=law;msg=law.masked?"戴上面具，旧案目击记录不变。":"收起面具。";
   }else if(["giveUp","showPapers","runWatch"].includes(op)){
@@ -1243,6 +1340,9 @@ export function visitAction(
       next.zone !== (body.zone || "")
     )
       throw Error("这里没有这道门");
+    if(next.venue==="palace"&&next.room&&(v.venue!=="palace"||!v.palace.allowed.includes(next.room)))
+      throw Error("宫门尚未放行，请先核验这处的通行资格。");
+    if(v.venue==="palace"&&(next.venue!=="palace"||!next.room))departPalace(v);
     if (next.venue === "courtyard" && next.room && !view.own)
       throw Error("请先接过房契");
     const movingInside = next.venue === v.venue && next.room === v.room;
@@ -1404,12 +1504,15 @@ export function visitAction(
     if (cost <= 0) throw Error("已是夜间");
     msg = "等候至下一时段";
   } else {
-    const action = view.choices.find(
-      (c) => c.id === op && (c.target || "") === target,
-    );
-    if (!action) throw Error("条件已经改变，请重新查看这里的行动");
-    cost = action.cost;
-    msg = action.label;
+    const isNightCrimeOp = ["nightMask", "nightSteal", "nightSedate", "nightPluck", "nightRummage", "nightMark", "nightStealGuard"].includes(op);
+    const action = isNightCrimeOp
+      ? null
+      : view.choices.find((c) => c.id === op && (c.target || "") === target);
+    if (!isNightCrimeOp && !action) throw Error("条件已经改变，请重新查看这里的行动");
+    if (action) {
+      cost = action.cost;
+      msg = action.label;
+    }
     switch (op) {
       case "helpNeighbor":
       case "receiveThanks": {
@@ -1439,7 +1542,7 @@ export function visitAction(
       case "rejoin": {
         pay(3, msg);
         v.hot = Math.max(0, v.hot - 1);
-        v.tokens.push("见闻·" + action.label);
+        v.tokens.push("见闻·" + (action?.label || msg));
         v.side = 0;
         msg += "，已回商路。赏钱 +3";
         break;
@@ -1454,7 +1557,7 @@ export function visitAction(
       case "inspect": {
         const mark = v.venue + "/" + v.room + "/" + v.zone;
         v.marks.push(mark);
-        const clue = "见闻·" + action.label;
+        const clue = "见闻·" + (action?.label || msg);
         if (!v.tokens.includes(clue)) v.tokens.push(clue);
         msg += "，记下" + view.place + "的见闻。集齐三种可到集市交证。";
         break;
@@ -1597,6 +1700,257 @@ export function visitAction(
         item("合身铜扣", 1);
         v.tokens.push("合身铜扣");
         break;
+      case "nightMask": {
+        const curJ = normalizeJustice(patch.justice || ext.justice);
+        const wantMask = body.masked !== undefined ? Boolean(body.masked) : !curJ.masked;
+        if (wantMask && !(bag["面具"] > 0)) throw Error("行囊里没有面具，先去黑市巷口购置。");
+        patch.justice = setMask(curJ, wantMask, round);
+        patch.worldMarks = buildWantedMarks(ext.worldMarks, patch.justice, me, round, econ.wallet.currency);
+        msg = wantMask ? "覆上面具，夜行中陌生人难辨真容。" : "摘下面具，恢复本来面目。";
+        break;
+      }
+      case "nightSteal": {
+        if (!view.entry.infiltrated && !view.entry.privateDoor) throw Error("须先潜入室内方可摸索行窃。");
+        const whoName = target || view.crime?.target?.name || view.entry.guest.name;
+        if (!whoName) throw Error("此处并无可下手的目标。");
+        const actKey = `steal:${roomCode(v)}:${clock.day}`;
+        if ((v.night.acted || []).includes(actKey)) throw Error("这间屋子今夜已翻摸过，别再逗留以免惊动邻里。");
+        const prof = nightTargetProfile(whoName, sheets[whoName]?.title || view.entry.guest.role, sheets[whoName]);
+        const isSedated = (v.night.sedated || []).includes(whoName);
+        const awake = !view.sleeping.includes(whoName) && !isSedated;
+        const curJ = normalizeJustice(patch.justice || ext.justice);
+        const res = rollNightSteal({
+          skill: view.entry.skill, luck: view.entry.luck, noise: v.night.noise,
+          bag, awake, sedated: isSedated, masked: curJ.masked, die, target: prof,
+        });
+        v.night.noise = Math.min(12, v.night.noise + res.noiseDelta);
+        v.night.acted = [...(v.night.acted || []), actKey].slice(-24);
+        v.night.lastRoll = res.line;
+        msg = res.line;
+        cost = 1;
+        let rm = normalizeRumorMill(patch.rumorMill || ext.rumorMill);
+        if (res.ok && res.item) {
+          item(res.item.name, 1);
+          if (res.money) pay(res.money, `夜窃${whoName}`);
+          (patch as Rec).__stolenItem = { name: res.item.name, desc: res.item.desc, owner: res.item.owner, qty: 1 };
+          const rum = recordCrimeRumor(rm, {
+            alias: curJ.masked ? "蒙面夜贼" : me,
+            crimeLabel: "夜窃失物",
+            place: view.place,
+            detail: `${whoName}房中失窃了「${res.item.name}」`,
+            linkedToPlayer: !curJ.masked,
+            day: clock.day,
+            heatGain: 14,
+          });
+          patch.rumorMill = rum.mill;
+        } else {
+          const isAcq = Boolean(sheets[whoName]?.relationState?.history?.length || v.inn.people[whoName]?.trust);
+          const exp = rollMaskExposure({ masked: curJ.masked, isAcquaintance: isAcq, criticalFail: res.criticalFail, die: die20((roll * 7.13) % 1) });
+          v.awake = Array.from(new Set([...v.awake, whoName])).slice(-12);
+          msg += ` · ${exp.line}`;
+          let nextJ = curJ;
+          if (exp.maskRipped) nextJ = setMask(nextJ, false, round);
+          const opened = openCase(nextJ, {
+            crime: "theft", round, masked: curJ.masked && !exp.exposed,
+            suspectAlias: exp.exposed ? "" : "蒙面夜贼",
+            identityConfirmed: exp.exposed,
+            location: view.place,
+            note: exp.exposed ? `${whoName}当场认出行窃者` : `蒙面贼在${view.place}行窃惊动${whoName}`,
+            evidence: [{ kind: "witness", text: `${whoName}目击失窃动静`, weight: exp.exposed ? 3 : 2, witnessName: sheets[whoName] ? whoName : undefined }],
+          });
+          nextJ = opened.state;
+          if (exp.exposed) {
+            nextJ = unmaskCases(nextJ, "蒙面夜贼", `${whoName}识破真容`, round).state;
+            rm = exposeRumorAlias(rm, "蒙面夜贼", me, clock.day);
+          }
+          patch.justice = nextJ;
+          patch.worldMarks = buildWantedMarks(ext.worldMarks, nextJ, me, round, econ.wallet.currency);
+          const rum = recordCrimeRumor(rm, {
+            alias: exp.exposed ? me : "蒙面夜贼",
+            crimeLabel: "行窃败露",
+            place: view.place,
+            detail: `${whoName}房中惊觉贼人`,
+            linkedToPlayer: exp.exposed,
+            day: clock.day,
+            heatGain: 16,
+          });
+          patch.rumorMill = rum.mill;
+        }
+        break;
+      }
+      case "nightSedate": {
+        if (!view.entry.infiltrated && !view.entry.privateDoor) throw Error("须先潜入室内方可使用迷香。");
+        const whoName = target || view.crime?.target?.name || view.entry.guest.name;
+        if (!whoName) throw Error("此处并无目标。");
+        const prof = nightTargetProfile(whoName, sheets[whoName]?.title || view.entry.guest.role, sheets[whoName]);
+        const res = rollNightSedate({ skill: view.entry.skill, luck: view.entry.luck, bag, die, target: prof });
+        item(res.consumeItem, -1);
+        v.night.noise = Math.min(12, v.night.noise + res.noiseDelta);
+        v.night.lastRoll = res.line;
+        msg = res.line;
+        cost = 1;
+        if (res.ok) {
+          v.night.sedated = Array.from(new Set([...(v.night.sedated || []), whoName])).slice(-12);
+          v.awake = v.awake.filter((n) => n !== whoName);
+        } else {
+          v.awake = Array.from(new Set([...v.awake, whoName])).slice(-12);
+        }
+        break;
+      }
+      case "nightPluck": {
+        if (!view.entry.infiltrated && !view.entry.privateDoor) throw Error("须先潜入室内方可近身试探。");
+        const whoName = target || view.crime?.target?.name || view.entry.guest.name;
+        if (!whoName) throw Error("此处并无对象。");
+        const actKey = `pluck:${roomCode(v)}:${clock.day}`;
+        if ((v.night.acted || []).includes(actKey)) throw Error("今夜已在这间屋里走过一遭，天亮前先避风头。");
+        const prof = nightTargetProfile(whoName, sheets[whoName]?.title || view.entry.guest.role, sheets[whoName]);
+        const isSedated = (v.night.sedated || []).includes(whoName);
+        const mode: "tease" | "bold" = body.mode === "bold" ? "bold" : "tease";
+        const curJ = normalizeJustice(patch.justice || ext.justice);
+        const axes = sheets[whoName]?.relationState?.axes || {};
+        const res = rollNightPluck({
+          mode, skill: view.entry.skill, luck: view.entry.luck, noise: v.night.noise,
+          sedated: isSedated, masked: curJ.masked,
+          affection: Number(axes.affection) || 0, desire: Number(axes.desire) || 0,
+          die, target: prof,
+        });
+        v.night.noise = Math.min(12, v.night.noise + res.noiseDelta);
+        v.night.acted = [...(v.night.acted || []), actKey].slice(-24);
+        v.night.lastRoll = res.line;
+        msg = res.line;
+        cost = 1;
+        let rm = normalizeRumorMill(patch.rumorMill || ext.rumorMill);
+        if (res.relationDelta) {
+          (patch as Rec).__relationShift = { target: whoName, delta: res.relationDelta, note: res.outcome === "romance" ? `夜访${view.place}，暗中生出情愫` : `夜半${view.place}遭潜近惊扰` };
+        }
+        if (res.outcome === "stealth_success" || res.outcome === "romance") {
+          if (res.keepsake) {
+            item(res.keepsake, 1);
+            (patch as Rec).__stolenItem = { name: res.keepsake, desc: `${whoName}的贴身之物`, owner: whoName, stolen: res.outcome !== "romance" };
+          }
+          if (res.rumorAlias) {
+            const alias = curJ.masked ? res.rumorAlias : me;
+            const rum = recordCrimeRumor(rm, {
+              alias,
+              crimeLabel: "夜扰闺阁",
+              place: view.place,
+              detail: `${whoName}房中遗失「${res.keepsake}」，疑有${alias}潜入`,
+              linkedToPlayer: !curJ.masked,
+              day: clock.day,
+              heatGain: mode === "bold" ? 26 : 18,
+            });
+            patch.rumorMill = rum.mill;
+          }
+          if (res.willReport && res.outcome === "stealth_success") {
+            const opened = openCase(curJ, {
+              crime: "stalking", round, masked: curJ.masked,
+              suspectAlias: curJ.masked ? "采花大盗" : "",
+              identityConfirmed: !curJ.masked,
+              location: view.place,
+              note: `${whoName}察觉夜半被人潜近并遗失信物`,
+              evidence: [{ kind: "witness", text: `${whoName}次日报称夜遇采花贼`, weight: 2, witnessName: sheets[whoName] ? whoName : undefined }],
+            });
+            patch.justice = opened.state;
+            patch.worldMarks = buildWantedMarks(ext.worldMarks, opened.state, me, round, econ.wallet.currency);
+          }
+        } else {
+          const isAcq = Boolean(sheets[whoName]?.relationState?.history?.length || v.inn.people[whoName]?.trust);
+          const exp = rollMaskExposure({ masked: curJ.masked, isAcquaintance: isAcq, criticalFail: res.criticalFail, die: die20((roll * 5.37) % 1) });
+          v.awake = Array.from(new Set([...v.awake, whoName])).slice(-12);
+          msg += ` · ${exp.line}`;
+          let nextJ = curJ;
+          if (exp.maskRipped) nextJ = setMask(nextJ, false, round);
+          const opened = openCase(nextJ, {
+            crime: "stalking", round, masked: curJ.masked && !exp.exposed,
+            suspectAlias: exp.exposed ? "" : "采花大盗",
+            identityConfirmed: exp.exposed,
+            location: view.place,
+            note: exp.exposed ? `${whoName}当场指认${me}夜闯采花` : `${whoName}遇袭呼救，只见蒙面采花贼逃离`,
+            evidence: [{ kind: "witness", text: `${whoName}惊醒呼救`, weight: exp.exposed ? 3 : 2, witnessName: sheets[whoName] ? whoName : undefined }],
+          });
+          nextJ = opened.state;
+          if (exp.exposed) {
+            nextJ = unmaskCases(nextJ, "采花大盗", `${whoName}当场认出面容`, round).state;
+            nextJ = unmaskCases(nextJ, "蒙面夜贼", `${whoName}当场认出面容`, round).state;
+            rm = exposeRumorAlias(rm, "采花大盗", me, clock.day);
+          }
+          patch.justice = nextJ;
+          patch.worldMarks = buildWantedMarks(ext.worldMarks, nextJ, me, round, econ.wallet.currency);
+          const rum = recordCrimeRumor(rm, {
+            alias: exp.exposed ? me : "采花大盗",
+            crimeLabel: "夜闯被撞破",
+            place: view.place,
+            detail: `${whoName}在${view.place}惊呼抓贼`,
+            linkedToPlayer: exp.exposed,
+            day: clock.day,
+            heatGain: 28,
+          });
+          patch.rumorMill = rum.mill;
+        }
+        break;
+      }
+      case "nightRummage": {
+        if (!view.entry.infiltrated && !view.entry.privateDoor) throw Error("须先潜入室内方可翻查私密物事。");
+        const whoName = target || view.crime?.target?.name || view.entry.guest.name || "屋主";
+        const prof = nightTargetProfile(whoName, sheets[whoName]?.title || "", sheets[whoName]);
+        const res = rollNightRummage({ skill: view.entry.skill, luck: view.entry.luck, noise: v.night.noise, die, target: prof, place: view.place });
+        v.night.noise = Math.min(12, v.night.noise + res.noiseDelta);
+        v.night.lastRoll = res.line;
+        msg = res.line;
+        cost = 1;
+        if (res.ok) {
+          item(res.item, 1);
+          v.night.clues = [...v.night.clues, res.clue].slice(-32);
+        }
+        break;
+      }
+      case "nightStealGuard": {
+        if (!view.sleepScene?.canStealGuardKey) throw Error("门口守卫此刻并未打盹，或你已拿到门房钥匙。");
+        const guard = view.sleepScene.actors[0];
+        const res = rollStealGuardKey({
+          skill: view.entry.skill,
+          luck: view.entry.luck,
+          noise: v.night.noise,
+          die,
+          guardName: guard.name,
+        });
+        v.night.noise = Math.min(12, v.night.noise + res.noiseDelta);
+        v.night.lastRoll = res.line;
+        msg = res.line;
+        cost = 1;
+        if (res.ok) {
+          item("门房钥匙", 1);
+        } else {
+          v.awake = Array.from(new Set([...v.awake, guard.name])).slice(-12);
+          v.night.patrol = guard.name;
+          v.hot = Math.min(20, v.hot + 2);
+        }
+        break;
+      }
+      case "nightMark": {
+        if (!view.entry.infiltrated && !view.entry.privateDoor) throw Error("须先潜入室内方可留字。");
+        const mk = createNightMark({
+          alias: str(body.alias) || (ext.justice?.masked ? "采花大盗" : me),
+          message: str(body.message),
+          place: view.place,
+          day: clock.day,
+        });
+        v.night.clues = [...v.night.clues, mk.clue].slice(-32);
+        const rm = normalizeRumorMill(patch.rumorMill || ext.rumorMill);
+        const rum = recordCrimeRumor(rm, {
+          alias: mk.alias,
+          crimeLabel: "现身留字挑衅",
+          place: view.place,
+          detail: mk.note,
+          linkedToPlayer: mk.alias === me && !ext.justice?.masked,
+          day: clock.day,
+          heatGain: 28,
+        });
+        patch.rumorMill = rum.mill;
+        msg = `在现场留下「${mk.alias}」字条，传闻热度升至 ${rum.topic.heat}。`;
+        cost = 0;
+        break;
+      }
       case "steal": {
         const guest = v.venue === "courtyard" || view.entry.privateDoor;
         const owner = (guest ? "客房/" : "店/") + target;
@@ -1695,6 +2049,14 @@ export function visitAction(
     tickPrison(update,next.clock.day);
     patch.justice=update;
   }
+  if (next.clock.day !== clock.day) {
+    const rmCur = normalizeRumorMill(patch.rumorMill || ext.rumorMill);
+    if (rmCur.topics.length) {
+      patch.rumorMill = tickRumorMill(rmCur, { day: next.clock.day, sheets, me });
+    }
+    next.townVisit.night.sedated = [];
+    next.townVisit.night.acted = [];
+  }
   if (vaultDirty) patch.bankVault = vault;
   if (settleNote) msg = msg ? msg + " · " + settleNote : settleNote;
   next.townVisit.last = msg;
@@ -1710,6 +2072,7 @@ export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
   const x = visitView(ext, me, sheets);
   return [
     "城镇当前事实优先于旧场景。地点：" + x.place,
+    ...(x.palace?[palacePrompt(x.palace,x.v.palace)]:[]),
     x.time,
     ...(x.site?[x.site.scene]:[]),
     ...x.people.filter(n=>x.v.neighbors[n]&&!x.v.neighbors[n].paid).map(n=>n+"欠一份回礼，须见面后领取。"),
@@ -1738,6 +2101,9 @@ export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
     innPrompt(x),
     cityPrompt(x),
     streetPrompt(x.street,target),
+    buildRumorBoard(ext.rumorMill, x.people),
+    ...(x.sleepScene?.active ? [x.sleepScene.atmosphere] : []),
+    "面具状态：" + (ext.justice?.masked ? "已蒙面（陌生人看不清真容，禁止无据直接认定主角真名）" : "未蒙面"),
     "已知见闻：" + x.v.night.clues.slice(-4).join("；"),
     x.v.night.scene ? "刚才亲历：" + x.v.night.scene.text : "",
     "此地人物：" +
@@ -1767,6 +2133,8 @@ export function townDestination(input: string, raw: unknown) {
   const verbs =
     /(?:我(?:们)?|^|[，。；、]\s*)(?:(?:悄悄|偷偷|沿街|径直|转身|慢慢|随即|再|先|决定|想要|要|便|直接|一路|向前|试着|继续|往前|小心地|向前走了几步|从[^，。]{1,12}?出来)[，、 ]*)*(?:走到|来到了?|走近|走向|前往|赶到|到达|去|回到|到了?|进入|走进|推门进|进了|走了几步到|移步到|潜入|停在|来到|站在|沿着?[^。；，]{1,12}?走到)(?:了)?\s*([^。！？?；，、]{1,28})/g;
   const aliases: [string, string, string, string?][] = [
+    ["皇宫","palace",""],["宫门","palace",""],["承明门","palace",""],
+    ...palaceDoors.flatMap(d=>[d.name,"皇宫"+d.name].map(k=>[k,"palace",d.id] as [string,string,string])),
     ["栖云酒楼", "inn", ""],
     ["酒楼", "inn", ""],
     ["钱庄", "inn", "coffer"],
@@ -1867,6 +2235,10 @@ export function walkTo(ext: Rec, dest: ReturnType<typeof townDestination>) {
   const v = visitState(ext.townVisit);
   if (v.night.patrol || (dest.venue!=="justice" && ext.justice?.cases?.some((c:Rec)=>["custody","trial"].includes(c.status)))) return ext;
   v.night.scene = null;
+  refreshPalace(v,normalizeClock(ext.clock).day);
+  if(v.venue==="palace"&&(dest.venue!=="palace"||!dest.room||dest.outside))departPalace(v);
+  if(dest.venue==="palace"&&dest.room&&(v.venue!=="palace"||!v.palace.allowed.includes(dest.room)||dest.outside))
+    dest={...dest,room:"",outside:false};
   v.night.access = dest.outside ? "outside" : "";
   v.night.lastRoll = "";
   v.last = "";
@@ -1907,6 +2279,6 @@ export function narratedDoor(
     );
     if (!m) continue;
     const d = townDestination("我走到" + m[1], raw);
-    if (d?.outside || d?.venue === "manor") return d;
+    if (d?.outside || d?.venue === "manor" || d?.venue==="palace") return d;
   }
 }

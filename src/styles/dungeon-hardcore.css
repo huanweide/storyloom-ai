@@ -2181,3 +2181,168 @@ body.dg-panel-open .nv-gbar-orb {
 .dg-hardcore .dg-exchange {display:grid;gap:5px;border-left:2px solid #b59566;padding-left:10px;max-height:220px;overflow:auto;white-space:pre-wrap}
 .dg-hardcore .dg-remains {display:grid;gap:10px;grid-column:1/-1;flex:none;margin-bottom:12px}
 .dg-hardcore .dg-remains h3 {margin:0;font-size:16px;color:#ebce9a}
+
+/* =====================================================================
+ * v3.129 · 暗牢调教面板同步美化（听雨夜灯 · 宋楷朱金奢雅风）
+ * ===================================================================== */
+.dg-hardcore .dg-shell {
+  border: 1px solid rgba(229, 185, 118, 0.42);
+  border-radius: 14px;
+  background: linear-gradient(160deg, #1b1315 0%, #130e10 56%, #0f0b0d 100%);
+  box-shadow: 0 32px 96px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 228, 178, 0.1);
+}
+
+.dg-hardcore .dg-top {
+  background: linear-gradient(90deg, rgba(42, 22, 24, 0.96), rgba(24, 15, 17, 0.94));
+  border-bottom: 1px solid rgba(229, 185, 118, 0.28);
+}
+
+.dg-hardcore .dg-title {
+  font-family: "KaiTi", "STKaiti", "Songti SC", serif;
+  color: #ffe8b8;
+  letter-spacing: 0.1em;
+}
+
+.dg-hardcore .dg-wallet,
+.dg-hardcore .dg-warden {
+  border-radius: 999px;
+  border-color: rgba(229, 185, 118, 0.36);
+  background: rgba(26, 17, 19, 0.85);
+  color: #f3dfb8;
+}
+
+.dg-hardcore .dg-close,
+.dg-hardcore .dg-chip,
+.dg-hardcore .dg-btn-ghost,
+.dg-hardcore .dg-btn-primary,
+.dg-hardcore .dg-tabs button,
+.dg-hardcore .dg-side-seg button,
+.dg-hardcore .dg-action {
+  border-radius: 9px;
+  transition: transform 0.13s ease, border-color 0.15s ease, background 0.15s ease, filter 0.14s ease;
+}
+
+.dg-hardcore .dg-tabs button[aria-selected="true"],
+.dg-hardcore .dg-tabs button.is-on,
+.dg-hardcore .dg-side-seg button.is-on,
+.dg-hardcore .dg-chip.is-on {
+  background: linear-gradient(180deg, #9f4435, #722821);
+  border-color: #f2c47e;
+  color: #fff6e1;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 224, 178, 0.26);
+}
+
+.dg-hardcore .dg-btn-primary {
+  background: linear-gradient(180deg, #f3ce90, #cf934a);
+  border: 1px solid #f7cf8b;
+  color: #2e180b;
+  font-weight: 700;
+}
+
+.dg-hardcore .dg-btn-primary:hover:enabled {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.dg-hardcore .dg-action {
+  border: 1px solid rgba(229, 185, 118, 0.28);
+  background: linear-gradient(180deg, rgba(44, 27, 27, 0.88), rgba(24, 15, 17, 0.94));
+}
+
+.dg-hardcore .dg-action:hover:enabled {
+  transform: translateY(-1px);
+  border-color: #f2c87f;
+  background: linear-gradient(180deg, rgba(78, 39, 34, 0.92), rgba(44, 22, 22, 0.96));
+}
+
+.dg-hardcore .dg-action.is-danger {
+  border-color: rgba(217, 102, 88, 0.56);
+  background: linear-gradient(180deg, rgba(92, 32, 30, 0.82), rgba(48, 18, 19, 0.92));
+}
+
+.dg-hardcore .dg-roster-btn {
+  border-radius: 9px;
+}
+
+.dg-hardcore .dg-roster-btn.is-on {
+  background: linear-gradient(90deg, rgba(146, 56, 46, 0.5), rgba(46, 24, 24, 0.85));
+  border-color: #e5b976;
+  box-shadow: inset 3px 0 0 #f2c97f;
+}
+
+/* 醒目双人高潮值 / 射精值大仪表 */
+.dg-hardcore .dg-climax-hero {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.dg-hardcore .dg-ch-row {
+  padding: 9px 11px;
+  border: 1px solid rgba(229, 185, 118, 0.34);
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(32, 19, 22, 0.9), rgba(18, 11, 14, 0.94));
+}
+
+.dg-hardcore .dg-ch-row.is-hot {
+  border-color: rgba(242, 185, 98, 0.72);
+  box-shadow: 0 0 14px rgba(242, 185, 98, 0.16);
+}
+
+.dg-hardcore .dg-ch-row.is-peak {
+  border-color: rgba(235, 96, 86, 0.9);
+  box-shadow: 0 0 18px rgba(235, 96, 86, 0.28);
+}
+
+.dg-hardcore .dg-ch-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+
+.dg-hardcore .dg-ch-head b {
+  color: #ffe8b8;
+}
+
+.dg-hardcore .dg-ch-head span {
+  font-size: 11px;
+  color: #d6c2a0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dg-hardcore .dg-ch-track {
+  position: relative;
+  height: 9px;
+  border-radius: 999px;
+  background: #2b1c1f;
+  overflow: hidden;
+}
+
+.dg-hardcore .dg-ch-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #79b8aa, #e5b976);
+  transition: width 0.28s ease;
+}
+
+.dg-hardcore .dg-ch-row.is-hot .dg-ch-track i {
+  background: linear-gradient(90deg, #e5b976, #e67e51);
+}
+
+.dg-hardcore .dg-ch-row.is-peak .dg-ch-track i {
+  background: linear-gradient(90deg, #f3ce8a, #d94a44);
+}
+
+.dg-hardcore .dg-ch-tick {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: #fff2cc;
+  box-shadow: 0 0 6px #ffe2a0;
+}

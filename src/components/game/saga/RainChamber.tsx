@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { Doll3D, type PartnerState } from "./Doll3D";
 import { pairMotion } from "@/core/game/pair-runtime";
+import { resolveActionForButton } from "@/core/game/action-model-registry";
 import css from "./RainDesk.module.css";
 
 const linkText = {
@@ -183,7 +184,12 @@ export default function RainChamber({
       </div>
       <div className={css.caption}>
         <span role="status">{paused ? "动作已暂停" : labels}</span>
-        <span>拖动环绕　滚轮缩放</span>
+        <span>
+          {(() => {
+            const slotDef = resolveActionForButton(last || interaction || "");
+            return slotDef ? `3D插槽 ${slotDef.slot}（${slotDef.brothelName}）` : "拖动环绕　滚轮缩放";
+          })()}
+        </span>
       </div>
       {line && (
         <p className={css.echo}>

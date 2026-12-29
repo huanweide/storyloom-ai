@@ -23,6 +23,7 @@ import { relationFor } from "./rain-house";
 import { applyRelationDelta } from "./relation-state";
 import { streetAlive } from "./town-residents";
 import { destinationOf } from "./dungeon-trail";
+import { executeRestActivity, type RestActivityId } from "./rest-activities";
 import {
   qinglouPractice,
   qinglouRobMoney,
@@ -74,6 +75,7 @@ export function worldView(s: RainState) {
       serviceBonus: serviceBonus(s),
       songBonus: songBonus(s),
     },
+    lastRest: s.sheets[s.me]?.rainCareer?.lastRest || null,
     ...publicView,
     performers: publicView.performers.filter(({name,preview}) =>
       canAttend(s.sheets[name] || preview) && !s.ext.partyMembers?.includes(name) && name!==publicView.seat?.name
@@ -121,6 +123,107 @@ export function worldStep(s: RainState, b: Row, ai: Row = {}) {
   }
   if (b.op === "qinglou_together") {
     return qinglouTogether(s, b.name || "灰衣客", b.id);
+  }
+  if (b.op === "rest_activity") {
+    const actor = s.sheets[me] || (s.sheets[me] = {});
+    const partnerName = b.name && known(b.name) ? b.name : "";
+    const partner = partnerName ? s.sheets[partnerName] : undefined;
+    const prevStamina = Number(actor.trainingState?.stamina ?? actor.stamina ?? 60);
+    const prevHealth = Number(actor.trainingState?.health ?? actor.health ?? 90);
+    const res = executeRestActivity({
+      activityId: String(b.id || "window_doze") as RestActivityId,
+      choiceId: String(b.choice || ""),
+      actorName: me,
+      partnerName,
+      stamina: prevStamina,
+      health: prevHealth,
+      day: clock.day,
+      round,
+      seed: round * 7 + clock.period * 13 + (s.ext.worldIntel?.length || 0),
+      partnerRole: typeof partner?.role === "string" ? partner.role : undefined,
+      partnerBackground: typeof partner?.background === "string" ? partner.background : undefined,
+    });
+    if (!res.ok) throw Error(res.error || "这次歇息暂时无法进行");
+
+    const nextStamina = Math.min(100, Math.max(0, Math.round(prevStamina + res.staminaDelta)));
+    const nextHealth = Math.min(100, Math.max(0, Math.round(prevHealth + res.healthDelta)));
+    const nextTs: Row = {
+      ...(actor.trainingState || {}),
+      stamina: nextStamina,
+      health: nextHealth,
+      fainted: false,
+      ...(res.hygieneFull ? { hygiene: 100 } : {}),
+      ...(res.resetRefractory ? { refractoryRounds: 0 } : {}),
+      mood: Math.min(100, Math.max(0, Math.round((actor.trainingState?.mood ?? 50) + res.moodDelta))),
+    };
+    actor.trainingState = nextTs;
+    actor.stamina = nextStamina;
+    actor.health = nextHealth;
+    if (res.clearMarks && actor.attire && typeof actor.attire === "object") {
+      delete actor.attire.marks;
+    }
+    if (res.skillXp) {
+      const skills = qinglouSkills(s);
+      const curSkill = { ...skills[res.skillXp.skill] };
+      curSkill.xp = (Number(curSkill.xp) || 0) + res.skillXp.xp;
+      while (curSkill.xp >= (Number(curSkill.next) || 20)) {
+        curSkill.xp -= Number(curSkill.next) || 20;
+        curSkill.lv = (Number(curSkill.lv) || 1) + 1;
+        curSkill.next = Math.round((Number(curSkill.next) || 20) * 1.6);
+      }
+      actor.rainCareer = { ...(actor.rainCareer || {}), skills: { ...skills, [res.skillXp.skill]: curSkill } };
+    }
+    if (partnerName && partner) {
+      const rel = relationFor(s, partnerName);
+      const relDelta = applyRelationDelta(
+        rel,
+        {
+          ...(res.affectionDelta ? { affection: res.affectionDelta } : {}),
+          ...(res.trustDelta ? { trust: res.trustDelta } : {}),
+          ...(res.desireDelta ? { desire: res.desireDelta } : {}),
+          ...(res.fearDelta ? { fear: res.fearDelta } : {}),
+        },
+        `${res.activity.label} · ${res.choiceLabel}`,
+      );
+      partner.relationState = relDelta.next;
+      if (res.clearMarks && partner.attire && typeof partner.attire === "object") delete partner.attire.marks;
+      if (res.hygieneFull || res.resetRefractory || res.fearDelta || res.despairDelta) {
+        const pts: Row = { ...(partner.trainingState || {}) };
+        if (res.hygieneFull) pts.hygiene = 100;
+        if (res.resetRefractory) pts.refractoryRounds = 0;
+        if (res.fearDelta) pts.fear = Math.max(0, Math.min(100, Math.round((pts.fear ?? 20) + res.fearDelta)));
+        if (res.despairDelta) pts.despair = Math.max(0, Math.min(100, Math.round((pts.despair ?? 10) + res.despairDelta)));
+        partner.trainingState = pts;
+      }
+      remember(s, partnerName, `${res.activity.label}（${res.choiceLabel}）：${res.narrative.slice(0, 56)}`);
+    }
+    if (res.intelClue) {
+      ext.worldIntel = noteIntel(book, {
+        claim: res.intelClue.claim,
+        source: res.intelClue.source,
+        about: res.intelClue.about,
+        destination: "",
+      });
+    }
+    actor.rainCareer = {
+      ...(actor.rainCareer || {}),
+      lastRest: {
+        id: res.activity.id,
+        label: res.activity.label,
+        choiceId: res.choiceId,
+        choiceLabel: res.choiceLabel,
+        partnerName: res.partnerName,
+        narrative: res.narrative,
+        partnerReply: res.partnerReply,
+        effectBadges: res.effectBadges,
+        actionSlot: res.actionSlot,
+        skinId: res.skinId,
+        day: clock.day,
+        round,
+      },
+    };
+    ext.clock = advanceClock(clock, 1);
+    return `${res.activity.label} · ${res.choiceLabel}（${res.effectBadges.join(" · ")}）`;
   }
   if (b.op === "note") {
     const text = String(b.text || "").trim();

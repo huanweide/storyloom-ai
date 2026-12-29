@@ -1039,3 +1039,266 @@
     max-height: 82vh;
   }
 }
+
+/* v3.127 · 九区实景换景与 3D 动作舞台入口 */
+.zone3dToggle {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  z-index: 3;
+  padding: 5px 12px;
+  border: 1px solid #d4af73aa;
+  border-radius: 6px;
+  background: rgba(16, 10, 12, 0.86);
+  color: #ffe3b2;
+  font-size: 12px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  cursor: pointer;
+}
+
+.zone3dToggle[aria-pressed="true"] {
+  background: #7f3f2b;
+  border-color: #f3c47c;
+  color: #fff5e2;
+}
+
+.zone3dWrap {
+  margin-bottom: 12px;
+}
+
+/* v3.128 · 听雨楼美化按钮体系 + 九区真实功能坞 */
+.zoneFuncBox {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(229, 185, 118, 0.34);
+  border-radius: 12px;
+  background: linear-gradient(155deg, rgba(32, 19, 22, 0.88), rgba(18, 12, 14, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 228, 180, 0.08);
+}
+
+.zoneNotice {
+  margin-bottom: 10px;
+  padding: 7px 11px;
+  border-left: 3px solid #e5b976;
+  border-radius: 6px;
+  background: rgba(229, 185, 118, 0.12);
+  color: #ffebc2;
+  font-size: 12px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.skillGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.skillBtn {
+  display: grid;
+  gap: 4px;
+  padding: 9px 11px;
+  text-align: left;
+  border: 1px solid rgba(229, 185, 118, 0.32);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(46, 28, 28, 0.88), rgba(26, 17, 19, 0.94));
+  color: #f4e3c5;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.skillBtn:hover:enabled {
+  transform: translateY(-1px);
+  border-color: #f2ca82;
+  background: linear-gradient(180deg, rgba(84, 42, 36, 0.92), rgba(48, 24, 24, 0.96));
+}
+
+.skillBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.skillTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.skillTop b {
+  color: #ffe6b8;
+}
+
+.skillTop em {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(121, 184, 170, 0.5);
+  background: rgba(16, 34, 32, 0.8);
+  color: #9de2d2;
+  font-style: normal;
+  font-size: 11px;
+}
+
+.skillBtn small {
+  font-size: 11px;
+  color: #cfbda0;
+}
+
+.alleyWrap,
+.restQuickList {
+  display: grid;
+  gap: 8px;
+}
+
+.alleyRow,
+.restQuickBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.alleyInput {
+  min-width: 170px;
+  padding: 6px 10px;
+  border: 1px solid rgba(229, 185, 118, 0.36);
+  border-radius: 8px;
+  background: #140e11;
+  color: #f6e8cc;
+  font-size: 12px;
+}
+
+.funcBtn,
+.funcBtnPrimary,
+.funcBtnDanger,
+.cardBtn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+}
+
+.funcBtn,
+.cardBtn {
+  border: 1px solid rgba(229, 185, 118, 0.42);
+  background: linear-gradient(180deg, #3c2624, #241618);
+  color: #f5e5c8;
+}
+
+.funcBtnPrimary {
+  border: 1px solid #f7cf8b;
+  background: linear-gradient(180deg, #f3ce90, #ce934b);
+  color: #2f190c;
+  font-weight: 700;
+}
+
+.funcBtnDanger {
+  border: 1px solid #d96f62;
+  background: linear-gradient(180deg, #7c2d2a, #4d1b1b);
+  color: #ffebe6;
+}
+
+.funcBtn:hover:enabled,
+.funcBtnPrimary:hover:enabled,
+.funcBtnDanger:hover:enabled,
+.cardBtn:hover:enabled {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.funcBtn:disabled,
+.funcBtnPrimary:disabled,
+.funcBtnDanger:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.restQuickGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.restQuickCard {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid rgba(229, 185, 118, 0.28);
+  border-radius: 10px;
+  background: rgba(20, 13, 16, 0.84);
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.restQuickDesc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #ccb998;
+}
+
+.choicePills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.choicePills button {
+  padding: 3px 9px;
+  border: 1px solid rgba(229, 185, 118, 0.34);
+  border-radius: 999px;
+  background: #1b1316;
+  color: #e4d1b0;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.choicePills button[aria-pressed="true"] {
+  background: linear-gradient(180deg, #9f4435, #722821);
+  border-color: #f3c47c;
+  color: #fff5e2;
+}
+
+.personBtns {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.policyRow {
+  margin-bottom: 6px;
+}
+
+.policyPrivate,
+.policyGate,
+.policyArt {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.policyPrivate {
+  border: 1px solid rgba(235, 134, 118, 0.55);
+  background: rgba(112, 36, 32, 0.52);
+  color: #ffdcd4;
+}
+
+.policyGate {
+  border: 1px solid rgba(229, 185, 118, 0.55);
+  background: rgba(84, 58, 22, 0.52);
+  color: #ffe8b8;
+}
+
+.policyArt {
+  border: 1px solid rgba(121, 184, 170, 0.5);
+  background: rgba(18, 42, 39, 0.6);
+  color: #a9e2d4;
+}

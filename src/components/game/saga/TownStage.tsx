@@ -3,8 +3,11 @@ import {useState, type ReactNode} from "react";
 import {ageMark} from "./role-age";
 import {requestCharacterCard} from "@/core/game/character-card-bus";
 import type {publicVisit} from "@/core/game/night-story-server";
+import palaceStyles from "./PalaceActions.module.css";
 import {TownScenery} from "./TownScenery";
 import {TownStillLife} from "./TownStillLife";
+import {SleepRoomStage} from "./SleepRoomStage";
+import type {SleepSceneView} from "@/core/game/sleep-scene";
 
 type View = ReturnType<typeof publicVisit>;
 type Card = {name:string; age?:number|null; role:string; title:string; bio:string; avatarUrl:string; gender:string; isSelf:boolean};
@@ -43,7 +46,7 @@ function Portrait({who}:{who:Pick<Person,"src"|"name">}){
   return who.src&&failed!==who.src?<img src={who.src} alt="" onError={()=>setFailed(who.src)}/>:<i aria-hidden="true">{who.name.slice(0,1)}</i>;
 }
 const positions:Record<string,number[]>={
-  arena:[52,26,76,12,89],workshop:[37,16,62,78,90],courtyard:[50,27,74,12,89],
+  palace:[24,76,50,9,91],arena:[52,26,76,12,89],workshop:[37,16,62,78,90],courtyard:[50,27,74,12,89],
   dungeon:[30,51,74,11,89],manor:[50,28,72,12,89],homes:[42,20,68,83,94],
   street:[39,62,20,79,92],counter:[35,15,55,74,89]
 };
@@ -84,7 +87,7 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
   const progress=(site as {progress?:{done:number;total:number;caption:string}}|undefined)?.progress;
   const tab=slot==="顺路"&&!site?.links.length?"现场":slot;
   const title=site?.title||place.replace(/ · (门前|潜入)$/,"").split(" · ").at(-1);
-  const summary=entry.infiltrated?"已潜入屋内，脚步声可能惊动旁人。":x.closed?"已打烊。可留在门外行动，或等到开门。":x.opening&&entry.outside&&!v.night.clues.some(c=>c.startsWith("裴宅"))?x.opening:site?.scene||x.roomHint;
+  const summary=x.palace?x.palace.hint:entry.infiltrated?"已潜入屋内，脚步声可能惊动旁人。":x.closed?"已打烊。可留在门外行动，或等到开门。":x.opening&&entry.outside&&!v.night.clues.some(c=>c.startsWith("裴宅"))?x.opening:site?.scene||x.roomHint;
   const choose=(next:string)=>{select(next);inspect(false);switchTo("现场")};
   const open=()=>person&&requestCharacterCard(person.name,person.sheet);
   const routes=<div className="stage-doors" aria-label="附近门牌">
@@ -92,24 +95,34 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
       aria-pressed={(x.zones.length?zone:room)===d.id}
       onClick={()=>x.zones.length?enter(venue,room,d.id):enter(venue,d.id)}>{d.name}{tab==="去处"&&<small>{d.hint}</small>}</button>)}
   </div>;
-  return <div className="town-stage" data-venue={venue} data-site={site?.code||x.shopId||venue} data-wide={tab!=="现场"} data-private={residential} data-outside={entry.outside}>
-    <TownScenery code={site?.code||[venue,room].join("/")} dark={x.clock.period>=2} painted={!!site&&!still}/>
+  return <div className={x.palace?"town-stage "+palaceStyles.venue:"town-stage"} data-venue={venue} data-site={site?.code||x.shopId||venue} data-wide={tab!=="现场"} data-private={residential} data-outside={entry.outside}>
+    {!x.palace&&<TownScenery code={site?.code||[venue,room].join("/")} dark={x.clock.period>=2} painted={!!site&&!still}/>}
     <header className="stage-head">
       <div>
         {room&&<button disabled={busy} onClick={()=>enter(venue,zone?room:"")}>‹ {zone?x.doors.find(d=>d.id===room)?.name:"出门"}</button>}
         <h1>{title}</h1>
+        {x.palace&&<b>{x.palace.hidden?"隐匿中":room?"宫禁之内":x.palace.allowed.includes("court")?"今日已验":"宫门待验"}</b>}
         {(entry.gate||x.closed)&&<b>{x.closed?"打烊":entry.access}</b>}
         {progress&&<span title={progress.caption}>{progress.caption} · {progress.done}/{progress.total}</span>}
       </div>
       {!!doors.length&&tab!=="去处"&&routes}
     </header>
     <div className="stage-space">
+      {!residential && (x as {sleepScene?: SleepSceneView}).sleepScene?.active && (
+        <SleepRoomStage
+          scene={(x as {sleepScene: SleepSceneView}).sleepScene}
+          busy={busy}
+          compact
+          onInspectActor={(n) => requestCharacterCard(n)}
+          onStealGuardKey={() => submit("趁门口守卫打盹，轻轻摸走门房钥匙")}
+        />
+      )}
       {still&&site&&<TownStillLife code={site.code} open={examine}/>}
       <div className="stage-actors" key={page} data-count={shown.length} data-still={still}>
         {shown.map((p,i)=><button key={p.name} className="stage-seat" data-rank={p.rank} style={{left:xs[i]+"%",scale:"none"}}
           aria-label={p.name+" · "+ageMark(p.age)+" · "+p.role} aria-pressed={p===person}
           onClick={()=>choose(person===p?"":p.name)} disabled={busy}>
-          <span><Portrait who={p}/></span><b>{p.name}</b><small>{ageMark(p.age)} · {p.sleeping?"已睡":p.role}</small>
+          <span title={"查看"+p.name+"的角色卡"} onClick={e=>{e.stopPropagation();if(!busy)requestCharacterCard(p.name,p.sheet)}}><Portrait who={p}/></span><b>{p.name}</b><small>{ageMark(p.age)} · {p.sleeping?"已睡":p.role}</small>
         </button>)}
       </div>
       {pages>1&&<button className="stage-page" onClick={()=>{choose("");move((page+1)%pages)}}>在场 {cast.length} 人 · {page+1}/{pages} ›</button>}

@@ -10,6 +10,9 @@
  * 5. 结束导出时：检查章尾悬念钩子 → 生成结尾 → 拼接正文 → 保存为 StoryNode.content
  */
 
+import { workshopPrompt, type CraftContext } from "./workshop";
+import { advanceWorkshops, craftReply, craftScene, craftSettlement, readDraft } from "./workshop-story";
+import { workshopCity } from "./workshop-site";
 import { resolvePackOperation } from "./pack-operation";
 import { prisma } from "@/lib/prisma";
 import { brothelOutburstFromBias, normalizeBrothelState as normalizeBrothelOutburstState } from "@/core/game/brothel";
@@ -111,10 +114,12 @@ import { namesOriginal } from "./pact-news";
 import { recordPactDeeds } from "./pact-news";
 import { buildTaskBoard, normalizeTaskState } from "./task-core";
 import { buildTownLifeBoard, normalizeTownLifeState, settleTownLife } from "./town-life";
+import { buildRumorBoard, tickRumorMill } from "./rumor-engine";
 import { getEffectiveConfig as projectConfig } from "@/core/llm/client";
 import { innAnchor } from "./inn-life";
 import { transferSource } from "./reconcile";
 import { townPossessions } from "./city-property";
+import {manuscriptPrompt} from "./manuscript";
 import { applyCityRelicChange, cityRelicHints } from "./city-relic";
 import { streetPrompt, streetCast, streetAct, streetIntent } from "./town-residents";
 import { townEncounter } from "./town-encounter";
@@ -697,6 +702,8 @@ export function applyItemChanges(
     i.name === name && (i.owner || DEFAULT_OWNER) === owner;
 
   for (const change of changes) {
+    // 文本补丁只有物名，不能替同名实物选编号或重复发货。
+    if (updatedItems.some(i=>i.craft && i.name===change.name)) continue;
     if (applyCityRelicChange(updatedItems, change, round)) continue;
     const owner = change.owner || DEFAULT_OWNER;
     if (change.operation === "gain") {
@@ -1980,6 +1987,15 @@ worldStateInjected?: boolean;
             : null;
           ctx.townLifeBoard = tlSettled ? buildTownLifeBoard(tlSettled, { who }) : "";
         }
+        // 世界舆论与传闻看板：按游戏日自运行并注入在场人物的谈资立场（严格不泄露未坐实真名）
+        {
+          const rmRaw = (extParsed as any).rumorMill;
+          const sagaSheetsForRumor = ((ctx._sagaSnap as any)?.characterSheets as Record<string, any> | undefined) || {};
+          const rmSettled = rmRaw && Array.isArray(rmRaw.topics) && rmRaw.topics.length
+            ? tickRumorMill(rmRaw, { day: normalizeClock((extParsed as any).clock).day || 1, sheets: sagaSheetsForRumor, me: who })
+            : undefined;
+          ctx.rumorBoard = rmSettled ? buildRumorBoard(rmSettled, (ctx.characters || []).map((c) => c.name)) : "";
+        }
         // v3.82.0 P0：世界态度与在场者信息差——只化氛围，不给全知视角。
         ctx.consequenceBoard = buildConsequenceBoard((extParsed as any).consequences, (ctx.characters || []).map((c) => c.name));
         const sagaRepute = (ctx._sagaSnap as any) || (session.sagaId ? await prisma.gameSaga.findUnique({ where: { id: session.sagaId }, select: { characterSheets: true, relations: true, sourceSnapshot: true } }) : null);
@@ -2592,6 +2608,13 @@ worldStateInjected?: boolean;
     });
     return saved.sheets;
   };
+  let counter:ReturnType<typeof craftScene>;
+  const orderWords=input.actionText||selectedOptionText||"";
+  const benchExt=parseExtensions(session.extensions);
+  const benchContext=session.sagaId?workshopPrompt(ctx.items,benchExt.workshops,{
+    me:ctx.playAsName||"主角",city:workshopCity(benchExt),present:benchExt.partyMembers||[]
+  }):"";
+  if(benchContext)narrativeAction+="\n"+benchContext;
   let destination:ReturnType<typeof townDestination>;
   let townLocation="";
   let innListener="";
@@ -2605,6 +2628,12 @@ worldStateInjected?: boolean;
       const raw=((ctx._sagaSnap as any)?.characterSheets||{}) as Record<string,any>
       const cast=location===TOWN_DESTINATION?await ensureResidents(raw,me):raw;
       const streetHere=visitView(townExt,me,cast)
+      if(location===streetHere.place||location===TOWN_DESTINATION){
+        counter=craftScene({ext:townExt,sheets:cast,items:ctx.items,me,round:session.currentRound},orderWords,input.target);
+        const book=manuscriptPrompt(ctx.items||[],me,streetHere.people,input.target);
+        if(book)narrativeAction+="\n"+book;
+        if(streetHere.palace)narrativeAction+="\n"+visitPrompt(townExt,me,cast,input.target);
+      }
       if((location===streetHere.place||location===TOWN_DESTINATION)&&streetHere.street.spot>=0&&streetHere.street.locals.length){
         streetScene={me,cast};
         const relics=cityRelicHints(ctx.items,cast,streetHere.people.filter(n=>!streetHere.sleeping.includes(n)),me);
@@ -2623,6 +2652,9 @@ worldStateInjected?: boolean;
     const cast = await ensureResidents((current?.characterSheets || {}) as Record<string,any>,who);
     streetScene={me:who,cast};
     const here = visitView(extHere,who,cast);
+    counter=craftScene({ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
+    const pages=manuscriptPrompt(ctx.items||[],who,here.people,input.target);
+    if(pages)narrativeAction+="\n"+pages;
     const relics=cityRelicHints(ctx.items,cast,here.people.filter(n=>!here.sleeping.includes(n)),who);
     if(relics)narrativeAction+="\n"+relics;
     if(here.tavern&&!here.entry.outside){
@@ -2733,6 +2765,7 @@ worldStateInjected?: boolean;
     if(innListener) userPrompt+="\n正在同"+innListener+"直接交谈，开篇由本人回应此刻的问题，写出上次谈话之后发生的新变化。不要再次复述过路人的杂音或引入无关的打断。";
     userPrompt += "\n【开笔前核对】" + townAnchor + "。地点与时段直接作为事实使用，正文不必报地名。第一句直接回应玩家或写人物正办的事，避免反复描写晨光、窗棂、大堂和茶气。提及不在场的人只能追述，不能写成当场看见。按人物性格回应，保留原有正文和选项格式。";
   }
+  if(counter)userPrompt+="\n"+counter.prompt;
   const messages = [
     { role: "system" as const, content: finalSystemPrompt },
     { role: "user" as const, content: userPrompt },
@@ -2769,12 +2802,12 @@ worldStateInjected?: boolean;
         fullResponse += chunk.content;
         const filtered = streamFilter.push(chunk.content);
         if (filtered.text) yield { type: "token", content: filtered.text };
-        for (const m of filtered.marks) yield { type: "mark", content: m };
+        for (const m of filtered.marks) if(!counter||!m.startsWith("CI|"))yield { type: "mark", content: m };
       }
     }
     const flushed = streamFilter.flush();
     if (flushed.text) yield { type: "token", content: flushed.text };
-    for (const m of flushed.marks) yield { type: "mark", content: m };
+    for (const m of flushed.marks) if(!counter||!m.startsWith("CI|"))yield { type: "mark", content: m };
     // W10：尾账计时起点 = 流式正文结束之后（解析 → 判定 → 结算 → 落库 → 入队）
     tailStartAt = Date.now();
   } catch (err: any) {
@@ -2793,8 +2826,15 @@ worldStateInjected?: boolean;
   }
 
   // 5. 解析输出（v3.90：先剥离 <world_patch> 避免标签漏进正文，若真的发生穿衣/解绑/堕落则写回人物卡）
-  const { cleanText: rawWithoutWorldPatch, patch: mainWorldPatch } = extractWorldPatch(fullResponse);
+  const sketch=readDraft(fullResponse);
+  const reply=counter?craftReply(counter,sketch.malformed?{}:sketch.draft,sketch.text.split(/\n(?:===|CRAFT\||【情节进度)/)[0]):undefined;
+  const { cleanText: rawWithoutWorldPatch, patch: mainWorldPatch } = extractWorldPatch(sketch.text);
   const parsed = parseGameOutput(rawWithoutWorldPatch);
+  if(!parsed.narrative.trim()&&counter){
+    yield {type:"error",error:"师傅没有作答，本轮未入账。"};
+    return;
+  }
+  if(reply?.line)parsed.narrative+="\n\n"+reply.line;
   // v3.95：城镇出行推演的结果只信隐藏标记（缺标记时保守兜底）；先剥掉标记，后续正文/字数/落库都用干净文本
   let townTravelOutcome: TownTravelOutcome | null = null;
   if (input.townTravel) {
@@ -2867,7 +2907,7 @@ worldStateInjected?: boolean;
 
   // 6. R7：模型只提案，应用层校验后才落库（防幻觉状态污染世界）
   const proposal = validateStateProposal({
-    itemChanges: parsed.itemChanges as any,
+    itemChanges: reply?.protect ? [] : parsed.itemChanges as any,
     newEntities: parsed.newEntities as any,
   });
   if (proposal.rejected.length > 0) {
@@ -2890,6 +2930,7 @@ worldStateInjected?: boolean;
   // 被拦下（blocked）仍然一律不放——那是真的没到手。
   const lootSettled = itemSettlementAllowed(attempt.outcome);
   let storedItemChanges = acceptedItemChanges.filter((c) => {
+    if (session.sagaId && benchExt.workshops?.shops.some(s=>s.quote?.name===c.name||s.orders.some(o=>o.name===c.name)))return false;
     if (!pactGuard.allows(c)) return false;
     if (!keptSet.has(c)) return false;
     if (c.operation !== "gain" && c.operation !== "transfer") return true;
@@ -4179,7 +4220,7 @@ worldStateInjected?: boolean;
   // v3.49.0 P5：钱财回执 MONEY → 钱包过账（只认主角本人，透支整笔拒绝）
   const economyStep = settleMoneyReceipt(
     normalizeEconomy((rawExt as any).economy, String(ctx.worldFacts || "")),
-    pactGuard.money(parsed.moneyRaw),
+    reply?.protect ? "" : pactGuard.money(parsed.moneyRaw),
     playerName || "主角",
   );
   // 相识账：这一拍见到的/谈过的/同过事的都并入底账，往后章也带着走
@@ -4387,9 +4428,10 @@ worldStateInjected?: boolean;
   // 整份写回会静默吞掉这些。只覆盖引擎本轮真正负责的键，其余以最新快照为底。
   let adventureNames:string[]=[]
   let mirrorAdventure:(()=>Promise<unknown>)|undefined
+  let workshopReceipt=reply?.line||"";
   await stateWriter.exclusive("session:" + session.id, async () => {
     const freshExt = await prisma.gameSession.findUnique({
-      where: { id: session.id }, select: { extensions: true },
+      where: { id: session.id }, select: { extensions: true, currentRound:true },
     });
     // v3.82：回合运行期间玩家可能又在面板真实做了事（已写进最新 extensions）。
     // 以最新事件流为底并入本轮新事件，绝不拿回合开始那份旧 npcEvents 整段覆盖；
@@ -4410,6 +4452,13 @@ worldStateInjected?: boolean;
     // v3.102.0（P0-2）：主推演流不直接修改 consequences（地牢/越界/信念），绝不用回合初快照覆盖并发期间写入的新 consequences
     const posted = parseExtensions(freshExt?.extensions ?? rawExt).commissions;
     const freshTown = parseExtensions(freshExt?.extensions ?? rawExt);
+    if(session.sagaId && (counter||freshTown.workshops||extBefore.workshops) &&
+        ((freshTown.workshops?.revision||0)!==(extBefore.workshops?.revision||0)||
+        freshExt?.currentRound!=null&&freshExt.currentRound!==session.currentRound||
+        counter&&(freshTown.townVisit?.revision!==extBefore.townVisit?.revision||
+          JSON.stringify(freshTown.clock)!==JSON.stringify(extBefore.clock)||
+          JSON.stringify(freshTown.economy?.wallet)!==JSON.stringify(extBefore.economy?.wallet))))
+      throw Error("回合或铺面账目已变，请刷新再试。");
     const walked = townTick ? walkTo(freshTown,destination) : freshTown;
     const timePatch = townTick
       ? visitTime(walked,1,newRound,innListener?{name:innListener,action:input.actionText||"交谈",prose:parsed.narrative}:undefined)
@@ -4463,6 +4512,10 @@ worldStateInjected?: boolean;
       declaredFacts: extForWrite.declaredFacts,
       goals: extForWrite.goals,
       ...timePatch,...teamPatch,
+      // 城内正文会把 current 改成门牌。保留进入街市前的城名。
+      ...((townLocation || (input.townTravel && townTravelOutcome?.arrived && townTravelOutcome.kind==="depart")) ? {
+        workshops: { ...(freshTown.workshops || {revision:0, shops:[], skill:{}, serial:0}), city: workshopCity(freshTown) }
+      } : {}),
       places: extForWrite.places,
       worldLog: extForWrite.worldLog,
       worldHistory: extForWrite.worldHistory,
@@ -4504,7 +4557,37 @@ worldStateInjected?: boolean;
       else delete extMerged.journey;
     }
 
+    const saveTurn=async(sagaId?:string)=>{
+    let changedSheets:Record<string,any>|undefined;
+    if(sagaId){
+      const roster=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{characterSheets:true}});
+      if(!roster)throw Error("找不到游戏本");
+      const sheets=(roster.characterSheets||{}) as Record<string,any>;
+      const before=JSON.stringify(sheets);
+      const c:CraftContext={ext:{...walked,economy:extMerged.economy},me:ctx.playAsName||"主角",sheets,round:newRound,items:updatedItems};
+      if(reply)craftSettlement(c,reply);
+      // 用行动前的钱物办单，再按行动后的钟点推进生产和交货。
+      c.ext={...extMerged,workshops:c.ext.workshops||extMerged.workshops,economy:c.ext.economy};
+      const settled=advanceWorkshops(c,!!counter&&!nextJourney);
+      if(settled.lines.length){
+        const text=settled.lines.join(" ");
+        workshopReceipt=[workshopReceipt,text].filter(Boolean).join("\n");
+        parsed.narrative+="\n\n"+text;
+        consequences.you.push("【交货】"+text);
+      }
+      updatedItems=c.items;
+      extMerged.workshops=c.ext.workshops;
+      extMerged.economy=c.ext.economy;
+      if(workshopReceipt){
+        const people=[c.me,...counter?[counter.maker]:[]];
+        extMerged.npcEvents=appendEvent(extMerged.npcEvents,{line:workshopReceipt,who:people,knownBy:people,kind:"panel",round:newRound,weight:"minor"});
+        if(extMerged.townVisit)extMerged.townVisit.last=workshopReceipt;
+      }
+      if(JSON.stringify(sheets)!==before)changedSheets=sheets;
+    }
+    if(signal?.aborted)throw new DOMException("取消本轮","AbortError");
     await prisma.$transaction([
+      ...(sagaId&&changedSheets?[prisma.gameSaga.update({where:{id:sagaId},data:{characterSheets:changedSheets}})]:[]),
       prisma.gameState.upsert({
         where: { sessionId_round: { sessionId: session.id, round: newRound } },
         create: {
@@ -4519,7 +4602,7 @@ worldStateInjected?: boolean;
           entities: allEntities as any,
           items: updatedItems as any,
           plotProgress: finalProgress,
-          wordCount,
+          wordCount:parsed.narrative.length,
         },
         update: {
           playerAction:
@@ -4531,21 +4614,27 @@ worldStateInjected?: boolean;
           entities: allEntities as any,
           items: updatedItems as any,
           plotProgress: finalProgress,
-          wordCount,
+          wordCount:parsed.narrative.length,
         },
       }),
       prisma.gameSession.update({
         where: { id: session.id },
         data: {
           currentRound: newRound,
-          totalWords: newTotalWords,
+          totalWords: newTotalWords+parsed.narrative.length-wordCount,
           plotProgress: finalProgress,
           // 每轮都写：attempts 回执要跨刷新可见（因果没变也要写）
           extensions: extMerged as any,
         },
       }),
     ]);
+    };
+    const id=session.sagaId;
+    if(id&&(counter||freshTown.workshops?.shops.length||streetScene))
+      await stateWriter.exclusive("saga:"+id,()=>saveTurn(id));
+    else await saveTurn();
   });
+  if(workshopReceipt)yield {type:"token",content:"\n\n"+workshopReceipt};
 
   if(mirrorAdventure)await mirrorAdventure().catch(()=>console.warn("[同行] 角色摘要暂未同步，收据已保存"))
   if(session.sagaId&&!nextJourney&&nextPlaces.current&&pactStart.pacts?.jobs.some(j=>activeHunt(j)&&j.trail?.joined)){

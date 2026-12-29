@@ -63,6 +63,9 @@ import {
   normalizeLitigation,
   startIntake,
   replyIntake,
+  fileReport,
+  advanceReports,
+  requestDossier,
   rollDailyNpcCases,
   ensurePlayerCriminalTrial,
   joinGallery,
@@ -95,6 +98,7 @@ import {
   type TranscriptItem,
 } from "@/core/game/justice-trial";
 import { avatarFileHash } from "@/core/game/avatar";
+import { normalizeRumorMill, persuadeOfficialCampaign, spreadStreetRumor, tickRumorMill } from "@/core/game/rumor-engine";
 import { mkdir, copyFile, access } from "fs/promises";
 import path from "path";
 
@@ -313,9 +317,11 @@ export async function GET(req: Request) {
         rng: Math.random,
       });
       cur = { ...cur, litigation: rolled.litigation };
+      const rmNext = tickRumorMill(ctxExt.rumorMill, { day: gameDayOf(ctxExt, ctx.round), sheets, me });
       return {
         patch: {
           justice: cur,
+          rumorMill: rmNext,
           ...(Array.isArray(ctxExt.partyMembers)&&cur.prison?.cells.length?{partyMembers:ctxExt.partyMembers.filter((n:string)=>!confined(cur,n,gameDayOf(ctxExt,ctx.round)))}:{}),
           worldMarks: buildWantedMarks(ctx.ext.worldMarks, cur, me, ctx.round, curName),
         },
@@ -324,6 +330,7 @@ export async function GET(req: Request) {
     });
     const econ = normalizeEconomy(ext.economy, String(row.saga?.sourceSnapshot || ""));
     const llmCfg = await getCourtLlmConfig();
+    const rumorsNow = tickRumorMill(ext.rumorMill, { day, sheets, me });
     return NextResponse.json({
       ok: true,
       day,
@@ -336,6 +343,7 @@ export async function GET(req: Request) {
           office: officeViewOf(saved.career!, sheets, sagaId, round),
         }),
         litigation: litigationView(saved.litigation || emptyLitigation(), day, str(url.searchParams.get("focusTrialId"), 40) || undefined, { npcDirectory: npcCandidatesOf(sheets, me, dead).map((c) => ({ name: c.name, title: c.title })) }),
+        rumors: rumorsNow,
       },
       state: saved,
       wallet: econ.wallet.amount,
@@ -688,6 +696,7 @@ export async function POST(req: Request) {
               office: officeViewOf(j.career!, sheets, sagaId, round),
             }),
             litigation: litigationView(j.litigation || emptyLitigation(), clock.day, focusTrialForView || undefined, { npcDirectory: npcCandidatesOf(sheets, me, dead).map((c) => ({ name: c.name, title: c.title })) }),
+            rumors: normalizeRumorMill(patch.rumorMill || ext.rumorMill),
           },
           courtLlm: { available: Boolean(llmCfgPost), label: llmCfgPost?.label || "堂审 LLM" },
         },
@@ -1087,6 +1096,110 @@ export async function POST(req: Request) {
         }catch(err){return {result:{error:(err as Error).message}}}
       } else if (action === "execute") {
         j = executeSentence(j, str(body?.caseId, 40), round);
+      } else if (action === "report_open") {
+        try {
+          const kind = (["help", "missing", "tip", "accuse"] as const).includes(body?.kind) ? body.kind : "missing";
+          const rep = fileReport(getLit(j), {
+            kind,
+            reporterName: me,
+            anonymous: Boolean(body?.anonymous),
+            confidential: Boolean(body?.confidential),
+            accusedName: str(body?.accusedName, 24),
+            crime: CRIMES.includes(body?.crime) ? body.crime : "",
+            statement: str(body?.statement, 500),
+            sourceOrigin: str(body?.sourceOrigin, 40),
+            originPlace: str(body?.originPlace, 30) || "本城值房",
+            targetPlace: str(body?.targetPlace, 30),
+            day: clock.day,
+            round,
+          });
+          j = { ...j, litigation: rep.litigation };
+          result = { report: rep.report, merged: rep.merged, note: rep.report.notes.at(-1) || "已记入报述簿。" };
+        } catch (err) {
+          return { result: { error: (err as Error).message } };
+        }
+      } else if (action === "dossier_request") {
+        const op = (["ask", "excerpt", "borrow"] as const).includes(body?.op) ? body.op : "ask";
+        const postId = str(body?.officerPost, 24) || "penal_registrar";
+        const officerName = j.career?.seats?.[postId] || j.career?.seats?.penal_registrar || "值房主簿";
+        const officerSheet = sheets[officerName] || {};
+        const trust = Number(officerSheet?.relationState?.axes?.trust) || 20;
+        const bribe = num(body?.bribe);
+        if (bribe > 0) {
+          const econCur = normalizeEconomy(ext.economy, snapshot);
+          const moved = applyMoneyChanges(econCur.wallet, [{ who: me, delta: -bribe, reason: `调卷打点：${officerName}` }], me);
+          if (moved.rejected.length) return { result: { error: `钱囊不足 ${bribe} ${curName}。` } };
+          patch.economy = { ...econCur, wallet: moved.next };
+        }
+        const reqRes = requestDossier(getLit(j), {
+          caseRef: str(body?.caseRef, 40) || "旧案",
+          op,
+          officerName,
+          officerPost: postId,
+          leaning: str(officerSheet?.leaning || "evidence", 20),
+          relationTrust: trust,
+          hasBribe: bribe >= 15,
+          missingOriginal: Boolean(body?.missingOriginal),
+          hasRemoteCopy: Boolean(body?.hasRemoteCopy),
+          round,
+        });
+        j = { ...j, litigation: reqRes.litigation };
+        result = { entry: reqRes.entry, note: reqRes.entry.note };
+      } else if (action === "campaign_pitch") {
+        const headline = str(body?.headline, 80);
+        if (!headline) return { result: { error: "先写清你要传播的议题标题。" } };
+        const postId = str(body?.officialPost, 24) || "judge";
+        const officialName = j.career?.seats?.[postId] || j.career?.seats?.judge || "裴肃";
+        const officialSheet = sheets[officialName] || {};
+        const trust = Number(officialSheet?.relationState?.axes?.trust) || 20;
+        const bribe = Math.min(200, num(body?.bribe));
+        if (bribe > 0) {
+          const econCur = normalizeEconomy(ext.economy, snapshot);
+          const moved = applyMoneyChanges(econCur.wallet, [{ who: me, delta: -bribe, reason: `游说官府宣讲：${officialName}` }], me);
+          if (moved.rejected.length) return { result: { error: `钱囊不足 ${bribe} ${curName}，打点不起。` } };
+          patch.economy = { ...econCur, wallet: moved.next };
+        }
+        const hasEvidence = Boolean(body?.useEvidence && ((ext.townBag?.["私密书信"] || 0) > 0 || (ext.townBag?.["供状抄件"] || 0) > 0 || (ext.townBag?.["改注底单"] || 0) > 0));
+        const die = 1 + Math.floor(Math.random() * 20);
+        const pitched = persuadeOfficialCampaign(patch.rumorMill || ext.rumorMill, {
+          headline,
+          detail: str(body?.detail, 220),
+          personaTag: str(body?.personaTag, 24),
+          officialName,
+          officialPost: postId,
+          leaning: str(officialSheet?.leaning || "strict", 20),
+          playerFame: Number((ext as any).repute?.chars?.[me]?.fame) || 0,
+          trust,
+          hasEvidence,
+          bribe,
+          die,
+          day: clock.day,
+          me,
+        });
+        const ticked = tickRumorMill(pitched.mill, { day: clock.day, sheets, me });
+        patch.rumorMill = ticked;
+        if (pitched.suspicion) {
+          j = openCase(j, {
+            crime: "rumor_panic",
+            round,
+            note: `向${officialName}游说未果，反被怀疑妖言惑众`,
+            evidence: [{ kind: "witness", text: `${officialName}怀疑无据造谣`, weight: 1, witnessName: sheets[officialName] ? officialName : undefined }],
+          }).state;
+        }
+        result = { okCampaign: pitched.ok, suspicion: pitched.suspicion, note: pitched.note, topic: pitched.topic || null, rumors: ticked };
+      } else if (action === "rumor_spread") {
+        const headline = str(body?.headline, 80);
+        if (!headline) return { result: { error: "先写清你要散播的风声。" } };
+        const sp = spreadStreetRumor(patch.rumorMill || ext.rumorMill, {
+          headline,
+          detail: str(body?.detail, 220),
+          personaTag: str(body?.personaTag, 24),
+          place: str(body?.place, 30) || "坊市街口",
+          day: clock.day,
+        });
+        const ticked = tickRumorMill(sp.mill, { day: clock.day, sheets, me });
+        patch.rumorMill = ticked;
+        result = { note: sp.note, topic: sp.topic, rumors: ticked };
       } else {
         return { result: { error: `未知动作：${action}` } };
       }

@@ -30,6 +30,8 @@ export function nightState(value: unknown) {
     skin: Math.max(0, Math.min(1, Math.floor(Number(x.skin) || 0))),
     clues: list(x.clues, 32, 140),
     seen: list(x.seen, 20, 120),
+    sedated: list(x.sedated, 12, 30),
+    acted: list(x.acted, 24, 60),
     lastRoll: safe(x.lastRoll, 175),
     scene:
       scene && safe(scene.text)
@@ -98,6 +100,7 @@ export function nightView(
   me: string,
   sheets: Row,
   shut: boolean,
+  rumorAlertBonus = 0,
 ) {
   const n = nightState(v.night);
   const estate = reconcileManorEstate(v.estate, sheets, clock.day);
@@ -142,7 +145,8 @@ export function nightView(
     23,
     (type === "manor" ? 18 : type === "inn" ? 14 : 15) +
       Math.min(6, v.hot || 0) +
-      Math.min(4, v.inn?.wine || 0),
+      Math.min(4, v.inn?.wine || 0) +
+      Math.max(0, Math.min(4, Math.floor(rumorAlertBonus || 0))),
   );
   return {
     n,
@@ -192,9 +196,9 @@ export function nightRoll(
   if (useKit && !x.n.kit) throw Error("夜行囊用完了");
   const die = 1 + Math.floor(Math.min(0.999999, Math.max(0, random)) * 20);
   const kitBonus = useKit ? 4 : 0;
-  // 撬锁工具 +2、夜路图 +1（随身行囊里有就生效；夜行囊走 useKit）
+  // 撬锁工具 +2、夜路图 +1、门房钥匙 +4（偷自外门打盹守卫）
   const toolBonus =
-    (bag["撬锁工具"] > 0 ? 2 : 0) + (bag["夜路图"] > 0 ? 1 : 0);
+    (bag["撬锁工具"] > 0 ? 2 : 0) + (bag["夜路图"] > 0 ? 1 : 0) + (bag["门房钥匙"] > 0 ? 4 : 0);
   const total = die + x.skill + x.luck + kitBonus + toolBonus;
   if(x.remaining===0)throw Error("今夜这把锁不能再试。");
   const picks=bag["撬锁工具"]>0?2:0;

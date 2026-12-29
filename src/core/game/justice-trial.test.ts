@@ -309,14 +309,24 @@ describe("证人死了就没了 / 民事判词与视图契约", () => {
     expect(out.fineAmount).toBe(out.compensation); // 罪成赔付与罚金合并裁断
 
     const weak = makeTrial({
-      plaintiff: { name: "阿青", title: "报案人", isPlayer: true, demand: "赔偿", statement: "空口乱告" },
+      plaintiff: { name: "阿青", title: "报案人", isPlayer: true, demand: "赔偿", statement: "我以为是他拿的" },
       evidence: [],
       defenseScore: 5,
     });
     const out2 = computeDisputeOutcome(weak);
-    expect(out2.verdict).toBe("false_accusation");
-    expect(out2.fineAmount).toBeGreaterThan(0);
+    expect(out2.verdict).toBe("acquitted");
+    expect(out2.fineAmount).toBe(0);
     expect(out2.compensation).toBe(0);
+
+    const malicious = makeTrial({
+      plaintiff: { name: "阿青", title: "报案人", isPlayer: true, demand: "赔偿", statement: "故意栽赃" },
+      evidence: [{ kind: "paper", text: "查实伪证与指使栽赃契条", weight: 4, side: "defendant", maliciousProof: true }],
+      defenseScore: 5,
+    });
+    const out3 = computeDisputeOutcome(malicious);
+    expect(out3.verdict).toBe("false_accusation");
+    expect(out3.fineAmount).toBeGreaterThan(0);
+    expect(out3.compensation).toBe(0);
   });
 
   it("视图投影 docket 与详情都带 caseRef，normalizeLitigation 容错旧档", () => {

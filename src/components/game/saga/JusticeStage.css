@@ -1175,3 +1175,19 @@
   border-top:1px solid #b79662; color:#fff1ce; font:14px/1.45 system-ui;
 }
 .fv[data-justice] .js-receipt[data-bad=true] { background:#5c261bf2 }
+
+.fv[data-justice] .js-extra-pane { display: grid; gap: 12px; }
+.fv[data-justice] .js-extra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.fv[data-justice] .js-extra-card {
+  display: grid; gap: 8px; padding: 12px; border: 1px solid #b7966280; background: #1c1914e6; color: #f6e7c6;
+}
+.fv[data-justice] .js-extra-card h3 { margin: 0; font-size: 16px; color: #ffd992; }
+.fv[data-justice] .js-form-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.fv[data-justice] .js-form-row :is(input, select) {
+  flex: 1 1 120px; min-height: 36px; padding: 4px 8px; border: 1px solid #9f7d4d; background: #111616; color: #f7e9cd;
+}
+.fv[data-justice] .js-check-line { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #e8d2a6; }
+.fv[data-justice] .js-rep-list { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; }
+.fv[data-justice] .js-rep-item { display: grid; gap: 3px; padding: 8px 10px; border-left: 3px solid #d29b53; background: #192221e8; color: #f4e4c1; font-size: 13px; }
+.fv[data-justice] .js-log-line { display: block; margin: 2px 0; color: #e2cfa4; font-size: 12px; }
+

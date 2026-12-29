@@ -64,6 +64,9 @@ export const CRIME_NAME: Record<CrimeKind, string> = {
   defiance: "拒捕抗官",
   contract: "契约违约",
   homicide: "杀人",
+  stalking: "夜闯侵扰",
+  missing: "失踪寻人",
+  rumor_panic: "妖言惑众",
 };
 
 const CLAMP = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(n)));
@@ -89,6 +92,14 @@ export interface TrialEvidence {
   side: "plaintiff" | "defendant";
   witnessName?: string;
   source?: string;
+  /** 生前签押笔录：证人死后仍作为书证留存（不算出庭人证） */
+  documentaryRecord?: boolean;
+  /** 消息源头标签：相同源头的多条转述只计最高一条权重 */
+  sourceOrigin?: string;
+  /** 证人是否已故 */
+  witnessDeceased?: boolean;
+  /** 明确的恶意构陷/伪证依据：仅在此依据存在时才判诬告反坐 */
+  maliciousProof?: boolean;
 }
 
 export interface TrialWitness {
@@ -183,6 +194,38 @@ export interface GalleryChatItem {
   text: string;
 }
 
+export interface JusticeReport {
+  id: string;
+  kind: "help" | "missing" | "tip" | "accuse";
+  reporterName: string; // 空串表示真匿名
+  anonymousToken?: string;
+  confidential?: boolean;
+  accusedName: string; // 允许空串，绝不暗换被告
+  crime?: CrimeKind | ""; // 允许空串，绝不默认盗窃
+  statement: string;
+  sourceOrigin?: string;
+  corroboratedBy: string[];
+  originPlace: string;
+  targetPlace?: string;
+  dispatchedDay: number;
+  arrivesDay: number;
+  status: "open" | "investigating" | "stalled" | "linked" | "closed";
+  linkedTrialId?: string;
+  notes: string[];
+  createdRound: number;
+}
+
+export interface DossierLogEntry {
+  id: string;
+  caseRef: string;
+  op: "ask" | "excerpt" | "borrow";
+  officerName: string;
+  officerPost: string;
+  outcome: "granted" | "denied_procedure" | "ignored_indifferent" | "refused_order" | "copy_only" | "lost";
+  note: string;
+  round: number;
+}
+
 export interface LitigationState {
   lastDailyDay: number;
   dailyNote: string;
@@ -190,10 +233,12 @@ export interface LitigationState {
   intakeRecords: IntakeRecord[];
   trials: TrialCase[];
   chatLog: GalleryChatItem[];
+  reports?: JusticeReport[];
+  dossierLog?: DossierLogEntry[];
 }
 
 export function emptyLitigation(): LitigationState {
-  return { lastDailyDay: 0, dailyNote: "", intake: null, intakeRecords: [], trials: [], chatLog: [] };
+  return { lastDailyDay: 0, dailyNote: "", intake: null, intakeRecords: [], trials: [], chatLog: [], reports: [], dossierLog: [] };
 }
 
 export function normalizeLitigation(raw: unknown): LitigationState {
@@ -210,6 +255,10 @@ export function normalizeLitigation(raw: unknown): LitigationState {
           side: e?.side === "defendant" || e?.side === "plaintiff" ? e.side : sideDefault,
           ...(e?.witnessName ? { witnessName: clean(e.witnessName, 24) } : {}),
           ...(e?.source ? { source: clean(e.source, 40) } : {}),
+          ...(e?.documentaryRecord ? { documentaryRecord: true } : {}),
+          ...(e?.sourceOrigin ? { sourceOrigin: clean(e.sourceOrigin, 40) } : {}),
+          ...(e?.witnessDeceased ? { witnessDeceased: true } : {}),
+          ...(e?.maliciousProof ? { maliciousProof: true } : {}),
         })).filter((e) => e.text)
       : [];
   const cleanParty = (p: any, fallback: string): TrialParty => ({
@@ -310,6 +359,36 @@ export function normalizeLitigation(raw: unknown): LitigationState {
       id: clean(c?.id, 40), round: Number(c?.round) || 0, ...(c?.trialId ? { trialId: clean(c.trialId, 40) } : {}),
       target: clean(c?.target, 24), speaker: clean(c?.speaker, 24), role: clean(c?.role, 30),
       fromPlayer: Boolean(c?.fromPlayer), text: clean(c?.text, 400),
+    })) : [],
+    reports: Array.isArray(o.reports) ? o.reports.slice(-40).map((r: any, idx: number): JusticeReport => ({
+      id: clean(r?.id, 40) || `rep_${idx + 1}`,
+      kind: (["help", "missing", "tip", "accuse"] as const).includes(r?.kind) ? r.kind : "tip",
+      reporterName: clean(r?.reporterName, 24),
+      ...(r?.anonymousToken ? { anonymousToken: clean(r.anonymousToken, 30) } : {}),
+      ...(r?.confidential ? { confidential: true } : {}),
+      accusedName: clean(r?.accusedName, 24),
+      crime: (Object.keys(CRIME_NAME) as CrimeKind[]).includes(r?.crime) ? r.crime : "",
+      statement: clean(r?.statement, 500),
+      ...(r?.sourceOrigin ? { sourceOrigin: clean(r.sourceOrigin, 40) } : {}),
+      corroboratedBy: Array.isArray(r?.corroboratedBy) ? r.corroboratedBy.slice(0, 12).map((x: any) => clean(x, 24)).filter(Boolean) : [],
+      originPlace: clean(r?.originPlace, 30) || "本城值房",
+      ...(r?.targetPlace ? { targetPlace: clean(r.targetPlace, 30) } : {}),
+      dispatchedDay: Math.max(1, CLAMP(Number(r?.dispatchedDay) || 1, 1, 999999)),
+      arrivesDay: Math.max(1, CLAMP(Number(r?.arrivesDay) || 1, 1, 999999)),
+      status: (["open", "investigating", "stalled", "linked", "closed"] as const).includes(r?.status) ? r.status : "open",
+      ...(r?.linkedTrialId ? { linkedTrialId: clean(r.linkedTrialId, 40) } : {}),
+      notes: Array.isArray(r?.notes) ? r.notes.slice(-10).map((n: any) => clean(n, 200)).filter(Boolean) : [],
+      createdRound: CLAMP(Number(r?.createdRound) || 0, 0, 999999),
+    })) : [],
+    dossierLog: Array.isArray(o.dossierLog) ? o.dossierLog.slice(-30).map((d: any, idx: number): DossierLogEntry => ({
+      id: clean(d?.id, 40) || `dos_${idx + 1}`,
+      caseRef: clean(d?.caseRef, 40),
+      op: (["ask", "excerpt", "borrow"] as const).includes(d?.op) ? d.op : "ask",
+      officerName: clean(d?.officerName, 24) || "经历主簿",
+      officerPost: clean(d?.officerPost, 24) || "penal_registrar",
+      outcome: (["granted", "denied_procedure", "ignored_indifferent", "refused_order", "copy_only", "lost"] as const).includes(d?.outcome) ? d.outcome : "denied_procedure",
+      note: clean(d?.note, 260),
+      round: CLAMP(Number(d?.round) || 0, 0, 999999),
     })) : [],
   };
 }
@@ -1052,7 +1131,26 @@ export function cryInjusticeInLitigation(
   };
 }
 
-/** 非玩家刑案（告状 / NPC 官司）判词结果：钱款赔偿与诬告反坐 */
+/** 同源证据权重汇总：同一 sourceOrigin 只取最高权重一次，防止单一脚夫被三人转述算作三份独立人证 */
+function dedupEvidenceWeight(list: TrialEvidence[]): number {
+  const grouped = new Map<string, number>();
+  let total = 0;
+  for (const e of list) {
+    const src = e.sourceOrigin ? clean(e.sourceOrigin, 40) : "";
+    if (!src) {
+      total += e.weight;
+      continue;
+    }
+    const prev = grouped.get(src) ?? 0;
+    if (e.weight > prev) grouped.set(src, e.weight);
+  }
+  for (const w of grouped.values()) total += w;
+  return total;
+}
+
+const MALICIOUS_PROOF_RE = /伪证|栽赃|诬陷实证|捏造|明知不实|买通作伪/;
+
+/** 非玩家刑案（告状 / NPC 官司）判词结果：同源去重 + 只有存在恶意构陷依据才判诬告反坐 */
 export function computeDisputeOutcome(t: TrialCase): {
   verdict: "guilty" | "reduced" | "acquitted" | "false_accusation";
   label: string;
@@ -1062,23 +1160,29 @@ export function computeDisputeOutcome(t: TrialCase): {
   defendantWeight: number;
   summaryNote: string;
 } {
-  const pW = t.evidence.filter((e) => e.side === "plaintiff").reduce((s, e) => s + e.weight, 0);
-  const dEvW = t.evidence.filter((e) => e.side === "defendant").reduce((s, e) => s + e.weight, 0);
-  const dW = dEvW + Math.min(t.defenseScore,dEvW ? 3 : 1);
-  const baseFine = ({ theft: 24, burglary: 90, assault: 60, defiance: 48, contract: 24, homicide: 300 } as Record<CrimeKind, number>)[t.crime] || 24;
-  const fine = CLAMP(baseFine + pW * 4, 12, 600);
-  if ((pW <= 1 && dW >= 3) || (pW === 0)) {
-    const isFalse = pW <= 1 && (dW >= 4 || (pW===0 && t.defenseScore>=5));
+  const pEv = t.evidence.filter((e) => e.side === "plaintiff");
+  const dEv = t.evidence.filter((e) => e.side === "defendant");
+  const pW = dedupEvidenceWeight(pEv);
+  const dEvW = dedupEvidenceWeight(dEv);
+  const dW = dEvW + Math.min(t.defenseScore, dEvW ? 3 : 1);
+  const hasMaliciousProof = dEv.some((e) => e.maliciousProof || MALICIOUS_PROOF_RE.test(e.text));
+  const baseFine = ({
+    theft: 24, burglary: 90, assault: 60, defiance: 48, contract: 24, homicide: 300,
+    stalking: 72, missing: 0, rumor_panic: 36,
+  } as Record<CrimeKind, number>)[t.crime] ?? 24;
+  const fine = baseFine === 0 ? 0 : CLAMP(baseFine + pW * 4, 12, 600);
+  if ((pW <= 1 && dW >= 3) || pW === 0) {
+    const isFalse = pW <= 1 && hasMaliciousProof;
     return {
       verdict: isFalse ? "false_accusation" : "acquitted",
-      label: isFalse ? "诉词不实·驳回" : "原告无据·驳回所诉",
+      label: isFalse ? "蓄意诬告·反坐驳回" : "证据不足·不坐诬告",
       fineAmount: isFalse ? 24 : 0,
       compensation: 0,
       plaintiffWeight: pW,
       defendantWeight: dW,
       summaryNote: isFalse
-        ? `原告方全案证据仅 ${pW} 分量，被告反证与答辩达 ${dW}，判词认定所诉无凭据、近乎诬告：驳回状词，原告担责罚银 24。`
-        : `原告方举不出过硬凭据（证据分量 ${pW}），被告据理答辩得直：驳回所诉，被告${t.defendant.name}无罪无责。`,
+        ? `被告呈出恶意构陷/伪证依据，原告方有效证据仅 ${pW} 分量：判定蓄意诬告，驳回状词并反坐罚银 24。`
+        : `原告方举不出过硬凭据（去重后分量 ${pW}），然无恶意栽赃之实证，好心报事不作诬告：驳回所诉，被告${t.defendant.name}无罪无责。`,
     };
   }
   if (dW > pW + 3) {
@@ -1088,16 +1192,16 @@ export function computeDisputeOutcome(t: TrialCase): {
     };
   }
   if (dW >= pW - 2) {
-    const comp = Math.max(6, Math.round(fine * 0.5));
+    const comp = fine === 0 ? 0 : Math.max(6, Math.round(fine * 0.5));
     return {
-      verdict: "reduced", label: "事出有因·各让一步", fineAmount: Math.round(fine * 0.5), compensation: comp, plaintiffWeight: pW, defendantWeight: dW,
+      verdict: "reduced", label: "事出有因·各让一步", fineAmount: fine === 0 ? 0 : Math.round(fine * 0.5), compensation: comp, plaintiffWeight: pW, defendantWeight: dW,
       summaryNote: `双方各有凭据（原告 ${pW}、被告 ${dW}），推官折中裁断：${t.defendant.name}担一半干系，赔补 ${comp} 灵石了结此案。`,
     };
   }
-  const comp = CLAMP(fine, 10, 500);
+  const comp = fine === 0 ? 0 : CLAMP(fine, 10, 500);
   return {
     verdict: "guilty", label: `罪成 / 理亏 · 责罚赔偿`, fineAmount: fine, compensation: comp, plaintiffWeight: pW, defendantWeight: dW,
-    summaryNote: `原告人证物证相合（分量 ${pW}），被告未能洗脱（${dW}）：判${t.defendant.name}罪责成立，赔偿原告损失并缴罚金合计约 ${comp} 灵石。`,
+    summaryNote: `原告人证物证相合（去重分量 ${pW}），被告未能洗脱（${dW}）：判${t.defendant.name}罪责成立，赔偿原告损失并缴罚金合计约 ${comp} 灵石。`,
   };
 }
 
@@ -1124,20 +1228,41 @@ export function appendCourtSpeeches(
   return { ...lit, trials: lit.trials.map((t) => (t.id === trialId ? next : t)) };
 }
 
-/** 诉讼堂审同样遵守「证人死了就没了」：死者人证从证据与证人名单撤下，并重算反证数 */
-export function pruneLitigationDeadWitnesses(lit: LitigationState, deadNames: Iterable<string>): { litigation: LitigationState; removed: string[] } {
+/** 诉讼堂审同样遵守「证人死了就没了」：生前签押笔录转为书证留存，活人证人席位撤除 */
+export function pruneLitigationDeadWitnesses(lit: LitigationState, deadNames: Iterable<string>): { litigation: LitigationState; removed: string[]; preservedPapers: string[] } {
   const dead = new Set(Array.from(deadNames || []).map((n) => clean(n, 24)).filter(Boolean));
-  if (!dead.size) return { litigation: lit, removed: [] };
+  if (!dead.size) return { litigation: lit, removed: [], preservedPapers: [] };
   const removed: string[] = [];
+  const preservedPapers: string[] = [];
   const trials = lit.trials.map((t) => {
     if (t.status === "closed") return t;
     const lostEv = t.evidence.filter((e) => e.witnessName && dead.has(e.witnessName));
     const lostWit = t.witnesses.filter((w) => dead.has(w.name));
     if (!lostEv.length && !lostWit.length) return t;
-    for (const n of [...lostEv.map((e) => e.witnessName!), ...lostWit.map((w) => w.name)]) {
-      if (!removed.includes(n)) removed.push(n);
+    for (const e of lostEv) {
+      if (!e.witnessName) continue;
+      if (e.documentaryRecord) {
+        if (!preservedPapers.includes(e.witnessName)) preservedPapers.push(e.witnessName);
+      } else if (!removed.includes(e.witnessName)) {
+        removed.push(e.witnessName);
+      }
     }
-    const evidence = t.evidence.filter((e) => !(e.witnessName && dead.has(e.witnessName)));
+    for (const w of lostWit) {
+      if (!removed.includes(w.name) && !preservedPapers.includes(w.name)) removed.push(w.name);
+    }
+    const evidence = t.evidence.flatMap((e): TrialEvidence[] => {
+      if (!(e.witnessName && dead.has(e.witnessName))) return [e];
+      if (e.documentaryRecord) {
+        return [{
+          ...e,
+          kind: "paper",
+          witnessDeceased: true,
+          weight: Math.max(1, e.weight - 1),
+          text: e.text.includes("生前签押笔录") ? e.text : `${e.text}（生前签押笔录·证人已故）`,
+        }];
+      }
+      return [];
+    });
     return {
       ...t,
       evidence,
@@ -1145,8 +1270,8 @@ export function pruneLitigationDeadWitnesses(lit: LitigationState, deadNames: It
       counterCount: evidence.filter((e) => e.side === "defendant").length,
     };
   });
-  if (!removed.length) return { litigation: lit, removed };
-  return { litigation: { ...lit, trials }, removed };
+  if (!removed.length && !preservedPapers.length) return { litigation: lit, removed: [], preservedPapers: [] };
+  return { litigation: { ...lit, trials }, removed, preservedPapers };
 }
 
 /** 堂录定稿判词后写入 TrialCase（origin=player_criminal/appeal 且 caseRef 由 justice.ts 主判词另行同步） */
@@ -1246,6 +1371,177 @@ export function litigationView(lit: LitigationState, day: number, focusTrialId?:
       transcript: focus.transcript,
     } : null,
     chatLog: lit.chatLog.slice(-20),
+    reports: lit.reports || [],
+    dossierLog: lit.dossierLog || [],
+  };
+}
+
+/** 受理无被告求救、失踪寻人、匿名密报或异地协查（同源转述自动合并，不凑多重独立目击） */
+export function fileReport(
+  lit: LitigationState,
+  input: {
+    kind: "help" | "missing" | "tip" | "accuse";
+    reporterName?: string;
+    anonymous?: boolean;
+    confidential?: boolean;
+    accusedName?: string;
+    crime?: CrimeKind | "";
+    statement: string;
+    sourceOrigin?: string;
+    originPlace?: string;
+    targetPlace?: string;
+    day: number;
+    round: number;
+  },
+): { litigation: LitigationState; report: JusticeReport; merged: boolean } {
+  const reports = [...(lit.reports || [])];
+  const stmt = clean(input.statement, 500);
+  if (!stmt) throw Error("先说清发生了什么事。");
+  const isAnon = Boolean(input.anonymous);
+  const reporter = isAnon ? "" : clean(input.reporterName, 24);
+  const origin = clean(input.sourceOrigin, 40);
+  const existing = origin ? reports.find((r) => r.sourceOrigin === origin && r.status !== "closed") : undefined;
+  if (existing) {
+    const label = reporter || "匿名人士";
+    const nextRep: JusticeReport = {
+      ...existing,
+      corroboratedBy: existing.corroboratedBy.includes(label)
+        ? existing.corroboratedBy
+        : [...existing.corroboratedBy, label].slice(0, 12),
+      notes: [...existing.notes, `第${input.day}日 · ${label}转述同一源头（${origin}），合并计作 1 条独立源头。`].slice(-10),
+    };
+    const updated = reports.map((r) => (r.id === existing.id ? nextRep : r));
+    return { litigation: { ...lit, reports: updated }, report: nextRep, merged: true };
+  }
+  const originPlace = clean(input.originPlace, 30) || "本城值房";
+  const targetPlace = clean(input.targetPlace, 30);
+  const remote = Boolean(targetPlace && targetPlace !== originPlace);
+  const arrivesDay = remote ? input.day + 2 : input.day;
+  const seq = reports.length + 1;
+  const report: JusticeReport = {
+    id: mkId("rep", input.round),
+    kind: input.kind,
+    reporterName: reporter,
+    ...(isAnon ? { anonymousToken: `凭条-${seq}` } : {}),
+    ...(input.confidential && !isAnon ? { confidential: true } : {}),
+    accusedName: clean(input.accusedName, 24),
+    crime: input.crime && CRIME_NAME[input.crime] ? input.crime : "",
+    statement: stmt,
+    ...(origin ? { sourceOrigin: origin } : {}),
+    corroboratedBy: reporter ? [reporter] : [],
+    originPlace,
+    ...(targetPlace ? { targetPlace } : {}),
+    dispatchedDay: Math.max(1, input.day),
+    arrivesDay: Math.max(1, arrivesDay),
+    status: remote ? "open" : "investigating",
+    notes: [
+      remote
+        ? `第${input.day}日 · 由${originPlace}发协查函往「${targetPlace}」，预计第${arrivesDay}日送达。`
+        : `第${input.day}日 · 已在${originPlace}记入报述簿${isAnon ? `，领不记名凭条「凭条-${seq}」` : ""}${!input.accusedName ? "（未指认被告，不暗换路人）" : ""}。`,
+    ],
+    createdRound: input.round,
+  };
+  return { litigation: { ...lit, reports: [...reports, report].slice(-40) }, report, merged: false };
+}
+
+/** 按世界时间推进异地协查送达与超期悬案 */
+export function advanceReports(lit: LitigationState, day: number): { litigation: LitigationState; delivered: string[]; stalled: string[] } {
+  const reports = lit.reports || [];
+  if (!reports.length) return { litigation: lit, delivered: [], stalled: [] };
+  const delivered: string[] = [];
+  const stalled: string[] = [];
+  const next = reports.map((r): JusticeReport => {
+    if (r.status === "open" && day >= r.arrivesDay) {
+      delivered.push(r.id);
+      return {
+        ...r,
+        status: "investigating",
+        notes: [...r.notes, `第${day}日 · 协查函已送达「${r.targetPlace || r.originPlace}」，值房登记查访中。`].slice(-10),
+      };
+    }
+    if (r.status === "investigating" && !r.linkedTrialId && day >= r.arrivesDay + 3) {
+      stalled.push(r.id);
+      return {
+        ...r,
+        status: "stalled",
+        notes: [...r.notes, `第${day}日 · 暂无线索新进展，记作悬案搁置，待补证再查。`].slice(-10),
+      };
+    }
+    return r;
+  });
+  if (!delivered.length && !stalled.length) return { litigation: lit, delivered, stalled };
+  return { litigation: { ...lit, reports: next }, delivered, stalled };
+}
+
+/**
+ * 分权调卷（推官断案 / 主簿掌卷 / 书办核卷）：
+ * 问询、节录、借卷均不自动重开庭审（重提旧案必须走 cryInjusticeInLitigation 喊冤）。
+ */
+export function requestDossier(
+  lit: LitigationState,
+  input: {
+    caseRef: string;
+    op: "ask" | "excerpt" | "borrow";
+    officerName: string;
+    officerPost: string;
+    leaning: string;
+    relationTrust: number;
+    hasBribe?: boolean;
+    missingOriginal?: boolean;
+    hasRemoteCopy?: boolean;
+    round: number;
+  },
+): { litigation: LitigationState; entry: DossierLogEntry } {
+  const caseRef = clean(input.caseRef, 40) || "旧案";
+  const officerName = clean(input.officerName, 24) || "值房执卷人";
+  const officerPost = clean(input.officerPost, 24) || "penal_registrar";
+  const isKeeper = /registrar|copyist|keeper|clerk|scribe/.test(officerPost);
+  let outcome: DossierLogEntry["outcome"] = "granted";
+  let note = "";
+
+  if (input.missingOriginal) {
+    if (input.hasRemoteCopy) {
+      outcome = "copy_only";
+      note = `${officerName}查档后告知：原件已失，唯有异地所存抄本可凭函调阅。`;
+    } else {
+      outcome = "lost";
+      note = `${officerName}叹道：此案原卷与抄本皆已散佚，无从再查。`;
+    }
+  } else if (input.op === "borrow" && !isKeeper && input.leaning === "evidence") {
+    outcome = "refused_order";
+    note = `${officerName}直言：「卷宗由主簿专掌，便是上官令也须手续齐备，恕难私借。」`;
+  } else if (input.op === "ask") {
+    outcome = "granted";
+    note = `${officerName}答复了${caseRef}的归档现状，未曾重开庭审。`;
+  } else if (input.leaning === "greedy" && !input.hasBribe && input.relationTrust < 35) {
+    outcome = "ignored_indifferent";
+    note = `${officerName}懒得抬头：「公事积如山，这等旧账日后再说。」`;
+  } else if (input.op === "borrow" && input.relationTrust < 45 && !(input.leaning === "greedy" && input.hasBribe)) {
+    outcome = "denied_procedure";
+    note = `${officerName}按律拒绝外借：「须具结担保或执掌准条，不可擅带原卷出门。」`;
+  } else if (!isKeeper && input.op === "excerpt" && input.leaning === "strict" && input.relationTrust < 25) {
+    outcome = "denied_procedure";
+    note = `${officerName}面色冷肃：「非经手具状之人，不得无故节录。」`;
+  } else {
+    outcome = "granted";
+    note = input.op === "borrow"
+      ? `${officerName}验过凭证，特许暂借${caseRef}副卷核看（未重开庭审，重审须另行喊冤）。`
+      : `${officerName}依规抄出${caseRef}节录一份交你阅看（不自动重审）。`;
+  }
+
+  const entry: DossierLogEntry = {
+    id: mkId("dos", input.round),
+    caseRef,
+    op: input.op,
+    officerName,
+    officerPost,
+    outcome,
+    note,
+    round: input.round,
+  };
+  return {
+    litigation: { ...lit, dossierLog: [...(lit.dossierLog || []), entry].slice(-30) },
+    entry,
   };
 }
 

@@ -22,6 +22,8 @@ import type {PartnerState} from "./Doll3D";
 import {WearDock,FinishChoice,draftOf,previewLook,type ClosetDraft} from "./WearDock";
 import type {PendingFinish} from "@/core/game/wear-memory";
 import { Doll3D, STRIKE_SPOT_OPTIONS, type StrikeSpotChoice } from "./Doll3D";
+import { ActionStage3D } from "./ActionStage3D";
+import { resolveActionForButton } from "@/core/game/action-model-registry";
 import { AttireStatusBar } from "./AttireStatusBar";
 import { ScenePlayBar } from "./ScenePlayBar";
 import {
@@ -241,6 +243,7 @@ export function DungeonPanel({townPlace,
   }, [roster, selName]);
 
   const [whipTarget,setWhipTarget]=useState("");
+  const [stageMode, setStageMode] = useState<"doll" | "theater">("doll");
   const [handTarget,setHandTarget]=useState("");
   const [hitRegion,setHitRegion]=useState<StrikeSpotChoice>("auto");
   const activeTarget=useRef(cur?.name);
@@ -1076,6 +1079,48 @@ export function DungeonPanel({townPlace,
                       <Meter label="生命值" value={st.health ?? 100} tone={(st.health ?? 100) <= 30 ? "danger" : "good"} />
                     </div>
 
+                    {/* 醒目双人高潮值 / 射精值大仪表 */}
+                    <div className="dg-climax-hero" data-testid="dg-climax-hero">
+                      {(() => {
+                        const tVal = Math.max(0, Math.min(100, Math.round(st.climaxGauge ?? 0)));
+                        const tTone = tVal >= 90 ? "peak" : tVal >= 70 ? "hot" : "calm";
+                        const edgeLine = curGender === "male" && st.edge?.active ? st.edge.threshold : null;
+                        return (
+                          <div className={`dg-ch-row is-${tTone}`}>
+                            <div className="dg-ch-head">
+                              <b>{isSelf ? "你的" : `${cur.name} · `}{curGender === "male" ? "射精值" : "高潮值"}</b>
+                              <span>
+                                {tVal}/100
+                                {edgeLine ? ` · 寸止线 ${edgeLine}` : ""}
+                                {curGender === "male" && (st.refractoryRounds ?? 0) > 0 ? ` · 不应期 ${st.refractoryRounds}` : ""}
+                              </span>
+                            </div>
+                            <div className="dg-ch-track">
+                              <i style={{ width: `${tVal}%` }} />
+                              {edgeLine && <em className="dg-ch-tick" style={{ left: `${edgeLine}%` }} />}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      {!isSelf && selfSt && (() => {
+                        const aVal = Math.max(0, Math.min(100, Math.round(selfSt.climaxGauge ?? 0)));
+                        const aTone = aVal >= 90 ? "peak" : aVal >= 70 ? "hot" : "calm";
+                        return (
+                          <div className={`dg-ch-row is-${aTone}`}>
+                            <div className="dg-ch-head">
+                              <b>你（{selfName || "施加者"}）· {selfGender === "male" ? "射精值" : "高潮值"}</b>
+                              <span>
+                                {aVal}/100 · 体力 {selfSt.stamina}
+                                {selfGender === "male" && (selfSt.refractoryRounds ?? 0) > 0 ? ` · 不应期 ${selfSt.refractoryRounds}` : ""}
+                              </span>
+                            </div>
+                            <div className="dg-ch-track">
+                              <i style={{ width: `${aVal}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
                     <div className="dg-erotic" data-erotic-meters>
                       <div className="dg-erotic-head">
                         <span>
@@ -1765,6 +1810,9 @@ export function DungeonPanel({townPlace,
                     </select> : <span>{cur?.attire?.pose ? (ATTIRE_POSE_LABEL[cur.attire.pose as keyof typeof ATTIRE_POSE_LABEL] || cur.attire.pose) : "站好"}</span>}
                 </div>
                 <div className="dg-side-seg" style={{flexWrap:"wrap"}}>
+                  <button type="button" className={stageMode === "theater" ? "is-on" : ""} data-stage-mode="theater" onClick={() => setStageMode((m) => (m === "theater" ? "doll" : "theater"))}>
+                    {stageMode === "theater" ? "切回3D人偶" : "演出视窗"}
+                  </button>
                   {cur&&<button type="button" data-open-closet disabled={!!busy||!!draft} onClick={()=>void callPost({act:"wardrobe"},"衣柜")}>衣柜</button>}
                   {cur&&!isSelf&&!pending&&<button type="button" data-self-closet disabled={!!busy||!!draft} onClick={()=>void callPost({act:"wardrobe",forSelf:true},"衣柜")}>我的衣柜</button>}
                   <button type="button" className={side === "front" ? "is-on" : ""} onClick={()=>{setSide("front");changeView(v=>v+1)}}>正面</button>
@@ -1865,7 +1913,16 @@ export function DungeonPanel({townPlace,
                 </div>
               )}
               <div className="dg-figure">
-                {cur && (
+                {cur && stageMode === "theater" ? (
+                  <ActionStage3D
+                    actionSlot={resolveActionForButton(activeButton || "titjob")?.slot || "titjob"}
+                    phase={(st?.climaxGauge ?? 0) >= 90 ? "climax" : (st?.climaxGauge ?? 0) >= 55 ? "fast" : "slow"}
+                    actorNames={isSelf ? cur.name : `${selfName || "你"} · ${cur.name}`}
+                    compact
+                    stageHeight={340}
+                    showSkinPicker
+                  />
+                ) : cur ? (
                   <Doll3D
                     key={`${cur.name}-${cur.gender || "female"}`}
                     gender={cur.gender === "male" ? "male" : "female"}
@@ -1902,7 +1959,7 @@ export function DungeonPanel({townPlace,
                     penetrateKey={penetrate.key}
                     hideControls
                   />
-                )}
+                ) : null}
               </div>
               <details className="dg-device-controls">
                 <summary>器具与痛感 · {Math.round(st?.pain||0)}/100</summary>

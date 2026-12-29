@@ -22,7 +22,7 @@ import {readPrison, type Prison} from "./justice-prison";
 import { normalizeCareer, LEANING_LABEL, type JusticeCareerState, type OfficeView } from "./justice-office";
 import { normalizeLitigation, emptyLitigation, type LitigationState } from "./justice-trial";
 
-export const CRIME_KINDS = ["theft", "burglary", "assault", "defiance", "homicide", "contract"] as const;
+export const CRIME_KINDS = ["theft", "burglary", "assault", "defiance", "homicide", "contract", "stalking", "missing", "rumor_panic"] as const;
 export type CrimeKind = (typeof CRIME_KINDS)[number];
 
 export type WantedLevel = "clear" | "noticed" | "wanted" | "hunted" | "dead_or_alive";
@@ -37,6 +37,12 @@ export interface Evidence {
   weight: number;
   /** 人证对应的真人证人姓名（挂了真实角色卡；证人死了证词即撤） */
   witnessName?: string;
+  /** 是否为证人生前已签押笔录：死后转为书证留存，不再算活人出庭 */
+  documentaryRecord?: boolean;
+  /** 消息源头标签，用于同源转述去重 */
+  sourceOrigin?: string;
+  /** 证人是否已故（配合 documentaryRecord 追溯） */
+  witnessDeceased?: boolean;
 }
 
 export interface JusticeCase {
@@ -64,6 +70,10 @@ export interface JusticeCase {
   defenseBonus?: number;
   /** 极刑复核期到哪一轮；过了复核期才执行 */
   maskedAtCrime?: boolean;
+  /** 戴面具作案未坐实身份时的神秘名号（如「蒙面夜贼」「采花大盗」） */
+  suspectAlias?: string;
+  /** 是否已坐实就是玩家本人；未坐实（false）前不计入玩家本人通缉等级（老档默认 true） */
+  identityConfirmed?: boolean;
   reviewUntil?: number;
   note?: string;
 }
@@ -103,6 +113,9 @@ export const CRIME_DEFS: Record<CrimeKind, CrimeDef> = {
   defiance: { label: "拒捕抗官", severity: 2, baseDays: 4, baseFine: 48, baseBounty: 26, capital: false },
   contract: { label: "契约违约", severity: 1, baseDays: 1, baseFine: 18, baseBounty: 8, capital: false },
   homicide: { label: "杀人", severity: 3, baseDays: 30, baseFine: 300, baseBounty: 160, capital: true },
+  stalking: { label: "夜闯侵扰", severity: 2, baseDays: 5, baseFine: 72, baseBounty: 55, capital: false },
+  missing: { label: "失踪寻人", severity: 1, baseDays: 0, baseFine: 0, baseBounty: 20, capital: false },
+  rumor_panic: { label: "妖言惑众", severity: 1, baseDays: 2, baseFine: 36, baseBounty: 18, capital: false },
 };
 
 export const WANTED_LABEL: Record<WantedLevel, string> = {
@@ -156,11 +169,16 @@ export function normalizeJustice(raw: unknown): JusticeState {
                 text: text(e.text, 160),
                 weight: clamp(Number(e.weight) || 1, 0, 5),
                 ...(e.witnessName && text(e.witnessName, 24) ? { witnessName: text(e.witnessName, 24) } : {}),
+                ...(e.documentaryRecord ? { documentaryRecord: true } : {}),
+                ...(e.sourceOrigin && text(e.sourceOrigin, 40) ? { sourceOrigin: text(e.sourceOrigin, 40) } : {}),
+                ...(e.witnessDeceased ? { witnessDeceased: true } : {}),
               }))
           : [];
         const evWeight = evidence.reduce((sum: number, e: Evidence) => sum + e.weight, 0);
         return {
           maskedAtCrime: Boolean(c?.maskedAtCrime ?? o.masked),
+          ...(c?.suspectAlias && text(c.suspectAlias, 24) ? { suspectAlias: text(c.suspectAlias, 24) } : {}),
+          ...(typeof c?.identityConfirmed === "boolean" ? { identityConfirmed: c.identityConfirmed } : {}),
           id: text(c?.id, 40) || `case_${i + 1}`,
           crime,
           label: text(c?.label, 40) || def.label,
@@ -234,17 +252,35 @@ export function currentCase(s: JusticeState): JusticeCase | undefined {
 /** 立案：同一罪名且仍在通缉/在押时叠加证据，不重复开案 */
 export function openCase(
   s: JusticeState,
-  input: { crime: CrimeKind; round: number; evidence?: Evidence[]; note?: string; masked?: boolean; location?: string },
+  input: {
+    crime: CrimeKind;
+    round: number;
+    evidence?: Evidence[];
+    note?: string;
+    masked?: boolean;
+    location?: string;
+    suspectAlias?: string;
+    identityConfirmed?: boolean;
+  },
 ): { state: JusticeState; case: JusticeCase; opened: boolean } {
   const def = CRIME_DEFS[input.crime] || CRIME_DEFS.theft;
-  const location=text(input.location,30);
-  const label=input.crime==="burglary" && location ? "擅闯 · "+location : def.label;
-  const existing = activeCases(s).find((c) => c.crime === input.crime);
+  const location = text(input.location, 30);
+  const alias = text(input.suspectAlias, 24);
+  const isMasked = Boolean(input.masked ?? s.masked);
+  const confirmed = typeof input.identityConfirmed === "boolean" ? input.identityConfirmed : !isMasked || !alias;
+  const label = input.crime === "burglary" && location ? "擅闯 · " + location : !confirmed && alias ? `${alias} · ${def.label}` : def.label;
+  // 未坐实的蒙面案按 alias 与 confirmed 区分，避免把玩家真名案和蒙面无名案错误合并
+  const existing = activeCases(s).find(
+    (c) => c.crime === input.crime && (c.identityConfirmed !== false) === confirmed && (!alias || c.suspectAlias === alias || confirmed),
+  );
   const incoming = (input.evidence || []).filter((e) => e && text(e.text, 160)).map((e) => ({
     kind: e.kind,
     text: text(e.text, 160),
     weight: clamp(e.weight, 0, 5),
     ...(e.witnessName && text(e.witnessName, 24) ? { witnessName: text(e.witnessName, 24) } : {}),
+    ...(e.documentaryRecord ? { documentaryRecord: true } : {}),
+    ...(e.sourceOrigin && text(e.sourceOrigin, 40) ? { sourceOrigin: text(e.sourceOrigin, 40) } : {}),
+    ...(e.witnessDeceased ? { witnessDeceased: true } : {}),
   }));
   if (existing) {
     const merged: JusticeCase = {
@@ -253,6 +289,7 @@ export function openCase(
       evidence: [...existing.evidence, ...incoming].slice(0, 24),
       severity: Math.max(existing.severity, def.severity) as 1 | 2 | 3,
       note: input.note ? text(input.note, 200) : existing.note,
+      ...(alias && !existing.suspectAlias ? { suspectAlias: alias } : {}),
     };
     const term = sentenceOf(merged.crime, evidenceWeight(merged));
     merged.sentenceDays = term.days;
@@ -267,7 +304,9 @@ export function openCase(
   const id = `j_${input.round}_${s.cases.length + 1}`;
   const term = sentenceOf(input.crime, incoming.reduce((a, e) => a + e.weight, 0));
   const fresh: JusticeCase = {
-    maskedAtCrime: !!(input.masked ?? s.masked),
+    maskedAtCrime: isMasked,
+    ...(alias ? { suspectAlias: alias } : {}),
+    identityConfirmed: confirmed,
     id,
     crime: input.crime,
     label,
@@ -298,9 +337,47 @@ export function caseBounty(c: JusticeCase): number {
   return c.bounty > 0 ? c.bounty : bountyOf(c.crime, evidenceWeight(c));
 }
 
-/** 在悬赏墙上还没被收押的案子：通缉等级与赏格只由这些案子决定（已收监的人不用再悬红缉拿） */
+/** 面具被扯落或被熟人坐实身份时，将此前所有未坐实的蒙面案并案坐实真名 */
+export function unmaskCases(
+  s: JusticeState,
+  alias: string,
+  proofText: string,
+  round: number,
+): { state: JusticeState; unmaskedCount: number } {
+  const targetAlias = text(alias, 24);
+  let unmaskedCount = 0;
+  const cases = s.cases.map((c) => {
+    if (c.identityConfirmed !== false || !["wanted", "escaped", "trial"].includes(c.status)) return c;
+    if (targetAlias && c.suspectAlias && c.suspectAlias !== targetAlias && !targetAlias.includes("蒙面")) return c;
+    unmaskedCount += 1;
+    const ev: Evidence = { kind: "physical", text: text(proofText || "面具当场扯落，旧案并案查实", 160), weight: 3 };
+    const evidence = [...c.evidence, ev].slice(0, 24);
+    const term = sentenceOf(c.crime, evidenceWeight({ ...c, evidence }));
+    const label = c.label.replace(/^[^·]+·\s*/, "") || CRIME_DEFS[c.crime].label;
+    return {
+      ...c,
+      identityConfirmed: true,
+      label: c.suspectAlias ? `${label}（已坐实：原称${c.suspectAlias}）` : label,
+      evidence,
+      fine: term.fine,
+      clearCost: term.clearCost,
+      bail: term.bail,
+      bounty: bountyOf(c.crime, evidenceWeight({ ...c, evidence })),
+    };
+  });
+  if (!unmaskedCount) return { state: s, unmaskedCount: 0 };
+  const next = deriveWanted({ ...s, cases, lastNote: `身份败露，此前 ${unmaskedCount} 桩蒙面旧案并案坐实！` }, round, false);
+  return { state: next, unmaskedCount };
+}
+
+/** 在悬赏墙上还没被收押的案子（含未坐实身份的蒙面无名案） */
 function huntedCases(s: JusticeState): JusticeCase[] {
   return s.cases.filter((c) => c.status === "wanted" || c.status === "escaped");
+}
+
+/** 仅把已坐实为玩家本人的案子计入本人通缉等级（未露脸的蒙面案只挂神秘名号） */
+function confirmedHuntedCases(s: JusticeState): JusticeCase[] {
+  return huntedCases(s).filter((c) => c.identityConfirmed !== false);
 }
 
 /** 加证据（目击者告发、查获赃物、搜出工具） */
@@ -529,10 +606,11 @@ export function setMask(s: JusticeState, masked: boolean, round = 0): JusticeSta
   return deriveWanted(next, round);
 }
 
-/** 从案件账派生通缉等级、关注度与赏格 */
+/** 从案件账派生通缉等级、关注度与赏格（未坐实的蒙面案不直接通缉玩家真名） */
 export function deriveWanted(s: JusticeState, round: number, maskedOverride?: boolean): JusticeState {
-  const hunted = huntedCases(s);
-  const active = activeCases(s);
+  const hunted = confirmedHuntedCases(s);
+  const allHunted = huntedCases(s);
+  const active = activeCases(s).filter((c) => c.identityConfirmed !== false);
   const masked = maskedOverride ?? s.masked;
   const maxSeverity = hunted.reduce((m, c) => Math.max(m, c.severity), 0);
   const evidence = hunted.reduce((m, c) => Math.max(m, evidenceWeight(c)), 0);
@@ -540,7 +618,9 @@ export function deriveWanted(s: JusticeState, round: number, maskedOverride?: bo
     ? clamp(maxSeverity * 18 + evidence * 4 + (masked ? -8 : 6), 15, 100)
     : active.length
       ? clamp(s.attention * 0.5, 0, 30)
-      : clamp(s.attention * 0.5, 0, 40);
+      : allHunted.length
+        ? clamp(Math.max(s.attention, 10), 0, 18)
+        : clamp(s.attention * 0.5, 0, 40);
   let wanted: WantedLevel = "clear";
   if (hunted.length) {
     if (maxSeverity >= 3 && evidence >= 4) wanted = "dead_or_alive";
@@ -550,7 +630,7 @@ export function deriveWanted(s: JusticeState, round: number, maskedOverride?: bo
   } else if (!active.length && attention >= 20) {
     wanted = "noticed";
   }
-  const bounty = hunted.reduce((sum, c) => sum + caseBounty(c), 0);
+  const bounty = allHunted.reduce((sum, c) => sum + caseBounty(c), 0);
   void round;
   return { ...s, wanted, attention, bounty };
 }
@@ -575,16 +655,36 @@ export function removeDeadWitnesses(
   s: JusticeState,
   deadNames: Iterable<string>,
   round: number,
-): { state: JusticeState; fallen: string[] } {
+): { state: JusticeState; fallen: string[]; preservedPapers: string[] } {
   const dead = new Set(Array.from(deadNames || []).map((n) => String(n).trim()).filter(Boolean));
-  if (!dead.size) return { state: s, fallen: [] };
+  if (!dead.size) return { state: s, fallen: [], preservedPapers: [] };
   const fallen: string[] = [];
+  const preservedPapers: string[] = [];
   const cases = s.cases.map((c) => {
     if (!["wanted", "custody", "trial", "escaped"].includes(c.status)) return c;
     const lost = c.evidence.filter((e) => e.kind === "witness" && e.witnessName && dead.has(e.witnessName));
     if (!lost.length) return c;
-    for (const e of lost) if (e.witnessName && !fallen.includes(e.witnessName)) fallen.push(e.witnessName);
-    const evidence = c.evidence.filter((e) => !(e.kind === "witness" && e.witnessName && dead.has(e.witnessName)));
+    for (const e of lost) {
+      if (!e.witnessName) continue;
+      if (e.documentaryRecord) {
+        if (!preservedPapers.includes(e.witnessName)) preservedPapers.push(e.witnessName);
+      } else {
+        if (!fallen.includes(e.witnessName)) fallen.push(e.witnessName);
+      }
+    }
+    const evidence = c.evidence.flatMap((e): Evidence[] => {
+      if (!(e.kind === "witness" && e.witnessName && dead.has(e.witnessName))) return [e];
+      if (e.documentaryRecord) {
+        return [{
+          ...e,
+          kind: "paper",
+          witnessDeceased: true,
+          weight: Math.max(1, e.weight - 1),
+          text: e.text.includes("生前签押笔录") ? e.text : `${e.text}（生前签押笔录·证人已故）`,
+        }];
+      }
+      return [];
+    });
     const term = sentenceOf(c.crime, evidenceWeight({ ...c, evidence }));
     return {
       ...c,
@@ -596,11 +696,14 @@ export function removeDeadWitnesses(
       bounty: bountyOf(c.crime, evidenceWeight({ ...c, evidence })),
     };
   });
-  if (!fallen.length) return { state: s, fallen: [] };
+  if (!fallen.length && !preservedPapers.length) return { state: s, fallen: [], preservedPapers: [] };
   const next = deriveWanted({ ...s, cases }, round);
   const leftW = cases.filter((c) => ["wanted", "custody", "trial", "escaped"].includes(c.status)).reduce((m, c) => Math.max(m, evidenceWeight(c)), 0);
-  next.lastNote = `证人「${fallen.join("」、「")}」已身故，堂上人证撤去，证词不再作数；控方证据分量降至 ${leftW}，赏格调整为 ${next.bounty} 灵石。`;
-  return { state: next, fallen };
+  const parts: string[] = [];
+  if (fallen.length) parts.push(`证人「${fallen.join("」、「")}」已身故，堂上人证撤去，证词不再作数`);
+  if (preservedPapers.length) parts.push(`「${preservedPapers.join("」、「")}」生前签押笔录转为书证留存（分量折减，不可再出庭答话）`);
+  next.lastNote = `${parts.join("；")}；控方证据分量降至 ${leftW}，赏格调整为 ${next.bounty} 灵石。`;
+  return { state: next, fallen, preservedPapers };
 }
 
 /** 给还没有具名的目击人证补上一位在世真人证人（返回是否补上了） */
@@ -657,6 +760,10 @@ export function justiceView(
       id: x.id, label: x.label, crime: x.crime, status: x.status, severity: x.severity, since: x.since,
       bounty: caseBounty(x), fine: x.fine, clearCost: x.clearCost, pros: evidenceWeight(x),
       evidenceCount: x.evidence.length, masked: x.maskedAtCrime ?? s.masked, verdict: x.verdict,
+      suspectAlias: x.suspectAlias || "", identityConfirmed: x.identityConfirmed !== false,
+    })),
+    maskedAliasCases: huntedCases(s).filter((x) => x.identityConfirmed === false).map((x) => ({
+      id: x.id, alias: x.suspectAlias || "蒙面无名客", label: x.label, bounty: caseBounty(x), crime: x.crime, since: x.since,
     })),
     custodyList: s.cases.filter((x) => x.status === "custody" || x.status === "trial").map((x) => ({
       id: x.id, label: x.label, status: x.status, sentenceDays: x.sentenceDays, daysServed: x.daysServed,

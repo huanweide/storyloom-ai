@@ -27,7 +27,7 @@ function game(skilled = true) {
     const x = visitView(ext,"主角",sheets);
     return { ...x, v: {...x.v,night:{...x.v.night,seen:[]}},
       entry: {...x.entry,n:{...x.entry.n,seen:[]}},
-      residents:[],relics:[],opening:"" } satisfies Visit;
+      residents:[],relics:[],manuscripts:{records:[]},opening:"" } satisfies Visit;
   };
 }
 const btn = (op:string) => document.querySelector<HTMLButtonElement>('[data-night="' + op + '"]');

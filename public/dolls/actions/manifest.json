@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-29",
+  "note": "Storyloom 全套 22 个 3D 动作即插即用清单。同事导出 GLB 放到 /public/dolls/actions/<slot>.glb 后，将对应 ready 改为 true 即可无缝接入 ActionStage3D / 调教 / 青楼 / 夜间房间。",
+  "slots": {
+    "titjob": {
+      "ready": false,
+      "customModel": "/dolls/actions/titjob.glb",
+      "clips": { "slow": "titjob_slow", "fast": "titjob_fast", "climax": "titjob_climax" },
+      "originAnchor": "floor_y0",
+      "participants": 2
+    },
+    "oral_deepthroat": {
+      "ready": false,
+      "customModel": "/dolls/actions/oral_deepthroat.glb",
+      "clips": { "slow": "oral_slow", "fast": "oral_fast", "climax": "deepthroat_climax" },
+      "originAnchor": "floor_y0",
+      "participants": 2
+    },
+    "cowgirl": {
+      "ready": false,
+      "customModel": "/dolls/actions/cowgirl.glb",
+      "clips": { "slow": "cowgirl_slow", "fast": "cowgirl_fast", "climax": "cowgirl_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "doggy_rear": {
+      "ready": false,
+      "customModel": "/dolls/actions/doggy_rear.glb",
+      "clips": { "slow": "doggy_slow", "fast": "doggy_fast", "climax": "doggy_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "missionary_bed": {
+      "ready": false,
+      "customModel": "/dolls/actions/missionary_bed.glb",
+      "clips": { "slow": "missionary_slow", "fast": "missionary_fast", "climax": "missionary_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "hand_foot_edge": {
+      "ready": false,
+      "customModel": "/dolls/actions/hand_foot_edge.glb",
+      "clips": { "slow": "stroke_slow", "fast": "stroke_fast", "climax": "edge_hold_climax" },
+      "originAnchor": "floor_y0",
+      "participants": 2
+    },
+    "intercrural": {
+      "ready": false,
+      "customModel": "/dolls/actions/intercrural.glb",
+      "clips": { "slow": "intercrural_slow", "fast": "intercrural_fast", "climax": "intercrural_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "self_masturbation": {
+      "ready": false,
+      "customModel": "/dolls/actions/self_masturbation.glb",
+      "clips": { "slow": "self_slow", "fast": "self_fast", "climax": "self_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 1
+    },
+    "cunnilingus_rimming": {
+      "ready": false,
+      "customModel": "/dolls/actions/cunnilingus_rimming.glb",
+      "clips": { "slow": "lick_slow", "fast": "lick_fast", "climax": "lick_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "beads_step": {
+      "ready": false,
+      "customModel": "/dolls/actions/beads_step.glb",
+      "clips": { "slow": "bead_push", "fast": "bead_pull", "climax": "bead_release" },
+      "originAnchor": "bed_y0",
+      "participants": 1
+    },
+    "male_tease": {
+      "ready": false,
+      "customModel": "/dolls/actions/male_tease.glb",
+      "clips": { "slow": "tease_slow", "fast": "tease_fast", "climax": "tease_climax" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "punish_faint": {
+      "ready": false,
+      "customModel": "/dolls/actions/punish_faint.glb",
+      "clips": { "slow": "flog_flinch", "fast": "flog_heavy", "climax": "collapse_faint" },
+      "originAnchor": "floor_y0",
+      "participants": 1
+    },
+    "brothel_qin": {
+      "ready": false,
+      "customModel": "/dolls/actions/brothel_qin.glb",
+      "clips": { "slow": "qin_idle", "fast": "qin_play", "climax": "qin_finale" },
+      "originAnchor": "floor_y0",
+      "participants": 1
+    },
+    "brothel_dance": {
+      "ready": false,
+      "customModel": "/dolls/actions/brothel_dance.glb",
+      "clips": { "slow": "dance_sleeve", "fast": "dance_spin", "climax": "dance_bow" },
+      "originAnchor": "floor_y0",
+      "participants": 1
+    },
+    "brothel_tea": {
+      "ready": false,
+      "customModel": "/dolls/actions/brothel_tea.glb",
+      "clips": { "slow": "tea_pour", "fast": "tea_toast", "climax": "tea_whisper" },
+      "originAnchor": "floor_y0",
+      "participants": 2
+    },
+    "brothel_games": {
+      "ready": false,
+      "customModel": "/dolls/actions/brothel_games.glb",
+      "clips": { "slow": "game_hook", "fast": "game_pot_aim", "climax": "game_pot_hit" },
+      "originAnchor": "floor_y0",
+      "participants": 2
+    },
+    "bath_care": {
+      "ready": false,
+      "customModel": "/dolls/actions/bath_care.glb",
+      "clips": { "slow": "bath_soak", "fast": "bath_wipe", "climax": "bath_lean" },
+      "originAnchor": "floor_y0",
+      "participants": 2
+    },
+    "wall_press": {
+      "ready": false,
+      "customModel": "/dolls/actions/wall_press.glb",
+      "clips": { "slow": "wall_slow", "fast": "wall_fast", "climax": "wall_climax" },
+      "originAnchor": "wall_y0",
+      "participants": 2
+    },
+    "shy_undress": {
+      "ready": false,
+      "customModel": "/dolls/actions/shy_undress.glb",
+      "clips": { "slow": "undress_collar", "fast": "undress_sash", "climax": "undress_cover" },
+      "originAnchor": "floor_y0",
+      "participants": 1
+    },
+    "embrace_kiss": {
+      "ready": false,
+      "customModel": "/dolls/actions/embrace_kiss.glb",
+      "clips": { "slow": "hug_breathe", "fast": "kiss_deep", "climax": "aftercare_nestle" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    },
+    "bound_struggle": {
+      "ready": false,
+      "customModel": "/dolls/actions/bound_struggle.glb",
+      "clips": { "slow": "bound_pant", "fast": "bound_squirm", "climax": "leash_crawl" },
+      "originAnchor": "floor_y0",
+      "participants": 1
+    },
+    "sleep_tease_wake": {
+      "ready": false,
+      "customModel": "/dolls/actions/sleep_tease_wake.glb",
+      "clips": { "slow": "sleep_stir", "fast": "wake_hush", "climax": "wake_press" },
+      "originAnchor": "bed_y0",
+      "participants": 2
+    }
+  }
+}

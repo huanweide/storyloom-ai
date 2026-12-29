@@ -1,5 +1,10 @@
 "use client";
 import {RainDesk, type RainSection} from "./RainDesk";
+import { ActionStage3D } from "./ActionStage3D";
+import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { getRestActivity, type RestActivityId } from "@/core/game/rest-activities";
+import type { ActionSlotKey } from "@/core/game/action-model-registry";
+import type { RoomSkinPresetId } from "@/core/game/room-skin-kit";
 
 /**
  * BrothelPanel —— 听雨楼（城镇青楼）舞台面板 · M1 骨架
@@ -83,6 +88,38 @@ const TONE_ACCENT: Record<ZoneTone, string> = {
   quiet: "#b5aaaa",
 };
 
+const ROOM_STAGE_CONFIG: Record<string, { img: string; caption: string; slot: ActionSlotKey; skin: RoomSkinPresetId }> = {
+  hall: { img: "/weaver/ward/60.webp", caption: "花厅 · 红灯迎客", slot: "brothel_tea", skin: "palace_crimson" },
+  chamber: { img: "/weaver/ward/night/guest.webp", caption: "雅间 · 帘内私谈", slot: "embrace_kiss", skin: "wealthy_silk" },
+  loft: { img: "/weaver/ward/15.webp", caption: "花阁 · 隔帘听琴", slot: "brothel_qin", skin: "palace_jade" },
+  yard: { img: "/weaver/world/valley-spring.webp", caption: "教习院 · 水袖演艺", slot: "brothel_dance", skin: "wealthy_garden" },
+  bath: { img: "/weaver/ward/rooms/cloth-pattern.webp", caption: "浴房 · 温汤洗尘", slot: "bath_care", skin: "wealthy_garden" },
+  room: { img: "/weaver/ward/night/house1.webp", caption: "厢房 · 夜半卧榻", slot: "sleep_tease_wake", skin: "common_inn" },
+  ledger: { img: "/weaver/ward/rooms/inn-coffer.webp", caption: "账房 · 算盘私账", slot: "brothel_games", skin: "common_shop" },
+  alley: { img: "/weaver/ward/night/street.webp", caption: "暗巷 · 后门风声", slot: "wall_press", skin: "wealthy_manor" },
+  quiet: { img: "/weaver/ward/night/hall.webp", caption: "静室 · 规矩训诫", slot: "bound_struggle", skin: "common_shop" },
+};
+
+const ZONE_SKILL_ITEMS: Array<{ key: string; label: string; note: string }> = [
+  { key: "qin", label: "琴艺", note: "献艺满意度+" },
+  { key: "qi", label: "棋艺", note: "献艺满意度+" },
+  { key: "shu", label: "书法", note: "献艺满意度+" },
+  { key: "hua", label: "绘画", note: "献艺满意度+" },
+  { key: "service", label: "侍奉", note: "接客实收+" },
+  { key: "poem", label: "花魁诗词", note: "讨喜度+" },
+  { key: "song", label: "歌赋", note: "点曲打赏+" },
+];
+
+const ZONE_REST_MAP: Record<string, RestActivityId[]> = {
+  bath: ["warm_bath"],
+  room: ["pillow_talk", "tuck_in"],
+  loft: ["tea_nap"],
+  quiet: ["aftercare_hug"],
+  hall: ["window_doze"],
+  chamber: ["pillow_talk", "window_doze"],
+  ledger: ["window_doze"],
+};
+
 const ENTRY_LABEL: Record<string, string> = {
   knockout: "被掳",
   drugged: "迷晕",
@@ -102,6 +139,74 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
   const booted = useRef(false);
   /** 正在跟哪位驻场人说话（走后端 /api/game/world/chat：真角色卡 + 记忆现写回复） */
   const [talkWith, setTalkWith] = useState<string | null>(null);
+  const [showZone3D, setShowZone3D] = useState(false);
+  const [rainData, setRainData] = useState<Record<string, any> | null>(null);
+  const [zoneBusy, setZoneBusy] = useState(false);
+  const [zoneNotice, setZoneNotice] = useState("");
+  const [alleyTarget, setAlleyTarget] = useState("");
+  const [restChoice, setRestChoice] = useState<Record<string, string>>({});
+  const [restPartner, setRestPartner] = useState("");
+
+  const syncRain = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/game/world/rain?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        setRainData(j);
+      }
+    } catch {
+      /* 静默跳过 */
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    void syncRain();
+  }, [syncRain]);
+
+  const callRainOp = useCallback(
+    async (op: string, extra: Record<string, any> = {}) => {
+      if (zoneBusy) return;
+      setZoneBusy(true);
+      setZoneNotice("");
+      try {
+        const check = await fetch(`/api/game/world/rain?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+        const latest = check.ok ? await check.json() : rainData;
+        const r = await fetch("/api/game/world/rain", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId,
+            op,
+            rev: latest?.rev,
+            id: extra.id ?? `${Date.now()}`,
+            ...extra,
+          }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          setZoneNotice(String(j?.error || "此刻无法完成此操作。"));
+          return;
+        }
+        setRainData(j);
+        setZoneNotice(String(j?.message || "已办妥。"));
+        setView((prev) =>
+          prev
+            ? {
+                ...prev,
+                clock: j.clock || prev.clock,
+                periodName: j.clock ? ["晨", "午", "暮", "夜"][j.clock.period] : prev.periodName,
+                wallet: { ...prev.wallet, amount: typeof j.balance === "number" ? j.balance : prev.wallet.amount },
+              }
+            : prev,
+        );
+      } catch {
+        setZoneNotice("网络不稳，请稍后再试。");
+      } finally {
+        setZoneBusy(false);
+      }
+    },
+    [sessionId, rainData, zoneBusy],
+  );
   const [talkLines, setTalkLines] = useState<TalkLine[]>([]);
   const [talkInput, setTalkInput] = useState("");
   const [talking, setTalking] = useState(false);
@@ -359,16 +464,195 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
               !err && <div className={styles.loading}>红灯笼在檐下轻轻晃。推门进去，花厅就在眼前。</div>
             ) : (
               <>
-                <div
-                  className={styles.scene}
-                  role="img"
-                  aria-label="听雨楼夜色：金色灯影下的水榭亭台、廊桥与湖面倒影，题字灯下水榭"
-                >
-                  <span className={styles.sceneCaption} aria-hidden="true">
-                    <b>灯下水榭</b>
-                    <small>听雨楼 · 夜</small>
-                  </span>
-                </div>
+                {(() => {
+                  const cfg = ROOM_STAGE_CONFIG[room?.id || "hall"] || ROOM_STAGE_CONFIG.hall;
+                  return (
+                    <>
+                      <div
+                        className={styles.scene}
+                        style={{ backgroundImage: `linear-gradient(180deg, rgba(14,8,9,.22), rgba(14,8,9,.78)), url("${cfg.img}")` }}
+                        role="img"
+                        aria-label={`听雨楼${room?.name || "花厅"}实景`}
+                      >
+                        <button
+                          type="button"
+                          className={styles.zone3dToggle}
+                          aria-pressed={showZone3D}
+                          data-action="toggle-brothel-3d"
+                          onClick={() => setShowZone3D((v) => !v)}
+                        >
+                          {showZone3D ? "收起 3D 现场" : "展开 3D 现场"}
+                        </button>
+                        <span className={styles.sceneCaption} aria-hidden="true">
+                          <b>{cfg.caption}</b>
+                          <small>听雨楼 · {room?.name || "花厅"}</small>
+                        </span>
+                      </div>
+                      {showZone3D && (
+                        <div className={styles.zone3dWrap}>
+                          <ActionStage3D
+                            actionSlot={cfg.slot}
+                            skinId={cfg.skin}
+                            compact
+                            stageHeight={230}
+                            showSkinPicker
+                          />
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+
+                {/* 九区真实功能坞：一区一活 */}
+                <section className={styles.zoneFuncBox} aria-label="本区事务">
+                  <div className={styles.secHead}>
+                    <h3>本区事务 · {room?.name || "花厅"}</h3>
+                    <small>
+                      体力 {rainData?.actor?.stamina ?? "--"}/100
+                    </small>
+                  </div>
+                  {zoneNotice && (
+                    <div className={styles.zoneNotice} role="status">
+                      {zoneNotice}
+                    </div>
+                  )}
+
+                  {currentRoom === "yard" && (
+                    <div className={styles.skillGrid}>
+                      {ZONE_SKILL_ITEMS.map((sk) => {
+                        const info = rainData?.qinglou?.skills?.[sk.key] || { lv: 1, xp: 0, next: 20 };
+                        return (
+                          <button
+                            key={sk.key}
+                            type="button"
+                            className={styles.skillBtn}
+                            disabled={zoneBusy}
+                            onClick={() => void callRainOp("qinglou_practice", { name: sk.key, id: `yard_${sk.key}_${Date.now()}` })}
+                          >
+                            <span className={styles.skillTop}>
+                              <b>{sk.label}</b>
+                              <em>Lv.{info.lv}</em>
+                            </span>
+                            <small>
+                              {sk.note} · 经验 {info.xp}/{info.next}（体力−6）
+                            </small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {currentRoom === "alley" && (
+                    <div className={styles.alleyWrap}>
+                      <div className={styles.alleyRow}>
+                        <input
+                          className={styles.alleyInput}
+                          value={alleyTarget}
+                          onChange={(e) => setAlleyTarget(e.target.value)}
+                          placeholder="输入巷内人名（如 铁牛 / 灰衣客）"
+                          aria-label="暗巷目标人名"
+                        />
+                        <button
+                          type="button"
+                          className={styles.funcBtn}
+                          disabled={zoneBusy}
+                          onClick={() => void callRainOp("qinglou_visitors")}
+                        >
+                          打探巷口来客
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.funcBtnDanger}
+                          disabled={zoneBusy || !alleyTarget.trim()}
+                          onClick={() => void callRainOp("qinglou_rob_money", { name: alleyTarget.trim(), id: `robm_${Date.now()}` })}
+                        >
+                          暗巷劫财
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.funcBtnDanger}
+                          disabled={zoneBusy || !alleyTarget.trim()}
+                          onClick={() => void callRainOp("qinglou_rob_color", { name: alleyTarget.trim(), id: `robc_${Date.now()}` })}
+                        >
+                          强行亲近
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.funcBtn}
+                          disabled={zoneBusy || !alleyTarget.trim()}
+                          onClick={() => void callRainOp("qinglou_together", { name: alleyTarget.trim(), id: `tog_${Date.now()}` })}
+                        >
+                          带人赴暗巷
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {ZONE_REST_MAP[currentRoom] && (
+                    <div className={styles.restQuickList}>
+                      <div className={styles.restQuickBar}>
+                        <label>
+                          共憩伴侣{" "}
+                          <select
+                            className={styles.alleyInput}
+                            value={restPartner}
+                            onChange={(e) => setRestPartner(e.target.value)}
+                          >
+                            <option value="">独处（或选在场人）</option>
+                            {view.staff.map((s) => (
+                              <option key={s.name} value={s.name}>
+                                {s.name}（{s.role}）
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className={styles.restQuickGrid}>
+                        {ZONE_REST_MAP[currentRoom].map((actId) => {
+                          const act = getRestActivity(actId);
+                          const chosen = restChoice[actId] || act.choices[0].id;
+                          const needPartner = act.needsPartner && !restPartner;
+                          return (
+                            <div key={actId} className={styles.restQuickCard}>
+                              <div className={styles.skillTop}>
+                                <b>{act.glyph} · {act.label}</b>
+                                <small>{act.rewardTags[0]}</small>
+                              </div>
+                              <p className={styles.restQuickDesc}>{act.tagline}</p>
+                              <div className={styles.choicePills}>
+                                {act.choices.map((c) => (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    aria-pressed={chosen === c.id}
+                                    title={c.hint}
+                                    onClick={() => setRestChoice((prev) => ({ ...prev, [actId]: c.id }))}
+                                  >
+                                    {c.label}
+                                  </button>
+                                ))}
+                              </div>
+                              <button
+                                type="button"
+                                className={styles.funcBtnPrimary}
+                                disabled={zoneBusy || needPartner}
+                                onClick={() =>
+                                  void callRainOp("rest_activity", {
+                                    id: actId,
+                                    name: restPartner,
+                                    choice: chosen,
+                                  })
+                                }
+                              >
+                                {needPartner ? "先选共憩伴侣" : `就这样做 · ${act.choices.find((c) => c.id === chosen)?.label || ""}`}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </section>
                 <div className={styles.stageHead}>
                   <span className={styles.glyph} aria-hidden="true">{room?.glyph || "厅"}</span>
                   <div>
@@ -401,17 +685,44 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                             </div>
                           </div>
                           <p className={styles.motif}>{p.motif}</p>
-                          <button
-                            type="button"
-                            className={styles.talkBtn}
-                            onClick={() => openTalk(p)}
-                            disabled={busy || p.fromSheet === false}
-                            title={p.fromSheet === false ? "角色卡还没接通" : `当面问${p.name}几句`}
-                            data-action="brothel-talk"
-                            data-who={p.name}
-                          >
-                            交谈
-                          </button>
+                          <div className={styles.policyRow}>
+                            <span
+                              className={
+                                p.name === "柳眠" || p.name === "谢折枝"
+                                  ? styles.policyPrivate
+                                  : p.name === "白蘅"
+                                    ? styles.policyGate
+                                    : styles.policyArt
+                              }
+                            >
+                              {p.name === "柳眠" || p.name === "谢折枝"
+                                ? "可议私邀 · 含高潮/射精值"
+                                : p.name === "白蘅"
+                                  ? "隔帘琴席 · 达门槛可邀"
+                                  : "驻场 · 仅清谈事务"}
+                            </span>
+                          </div>
+                          <div className={styles.personBtns}>
+                            <button
+                              type="button"
+                              className={styles.cardBtn}
+                              disabled={busy || p.fromSheet === false}
+                              onClick={() => requestCharacterCard(p.name)}
+                            >
+                              角色卡
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.talkBtn}
+                              onClick={() => openTalk(p)}
+                              disabled={busy || p.fromSheet === false}
+                              title={p.fromSheet === false ? "角色卡还没接通" : `当面问${p.name}几句`}
+                              data-action="brothel-talk"
+                              data-who={p.name}
+                            >
+                              交谈
+                            </button>
+                          </div>
                         </article>
                       ))}
                     </div>

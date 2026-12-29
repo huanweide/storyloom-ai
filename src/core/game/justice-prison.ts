@@ -1,6 +1,6 @@
 import { parseAge } from "@/core/game/family-life";
 import type { JusticeState } from "./justice";
-import { computeDisputeOutcome, closeTrialWithVerdict, type TrialCase } from "./justice-trial";
+import { advanceReports, computeDisputeOutcome, closeTrialWithVerdict, type TrialCase } from "./justice-trial";
 
 type Clock = { day:number; period:number };
 type Sheets = Record<string,any>;
@@ -40,8 +40,10 @@ export function commitSentence(j:JusticeState,t:TrialCase,day:number){
     p.cells=p.cells.filter(c=>c.id!==t.id);return;
   }
   if(old&&!old.heldForReview)return;
-  const time={theft:3,burglary:7,assault:5,homicide:30,defiance:3}[t.crime];
-  const days=t.verdict==="reduced"?Math.ceil(time/2):time;
+  const time: Record<string, number> = { theft: 3, burglary: 7, assault: 5, homicide: 30, defiance: 3, stalking: 5, missing: 0, rumor_panic: 2 };
+  const baseTime = time[t.crime] ?? 3;
+  if (baseTime <= 0) return;
+  const days = t.verdict === "reduced" ? Math.ceil(baseTime / 2) : baseTime;
   if(old){old.heldForReview=false;old.until=Math.min(old.until,day+days);return}
   p.cells.push({id:t.id,name:t.defendant.name,charge:t.title,until:day+days,visits:[]});
   p.log=[...p.log,`第${day}日 · ${t.defendant.name}因「${t.title}」入监，判${days}日。`].slice(-8);
@@ -54,18 +56,27 @@ export function tickPrison(j:JusticeState,day:number){
   p.cells=p.cells.filter(x=>x.until>day);
   p.day=Math.max(p.day,day);
 }
-export function prisonView(j:JusticeState,sheets:Sheets,clock:Clock,avatar:(n:string)=>string=()=>""){
+// 同一牢簿只记一份在押记录，命案定罪后分押，复审期间不提前放人。
+export function inImperialPrison(j:JusticeState,c:Cell){
+  const trial=j.litigation?.trials.find(t=>t.id===c.id);
+  return !!trial&&trial.defendant.name===c.name&&!trial.defendant.isPlayer&&trial.crime==="homicide"&&
+    (!!c.heldForReview||trial.status==="closed"&&["guilty","reduced"].includes(trial.verdict||""));
+}
+export function prisonView(j:JusticeState,sheets:Sheets,clock:Clock,avatar:(n:string)=>string=()=>"",site:"local"|"palace"="local"){
   const p=ledger(j),day=clock.day;
   const watchers=patrolFor(j.career?.seats,sheets,clock);
-  const cells=p.cells.filter(c=>c.until>day&&aliveHere(sheets[c.name])).map(c=>({
+  const present=p.cells.filter(c=>c.until>day&&aliveHere(sheets[c.name]));
+  const imperial=present.filter(c=>inImperialPrison(j,c));
+  const cells=(site==="palace"?imperial:present.filter(c=>!imperial.includes(c))).map(c=>({
     ...c,age:parseAge(sheets[c.name]?.age),avatar:avatar(c.name),role:String(sheets[c.name].title||sheets[c.name].occupation||"在押").slice(0,25),
     clue:j.litigation?.trials.find(t=>t.id===c.id)?.evidence.find(e=>e.side==="defendant")?.text||"",
   }));
-  return {...p,...clock,cells,watchers:watchers.map(n=>({name:n,age:parseAge(sheets[n]?.age),avatar:avatar(n)}))};
+  return {...p,...clock,cells,imperialCount:imperial.length,watchers:watchers.map(n=>({name:n,age:parseAge(sheets[n]?.age),avatar:avatar(n)}))};
 }
-export function visitPrisoner(j:JusticeState,sheets:Sheets,clock:Clock,id:string,op:string,line:string){
+export function visitPrisoner(j:JusticeState,sheets:Sheets,clock:Clock,id:string,op:string,line:string,site:"local"|"palace"="local"){
   const p=ledger(j),c=p.cells.find(x=>x.id===id&&x.until>clock.day&&aliveHere(sheets[x.name]));
   if(!c)throw Error("此人已经不在监中。");
+  if(inImperialPrison(j,c)!==(site==="palace"))throw Error("此人的羁押地不符，请核对卫所与诏狱的分押记录。");
   const t=j.litigation?.trials.find(t=>t.id===id);
   const defense=t?.evidence.find(e=>e.side==="defendant");
   const witness=t?.witnesses.find(w=>aliveHere(sheets[w.name]));
@@ -117,16 +128,20 @@ export function stealthSkill(pc:any){
   return (/身法|轻功|潜行|敛息|隐匿|步法|飞檐/.test(JSON.stringify(arts))?3:0)+(/神偷|无影|摘星|踏雪无痕|妙手|开锁/.test(JSON.stringify(arts))?3:0);
 }
 
-// 旁听过、介入过或与玩家有关的案件都留在堂上。仅结算隔日无人介入的民间案。
+// 旁听过、介入过或与玩家有关的案件都留在堂上。推进异地协查报述，并结算隔日无人介入的民间案及超期离场的玩家报案。
 export function settlePending(j:JusticeState,day:number,round:number,sheets:Sheets){
   if(!j.litigation)return;
+  j.litigation = advanceReports(j.litigation, day).litigation;
   for(const t of j.litigation.trials){
-    if(t.origin!=="npc_daily"||t.status!=="scheduled"||t.playerRole!=="none"||t.courtDay>=day||
-      t.plaintiff.isPlayer||t.defendant.isPlayer||t.cryCount||j.litigation.chatLog.some(l=>l.trialId===t.id))continue;
+    if(t.status!=="scheduled")continue;
+    const isNpcDaily = t.origin==="npc_daily" && t.playerRole==="none" && t.courtDay<day && !t.plaintiff.isPlayer && !t.defendant.isPlayer && !t.cryCount && !j.litigation.chatLog.some(l=>l.trialId===t.id);
+    const isAbandonedReport = t.origin==="player_report" && day>=t.courtDay+2;
+    if(!isNpcDaily && !isAbandonedReport)continue;
     if(!aliveHere(sheets[t.plaintiff.name])||!aliveHere(sheets[t.defendant.name]))continue;
     const result=computeDisputeOutcome(t);
+    const prefix = isAbandonedReport ? "原告久未返堂，官府依现存卷证先行裁断：" : "";
     j.litigation=closeTrialWithVerdict(j.litigation,t.id,{
-      round,verdict:result.verdict,verdictLabel:result.label,verdictNote:result.summaryNote,compensation:result.compensation
+      round,verdict:result.verdict,verdictLabel:result.label,verdictNote:prefix+result.summaryNote,compensation:result.compensation
     });
     commitSentence(j,j.litigation.trials.find(x=>x.id===t.id)!,t.courtDay+1);
   }

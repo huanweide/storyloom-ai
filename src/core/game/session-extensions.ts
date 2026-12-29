@@ -96,16 +96,20 @@ export interface SeclusionRecord {
 import { visitState } from "./town-visit";
 import { normalizeBankVault, type BankVault } from "./bank-vault";
 import { normalizeJustice, type JusticeState } from "./justice";
+import { normalizeRumorMill, type RumorMillState } from "./rumor-engine";
 function savedBag(input:unknown):Record<string,number>{
  return Object.fromEntries(Object.entries(input&&typeof input==="object"?input:{}).filter(([k,v])=>k.length<=100&&Number.isSafeInteger(v)&&Number(v)>0).slice(0,1000));
 }
 export interface GameExtensions {
+  workshops?: import("./workshop").WorkshopBook;
   townVisit?: ReturnType<typeof visitState>;
   townBag?: Record<string,number>;
   /** 栖云酒楼柜房（原钱庄）的存票与定期账 */
   bankVault?: BankVault;
   /** 巡守卫所：立案/通缉/公堂/服刑/赎刑/死刑账 */
   justice?: JusticeState;
+  /** 世界舆论与传闻自运行账（采花大盗风声 / 官府联合宣讲） */
+  rumorMill?: RumorMillState;
   townProps?: string[];
   /** 未了因果种子库（鬼谷八荒式：种下的因，后面结果） */
   causality: CausalitySeed[];
@@ -675,10 +679,12 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const br = normalizeBrothelState((obj as any).brothel);
     if (br) out.brothel = br;
   }
+  if(isObj(obj.workshops) && Array.isArray(obj.workshops.shops) && Number.isSafeInteger(obj.workshops.revision)) out.workshops=obj.workshops as unknown as GameExtensions["workshops"];
   if(obj.townVisit) out.townVisit=visitState(obj.townVisit);
   if(obj.townBag) out.townBag=savedBag(obj.townBag);
   if(obj.bankVault) out.bankVault=normalizeBankVault(obj.bankVault);
   if(obj.justice) out.justice=normalizeJustice(obj.justice);
+  if(obj.rumorMill) out.rumorMill=normalizeRumorMill(obj.rumorMill);
   if(Array.isArray(obj.townProps))out.townProps=obj.townProps.filter((x:unknown)=>typeof x==="string").slice(0,1000);
   if (Object.prototype.hasOwnProperty.call(obj, "townLife")) {
     const tl = normalizeTownLifeState((obj as any).townLife);
@@ -988,10 +994,12 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
     const br = normalizeBrothelState(ext.brothel);
     if (br) out.brothel = br;
   }
+  if(ext.workshops) out.workshops=ext.workshops;
   if(ext.townVisit) out.townVisit=visitState(ext.townVisit);
   if(ext.townBag) out.townBag=savedBag(ext.townBag);
   if(ext.bankVault) out.bankVault=normalizeBankVault(ext.bankVault);
   if(ext.justice) out.justice=normalizeJustice(ext.justice);
+  if(ext.rumorMill) out.rumorMill=normalizeRumorMill(ext.rumorMill);
   if(ext.townProps) out.townProps=ext.townProps;
   if (ext.townLife) {
     const tl = normalizeTownLifeState(ext.townLife);
@@ -1179,11 +1187,13 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(normalizeBrothelState(ext.brothel) ? { brothel: normalizeBrothelState(ext.brothel)! } : {}),
     // 百业志是城镇铺面与斗兽场的活账：打过工、追过的线索与榜上积分跟着人换章走（老档没写过就不生成）
     ...(ext.courtyard?{courtyard:ext.courtyard}:{}),
+    ...(ext.workshops?{workshops:ext.workshops}:{}),
     ...(ext.townVisit?{townVisit:ext.townVisit}:{}),
     ...(ext.partyMembers?.length?{partyMembers:normalizePartyMembers(ext.partyMembers)}:{}),
     ...(ext.townBag?{townBag:ext.townBag}:{}),
     ...(ext.bankVault?{bankVault:normalizeBankVault(ext.bankVault)}:{}),
     ...(ext.justice?{justice:normalizeJustice(ext.justice)}:{}),
+    ...(ext.rumorMill?{rumorMill:normalizeRumorMill(ext.rumorMill)}:{}),
     ...(ext.townProps?{townProps:ext.townProps}:{}),
     ...(normalizeTownLifeState(ext.townLife) ? { townLife: normalizeTownLifeState(ext.townLife)! } : {}),
     // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空

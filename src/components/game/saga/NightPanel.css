@@ -289,3 +289,37 @@
 }
 
 
+
+.fv .nv-porch .nv-inline button[data-night="nightMask"].nv-mask-on {
+  background: #332749;
+  border-color: #d8a9ff;
+}
+.fv .nv-crime-bar {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--nv-line);
+}
+.fv .nv-crime-bar .nv-title {
+  margin-bottom: 8px;
+}
+.fv .nv-mark-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.fv .nv-mark-form input {
+  flex: 1 1 140px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--nv-line);
+  background: #142222;
+  color: var(--nv-paper);
+  font: 14px/1.4 "Microsoft YaHei", sans-serif;
+}
+.fv .nv-rumors .nv-chatter-line {
+  color: #e9d09c;
+  font-size: 13px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid #c99754;
+}
