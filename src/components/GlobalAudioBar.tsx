@@ -26,7 +26,8 @@ export function GlobalAudioBar() {
   const [sfxOn, setSfxOn] = useState(true);
   const [bgmVol, setBgmVol] = useState(0.32);
   const [sfxVol, setSfxVol] = useState(0.38);
-  const [bgmTrack, setBgmTrack] = useState("wuxia-moon");
+  const [song,setSong]=useState(MUSIC_SONGS[0]);
+  const bgmTrack=song.id;
   const [bgmLoop, setBgmLoop] = useState<BgmLoopMode>("category");
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -37,7 +38,8 @@ export function GlobalAudioBar() {
       setSfxOn(!gameAudio.getSfxMuted());
       setBgmVol(gameAudio.getBgmVolume());
       setSfxVol(gameAudio.getSfxVolume());
-      setBgmTrack(gameAudio.getTrackChoice());
+      const now=gameAudio.getCurrentSong()||MUSIC_SONGS[0];
+      setSong(gameAudio.getRainPaused()?{...now,title:"楼中歇曲"}:now);
       setBgmLoop(gameAudio.getLoopMode());
     };
     sync();
@@ -69,7 +71,7 @@ export function GlobalAudioBar() {
 
   if (!mounted) return null;
 
-  const song = MUSIC_SONGS.find((s) => s.id === bgmTrack) || MUSIC_SONGS[0];
+
 
   return (
     <div className={`nv-gbar-dock${inSaga ? " in-saga" : ""}`} ref={wrapRef} role="region" aria-label="全局音乐控制">

@@ -73,7 +73,7 @@ export function usePacts(session:string|null,round:number,playing:boolean,city?:
     const prev=observed.current;
     observed.current={session,round};
     if(prev.session===session&&prev.round>0&&round>prev.round&&view.autoHunt&&!locked.current)
-      void post({action:"tick"});
+      void post({action:"tick",automatic:true});
   },[contact,session,playing,round,view,post]);
   const start=(next:Menu,text="",job?:Pact)=>{
     setSeed(text);setEditing(job);setMenu(next);setError("");setNotice("");
@@ -150,12 +150,13 @@ function Form({desk,v}:{desk:Desk;v:PactView}){
   async function interpret(){
     const a=await desk.post({action:"interpret",text:t.text});
     if(a?.draft){const {name,title,parent,kind,subject,recipient,returnProof,until,mode,amount}=a.draft;
-      change({name,title,parent:parent||"",kind,subject,recipient,returnProof,until,mode,reward:{kind:"money",amount},hunt:undefined})}
+      const hunt=a.draft.hunt?{...a.draft.hunt,together:byMe&&a.draft.hunt.together}:undefined;
+      change({name,title,parent:parent||"",kind,subject,recipient,returnProof,until,mode,reward:{kind:"money",amount},hunt})}
   }
   const nameList=(id:string,names:string[])=><datalist id={id}>{names.map(k=><option key={k} value={k}/>)}</datalist>;
   return <form className="pc-form" onSubmit={e=>{
     e.preventDefault();
-    const terms={...t,name:t.name.trim(),parent:t.parent.trim(),title:t.title.trim()||t.text.slice(0,22),subject:t.subject.trim()||t.name.trim(),recipient:t.kind==="delivery"?t.recipient?.trim():""};
+    const terms={...t,hunt:t.hunt?{...t.hunt,together:byMe&&t.hunt.together}:undefined,name:t.name.trim(),parent:t.parent.trim(),title:t.title.trim()||t.text.slice(0,22),subject:t.subject.trim()||t.name.trim(),recipient:t.kind==="delivery"?t.recipient?.trim():""};
     void desk.post({action:editing?"revise":"draft",terms,id:editing?.id,version:editing?.version});
   }}>
     <header><h3>{editing?"另拟一版":pub?"写一张悬赏":"把话说定"}</h3><span>草案 · 还未生效</span></header>
@@ -169,7 +170,8 @@ function Form({desk,v}:{desk:Desk;v:PactView}){
     </div>}
     <label>{pub?"榜文":"约定原话"}<textarea required rows={3} value={t.text} maxLength={800} placeholder="例如，把封匣送到桃花宗照水阁，带回沈掌事的收条。押三十灵石。" onChange={e=>change({text:e.target.value})}/></label>
     <div className="pc-row"><button type="button" disabled={!t.text.trim()} onClick={()=>void interpret()}><Feather/>从原话整理</button>
-      <button type="button" onClick={()=>change({text:v.story})} disabled={!v.story}>带入刚才的对话</button></div>
+      <button type="button" onClick={()=>change({text:v.story})} disabled={!v.story}>带入刚才的对话</button>
+      {!t.hunt&&<button type="button" className="pc-ink" onClick={()=>change({kind:"deed",subject:"",returnProof:false,hunt:{source:v.targets.length?"card":"rumor",aim:"find",together:false}})}>人物悬赏</button>}</div>
     <label>题签<input value={t.title} maxLength={40} onChange={e=>change({title:e.target.value})} placeholder="留空取原话开头"/></label>
     <div className="pc-pair">
       <label>所属区域<input list="pc-addresses" maxLength={24} value={t.parent} placeholder="如桃花宗，可不填" onChange={e=>change({parent:e.target.value})}/></label>
@@ -247,11 +249,12 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
     {s==="draft"&&!publicDraft&&<p>{mustMeet?"请回到"+n+"面前继续商议。":someone?n+"已同意第 "+j.version+" 版。"+(loan?"确认后，"+t.holder+"借出本金给"+t.issuer+"。":sale?"确认后钱货同时交割。":"确认后按"+modes[t.mode]+"给付 "+payText(t.reward,j.currency)+"，条款封存。"):"先听听"+n+"的意见。改动条款后，双方都要重新同意。"}</p>}
     {s==="open"&&<p>随时辰和行程传开。询价不占名额，也可能无人接榜。</p>}
     {assigned&&mine&&<p>{moving?"还在路上。先处理途中事件。":wrong?"下一站 · "+at:"人在"+v.place+"，可以核对现场条件。"}</p>}
-    {assigned&&!mine&&<p>等{n}回信。{t.returnProof||needPickup?"请在"+j.origin+"交接。":""}</p>}
+    {assigned&&!mine&&!h?.incoming&&<p>等{n}回信。{t.returnProof||needPickup?"请在"+j.origin+"交接。":""}</p>}
     {h&&t.hunt&&<fieldset className="pc-track" disabled={!!desk.busy}>
       <strong>{h.incoming?"有人悬赏你":aims[t.hunt.aim]+" · "+t.subject}</strong>
       <p>{h.description}　·　线索在{h.lead}</p>
-      {s==="active"&&<div className="pc-row">
+      {s==="proved"&&h.joined&&<button onClick={onMap}>回{j.origin}交差</button>}
+      {s==="active"&&j.stage!=="broken"&&<div className="pc-row">
         {h.incoming?<>{h.identified?<><span>{t.holder}追到这里了</span><button onClick={()=>onScene?.(t.holder,"我拦住"+t.holder+"，问清是谁出的赏钱。")}>交涉</button><button onClick={()=>onScene?.(t.holder,"我迎战"+t.holder+"，设法击退对方。")}>迎战</button></>:<span>留意追兵的动静</span>}<button onClick={onMap}>另寻去处</button></>:<>
         {h.joined&&<span>同行 · {v.party.join("、")}</span>}
         {t.hunt.together&&!h.joined&&<button onClick={()=>job("join")}>与{t.holder}会合</button>}
@@ -281,7 +284,7 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
     <details><summary>看约定记录 · {j.log.length} 条</summary>
       {j.history?.map((prev,i)=><p key={i}>旧稿 · {prev.text}　{payText(prev.reward,j.currency)} · {modes[prev.mode]}</p>)}
       {j.log.map((e,i)=><p key={i}>第 {e.day} 天　{e.line}<small>知情者　{e.knownBy.join("、")}</small></p>)}
-      {!draft&&v.present.length>0&&<div className="pc-row"><select value={to} aria-label="告诉在场的人" onChange={e=>setTo(e.target.value)}><option value="">选择听众</option>{v.present.map(x=><option key={x}>{x}</option>)}</select>
+      {!h?.incoming&&!draft&&v.present.length>0&&<div className="pc-row"><select value={to} aria-label="告诉在场的人" onChange={e=>setTo(e.target.value)}><option value="">选择听众</option>{v.present.map(x=><option key={x}>{x}</option>)}</select>
         <button disabled={!!desk.busy||!to} onClick={()=>job("tell",{to})}>转述近况</button></div>}
     </details>
   </article>;

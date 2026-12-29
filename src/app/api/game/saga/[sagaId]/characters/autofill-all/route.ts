@@ -15,7 +15,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import {
   buildBatchPrompt,
   emptyFields,
@@ -81,6 +81,7 @@ export async function POST(req: Request, { params }: Params) {
     }
 
     const config = await getEffectiveConfig();
+    if(config.townGemini && targets.length>BATCH) return NextResponse.json({ok:false,error:"为控制 Gemini 用量，每次至多补全 5 张人物卡。请缩小范围。"}, {status:400});
     const model = (config as any)?.writerModel || (config as any)?.model;
     if (!model) return NextResponse.json({ ok: false, error: "未配置写作模型" }, { status: 500 });
     const client = createLLMClient(config);

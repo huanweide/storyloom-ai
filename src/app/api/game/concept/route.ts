@@ -4,7 +4,7 @@
  * 供玩家预览并选择「采用此构思开场」。不写入任何游戏状态。
  */
 import { NextResponse } from "next/server";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import { buildGameSystemPrompt } from "@/core/game/game-prompts";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters, getApprovedLore } from "@/lib/approved-cards";

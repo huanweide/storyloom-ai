@@ -1,3 +1,4 @@
+import {checkDoor,stealthSkill} from "./justice-prison";
 import { reconcileManorEstate, MANOR_PRICE } from "./manor-estate";
 
 type Row = Record<string, any>;
@@ -22,6 +23,10 @@ export function nightState(value: unknown) {
     kit: Math.max(0, Math.min(5, Number(x.kit) || 0)),
     practice: Math.max(0, Math.min(6, Number(x.practice) || 0)),
     heatDay: Number(x.heatDay) || 0,
+    attempts:list(x.attempts,24,95),
+    noise: Math.max(0,Math.min(12,Number(x.noise)||0)),
+    patrol: safe(x.patrol,30), suspected: safe(x.suspected,105),
+    slip: safe(x.slip,36),
     skin: Math.max(0, Math.min(1, Math.floor(Number(x.skin) || 0))),
     clues: list(x.clues, 32, 140),
     seen: list(x.seen, 20, 120),
@@ -56,9 +61,7 @@ export function isNightDoor(venue: string, room: string, shut: boolean) {
     !!targetType(venue, room) ||
     (shut &&
       (!!room ||
-        ["bank", "workshop", "brothel", "arena", "erotic-shop"].includes(
-          venue,
-        )))
+        ["workshop", "brothel", "arena", "erotic-shop"].includes(venue)))
   );
 }
 export function household(
@@ -123,17 +126,10 @@ export function nightView(
   const outside = !inside && (gate || n.access === "outside");
   const guest = household(v.venue, v.room, clock.day, n.skin);
   const pc = sheets[me] || {};
-  const arts = [
-    pc.skills,
-    pc.kungfu,
-    pc.abilities,
-    pc.techniques,
-    pc.功法,
-    pc.status?.skills,
-  ];
-  const trained = /身法|轻功|潜行|敛息|隐匿|步法|飞檐/.test(
-    JSON.stringify(arts),
-  );
+  const stealth=stealthSkill(pc);
+  const doorKey=v.venue+"/"+(type==="manor"?"gate":v.room);
+  const attempts=n.heatDay===clock.day?n.attempts:[];
+  const tries=attempts.filter(a=>a===doorKey).length;
   const luck = Math.max(
     0,
     Math.min(
@@ -141,10 +137,10 @@ export function nightView(
       Math.floor(Number(pc.status?.luck ?? pc.luck ?? pc.气运 ?? 0) / 10) || 0,
     ),
   );
-  const skill = (trained ? 3 : 0) + Math.min(3, Math.floor(n.practice / 2));
+  const skill = stealth + Math.min(3, Math.floor(n.practice / 2));
   const dc = Math.min(
     23,
-    (type === "manor" ? 15 : type === "inn" ? 12 : 13) +
+    (type === "manor" ? 18 : type === "inn" ? 14 : 15) +
       Math.min(6, v.hot || 0) +
       Math.min(4, v.inn?.wine || 0),
   );
@@ -159,7 +155,7 @@ export function nightView(
     mine,
     paid,
     guest,
-    skill,
+    skill, doorKey, tries, remaining:Math.max(0,Math.min(2-tries,4-attempts.length)),
     luck,
     dc,
     price: MANOR_PRICE,
@@ -190,16 +186,24 @@ export function nightRoll(
   x: ReturnType<typeof nightView>,
   useKit: boolean,
   random: number,
+  bag: Record<string, number> = {},
 ) {
   if (!x.outside || !x.gate) throw Error("这里不能潜入");
   if (useKit && !x.n.kit) throw Error("夜行囊用完了");
   const die = 1 + Math.floor(Math.min(0.999999, Math.max(0, random)) * 20);
-  const total = die + x.skill + x.luck + (useKit ? 4 : 0);
-  const ok = die === 20 || (die !== 1 && total >= x.dc);
+  const kitBonus = useKit ? 4 : 0;
+  // 撬锁工具 +2、夜路图 +1（随身行囊里有就生效；夜行囊走 useKit）
+  const toolBonus =
+    (bag["撬锁工具"] > 0 ? 2 : 0) + (bag["夜路图"] > 0 ? 1 : 0);
+  const total = die + x.skill + x.luck + kitBonus + toolBonus;
+  if(x.remaining===0)throw Error("今夜这把锁不能再试。");
+  const picks=bag["撬锁工具"]>0?2:0;
+  const ok=checkDoor(x.skill+picks,x.tries||0,x.dc,die,x.luck+kitBonus+toolBonus-picks);
+  const gear = kitBonus + toolBonus;
   return {
     ok,
     die,
     total,
-    line: `骰点 ${die} ＋ 身法 ${x.skill} ＋ 气运 ${x.luck} ＋ 道具 ${useKit ? 4 : 0} ＝ ${total} / 难度 ${x.dc} · ${die === 20 ? "大成功" : die === 1 ? "失手" : ok ? "潜入成功" : "惊动了人"}`,
+    line: `骰点 ${die} ＋ 身法 ${x.skill} ＋ 气运 ${x.luck} ＋ 道具 ${gear} ＝ ${total} / 难度 ${x.dc} · ${die === 20 && ok ? "大成功" : die === 1 ? "失手" : ok ? "潜入成功" : "惊动了人"}`,
   };
 }

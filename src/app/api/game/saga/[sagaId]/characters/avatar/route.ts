@@ -27,6 +27,7 @@ import { refinePortraitPrompt } from "@/core/llm/portrait";
 import { familyAvatarName, familyStagePrompt } from "@/core/game/family-avatar";
 import { acceptedGender, normalizeGender } from "@/core/game/character-gender";
 import { inferCharacterGender } from "@/core/game/gender-infer";
+import { fixedPortraitOf, portraitDiskPath } from "@/core/game/portrait-library";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -81,6 +82,20 @@ export async function GET(req: Request, { params }: Params) {
         });
       } catch { /* 下一个扩展名/阶段 */ }
     }
+  }
+  // 固定人物头像库兜底：没单独生成/导入过头像的固定人物直接读本机资源（见 portrait-library.ts）。
+  const rel = portraitDiskPath(fixedPortraitOf(name));
+  if (rel) {
+    try {
+      const buf = await readFile(path.join(process.cwd(), "public", rel));
+      return new Response(new Uint8Array(buf), {
+        headers: {
+          "Content-Type": "image/webp",
+          "Cache-Control": "public, max-age=86400",
+          "X-Avatar-Source": "portrait-library",
+        },
+      });
+    } catch { /* 资源缺失时照旧 404，前端回退首字占位 */ }
   }
   return NextResponse.json({ error: "还没设置头像" }, { status: 404 });
 }

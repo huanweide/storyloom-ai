@@ -1,4 +1,5 @@
 "use client";
+import {ageMark} from "./role-age";
 
 /**
  * DungeonPanel —— 地牢总览 ⇄ 确定性调教台（v3.90 UI/可玩性升级）
@@ -52,6 +53,8 @@ interface Axes { affection: number; trust: number; desire: number; fear: number 
 interface Search { level: string; label: string; note: string; searching: boolean; by: string[] }
 interface Prisoner {
   pending?:PendingFinish;
+  age?:number|null;
+  recordedWillingness?:boolean;
   canParticipate?:boolean;
   name: string;
   disposition: string;
@@ -298,7 +301,13 @@ export function DungeonPanel({townPlace,
   const female=curGender==="female"?cur:selfChar;
   const male=curGender==="male"?cur:selfChar;
   const eligiblePair=cur?.canParticipate!==false&&selfChar?.canParticipate!==false&&!st?.fainted&&!selfSt?.fainted;
-  const agreed=confirmedAdults&&eligiblePair;
+  // 档案已记录意愿时，沿用服务端判断。切换角色不沿用上一人的临时确认。
+  const knownAdults=Number(cur?.age)>=18 && Number(selfChar?.age)>=18;
+  const ready=knownAdults&&eligiblePair&&(isSelf||cur?.recordedWillingness===true);
+  const agreed=eligiblePair&&(ready||confirmedAdults);
+  useEffect(()=>{
+    if(!eligiblePair){confirmPair(false);endMotion();setLick(false);setHandTarget("");setWhipTarget("");setDraft(null)}
+  },[eligiblePair,endMotion]);
   const lockOf = (buttonId: string): string | null => {
     if(pairMotion(buttonId)!=="none"){
       if(!agreed)return "请先确认本场均为自愿参与的成年人。";
@@ -859,7 +868,7 @@ export function DungeonPanel({townPlace,
                         <span className={`dg-medallion${p.isSelf ? " is-self" : ""}`} aria-hidden="true">{p.name.slice(0, 1)}</span>
                         <div>
                           <div className="dg-inmate-name">
-                            静室 · {p.name}
+                            静室 · {p.name} · {ageMark(p.age)}
                             {p.isSelf ? <Tag tone="self">本人·自调</Tag> : <Tag tone="gold">{p.dispositionLabel}</Tag>}
                             {t?.branded && <Tag tone="danger">已烙印</Tag>}
                             {t?.exhibitionism === "active" && <Tag tone="pink">露出癖</Tag>}
@@ -973,7 +982,7 @@ export function DungeonPanel({townPlace,
               {cur&&<div className="dg-session-tools">
                 <select aria-label="切换当前角色" value={cur.name} disabled={!!busy||!!draft||!!pending}
                   onChange={e=>openTrain(e.target.value)}>
-                  {roster.map(p=><option key={p.name} value={p.name}>{p.isSelf?"本人 · ":""}{p.name}</option>)}
+                  {roster.map(p=><option key={p.name} value={p.name}>{p.isSelf?"本人 · ":""}{p.name} · {ageMark(p.age)}</option>)}
                 </select>
                 {!draft&&!pending&&<>
                   <button type="button" onClick={()=>jumpTo(".dg-qbox")}>动作</button>
@@ -986,10 +995,10 @@ export function DungeonPanel({townPlace,
               {err && (!failedIntel || tab!=="interrogate") && <p className="dg-err" role="alert">{err}</p>}
 
               {notice && <div className="dg-result-line" role="status">{notice}</div>}
-              {cur&&<label className="dg-agree"><input data-adult-consent type="checkbox" disabled={!eligiblePair} checked={agreed} onChange={e=>{
+              {cur&&eligiblePair&&!ready&&tab==="sex"&&<label className="dg-agree"><input data-adult-consent type="checkbox" disabled={!eligiblePair} checked={agreed} onChange={e=>{
                 confirmPair(e.target.checked);
                 if(!e.target.checked){endMotion();setLick(false);setHandTarget("");setWhipTarget("");setDraft(null)}
-              }}/>{eligiblePair?"本场参与者均已成年且自愿参与":"本场不符合成年自愿或清醒条件，互动暂停"}</label>}
+              }}/>本场双方均已成年且自愿参与</label>}
               {pending&&!draft&&<button type="button" className="dg-chip" disabled={!!busy} data-cancel-finish
                 onClick={()=>void callPost({act:"cancel_finish",ticket:pending.id},"结束互动")}>结束互动 · 取消待选</button>}
               {draft&&draft.receiver!==cur?.name&&<div style={{height:310}}><Doll3D gender={selfGender} side="front" pose="stand" attire={previewLook(draft)}/></div>}
@@ -1011,7 +1020,7 @@ export function DungeonPanel({townPlace,
                         <span className={`dg-medallion${isSelf ? " is-self" : ""}`} aria-hidden="true">{cur.name.slice(0, 1)}</span>
                         <div>
                           <div className="dg-who-name">
-                            {cur.name}
+                            {cur.name} · {ageMark(cur.age)}
                             {isSelf ? <Tag tone="self">本人·自调</Tag> : <Tag tone="gold">{cur.dispositionLabel}</Tag>}
                             {st.branded && <Tag tone="danger">已烙印</Tag>}
                             {st.exhibitionism === "active" && <Tag tone="pink">露出癖</Tag>}
@@ -1584,7 +1593,7 @@ export function DungeonPanel({townPlace,
                           {findAction&&<button type="button" className="dg-chip" onClick={()=>searchActions("")}>清空</button>}
                           {tab==="sex"&&mixed&&agreed&&<button type="button" className="dg-chip" disabled={!!busy} onClick={()=>void callPost({act:"wardrobe"},"衣柜")}>调整穿戴</button>}
                         </div>}
-                        {tab==="sex"&&mixed&&!agreed&&<p className="dg-mark">双方均已成年且自愿参与后，勾选顶部确认框即可查看双人动作。</p>}
+                        {tab==="sex"&&mixed&&!agreed&&<p className="dg-mark">{eligiblePair?"双方已有约定后再继续。":"本场暂停，可改为交谈或离开。"}</p>}
                         {tab==="sex"&&outfitHints.length>0&&<div className="dg-mark" data-gear-hint>
                           {outfitHints.join(" ")} 右侧“衣柜”调整{cur.name}，“我的衣柜”调整自己。
                         </div>}

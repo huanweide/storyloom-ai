@@ -1,7 +1,7 @@
 /** 给待入卡的孩子生成几个候选名；只返回建议，不写数据库。 */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import { extractJson } from "@/core/explore/utils";
 
 type Params = { params: Promise<{ sagaId: string }> };

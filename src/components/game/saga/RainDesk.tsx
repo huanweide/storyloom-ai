@@ -1,12 +1,15 @@
 "use client";
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import {ageMark} from "./role-age";
+import { gameAudio } from "./game-audio";
+import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import css from "./RainDesk.module.css";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
-import { costs, minEnergy, services } from "@/core/game/rain-service";
-const Chamber = lazy(() => import("./RainChamber"));
+import { costs, minEnergy } from "@/core/game/rain-service";
+import { RainTableActions } from "./RainTableActions";
 type Row = Record<string, any>;
+export type RainSection = "book" | "work" | "ledger" | "rest" | "intel" | "hatred";
 type Page = "house" | "intel" | "hatred";
 const labels = { house: "听雨楼", intel: "情报簿", hatred: "恩怨簿" };
 const endpoint = "/api/game/world/rain";
@@ -34,18 +37,31 @@ function Meters({ p }: { p: Row }) {
 export function RainDesk({
   sessionId,
   house = false,
+  initialSection,
   focus,
   onExit,
   onSync,
 }: {
   sessionId?: string | null;
   house?: boolean;
+  initialSection?: RainSection;
   focus?: string;
   onExit?: () => void;
   onSync?: (v: Row) => void;
 }) {
-  const [proposal, propose] = useState("");
-  const [page, setPage] = useState<Page | null>(null),
+  const [terms, offer] = useState("standard");
+
+  const [section, changeSection] = useState<RainSection>(
+    initialSection === "intel" || initialSection === "hatred" ? "book" : initialSection || "book",
+  );
+  const [solo, showSolo] = useState(initialSection === "book" && !!focus);
+  const [page, setPage] = useState<Page | null>(
+      initialSection === "intel" || initialSection === "hatred"
+        ? initialSection
+        : initialSection
+          ? "house"
+          : null,
+    ),
     [v, set] = useState<Row>(),
     [message, say] = useState(""),
     [busy, wait] = useState(false);
@@ -55,6 +71,7 @@ export function RainDesk({
     [party, invite] = useState<string[]>([]);
   const dialog = useRef<HTMLDialogElement>(null),
     active = useRef(false);
+  const unit = v?.currency || "文";
   const person = v?.people.find((p: Row) => p.name === name),
     seat = v?.seat;
   const open = (next: Page | null) => {
@@ -62,6 +79,7 @@ export function RainDesk({
     write("");
     say("");
     setPage(next);
+    if (!next && initialSection) onExit?.();
   };
   async function run(op = "", opts: Row = {}) {
     if (active.current || !sessionId) return;
@@ -74,20 +92,45 @@ export function RainDesk({
         const res = await fetch("/api/game/world/brothel" + query, { cache: "no-store" });
         if (!res.ok) throw Error("无法读取楼中名册");
       }
+      // 新客入档可能伴随城镇补卡。先核对同一席和体力，不自动重放写操作。
+      let rev = v?.rev;
+      if (op && seat) {
+        const check = await fetch(endpoint + query, { cache: "no-store" });
+        if (!check.ok) throw Error("无法核对席面");
+        const latest = await check.json();
+        if (latest.rev !== rev) {
+          const snapshot = (x: Row) => JSON.stringify([x.actor, x.clock, x.seat, x.share, x.balance, x.topics]);
+          if (!v || snapshot(v) !== snapshot(latest)) {
+            set(latest);
+            throw Error("席面已变，请核对后再行动。");
+          }
+          rev = latest.rev;
+        }
+      }
       const res = await fetch(
         endpoint + (op ? "" : query),
         op
           ? {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ sessionId, op, rev: v?.rev, name, text, place, party, ...opts }),
+              body: JSON.stringify({ sessionId, op, rev, name, text, place, party, ...opts }),
             }
           : { cache: "no-store" },
       );
       const j = await res.json();
+      if (res.status === 409) {
+        const fresh = await fetch(endpoint + query, { cache: "no-store" });
+        if (fresh.ok) set(await fresh.json());
+        throw Error("席面有变，已重新核对。请看清再继续。");
+      }
       if (!res.ok) throw Error(j.error || "未能读取");
       set(j);
-      if (!j.seat || op === "invite") propose("");
+      if (op === "parlor" && opts.id === "show" && j.seat?.program === "琴")
+        gameAudio.playRain(j.seat.name === "白蘅" ? "curtain" : "window");
+      if ((op === "perform" && opts.id === "qin") || (op === "attend" && opts.id === "music"))
+        gameAudio.playRain("window");
+      if (op === "finish" && seat?.host && j.receipt) changeSection("ledger");
+
       say(j.message);
       if (op) {
         write("");
@@ -113,8 +156,13 @@ export function RainDesk({
     if (page && !dialog.current?.open) dialog.current?.showModal();
   }, [page]);
   if (!sessionId) return null;
-  const button = (op: string, label: string, params: Row = {}, disabled = false) => (
-    <button type="button" disabled={busy || disabled} onClick={() => void run(op, params)}>
+  const button = (op: string, label: string, params: Row = {}, disabled = false, cls = "") => (
+    <button
+      type="button"
+      className={cls || undefined}
+      disabled={busy || disabled}
+      onClick={() => void run(op, params)}
+    >
       {label}
     </button>
   );
@@ -164,36 +212,39 @@ export function RainDesk({
   const people = v?.people || [];
   return (
     <>
-      <div className={css.entry}>
-        {house ? (
-          <button type="button" onClick={() => open("house")}>
-            花名册 · 挂牌
-          </button>
-        ) : focus ? (
-          <button
-            type="button"
-            onClick={() => {
-              choose(focus);
-              open("hatred");
-            }}
-          >
-            查看恩怨 {person && " · 好感 " + person.affection + " ／ 仇恨 " + person.hatred}
-          </button>
-        ) : (
-          <>
-            {(["intel", "hatred"] as Page[]).map((k) => (
-              <button type="button" key={k} onClick={() => open(k)}>
-                {labels[k]}
-              </button>
-            ))}
-          </>
-        )}
-      </div>
+      {!initialSection && (
+        <div className={css.entry}>
+          {house ? (
+            <button type="button" onClick={() => open("house")}>
+              花名册 · 挂牌
+            </button>
+          ) : focus ? (
+            <button
+              type="button"
+              onClick={() => {
+                choose(focus);
+                open("hatred");
+              }}
+            >
+              查看恩怨 {person && " · 好感 " + person.affection + " ／ 仇恨 " + person.hatred}
+            </button>
+          ) : (
+            <>
+              {(["intel", "hatred"] as Page[]).map((k) => (
+                <button type="button" key={k} onClick={() => open(k)}>
+                  {labels[k]}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
       {page &&
         createPortal(
           <dialog
             ref={dialog}
             className={css.panel}
+            data-table={page === "house" && !!seat ? "open" : undefined}
             aria-label={labels[page]}
             onCancel={(e) => {
               e.preventDefault();
@@ -203,11 +254,33 @@ export function RainDesk({
           >
             <header>
               <div>
-                {(house ? (["house", "intel", "hatred"] as Page[]) : (["intel", "hatred"] as Page[])).map((k) => (
-                  <button key={k} aria-pressed={k === page} onClick={() => open(k)}>
-                    {labels[k]}
-                  </button>
-                ))}
+                {initialSection ? (
+                  <h2>
+                    {page === "house"
+                      ? seat
+                        ? seat.agreed
+                          ? "厢房私席"
+                          : seat.host
+                            ? "今日待客"
+                            : "勾栏听曲"
+                        : section === "work"
+                          ? v?.member
+                            ? "我的花牌"
+                            : "投帖问契"
+                          : section === "ledger"
+                            ? "本席账单"
+                            : "点席"
+                      : labels[page]}
+                  </h2>
+                ) : (
+                  (house ? (["house", "intel", "hatred"] as Page[]) : (["intel", "hatred"] as Page[])).map(
+                    (k) => (
+                      <button key={k} aria-pressed={k === page} onClick={() => open(k)}>
+                        {labels[k]}
+                      </button>
+                    ),
+                  )
+                )}
               </div>
               <div>
                 {button("", "刷新")}
@@ -220,25 +293,66 @@ export function RainDesk({
               <span>
                 {busy ? "正在处理…" : message || "第 " + (v?.clock.day || 1) + " 天 · " + (v?.here || "城中")}
               </span>
-              <b>{v?.balance} 文</b>
+              <b className={css.balance}>
+                {v?.balance} {unit}
+              </b>
             </div>
             {v && (
-              <section key={page}>
+              <section key={page + (seat ? "-seat" : section)}>
                 {page === "house" && !seat && (
                   <>
                     <div className={css.vitals}>
                       {card(v.actor.name, "本人角色卡")}
                       <b>体力 {v.actor.stamina}/100</b>
-                      {button("rest", "歇一时段 +40", {}, v.actor.stamina >= 100)}
+                      {(!initialSection || section === "rest" || section === "ledger") &&
+                        button(
+                          "rest",
+                          "歇一时段 +" + Math.min(40, 100 - v.actor.stamina),
+                          {},
+                          v.actor.stamina >= 100,
+                        )}
                     </div>
-                    {v.receipt && (
+                    {!initialSection && (
+                      <nav aria-label="楼内事务">
+                        {(
+                          [
+                            ["book", "点席"],
+                            ["work", v.member ? "我的花牌" : "投帖问契"],
+                            ["ledger", "花榜与账簿"],
+                            ["rest", "歇息"],
+                          ] as const
+                        ).map(([id, title]) => (
+                          <button
+                            key={id}
+                            disabled={busy}
+                            aria-pressed={section === id}
+                            onClick={() => {
+                              changeSection(id);
+                              showSolo(false);
+                            }}
+                          >
+                            {title}
+                          </button>
+                        ))}
+                      </nav>
+                    )}
+                    {section === "rest" && (
+                      <article>
+                        <h3>留宿歇息</h3>
+                        <p>
+                          歇一时段恢复 40 点体力，上限 100。
+                          {v.actor.stamina >= 100 ? "此刻精力充沛。" : "可在上方确认歇息。"}
+                        </p>
+                      </article>
+                    )}
+                    {section === "ledger" && v.receipt && (
                       <article className={css.bill}>
                         <h3>
-                          上席 · {v.receipt.name}　实收 {v.receipt.income} 文
+                          上席 · {v.receipt.name}　实收 {v.receipt.income} {unit}
                         </h3>
                         <div>
                           席钱 {v.receipt.fee} ＋ 赏钱 {v.receipt.tip} − 楼里抽成{" "}
-                          {v.receipt.gross - v.receipt.income} 文
+                          {v.receipt.gross - v.receipt.income} {unit}
                         </div>
                         <small>
                           第 {v.receipt.day} 日　{v.receipt.turns} 轮 · 满意 {v.receipt.score} · 体力 −
@@ -246,72 +360,118 @@ export function RainDesk({
                         </small>
                       </article>
                     )}
-                    <h2>今晚听谁的曲</h2>
-                    <div className={css.grid}>
-                      {v.performers.map((x: Row) => (
-                        <article key={x.name}>
-                          <h3>{x.name}</h3>
-                          <p>{x.name === "白蘅" ? "花魁 · 只应琴席" : "雅间 · 可另行私邀"}</p>
-                          {button("book", "点席 " + x.price + " 文", { name: x.name }, v.balance < x.price)}
-                        </article>
-                      ))}
-                    </div>
-                    <p>点席费只付本席。白蘅看重见闻、好感与信任，私邀须得本人应允。</p>
-                    <h2>我的花牌</h2>
-                    <article>
-                      <h3>
-                        {v.member ? v.rank : "尚未入楼"}　·　魅力 {v.charm}
-                      </h3>
-                      <p>魅力与名次越高，越可能遇到富客、强者或有特殊偏好的来客。楼里取七成，你得三成。</p>
-                      {v.member ? (
-                        <>
-                          <p>
-                            花榜分 {v.xp}
-                            {v.next ? " / " + v.next : ""}　已接 {v.served} 席　累计实收 {v.earnings} 文
-                          </p>
-                          <p>开席消耗 4 点体力，接话每次 2 点。回应客人的来意，至少互动三轮才可收席。</p>
-                          {button("host", "挂牌迎客 −4", {}, v.actor.stamina < minEnergy)}
-                          {v.actor.stamina < minEnergy && <small>最低需 {minEnergy} 点体力，先歇一会儿。</small>}
-                          {button("art", v.art ? "只卖艺 · 改为可私邀" : "可私邀 · 改为只卖艺")}
-                          {button("redeem", "赎身 " + v.redeem + " 文", {}, v.balance < v.redeem)}
-                        </>
-                      ) : (
-                        button("join", "向九娘投帖 · 自愿签活契")
-                      )}
-                      {v.patrons.map((x: Row) => (
-                        <div key={x.name}>
-                          {x.name} · 第 {x.due} 日{" "}
-                          {button("patron", "领供养", { name: x.name }, x.due > v.clock.day)}
+                    {section === "book" && (
+                      <>
+                        <h2>{solo ? focus + " · 邀约" : "今晚听谁的曲"}</h2>
+                        <div className={css.grid}>
+                          {v.performers
+                            .filter((x: Row) => !solo || x.name === focus)
+                            .map((x: Row) => (
+                              <article key={x.name} className={css.actCard}>
+                                <h3>{x.name} · {ageMark(x.age)}</h3>
+                                <p className={css.actMeta}>
+                                  {x.role} · 《{x.work}》 ·{" "}
+                                  {x.only ? "只卖艺" : x.name === "白蘅" ? "隔帘琴席" : "可议私邀"}
+                                </p>
+                                {button(
+                                  "book",
+                                  (x.only ? "清席 · 只卖艺 " : "点席 ") + x.price + " " + unit,
+                                  { name: x.name },
+                                  v.balance < x.price,
+                                  css.primary,
+                                )}
+                                {!x.only &&
+                                  button(
+                                    "book",
+                                    "清席 · 只赏艺 " + x.price + " " + unit,
+                                    { name: x.name, id: "arts" },
+                                    v.balance < x.price,
+                                    css.ghost,
+                                  )}
+                              </article>
+                            ))}
                         </div>
-                      ))}
-                    </article>
-                    <h2>花榜</h2>
-                    {v.board.map((x: Row, i: number) => (
-                      <p key={x.name}>
-                        {i + 1}　{x.name}　 ·　{x.score} 分
-                      </p>
-                    ))}
-                    <details>
-                      <summary>最近五笔楼账</summary>
-                      {v.ledger.map((x: Row, i: number) => (
-                        <p key={i}>
-                          {x.note} · 总价 {x.amount} 文
-                        </p>
-                      ))}
-                    </details>
+                        <p>点席费只付本席。白蘅看重见闻、好感与信任，私邀须得本人应允。</p>
+                        {solo && <button onClick={() => showSolo(false)}>查看全部花名册</button>}
+                      </>
+                    )}
+                    {section === "work" && (
+                      <>
+                        {!initialSection && <h2>我的花牌</h2>}
+                        <article>
+                          <h3>
+                            {v.member ? v.rank : "尚未入楼"}　·　魅力 {v.charm}
+                          </h3>
+                          <p>
+                            魅力与名次越高，越可能遇到富客、强者或有特殊偏好的来客。
+                            {v.member && <>本席自留 {Math.round((v.share ?? 0.3) * 100)}%。</>}
+                          </p>
+                          {v.member ? (
+                            <>
+                              <p>
+                                花榜分 {v.xp}
+                                {v.next ? " / " + v.next : ""}　已接 {v.served} 席　累计实收 {v.earnings} {unit}
+                              </p>
+                              <p>开席消耗 4 点体力，接话每次 2 点。交谈或献艺一次后可结账，赏钱随满意度变化。</p>
+                              {button("host", "挂牌迎客 −4", {}, v.actor.stamina < minEnergy, css.primary)}
+                              {v.actor.stamina < minEnergy && (
+                                <small>最低需 {minEnergy} 点体力，先歇一会儿。</small>
+                              )}
+                              {button("art", v.art ? "只卖艺 · 改为可私邀" : "可私邀 · 改为只卖艺")}
+                              {button("redeem", "赎身 " + v.redeem + " " + unit, {}, v.balance < v.redeem)}
+                            </>
+                          ) : (
+                            <div className={css.terms}>
+                              <p>九娘把两份活契推过来。初挂牌只接才艺席，随时可按契赎身。</p>
+                              <button aria-pressed={terms === "standard"} onClick={() => offer("standard")}>
+                                自留三成 · 赎身 300 {unit}
+                              </button>
+                              <button aria-pressed={terms === "share"} onClick={() => offer("share")}>
+                                自留四成 · 赎身 500 {unit}
+                              </button>
+                              {button("join", "向九娘投帖 · 自愿签活契", { id: terms }, false, css.primary)}
+                            </div>
+                          )}
+                          {v.patrons.map((x: Row) => (
+                            <div key={x.name}>
+                              {x.name} · {ageMark(x.age)} · 第 {x.due} 日{" "}
+                              {button("patron", "领供养", { name: x.name }, x.due > v.clock.day)}
+                            </div>
+                          ))}
+                        </article>
+                      </>
+                    )}
+                    {section === "ledger" && (
+                      <>
+                        <h2>花榜</h2>
+                        {v.board.map((x: Row, i: number) => (
+                          <p key={x.name}>
+                            {i + 1}　{x.name} · {ageMark(x.age)} · {x.score} 分
+                          </p>
+                        ))}
+                        <details open>
+                          <summary>最近五笔楼账</summary>
+                          {v.ledger.map((x: Row, i: number) => (
+                            <p key={i}>
+                              {x.note} · 总价 {x.amount} {unit}
+                            </p>
+                          ))}
+                        </details>
+                      </>
+                    )}
                   </>
                 )}
                 {page === "house" && seat && (
-                  <div className={css.seats}>
-                    <div>
-                      <div className={css.vitals}>
-                        {card(seat.name, seat.host ? "客人卡" : "人物卡")}
-                        {card(v.actor.name, "本人卡")}
-                      </div>
+                  <div className={css.seats} data-testid="rain-seat">
+                    <div className={css.stageColumn} key={seat.name + (seat.agreed ? "inside" : "outside")}>
+                      <RainTableActions v={v} busy={busy} button={button} />
+                    </div>
+                    <aside className={css.guestCard} aria-label="席间人物">
+                      {card(seat.name, seat.host ? "客人卡" : "人物卡")}
                       <h2>
                         {seat.name}{" "}
                         <small>
-                          　{seat.role} · {seat.gender === "male" ? "男" : "女"} {seat.age && seat.age + " 岁"}
+                          　{seat.role} · {seat.gender === "male" ? "男" : "女"} · {ageMark(seat.age)}
                         </small>
                       </h2>
                       <p>
@@ -331,17 +491,24 @@ export function RainDesk({
                         <article>
                           来意　{seat.request}
                           {seat.nextWant && <p>眼下想要　{seat.nextWant}</p>}
-                          <p>喜好　{seat.preference}</p>预算　{seat.budget} 文
+                          <p>喜好　{seat.preference}</p>预算　{seat.budget} {unit}
                         </article>
                       )}
                       <h3>
-                        满意 {seat.score} / 100　<small>{seat.host && seat.progress.stage}</small>
+                        满意 {seat.score} / 100{seat.agreed && <>　·　亲密 {seat.closeness}</>}　
+                        <small>{seat.host && seat.progress.stage}</small>
                       </h3>
                       <progress max="100" value={seat.score} />
                       {seat.host && (
                         <div className={css.bill}>
-                          <strong>预计实收 {seat.pay.income} 文</strong>　席钱 {seat.pay.fee} ＋ 赏钱{" "}
-                          {seat.pay.tip} 文<p>满意达到 45 开始有赏钱，你留三成。{seat.progress.hint}</p>
+                          <strong>
+                            预计实收 {seat.pay.income} {unit}
+                          </strong>
+                          　席钱 {seat.pay.fee} ＋ 赏钱 {seat.pay.tip} {unit}
+                          <p>
+                            满意达到 45 开始有赏钱，自留 {Math.round((v.share ?? 0.3) * 100)}%。
+                            {seat.progress.hint}
+                          </p>
                         </div>
                       )}
                       {seat.name === "白蘅" && (
@@ -349,71 +516,21 @@ export function RainDesk({
                           谈资 {v.topics}/8　信任 {seat.axes.trust}/35　好感 {seat.axes.affection}/55
                         </p>
                       )}
-                      {seat.agreed ? (
-                        <>
-                          <Suspense fallback={<p>正在布置厢房…</p>}>
-                            <Chamber seat={seat} />
-                          </Suspense>
-                          <div className={css.moves}>
-                            {v.moves.map((x: Row) => (
-                              <span key={x.id}>
-                                {button(
-                                  "move",
-                                  (seat.requested === x.id ? "对方想选 · " : "") + x.label + " −" + x.cost,
-                                  { id: x.id },
-                                  x.cost > v.actor.stamina,
-                                )}
-                              </span>
-                            ))}
-                          </div>
-                          {button("stop", "停下 · 回到交谈")}
-                        </>
-                      ) : seat.host && seat.refused ? (
-                        <p>对方已经叫停，本席回到交谈和才艺。</p>
-                      ) : (
-                        <div className={css.invite}>
-                          <h3>厢房 · 亲密项目</h3>
-                          {seat.host && button("boundary", seat.art ? "本席只卖艺 · 改为可私邀" : "改回只卖艺")}
-                          <select
-                            aria-label="选择亲密项目"
-                            value={proposal}
-                            onChange={(e) => propose(e.target.value)}
-                          >
-                            <option value="">先问对方的意愿</option>
-                            {v.choices.map((x: Row) => (
-                              <option key={x.id} value={x.id}>
-                                {x.label} · 体力 −{x.cost}
-                              </option>
-                            ))}
-                          </select>
-                          {seat.host && !seat.progress.turns && <small>先接一句话，认识对方再私邀。</small>}
-                          {button(
-                            "invite",
-                            seat.host ? "提出私邀 −2" : "询问是否愿意同赴厢房",
-                            { id: proposal },
-                            !!(seat.host && (seat.art || !seat.progress.turns || v.actor.stamina < costs.invite)),
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div>
+                    </aside>
+                    <div className={css.parley}>
                       <div className={css.vitals}>
                         <strong>
-                          {v.actor.name} · 体力 {v.actor.stamina}/100
+                          {card(v.actor.name, "本人卡")} · {ageMark(v.actor.age)}　体力 {v.actor.stamina}/100
                         </strong>
                         {seat.host && (
                           <small>
-                            有效互动 {seat.progress.turns}/3 ·{" "}
-                            {seat.progress.ready
-                              ? "可领钱"
-                              : seat.progress.responded
-                                ? "已回应来意"
-                                : "待回应来意"}
+                            已互动 {seat.progress.turns} 次 ·{" "}
+                            {seat.progress.ready ? "可结账" : "初见"}
                           </small>
                         )}
                       </div>
                       <h2>{seat.agreed ? "帘内私语" : "席间交谈"}</h2>
-                      {seat.opening && (
+                      {!seat.agreed && seat.opening && (
                         <blockquote className={css.guest}>
                           {seat.name}　「{seat.opening}」
                         </blockquote>
@@ -425,7 +542,10 @@ export function RainDesk({
                           .reverse()
                           .map((x: Row, i: number) => (
                             <div key={i}>
-                              <b>你　{x.text}</b>
+                              <b>
+                                {x.kind === "move" ? "" : "你　"}
+                                {x.text}
+                              </b>
                               <p>
                                 {seat.name}　{x.reply}
                               </p>
@@ -437,20 +557,6 @@ export function RainDesk({
                             </div>
                           ))}
                       </article>
-                      {seat.host && (
-                        <div className={css.actions}>
-                          {services.map((a) => (
-                            <span key={a.id}>
-                              {button(
-                                "attend",
-                                a.label + " −" + a.cost,
-                                { id: a.id },
-                                v.actor.stamina < a.cost || (!seat.progress.turns && a.id === "answer"),
-                              )}
-                            </span>
-                          ))}
-                        </div>
-                      )}
                       {input("talk", "接对方的话，试着哄一哄或自拟动作")}
                       <select value="" aria-label="选择谈资" onChange={(e) => write(e.target.value)}>
                         <option value="">从情报簿挑一条谈资</option>
@@ -467,9 +573,10 @@ export function RainDesk({
                       </p>
                       {button(
                         "finish",
-                        seat.host ? "收席领钱" : "结账休息",
+                        seat.host ? "收席结账" : "结账休息",
                         {},
                         seat.host ? !seat.progress.ready : !seat.lines.length,
+                        seat.host ? css.primary : "",
                       )}
                       {button("cancel", seat.host ? "提前散席 · 无收入" : "提前散席")}
                     </div>
@@ -491,7 +598,9 @@ export function RainDesk({
                         <input
                           type="checkbox"
                           checked={party.includes(n)}
-                          onChange={(e) => invite(e.target.checked ? [...party, n] : party.filter((x) => x !== n))}
+                          onChange={(e) =>
+                            invite(e.target.checked ? [...party, n] : party.filter((x) => x !== n))
+                          }
                         />
                         {n}
                       </label>
@@ -528,7 +637,7 @@ export function RainDesk({
                           <>
                             {button(
                               "sell",
-                              "出售 " + x.value * (x.verdict === "confirmed" ? 3 : 1) + " 文",
+                              "出售 " + x.value * (x.verdict === "confirmed" ? 3 : 1) + " " + unit,
                               { id: x.id },
                               x.source === "自述" && x.verdict !== "confirmed",
                             )}
@@ -539,7 +648,7 @@ export function RainDesk({
                         {!!x.income &&
                           button(
                             "collect",
-                            "第 " + x.due + " 日收 " + x.income + " 文",
+                            "第 " + x.due + " 日收 " + x.income + " " + unit,
                             { id: x.id },
                             v.clock.day < x.due,
                           )}

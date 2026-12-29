@@ -4,7 +4,7 @@
  * 只负责「读已有档案 → 问一次模型 → 收回带依据的结论」。
  * 落不落账由 acceptedGender / 调用方决定；这里不写数据库。
  */
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import {
   buildGenderInferencePrompt,
   buildGenderEvidence,

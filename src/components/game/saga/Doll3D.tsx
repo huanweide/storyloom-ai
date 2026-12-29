@@ -160,10 +160,12 @@ export function Doll3D({
   fearLevel = 0,
   arousal = 0,
   hideControls = false,
+  actorHair, kissGlow=false, portrait=false,
   freeWhip = false,
   squat = false,
   reactionPulse = "none",
   pulseKey = 0,
+  rainTempo,
   contactMove = "none",
   contactKey = 0, footStyle="classic",
   penetrateMove = "none",
@@ -194,11 +196,15 @@ export function Doll3D({
   arousal?: number;
   /** 暗牢模式下隐藏日常「起舞/走走」控制条，保留纯净画面 */
   hideControls?: boolean;
+  actorHair?: string;
+  kissGlow?: boolean;
+  portrait?:boolean;
   freeWhip?: boolean;
   squat?: boolean;
   /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤 / spank 掌责 / whip 鞭打） */
   reactionPulse?: "none" | "climax" | "hit" | "shiver" | "spank" | "whip";
   pulseKey?: number;
+  rainTempo?:"slow"|"even"|"fast";
   /** v3.103：女施主手 / 足的虚空接触动画（foot=足交丝足虚踏 / hand=手交·撸动套弄；男偶下身无遮挡时可见） */
   contactMove?: "none" | "foot" | "hand";
   contactKey?: number;
@@ -308,7 +314,10 @@ export function Doll3D({
   // v3.106.0：头部染发
   const [localHairTint, setLocalHairTint] = useState<string>(() => readHairTintPref());
   const hairTintRef = useRef<string>(localHairTint);
-  hairTintRef.current = localHairTint;
+  hairTintRef.current = actorHair && /^#[0-9a-f]{6}$/i.test(actorHair)?actorHair:localHairTint;
+  const portraitRef=useRef(portrait);portraitRef.current=portrait;
+  const kissRef=useRef(kissGlow);
+  kissRef.current=kissGlow;
   const layers = pinkLayersFromAttire(attire);
   const wear = dollWearFromLayers(layers);
   const effectiveHosiery: HosieryStyle = layers.xianxia?.hosiery&&!sockIdentity ? "none" : hosieryOverride ?? layers.hosieryStyle;
@@ -332,6 +341,10 @@ export function Doll3D({
   woundsRef.current = wounds;
   const fearRef = useRef<number>(fearLevel);
   fearRef.current = fearLevel;
+  const tempoRef=useRef(rainTempo);
+  tempoRef.current=rainTempo;
+  // 节拍仅作用于动作时间，不加速场景、语音或镜头。
+  const tempoRate=()=>tempoRef.current==="slow"?.68:tempoRef.current==="fast"?1.42:1;
   const arousalRef = useRef<number>(arousal);
   arousalRef.current = arousal;
   const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver" | "spank" | "whip"; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
@@ -1150,7 +1163,7 @@ export function Doll3D({
             if (!m.isMesh || !m.material) return;
             const list = Array.isArray(m.material) ? m.material : [m.material];
             for (const mat of list) {
-              if (mat && String(mat.name || "").includes("_HAIR")) {
+              if (mat && (String(mat.name || "").includes("_HAIR") || (!isPink && /hair/i.test(mat.name||m.name)))) {
                 mat.userData = mat.userData || {};
                 if (mat.userData.dollHairBase === undefined) mat.userData.dollHairBase = mat.map || null;
                 if (!mat.userData.dollHairBaseColor) mat.userData.dollHairBaseColor = mat.color ? mat.color.clone() : null;
@@ -1332,6 +1345,27 @@ export function Doll3D({
         // 表面坐标在姿势变化前记录，片元着色与原网格共用深度、遮挡和蒙皮。
         const surface = bindSurface(THREE, root, isPink, !!knitNode);
         for(const set of Object.values(lingerieBraSets))set.traverse((m:import("three").Mesh)=>{if(m.isMesh)surface.attachFabric(m)});
+        // 从嘴部表情形变找唇心，使用同一网格的静止坐标，随头部运动。效果随本次动作清除。
+        const lipPoint=()=>{
+          for(const m of surface.bodies){
+            const index=m.morphTargetDictionary?.Fcl_MTH_A ?? m.morphTargetDictionary?.mouthPucker;
+            const g=m.geometry, attr=index==null?null:g.morphAttributes?.position?.[index];
+            if(!attr)continue;
+            const base=g.getAttribute("position"),total=new THREE.Vector3(),pos=new THREE.Vector3(),delta=new THREE.Vector3();
+            let w=0;
+            for(let i=0;i<attr.count;i++){
+              pos.fromBufferAttribute(base,i);delta.fromBufferAttribute(attr,i);
+              if(!g.morphTargetsRelative)delta.sub(pos);
+              const weight=delta.lengthSq();
+              if(weight<1e-8)continue;
+              total.addScaledVector(pos,weight);w+=weight;
+            }
+            if(w>0){total.divideScalar(w);total.y-=.008;return total}
+          }
+          return new THREE.Vector3(0,isPink?1.404:1.59,isPink?.083:.09);
+        };
+        let mouth:import("three").Vector3|undefined;
+        let prevKiss=false;
         let wetKey="",wetShoes=0,wetSocks=0;
         let cachedWear:WearState|undefined;
         const syncWet=(dt:number)=>{
@@ -1342,10 +1376,11 @@ export function Doll3D({
           surface.tone.value+=(response-surface.tone.value)*(1-Math.exp(-dt*6));
           surface.shoeWet.value+=(wetShoes-surface.shoeWet.value)*(1-Math.exp(-dt*5));
           surface.sockWet.value+=(wetSocks-surface.sockWet.value)*(1-Math.exp(-dt*5));
-          if(a?.worn&&cachedWear!==a){
+          if(a?.worn&&(cachedWear!==a||prevKiss!==kissRef.current)){
+            prevKiss=kissRef.current;
             cachedWear=a;
             const events=a.memory?.events;
-            const key=[events?.length??0,events?.filter(t=>t.cleaned).length,events?.at(-1)?.round,layers.lowerOpen,layers.topOn,layers.puffer,actualItems(a).map(x=>x.itemId).join(",")].join("|");
+            const key=[+prevKiss,events?.length??0,events?.filter(t=>t.cleaned).length,events?.at(-1)?.round,layers.lowerOpen,layers.topOn,layers.puffer,actualItems(a).map(x=>x.itemId).join(",")].join("|");
             if(key!==wetKey){
               wetKey=key;wetShoes=wetSocks=0;surface.targetFilm.set(0,0,0);
               for(const h of surface.wet)h.w=0;
@@ -1357,6 +1392,7 @@ export function Doll3D({
                 if(t.targetRegion==="face")surface.targetFilm.x=1;
                 if(t.point)surface.lick(new THREE.Vector3(...t.point));
               }
+              if(prevKiss)surface.lick(mouth??=lipPoint());
             }
           }
           surface.advance(dt);
@@ -2620,6 +2656,14 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
    mRot("pelvis",X_AXIS,40);
    legSwingL-=40;legSwingR-=40;
  }
+ // 与女偶共用表情的头颈曲线，躯干按当前席间节奏呼吸。
+ const look=gestureStep(gestureRef.current,t,seconds);
+ headNod+=look.x;headYaw+=look.y;headTilt+=look.z;
+ if(tempoRef.current){
+   const breath=Math.sin(t*({slow:2,even:3.4,fast:5.2})[tempoRef.current]);
+   chestLeanX+=breath*1.8;headNod+=breath*1.1;
+   if(curPose!=="lie"&&!side)hipSway+=breath*1.6;
+ }
  if (bounce) mMove("pelvis", Y_AXIS, bounce);
  mRot("pelvis", Z_AXIS, -hipSway * 0.35 + tremble * 0.3);
  mRot("spine_01", Z_AXIS, hipSway * 0.45);
@@ -3246,7 +3290,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
         const driveContact=(dt:number)=>{
           const cmd=penetrateRef.current;
           const kind=cmd.kind!=="none" && (isPink?gearOpen():layersRef.current.lowerOpen)?cmd.kind:"none";
-          const state=track.step(kind,cmd.key,cycleRef.current,dt);
+          const state=track.step(kind,cmd.key,cycleRef.current,dt*tempoRate());
           if(state.response>.16 && !reacting && dt>0) playVoice(gender==="female"?"female":"male","climax");
           reacting=state.response>.16;
           // 半脱动画尚未移动到开口时等待，真正穿回后立即收起。
@@ -3844,7 +3888,9 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
             const pitch = (paired ? -.32 : track.state.active ? .14-track.state.amount*.36 : 1.32 - t * 1.70) + (pulseRef.current.kind === "climax" ? Math.sin(timeNow * 22) * 0.14 : 0);
             const lenScale = 0.62 + t * 0.68;
             const girthScale = 0.90 + t * 0.30;
-            shaftPivot.rotation.set(pitch, 0, 0);
+            const cadence=tempoRef.current;
+            const beat=cadence&&!paired&&!track.state.active?Math.sin(timeNow*({slow:2,even:3.4,fast:5.2})[cadence])*.08*t:0;
+            shaftPivot.rotation.set(pitch+beat, 0, 0);
             shaftPivot.scale.set(girthScale, girthScale, lenScale);
           }
           // 高潮射精 / 女性喷水粒子
@@ -4182,6 +4228,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
         const view=bindDollView(THREE,camera,dom,mount,isPink,sideRef.current==="back",()=>!!strikeToolRef.current||lickRef.current,hitFromPointer,
           ()=>[boneFootL,boneFootR].flatMap(b=>b?[b.getWorldPosition(new THREE.Vector3())]:[]),isPink?stroke:undefined);
         const {setYaw,resetView,zoomFoot}=view;
+        let framed=false;
         let lastState:PartnerState|undefined,lastMove="";
         const report=(state:PartnerState)=>{
           if(disposed||state===lastState)return;
@@ -4245,10 +4292,22 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           }
           poseTime += dt;
           if(contactRef.current.key!==contactShowKey){contactShowKey=contactRef.current.key;contactAge=0}
-          if(contactRef.current.kind!=="none"&&(isPink||limbBuilt))contactAge+=Math.min(.12,easeDt);
+          if(contactRef.current.kind!=="none"&&(isPink||limbBuilt))contactAge+=Math.min(.12,easeDt)*tempoRate();
           strokeBeat=strokeMotion(contactAge);
           clasp+=((footStyleRef.current==="clasp"?1:0)-clasp)*(1-Math.exp(-easeDt*8));
           syncWet(easeDt);
+          if(portraitRef.current&&!framed){
+            const eyes=irisCenter();
+            const center=eyes??boneHead?.getWorldPosition(eyeCenter);
+            if(center&&center.y>.3){
+              center.y+=eyes?-.045:.06;
+              view.portrait(center);
+              framed=true;
+            }
+          }else if(!portraitRef.current&&framed){
+            resetView();setYaw(sideRef.current==="back"?Math.PI:0);framed=false;
+          }
+          if (!isPink && actorHair && lastHairTint!==hairTintRef.current){lastHairTint=hairTintRef.current;paintHairTint(lastHairTint)}
           // v3.90：暗牢火把自然微闪（增强冷石光影呼吸感）
           if (dungeonTorch) {
             dungeonTorch.intensity = 4.05 + 0.36 * Math.sin(poseTime * 6.3) + 0.18 * Math.sin(poseTime * 11.7);
@@ -4608,7 +4667,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       data-sfx={isFemale ? (sfxOn ? "on" : "off") : undefined}
       data-strike-count={isFemale ? strikeCount : undefined}
       data-tweak={isFemale || stage==="dungeon" ? JSON.stringify(activeTweak) : undefined}
-      data-hair-tint={isFemale ? (localHairTint || "base") : undefined}
+      data-hair-tint={isFemale ? (hairTintRef.current || "base") : actorHair ? hairTintRef.current : undefined} data-kiss-glow={kissGlow?"on":undefined}
       data-lingerie-bra={isFemale ? (layers.lingerie.bra ? `${layers.lingerie.bra.kind}:${layers.lingerie.bra.visible ? "show" : "hide"}${layers.lingerie.bra.slip ? ":slip" : ""}` : "none") : undefined}
       data-lingerie-panty={isFemale ? (layers.lingerie.panty ? `${layers.lingerie.panty.kind}:${layers.lingerie.panty.visible ? "show" : "hide"}${layers.lingerie.panty.slip ? ":slip" : ""}` : "none") : undefined}
     >

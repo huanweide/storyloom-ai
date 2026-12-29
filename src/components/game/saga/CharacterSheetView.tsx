@@ -1,4 +1,5 @@
 "use client";
+import {ageMark} from "./role-age";
 
 /**
  * 角色卡 · 人物面板（2026-11-28 第四版：鬼谷八荒式）
@@ -554,7 +555,7 @@ export function CharacterSheetView({
                 <Row k="性别" v={(town && normalizeGender(sheet.gender)) || sheet.gender || "待确认"} />
                 <Row k="势力" v={sheet.faction} />
                 <Row k="身份" v={[sheet.role, sheet.title].filter(Boolean).join(" · ")} />
-                <Row k="年岁" v={town && /^\d+$/.test(String(sheet.age)) ? `${sheet.age} 岁` : sheet.age} />
+                <Row k="年岁" v={ageMark(sheet.age)} />
                 {sheet.dead && <Row k="名号" v="已殁" />}
               </>
             ) : (

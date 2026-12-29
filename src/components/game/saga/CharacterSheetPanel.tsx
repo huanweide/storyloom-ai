@@ -45,6 +45,7 @@ import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/charact
 import {PortraitStudio} from "./PortraitStudio";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
+import { fixedPortraitOf } from "@/core/game/portrait-library";
 
 export interface CharacterSheet extends TownSheetFields {
   /**
@@ -130,7 +131,8 @@ export function sheetPortrait(sheet: CharacterSheet | null, mode: "avatar" | "fu
   const townUrl = /^\/weaver\/ward\/city\/(?:fe)?male-[0-5]\.webp$/.test(portrait) ||
     (sheet?.origin === "town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(portrait)) ? portrait : "";
   const outfit = mode === "fullbody" ? sheet?.latestOutfitShot?.url : "";
-  const url = outfit || avatarUrl || townUrl;
+  const fixed = !avatarUrl ? fixedPortraitOf(sheet?.name) : "";
+  const url = outfit || avatarUrl || fixed || townUrl;
   return { url, outfit: !!outfit, town: !!townUrl && townUrl === url };
 }
 

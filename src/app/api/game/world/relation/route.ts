@@ -16,7 +16,7 @@
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { appendEvent } from "@/core/game/world-memory";
 import { findLink } from "@/core/game/world-contacts";

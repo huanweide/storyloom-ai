@@ -1,3 +1,4 @@
+import { guestLook } from "./rain-salon";
 import { cityVisitor } from "./town-residents";
 import { hydrateNpcProfile } from "./npc-profile-seed";
 
@@ -36,8 +37,17 @@ export function drawVisitor(
     const list = s.split(" ");
     return list[Math.floor(rng() * list.length)];
   };
-  const take = (key: keyof Sketch, fallback: string) =>
-    typeof sketch[key] === "string" && sketch[key]?.trim() ? sketch[key]!.trim().slice(0, 120) : fallback;
+  // 空白、占位词或残缺的模型字段按项回退，姓名性别及财力取世界生成结果。
+  const take = (key: keyof Sketch, fallback: string) => {
+    const raw = sketch[key];
+    if (typeof raw !== "string") return fallback;
+    const value = raw.replace(/\s+/g, " ").trim();
+    return !value ||
+      /^(?:不详|未知|暂无|无|路人甲|待填|null|undefined|N\/A|NPC|[?？.。…]+)$/i.test(value) ||
+      (/^(appearance|background|personality)$/.test(key) && value.length < 3)
+      ? fallback
+      : value.slice(0, key === "role" ? 30 : 120);
+  };
   const role = take(
     "role",
     pick("北境 南海 旧都 西市 船帮 山庄 边城 江南 漠北 海岛") +
@@ -61,17 +71,27 @@ export function drawVisitor(
       "，" +
       pick("心软 记仇 有洁癖 守诺 好赌 容易吃醋 怕丢脸 爱听实话 不喜奉承"),
   );
+  const hook = /画师|绣工/.test(role)
+    ? "留着一张客人不肯取走的旧样稿"
+    : /船主|镖师/.test(role)
+      ? "在最后一批货里发现了故人的印记"
+      : /账房|刺史|家主/.test(role)
+        ? "刚从旧账里查到一笔陌生的汇款"
+        : /乐师|说书人/.test(role)
+          ? "一直在找当年替自己赎回乐谱的人"
+          : "";
   const background = take(
     "background",
-    pick("离开师门后 从军归来后 家道中落后 遇到故人后 大婚前夕 经历海难后 得到一封密信后") +
-      "，" +
-      pick("正在找寻失物 正在筹一场远行 正为家事烦闷 远道来访故人 想忘掉一段旧事 正暗查一笔旧账"),
+    hook ||
+      pick("离开师门后 从军归来后 家道中落后 遇到故人后 大婚前夕 经历海难后 得到一封密信后") +
+        "，" +
+        pick("正在找寻失物 正在筹一场远行 正为家事烦闷 远道来访故人 想忘掉一段旧事 正暗查一笔旧账"),
   );
   const rain = {
     wealth,
     strength,
     eccentric,
-    opening: take("opening", "今夜我想" + want + "，不知你可有空？"),
+    opening: take("opening", "今夜过来，" + want + "。你可有空？"),
     preference,
     want,
     aversion: take("aversion", pick("怠慢 追问家世 奉承 失约 当众玩笑")),
@@ -87,6 +107,8 @@ export function drawVisitor(
     role,
     background,
     profile: background,
+    experienceHint: background,
+    title: role,
     personality,
     rain,
     appearance: take(
@@ -102,5 +124,6 @@ export function drawVisitor(
     pursuit: { what: want, step: 0, of: 4, since: 1, place: "坊市" },
     status: { ...base.status, location: "坊市" },
   };
-  return hydrateNpcProfile(person).sheet;
+  const { rainHair } = guestLook(person);
+  return hydrateNpcProfile({ ...person, rainHair }).sheet;
 }

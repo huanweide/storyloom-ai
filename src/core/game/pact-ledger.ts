@@ -41,7 +41,8 @@ const pactSchema = z.object({
     key:word.optional(), lead:word, description:z.string().max(120),
     identified:z.string().optional(), began:number.optional(), result:word.optional(),
     resultRound:number.optional(), joined:z.boolean().optional(), hired:z.boolean().optional(),
-    incoming:z.boolean().optional(), alerted:z.boolean().optional()
+    incoming:z.boolean().optional(), alerted:z.boolean().optional(),
+    turned:z.boolean().optional(), repelled:z.boolean().optional()
   }).optional(),
   id: word, version: number.positive(), terms: termsSchema,
   stage: z.enum(["draft", "open", "active", "proved", "due", "done", "broken", "expired", "withdrawn"]),
@@ -293,6 +294,11 @@ function witnessHere(w: World, j: Pact, actor: string) {
 }
 function seal(w: World, j: Pact, cmd: PactCommand) {
   const t = validate(w, j.terms);
+  if(t.hunt?.source==="card"&&!j.trail?.incoming){
+    const s=w.sheets[t.subject];
+    if(!j.trail?.key||s?.pactIdentity!==j.trail.key||!alive(s)||s.relationState?.dead)
+      fail("原角色卡已变动，不能按同名者签约。");
+  }
   if (!t.holder || !parties(j).every(n => j.agreed.includes(n))) fail("双方尚未同意这一版。");
   if (t.kind === "delivery" && !itemFor(w, t.issuer, t.subject)) fail("委托人手里没有可交付的「" + t.subject + "」。");
   if (t.reward.kind === "guest" && (!canAppoint(w, t) || t.reward.forged)) fail("无法核实客卿身份的授予权。");
@@ -385,7 +391,8 @@ function perform(w: LedgerWorld, j: Pact, cmd: PactCommand) {
   const observers = [holder, ...witnessHere(w, j, holder)];
   if (t.hunt) {
     const h=j.trail, card=w.sheets[subject];
-    if(!h?.key || !h.result || !h.identified || h.key!==card?.pactIdentity ||
+    const self=h?.incoming&&t.hunt.aim==="find"&&subject===w.me&&h.key==="self/"+w.me;
+    if(!h?.key || !h.result || !h.identified || (!self&&h.key!==card?.pactIdentity) ||
         (t.hunt.aim==="kill" && (!card.dead || card.exitRound!==h.resultRound)))
       fail("缺少原角色的现场核验或战果，不能凭传闻交差。");
     fact=h.result;
@@ -455,7 +462,7 @@ function breach(w: LedgerWorld, j: Pact, cmd: PactCommand) {
   j.breacher = cmd.actor;
   const result = j.payment === "paid" ? "先付款不自动追回" : j.payment === "owed" ? "欠付仍记账" :
     j.payment === "refunded" ? "押赏已退还" : j.payment === "held" ? "押赏继续保管，履约仍可领赏" : "未发生给付";
-  const why = clean(cmd.reason);
+  const why = clean(cmd.reason).replace(/[。！]+$/u,"");
   const line = cmd.actor + "毁约「" + title + "」" + (why ? "，" + why : "") + "。" + result + "。";
   trust(w, j, -8, cmd.actor + "毁约");
   return log(w, j, cmd, line, [...parties(j), ...witnessHere(w, j, cmd.actor)], "promise_broken");
@@ -470,6 +477,16 @@ function tell(w: World, j: Pact, cmd: PactCommand) {
   return log(w, j, cmd, cmd.actor + "转述：" + prev.line.slice(0, 240), [cmd.actor, to], "rumor");
 }
 
+// 只由追索进度结算调用。反目不能成为发榜人取回押金的捷径。
+export function stopPursuit(w: LedgerWorld,j:Pact){
+  const n=j.terms.holder;
+  if(!j.trail||!n||!["active","proved"].includes(workStage(j))||
+     (alive(w.sheets[n])&&!(j.trail.incoming&&j.trail.repelled)))fail("追索尚未中断。");
+  const line=n+(j.trail.repelled?"被击退":"已经离场")+"，「"+j.terms.title+"」追索中断。";
+  if(j.payment==="held"&&j.breacher!==j.terms.issuer)release(w,j,true);
+  j.stage="expired";
+  return log(w,j,{action:"expire",actor:j.terms.issuer},line,[...new Set([...parties(j),w.me])],"witness");
+}
 function transition(w: LedgerWorld, book: PactBook, cmd: PactCommand): Pact {
   const { actor, action } = cmd;
   if (action === "draft") {

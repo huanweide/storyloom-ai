@@ -10,7 +10,7 @@
  *      也可对单条线附加提示词让 AI 针对性深化（不篡改已发生事实，不强加敷衍线名）。
  */
 
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseAIJson } from "@/lib/json-parser";
 import { isBannedLineTitle, nextPosition } from "./storyline";
 import { envelopeSeeds, readNarrative, writeEnvelope } from "./ledger";

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { ageMark } from "./role-age";
 import { Figure } from "@/components/game/NameGlyph";
 import type { publicVisit } from "@/core/game/night-story-server";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
@@ -25,13 +25,13 @@ export function CityCompany({
   sessionId,
   select,
 }: Props) {
-  const [pick, choose] = useState("");
+  const years=(name:string)=>ageMark((x.watch as {ages?:Record<string,number|null>}).ages?.[name]);
   if (!x.city || x.v.night.scene || x.entry.infiltrated || x.entry.outside)
     return null;
   const { rows, rooms, find, news } = x.city;
   const focus = x.tavern
     ? selected || activeGuest({ x, selected })?.name
-    : pick;
+    : selected;
   const p =
     rows.find((a) => a.name === focus) ||
     rows.find((a) => !a.sleeping && a.signal === "有事找你") ||
@@ -91,9 +91,9 @@ export function CityCompany({
                 type="button"
                 key={r.name}
                 aria-pressed={r === p}
-                onClick={() => (x.tavern ? select(r.name) : choose(r.name))}
+                onClick={() => select(r.name)}
               >
-                {r.name}
+                {r.name} · {years(r.name)}
                 {r.sleeping
                   ? " · 已睡"
                   : r.signal === "有事找你"
@@ -113,7 +113,7 @@ export function CityCompany({
           >
             <Figure name={p.name} src={p.portrait || null} size={46} shape="circle" imgClassName="object-cover object-top" />
             <span>
-              {p.name}　
+              {p.name} · {years(p.name)}　
               <small>
                 {p.role} ·{" "}
                 {p.temporary

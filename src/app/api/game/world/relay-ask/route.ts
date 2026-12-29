@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { appendEvent } from "@/core/game/world-memory";
 import {

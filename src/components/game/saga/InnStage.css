@@ -1,0 +1,568 @@
+/* 栖云酒楼。房间底图沿用城镇，人物落座在画内，柜房与客房沿用同一页脚。 */
+.ts-overlay.fv[data-inn] {
+  --iv-song: "STKaiti", "KaiTi", "FangSong", serif;
+  --iv-gold: #efce93;
+  --iv-paper: #fff1d5;
+  --iv-line: #d8b27973;
+  --iv-ink: #2c211c;
+}
+.ts-overlay.fv[data-inn] .fv-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ts-overlay.fv[data-inn] .fv-body:has(.iv-cast-aside) {
+  grid-template-columns: minmax(0, 1fr) clamp(146px, 15vw, 224px);
+}
+.fv[data-inn] .iv-root {
+  --iv-tint: #903f27;
+  --iv-glow: #a44e2e55;
+  position: relative;
+  flex: 1 0 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  color: var(--iv-paper);
+  font: 15px/1.5 "Microsoft YaHei", sans-serif;
+  container: inn / inline-size;
+  isolation: isolate;
+}
+.fv[data-inn] .iv-root[data-room=plum] { --iv-tint: #853741; --iv-glow: #852c4354; }
+.fv[data-inn] .iv-root[data-room=bamboo] { --iv-tint: #305b4a; --iv-glow: #2d705a55; }
+.fv[data-inn] .iv-root[data-room=rain] { --iv-tint: #354f68; --iv-glow: #40698759; }
+.fv[data-inn] .iv-root[data-room=coffer] { --iv-tint: #735122; --iv-glow: #91582357; }
+.fv[data-inn] :is(.iv-root,.iv-cast-aside) button {
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.fv[data-inn] :is(.iv-root,.iv-cast-aside) button:focus-visible {
+  outline: 3px solid #ffca63;
+  outline-offset: 2px;
+}
+.fv[data-inn] .iv-scene {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background:
+    linear-gradient(180deg, #0e0908bc, transparent 30%, transparent 57%, #100c0bf2),
+    linear-gradient(105deg, var(--iv-glow), transparent 56%);
+}
+.fv[data-inn] .iv-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4vh, 20px);
+  padding: clamp(9px, 1.35cqw, 22px) clamp(12px, 2cqw, 32px) 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ad8054 #170f103b;
+}
+.fv[data-inn] .iv-canvas > * { flex: none; min-width: 0; }
+.fv[data-inn] .iv-head,
+.fv[data-inn] .iv-sign,
+.fv[data-inn] .iv-points,
+.fv[data-inn] .iv-sheet-head,
+.fv[data-inn] .iv-whotext,
+.fv[data-inn] .iv-foot,
+.fv[data-inn] .iv-chips,
+.fv[data-inn] .iv-write,
+.fv[data-inn] .iv-counter-cast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fv[data-inn] .iv-head { justify-content: space-between; gap: 12px; }
+.fv[data-inn] .iv-sign { text-shadow: 0 1px 4px #000, 0 2px 14px #130c08; gap: 13px; }
+.fv[data-inn] .iv-sign > i {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  color: #ffdfac;
+  font: 700 26px/1 var(--iv-song);
+  border: 3px double currentColor;
+  border-radius: 7px 3px;
+  background: var(--iv-tint);
+  transform: rotate(-4deg);
+}
+.fv[data-inn] .iv-sign h1 {
+  margin: 0;
+  font: 700 clamp(24px, 2.7cqw, 38px)/1.18 var(--iv-song);
+  letter-spacing: .09em;
+}
+.fv[data-inn] .iv-sign p { font-size: 14px; margin: 3px 0 0; }
+.fv[data-inn] .iv-points button {
+  display: grid;
+  min-width: 72px;
+  padding: 6px 12px;
+  font: 700 20px/1.3 var(--iv-song);
+  color: #ffebc7;
+  background: linear-gradient(105deg, #392719ed, #221c19eb);
+  border: 1px solid #ce9f66;
+  border-block-width: 3px;
+  box-shadow: inset 0 0 0 2px #281910, 0 4px 8px #1c0c0855;
+}
+.fv[data-inn] .iv-points small, .fv[data-inn] .iv-rooms small {
+  color: var(--iv-gold);
+  font: 12px/1.5 "Microsoft YaHei", sans-serif;
+}
+.fv[data-inn] .iv-points [aria-pressed=true],
+.fv[data-inn] .iv-chips [aria-pressed=true] {
+  background: var(--iv-tint);
+  border-color: #ffe1a2;
+}
+
+/* 每个席位一张小像。掌柜与住客以座牌区分，回应和约定就地标记。 */
+.fv[data-inn] .iv-seats, .fv[data-inn] .iv-cast-aside {
+  display: flex;
+  gap: clamp(8px, 2.2cqw, 48px);
+  align-items: center;
+  justify-content: safe center;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--iv-gold) transparent;
+}
+.fv[data-inn] .iv-seats {
+  padding: 10px 3px 4px;
+  margin-block: auto;
+  overflow-x: auto;
+}
+.fv[data-inn] .iv-cast-aside {
+  background: #1b1817de;
+  padding: 12px;
+  gap: 22px;
+  min-height: 0;
+  overflow: auto;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.fv[data-inn] .iv-cast-aside h2 { margin: 0; font: 700 20px var(--iv-song); }
+.fv[data-inn] .iv-seat {
+  --face: clamp(67px, min(8cqw, 11vh), 110px);
+  position: relative;
+  display: grid;
+  justify-items: center;
+  flex: 0 0 auto;
+  width: calc(var(--face) + 44px);
+  padding: 2px 0;
+  border: 0;
+  color: var(--iv-ink);
+  background: transparent;
+  scroll-snap-align: center;
+}
+.fv[data-inn] .iv-seat[data-counter] { margin-right: 2cqw; }
+.fv[data-inn] .iv-face {
+  display: grid;
+  width: var(--face);
+  height: var(--face);
+  background: #382a24;
+  border: 3px double #d1a66e;
+  box-shadow: 0 4px 16px #0d0807bf;
+  transition: box-shadow .18s, transform .18s;
+}
+.fv[data-inn] :is(.iv-face,.iv-art,.iv-counter-cast) img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  object-fit: cover;
+  object-position: center 22%;
+}
+.fv[data-inn] .iv-initial {
+  display: grid;
+  place-items: center;
+  font: 700 32px var(--iv-song);
+  color: #ffe5bf;
+  background: radial-gradient(circle at 50% 28%, #936148, #30201b);
+}
+.fv[data-inn] .iv-tag {
+  position: absolute;
+  right: 0;
+  top: -5px;
+  color: #ffe6b6;
+  padding: 2px 6px;
+  font: 12px/1.4 "Microsoft YaHei", sans-serif;
+  background: #1b1917ee;
+  border: 1px solid var(--iv-line);
+}
+.fv[data-inn] .iv-tag[data-signal=true] { color: white; background: #953520; }
+.fv[data-inn] .iv-plaque {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: 100%;
+  padding: 4px;
+  margin-top: -2px;
+  z-index: 1;
+  font: 700 18px/1.18 var(--iv-song);
+  color: #33211b;
+  background: linear-gradient(90deg, #cbac78, #fff1cd 12%, #eedcb7 91%, #b7996a);
+  border-block: 1px solid #805933;
+  box-shadow: 0 3px 7px #17090478;
+}
+.fv[data-inn] .iv-plaque small { font: 12px/1.25 "Microsoft YaHei", sans-serif; }
+.fv[data-inn] .iv-role {
+  padding: 1px 9px;
+  color: #ffe4be;
+  background: #211914e3;
+  font: 13px/1.45 "Microsoft YaHei", sans-serif;
+}
+.fv[data-inn] .iv-seat:is([aria-pressed=true],:hover) .iv-face {
+  border-color: #fff0b8;
+  transform: translateY(-3px);
+  box-shadow: 0 0 0 2px #a46738, 0 1px 20px #f6bd6dcf;
+}
+.fv[data-inn] .iv-seat[aria-pressed=true] .iv-plaque {
+  background: linear-gradient(90deg, #622817, var(--iv-tint,#974526) 16% 85%, #65271a);
+  color: #fff4d3;
+  border-color: #edc783;
+}
+
+/* 下方人物对白与眼前可做的事同排，长名单可随画面整体滚动。 */
+.fv[data-inn] .iv-main { margin-top: auto; animation: iv-arrive .23s ease-out; }
+@keyframes iv-arrive { from { opacity: .6; transform: translateY(6px); } }
+.fv[data-inn] .iv-sheet {
+  margin-inline: auto;
+  padding: clamp(12px, 1.35cqw, 22px);
+  color: var(--iv-ink);
+  background:
+    linear-gradient(95deg, #d2b58c44, transparent 18%, transparent 76%, #d8b28133),
+    #f8ebcefa;
+  border: 3px double #916640;
+  box-shadow: 0 6px 22px #0c080662, inset 0 0 15px #9c71352b;
+  overflow-wrap: anywhere;
+}
+.fv[data-inn] .iv-sheet:has(.iv-who) {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 10px clamp(14px, 1.6cqw, 28px);
+}
+.fv[data-inn] .iv-who {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 1.5cqw, 22px);
+  min-width: 0;
+}
+.fv[data-inn] .iv-whotext {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.fv[data-inn] .iv-whotext h2,
+.fv[data-inn] .iv-sheet .iv-title {
+  font: 700 clamp(23px, 2.1cqw, 32px)/1.2 var(--iv-song);
+  letter-spacing: .08em;
+  margin: 0;
+}
+.fv[data-inn] .iv-art {
+  position: relative;
+  flex: 0 0 clamp(90px, 10.4cqw, 168px);
+  aspect-ratio: 1;
+  min-width: 0;
+  color: var(--iv-paper);
+  border: 3px double #f7d9a0;
+  background: #583321;
+  padding: 0;
+  box-shadow: 0 0 0 1px #876541, 0 4px 12px #74513142;
+  display: grid;
+}
+.fv[data-inn] .iv-art > span:last-child {
+  position: absolute;
+  inset: auto 0 0;
+  background: linear-gradient(transparent, #100806d9);
+  padding: 12px 4px 4px;
+  font-size: 13px;
+}
+.fv[data-inn] .iv-kicker, .fv[data-inn] .iv-note, .fv[data-inn] .iv-memory {
+  font: 13px/1.5 "Microsoft YaHei", sans-serif;
+  color: #755032;
+}
+.fv[data-inn] .iv-state { color: #523720; font-size: 14px; margin: 0; }
+.fv[data-inn] .iv-quote { margin: 5px 0; font: 700 clamp(17px, 1.46cqw, 22px)/1.45 var(--iv-song); }
+.fv[data-inn] .iv-note, .fv[data-inn] .iv-lead, .fv[data-inn] .iv-line-item { margin: 6px 0; }
+.fv[data-inn] .iv-note { margin-bottom: 0; }
+.fv[data-inn] .iv-memory, .fv[data-inn] .iv-door > .iv-quote {
+  margin: 0;
+  padding-top: 7px;
+  grid-column: 1/-1;
+  border-top: 1px solid #a481545e;
+}
+.fv[data-inn] .iv-sheet-head { justify-content: space-between; margin-bottom: 8px; }
+.fv[data-inn] .iv-sub { font: 700 18px var(--iv-song); margin: 14px 0 6px; }
+.fv[data-inn] .iv-linkbtn, .fv[data-inn] .iv-back {
+  border: 1px solid #98704d;
+  border-radius: 3px;
+  color: #633c25;
+  font-size: 14px;
+  padding: 7px 12px;
+  background: #ffeece82;
+}
+.fv[data-inn] .iv-acts {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(auto-fit,minmax(min(166px,100%),1fr));
+  align-content: center;
+}
+.fv[data-inn] .iv-act {
+  display: grid;
+  text-align: left;
+  padding: 9px 12px;
+  background: #fffae987;
+  border: 1px solid #b99c72;
+  border-left: 3px solid var(--iv-tint);
+  color: #482819;
+  min-height: 52px;
+  align-content: center;
+  gap: 3px;
+}
+.fv[data-inn] .iv-act[data-inn=assist] { grid-column: auto; }
+.fv[data-inn] .iv-act b { font: 700 18px/1.16 var(--iv-song); }
+.fv[data-inn] .iv-act small { font: 13px/1.4 "Microsoft YaHei", sans-serif; color: #725033; }
+.fv[data-inn] .iv-act:disabled { opacity: .65; cursor: not-allowed; }
+.fv[data-inn] .iv-act:is(.iv-key,:hover:not(:disabled)) {
+  color: #ffefd3;
+  border-color: #63321f;
+  background: var(--iv-tint);
+}
+.fv[data-inn] .iv-act:is(.iv-key,:hover:not(:disabled)) small { color: #ffdeb3; }
+.fv[data-inn] .iv-sheet-wide { background: #1d1816e8; color: var(--iv-paper); }
+.fv[data-inn] .iv-sheet-wide .iv-back { color: var(--iv-paper); background: #271c12; }
+.fv[data-inn] .iv-company fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+
+/* 柜前左账本右杂事。柜台内的金额、存期和利息继续走 BankCoffer。 */
+.fv[data-inn] .iv-counter-cast {
+  overflow: auto;
+  padding: 3px;
+  scrollbar-width: thin;
+}
+.fv[data-inn] .iv-counter-cast button {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  padding: 4px 9px 4px 4px;
+  background: #231813eb;
+  color: #ffe7bd;
+  border: 1px solid var(--iv-line);
+  font-size: 14px;
+}
+.fv[data-inn] .iv-counter-cast small { display: block; font-size: 12px; color: var(--iv-gold); }
+.fv[data-inn] .iv-counter-cast :is(img,.iv-initial) { width: 40px; height: 40px; }
+.fv[data-inn] .iv-root[data-room=coffer] .iv-main { margin-block: auto; }
+.fv[data-inn] .iv-coffer { display: grid; gap: 14px; align-items: start; }
+.fv[data-inn] .iv-coffer[data-ledger=true] { grid-template-columns: minmax(0, 1fr) clamp(265px, 26cqw, 400px); }
+.fv[data-inn] .iv-counter { min-width: 0; }
+.fv[data-inn] .iv-coffer .bk-stage { padding: 0; overflow: visible; }
+.fv[data-inn] .iv-coffer .bk-panel { border-radius: 6px; }
+.fv[data-inn] .iv-coffer[data-ledger=true] .bk-panel { width: 100%; }
+.fv[data-inn] .iv-ledger { padding: 0 15px 12px; color: #432718; background: #f6e6c7f7; border: 3px double #885f39; }
+.fv[data-inn] .iv-jobs h3 {
+  margin: 14px 0 7px;
+  padding-left: 9px;
+  border-left: 3px solid var(--iv-tint);
+  font: 700 20px/1 var(--iv-song);
+}
+.fv[data-inn] .iv-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 13px;
+  color: #674228;
+}
+.fv[data-inn] .iv-progress progress { flex: 1; width: 50px; height: 8px; accent-color: #905125; }
+.fv[data-inn] .iv-jobs button {
+  width: 100%;
+  color: #432718;
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px dashed #a47c51a6;
+  background: transparent;
+}
+.fv[data-inn] .iv-jobs button small { color: #6c482d; }
+.fv[data-inn] .iv-jobs button:hover:not(:disabled) { background: #dcc49a; }
+.fv[data-inn] .iv-jobs button:disabled { cursor: not-allowed; }
+.fv[data-inn] .iv-closed { text-align: center; padding-top: 10px; }
+.fv[data-inn] .iv-closed button {
+  padding: 10px 20px;
+  color: #432718;
+  background: #ffdfab;
+  border: 3px double #8d623c;
+}
+
+/* 常驻对话和门牌，短屏上仅画面滚动，回执始终靠近输入框。 */
+.fv[data-inn] .iv-dock {
+  flex: none;
+  min-width: 0;
+  padding: 9px clamp(10px, 2cqw, 32px) 10px;
+  display: grid;
+  gap: 8px;
+  background: linear-gradient(#1a1513d6, #151110);
+  border-top: 1px solid var(--iv-line);
+}
+.fv[data-inn] .iv-line {
+  color: #ffe6b4;
+  background: #402d1d;
+  border-left: 3px solid var(--iv-gold);
+  padding: 6px 10px;
+  font-size: 14px;
+  max-height: 12vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.fv[data-inn] .iv-line.bad { background: #58241b; color: #ffdfd1; border-left-color: #ee8465; }
+.fv[data-inn] .iv-chips { flex-wrap: wrap; }
+.fv[data-inn] :is(.iv-tab, .iv-chips button, .iv-write button, .iv-rooms button) {
+  color: #ffe8c2;
+  background: #241b17bd;
+  border: 1px solid var(--iv-line);
+  min-height: 40px;
+  padding: 7px 12px;
+  font: 14px/1.4 "Microsoft YaHei", sans-serif;
+}
+.fv[data-inn] .iv-write {
+  flex: 1;
+  gap: 0;
+  background: #110f0d;
+  border: 1px solid #c497617a;
+}
+.fv[data-inn] .iv-write:focus-within { border-color: #ffd594; }
+.fv[data-inn] .iv-write input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 8px 12px;
+  font-size: 15px;
+  color: #fff1cf;
+  background: transparent;
+}
+.fv[data-inn] .iv-write input::placeholder { color: #bdac93; }
+.fv[data-inn] .iv-write button {
+  background: var(--iv-tint);
+  border: 0;
+  min-height: 38px;
+}
+.fv[data-inn] .iv-write button:disabled { cursor: default; }
+.fv[data-inn] .iv-rooms { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; }
+.fv[data-inn] .iv-rooms button {
+  display: flex;
+  gap: 2px 9px;
+  justify-content: center;
+  align-items: center;
+  background: linear-gradient(#3b2c21, #281d17);
+  border-block: 1px solid #bf905b85;
+  flex-wrap: wrap;
+}
+.fv[data-inn] .iv-rooms b { font: 700 18px/1.2 var(--iv-song); }
+.fv[data-inn] .iv-rooms [aria-current=page] {
+  opacity: 1;
+  background: #efd4a5;
+  color: #362317;
+  border-color: #ffe6bd;
+  box-shadow: inset 0 -3px var(--iv-tint);
+  cursor: default;
+}
+.fv[data-inn] .iv-rooms [aria-current=page] small { color: #78512f; }
+.fv[data-inn] :is(.iv-rooms,.iv-chips,.iv-points) button:not(:disabled):hover {
+  background: var(--iv-tint);
+  border-color: #eac084;
+}
+
+@container inn (max-width: 1050px) {
+  .fv[data-inn] .iv-coffer[data-ledger=true] { grid-template-columns: minmax(0,1fr); }
+  .fv[data-inn] .iv-ledger { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(280px,100%),1fr)); gap: 15px; }
+  .fv[data-inn] .iv-sheet:has(.iv-who) { grid-template-columns: minmax(0, 41fr) minmax(0, 59fr); }
+  .fv[data-inn] .iv-acts { grid-template-columns: repeat(auto-fit,minmax(min(146px,100%),1fr)); }
+  .fv[data-inn] .iv-rooms button { gap: 2px 5px; padding-inline: 5px; }
+}
+@container inn (max-width: 825px) {
+  .fv[data-inn] .iv-head { align-items: flex-start; }
+  .fv[data-inn] .iv-sign > i { display: none; }
+  .fv[data-inn] .iv-sign p { font-size: 13px; }
+  .fv[data-inn] .iv-points { flex: none; gap: 5px; }
+  .fv[data-inn] .iv-points button { min-width: 60px; padding: 5px 6px; font-size: 18px; }
+  .fv[data-inn] .iv-root[data-room=coffer] .iv-head { flex-direction: column; }
+  .fv[data-inn] .iv-counter-cast { width: 100%; }
+  .fv[data-inn] .iv-seat { --face: 66px; }
+  .fv[data-inn] .iv-seat[data-counter] { margin-right: 0; }
+  .fv[data-inn] .iv-seats { gap: 8px; }
+  .fv[data-inn] .iv-sheet:has(.iv-who) { grid-template-columns: minmax(0, 1fr); }
+  .fv[data-inn] .iv-acts { grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); }
+  .fv[data-inn] .iv-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .fv[data-inn] .iv-chips { grid-column: 1/-1; gap: 5px; }
+  .fv[data-inn] .iv-chips button { flex: 1 0 auto; }
+  .fv[data-inn] .iv-rooms button { flex-direction: column; }
+  .fv[data-inn] .iv-coffer .bk-cols { grid-template-columns: minmax(0, 1fr); }
+  .fv[data-inn] .iv-line { max-height: none; }
+}
+@container inn (max-width: 545px) {
+  .fv[data-inn] .iv-head { flex-wrap: wrap; gap: 9px; }
+  .fv[data-inn] .iv-sign { width: 100%; }
+  .fv[data-inn] .iv-sign > i { display: grid; flex-basis: 36px; height: 36px; font-size: 21px; }
+  .fv[data-inn] .iv-points { width: 100%; }
+  .fv[data-inn] .iv-points button {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 17px;
+    flex-wrap: wrap;
+  }
+  .fv[data-inn] .iv-canvas { gap: 10px; padding: 12px 9px 9px; }
+  .fv[data-inn] .iv-sheet { padding: 10px; }
+  .fv[data-inn] .iv-seat { --face: 62px; }
+  .fv[data-inn] .iv-plaque { gap: 4px; font-size: 17px; }
+  .fv[data-inn] .iv-who { align-items: flex-start; }
+  .fv[data-inn] .iv-art { flex-basis: 78px; }
+  .fv[data-inn] .iv-art > span:last-child { font-size: 12px; }
+  .fv[data-inn] .iv-quote { font-size: 16px; }
+  .fv[data-inn] .iv-state { font-size: 13px; }
+  .fv[data-inn] .iv-acts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+  .fv[data-inn] .iv-act { padding: 7px; }
+  .fv[data-inn] .iv-act b { font-size: 16px; }
+  .fv[data-inn] .iv-act:only-child { grid-column: 1/-1; }
+  .fv[data-inn] .iv-chips button, .fv[data-inn] .iv-tab { padding: 8px 5px; font-size: 13px; }
+  .fv[data-inn] .iv-write input { font-size: 14px; padding: 8px; }
+  .fv[data-inn] .iv-rooms { gap: 4px; }
+  .fv[data-inn] .iv-rooms button { padding: 7px 2px; min-height: 44px; }
+  .fv[data-inn] .iv-rooms b { font-size: 15px; }
+  .fv[data-inn] .iv-rooms small { display: none; }
+  .fv[data-inn] .iv-rooms [aria-current=page] small { display: block; }
+}
+@media(max-width:820px) {
+  .ts-overlay.fv[data-inn] .iv-root,
+  .ts-overlay.fv[data-inn] .iv-canvas,
+  .ts-overlay.fv[data-inn] .iv-scene { flex: none; width: 100%; overflow: visible; }
+  .ts-overlay.fv[data-inn] .iv-root { min-height: 60vh; }
+  .ts-overlay.fv[data-inn] .iv-cast-aside {
+    flex-direction: row;
+    gap: 9px;
+    max-width: 100%;
+    padding: 12px;
+  }
+  .ts-overlay.fv[data-inn] .iv-cast-aside h2 { flex: none; font-size: 16px; }
+}
+@media(prefers-reduced-motion: reduce) {
+  .fv[data-inn] .iv-main { animation: none; }
+  .fv[data-inn] .iv-face { transition: none; }
+}
+.fv[data-inn] .iv-chips button.iv-jump { display:none; }
+@container inn (max-width:1050px) {
+  .fv[data-inn] .iv-chips button.iv-jump { display:inline-flex; align-items:center; min-height:40px; flex:none; }
+  .fv[data-inn] :is(.iv-counter,.iv-ledger) { scroll-margin-block-start: 8px; }
+}

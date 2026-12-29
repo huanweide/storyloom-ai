@@ -1,5 +1,5 @@
-import { createLLMClient, getEffectiveConfig } from "@/core/llm/client";
-import { townWriter } from "@/core/llm/town-gemini";
+import { createLLMClient, getEffectiveConfig } from "@/core/llm/game-client";
+
 import { publicStops, cityPlan } from "./city-life";
 import { pactContext } from "./pact-ledger";
 import type { Secret } from "./city-secrets";
@@ -104,34 +104,31 @@ export async function directCity(input: {
       ? "暗线必须保密，不准直说关联人的名字、关系或隐藏理由；只能借一个可见的细节引出疑问。不得把线索写成关系证明。"
       : "未有证据的推测不能写成事实。",
     first
-      ? "此人为首次深交，保留原名、职业与可见设定。用一件非货币、非地契的具名随身旧物连接旧因与当前局势，外观不含姓名或关系。补足具体职业经历、说话习惯、内在矛盾和她或他此刻要做的事。隐藏动机只写在motive。"
+      ? "此人为首次深交，保留原名、职业与可见设定。用一件非货币、非地契的具名随身旧物连接旧因与当前局势，relic.name 必须在现场原文逐字出现，relic.mark 只写可见纹路或缺口，外观不含姓名或关系。补足具体职业经历、说话习惯、内在矛盾和她或他此刻要做的事。隐藏动机只写在motive。"
       : "沿用人物卡与原物，不新增物品或改写身份。",
     mobile && !plan
       ? "若本人有实际理由透露今后三日内的去向，可额外给出next:{place:可前往地点中的原名,days:1到3的整数,purpose:具体打算}。这是他个人的公开行程，不代表玩家答应。无自然契机就不填。"
       : "不可擅自变更已知行程。未在可前往地点内的安排只可作为意向。",
-    '仅返回JSON。{"title":"短标题","text":"100至210字现场","choices":["具体行动","另一行动"],"memory":"双方都知道的本次变化，不超过50字","attitude":0,"proposal":""' +
+    '仅返回JSON。{"title":"短标题","text":"90至150字现场","choices":["具体行动","另一行动"],"memory":"双方都知道的本次变化，不超过50字","attitude":0,"proposal":""' +
       (first
         ? ',"profile":{"past":"可公开经历","personality":"性格反差","voice":"口吻","goal":"公开意向"},"motive":"隐藏动机","relic":{"name":"简短物名","mark":"无字的可辨外观"}'
         : "") +
       "}。attitude仅可为-1、0、1，取决于是否实质得罪或帮助了对方，不随意涨交情。",
   ].join("\n");
-  const cfg =
-    townWriter(true) ??
-    (process.env.STORYLOOM_TOWN_MODEL === "default"
-      ? await getEffectiveConfig()
-      : null);
-  if (!cfg) throw Error("城镇推演尚未配置 Gemini。生活与日常操作仍可继续。");
+  const cfg = await getEffectiveConfig();
   const res = await createLLMClient(cfg).chat({
     model: cfg.writerModel,
     signal: input.signal,
     json: true,
     temperature: 0.88,
-    maxTokens: first ? 1150 : 760,
+    // low 思考也会占用输出额度，给正文和选项预留空间。
+    maxTokens: first ? 1792 : 1536,
     messages: [
       { role: "system", content: instructions },
       { role: "user", content: JSON.stringify(ctx) },
     ],
   });
+  if(res.finishReason==="length")throw Error("这次推演已到输出上限。原进度和选项仍保留，未自动重试。");
   let obj: R;
   try {
     obj = JSON.parse(

@@ -12,7 +12,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { normalizePromptOverrides } from "@/core/game/prompt-studio";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";

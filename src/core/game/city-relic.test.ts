@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GameItem } from "./types";
 import {
-  applyCityRelicChange, cityRelicById, cityRelicHints, seedCityRelics, transferCityRelic,
+  mentionedRelic, applyCityRelicChange, cityRelicById, cityRelicHints, seedCityRelics, transferCityRelic,
 } from "./city-relic";
 import { applyFrontendItemChanges } from "./reconcile";
 import { buildUnifiedInventory } from "./unified-inventory";
@@ -22,6 +22,16 @@ function sample() {
 }
 
 describe("随身旧物", () => {
+  it("首遇青瓷片保留原名，不替换成未出现的物品",()=>{
+    const line="魏瑶光的手指摩挲着桌上的一枚残缺青瓷片。"
+    const sh={魏瑶光:{origin:"town-resident",streetId:"舟7"}}
+    const proposal=mentionedRelic(line,{name:"残缺青瓷片",mark:"有一条窑裂。"},sh)
+    expect(proposal?.name).toBe("残缺青瓷片")
+    const items:GameItem[]=[]
+    seedCityRelics(items,sh,1,["魏瑶光"],proposal)
+    expect(items.map(i=>i.name)).toEqual(["残缺青瓷片"])
+    expect(mentionedRelic(line,{name:"双鱼铜镜",mark:"底沿嵌着三点青釉"},sh)).toBeUndefined()
+  })
   it("只发给指定人物，读档、重进、离手和销毁后均不补发", () => {
     const { items, sheets, id } = sample();
     expect(items).toHaveLength(1);

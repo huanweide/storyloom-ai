@@ -20,6 +20,7 @@ import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { residentSheet } from "@/core/game/town-companion";
+import { fixedPortraitOf } from "@/core/game/portrait-library";
 import {
   acceptHandover,
   activeQuests,
@@ -44,7 +45,10 @@ export const dynamic = "force-dynamic";
 type Rec = Record<string, any>;
 
 function avatarOf(sagaId: string, name: string): string {
-  return `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`;
+  return (
+    fixedPortraitOf(name) ||
+    `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`
+  );
 }
 
 import {eligibleResident,visitTime} from "@/core/game/town-visit";

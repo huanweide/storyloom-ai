@@ -1,5 +1,5 @@
 "use client";
-import {RainDesk} from "./RainDesk";
+import {RainDesk, type RainSection} from "./RainDesk";
 
 /**
  * BrothelPanel —— 听雨楼（城镇青楼）舞台面板 · M1 骨架
@@ -93,7 +93,8 @@ const ENTRY_LABEL: Record<string, string> = {
   debt: "抵债",
 };
 
-export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:string; sessionId: string; onClose: () => void }) {
+export type RainIntent = { action: RainSection | "talk"; name?: string };
+export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { intent?: RainIntent; initialRoom?:string; sessionId: string; onClose: () => void }) {
   const [view, setView] = useState<BrothelView | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -139,7 +140,8 @@ export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:
     if (booted.current) return;
     booted.current = true;
     void (async () => {
-      const j = await call({ op: "enter" }, true);
+      const j = await call({ op: "enter" }, !intent);
+      if(!j && intent) return;
       if(j){if(initialRoom&&j.state.room!==initialRoom)await call({op:"move",room:initialRoom});return}
       // 进楼接口不顺时退回只读，不至于让面板空着
       try {
@@ -155,7 +157,7 @@ export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:
         setErr("推不开听雨楼的门。");
       }
     })();
-  }, [call, sessionId,initialRoom]);
+  }, [call, sessionId,initialRoom,intent]);
 
   const leave = useCallback(async () => {
     if (busy) return;
@@ -190,12 +192,21 @@ export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:
     setTimeout(() => talkInputRef.current?.focus(), 60);
   }, []);
 
+  const ready = !!view?.state.entered && (!initialRoom || view.state.room === initialRoom);
+  useEffect(() => {
+    if(!ready || intent?.action!=="talk" || !view) return;
+    const person = view.people.find(p=>p.name===intent.name);
+    if(person) openTalk(person);
+    else setErr("此人已不在房内。");
+  }, [ready, intent, view, openTalk]);
+
   const closeTalk = useCallback(() => {
     if (talking) return;
+    if(intent) onClose();
     setTalkWith(null);
     setTalkLines([]);
     setTalkInput("");
-  }, [talking]);
+  }, [talking, intent, onClose]);
 
   const sendTalk = useCallback(async () => {
     const text = talkInput.trim();
@@ -277,9 +288,15 @@ export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:
   const zones = view?.zones || [];
   const currentRoom = view?.state.room || "";
 
+  if (intent && ready && intent.action!=="talk") {
+    return <RainDesk house sessionId={sessionId} initialSection={intent.action} focus={intent.name} onExit={onClose}/>;
+  }
   const node = (
-    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label="听雨楼">
-      <div className={styles.shell} style={shellStyle} data-testid="brothel-panel">
+    <div className={styles.overlay} style={{zIndex: 1850,...(intent?{background:"rgba(14, 10, 11, .5)",alignItems:"center"}:{})}} role="dialog" aria-modal="true" aria-label="听雨楼">
+      {intent && !talkWith && <div className={styles.talkBox} role="status">
+        <div className={styles.talkHead}>{err || "正在引座…"}{err && <button className={styles.talkClose} onClick={onClose}>返回</button>}</div>
+      </div>}
+      {!intent && <div className={styles.shell} style={shellStyle} data-testid="brothel-panel">
         <header className={styles.top}>
           <div className={styles.brand}>
             <span className={styles.plaque} aria-hidden="true">楼</span>
@@ -480,7 +497,7 @@ export function BrothelPanel({ sessionId, initialRoom,onClose }: { initialRoom?:
             )}
           </aside>
         </div>
-      </div>
+      </div>}
       {talkWith && (
         <div className={styles.talkMask} role="dialog" aria-modal="true" aria-label={`与${talkWith}交谈`}>
           <div className={styles.talkBox}>

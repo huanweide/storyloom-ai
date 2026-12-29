@@ -26,6 +26,7 @@ import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { seedRelationState } from "@/core/game/relation-state";
 import { distillCapsuleLine, saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
+import { fixedPortraitOf } from "@/core/game/portrait-library";
 import { consumeCombatBuffs, eligibleArenaTeam, normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
 import {
   ARENA_RULES_LABEL,
@@ -55,7 +56,10 @@ function tagOf(name: string, me: string, sheets: Record<string, Rec>, teamTags: 
 }
 
 function avatarUrlOf(sagaId: string, name: string): string {
-  return `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`;
+  return (
+    fixedPortraitOf(name) ||
+    `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`
+  );
 }
 
 function profileOf(

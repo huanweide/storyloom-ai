@@ -1,4 +1,5 @@
 "use client";
+import {ageMark} from "./role-age";
 
 /**
  * InteractionHub —— 「互动」抽屉（v3.31.0，取代 v3.30 挂在输入框上方的 BodyMannequin）
@@ -595,7 +596,7 @@ export function InteractionHub({
                     <HubAvatar name={c.name} sagaId={sagaId} />
                     <div className="ih-card-main">
                       <div className="ih-card-top">
-                        <b className="ih-card-name">{c.name}</b>
+                        <b className="ih-card-name">{c.name}</b> <small>{ageMark(sheets[c.name]?.age)}</small>
                         <span className={`ih-gender${g ? " is-known" : ""}`}>{bodyGenderLabel(g)}</span>
                         <span className="ih-tag">{c.tag}</span>
                       </div>
@@ -631,7 +632,7 @@ export function InteractionHub({
                 ‹ 返回角色卡
               </button>
               <div className="ih-who">
-                <b>{activeName}</b>
+                <b>{activeName}</b> <small>{ageMark(sheets[activeName]?.age)}</small>
                 <span className="ih-who-tag">{isSelf ? "我自己" : "互动对象"}</span>
                 {gender && (
                   <span

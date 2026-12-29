@@ -30,8 +30,7 @@ const layouts: Record<string, string> = {
   "slave/book": "契书 ledger paper seal",
   "workshop/bench": "榫卯台 mallet chest mallet",
   "workshop/stores": "木料架 timber timber mallet",
-  "bank/counter": "银秤 scale ledger seal",
-  "bank/escrow": "锁柜 drawers chest seal",
+  "inn/coffer": "钱柜 scale ledger seal",
 };
 export function TownStillLife({ code, open }: { code: string; open: () => void }) {
   const id = useId().replace(/[^a-z0-9]/gi, "");
@@ -301,7 +300,7 @@ export function TownStillLife({ code, open }: { code: string; open: () => void }
     }
   }
   return (
-    <button className="fv-still" onClick={open} aria-label={name + " · 查看现场行动"}>
+    <button className="fv-still" style={{scale:"none"}} onClick={open} aria-label={name + " · 查看现场行动"}>
       <svg aria-hidden="true" viewBox="0 0 470 330">
         <defs>
           {Object.entries({

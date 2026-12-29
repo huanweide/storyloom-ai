@@ -60,7 +60,7 @@ export const services = [
     line: "借窗前月色起个上联，请客人续下半句。",
     match: /诗|文|对句|才情/,
   },
-  { id: "answer", label: "回应来意", cost: 4, line: "", match: /^$/ },
+  { id: "answer", label: "顺着话题聊", cost: 4, line: "", match: /^$/ },
 ] as const;
 export function actionOf(id: string, guest: Row, seat: Row) {
   const act = services.find((x) => x.id === id);
@@ -71,34 +71,21 @@ export function actionOf(id: string, guest: Row, seat: Row) {
 }
 export function hostProgress(seat: Row) {
   const turns = Math.max(0, Number(seat.turns) || 0);
-  const ready = turns >= 3 && !!seat.responded;
-  const stage =
-    turns === 0
-      ? "初见"
-      : !seat.responded
-        ? "听懂来意"
-        : turns < 3
-          ? "陪伴应答"
-          : seat.score >= 85
-            ? "尽兴"
-            : "可收席";
-  const hint =
-    turns === 0
-      ? "先接一句话，听听客人想要什么。"
-      : !seat.responded
-        ? "选一项合意的招待，或用自己的话回应客人。"
-        : turns < 3
-          ? "再听一听客人的反应，接着聊或换项活动。"
-          : "可以收席，也可以继续争取更多赏钱。";
+  // 交谈风格只影响满意度和报酬。结账不需要模型给自由输入打通过标记。
+  const ready = turns > 0;
+  const stage = !ready ? "初见" : seat.cool ? "话不投机" : seat.score >= 85 ? "尽兴" : "可收席";
+  const hint = !ready ? "可自由交谈、奉茶或献艺。" : seat.cool
+    ? "对方已冷了脸。可换个话题，也可收席结账。"
+    : "可以收席，也可以继续招待。";
   return { turns, ready, stage, hint };
 }
-export function quote(seat: Row, budget: number) {
+export function quote(seat: Row, budget: number, share = 0.3) {
   const cap = Math.max(0, Math.floor(Number(budget) || 0)),
     score = seat.score;
   const fee = score < 20 ? 0 : Math.floor(cap * 0.22);
   const tip = score < 45 ? 0 : Math.min(cap - fee, Math.round(cap * 0.78 * ((score - 44) / 56) ** 1.4));
   const gross = fee + tip,
-    income = Math.round(gross * 0.3);
+    income = Math.round(gross * (Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0.3));
   return { fee, tip, gross, income };
 }
 const normalize = (s: string) => s.replace(/[\p{P}\p{Z}\s]/gu, "").toLowerCase();
@@ -116,7 +103,8 @@ export function response(guest: Row, seat: Row, op: string, id: string, line: st
   const wish = String(seat.nextWant || profile.want || "");
   const interest = wish + " " + (profile.preference || "");
   const taboo = String(profile.aversion || "");
-  const praise = id === "praise" || /真好看|真漂亮|好厉害|佩服|难得|了不起|倾慕|真好听|有眼光|好眼光/.test(line);
+  const praise =
+    id === "praise" || /真好看|真漂亮|好厉害|佩服|难得|了不起|倾慕|真好听|有眼光|好眼光/.test(line);
   const poor =
     (op === "talk" && (!/[\p{L}]/u.test(key) || key.length < 3 || /^(.)\1+$/u.test(key))) ||
     seat.seen.length >= 20;
@@ -135,9 +123,10 @@ export function response(guest: Row, seat: Row, op: string, id: string, line: st
     (praise && /哄|夸|赞|奉承/.test(interest));
   const refused = op === "move" && ai.consent === false;
   const fresh = !repeat && !poor && !refused;
-  const natural = offends ? -15 : fits ? 19 : praise ? 8 : op === "move" ? 10 : 6;
+  const loss = seat.cool ? 18 : /暴躁|孤傲|易怒/.test(guest.personality || "") ? 12 : 6;
+  const natural = offends ? -loss : fits ? 19 : praise ? 8 : op === "move" ? 10 : 6;
   const raw = Number.isFinite(ai.delta) ? Math.max(-25, Math.min(24, Math.round(ai.delta))) : natural;
-  const delta = refused ? 0 : repeat ? -4 : poor ? -2 : offends ? Math.min(raw, -10) : raw;
+  const delta = refused ? 0 : repeat ? -4 : poor ? -2 : offends ? Math.min(raw, -loss) : raw;
   const addressed =
     fresh &&
     delta > 0 &&
@@ -151,10 +140,10 @@ export function response(guest: Row, seat: Row, op: string, id: string, line: st
     : repeat
       ? "重复敷衍"
       : poor
-        ? "没有实质回应"
+        ? "话说得太短"
         : offends
           ? "触及忌讳"
-          : String(ai.reason || (addressed ? "回应了来意" : delta < 0 ? "不合心意" : "继续了解")).slice(0, 46);
+          : String(ai.reason || (addressed ? "谈得投机" : delta < 0 ? "不合心意" : "继续了解")).slice(0, 46);
   const fallback = refused
     ? "先停一停。"
     : repeat
@@ -162,13 +151,14 @@ export function response(guest: Row, seat: Row, op: string, id: string, line: st
       : poor
         ? "你在听吗？"
         : offends
-          ? "我不喜欢这样说话，还是换个话题吧。"
+          ? "我不喜欢这样说话，换个话题吧。"
           : addressed
             ? "你倒真听进去了。再陪我坐一会儿吧。"
             : wish
               ? "我今日来，其实是想" + wish + "。"
               : "你再说说，我听着。";
   return {
+    offended: fresh && offends,
     fresh,
     delta,
     addressed,

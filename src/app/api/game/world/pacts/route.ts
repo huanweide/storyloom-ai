@@ -65,7 +65,8 @@ export async function POST(req:Request){
       await tx.gameSession.update({where:{id},data:{extensions:extensions as never}});
       await tx.gameState.update({where:{id:w.stateId},data:{items:w.items as never}});
       await tx.gameSaga.update({where:{id:sagaId},data:{characterSheets:w.sheets,relations:w.relations as never}});
-      return {ok:true,id:j.id,message:j.log.at(-1)?.line||"已入册",view:pactView(w)};
+      const unchanged=b.action==="tick"&&plan.step==="public"&&a.ext.pacts?.jobs.find(old=>old.id===j.id)?.log.length===j.log.length;
+      return {ok:true,id:j.id,message:unchanged?"这回没有新的回帖。":j.log.at(-1)?.line||"已入册",view:pactView(w)};
     })));
     return json(result);
   }catch(e){return fail(e)}

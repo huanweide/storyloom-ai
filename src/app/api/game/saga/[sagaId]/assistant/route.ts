@@ -11,7 +11,7 @@
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import { readNarrative } from "@/core/game/narrative/ledger";
 import { ALL_WORLD_CATEGORIES, WORLD_CATEGORY_LABELS } from "@/lib/world-category-classifier";
 import { extractJson } from "@/core/explore/utils";

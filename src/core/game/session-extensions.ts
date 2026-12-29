@@ -94,12 +94,18 @@ export interface SeclusionRecord {
  * 老测试与老存档都不受影响；新键只在确实存在时才被读写。
  */
 import { visitState } from "./town-visit";
+import { normalizeBankVault, type BankVault } from "./bank-vault";
+import { normalizeJustice, type JusticeState } from "./justice";
 function savedBag(input:unknown):Record<string,number>{
  return Object.fromEntries(Object.entries(input&&typeof input==="object"?input:{}).filter(([k,v])=>k.length<=100&&Number.isSafeInteger(v)&&Number(v)>0).slice(0,1000));
 }
 export interface GameExtensions {
   townVisit?: ReturnType<typeof visitState>;
   townBag?: Record<string,number>;
+  /** 栖云酒楼柜房（原钱庄）的存票与定期账 */
+  bankVault?: BankVault;
+  /** 巡守卫所：立案/通缉/公堂/服刑/赎刑/死刑账 */
+  justice?: JusticeState;
   townProps?: string[];
   /** 未了因果种子库（鬼谷八荒式：种下的因，后面结果） */
   causality: CausalitySeed[];
@@ -671,6 +677,8 @@ export function parseExtensions(raw: unknown): GameExtensions {
   }
   if(obj.townVisit) out.townVisit=visitState(obj.townVisit);
   if(obj.townBag) out.townBag=savedBag(obj.townBag);
+  if(obj.bankVault) out.bankVault=normalizeBankVault(obj.bankVault);
+  if(obj.justice) out.justice=normalizeJustice(obj.justice);
   if(Array.isArray(obj.townProps))out.townProps=obj.townProps.filter((x:unknown)=>typeof x==="string").slice(0,1000);
   if (Object.prototype.hasOwnProperty.call(obj, "townLife")) {
     const tl = normalizeTownLifeState((obj as any).townLife);
@@ -982,6 +990,8 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   }
   if(ext.townVisit) out.townVisit=visitState(ext.townVisit);
   if(ext.townBag) out.townBag=savedBag(ext.townBag);
+  if(ext.bankVault) out.bankVault=normalizeBankVault(ext.bankVault);
+  if(ext.justice) out.justice=normalizeJustice(ext.justice);
   if(ext.townProps) out.townProps=ext.townProps;
   if (ext.townLife) {
     const tl = normalizeTownLifeState(ext.townLife);
@@ -1172,6 +1182,8 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.townVisit?{townVisit:ext.townVisit}:{}),
     ...(ext.partyMembers?.length?{partyMembers:normalizePartyMembers(ext.partyMembers)}:{}),
     ...(ext.townBag?{townBag:ext.townBag}:{}),
+    ...(ext.bankVault?{bankVault:normalizeBankVault(ext.bankVault)}:{}),
+    ...(ext.justice?{justice:normalizeJustice(ext.justice)}:{}),
     ...(ext.townProps?{townProps:ext.townProps}:{}),
     ...(normalizeTownLifeState(ext.townLife) ? { townLife: normalizeTownLifeState(ext.townLife)! } : {}),
     // v3.62.0：市道（年景/行情/暗处市面温度）与通用交互进度跟着人走，换章不清空

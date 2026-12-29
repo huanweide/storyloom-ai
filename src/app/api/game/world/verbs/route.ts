@@ -11,7 +11,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { applyMoneyChanges, formatMoney, normalizeEconomy } from "@/core/game/economy";

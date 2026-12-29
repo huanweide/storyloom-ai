@@ -16,7 +16,7 @@ import { brothelOutburstFromBias, normalizeBrothelState as normalizeBrothelOutbu
 import { withNodeLockGen } from "@/lib/game-lock";
 import { assertNodeUnchanged, OptimisticLockError } from "@/lib/optimistic-lock";
 import { getApprovedCharacters, getApprovedLore } from "@/lib/approved-cards";
-import { getEffectiveConfig, createLLMClient, completeText } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient, completeText } from "@/core/llm/game-client";
 import { evaluateConfirmEligibility, applyConfirm } from "@/core/confirm-guard";
 import { STATUS_COMPLETED, STATUS_CONFIRMED, STATUS_DRAFTING } from "@/core/story-status";
 import { buildGameSystemPrompt, buildActionPrompt, buildPlayerActionGrounding, parseGameOutput, buildPersonaContract, buildPersonaRoundAnchor, buildDirectorContract, buildDirectorRoundAnchor, isConfrontationalAction, splitGameWorldLoreByDepth } from "./game-prompts";
@@ -106,11 +106,12 @@ import { applyMoneyChanges, buildEconomyBoard, normalizeEconomy, settleMoneyRece
 import { commissionContext, recordReports } from "./commission-book";
 import { pactContext } from "./pact-ledger";
 import { pactTurn } from "./pact-turn";
-import { huntBrief, recordHuntTurn, reservedTarget, activeHunt } from "./pact-hunt";
+import { huntBrief, recordHuntTurn, reservedTarget, activeHunt, cardPlace } from "./pact-hunt";
+import { namesOriginal } from "./pact-news";
 import { recordPactDeeds } from "./pact-news";
 import { buildTaskBoard, normalizeTaskState } from "./task-core";
 import { buildTownLifeBoard, normalizeTownLifeState, settleTownLife } from "./town-life";
-import { townWriter } from "@/core/llm/town-gemini";
+import { getEffectiveConfig as projectConfig } from "@/core/llm/client";
 import { innAnchor } from "./inn-life";
 import { transferSource } from "./reconcile";
 import { townPossessions } from "./city-property";
@@ -2708,7 +2709,7 @@ worldStateInjected?: boolean;
   }
 
   // 3. 获取 LLM 配置并创建客户端
-  const llmConfig = townWriter(Boolean(input.townScene || input.townTravel)) ?? await getEffectiveConfig();
+  const llmConfig = session.sagaId ? await getEffectiveConfig() : await projectConfig();
   const client = createLLMClient(llmConfig);
   // v3.103.0：硅基流动路由追加「成人向长篇 · 正文口径」（钉在用户消息最末尾，压过一切通用写作习惯）；
   // 上文真写过的段落优先做语感参照，没写过才用静态参照。
@@ -3320,7 +3321,7 @@ worldStateInjected?: boolean;
     ? (() => {
         try {
           const pr = buildRelayBatchPrompt(relaySeeds);
-          return completeText(pr.system, pr.user, { temperature: 0.7, maxTokens: 320 }).catch(() => "");
+          return completeText(pr.system, pr.user, { config:llmConfig, temperature: 0.7, maxTokens: 320 }).catch(() => "");
         } catch {
           return Promise.resolve("");
         }
@@ -3577,7 +3578,7 @@ worldStateInjected?: boolean;
           } catch { return ""; }
         })(),
       });
-      const rawAns = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 520 });
+      const rawAns = await completeText(pr.system, pr.user, { config:llmConfig, temperature: 0.9, maxTokens: 520 });
       // 只认人物卡上有的名字（不许模型凭空造人）；主角名也在内——
       // 且两边必须有相识的证据（npcDramaEdges），没来往的人写出来也不收
       return parseNpcDramaAnswer(rawAns, [...cast.map((c) => c.name), playerName], npcDramaEdges);
@@ -4447,10 +4448,14 @@ worldStateInjected?: boolean;
     extForWrite.economy=money
     const huntJobs=freshTown.pacts?.jobs.filter(activeHunt)||[];
     const huntCards=(sagaRowEarly?.characterSheets||{}) as Record<string,any>;
+    const huntTarget=input.target&&namesOriginal(input.actionText||"",input.target,Object.keys(huntCards))?input.target:"";
+    const huntVerb=/击败|击退|迎战|击倒|打败/.test(input.actionText||"")?"spar":inferVerb(input.actionType,input.actionText||"");
     const extMerged = mergeExtensions(freshExt?.extensions ?? rawExt, {
       ...(huntJobs.length&&freshTown.pacts?{pacts:recordHuntTurn(freshTown.pacts,teamPatch.partyMembers||freshTown.partyMembers||[],
-        ctx.playAsName||"主角",nextJourney?"":nextPlaces.current||"",huntCards,input.target||"",
-        inferVerb(input.actionType,input.actionText||""),attempt.outcome,newRound)}:{}),
+        ctx.playAsName||"主角",nextJourney?"":nextPlaces.current||"",huntCards,huntTarget,
+        huntVerb,attempt.outcome,newRound,
+        nextJourney&&nextJourney.startedRound===newRound&&!/潜行|隐匿|悄悄|甩开|藏身|偷偷/.test(input.actionText||"")
+          ?{from:nextJourney.from,to:nextJourney.to}:undefined)}:{}),
       ...(freshTown.pacts?.jobs.length && !nextJourney ? { pactNews: recordPactDeeds(freshTown.pacts.jobs,
         freshTown.pactNews, ctx.playAsName || "主角", nextPlaces.current, parsed.narrative, input.actionText || "", attempt.outcome) } : {}),
       ...(posted?.jobs.some(j => j.stage === "taken") ? { commissions: recordReports(posted, ctx.playAsName || "主角", parsed.narrative, { intent: input.actionText || "", outcome: attempt.outcome, place: nextJourney ? "" : nextPlaces.current }) } : {}),
@@ -5099,7 +5104,7 @@ worldStateInjected?: boolean;
           (e) => e.type === "character" && e.name && e.name !== ctx.playAsName && text.includes(e.name)
         ) ||
         (ctx.characters || []).find((c) => c.name && c.name !== ctx.playAsName && text.includes(c.name));
-      if (hit) target = hit.name;
+      if (hit&&!reservedTarget(pactStart.pacts,hit.name)) target = hit.name;
     }
     // 尝试律：结算只认正文里的证据。旧实现用 inferVerb(玩家输入文本) +
     // outcomeFromTurn(无骰恒 success) 直接入账——点「偷」就等于偷到、点「杀」人就死，
@@ -5176,7 +5181,8 @@ worldStateInjected?: boolean;
             : {};
         const pending=pactStart.pacts?.jobs.filter(j=>activeHunt(j)&&j.terms.subject===target)||[];
         const validTarget=!pending.length||pending.some(j=>j.trail?.identified===nextPlaces.current&&j.trail?.key&&
-          j.trail.key===sheetsMap[target]?.pactIdentity&&input.target===target&&!nextJourney);
+          j.trail.key===sheetsMap[target]?.pactIdentity&&input.target===target&&!nextJourney&&
+          cardPlace(sheetsMap[target])===nextPlaces.current&&namesOriginal(input.actionText||"",target,Object.keys(sheetsMap)));
         if(validTarget&&(!reservedTarget(pactStart.pacts,target)||sheetsMap[target]))
           sheetsMap[target] = markDead(sheetsMap[target], newRound);
     await prisma.gameSaga.update({
@@ -6327,7 +6333,7 @@ export async function* processGameStart(
       openingUserFinal = inj.action;
     }
   }
-  const llmConfig = await getEffectiveConfig();
+  const llmConfig = isSaga ? await getEffectiveConfig() : await projectConfig();
   const client = createLLMClient(llmConfig);
   const openingAdultMode = isSiliconflowRoute(llmConfig);
   const messages = [
@@ -6786,7 +6792,7 @@ export async function endGameAndExport(sessionId: string): Promise<{
 #章名# 候选1｜候选2｜候选3`;
 
   // 3. 调用 LLM 生成结尾
-  const llmConfig = await getEffectiveConfig();
+  const llmConfig = isSaga ? await getEffectiveConfig() : await projectConfig();
   const client = createLLMClient(llmConfig);
 
   let endingPrompt: string;

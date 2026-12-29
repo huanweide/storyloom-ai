@@ -2,7 +2,7 @@
  * 剧情推进 Agent：读取主线、伏笔、编年史和当前处境，给出下一拍节奏建议。
  * 模型只出建议，不改故事线/伏笔状态；失败时由调用方使用规则建议。
  */
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseAIJson } from "@/lib/json-parser";
 import type { NarrativeLedger, StoryDirectorAdvice } from "./narrative/types";
 import { collectCausalItems, isOpenCausal } from "./narrative/causal-view";

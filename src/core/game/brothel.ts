@@ -1,3 +1,4 @@
+import { houseLook } from "./rain-salon";
 /**
  * brothel.ts —— 听雨楼（城镇青楼建筑）：状态、分区与骨架纯函数（v3.105.0 · 听雨楼 M1）
  *
@@ -365,6 +366,7 @@ export function brothelSheetsSeed(): Record<string, Record<string, unknown>> {
       role: p.role,
       title: `听雨楼 · ${p.role}`,
       gender: d.gender,
+      ...houseLook(p.name,d.gender),
       personality: d.personality,
       appearance: d.appearance,
       speech: d.speech,
@@ -404,6 +406,9 @@ export function ensureBrothelCast(sheets: Record<string, any> | null | undefined
       const cur = out[name] as Record<string, any>;
       let touched = false;
       const next = { ...cur };
+      if(cur.live!==false)for(const field of ["name","role","title","gender","age","personality","appearance","background","speech","core","rainHair","attire"]){
+        if((cur[field]==null||cur[field]==="")&&card[field]!=null){next[field]=card[field];touched=true;}
+      }
       if (typeof cur.live !== "boolean") {
         next.live = true;
         touched = true;

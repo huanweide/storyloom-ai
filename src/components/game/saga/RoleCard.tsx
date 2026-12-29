@@ -1,4 +1,5 @@
 "use client";
+import {ageMark} from "./role-age";
 /**
  * 角色卡索引（v3.68.0）
  *
@@ -14,6 +15,7 @@ import { requestCharacterCard } from "@/core/game/character-card-bus";
 
 export type RoleCardData = {
   name: string;
+  age?:string|number;
   title?: string;
   role?: string;
   gender?: string;
@@ -64,6 +66,7 @@ export function sheetToRoleCard(name: string, sheet: RoleCardSheet, base: Partia
   return {
     ...base,
     name: base.name || name,
+    age:base.age??(pick("age","年龄","年岁")||undefined),
     title,
     role,
     gender: base.gender || pick("gender", "sex") || undefined,
@@ -92,6 +95,7 @@ export function roleCardToSheetData(card: RoleCardData): Record<string, unknown>
   ].filter(Boolean).join("\n");
   return {
     name: card.name,
+    ...(card.age!=null?{age:card.age}:{}),
     ...(role ? { role } : {}),
     ...(title ? { title } : {}),
     ...(card.gender ? { gender: card.gender } : {}),
@@ -161,7 +165,7 @@ export function RoleCardIndex({
   className?: string;
 }) {
   const name = card.name || "对接人";
-  const sub = card.title || card.role || "";
+  const sub = [card.title || card.role,ageMark(card.age??fallbackSheet?.age)].filter(Boolean).join(" · ");
   return (
     <button
       type="button"

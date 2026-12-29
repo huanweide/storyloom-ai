@@ -1,6 +1,6 @@
 import { markDead } from "@/core/game/character-admission";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";

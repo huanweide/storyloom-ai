@@ -15,7 +15,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import { normalizeGender } from "@/core/game/character-gender";
 
 type Params = { params: Promise<{ sagaId: string }> };

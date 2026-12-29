@@ -1,1 +1,18 @@
-["arena/clinic","arena/stand","arena/box","arena/wall","arena/ring","arena/backstage","market/board","market/watch"]
+[
+  "arena/clinic",
+  "arena/stand",
+  "arena/box",
+  "arena/wall",
+  "arena/ring",
+  "arena/backstage",
+  "market/board",
+  "market/watch",
+  "sword/forge",
+  "sword/counter",
+  "justice/duty",
+  "justice/cell",
+  "tea/stall",
+  "shop/counter",
+  "cloth/pattern",
+  "inn/coffer"
+]

@@ -5,7 +5,7 @@
  * 当反应模型把 more 置为 true（这一手还没写完），这里带着已有 beats 再请求
  * 下一段，最多续 2 次；每段只追加新的 beats，不重复前文，写坏了就停、保留已有内容。
  */
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseReactionContinuation, type AttireReaction } from "./attire";
 
 export const REACTION_CONTINUE_MAX = 2;

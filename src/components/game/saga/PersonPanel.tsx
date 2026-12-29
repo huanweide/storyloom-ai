@@ -55,6 +55,7 @@ import { ItemEditor, type EditableItem } from "./ItemEditor";
 import { SocialActions } from "./SocialPanel";
 
 import { Figure } from "@/components/game/NameGlyph";
+import { fixedPortraitOf } from "@/core/game/portrait-library";
 
 /**
  * 探查的四种「看一眼」（2026-11-15 用户口径）：
@@ -498,7 +499,8 @@ export function PersonPanel({
   const self = !!isSelf || !!sheet?.isPlayer;
   const avatarUrl = sheet?.avatarVersion
     ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`
-    : /^\/weaver\/ward\/(city|night)\/[a-z0-9-]+\.webp$/.test(sheet?.portrait||"")?sheet?.portrait:null;
+    : fixedPortraitOf(name) ||
+      (/^\/weaver\/ward\/(city|night)\/[a-z0-9-]+\.webp$/.test(sheet?.portrait||"")?sheet?.portrait:null);
   /** 导入 / 生成统一入口。重 roll 带随机 roll 值，后端据此换一个构图变体。 */
   const postAvatar = async (
     payload: { generate?: boolean; image?: string; roll?: number },

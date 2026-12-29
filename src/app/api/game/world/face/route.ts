@@ -11,7 +11,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { findLink, linkKey, setBond, type ContactLink } from "@/core/game/world-contacts";
 import { appendEvent } from "@/core/game/world-memory";

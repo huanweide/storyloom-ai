@@ -17,7 +17,7 @@ export type TownVenueId =
   | "arena"
   | "courtyard"
   | "brothel"
-  | "workshop" | "bank" | "inn" | "manor" | "homes" | "dungeon";
+  | "workshop" | "inn" | "manor" | "homes" | "dungeon" | "justice";
 
 export type MarketTab = "shop" | "tea" | "sword" | "merchant" | "cloth" | "erotic" | "black" | "slave";
 export type TownPanelId = "tasks" | "arena" | "dungeon" | "courtyard" | "brothel" | "caps" | "shops" | "arena-life";
@@ -43,7 +43,7 @@ export const API_VENUE_MAP: Record<TownVenueId, string> = {
   arena: "arena",
   courtyard: "courtyard",
   brothel: "brothel",
-  inn:"inn",manor:"manor",homes:"homes",workshop:"workshop", bank:"bank", dungeon: "dungeon",
+  inn:"inn",manor:"manor",homes:"homes",workshop:"workshop", dungeon: "dungeon", justice: "justice",
 };
 
 export const MARKET_TABS: ReadonlyArray<MarketTab> = ["shop", "tea", "sword", "merchant", "cloth", "erotic", "black", "slave"];
@@ -55,7 +55,6 @@ export const VENUE_ACTIONS: Record<TownVenueId, TownAction[]> = {
   manor:[{ico:"酒",label:"去栖云酒馆",sub:"沿街前往",go:"inn"}],
   homes:[{ico:"宅",label:"去裴宅",sub:"沿街前往",go:"manor"}],
   workshop:[{ico:"行",label:"去商业街备料",sub:"行商百货",go:"merchant-street"},{ico:"院",label:"回庭院",sub:"验收",go:"courtyard"}],
-  bank:[{ico:"行",label:"去商业街验货",sub:"行商百货",go:"merchant-street"}],
   market: [
     { ico: "榜", label: "任务告示栏", sub: "短工与悬赏", open: "tasks" },
     { ico: "行", label: "行商街", sub: "药铺、布庄、茶寮与兵刃", open: "merchant" },
@@ -65,6 +64,7 @@ export const VENUE_ACTIONS: Record<TownVenueId, TownAction[]> = {
     { ico: "院", label: "庭院", sub: "暗牢上方的掩身小院", open: "courtyard" },
     { ico: "问", label: "打听街口闲话", sub: "听听近日风声", fill: "我靠在街口檐下，向人打听今日坊市的新鲜事。" },
     { ico: "暗", label: "拐入巷尾暗处", sub: "黑市与地下去处", go: "blackmarket" },
+    { ico: "卫", label: "去巡守卫所", sub: "悬赏墙、监牢与公堂", go: "justice" },
   ],
   "merchant-street": [
     { ico: "铺", label: "回春堂货架", sub: "买卖与盘铺经营", open: "shop" },
@@ -109,6 +109,12 @@ export const VENUE_ACTIONS: Record<TownVenueId, TownAction[]> = {
     { ico: "厅", label: "在花厅坐一坐", sub: "听曲、看今夜来客", fill: "我在听雨楼花厅靠窗坐下，听一曲琵琶，看今夜都有哪些客人来。" },
     { ico: "问", label: "向小婢打听楼里规矩", sub: "先问清楚，再往里走", fill: "我叫住听雨楼的小婢小满，问她楼里的规矩、分成与赎身要多少银。" },
     { ico: "街", label: "返回集市主街", sub: "灯火集市", go: "market" },
+  ],
+  justice: [
+    { ico: "卫", label: "进巡守卫所", sub: "悬赏墙 · 监牢 · 公堂", fill: "我走进巡守卫所，先看悬赏墙上有没有与自己有关的告示。" },
+    { ico: "榜", label: "看悬赏墙", sub: "缉拿告示与赏格", open: "tasks" },
+    { ico: "街", label: "返回集市主街", sub: "灯火集市", go: "market" },
+    { ico: "酒", label: "去栖云酒馆", sub: "沿街前往", go: "inn" },
   ],
   dungeon: [
     { ico: "牢", label: "推开暗牢门", sub: "看守与静室", open: "dungeon" },

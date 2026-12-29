@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { readWorld as read } from "@/core/game/commission-state";
 import { townWriter } from "@/core/llm/town-gemini";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { mergeExtensions } from "@/core/game/session-extensions";
 import { stateWriter } from "@/core/game/state-write";
 

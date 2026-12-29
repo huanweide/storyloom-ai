@@ -51,7 +51,6 @@ describe("坊市同一个世界", () => {
       "brothel",
       "dungeon",
       "workshop",
-      "bank",
     ])
       expect(doorsFor(id).length).toBeGreaterThan(0);
     const a = {

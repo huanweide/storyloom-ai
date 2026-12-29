@@ -1,4 +1,5 @@
 "use client";
+import { ageMark } from "./role-age";
 
 /**
  * ScenePlayBar —— 全端同源 GalGame 大画幅推演与对话融合舞台
@@ -34,6 +35,7 @@ interface MiniTurn {
 export interface ScenePersonChip {
   name: string;
   avatarUrl?: string;
+  age?: number | null;
   title?: string;
 }
 
@@ -66,6 +68,7 @@ export interface ScenePlayBarProps {
   target?: string;
   /** 外部注入的一次性预设文本（例如衣柜点完穿脱后拼好的提示词） */
   defaultDraft?: string;
+  submittedAction?: { text: string; consume: () => void } | null;
   /** 外部递增信号：触发一键展开全屏大画布（不滚屏直达） */
   openTheaterNonce?: number;
   /** 一轮推演完成后的回调（通知父面板刷新背包/状态/好感） */
@@ -192,6 +195,7 @@ export function ScenePlayBar({
   backdropImage,
   target,
   defaultDraft = "",
+  submittedAction,
   openTheaterNonce,
   onTurnDone,
 }: ScenePlayBarProps) {
@@ -425,6 +429,14 @@ export function ScenePlayBar({
     }
   };
 
+  // 外层场景已确认的输入只送一次，重绘与失败不自动重发。
+  const lastSubmission = useRef<typeof submittedAction>(null);
+  useEffect(() => {
+    if (!submittedAction || busy || lastSubmission.current === submittedAction || !(currentSessionId || sessionId)) return;
+    lastSubmission.current = submittedAction;
+    submittedAction.consume();
+    void runTurn(submittedAction.text);
+  }, [submittedAction, busy, currentSessionId, sessionId]);
   if (!sessionId && !currentSessionId) return null;
 
   const isDark = theaterOpen || tone === "dark" || variant === "stage";
@@ -433,12 +445,14 @@ export function ScenePlayBar({
 
   const renderPeopleChips = () => {
     if (!quickPeople.length) return null;
+    const focused=townScene&&activeTalkName?quickPeople.find(p=>p.name===activeTalkName):undefined;
+    const visible=focused?[focused,...quickPeople.filter(p=>p!==focused)]:quickPeople;
     return (
       <div
         data-testid="scene-play-people"
         style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}
       >
-        {quickPeople.slice(0, 7).map((p) => {
+        {visible.slice(0, 7).map((p) => {
           const active = activeTalkName === p.name;
           const label = active ? "再点一下切回自由推演" : `点一下偏向与${p.name}对话（周围人仍可介入）`;
           if (townScene) {
@@ -446,13 +460,13 @@ export function ScenePlayBar({
               <span key={p.name} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                 <button type="button" title={`查看${p.name}的角色卡`} aria-label={`查看${p.name}的角色卡`}
                   style={{ display: "inline-flex", alignItems: "center", padding: 4, cursor: "pointer" }}
-                  onClick={() => requestCharacterCard(p.name, { name: p.name, role: p.title })}>
+                  onClick={() => requestCharacterCard(p.name, { name: p.name, role: p.title, age:p.age })}>
                   <MiniPersonAvatar name={p.name} avatarUrl={p.avatarUrl} />
                 </button>
                 <button type="button" title={label} aria-pressed={active} onClick={() => toggleTalkTarget(p.name)}
                   style={{ padding: "5px 8px", cursor: "pointer", fontSize: 14, color: active ? "#fff6e5" : isDark ? "#edd8b6" : "#38281b",
                     backgroundColor: active ? "rgba(140,51,38,0.85)" : isDark ? "rgba(20,15,11,0.62)" : "#efe4d0" }}>
-                  {p.name}
+                  {p.name} · {ageMark(p.age)}
                 </button>
               </span>
             );

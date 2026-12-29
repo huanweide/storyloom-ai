@@ -14,7 +14,7 @@ import { classifyError } from "@/lib/api-error";
 import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { appendEvent, kindOfSocialVerb } from "@/core/game/world-memory";
 import { buildExpandPrompt, parseExpandedProcess, summarizeOutcome, type ActionOutcome } from "@/core/game/action-process";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 
 export const maxDuration = 120;
 

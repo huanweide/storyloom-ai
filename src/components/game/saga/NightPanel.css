@@ -1,0 +1,291 @@
+/* 门前与屋内只占一段前景，宽度随主场景或窄栏实际可用空间变化。 */
+.fv .nv-porch, .fv .nv-scenes {
+  --nv-gold: #efca88;
+  --nv-line: #dbc18f70;
+  --nv-ink: #152828;
+  --nv-paper: #fff1d3;
+  container: night-visit / inline-size;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+  font-size: 16px;
+  color: var(--nv-paper);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.fv .nv-porch {
+  width: min(100%, 900px);
+  margin: 0;
+  text-shadow: none;
+}
+.fv .nv-porch.nv-home {
+  background: linear-gradient(108deg,#152221f7,#172326eb 55%,#111c1de0);
+  border-block: 1px solid var(--nv-line);
+  border-inline-start: 3px solid var(--nv-gold);
+  padding: clamp(10px,1.2vw,18px);
+  box-shadow: 0 5px 24px #0004;
+}
+.fv .nv-sign, .fv .nv-lead, .fv .nv-roll, .fv .nv-title,
+.fv .nv-inline, .fv .nv-here li, .fv .nv-scenes .nv-input {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.fv .nv-title, .fv .nv-inline, .fv .nv-lead { flex-wrap: wrap; }
+.fv .nv-sign { margin-bottom: 10px; }
+.fv .nv-sign > div, .fv .nv-lead > div { flex: 1; min-width: 0; }
+.fv .nv-sign h3 { color: var(--nv-paper); font: 600 22px/1.3 "STSong","SimSun",serif; letter-spacing: .07em; margin: 0; }
+.fv .nv-sign i {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 38px;
+  height: 46px;
+  flex-shrink: 0;
+  color: #ffe3b5;
+  background: #783326;
+  border: 1px solid #e39e64;
+  outline: 1px solid #ffda9438;
+  outline-offset: -4px;
+  font: 500 23px/1.3 KaiTi,serif;
+}
+.fv .nv-title { justify-content: space-between; gap: 4px 10px; }
+.fv .nv-title b { letter-spacing: .05em; font-size: 17px; color: var(--nv-gold); }
+.fv .nv-title span { font-size: 14px; }
+.fv .nv-porch p { margin: 6px 0; padding: 0; background: transparent; color: inherit; font-size: 15px; }
+.fv .nv-porch .nv-caution { color: #ffbb94; border-inline-start: 2px solid #d67b59; padding-inline-start: .6em; }
+.fv .nv-porch small, .fv .nv-porch button small, .fv .nv-scenes button small {
+  display: block;
+  font: 400 13px/1.5 "Microsoft YaHei", sans-serif;
+  color: #e2d2af;
+  margin: 2px 0 0;
+}
+.fv .nv-porch :is(select, button), .fv .nv-scenes button, .fv .nv-scenes .nv-input input {
+  margin: 0;
+  padding: 8px 12px;
+  min-height: 44px;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--nv-line);
+  border-radius: 3px;
+  background: #223735e8;
+  color: var(--nv-paper);
+  font: 600 16px/1.45 "STSong","SimSun",serif;
+  white-space: normal;
+  text-align: left;
+  text-shadow: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color .18s, border-color .18s;
+}
+.fv .nv-porch button[data-night="knock"], .fv .nv-porch button[data-night="cross"],
+.fv .nv-porch button[data-night="rent"], .fv .nv-scenes .nv-input button {
+  background: #813e2f;
+  border-color: #c88958;
+}
+.fv .nv-porch button:disabled, .fv .nv-scenes button:disabled { opacity: .67; cursor: not-allowed; }
+.fv :is(.nv-porch,.nv-scenes) :is(button,select,summary):not(:disabled):hover { color: #fff8e6; background: #64412d; border-color: #efca88; }
+.fv :is(.nv-porch,.nv-scenes) :focus-visible { outline: 2px solid #fddc9a; outline-offset: 2px; }
+.fv .nv-porch .nv-inline > * { flex: 1 1 118px; }
+.fv .nv-porch .nv-inline > strong { flex-basis: 100%; color: #ffc499; font-weight: 500; }
+.fv .nv-porch .nv-inline > select { background-color: #182a2a; }
+.fv .nv-porch .nv-inline button:only-child { flex: 0 1 auto; min-width: 110px; text-align: center; }
+.fv .nv-porch .nv-sign button { flex-shrink: 0; padding: 6px 9px; }
+.fv .nv-here { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); margin: 0 0 10px; padding: 0; gap: 8px; }
+.fv .nv-here li { list-style: none; background: linear-gradient(90deg,#f1cf8d1a,transparent); border-bottom: 1px solid #f4dea53d; }
+.fv :is(.nv-porch, .nv-scenes) button.nv-guest { display: flex; align-items: center; gap: 10px; background: transparent; border: 0; padding: 2px; color: #ecd49f; }
+.fv .nv-here button.nv-guest { flex: 1; }
+.fv .nv-guest > span { min-width: 0; font-size: 14px; }
+.fv .nv-guest b { color: #fff7e5; font-size: 18px; }
+.fv .nv-guest :is(img,i) {
+  flex: 0 0 54px;
+  display: grid;
+  place-items: center;
+  font: 26px KaiTi,serif;
+  background: radial-gradient(ellipse,#536155,#263633);
+  box-sizing: border-box;
+  width: 54px;
+  height: 62px;
+  border: 1px solid var(--nv-line);
+  object-fit: cover;
+  object-position: 50% 25%;
+}
+.fv .nv-porch .nv-here button[data-night="cityTalk"] { flex-shrink: 0; padding: 5px 9px; }
+.fv .nv-porch :is(.nv-threshold,.nv-deed,.nv-archive) {
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--nv-line);
+}
+.fv .nv-threshold .nv-inline { gap: 7px; margin-bottom: 6px; }
+.fv .nv-deed .nv-title { margin-bottom: 8px; }
+.fv .nv-archive summary, .fv .nv-scenes summary { padding: 10px 4px; color: var(--nv-gold); cursor: pointer; }
+.fv .nv-roll {
+  background: linear-gradient(90deg,#8a63273b,transparent);
+  padding: 8px;
+  margin-bottom: 10px;
+  color: #ffe4b0;
+}
+.fv .nv-die {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  background: conic-gradient(from 30deg,#a75b35,#562f2c,#79492d,#a75b35);
+  clip-path: polygon(50% 0,94% 22%,94% 76%,50% 100%,6% 76%,6% 22%);
+  font: 700 22px Georgia, serif;
+  text-shadow: 0 1px 2px #000;
+  animation: nv-throw .56s ease-out;
+}
+@keyframes nv-throw {
+  from {transform:translateY(-10px) rotate(-205deg) scale(.7);}
+  70% {transform:translateY(2px) rotate(10deg);}
+  to {transform:translateY(0) rotate(0);}
+}
+.fv .fv-night.nv-scenes { background: linear-gradient(180deg,#121916af,#0d1e1efa 75%); border-top: 1px solid var(--nv-line); }
+.fv .nv-scenes .nv-lead { gap: 10px 22px; }
+.fv .nv-scenes .nv-lead > div { flex-basis: 210px; }
+.fv .nv-scenes .nv-lines { margin: 12px 0; padding-left: 1em; border-inline-start: 2px solid #caa369; }
+.fv .nv-scenes .nv-lines p { margin: 4px 0; line-height: 1.85; }
+.fv .nv-scenes .nv-input { width: 100%; margin: 14px 0 8px; }
+.fv .nv-scenes .nv-input input { flex: 1 1 auto; background: #f1e3c7; color: #222d26; font-weight: 500; cursor: text; }
+.fv .nv-scenes .nv-input input::placeholder { color: #62503d; }
+.fv .nv-scenes fieldset { margin: 0; gap: 8px; }
+.fv .nv-scenes button[data-branch] em { color: #efca88; margin-inline-end: .7em; font: 600 17px Georgia, serif; }
+@container night-visit (min-width: 600px) {
+  .nv-layout:has(.nv-threshold) { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: center; }
+  .fv .nv-layout .nv-threshold { margin: 0; padding: 0 0 0 16px; border: 0; border-left: 1px solid var(--nv-line); }
+}
+@container night-visit (max-width: 445px) {
+  .fv .nv-scenes button[data-branch] { flex-basis: 100%; font-size: 16px; }
+  .fv .nv-porch .nv-inline { gap: 6px; }
+  .fv .nv-porch .nv-inline > button { padding: 8px; }
+  .fv .nv-here { max-height: 162px; overflow-y: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fv .nv-die { animation: none; }
+  .fv :is(.nv-porch,.nv-scenes) button { transition: none; }
+}
+
+
+/* 原有城镇外壳已经在上方标明地点与状态，底部避免再抄一排相同标题。 */
+.fv .stage-actions > .nv-porch.nv-home {
+  width: 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.fv .stage-actions > .nv-porch:not(.nv-home,.nv-held) { flex: 0 1 120px; width: auto; min-width: 112px; max-width: 100%; }
+.fv .stage-actions .nv-porch .nv-sign { display: none; }
+.fv .nv-mount:empty { display: none; }
+.fv .nv-cast {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: safe center;
+  align-items: safe center;
+  gap: clamp(16px,4vw,72px);
+  list-style: none;
+  margin: 0;
+  padding: 5px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+  container: nv-cast / size;
+}
+.fv .nv-cast li {
+  display: grid;
+  justify-items: center;
+  flex: 0 0 auto;
+  gap: 5px;
+  scroll-snap-align: center;
+  max-width: min(175px,47vw);
+}
+.fv .nv-cast .nv-guest, .fv :is(.nv-here,.nv-cast) .nv-door button {
+  display: grid;
+  justify-items: center;
+  padding: 0;
+  margin: 0;
+  gap: 0;
+  width: auto;
+  min-width: 104px;
+  color: #f7e6bc;
+  background: transparent;
+  border: 0;
+  text-align: center;
+  white-space: normal;
+  font: 500 14px/1.4 "Microsoft YaHei",sans-serif;
+  cursor: pointer;
+  filter: drop-shadow(0 3px 6px #19212194);
+}
+.fv .nv-cast .nv-guest :is(img,i) {
+  width: clamp(66px,min(10vw,37cqh),126px);
+  height: clamp(72px,min(11.6vw,43cqh),146px);
+  border-radius: 47% 47% 5px 5px;
+  border: 2px solid #e7c493;
+  box-shadow: 0 0 0 3px #302521;
+  font-size: 32px;
+  color: #f7e6bc;
+}
+.fv .nv-cast .nv-guest span, .fv :is(.nv-here,.nv-cast) .nv-door b {
+  display: block;
+  color: #522e1b;
+  background: linear-gradient(90deg,#cfad76,#fff2cf 25%,#f6e5bc 80%,#d8b47c);
+  border-block: 1px solid #ae8749;
+  position: relative;
+  top: -3px;
+  min-width: 110px;
+  padding: 4px 8px 0;
+  line-height: 1.4;
+  letter-spacing: .02em;
+}
+.fv .nv-cast .nv-guest b, .fv :is(.nv-here,.nv-cast) .nv-door b { color: #392719; font: 700 18px/1.4 "STKaiti",KaiTi,serif; }
+.fv .nv-cast .nv-guest small, .fv :is(.nv-here,.nv-cast) .nv-door small {
+  display: block;
+  background: #102322ed;
+  color: #ffedc2;
+  margin: 4px -8px 0;
+  padding: 3px 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-width: 165px;
+}
+.fv .nv-cast button[data-night="cityTalk"] {
+  min-height: 42px;
+  border: 1px solid #dbb777;
+  border-radius: 3px;
+  padding: 4px 22px;
+  color: #fff3ce;
+  background: #78432af7;
+  font: 600 16px/1.4 "STSong",SimSun,serif;
+  cursor: pointer;
+}
+.fv .nv-cast button:focus-visible { outline: 2px solid #ffeec4; outline-offset: 3px; }
+.fv .nv-cast button:not(:disabled):hover { filter: brightness(1.12) drop-shadow(0 2px 9px #f4b661aa); }
+.fv .nv-cast button:disabled { opacity: .76; cursor: wait; }
+.fv :is(.nv-here,.nv-cast) .nv-door b { padding-bottom: 4px; top: 0; }
+.fv :is(.nv-here,.nv-cast) .nv-door small { margin: 0; }
+.fv .nv-cast .nv-door svg { height: clamp(54px,36cqh,100px); width: auto; margin-bottom: 4px; }
+.fv .nv-door .nv-ring { transform-origin: 45px 38px; transition: transform .2s; }
+.fv .nv-door button:not(:disabled):is(:hover,:focus-visible) .nv-ring { transform: rotate(-14deg); }
+.fv .nv-here .nv-door { justify-content: center; }
+@container nv-cast (max-height: 220px) {
+  .fv .nv-cast .nv-guest :is(img,i) { width: 52px; height: 57px; }
+  .fv .nv-cast .nv-guest small { max-height: 2.8em; overflow: auto; }
+}
+@container nv-cast (max-height: 162px) {
+  .fv .nv-cast .nv-guest, .fv .nv-cast .nv-door button { display: flex; align-items: center; }
+  .fv .nv-cast li { max-width: 210px; }
+  .fv .nv-cast .nv-door button { flex-wrap: wrap; justify-content: center; }
+  .fv .nv-cast .nv-door svg { height: 45px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fv .nv-door .nv-ring { transition: none; }
+}
+
+

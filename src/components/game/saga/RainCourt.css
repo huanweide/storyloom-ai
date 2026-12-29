@@ -1,0 +1,1086 @@
+/* 听雨楼采用同一个舞台、对话区与浮层。仅在城镇室内加载这些布局。 */
+.ts-overlay.fv[data-rain] {
+  --ink: #151720;
+  --gold: #f2cf94;
+  --paper: #f9f0db;
+  --line: #ebc4853b;
+  --song: "STKaiti", "KaiTi", "FangSong", "Songti SC", serif;
+  --coal: #161a20;
+  --tide: #9ecfc9;
+}
+.fv[data-rain] .fv-body {
+  grid-template-columns: minmax(0, 1fr) clamp(254px, 21vw, 353px);
+  min-height: 0;
+}
+.fv[data-rain] .fv-view {
+  overflow: hidden;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fv[data-rain] .fv-view > .ts-bg-img {
+  object-position: center 46%;
+  opacity: 1;
+  filter: none;
+}
+.fv[data-rain] .rc-stage {
+  min-height: 0;
+  position: relative;
+  isolation: isolate;
+  height: 100%;
+  overflow: hidden;
+  background:
+    linear-gradient(110deg, #100e18a6, transparent 48%), linear-gradient(0deg, #12151c 2%, transparent 42%);
+  font:
+    15px/1.6 "Microsoft YaHei",
+    sans-serif;
+}
+.rc-stage .rv-scene {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: clamp(18px, 3.4vw, 64px);
+}
+.rc-stage .rv-scene .rc-head {
+  position: relative;
+  inset: auto;
+  flex: 0 1 300px;
+  padding: 0;
+  max-width: 30%;
+  text-shadow: 0 2px 8px #000;
+  align-self: flex-start;
+}
+.rc-stage .rc-head > span,
+.rc-stage .rc-head > button {
+  display: inline-block;
+  color: var(--gold);
+  border: 0;
+  background: #17151bc9;
+  border-left: 2px solid #cea56d;
+  padding: 5px 12px;
+  letter-spacing: 0.18em;
+  font: 16px var(--song);
+}
+.rc-stage .rv-scene .rc-head h1 {
+  font: 600 clamp(38px, 4.2vw, 82px)/1.2 var(--song);
+  letter-spacing: 0.1em;
+  color: var(--paper);
+  margin: 16px 0;
+}
+.rc-stage .rv-scene .rc-head p {
+  font: 18px/1.75 var(--song);
+  max-width: 17em;
+  color: var(--paper);
+  background: none;
+  padding: 0;
+  text-shadow:
+    0 1px 3px #000,
+    0 1px 10px #000;
+  margin: 0;
+}
+.rc-stage .rv-scene .rv-play {
+  padding: 0;
+  flex: 1 1 52%;
+  min-width: 0;
+  margin: auto 0;
+  max-width: 760px;
+}
+.rc-stage [data-room-scene="hall"] .rv-play {
+  position: absolute;
+  inset: 0;
+  max-width: none;
+  pointer-events: none;
+}
+.fv .rc-stage .rv-play .rc-point {
+  pointer-events: auto;
+  position: absolute;
+  display: flex;
+  gap: 11px;
+  padding: 8px 18px 8px 10px;
+  min-height: 42px;
+  color: #ffedc5;
+  font: 600 19px var(--song);
+  background: linear-gradient(100deg, #1b1920ed, #211b1dd4);
+  border: 1px solid #edc4888c;
+  border-radius: 2px;
+  box-shadow: 0 4px 16px #11090844;
+  letter-spacing: 0.08em;
+  transition: transform 0.18s;
+}
+.rc-point i {
+  width: 12px;
+  height: 12px;
+  transform: rotate(45deg);
+  background: #ffd795;
+  box-shadow: 0 0 12px #ffb358;
+  outline: 1px solid #f1c58a;
+  outline-offset: 3px;
+  margin: 0 3px;
+}
+.fv .rc-stage .rv-play .rc-point:hover {
+  transform: translateY(-3px);
+  background: #603a2c;
+}
+.rc-music {
+  top: 39%;
+  left: 39%;
+}
+.rc-names {
+  top: 55%;
+  right: 14%;
+}
+.rc-board {
+  top: 19%;
+  right: 24%;
+}
+.rc-screen {
+  top: 69%;
+  left: 15%;
+}
+.rc-signal {
+  left: 46%;
+  bottom: 5%;
+}
+.fv .rc-point strong {
+  color: var(--tide);
+}
+.rc-stage .rc-story,
+.rc-stage .rc-dock {
+  flex: none;
+  padding: 0 clamp(18px, 3.4vw, 64px);
+  min-width: 0;
+}
+.rc-stage .rc-story {
+  background: linear-gradient(transparent, #11151ce8 36%, #11151c);
+  padding-top: 12px;
+  padding-bottom: 14px;
+}
+.rc-row,
+.rc-dock,
+.rc-form,
+.rc-title,
+.rc-rank {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rc-row {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding-bottom: 10px;
+}
+.fv .rc-stage :is(.rc-story, .rc-dock, .rc-dialog) button {
+  background: #1b1e24e8;
+  color: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font:
+    15px/1.5 "Microsoft YaHei",
+    sans-serif;
+  white-space: nowrap;
+  padding: 8px 14px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.fv .rc-stage :is(.rc-story, .rc-dialog) button.rc-bright,
+.fv .rc-stage .rc-form button {
+  border-color: #d8ad73;
+  background: linear-gradient(110deg, #e9c58c, #ffdfab);
+  color: #38251e;
+  font-weight: 700;
+}
+.rc-stage .rc-result {
+  line-height: 1.8;
+  color: #e1d6c5;
+  margin: 0 0 9px;
+  font-size: 15px;
+  max-height: 5.4em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.rc-result[role="alert"] {
+  color: #ffbe9e;
+}
+.rc-form {
+  border: 1px solid #d8b88170;
+  border-radius: 4px;
+  background: #232630;
+  padding: 4px 4px 4px 17px;
+  color: var(--gold);
+}
+.rc-form:focus-within {
+  border-color: var(--gold);
+}
+.rc-form input {
+  border: 0;
+  outline: none;
+  color: var(--paper);
+  background: none;
+  min-width: 0;
+  flex: 1;
+  font: 17px/1.65 var(--song);
+}
+.rc-form input::placeholder {
+  color: #c9c3bd;
+}
+.fv .rc-stage .rc-form button {
+  padding-inline: 26px;
+}
+.fv .rc-stage button:disabled {
+  cursor: default;
+  opacity: 0.54;
+}
+.rc-stage .rc-dock {
+  min-height: 55px;
+  border-top: 1px solid var(--line);
+  background: var(--coal);
+  gap: clamp(10px, 2vw, 34px);
+}
+.fv .rc-stage .rc-dock button {
+  border: none;
+  background: none;
+  padding: 10px 0;
+  color: var(--gold);
+  font: 600 17px var(--song);
+}
+.rc-dock i {
+  font-style: normal;
+}
+.rc-dock .rv-meta {
+  margin-left: auto;
+  color: var(--tide);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.fv .rc-stage button:focus-visible,
+.fv .rv-cast button:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
+}
+.fv .rc-stage :is(.rc-dock, .rc-row, .rc-dialog) button:enabled:hover {
+  color: #fff3d4;
+  background: #714331;
+}
+.fv .rc-stage .rc-dialog {
+  padding: 0;
+  width: min(660px, 92vw);
+  max-height: 84dvh;
+  color: var(--paper);
+  background: linear-gradient(145deg, #31242a, #171923 70%);
+  box-shadow: 0 24px 100px #08091390;
+  border: 1px solid #deb78288;
+  border-radius: 8px;
+  margin: auto;
+  overflow: auto;
+}
+.rc-dialog::backdrop {
+  background: #0b0c13a8;
+  backdrop-filter: blur(4px);
+}
+.rc-pane {
+  padding: clamp(16px, 2vw, 32px);
+}
+.rc-title {
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.rc-title h2,
+.rc-pane h3 {
+  font: 600 28px var(--song);
+  color: var(--gold);
+  margin: 0;
+}
+.rc-pane h3 {
+  font-size: 19px;
+  margin-block: 14px 8px;
+}
+.fv .rc-stage .rc-title button {
+  font: 26px/1 serif;
+  padding: 4px 10px;
+  background: none;
+  border: none;
+}
+.rc-content {
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.rc-content > button {
+  margin: 7px 7px 0 0;
+}
+.rc-rank {
+  padding: 10px 0;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.rc-rank b {
+  color: var(--gold);
+  font:
+    italic 25px Georgia,
+    serif;
+}
+.rc-rank span {
+  flex: 1;
+  font: 20px var(--song);
+}
+.rc-places section > div {
+  display: flex;
+  gap: 10px;
+}
+.fv .rc-stage .rc-places button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px;
+  font: 18px var(--song);
+}
+.rc-places button img {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  z-index: -1;
+  opacity: 0.52;
+}
+.rc-places button b,
+.rc-places button small {
+  text-shadow: 0 1px 5px #000;
+}
+.rc-places button[aria-current] {
+  border-color: var(--gold) !important;
+}
+.fv .rc-stage .rc-dialog .rv-tags button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  gap: 12px;
+  padding: 32px 12px 13px;
+  background: linear-gradient(#542c2d, #342026);
+  border: 1px solid #b48e64;
+  min-width: 72px;
+  border-radius: 26px 26px 4px 4px;
+  transition: transform 0.2s;
+}
+.fv .rc-stage .rc-dialog .rv-tags button[aria-pressed="true"] {
+  background: #843c30;
+  border-color: #ffda94;
+  outline: 1px solid var(--gold);
+  outline-offset: -5px;
+}
+.rc-dialog .rv-sheet {
+  width: 100%;
+  max-width: none;
+  background: none;
+  border: 0;
+  text-align: center;
+  box-shadow: none;
+  padding: 0;
+}
+.rc-letter summary {
+  cursor: pointer;
+  color: var(--gold);
+  padding: 9px 0;
+}
+.rc-letter select {
+  color: var(--paper);
+  background: #261b24;
+  padding: 8px;
+  width: 100%;
+  border: 1px solid var(--line);
+  margin: 6px 0;
+}
+.fv[data-rain] .rv-cast {
+  background: linear-gradient(155deg, #292028, var(--coal) 44%);
+  padding: 24px 18px;
+  min-height: 0;
+}
+.fv[data-rain] .rv-cast h2 {
+  font-size: 22px;
+  letter-spacing: 0.1em;
+}
+.fv[data-rain] .rv-cast article {
+  padding: 15px 0;
+}
+.fv[data-rain] .rv-cast .rv-face {
+  border: 1px solid #e6b57399;
+  background: #483438;
+  box-shadow: inset 0 0 0 3px #221e26;
+}
+.fv[data-rain] .rv-social button {
+  color: var(--tide);
+  font-size: 14px;
+}
+@media (max-height: 740px), (max-width: 1100px) {
+  .rc-stage .rv-scene {
+    padding: 16px 24px;
+  }
+  .rc-stage .rv-scene .rc-head p {
+    font-size: 16px;
+  }
+  .rc-stage .rv-scene .rc-head h1 {
+    margin: 8px 0;
+    font-size: 39px;
+  }
+  .rc-stage .rc-story {
+    padding-block: 5px 10px;
+  }
+  .rc-stage .rc-dock {
+    min-height: 44px;
+  }
+}
+@media (max-width: 820px) {
+  .ts-overlay.fv[data-rain] {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+  .fv[data-rain] .fv-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    overflow: hidden;
+    flex: 1;
+  }
+  .fv[data-rain] .fv-view {
+    height: 100%;
+    min-height: 0;
+  }
+  .fv[data-rain] .rv-cast {
+    grid-area: 2/1;
+    overflow-x: auto;
+    display: flex;
+    padding: 8px;
+    gap: 8px;
+    align-items: center;
+    border-top: 1px solid var(--line);
+  }
+  .fv[data-rain] .rv-cast h2 {
+    font-size: 15px;
+    min-width: 40px;
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .fv[data-rain] .rv-cast article {
+    display: flex;
+    align-items: center;
+    flex: 0 0 220px;
+    gap: 2px;
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+  .fv[data-rain] .rv-cast .rv-profile {
+    flex: 1;
+    min-width: 0;
+    grid-template-columns: 40px 1fr;
+    gap: 8px;
+  }
+  .fv[data-rain] .rv-cast .rv-face {
+    width: 40px;
+    height: 40px;
+    font-size: 20px;
+  }
+  .rv-cast .rv-profile em,
+  .rv-cast .rv-activity,
+  .rv-cast .rv-social span {
+    display: none;
+  }
+  .fv[data-rain] .rv-cast .rv-social {
+    padding: 0;
+    margin: 0;
+  }
+  .fv[data-rain] .rv-profile small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 94px;
+    font-size: 12px;
+  }
+  .rc-stage .rv-scene {
+    display: block;
+    padding: 14px;
+    overscroll-behavior: contain;
+  }
+  .rc-stage .rv-scene .rc-head {
+    max-width: none;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .rc-stage .rv-scene .rc-head h1 {
+    font-size: 28px;
+    margin: 0;
+  }
+  .rc-stage .rv-scene .rc-head p {
+    display: none;
+  }
+  .rc-stage .rv-scene .rv-play {
+    width: 100%;
+    height: auto;
+  }
+  .rc-stage .rc-story,
+  .rc-stage .rc-dock {
+    padding-inline: 12px;
+  }
+  .rc-stage .rc-dock {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    gap: 0 8px;
+    padding-bottom: 6px;
+    text-align: center;
+  }
+  .fv .rc-stage .rc-dock button {
+    font-size: 15px;
+    padding-block: 10px;
+  }
+  .rc-dock .rv-meta {
+    grid-column: 1/-1;
+    margin: 0;
+    font-size: 12px;
+  }
+  .rc-stage .rc-result {
+    font-size: 13px;
+    margin: 0 0 4px;
+    max-height: 3.6em;
+  }
+  .rc-row {
+    padding-bottom: 6px;
+  }
+  .fv .rc-stage .rc-row button {
+    padding: 6px 10px;
+    font-size: 14px;
+  }
+  .fv .rc-stage .rc-form button {
+    padding: 8px 14px;
+  }
+  .rc-form {
+    padding-left: 8px;
+  }
+  .rc-form input {
+    font-size: 16px;
+  }
+  .fv .rc-stage .rv-play .rc-point {
+    font-size: 16px;
+    padding: 7px 11px;
+    min-height: 36px;
+  }
+  .rc-board {
+    top: 24%;
+    right: 9%;
+  }
+  .rc-names {
+    top: 61%;
+    right: 7%;
+  }
+  .rc-music {
+    top: 35%;
+    left: 10%;
+  }
+  .rc-screen {
+    top: 69%;
+    left: 6%;
+  }
+  .rc-signal {
+    left: 32%;
+    bottom: 0;
+  }
+  .fv .rc-stage .rc-places button {
+    font-size: 15px;
+    padding: 10px 7px;
+  }
+  .rc-places section > div {
+    gap: 4px;
+  }
+  .rc-places button[aria-current] small {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fv .rc-stage .rv-play .rc-point,
+  .fv .rc-stage .rc-dialog .rv-tags button {
+    transition: none;
+  }
+}
+
+.fv[data-rain] .rc-stage .rc-form input::placeholder {
+  color: #e4d8c0 !important;
+  opacity: 1 !important;
+}
+.rc-stage .rc-form input {
+  color: #fff5de !important;
+}
+.fv[data-rain] .rv-cast .rv-face {
+  border-radius: 50%;
+  overflow: hidden;
+}
+.fv[data-rain] .rv-social button {
+  border: 0;
+  background: none;
+}
+
+.rc-stage .rv-scene:not([data-room-scene="hall"]) .rv-play {
+  align-self: flex-start;
+  max-height: none;
+}
+.rc-stage .rv-play .rv-sheet {
+  max-width: 100%;
+}
+.rc-stage .wb-classroom,
+.rc-stage .wb-backdoor {
+  width: min(100%, 580px);
+}
+@media (min-width: 821px) {
+  .rc-stage .rv-scene:not([data-room-scene="hall"]) .rv-play {
+    margin-block: auto;
+  }
+  .rc-stage .rc-head {
+    min-width: 180px;
+  }
+}
+
+/* ===== 2026-12-28 听雨楼界面视觉升级：花厅舞台 · 弹窗 · 右栏 ===== */
+.fv[data-rain] {
+  --gold-hi: #ffe2ad;
+  --line-strong: #ebc48566;
+}
+
+/* 可点标签：毛玻璃底 + 悬停上浮发光 */
+.fv .rc-stage .rv-play .rc-point {
+  background: linear-gradient(100deg, #1c1921f2, #241a1ce6);
+  border-color: #edc488a6;
+  box-shadow:
+    0 6px 22px #0b06076b,
+    inset 0 1px 0 #ffe0aa33;
+  backdrop-filter: blur(6px);
+  transition:
+    transform 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.fv .rc-stage .rv-play .rc-point:hover {
+  transform: translateY(-3px);
+  background: linear-gradient(100deg, #6f3c2c, #4a2620);
+  border-color: #ffe1ad;
+  box-shadow:
+    0 10px 30px #0b06078c,
+    0 0 26px #f6b76847;
+}
+.fv .rc-stage .rv-play .rc-point i {
+  transition: box-shadow 0.2s ease;
+}
+.fv .rc-stage .rv-play .rc-point:hover i {
+  box-shadow:
+    0 0 18px #ffb358,
+    0 0 6px #fff2c8;
+}
+
+/* 弹窗：与入席主面板同一套夜雨暖金 */
+.fv .rc-stage .rc-dialog {
+  background:
+    radial-gradient(110% 80% at 100% 0%, #5a2a2a4d, transparent 56%),
+    linear-gradient(152deg, #1f1719 0%, #161319 55%, #1c1518 100%);
+  border-color: #e0b27880;
+  border-radius: 14px;
+  box-shadow:
+    0 30px 90px #000c,
+    inset 0 1px 0 #ffe2ad1f;
+  scrollbar-width: thin;
+  scrollbar-color: #8a6642 transparent;
+}
+.fv .rc-stage .rc-title {
+  border-bottom-color: #e2b57a33;
+}
+.fv .rc-stage .rc-title h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font:
+    600 26px/1.3 "KaiTi",
+    "STKaiti",
+    serif;
+  letter-spacing: 0.08em;
+  color: #f8d9a3;
+  text-shadow: 0 0 22px #ffb6592e;
+}
+.fv .rc-stage .rc-title h2::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  transform: rotate(45deg);
+  border-radius: 1px;
+  background: linear-gradient(135deg, #ffe0a3, #c98d49);
+  box-shadow: 0 0 10px #ffbf6b80;
+}
+.fv .rc-stage .rc-title button {
+  border-radius: 8px;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
+}
+.fv .rc-stage .rc-title button:hover {
+  background: #ffffff12;
+  color: #ffe2ad;
+}
+.fv .rc-stage .rc-dialog .rc-pane h3 {
+  color: #f3cf98;
+  letter-spacing: 0.05em;
+}
+.fv .rc-stage .rc-dialog .rc-content small {
+  color: #bda98d;
+}
+
+/* 弹窗内按钮的过渡 */
+.fv .rc-stage .rc-dialog button {
+  border-radius: 8px;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease;
+}
+.fv .rc-stage .rc-dialog button:enabled:hover {
+  border-color: #efbf85;
+  transform: translateY(-1px);
+}
+.fv .rc-stage .rc-dialog button.rc-bright:hover:enabled {
+  box-shadow:
+    0 8px 24px #000a,
+    0 0 22px #f7c8784d;
+}
+
+/* 曲台听曲 · 入席人选与散座 */
+.fv .rc-stage .rc-dialog .rv-recital {
+  text-align: center;
+}
+.fv .rc-stage .rc-dialog .rv-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 14px;
+  border: 1px solid #d8ad7345;
+  border-radius: 999px;
+  background: #f1c97e0d;
+  color: #dcbf93;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+}
+.fv .rc-stage .rc-dialog .rv-recital h3 {
+  margin: 12px 0 4px;
+  font:
+    600 27px/1.35 "KaiTi",
+    "STKaiti",
+    serif;
+  letter-spacing: 0.08em;
+  color: #f8d9a3;
+  text-shadow: 0 0 22px #ffb6592e;
+}
+.rv-acts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 14px 0 2px;
+  text-align: left;
+}
+.fv .rc-stage .rc-dialog button.rv-act {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #d8ad7340;
+  background: linear-gradient(165deg, #ffffff0c, #ffffff03);
+  white-space: normal;
+}
+.fv .rc-stage .rc-dialog button.rv-act b {
+  font:
+    600 21px/1.25 "KaiTi",
+    "STKaiti",
+    serif;
+  letter-spacing: 0.12em;
+  color: #ffe2ac;
+}
+.fv .rc-stage .rc-dialog button.rv-act small {
+  font-size: 12px;
+  color: #c9b28f;
+  letter-spacing: 0.01em;
+}
+.fv .rc-stage .rc-dialog button.rv-act:hover:enabled {
+  background: linear-gradient(165deg, #6e3a2b, #47241f);
+  border-color: #f0c78a;
+  box-shadow: 0 10px 26px #0000008c;
+  transform: translateY(-2px);
+}
+.fv .rc-stage .rc-dialog .rv-recital h4 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 20px 0 10px;
+  font:
+    600 14px/1.5 "KaiTi",
+    "STKaiti",
+    serif;
+  letter-spacing: 0.34em;
+  color: #dfbf8e;
+}
+.fv .rc-stage .rc-dialog .rv-recital h4::before,
+.fv .rc-stage .rc-dialog .rv-recital h4::after {
+  content: "";
+  height: 1px;
+  width: min(90px, 16%);
+  background: linear-gradient(90deg, transparent, #d8ad7366);
+}
+.fv .rc-stage .rc-dialog .rv-recital h4::after {
+  background: linear-gradient(270deg, transparent, #d8ad7366);
+}
+.rv-songs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.fv .rc-stage .rc-dialog button.rv-song {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #d8ad7340;
+  background: linear-gradient(165deg, #ffffff0a, #ffffff03);
+  white-space: normal;
+}
+.fv .rc-stage .rc-dialog button.rv-song b {
+  font:
+    600 18px/1.3 "KaiTi",
+    "STKaiti",
+    serif;
+  letter-spacing: 0.06em;
+  color: #ffe2ac;
+}
+.fv .rc-stage .rc-dialog button.rv-song span {
+  font-size: 13px;
+  color: #e6d1af;
+}
+.fv .rc-stage .rc-dialog button.rv-song small {
+  margin-left: auto;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid #d8ad733d;
+  background: #f1c97e14;
+  font-size: 11.5px;
+  color: #d9b982;
+  white-space: nowrap;
+}
+.fv .rc-stage .rc-dialog button.rv-song:hover:enabled {
+  background: linear-gradient(165deg, #5f3328, #3d211d);
+  border-color: #f0c78a;
+}
+.fv .rc-stage .rc-dialog .rv-note {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: #b8a486;
+}
+.fv .rc-stage .rc-dialog [data-testid="rain-music"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2b57a2e;
+}
+.fv .rc-stage .rc-dialog [data-testid="rain-music"] small {
+  color: #c8b294;
+  margin-right: 4px;
+}
+.fv .rc-stage .rc-dialog [data-testid="rain-music"] button {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+
+/* 底部推演输入条与工具栏 */
+.fv .rc-stage .rc-form {
+  background: #19151a;
+  border-color: #d8b8816b;
+  box-shadow: inset 0 1px 3px #00000080;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.fv .rc-stage .rc-form:focus-within {
+  border-color: var(--gold);
+  box-shadow:
+    0 0 0 3px #f0c78a1a,
+    0 6px 22px #00000059;
+}
+.fv .rc-stage .rc-form button {
+  border-radius: 6px;
+  box-shadow: 0 3px 12px #00000066;
+}
+.fv .rc-stage .rc-dock {
+  background: linear-gradient(180deg, #14161de6, #101218);
+}
+.fv .rc-stage .rc-dock button {
+  border-radius: 6px;
+  padding-inline: 8px;
+  transition:
+    color 0.18s ease,
+    background 0.18s ease;
+}
+.fv .rc-stage .rc-dock button:hover:enabled {
+  color: #ffe3af;
+  background: #ffffff0a;
+}
+
+/* 右栏人物 */
+.fv[data-rain] .rv-cast h2 {
+  letter-spacing: 0.12em;
+}
+.fv[data-rain] .rv-cast article {
+  border-radius: 8px;
+  padding-inline: 6px;
+  margin-inline: -6px;
+  transition: background 0.18s ease;
+}
+.fv[data-rain] .rv-cast article:hover {
+  background: #ffffff07;
+}
+.fv[data-rain] .rv-cast .rv-profile b {
+  font-size: 23px;
+  letter-spacing: 0.06em;
+  color: #ffe0a8;
+}
+.fv[data-rain] .rv-cast .rv-profile em {
+  color: #e5bf8a;
+}
+.fv[data-rain] .rv-social button {
+  padding: 4px 16px;
+  border-radius: 999px;
+  border: 1px solid #9ecfc93b;
+  background: #9ecfc90f;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease;
+}
+.fv[data-rain] .rv-social button:hover:enabled {
+  background: #9ecfc926;
+  border-color: #9ecfc980;
+}
+
+/* 去处弹窗的图卡 */
+.fv .rc-stage .rc-dialog .rc-places button {
+  border-color: #e0b2784d;
+  border-radius: 8px;
+  overflow: hidden;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease;
+}
+.fv .rc-stage .rc-dialog .rc-places button:hover:enabled {
+  transform: translateY(-2px);
+  border-color: var(--gold) !important;
+}
+.rc-places button img {
+  opacity: 0.58;
+  transition:
+    opacity 0.2s ease,
+    transform 0.3s ease;
+}
+.rc-places button:hover img {
+  opacity: 0.78;
+  transform: scale(1.04);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fv .rc-stage .rv-play .rc-point,
+  .fv .rc-stage .rc-dialog button,
+  .fv[data-rain] .rv-social button {
+    transition: none;
+  }
+}
+
+/* 进度条统一（花厅 / 弹窗 / 教习院） */
+.fv[data-rain] progress {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid #d2a5693b;
+  background: #120d0f;
+  accent-color: transparent;
+  box-shadow: inset 0 1px 3px #000a;
+}
+.fv[data-rain] progress::-webkit-progress-bar {
+  background: linear-gradient(180deg, #0e0a0c, #171112);
+  border-radius: 999px;
+}
+.fv[data-rain] progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #a8672f, #f0bf72 55%, #ffe4ab);
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+.fv[data-rain] progress::-moz-progress-bar {
+  background: linear-gradient(90deg, #a8672f, #f0bf72 55%, #ffe4ab);
+  border-radius: 999px;
+}
+.fv[data-rain] .wb-skill progress {
+  height: 5px;
+}
+
+/* 教习院 / 后门暗巷的状态条与技能卡 */
+.fv[data-rain] .wb-log {
+  border-left: 3px solid #c98d50;
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(90deg, #2c1e1a, #1a1416);
+}
+.fv[data-rain] .wb-skill {
+  border-color: #c99a5b33;
+  border-radius: 10px;
+  background: linear-gradient(165deg, #ffffff0a, #ffffff03);
+}
+.fv[data-rain] .wb-visitors button {
+  border-radius: 10px;
+}
+
+/* 听雨楼内的主操作按钮（rv-gold / rv-resume）统一金色 */
+.fv[data-rain] .rc-stage :is(.rv-play, .rc-dialog, .rv-night) button.rv-gold,
+.fv[data-rain] .rc-stage .rv-play button.rv-resume {
+  background: linear-gradient(180deg, #f8d99f, #d9a25d);
+  border-color: #ffe3ae;
+  color: #3a2112;
+  font-weight: 700;
+  text-shadow: 0 1px 0 #fff3d54d;
+  box-shadow:
+    0 5px 18px #0009,
+    inset 0 1px 0 #fff8e6cc;
+}
+.fv[data-rain] .rc-stage :is(.rv-play, .rc-dialog, .rv-night) button.rv-gold:hover:enabled {
+  background: linear-gradient(180deg, #ffe7b4, #e8b471);
+  border-color: #fff0c9;
+  color: #33200f;
+  box-shadow:
+    0 8px 24px #000a,
+    0 0 22px #f7c8784d;
+}

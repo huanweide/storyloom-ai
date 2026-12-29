@@ -23,6 +23,10 @@ export function payText(r:Reward,currency:string) {
   return r.kind==="guest"?"永久客卿":"一诺 · "+r.text;
 }
 export function other(j:Pact,me:string){ return j.terms.issuer===me?j.terms.holder:j.terms.issuer; }
+// 编辑行动后，旧名字只是另一个名字的一部分时不沿用原指认。
+export function namesOriginal(text:string,name:string,known:string[]){
+  return !!name&&text.includes(name)&&!known.some(n=>n!==name&&n.includes(name)&&text.includes(n));
+}
 export function targetText(t:PactTerms){
   return [t.parent,t.name].filter(Boolean).join(" › ")+(t.recipient?" · "+t.recipient:"");
 }

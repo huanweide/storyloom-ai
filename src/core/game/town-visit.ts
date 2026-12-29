@@ -1,6 +1,11 @@
+import {parseAge} from "./family-life";
+import {checkDoor,confined,patrolFor,tickPrison,aliveHere} from "./justice-prison";
+import {normalizeJustice,openCase,setCaseStatus} from "./justice";
+import {buildWantedMarks} from "./justice-marks";
+import {floorCast} from "./rain-presence";
 /* 城中生活 */
 import {cityState,cityHere,cityAct,cityPanel,cityPrompt,personNote,isCitizen} from "./city-life";
-import {roomBook,roomCode,roomLinks,roomOffers,settleRoom} from "./town-rooms";
+import {neighborLedger,neighborGifts,roomBook,roomCode,roomLinks,roomOffers,settleRoom} from "./town-rooms";
 import {companionAct} from "./town-companion";
 import {
   advanceClock,
@@ -24,6 +29,26 @@ import {
 import { SHOPS, ARENA_ZONES } from "./town-life";
 import { BROTHEL_ZONES, peopleInRoom } from "./brothel";
 import { applyMoneyChanges, normalizeEconomy } from "./economy";
+import {
+  BANK_BASE_VAULT,
+  BANK_DEMAND_PER_DAY,
+  BANK_MIN_DEMAND,
+  BANK_MIN_TERM,
+  BANK_TERM_RATE,
+  BANK_MAX_TERMS,
+  clampAmount,
+  closeTerm,
+  demandDailyMills,
+  depositDemand,
+  normalizeBankVault,
+  openTerm,
+  settleBank,
+  termInterest,
+  vaultCash,
+  withdrawDemand,
+  type BankTermDays,
+  type BankVault,
+} from "./bank-vault";
 
 import {
   nightState,
@@ -87,11 +112,17 @@ const interiors: Record<string, Door[]> = {
     "records|卷宗室|口供查证",
   ]),
   workshop: make(["bench|木工台|院落修缮", "stores|料房|交付木料"]),
+  justice: make([
+    "duty|值房|悬赏墙 · 报案 · 交罚金",
+    "cell|监牢|收押 · 服刑 · 探监",
+    "court|公堂|升堂审问 · 辩护",
+  ]),
   inn: make([
     "lobby|酒馆大堂|探听消息 · 购夜行囊",
     "plum|梅字房|西廊客房",
     "bamboo|竹字房|临窗客房",
     "rain|听雨间|楼上客房",
+    "coffer|柜房|存取灵石 · 定期生息 · 金库铁门",
   ]),
   manor: make([
     "hall|正厅|家宴与访客",
@@ -104,8 +135,9 @@ const interiors: Record<string, Door[]> = {
     "bridge|石桥旧屋|窗前有盏小灯",
     "mill|水磨人家|有水声从后院传来",
   ]),
-  bank: make(["counter|存兑柜台|存取灵石", "escrow|保管柜|货单托管"]),
 };
+/** 旧独立「钱庄」画进栖云酒楼一楼柜房；读档时一次性映射，不再有单独建筑。 */
+const LEGACY_BANK = "bank";
 export function doorsFor(venue: string, room = ""): Door[] {
   const shop = SHOPS.find((x) => x.id === room);
   if (shop && venue !== "erotic-shop")
@@ -125,10 +157,16 @@ const lines = (x: unknown, n: number): string[] =>
 import {streetState, streetView, streetAct, streetPrompt, streetAlive} from "./town-residents";
 export function visitState(input: unknown) {
   const o = (input && typeof input === "object" ? input : {}) as Rec;
-  const venue = Object.hasOwn(interiors, str(o.venue))
-    ? str(o.venue)
-    : "market";
-  const room = doorsFor(venue).find((d) => d.id === o.room)?.id || "";
+  // 旧档：独立钱庄（bank/counter 或 bank/escrow）→ 栖云酒楼一楼柜房
+  const legacyBank = str(o.venue) === LEGACY_BANK;
+  const venue = legacyBank
+    ? "inn"
+    : Object.hasOwn(interiors, str(o.venue))
+      ? str(o.venue)
+      : "market";
+  const room = legacyBank
+    ? "coffer"
+    : doorsFor(venue).find((d) => d.id === o.room)?.id || "";
   const zone =
     room && SHOPS.some((s) => s.id === room)
       ? doorsFor(venue, room).find((d) => d.id === o.zone)?.id || ""
@@ -148,6 +186,9 @@ export function visitState(input: unknown) {
     period: num(o.period) % 4,
     trail: lines(o.trail, 24),
     roomTurns: lines(o.roomTurns, 64),
+    neighbors:neighborLedger(o.neighbors),
+    // 只记成功办过的门牌行动，不统计失败、反复领取或动态伤员名单。
+    practiced: [...new Set(lines(o.practiced, 256).filter(id => /^[a-z-]+\/[a-z-]+:local-\d+$/.test(id)))],
     hot: num(o.hot),
     awake: lines(o.awake, 12),
     alarm: lines(o.alarm, 20),
@@ -223,7 +264,6 @@ export function isShut(id: string, p: number) {
       "merchant",
       "cloth",
       "tea",
-      "bank",
       "workshop",
       "arena",
     ].includes(id)
@@ -231,6 +271,9 @@ export function isShut(id: string, p: number) {
 }
 function synced(raw: unknown, clock: WorldClock) {
   const v = visitState(raw);
+  if(v.night.heatDay!==clock.day){
+    v.night.heatDay=clock.day;v.night.attempts=[];v.night.noise=0;v.night.slip="";
+  }
   advanceInn(v.inn, clock.day);
   if (!(raw as Rec)?.inn) v.inn.seed = v.night.skin;
   if (
@@ -347,8 +390,16 @@ const stops = [
   ["erotic-shop", "tailor", "比对针脚", "黑门暗铺", "夹层藏着暗铺的货记"],
   ["blackmarket", "black", "辨认货记", "暗牢卷宗室", "暗铺交出一份寄存凭证"],
   ["dungeon", "records", "查证寄存人", "行商百货", "原单在行商货栈"],
-  ["merchant-street", "merchant", "补齐货单", "钱庄保管柜", "货单已盖印"],
-  ["bank", "escrow", "核销货单", "工坊木工台", "领取一张修补工票"],
+  [
+    "merchant-street", "merchant", "补齐货单", "酒楼柜房", "货单已盖印",
+  ],
+  [
+    "inn",
+    "coffer",
+    "核销货单",
+    "工坊木工台",
+    "领取一张修补工票",
+  ],
   ["workshop", "bench", "修好货箱", "庭院东厢", "修好箱底，发现一封家书"],
   ["courtyard", "east", "交还家书", "周伯茶摊", "家书物归原主，得了一包新茶"],
   ["market", "tea", "沏茶问路", "青砚剑斋", "茶客托你送还剑穗"],
@@ -386,12 +437,56 @@ const details: Record<string, string[]> = {
   blackmarket: ["问路", "访当事人", "辨暗号"],
   courtyard: ["整理寝具", "换客房灯芯", "静坐调息"],
   workshop: ["制榫卯", "盘点木料"],
-  bank: ["查票根", "查保管单"],
+  // 只给柜房（inn 的第 5 道门，index 4）配一条；其余 inn 房间沿用空串不生成动作
+  inn: ["", "", "", "", "查票根"],
 };
+/** 读档时把旧钱庄存款 v.deposit 并进活期（只在还没有 bankVault 时生效），并按当日结算。 */
+function bankVaultOf(ext: Rec, deposit: number, day: number): BankVault {
+  const raw = normalizeBankVault(ext.bankVault, day);
+  // 时钟被调回（回档/重写）时，别让 lastDay 停在未来，否则利息永远不结
+  if (raw.lastDay > day) raw.lastDay = day;
+  const legacy = !ext.bankVault && deposit > 0 ? Math.floor(deposit) : 0;
+  const base = legacy ? { ...raw, demand: raw.demand + legacy } : raw;
+  return settleBank(base, day).vault;
+}
+/** 柜房一屏的数据：存票、定期、今日息、金库现银（给 BankCoffer 面板用）。 */
+function cofferView(vault: BankVault, day: number, closed: boolean) {
+  const mills = demandDailyMills(vault);
+  return {
+    demand: vault.demand,
+    terms: vault.terms.map((t) => ({
+      id: t.id,
+      amount: t.amount,
+      days: t.days,
+      rate: t.rate,
+      dueDay: t.dueDay,
+      daysLeft: Math.max(0, t.dueDay - day),
+      interest: termInterest(t.amount, t.days),
+      matured: day >= t.dueDay,
+      early: Math.floor(t.amount * BANK_DEMAND_PER_DAY * Math.max(0, day - t.openDay)),
+    })),
+    crumbs: vault.crumbs,
+    todayMills: mills,
+    todayWhole: Math.floor(mills / 1000),
+    earned: vault.earned,
+    vaultCash: vaultCash(vault),
+    base: BANK_BASE_VAULT,
+    closed,
+    minTerm: BANK_MIN_TERM,
+    minDemand: BANK_MIN_DEMAND,
+    maxTerms: BANK_MAX_TERMS,
+    dailyRate: BANK_DEMAND_PER_DAY,
+    termRates: BANK_TERM_RATE,
+    lastDay: vault.lastDay,
+  };
+}
 export function visitView(ext: Rec, me: string, sheets: Rec) {
   const clock = normalizeClock(ext.clock),
     v = synced(ext.townVisit, clock),
     { venue, room, zone } = v;
+  const j=ext.justice;
+  const held=!!j?.cases?.some((c:Rec)=>["custody","trial"].includes(c.status));
+
   const home = normalizeCourtyardState(ext.courtyard, sheets);
   const own = home.stage === "settled",
     inHome = venue === "courtyard",
@@ -420,10 +515,14 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const closed =
+  const baseClosed =
     isShut(shop?.id || venue, clock.period) &&
     !(venue === "merchant-street" && !room);
-  const entry = nightView(v, clock, me, sheets, closed);
+  // 柜房（原钱庄）与酒楼同作息：白日营业，入夜落闩
+  const cofferShut = venue === "inn" && room === "coffer" && clock.period === 3;
+  const closed = baseClosed || cofferShut;
+  const entry = nightView(v, clock, me, sheets, baseClosed);
+  const doorReason=!entry.remaining?"今日机会已尽":entry.dc>=18&&entry.skill+(ext.townBag?.["撬锁工具"]>0?2:0)<2?"重锁 · 需身法或撬锁工具":"";
   v.estate = entry.estate;
   const place =
     label + (entry.outside ? " · 门前" : entry.infiltrated ? " · 潜入" : "");
@@ -543,6 +642,25 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
           )),
     ]),
   ).filter(n=>sheets[n]?.origin!=='town-resident'||streetAlive(sheets[n]));
+  if(venue==="brothel"&&ext.brothel?.entered&&!closed&&!entry.outside&&!entry.infiltrated){
+    const {stage,guests,seat}=floorCast(ext,me,sheets);
+    for(const n of [stage,...guests,seat]){
+      if(!n||n===me)continue;
+      const at=people.indexOf(n),hereRoom=n===seat?"chamber":"hall";
+      if(at>=0&&room!==hereRoom)people.splice(at,1);
+      if(at<0&&room===hereRoom&&here(n))people.push(n);
+    }
+  }
+  const guards=patrolFor(j?.career?.seats,sheets,clock).filter(name=>!confined(j,name,clock.day));
+  const streetNight=night && !entry.infiltrated && !["justice","courtyard","dungeon"].includes(venue) && (!room||entry.outside||venue==="market"||venue==="merchant-street");
+  const patrol=streetNight?guards:[];
+  if(v.night.patrol&&!guards.includes(v.night.patrol))v.night.patrol=guards[0]||"";
+  // 游荡者复用真实在场者，不将任意角色从别处移来。
+  const walkers=streetNight?people.filter(name=>!guards.includes(name)&&aliveHere(sheets[name])&&!confined(j,name,clock.day)&&!ext.partyMembers?.includes(name)&&!sheets[name]?.careerPost):[];
+  const wanderer=walkers.length?walkers[(clock.day+room.length)%walkers.length]:"";
+  for(const name of patrol)if(!people.includes(name))people.push(name);
+  for(let i=people.length-1;i>=0;i--)if(confined(j,people[i],clock.day))people.splice(i,1);
+  street.locals=street.locals.filter(x=>!confined(j,x.name,clock.day));
   const sleeping =
     (inHome || entry.privateDoor) && night
       ? people.filter(
@@ -579,7 +697,24 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
   const page=available&&!entry.infiltrated&&!v.night.scene?roomBook[code]:undefined
   const local=page?roomOffers(code,ext.townBag||{},me,ext.partyMembers||[],sheets):[]
   for(const a of local)add(a.id,a.label,a.hint,a.cost,a.target)
+  if(page){
+    for(const name of people){
+      const gift=neighborGifts[name]
+      if(!gift||!sheets[name]?.isTownNpc||sleeping.includes(name)||sheets[name].relationState?.imprisoned)continue
+      const favor=v.neighbors[name]
+      if(favor&&!favor.paid){
+        if(favor.day<clock.day && !(ext.townBag?.[gift.reward]>0) &&
+          !(gift.reward==="守擂帖"&&ext.townBag?.守擂印>0))
+          add("receiveThanks","收下"+name+"的回礼","取得"+gift.reward,1,name)
+      }else if(gift.at===code&&ext.townBag?.[gift.give]>0&&(!favor||favor.day<clock.day)){
+        add("helpNeighbor","把"+gift.give+"送给"+name,gift.line+" · 用掉"+gift.give+" · 明日再来",1,name)
+      }
+    }
+  }
+  const done = page?.deals.filter((_,i)=>v.practiced.includes(code+":local-"+i)).length || 0;
+  const fresh = local.find(a=>a.id.startsWith("local-")&&!v.practiced.includes(code+":"+a.id));
   const site=page?{
+    progress:{done,total:page.deals.length,caption:done===page.deals.length?"此处的差事都办过了":fresh?"可试 · "+fresh.label:"循线找齐所需物件"},
     code,scene:page.scene,ask:page.ask,
     title:inside?.name||door?.name||building.name,
     links:roomLinks(code,ext.townBag||{}).map(link=>{
@@ -589,7 +724,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
       const room=shop?group:id
       const zone=shop?id:""
       const dest=shop?.zones.find(z=>z.id===id)?.name||interiors[venue].find(d=>d.id===room)?.name
-      return {...link,venue,room,zone,place:(shop?.name||listDistrictBuildings().find(b=>b.id===venue)?.name)+" · "+dest,shut:isShut(group,clock.period)}
+      return {...link,venue,room,zone,place:(shop?.name||listDistrictBuildings().find(b=>b.id===venue)?.name)+" · "+dest,shut:isShut(group,clock.period)||(link.code==="inn/coffer"&&clock.period===3)}
     })
   }:null
   const check = venue + "/" + room + "/" + zone;
@@ -690,20 +825,15 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     v.supply
   )
     add("fix", "修补屋顶", "消耗一份木料 · 解锁西厢读书", 3);
-  if (available && venue === "bank" && room === "counter") {
-    add("deposit", "存入 20 灵石", "已有存款 " + v.deposit);
-    if (v.deposit >= 20) add("withdraw", "取回 20 灵石", "可取 " + v.deposit);
-  }
-  if (available && venue === "bank" && room === "escrow") {
-    if (!v.escrow) add("pledge", "托管运费 20", "行商验货后领回运费和工钱");
-    else {
-      add("refund", "取消托管", "原路退回 20");
-      if (v.job === "checked")
-        add("redeem", "凭验货单结款", "取回 20，另得工钱 6");
-    }
+  // 柜房（原钱庄）：存/取/定期/开票由中央一屏面板（BankCoffer）直接办，不占右侧 choices；
+  // 只有旧档里还挂着的「托管运费」就地退掉或结清。
+  if (available && venue === "inn" && room === "coffer" && v.escrow) {
+    add("refund", "退回托管 " + v.escrow, "原路退回押金");
+    if (v.job === "checked")
+      add("redeem", "凭验货单结款", "取回 " + v.escrow + "，另得工钱 6");
   }
   if (!closed && room === "merchant" && v.escrow && v.job !== "checked")
-    add("check", "代钱庄验货", "带验货单回钱庄");
+    add("check", "代柜房验货", "带验货单回栖云酒楼柜房");
   if (
     available &&
     venue === "erotic-shop" &&
@@ -773,11 +903,13 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     )[v.caseId] || "";
   return {
     v,
+    watch:{ages:Object.fromEntries([...new Set([me,...people,...patrol,v.night.patrol,...(entry.type==="manor"?entry.occupants:[])])].filter(Boolean).map(n=>[n,parseAge(sheets[n]?.age)])),doorReason,patrol,wanderer,held,masked:!!j?.masked,hasMask:!!ext.townBag?.["面具"],guard:v.night.patrol,noise:v.night.noise,
+      flower:night&&entry.infiltrated&&entry.skill>=5&&!v.night.slip?people.filter(name=>aliveHere(sheets[name])&&Number(sheets[name]?.age)>=18&&Number(sheets[me]?.age)>=18):[]},
     clock,
     place,
     doors:
       entry.outside &&
-      ["manor", "bank", "workshop", "arena", "brothel", "erotic-shop"].includes(
+      ["manor", "workshop", "arena", "brothel", "erotic-shop"].includes(
         venue,
       )
         ? []
@@ -797,6 +929,10 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
       roster,
     ),
     closed,
+    vault:
+      venue === "inn" && room === "coffer"
+        ? cofferView(bankVaultOf(ext, v.deposit, clock.day), clock.day, closed)
+        : null,
     street,
     people,
     sleeping,
@@ -860,9 +996,12 @@ export function visitAction(
     { v, clock } = view;
   const op = str(body.op),
     target = str(body.target);
+  if(view.watch.held&&!(op==="enter"&&body.venue==="justice"))throw Error("收押期间请先在巡守卫所办理提审、赎刑或脱身。");
+  if(v.night.patrol&&!["giveUp","showPapers","runWatch"].includes(op))throw Error("巡夜人拦住去路，请先回应盘问。");
+  if(target&&confined(ext.justice,target,clock.day))throw Error("此人已在监中，请到卫所探望。");
   const econ = normalizeEconomy(ext.economy, "");
   const patch: Rec = {};
-  const party:string[]=(ext.partyMembers||[]).filter((n:string)=>sheets[n]?.origin!=="town-resident"||streetAlive(sheets[n]))
+  const party:string[]=(ext.partyMembers||[]).filter((n:string)=>!confined(ext.justice,n,clock.day)&&(sheets[n]?.origin!=="town-resident"||streetAlive(sheets[n])))
   if(party.length!==(ext.partyMembers||[]).length)patch.partyMembers=party
   const bag: Record<string, number> = { ...ext.townBag };
   let msg = "",
@@ -883,7 +1022,89 @@ export function visitAction(
     else delete bag[name];
     patch.townBag = bag;
   }
-  if(["recruit","settle","depart","moveOut"].includes(op)){
+  // 柜房账本：先补结算到今日（子时结息、到期定期本息入活期），旧档 v.deposit 并入活期一次。
+  let vault = normalizeBankVault(ext.bankVault, clock.day);
+  if (vault.lastDay > clock.day) vault = { ...vault, lastDay: clock.day };
+  let vaultDirty = false;
+  if (!ext.bankVault && v.deposit > 0) {
+    vault = { ...vault, demand: vault.demand + Math.floor(v.deposit) };
+    v.deposit = 0;
+    vaultDirty = true;
+  }
+  const settledVault = settleBank(vault, clock.day);
+  let settleNote = "";
+  if (
+    settledVault.vault.demand !== vault.demand ||
+    settledVault.vault.crumbs !== vault.crumbs ||
+    settledVault.vault.earned !== vault.earned ||
+    settledVault.vault.lastDay !== vault.lastDay ||
+    settledVault.vault.terms.length !== vault.terms.length
+  ) {
+    vault = settledVault.vault;
+    vaultDirty = true;
+    if (settledVault.interest > 0)
+      settleNote =
+        "柜房结息 +" +
+        settledVault.interest +
+        " 灵石" +
+        (settledVault.matured.length ? "（含到期定期 " + settledVault.matured.length + " 笔）" : "");
+  }
+  const die=1+Math.floor(Math.max(0,Math.min(.9999,roll))*20);
+  const law=normalizeJustice(ext.justice);
+  const guards=patrolFor(law.career?.seats,sheets,clock).filter(name=>!confined(law,name,clock.day));
+  const criminal=(crime:"theft"|"burglary",watcher:string,detail:string,caught=false)=>{
+    const masked=law.masked&&!!bag["面具"]&&!caught;
+    const opened=openCase(law,{crime,round,masked,location:view.place.replace(/ · 门前$/,""),evidence:[{kind:"witness",weight:masked?1:3,witnessName:watcher,text:watcher+"目睹"+(masked?"蒙面人":me)+detail}],note:view.place});
+    const state=caught?setCaseStatus(opened.state,opened.case.id,"custody",round):opened.state;
+    patch.justice=state;
+    patch.worldMarks=buildWantedMarks(ext.worldMarks,state,me,round,econ.wallet.currency);
+    if(caught){v.venue="justice";v.room="cell";v.zone="";v.night.access="";v.night.scene=null}
+  };
+  const risk=(key:string,bad:boolean,crime:"theft"|"burglary")=>{
+    const n=v.night;
+    if(n.attempts.length>=4)throw Error("今夜出手太多，沿街已有防备。");
+    n.attempts.push(key);
+    n.noise=Math.min(12,n.noise+(bad?die<=4?4:2:die>=17?0:1));
+    if(!guards.length||clock.period!==3||!bad&&n.noise<4)return;
+    const patrol=guards[(clock.day+key.length)%guards.length];
+    if(n.noise>=3||law.bounty>0||die<=6){
+      n.patrol=patrol;n.suspected=crime;
+      msg+=" · "+patrol+"循声赶来，横刀拦住去路。";
+    }else msg+=" · 巷口传来梆子声，再响一次就会招来巡夜人。";
+  };
+  if(op==="wearMask"){
+    if(!view.watch.hasMask||!view.entry.outside&&clock.period!==3)throw Error("身上没有面具或不在夜路上。");
+    law.masked=!law.masked;patch.justice=law;msg=law.masked?"戴上面具，旧案目击记录不变。":"收起面具。";
+  }else if(["giveUp","showPapers","runWatch"].includes(op)){
+    const n=v.night,guard=n.patrol;
+    if(!guard)throw Error("此刻无人盘问。");
+    const crime=n.suspected==="theft"?"theft":"burglary";
+    n.patrol="";n.suspected="";cost=1;
+    if(op==="showPapers"&&n.noise<5&&!v.stolen.length&&!law.bounty){
+      n.access="outside";msg=guard+"核过身份，记下衣着，责令离开。";
+    }else if(op==="runWatch"&&die+view.entry.skill+view.entry.luck>=15+guards.length){
+      criminal(crime,guard,"趁盘查脱逃");n.access="outside";msg=guard+"记下口供，卫所已贴出悬赏。";
+    }else{
+      criminal(crime,guard,"在"+view.place+"附近被查获",true);msg=guard+"将你押往巡守卫所候审。";
+    }
+    if(op==="runWatch"){n.lastRoll="骰点 "+die+" ＋ 身法与气运 "+(view.entry.skill+view.entry.luck)+" / 难度 "+(15+guards.length)+" · "+msg;msg=n.lastRoll}
+  }else if(op==="leaveBloom"){
+    if(!view.watch.flower.includes(target))throw Error("今夜不能留笺。");
+    const text=str(body.text);
+    if(!text)throw Error("花笺尚空。");
+    v.night.slip=target;cost=1;
+    const accepts=["spouse","lover"].includes(relation(me,target,ext))&&!view.sleeping.includes(target);
+    msg=target+"窗前留花笺「"+text.slice(0,60)+"」。"+(accepts?"对方点头相邀，可以叙谈。":"未得应允，已退到门外。");
+    v.night.access=accepts?"invited":"outside";personNote(v.city,target,clock.day,msg);
+  }else if(op==="watchAsk"){
+    if(!view.watch.patrol.includes(target)&&(!target||target!==view.watch.wanderer))throw Error("人已经走远。");
+    if(v.night.seen.includes("问路/"+clock.day+"/"+target))throw Error("这人已经说过了。");
+    v.night.seen.push("问路/"+clock.day+"/"+target);
+    msg=target+(view.watch.patrol.includes(target)?
+      (v.hot?"握紧刀鞘。「听到响动就要盘问。近来留心些。」":"挑起灯。「出入带好路引，别在关门的铺子外逗留。」"):
+      "指了指巷口。「"+(guards[0]||"值夜的")+"刚从那头过来，今晚"+(v.night.noise?"有人惊动了巡捕。":"街上还算清静。")+"」");
+    v.night.clues.push(msg);cost=1;
+  }else if(["recruit","settle","depart","moveOut"].includes(op)){
     if(!isCitizen(sheets[target])||v.night.scene||view.entry.outside)throw Error("先在现场见到对方")
     const draft:Rec={...ext,partyMembers:party}
     msg=companionAct(draft,me,sheets,{...view,round},op,target,str(body.room))
@@ -904,7 +1125,10 @@ export function visitAction(
     cost=1
     // 复用夜访失物账、城镇背包和巡街处归还流程，同一钱袋只能在一处。
     const owner="客房/"+target
-    if(roll<Math.min(0.92,0.28+v.hot*0.14)){
+    const snatchKey="snatch/"+target;
+    if(v.night.attempts.includes(snatchKey))throw Error("此人已起了戒心。");
+    const success=checkDoor(view.entry.skill,0,15+Math.min(6,v.hot),die,view.entry.luck);
+    if(!success){
       v.hot+=2
       msg=target+"呼救，抢夺失败。警觉 +2"
     }else{
@@ -921,6 +1145,7 @@ export function visitAction(
       victim.needs.risk=85
       if(v.inn.people[target])remember(v.inn,target,clock.day,msg,-3)
     }
+    msg="骰点 "+die+" · "+msg;v.night.lastRoll=msg;risk(snatchKey,!success,"theft");
   } else if (op.startsWith("street")) {
     const out=streetAct(view.street,op,target,me,party,sheets,"","",roll)
     if(out.reward)pay(out.reward,out.msg)
@@ -931,6 +1156,81 @@ export function visitAction(
     cost=1
   } else if (innOps.has(op)) {
     ({ msg, cost } = innAct(view, op, target, pay, roll));
+  } else if (op === "bankPut" || op === "bankTake") {
+    // 柜房一屏面板直办：存/取/开定期；服务端重新验金额与现存银
+    if (v.venue !== "inn" || v.room !== "coffer")
+      throw Error("请到栖云酒楼一楼柜房办理");
+    if (view.closed) throw Error("柜房已落闩，白日再来");
+    if (view.entry.outside || view.entry.infiltrated)
+      throw Error("要进到柜房里才办得成");
+    // 柜房连着办几笔不算行动：存取是同一桩事，不占 3 次行动里的次数
+    cost = 0;
+    if (op === "bankPut") {
+      const termRaw = Number(body.term);
+      const term = termRaw === 3 || termRaw === 7 ? (termRaw as BankTermDays) : 0;
+      const want = Number(body.amount);
+      if (!Number.isFinite(want) || Math.floor(want) < 1)
+        throw Error("先填要存的数目");
+      if (Math.floor(want) > econ.wallet.amount)
+        throw Error("钱袋不足，只有 " + econ.wallet.amount + " " + econ.wallet.currency);
+      const amount = clampAmount(want, econ.wallet.amount);
+      if (term) {
+        const opened = openTerm(vault, amount, term, clock.day);
+        pay(-amount, "存入定期 " + term + " 日");
+        vault = opened.vault;
+        msg =
+          "存入定期 " +
+          amount +
+          " 灵石，锁 " +
+          term +
+          " 日；到期息 " +
+          termInterest(amount, term) +
+          " 灵石，第 " +
+          opened.term.dueDay +
+          " 日转入活期。";
+      } else {
+        if (amount < BANK_MIN_DEMAND)
+          throw Error("活期最少存 " + BANK_MIN_DEMAND + " 灵石");
+        pay(-amount, "存入活期");
+        vault = depositDemand(vault, amount);
+        msg = "存入活期 " + amount + " 灵石，随时可取；每日子时结息。";
+      }
+      vaultDirty = true;
+    } else {
+      const id = str(body.id || body.target);
+      if (id) {
+        const closedTerm = closeTerm(vault, id, clock.day);
+        pay(closedTerm.payout, "定期支取");
+        vault = closedTerm.vault;
+        msg = closedTerm.matured
+          ? "定期 " +
+            closedTerm.term.amount +
+            " 灵石到期支取，本息 " +
+            closedTerm.payout +
+            "（息 " +
+            closedTerm.interest +
+            "）。"
+          : "定期未到期支取，本金 " +
+            closedTerm.term.amount +
+            " + 活期息 " +
+            closedTerm.interest +
+            " = " +
+            closedTerm.payout +
+            " 灵石。";
+      } else {
+        if (vault.demand < 1) throw Error("活期账上没有可取的灵石");
+        const want = Number(body.amount);
+        if (!Number.isFinite(want) || Math.floor(want) < 1)
+          throw Error("先填要取的数目");
+        if (Math.floor(want) > vault.demand)
+          throw Error("活期只有 " + vault.demand + " 灵石");
+        const amount = clampAmount(want, vault.demand);
+        pay(amount, "活期取款");
+        vault = withdrawDemand(vault, amount);
+        msg = "从活期取出 " + amount + " 灵石。";
+      }
+      vaultDirty = true;
+    }
   } else if (op === "enter") {
     const next = visitState({
       venue: body.venue,
@@ -961,7 +1261,6 @@ export function visitAction(
       sheets,
     );
     const singleBuilding = [
-      "bank",
       "workshop",
       "arena",
       "brothel",
@@ -1000,7 +1299,7 @@ export function visitAction(
       v.night.skin = roll < 0.5 ? 0 : 1;
       v.night.seen.push("初访民居");
     }
-    Object.assign(v, { venue: next.venue, room: next.room, zone: next.zone });
+    Object.assign(v, { venue: next.venue, room: next.room || (next.venue==="justice"?"duty":""), zone: next.zone });
   } else if (op === "endScene") {
     msg = v.night.scene?.seed==="cityTalk"?"暂别对方，交谈已记入人物生涯。":"你收回目光，仍在原处。已得到的线索留在见闻中。";
     v.night.scene = null;
@@ -1011,9 +1310,7 @@ export function visitAction(
     v.night.scene = null;
     v.zone = "";
     if (
-      ["bank", "workshop", "arena", "brothel", "erotic-shop", "manor"].includes(
-        v.venue,
-      )
+      ["workshop", "arena", "brothel", "erotic-shop", "manor"].includes(v.venue)
     )
       v.room = "";
     msg = "已退到门外";
@@ -1024,10 +1321,10 @@ export function visitAction(
     v.night.scene = null;
     msg = "已跨过门槛";
   } else if (op === "sneak" || op === "sneakKit") {
-    const test = nightRoll(view.entry, op === "sneakKit", roll);
+    const test = nightRoll(view.entry, op === "sneakKit", roll, bag);
     if (op === "sneakKit") v.night.kit--;
     cost = 1;
-    v.night.practice = Math.min(6, v.night.practice + 1);
+    if(test.ok)v.night.practice = Math.min(6, v.night.practice + 1);
     v.night.lastRoll = test.line;
     msg = test.line;
     if (test.ok) {
@@ -1040,6 +1337,7 @@ export function visitAction(
       v.alarm.push(view.place);
       msg += " · 警觉 +2，仍在门外";
     }
+    risk(view.entry.doorKey,!test.ok,"burglary");
   } else if (op === "buyKit") {
     if (
       v.venue !== "inn" ||
@@ -1113,6 +1411,21 @@ export function visitAction(
     cost = action.cost;
     msg = action.label;
     switch (op) {
+      case "helpNeighbor":
+      case "receiveThanks": {
+        const gift=neighborGifts[target]
+        if(op==="helpNeighbor"){
+          item(gift.give,-1)
+          v.neighbors[target]={day:clock.day,paid:false}
+          msg=target+"收下"+gift.give+"，说要"+gift.line+"。明日再来，有份回礼。"
+        }else{
+          item(gift.reward,1)
+          v.neighbors[target]={day:clock.day,paid:true}
+          msg=target+"还记得那份"+gift.give+"，把"+gift.reward+"交到你手里。"
+        }
+        personNote(v.city,target,clock.day,msg,op==="helpNeighbor"?1:0,true)
+        break
+      }
       case "delegate": {
         v.side = v.hot ? 2 : (v.serial + clock.day) % 2 ? 1 : 3;
         v.serial++;
@@ -1260,7 +1573,7 @@ export function visitAction(
         break;
       case "check":
         v.job = "checked";
-        msg = "取得验货单，回钱庄结款。";
+        msg = "取得验货单，回栖云酒楼柜房结款。";
         break;
       case "offer":
         v.quote = 24;
@@ -1287,13 +1600,12 @@ export function visitAction(
       case "steal": {
         const guest = v.venue === "courtyard" || view.entry.privateDoor;
         const owner = (guest ? "客房/" : "店/") + target;
-        if (
-          roll <
-          Math.min(
-            0.92,
-            0.28 + v.hot * 0.14 + (v.alarm.includes(owner) ? 0.22 : 0),
-          )
-        ) {
+        const key="theft/"+owner;
+        const dc=Math.min(23,(guest?14:16)+v.hot+(v.alarm.includes(owner)?3:0));
+        if(v.night.attempts.includes(key))throw Error("同一处今日只能下手一次。");
+        const bonus=view.entry.luck+(bag["撬锁工具"]>0&&!guest?2:0);
+        const ok=checkDoor(view.entry.skill,0,dc,die,bonus);
+        if (!ok) {
           if (guest) v.awake.push(target);
           v.hot += 2;
           v.alarm.push(owner);
@@ -1306,6 +1618,9 @@ export function visitAction(
           item(lootName(owner), 1);
           msg = "取得" + lootName(owner) + "，失主会查找。警觉 +1";
         }
+        v.night.lastRoll="骰点 "+die+" ＋ 技巧与行装 "+(view.entry.skill+bonus)+" / 难度 "+dc+" · "+msg;
+        msg=v.night.lastRoll;
+        risk(key,!ok,"theft");
         break;
       }
       case "return":
@@ -1323,6 +1638,8 @@ export function visitAction(
         const offer=roomOffers(roomCode(v),bag,me,party,sheets).find(a=>a.id===op&&a.target===target)
         if(!offer||!view.site)throw Error("未知行动")
         msg=settleRoom(offer,roll,v,pay,item)
+        const stamp=view.site.code+":"+offer.id
+        if(roll>=offer.risk&&!v.practiced.includes(stamp))v.practiced.push(stamp)
         break
       }
     }
@@ -1373,6 +1690,13 @@ export function visitAction(
         msg,
     ].slice(-24);
   }
+  if(ext.justice && next.clock.day!==clock.day){
+    const update=patch.justice||law;
+    tickPrison(update,next.clock.day);
+    patch.justice=update;
+  }
+  if (vaultDirty) patch.bankVault = vault;
+  if (settleNote) msg = msg ? msg + " · " + settleNote : settleNote;
   next.townVisit.last = msg;
   cityHere(next.townVisit,next.clock,sheets,me,[...normalizeCourtyardState(patch.courtyard||ext.courtyard,sheets).rooms.flatMap(r=>r.residents),...(patch.partyMembers||party)],true);
   return { patch: { ...patch, ...next }, msg };
@@ -1388,6 +1712,7 @@ export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
     "城镇当前事实优先于旧场景。地点：" + x.place,
     x.time,
     ...(x.site?[x.site.scene]:[]),
+    ...x.people.filter(n=>x.v.neighbors[n]&&!x.v.neighbors[n].paid).map(n=>n+"欠一份回礼，须见面后领取。"),
     x.entry.infiltrated
       ? "已经潜入室内，避免惊动住户，不可正常交易"
       : x.entry.outside
@@ -1395,6 +1720,21 @@ export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
         : x.closed
           ? "已打烊，不能正常交易"
           : "可活动",
+    ...(x.vault
+      ? [
+          x.vault.closed
+            ? "柜房已落闩，存取要等白日。"
+            : "柜房账目：活期 " +
+              x.vault.demand +
+              " 灵石；定期 " +
+              x.vault.terms.length +
+              " 张；今日可结息 +" +
+              (x.vault.todayMills / 1000).toFixed(2) +
+              "；金库现银约 " +
+              x.vault.vaultCash +
+              " 灵石（存取以服务端结算为准，不凭空增减）。",
+        ]
+      : []),
     innPrompt(x),
     cityPrompt(x),
     streetPrompt(x.street,target),
@@ -1426,9 +1766,11 @@ export function townDestination(input: string, raw: unknown) {
     .trim();
   const verbs =
     /(?:我(?:们)?|^|[，。；、]\s*)(?:(?:悄悄|偷偷|沿街|径直|转身|慢慢|随即|再|先|决定|想要|要|便|直接|一路|向前|试着|继续|往前|小心地|向前走了几步|从[^，。]{1,12}?出来)[，、 ]*)*(?:走到|来到了?|走近|走向|前往|赶到|到达|去|回到|到了?|进入|走进|推门进|进了|走了几步到|移步到|潜入|停在|来到|站在|沿着?[^。；，]{1,12}?走到)(?:了)?\s*([^。！？?；，、]{1,28})/g;
-  const aliases: [string, string, string][] = [
+  const aliases: [string, string, string, string?][] = [
     ["栖云酒楼", "inn", ""],
     ["酒楼", "inn", ""],
+    ["钱庄", "inn", "coffer"],
+    ["柜房", "inn", "coffer"],
     ["栖云酒馆", "inn", ""],
     ["裴宅", "manor", ""],
     ["客栈", "inn", ""],
@@ -1450,18 +1792,34 @@ export function townDestination(input: string, raw: unknown) {
     ["布庄", "merchant-street", "cloth"],
     ["行商铺", "merchant-street", "merchant"],
   ];
+  // 与点击共用门牌。先认完整路径，避免“巡守卫所公堂”只走到值房。
   for (const b of listDistrictBuildings()) {
     aliases.push([b.name, b.id, ""]);
-    for (const d of doorsFor(b.id))
-      if (
-        d.name.length >= 2 &&
-        (v.venue === b.id ||
-          ["merchant-street", "market", "inn", "homes"].includes(b.id))
-      )
-        aliases.push([d.name, b.id, d.id]);
+    if (b.id==="manor") continue;
+    for (const d of doorsFor(b.id)) {
+      const short=d.name.split("·")[0].trim();
+      const doorNames=new Set([d.name,short]);
+      for(const door of doorNames){
+        const full=b.name+door;
+        aliases.push([full,b.id,d.id]);
+        if(door.length>=2 && (v.venue===b.id || ["merchant-street","market","inn","homes"].includes(b.id)))
+          aliases.push([door,b.id,d.id]);
+      }
+      if (!SHOPS.some(s=>s.id===d.id)) continue;
+      for (const z of doorsFor(b.id,d.id)) {
+        const parts=z.name.split("·").map(s=>s.trim());
+        const shortZone=parts[0]===d.name ? parts[1] : parts[0];
+        for(const title of new Set([z.name,shortZone].filter(Boolean))){
+          aliases.push([b.name+d.name+title,b.id,d.id,z.id],[d.name+title,b.id,d.id,z.id]);
+          if(v.venue===b.id&&v.room===d.id)aliases.push([title,b.id,d.id,z.id]);
+        }
+      }
+    }
   }
-  aliases.sort((a, b) => b[0].length - a[0].length);
-  let result: { venue: string; room: string; outside: boolean } | undefined;
+  const compact=(s:string)=>s.replace(/[\s·的]/g,"");
+  const routes=aliases.map(([k,venue,room,zone])=>({key:compact(k),venue,room,zone}))
+    .filter(r=>r.key).sort((a,b)=>b.key.length-a.key.length);
+  let result: {venue:string;room:string;zone?:string;outside:boolean}|undefined;
   for (const match of text.matchAll(verbs)) {
     const part = match[1];
     if (/怎么|附近吗|吗$|在哪|打听怎么去/.test(part)) continue;
@@ -1469,19 +1827,17 @@ export function townDestination(input: string, raw: unknown) {
       /^(?:那家|一家|那座|坊市的|商业街的?|大街上的?|街角的?|街边的?|一间|一家名叫)+(?=.{2})/,
       "",
     );
-    const hit =
-      aliases.find(([s]) => local.startsWith(s)) ||
-      aliases.find(([s]) => part.startsWith(s));
+    const full=compact(part), short=compact(local);
+    const hit=routes.find(r=>full.startsWith(r.key)) || routes.find(r=>short.startsWith(r.key));
     if (!hit) continue;
-    const [, venue, room] = hit;
-    if (venue === "manor" && room) continue;
+    const {venue,room,zone}=hit;
     const outside =
       (!!room ||
-        ["inn", "bank", "workshop", "arena", "brothel", "erotic-shop"].includes(
+        ["inn", "workshop", "arena", "brothel", "erotic-shop"].includes(
           venue,
         )) &&
       /门口|门前|店前|门外|铺前|店外/.test(part);
-    result = { venue, room, outside };
+    result = { venue, room, outside, ...(!outside && zone ? {zone}:{}) };
   }
   // 明确要求随机挑店时，先定门牌再开写，避免模型临时虚构一间无法互动的店。
   if (
@@ -1500,7 +1856,7 @@ export function townDestination(input: string, raw: unknown) {
   }
   if (
     !result ||
-    (v.venue === result.venue && v.room === result.room && !result.outside)
+    (v.venue === result.venue && v.room === result.room && v.zone === (result.zone||"") && !result.outside)
   )
     return;
   return result;
@@ -1509,15 +1865,17 @@ export function townDestination(input: string, raw: unknown) {
 export function walkTo(ext: Rec, dest: ReturnType<typeof townDestination>) {
   if (!dest) return ext;
   const v = visitState(ext.townVisit);
+  if (v.night.patrol || (dest.venue!=="justice" && ext.justice?.cases?.some((c:Rec)=>["custody","trial"].includes(c.status)))) return ext;
   v.night.scene = null;
   v.night.access = dest.outside ? "outside" : "";
   v.night.lastRoll = "";
   v.last = "";
   v.venue = dest.venue;
-  v.room = dest.room;
-  v.zone = "";
+  v.room = dest.room || (dest.venue==="justice"?"duty":"");
+  const shut = isShut(v.room,normalizeClock(ext.clock).period);
+  v.zone = dest.outside || shut ? "" : dest.zone || "";
   if (
-    ["bank", "workshop", "arena", "brothel", "erotic-shop"].includes(v.venue) &&
+    ["workshop", "arena", "brothel", "erotic-shop"].includes(v.venue) &&
     isShut(v.venue, normalizeClock(ext.clock).period)
   )
     v.room = "";

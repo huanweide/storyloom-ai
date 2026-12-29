@@ -177,6 +177,45 @@ class GameAudio {
   private master: GainNode | null = null;
   private sfxBus: GainNode | null = null;
   private mode: BgmMode | null = null;
+  // 临时场景只借用播放通道，不改写玩家选曲与循环偏好。
+  private rain: { owner:symbol; song:MusicSong; saved?:string; position:number; paused:boolean } | null=null;
+  private resumeSong?: {file:string;position:number};
+  enterRain() {
+    const owner=Symbol();
+    const old=this.rain;
+    const bg=this.bgmEl;
+    this.rain={owner,song:old?.song??MUSIC_SONGS.find(x=>x.id==="wuxia-rain")!,saved:old?.saved??bg?.getAttribute("src")??undefined,position:old?.position??bg?.currentTime??0,paused:old?.paused??false};
+    if(this.mode==="game")this.startBgmFile(true);
+    this.emit();
+    return ()=>{
+      if(this.rain?.owner!==owner)return;
+      const {saved,position}=this.rain;
+      this.rain=null;
+      this.stopNoise();
+      if(saved&&position>0)this.resumeSong={file:saved,position};
+      if(this.mode==="game")this.startBgmFile(true);
+      this.emit();
+    };
+  }
+  getRainPaused(){return !!this.rain?.paused;}
+  playRain(id:"hall"|"window"|"curtain"|"pause"){
+    if(!this.rain)return;
+    this.rain.paused=id==="pause";
+    if(id==="pause"){
+      if(this.mode==="game"){this.clearFade();this.stopNoise();this.bgmEl?.pause();}
+    }else{
+      this.rain.song=id==="hall"?MUSIC_SONGS.find(x=>x.id==="wuxia-rain")!:{
+        id:"rain-"+id,title:id==="window"?"雨过西窗":"隔帘听雨",
+        category:"wuxia",categoryLabel:"听雨楼",desc:"席间琴曲",
+        file:id==="window"?"/rain-west-window.mp3":"/rain-behind-curtain.mp3"
+      };
+      if(this.mode==="game"){
+        if(this.bgmEl&&this.bgmEl.getAttribute("src")===this.rain.song.file)this.bgmEl.currentTime=0;
+        this.startBgmFile(true);
+      }
+    }
+    this.emit();
+  }
 
   private bgmMuted = false;
   private sfxMuted = false;
@@ -365,13 +404,14 @@ class GameAudio {
       /* ignore */
     }
     if (this.bgmEl) {
-      this.bgmEl.loop = this.loopMode === "single" || this.mode === "battle";
+      this.bgmEl.loop = !!this.rain || this.loopMode === "single" || this.mode === "battle";
     }
     this.emit();
   }
 
   setTrackChoice(id: string) {
     this.trackChoice = resolveTrackId(id);
+    if(this.rain){this.rain.song=MUSIC_SONGS.find(x=>x.id===this.trackChoice)!;this.rain.paused=false;this.rain.saved=undefined;}
     try {
       localStorage.setItem(TRACK_KEY, this.trackChoice);
     } catch {
@@ -474,7 +514,7 @@ class GameAudio {
     if (this.mode === "battle") {
       return MUSIC_SONGS.find((s) => s.category === "battle") || MUSIC_SONGS[0];
     }
-    return MUSIC_SONGS.find((s) => s.id === this.trackChoice) || MUSIC_SONGS[0];
+    return this.rain?.song ?? MUSIC_SONGS.find((s) => s.id === this.trackChoice) ?? MUSIC_SONGS[0];
   }
 
   private advanceTrackInCategory() {
@@ -519,6 +559,7 @@ class GameAudio {
   }
 
   private startBgmFile(withFade: boolean) {
+    if(this.mode==="game"&&this.rain?.paused)return;
     if (typeof window === "undefined" || this.bgmMuted) return;
     try {
       /**
@@ -540,7 +581,7 @@ class GameAudio {
         this.bgmEl.preload = "auto";
         this.bgmEl.addEventListener("ended", () => {
           if (this.bgmMuted || !this.mode) return;
-          if (this.mode === "game" && this.loopMode === "category") {
+          if (!this.rain && this.mode === "game" && this.loopMode === "category") {
             this.advanceTrackInCategory();
           }
           this.startBgmFile(false);
@@ -552,7 +593,11 @@ class GameAudio {
       if (file && !current.endsWith(file)) {
         this.bgmEl.src = file;
       }
-      this.bgmEl.loop = this.loopMode === "single" || this.mode === "battle";
+      this.bgmEl.loop = !!this.rain || this.loopMode === "single" || this.mode === "battle";
+      if(!this.rain&&this.mode==="game"&&this.resumeSong){
+        const resume=this.resumeSong;this.resumeSong=undefined;
+        if(file===resume.file)this.bgmEl.currentTime=resume.position;
+      }
       const targetVol = this.fileVolume();
       if (withFade) this.fadeInBgm(targetVol);
       else this.bgmEl.volume = targetVol;

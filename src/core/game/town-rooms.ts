@@ -84,12 +84,15 @@ export const roomBook: Record<string, Room> = {
     sell("递上伪契，请巡捕查案", "重押的契纸", 21, -2),
     sell("报出走私暗号", "接头暗号", 6, -1),
     { label: "跟巡捕走一趟街巷", cash: 3, heat: -1 },
+    sell("报上茶客口信，请巡捕核查", "茶客口信", 12, -1),
+    turn("比对巡更簿上的时辰", "供状抄件", "巡更校记"),
   ),
   "tea/stall": room(
     "沿街茶棚支着长凳，粗瓷茶碗旁放着一只提梁壶。",
     "我替隔桌续茶，听听他们为何绕开黑市。",
     sell("卖一壶给过路的商队", "新茶", 8),
     make("灌一筒凉茶", "新茶", -3),
+    turn("拿告示向茶客打听去向", "缉拿告示", "茶客口信"),
   ),
   "tea/stove": room(
     "泥炉上水汽正旺，半开的竹篓里盛着新焙的茶叶。",
@@ -204,6 +207,9 @@ export const roomBook: Record<string, Room> = {
     "我照门上的划痕敲门，听里面回几声。",
     make("藏在货垛后偷听", "接头暗号"),
     sell("把巡夜消息卖给掮客", "夜路图", 14, 1),
+    make("买一套撬锁工具", "撬锁工具", -10),
+    make("买一张覆面面具", "面具", -16),
+    make("讨一份巡夜夜路图", "夜路图", -8),
   ),
   "black/counter": room(
     "罩子灯把暗柜照出一圈金光，柜面露出半枚残印。",
@@ -255,18 +261,35 @@ export const roomBook: Record<string, Room> = {
     turn("凿榫拼一只货匣", "榫木短料", "榫木匣"),
     { label: "磨利一排刨刀", cash: 4 },
   ),
-  "bank/counter": room(
-    "钱庄高柜嵌着铜钱槽，整叠票根摊在小秤旁。",
-    "我请柜上比对两张兑票的骑缝印。",
+  "justice/duty": room(
+    "巡守卫所值房：北墙悬赏墙贴着缉拿告示，案头摊着报案簿与罚金册，周捕头按着刀坐在条凳上。",
+    "我凑近悬赏墙，看清告示上写的是谁、赏格多少。",
+    make("揭一张通缉告示细看", "缉拿告示"),
+    sell("交回拾获的赃物", "未开密匣", 12, -1),
+    sell("交回校记，领勘误钱", "巡更校记", 14, -1),
+    sell("悄悄递给书吏，请他留意", "茶客口信", 6, -2),
+  ),
+  "justice/cell": room(
+    "监牢甬道阴冷，铁栅后点点灯火；看守拎着钥匙串来回巡视，牢门上钉着刑期木牌。",
+    "我隔着铁栅看清刑期木牌，问看守能不能交罚金赎人。",
+    make("抄一份刑期木牌", "刑期抄件"),
+    sell("给监牢送换洗净布，领跑腿钱", "净布", 6, -1),
+  ),
+  "justice/court": room(
+    "公堂上悬着明镜高悬匾，案桌、惊堂木与签筒齐备，两侧站班肃立；堂下留着被告站位。",
+    "我立在堂下，把带来自证清白的物件呈上案桌。",
+    sell("替书吏核对刑期，领抄录钱", "刑期抄件", 10, -2),
+    make("领一份堂审供状", "供状抄件"),
+  ),
+  // 原钱庄两间并进栖云酒楼一楼柜房：一屏内办存取，旧「柜台/保管柜」的杂活留作顺带小事
+  "inn/coffer": room(
+    "栖云酒楼一楼东角隔出柜房：高柜嵌着铜钱槽，整叠票根摊在小秤旁，墙边黄铜锁柜排到齐肩，柜台后一扇铁门关着金库。",
+    "我请柜上把存票和票根对一遍，看两张纸的骑缝印能否合上。",
     sell("凭短货单追款", "短货凭据", 17),
     make("领一摞待复核的票根", "散票根"),
-  ),
-  "bank/escrow": room(
-    "铁门后排满黄铜锁柜，一口小箱正等着加封。",
-    "我请保管人当面查验箱子的两重锁。",
     sell("核销散票根", "散票根", 9),
     sell("交出密匣，领失物赏", "未开密匣", 16, -2),
-    sell("替钱庄配押运匣", "榫木匣", 12, -1),
+    sell("替柜房配押运匣", "榫木匣", 12, -1),
     { label: "替掌柜逐柜查封", cash: 4 },
   ),
 };
@@ -298,13 +321,16 @@ export function bindWound(sheet: any, round: number) {
 }
 
 type ItemBag = Record<string, number>;
+function blockedBySeal(item: string | undefined, bag: ItemBag) {
+  return item === "守擂帖" && bag["守擂印"] > 0;
+}
 export function roomOffers(code: string, bag: ItemBag, me: string, party: string[], sheets: Sheets) {
   const page = roomBook[code];
   if (!page) return [];
   const has = (name: string) => bag[name] > 0;
   const deals = page.deals.flatMap((deal, i) => {
     if ((deal.take && !has(deal.take)) || (deal.give && has(deal.give))) return [];
-    if (deal.give === "守擂帖" && has("守擂印")) return [];
+    if (blockedBySeal(deal.give, bag)) return [];
     const boost = deal.give === "守擂印" ? ["护腕", "步法笔记"].filter(has) : [];
     const risk = deal.risk ? Math.max(0, deal.risk - boost.length * 0.25) : 0;
     const hint = [
@@ -356,7 +382,7 @@ export function roomLinks(code: string, bag: ItemBag) {
   const links: { code: string; item: string; held: boolean; label: string; need?: string }[] = [];
   for (const held of [true, false]) {
     for (const item of related) {
-      if (!item || bag[item] > 0 !== held) continue;
+      if (!item || bag[item] > 0 !== held || (!held && blockedBySeal(item, bag))) continue;
       if (
         !held &&
         !page.deals.some((d) => d.take === item) &&
@@ -369,7 +395,7 @@ export function roomLinks(code: string, bag: ItemBag) {
           held ? d.take === item && !(d.give && bag[d.give] > 0) : d.give === item,
         );
         const deal = options.find((d) => !d.take || bag[d.take] > 0) || options[0];
-        const use = held && other === "arena/ring" && ["步法笔记", "护腕"].includes(item);
+        const use = held && !(bag["守擂印"] > 0) && other === "arena/ring" && ["步法笔记", "护腕"].includes(item);
         if (!deal && !use) continue;
         const need = use ? "守擂帖" : deal?.take;
         links.push({
@@ -410,4 +436,27 @@ export function settleRoom(
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+// 每人一笔人情，不按地点刷新。能卖钱的物件也可送给眼前的人。
+export const neighborGifts:Record<string,{at:string;give:string;reward:string;line:string}>={
+  周伯:{at:"tea/stall",give:"新茶",reward:"接头暗号",line:"给赶夜路的脚夫留一壶"},
+  沈老三:{at:"shop/counter",give:"净布",reward:"配好的药",line:"给医棚包一批新药"},
+  陆青砚:{at:"sword/rack",give:"剑纹拓片",reward:"磨好的短刀",line:"替旧日同袍认回兵器"},
+  老赵:{at:"merchant/wagon",give:"榫木匣",reward:"货箱封条",line:"替走远路的商队装账册"},
+  锦娘:{at:"cloth/fitting",give:"合身样衣",reward:"护腕",line:"留一份衣样给新学徒"},
+  柳姨:{at:"erotic-shop/shopfront",give:"配对暗扣",reward:"腕围纸样",line:"替客人修好旧袖口"},
+  陆九爷:{at:"black/counter",give:"未开密匣",reward:"夜路图",line:"把未启封的东西交还原主"},
+  老瘸:{at:"arena/backstage",give:"止血膏",reward:"步法笔记",line:"给练拳伤了脚的徒弟敷药"},
+  厉行云:{at:"arena/ring",give:"护腕",reward:"守擂帖",line:"替他护住左手旧伤"},
+}
+export function neighborLedger(raw:unknown){
+  const saved=(raw&&typeof raw==="object"?raw:{}) as Record<string,{day?:number;paid?:boolean}>
+  const result:Record<string,{day:number;paid:boolean}>={}
+  for(const name of Object.keys(neighborGifts)){
+    const row=saved[name]
+    if(typeof row?.day==="number" && Number.isSafeInteger(row.day) && row.day>0)
+      result[name]={day:row.day,paid:row.paid===true}
+  }
+  return result
 }

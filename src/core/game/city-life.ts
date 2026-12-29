@@ -73,7 +73,6 @@ const num = (s: string) => {
 };
 const stops = [
   ["inn", "栖云酒楼", "向掌柜打听南来的客船"],
-  ["bank", "钱庄", "兑一笔寄回乡的银子"],
   ["arena", "擂台", "物色能押货的好手"],
   ["workshop", "工坊", "商量定做一只暗格箱"],
   ["blackmarket", "黑市", "找回被调包的旧物"],
@@ -335,6 +334,23 @@ export function cityLocation(s: R, clock: R) {
     stops.length;
   return stops[i];
 }
+// 同一人物在同一时段只落一处。既有行程先决定到哪栋楼，再按来意和需求选公共房间。
+function rainStop(name:string, sheet:R, clock:R, person?:Life){
+ const plan=cityPlan(sheet,clock.day);
+ const need=person?.needs;
+ if(plan && plan.day===clock.day && clock.period!==3)return ["hall",plan.purpose];
+ if(need?.attention===clock.day)return ["hall","在门边等人"];
+ if(need && need.risk>64)return ["alley","留意巷口的脚步"];
+ if(need && need.fatigue>65)return ["hall","靠窗歇脚"];
+ const seed=num([name,sheet.streetSeed,clock.day,clock.period].join("/"));
+ const options=[
+ ["hall","在茶案旁听曲"],["hall","向掌柜打听消息"],
+ ["yard","旁听一段排练"],["alley","在檐下等人接头"],
+ ["ledger","在柜前核账"],["chamber","在屏风外等人赴约"]];
+ if(need?.action==="精进")return options[2];
+ if(need?.action==="找活")return ["yard","在廊下打听差事"];
+ return options[seed%options.length];
+}
 export function cityHere(
   v: R,
   clock: R,
@@ -347,15 +363,18 @@ export function cityHere(
   if (
     blocked ||
     v.zone ||
-    (v.room && !(v.venue === "inn" && v.room === "lobby"))
+    (v.room && v.venue !== "brothel" && !(v.venue === "inn" && v.room === "lobby"))
   )
     return [];
   return names.filter((n) => {
     if (absent.includes(n) || !isCitizen(sheets[n])) return false;
+    const seat=sheets[me]?.rainCareer?.seat;
+    if(seat?.host && seat.name===n)return v.venue==="brothel" && v.room==="chamber";
     const c = v.inn.people[n];
     if (c && (c.date === clock.day || c.stay === clock.day))
       return v.venue === "inn" && clock.period !== 3;
-    return cityLocation(sheets[n], clock)?.[0] === v.venue;
+    if (cityLocation(sheets[n], clock)?.[0] !== v.venue) return false;
+    return v.venue!=="brothel" || !v.room || rainStop(n,sheets[n],clock,v.city.people[n])[0]===v.room;
   });
 }
 export function cityPanel(
@@ -415,7 +434,9 @@ export function cityPanel(
           ? "住在" + room
           : team.includes(name)
             ? "与你同行"
-            : cityLocation(s, clock)?.[2] || "",
+            : v.venue==="brothel" && isCitizen(s)
+              ? sheets[me]?.rainCareer?.seat?.name===name?"正在等你续席":rainStop(name,s,clock,p)[1]
+              : cityLocation(s, clock)?.[2] || "",
         ties,
         privateLife: p.privateLife.slice(-2),
         gender: s.gender,

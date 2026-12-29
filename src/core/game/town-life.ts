@@ -665,6 +665,7 @@ export const ARENA_SEED_FIGHTERS: ReadonlyArray<{ name: string; points: number; 
 export const LIFE_NPC_SEEDS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   {
     name: "老赵",
+    age: 47,
     title: "行商百货摊主",
     role: "行脚商 · 百货摊主",
     gender: "male",
@@ -675,6 +676,7 @@ export const LIFE_NPC_SEEDS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "锦娘",
+    age: 32,
     title: "霓裳阁掌柜",
     role: "成衣裁缝 · 霓裳阁当家",
     gender: "female",
@@ -685,6 +687,7 @@ export const LIFE_NPC_SEEDS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "老瘸",
+    age: 55,
     title: "斗兽场教头",
     role: "断腿老拳师 · 陪练教头",
     gender: "male",
@@ -704,14 +707,7 @@ export function ensureLifeNpcSheets(
   sheets: Record<string, any>,
   nowIso = new Date().toISOString(),
 ): { sheets: Record<string, any>; createdNames: string[]; changed: boolean } {
-  const sig = (src: Record<string, any>) =>
-    JSON.stringify(
-      Object.keys(src || {})
-        .sort()
-        .map((n) => [n, src[n] && typeof src[n] === "object" ? src[n].townVenue || "" : ""]),
-    );
-  const before = sig(sheets);
-  let out = ensureAllTownNpcs(sheets, nowIso);
+  const out = ensureAllTownNpcs(sheets, nowIso);
   let next = out.sheets as Record<string, any>;
   const created = [...out.createdNames];
   for (const seed of LIFE_NPC_SEEDS) {
@@ -719,7 +715,7 @@ export function ensureLifeNpcSheets(
     next = r.sheets;
     if (r.created) created.push(seed.name);
   }
-  return { sheets: next, createdNames: created, changed: created.length > 0 || sig(next) !== before };
+  return { sheets: next, createdNames: created, changed: next !== sheets };
 }
 
 // ============================================================================

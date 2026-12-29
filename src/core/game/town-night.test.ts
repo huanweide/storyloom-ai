@@ -87,10 +87,11 @@ describe("实际门牌与场景", () => {
       }),
     ).toThrow();
     expect(() => g.enter("manor", "library")).toThrow();
-    const bank = g.enter("bank", doorsFor("bank")[0].id);
-    expect(bank.entry.outside).toBe(true);
-    expect(bank.choices).toEqual([]);
-    expect(bank.doors).toEqual([]);
+    // 原独立钱庄已并入栖云酒楼一楼柜房：入夜落闩，没有可取行动，金库也不是门
+    const coffer = g.enter("inn", "coffer");
+    expect(coffer.closed).toBe(true);
+    expect(coffer.choices).toEqual([]);
+    expect(coffer.vault?.closed).toBe(true);
     g.enter("merchant-street", "shop");
     expect(() => g.go("cross")).toThrow();
     expect(g.go("sneak").entry.infiltrated).toBe(true);

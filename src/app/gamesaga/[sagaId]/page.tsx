@@ -41,6 +41,7 @@ import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
 import "./play-surface.css";
 import { ShowPossession } from "@/components/game/saga/WorldCommissions";
 import { PactBar, PactWorkspace, usePacts } from "@/components/game/saga/PactDesk";
+import { namesOriginal } from "@/core/game/pact-news";
 import { PactScene } from "@/components/game/saga/PactScene";
 import { TaskPanel } from "@/components/game/saga/TaskPanel";
 import { OPEN_CHARACTER_CARD_EVENT } from "@/core/game/character-card-bus";
@@ -1692,7 +1693,7 @@ useEffect(() => {
     setCustomInput("");
     const hunt=huntActionRef.current;
     huntActionRef.current=null;
-    const bound=!asOption&&hunt&&hunt.session===sessionId&&sent.includes(hunt.name)?{target:hunt.name}:undefined;
+    const bound=!asOption&&hunt&&hunt.session===sessionId&&namesOriginal(sent,hunt.name,pactDesk.view?.targets||[])?{target:hunt.name}:undefined;
     void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined,bound).then((accepted) => {
       // 被战斗闸门/地点可达性拦下时恢复原话；若玩家已经写了新草稿，绝不覆盖。
       if (!accepted) setCustomInput((prev) => (prev.trim() ? prev : sent));

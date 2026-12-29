@@ -15,6 +15,7 @@ import { generateNpcAttire, generateNpcCapabilities, memoryPolicyFor } from "./n
 
 export interface TownNpcSeed {
   name: string;
+  age?: number;
   title: string;
   role: string;
   gender: "female" | "male";
@@ -33,6 +34,7 @@ export interface TownNpcSeed {
 export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   {
     name: "沈老三",
+    age: 57,
     title: "回春堂掌柜",
     role: "药铺商人 · 精明公道",
     gender: "male",
@@ -43,6 +45,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "陆青砚",
+    age: 39,
     title: "青砚剑斋掌柜",
     role: "兵刃铺东家 · 识铁重诺",
     gender: "male",
@@ -53,6 +56,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "周伯",
+    age: 65,
     title: "周伯茶摊",
     role: "街口茶摊老翁 · 晓百事",
     gender: "male",
@@ -63,6 +67,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "陆九爷",
+    age: 53,
     title: "黑门牙人",
     role: "黑市掌柜 · 禁忌交易与牙人",
     gender: "male",
@@ -73,6 +78,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "柳姨",
+    age: 36,
     title: "幽阁掌柜",
     role: "黑市情趣铺女店长 · 笑里藏锋",
     gender: "female",
@@ -83,6 +89,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "苏婉",
+    age: 24,
     title: "待售文婢",
     role: "落难世家女 · 识字自尊高",
     gender: "female",
@@ -94,6 +101,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "阿蛮",
+    age: 22,
     title: "待售力奴",
     role: "边荒流民 · 气力大",
     gender: "female",
@@ -105,6 +113,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "铁疤",
+    age: 42,
     title: "斗场执事",
     role: "地下竞技场司仪",
     gender: "male",
@@ -116,6 +125,7 @@ export const DEFAULT_TOWN_NPCS: ReadonlyArray<TownNpcSeed> = Object.freeze([
   },
   {
     name: "厉行云",
+    age: 27,
     title: "流浪剑客",
     role: "地下竞技场 D 级擂主",
     gender: "male",
@@ -137,14 +147,16 @@ export function ensureTownNpcSheet(
   if (!name) return { sheets, created: false };
   const existing = sheets[name];
   if (existing && typeof existing === "object") {
-    // 已有真卡：只补缺失的 townVenue 标记，绝不覆盖任何状态
-    if (!existing.townVenue) {
+    // 仅为系统生成的原住民补写缺失年龄，同名自建角色保留原档。
+    const fillAge = existing.isTownNpc === true && seed.age && (existing.age == null || existing.age === "");
+    if (!existing.townVenue || fillAge) {
       return {
         sheets: {
           ...sheets,
           [name]: {
             ...existing,
-            townVenue: seed.townVenue,
+            townVenue: existing.townVenue || seed.townVenue,
+            ...(fillAge ? {age:seed.age} : {}),
             ...(seed.slavePrice && !existing.slavePrice ? { slavePrice: seed.slavePrice } : {}),
             ...(seed.arenaRank && !existing.arenaRank ? { arenaRank: seed.arenaRank } : {}),
           },
@@ -173,6 +185,7 @@ export function ensureTownNpcSheet(
       ...sheets,
       [name]: {
         name,
+        ...(seed.age ? {age:seed.age} : {}),
         title: seed.title,
         role: seed.role,
         gender: seed.gender,
@@ -200,7 +213,7 @@ export function ensureAllTownNpcs(
   sheets: Record<string, any>,
   nowIso = new Date().toISOString(),
 ): { sheets: Record<string, any>; createdNames: string[] } {
-  let next = sheets && typeof sheets === "object" ? { ...sheets } : {};
+  let next = sheets && typeof sheets === "object" ? sheets : {};
   const createdNames: string[] = [];
   for (const seed of DEFAULT_TOWN_NPCS) {
     const r = ensureTownNpcSheet(next, seed, nowIso);

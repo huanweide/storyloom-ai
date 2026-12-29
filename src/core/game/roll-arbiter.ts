@@ -12,7 +12,7 @@
  * 输入角色能力要点+最近剧情+行动，输出基础成功率与透明理由。
  */
 
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { safeParseAIJson } from "@/lib/json-parser";
 
 export interface RollContextInput {

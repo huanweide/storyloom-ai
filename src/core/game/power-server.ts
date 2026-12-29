@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { stateWriter } from "./state-write";
 import { parseExtensions } from "./session-extensions";
 import { adultCard } from "./practice";

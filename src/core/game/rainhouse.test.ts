@@ -213,17 +213,20 @@ it("席间切换到别人的情报，交涉对象不串人", async () => {
   expect(data.history).toBeUndefined();
 });
 
-it("不能一句话领钱，迎客与说话花的是自己卡上的体力", () => {
+it("迎客与交谈花本人体力，先交谈再按账单收钱", () => {
   const s = start();
   rainStep(s, { op: "join" });
   rainStep(s, { op: "host" });
   const n = rainView(s).seat!.name;
   const before = s.sheets[n].status.stamina;
   rainStep(s, { op: "talk", text: "您一路辛苦了，请坐。" });
-  expect(() => rainStep(s, { op: "finish" })).toThrow();
+  expect(rainView(s).seat?.progress.ready).toBe(true);
   expect(s.sheets.阿青.status.stamina).toBeLessThan(20);
   expect(s.sheets[n].status.stamina).toBe(before);
   expect(s.ext.economy.wallet.amount).toBe(500);
+  const due=rainView(s).seat!.pay.income;
+  rainStep(s,{op:"finish"});
+  expect(s.ext.economy.wallet.amount).toBe(500+due);
 });
 it("没有体力不能刷客，歇息才推进时钟恢复体力", () => {
   const s = start();

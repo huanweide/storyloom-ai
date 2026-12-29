@@ -1,7 +1,7 @@
 import { INN_CAST, innCard } from "./inn-cast";
 import { innPrompt, remember, stance } from "./inn-life";
 import { prisma } from "@/lib/prisma";
-import { createLLMClient, getEffectiveConfig } from "@/core/llm/client";
+import { createLLMClient, getEffectiveConfig } from "@/core/llm/game-client";
 import { townWriter } from "@/core/llm/town-gemini";
 import { MANOR_CAST, MANOR_OPENING, MANOR_HOOKS } from "./manor-cast";
 import { applyManorEstate, type ManorEstateEvent } from "./manor-estate";
@@ -11,6 +11,7 @@ import {
   writeEnvelope,
   envelopeSeeds,
 } from "./narrative/ledger";
+import { roomBook, roomCode } from "./town-rooms";
 import { visitView, visitTime } from "./town-visit";
 import { stateWriter } from "./state-write";
 type Row = Record<string, any>;
@@ -31,7 +32,7 @@ export function publicResidents(view: View, sheets: Row) {
     const sh = sheets[name];
     return {
       name,
-      age: c?.age ?? sh?.age,
+      age: sh?.age ?? c?.age,
       portrait: c?.portrait,
       role: changed
         ? "住户"
@@ -290,6 +291,47 @@ export const sceneOps = new Set([
   "knock",
   "talkHouse",
 ]);
+// 没有游戏本模型时，只写眼前可核实的见闻，不替模型执行自定义行动或改写产权。
+function localObservation(view:View, op:string, actor:string, seed:string, intent:string, cast:string[]) {
+  const {entry:e,v,clock,site}=view;
+  const previous=v.night.scene;
+  const awake=cast.filter(n=>n&&view.people.includes(n)&&!view.sleeping.includes(n));
+  const speaker=awake.includes(actor)?actor:awake[0];
+  const visitor=e.outside&&!view.closed&&op==="knock"&&clock.period<2&&v.hot<2&&
+    !v.night.noise&&!v.night.patrol&&!view.watch.masked;
+  const invite=visitor && e.type==="manor" && cast.length>0 && !e.estate.deed;
+  const heard=op==="listen" || (op==="followScene" && /听|问/.test(intent));
+  const room=!e.outside&&!e.infiltrated&&!view.closed ? roomBook[roomCode(v)] : undefined;
+  const scene=room?.scene||view.roomHint;
+  const detail=site?.links.find(l=>l.held&&!l.need&&!l.shut);
+  const errand=room?.deals.find(d=>d.take&&!view.roomItems.includes(d.take));
+  const advice=errand ? "「有"+errand.take+"的话，倒有桩活能做。"+errand.label+"。」" : scene;
+  const clue=detail ? detail.item+"可送到"+detail.place :
+    room ? room.scene : view.zones.length ? "铺内可到"+view.zones.map(d=>d.name).join("、") : "";
+  const atDoor=e.outside&&!invite;
+  let text:string;
+  if(invite) text="门闩轻响，有人出来打了个照面。「有话进前厅说，别在风口站着。」门扇朝里推开，留出一条路。";
+  else if(atDoor){
+    if(op==="knock")text=clock.period===3
+      ?"敲门声传过院墙，门闩纹丝未动。街口响起两声更梆。"
+      :"你叩了三下门，等了一会儿。门还关着。";
+    else if(heard)text=view.watch.patrol.length?"一阵脚步踩过青石板，巡夜人正沿巷口往这边走。":"门里没传出能听清的话。门闩还扣着。";
+    else text=view.closed?"铺面已经上板，门框内侧的灯也熄了。":"门前的石阶磨得发亮。隔着门扇，看不清里面的人。";
+  } else if(e.infiltrated)text=heard?"你贴着墙根等了片刻，只听见自己的呼吸。":"你先记下退路，没碰屋里的东西。";
+  else if(op==="improvise")text="这件事还没办成。"+(speaker?speaker+"听完，停下手里的活，等你说得再明白些。":"四下无人应声。");
+  else if(heard||op==="talkHouse")text=speaker
+    ? speaker+"顺着你的目光望去。"+(detail?"「手里的"+detail.item+"，去"+detail.place+"就有人认。」":advice)
+    : "你停下脚步听了听，近处没人接话。"+scene;
+  else if(previous)text=detail?"你把包里的"+detail.item+"翻出来仔细对了对，去处是"+detail.place+"。":scene+"你绕到一旁，换了个角度看。";
+  else text=scene+(speaker?"\n"+speaker+"抬头看了你一眼。":"");
+  const choices=atDoor?["听一听门外的脚步","留意门扇和门闩"]:
+    e.infiltrated?["听一听屋内的动静","重新看一眼退路"]:
+    [speaker&&!heard?"问"+speaker+"这里有什么讲究":"静听周围的动静",detail?"核对"+detail.item+"的去向":"走近些看清细节"];
+  return {title:"现场见闻 · "+(invite?"应门":atDoor?"门外":view.site?.title||view.place),
+    text,choices,actor:atDoor?"附近的人":speaker||"附近的人",seed,intent,
+    clue:!atDoor&&!e.infiltrated&&!!previous&&op!=="improvise"?clue.slice(0,90):"",invite,event:undefined as Row|undefined};
+}
+
 export async function generateNightScene(
   view: View,
   op: string,
@@ -387,6 +429,10 @@ export async function generateNightScene(
     (v.venue === "inn" && cast.includes(v.inn.focus) ? v.inn.focus : "") ||
     cast[Math.floor(Math.random() * cast.length)] ||
     "附近的人";
+  signal?.throwIfAborted();
+  const cfg = townWriter(true) ?? await getEffectiveConfig().catch(()=>null);
+  signal?.throwIfAborted();
+  if(!cfg)return localObservation(view,op,actor,seed,intent,cast);
   let hooks = "";
   if (
     v.venue === "manor" &&
@@ -415,7 +461,6 @@ export async function generateNightScene(
         .map((z) => z.content),
     });
   }
-  const cfg = townWriter(true) ?? (await getEffectiveConfig());
   const res = await createLLMClient(cfg).chat({
     model: cfg.writerModel,
     signal,

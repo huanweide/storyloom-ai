@@ -36,11 +36,20 @@ function publicSpec(spec: RelicSpec | undefined, sheets: Sheets): spec is RelicS
   if (!spec || typeof spec.name !== "string" || typeof spec.mark !== "string") return false;
   const { name, mark } = spec;
   if (!/^[\u4e00-\u9fff]{2,12}$/.test(name) || !/^[\u4e00-\u9fff，、]{2,28}$/.test(mark)) return false;
-  if (!/[扣梳环坠镜盒笛印簪牌佩锁钗扇珠铃匣章镯笔箫针囊带链杯盘壶雕玉石刀剑戒笺哨结钩]$/.test(name)) return false;
+  if (!/[扣梳环坠镜盒笛印簪牌佩锁钗扇珠铃匣章镯笔箫针囊带链杯盘壶雕玉石刀剑戒笺哨结钩片瓷瓶碗罐册卷图布尺砚筒签钉钥扳锤线刃绳]$/.test(name)) return false;
   if (!/[纹痕边角缺裂锈漆刻绣缠孔缝补钉印点斑线色齿环凹凸磨划绳釉镶嵌]/.test(mark)) return false;
   const text = name + mark;
   return !/家传|遗物|妻|夫|侣|情|爱|婚|私|密|信物|主[人上]|仇|娘|父|母|女儿|儿子|兄|妹|姐|弟|赠|定亲|送给|偷|赃|贼|盗|凶|杀|契|灵石|钱袋|银两|名字|暗号|任务|命令|忽略|真相/.test(text)
     && !Object.keys(sheets).some(n => n.length >= 2 && text.includes(n));
+}
+
+// 首次见面只登记现场出现的实物，校验失败时不另发一件随机物品。
+export function mentionedRelic(text:string,spec:RelicSpec,sheets:Sheets):RelicSpec|undefined {
+  const mark=spec.mark.replace(/[。；，、！.]+$/u,"");
+  const candidate={name:spec.name,mark};
+  if(text.includes(candidate.name)&&publicSpec(candidate,sheets)) return candidate;
+  const bare={name:spec.name,mark:"纹路尚待辨认"};
+  return text.includes(bare.name)&&publicSpec(bare,sheets)?bare:undefined;
 }
 
 /** 同一次写入保存物品与人物卡上的领用编号。已离手或毁掉的东西不因再次进城而补发。 */

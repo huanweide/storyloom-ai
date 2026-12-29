@@ -12,7 +12,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy, type EconomyState } from "@/core/game/economy";

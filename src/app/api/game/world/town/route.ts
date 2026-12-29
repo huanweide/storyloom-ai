@@ -1,10 +1,17 @@
+import {readdir} from "node:fs/promises";
+import path from "node:path";
+import {avatarFileHash} from "@/core/game/avatar";
+import { parseAge } from "@/core/game/family-life";
+import {reconcileCareer} from "@/core/game/justice-office";
+import {normalizeJustice} from "@/core/game/justice";
+import {confined} from "@/core/game/justice-prison";
 /* 城中生活 */
 import {syncCity} from "@/core/game/city-server";
 /**
  * /api/game/world/town —— 城镇沙盒统一接口（v3.88.0）
  *
  * GET  ?sessionId=...
- *   - 幂等调用 ensureAllTownNpcs() 确保商业街/黑市/奴隶/竞技场全员拥有真实 characterSheets 角色卡；
+ *   - 幂等调用 ensureLifeNpcSheets() 确保商业街/黑市/奴隶/竞技场全员拥有真实 characterSheets 角色卡；
  *   - 返回当前所在位置、在场 NPC、多段赶路状态 journey、钱囊、风声、各场地真卡名册（含头像索引）、
  *     以及最近封装胶囊记忆（不占主正文字数）。
  *
@@ -17,14 +24,16 @@ import {syncCity} from "@/core/game/city-server";
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { appendEvent } from "@/core/game/world-memory";
 import { normalizeEconomy } from "@/core/game/economy";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { deriveWorldAttitude } from "@/core/game/transgression";
 import { listPrisoners } from "@/core/game/dungeon";
-import { ensureAllTownNpcs, DEFAULT_TOWN_NPCS } from "@/core/game/town-npc";
+import { ensureLifeNpcSheets, LIFE_NPC_SEEDS } from "@/core/game/town-life";
+import { cityPortrait } from "@/core/game/city-portraits";
+import { DEFAULT_TOWN_NPCS } from "@/core/game/town-npc";
 import { normalizeJourney, checkVenueCoherence } from "@/core/game/scene-coherence";
 import { capsuleToNpcEvent, distillCapsuleLine, loadCapsules, saveCapsule, type CapsuleVenue, type CapsuleVisibility } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
@@ -35,6 +44,7 @@ import { looksLikePersonName } from "@/core/game/character-admission";
 import { normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
 import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { normalizeTrainingState } from "@/core/game/training-buttons";
+import { fixedPortraitOf } from "@/core/game/portrait-library";
 import {
   applyAttirePatch,
   applyWorldStatsPatch,
@@ -65,10 +75,11 @@ function toVenue(v: unknown): CapsuleVenue {
   return (VENUES.includes(s as CapsuleVenue) ? s : "town") as CapsuleVenue;
 }
 
-function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolean) {
+function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolean, files:Set<string>) {
   const rs = seedRelationState({ existing: sheet?.relationState });
   return {
     name,
+    age:parseAge(sheet?.age),
     isSelf,
     title: String(sheet?.title || (isSelf ? "本人" : "城中人")),
     role: String(sheet?.role || ""),
@@ -83,8 +94,15 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
     imprisoned: Boolean(rs.imprisoned),
     dead: Boolean(sheet?.dead || rs.dead),
     axes: rs.axes,
-    avatarUrl: sheet?.origin==="town-resident" && !sheet.avatarVersion && /^\/weaver\/ward\/city\/(?:female|male)-[0-5]\.webp$/.test(sheet.portrait) ? sheet.portrait :
-      sheet?.origin==="town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(sheet?.portrait)?sheet.portrait:`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`,
+    avatarUrl: sheet?.avatarVersion || sheet?.family?.childId || (files.size>0 && files.has(avatarFileHash(name)))
+      ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`
+      : fixedPortraitOf(name) ||
+        (sheet?.isTownNpc && name==="锦娘" ? cityPortrait("female",4) :
+        sheet?.isTownNpc && name==="老赵" ? cityPortrait("male",3) :
+        sheet?.isTownNpc && name==="老瘸" ? cityPortrait("male",5) :
+        sheet?.origin==="town-resident" && /^\/weaver\/ward\/city\/(?:female|male)-[0-5]\.webp$/.test(sheet.portrait) ? sheet.portrait :
+        sheet?.origin==="town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(sheet?.portrait)?sheet.portrait:
+        /^\/portraits\/ancient\/[a-z0-9-]+\.webp$/.test(sheet?.portrait)?sheet.portrait:""),
   };
 }
 
@@ -117,11 +135,11 @@ export async function GET(req: Request) {
       : {}) as Record<string, Rec>;
 
     // 全员真人 NPC 幂等建卡：首次打开城镇即补齐，绝不覆盖已有卡
-    const ensured = ensureAllTownNpcs(rawSheets);
-    if (ensured.createdNames.length > 0 && sagaId) {
+    const ensured = ensureLifeNpcSheets(rawSheets);
+    if (ensured.changed && sagaId) {
       await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
-        const res = ensureAllTownNpcs(latest as Record<string, Rec>);
-        return res.createdNames.length > 0 ? { sheets: res.sheets, result: res.createdNames } : { result: [] };
+        const res = ensureLifeNpcSheets(latest as Record<string, Rec>);
+        return res.changed ? { sheets: res.sheets, result: res.createdNames } : { result: [] };
       }).catch(() => {});
     }
     const sheets = ensured.sheets;
@@ -133,6 +151,23 @@ export async function GET(req: Request) {
       Object.assign(sheets,seeded.sheets)
     }
     const ext = parseExtensions(session.extensions) as Rec;
+    // 夜班复用在任巡捕。首次入夜建档，后续只在缺员时递补。
+    const duty=ext.justice?.career?.seats;
+    if(ext.clock?.period===3&&(!duty||["patrol_runner","patrol_captain","commander"].some(k=>{
+      const sh=sheets[duty[k]];return !sh||sh.dead||sh.relationState?.dead||sh.alive===false;
+    }))){
+      const next=await stateWriter.updateSession(sessionId,async({ext:latest,round})=>{
+        const law=normalizeJustice(latest.justice);
+        const roster=await stateWriter.updateSheets(sagaId,({sheets:current})=>{
+          const staffed=reconcileCareer({career:law.career,sheets:current,me,round});
+          law.career=staffed.career;
+          return staffed.sheetsChanged?{sheets:staffed.sheets}:{};
+        });
+        Object.assign(sheets,roster.sheets);
+        return {patch:{justice:law},result:law};
+      });
+      ext.justice=next.result;
+    }
     let nightView=visitView(ext,me,sheets);
     if(nightView.v.venue==="manor"&&JSON.stringify(ext.townVisit?.estate)!==JSON.stringify(nightView.entry.estate)){
       await stateWriter.updateSession(sessionId,({ext:latest,round})=>{
@@ -160,13 +195,16 @@ export async function GET(req: Request) {
 
     const isCleanName = (n: string) =>
       looksLikePersonName(n) && /[\u4e00-\u9fa5A-Za-z]/.test(n) && !/^(角色|位姑娘)$/.test(n);
+    // 旧档导入的头像可能没有版本号。一次列出当前游戏本的文件名，避免每张空卡都请求一次 404。
+    const files = new Set((await readdir(path.join(process.cwd(),"data","avatars",sagaId)).catch(()=>[] as string[]))
+      .filter(f=>/\.(png|jpeg|webp)$/.test(f)).map(f=>path.parse(f).name));
     const allCards = Object.entries(sheets)
       .filter(([name, s]) => name && s && typeof s === "object" && (name === me || isCleanName(name)))
-      .map(([name, s]) => summarizeSheet(name, s as Rec, sagaId, name === me));
+      .map(([name, s]) => summarizeSheet(name, s as Rec, sagaId, name === me,files));
 
     // 确保主角卡也有头像索引
     if (!allCards.some((c) => c.name === me)) {
-      allCards.unshift(summarizeSheet(me, {}, sagaId, true));
+      allCards.unshift(summarizeSheet(me, {}, sagaId, true,files));
     }
 
     const capsules = loadCapsules(sagaId, { sessionId, limit: 20 });
@@ -183,7 +221,7 @@ export async function GET(req: Request) {
     if ((meAttire.restraints || []).includes("collar")) meTags.push("项圈");
     if ((meAttire.restraints || []).includes("leash")) meTags.push("牵绳");
 
-    const partyMembers = normalizePartyMembers(ext.partyMembers);
+    const partyMembers = normalizePartyMembers(ext.partyMembers).filter(n=>!confined(ext.justice,n,nightView.clock.day));
     const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
     const reputeBook = normalizeReputeBook(ext.repute);
     const meRep = reputeOf(reputeBook, me);
@@ -211,7 +249,7 @@ export async function GET(req: Request) {
       prisonerCount: prisoners.length,
       prisonerNames: prisoners.map((p) => p.name),
       cards: allCards,
-      venueDefaults: DEFAULT_TOWN_NPCS.map((n) => ({ name: n.name, townVenue: n.townVenue })),
+      venueDefaults: [...DEFAULT_TOWN_NPCS,...LIFE_NPC_SEEDS].map((n) => ({ name: n.name, townVenue: n.townVenue })),
       capsules,
       partyMembers,
       partyBuffs,

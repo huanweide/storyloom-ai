@@ -18,7 +18,7 @@
  * 纯函数 + 一次 LLM 调用，不碰 prisma，便于单测 mock。
  */
 
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { parseAIJson } from "@/lib/json-parser";
 import { MAIN_ELEMENT_KEYS, SIDE_ELEMENT_KEYS } from "@/core/storyline/complete";
 import type { SagaChronicleEntry, SagaLineBeat, SagaStoryline } from "./types";

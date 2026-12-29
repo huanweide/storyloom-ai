@@ -107,6 +107,13 @@ async function cmdRestart() {
   const out = fs.openSync(log, "w");
   // 仅给本项目的 Gemini 客户端复用当前 Windows 回环代理，其他服务仍走原网络。
   const env = { ...process.env };
+  // 编辑器可能早于用户配置启动。只往本次服务进程注入，不持久化或记录。
+  if(process.platform==="win32"&&!env.GEMINI_API_KEY&&env.STORYLOOM_TOWN_MODEL!=="default"){
+    const fromUser=spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command",
+      "[Console]::Write([Environment]::GetEnvironmentVariable('GEMINI_API_KEY','User'))"],
+      {encoding:"utf8",windowsHide:true,timeout:4000});
+    if(fromUser.status===0&&fromUser.stdout?.trim())env.GEMINI_API_KEY=fromUser.stdout.trim();
+  }
   if (process.platform === "win32" && env.GEMINI_API_KEY && !env.STORYLOOM_GEMINI_PROXY) {
     const local = spawnSync("powershell.exe",["-NoProfile","-NonInteractive","-Command",
       "$p=[Net.WebRequest]::GetSystemWebProxy().GetProxy([uri]'https://generativelanguage.googleapis.com'); if($p.IsLoopback -and $p.Scheme -eq 'http'){$p.GetLeftPart([UriPartial]::Authority)}"],

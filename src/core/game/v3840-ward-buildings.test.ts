@@ -9,10 +9,10 @@ const root = (p: string) => resolve(process.cwd(), p);
 const read = (p: string) => readFileSync(root(p), "utf8");
 
 describe("v3.84.0 · 坊市建筑群与暗牢底景", () => {
-  it("名录十三处均开放，含酒馆、宅邸、民居", () => {
+  it("名录十四处均开放，含酒馆、宅邸、民居与巡守卫所", () => {
     const list = listDistrictBuildings();
-    expect(list.map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "courtyard", "brothel", "dungeon", "workshop", "bank", "inn", "manor", "homes"]);
-    expect(list.filter((b) => b.status === "open").map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "courtyard", "brothel", "dungeon", "workshop", "bank", "inn", "manor", "homes"]);
+    expect(list.map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "courtyard", "brothel", "dungeon", "workshop", "inn", "manor", "homes", "justice"]);
+    expect(list.filter((b) => b.status === "open").map((b) => b.id)).toEqual(["market", "merchant-street", "blackmarket", "erotic-shop", "arena", "courtyard", "brothel", "dungeon", "workshop", "inn", "manor", "homes", "justice"]);
     expect(list.filter((b) => b.status === "sealed").map((b) => b.id)).toEqual([]);
     expect(countDistrictBuildings()).toEqual({ open: 13, sealed: 0, total: 13 });
   });

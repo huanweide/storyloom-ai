@@ -40,7 +40,7 @@ import {
 } from "@/core/game/world-contacts";
 import { appendEvent, normalizeNpcEvents, type NpcEvent } from "@/core/game/world-memory";
 import { normalizeOffers, offersWith } from "@/core/game/world-offer";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { buildChatList, mergeMemos, threadToMemos, type ChatMemo } from "@/core/game/world-chat";
 import {
   deriveAgendas, isInboundToPlayer, normalizeBudget, planAgentRound,

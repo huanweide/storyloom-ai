@@ -10,7 +10,7 @@ import { jsonError } from "@/lib/api-error";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters, getApprovedLore } from "@/lib/approved-cards";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import { safeJson } from "@/lib/api-body";
 
 const CHAT_SYSTEM_PROMPT = `你是一位资深小说架构顾问，正在与作者进行"章纲多轮对话确认"。

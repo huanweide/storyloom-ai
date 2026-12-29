@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { stateWriter } from "@/core/game/state-write";
 import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { worldView, worldStep, inference } from "@/core/game/rain-world";
@@ -34,7 +34,10 @@ async function load(id: string) {
   return { s, rev: revision(row), sagaId: row.sagaId };
 }
 function send(s: RainState, rev: string, message = "") {
-  return NextResponse.json({ ...worldView(s), rev, message }, { headers: { "Cache-Control": "no-store" } });
+  const data=worldView(s);
+  const picks=[...data.performers.map(x=>x.name),...data.live.guests.map(x=>x.name),data.seat?.name].filter((x):x is string=>!!x);
+  const portraits=Object.fromEntries(picks.map(name=>[name,s.sheets[name]?.avatarVersion?"custom":/^\/weaver\/ward\/city\/(female|male)-[0-5]\.webp$/.test(s.sheets[name]?.portrait)?s.sheets[name].portrait:""]));
+  return NextResponse.json({ ...data,portraits, rev, message }, { headers: { "Cache-Control": "no-store" } });
 }
 export async function GET(req: Request) {
   try {
@@ -115,7 +118,7 @@ async function narrate(s: RainState, b: Row) {
     return result;
   } catch {
     if (visitor) return { visitor, fallback: true };
-    if (["talk", "move", "attend"].includes(b.op) || (b.op === "invite" && s.sheets[s.me]?.rainCareer?.seat?.host))
+    if (["talk", "move", "attend","cadence"].includes(b.op) || b.op === "invite")
       return { fallback: true };
     throw Error("模型暂时未能裁定，这次操作未结算。");
   }
@@ -126,6 +129,8 @@ export async function POST(req: Request) {
     const body = await req.json();
     const b = {
       op: String(body.op || ""),
+      lead: String(body.lead || "").slice(0, 16),
+      tempo: String(body.tempo || "").slice(0, 12),
       id: String(body.id || "").slice(0, 90),
       name: String(body.name || "").slice(0, 50),
       place: String(body.place || "").slice(0, 40),

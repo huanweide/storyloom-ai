@@ -3,7 +3,7 @@
  *
  * 只有这里碰 LLM：失败一律退回纯函数兜底，绝不空回执、绝不拖垮主回合。
  */
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import {
   buildAutonomyPrompt,
   autonomyTendencyFor,

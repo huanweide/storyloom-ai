@@ -51,9 +51,11 @@ it("全部普通门牌逐个从实际入口进入，行动、图名、现场稿�
     "erotic-shop",
     "arena",
     "workshop",
-    "bank",
+    "inn",
+    "justice",
   ]) {
-    for (const d of doorsFor(venue)) {
+    // 酒楼只有柜房挂了 roomBook（原钱庄两间并进来）；客房/大堂不走 roomBook
+    for (const d of venue === "inn" ? doorsFor(venue).filter((x) => x.id === "coffer") : doorsFor(venue)) {
       const zones = doorsFor(venue, d.id);
       for (const z of zones === doorsFor(venue) ? [""] : zones.map((x) => x.id)) {
         const g = fixture();
@@ -81,7 +83,7 @@ it("全部普通门牌逐个从实际入口进入，行动、图名、现场稿�
     }
   }
   expect([...seen].sort()).toEqual(Object.keys(roomBook).sort());
-  expect(seen.size).toBe(38);
+  expect(seen.size).toBe(40);
   expect(drafts.size).toBe(seen.size);
 });
 it("受保护建筑沿用原场景", () => {

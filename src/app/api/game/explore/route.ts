@@ -31,7 +31,7 @@ import {
   inExploreGrid,
   type ExploreMapState,
 } from "@/core/game/explore-map";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { applyHierarchy, buildHierarchyPrompt, parseHierarchyAnswer } from "@/core/game/place-hierarchy";
 
 interface Worldview {

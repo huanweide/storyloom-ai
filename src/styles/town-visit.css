@@ -156,33 +156,65 @@
   gap: 8px;
 }
 .fv .fv-doors button {
-  border: 1px solid #af976c;
-  border-radius: 6px;
+  position: relative;
+  border: 1px solid rgba(199, 164, 101, .62);
+  border-left: 3px solid rgba(199, 154, 78, .8);
+  border-radius: 8px;
   color: #fff5dd;
   text-align: left;
   min-height: 84px;
-  background: #132325f5;
-  padding: 11px 14px;
+  background:
+    radial-gradient(120% 120% at 100% 0%, rgba(214, 168, 94, .14), transparent 58%),
+    linear-gradient(155deg, rgba(23, 41, 43, .97), rgba(13, 26, 28, .98));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 231, 181, .09);
+  padding: 12px 15px;
+  cursor: pointer;
+  transition: transform .18s ease, border-color .18s ease, background .18s ease, box-shadow .18s ease;
+}
+.fv .fv-doors button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: #f2cf8b;
+  border-left-color: #ffd98e;
+  background:
+    radial-gradient(120% 120% at 100% 0%, rgba(226, 176, 96, .24), transparent 60%),
+    linear-gradient(155deg, rgba(36, 58, 56, .98), rgba(21, 36, 36, .98));
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .46), 0 0 18px rgba(233, 185, 104, .2);
 }
 .fv .fv-doors button[aria-pressed="true"] {
-  background: #553125;
+  background:
+    radial-gradient(120% 120% at 100% 0%, rgba(255, 205, 120, .22), transparent 60%),
+    linear-gradient(150deg, #6c3528, #431e17);
   border-color: #ffdf98;
+  border-left-color: #ffe8b3;
+  box-shadow: 0 10px 26px rgba(38, 12, 8, .5), inset 0 1px 0 rgba(255, 232, 179, .2);
 }
 .fv-doors b {
   font:
     700 20px KaiTi,
+    "STKaiti",
     serif;
   display: block;
+  letter-spacing: .06em;
+  color: #ffe9bf;
 }
 .fv-doors b:after {
   content: "›";
   float: right;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(244, 198, 122, .14);
   color: #f9c682;
+  font: 700 15px/1 sans-serif;
 }
 .fv-doors span {
   display: block;
-  color: #f5d9aa;
-  font-size: 15px;
+  margin-top: 4px;
+  color: #e9cfa2;
+  font-size: 13.5px;
+  line-height: 1.45;
 }
 .fv-side {
   background: #f5ead2;
@@ -208,22 +240,35 @@
 }
 .fv-side button,
 .fv-side summary {
-  border: 1px solid #b29972;
-  border-radius: 5px;
-  padding: 9px 12px;
+  border: 1px solid #bfa376;
+  border-left: 3px solid #b48a4c;
+  border-radius: 7px;
+  padding: 9px 12px 9px 13px;
   min-height: 44px;
   width: 100%;
   text-align: left;
-  background: #fff9e9;
+  background: linear-gradient(150deg, #fffaf0 0%, #f7ecd4 100%);
+  box-shadow: 0 2px 6px rgba(92, 60, 24, .07), inset 0 1px 0 #ffffffb0;
   color: #382619;
   font-weight: 600;
-  font-size: 16px;
+  font-size: 15.5px;
   cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease, background .15s ease;
+}
+.fv-side button:hover:not(:disabled) {
+  transform: translateX(2px);
+  border-color: #9c6a32;
+  border-left-color: #9b3325;
+  background: linear-gradient(150deg, #fffdf7 0%, #fbe9c8 100%);
+  box-shadow: 0 5px 14px rgba(92, 60, 24, .14);
 }
 .fv-side button small {
   display: block;
-  font-size: 14px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
   font-weight: 400;
+  color: #74553a;
 }
 .fv-side button[aria-pressed="true"],
 .fv-side .fv-controls > button:first-child {
@@ -404,7 +449,7 @@
 .fv .fv-view > .ts-bg-img {filter:none;opacity:1;transform:none}
 .fv .fv-view::before {content:none}
 .fv .fv-lead,.fv .fv-path {text-shadow:0 1px 3px black,0 0 7px #090805}
-.ts-overlay.fv .ts-top {background:#142426;border-bottom:1px solid #b1946499;box-shadow:none}
+.ts-overlay.fv .ts-top {background-color:#142426 !important;background-image:linear-gradient(180deg,#193033 0%,#101f21 100%) !important;border-bottom:1px solid #b1946499;box-shadow:none}
 .ts-overlay.fv .ts-top span {color:#ffeccc}
 .ts-overlay.fv .ts-top [data-testid=town-clock] {color:#ffcf89}
 .fv[data-reading=true] .fv-body {grid-template-columns:minmax(0,1fr);position:relative}
@@ -511,4 +556,182 @@
   .fv .fv-still {width:min(44%,248px);top:37%}
   .fv .fv-still span {font-size:13px;padding:1px 8px}
   .fv .fv-view:has(.fv-still) .fv-lead {max-width:62%;padding-right:0}
+}
+/* 城镇一级场景：人、门和交互都使用同一张底图。 */
+.ts-overlay.fv[data-stage=open] {
+  padding:0;gap:0;height:100dvh;min-height:0;overflow:hidden;
+  --ink:#112729;--paper:#f5e8ca;--brass:#d2ad6b;
+  background:#101d20;color:#f8ebd0;font-family:"Microsoft YaHei",sans-serif;
+}
+.fv[data-stage=open] .ts-top {margin:0;padding:4px 2vw;min-height:36px;background:#0e2022;border-bottom:1px solid #b6a26a66}
+.fv[data-stage=open] .ts-top-left {font-size:14px;gap:10px}
+.fv[data-stage=open] .ts-top-place {color:#edcb8b}
+.fv[data-stage=open] .ts-close {padding:4px 12px;font-size:14px;background:none;border:1px solid #a4966b;border-radius:3px;color:#f4e7cd}
+.fv[data-stage=open] .fv-body {display:flex;flex:1;min-height:0;border:0;border-radius:0;overflow:hidden}
+.fv[data-stage=open] .fv-view {flex:1;min-height:0!important;height:auto;overflow:hidden}
+.fv[data-stage=open] .fv-view>.ts-bg-img {animation:ward-enter .38s ease-out;object-position:center 46%}
+.fv[data-stage=open] .fv-lead[hidden],.fv[data-stage=open] .fv-story[hidden]{display:none}
+.fv .fv-nav {display:flex;overflow-x:auto;gap:0;padding:0;scrollbar-width:thin;background:#182d30;box-shadow:0 3px 12px #06111277;z-index:1}
+.fv .fv-nav button[data-venue] {position:relative;flex:1 0 auto;flex-direction:row;gap:6px;min-height:46px;min-width:0;padding:4px clamp(6px,.62vw,14px);border:0;border-right:1px solid #c6ac783d;border-radius:0;color:#efe1c3;background:linear-gradient(#253f40,#182d30);font:600 clamp(14px,1.04vw,17px)/1.3 "STKaiti","KaiTi",serif;letter-spacing:.04em}
+.fv .fv-nav .ward-badge {color:#e9c58d;flex:none;padding:2px}
+.fv .fv-nav button[aria-current] .ward-badge {color:#fff1c2}
+.fv .fv-nav button:focus-visible {outline-offset:-3px}
+.fv .fv-nav button[data-venue][aria-current] {color:#fff6da;background:linear-gradient(#a05635,#702c23);box-shadow:inset 0 -3px #f1c678}
+.fv .fv-nav button[data-venue]:hover {background-color:#3b534c;text-decoration:none}
+.town-stage {position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;isolation:isolate;background:linear-gradient(180deg,#091719ae,transparent 27%,transparent 56%,#101e20bd);font-size:16px}
+.town-stage button {transition:background .14s,color .14s,box-shadow .14s}
+.town-stage .stage-head {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 2.6vw;color:#fdefcc;background:linear-gradient(#0b191b99,transparent)}
+.stage-head>div:first-child {display:flex;align-items:center;gap:14px;flex-shrink:0;text-shadow:1px 2px 4px #0c1013}
+.town-stage h1 {margin:0;font:700 clamp(24px,2.3vw,42px)/1.3 "STKaiti","KaiTi",serif;letter-spacing:.1em}
+.stage-head b,.stage-head span {font-size:14px;background:#17302ed9;border-left:2px solid var(--brass);padding:3px 8px}
+.stage-doors {display:flex;gap:6px;min-width:0;overflow:auto;scrollbar-width:thin;padding:4px}
+.stage-doors button,.stage-head>div>button,.stage-page,.stage-index button,.stage-clue button {flex:none;border:1px solid #dbbc83b8;border-radius:3px;background:#11292be0;padding:7px 14px;color:#faebc9;box-shadow:0 2px 5px #0c13136b}
+.stage-doors button[aria-pressed=true],.stage-doors button:hover,.stage-head>div>button:hover {background:#f4dca8;color:#2c2015;text-decoration:none}
+.stage-space {min-height:0;position:relative;isolation:isolate;container-type:size;margin:0 3vw}
+.fv .stage-space .fv-still {top:49%;width:min(39%,49vh,125cqh);right:2%;transform:translateY(-50%);z-index:1}
+.stage-space .fv-still span {letter-spacing:.16em}
+.stage-actors {position:absolute;inset:0;container-type:size;pointer-events:none}
+.fv .stage-seat {pointer-events:auto;position:absolute;bottom:18%;transform:translateX(-50%);display:grid;justify-items:center;align-content:end;padding:0;border:none;background:transparent;color:#392515;width:clamp(110px,13vw,180px);font-family:"STKaiti","KaiTi",serif;animation:ward-seat .26s ease-out both}
+.stage-seat:nth-child(even) {bottom:6%}
+.stage-seat[data-rank="0"] {bottom:25%}
+.stage-seat[data-rank="2"] {bottom:5%}
+.stage-seat[data-rank="3"] {bottom:21%}
+.stage-seat span,.stage-self img,.stage-self i {display:grid;overflow:hidden;place-items:center;width:clamp(60px,min(9.3vw,42cqh),144px);aspect-ratio: .88;border-radius:44% 44% 4px 4px;border:2px solid #e5c28a;box-shadow:0 0 0 3px #2d251a,0 5px 19px #091113b5;background:radial-gradient(ellipse at 44% 39%,#54716a,#15292a);color:#fff1d0}
+.stage-seat img,.stage-closeup img,.stage-self img {object-fit:cover;object-position:50% 22%}
+.stage-seat img,.stage-closeup img {width:100%;height:100%;min-height:0;min-width:0}
+.stage-seat i,.stage-self i,.stage-closeup i {font:normal 700 clamp(28px,4vw,56px) "STKaiti","KaiTi",serif}
+.stage-seat b {margin-top:-3px;z-index:1;display:block;max-width:100%;min-width:82%;padding:4px 12px;background:linear-gradient(95deg,#c9ac79,#fff2cb 24%,#fff1cd 78%,#ceb987);border-block:1px solid #956d3e;clip-path:polygon(4% 0,96% 0,100% 50%,96% 100%,4% 100%,0 50%);font-size:clamp(17px,1.48vw,24px);letter-spacing:.1em;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage-seat small {max-width:100%;padding:2px 8px;font:14px/1.5 "Microsoft YaHei",sans-serif;color:#f9e8c5;background:#102121ed;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fv .stage-seat:is(:hover,[aria-pressed=true]) {text-decoration:none;filter:brightness(1.08);z-index:2}
+.stage-seat:is(:hover,[aria-pressed=true]) span {border-color:#fff3b6;box-shadow:0 0 0 3px #8b4c30,0 0 26px #ffd47b}
+.stage-seat[aria-pressed=true] b {background:#843523;color:#fff2ce}
+.stage-page {position:absolute;bottom:4px;right:0;z-index:3}
+.stage-desk {position:relative;z-index:3;margin:0 auto 1.5vh;width:min(95%,1380px);display:grid;filter:drop-shadow(0 5px 12px #101a1d77);min-width:0}
+.stage-desk>nav {display:flex;gap:3px;justify-self:end;max-width:100%;overflow-x:auto;scrollbar-width:thin}
+.stage-desk>nav button {padding:7px clamp(12px,1.7vw,26px);background:#142828f5;color:#f3ddb6;border:1px solid #b29863;border-bottom:none;border-radius:5px 5px 0 0;white-space:nowrap;font-size:15px}
+.stage-desk>nav button[aria-pressed=true] {background:#f1dfba;color:#392615;font-weight:bold}
+.stage-desk>nav button:last-child {background:#803d2b;color:#fff0cc}
+.stage-paper {display:flex;align-items:center;gap:18px;min-width:0;position:relative;min-height:88px;background:linear-gradient(102deg,#deca9e,#fff4d9 30%,#f6eacb 84%,#e6d5b3);border:1px solid #f2d799;box-shadow:inset 0 0 0 3px #dcc59a,inset 0 0 0 4px #987041;border-radius:4px 0 0 0;padding:12px 22px;color:#322318}
+.stage-line {flex:1;min-width:0}
+.stage-line>div {display:flex;gap:14px;align-items:center;justify-content:space-between;line-height:1.35;color:#804125}
+.stage-line p,.stage-line>small {display:block;margin:2px 0;max-height:3.15em;overflow:auto;overflow-wrap:anywhere;scrollbar-width:thin;line-height:1.55}
+.stage-line p {font:600 clamp(16px,1.3vw,21px)/1.55 "STKaiti","KaiTi",serif}
+.stage-line>small {color:#685638}
+.stage-line [data-error=true] {color:#9a2918}
+.fv .stage-self,.fv .stage-closeup {border:none;background:none;display:grid;justify-items:center;align-items:center;padding:0;gap:2px;color:#5c4028}
+.stage-self img,.stage-self i {width:45px;height:45px;border-radius:50%;font-size:24px;box-shadow:0 1px 4px #2d201a77}
+.stage-self span {font-size:13px}
+.fv .stage-closeup {align-self:end;position:relative;width:clamp(106px,12vw,164px);height:clamp(96px,20vh,196px);margin-top:clamp(-112px,-9vh,-40px);background:#213f3b;color:#f6e2b8;border:2px solid #b39155;box-shadow:0 3px 12px #201a1259;animation:ward-enter .22s ease-out}
+.stage-closeup b {position:absolute;bottom:0;width:100%;background:#382617ee;border-top:1px solid #a78b50;padding:3px;font-size:14px}
+.stage-person {display:flex;gap:5px;flex-wrap:wrap;max-width:35%}
+.stage-person button {border:1px solid #976638;padding:5px 11px;color:#57311c;background:#ffefc9;font-size:15px;border-radius:3px}
+.stage-person button:nth-child(2) {background:#783420;color:#fff0ce}
+.stage-tray {max-height:clamp(98px,21vh,206px);background:#0f2325f5;color:#ffebc2;padding:9px 12px;overflow:auto;scrollbar-width:thin;border:1px solid #ad8f5c;border-top:none;overscroll-behavior:contain}
+.town-stage[data-wide=true] .stage-tray,.town-stage[data-private=true] .stage-tray {max-height:31vh}
+.stage-tray>fieldset,.stage-actions,.stage-tray .fv-local-links,.stage-journey,.stage-tray .fv-time {border:0;display:flex;flex-wrap:wrap;gap:7px;min-width:0;padding:0;margin:0;align-items:stretch}
+.stage-actions>button,.stage-journey>button,.stage-journey .fv-time button,.stage-tray .fv-local-links button,.stage-journey summary,.stage-journey details button {background:linear-gradient(135deg,#2a4442,#1b3130);color:#ffedc9;border:1px solid #9c895e;padding:6px 12px;min-height:42px;flex:1 1 164px;border-radius:3px;text-align:left;font-size:16px;line-height:1.4}
+.stage-actions>button:first-child {background:linear-gradient(135deg,#90472f,#693325);border-color:#d4a65b}
+.stage-tray button small {display:block;color:#e6d6b9;font-size:13px;line-height:1.5}
+.stage-tray .stage-doors button small {color:inherit;white-space:normal}
+.stage-tray .stage-doors {flex-wrap:wrap}
+.stage-tray .stage-doors button {flex:1 1 210px;text-align:left}
+.stage-tray .fv-sub,.stage-tray .fv-local-links>b,.stage-actions>div,.stage-actions>p,.stage-actions>details {flex-basis:100%;margin:0;color:#f2d79e}
+.stage-tray .fv-local-links {width:100%}
+.stage-index,.stage-clue {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0}
+.stage-tray p {margin:2px 0}
+@keyframes ward-enter {from{opacity:.45;filter:brightness(.76)}}
+@keyframes ward-seat {from{opacity:0;translate:0 8px}}
+@media(max-width:1050px){
+  .stage-head {flex-wrap:wrap}
+  .town-stage .stage-head {gap:2px;padding:6px 12px}
+  .stage-head .stage-doors {width:100%}
+  .stage-desk {width:98%}
+  .stage-paper {gap:9px;padding:10px 12px}
+  .stage-desk>nav button {padding:6px 12px}
+  .fv .fv-nav button[data-venue] {min-height:40px}
+  .stage-head .stage-doors button {padding:5px 10px}
+}
+@media(max-width:760px),(max-height:610px){
+  .fv[data-stage=open] .ts-top-left {display:flex;flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;font-size:12px;gap:7px}
+  .fv[data-stage=open] .ts-top-left>span:nth-child(n+5) {display:none}
+  .fv[data-stage=open] .ts-close {white-space:nowrap;font-size:12px;padding:3px 6px}
+  .fv .fv-nav button[data-venue] {padding:3px 7px;min-height:36px}
+  .fv .fv-nav .ward-badge {width:22px;height:22px}
+  .town-stage .stage-head {gap:0;padding:3px 8px;font-size:13px}
+  .stage-head>div:first-child {gap:7px;max-width:100%}
+  .stage-head b,.stage-head span {font-size:12px}
+  .stage-head h1 {font-size:20px}
+  .stage-doors {padding:2px 0}
+  .stage-head .stage-doors button {min-height:33px;padding:4px 8px}
+  .stage-space {margin:0 6px}
+  .fv .stage-seat {width:min(27vw,103px);bottom:0;position:relative;left:auto!important;transform:none;flex:none;scroll-snap-align:start}
+  .stage-actors {display:flex;align-items:center;gap:6px;overflow-x:auto;pointer-events:auto;scroll-snap-type:x proximity;scrollbar-width:thin}
+  .stage-actors[data-still=true] {right:42%}
+  .stage-seat span {width:clamp(46px,29cqh,82px)}
+  .stage-seat b {font-size:16px}
+  .stage-seat small {font-size:12px}
+  .fv .stage-space .fv-still {width:min(41%,27vh,110cqh);right:0}
+  .stage-desk {width:100%;margin:0}
+  .stage-desk>nav {justify-self:start;width:100%;gap:1px}
+  .stage-desk>nav button {flex:1 0 auto;font-size:13px;padding:7px 8px}
+  .stage-line p {font-size:15px}
+  .stage-line>small {font-size:12px;max-height:3em}
+  .stage-line>div {font-size:13px;gap:4px}
+  .stage-paper {padding:9px 10px;min-height:72px;flex-wrap:wrap;gap:5px}
+  .stage-self span {font-size:11px}
+  .stage-self img,.stage-self i {width:36px;height:36px}
+  .fv .stage-closeup {margin:0;width:85px;height:91px;align-self:center}
+  .stage-closeup b {font-size:12px}
+  .stage-person {flex-basis:100%;max-width:none;justify-content:center}
+  .stage-person button {padding:5px 7px;font-size:13px}
+  .stage-tray {padding:5px 7px;max-height:22dvh}
+  .stage-actions>button,.stage-journey>button,.stage-tray .fv-local-links button {font-size:14px;padding:6px;flex-basis:138px}
+  .stage-tray button small {font-size:12px}
+  .town-stage[data-wide=true] .stage-tray,.town-stage[data-private=true] .stage-tray {max-height:26dvh}
+}
+@media(max-height:650px){
+  .fv[data-stage=open] .fv-view {overflow:auto}
+  .town-stage {min-height:518px}
+  .stage-paper {min-height:66px}
+  .stage-tray {max-height:121px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  .fv[data-stage=open] :is(.ts-bg-img,.stage-seat,.stage-closeup) {animation:none}
+  .town-stage button {transition:none}
+}
+.town-scenery,.stage-lights {pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
+.town-scenery {overflow:hidden;z-index:-1}
+.town-scenery[data-painted=true] {opacity:.45}
+.town-scenery[data-night=true] {background:#09172928}
+.stage-emblem {position:absolute;right:4%;top:4%;height:clamp(110px,26vh,237px);filter:drop-shadow(3px 7px 5px #150b08a8)}
+.stage-steam {position:absolute;left:75%;top:37%;width:15%;height:15%}
+.stage-steam i {position:absolute;bottom:0;left:18%;border-radius:50%;width:34%;height:70%;background:#ffeec9;opacity:0;filter:blur(12px);animation:ward-steam 4.4s ease-out infinite}
+@keyframes ward-steam {0%{opacity:0;transform:scale(.3)}38%{opacity:.32}100%{opacity:0;transform:translate(38%,-152%) scale(1.3)}}
+@media(prefers-reduced-motion:reduce){.stage-steam i{animation:none}}
+@media(max-width:760px){.stage-emblem{top:8%;height:16vh}}
+
+.fv[data-watch-scene=open] .fv-body {display:flex;position:relative;min-height:0}
+.fv[data-watch-scene=open] .fv-view {flex:1}
+.fv[data-watch-scene=open] .stage-night-error {position:absolute;bottom:0;inset-inline:0;z-index:3;color:#ffdec2;background:#5d211a;padding:8px}
+.stage-clue input {flex:1;min-width:0;border:1px solid #c4a776;background:#fff3d8;color:#292319;padding:10px;font-size:16px}
+.stage-clue button[type=submit] {background:#913f2b}
+.stage-actions>.nv-porch {flex:1 1 170px;align-self:center}
+.stage-actions>.nv-porch.nv-home {flex:1 0 100%;max-width:100%;margin-inline:auto}
+.town-stage[data-private=true] .stage-actions>.nv-porch {order:-1}
+.town-stage[data-private=true] .stage-tray[data-tab=现场] {max-height:36dvh}
+.stage-head>div:first-child {min-width:0}
+.stage-head>div:first-child>span {max-width:32vw;overflow-wrap:anywhere}
+@media(max-width:760px){
+ .stage-head>div:first-child>span {max-width:none;flex:1;line-height:1.22}
+ .stage-head h1 {flex-shrink:0;max-width:48vw}
+ .stage-clue button {font-size:13px;padding:7px 5px}
+ .stage-clue {flex-wrap:wrap}
+ .stage-clue input {flex-basis:100%}
+}
+
+/* 宣纸主题按下时会替换 transform。站位仍以原锚点居中，命中区不能跟着指针移走。 */
+.fv .stage-space button.fv-still:active:not(:disabled) {transform:translateY(-50%);scale:1}
+.fv .stage-space button.stage-seat:active:not(:disabled) {transform:translateX(-50%);scale:1}
+@media(max-width:760px),(max-height:610px){
+  .fv .stage-space button.stage-seat:active:not(:disabled) {transform:none}
 }

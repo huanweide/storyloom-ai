@@ -65,6 +65,7 @@ export interface LLMRequest {
 }
 
 export interface LLMResponse {
+  finishReason?: string;
   content: string;
   usage: {
     promptTokens: number;
@@ -316,6 +317,7 @@ async function attemptChat(
     ok: true,
     value: {
       content: message?.content || "",
+      ...(typeof choice.finish_reason==="string"?{finishReason:choice.finish_reason}:{}),
       usage: {
         promptTokens: data.usage?.prompt_tokens || 0,
         completionTokens: data.usage?.completion_tokens || 0,
@@ -501,7 +503,7 @@ export function createLLMClient(config: LLMConfig, options?: { projectId?: strin
       const projectId = request.projectId ?? options?.projectId ?? null;
       // R2：一次业务生成的关联 ID + 总尝试数硬上界（单一 owner，避免各层重复重试把 429 打成风暴）
       const requestId = request.requestId ?? createRequestId();
-      const maxAttempts = retryBudget({ retriesPerTarget: DEFAULT_RETRIES, targets: chain.length, hardCap: MAX_TOTAL_ATTEMPTS });
+      const maxAttempts = config.townGemini ? 1 : retryBudget({ retriesPerTarget: DEFAULT_RETRIES, targets: chain.length, hardCap: MAX_TOTAL_ATTEMPTS });
       let attemptsUsed = 0;
 
       for (const target of chain) {
@@ -566,7 +568,7 @@ export function createLLMClient(config: LLMConfig, options?: { projectId?: strin
       let firstTokenMs: number | null = null; // 首个正文 token 延迟（闭包共享给 onUsage）
       const projectId = request.projectId ?? options?.projectId ?? null;
       const requestId = request.requestId ?? createRequestId();
-      const maxAttempts = retryBudget({ retriesPerTarget: DEFAULT_RETRIES, targets: chain.length, hardCap: MAX_TOTAL_ATTEMPTS });
+      const maxAttempts = config.townGemini ? 1 : retryBudget({ retriesPerTarget: DEFAULT_RETRIES, targets: chain.length, hardCap: MAX_TOTAL_ATTEMPTS });
       let attemptsUsed = 0;
 
       for (const target of chain) {
@@ -759,7 +761,7 @@ export async function completeText(
     // 这里刻意**不对** 429 / 5xx 降级：那类失败 chat() 内部已经重试过 3 次，
     // 再补一轮等于把请求数翻倍，而在限流场景下加倍请求只会让情况更糟。
     // （此前是不分青红皂白一律降级，与注释里写的"通常 4xx"不符。）
-    if (opts?.json && isFatalLLMError(e)) {
+    if (!config.townGemini && opts?.json && isFatalLLMError(e)) {
       const res2 = await client.chat(baseReq);
       return res2.content;
     }

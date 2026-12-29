@@ -58,7 +58,7 @@ import {
   type LivePlan, type SheetLike,
 } from "@/core/game/world-live";
 import { normalizeAssets, settleProduction, type PlaceAsset } from "@/core/game/world-places";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import {
   buildBondRequestPrompt,
   composeBondSteps,

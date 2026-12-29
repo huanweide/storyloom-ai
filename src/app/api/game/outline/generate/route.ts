@@ -10,7 +10,7 @@ import { jsonError } from "@/lib/api-error";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters, getApprovedLore } from "@/lib/approved-cards";
-import { getEffectiveConfig, createLLMClient } from "@/core/llm/client";
+import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import { formatStorylines, filterActiveStorylines } from "@/core/pipeline/outline-context";
 import { safeJson } from "@/lib/api-body";
 

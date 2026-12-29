@@ -1,13 +1,29 @@
+import { useCallback, useState } from "react";
+import { createPortal } from "react-dom";
 import type { publicVisit } from "@/core/game/night-story-server";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { CityPactButton } from "./CityPactButton";
+import { ageMark } from "./role-age";
+import "./NightPanel.css";
+
 type Visit = ReturnType<typeof publicVisit>;
 type Props = {
   x: Visit;
   sessionId?: string;
   act: (op: string, args?: Record<string, unknown>) => void;
   busy: boolean;
+  currency?: string;
+  wallet?: number;
+  avatars?: Record<string, string>;
 };
+const doorSigns: Record<string, [string, string]> = {
+  willow: ["铃", "柳巷小院"],
+  bridge: ["灯", "石桥旧屋"],
+  mill: ["磨", "水磨人家"],
+};
+
+// 沿用同一户的既有布景。门外只给街景，不提前泄露屋内人物。
+
 export function nightPicture(x?: Visit) {
   if (!x) return "";
   const { v, entry: e } = x;
@@ -31,274 +47,272 @@ export function nightPicture(x?: Visit) {
               : "";
   return id ? "/weaver/ward/night/" + id + ".webp" : "";
 }
-export function NightSequence({ x, act, busy, sessionId }: Props) {
+
+function publicAge(x: Visit, name: string) {
+  return x.watch.ages?.[name] ?? x.residents?.find(c => c.name === name)?.age;
+}
+
+function NightGuest({ x, name, avatar }: { x: Visit; name: string; avatar?:string }) {
+  const manor = x.residents?.find(c => c.name === name);
+  const city = x.city.rows.find(c => c.name === name);
+  const [failed, setFailed] = useState("");
+  const portrait = avatar || city?.portrait || manor?.portrait;
+  const age = publicAge(x, name);
+  const guard = x.watch.patrol.includes(name);
+  const role = guard ? "巡卫" : manor?.role || city?.role || (x.entry.guest.name === name ? "住户" : "来客");
+  return (
+    <button
+      type="button"
+      className="nv-guest"
+      data-guest={name}
+      onClick={() => requestCharacterCard(name, {
+        ...manor, name, age, role, portrait, profile: manor?.bio, origin: manor ? "town-night" : undefined,
+      })}
+    >
+      {portrait && failed !== portrait
+        ? <img src={portrait} alt="" onError={() => setFailed(portrait)} />
+        : <i aria-hidden="true">{name.slice(0, 1)}</i>}
+      <span><b>{name}</b>　{ageMark(age)}
+        <small>{role} · {x.sleeping.includes(name) ? "已歇下" : guard ? "巡夜" : city?.activity || "在场"}</small>
+      </span>
+    </button>
+  );
+}
+
+export function NightSequence({ x, act, busy, sessionId, avatars }: Props) {
   const s = x.v.night.scene;
-  if (!s) return null;
+  if (!s || x.watch.guard || x.watch.held) return null;
   const meeting = s.seed === "cityTalk";
   const ended = meeting && !s.choices.length;
+  const current = meeting && !!s.guest && x.people.includes(s.guest);
+  const canContinue = !meeting || (!ended && current && !x.sleeping.includes(s.guest) && !x.entry.outside && !x.entry.infiltrated);
   return (
-    <section className="fv-night" aria-live="polite">
-      <div className="fv-path">
-        {x.place}　/　{meeting ? s.guest + " · 交谈" : "见闻"} {s.step}　·　
-        {x.time}
+    <section className="fv-night nv-scenes" aria-label={meeting ? "交谈" : "现场见闻"} aria-busy={busy}>
+      <div className="nv-lead">
+        {current && <NightGuest name={s.guest} x={x} avatar={avatars?.[s.guest]} />}
+        <div>
+          <div className="fv-path">{x.place}　/　{meeting ? "交谈" : "见闻"} {s.step}　·　{x.time}</div>
+          <h2>{s.title}</h2>
+        </div>
       </div>
-      <h2>{s.title}</h2>
       {s.history.length > 1 && (
         <details>
           <summary>回顾前情</summary>
-          {s.history.slice(0, -1).map((text, i) => (
-            <p key={i}>{text}</p>
-          ))}
+          {s.history.slice(0, -1).map((text, i) => <p key={i}>{text}</p>)}
         </details>
       )}
-      <p>{s.text}</p>
-      {meeting && s.proposal && <p>待双方确认 · {s.proposal}</p>}
-      {s.clue && <strong>记下了 · {s.clue}</strong>}
+      <div key={"lines-"+s.step} aria-live="polite" className="nv-lines">
+        <p>{s.text}</p>
+        {meeting && s.proposal && <p>待双方确认 · {s.proposal}</p>}
+        {s.clue && <strong>已记入见闻簿 · {s.clue}</strong>}
+      </div>
+      {canContinue && <form className="inn-improvise nv-input" key={s.step}
+        onSubmit={event => {
+          event.preventDefault();
+          const custom = String(new FormData(event.currentTarget).get("intent") || "").trim();
+          if (custom && !busy) act(meeting ? "cityImprovise" : "improvise", { custom });
+        }}>
+        <input name="intent" aria-label="自定行动" maxLength={280} required disabled={busy}
+          placeholder={meeting ? "想和对方说什么？" : "换个做法，写下你想说的话或动作…"} />
+        <button type="submit" disabled={busy}>{meeting ? "开口" : "行动"}</button>
+      </form>}
       <fieldset disabled={busy}>
-        {s.choices.map((c, i) => (
-          <button
-            key={i}
-            data-branch={i}
-            onClick={() =>
-              act(meeting ? "cityNext" : "followScene", { index: i })
-            }
-          >
-            {i + 1}　{c}
-          </button>
-        ))}
-        {!meeting && (
-          <button data-night="listen" onClick={() => act("listen")}>
-            继续偷听
-          </button>
-        )}
-        {ended && <span>时辰已变，谈话暂歇。</span>}
-        {meeting && !ended && sessionId && (
-          <CityPactButton
-            sessionId={sessionId}
-            revision={x.v.revision}
-            name={s.guest}
-            text={s.proposal || ""}
-          />
-        )}
-        {meeting && (
-          <button type="button" onClick={() => requestCharacterCard(s.guest)}>
-            查看{s.guest}的角色卡
-          </button>
-        )}
-        <button onClick={() => act("endScene")}>
+        {canContinue && s.choices.map((c,i) => <button type="button" key={i} data-branch={i}
+          onClick={() => act(meeting ? "cityNext" : "followScene", { index: i })}>
+          <em>{i + 1}</em>{c}
+        </button>)}
+        {!meeting && <button type="button" data-night="listen" onClick={() => act("listen")}>继续偷听</button>}
+        {!canContinue && <span>时辰已变，谈话暂歇。</span>}
+        {meeting && canContinue && sessionId && <CityPactButton
+          sessionId={sessionId} revision={x.v.revision} name={s.guest} text={s.proposal || ""}/>}
+        <button type="button" data-night="endScene" onClick={() => act("endScene")}>
           {meeting ? "暂别 · 留在此处" : "结束观察 · 留在此处"}
         </button>
       </fieldset>
-      {!ended && (
-        <form
-          className="inn-improvise"
-          key={s.step}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const custom = String(
-              new FormData(event.currentTarget).get("intent") || "",
-            ).trim();
-            if (custom && !busy)
-              act(meeting ? "cityImprovise" : "improvise", { custom });
-          }}
-        >
-          <input
-            name="intent"
-            aria-label="自定行动"
-            maxLength={280}
-            required
-            disabled={busy}
-            placeholder="换个做法，写下你想说的话或动作…"
-          />
-          <button type="submit" disabled={busy}>
-            自行行动
-          </button>
-        </form>
-      )}
     </section>
   );
 }
-export function NightActions({ x, act, busy }: Props) {
-  const { v, entry: e } = x,
-    n = v.night,
-    m = e.estate;
-  const button = (op: string, title: string, hint?: string) => (
-    <button type="button" data-night={op} onClick={() => act(op)}>
-      {title}
-      {hint && <small>{hint}</small>}
-    </button>
-  );
-  return (
-    <>
-      {busy && <p role="status">正在留意周围的动静…</p>}
-      {n.scene ? (
-        button(
-          "endScene",
-          n.scene.seed === "cityTalk" ? "结束交谈" : "结束观察",
-          "保留已经记下的见闻",
-        )
-      ) : (
-        <>
-          {button("observe", "观察", "留意动静 · 可继续偷听或退出")}
-          {e.outside && e.gate && (
-            <>
-              {button(
-                "sneak",
-                "潜入",
-                "掷 20 面骰 ＋ 身法 " +
-                  e.skill +
-                  " ＋ 气运 " +
-                  e.luck +
-                  "　难度 " +
-                  e.dc,
-              )}
-              {n.kit > 0
-                ? button(
-                    "sneakKit",
-                    "用夜行囊潜入",
-                    "加 4 点 · 余 " + n.kit + " 份",
-                  )
-                : null}
-              {e.privateDoor &&
-                button("knock", "敲门拜访", "主人可能开门，也可能拒绝")}
-            </>
-          )}
-          {e.outside && !e.gate && button("cross", "进门")}
-          {v.venue === "inn" &&
-            !e.outside &&
-            (!v.room || v.room === "lobby") &&
-            button("buyKit", "购买夜行囊", "12 灵石 · 可带五份")}
-          {e.type === "inn" &&
-            e.outside &&
-            button("rent", "租下客房", "30 灵石 · 至次日清晨，原住客换房")}
-          {e.paid && button("sleepInn", "一觉到天亮")}
-          {v.venue === "homes" &&
-            button("findHome", "寻访民居", "沿巷转到另一家门前")}
-          {v.venue === "manor" &&
-            !e.outside &&
-            m.present.length > 0 &&
-            button("talkHouse", "问起往事", "向宅中人打听已知的线索")}
-          {!e.outside &&
-            (e.infiltrated || (e.privateDoor && !e.mine && !e.paid)) &&
-            button("withdraw", "退回门外")}
-          {n.lastRoll && <p>{n.lastRoll}</p>}
-        </>
-      )}
-      {v.venue === "manor" && (
-        <>
-          <div className="fv-sub">
-            宅中名册 · {m.present.length + x.entry.lodgers.length} 人在住
-          </div>
-          {x.residents.map((c) => (
-            <details key={c.name} className="fv-resident">
-              <summary>
-                <button
-                  type="button"
-                  title={`查看${c.name}的角色卡`}
-                  aria-label={`查看${c.name}的角色卡`}
-                  style={{ padding: 0, minWidth: 42, minHeight: 44 }}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    requestCharacterCard(c.name, {
-                      ...c,
-                      origin: "town-night",
-                      profile: c.bio,
-                    });
-                  }}
-                >
-                  {c.portrait ? (
-                    <img src={c.portrait} alt="" />
-                  ) : (
-                    c.name.slice(0, 1)
-                  )}
-                </button>
-                {c.name}　{c.role} · {c.status}
-              </summary>
-              {c.portrait && (
-                <button
-                  type="button"
-                  aria-label={`打开${c.name}的角色卡`}
-                  style={{ width: "100%", marginTop: 10, padding: 0 }}
-                  onClick={() =>
-                    requestCharacterCard(c.name, {
-                      ...c,
-                      origin: "town-night",
-                      profile: c.bio,
-                    })
-                  }
-                >
-                  <img
-                    style={{
-                      display: "block",
-                      width: "100%",
-                      height: "min(40vh, 400px)",
-                      objectFit: "contain",
-                    }}
-                    src={c.portrait}
-                    alt={c.name + "立绘"}
-                  />
-                </button>
-              )}
-              <p>
-                {c.age && c.age + " 岁 · "}
-                {c.bio}
-              </p>
-              <p>{c.voice}</p>
-            </details>
-          ))}
-          <details>
-            <summary>宅契 · {m.owner || "空置"}</summary>
-            <p>
-              {m.couples
-                .map((pair) => pair.join(" 与 ") + " 结为夫妻")
-                .join("。")}
-            </p>
-            <p>
-              {m.deed
-                ? "地契归 " + m.deed.owner
-                : m.canBuy
-                  ? "截至第 " + m.buyUntil + " 日可购入"
-                  : "原住户全数身故后方可购买 · " + e.price + " 灵石"}
-            </p>
-            {!n.scene &&
-              m.canBuy &&
-              button("deedBuy", "购入宅邸 · " + e.price + " 灵石")}
-            {!n.scene && e.mine && (
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const target = String(
-                    new FormData(event.currentTarget).get("recipient") || "",
-                  );
-                  if (
-                    target &&
-                    window.confirm(
-                      "将宅邸所有权转交给" + target + "？交割后你将失去地契。",
-                    )
-                  )
-                    act("deedGift", { target });
-                }}
-              >
-                <select name="recipient" required aria-label="受赠人">
-                  <option value="">选一位受赠人</option>
-                  {e.giftCandidates.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                </select>
-                <button type="submit">赠送地契</button>
-              </form>
-            )}
-          </details>
-        </>
-      )}
-      {n.clues.length > 0 && (
-        <details>
-          <summary>见闻簿 · {n.clues.length} 条</summary>
-          {[...n.clues].reverse().map((line, i) => (
-            <p key={i}>{line}</p>
-          ))}
-        </details>
-      )}
-    </>
-  );
+
+function RollReceipt({ text }: { text: string }) {
+  if (!text) return null;
+  const die = text.match(/^骰点\s*(\d+)/)?.[1];
+  const [description, ...tail] = text.split(" · ");
+  return <div role="status" className="nv-roll" aria-label="上次掷骰结果">
+    {die && <span className="nv-die" aria-hidden="true">{die}</span>}
+    <span><b>上次掷骰{tail.length ? " · " + tail.join(" · ") : ""}</b>
+      <small>{description}</small></span>
+  </div>;
+}
+
+function Deed({ x, act, busy, currency = "灵石", wallet }: Props) {
+  const e = x.entry;
+  const m = e.estate;
+  const [recipient, choose] = useState("");
+  const [seal, sign] = useState("");
+  const valid = e.giftCandidates.includes(recipient) && !!recipient;
+  const short = wallet != null && wallet < e.price;
+  if (!e.mine && !m.canBuy && !m.deed && m.status !== "vacant") return null;
+  return <section className="nv-deed" aria-label="宅契">
+    <div className="nv-title"><b>宅契</b><span>
+      {e.mine ? "归你所有" : m.deed ? "已过户" : m.canBuy ? "第 " + m.buyUntil + " 日截止" : "等待下一任宅主"}
+    </span></div>
+    {m.canBuy && (seal === "buy" ? <div className="nv-inline">
+      <button type="button" disabled={busy || short} data-night="deedBuy"
+        onClick={() => { sign(""); act("deedBuy"); }}>立契 · 支付 {e.price} {currency}</button>
+      <button type="button" onClick={() => sign("")}>暂缓</button>
+    </div> : <button type="button" disabled={busy || short} onClick={() => sign("buy")}>
+      购入宅邸 · {e.price} {currency}{short && " · 钱囊不足"}
+    </button>)}
+    {e.mine && e.giftCandidates.length>0 && <div className="nv-inline">
+      <select aria-label="受赠人" value={valid ? recipient : ""} disabled={busy}
+        onChange={e => { choose(e.target.value); sign(""); }}>
+        <option value="">选一位受赠人</option>
+        {e.giftCandidates.map(n => <option key={n} value={n}>{n} · {ageMark(publicAge(x,n))}</option>)}
+      </select>
+      {valid && seal === "gift" ? <>
+        <strong>交契后宅邸归{recipient}，你将失去所有权。</strong>
+        <button type="button" data-night="deedGift" disabled={busy}
+          onClick={() => { sign(""); act("deedGift",{target:recipient}); }}>交契给{recipient}</button>
+        <button type="button" onClick={() => sign("")}>取消</button>
+      </> : <button type="button" disabled={busy||!valid} onClick={() => sign("gift")}>赠送地契</button>}
+    </div>}
+  </section>;
+}
+
+
+// 复用主场景中央的站位。独立载入或旧版外壳没有站位时，仍可在原地操作。
+function VisitCast({ x, act, busy, avatars, canKnock, here }: Props & {canKnock: boolean; here: string[]}) {
+  const [area, attach] = useState<HTMLElement | null>(null);
+  const mount = useCallback((node:HTMLDivElement | null) => {
+    const space = node?.closest(".town-stage")?.querySelector<HTMLElement>(".stage-space");
+    attach(space || null);
+  }, []);
+  const actors = [...new Set(x.people)].filter(name=>name && name !== x.city.me &&
+    (!x.entry.outside || (!x.entry.occupants.includes(name) && x.entry.guest.name !== name)));
+  if (!actors.length && !canKnock) return null;
+  const buttons = <ul className={area ? "nv-cast" : "nv-here"} aria-label="此处人事">
+    {canKnock && <li key="door" className="nv-door">
+      <button type="button" data-night="knock" disabled={busy} onClick={() => act("knock")}>
+        <svg aria-hidden="true" viewBox="0 0 90 96" width="82" height="88" fill="none">
+          <path d="M45 3 68 11 77 34 68 57 45 65 22 57 13 34 22 11Z" fill="#643629" stroke="#ebc98a" strokeWidth="3"/>
+          <path d="M45 10 62 17 70 34 62 51 45 58 28 51 20 34 28 17Z" fill="#2c2520" stroke="#c39358" strokeWidth="2"/>
+          <circle cx="45" cy="34" r="15" fill="#875730" stroke="#ecceb0" strokeWidth="2"/>
+          <g className="nv-ring">
+            <circle cx="45" cy="63" r="24" stroke="#43301a" strokeWidth="11"/>
+            <circle cx="45" cy="63" r="24" stroke="#d19c59" strokeWidth="7"/>
+            <path d="M23 72A24 24 0 0 0 67 72" stroke="#ffdf9f" strokeWidth="3" strokeLinecap="round"/>
+          </g>
+          <path d="M39 30h12v15H39z" fill="#f4d4a1" stroke="#845331" strokeWidth="2"/>
+        </svg>
+        <b>敲门拜访</b><small>等主人应门 · 1 行动</small>
+      </button>
+    </li>}
+    {actors.map(name => <li key={"person-" + name}>
+      <NightGuest x={x} name={name} avatar={avatars?.[name]} />
+      {!x.entry.infiltrated && here.includes(name) && !x.sleeping.includes(name) &&
+        <button type="button" data-night="cityTalk" disabled={busy} aria-label={"同" + name + "交谈"}
+          onClick={() => act("cityTalk", { target:name })}>交谈</button>}
+    </li>)}
+  </ul>;
+  return <div ref={mount} className="nv-mount">{area ? createPortal(buttons,area) : buttons}</div>;
+}
+
+
+function Threshold({ x, busy, act }: Props) {
+  const { entry: e, v, watch } = x;
+  const kit = v.night.kit;
+  const bonus = (x.roomItems.includes("撬锁工具") ? 2 : 0) + (x.roomItems.includes("夜路图") ? 1 : 0);
+  // 老接口只返回末 50 种物品。缺席不代表未持有，不能据此拦截玩家。
+  const incomplete = x.roomItems.length >= 50 && bonus < 3;
+  // 这里只预告点数，不掷骰、不扣物。最终判定以服务端回执为准。
+  const reason = watch.doorReason || (e.remaining === 0 ? "今日机会已尽" : "");
+  const roll = (useKit: boolean) => {
+    const goal = Math.max(2, e.dc - e.skill - e.luck - bonus - (useKit ? 4 : 0));
+    const hint = reason ? "暂不可用" : incomplete ? "按随身行装结算" : goal > 20 ? "本次点数不足" : "须掷出 " + goal + " 点以上";
+    const op = useKit ? "sneakKit" : "sneak";
+    return <button type="button" data-night={op} disabled={busy || !!reason || (!incomplete && goal > 20)} onClick={() => act(op)}>
+      {useKit ? "用夜行囊潜入" : "潜入"}
+      <small>{hint}{useKit && " · 余 " + kit + " 份"}</small>
+    </button>;
+  };
+  return <div className="nv-threshold">
+    <div className="nv-title">
+      <b>{e.dc >= 18 ? "重锁" : "门锁"} · 难度 {e.dc}</b>
+      <span>今日此门余 {e.remaining} 次</span>
+    </div>
+    {reason
+      ? <p role="status" className="nv-caution">{reason}</p>
+      : <p>二十面骰 · 身法 +{e.skill}　气运 +{e.luck}
+        {!incomplete && bonus > 0 && "　行装 +" + bonus}{kit > 0 && "　用囊另加 4"}</p>}
+    <div className="nv-inline">
+      {roll(false)}
+      {kit > 0 && roll(true)}
+    </div>
+    {!reason && <small>消耗 1 行动 · 失手会惊动附近的人{watch.patrol.length ? "，有巡卫经过" : ""}</small>}
+  </div>;
+}
+
+export function NightActions(props: Props) {
+  const { x, act, busy, wallet, currency="灵石" } = props;
+  const { v, entry: e, watch } = x;
+  const n = v.night;
+  const manor = v.venue === "manor";
+  const homes = v.venue === "homes";
+  const sign = homes && v.room ? doorSigns[v.room] : undefined;
+  const gate = e.outside && e.gate;
+  const street = homes && !v.room;
+  const household = manor ? e.occupants : homes && !street ? [e.guest.name] : [];
+  const here = e.outside ? [] : x.people.filter(name => household.includes(name));
+  const awake = here.filter(name => !x.sleeping.includes(name));
+  const label = manor && e.outside ? "裴宅大门" : sign?.[1] || x.doors.find(d => d.id === v.room)?.name || x.place;
+  const action = (op:string,title:string,hint?:string,disabled=false) =>
+    <button type="button" data-night={op} disabled={busy || disabled} onClick={() => act(op)}>
+      {title}{hint && <small>{hint}</small>}
+    </button>;
+  const receipt = n.lastRoll && <RollReceipt text={n.lastRoll} key={n.lastRoll + e.tries}/>;
+  if (watch.held) return null;
+  if (watch.guard) return <section className="nv-porch nv-held">{receipt}
+    {(manor || homes) && <VisitCast {...props} canKnock={false} here={[]}/>}
+  </section>;
+  if (n.scene) return null;
+  const kitFull = n.kit >= 5;
+  const kitShort = wallet != null && wallet < 12;
+  const rentShort = wallet != null && wallet < 30;
+  const canKnock = gate && e.privateDoor && !e.paid && (!manor || e.occupants.length > 0);
+  const canExit = !e.outside && (e.infiltrated || (e.privateDoor && !e.mine && !e.paid));
+  const scoped = manor || homes || e.outside || e.privateDoor || e.infiltrated;
+
+  return <section className={"nv-porch" + (scoped ? " nv-home" : "")}
+    aria-label={scoped ? "到访" + label : "现场见闻"} aria-busy={busy}>
+    {scoped && <header className="nv-sign">
+      <i aria-hidden="true">{sign?.[0] || (manor ? "裴" : street ? "巷" : e.type === "inn" ? "宿" : "夜")}</i>
+      <div><h3>{label}</h3>
+        <small>{e.access}{!e.outside && e.privateDoor && here.length > 0 && " · " + here.length + " 人在此"}
+          {watch.noise > 0 && " · 动静 " + watch.noise}</small></div>
+    </header>}
+    {receipt}
+    {(manor || homes) && <VisitCast {...props} canKnock={canKnock} here={here}/>}
+    {busy && <p role="status">正在留意周围的动静…</p>}
+    <div className="nv-layout">
+      <div className="nv-inline">
+        {canExit && action("withdraw","退回门外")}
+        {!manor && !homes && canKnock && action("knock","敲门拜访","等主人应门 · 1 行动")}
+        {e.outside && !e.gate && !x.closed && action("cross","进门")}
+        {action("observe", "观察", scoped ? (sign && e.outside ? x.roomHint : "留意动静") + " · 1 行动" : undefined)}
+        {manor && !e.infiltrated && awake.length > 0 && action("talkHouse","问起往事","打听宅中旧事 · 1 行动")}
+        {homes && action("findHome",street ? "寻访民居" : "沿巷换一家",street ? "随缘走到一户门前" : undefined)}
+        {v.venue === "inn" && !e.outside && (!v.room || v.room === "lobby") &&
+          action("buyKit","购买夜行囊",kitFull ? "已带满五份" : kitShort ? "钱囊不足" : "12 " + currency + " · 1 行动",kitFull || kitShort)}
+        {e.type === "inn" && e.outside &&
+          action("rent","租下客房",rentShort ? "钱囊不足" : "30 " + currency + " · 住到天明",rentShort)}
+        {e.paid && action("sleepInn","一觉到天亮")}
+      </div>
+      {gate && <Threshold {...props} />}
+    </div>
+    {manor && <Deed {...props}/>}
+    {n.clues.length > 0 && <details className="nv-archive">
+      <summary>见闻簿 · {n.clues.length} 条</summary>
+      {[...n.clues].reverse().map((line,i) => <p key={i}>{line}</p>)}
+    </details>}
+  </section>;
 }

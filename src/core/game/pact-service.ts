@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { observers, type Scene } from "./commission-actions";
 import { alive, BoardError, dayOf, windowOf } from "./commission-sources";
-import { pactAction, tradable, type Pact, type PactCommand, type PactTerms } from "./pact-ledger";
+import { pactAction, tradable, stopPursuit, type Pact, type PactCommand, type PactTerms } from "./pact-ledger";
 import { visitView } from "./town-visit";
 import { readPactNews, currentStep, pactPin, other } from "./pact-news";
 import { at, contacts, decide, hearers, type PactReply } from "./pact-dialogue";
@@ -15,7 +15,7 @@ import { decideRevenge } from "./pact-dialogue";
 const short=z.string().trim().max(80);
 const citySchema=z.object({name:short.min(1), revision:z.number().int().nonnegative().safe()});
 export const requestSchema=z.object({
-  city:citySchema.optional(),
+  city:citySchema.optional(),automatic:z.boolean().optional(),
   sessionId:short.min(1),id:short.optional(),version:z.number().int().positive().optional(),
   action:z.enum(["interpret","draft","revise","respond","agree","post","pickup","perform","deliver","pay","breach","withdraw","tell","tick","expire","inspect","lead","join"]),
   terms:z.unknown().optional(),text:z.string().trim().max(800).optional(),to:short.optional(),
@@ -53,17 +53,23 @@ function due(w:Scene,j:Pact){
   const s=currentStep(j);
   if(j.terms.until!=null && dayOf(w)>j.terms.until && ["draft","open","active","proved"].includes(s))return "expire";
   if(s==="open")return "public";
-  if(s==="active"&&j.trail&&j.terms.hunt?.together&&!j.trail.joined)return "";
+  if(j.trail&&["active","proved"].includes(s)){
+    if(j.trail.turned&&j.stage!=="broken")return "turned";
+    if(j.trail.repelled||!alive(w.sheets[j.terms.holder]))return "stopped";
+    if(j.trail.joined&&(w.ext.journey||j.proof&&w.ext.places?.current!==j.origin))return "";
+    if(j.trail.incoming&&j.trail.alerted&&targetPresent(w,j,j.trail.identified||""))return "";
+  }
+  if(s==="active"&&j.trail&&j.terms.hunt?.together&&!j.trail.joined&&j.stage!=="broken")return "";
   if(s==="active"&&j.trail?.joined&&!j.trail.result&&j.trail.began===undefined)return "";
   if(s==="due"&&j.terms.exchange==="loan"&&j.terms.until!=null&&dayOf(w)<j.terms.until)return "";
   if(s==="due"&&j.terms.issuer!==w.me)return "settle";
   if(["active","proved"].includes(s)&&j.terms.holder!==w.me)return "route";
   return "";
 }
-function nextJob(w:Scene) {
+function nextJob(w:Scene,automatic=false) {
   const stamps=w.ext.pactNews?.turns||{};
   // 同一时辰最多每单一次，轮换承接者，长挂的旧榜不能把新单一直压住。
-  const ready=live(w).filter(j=>due(w,j)&&stamps[j.id]!==windowOf(w));
+  const ready=live(w).filter(j=>(!automatic||j.terms.hunt)&&due(w,j)&&stamps[j.id]!==windowOf(w));
   const age=(j:Pact)=>{const [,round,day,period]=(stamps[j.id]||"").split("/");
     return (Number(day)||0)*10000000+(Number(period)||0)*100000+(Number(round)||0)};
   return ready.sort((a,b)=>age(a)-age(b))[0];
@@ -95,7 +101,7 @@ export function pactView(w:Scene){
       mine:w.items.filter(i=>tradable(w,w.me,i)).map(i=>i.name),
       theirs:w.items.filter(i=>tradable(w,w.cityAt!.name,i)).map(i=>i.name)}:undefined,
     messages:n?.messages.filter(m=>jobs.some(j=>j.id===m.id)).slice(-50)||[],needsTick:!w.cityAt&&!!(nextJob(w)||hostile(w)),stamp:windowOf(w),
-    autoHunt:!w.cityAt&&!!(nextJob(w)?.terms.hunt||!nextJob(w)&&hostile(w)),
+    autoHunt:!w.cityAt&&!!(nextJob(w,true)||hostile(w)),
     party:w.ext.partyMembers||[],targets:targetNames(w),
     story:w.narrative.slice(-390),goods:w.items.filter(i=>i.quantity>0&&!i.hidden&&(!i.owner||i.owner===w.me)).map(i=>i.name),
     places:w.ext.places?.known||[]};
@@ -104,7 +110,7 @@ export type PactView=ReturnType<typeof pactView>;
 function message(w:Scene,j:Pact,a:PactReply,n:string) {
   const book=news(w),text=a.say.slice(0,175);
   book.messages.push({id:j.id,kind:a.decision,who:n,text,day:dayOf(w)});
-  const detail=a.decision==="walk"?n+" · "+text:n?n+"说「"+text+"」":text;
+  const detail=a.decision==="walk"?(text.startsWith(n)?text:n+" · "+text):n?n+"说「"+text+"」":text;
   j.log.push({action:a.decision,actor:n||"榜房",line:detail,day:dayOf(w),round:w.round,knownBy:[w.me,n].filter(Boolean)});
   return j.log.at(-1)!.line;
 }
@@ -203,7 +209,7 @@ function npcStep(w:Scene,j:Pact,a:PactReply){
     return j;
   }
 }
-export type ReplyPlan={a?:PactReply;id?:string;step?:string;enemy?:Awaited<ReturnType<typeof decideRevenge>>};
+export type ReplyPlan={a?:PactReply;id?:string;step?:string;automatic?:boolean;enemy?:Awaited<ReturnType<typeof decideRevenge>>};
 export async function prepare(w:Scene,b:PactRequest):Promise<ReplyPlan>{
   if(b.action==="respond"){
     const j=current(w,b.id);
@@ -212,11 +218,15 @@ export async function prepare(w:Scene,b:PactRequest):Promise<ReplyPlan>{
     return {a:await decide(w,j.terms,"respond",j),id:j.id,step:"respond"};
   }
   if(b.action==="tick"){
-    const j=nextJob(w);
-    if(!j&&hostile(w))return {step:"enemy",enemy:await decideRevenge(w)};
+    const j=nextJob(w,b.automatic);
+    if(!j&&hostile(w))return {step:"enemy",automatic:b.automatic,enemy:await decideRevenge(w)};
     if(!j)return invalid("此刻没有新的进展，推进剧情后再来。");
     const step=due(w,j);
-    if(step==="expire"||!step)return {id:j.id,step};
+    if(!step||step==="expire"||step==="turned"||step==="stopped")return {id:j.id,step};
+    // 已选出发的路程和已开始的交锋由世界时钟推进，抵达或交手后再问下一步。
+    if(step==="route"&&j.trail&&(w.ext.pactNews?.roads[j.id]||j.trail.result&&!j.proof||
+        j.trail.began!==undefined&&j.log.at(-1)?.action==="walk"))
+      return {id:j.id,step,a:{decision:"walk",say:"按原定行动推进"}};
     return {id:j.id,step,a:await decide(w,j.terms,step,j)};
   }
   return {};
@@ -226,9 +236,14 @@ function applyReply(w:Scene,b:PactRequest,plan:ReplyPlan){
   let j=current(w,plan.id);
   if(!j)return invalid("约定已变动。");
   if(b.action==="tick"){
-    if(nextJob(w)?.id!==j.id||due(w,j)!==step)return invalid("已有新的进展，请重读。");
-    news(w).turns[j.id]=windowOf(w);
-    if(step==="expire")return act(w,j,"expire",w.me);
+    if(nextJob(w,b.automatic)?.id!==j.id||due(w,j)!==step)return invalid("已有新的进展，请重读。");
+    if(step==="expire")return act(w,j,"expire",j.terms.issuer);
+    if(step==="stopped")return stopPursuit(w,j);
+    if(step==="turned"){
+      const broken=act(w,j,"breach",w.me,{reason:"向同行的接榜人出手"});
+      leaveHunt(w,broken);
+      return broken;
+    }
   }
   if(!a)return invalid("尚未收到答复。");
   let n=step==="route"?j.terms.holder:other(j,w.me);
@@ -242,6 +257,12 @@ function applyReply(w:Scene,b:PactRequest,plan:ReplyPlan){
       if(mode!==t.mode||reward!==t.reward)j=act(w,j,"revise",n,{terms:{...t,reward,mode}});
     }
   }else if(step==="public"){
+    // 同一人连着嘲讽同一张榜不算新消息。保留他改口询价或接单的机会。
+    const last=news(w).messages.filter(m=>m.id===plan.id).at(-1);
+    if(j.terms.hunt&&a.decision==="mock"&&last?.kind==="mock"&&last.who===a.speaker?.trim()){
+      news(w).turns[j.id]=windowOf(w);
+      return j;
+    }
     n=introduce(w,j,a);
     if(a.decision==="take")j=act(w,j,"take",n);
   }else if(step==="route"){
@@ -250,12 +271,13 @@ function applyReply(w:Scene,b:PactRequest,plan:ReplyPlan){
     if(a.decision==="pay")j=act(w,j,"pay",n);
     if(a.decision==="breach")j=act(w,j,"breach",n,{reason:a.say});
   }
+  if(b.action==="tick")news(w).turns[j.id]=windowOf(w);
   message(w,j,a,n);
   return j;
 }
 export function issueRevenge(w:Scene,plan:ReplyPlan){
   const enemy=hostile(w),a=plan.enemy;
-  if(!enemy||!a||enemy.name!==a.name||nextJob(w))return invalid("局势已变，稍后再听消息。");
+  if(!enemy||!a||enemy.name!==a.name||nextJob(w,plan.automatic))return invalid("局势已变，稍后再听消息。");
   news(w).turns["enemy/"+a.name]=String(dayOf(w));
   if(a.aim==="pass"||a.amount<1||a.amount>enemy.budget||!a.text)return;
   const order={find:"寻人",fight:"击败",kill:"追杀"}[a.aim];
@@ -276,7 +298,8 @@ export function applyPact(w:Scene,b:PactRequest,plan:ReplyPlan){
     const j=existing,h=j?.trail;
     if(!j||!h||j.version!==b.version||!activeHunt(j)||w.ext.journey||h.result||
        ![j.terms.holder,j.terms.issuer].includes(w.me))return invalid("请核对当前追索进度。");
-    if(action==="join")return joinHunt(w,j);
+    if(action==="join"&&j.stage!=="broken")return joinHunt(w,j);
+    if(j.stage==="broken")return invalid("已经反目，不能再替对方安排追索。");
     if(action==="lead"){
       if(!b.to||!w.ext.places?.known?.includes(b.to)||b.to===h.lead)return invalid("请选择另一处已经发现的地点。");
       h.lead=b.to;delete h.identified;delete h.began;delete news(w).roads[j.id];
@@ -304,9 +327,9 @@ export function applyPact(w:Scene,b:PactRequest,plan:ReplyPlan){
       to:b.to,terms:t,pending:true,event:old?news(w).evidence[old.id]:undefined});
   }
   if(action==="draft"||action==="revise")bindTrail(w,j);
-  if(j.terms.hunt?.together&&activeHunt(j)&&!j.trail?.joined&&
+  if(j.terms.hunt?.together&&activeHunt(j)&&j.stage!=="broken"&&!j.trail?.joined&&
     (w.ext.partyMembers?.includes(j.terms.holder)||((w.ext.partyMembers?.length||0)<4&&cardPlace(w.sheets[j.terms.holder])===w.ext.places?.current&&!w.ext.journey)))joinHunt(w,j);
-  if(j.trail?.joined&&!["active","proved"].includes(currentStep(j)))leaveHunt(w,j);
+  if(j.trail?.joined&&!["active","proved"].includes(j.stage))leaveHunt(w,j);
   if(["active","proved"].includes(currentStep(j))){
     const t=j.terms;
     const goals=[{id:j.id,title:t.title,name:t.name,parent:t.parent},...pins(w)];

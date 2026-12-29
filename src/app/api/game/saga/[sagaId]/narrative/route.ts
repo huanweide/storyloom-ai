@@ -35,7 +35,7 @@ import { closeSeedManually, makeManualSeed } from "@/core/game/causality-ledger"
 import type { CausalitySeed } from "@/core/game/types";
 import { addClue, completeLine, createLine, isBannedLineTitle, mergeLineDetail, renameLine, switchLineType, updateLineMeta } from "@/core/game/narrative/storyline";
 import { applyLineRevision, applyOrchestratePlan, createLineWithoutPlaceholder, orchestrateStorylinesWithLLM, reviseLineWithLLM } from "@/core/game/narrative/orchestrate";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { applyHygieneOps, auditStorylines, mergeStorylines, promoteCandidate, type HygieneOp } from "@/core/game/narrative/hygiene";
 import { draftLineDetail, draftStorylines } from "@/core/game/narrative/draft";
 import { stageOf } from "@/core/game/narrative/worldline";

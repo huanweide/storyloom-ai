@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { townWriter } from "@/core/llm/town-gemini";
 import { alive, BoardError, canGive, dayOf, purse, sources, windowOf, type Sheet } from "./commission-sources";
 import { observers, type Scene } from "./commission-actions";
@@ -26,6 +26,7 @@ const reply=z.object({
 });
 export type PactReply=z.infer<typeof reply>;
 const drafter=z.object({
+  hunt:z.object({source:z.enum(["card","rumor"]),aim:z.enum(["find","fight","kill"]),together:z.boolean()}).nullish(),
   name:z.string().min(1).max(24),parent:z.string().max(24).optional(),title:z.string().max(28),
   kind:z.enum(["visit","delivery","collect","deed"]),subject:z.string().min(1).max(40),
   recipient:z.string().max(24).nullish(),returnProof:z.boolean(),mode:z.enum(["advance","escrow","credit"]),
@@ -50,7 +51,9 @@ async function ask<T>(instruction:string, data:unknown, schema:z.ZodType<T>){
   try {
     raw=await completeText(instruction,JSON.stringify(data),{config:townWriter(true)??undefined,role:"commission",json:true,maxTokens:1800,temperature:.62});
   } catch(e){
-    const status=String(e instanceof Error?e.message:"").match(/\b(402|429|503|401|403)\b/)?.[1];
+    const error=e instanceof Error?e.message:"";
+    if(error.includes("一分钟内已请求"))throw new BoardError("回信太密，请隔一分钟再听。原约和钱物都未变动。");
+    const status=error.match(/\b(402|429|503|401|403)\b/)?.[1];
     console.warn("[pacts] 回信未完成",status||"network");
     throw new BoardError("暂时收不到回信"+(status?"（"+status+"）":"")+"。未改动约定或钱物。");
   }
@@ -58,11 +61,14 @@ async function ask<T>(instruction:string, data:unknown, schema:z.ZodType<T>){
   catch{throw new BoardError("回信没有交代清楚，未改动原约。请重试。")}
 }
 export async function draftFromText(w:Scene,text:string) {
-  const t=await ask("把玩家的原话整理成可编辑的草案，不代表双方已同意。仅输出 JSON。title 简短标题，name 为具体终点，parent 为上级区域，没有则空字符串。kind=delivery（从委托人取件交给人）/visit（走访或寻人）/collect（取物）/deed（战斗或事迹）。subject 为物品、人名或目标，单纯走访须与 name 相同。recipient 单独填写收件人。returnProof 表示需要回到原地交回执或实物。amount 为正整数赏钱，mode=escrow 押赏、advance 先付或 credit 信用。days 为天数或 null。不要在地点里加行动动词。没有写明的条件只作建议。",{
+  const known=[...new Set([...contacts(w),...Object.keys(w.relations),...w.entities])].filter(n=>n!==w.me&&alive(w.sheets[n]));
+  const rule="涉及悬赏找人、击败或追杀某人时，kind=deed，subject=目标名字，附 hunt 对象，aim 取 find、fight 或 kill，together 表示约好同行，source 仅明确指认已知原角色用 card，编造、传言、存疑或陌生姓名用 rumor。其余任务省略 hunt。";
+  const t=await ask(rule+"把玩家的原话整理成可编辑的草案，不代表双方已同意。仅输出 JSON。title 简短标题，name 为具体终点，parent 为上级区域，没有则空字符串。kind=delivery（从委托人取件交给人）/visit（走访或寻人）/collect（取物）/deed（战斗或事迹）。subject 为物品、人名或目标，单纯走访须与 name 相同。recipient 单独填写收件人。returnProof 表示需要回到原地交回执或实物。amount 为正整数赏钱，mode=escrow 押赏、advance 先付或 credit 信用。days 为天数或 null。不要在地点里加行动动词。没有写明的条件只作建议。",{
     text,此地:w.cityAt?.place||w.ext.places?.current,附近:w.ext.places?.known?.slice(-18),在场:observers(w),币种:w.currency,
-    近况:w.narrative.slice(-580)
+    已知原角色:known,近况:w.narrative.slice(-580)
   },drafter);
-  return {...t,recipient:t.recipient||"",until:t.days==null?null:dayOf(w)+t.days};
+  const hunt=t.hunt?{...t.hunt,source:known.includes(t.subject)&&text.includes(t.subject)?t.hunt.source:"rumor" as const}:undefined;
+  return {...t,kind:hunt?"deed":t.kind,hunt,recipient:t.recipient||"",until:t.days==null?null:dayOf(w)+t.days};
 }
 function persona(w:Scene,n:string,s:Sheet) {
   return {name:n,role:s.role||s.title,faction:s.faction,character:String(s.personality||s.goal||"").slice(0,100),
@@ -96,12 +102,13 @@ export async function decide(w:Scene,t:PactTerms,step:"respond"|"public"|"route"
     主角可支付:payer===w.me&&t.reward.kind==="money"?normalizeEconomy(w.ext.economy).wallet.amount>=t.reward.amount:undefined,
     人选:people.filter(n=>n&&Object.hasOwn(w.sheets,n)).map(n=>persona(w,n,w.sheets[n])),
     世界:sources(w).leads.filter(l=>/^(event|lore|card)\//.test(l.id)).slice(0,3).map(l=>l.title),
-    进度:j&&step==="route"?{当前地点:at(w,person),正在办:j.proof?"取得凭据，返回"+j.origin+"交差":t.kind==="delivery"&&!j.picked?"到"+j.origin+"取件":"前往"+t.name,在途:w.ext.pactNews?.roads[j.id]}:undefined,
-    最近回信:w.ext.pactNews?.messages.filter(m=>m.id===j?.id).slice(-3).map(m=>m.text),
+    进度:j&&step==="route"?{当前地点:at(w,person),正在办:j.proof?"取得凭据，返回"+j.origin+"交差":t.kind==="delivery"&&!j.picked?"到"+j.origin+"取件":"前往"+(j.trail?.lead||t.name),在途:w.ext.pactNews?.roads[j.id]}:undefined,
+    最近回信:w.ext.pactNews?.messages.filter(m=>m.id===j?.id).slice(-3).map(m=>m.who+"："+m.text),
     抽样:step==="public"?windowOf(w):undefined};
   const deal=t.exchange==="loan"?"无息借款。holder 先借出本金给 issuer，issuer 到期还给 holder。":t.exchange==="sale"?"当面现货交易。holder 卖出 subject 一件，issuer 付钱。":"";
   const pursuit=t.hunt?"这是人物悬赏。目标和发榜人绝对不能自己揭榜。角色卡模式以原人物为准，口述可能有诈，不得补造目标。自行权衡与目标及委托人的交情、风险和价码，可质疑或反悔。同行的条件包括跟随委托人。目标若是主角，不能用主角的亲友冒名接单。aim=find寻找、fight击败、kill追杀。":""; 
-  const a=await ask(instructions+"\n"+spec+deal+pursuit,{...data,...(t.hunt?{目标线索:j?.trail?.description,已核实地点:j?.trail?.identified,接单人所在地:cardPlace(w.sheets[t.holder]),追索地点:j?.trail?.lead,请求协助:j?.trail?.began!==undefined}: {})},reply);
+  const fresh=step==="public"?"同一人已表过态就别原样再来。可以换陌生人过问、提出疑点，也可无人回应。":"";
+  const a=await ask(instructions+"\n"+spec+deal+pursuit+fresh,{...data,...(t.hunt?{目标线索:j?.trail?.description,已核实地点:j?.trail?.identified,接单人所在地:cardPlace(w.sheets[t.holder]),追索地点:j?.trail?.lead,请求协助:j?.trail?.began!==undefined}: {})},reply);
   const allowed={respond:["agree","reject","ask","counter","mock"],public:["take","ask","mock","pass"],route:["walk","wait","breach"],settle:["pay","wait","breach"]};
   if(!allowed[step].includes(a.decision))throw new BoardError("这封回信答非所问，保留原约。");
   if(a.decision==="agree"||a.decision==="take"){
@@ -130,7 +137,8 @@ export function conflictingReply(t:PactTerms,a:PactReply){
   if(t.mode!=="advance"&&/预付|先付|先给|先拿|提前付/.test(a.say))return true;
   if(t.mode!=="escrow"&&/押赏|抵押|托管|押入/.test(a.say))return true;
   if(t.mode!=="credit"&&/赊账|信用担保|凭信用/.test(a.say))return true;
-  for(const m of a.say.matchAll(/([零一二两三四五六七八九十百千万\d]+)\s*(?:枚|文|两|灵石|铜钱|银子|金币)/g)){
+  const quoted=a.say.replace(/(?:别|不能|不可|不得|不要)少(?:我)?一(?:枚|文|分|两)/g,"");
+  for(const m of quoted.matchAll(/([零一二两三四五六七八九十百千万\d]+)\s*(?:枚|文|两|灵石|铜钱|银子|金币)/g)){
     const amount=/^\d+$/.test(m[1])?Number(m[1]):parseDurationNumber(m[1]);
     if(t.reward.kind!=="money"||amount!==t.reward.amount)return true;
   }

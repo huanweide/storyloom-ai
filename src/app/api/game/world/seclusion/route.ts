@@ -29,7 +29,7 @@ import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
 import { deriveFactionsFromSheets, normalizeMyFactions } from "@/core/game/world-factions";
 import { addFactionFacts, patchFactionLore, normalizeFactionLore } from "@/core/game/faction-lore";
 import { playerRelationships } from "@/core/game/bond-stage";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 
 export const dynamic = "force-dynamic";
 

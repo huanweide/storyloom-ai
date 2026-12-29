@@ -12,7 +12,7 @@ import { trainingAccess } from "@/core/game/doll-equipment";
 import { activeStreet, runWorldRound, worldView, worldAction } from "./world-round";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { normalizePartyMembers } from "@/core/game/town-gameplay";
 import { destinationOf, chooseParty, checkSearch, readyToTravel, trailStatus } from "@/core/game/dungeon-trail";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
@@ -26,6 +26,7 @@ import { normalizeEconomy } from "@/core/game/economy";
 import { addAttireMark, markDetails } from "@/core/game/mark-heal";
 import {splitBags} from "@/core/game/trade-bag";
 import {memoryContext,recordTrace,cleanTrace,places,type PendingFinish} from "@/core/game/wear-memory";
+import {parseAge} from "@/core/game/family-life";
 import {closetPieces,outfit,eligible} from "@/core/game/wear-closet";
 import {applyPhysiology} from "@/core/game/training-physiology";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
@@ -133,7 +134,9 @@ function attachTraining<T extends { name: string; axes: { fear: number; affectio
     gender: normalizeTrainingGender(s?.gender, "female"),
     training,
     attire:attireOfSheetGendered(s),
+    age:parseAge(s.age),
     canParticipate:eligible(s,true,true),
+    recordedWillingness:eligible(s,true,false),
     pending:s.pendingFinish??null,
     punishThreshold: punishThresholdOf(training),
     output: calcWorkOutput(training),

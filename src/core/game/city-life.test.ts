@@ -56,7 +56,6 @@ it("各处行程互斥，私房、故去、在押和已经住下的人不出现�
   sheets[extra[1]].relationState = { imprisoned: true };
   const names = [
     "inn",
-    "bank",
     "arena",
     "workshop",
     "blackmarket",

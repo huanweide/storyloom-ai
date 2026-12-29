@@ -47,6 +47,8 @@ export async function POST(req: Request) {
         if (body.revision !== view.v.revision)
           throw Error("进度已更新，请重试");
         if(view.v.night.scene?.seed==="cityTalk" && !["endScene","enter"].includes(body.op))throw Error("请先结束这段交谈")
+        if(view.watch.held&&!(body.op==="enter"&&body.venue==="justice"))throw Error("收押期间请先回巡守卫所。");
+        if(view.watch.guard&&!["giveUp","showPapers","runWatch"].includes(body.op))throw Error("请先回应巡夜人的盘问。");
         const gen = sceneOps.has(body.op)
           ? await generateNightScene(
               view,
@@ -110,7 +112,7 @@ export async function POST(req: Request) {
                 npcEvents: appendEvent(ext.npcEvents, {
                   line: view.place + " · " + msg,
                   kind: "panel",
-                  who: (body.op.startsWith("street")||body.op==="dress")&&body.target&&body.target!==me?[me,body.target]:[me],
+                  who: (body.op.startsWith("street")||["dress","helpNeighbor","receiveThanks"].includes(body.op))&&body.target&&body.target!==me?[me,body.target]:[me],
                   knownBy: [
                     me,
                     ...view.people.filter((n) => !view.sleeping.includes(n)),

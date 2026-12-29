@@ -26,7 +26,7 @@ import { parseGeoChain } from "@/core/game/geo-chain";
 import { estimateTravel, isContainerOnlyNode } from "@/core/game/travel";
 import { normalizeClock } from "@/core/game/world-clock";
 import { requiredJourneyLegs } from "@/core/game/scene-coherence";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 
 export interface MapNodeDto {
   name: string;

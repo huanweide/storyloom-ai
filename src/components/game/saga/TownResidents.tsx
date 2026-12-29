@@ -1,9 +1,11 @@
 "use client";
+import { ageMark } from "./role-age";
 import type { Street } from "@/core/game/town-residents";
 import { Figure } from "@/components/game/NameGlyph";
 import styles from "./TownResidents.module.css";
 type Props = {
   street: Street;
+  ageOf?: (name:string)=>number|null|undefined;
   people?: { name: string; portrait: string }[];
   busy: boolean;
   act: (op: string, data?: Record<string, unknown>) => void;
@@ -12,7 +14,7 @@ type Props = {
   enter: (venue: string, room: string) => void;
 };
 
-export function TownResidents({ street: s, people, busy, act, open, talk, enter }: Props) {
+export function TownResidents({ street: s, ageOf, people, busy, act, open, talk, enter }: Props) {
   const goal = s.goal;
   if (s.spot < 0 && !goal) return null;
   // 过客尚未结识时只有当日候选档。查看不能消耗行动或提前把人写进名册。
@@ -34,6 +36,7 @@ export function TownResidents({ street: s, people, busy, act, open, talk, enter 
             name,
             role,
             origin: "town-resident",
+            age: ageOf?.(name),
             portrait,
             ...(guest
               ? {
@@ -53,7 +56,7 @@ export function TownResidents({ street: s, people, busy, act, open, talk, enter 
           shape="circle"
           imgClassName="h-11 w-11 rounded-full object-cover object-top"
         />
-        <span>{name} ›</span>
+        <span>{name} · {ageMark(guest?.age??ageOf?.(name))} ›</span>
       </button>
     );
   };

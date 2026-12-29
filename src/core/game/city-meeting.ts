@@ -9,7 +9,7 @@ import { personNote, writeCityCards } from "./city-life";
 import { remember } from "./inn-life";
 import { appendEvent } from "./world-memory";
 import { readSecrets, discover, addThread } from "./city-secrets";
-import { seedCityRelics, cityRelicById, transferCityRelic } from "./city-relic";
+import { seedCityRelics, mentionedRelic, cityRelicById, transferCityRelic } from "./city-relic";
 import { directCity } from "./city-director";
 import type { GameItem } from "./types";
 
@@ -318,8 +318,8 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
         if (current.goal) s.cares = current.goal;
         s.cityStory = { day: d, round };
         if (secret?.city) secret.city.motive = current.motive;
-        itemChanged =
-          seedCityRelics(items, sheets, round, [actor], current.relic) > 0;
+        const mentioned=mentionedRelic(current.text,current.relic,sheets);
+        if(mentioned)itemChanged=seedCityRelics(items,sheets,round,[actor],mentioned)>0;
       }
       let itinerary = "";
       if (current.next) {

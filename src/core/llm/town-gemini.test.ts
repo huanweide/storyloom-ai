@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { GEMINI_TOWN_MODEL, GEMINI_TOWN_URL, geminiRequest, townWriter } from "./town-gemini";
 
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals()});
-it("只有城镇推演读取本机密钥，禁用时沿用原设置",()=>{
+it("游戏本推演使用本机配置，显式指定 default 时沿用原设置",()=>{
   vi.stubEnv("GEMINI_API_KEY","test-only");
   vi.stubEnv("STORYLOOM_TOWN_MODEL","");
   expect(townWriter(false)).toBeNull();

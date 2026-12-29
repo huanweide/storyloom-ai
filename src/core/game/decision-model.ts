@@ -15,7 +15,7 @@
  * 都返回 null，调用方退回确定性规则——判定层不能成为新的故障点。
  */
 
-import { createLLMClient, getEffectiveConfig } from "@/core/llm/client";
+import { createLLMClient, getEffectiveConfig } from "@/core/llm/game-client";
 
 /** 判定超时：超过就当作"没判"，走规则。宁可快而略粗，不要慢而准。 */
 export const DECISION_TIMEOUT_MS = 1200;

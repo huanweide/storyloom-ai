@@ -61,7 +61,7 @@ import {
   cardsFromHeard, normalizeHeard, renderHeardForPrompt,
   type HeardEntry,
 } from "@/core/game/world-heard";
-import { createLLMClient, getEffectiveConfig, completeText } from "@/core/llm/client";
+import { createLLMClient, getEffectiveConfig, completeText } from "@/core/llm/game-client";
 import { loadScene } from "@/lib/game-scene";
 // v3.38.0 相识账（认识只认来往与证据）+ 传音 · 个人短期记忆（谈长了才落成事件）
 import {

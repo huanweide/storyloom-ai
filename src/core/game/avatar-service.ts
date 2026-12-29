@@ -21,7 +21,7 @@ import { readNarrative, writeEnvelope, envelopeSeeds } from "./narrative/ledger"
 import { parseExtensions, serializeExtensions } from "./session-extensions";
 import { tierHint, tierOf } from "./place-grammar";
 import { generateImage, IMAGE_DEFAULTS, sniffMime } from "@/core/llm/image-client";
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import { acceptedGender, normalizeGender } from "./character-gender";
 import { inferCharacterGender } from "./gender-infer";
 
