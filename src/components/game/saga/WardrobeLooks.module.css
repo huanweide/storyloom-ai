@@ -1,0 +1,15 @@
+.rail {display:grid; gap:10px; margin:0; border-block:1px solid var(--at-line); padding:12px 0; font-size:12px; color:var(--at-ink)}
+.row,.row form,.saved {display:flex; align-items:center; flex-wrap:wrap; gap:6px}
+.row > strong {font-size:14px; margin-right:8px}
+.row > span:not(.saved) {color:var(--at-muted)}
+.row > span:last-child:not(.saved) {margin-left:auto}
+.row input {width:10em; border-radius:5px; border:1px solid var(--at-line); padding:6px 8px; background:#fffaf0; color:inherit; font:inherit}
+.slots {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px}
+.slots button {display:grid; gap:2px; text-align:left; padding:6px 9px; background:#fffdf8a8; color:inherit; border:1px solid var(--at-line); border-radius:6px; font:inherit; cursor:pointer}
+.slots button[aria-pressed=true] {background:#f4e3d7; border-color:var(--at-accent)}
+.slots button:hover {border-color:var(--at-accent)}
+.slots span {color:var(--at-muted); font-size:11px}
+.slots strong {overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:500}
+.saved button + button {background:none; border:0; font:inherit; padding:4px; color:var(--at-accent); cursor:pointer}
+.rail button:disabled {opacity:.55; cursor:default}
+@media (max-width:680px) {.slots {grid-template-columns:repeat(2,minmax(0,1fr))}}

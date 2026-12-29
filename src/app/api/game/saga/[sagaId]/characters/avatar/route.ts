@@ -1,6 +1,6 @@
 /**
  * GET  /api/game/saga/[sagaId]/characters/avatar?name=…&v=…
- *   → 图片本体（PNG/JPEG/WEBP 原样回）；没生成过 → 404（前端回退到首字占位框）。
+ *   → 依次查玩家存图、固定及城镇立绘、本地绘制头像；无档案也无资源才返回 404。
  *      v 是版本号（缓存失效用），服务端不读它。
  *
  * POST /api/game/saga/[sagaId]/characters/avatar
@@ -27,7 +27,8 @@ import { refinePortraitPrompt } from "@/core/llm/portrait";
 import { familyAvatarName, familyStagePrompt } from "@/core/game/family-avatar";
 import { acceptedGender, normalizeGender } from "@/core/game/character-gender";
 import { inferCharacterGender } from "@/core/game/gender-infer";
-import { fixedPortraitOf, portraitDiskPath } from "@/core/game/portrait-library";
+import { localPortraitOf, residentPortraitKey } from "@/core/game/portrait-library";
+import { portraitResponse } from "@/core/game/resident-portrait";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -44,14 +45,16 @@ export async function GET(req: Request, { params }: Params) {
   const { sagaId } = await params;
   const url = new URL(req.url);
   const name = (url.searchParams.get("name") || "").trim();
-  if (!name) return NextResponse.json({ error: "缺少角色名" }, { status: 400 });
+  if (!name || ["__proto__", "prototype", "constructor"].includes(name) || !/^[a-zA-Z0-9_-]+$/.test(sagaId)) {
+    return NextResponse.json({ error: "角色或游戏本无效" }, { status: 400 });
+  }
 
   // 孩子的当前阶段使用独立存储名；档案查询失败时退回角色名旧图。
   let storageName = name;
   let sheet: any = null;
   try {
     const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
-    sheet = saga?.characterSheets && typeof saga.characterSheets === "object"
+    sheet = saga?.characterSheets && typeof saga.characterSheets === "object" && Object.hasOwn(saga.characterSheets, name)
       ? (saga.characterSheets as Record<string, any>)[name]
       : null;
     if (sheet?.family?.childId) {
@@ -84,7 +87,7 @@ export async function GET(req: Request, { params }: Params) {
     }
   }
   // 固定人物头像库兜底：没单独生成/导入过头像的固定人物直接读本机资源（见 portrait-library.ts）。
-  const rel = portraitDiskPath(fixedPortraitOf(name));
+  const rel = localPortraitOf(name, sheet).slice(1);
   if (rel) {
     try {
       const buf = await readFile(path.join(process.cwd(), "public", rel));
@@ -95,8 +98,9 @@ export async function GET(req: Request, { params }: Params) {
           "X-Avatar-Source": "portrait-library",
         },
       });
-    } catch { /* 资源缺失时照旧 404，前端回退首字占位 */ }
+    } catch { /* 缺图时按身份生成，不覆盖已登记的路径 */ }
   }
+  if (sheet && typeof sheet === "object") return portraitResponse(residentPortraitKey(name, sheet), false);
   return NextResponse.json({ error: "还没设置头像" }, { status: 404 });
 }
 

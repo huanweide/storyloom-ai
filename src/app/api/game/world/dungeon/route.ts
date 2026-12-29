@@ -24,10 +24,11 @@ import { deriveWorldAttitude } from "@/core/game/transgression";
 import { ENCOUNTER_INFO } from "@/core/game/encounter";
 import { normalizeEconomy } from "@/core/game/economy";
 import { addAttireMark, markDetails } from "@/core/game/mark-heal";
-import {splitBags} from "@/core/game/trade-bag";
+import { physicalCatalog } from "@/core/game/wardrobe-physical";
+import { updateWornSheets } from "@/core/game/wardrobe-writer";
 import {memoryContext,recordTrace,cleanTrace,places,type PendingFinish} from "@/core/game/wear-memory";
 import {parseAge} from "@/core/game/family-life";
-import {closetPieces,outfit,eligible} from "@/core/game/wear-closet";
+import {outfit,eligible} from "@/core/game/wear-closet";
 import {applyPhysiology} from "@/core/game/training-physiology";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
 import { ATTIRE_MARK_MAX, markPoint, normalizeAttire, attireOfSheetGendered } from "@/core/game/attire";
@@ -246,9 +247,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ok:false,error:"重伤昏迷，需先救治。"},{status:400});
 
     if(["wardrobe","outfit","wash","wet","finish","cancel_finish"].includes(action)){
-      const bag=["wardrobe","outfit"].includes(action)?(await prisma.gameState.findFirst({where:{sessionId},orderBy:{round:"desc"},select:{items:true}}))?.items:[];
-      const {mine}=splitBags((Array.isArray(bag)?bag:[]) as never[],[c.me,"主角","我","自己"],"");
-      const saved=await stateWriter.updateSheets<AnyRec>(c.sagaId,({sheets})=>{
+      const saved=await updateWornSheets<AnyRec>(sessionId,c.sagaId,c.me,({sheets,items})=>{
         const me=asRecord(sheets[c.me]),subject=asRecord(sheets[name]);
         const fail=(error:string)=>({result:{ok:false,error}});
         if(!Object.hasOwn(sheets,name)||!Object.hasOwn(sheets,c.me)||(!isSelf&&!subject.relationState?.imprisoned))return fail("角色不在本次互动中");
@@ -265,7 +264,7 @@ export async function POST(req: Request) {
           return fail("请先确认参与者均已成年且自愿参与");
         const person=asRecord(sheets[receiver]);
         const a=attireOfSheetGendered(person);
-        const catalog=closetPieces(a,person,me,mine.map(row=>({...row})));
+        const catalog=physicalCatalog(a,person,me,items,c.me,receiver);
         if(action==="wardrobe")return {result:{ok:true,catalog,attire:a,receiver}};
         const write=(attire:typeof a)=>({sheets:{...sheets,[receiver]:{...person,attire}},result:{ok:true,attire,receiver}});
         try{

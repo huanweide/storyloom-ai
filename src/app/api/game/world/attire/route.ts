@@ -22,7 +22,7 @@ import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
 import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { appendEvent } from "@/core/game/world-memory";
-import { stateWriter } from "@/core/game/state-write";
+import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { canExecuteWorldAction } from "@/core/game/world-action";
 import { deriveArousalSnapshot } from "@/core/game/world-status";
 import { continueReactionSegments } from "@/core/game/reaction-continuity";
@@ -45,7 +45,9 @@ import {
 import { loadScene } from "@/lib/game-scene";
 // v3.110.0：痕迹分级 / 合并 / 按节恢复 / 语义治疗（纯函数）
 import { addAttireMark, healAttireMarksFromNarrative, tickAttireMarksBySection, treatAttireMarks, type MarkInput } from "@/core/game/mark-heal";
-import { splitBags } from "@/core/game/trade-bag";
+import { everydayAttire, isWorkshopId, regularBag, regularWear, physicalCatalog, updateLook } from "@/core/game/wardrobe-physical";
+import { updateWornSheets } from "@/core/game/wardrobe-writer";
+import type { GameItem } from "@/core/game/types";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
 import {eligible} from "@/core/game/wear-closet";
 import {cleanTrace,recordTrace} from "@/core/game/wear-memory";
@@ -252,7 +254,12 @@ export async function GET(req: Request) {
         attire = cur;
         const toSave = cur;
         await stateWriter.updateSheets(session.saga.id, (ctx) => {
-          const curSheet = (ctx.sheets[target] as AnyRec | undefined) || targetSheet;
+          const curSheet = ctx.sheets[target] as AnyRec | undefined;
+          if (!curSheet) return {};
+          if (JSON.stringify(curSheet.attire)!==JSON.stringify(targetSheet.attire)) {
+            attire=attireOfSheetGendered(curSheet);
+            return {};
+          }
           return { sheets: { ...ctx.sheets, [target]: { ...curSheet, attire: toSave, updatedAt: new Date().toISOString() } } };
         });
       }
@@ -287,14 +294,15 @@ export async function GET(req: Request) {
   const gag = gagOf(attire);
   const items = await latestItems(sessionId);
   // 可穿上身的背包物品（衣物/装备/武器，未隐藏的）
-  const wearable = items
+  const mine = regularBag(items as GameItem[], me);
+  const ordinary = everydayAttire(attire);
+  const wearable = mine
     .filter((it) => it && !it.hidden && ["clothing", "weapon", "equipment", "armor", "accessory"].includes(String(it.category || "")))
     .map((it) => ({ name: String(it.name || ""), category: String(it.category || ""), quantity: Number(it.quantity) || 1 }));
 
   // v3.48.0 · 衣橱 · 藏衣阁：自带 ∪ 行囊里对得上衣橱库的 ∪ 此刻身上穿着/脱下的；没得手的压暗标「未得」
   let collection: ReturnType<typeof buildWardrobeView> | null = null;
   try {
-    const { mine } = splitBags(items as never[], [me, "主角", "我", "自己"], "");
     const meSheet = sheets[me] as AnyRec | undefined;
     const ownedRaw = Array.isArray(meSheet?.wardrobeOwned) ? (meSheet!.wardrobeOwned as unknown[]).map((x) => String(x || "")) : [];
     // v3.48.0 补录：老档没有 wardrobeOwned——把自己此刻穿着/脱下的、以及经历里「自己穿过的」衣裳都并进收藏（只增不减）
@@ -302,7 +310,7 @@ export async function GET(req: Request) {
     try {
       const ownSheet = sheets[me] as AnyRec | undefined;
       if (ownSheet) {
-        const myAttire = attireOfSheetGendered(ownSheet);
+        const myAttire = everydayAttire(attireOfSheetGendered(ownSheet));
         for (const sid of ATTIRE_SLOT_IDS) {
           const w = (myAttire.worn as AnyRec)[sid];
           if (w && w.state !== "off" && w.name) backfill.push(String(w.name));
@@ -312,8 +320,11 @@ export async function GET(req: Request) {
       const extAll = parseExtensions(session.extensions);
       for (const ev of (extAll.npcEvents || []) as AnyRec[]) {
         const line = String((ev && (ev as AnyRec).line) || "");
-        if (!me || !line.includes(me)) continue;
-        for (const m of line.matchAll(/「([^」]{1,24})」/g)) backfill.push(m[1]);
+        // 仅迁移旧档明确穿过的普通衣物。报价、他人衣物和工坊流水不能解锁图鉴。
+        if (Array.isArray(meSheet?.wardrobeOwned) || ev?.kind !== "attire" || !me || !line.includes(me) || !/穿上|换上/.test(line)) continue;
+        for (const m of line.matchAll(/「([^」]{1,24})」/g)) {
+          if (!items.some(it=>it?.craft && it.name===m[1])) backfill.push(m[1]);
+        }
       }
     } catch { /* 补录失败不阻断衣橱 */ }
     const ownedMerged = mergeWardrobeOwned(ownedRaw, backfill);
@@ -332,10 +343,10 @@ export async function GET(req: Request) {
     }
     collection = buildWardrobeView({
       bag: (mine as Array<{ name?: string; source?: string; quantity?: number }>).map((b) => ({ name: String(b.name || ""), source: typeof b.source === "string" ? b.source : undefined, quantity: Number(b.quantity) || 1 })),
-      attire,
+      attire: ordinary,
       ownedNames: ownedMerged,
     });
-    collection = mergeCustomIntoWardrobeView(collection, meSheet?.customWardrobe, attire);
+    collection = mergeCustomIntoWardrobeView(collection, meSheet?.customWardrobe, ordinary);
   } catch (e: any) {
     console.error("[attire] wardrobe view failed:", e?.message || e);
   }
@@ -664,12 +675,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, marks: attire.marks || [], treated: [], mode, note: "没有可治的痕迹" });
     }
     next = resTreat.attire;
-    await stateWriter.updateSheets(session.saga!.id, (ctx) => ({
-      sheets: {
-        ...ctx.sheets,
-        [target]: { ...(ctx.sheets[target] as AnyRec), attire: next, updatedAt: new Date().toISOString() },
-      },
-    }));
+    const treated=await stateWriter.updateSheets(session.saga!.id, (ctx) => {
+      const current=ctx.sheets[target];
+      if (!current || JSON.stringify(current.attire)!==JSON.stringify(targetSheet.attire)) return {result:false};
+      return {sheets:{ ...ctx.sheets, [target]: { ...current, attire: next, updatedAt: new Date().toISOString() } },result:true};
+    });
+    if (!treated.result) return NextResponse.json({ok:false,error:"衣装已有变化，请刷新。"}, {status:409});
     return NextResponse.json({ ok: true, marks: next.marks || [], treated: resTreat.treated, mode, note: mode === "clean" ? "痕迹已洗净/治好" : "痕迹淡去一级" });
   }
 
@@ -743,6 +754,14 @@ export async function POST(req: Request) {
         willingness: willingnessSnapshot(will),
       });
     }
+    case "save_look":
+    case "use_look":
+    case "forget_look": {
+      if (!isSelf) return NextResponse.json({ok:false,error:"只能管理自己的穿搭。"}, {status:403});
+      const title=String(body?.preset||"").trim();
+      changeLine=(action==="save_look"?"已存穿搭":action==="forget_look"?"已移除穿搭":"换上穿搭")+"「"+title+"」";
+      break;
+    }
     case "cloud_set": {
       if (targetSheet.gender === "male") return NextResponse.json({ok:false,error:"云汐套装适配女偶。"}, {status:400});
       for (const slot of CLOUD_SLOTS) {
@@ -758,8 +777,8 @@ export async function POST(req: Request) {
       if (!ATTIRE_SLOT_IDS.includes(slot)) return NextResponse.json({ ok: false, error: "未知槽位" }, { status: 400 });
       const g = slotGuard(slot);
       if (g) return refuse(g.attempt, g.note);
-      next = wearItem(attire, slot, name || DEFAULT_HINT[slot] || slotLabel(slot));
-      changeLine = `${isSelf ? "" : "为对方"}穿上了${slotLabel(slot)}「${next.worn[slot]?.name}」`;
+      if (!name || name.length>24) return NextResponse.json({ok:false,error:"请从衣橱中选择一件衣物。"}, {status:400});
+      changeLine = `${isSelf ? "" : "为对方"}穿上了${slotLabel(slot)}「${name}」`;
       break;
     }
     case "state": {
@@ -850,17 +869,30 @@ export async function POST(req: Request) {
   let relationChangedOut: Record<string, number> = {};
   let relationNoteOut = "";
   let gearConflict="";
-  await stateWriter.updateSheets(session.saga!.id, (ctx) => {
-    const curTarget = (ctx.sheets[target] as AnyRec | undefined) || targetSheet;
-    if(action==="cloud_set"){
-      const latest=curTarget.attire ? attireOfSheetGendered(curTarget) : attire;
+  await updateWornSheets(sessionId,session.saga!.id,me,(ctx) => {
+    const curTarget = ctx.sheets[target] as AnyRec | undefined;
+    if (!curTarget || JSON.stringify(curTarget.attire)!==JSON.stringify(targetSheet.attire)) {
+      gearConflict="衣装已变化，请刷新后再试。";
+      return {};
+    }
+    const latest=curTarget.attire ? attireOfSheetGendered(curTarget) : attire;
+    const player=ctx.sheets[me] || {};
+    if (["save_look","forget_look","use_look","wear"].includes(action)) {
+      try {
+        next=action==="wear"
+          ? regularWear(latest,String(body.slot) as AttireSlot,String(body.name).trim(),curTarget,player,ctx.items,me)
+          : updateLook(latest,physicalCatalog(latest,curTarget,player,ctx.items,me,target),action,String(body.preset||""));
+      } catch(error) {
+        gearConflict=error instanceof Error?error.message:"穿搭已变化，请重新选择。";
+        return {};
+      }
+    } else if(action==="cloud_set"){
       if(latest.insertables.some((i:AttireInsertable)=>i.where==="front"||i.where==="rear")){
         gearConflict="请先取下占用下装的器具。";
         return {sheets:ctx.sheets};
       }
-      next=CLOUD_SLOTS.reduce((a,slot)=>wearItem(a,slot,CLOUD_SET[slot]),latest);
+      next=CLOUD_SLOTS.reduce((a,slot)=>wearItem(a,slot,CLOUD_SET[slot],"old:"+slot+":"+CLOUD_SET[slot]),latest);
     } else if(action==="insert"){
-      const latest=curTarget.attire ? attireOfSheetGendered(curTarget) : attire;
       const where=String(body.where) as AttireInsertable["where"];
       gearConflict=insertionBlock(latest,where) || "";
       if(gearConflict) return {sheets:ctx.sheets};
@@ -903,11 +935,12 @@ export async function POST(req: Request) {
       if (isSelf) {
         // 动作前与动作后的自己都算：直接换甲会把旧甲从 worn 顶掉，不快照就丢了
         for (const snap of [attire, next]) {
-          const wornSnap = snap.worn as AnyRec;
+          const regular=everydayAttire(snap);
+          const wornSnap = regular.worn as AnyRec;
           for (const sid of ATTIRE_SLOT_IDS) {
             const w = wornSnap[sid];
             if (w && w.state !== "off" && w.name) add.push(String(w.name));
-            if (snap.off[sid]) add.push(String(snap.off[sid]));
+            if (regular.off[sid]) add.push(String(regular.off[sid]));
           }
         }
       }
@@ -917,9 +950,15 @@ export async function POST(req: Request) {
       if (mergedList.length !== prevList.length) nextSheets[me] = { ...ownerBefore, wardrobeOwned: mergedList };
     } catch { /* 收藏名单不阻断穿脱本身 */ }
     return { sheets: nextSheets };
+  }).catch(error=>{
+    if (!(error instanceof StateWriteError)) throw error;
+    gearConflict=error.message;
   });
 
   if(gearConflict) return NextResponse.json({ok:false,error:gearConflict},{status:409});
+  if (action==="save_look" || action==="forget_look") {
+    return NextResponse.json({ok:true,change:changeLine,target:{name:target,attire:next}});
+  }
   const fresh = await loadSession(sessionId);
   const freshSheets = (((fresh?.saga?.characterSheets || sheets) as AnyRec)[target]) as AnyRec | undefined;
   const freshAttire = attireOfSheetGendered(freshSheets);
@@ -955,7 +994,9 @@ export async function POST(req: Request) {
   try {
     const eventSeed = (Math.floor(Math.random() * 0x7fffffff) ^ Date.now()) >>> 0;
     const removedSlot = String(body?.slot || "");
-    const removedName = String(body?.removedName || (attire.worn as AnyRec)[removedSlot]?.name || "");
+    const removed=(attire.worn as AnyRec)[removedSlot];
+    // 工坊实物已有主人及编号，脱下不能生成第二件同名物品。
+    const removedName = isWorkshopId(removed?.itemId) ? "" : String(removed?.name || "");
     const evOut = await stateWriter.updateSession<string>(sessionId, ({ ext: rawExt, round: latestRound, items, stateId }) => {
       const latestEvents = parseExtensions(rawExt).npcEvents;
       const nextEvents = appendEvent(latestEvents, {
@@ -1007,19 +1048,6 @@ export async function POST(req: Request) {
     autoOutfitImage: autoOutfitOut,
   });
 }
-
-const DEFAULT_HINT: Record<string, string> = {
-  armor: "玄铁软甲",
-  outer: "素色外袍",
-  top: "月白束袖上衣",
-  bottom: "同色下裙",
-  intimate: "素布里衣",
-  underwear: "素白亵裤",
-  hosiery: "白绫袜",
-  shoes: "绣鞋",
-  accessory: "配饰",
-  held: "手持物",
-};
 
 function parseExt(raw: unknown): { npcEvents: unknown[] } {
   try {

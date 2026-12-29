@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { word, type PowerPanel } from "@/core/game/power-panel";
 import styles from "./CardPractice.module.css";
-type Props = { sheet: any; sagaId?: string | null; sessionId?: string | null; compact?: boolean };
-export function PracticePanel({ sheet, sagaId, sessionId, compact }: Props) {
+type Props = { sheet: any; sagaId?: string | null; sessionId?: string | null; compact?: boolean; passive?: boolean };
+export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = false }: Props) {
   const name = sheet.name as string;
   const [panel, setPanel] = useState<PowerPanel | null>(sheet.powerPanel || null);
   const [busy, setBusy] = useState(false),
@@ -25,7 +26,10 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact }: Props) {
         const body = await res.json();
         if (req !== seq.current) return;
         if (!res.ok) throw Error();
-        if (body.panel) setPanel(body.panel);
+        if (body.panel) {
+          setPanel(body.panel);
+          if (passive && force) notifyLedgerChanged("card", name);
+        }
         setDuty(word(body.duty));
         if (body.failed) setError("推演未完成，原有记录已保留。");
       } catch {
@@ -34,16 +38,16 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact }: Props) {
         if (req === seq.current) setBusy(false);
       }
     },
-    [name, sagaId, sessionId],
+    [name, sagaId, sessionId, passive],
   );
   useEffect(() => {
     setPanel(sheet.powerPanel || null);
     setDuty("");
-    void read();
+    if (!passive) void read();
     return () => {
       seq.current++;
     };
-  }, [read, sheet.powerPanel]);
+  }, [read, sheet.powerPanel, passive]);
   const p = panel;
   const title = [p?.title || sheet.title || sheet.role, p?.realm || sheet.realm]
     .map((v) => word(v, 40))
@@ -55,7 +59,7 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact }: Props) {
       <header>
         <strong>{title || "本事"}</strong>
         {!compact && sagaId && !sheet.dead && (
-          <button disabled={busy} onClick={() => void read(true)} type="button">
+          <button title={passive ? "调用模型，根据经历更新本事" : undefined} disabled={busy} onClick={() => void read(true)} type="button">
             {busy ? "正在推演…" : "推演成长"}
           </button>
         )}
@@ -101,7 +105,7 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact }: Props) {
                   {p.ultimate.cost && <p>代价 · {p.ultimate.cost}</p>}
                 </article>
               )}
-              {!!p.equipment.length && <p>随身 · {p.equipment.join("、")}</p>}
+              {!!p.equipment.length && <p>{passive ? "上次推演所见" : "随身"} · {p.equipment.join("、")}</p>}
               <h4>成长动向 · {p.growth.trend}</h4>
               <p>{line(p.growth.nextHint, p.growth.pendingUpgrade)}</p>
               {p.unknowns.map((t) => (
@@ -120,7 +124,9 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact }: Props) {
           )}
         </>
       )}
-      {!p && <p>{busy ? "正从近期经历整理本事…" : "尚未显露"}</p>}
+      {!p && <p>{busy ? "正从近期经历整理本事…" : passive && !sheet.dead && sagaId
+        ? compact ? "暂无成长记录，可在「本事」中推演。" : "暂无成长记录，点「推演成长」会调用模型。"
+        : "尚未显露"}</p>}
       {!compact && <small>可在正文问「你擅长什么？」或细看某一招。</small>}
       {error && <small role="status">{error}</small>}
     </section>

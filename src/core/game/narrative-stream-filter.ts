@@ -17,7 +17,7 @@ const SECTION_HEADER_RE =
   /^===\s*(?:新实体|(?:角色)?物品变动|世界变动|本性回执|关系回执|钱财回执|亲密回执|暗线|因果(?:兑现)?)\s*===\s*$/;
 
 const PROTOCOL_LINE_RE =
-  /^(?:【\s*情节进度[:：][^】]*】|(?:RESULT|BEAT|CAUSE|NE|CI|WG|TEND|MARKS|RELATION|MONEY|INTIMACY|PROGRESS|REVEAL|TRICK|FAMILY)\s*\|)/;
+  /^(?:【\s*情节进度[:：][^】]*】|(?:CRAFT|RESULT|BEAT|CAUSE|NE|CI|WG|TEND|MARKS|RELATION|MONEY|INTIMACY|PROGRESS|REVEAL|TRICK|FAMILY)\s*\|)/;
 
 const OPTION_LINE_RE =
   /^(?:\*{1,2})?[1-6](?:[.、](?:\*{1,2})?|(?:\*{1,2})[.、])\s+.{4,}/;
@@ -150,7 +150,7 @@ export function createNarrativeStreamFilter() {
           /^[1-6](?:\.\s*)?$/.test(trimmedStart) ||
           /^[1-6]\.\s/.test(trimmedStart) ||
           /^[A-Z]{1,12}\|?$/.test(trimmedStart) ||
-          /^(?:RESULT|BEAT|CAUSE|NE|CI|WG|TEND|MARKS|RELATION|MONEY|INTIMACY|PROGRESS|REVEAL|TRICK|FAMILY)\b/.test(trimmedStart);
+          /^(?:CRAFT|RESULT|BEAT|CAUSE|NE|CI|WG|TEND|MARKS|RELATION|MONEY|INTIMACY|PROGRESS|REVEAL|TRICK|FAMILY)\b/.test(trimmedStart);
         if (!maybeProto && buf.length >= 2) {
           out += buf;
           buf = "";

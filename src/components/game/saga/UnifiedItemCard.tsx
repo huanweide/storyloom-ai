@@ -40,14 +40,17 @@ export function UnifiedItemCard({
   const [imgErr, setImgErr] = useState(false);
   const borderColor = RARITY_BORDER[item.rarity] || RARITY_BORDER.common;
   const showImg = Boolean(item.imageUrl) && !imgErr;
+  const mark = item.craft ? "第 " + item.craft.id.replace(/^wf:/, "") + " 号" : item.rarityLabel + "品";
 
   const openPreview = (e: React.MouseEvent) => {
+    // 工坊同名物靠角标区分。首次点图先选实物，再点已选中的图放大。
+    if (item.craft && !selected && onSelect) return;
     if (!showImg || !onPreview || !item.imageUrl) return;
     e.stopPropagation();
     onPreview({
       url: item.imageUrl,
       title: item.name,
-      subtitle: `${UNIFIED_CATEGORY_LABEL[item.category]} · ${item.rarityLabel}品${item.worn ? " · 穿戴中" : ""}`,
+      subtitle: `${UNIFIED_CATEGORY_LABEL[item.category]} · ${mark}${item.worn ? " · 穿戴中" : ""}`,
       meta: [
         `数量 ${item.quantity}`,
         ...(item.price > 0 ? [`估价 ${item.price}`] : []),
@@ -96,7 +99,7 @@ export function UnifiedItemCard({
           className="absolute right-1 top-1 rounded px-1 text-[9.5px] font-semibold leading-[15px] text-white"
           style={{ backgroundColor: borderColor }}
         >
-          {item.rarityLabel}
+          {item.craft ? mark : item.rarityLabel}
         </span>
         {item.worn && (
           <span className="absolute bottom-0.5 left-1 rounded bg-[#9b3a2c]/90 px-1 text-[8.5px] leading-[13px] text-white">
@@ -115,7 +118,7 @@ export function UnifiedItemCard({
           {item.name}
         </span>
         <div className="flex items-center justify-between gap-1 text-[10px] text-[#7a6350]">
-          <span className="truncate">{item.slotLabel || (item.tags[0] ?? "—")}</span>
+          <span className="truncate">{item.craft?.maker || item.slotLabel || (item.tags[0] ?? "—")}</span>
           {item.price > 0 && <span className="shrink-0 text-[#8a6a2e]">{item.price}</span>}
         </div>
       </div>

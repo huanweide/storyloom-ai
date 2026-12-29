@@ -132,6 +132,8 @@ export async function POST(req: Request) {
       });
     };
 
+    if(["sellCloth","listShelf","pitchNpc"].includes(action) && nextItems.some(i=>i.craft && i.name===String(body?.name||"").trim() && i.owner===ctx.me))
+      return NextResponse.json({ok:false,error:"工坊物请在锻造坊或制衣坊按编号转手，以免错拿同名物。"}, {status:409});
     if (action === "generateBatch") {
       const intent = String(body?.intent || "");
       const formula: EconomyFormulaId = body?.formula === "conservative" ? "conservative" : nextShop.formula;

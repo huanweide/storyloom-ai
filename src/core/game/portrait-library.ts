@@ -7,8 +7,11 @@
  * npc 为空 = 候补，留给尚未定妆的人物或其它题材游戏本，界面照旧走各自的回退占位。
  *
  * 优先级（城镇与头像接口共用）：玩家/模型为该人物生成或导入过的头像（档案里有 avatarVersion）>
- * 这里的固定人物头像 > 城镇居民/夜话立绘旧规则 > 首字占位框。
+ * 这里的固定人物头像 > 城镇居民/夜话立绘旧规则 > 本地绘制头像。
  */
+import { normalizeGender } from "./character-gender";
+import { parseAge } from "./family-life";
+import { cityPortrait } from "./city-portraits";
 
 export type PortraitCategory = "ancient" | "fantasy" | "modern";
 
@@ -84,4 +87,59 @@ export function fixedPortraitOf(name?: string | null): string {
 export function portraitDiskPath(src: string): string {
   const m = /^[/]portraits[/](ancient|fantasy|modern)[/]([a-z0-9-]+[.]webp)$/.exec(src);
   return m ? `portraits/${m[1]}/${m[2]}` : "";
+}
+
+interface PortraitSheet {
+  streetId?: unknown;
+  id?: unknown;
+  characterId?: unknown;
+  ageYears?: unknown;
+  age?: unknown;
+  gender?: unknown;
+  role?: unknown;
+  title?: unknown;
+  origin?: unknown;
+  portrait?: unknown;
+  isTownNpc?: unknown;
+  family?: { childId?: unknown; stage?: unknown; age?: unknown };
+}
+
+/** 仅固定白名单图址能从 public 读盘，角色档案不能指定任意路径。 */
+export function localPortraitOf(name: string, sheet?: PortraitSheet | null): string {
+  const fixed = fixedPortraitOf(name);
+  if (fixed) return fixed;
+  if (sheet?.isTownNpc) {
+    if (name === "锦娘") return cityPortrait("female", 4);
+    if (name === "老赵") return cityPortrait("male", 3);
+    if (name === "老瘸") return cityPortrait("male", 5);
+  }
+  const src = typeof sheet?.portrait === "string" ? sheet.portrait : "";
+  if (/^\/weaver\/ward\/city\/(?:female|male)-[0-5]\.webp$/.test(src)) return src;
+  if (sheet?.origin === "town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(src)) return src;
+  return portraitDiskPath(src) ? src : "";
+}
+
+const occupations = [/铁匠|锻|铸|匠师/, /绣|裁|织|制衣/, /剑|刀|镖|捕|守卫|武师|军|巡守/, /医|药|郎中/, /商|掌柜|账房|东家/];
+
+/** 只传头像所需的造型编号。优先用人物身份，老档按姓名稳定取样。 */
+export function residentPortraitKey(name: string, sheet: PortraitSheet): string {
+  const id = [sheet.family?.childId, sheet.characterId, sheet.streetId, sheet.id, name]
+    .find((v): v is string => typeof v === "string" && !!v.trim()) || name;
+  let seed = 2166136261;
+  for (const ch of id.trim()) seed = Math.imul(seed ^ ch.codePointAt(0)!, 16777619);
+  const gender = normalizeGender(sheet.gender);
+  const style = gender === "女" ? 1 : gender === "男" ? 2 : 0;
+  const age = parseAge(sheet.family?.age ?? sheet.ageYears ?? sheet.age);
+  const stage = age == null ? (sheet.family?.stage === "child" ? 0 : sheet.family?.stage === "youth" ? 1 : 2)
+    : age < 12 ? 0 : age < 18 ? 1 : age < 40 ? 2 : age < 60 ? 3 : 4;
+  const role = [sheet.role, sheet.title].filter(v => typeof v === "string").join(" ");
+  const career = occupations.findIndex(pattern => pattern.test(role)) + 1;
+  return `v1-${style}${stage}${career}-${(seed >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/** 调用方先查玩家上传或生成的人物卡立绘。占位图绝不回写档案。 */
+export function residentPortraitUrl(raw: string | undefined | null, sheet?: PortraitSheet | null): string {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name) return "";
+  return localPortraitOf(name, sheet) || (sheet ? "/api/game/portraits/" + residentPortraitKey(name, sheet) : "");
 }

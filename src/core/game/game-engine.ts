@@ -2611,10 +2611,7 @@ worldStateInjected?: boolean;
   let counter:ReturnType<typeof craftScene>;
   const orderWords=input.actionText||selectedOptionText||"";
   const benchExt=parseExtensions(session.extensions);
-  const benchContext=session.sagaId?workshopPrompt(ctx.items,benchExt.workshops,{
-    me:ctx.playAsName||"主角",city:workshopCity(benchExt),present:benchExt.partyMembers||[]
-  }):"";
-  if(benchContext)narrativeAction+="\n"+benchContext;
+  const visibleWearers=new Set<string>(benchExt.partyMembers||[]);
   let destination:ReturnType<typeof townDestination>;
   let townLocation="";
   let innListener="";
@@ -2629,6 +2626,7 @@ worldStateInjected?: boolean;
       const cast=location===TOWN_DESTINATION?await ensureResidents(raw,me):raw;
       const streetHere=visitView(townExt,me,cast)
       if(location===streetHere.place||location===TOWN_DESTINATION){
+        for(const person of streetHere.people)visibleWearers.add(person);
         counter=craftScene({ext:townExt,sheets:cast,items:ctx.items,me,round:session.currentRound},orderWords,input.target);
         const book=manuscriptPrompt(ctx.items||[],me,streetHere.people,input.target);
         if(book)narrativeAction+="\n"+book;
@@ -2652,6 +2650,7 @@ worldStateInjected?: boolean;
     const cast = await ensureResidents((current?.characterSheets || {}) as Record<string,any>,who);
     streetScene={me:who,cast};
     const here = visitView(extHere,who,cast);
+    for(const person of here.people)visibleWearers.add(person);
     counter=craftScene({ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
     const pages=manuscriptPrompt(ctx.items||[],who,here.people,input.target);
     if(pages)narrativeAction+="\n"+pages;
@@ -2678,6 +2677,10 @@ worldStateInjected?: boolean;
   }else if (cleanScenePlace) {
     narrativeAction += `\n\n（当前所在场景：${cleanScenePlace}。直接承接上文自然推演即可，不需要另起章节或反复强调切换。）`;
   }
+  const benchContext=session.sagaId?workshopPrompt(ctx.items,benchExt.workshops,{
+    me:ctx.playAsName||"主角",city:workshopCity(benchExt),present:[...visibleWearers]
+  }):"";
+  if(benchContext)narrativeAction+="\n"+benchContext;
   if (input.interactionBias === "talk" && input.target && input.target.trim() && !/抢劫|抢走|抢夺|打劫|劫财|偷走|偷取/.test(input.actionText||"")) {
     narrativeAction += `\n（交互侧重：本轮更偏向与「${input.target.trim()}」直接交谈互动；依然承接上文已发生的一切事实，若周围有人听见或有动静，也可自然插话或介入，不要割裂。）`;
   }
@@ -2930,7 +2933,8 @@ worldStateInjected?: boolean;
   // 被拦下（blocked）仍然一律不放——那是真的没到手。
   const lootSettled = itemSettlementAllowed(attempt.outcome);
   let storedItemChanges = acceptedItemChanges.filter((c) => {
-    if (session.sagaId && benchExt.workshops?.shops.some(s=>s.quote?.name===c.name||s.orders.some(o=>o.name===c.name)))return false;
+    if (session.sagaId && benchExt.workshops?.shops.some(s=>s.quote?.name===c.name||s.orders.some(o=>o.name===c.name)||
+      s.research?.project?.idea.name===c.name||s.research?.recipes.some(r=>r.name===c.name)))return false;
     if (!pactGuard.allows(c)) return false;
     if (!keptSet.has(c)) return false;
     if (c.operation !== "gain" && c.operation !== "transfer") return true;

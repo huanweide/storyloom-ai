@@ -25,15 +25,20 @@ export class StateWriteError extends Error {
   }
 }
 
+type SheetCommit={sagaId:string;sheets:Record<string,any>};
+type SessionChanges={patch?:Record<string,unknown>;stateWrites?:Array<{id:string;items:any[]}>};
 export type StateStore = {
   readSession(sessionId: string): Promise<{ raw: unknown; round: number; stateId: string | null; stateItems: unknown[] } | null>;
-  commitSession(sessionId: string, nextRaw: unknown, stateWrites: Array<{ id: string; items: unknown[] }>): Promise<void>;
+  commitSession(sessionId: string, nextRaw: unknown, stateWrites: Array<{ id: string; items: unknown[] }>, sheet?:SheetCommit): Promise<void>;
   readSheets(sagaId: string): Promise<Record<string, any> | null>;
   commitSheets(sagaId: string, sheets: Record<string, any>): Promise<void>;
 };
 
 export type SessionCtx = { ext: Record<string, any>; round: number; stateId: string | null; items: any[] };
-export type SessionMutateResult<T> = { patch?: Record<string, unknown>; result?: T; stateWrites?: Array<{ id: string; items: any[] }> };
+export type SessionMutateResult<T> = SessionChanges & {result?:T;
+  // 钱物与穿戴同时变更时，在会话锁内重读角色卡，同一事务提交三份状态。
+  withSheets?:{sagaId:string; settle:(sheets:Record<string,any>)=>SessionChanges & {saveSheets?:boolean}};
+};
 export type SheetsCtx = { sheets: Record<string, any> };
 export type SheetsMutateResult<T> = { sheets?: Record<string, any>; result?: T };
 
@@ -55,9 +60,10 @@ const prismaStore: StateStore = {
       stateItems: Array.isArray(st?.items) ? st.items : [],
     };
   },
-  async commitSession(sessionId, nextRaw, stateWrites) {
+  async commitSession(sessionId, nextRaw, stateWrites, sheet) {
     const ops: any[] = stateWrites.map((w) => prisma.gameState.update({ where: { id: w.id }, data: { items: w.items as any } }));
     ops.push(prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextRaw as any } }));
+    if(sheet)ops.push(prisma.gameSaga.update({where:{id:sheet.sagaId},data:{characterSheets:sheet.sheets}}));
     await prisma.$transaction(ops);
   },
   async readSheets(sagaId: string) {
@@ -95,13 +101,24 @@ export function createStateWriter(store: StateStore) {
       const ext = parseExtensions(row.raw) as Record<string, any>;
       const ctx: SessionCtx = { ext, round: row.round, stateId: row.stateId, items: Array.isArray(row.stateItems) ? row.stateItems : [] };
       const out = (await mutate(ctx)) || {};
-      const patch = out.patch || {};
-      const keys = Object.keys(patch).filter((k) => patch[k] !== undefined);
-      const writes = Array.isArray(out.stateWrites) ? out.stateWrites : [];
-      if (!keys.length && !writes.length) return { ext, result: out.result as T };
-      const nextRaw = keys.length ? mergeExtensions(row.raw, patch as any) : row.raw;
-      await store.commitSession(sessionId, nextRaw, writes);
-      return { ext: parseExtensions(nextRaw) as Record<string, any>, result: out.result as T };
+      const commit=async(extra?:SessionChanges,sheet?:SheetCommit)=>{
+        const patch={...out.patch,...extra?.patch};
+        const keys=Object.keys(patch).filter(k=>patch[k]!==undefined);
+        const writes=extra?.stateWrites??out.stateWrites??[];
+        if (!keys.length && !writes.length && !sheet) return { ext, result: out.result as T };
+        const nextRaw = keys.length ? mergeExtensions(row.raw, patch as any) : row.raw;
+        if(sheet)await store.commitSession(sessionId,nextRaw,writes,sheet);
+        else await store.commitSession(sessionId,nextRaw,writes);
+        return {ext:parseExtensions(nextRaw) as Record<string,any>,result:out.result as T};
+      };
+      const joint=out.withSheets;
+      if(!joint)return commit();
+      return exclusive("saga:"+joint.sagaId,async()=>{
+        const sheets=await store.readSheets(joint.sagaId);
+        if(!sheets)throw new StateWriteError("找不到这个游戏本",404);
+        const extra=joint.settle(sheets);
+        return commit(extra,extra.saveSheets?{sagaId:joint.sagaId,sheets}:undefined);
+      });
     });
   }
 

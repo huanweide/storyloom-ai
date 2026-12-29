@@ -1,0 +1,105 @@
+.lookup, .edit {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .45rem;
+  font-size: 12px;
+  color: var(--nv-text-secondary);
+}
+.lookup input, .lookup select {
+  min-width: 0;
+  border: 1px solid var(--nv-border-2);
+  border-radius: 6px;
+  background: var(--nv-surface-2);
+  color: var(--nv-text-primary);
+  padding: .35rem .3rem;
+}
+.lookup input, .edit label:last-child { flex: 1 }
+.edit { gap: 1rem }
+.identity {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  margin: .65rem 0 .25rem;
+  align-items: baseline;
+  gap: .2rem .5rem;
+  color: var(--nv-text-secondary);
+  font: 13px/1.45 var(--zm-kai, serif);
+}
+.identity strong { color: var(--nv-text-primary); font-size: 15px; overflow-wrap: anywhere }
+.identity small { grid-column: 1/-1; overflow-wrap: anywhere; font-size: 12px }
+.age { color: var(--nv-text-tertiary); font-size: 10.5px; font-weight: 400; margin-left: 3px }
+.place { display: block; color: var(--nv-text-tertiary); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tabs {
+  position: sticky;
+  top: -.75rem;
+  z-index: 4;
+  background: var(--nv-abyss);
+  padding-top: .35rem;
+}
+.tabs button { color: var(--nv-text-secondary); font-size: 13px; letter-spacing: .1em }
+.profile {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px,100%),1fr));
+  gap: 10px;
+}
+.profile > section { min-width: 0; overflow-wrap: anywhere }
+.profile > section :global(.zm-cs-k) { flex-basis: 4.2em; white-space: nowrap }
+.profile a, .jump {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--zm-zhu,#9b3a2c);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.equipment, .record {
+  font: 13px/1.65 var(--zm-kai,serif);
+  color: #483a2b;
+  overflow-wrap: anywhere;
+}
+.equipment {
+  margin-bottom: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--zm-rule,#d8cbb0);
+  background: #faf5ea;
+}
+.equipment header, .record header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.equipment header b, .record strong { color: #8f382a; font-size: 15px; letter-spacing: .12em }
+.equipment header span { font-size: 11px; color: #7b6855 }
+.rack {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(244px,100%),1fr));
+  gap: 0 18px;
+  margin-top: 5px;
+}
+.rack button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid #e8ddc8;
+  padding: 6px 4px;
+  text-align: left;
+}
+.rack b { min-width: 0; flex: 1; color: #312215; font-weight: 500 }
+.rack button > span { flex-shrink: 0; color: #79644c; font-size: 11px }
+.rack button:hover, .rack button:focus-visible { background: #efe4cc }
+.active { color: #21644a }
+.quiet { color: #8a412d }
+.record { margin: .55rem 0 .15rem; padding: .55rem .25rem; border-block: 1px solid #dfd0b5 }
+.record button { background: #913528; border-radius: 5px; padding: .16rem .8rem; color: white }
+.record button:disabled { opacity: .5 }
+.record p { margin: .2rem 0; font-variant-numeric: tabular-nums }
+.record summary { cursor: pointer; color: #79644c; width: fit-content; font-size: 12px }
+.record ol { padding-left: 18px; list-style: decimal }
+.record li { padding: 2px; border-bottom: 1px dotted #dfd0b5 }
+.bag { max-height: clamp(190px,35vh,370px); overflow-y: auto; padding: 3px }
+@media(max-width:767px) {
+  .tabs { flex-wrap: nowrap; overflow-x: auto }
+  .tabs button { padding-inline: 8px; white-space: nowrap }
+}

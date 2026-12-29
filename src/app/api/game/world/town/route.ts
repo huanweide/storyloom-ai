@@ -44,7 +44,8 @@ import { looksLikePersonName } from "@/core/game/character-admission";
 import { normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
 import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { normalizeTrainingState } from "@/core/game/training-buttons";
-import { fixedPortraitOf } from "@/core/game/portrait-library";
+import { workshopPost } from "@/core/game/workshop-site";
+import { fixedPortraitOf, residentPortraitUrl } from "@/core/game/portrait-library";
 import {
   applyAttirePatch,
   applyWorldStatsPatch,
@@ -102,7 +103,7 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
         sheet?.isTownNpc && name==="老瘸" ? cityPortrait("male",5) :
         sheet?.origin==="town-resident" && /^\/weaver\/ward\/city\/(?:female|male)-[0-5]\.webp$/.test(sheet.portrait) ? sheet.portrait :
         sheet?.origin==="town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(sheet?.portrait)?sheet.portrait:
-        /^\/portraits\/ancient\/[a-z0-9-]+\.webp$/.test(sheet?.portrait)?sheet.portrait:""),
+        /^\/portraits\/ancient\/[a-z0-9-]+\.webp$/.test(sheet?.portrait)?sheet.portrait:residentPortraitUrl(name, sheet)),
   };
 }
 
@@ -202,6 +203,11 @@ export async function GET(req: Request) {
       .filter(([name, s]) => name && s && typeof s === "object" && (name === me || isCleanName(name)))
       .map(([name, s]) => summarizeSheet(name, s as Rec, sagaId, name === me,files));
 
+    if(nightView.v.venue==="merchant-street" && (nightView.v.room==="sword"||nightView.v.room==="cloth")){
+      const post=workshopPost(ext,nightView.v.room,sheets);
+      if(nightView.people.includes(post.name)&&!Object.hasOwn(sheets,post.name))
+        allCards.push(summarizeSheet(post.name,post,sagaId,false,files));
+    }
     // 确保主角卡也有头像索引
     if (!allCards.some((c) => c.name === me)) {
       allCards.unshift(summarizeSheet(me, {}, sagaId, true,files));
@@ -545,6 +551,7 @@ export async function POST(req: Request) {
       if (grants.length && latestStateId) {
         const nextItems: Rec[] = Array.isArray(latestItems) ? latestItems.map((x) => ({ ...(x as Rec) })) : [];
         for (const g of grants) {
+          if (nextItems.some(it=>it?.craft && it.name===g.name)) continue;
           const idx = nextItems.findIndex((it) => it && String(it.name) === g.name && (!it.owner || it.owner === me || it.owner === "主角"));
           if (idx >= 0) {
             const prevQty = Number(nextItems[idx].quantity) || 1;

@@ -2,7 +2,7 @@ import { it, expect, vi, beforeEach } from "vitest";
 import { patchPower, word, powerEvent, powerCue } from "./power-panel";
 import { queuePower, refreshPower } from "./power-server";
 const mock = vi.hoisted(() => ({ sheets: {} as Record<string, any>, model: vi.fn(), session: vi.fn() }));
-vi.mock("@/core/llm/client", () => ({ completeText: mock.model }));
+vi.mock("@/core/llm/game-client", () => ({ completeText: mock.model }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     gameSaga: {

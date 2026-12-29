@@ -44,11 +44,14 @@ import {
   type KinGroup,
   type RelationLike,
 } from "@/core/game/kin-tree";
-import { itemGlyph } from "@/core/game/item-glyph";
+import { readSheetVitals } from "@/core/game/courtyard";
+import type { VisiblePromise } from "@/core/game/visible-career";
+import { cardBag, workshopDuty, type CardItem } from "@/core/game/character-dossier";
+import { CraftRecord, EquippedList } from "./CharacterDossier";
+import styles from "./CharacterDossier.module.css";
 import {
   UNIFIED_CATEGORY_LABEL,
   UNIFIED_CATEGORY_ORDER,
-  buildUnifiedInventory,
   type UnifiedCategory,
 } from "@/core/game/unified-inventory";
 import { UnifiedItemCard } from "./UnifiedItemCard";
@@ -56,24 +59,18 @@ import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
 
 type GroupKey = KinGroup;
 
-export interface SheetItemLike {
-  /** 分级记忆与自述压缩策略（core 完整 / regular 轻量） */
-  memoryPolicy?: { tier: "core" | "regular"; summary: string; capsuleKeep: number; compressEveryChapters: number; biographyMaxEntries: number };
-  /** 兵刃与法宝 */
-  weapons?: string[];
-  name: string;
-  category?: string;
-  owner?: string;
-  broken?: boolean;
-  effect?: string;
-  hidden?: boolean;
-  quantity?: number;
-  equipped?: boolean;
-}
+export type SheetItemLike = CardItem;
 
 import { PracticePanel } from "./PracticePanel";
 import type { PracticeCard } from "@/core/game/practice";
 export interface TownSheetFields extends PracticeCard {
+  family?: { age?: number };
+  relationNote?: string;
+  aliases?: string[];
+  location?: string;
+  craftPost?: string;
+  knownAgreements?: VisiblePromise[];
+  attire?: unknown;
   avatarPrompt?:string;
   origin?: string;
   portrait?: string;
@@ -185,22 +182,6 @@ const GROUP_COLOR: Record<GroupKey, string> = {
 };
 
 /** 行囊品类色（鬼谷的格子边框＝品阶，这里＝品类，含义一样：一眼分得出是什么东西） */
-const CAT_COLOR: Record<string, string> = {
-  equipment: "#9B3A2C",
-  quest: "#B5713C",
-  consumable: "#4F7A5B",
-  currency: "#8A6A2E",
-  other: "#8A8578",
-};
-const CAT_LABEL: Record<string, string> = {
-  equipment: "装备",
-  quest: "信物",
-  consumable: "消耗",
-  currency: "钱",
-  other: "杂物",
-};
-const CAT_ORDER = ["equipment", "quest", "consumable", "currency", "other"];
-
 /** 一页一块：四角朱角标 */
 function Frame({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
   return (
@@ -295,11 +276,13 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 
 export function CharacterSheetView({
   allLive = false,
-  sheet, grouped, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
+  sheet, grouped, concealed, playerName, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
 }: {
   sheet: SheetLike | null;
   allLive?: boolean;
   grouped: Record<string, SheetItemLike[]>;
+  concealed?: ReadonlySet<string>;
+  playerName?: string | null;
   sessionId?: string | null;
   contextSessionId?: string | null;
   onUseItem?: (name: string) => void;
@@ -332,38 +315,22 @@ export function CharacterSheetView({
     return g;
   }, [sheet?.relations]);
 
+  const allItems = useMemo(() => Object.values(grouped).flat(), [grouped]);
+  const unifiedItemsAll = useMemo(() =>
+    sheet ? cardBag(allItems, sheet.name, sheet.attire, concealed, sagaId) : [],
+    [allItems, sheet, concealed, sagaId]);
+
   if (!sheet) {
     return <p className="py-16 text-center text-xs text-[var(--nv-text-muted)]">从左边名录里选一个人</p>;
   }
 
   const relCount = groups.kin.length + groups.close.length + groups.other.length;
-  const items = CAT_ORDER.flatMap((c) => grouped[c] || []);
-  const stray = Object.entries(grouped)
-    .filter(([k]) => !CAT_ORDER.includes(k))
-    .flatMap(([, v]) => v);
-  const allItems = [...items, ...stray];
-  const unifiedItemsAll = useMemo(() => {
-    return buildUnifiedInventory({
-      items: allItems.map((it) => ({
-        name: it.name,
-        quantity: it.quantity ?? 1,
-        category: it.category || "other",
-        source: it.effect || "",
-        acquiredRound: 0,
-        owner: sheet.name,
-        damaged: Boolean(it.broken),
-        hidden: Boolean(it.hidden),
-        description: it.effect || "",
-        price: Number((it as any).price) || 0,
-        equipped: Boolean(it.equipped),
-      })),
-      owner: sheet.name,
-      attire: (sheet as any).attire,
-      sagaId,
-      filter: "all",
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sheet.name, (sheet as any).attire, sagaId, drawTick, allItems.length]);
+  const relation = playerName && playerName !== sheet.name
+    ? sheet.relations?.find(r => r.name === playerName)?.relation : "";
+  const connections = [...new Set([sheet.relationNote, relation, sheet.innRelationship].filter(Boolean))].join(" · ");
+  const age = sheet.family?.age ?? sheet.ageYears ?? sheet.age;
+  const st = sheet.status;
+  const vitals = readSheetVitals(sheet);
   const unifiedItems = bagCat === "all" ? unifiedItemsAll : unifiedItemsAll.filter((x) => x.category === bagCat);
   const fam = familyLine(groups.kin);
   const kinByGen = GEN_ORDER.map((gen) => ({
@@ -373,7 +340,7 @@ export function CharacterSheetView({
 
   const career = tab === "life" ? careerOf(sheet) : null;
 
-  const selectedUnified = unifiedItems.find((i) => i.name === pickItem) || unifiedItems[0] || null;
+  const selectedUnified = unifiedItems.find((i) => i.id === pickItem) || unifiedItems[0] || null;
   const drawItemImage = async (itemName: string, category: string, note: string) => {
     if (!sagaId || drawBusyName) return;
     setDrawBusyName(itemName);
@@ -415,10 +382,11 @@ export function CharacterSheetView({
   return (
     <div>
       {/* ── 页签：属性 / 本事 / 行囊 / 人际 / 生涯 ── */}
-      <div className="zm-cs-tabs">
+      <div className={`zm-cs-tabs ${styles.tabs}`} aria-label="档案栏目">
         {TABS.map((t) => (
           <button
             key={t.k}
+            aria-pressed={tab === t.k}
             onClick={() => setTab(t.k)}
             className={`zm-cs-tab${tab === t.k ? " on" : ""}`}
           >
@@ -548,28 +516,43 @@ export function CharacterSheetView({
       {/* ═══ 属性 ═══ */}
       {tab === "attr" && (
         <>
-          <PracticePanel key={sheet.name} sheet={sheet} compact sessionId={contextSessionId||sessionId} sagaId={sagaId}/>
-          <Frame title="名牒">
-            {sheet.gender || sheet.faction || sheet.realm || sheet.role || sheet.title || sheet.age ? (
-              <>
-                <Row k="性别" v={(town && normalizeGender(sheet.gender)) || sheet.gender || "待确认"} />
-                <Row k="势力" v={sheet.faction} />
-                <Row k="身份" v={[sheet.role, sheet.title].filter(Boolean).join(" · ")} />
-                <Row k="年岁" v={ageMark(sheet.age)} />
-                {sheet.dead && <Row k="名号" v="已殁" />}
-              </>
-            ) : (
-              <p className="py-3 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
-                档案尚未填写。点击左侧「补全设定」，由模型依据世界观生成。
-              </p>
-            )}
-          </Frame>
+          <div className={styles.profile}>
+            <Frame title="名牒" sub={sheet.dead ? "已殁" : sheet.isPlayer ? "当前扮演" : undefined}>
+              <Row k="身份" v={[...new Set([sheet.role, sheet.title].filter(Boolean))].join(" · ")} />
+              <Row k="别名" v={cityNotes(sheet.aliases).join("、")} />
+              <Row k="性别" v={(town && normalizeGender(sheet.gender)) || sheet.gender || "待确认"} />
+              <Row k="年岁" v={ageMark(age)} />
+              <Row k="势力" v={sheet.faction} />
+              <Row k="任职" v={workshopDuty(sheet.craftPost)} />
+              {!!sheet.knownAgreements?.length && <Row k="约定" v={
+                <button className={styles.jump} onClick={() => setTab("life")}>已知 {sheet.knownAgreements.length} 笔</button>
+              } />}
+              <Row k="境界" v={sheet.realm} />
+              {connections && <Row k="与你" v={<button className={styles.jump} onClick={() => setTab("social")}>{connections}</button>} />}
+            </Frame>
+            <Frame title={sheet.dead ? "离世前" : "此刻"} sub={sheet.lastAct?.round ? "第 " + sheet.lastAct.round + " 轮" : undefined}>
+              <Row k="所在" v={st?.location || sheet.location || "行踪未明"} />
+              <Row k="气血" v={vitals.hp} />
+              <Row k="心境" v={vitals.spirit} />
+              <Row k="体力" v={vitals.stamina} />
+              {vitals.fainted && !sheet.dead && <Row k="神志" v="昏迷" />}
+              <Row k="伤势" v={st?.injury} />
+              <Row k="情绪" v={vitals.mood} />
+              {sheet.lastAct?.line && <Row k="近况" v={sheet.lastAct.line} />}
+              {!sheet.dead && sheet.pursuit?.what && <Row k="正忙" v={
+                <button className={styles.jump} onClick={() => setTab("life")}>{sheet.pursuit.what}</button>
+              } />}
+            </Frame>
+          </div>
+          <EquippedList inventory={unifiedItemsAll} onPick={id => {
+            setPickItem(id); setBagCat("all"); setTab("bag");
+          }}/>
+          <PracticePanel key={sheet.name} sheet={sheet} compact passive sessionId={contextSessionId||sessionId} sagaId={sagaId}/>
 
-          {((town && (bio || sheet.cares || sheet.innRelationship)) || cityChapter || cityRelations.length > 0 || memories.length > 0) && (
+          {((town && (bio || sheet.cares)) || cityChapter || cityRelations.length > 0 || memories.length > 0) && (
             <Frame title="人物小传">
               {bio && <p className="mb-2 break-words text-sm leading-relaxed text-[var(--zm-ink,#1F1B15)]">{bio}</p>}
               {town && <Row k="牵挂" v={sheet.cares} />}
-              {town && <Row k="与你" v={sheet.innRelationship} />}
               {cityChapter && <p className="mt-2 break-words text-sm leading-relaxed"><b>生活近况　</b>{cityChapter}</p>}
               {cityRelations.length > 0 && <div className="mt-2 break-words text-sm leading-relaxed">
                 <b>城中往来</b>
@@ -631,13 +614,6 @@ export function CharacterSheetView({
             })()}
           </Frame>
 
-          <Frame title="此刻">
-            {sheet.lastAct?.line&&<Row k="最近行动" v={sheet.lastAct.line}/>}
-            <Row k="伤势" v={sheet.status?.injury} />
-            <Row k="情绪" v={sheet.status?.mood} />
-            <Row k="所在" v={sheet.status?.location} />
-          </Frame>
-
           {(sheet.appearance || personality || speech) && (
             <Frame title="此人">
               <Row k="外貌" v={sheet.appearance} />
@@ -665,7 +641,7 @@ export function CharacterSheetView({
       )}
 
       {/* ═══ 本事 ═══ */}
-      {tab === "skill" && <PracticePanel key={sheet.name} sheet={sheet} sessionId={contextSessionId||sessionId} sagaId={sagaId}/>}
+      {tab === "skill" && <PracticePanel key={sheet.name} sheet={sheet} passive sessionId={contextSessionId||sessionId} sagaId={sagaId}/>}
 
       {tab === "bag" && (
         <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>
@@ -698,13 +674,13 @@ export function CharacterSheetView({
             </p>
           ) : (
             <>
-              <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+              <div className={`${styles.bag} mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5`}>
                 {unifiedItems.map((it) => (
                   <UnifiedItemCard
                     key={`${it.id}-${drawTick}`}
                     item={{ ...it, imageUrl: it.imageUrl ? `${it.imageUrl}${it.imageUrl.includes("?") ? "&" : "?"}t=${drawTick}` : undefined }}
                     selected={selectedUnified?.id === it.id}
-                    onSelect={(x) => setPickItem(x.name)}
+                    onSelect={(x) => setPickItem(x.id)}
                     onPreview={setLightbox}
                     compact
                   />
@@ -716,7 +692,7 @@ export function CharacterSheetView({
                     <div className="flex flex-wrap items-baseline gap-2">
                       <span className="font-[var(--zm-kai,serif)] text-[14.5px] font-semibold text-[#2a1f16]">{selectedUnified.name}</span>
                       <span className="rounded border border-[#d1bea2] bg-white px-1.5 py-0.5 text-[10.5px] text-[#6d5239]">
-                        {UNIFIED_CATEGORY_LABEL[selectedUnified.category]} · {selectedUnified.rarityLabel}品
+                        {UNIFIED_CATEGORY_LABEL[selectedUnified.category]} · {selectedUnified.craft ? "工坊制 · 第 " + selectedUnified.craft.id.replace(/^wf:/, "") + " 号" : selectedUnified.rarityLabel + "品"}
                       </span>
                       <span className="text-[11px] text-[#7a6350]">数量 ×{selectedUnified.quantity}</span>
                       {selectedUnified.price > 0 && <span className="text-[11px] text-[#8a6a2e]">估价 {selectedUnified.price}</span>}
@@ -737,7 +713,7 @@ export function CharacterSheetView({
                           {drawBusyName === selectedUnified.name ? "绘图中…" : "绘制外观"}
                         </button>
                       )}
-                      {onUseItem && (
+                      {onUseItem && !selectedUnified.craft && !allItems.some(i => i.craft && i.name === selectedUnified.name) && (
                         <button
                           type="button"
                           onClick={() => onUseItem(selectedUnified.name)}
@@ -748,8 +724,12 @@ export function CharacterSheetView({
                       )}
                     </div>
                   </div>
-                  {onUseItem && sessionId && <ShowPossession key={sessionId + selectedUnified.name}
+                  {selectedUnified.craft && <CraftRecord item={selectedUnified}
+                    sessionId={onUseItem && !sheet.dead ? sessionId : undefined} />}
+                  {onUseItem && sessionId && allItems.filter(i => i.name === selectedUnified.name).length <= 1 && <ShowPossession key={sessionId + selectedUnified.name}
                     sessionId={sessionId} item={selectedUnified.name} />}
+                  {selectedUnified.source && selectedUnified.source !== selectedUnified.description &&
+                    <p className="text-xs text-[#785c40]">来源　{selectedUnified.source}</p>}
                   {selectedUnified.tags.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {selectedUnified.tags.map((t) => (
@@ -776,9 +756,10 @@ export function CharacterSheetView({
           title="人际"
           sub={`${relCount} 人${fam ? ` · ${fam}` : ""}`}
         >
+          {connections && <Row k="与你" v={connections} />}
           {relCount === 0 ? (
             <p className="py-8 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
-              还没有记下谁
+              {connections ? "暂无其他关系" : "还没有记下谁"}
             </p>
           ) : (
             <div>

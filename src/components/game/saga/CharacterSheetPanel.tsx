@@ -39,15 +39,19 @@ import { word } from "@/core/game/power-panel";
 import { CharacterSheetView, type TownSheetFields } from "./CharacterSheetView";
 import { Figure, NameGlyph } from "@/components/game/NameGlyph";
 import { looksLikePersonName } from "@/core/game/character-admission";
-import { isLocalPlayerItem } from "@/core/game/reconcile";
+import { dossierMatch, visiblePack, type CardItem } from "@/core/game/character-dossier";
+import { ageMark } from "./role-age";
+import styles from "./CharacterDossier.module.css";
 import { normalizeGender } from "@/core/game/character-gender";
 import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
 import {PortraitStudio} from "./PortraitStudio";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
-import { fixedPortraitOf } from "@/core/game/portrait-library";
+import { fixedPortraitOf, residentPortraitUrl } from "@/core/game/portrait-library";
 
 export interface CharacterSheet extends TownSheetFields {
+  isTownNpc?: boolean;
+  streetId?: string;
   /**
    * 他自己记下的经历（2026-11-30）。
    * 章纲是客观台账，这是「他用自己的话记的那一条」——第一人称、带口气、只给他本人看。
@@ -132,21 +136,11 @@ export function sheetPortrait(sheet: CharacterSheet | null, mode: "avatar" | "fu
     (sheet?.origin === "town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(portrait)) ? portrait : "";
   const outfit = mode === "fullbody" ? sheet?.latestOutfitShot?.url : "";
   const fixed = !avatarUrl ? fixedPortraitOf(sheet?.name) : "";
-  const url = outfit || avatarUrl || fixed || townUrl;
+  const url = outfit || avatarUrl || fixed || townUrl || residentPortraitUrl(sheet?.name, sheet);
   return { url, outfit: !!outfit, town: !!townUrl && townUrl === url };
 }
 
-interface SheetItem {
-  name: string;
-  quantity?: number;
-  equipped?: boolean;
-  category?: string;
-  owner?: string;
-  broken?: boolean;
-  effect?: string;
-  /** 藏着的：别人看不见，探查过才知道（2026-11-27） */
-  hidden?: boolean;
-}
+type SheetItem = CardItem;
 
 interface Props {
   sagaId: string;
@@ -233,14 +227,16 @@ export function CharacterSheetPanel({
   }, [open]);
   useEffect(() => {
     if (!open || !sagaId || sheetRev === 0) return;
+    let active = true;
     fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? "?sessionId="+encodeURIComponent(sessionId) : ""}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((cr) => {
-        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
+        if (active && cr?.ok && cr.sheets && typeof cr.sheets === "object") {
           setSheets((prev) => ({ ...prev, ...(cr.sheets as Record<string, CharacterSheet>) }));
         }
       })
-      .catch(() => { /* keep previous */ });
+      .catch(() => { /* 读取失败，保留已显示的档案。 */ });
+    return () => { active = false; };
   }, [open, sagaId, sheetRev,sessionId]);
   /** 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子 */
   const [world, setWorld] = useState<{
@@ -263,6 +259,7 @@ export function CharacterSheetPanel({
       游戏本没有「主角/重要/配角/龙套」这种定位字段——role 是身份（铁匠、探子），
       所以筛的是更贴游戏的三件事：我 / 活着的人 / 已殁 / 手上有事。 */
   const [q, setQ] = useState("");
+  const [scope, setScope] = useState("all");
   /** 名录底部的「+ 新建人物」 */
   const [addOpen, setAddOpen] = useState(false);
   const [addName, setAddName] = useState("");
@@ -271,11 +268,13 @@ export function CharacterSheetPanel({
   useEffect(() => {
     if (!open) return;
     setName(initialName);
+    let active = true;
     void (async () => {
       setLoading(true);
       try {
         const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`);
         const data = await res.json();
+        if (!active) return;
         if (!res.ok) throw new Error(data.error || "读取角色卡失败");
         const fetched = (data.sheets || {}) as Record<string, CharacterSheet>;
         const fb = fallbackSheet && typeof fallbackSheet === "object" ? fallbackSheet : null;
@@ -307,16 +306,18 @@ export function CharacterSheetPanel({
           }
         }
       } catch (e: any) {
-        toastError(e.message || "读取角色卡失败");
+        if (active) toastError(e.message || "读取角色卡失败");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     })();
+    return () => { active = false; };
   }, [open, initialName, sagaId, sessionId, fallbackSheet]);
 
   useEffect(() => {
     if (!open) {
       setEditing(false); setForm(null);
+      setQ(""); setScope("all");
       setGenderProbingName(null); genderTriedRef.current.clear();
     }
   }, [open]);
@@ -358,22 +359,9 @@ export function CharacterSheetPanel({
    * 明面上的东西看得见，**藏着的看不见**——要探查过、或者有人点破，才会露出来。
    * 看自己的全看得见（自己怀里有什么，自己清楚）。
    */
-  const personalItems = useMemo(() => {
-    if (!name) return [] as SheetItem[];
-    const isSelf = !playAsName || name === playAsName;
-    const revealedNames = new Set(
-      (sheets[name]?.revealed?.inventory || []).map((x) => String(x?.name || "").trim()).filter(Boolean)
-    );
-    return items.filter((it) => {
-      // 玩家自己的档案要接受“主角/玩家/你”这些历史占位 owner；
-      // 看 NPC 时仍按真实姓名过滤，不能把主角的东西算到 NPC 头上。
-      const owns = isSelf
-        ? isLocalPlayerItem(it, playAsName)
-        : !!it.owner && it.owner === name;
-      if (!owns) return false;
-      if (isSelf) return true;
-      return !it.hidden || revealedNames.has(it.name);
-    });
+  const { items: personalItems, concealed } = useMemo(() => {
+    const known = name ? sheets[name]?.revealed?.inventory?.map(it => it.name?.trim()).filter(Boolean) : [];
+    return visiblePack(items, name || "", playAsName, known);
   }, [items, name, playAsName, sheets]);
 
   /**
@@ -384,7 +372,7 @@ export function CharacterSheetPanel({
   const grouped = useMemo(() => {
     const g: Record<string, SheetItem[]> = { consumable: [], equipment: [], quest: [], currency: [], other: [] };
     for (const it of personalItems) {
-      const k = it.category && g[it.category] ? it.category : "other";
+      const k = it.category && Object.hasOwn(g, it.category) ? it.category : "other";
       g[k].push(it);
     }
     return g;
@@ -815,33 +803,27 @@ export function CharacterSheetPanel({
   const playerBg = String(sheets[playAsName || ""]?.background || "").slice(0, 80);
   const roster = Object.keys(sheets).filter((n) => {
     if (n === playAsName || sheets[n]?.isPlayer) return true;
+    // 已入档的城镇人物和家人有独立身份，不受职业称谓或相似小传的误筛影响。
+    if (sheets[n]?.isTownNpc || sheets[n]?.streetId || sheets[n]?.family?.childId) return true;
     if (playerBg && String(sheets[n]?.background || "").slice(0, 80) === playerBg) return false;
     return looksLikePersonName(n) && /[\u4e00-\u9fa5A-Za-z]/.test(n) && !/^(角色|位姑娘)$/.test(n);
   });
-  /**
-   * 筛 + 分（纯派生，不进 state）：
-   *   · 搜索打在名字 / 身份 / 势力 / 位置上——玩家想找"漕帮那个"比想找"第 7 号"多；
-   *   · 组按势力，组内把「我」顶到最前，其余按名字排（不按轮次：轮次一跳，整栏就重排）；
-   *   · 没写势力的进「未写归属」，不并进别的组——那是在替玩家编归属。
-   */
-  const visibleNames = (() => {
-    const kw = q.trim();
-    return roster.filter((n) => {
-      const sh = sheets[n];
-      if (!kw) return true;
-      return (
-        n.includes(kw) ||
-        (sh?.role || "").includes(kw) ||
-        (sh?.faction || "").includes(kw) ||
-        (sh?.status?.location || "").includes(kw)
-      );
-    });
-  })();
+  const visibleNames = roster.filter(n => {
+    const sh = sheets[n];
+    if (scope === "marked" && !sh?.marked) return false;
+    if (scope === "busy" && (!sh?.pursuit || sh.dead)) return false;
+    if (scope === "dead" && !sh?.dead) return false;
+    return dossierMatch({ ...sh, name: n }, q);
+  });
   /** 名册只排一次：我 → 在世 → 已殁；同组按名字。不再按势力分组，避免一屏三段组头。
       注意：这里不能放 useMemo——上面 `if (!open) return null` 之后再加 hook 会触发 React #310。 */
   const orderedNames = [...visibleNames].sort((a, b) => {
     const sa = sheets[a];
     const sb = sheets[b];
+    const keyword = q.trim().toLowerCase();
+    if (keyword && (a.toLowerCase() === keyword) !== (b.toLowerCase() === keyword)) {
+      return a.toLowerCase() === keyword ? -1 : 1;
+    }
     if (a === playAsName) return -1;
     if (b === playAsName) return 1;
     if (!!sa?.dead !== !!sb?.dead) return sa?.dead ? 1 : -1;
@@ -858,6 +840,7 @@ export function CharacterSheetPanel({
     <div className="fixed inset-0 z-[1950] flex items-center justify-center bg-[var(--nv-veil)] p-3" onClick={onClose}>
       <div
         className="nv-sheet flex h-[88vh] max-h-[880px] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--nv-border-2)] bg-[var(--nv-abyss)] shadow-2xl"
+        role="dialog" aria-modal="true" aria-label={name ? name + "的角色卡" : "角色卡"}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── 头部：只放名字与动作。身份/位置不在这儿重复（左栏与右栏各有归属） ── */}
@@ -937,6 +920,7 @@ export function CharacterSheetPanel({
             )}
             <button
               onClick={onClose}
+              aria-label="关闭角色卡"
               className="rounded-lg p-1.5 text-[var(--nv-text-muted)] hover:bg-[var(--nv-surface-3)] hover:text-[var(--nv-text-primary)]"
             >
               <Icon name="x" size={15} />
@@ -946,7 +930,24 @@ export function CharacterSheetPanel({
 
         <div className="flex min-h-0 flex-1">
           {/* ── 左栏：认人的东西。不滚、不重复、不抢正文 ── */}
-          <aside className="hidden w-[292px] shrink-0 overflow-y-auto border-r border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/40 px-3.5 py-3.5 md:block">
+          <aside className="hidden w-[292px] shrink-0 overflow-y-auto border-r border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/40 px-3.5 py-3.5 md:flex md:flex-col [&>*]:shrink-0">
+            {roster.length > 0 && (
+              <div className={`${styles.lookup} order-first`}>
+                <input type="search" value={q} onChange={e => setQ(e.target.value)}
+                  placeholder="搜名字 / 身份 / 势力 / 位置"
+                  title="可搜别名、称号、关系，用空格组合多个条件。回车打开首项"
+                  aria-label="搜索角色"
+                  onKeyDown={e => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && orderedNames.length) {
+                      setName(orderedNames[0]); setEditing(false);
+                    }
+                  }}/>
+                <select aria-label="筛选人物" value={scope} onChange={e => setScope(e.target.value)}>
+                  <option value="all">全部</option><option value="marked">星标</option>
+                  <option value="busy">办事中</option><option value="dead">已殁</option>
+                </select>
+              </div>
+            )}
             {/* 顶部一键切换：头像 / 全身（记住偏好） */}
             <div className="mb-1.5 flex items-center justify-between gap-1">
               <div className="flex flex-1 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] p-0.5" role="tablist" aria-label="立绘显示模式">
@@ -1068,16 +1069,12 @@ export function CharacterSheetPanel({
                 toastSubtle(data.genderInferred?"立绘已保存，已核对档案性别":"立绘与提示词已保存")
               }}/>}
             {/* 人物速览：左栏不再只有一张脸和名单，一行能认出「他是谁、跟谁、多强」 */}
-            {(sheet?.faction || sheet?.realm || sheet?.role || sheet?.age) && (
-              <div className="mt-2 flex flex-wrap gap-1">
-                {[sheet?.origin === "town-night" ? sheet.role : "", sheet?.faction, (sheet as any)?.powerPanel?.realm, sheet?.age].filter(Boolean).map((v, i) => (
-                  <span
-                    key={`${v}-${i}`}
-                    className="rounded-md border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/70 px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--nv-text-tertiary)]"
-                  >
-                    {v}
-                  </span>
-                ))}
+            {sheet && (
+              <div className={styles.identity}>
+                <strong>{sheet.role || sheet.title || sheet.faction || "身份未录"}</strong>
+                <span>{ageMark(sheet.family?.age ?? sheet.ageYears ?? sheet.age)}</span>
+                {(sheet.realm || sheet.status?.location || sheet.location || (sheet.faction && (sheet.title || sheet.role))) &&
+                  <small>{[...new Set([sheet.role || sheet.title ? sheet.faction : "", sheet.realm, sheet.status?.location || sheet.location].filter(Boolean))].join(" · ")}</small>}
               </div>
             )}
 
@@ -1120,10 +1117,10 @@ export function CharacterSheetPanel({
               </div>
             )}
 
-            {/* ── 人物（2026-12-05 精简）：去掉筛选与势力分组，只留一条干净名册 */}
-            <div className="mt-3 border-t border-[var(--nv-border-2)] pt-2">
+            {/* 保持一份平铺名册，筛选只改变显示，不改人物。 */}
+            <div className={q.trim() || scope !== "all" ? "order-first mb-3 border-b border-[var(--nv-border-2)] pb-2" : "mt-3 border-t border-[var(--nv-border-2)] pt-2"}>
               <div className="mb-1.5 flex items-center justify-between">
-                <p className="text-[11px] tracking-[0.18em] text-[var(--nv-text-muted)]">人物</p>
+                <p className="text-[11px] tracking-[0.18em] text-[var(--nv-text-muted)]">人物 <span aria-live="polite">{orderedNames.length}/{roster.length}</span></p>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => void bulkFill()}
@@ -1138,22 +1135,12 @@ export function CharacterSheetPanel({
                     className="text-[11px] text-[var(--nv-text-muted)] transition-colors hover:text-[var(--nv-creative)]"
                     title="新录一个人物：给个名字，剩下的交给他自己长"
                   >
-                    + 新录
+                    + 新建
                   </button>
                 </div>
               </div>
               {bulkMsg && (
                 <p className="mb-1 text-[11px] text-[var(--nv-creative)]">{bulkMsg}</p>
-              )}
-
-              {roster.length > 2 && (
-                <input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder="搜名字 / 身份 / 势力 / 位置"
-                  aria-label="搜索角色"
-                  className="mb-1.5 w-full rounded border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/60 px-2 py-1 text-[12px] text-[var(--nv-text-primary)] outline-none placeholder:text-[var(--nv-text-muted)] focus:border-[var(--nv-creative)]/50"
-                />
               )}
 
               {addOpen && (
@@ -1196,7 +1183,7 @@ export function CharacterSheetPanel({
               <div className="max-h-[300px] space-y-0.5 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
                 {orderedNames.length === 0 && (
                   <p className="px-1 py-2 text-[11.5px] text-[var(--nv-text-muted)]">
-                    {roster.length === 0 ? "暂无人物。使用「新录」创建。" : "无匹配结果。"}
+                    {roster.length === 0 ? "暂无人物。可点「新建」录入。" : <>无匹配结果。<button type="button" className="underline" onClick={() => { setQ(""); setScope("all"); }}>重置筛选</button></>}
                   </p>
                 )}
                 {orderedNames.map((n) => {
@@ -1206,14 +1193,18 @@ export function CharacterSheetPanel({
                   /* 称号是卡自带的字段，不并进名字：名字一行、身份/境界一行。
                      数据里若被模型写成「陈九渊·漕帮帮主」，这里拆开显示；
                      改名走编辑表单，不靠显示层改数据。 */
-                  const [bareName, inlineTitle] = n.split(/[·・]/);
+                  const [bareName, inlineTitle] = sh?.craftPost ? [n, ""] : n.split(/[·・]/);
                   const sub = [sh?.role || inlineTitle?.trim(), sh?.realm].filter(Boolean).join(" · ");
+                  const place = sh?.status?.location || sh?.location;
+                  const district = place ? (sh?.dead ? "最后在" : "") + place : sh?.faction;
                   const thumbnail = sheetPortrait(sh, "avatar", sh?.avatarVersion
                     ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}&v=${sh.avatarVersion}`
                     : "");
                   return (
                     <button
                       key={n}
+                      aria-current={on ? "true" : undefined}
+                      title={[n, sub, district, sh?.relationNote].filter(Boolean).join(" · ")}
                       onClick={() => { setName(n); setEditing(false); }}
                       className={`flex w-full items-center gap-2 rounded-lg border-l-2 py-1.5 pl-1.5 pr-2 text-left transition-colors ${
                         on
@@ -1237,15 +1228,16 @@ export function CharacterSheetPanel({
                             on ? "font-semibold text-[var(--nv-creative)]" : sh?.dead ? "text-[var(--nv-text-muted)] line-through" : "text-[var(--nv-text-secondary)]"
                           }`}
                         >
-                          {bareName}
+                          {bareName} <small className={styles.age}>{ageMark(sh?.family?.age ?? sh?.ageYears ?? sh?.age)}</small>
                         </span>
                         {sub && (
                           <span className="mt-0.5 block truncate text-[10.5px] leading-tight text-[var(--nv-text-muted)]">{sub}</span>
                         )}
+                        {district && <span className={styles.place}>{district}</span>}
                       </span>
                       <span className="shrink-0 text-[11.5px] text-[var(--nv-text-muted)]">
                         {n === playAsName ? "你" : ""}
-                        {sh?.marked ? " ◆" : ""}
+                        {sh?.marked ? " ★" : ""}
                         {sh?.dead ? " 殁" : ""}
                       </span>
                     </button>
@@ -1358,7 +1350,7 @@ export function CharacterSheetPanel({
           </aside>
 
           {/* ── 右栏：档案本体。一块内容一个卡 ── */}
-          <main className="min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4">
+          <main key={name} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 py-3 md:px-4">
             {/* 窄屏没有左栏：名录退成一条横向 chips，别的都不重复 */}
             {roster.length > 0 && (
               <div className="mb-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden">
@@ -1386,7 +1378,9 @@ export function CharacterSheetPanel({
               <EditForm form={form} setForm={setForm} saving={saving} onSave={save} onCancel={() => setEditing(false)} />
             ) : (
               <CharacterSheetView
-                sheet={sheet as any}
+                sheet={sheet}
+                playerName={playAsName}
+                concealed={concealed}
                 allLive={world.allLive}
                 grouped={grouped}
                 onUseItem={isSelf ? onUseItem : undefined}
@@ -1508,13 +1502,20 @@ function EditForm({ form, setForm, saving, onSave, onCancel }: {
         <span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">姓名（改这里，名录与扮演视角一起改）</span>
         <input value={form.name || ""} onChange={(e) => set({ name: e.target.value })} className={inputCls} placeholder="如：陈九渊" />
       </label>
+      <div className={styles.edit}>
+        <label><input type="checkbox" checked={!!form.marked} onChange={e => set({ marked: e.target.checked })} /> 星标人物</label>
+        <label>关系备注
+          <input className={inputCls} value={form.relationNote || ""} maxLength={80}
+            onChange={e => set({ relationNote: e.target.value })} placeholder="例如，曾经同行的镖师" />
+        </label>
+      </div>
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">身份 / 职业</span>
           <input value={form.role || ""} onChange={(e) => set({ role: e.target.value })} className={inputCls} placeholder="如：外卖员 / 剑修" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">头衔 / 称号</span>
           <input value={form.title || ""} onChange={(e) => set({ title: e.target.value })} className={inputCls} placeholder="如：青云宗外门弟子" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">年龄</span>
-          <input value={form.age || ""} onChange={(e) => set({ age: e.target.value })} className={inputCls} placeholder="如：19" /></label>
+          <input value={form.age ?? ""} onChange={(e) => set({ age: e.target.value })} className={inputCls} placeholder="如：19" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">性别（双修与孕育判断用）</span>
           <select value={form.gender || ""} onChange={(e) => set({ gender: e.target.value })} className={inputCls}>
             <option value="">未填写</option>

@@ -31,6 +31,8 @@ import {
 } from "@/core/game/district";
 import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { WorkshopBench } from "./workshop/WorkshopBench";
+import benchStyles from "./workshop/bench.module.css";
 import {TownStage,watchAge,castAt} from "./TownStage";
 import {WardBadge} from "./TownScenery";
 import roomPaintings from "./room-paintings.json";
@@ -195,6 +197,10 @@ export function TownSandbox({
   const [bloom,setBloom]=useState("");
   useEffect(()=>{if(!dieLine)return;const h=setTimeout(()=>setDieLine(null),4100);return()=>clearTimeout(h)},[dieLine]);
   const [selectedGuest,selectGuest]=useState("");
+  const [workshop,setWorkshop]=useState<string|null>(null);
+  const workshopDrafts=useRef(new Map<string,string>());
+  const workshopSubmission=useRef<{shop:string;idea:string;scene:string;previous:string}|null>(null);
+  const inWorkshop=venue==="merchant-street"&&(v?.room==="cloth"||v?.room==="sword");
   const [reading, setReading] = useState(false);
   const [moving, setMoving] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -207,6 +213,7 @@ export function TownSandbox({
   const place = visit?.place || "坊市";
   const activeShop = visit?.shopId as MarketTab | undefined;
   const key = [sessionId, venue, room, zone,visit?.entry.outside?"out":"in"].join("/");
+  const shopKey=JSON.stringify([sessionId,data?.currentPlace,room]);
   const [liveStage,setLiveStage]=useState("");
   const drafts = useRef(new Map<string, string>());
   const picture =
@@ -511,6 +518,27 @@ export function TownSandbox({
   }
   const lastLog = data?.capsules?.[0];
   const [sentRain,sendRain]=useState<{text:string;consume:()=>void}|null>(null);
+  // 现场输入、工坊托付都交给同一个正文入口。只在 ScenePlayBar 收到完整回执后清稿。
+  const submitScene=(text:string)=>{
+    if(!text.trim()||blocked||lock.current||sentRain)return false;
+    setLiveStage("");setTalkTarget(null);setTargetName("");setDraftSeed(text);
+    sendRain({text,consume:()=>sendRain(null)});
+    setReading(true);
+    return true;
+  };
+  const restriction=visit?.watch.held?"请先处理卫所事务":visit?.watch.guard?"请先回应盘查":
+    visit?.entry.infiltrated||visit?.entry.outside||v?.night.scene?"请从正门进铺办理":
+    visit?.closed?"店已打烊，开门后再来":"";
+  function sendWorkshop(text:string){
+    if(restriction||!inWorkshop||!submitScene(text))return false;
+    // 断线后正文输入框已显示上次请求。重试时仍要保留委托前的正文草稿。
+    const pending=workshopSubmission.current;
+    const typed=drafts.current.get(key)||"";
+    const previous=pending?.scene===key && typed.trim()===pending.idea?pending.previous:typed;
+    workshopSubmission.current={shop:shopKey,idea:text,scene:key,previous};
+    setWorkshop(null);
+    return true;
+  }
   const [rainSpot,setRainSpot]=useState<{name?:string;work?:boolean}>({});
   const [rainIntent,setRainIntent]=useState<RainIntent>();
   const hasRain=!!visit && venue==="brothel" && !visit.entry.outside && !visit.closed && !visit.entry.infiltrated;
@@ -601,6 +629,17 @@ export function TownSandbox({
       aria-modal="true"
       aria-label="城镇"
     >
+      {workshop===shopKey && inWorkshop && <WorkshopBench key={shopKey}
+        sessionId={sessionId} seed={workshopDrafts.current.get(shopKey)||""}
+        onDraft={text=>workshopDrafts.current.set(shopKey,text)}
+        busy={blocked||!!sentRain} restricted={restriction}
+        onClose={()=>setWorkshop(null)} onWait={()=>perform("dawn")}
+        onSend={sendWorkshop}
+        onStory={text=>{
+          const current=drafts.current.get(key)?.trim();
+          setDraftSeed(current && !current.includes(text) ? current+" "+text : current || text);
+          setLiveStage("");setTalkTarget(null);setTargetName("");setWorkshop(null);setReading(true);
+        }}/>}
       <header className="ts-top">
         <div className="ts-top-left">
           <span data-testid="town-clock">{visit?.time || "读取时辰…"}</span>
@@ -663,10 +702,7 @@ export function TownSandbox({
           {stage && visit && v && <TownStage key={key} x={visit} cards={localCards} me={pcCard} party={data?.partyMembers||[]}
             busy={blocked} enter={enter} place={place} error={err} notice={notice} still={!!site&&curBg===fallbackBg}
             draft={drafts.current.get(key)||""} saveDraft={text=>drafts.current.set(key,text)}
-            submit={text=>{
-              setLiveStage("");setTalkTarget(null);setTargetName("");setDraftSeed(text);
-              sendRain({text,consume:()=>sendRain(null)});setReading(true);
-            }}
+            submit={submitScene}
             selected={selectedGuest} select={selectGuest} talk={(name,draft)=>{
               const current=drafts.current.get(key)?.trim()||"";
               setTalkTarget(name||null);setTargetName(name);setLiveStage("");
@@ -674,6 +710,7 @@ export function TownSandbox({
               setReading(true);
             }}
             actions={<fieldset disabled={blocked} className="stage-actions">
+              {inWorkshop&&focus&&<button disabled={!!restriction} onClick={()=>setWorkshop(shopKey)}>{room==="sword"?"锻造坊":"制衣坊"}<small>托师傅包办 · 查报价 · 选图样亲制</small></button>}
               {visit.choices.map(c=><button key={c.id+"-"+c.target} data-op={c.id} onClick={()=>void perform(c.id,{target:c.target})}>
                   {c.label}<small>{c.hint}{c.cost?" · 耗 "+c.cost:""}</small>
                 </button>)}
@@ -905,7 +942,17 @@ export function TownSandbox({
               onTurnDone={() => {
                 setLiveStage(current=>current||key);
                 setNotice("");setTalkTarget(null);
-                setDraftSeed("");
+                const pending=workshopSubmission.current;
+                const inScene=pending?.scene===key;
+                if(inScene){
+                  workshopSubmission.current=null;
+                  if(drafts.current.get(key)?.trim()===pending.idea && workshopDrafts.current.get(pending.shop)?.trim()===pending.idea){
+                    workshopDrafts.current.delete(pending.shop);
+                  }
+                }
+                const previous=inScene && pending.previous.trim()!==pending.idea?pending.previous:"";
+                drafts.current.set(key,previous);
+                setDraftSeed(previous);
                 void load();
                 notifyLedgerChanged("market");
               }}
@@ -913,8 +960,10 @@ export function TownSandbox({
           </div>
           {!reading && visit && v?.night.scene && <NightSequence {...nightProps} sessionId={sessionId} x={visit} act={perform} busy={blocked}/>}
         </section>
-        {reading&&<aside className="fv-side"><div className="fv-switch">
-          <button aria-label={visit?.entry.outside?"门前行动":"现场行动"} disabled={blocked} onClick={()=>setReading(false)}>{visit?.entry.outside?"门前行动":"现场行动"}</button>
+        {reading&&<aside className="fv-side"><div className={inWorkshop&&focus?"fv-switch "+benchStyles.sceneLinks:"fv-switch"}>
+          <button aria-label={visit?.entry.outside?"门前行动":"现场行动"} disabled={blocked} onClick={()=>setReading(false)}>{inWorkshop&&focus?"现场":visit?.entry.outside?"门前行动":"现场行动"}</button>
+          {inWorkshop&&focus&&<button disabled={blocked||!!sentRain||!!restriction} onClick={()=>setWorkshop(shopKey)}
+            aria-label={room==="sword"?"回锻造坊看报价":"回制衣坊看报价"}>看报价</button>}
         </div></aside>}
         {visit&&v?.night.scene&&!reading&&err&&<div role="alert" className="stage-night-error">{err}</div>}
         {rain && <RainMenu key={key} {...rain}/>}

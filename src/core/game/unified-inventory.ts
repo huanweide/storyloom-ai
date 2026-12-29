@@ -57,6 +57,8 @@ export interface UnifiedInventoryItem {
   damaged: boolean;
   hidden: boolean;
   source: string;
+  craft?: GameItem["craft"];
+  effect?: GameItem["effect"];
   imageUrl?: string;
   icon?: string;
 }
@@ -167,9 +169,18 @@ export function buildUnifiedInventory(input: {
   sagaId?: string;
   garmentImages?: Record<string, string>;
   filter?: UnifiedCategory;
+  /** 防止旧衣装记录重新补出旁人的藏品和已经转手的实物。 */
+  concealed?: ReadonlySet<string>;
 }): UnifiedInventoryItem[] {
   const { owner, attire, sagaId, garmentImages } = input;
   const wornMap = wornNamesFromAttire(attire);
+  const bySlot = (attire as { worn?: Record<string, { itemId?: string; state?: string }> } | null)?.worn;
+  const craftIds = new Set(input.items.flatMap(it => it?.craft?.id ? [it.craft.id] : []));
+  // 已有实物按编号对照；旧名账不再为同名衣物重复标记穿戴。
+  for (const [name, { slot }] of wornMap) {
+    const id = bySlot?.[slot]?.itemId;
+    if ((typeof id === "string" && (id.startsWith("wf:") || craftIds.has(id) || input.concealed?.has(id))) || input.concealed?.has(name)) wornMap.delete(name);
+  }
   const out: UnifiedInventoryItem[] = [];
   const seenNames = new Set<string>();
 
@@ -182,15 +193,21 @@ export function buildUnifiedInventory(input: {
     const qty = Math.max(0, Math.round(Number(raw.quantity) || 0));
     if (qty <= 0) continue;
 
+    const craft = raw.craft?.id ? raw.craft : undefined;
+    const wornHit = craft
+      ? bySlot?.[craft.slot]?.itemId === craft.id && bySlot[craft.slot].state !== "off" ? craft : undefined
+      : wornMap.get(name);
+    const equipped = craft
+      ? !raw.damaged && craft.durability > 0 && !!wornHit && bySlot?.[craft.slot]?.state === "worn"
+      : !!(wornHit || raw.equipped);
     const category = isCurrencyItem(raw, input.currencyName)
       ? "currency"
       : classifyUnifiedCategory({
           name,
           category: raw.category,
-          slot: (raw as any).slot || wornMap.get(name)?.slot,
+          slot: craft?.slot || (raw as any).slot || wornHit?.slot,
           tags: Array.isArray((raw as any).tags) ? (raw as any).tags : undefined,
         });
-    const wornHit = wornMap.get(name);
     const rarity = normalizeRarity((raw as any).rarity);
     const tags = Array.isArray((raw as any).tags)
       ? (raw as any).tags.map((t: unknown) => String(t).trim()).filter(Boolean)
@@ -203,7 +220,8 @@ export function buildUnifiedInventory(input: {
       (sagaId ? unifiedItemImageUrl(sagaId, name, { personName: owner, category }) : undefined);
 
     out.push({
-      id: isCityRelic(raw) ? raw.cityRelic.id : stableId(owner, name, category),
+      id: craft?.id || (isCityRelic(raw) ? raw.cityRelic.id : stableId(owner, name, category)),
+      craft, effect: raw.effect,
       name,
       owner,
       quantity: qty,
@@ -214,10 +232,10 @@ export function buildUnifiedInventory(input: {
       tags,
       description: String(raw.description || raw.source || "").trim(),
       price: Math.max(0, Math.round(Number(raw.price) || (category === "currency" ? 1 : 0))),
-      worn: Boolean(wornHit || raw.equipped),
+      worn: craft ? !!wornHit : equipped,
       slot: wornHit?.slot || (raw as any).slot,
       slotLabel: wornHit?.slot ? SLOT_ZH[wornHit.slot] || wornHit.slot : undefined,
-      equipped: Boolean(raw.equipped || wornHit),
+      equipped,
       damaged: Boolean(raw.damaged),
       hidden: Boolean(raw.hidden),
       source: String(raw.source || "").trim(),

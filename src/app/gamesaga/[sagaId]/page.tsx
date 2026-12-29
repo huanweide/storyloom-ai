@@ -6024,7 +6024,7 @@ useEffect(() => {
         initialName={sheetName}
         fallbackSheet={sheetFallback}
         isPlayerView
-        items={items.map((i) => ({ name: i.name, category: i.category, owner: i.owner, quantity: i.quantity, equipped: i.equipped, broken: i.damaged, effect: i.source, hidden: (i as any).hidden }))}
+        items={items}
     onClose={() => { setSheetOpen(false); setSheetFallback(null); setSheetFocusTab(null); notifyLedgerChanged("card"); }}
     focusTab={sheetFocusTab}
     focusNonce={sheetFocusNonce}

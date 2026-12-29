@@ -25,6 +25,7 @@ import { BATTLE_PUBLIC, stampBattleExposure } from "@/core/game/battle-ledger";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { seedRelationState } from "@/core/game/relation-state";
 import { distillCapsuleLine, saveCapsule } from "@/core/game/capsule-memory";
+import { projectWorkshopGear, wearAfterBout } from "@/core/game/workshop-gear";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
 import { fixedPortraitOf } from "@/core/game/portrait-library";
 import { consumeCombatBuffs, eligibleArenaTeam, normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
@@ -142,12 +143,12 @@ export async function GET(req: Request) {
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
     const session = await prisma.gameSession.findUnique({
       where: { id: sessionId },
-      select: { id: true, sagaId: true, currentRound: true, extensions: true, saga: { select: { id: true, playAsName: true, characterSheets: true } } },
+      select: { id: true, sagaId: true, currentRound: true, extensions: true, states:{take:1,orderBy:{round:"desc"},select:{items:true}}, saga: { select: { id: true, playAsName: true, characterSheets: true } } },
     });
     if (!session?.saga) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
     const sagaId = String(session.sagaId || session.saga.id);
     const me = String(session.saga.playAsName || "主角").trim();
-    const sheets = (session.saga.characterSheets && typeof session.saga.characterSheets === "object" ? session.saga.characterSheets : {}) as Record<string, Rec>;
+    const sheets = projectWorkshopGear((session.saga.characterSheets || {}) as Record<string, Rec>,Array.isArray(session.states?.[0]?.items)?session.states[0].items as any:[]);
     const ext = parseExtensions(session.extensions) as Rec;
     const econ = normalizeEconomy(ext.economy, "");
     const partyMembers = normalizePartyMembers(ext.partyMembers);
@@ -216,11 +217,11 @@ export async function POST(req: Request) {
     const sagaId = String(meta.sagaId);
     const sessionRound = Math.max(1, Number(meta.currentRound) || 1);
 
-    const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round }) => {
+    const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round, items, stateId }) => {
       const ext = rawExt as Rec;
       const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { playAsName: true, characterSheets: true } });
       const me = String(saga?.playAsName || "主角").trim();
-      const sheets = (saga?.characterSheets && typeof saga.characterSheets === "object" ? saga.characterSheets : {}) as Record<string, Rec>;
+      const sheets = projectWorkshopGear((saga?.characterSheets || {}) as Record<string, Rec>,items);
       const econ = normalizeEconomy(ext.economy, "");
       const partyMembers = normalizePartyMembers(ext.partyMembers);
       const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
@@ -496,6 +497,8 @@ export async function POST(req: Request) {
           : [];
         const board = sortLeaderboard(seedLeaderboard(next.leaderboard, profiles));
         return {
+          stateWrites: stateId && next.status==="finished" && items.some(i=>i.craft && i.equipped)
+            ? [{id:stateId,items:wearAfterBout(items,sheets,[cur.leftName,cur.rightName])}]:[],
           patch: { arena: next, economy: nextEcon, npcEvents: nextEvents },
           result: {
             ok: true,

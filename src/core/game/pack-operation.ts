@@ -13,6 +13,7 @@ export function resolvePackOperation(items: PackEntry[], me: string | undefined 
   const item = items.find(i => i.name === op.item && i.quantity > 0 && isLocalPlayerItem(i, me)
     && (!op.owner || (i.owner || "主角") === op.owner));
   if (!item || (op.kind !== "use" && op.kind !== "discard")) throw new Error("行囊中找不到可操作的这件物品。");
+  if ("craft" in item && item.craft) throw new Error("请在人物卡或双坊选中这件实物，再穿戴或转手。");
   if (op.kind === "discard" && (item.bound || item.category === "currency")) throw new Error("绑定物与钱币不能直接丢弃。");
   const operation = op.kind === "discard" ? "discard" : item.category === "consumable" ? "consume"
     : item.category === "equipment" ? item.equipped ? "unequip" : "equip" : "use";
