@@ -1,5 +1,11 @@
 import {inspectDue} from "@/core/game/palace-inspection";
-import {closingHostOf,negotiateClosingStay} from "@/core/game/closing-negotiation";
+import {
+  applyTownDeal,
+  collectClosingMemory,
+  negotiateClosingStay,
+  normalizeClosingLog,
+  resolveClosingHost,
+} from "@/core/game/closing-negotiation";
 import {applyMoneyChanges} from "@/core/game/economy";
 import {consultCourt} from "@/core/game/palace-dialogue";
 import type {CraftContext} from "@/core/game/workshop";
@@ -63,40 +69,151 @@ export async function POST(req: Request) {
         await consultCourt(body,view,sheets,me,req.signal);
         if(body.op==="closing_negotiate"){
           if(!view.closed)throw Error("此刻并未打烊。");
-          const host=closingHostOf(view.v.venue,view.people);
+          const cardNames=Object.keys(sheets).filter((n)=>n!==me&&sheets[n]&&sheets[n].alive!==false&&!sheets[n].dead);
+          const resolved=resolveClosingHost({
+            venue:view.v.venue,
+            room:view.v.room,
+            presentPeople:view.people,
+            cardNames,
+            occupants:view.entry.occupants,
+            guestName:view.entry.guest?.name,
+          });
+          if(!resolved.present)throw Error("此刻门已落闩，此处暂无人应门。");
+          const host=resolved.host;
+          const mode=body.mode==="linger"?"linger":"negotiate";
           const econ=normalizeEconomy(ext.economy);
           const itemNames=items.map((it:any)=>String(it?.name||"")).filter(Boolean);
-          const decision=await negotiateClosingStay({
+          const recentMemory=collectClosingMemory({
             venue:view.v.venue,
             place:view.place,
             host,
+            me,
+            ext,
+            v:view.v as unknown as Record<string,any>,
+            sheets,
+          });
+          const hostSheet=sheets[host];
+          const relationHint=hostSheet?.relationState?.label||hostSheet?.role||"寻常客主";
+          const playerWords=String(body.text||"").trim()||(mode==="linger"?"我赖在这儿不走了，哪怕打地铺打杂也行，求你别赶我。":"");
+          const decision=await negotiateClosingStay({
+            venue:view.v.venue,
+            room:view.v.room,
+            place:view.place,
+            host,
             playerName:me,
-            words:String(body.text||""),
+            words:playerWords,
             itemNames,
             balance:econ.wallet.amount,
             currency:econ.wallet.currency,
+            relationHint,
+            recentMemory,
+            mode,
             signal:req.signal,
           });
           let nextExt:Record<string,any>={...ext};
           let paidNote="";
+          let dealNote="";
           const vNext={...view.v,last:`${host}：${decision.reply}`} as Record<string,any>;
-          if(decision.outcome==="allow"){
+          const dealTerms=decision.deal?.terms||"";
+          if(decision.deal?.accepted){
+            const applied=applyTownDeal({
+              venue:view.v.venue,
+              place:view.place,
+              host,
+              me,
+              day:view.clock.day,
+              round,
+              deal:decision.deal,
+              ext:nextExt,
+              v:vNext,
+            });
+            vNext.jobs=applied.jobs;
+            if(applied.brothel)nextExt={...nextExt,brothel:applied.brothel};
+            if(applied.jobLabel&&!["pending","checked"].includes(vNext.job))vNext.job=applied.jobLabel;
+            dealNote=applied.dealNote;
+          }
+          if(decision.outcome==="allow"||decision.deal?.accepted){
             if(decision.cost>0&&body.acceptCost===true){
               if(econ.wallet.amount<decision.cost)throw Error(`钱囊不足，${host}开价 ${decision.cost} ${econ.wallet.currency}。`);
               const nextWallet=applyMoneyChanges(econ.wallet,[{who:"主角",delta:-decision.cost,reason:`打烊留宿·${host}`}]).next;
               nextExt={...nextExt,economy:{...econ,wallet:nextWallet}};
               paidNote=`（实付 ${decision.cost} ${econ.wallet.currency}）`;
             }
-            vNext.closingStay={venue:view.v.venue,day:view.clock.day,period:view.clock.period,host,reply:decision.reply};
+            vNext.closingStay={
+              venue:view.v.venue,
+              day:view.clock.day,
+              period:view.clock.period,
+              host,
+              reply:decision.reply,
+              ...(dealTerms?{dealTerms}:{}),
+            };
+          }
+          const prevLog=normalizeClosingLog(vNext.closingLog);
+          vNext.closingLog=[
+            ...prevLog,
+            {
+              venue:view.v.venue,
+              ...(view.v.room?{room:view.v.room}:{}),
+              host,
+              player:me,
+              playerWords:playerWords.slice(0,200),
+              reply:decision.reply,
+              outcome:decision.outcome,
+              mode,
+              ...(dealTerms?{dealTerms}:{}),
+              day:view.clock.day,
+              period:view.clock.period,
+            },
+          ].slice(-16);
+          const summary=decision.memory||`${me}「${playerWords.slice(0,40)}」→ ${host}「${decision.reply.slice(0,48)}」`;
+          const cityMemNote=[summary,dealNote].filter(Boolean).join(" · ").slice(0,140);
+          if(vNext.city?.people?.[host]){
+            const pRec=vNext.city.people[host];
+            const oldMem=Array.isArray(pRec.memory)?pRec.memory:[];
+            vNext.city={
+              ...vNext.city,
+              people:{
+                ...vNext.city.people,
+                [host]:{...pRec,memory:[...new Set([...oldMem,cityMemNote])].slice(-12)},
+              },
+            };
           }
           const nextView=visitView({...nextExt,townVisit:vNext},me,sheets,items);
-          const msg=`${host}：「${decision.reply}」${paidNote}`;
-          return {
-            patch:{
-              townVisit:nextView.v,
-              ...(nextExt.economy!==ext.economy?{economy:nextExt.economy}:{}),
-              npcEvents:appendEvent(ext.npcEvents,{line:`${view.place} · ${msg}`,kind:"panel",who:[me,host],knownBy:[me,host],round,weight:"minor"}),
+          const msg=`${host}：「${decision.reply}」${paidNote}${dealNote?` · ${dealNote}`:""}`;
+          const closingPatch:Record<string,any>={
+            townVisit:nextView.v,
+            ...(nextExt.economy!==ext.economy?{economy:nextExt.economy}:{}),
+            ...(nextExt.brothel!==ext.brothel?{brothel:nextExt.brothel}:{}),
+            npcEvents:appendEvent(ext.npcEvents,{
+              line:`${view.place} · ${cityMemNote}`,
+              kind:"panel",
+              who:[me,host],
+              knownBy:[me,host],
+              round,
+              weight:decision.deal?.accepted?"notable":"minor",
+            }),
+          };
+          const withSheets=row.sagaId?{
+            sagaId:row.sagaId,
+            settle(latest:Record<string,any>){
+              let touched=false;
+              const memLine=`第${view.clock.day}日 · ${view.place} · ${host} · ${cityMemNote}`;
+              if(latest[me]){
+                const prev=Array.isArray(latest[me].cityMemory)?latest[me].cityMemory:[];
+                latest[me]={...latest[me],cityMemory:[...new Set([...prev,memLine])].slice(-24)};
+                touched=true;
+              }
+              if(latest[host]){
+                const prev=Array.isArray(latest[host].cityMemory)?latest[host].cityMemory:[];
+                latest[host]={...latest[host],cityMemory:[...new Set([...prev,cityMemNote])].slice(-12)};
+                touched=true;
+              }
+              return {saveSheets:touched};
             },
+          }:undefined;
+          return {
+            withSheets,
+            patch:closingPatch,
             result:{ok:true,msg,decision,visit:publicVisit(nextView,sheets,items)},
           };
         }

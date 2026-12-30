@@ -184,11 +184,13 @@ export type {
 
 import { BarterDesk } from "./BarterDesk";
 import { TidingsDesk } from "./TidingsDesk";
+import { resolveSceneMarkers } from "@/core/game/scene-markers";
 
 export function TownSandbox({
   onEncounter,
   onInteract,
   onOpenChat,
+  submittedInteraction,
   sessionId,
   initialVenue,
   initialTarget,
@@ -200,6 +202,7 @@ export function TownSandbox({
   onEncounter?: (loft:boolean)=>void;
   onInteract?: (name:string, presentNames?: string[])=>void;
   onOpenChat?: (who?:string)=>void;
+  submittedInteraction?: { text: string; target?: string; skipRoll?: boolean; consume: () => void } | null;
   onClose: () => void;
 }) {
   const [data, setData] = useState<TownData | null>(null);
@@ -548,15 +551,29 @@ export function TownSandbox({
     }
   }
   const lastLog = data?.capsules?.[0];
-  const [sentRain,sendRain]=useState<{text:string;consume:()=>void}|null>(null);
-  // 现场输入、工坊托付都交给同一个正文入口。只在 ScenePlayBar 收到完整回执后清稿。
-  const submitScene=(text:string)=>{
+  const [dismissedMarkers, setDismissedMarkers] = useState<string[]>([]);
+  const [sentRain,sendRain]=useState<{text:string;target?:string;skipRoll?:boolean;consume:()=>void}|null>(null);
+  // 现场输入、工坊托付、人物互动都交给当前城镇背景的自由推演入口。只在 ScenePlayBar 收到完整回执后清稿。
+  const submitScene=(text:string, opts?:{target?:string;skipRoll?:boolean})=>{
     if(!text.trim()||blocked||lock.current||sentRain)return false;
-    setLiveStage("");setTalkTarget(null);setTargetName("");setDraftSeed(text);
-    sendRain({text,consume:()=>sendRain(null)});
+    setLiveStage("");setTalkTarget(opts?.target||null);setTargetName(opts?.target||"");setDraftSeed(text);
+    sendRain({text,target:opts?.target,skipRoll:opts?.skipRoll,consume:()=>sendRain(null)});
     setReading(true);
     return true;
   };
+  useEffect(()=>{
+    if(!submittedInteraction||!visit)return;
+    const {text,target,skipRoll,consume}=submittedInteraction;
+    if(!text.trim()){consume();return}
+    consume();
+    setLiveStage("");
+    setTalkTarget(target||null);
+    setTargetName(target||"");
+    setDraftSeed(text);
+    sendRain({text,target,skipRoll,consume:()=>sendRain(null)});
+    setReading(true);
+    flash("已留在当前场景，正在打开自由推演…");
+  },[submittedInteraction,visit,flash]);
   const restriction=visit?.watch.held?"请先处理卫所事务":visit?.watch.guard?"请先回应盘查":
     visit?.entry.infiltrated||visit?.entry.outside||v?.night.scene?"请从正门进铺办理":
     visit?.closed?"店已打烊，开门后再来":"";
@@ -585,7 +602,16 @@ export function TownSandbox({
       sendRain({ text, consume: () => sendRain(null) }); setReading(true);
     },
     enter,
-    free: () => setReading(true),
+    free: (draft?: string, target?: string) => {
+      if (draft) {
+        setLiveStage("");
+        setTalkTarget(target || null);
+        setTargetName(target || "");
+        setDraftSeed(draft);
+      }
+      setReading(true);
+    },
+    onInteract: onInteract ? (name: string) => onInteract(name, Array.from(new Set([...(visit?.people || []), ...(visit?.residents || []).map((r) => r.name)]))) : undefined,
     records: () => setCapsOpen(true),
     wallet: data?.wallet || { amount: 0, currency: "灵石" },
     avatars: Object.fromEntries(localCards.map((c) => [c.name, c.avatarUrl])),
@@ -645,7 +671,36 @@ export function TownSandbox({
     observe:()=>void perform("observe"),
   }:null;
 
-  const nightProps={currency:data?.wallet.currency||"灵石",wallet:data?.wallet.amount||0,avatars:Object.fromEntries(localCards.map(c=>[c.name,c.avatarUrl]))};
+  const nightProps={
+    currency:data?.wallet.currency||"灵石",
+    wallet:data?.wallet.amount||0,
+    avatars:Object.fromEntries(localCards.map(c=>[c.name,c.avatarUrl])),
+    onInteract:onInteract?(name:string)=>onInteract(name,Array.from(new Set([...(visit?.people||[]),...(visit?.residents||[]).map(r=>r.name)]))):undefined,
+    onFreePlay:(draft:string,target?:string)=>{
+      setLiveStage("");
+      setTalkTarget(target||null);
+      setTargetName(target||"");
+      setDraftSeed(draft);
+      setReading(true);
+    },
+  };
+  const stageMarkers = visit && v
+    ? resolveSceneMarkers({
+        venue: v.venue,
+        room: v.room,
+        day: visit.clock.day,
+        period: visit.clock.period,
+        outside: visit.entry.outside,
+        closed: visit.closed,
+        infiltrated: visit.entry.infiltrated,
+        people: visit.people,
+        residentNames: (visit.residents || []).map((r) => r.name),
+        clueCount: v.night.clues.filter((c) => c.startsWith("裴宅")).length,
+        hasActiveScene: !!v.night.scene,
+        restricted: !!(visit.watch.held || visit.watch.guard),
+        dismissed: dismissedMarkers,
+      })
+    : [];
   const stage=!!visit&&!reading&&!v?.night.scene&&!rain&&!innDesk&&!justiceDesk;
   const present=visit?castAt(visit,localCards,data?.partyMembers||[]):[];
   const royalSpeaker=reading&&visit?.palace&&!visit.palace.hidden&&!!visit.palace.staff.length
@@ -737,6 +792,12 @@ export function TownSandbox({
             busy={blocked} enter={enter} place={place} error={err} notice={notice} still={!!site&&curBg===fallbackBg}
             draft={drafts.current.get(key)||""} saveDraft={text=>drafts.current.set(key,text)}
             submit={submitScene}
+            markers={stageMarkers}
+            onTriggerMarker={(m)=>{
+              setDismissedMarkers(prev=>prev.includes(m.id)?prev:[...prev,m.id]);
+              void perform(m.op);
+            }}
+            onDismissMarker={(id)=>setDismissedMarkers(prev=>prev.includes(id)?prev:[...prev,id])}
             onInteract={onInteract ? (name) => onInteract(name, visit.people) : undefined}
             onOpenChat={onOpenChat}
             selected={selectedGuest} select={selectGuest} talk={(name,draft)=>{
@@ -962,6 +1023,7 @@ export function TownSandbox({
             <ScenePlayBar
               key={liveStage||key}
               sessionId={sessionId}
+              sagaId={(data as { sagaId?: string } | null)?.sagaId}
               variant="stage"
               tone="dark"
               sceneTime={visit?.time}
@@ -1014,7 +1076,15 @@ export function TownSandbox({
               }}
             />
           </div>
-          {!reading && visit && v?.night.scene && <NightSequence {...nightProps} sessionId={sessionId} x={visit} act={perform} busy={blocked}/>}
+          {!reading && visit && v?.night.scene && <NightSequence {...nightProps} sessionId={sessionId} x={visit} act={perform} busy={blocked}
+          onInteract={onInteract ? (name) => onInteract(name, Array.from(new Set([...(visit.people || []), ...(visit.residents || []).map(r => r.name)]))) : undefined}
+          onFreePlay={(draft, target) => {
+            setLiveStage("");
+            setTalkTarget(target || null);
+            setTargetName(target || "");
+            setDraftSeed(draft);
+            setReading(true);
+          }}/>}
         </section>
         {reading&&<aside className="fv-side"><div className={inWorkshop&&focus?"fv-switch "+benchStyles.sceneLinks:"fv-switch"}>
           <button aria-label={visit?.entry.outside?"门前行动":"现场行动"} disabled={blocked} onClick={()=>setReading(false)}>{inWorkshop&&focus?"现场":visit?.entry.outside?"门前行动":"现场行动"}</button>

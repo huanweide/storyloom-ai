@@ -11,6 +11,7 @@ import type {SleepSceneView} from "@/core/game/sleep-scene";
 import {isNightPeriod} from "@/core/game/world-clock";
 import {resolveSceneSchedule} from "@/core/game/npc-schedule";
 import {SceneCastRail, type SceneCastMember} from "./SceneCastRail";
+import type {SceneMarker} from "@/core/game/scene-markers";
 
 type View = ReturnType<typeof publicVisit>;
 type Card = {name:string; age?:number|null; role:string; title:string; bio:string; avatarUrl:string; gender:string; isSelf:boolean};
@@ -22,6 +23,9 @@ type Props = {
   talk:(name:string, draft?:string)=>void;
   onInteract?:(name:string)=>void;
   onOpenChat?:(who?:string)=>void;
+  markers?:SceneMarker[];
+  onTriggerMarker?:(marker:SceneMarker)=>void;
+  onDismissMarker?:(id:string)=>void;
   selected:string; select:(name:string)=>void;
   draft:string; saveDraft:(text:string)=>void; submit:(text:string)=>void;
   actions:ReactNode; company:ReactNode; kit:ReactNode; journey:ReactNode; links:ReactNode;
@@ -65,7 +69,7 @@ export function stageSeats(people:Person[],type:string,still:boolean){
     return left;
   });
 }
-export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,onOpenChat,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
+export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,onOpenChat,markers,onTriggerMarker,onDismissMarker,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
   const {v,site,entry}=x;
   const {venue,room,zone}=v;
   const residential=venue==="manor"||venue==="homes";
@@ -76,6 +80,7 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
   const [object,inspect]=useState(false);
   const [text,edit]=useState(draft);
   const [railOpen,setRailOpen]=useState(false);
+  const [openMarkerId,setOpenMarkerId]=useState("");
   const examine=()=>{
     choose("");
     const next=text.trim()||site?.ask||"";
@@ -131,6 +136,65 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
       {!!doors.length&&tab!=="去处"&&routes}
     </header>
     <div className="stage-space">
+      {!!markers?.length && (
+        <div className="stage-markers" aria-label="场景随机事件">
+          {markers.map((m) => {
+            const open = openMarkerId === m.id;
+            return (
+              <div key={m.id}>
+                <button
+                  type="button"
+                  className={"stage-marker-pin " + (m.kind === "!" ? "is-bang" : "is-ask")}
+                  onClick={() => setOpenMarkerId(open ? "" : m.id)}
+                  aria-expanded={open}
+                  title={m.hint}
+                >
+                  <b>{m.kind}</b>
+                  <span>{m.title}</span>
+                </button>
+                {open && (
+                  <div className="stage-marker-card" role="dialog" aria-label={m.title}>
+                    <div className="stage-marker-head">
+                      <em className={m.kind === "!" ? "is-bang" : "is-ask"}>{m.kind}</em>
+                      <b>{m.title}</b>
+                      <button type="button" aria-label="收起事件" onClick={() => setOpenMarkerId("")}>×</button>
+                    </div>
+                    <p>{m.hint}</p>
+                    {!!m.actors.length && (
+                      <div className="stage-marker-actors">
+                        {m.actors.map((aname) => {
+                          const acard = cards.find((c) => c.name === aname);
+                          const ares = x.residents.find((r) => r.name === aname);
+                          const arow = x.city?.rows.find((r) => r.name === aname);
+                          const src = acard?.avatarUrl || ares?.portrait || arow?.portrait || "";
+                          const arole = ares?.role || arow?.role || acard?.role || "在场";
+                          return (
+                            <div key={aname} className="stage-marker-actor">
+                              <button type="button" className="stage-marker-face" onClick={() => requestCharacterCard(aname, { name: aname, role: arole, portrait: src, age: acard?.age ?? ares?.age })}>
+                                {src ? <img src={src} alt="" /> : <i>{aname.slice(0, 1)}</i>}
+                                <span><b>{aname}</b><small>{arole}</small></span>
+                              </button>
+                              <div className="stage-marker-actbtns">
+                                <button type="button" onClick={() => { setOpenMarkerId(""); talk(aname, m.draft); }}>交谈</button>
+                                {onInteract && <button type="button" onClick={() => { setOpenMarkerId(""); onInteract(aname); }}>交互</button>}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="stage-marker-foot">
+                      <button type="button" className="is-main" disabled={busy} onClick={() => { setOpenMarkerId(""); onTriggerMarker?.(m); }}>触发见闻</button>
+                      <button type="button" disabled={busy} onClick={() => { setOpenMarkerId(""); talk(m.actors[0] || "", m.draft); }}>带进自由推演</button>
+                      <button type="button" onClick={() => { setOpenMarkerId(""); onDismissMarker?.(m.id); }}>忽略</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {!residential && (x as {sleepScene?: SleepSceneView}).sleepScene?.active && (
         <SleepRoomStage
           scene={(x as {sleepScene: SleepSceneView}).sleepScene}

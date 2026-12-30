@@ -97,6 +97,15 @@ export async function GET() {
   // 前端 NewBuildBanner 轮询它，变了就提示刷新——「更新后旧页面 chunk 404、布局塌」的永久修复。
   const startedAt = STARTED_AT;
   const game = townWriter(true);
-  const gameModel = game?.writerModel ?? (process.env.STORYLOOM_TOWN_MODEL==="default" ? "default" : "unconfigured");
-  return NextResponse.json({ version: LATEST_VERSION, startedAt, db, llm, townModel:gameModel, gameModel, gameLimits:game?gameLimits:undefined });
+  let activeModel = game?.writerModel ?? "";
+  if (!activeModel && db.ok) {
+    try {
+      const s = await getSettings();
+      activeModel = s.writerModel || s.model || "";
+    } catch {
+      activeModel = "";
+    }
+  }
+  const gameModel = activeModel || "unconfigured";
+  return NextResponse.json({ version: LATEST_VERSION, startedAt, db, llm, townModel: gameModel, gameModel, gameLimits: null });
 }

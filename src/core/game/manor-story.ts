@@ -14,10 +14,9 @@ export function guardManorRevision(lineId: string, instruction: string, patch: L
 export function manorRevisionInstruction(line: SagaStoryline, instruction: string): string {
   if (line.id !== MANOR_LINE_ID || instruction.trim() || line.visibility !== "hidden") return instruction;
   return [
-    "围绕婚姻与感情秘密，仅返回 summary 和 3–5 个候选 beats。保持既有暗线与史实，结局留白。",
-    "时间以已有节点为准。若只有开场，票还在门外伙计手里，谁会收下尚未确定。每个候选都从一个不同的‘如果’开始。",
-    "每个走向以玩家能调查的具体物证或能听见的一句话起头，写清谁想做什么、要承担的代价。安排互斥的选择，不替玩家行动，不描写性行为。",
-    "以下是各自最初的心愿，后来的见闻优先。别把感情猜测写成在场所有人都知道的事实。",
+    "围绕内宅私情秘闻（沈照棠与侍卫陆青偷情、家主裴砚庭蒙在鼓里），仅返回 summary 和 3–5 个候选 beats。保持既有暗线与史实，结局留白。",
+    "时间以已有节点为准。每个候选都从一个不同的‘如果’开始，聚焦偷窥实证、勒索封口、霸占威胁、告知苦主等强张力走向。",
+    "以下是各自最初的心愿，后来的见闻优先。未证实前别写成所有人都知道的事实。",
     ...MANOR_CAST.map((c) => `${c.name}：${c.goal}`),
   ].join("\n");
 }
@@ -32,7 +31,7 @@ export function seedManorStory(ledger: NarrativeLedger, round: number, clues: st
   const line: SagaStoryline = existing ?? {
     id: MANOR_LINE_ID,
     parentId: lines.find((s) => s.type === "main" && s.status === "active")?.id ?? null,
-    title: "两张散座票",
+    title: "墙内私情 · 裴府秘闻",
     type: "side",
     visibility: "hidden",
     origin: "npc",
@@ -45,7 +44,7 @@ export function seedManorStory(ledger: NarrativeLedger, round: number, clues: st
     hook: MANOR_HOOKS[0],
     sevenElements: {},
     events: [{
-      id: "ev_manor_gate", kind: "EVENT", tag: "裴府门口", title: "戏园伙计送来两张散座票，楼上夫妻两席却照旧",
+      id: "ev_manor_gate", kind: "EVENT", tag: "裴府门前", title: "偏窗传出女人压抑的喘息，值守侍卫陆青不在门房",
       content: MANOR_OPENING, position: 1, round, sourceRefs: [{ type: "manor", ref: "gate" }],
     }],
     createdRound: round,

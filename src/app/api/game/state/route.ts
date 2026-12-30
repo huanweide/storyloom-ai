@@ -52,6 +52,7 @@ export async function PATCH(req: NextRequest) {
       summary: {
         // 前端要靠它把 sessionId 接回来（刷新恢复时手里只有 nodeId）
         sessionId,
+        sagaId: summary.sagaId,
         currentRound: summary.currentRound,
         totalWords: summary.totalWords,
         maxWords: summary.maxWords,
@@ -268,6 +269,7 @@ export async function GET(req: NextRequest) {
       summary: {
         // 前端要靠它把 sessionId 接回来（刷新恢复时手里只有 nodeId）
         sessionId,
+        sagaId: summary.sagaId,
         currentRound: summary.currentRound,
         totalWords: summary.totalWords,
         plotProgress: summary.plotProgress,

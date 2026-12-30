@@ -817,14 +817,7 @@ function SagaDetailInner() {
   const [worldFocus, setWorldFocus] = useState<WorldCategory | null>(null);
   /** 从正文点进来的那个名字（2026-11-30）：有卡就展开，没卡就把新建摊开、标题填好 */
   const [worldFocusName, setWorldFocusName] = useState<string | null>(null);
-  /* 超大屏（≥1700）目录默认落座（2026-11-28）：
-     那个宽度下 720 版心两侧会各空出三四百像素，用户的原话是"右侧根本没占满"。
-     目录本来就有内容（章 / 情节 / 人物），让它填在左边，比留白强；
-     落座形态是静态列，不是弹窗，关掉也随时能关（点 ✕ 或按目）。
-     只在挂载后判断一次——SSR 没有 window，写进初始值会水合不一致。 */
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth >= 1700) setShowLeftDrawer(true);
-  }, []);
+  const [townSubmitted, setTownSubmitted] = useState<{ text: string; target?: string; skipRoll?: boolean; consume: () => void } | null>(null);
   const [showRightDrawer, setShowRightDrawer] = useState(false);
   /** 世界推演：独立的一扇窗，默认收起——可看可不看，不打扰扮演中的人 */
   const [showPushDrawer, setShowPushDrawer] = useState(false);
@@ -5934,6 +5927,22 @@ useEffect(() => {
         timeLabel={formatCalendarClock(clock, { compact: true })}
         disabled={status !== "playing"}
         onAct={(t, opts) => {
+          // 在城镇浮层内发起互动时，直接留在当前城镇背景的自由推演界面
+          if (marketOpen && sessionId) {
+            const target = socialWith;
+            setShowSocial(false);
+            setSocialWith(undefined);
+            notifyLedgerChanged("interact");
+            if (opts?.commitOutfit) notifyLedgerChanged("attire");
+            toastInfo("已留在当前城镇，正在打开自由推演…");
+            setTownSubmitted({
+              text: t,
+              target,
+              skipRoll: Boolean(opts?.commitOutfit),
+              consume: () => setTownSubmitted(null),
+            });
+            return true;
+          }
           if (opts?.commitOutfit) {
             if (!sessionId || status !== "playing" || pendingActionRef.current) {
               toastInfo(status === "generating" ? "上一轮还在生成中，稍候再确认换装推演" : "当前暂时无法开始推演，请稍后再试");
@@ -6251,6 +6260,7 @@ useEffect(() => {
           onEncounter={(loft)=>{handleTownPanelClose();setFromLoft(loft);setVisiting(true)}}
           onInteract={(name, people)=>{setSocialWith(name);setTownPresent(Array.isArray(people)?people:[name]);setShowSocial(true)}}
           onOpenChat={(who)=>{setChatWith(who);setShowChat(true)}}
+          submittedInteraction={townSubmitted}
           sessionId={sessionId}
           onClose={handleTownPanelClose}
         />

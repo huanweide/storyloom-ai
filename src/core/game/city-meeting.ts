@@ -11,6 +11,7 @@ import { appendEvent } from "./world-memory";
 import { readSecrets, discover, addThread } from "./city-secrets";
 import { seedCityRelics, mentionedRelic, cityRelicById, transferCityRelic } from "./city-relic";
 import { directCity } from "./city-director";
+import { applyTownDeal } from "./closing-negotiation";
 import type { GameItem } from "./types";
 
 type Row = Record<string, any>;
@@ -101,6 +102,7 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
       personal = false,
       itemChanged = false,
       important = false;
+    let brothelNext: unknown = undefined;
     function confirm(truth: (typeof ledger)[number]) {
       const kin = truth.city?.anchor;
       if (!kin || [kin, truth.owner].some((n) => v.estate.dead.includes(n)))
@@ -333,6 +335,37 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
           current.next.purpose;
         important = true;
       }
+      let dealNote = "";
+      if (current.deal?.accepted) {
+        const applied = applyTownDeal({
+          venue: v.venue,
+          place: view.place,
+          host: actor,
+          me,
+          day: d,
+          round,
+          deal: current.deal,
+          ext,
+          v,
+        });
+        v.jobs = applied.jobs;
+        if (applied.brothel) brothelNext = applied.brothel;
+        if (applied.jobLabel && !["pending", "checked"].includes(v.job)) {
+          v.job = applied.jobLabel;
+        }
+        dealNote = applied.dealNote;
+        important = true;
+        if (current.deal.kind === "stay" || current.deal.kind === "hire") {
+          v.closingStay = {
+            venue: v.venue,
+            day: d,
+            period: clock.period,
+            host: actor,
+            reply: current.memory || current.text.slice(0, 100),
+            dealTerms: current.deal.terms,
+          };
+        }
+      }
       const scene = {
         title: current.title,
         text: current.text,
@@ -345,13 +378,19 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
           ...(prior ? [prior.text] : []),
           intent,
         ].slice(-6),
-        clue: [testimony, itinerary].filter(Boolean).join("　").slice(0, 140),
-        proposal: current.proposal,
+        clue: [testimony, itinerary, dealNote].filter(Boolean).join("　").slice(0, 160),
+        proposal: current.deal?.accepted ? "" : current.proposal,
       };
       v.night.scene = scene;
+      const intentHint =
+        intent && intent.length <= 60 && !current.memory.includes(intent.slice(0, 12)) && intent !== "我走近，听听对方想说什么。"
+          ? `（${me}：${intent.slice(0, 36)}）`
+          : "";
       msg =
         (testimony ? testimony + "。" : "") +
         current.memory +
+        intentHint +
+        (dealNote ? " · " + dealNote : "") +
         (itinerary ? " · " + itinerary : "");
       personal = true;
       delta = confronted
@@ -376,9 +415,10 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
       -24,
     );
     const tick = visitTime({ ...ext, townVisit: v }, 1);
-    const changes = {
+    const changes: Record<string, any> = {
       ...tick,
       links,
+      ...(brothelNext ? { brothel: brothelNext } : {}),
       npcEvents: appendEvent(ext.npcEvents, {
         line: view.place + " · " + msg,
         who: [me, actor, ...social],

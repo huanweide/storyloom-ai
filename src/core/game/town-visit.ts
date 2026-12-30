@@ -70,6 +70,7 @@ import {
   homes,
 } from "./town-night";
 import { normalizeManorEstate, applyManorEstate } from "./manor-estate";
+import { normalizeClosingLog, normalizeTownJobs } from "./closing-types";
 
 type Rec = Record<string, any>;
 type Door = { id: string; name: string; hint: string };
@@ -228,8 +229,17 @@ export function visitState(input: unknown) {
             period: num((o.closingStay as Rec).period),
             host: str((o.closingStay as Rec).host),
             reply: str((o.closingStay as Rec).reply),
+            ...(str((o.closingStay as Rec).dealTerms)
+              ? { dealTerms: str((o.closingStay as Rec).dealTerms) }
+              : {}),
           },
         }
+      : {}),
+    ...(Array.isArray(o.closingLog) && normalizeClosingLog(o.closingLog).length
+      ? { closingLog: normalizeClosingLog(o.closingLog) }
+      : {}),
+    ...(Array.isArray(o.jobs) && normalizeTownJobs(o.jobs).length
+      ? { jobs: normalizeTownJobs(o.jobs) }
       : {}),
   };
 }

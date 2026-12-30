@@ -27,6 +27,22 @@ import type { VersionEntry } from "./changelog-meta";
 /** 完整版本历史（最新在前） */
 export const VERSIONS: VersionEntry[] = [
   {
+    "version": "v3.125.3",
+    "date": "2026-12-30",
+    "title": "城镇掷骰与夜访",
+    "sections": [
+      {
+        "label": "城里的一天",
+        "items": [
+          "城镇里可以直接掷骰，交谈后仍留在当前场景。",
+          "留意场景里的叹号和问号，点开查看眼前发生的事。",
+          "夜访裴宅会区分各处房间，空房里不会凭空冒出别处的人。",
+          "店家会记住打烊前的商量。游戏推演默认沿用设置页选定的模型。"
+        ]
+      }
+    ]
+  },
+  {
     "version": "v3.125.2",
     "date": "2026-12-29",
     "title": "花笺、行商与宫门",

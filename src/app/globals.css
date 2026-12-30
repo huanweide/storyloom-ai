@@ -1061,6 +1061,8 @@
 .dice-stage {
   position: fixed; inset: 0; z-index: 96;
   display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
   background:
     radial-gradient(680px 440px at 50% 46%, rgba(239, 230, 211, 0.16), transparent 70%),
     rgba(16, 14, 11, 0.52);
@@ -1072,6 +1074,9 @@
   position: relative;
   /* 2026-12-05 用户令：投骰卡只留核心，别占满整屏；细节收进「展开判定」 */
   width: min(368px, 90vw);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  margin: auto;
   padding: 18px 18px 14px;
   display: flex; flex-direction: column; align-items: center; gap: 10px;
   background:
@@ -3472,19 +3477,7 @@ html.theme-paper {
   .zm-side-ops button:hover { border-color: var(--zm-zhu); color: var(--zm-zhu); }
 }
 
-/* 目录抽屉上大屏就"落座"（不再压在正文上）：66 书脊 + 340 目录 + 720 版心 + 案头 + 56 书口。
-   阈值定在 1700：1536（1920 屏 125%）这个最常见的档位若也落座，
-   正文只剩 700 出头，等于把书挤成一条；1700 以上才真的有余量。 */
-@media (min-width: 1700px) {
-  .zm-drawer:not(.right) {
-    position: static; flex: 0 0 392px; width: 392px; max-width: 392px;
-    box-shadow: none; animation: none;
-    border-right: 1px solid var(--zm-rule);
-  }
-  /* 落座了就不再是浮层：左抽屉的遮罩必须收掉，否则正文点不动。
-     只收左边那一张——右抽屉（背包/世界/地图）仍是浮层，还要靠它点外部关闭。 */
-  .zm-mask:has(+ .zm-drawer:not(.right)) { display: none; }
-}
+/* 大屏目录改为默认收起浮层（不再 static 挤占右侧版心导致空白塌缩） */
 
 /* ═══ 角色卡 · 人物面板（2026-11-28）═══
    用户原话：「我要的就是一开始那种鬼谷八荒式的角色卡的 UI 效果设计，可以自己理解」。

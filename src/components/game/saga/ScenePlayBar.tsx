@@ -20,6 +20,11 @@ import "@/styles/scene-ink.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stripProtocolBlocks } from "@/core/game/narrative-stream-filter";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { RollPendingView } from "./RollPendingView";
+import { RollingDiceBox } from "./RollingDiceBox";
+import { DiceCubes3D } from "./DiceCubes3D";
+import { RollTracePanel } from "./RollTracePanel";
+import type { RollPending } from "@/core/game/roll-view";
 
 interface MiniOption {
   index: number;
@@ -30,6 +35,7 @@ interface MiniTurn {
   round: number;
   playerAction: string;
   narrative: string;
+  roll?: { d100: number; successRate: number; label: string; tier?: string };
 }
 
 export interface ScenePersonChip {
@@ -41,6 +47,8 @@ export interface ScenePersonChip {
 
 export interface ScenePlayBarProps {
   sessionId: string | null | undefined;
+  /** 游戏本 id（用于两段式 /api/game/roll；未传时由 state 摘要自动兜底） */
+  sagaId?: string;
   /** 当前所在场景/地区名（仅作轻量认知传给后端 scenePlace，不硬拼进玩家输入） */
   sceneLabel: string;
   sceneTime?: string;
@@ -68,7 +76,7 @@ export interface ScenePlayBarProps {
   target?: string;
   /** 外部注入的一次性预设文本（例如衣柜点完穿脱后拼好的提示词） */
   defaultDraft?: string;
-  submittedAction?: { text: string; consume: () => void } | null;
+  submittedAction?: { text: string; target?: string; skipRoll?: boolean; consume: () => void } | null;
   /** 外部递增信号：触发一键展开全屏大画布（不滚屏直达） */
   openTheaterNonce?: number;
   /** 一轮推演完成后的回调（通知父面板刷新背包/状态/好感） */
@@ -184,6 +192,7 @@ function MiniPersonAvatar({ name, avatarUrl }: { name: string; avatarUrl?: strin
 
 export function ScenePlayBar({
   sessionId,
+  sagaId: sagaIdProp,
   sceneLabel,roomRounds,sceneTime,sceneHint,scenePeople,townScene,onBusyChange,onDraftChange,
   quickPrompts = [],
   quickPeople = [],
@@ -200,6 +209,7 @@ export function ScenePlayBar({
   onTurnDone,
 }: ScenePlayBarProps) {
   const [currentSessionId, setCurrentSessionId] = useState<string>(sessionId || "");
+  const [resolvedSagaId, setResolvedSagaId] = useState<string>(sagaIdProp || "");
   const [localTalkTarget, setLocalTalkTarget] = useState<string | null>(null);
   const [turns, setTurns] = useState<MiniTurn[]>([]);
   const [options, setOptions] = useState<MiniOption[]>([]);
@@ -208,6 +218,13 @@ export function ScenePlayBar({
   const [streamed, setStreamed] = useState("");
   const [pendingAction, setPendingAction] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [diceState, setDiceState] = useState<
+    | null
+    | { phase: "pending"; pending: RollPending; actionText: string; selectedOption?: number; target?: string; rawRoll: Record<string, unknown> }
+    | { phase: "rolling"; d100: number; successRate: number; actionText: string; selectedOption?: number; target?: string; rawRoll: Record<string, unknown> }
+    | { phase: "revealed"; d100: number; successRate: number; label: string; tier: string; reasons: string[]; actionText: string; selectedOption?: number; target?: string; rawRoll: Record<string, unknown> }
+  >(null);
+  const rollTimerRef = useRef<number | null>(null);
   const [expanded, setExpanded] = useState(variant === "stage");
   const [theaterOpen, setTheaterOpen] = useState(false);
   const [fontSize,setFontSize]=useState(20);
@@ -234,6 +251,12 @@ export function ScenePlayBar({
   useEffect(() => {
     if (sessionId && sessionId !== currentSessionId) setCurrentSessionId(sessionId);
   }, [sessionId, currentSessionId]);
+  useEffect(() => {
+    if (sagaIdProp && sagaIdProp !== resolvedSagaId) setResolvedSagaId(sagaIdProp);
+  }, [sagaIdProp, resolvedSagaId]);
+  useEffect(() => () => {
+    if (rollTimerRef.current) window.clearTimeout(rollTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (defaultDraft) setDraft(defaultDraft);
@@ -281,6 +304,7 @@ export function ScenePlayBar({
       if (!r.ok) return;
       const d = await r.json().catch(() => null);
       const sum = (d && typeof d === "object" && d.summary && typeof d.summary === "object") ? d.summary : d;
+      if (sum?.sagaId && typeof sum.sagaId === "string") setResolvedSagaId(sum.sagaId);
       const list = Array.isArray(sum?.turns) ? (sum.turns as MiniTurn[]) : [];
       if (townScene && wrote.current) return;
       const valid = list.filter(t=>(!townScene || firstRounds.current?.includes(t.round)) && String(t?.narrative || "").trim().length > 0);
@@ -318,8 +342,10 @@ export function ScenePlayBar({
     };
   }, [streamed, turns, expanded, busy, theaterOpen]);
 
-  const runTurn = async (rawText: string, selectedOption?: number) => {
-    const clean = rawText.trim();
+  const dispatchAction = async (
+    clean: string,
+    opts?: { selectedOption?: number; target?: string; preRolled?: Record<string, unknown>; skipRoll?: boolean },
+  ) => {
     const activeId = currentSessionId || sessionId || "";
     if (!activeId || !clean || busy) return;
     setBusy(true);
@@ -332,7 +358,8 @@ export function ScenePlayBar({
 
     const ac = new AbortController();
     abortRef.current = ac;
-    const effectiveTarget = activeTalkName || target;
+    const effectiveTarget = opts?.target ?? activeTalkName ?? target;
+    const selectedOption = opts?.selectedOption;
 
     try {
       const res = await fetch("/api/game/action", {
@@ -347,6 +374,8 @@ export function ScenePlayBar({
           ...(activeTalkName ? { interactionBias: "talk" as const } : {}),
           ...(sceneLabel ? { scenePlace: sceneLabel } : {}),
           ...(townScene?{townScene:true}:{}),
+          ...(opts?.preRolled ? { preRolled: opts.preRolled } : {}),
+          ...(opts?.skipRoll ? { skipRoll: true } : {}),
         }),
         signal: ac.signal,
       });
@@ -406,12 +435,21 @@ export function ScenePlayBar({
       }
       const finalNarrative = String(donePayload.narrative || live || "").trim();
       const nextOpts = normalizeOptions(donePayload.options);
+      const rollBadge = opts?.preRolled
+        ? {
+            d100: Number(opts.preRolled.d100 || 0),
+            successRate: Number(opts.preRolled.successRate || 0),
+            label: String(opts.preRolled.label || ""),
+            tier: String(opts.preRolled.tier || ""),
+          }
+        : undefined;
       setTurns((prev) => [
         ...prev.slice(-9),
         {
           round: Number(donePayload.currentRound || (prev[prev.length - 1]?.round || 0) + 1),
           playerAction: clean,
           narrative: finalNarrative,
+          ...(rollBadge ? { roll: rollBadge } : {}),
         },
       ]);
       setOptions(nextOpts);
@@ -429,13 +467,126 @@ export function ScenePlayBar({
     }
   };
 
+  const runTurn = async (rawText: string, selectedOption?: number, opts?: { skipRoll?: boolean; target?: string }) => {
+    const clean = rawText.trim();
+    const activeId = currentSessionId || sessionId || "";
+    if (!activeId || !clean || busy || diceState) return;
+    if (opts?.skipRoll || selectedOption != null) {
+      await dispatchAction(clean, { selectedOption, target: opts?.target, skipRoll: opts?.skipRoll });
+      return;
+    }
+    let effectiveSaga = resolvedSagaId || sagaIdProp || "";
+    setErr(null);
+    setBusy(true);
+    try {
+      if (!effectiveSaga) {
+        const sr = await fetch(`/api/game/state?sessionId=${encodeURIComponent(activeId)}`, { cache: "no-store" });
+        if (sr.ok) {
+          const sd = await sr.json().catch(() => null);
+          const ssum = sd && typeof sd === "object" && sd.summary ? sd.summary : sd;
+          if (typeof ssum?.sagaId === "string" && ssum.sagaId) {
+            effectiveSaga = ssum.sagaId;
+            setResolvedSagaId(effectiveSaga);
+          }
+        }
+      }
+      if (!effectiveSaga) {
+        setBusy(false);
+        await dispatchAction(clean, { target: opts?.target });
+        return;
+      }
+      const r = await fetch("/api/game/roll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sagaId: effectiveSaga,
+          sessionId: activeId,
+          actionType: "custom",
+          actionText: clean,
+          target: opts?.target ?? activeTalkName ?? target,
+          ...(sceneLabel ? { scenePlace: sceneLabel } : {}),
+          ...(townScene ? { townScene: true } : {}),
+        }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) {
+        setBusy(false);
+        await dispatchAction(clean, { target: opts?.target });
+        return;
+      }
+      if (j.skipped) {
+        setBusy(false);
+        await dispatchAction(clean, { target: opts?.target, skipRoll: true });
+        return;
+      }
+      if (j.infeasible) {
+        const alts = Array.isArray(j.alternatives) && j.alternatives.length
+          ? `（建议：${j.alternatives.slice(0, 2).join("；")}）`
+          : "";
+        setErr(`${j.reason || "当前条件不足，无法执行此行动。"}${alts}`);
+        setBusy(false);
+        return;
+      }
+      const d100 = Number(j.d100 || 50);
+      const successRate = Number(j.successRate ?? 50);
+      const reasons = Array.isArray(j.reasons) ? j.reasons.map(String) : [];
+      const pending: RollPending = {
+        d100,
+        tier: String(j.tier || (d100 <= successRate ? "success" : "fail")),
+        label: String(j.label || (d100 <= successRate ? "成功" : "失败")),
+        successRate,
+        reasons,
+        eventGist: String(j.eventGist || clean),
+        attireTags: Array.isArray(j.attireTags) ? j.attireTags.map(String) : [],
+        stakes: String(j.stakes || ""),
+        stages: Array.isArray(j.stages) ? j.stages : [],
+        rerollsLeft: typeof j.rerollsLeft === "number" ? j.rerollsLeft : undefined,
+        rerollMax: typeof j.rerollMax === "number" ? j.rerollMax : undefined,
+      };
+      setBusy(false);
+      setDiceState({ phase: "pending", pending, actionText: clean, target: opts?.target, rawRoll: j });
+    } catch {
+      setBusy(false);
+      await dispatchAction(clean, { target: opts?.target });
+    }
+  };
+
+  const confirmRoll = () => {
+    if (!diceState || diceState.phase !== "pending") return;
+    const { rawRoll, actionText, selectedOption, target: tgt } = diceState;
+    const d100 = Number(rawRoll.d100 || 50);
+    const successRate = Number(rawRoll.successRate ?? 50);
+    setDiceState({ phase: "rolling", d100, successRate, actionText, selectedOption, target: tgt, rawRoll });
+    rollTimerRef.current = window.setTimeout(() => {
+      setDiceState({
+        phase: "revealed",
+        d100,
+        successRate,
+        label: String(rawRoll.label || (d100 <= successRate ? "成功" : "失败")),
+        tier: String(rawRoll.tier || (d100 <= successRate ? "success" : "fail")),
+        reasons: Array.isArray(rawRoll.reasons) ? rawRoll.reasons.map(String) : [],
+        actionText,
+        selectedOption,
+        target: tgt,
+        rawRoll,
+      });
+    }, 520);
+  };
+
+  const continueAfterRoll = () => {
+    if (!diceState || diceState.phase !== "revealed") return;
+    const { rawRoll, actionText, selectedOption, target: tgt } = diceState;
+    setDiceState(null);
+    void dispatchAction(actionText, { selectedOption, target: tgt, preRolled: rawRoll });
+  };
+
   // 外层场景已确认的输入只送一次，重绘与失败不自动重发。
   const lastSubmission = useRef<typeof submittedAction>(null);
   useEffect(() => {
     if (!submittedAction || busy || lastSubmission.current === submittedAction || !(currentSessionId || sessionId)) return;
     lastSubmission.current = submittedAction;
     submittedAction.consume();
-    void runTurn(submittedAction.text);
+    void runTurn(submittedAction.text, undefined, { skipRoll: submittedAction.skipRoll, target: submittedAction.target });
   }, [submittedAction, busy, currentSessionId, sessionId]);
   if (!sessionId && !currentSessionId) return null;
 
@@ -631,6 +782,11 @@ export function ScenePlayBar({
               }}
             >
               {t.playerAction}
+              {t.roll && (
+                <em className="scene-dice-badge">
+                  骰点 {t.roll.d100} / {t.roll.successRate}% · {t.roll.label}
+                </em>
+              )}
             </div>
           )}
           <div style={{ fontFamily: serifFont, fontSize: fullHeight ? 17.5 : 14.5 }}>
@@ -769,8 +925,58 @@ export function ScenePlayBar({
       </div>
     </section>
   );
-  if (theaterOpen && typeof document !== "undefined") return createPortal(reader(true), document.body);
-  if (variant === "stage") return reader(false);
+  const renderDiceOverlay = () => {
+    if (!diceState || typeof document === "undefined") return null;
+    return createPortal(
+      <div
+        className="dice-stage"
+        data-layer="scene-dice"
+        role="dialog"
+        aria-modal="true"
+        aria-label={diceState.phase === "pending" ? "掷骰前裁定" : "掷骰结果"}
+      >
+        <div className="dice-card">
+          {diceState.phase === "pending" && (
+            <RollPendingView
+              pending={diceState.pending}
+              onConfirm={confirmRoll}
+              onEdit={() => {
+                setDraft(diceState.actionText);
+                setDiceState(null);
+              }}
+              onCancel={() => setDiceState(null)}
+            />
+          )}
+          {diceState.phase === "rolling" && (
+            <>
+              <RollingDiceBox />
+              <div style={{ fontSize: 13, color: "#78634a" }}>正在掷骰……</div>
+            </>
+          )}
+          {diceState.phase === "revealed" && (
+            <>
+              <DiceCubes3D rolling={false} d100={diceState.d100} successRate={diceState.successRate} />
+              <RollTracePanel
+                d100={diceState.d100}
+                successRate={diceState.successRate}
+                label={diceState.label}
+                reasons={diceState.reasons}
+                actionText={diceState.actionText}
+                compact
+              />
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <button type="button" onClick={() => { setDraft(diceState.actionText); setDiceState(null); }}>改声明</button>
+                <button type="button" className="btn-primary" onClick={continueAfterRoll}>继续推演</button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>,
+      document.body,
+    );
+  };
+  if (theaterOpen && typeof document !== "undefined") return <>{createPortal(reader(true), document.body)}{renderDiceOverlay()}</>;
+  if (variant === "stage") return <>{reader(false)}{renderDiceOverlay()}</>;
 
   // ── 形态 B：面板内嵌舒展版（带完整正文 + 真实选项 + 头像偏向 + 一键全屏 GalGame 大画布）──
   const boxStyle: React.CSSProperties = isDark
@@ -862,7 +1068,7 @@ export function ScenePlayBar({
         {renderOptionsRow(true)}
         {renderInputForm(false)}
       </section>
-      
+      {renderDiceOverlay()}
     </>
   );
 }

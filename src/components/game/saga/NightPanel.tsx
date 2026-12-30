@@ -6,6 +6,7 @@ import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { CityPactButton } from "./CityPactButton";
 import { ageMark } from "./role-age";
 import { SleepRoomStage } from "./SleepRoomStage";
+import { ClosingBar } from "./ClosingBar";
 import type { SleepSceneView } from "@/core/game/sleep-scene";
 import "./NightPanel.css";
 
@@ -14,6 +15,8 @@ type Props = {
   x: Visit;
   sessionId?: string;
   act: (op: string, args?: Record<string, unknown>) => void;
+  onFreePlay?: (draft: string, target?: string) => void;
+  onInteract?: (name: string) => void;
   busy: boolean;
   currency?: string;
   wallet?: number;
@@ -55,44 +58,64 @@ function publicAge(x: Visit, name: string) {
   return x.watch.ages?.[name] ?? x.residents?.find(c => c.name === name)?.age;
 }
 
-function NightGuest({ x, name, avatar }: { x: Visit; name: string; avatar?:string }) {
+function NightGuest({ x, name, avatar, onInteract, onTalk }: { x: Visit; name: string; avatar?:string; onInteract?: (n:string)=>void; onTalk?: (n:string)=>void }) {
   const manor = x.residents?.find(c => c.name === name);
   const city = x.city.rows.find(c => c.name === name);
   const [failed, setFailed] = useState("");
   const portrait = avatar || city?.portrait || manor?.portrait;
   const age = publicAge(x, name);
   const guard = x.watch.patrol.includes(name);
-  const role = guard ? "巡卫" : manor?.role || city?.role || (x.entry.guest.name === name ? "住户" : "来客");
+  const role = guard ? "巡卫" : manor?.role || city?.role || (x.entry.guest.name === name ? x.entry.guest.role || "住户" : "来客");
   return (
-    <button
-      type="button"
-      className="nv-guest"
-      data-guest={name}
-      onClick={() => requestCharacterCard(name, {
-        ...manor, name, age, role, portrait, profile: manor?.bio, origin: manor ? "town-night" : undefined,
-      })}
-    >
-      {portrait && failed !== portrait
-        ? <img src={portrait} alt="" onError={() => setFailed(portrait)} />
-        : <i aria-hidden="true">{name.slice(0, 1)}</i>}
-      <span><b>{name}</b>　{ageMark(age)}
-        <small>{role} · {x.sleeping.includes(name) ? "已歇下" : guard ? "巡夜" : city?.activity || "在场"}</small>
-      </span>
-    </button>
+    <div className="nv-guest-wrap">
+      <button
+        type="button"
+        className="nv-guest"
+        data-guest={name}
+        onClick={() => requestCharacterCard(name, {
+          ...manor, name, age, role, portrait, profile: manor?.bio, origin: manor ? "town-night" : undefined,
+        })}
+      >
+        {portrait && failed !== portrait
+          ? <img src={portrait} alt="" onError={() => setFailed(portrait)} />
+          : <i aria-hidden="true">{name.slice(0, 1)}</i>}
+        <span><b>{name}</b>　{ageMark(age)}
+          <small>{role} · {x.sleeping.includes(name) ? "已歇下" : guard ? "巡夜" : city?.activity || "在场"}</small>
+        </span>
+      </button>
+      {(onTalk || onInteract) && (
+        <span className="nv-guest-ops">
+          {onTalk && <button type="button" onClick={() => onTalk(name)}>交谈</button>}
+          {onInteract && <button type="button" className="is-main" onClick={() => onInteract(name)}>交互</button>}
+        </span>
+      )}
+    </div>
   );
 }
 
-export function NightSequence({ x, act, busy, sessionId, avatars }: Props) {
+export function NightSequence({ x, act, onFreePlay, onInteract, busy, sessionId, avatars }: Props) {
   const s = x.v.night.scene;
   if (!s || x.watch.guard || x.watch.held) return null;
   const meeting = s.seed === "cityTalk";
   const ended = meeting && !s.choices.length;
   const current = meeting && !!s.guest && x.people.includes(s.guest);
   const canContinue = !meeting || (!ended && current && !x.sleeping.includes(s.guest) && !x.entry.outside && !x.entry.infiltrated);
+  const knownNames = Array.from(new Set([
+    ...(s.guest ? [s.guest] : []),
+    ...(x.entry?.guest?.name ? [x.entry.guest.name] : []),
+    ...(x.residents || []).map(r => r.name),
+    ...x.people,
+    ...(x.city?.rows || []).map(r => r.name),
+  ])).filter(Boolean);
+  const sceneCast = meeting
+    ? (current ? [s.guest] : [])
+    : knownNames.filter(n => n === s.guest || s.text.includes(n) || (s.clue || "").includes(n)).slice(0, 4);
   return (
     <section className="fv-night nv-scenes" aria-label={meeting ? "交谈" : "现场见闻"} aria-busy={busy}>
       <div className="nv-lead">
-        {current && <NightGuest name={s.guest} x={x} avatar={avatars?.[s.guest]} />}
+        {sceneCast.map(name => <NightGuest key={name} name={name} x={x} avatar={avatars?.[name]}
+          onInteract={onInteract}
+          onTalk={onFreePlay ? (n) => onFreePlay(`我想直接找${n}谈谈「${s.title}」这件事：`, n) : undefined} />)}
         <div>
           <div className="fv-path">{x.place}　/　{meeting ? "交谈" : "见闻"} {s.step}　·　{x.time}</div>
           <h2>{s.title}</h2>
@@ -125,6 +148,10 @@ export function NightSequence({ x, act, busy, sessionId, avatars }: Props) {
           <em>{i + 1}</em>{c}
         </button>)}
         {!meeting && <button type="button" data-night="listen" onClick={() => act("listen")}>继续偷听</button>}
+        {!meeting && onFreePlay && <button type="button" data-night="freeplay" onClick={() => {
+          const lead = s.clue ? `我手中已有实证线索：「${s.clue}」。` : `我刚目睹「${s.title}」。`;
+          onFreePlay(`${lead}${s.text.slice(0, 120)} —— 现在我要顺着这件事直接出手：`, sceneCast[0]);
+        }}>{x.v.venue === "manor" ? "带进自由推演 · 续写勒索/霸占" : "带进自由推演"}</button>}
         {!canContinue && <span>时辰已变，谈话暂歇。</span>}
         {meeting && canContinue && sessionId && <CityPactButton
           sessionId={sessionId} revision={x.v.revision} name={s.guest} text={s.proposal || ""}/>}
@@ -294,18 +321,6 @@ export function NightActions(props: Props) {
   const [markOpen, setMarkOpen] = useState(false);
   const [markAlias, setMarkAlias] = useState("采花大盗");
   const [markMsg, setMarkMsg] = useState("");
-  const [negOpen, setNegOpen] = useState(false);
-  const [negText, setNegText] = useState("");
-  const closingStayRaw = (v as { closingStay?: { venue?: string; day?: number; period?: number; host?: string; reply?: string } }).closingStay;
-  const stayedTonight = Boolean(
-    closingStayRaw &&
-    closingStayRaw.venue === v.venue &&
-    closingStayRaw.day === x.clock.day &&
-    closingStayRaw.period === x.clock.period,
-  );
-  const closingHost =
-    (closingStayRaw?.host && stayedTonight ? closingStayRaw.host : "") ||
-    (v.venue === "brothel" ? "九娘" : v.venue === "inn" ? "掌柜" : v.venue === "workshop" ? "东家" : "值守伙计");
   const target = crime?.target || null;
   const canNightCrime = Boolean((e.infiltrated || (e.privateDoor && !e.outside && !e.paid && !e.mine)) && target);
 
@@ -320,62 +335,14 @@ export function NightActions(props: Props) {
     </header>}
     {receipt}
     {x.closed && !e.infiltrated && !e.paid && (
-      <div className="nv-closing-bar" role="region" aria-label="打烊商量">
-        {stayedTonight ? (
-          <div className="nv-closing-ok">
-            <b>{closingHost}已应允你今夜暂留</b>
-            {closingStayRaw?.reply && <small>「{closingStayRaw.reply}」</small>}
-          </div>
-        ) : (
-          <>
-            <p className="nv-closing-say">
-              <b>{closingHost}</b>：「夜深打烊了，客官请回吧。」
-            </p>
-            <div className="nv-inline">
-              <button
-                type="button"
-                data-night="closing-leave"
-                disabled={busy}
-                onClick={() => act("enter", { venue: "market", room: "" })}
-              >
-                起身离开
-              </button>
-              <button
-                type="button"
-                className="nv-btn-primary"
-                data-night="closing-open"
-                disabled={busy}
-                aria-expanded={negOpen}
-                onClick={() => setNegOpen((o) => !o)}
-              >
-                等等，我有个商量
-              </button>
-            </div>
-            {negOpen && (
-              <form
-                className="nv-closing-form"
-                onSubmit={(ev) => {
-                  ev.preventDefault();
-                  if (!negText.trim() || busy) return;
-                  act("closing_negotiate", { text: negText.trim(), acceptCost: true });
-                }}
-              >
-                <input
-                  value={negText}
-                  maxLength={400}
-                  disabled={busy}
-                  aria-label="商量留宿的话"
-                  placeholder="说说你的理由、带来的东西或条件…"
-                  onChange={(ev) => setNegText(ev.target.value)}
-                />
-                <button type="submit" className="nv-btn-primary" disabled={busy || !negText.trim()}>
-                  递话商量
-                </button>
-              </form>
-            )}
-          </>
-        )}
-      </div>
+      <ClosingBar
+        x={x}
+        act={act}
+        busy={busy}
+        avatars={props.avatars}
+        onInteract={props.onInteract}
+        onFreePlay={props.onFreePlay}
+      />
     )}
     {sleepScene?.active && (
       <SleepRoomStage

@@ -11,6 +11,20 @@
 .scene-ink [hidden] {display:none!important}
 .scene-ink * {box-sizing:border-box}
 .scene-full {position:fixed; inset:0; z-index:2147483000; background:#152224; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); --pad:clamp(24px,6vw,138px)}
+.dice-stage[data-layer="scene-dice"] { z-index: 2147483100; }
+.scene-dice-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-style: normal;
+  background: rgba(155, 58, 44, 0.28);
+  border: 1px solid rgba(235, 198, 128, 0.55);
+  color: #ffe8b8;
+  margin-inline-start: 8px;
+}
 .scene-full .scene-original {position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; z-index:-1}
 .scene-cap,.scene-location,.scene-tools,.scene-cast {display:flex;gap:10px;align-items:center}
 .scene-cap {padding:14px var(--pad);justify-content:space-between;flex:none}

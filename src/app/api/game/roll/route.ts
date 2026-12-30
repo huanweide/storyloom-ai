@@ -35,7 +35,7 @@ const NO_ROLL_TYPES = new Set(["option", "observe", "rest", "pass"]);
 
 export async function POST(req: Request) {
   try {
-    const { sagaId, sessionId, actionType, actionText, target, targetItem, isReroll, forcedD100 } = await req.json();
+    const { sagaId, sessionId, actionType, actionText, target, targetItem, isReroll, forcedD100, scenePlace, townScene } = await req.json();
     if (!sagaId) return NextResponse.json({ error: "缺少 sagaId" }, { status: 400 });
     if (NO_ROLL_TYPES.has(actionType || "")) {
       return NextResponse.json({ ok: true, skipped: true, reason: "日常推进不检定" });
@@ -147,8 +147,12 @@ export async function POST(req: Request) {
     if (!place) {
       place = String((meSheet as any)?.status?.location || "");
     }
+    const effectivePlace =
+      townScene && typeof scenePlace === "string" && scenePlace.trim()
+        ? scenePlace.trim().slice(0, 80)
+        : place;
     const sceneBrief = [
-      place ? `地点：${place}` : "",
+      effectivePlace ? `地点：${effectivePlace}` : "",
       saga.gameTime ? `游戏内时间：${saga.gameTime}` : "",
       sceneNames ? `上一刻在场：${sceneNames}` : "",
     ].filter(Boolean).join("；");

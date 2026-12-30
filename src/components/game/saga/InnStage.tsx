@@ -21,6 +21,7 @@ import { activeGuest } from "./InnMenu";
 import { BankCoffer } from "./BankCoffer";
 import { CityCompany } from "./CityCompany";
 import { PartyBar } from "./PartyBar";
+import { ClosingBar } from "./ClosingBar";
 import "./InnStage.css";
 
 type Visit = ReturnType<typeof publicVisit>;
@@ -39,7 +40,9 @@ export type InnStageProps = {
   submit: (text: string) => void;
   enter: (venue: string, room?: string, zone?: string) => void;
   /** 打开自由推演（ScenePlayBar） */
-  free?: () => void;
+  free?: (draft?: string, target?: string) => void;
+  /** 打开角色交互窗 */
+  onInteract?: (name: string) => void;
   /** 往事记录 */
   records?: () => void;
   wallet: { amount: number; currency?: string };
@@ -600,6 +603,14 @@ export function InnStage(p: InnStageProps) {
             time={x.time} busy={p.busy} act={p.act}
           />}
           {closed && <div className="iv-closed">
+            <ClosingBar
+              x={x}
+              act={act}
+              busy={p.busy}
+              avatars={p.avatars}
+              onInteract={p.onInteract}
+              onFreePlay={p.free ? (draft, target) => p.free?.(draft, target) : undefined}
+            />
             {!x.vault && <p>柜房落闩，天亮再来。</p>}
             <button type="button" data-night="dawn" onClick={() => act("dawn")}>
               等到开柜 · 耗 {untilDawn} 行动
@@ -732,7 +743,7 @@ export function InnStage(p: InnStageProps) {
                 placeholder={"在" + meta.name + (atDoor ? "门前" : "") + "，想说什么、做什么？"} />
               <button type="submit" disabled={!line.trim() || p.busy}>推演 ›</button>
             </form>
-            {p.free && <button type="button" className="iv-tab" onClick={p.free}>自由推演</button>}
+            {p.free && <button type="button" className="iv-tab" onClick={() => p.free?.()}>自由推演</button>}
           </div>
           <nav className="iv-rooms" aria-label="酒楼去处">
             {INN_STAGE_ROOMS.map(r => {

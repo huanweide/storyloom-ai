@@ -5,12 +5,11 @@ import {
 import { townWriter } from "./town-gemini";
 export { createLLMClient } from "./client";
 
-// 游戏本与小说写作分开选模型，密钥只随请求取自环境。
+// 默认优先使用全局设置页（AppSettings / .env）保存的模型；仅显式 STORYLOOM_TOWN_MODEL=gemini 时切 Gemini。
 export async function getEffectiveConfig() {
-  if (process.env.STORYLOOM_TOWN_MODEL === "default") return globalConfig();
   const game = townWriter(true);
-  if (!game) throw Error("游戏本未读取到 Gemini 环境配置，未调用其他模型。");
-  return game;
+  if (game) return game;
+  return globalConfig();
 }
 
 export const completeText: typeof complete = async (system, prompt, opts) => {

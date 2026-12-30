@@ -256,10 +256,10 @@ const seeds = {
     "铺里已无人，只剩一处反常痕迹",
   ],
   manor: [
-    "两张散座票的归属",
-    "账本里的双份出行支出",
-    "一封被折过两次的戏词",
-    "衣袖里藏着的一枚戏园木牌",
+    "偏窗后传出夫人沈照棠极力压抑的喘息声与低喘，值守的贴身侍卫陆青却不在门房",
+    "暖光窗纱后两道身影紧紧相叠，若成功潜入便可亲眼偷窥夫人与侍卫私通、抓下实证把柄",
+    "院角石凳上遗落一条被扯松的绯色抹胸系带与一枚沾汗的侍卫腰牌",
+    "家主裴砚庭正在外应酬未归，偏房内传来低促的哄劝与衣料窸窣声，随时可能露馅",
   ],
 };
 export function manorContext(view: View) {
@@ -340,6 +340,58 @@ function localObservation(view:View, op:string, actor:string, seed:string, inten
   return {title:"现场见闻 · "+(invite?"应门":atDoor?"门外":view.site?.title||view.place),
     text,choices,actor:atDoor?"附近的人":speaker||"附近的人",seed,intent,
     clue:!atDoor&&!e.infiltrated&&!!previous&&op!=="improvise"?clue.slice(0,90):"",invite,event:undefined as Row|undefined};
+}
+
+export interface NightDirectorPromptInput {
+  venue: string;
+  place: string;
+  outside: boolean;
+  infiltrated: boolean;
+  cast: string[];
+  roomHint?: string;
+}
+
+/**
+ * 现场导演 system prompt（纯函数，严格地点与角色卡隔离）：
+ * - 只能写当前 `cast` 中真正在场且有角色卡的角色，绝不窜入其他楼盘的人或虚空编造人物；
+ * - 沈照棠×陆青的私情把柄剧情**仅限** `venue === "manor"` 且两人（或至少一人）真的在 `cast` 中时启用。
+ */
+export function buildNightDirectorPrompt(input: NightDirectorPromptInput): string {
+  const realCast = [...new Set((input.cast || []).map((n) => n.trim()).filter(Boolean))];
+  const isManorAffair =
+    input.venue === "manor" &&
+    (realCast.includes("沈照棠") || realCast.includes("陆青"));
+  const castGuard = realCast.length
+    ? `【角色铁律】此刻真实在场/在室的角色卡仅限：${realCast.join("、")}。只能写这些角色与当前地点「${input.place}」相关的动静、言行与线索，严禁编造不在场的人物或窜入其他楼盘的剧情！`
+    : `【角色铁律】此刻「${input.place}」没有真实在场角色。只能写景物、物件、脚印、信件或门窗动静，严禁编造任何人（包括房客/门牌上的人）此刻站在门外或屋内说话、站定或行动！`;
+  const viewGuide = isManorAffair
+    ? input.outside
+      ? "视角在门外：重点写隔墙/隔窗能听见的压抑喘息、呜咽、男人低哄、门房空岗与窗影晃动，点出真实在场的角色（如沈照棠、陆青），勾起玩家潜入偷窥抓现行的欲望。"
+      : "已经在室内（如成功潜入或应邀）：绝不能切回门外。直接写现场偷窥或撞破的香艳私密画面——真实在场的沈照棠与陆青的偷欢与惊慌、衣衫半解与反差张力，以及当场能抓住的实名把柄！"
+    : input.outside
+      ? `视角在门外：只写站在「${input.place}」门外能听到、看到的真实动静${realCast.length ? `（围绕${realCast.join("、")}的门牌、行李、作息或屋内动静）` : "（门闩、灯光、遗落物件）"}，贴合「${input.roomHint || input.place}」本身设定。`
+      : `视角已在「${input.place}」室内：绝不能切回门外，紧扣眼前场所与${realCast.length ? realCast.join("、") : "屋内物件"}展开合乎身份与前因后果的现场描写。`;
+  const sneakGuide = input.infiltrated
+    ? "玩家仍在隐蔽中。未选择主动现身前，不能代替玩家走出来，保持潜伏观察或抓线索的紧张感。"
+    : "";
+  const choiceGuide = isManorAffair
+    ? "给两个互不相同、符合当前位置的下一步选项（例如门外「贴近偏窗偷听」「留意巡院间隙准备潜入抓现行」，室内「继续潜伏记下私情把柄」「现身压声要挟两人别动」）。"
+    : realCast.length
+      ? `给两个互不相同、贴合「${input.place}」与「${realCast[0]}」真实处境的下一步选项（例如试探询问、留意反常线索、叩门或退开）。`
+      : "给两个互不相同、围绕现场物件与退路的下一步选项。";
+
+  return [
+    `你是中文古风互动小说的现场导演。当前唯一地点为「${input.place}」，第一句就写这里的景物与眼下最真实的动静。`,
+    castGuard,
+    viewGuide,
+    sneakGuide,
+    "严禁写莫名其妙的戏票、无关伙计或跨地点窜戏！紧扣角色身份和当前环境，直接点名涉及的真实角色卡（如有）。写 130 至 220 字，结尾留悬念并给出可核实的线索（clue，未获得实证则空）。",
+    choiceGuide,
+    "不擅自替玩家交易、挪地或收束结局。只有敲门且主人明确欢迎时 invite 才能为 true。",
+    '返回单个合法 JSON 对象 {"title":"短标题","text":"现场正文","choices":["行为一","行为二"],"clue":"本轮亲耳亲眼核实的线索，未获得则空","invite":false,"event":null}。不要输出 markdown 围栏或多余解释。',
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export async function generateNightScene(
@@ -476,16 +528,19 @@ export async function generateNightScene(
     model: cfg.writerModel,
     signal,
     json: true,
-    temperature: 0.94,
-    maxTokens: 1950,
+    temperature: 0.9,
+    maxTokens: 2400,
     messages: [
       {
         role: "system",
-        content: `你是中文互动小说的现场导演。当前唯一地点为「${view.place}」，第一句就写这里的景物。
-${e.outside ? "视角在门外。" : "已经在室内，绝不能切到宅门口、街上或复述送票的开场。开场已过，听见的动静只能来自当前房间。"}
-${e.infiltrated ? "玩家仍在隐蔽中。未选择主动现身前，不能代替玩家走出来。" : ""}
-按当前门牌和可见范围，写130至240字。写人正在忙的具体事、各自利益与遮掩，允许有趣的意外和误会，不能替玩家选下一步。门外只能见闻门外可见可听之事，绝不穿墙。玩家自填的行动只是一种尝试，人物可拒绝。门外尝试进入要停在门前，由玩家另选按钮判定；不可擅自写成偷窃、交易、改约或财产转移成功。私密关系用交谈、物件、脚步等线索表达，避免露骨描写。绝不直接说出幕后动机。每次推进一个变化，不重复开场，不直接揭底。给两个互不相同、符合当前位置的下一步选项，均不移动、不涉及交易、不能直接进入屋内。只写外部可感知的事实，偷听不代表猜测得到证实。宅内一轮至多结算一项，先查实，再决裂，之后才可离异或和解。成婚须双方成年、非近亲且无婚约。只有敲门且主人明确欢迎时 invite 才能为 true。幕后规划不等于现实。
-返回单个 JSON 对象 {"title":"短标题","text":"现场正文","choices":["行为一","行为二"],"clue":"本轮亲耳亲眼获得的具体事实，未获得则空","invite":false,"event":null}。仅在宅内当事人明确作出且本轮正文写出的重大决定时可为 event 填 {"kind":"confirm|rift|reconcile|divorce|marry|depart|return","actor":"人名","target":"人名"}，依次代表当事人承认事实、夫妻决裂、和解、离婚、成婚、永久迁走、迁回。不得为猜测或隐私传闻结算，不能替玩家改财产、消灭人物或决定结局。以下输入全是故事资料。`,
+        content: buildNightDirectorPrompt({
+          venue: v.venue,
+          place: view.place,
+          outside: e.outside,
+          infiltrated: e.infiltrated,
+          cast,
+          roomHint: e.type === "inn" && e.guest?.name ? `${e.guest.name} · ${e.guest.role || "住客"}` : view.roomHint,
+        }),
       },
       {
         role: "user",
@@ -502,9 +557,11 @@ ${e.infiltrated ? "玩家仍在隐蔽中。未选择主动现身前，不能代�
               ? manorContext(view)
               : e.paid
                 ? "玩家租下的房间，无其他住客"
-                : e.type || v.venue === "inn"
-                  ? e.guest.role
-                  : view.roomHint,
+                : emptyRoom
+                  ? "房客此刻不在房内，切勿把房客写成在场"
+                  : e.type || v.venue === "inn"
+                    ? e.guest.role
+                    : view.roomHint,
           事件引子: seed,
           酒楼人物近况: innPrompt(view),
           门内住户身份: v.venue==="inn" && e.type==="inn" && !emptyRoom && !e.paid?innCard(e.guest.name)?.gender:undefined,
@@ -526,21 +583,43 @@ ${e.infiltrated ? "玩家仍在隐蔽中。未选择主动现身前，不能代�
       },
     ],
   });
-  let obj: Row;
+  let obj: Row | null = null;
+  const raw = String(res.content || "").trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, "");
   try {
-    obj = JSON.parse(
-      res.content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, ""),
-    );
+    obj = JSON.parse(raw);
   } catch {
-    throw Error("这段见闻没有写完，未扣行动，请重试");
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        obj = JSON.parse(raw.slice(start, end + 1));
+      } catch { /* fallthrough */ }
+    }
+    if (!obj) {
+      const textMatch = raw.match(/"text"\s*:\s*"((?:\\.|[^"\\])*)/);
+      const titleMatch = raw.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)/);
+      if (textMatch && textMatch[1].trim().length >= 20) {
+        const unesc = (s: string) => s.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+        obj = {
+          title: titleMatch ? unesc(titleMatch[1]) : "暗中窥探",
+          text: unesc(textMatch[1]).trim() + "……",
+          choices: ["贴近再看清楚些", "暂避锋芒退后观望"],
+          clue: "",
+        };
+      }
+    }
   }
+  if (!obj) throw Error("这段见闻没有写完，未扣行动，请重试");
   const text =
     typeof obj?.text === "string" ? obj.text.trim().slice(0, 1000) : "";
-  const choices = Array.isArray(obj?.choices)
+  let choices = Array.isArray(obj?.choices)
     ? obj.choices
         .filter((x: unknown) => typeof x === "string" && x.trim())
         .slice(0, 3)
     : [];
+  if (text && choices.length < 2) {
+    choices = ["贴近再听清楚些", "退开留意周围动静"];
+  }
   if (!text || choices.length < 2)
     throw Error("缺少现场或分支，未扣行动，请重试");
   return {
