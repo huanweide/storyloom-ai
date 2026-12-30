@@ -1,0 +1,57 @@
+.bench {
+  margin: 5px 0 14px;
+  padding: 12px;
+  background: #0f1d1d;
+  border: 1px solid #756344;
+  color: #f7e8c7;
+}
+.bench .top,.list,.actions,.compare {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.top b {margin-right:auto;letter-spacing:.1em}
+.bench .slots {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:10px 0}
+.bench .slots button,.bench .list button,.bench .compare button {
+  font-size:14px;
+  padding:5px 9px;
+  background:#1e3331;
+  color:#f6e6c3;
+  border:1px solid #8d774e;
+  overflow-wrap:anywhere;
+}
+.bench .slots button {padding:7px 2px;min-height:42px;box-shadow:inset 0 0 0 3px #0d1d1c}
+.bench .slots button:disabled {background:#132222;color:#ac9b79!important;border-color:#465342}
+.bench button[aria-pressed=true] {background:#833522;color:#fff2cf;border-color:#edc17b}
+.bench .trial {
+  display:grid;
+  grid-template-columns:minmax(110px,31%) 1fr;
+  align-items:center;
+  padding:14px 0;
+  margin:10px 0 0;
+  border-block:1px solid #465544;
+  background:linear-gradient(120deg,#253936,#162526 60%,#1d2a27);
+}
+.seal {color:var(--light);background:radial-gradient(closest-side,color-mix(in srgb,var(--dark) 39%,transparent),transparent);padding:4%}
+.seal svg {display:block;width:100%;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--dark) 60%,transparent))}
+.mist {transform-origin:80px 80px;animation:turn 42s linear infinite}
+@keyframes turn {to {transform:rotate(360deg)}}
+.detail {padding:0 8px;min-width:0}
+.detail strong {font-size:23px;letter-spacing:.1em;color:#ffdf96}
+.bench .detail small {color:#b7e7cb}
+.bench .detail p {margin:3px 0;color:#eadabe;line-height:1.45}
+.bench .gold,.bench .compare strong {color:#fac979;font-variant-numeric:tabular-nums}
+.actions {margin-top:9px}
+.compare {justify-content:space-between;padding-top:9px}
+.compare strong,.bench .compare small {display:block;margin:0;font-size:14px}
+.passive {margin-top:8px;color:#b8d6bd;font-size:14px}
+@media (max-width:600px) {
+  .bench {padding:7px}
+  .bench .slots {gap:3px}
+  .bench .trial {grid-template-columns:90px 1fr}
+  .detail strong {font-size:18px}
+  .bench .list button {font-size:13px}
+  .compare {display:grid;grid-template-columns:1fr 1fr}
+}
+@media (prefers-reduced-motion:reduce) {.mist{animation:none}}

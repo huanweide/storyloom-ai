@@ -81,31 +81,33 @@ function normKind(v: unknown): FactionFactKind {
   return "self";
 }
 
+function factKey(text: string): string {
+  return text.replace(/\s+/g, "").replace(/[。！？.!?]+$/, "");
+}
+
 export function normalizeFactionLore(raw: unknown): FactionLore[] {
   if (!Array.isArray(raw)) return [];
-  const out: FactionLore[] = [];
-  const seen = new Set<string>();
+  const byName = new Map<string, FactionLore>();
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const o = item as Record<string, any>;
     const name = cleanText(o.name, 24);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    const facts: FactionFact[] = [];
-    const seenFact = new Set<string>();
+    if (!name) continue;
+    const previous = byName.get(name);
+    const facts = previous?.facts.slice() || [];
+    const seenFact = new Set(facts.map((f) => factKey(f.text)));
     for (const f of Array.isArray(o.facts) ? o.facts : []) {
-      if (!f || typeof f !== "object") continue;
-      const text = cleanText((f as any).text, FACTION_FACT_TEXT_MAX);
-      if (!text || seenFact.has(text)) continue;
-      seenFact.add(text);
+      const text = cleanText(typeof f === "string" ? f : f?.text, FACTION_FACT_TEXT_MAX);
+      if (!text || seenFact.has(factKey(text))) continue;
+      seenFact.add(factKey(text));
       facts.push({
         id: cleanText((f as any).id, 40) || `ff-${hashStr(`${name}|${text}`).toString(36)}`,
         text,
-        kind: normKind((f as any).kind),
-        ...(Number.isFinite(Number((f as any).round)) ? { round: Math.trunc(Number((f as any).round)) } : {}),
+        kind: typeof f === "string" ? "outsider" : normKind(f.kind),
+        ...(Number.isFinite(Number(f.round)) ? { round: Math.trunc(Number(f.round)) } : {}),
       });
     }
-    const applications: FactionApplication[] = [];
+    const applications = previous?.applications.slice() || [];
     for (const a of Array.isArray(o.applications) ? o.applications : []) {
       if (!a || typeof a !== "object") continue;
       const decision = (a as any).decision === "accepted" ? "accepted" : (a as any).decision === "trial" ? "trial" : (a as any).decision === "rejected" ? "rejected" : null;
@@ -119,19 +121,20 @@ export function normalizeFactionLore(raw: unknown): FactionLore[] {
         ...(cleanText((a as any).note, FACTION_APPLY_NOTE_MAX) ? { note: cleanText((a as any).note, FACTION_APPLY_NOTE_MAX) } : {}),
       });
     }
-    out.push({
+    byName.set(name, {
+      ...previous,
       name,
       ...(cleanText(o.leader, 24) ? { leader: cleanText(o.leader, 24) } : {}),
       ...(cleanText(o.selfImage, 120) ? { selfImage: cleanText(o.selfImage, 120) } : {}),
       ...(cleanText(o.outsiderView, 120) ? { outsiderView: cleanText(o.outsiderView, 120) } : {}),
       ...(cleanText(o.creed, 120) ? { creed: cleanText(o.creed, 120) } : {}),
       facts: facts.slice(-FACTION_FACT_MAX),
-      applications: applications.slice(-8),
-      ...(Number.isFinite(Number(o.lastScoutRound)) ? { lastScoutRound: Math.trunc(Number(o.lastScoutRound)) } : {}),
+      applications: applications.sort((a, b) => a.round - b.round).slice(-8),
+      ...(Number.isFinite(Number(o.lastScoutRound)) ? { lastScoutRound: Math.max(previous?.lastScoutRound ?? 0, Math.trunc(Number(o.lastScoutRound))) } : {}),
       ...(Number.isFinite(Number(o.updatedRound)) ? { updatedRound: Math.trunc(Number(o.updatedRound)) } : {}),
     });
   }
-  return out.slice(0, FACTION_LORE_MAX);
+  return [...byName.values()].slice(-FACTION_LORE_MAX);
 }
 
 export function factionLoreOf(lore: FactionLore[] | undefined, name: string): FactionLore {
@@ -155,12 +158,12 @@ export function addFactionFacts(lore: FactionLore[] | undefined, name: string, f
   const list = [...(lore || [])];
   const idx = list.findIndex((l) => l.name === name);
   const cur: FactionLore = idx >= 0 ? list[idx] : { name, facts: [], applications: [] };
-  const have = new Set(cur.facts.map((f) => f.text));
+  const have = new Set(cur.facts.map((f) => factKey(f.text)));
   const add: FactionFact[] = [];
   for (const f of facts || []) {
     const text = cleanText(f?.text, FACTION_FACT_TEXT_MAX);
-    if (text.length < 4 || have.has(text)) continue;
-    have.add(text);
+    if (text.length < 4 || have.has(factKey(text))) continue;
+    have.add(factKey(text));
     add.push({ id: `ff-${hashStr(`${name}|${text}|${cur.facts.length + add.length}`).toString(36)}`, text, kind: normKind(f.kind), ...(typeof round === "number" ? { round } : {}) });
   }
   // v3.41.1：没打听到新东西（空数组 / 全是太短的碎句）就原样返回，别给不存在的势力造一张空认知卡
@@ -385,7 +388,8 @@ export function buildFactionScoutPrompt(input: {
     "硬规矩：",
     "1. 只产出 1–2 条、每条一句话（≤ 60 字），必须与已知的见闻不重复、不矛盾；",
     "2. 从上文给出的势力名、人物、世界背景里长出来，不许硬造别的势力；",
-    "3. 已经知道的事不要再讲一遍；没有新的可说就输出 {\"facts\":[]}。",
+    "3. 只说公开风俗、门规或风评，不写人名、职位、人数、比例、据点坐标、暗谋或行动计划。",
+    "4. 已经知道的事不要再讲一遍；没有新的可说就输出 {\"facts\":[]}。",
     "只输出 JSON：{\"facts\":[{\"text\":\"…\",\"kind\":\"self|outsider|deed|event\"}]}",
   ].join("\n");
   const user = [

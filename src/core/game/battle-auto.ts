@@ -46,10 +46,22 @@ export function detectAutoBattle(input: AutoBattleInput): AutoBattlePair | null 
   const actionText = String(input.actionText || "");
   const factualAction = actionText.replace(CONDITIONAL_ACTION, "").replace(NEGATED_ACTION, "");
   const explicit = actionType === "combat" || ACTION_WORDS.test(factualAction) || SPAR_WORDS.test(factualAction);
-  if (!explicit && !BATTLE_WORDS.test(narrative)) return null;
+
 
   const me = String(input.playAsName || "").trim();
   const known = new Set((input.knownNames || []).map((n) => String(n || "").trim()).filter(Boolean));
+  // 只认同句已发生且明确指向玩家的袭击，转述、争执和威胁不算。
+  const facts = narrative.replace(/[“「『"][^”」』"\n]*[”」』"]/g, "").replace(CONDITIONAL_ACTION, "")
+    .split(/[。！？\n]/).filter(s=>!REPORTED_SPEECH.test(s) && !/并未|没有|不曾|未曾|不敢|不肯|想要|打算|假装|准备|扬言|威胁|别再/.test(s))
+    .map(s=>s.replace(NEGATED_ACTION,"")).join("。");
+  if(me && !explicit) for(const n of known){
+    if(n===me || !looksLikePersonName(n))continue;
+    const esc=(s:string)=>s.replace(/[.*+?^$(){}|[\]\\]/g,"\\$&");
+    const victim="(?:你|"+esc(me)+")";
+    if(new RegExp(esc(n)+"(?:突然|猛然|陡然|忽然|拔刀|挥剑|一拳|从背后|趁机|抬手|扑上来|，){0,4}(?:(?:向|朝|对)"+victim+"(?:发动攻击|出手|动手|挥刀|发起突袭|攻来)|(?:袭击|突袭|偷袭|攻击|砍向|刺向|攻向|打向)"+victim+")").test(facts))
+      return {left:n,right:me};
+  }
+  if (!explicit && !BATTLE_WORDS.test(facts)) return null;
   // 自定义行动常常没有结构化 target（“我刺向周恒”），从玩家原话补目标。
   // 只在行动文本里找已知角色，不能从整段正文猜，否则仍可能把远处被提及者拉进来。
   const actionTarget = explicit ? Array.from(known)
@@ -89,7 +101,7 @@ export function detectAutoBattle(input: AutoBattleInput): AutoBattlePair | null 
   const two = names.filter((n) => n !== me);
   if (two.length < 2) return null;
   const clash = new RegExp(`(?:${two.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[^。！？\\n]{0,80}(?:交手|厮杀|缠斗|打起来|战作一团|对砍|斗在一处|拔刀相向)|(?:交手|厮杀|缠斗|打起来|战作一团|对砍|斗在一处)[^。！？\\n]{0,80}(?:${two.join("|")})`);
-  const factualLines = narrative.split(/\n+/).filter((line) => !REPORTED_SPEECH.test(line));
+  const factualLines = facts.split(/\n+/).filter((line) => !REPORTED_SPEECH.test(line));
   if (!factualLines.some((line) => clash.test(line))) return null;
   return { left: two[0], right: two[1] };
 }

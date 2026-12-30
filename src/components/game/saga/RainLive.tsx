@@ -7,6 +7,7 @@ import { NOTE_VIAS, type NoteVia } from "@/core/game/rain-note";
 import type { RainProps } from "./RainVenue";
 import { gameAudio } from "./game-audio";
 import { Gathering } from "./RainTower";
+import { FloorPlan } from "./RainHeadquarters";
 import { RainTableActions } from "./RainTableActions";
 import css from "./RainDesk.module.css";
 import "./RainLive.css";
@@ -14,7 +15,7 @@ import "./RainLive.css";
 type Row = Record<string, any>;
 const rooms: ReadonlyArray<{ id: string; title: string; sub: string; icon: string; img: string }> = [
   { id: "hall", title: "花厅", sub: "寻欢 · 听曲 · 迎客", icon: "灯", img: "/weaver/ward/56.webp" },
-  { id: "chamber", title: "雅间", sub: "私谈 · 入席 · 3D", icon: "帘", img: "/weaver/ward/hall.webp" },
+  { id: "chamber", title: "雅间", sub: "私谈 · 入席", icon: "帘", img: "/weaver/ward/hall.webp" },
   { id: "loft", title: "花阁", sub: "隔帘抚琴 · 邀约", icon: "琴", img: "/weaver/ward/52.webp" },
   { id: "quiet", title: "静室", sub: "理账 · 规矩 · 疗伤", icon: "静", img: "/weaver/ward/19.webp" },
   { id: "yard", title: "教习院", sub: "研习七艺 · 升阶", icon: "袖", img: "/weaver/ward/court.webp" },
@@ -158,7 +159,7 @@ export function RainLive(p: RainProps) {
     wait(true);
     tell("");
     try {
-      const msg = await p.roster.qinglouAct(op, args);
+      const msg = await p.roster.qinglouAct(op, atSeat ? { name: seat.name, ...args } : args);
       tell(msg);
       if (op === "talk") say("");
       if (op === "hall_note") write("");
@@ -184,10 +185,12 @@ export function RainLive(p: RainProps) {
     </button>
   );
   const enter = (op: string, name: string, id = "") => void act(op, { name, id }, () => move("chamber"));
+  const [pending,review]=useState<{op:string;id:string;label:string}>();
   const towerAction = async (op: string, id = "", text = "") =>
     act("tower_" + op, { id, text }, () => {
       if (op === "stairs") open("stage");
     });
+  const offer=(op:string,label:string,id="")=>review({op,id,label});
   const chip = (id: string, label: string) => (
     <button aria-pressed={area === id} onClick={() => open(area === id ? "stage" : id)}>
       {label}
@@ -263,7 +266,7 @@ export function RainLive(p: RainProps) {
                   disabled={(v?.balance || 0) < chosen.price}
                   onClick={() => enter("hall_book", name, "open")}
                 >
-                  花钱入席 · 先聊聊 · {chosen.price}
+                  {chosen.art === "琴" ? "琴席" : "雅席"} · {chosen.price}
                 </button>
               )}
               {!seat && (
@@ -461,7 +464,7 @@ export function RainLive(p: RainProps) {
         ) : (
           <>
             <div className="rl-kicker">
-              {v.rank}　{v.art ? "只接才艺席" : "私邀另议"}　·　自留 {Math.round(v.share * 100)}%
+              {v.rank}　{v.art ? "只接才艺席" : "私邀另议"}　·　自留 {Math.round(v.share * 10)} 成
             </div>
             {seat ? (
               <button onClick={() => move("chamber")}>续席 · {seat.name} · {ageMark(seat.age)}</button>
@@ -534,7 +537,7 @@ export function RainLive(p: RainProps) {
   const table = atSeat && (
     <div className="rl-table" data-testid="rain-seat">
       <div className="rl-left">
-        {picture(name, seat.host ? "此席来客" : seat.only ? "清席 · 只赏艺" : "相约入席")}
+        {picture(name, seat.inner ? "内房" : seat.host ? "此席来客" : seat.only ? "清席 · 只赏艺" : "相约入席")}
         <Level label="满意" value={seat.score} />
         {seat.agreed && <Level label="亲密" value={seat.closeness} />}
         <small>
@@ -544,7 +547,7 @@ export function RainLive(p: RainProps) {
         <div className="rl-actions">
           {button(
             "finish",
-            seat.host ? "收席结账" : "结账休息",
+            seat.host ? "收席结账" : "散席休息",
             {},
             seat.host ? !seat.progress.ready : !seat.lines.length,
             "rl-primary",
@@ -563,7 +566,7 @@ export function RainLive(p: RainProps) {
               {l.reply}
             </p>
           ))}
-          <p>{seat.opening}</p>
+          {!seat.inner && <p>{seat.opening}</p>}
         </div>
       </section>
     </div>
@@ -600,7 +603,36 @@ export function RainLive(p: RainProps) {
       <section className="rl-focus">
         <h2>屏风后</h2>
         <p>楼梯拐角藏着一扇窄门。帘后传来杯盏相碰的声音。</p>
+        {pending && <aside role="alertdialog" aria-label="确认行动">
+          <p>{pending.label}</p>
+          <button onClick={()=>review(undefined)}>返回</button>
+          <button onClick={()=>{review(undefined);void towerAction(pending.op,pending.id)}}>确认</button>
+        </aside>}
         <button onClick={p.observe}>驻足细听</button>
+        {p.roster.data?.tower?.daybook?.trails.map(job =>
+          <div key={job.id}>
+            <button onClick={()=>offer("trail","跟查 · "+job.title,job.id)}>跟查 · {job.title}</button>
+            <FloorPlan id={job.id} run={towerAction}/>
+          </div>
+        )}
+        {p.roster.data?.tower?.daybook && <>
+          {v?.tower.daybook.waiting && <button onClick={()=>offer("wait","候一更")}>候一更</button>}
+          <button disabled={v?.tower.daybook.reserved} onClick={()=>offer("reserve","包场 · 60")}>包场 · 60</button>
+          <button disabled={v?.tower.daybook.tipped} onClick={()=>offer("tip","打点 · 8")}>打点 · 8</button>
+          <button disabled={v?.tower.daybook.covered} onClick={()=>offer("protect_fee","保护费 · 20")}>保护费 · 20</button>
+          <details>
+            <summary>明账 · 实收 {v?.tower.daybook.net} {unit}</summary>
+            {p.roster.data.tower.daybook.rows.map((entry,index)=>
+              <p key={index}>{entry.when}　{entry.label}　{entry.amount} {unit}</p>
+            )}
+          </details>
+        </>}
+        {v?.tower?.sources?.map((source: {key:string; label:string}) => (
+          <button key={source.key} onClick={() => offer("listen_in",source.label+" · −2 体力",source.key)}>
+            {source.label} · −2 体力
+          </button>
+        ))}
+        {v?.tower && !v.tower.access && <button onClick={() => offer("force","硬闯")}>硬闯</button>}
         {v?.tower && (
           <button onClick={() => towerAction("stairs")}>{v.tower.access ? "推开暗门" : "试探门环"}</button>
         )}
@@ -650,9 +682,9 @@ export function RainLive(p: RainProps) {
     );
   return (
     <div className="rl-root">
-      <fieldset className="rv-scene rl-scene" data-room-scene={p.room} disabled={blocked}>
+      <fieldset className="rv-scene rl-scene" data-room-scene={p.room} data-inner={atSeat && !!seat?.inner} disabled={blocked}>
         <header className="rl-top">
-          <h1>{atSeat ? "临窗雅间" : "听雨楼"}</h1>
+          <h1>{atSeat ? (seat?.inner ? "雅间 · 内房" : "临窗雅间") : "青楼"}</h1>
           {!atSeat && (
             <>
               <button
@@ -666,7 +698,7 @@ export function RainLive(p: RainProps) {
               {chip("screen", "屏风")}
             </>
           )}
-          {atSeat && <button onClick={() => move("hall")}>留席回花厅</button>}
+          {atSeat && !seat?.inner && <button onClick={() => move("hall")}>留席回花厅</button>}
           {area !== "stage" && <button onClick={() => open("stage")}>‹ {atSeat ? "回席" : "回曲台"}</button>}
           <button
             className="rl-sound"
@@ -681,7 +713,7 @@ export function RainLive(p: RainProps) {
           </button>
         </header>
         <div className="rl-stage-shell">
-          <RainEdgeRail room={p.room} move={move} />
+          {!(atSeat && seat?.inner) && <RainEdgeRail room={p.room} move={move} />}
           <main className="rl-main" key={area}>
             {empty ? <p>{p.roster.warning || "灯影渐亮，正在取花名册…"}</p> : content}
           </main>
@@ -721,7 +753,7 @@ export function RainLive(p: RainProps) {
             }}
           >
             <input
-              aria-label={atSeat ? "席间交谈" : "现场行动"}
+              aria-label={atSeat ? (seat?.inner ? "内房私语" : "席间交谈") : "现场行动"}
               value={text}
               onChange={(e) => say(e.target.value)}
               maxLength={300}

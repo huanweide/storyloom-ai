@@ -189,7 +189,11 @@ function upsertTopic(
   const tag = clean(input.matchTag, 24);
   const headline = clean(input.headline, 80);
   const idx = base.topics.findIndex(
-    (t) => (tag && t.personaTag === tag) || t.headline === headline,
+    (t) => {
+      // 同标题的案件可能来自不同蒙面人，不能串用另一个名号的指认结果。
+      if (t.origin === "crime_echo" || input.origin === "crime_echo") return !!tag && t.personaTag === tag;
+      return (!!tag && t.personaTag === tag) || t.headline === headline;
+    },
   );
   if (idx >= 0) {
     const prev = base.topics[idx];
@@ -289,7 +293,7 @@ export function exposeRumorAlias(
   if (!tag) return base;
   let changed = false;
   const topics = base.topics.map((t) => {
-    if (t.personaTag !== tag && !t.headline.includes(tag)) return t;
+    if (t.personaTag !== tag) return t;
     changed = true;
     const heat = clamp(t.heat + 22, 0, 100);
     const credibility = clamp(t.credibility + 20, 0, 100);

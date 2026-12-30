@@ -43,12 +43,22 @@ export function normalizeCustomRules(raw: unknown): string[] {
   )).slice(0, CUSTOM_RULE_MAX);
 }
 
+// 命令针对听者。只认完整祈使句，避免把提问、转述和玩家自身的动作结算到对方身上。
+function hasDirectCommand(text: string): boolean {
+  const line = text.replace(/\s+/gu, "");
+  if (/[?？吗么呢“”‘’「」『』"']|如果|倘若|要是|假如|的话|听说|据说|(?:说|喊|讲|问|叫)(?:道|过|了句)?[，,:：]|(?:^|[，,])(?:别|不|不要)[，,]|记得|回忆|昨天|刚才|曾经|要不要|能不能|好不好|行不行|可不可以/u.test(line)) return false;
+  const imperative = /^(?:我命令你|命令你|你)?(?:请|快点?|赶紧|立刻|马上|乖乖|现在就?)?(?:给我)?(?:老老实实)?(?:跪下去?|跪好|跪|抬头|抬起头来?|看着我|过来|趴下|趴|张嘴|腿分开|把腿分开|守规矩|规矩点|照做|听我的)(?:一下|点|吧|啊|呀)?$/u;
+  return line.split(/[，,、。.!！;；]/u).some(part =>
+    imperative.test(part) || /^(?:你)?不许(?:乱动|动|说话|出声|离开|哭|笑|反抗|作弊|逃跑|逃走|碰我)$/u.test(part),
+  );
+}
+
 export function analyzeChatText(raw: string): ChatAnalysis {
   const text = String(raw || "").trim().slice(0, CHAT_MAX_CHARS);
   const has = (words: string[]) => words.some((w) => text.includes(w));
   const soft = has(["乖", "别怕", "不怕", "辛苦", "抱抱", "抱", "哄", "温柔", "喜欢你", "爱你", "疼你", "没事", "慢慢来", "好孩子", "真棒", "漂亮", "可爱", "谢谢", "听话", "陪我"]);
   const praise = has(["乖", "好孩子", "真棒", "漂亮", "可爱", "做得好", "进步"]);
-  const command = has(["跪下", "跪好", "跪", "抬头", "看着我", "过来", "趴下", "趴", "张嘴", "腿分开", "不许", "规矩", "命令", "照做", "听我的", "给我"]);
+  const command = hasDirectCommand(text);
   const harsh = has(["贱", "骚", "母狗", "废物", "畜生", "恶心", "去死", "欠收拾", "欠调教", "下贱"]);
   const tease = has(["想我", "亲", "摸摸", "抱抱", "贴", "宠", "今晚", "陪我睡", "侍寝", "疼疼"]);
   const explicit = has(["湿了", "高潮", "自慰", "想要我", "弄你", "插", "操", "做爱", "脱光", "给我看", "想要了"]);

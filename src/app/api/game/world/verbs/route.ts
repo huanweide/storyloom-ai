@@ -12,7 +12,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
-import { ordinaryGiftQuantity } from "@/core/game/manuscript";
+import { deliverGift, listGifts } from "@/core/game/gift-transfer";
+import { observedIdentity } from "@/core/game/night-identity";
+import { sensitivity } from "@/core/game/tidings-discretion";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { applyMoneyChanges, formatMoney, normalizeEconomy } from "@/core/game/economy";
@@ -57,21 +59,6 @@ function powerOf(realm: unknown): number {
   ];
   for (const [re, p] of table) if (re.test(r)) return p;
   return 50;
-}
-
-function giftItemsOf(items: unknown, me: string): string[] {
-  if (!Array.isArray(items)) return [];
-  const out: string[] = [];
-  for (const it of items) {
-    if (!it || typeof it !== "object") continue;
-    const o = it as Record<string, unknown>;
-    const name = String(o.name || "").trim();
-    const qty = ordinaryGiftQuantity(it, me);
-    if (!name || qty <= 0) continue;
-    if (/^(灵石|银两|银两|铜钱|文钱|货币)$/.test(name)) continue;
-    out.push(name);
-  }
-  return Array.from(new Set(out)).slice(0, 30);
 }
 
 function personaOf(sheet: any): string {
@@ -135,8 +122,8 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   const mySheet = sheets[me] || {};
   const verbState = normalizeVerbState(ext.verbs);
   const latestItems = Array.isArray((session.states?.[0] as any)?.items) ? ((session.states?.[0] as any).items as any[]) : [];
-  const giftItems = giftItemsOf(latestItems, me);
   const econ = normalizeEconomy(ext.economy, "");
+  const giftItems = listGifts(latestItems, me, econ.wallet.currency);
   const priv = verbState.privateWith && verbState.privateWith === target;
   const sagaRelations = (session.saga as any)?.relations || null;
   const events: any[] = Array.isArray(ext.npcEvents) ? ext.npcEvents : [];
@@ -161,6 +148,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
       if (Array.isArray(tv?.people) && tv.people.includes(target)) isPresent = true;
     } catch { /* 城镇状态不可用时维持原判断 */ }
   }
+  const detail=String(sheet.appearance || sheet.personality || "").trim().replace(/\s+/g," ");
   const targetInfo: TargetInfo = {
     id: target, name: target, kind: "npc",
     alive: !(Array.isArray(ext.deaths) && ext.deaths.includes(target)),
@@ -172,7 +160,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     power: powerOf(sheet.realm),
     hasItems: true,
     money: Math.max(0, Math.trunc(num(sheet.spiritStones ?? sheet.money, 0))),
-    tell: String(sheet.personality || sheet.background || sheet.appearance || "她神色如常，看不出什么破绽。").replace(/\s+/g, " ").slice(0, 64),
+    tell: !detail || sensitivity(detail) ? "对方没多说。" : detail.slice(0,64),
     adult: true,
   };
   const ctx: VerbContext = {
@@ -226,7 +214,7 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
   return {
     ok: true,
     me: data.me,
-    target: { id: data.target, name: data.target, power: data.ctx.target.power, trust: trustNow, money: data.ctx.target.money, tell: data.ctx.target.tell, relation: tiesNow.label, present: data.ctx.target.present !== false },
+    target: { id: data.target, name: data.target, power: data.ctx.target.power, trust: trustNow, tell: data.ctx.target.tell, relation: tiesNow.label, present: data.ctx.target.present !== false },
     stage: depth.stage,
     stageName: (VERB_STAGES[depth.stage - 1] || VERB_STAGES[0]).name,
     stageDesc: (VERB_STAGES[depth.stage - 1] || VERB_STAGES[0]).desc,
@@ -237,6 +225,7 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
     privateWith: verbState.privateWith ?? null,
     isPrivate: isPrivate(nextCtx),
     giftItems: data.giftItems,
+    giftRev: verbState.giftRev ?? 0,
     wallet,
     menu: buildVerbMenu(nextCtx),
     recentFacts: verbState.facts.slice(-6).map((f) => f.summary),
@@ -277,8 +266,11 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
     const wrote = await stateWriter.updateSession(sessionId, async (fresh) => {
       const extNow = fresh.ext;
       const econNow = normalizeEconomy(extNow.economy, "");
+      const rev=normalizeVerbState(extNow.verbs).giftRev ?? 0;
+      if(body.giftRev!==rev || !Number.isSafeInteger(rev+1))
+        throw new StateWriteError("已递过一回，请再挑一份。",409);
       const itemsNow = Array.isArray(fresh.items) ? fresh.items : [];
-      if (itemName && !giftItemsOf(itemsNow, me).includes(itemName)) throw new StateWriteError("行囊里没有这件东西。", 400);
+      if (itemName && !listGifts(itemsNow, me, econNow.wallet.currency).includes(itemName)) throw new StateWriteError("行囊里没有这件东西。", 400);
       const warn = giftAmountWarn(amount, econNow.wallet.amount);
       if (amount > econNow.wallet.amount) throw new StateWriteError(warn || `钱不够：你只有 ${econNow.wallet.amount}。`, 400);
 
@@ -288,10 +280,12 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
         ? giftTier(amount, econNow.priceScale)
         : { id: "favor", label: "一份心意", hint: `一件「${itemName}」，不算买卖，是一份心意` };
       const promptOvs = normalizePromptOverrides(extNow.promptOverrides);
+      const masked=!!extNow.justice?.masked;
+      const sender=observedIdentity(me,masked);
       const pr = buildPresentPrompt({
-        me, target, amount, itemName, currency, note: words,
+        me:sender, target, amount, itemName, currency, note: words,
         persona: personaOf(data.targetSheet),
-        bondLabel: data.relationLabel,
+        bondLabel: masked?"未识":data.relationLabel,
         round,
         systemOverride: promptOvs.gift_reaction,
       });
@@ -312,49 +306,19 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
       if (itemName) what.push(`「${itemName}」`);
       if (amount > 0) what.push(`${amount} ${currency}`);
       const giftDesc = what.join("和") || "一份心意";
-      const evLine = `${me}向${target}递出${giftDesc}${words ? `，附一句「${words}」` : ""}，${accepted ? `${target}收下了。` : "被推了回来。"}`;
+      const evLine = `${sender}向${target}递出${giftDesc}${words ? `，附一句「${words}」` : ""}，${accepted ? `${target}收下了。` : "被推了回来。"}`;
 
-      let nextWallet = econNow.wallet;
       const patch: Record<string, unknown> = {};
-      const stateWrites: Array<{ id: string; items: any[] }> = [];
-      let builtItems: any[] | null = null;
       const baseEvents: any[] = Array.isArray(extNow.npcEvents) ? extNow.npcEvents : [];
       let nextEvents: any[] = baseEvents;
 
       if (accepted) {
-        if (amount > 0) {
-          const paid = applyMoneyChanges(econNow.wallet, [{ who: "主角", delta: -amount, reason: `赠送 ${target}` }]);
-          if (paid.rejected.length) throw new StateWriteError(paid.rejected[0].why, 400);
-          nextWallet = paid.next;
-          patch.economy = { ...econNow, wallet: nextWallet };
-        }
-        if (itemName) {
-          const built: any[] = [];
-          let took = false;
-          for (const it of itemsNow) {
-            const qty = ordinaryGiftQuantity(it, me);
-            if (!took && qty > 0 && String((it as any).name || "").trim() === itemName) {
-              const q = qty - 1;
-              took = true;
-              if (q > 0) {
-                const next = { ...(it as any), quantity: q };
-                if ("qty" in next) next.qty = q;
-                if ("count" in next) next.count = q;
-                built.push(next);
-              }
-            } else built.push(it);
-          }
-          if (took && fresh.stateId) {
-            builtItems = built;
-            stateWrites.push({ id: fresh.stateId, items: built });
-          }
-        }
         nextEvents = appendEvent(baseEvents, {
-          line: evLine, kind: "gift", who: [me, target], knownBy: [me, target], round, weight: "notable",
+          line: evLine, kind: "gift", who: [sender, target], knownBy: masked?[target]:[me,target], round, weight: "notable",
         }) as any[];
       } else {
         nextEvents = appendEvent(baseEvents, {
-          line: evLine, kind: "talk", who: [me, target], knownBy: [me, target], round, weight: "minor",
+          line: evLine, kind: "talk", who: [sender, target], knownBy: masked?[target]:[me,target], round, weight: "minor",
         }) as any[];
       }
 
@@ -376,7 +340,8 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
           day: round,
         }],
       };
-      const nextState = applyVerbOutcome(normalizeVerbState(extNow.verbs), target, outcome);
+      const nextState = masked ? normalizeVerbState(extNow.verbs) : applyVerbOutcome(normalizeVerbState(extNow.verbs), target, outcome);
+      nextState.giftRev=rev+1;
       patch.verbs = nextState;
       if (nextEvents !== baseEvents) patch.npcEvents = nextEvents;
       const reactionOut = {
@@ -387,43 +352,46 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
         warmth: reaction.warmth,
         warmthLine: warmthLine(reaction.warmth, accepted),
       };
-      return { patch, stateWrites, result: { outcome, nextState, nextEvents, wallet: nextWallet, builtItems, reactionOut } };
+      const r = {outcome,nextState,nextEvents,wallet:econNow.wallet,builtItems:null as any[] | null,reactionOut,relationEcho:null as any};
+      if(!accepted) return {patch,result:r};
+      const sagaId=String(data.session?.sagaId || ""), stateId=fresh.stateId;
+      if(!sagaId || !stateId) throw new StateWriteError("这份礼暂时递不出去。",409);
+      return {patch,result:r,withSheets:{sagaId,settle(sheets:Record<string,any>) {
+        // 收礼人、钱袋、物件、关系与记忆共用一次提交，不在扣款后另补人物卡。
+        if(extNow.townVisit && !visitView(extNow,me,sheets,itemsNow).people.includes(target))
+          throw new StateWriteError("对方已经离开。",409);
+        const c={me,ext:extNow,items:itemsNow,sheets,round};
+        try { deliverGift(c,target,itemName,amount); }
+        catch(error){throw new StateWriteError(error instanceof Error?error.message:"礼物有变。",409);}
+        r.wallet=normalizeEconomy(c.ext.economy,"").wallet;
+        r.builtItems=c.items;
+        const raw=sheets[target];
+        if(!masked) {
+          const cur = seedRelationState({ ...data.ties, existing: raw.relationState, tendency: raw.tendency });
+          const shift = giftRelationDelta(cur, true, r.reactionOut.warmth);
+          const applied = applyRelationDelta(cur, shift.delta, shift.note, { kind: "gift" });
+          if(Object.keys(applied.changed).length) {
+            sheets[target]={ ...raw, relationState: applied.next, updatedAt: new Date().toISOString() };
+            r.relationEcho={view:relationView(applied.next),changed:applied.changed,note:shift.note};
+          }
+        }
+        return {patch:amount ? {economy:c.ext.economy} : {},stateWrites:[{id:stateId,items:c.items}],saveSheets:true};
+      }}};
     });
 
     const r = wrote.result;
     data.ext = wrote.ext;
     data.events = r.nextEvents;
     data.verbState = r.nextState;
-    if (r.builtItems) { data.latestItems = r.builtItems; data.giftItems = giftItemsOf(r.builtItems, me); }
-    // v3.74.0：收下的礼不只记进旧来往账，也在已建立的关系轴上落一笔，妆阁关系台与外头读的是同一份。
-    let relationEcho: any = null;
-    if (r.reactionOut.accepted) {
-      try {
-        const sagaId = String(data.session?.sagaId || "");
-        if (sagaId) {
-          const relWrote = await stateWriter.updateSheets(sagaId, ({ sheets }) => {
-            const raw: any = sheets[target];
-            if (!raw || typeof raw !== "object") return { result: null };
-            // v3.78.0：她还没建过关系轴时，先用旧账（名分/来往/好感）长一份底，再落下这份礼；
-            // 已有 relationState 时 seedRelationState 只做 normalize，不覆盖存档。
-            const cur = seedRelationState({ ...data.ties, existing: raw.relationState, tendency: raw.tendency });
-            const shift = giftRelationDelta(cur, true, r.reactionOut.warmth);
-            const applied = applyRelationDelta(cur, shift.delta, shift.note, { kind: "gift" });
-            if (!Object.keys(applied.changed).length) return { result: null };
-            sheets[target] = { ...raw, relationState: applied.next, updatedAt: new Date().toISOString() };
-            return { sheets, result: { view: relationView(applied.next), changed: applied.changed, note: shift.note } as any };
-          });
-          relationEcho = relWrote.result;
-        }
-      } catch (e: any) { console.error("[verbs/gift] relation sync skipped:", e?.message || e); }
-    }
+    if (r.builtItems) { data.latestItems = r.builtItems; data.giftItems = listGifts(r.builtItems, me, r.wallet.currency); }
+    const relationEcho = r.relationEcho;
     return NextResponse.json(packet(data, r.nextState, {
       outcome: { ...r.outcome, reaction: r.reactionOut },
       walletLine: formatMoney(r.wallet.amount, r.wallet.currency),
       ...(relationEcho ? { relation: relationEcho } : {}),
     }));
   } catch (e: any) {
-    if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
+    if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message, refresh:e.status===409 }, { status: e.status });
     console.error("[verbs/gift] commit failed:", e?.message || e);
     return NextResponse.json({ ok: false, error: "这一份礼没递成，钱和物件都还在你手里。" }, { status: 500 });
   }
@@ -439,9 +407,12 @@ export async function POST(req: Request) {
   if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
   const verb = String(body?.verb || "") as VerbId;
   if (!VERB_DEFS.some((d) => d.id === verb)) return NextResponse.json({ ok: false, error: "不认识的动词" }, { status: 400 });
+  // 旧动词只有单边的进账，不能再从这里结算行窃。
+  if(verb==="steal")return NextResponse.json({ok:false,error:"请重新查看此人的随身物。"}, {status:409});
   const loaded = await loadCtx(sessionId, String(body?.target || ""));
   if (!loaded.ok) return NextResponse.json({ ok: false, error: loaded.error }, { status: loaded.status });
   const data = loaded.data;
+  if(verb==="ask" && data.ext.townVisit) return NextResponse.json({ok:false,error:"请当面打听。"}, {status:409});
   const wordsRaw = typeof body?.words === "string" ? body.words : typeof body?.note === "string" ? body.note : "";
   const words = wordsRaw.replace(/\s+/g, " ").trim().slice(0, 200);
 

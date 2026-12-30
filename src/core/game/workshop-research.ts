@@ -3,6 +3,7 @@ import {stockList,patterns,type Recipe} from "./workshop-patterns";
 import {needs as cityNeeds} from "./city-motives";
 import {travellingArtisans,workshopLocal} from "./workshop-presence";
 import {workshopCity} from "./workshop-site";
+import { artRows } from "./study-loadout";
 
 type Aim="guard"|"carry"|"travel"|"work"|"precision";
 type Problem={aim:Aim;client:string;need:string};
@@ -23,10 +24,13 @@ function score(raw:unknown,fallback:number){return typeof raw==="number"&&Number
 /** 工匠只从本人的经历、手艺和实际作品积累经验。角色原文不作为提示词指令。 */
 export function artisanProfile(c:CraftContext,shop:Shop){
   const s=c.sheets[shop.keeper]||{},r=shop.research;
-  const training=[s.knowledge,s.skills,s.techniques,s.expertise,s.specialty,s.craftKnowledge].map(known).join(" ");
+  // 宗门把本领记在人物卡里。沿用修习的结业判断，炼气和炼丹不计作冶炼。
+  const trade = shop.kind === "sword" ? /锻|淬火|铰接|铸|錾|机关|冶|炼器|炼铁|打铁/ : /裁|缝|绣|织|染|纳底|绗|纺|制衣|针线/;
+  const arts = artRows(s).filter(row => trade.test(row.name));
+  const training=[s.knowledge,s.skills,s.techniques,s.expertise,s.specialty,s.craftKnowledge,arts].map(known).join(" ");
   const background=[s.role,s.title,s.background,s.bio,s.profession].map(known).join(" ");
   const metal=shop.kind==="sword";
-  const fields=metal?["锻","淬","铰","甲","铸","炼","錾","机关","冶"]:["裁","缝","绣","织","染","纳底","布","绗","纺"];
+  const fields=metal?["锻","淬","铰","甲","铸","炼","錾","机关","冶","打铁"]:["裁","缝","绣","织","染","纳底","布","绗","纺","制衣","针线"];
   const learned=fields.filter(f=>training.includes(f)),familiar=fields.filter(f=>background.includes(f));
   const study=c.ext.townVisit?.city?.people?.[shop.keeper];
   const local=workshopCity(c.ext)===shop.city;

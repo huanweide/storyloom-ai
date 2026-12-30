@@ -10,6 +10,7 @@ import { workshopCity } from "./workshop-site";
 import { isSelfOwner } from "./trade-bag";
 import { purse, setPurse } from "./trade-wallet";
 import { faceName, instant, originate, tell } from "./tidings-network";
+import { splitTradeUnit, validTradeLot } from "./trade-unit";
 import { ledgerOf } from "./caravan-ledger";
 import { appendEvent } from "./world-memory";
 
@@ -54,7 +55,7 @@ export function carries(c:CraftContext,d:Dealer,i:Goods){
   return d.id===c.me?isSelfOwner(i.owner,[c.me]):i.owner===d.id;
 }
 export function tag(i:Goods){
-  return i.craft?.id||i.sceneKey||"lot/"+i.name+"/"+i.acquiredRound;
+  return i.craft?.id||i.sceneKey||i.tradeLot||"lot/"+i.name+"/"+i.acquiredRound;
 }
 function source(book:Book,i:Goods){
   if(!i.sceneKey)return;
@@ -63,12 +64,15 @@ function source(book:Book,i:Goods){
 }
 /** 全行囊核唯一性。先筛物主再查重号，会把异主冲突误认成两件真货。 */
 export function transferable(b:Book,c:CraftContext,d:Dealer,i:Goods){
-  if(!carries(c,d,i)||i.hidden||i.damaged||i.bound||i.manorTitle||!i.name||i.name.length>40||privateText.test(i.name)||
+  if(!carries(c,d,i)||i.studyPiece?.dosed||i.hidden||i.damaged||i.bound||i.manorTitle||!i.name||i.name.length>40||privateText.test(i.name)||
       i.name===normalizeEconomy(c.ext.economy).wallet.currency||!Number.isSafeInteger(i.quantity)||i.quantity<1||
       ["currency","quest","title","deed"].includes(i.category)||i.source==="传闻")return false;
+  if (!validTradeLot(c.items,i))return false;
   const craft=i.craft;
   if(craft){
-    if(i.sceneKey||!/^wf:[1-9]\d*$/.test(craft.id)||!publicSlots.has(craft.slot)||!Number.isFinite(craft.durability)||
+    const made=i.studyPiece?.id===craft.id && /^wf:study:[^\s<>|]+:\d+$/.test(craft.id) &&
+      craft.recipe==="design:study:"+i.studyPiece.kind && ["metal","cloth"].includes(i.studyPiece.kind);
+    if(i.sceneKey||(!made && !/^wf:[1-9]\d*$/.test(craft.id))||!publicSlots.has(craft.slot)||!Number.isFinite(craft.durability)||
        craft.durability<=0||craft.resale||i.quantity!==1||!Array.isArray(craft.history)||
        c.items.filter(x=>x.craft?.id===craft.id).length!==1)return false;
     if(c.ext.workshops?.shops?.some((s:Shop)=>s.market?.onShelf.includes(craft.id)||s.orders.some(o=>o.finished?.craft.id===craft.id)))return false;
@@ -135,9 +139,8 @@ export function exchange(b:Book,c:CraftContext,where:Stall,seller:Dealer,buyer:D
     if(buyer.id===c.me){credit(c,buyer,z-cost,line);credit(c,seller,a+cost,line)}
     else {credit(c,seller,a+cost,line);credit(c,buyer,z-cost,line)}
   }
-  const id=tag(item);
-  const row:Goods=item.quantity===1?item:{...item,quantity:1};
-  if(row!==item){item.quantity--;c.items.push(row)}
+  const row=splitTradeUnit(c.items,item,"lot",net.serial+1);
+  const id=tag(row);
   if(row.craft){
     outfit(c,seller,releaseCraft(sheet(c,seller),row));
     row.craft.history=[...row.craft.history,line].slice(-40);
@@ -179,7 +182,12 @@ export function exchange(b:Book,c:CraftContext,where:Stall,seller:Dealer,buyer:D
     claim:line,target:{kind:"goods",name:item.name,id}});
   tell(c,r,speaker.id,listener.id,{kind:"witness",voice:speaker.name,open:true});
   if(people.includes(c.me)){
-    c.ext.npcEvents=appendEvent(c.ext.npcEvents,{line,kind:"panel",weight:"minor",round:c.round,who:people,knownBy:people});
+    // 真名留给物权账；当面记忆只用彼此能认出的称呼。
+    const [actor,other]=seller.id===c.me?[seller,buyer]:[buyer,seller];
+    const parties=[actor.name,other.name];
+    c.ext.npcEvents=appendEvent(c.ext.npcEvents,{line,kind:"panel",weight:"minor",round:c.round,
+      who:parties,knownBy:parties,source:"panel",turnId:null,seed:serial,
+      action:cost?"trade":"gift",target:other.name,outcome:"completed"});
   }
   return line;
 }

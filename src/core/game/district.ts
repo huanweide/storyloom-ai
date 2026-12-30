@@ -112,7 +112,7 @@ export const DISTRICT_BUILDINGS: ReadonlyArray<DistrictBuilding> = Object.freeze
   },
   {
     id: "brothel",
-    name: "听雨楼",
+    name: "青楼",
     glyph: "楼",
     eyebrow: "街尾 · 红灯",
     blurb: "九娘当家的青楼：花厅听曲、雅间留盏，九区可走、可进可出；往后入楼、评估、挂牌与赎身都从这扇门起。",

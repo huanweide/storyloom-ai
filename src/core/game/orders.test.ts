@@ -51,7 +51,7 @@ const woodPlan = {
     { name: "己", realm: "后天", skill: "管账采买", motive: "安稳度日", role: "steward" as const },
     { name: "庚", realm: "练气", skill: "值守巡谷", motive: "报答社长", role: "guard" as const },
     { name: "辛", realm: "后天", skill: "看门护院", motive: "护住乡邻", role: "guard" as const },
-  ],
+  ].map(member => ({ ...member, consent: true })),
   candidate: { name: "壬", realm: "凡人", skill: "伐木学徒", motive: "学艺谋生" },
 };
 
@@ -85,7 +85,7 @@ const xuanTianPlan = {
     { name: "吴六", realm: "练气", skill: "操舟截船", motive: "躲避通缉", role: "field" as const },
     { name: "郑七", realm: "练气", skill: "哨探护门", motive: "有肉吃就行", role: "guard" as const },
     { name: "冯八", realm: "练气", skill: "重刀守寨", motive: "效忠沈狂", role: "guard" as const },
-  ],
+  ].map(member => ({ ...member, consent: true })),
   candidate: { name: "酸腐书生", realm: "凡人", skill: "诗词歌赋", motive: "混口热饭" },
 };
 

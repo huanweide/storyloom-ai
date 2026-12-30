@@ -59,6 +59,9 @@ export interface UnifiedInventoryItem {
   source: string;
   craft?: GameItem["craft"];
   effect?: GameItem["effect"];
+  usable?: GameItem["usable"];
+  durability?: number;
+  maxDurability?: number;
   imageUrl?: string;
   icon?: string;
 }
@@ -183,6 +186,7 @@ export function buildUnifiedInventory(input: {
   }
   const out: UnifiedInventoryItem[] = [];
   const seenNames = new Set<string>();
+  const itemIds = new Set<string>();
 
   for (const raw of input.items || []) {
     if (!raw || typeof raw !== "object") continue;
@@ -219,9 +223,17 @@ export function buildUnifiedInventory(input: {
       (garmentImages && garmentImages[name]) ||
       (sagaId ? unifiedItemImageUrl(sagaId, name, { personName: owner, category }) : undefined);
 
+    const baseId = craft?.id || (isCityRelic(raw) ? raw.cityRelic.id :
+      raw.tradeLot && /^(?:lot|auction):[1-9]\d*$/.test(raw.tradeLot) ? raw.tradeLot : stableId(owner, name, category));
+    let id=baseId, sequence=1;
+    while (itemIds.has(id)) id=baseId+"#"+(++sequence);
+    itemIds.add(id);
     out.push({
-      id: craft?.id || (isCityRelic(raw) ? raw.cityRelic.id : stableId(owner, name, category)),
+      id,
       craft, effect: raw.effect,
+      ...(raw.usable ? { usable: raw.usable } : {}),
+      ...(typeof raw.durability === "number" ? { durability: raw.durability } : {}),
+      ...(typeof raw.maxDurability === "number" ? { maxDurability: raw.maxDurability } : {}),
       name,
       owner,
       quantity: qty,

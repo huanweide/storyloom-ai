@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, MessagesSquare, RefreshCw } from "lucide-react"
 import css from "./TidingsDesk.module.css";
 
 type Mode = "room" | "broker" | "host" | "book";
-type Props = { sessionId: string; onChanged?: () => void; mode?: Mode };
+type Props = { sessionId: string; peer?: string; onChanged?: () => void; mode?: Mode };
 type Quote = { key: string; price: number };
 type Person = {
   id: string; name: string; role: string;
@@ -70,13 +70,13 @@ function Heard({ notes, note, choose }: { notes: Note[]; note: Note; choose: (ke
   );
 }
 
-export function TidingsDesk({ sessionId, mode = "room", onChanged }: Props) {
-  return <Desk key={JSON.stringify([sessionId, mode])} {...{ sessionId, mode, onChanged }} />;
+export function TidingsDesk({ sessionId, mode = "room", onChanged, peer }: Props) {
+  return <Desk key={JSON.stringify([sessionId, mode, peer])} {...{ sessionId, mode, onChanged, peer }} />;
 }
 
-function Desk({ sessionId, mode, onChanged }: Props & { mode: Mode }) {
+function Desk({ sessionId, mode, onChanged, peer }: Props & { mode: Mode }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!peer);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<View>();
   const [tab, setTab] = useState<Tab>(mode === "broker" ? "买卖" : mode === "book" ? "听闻" : "交谈");
@@ -155,6 +155,11 @@ function Desk({ sessionId, mode, onChanged }: Props & { mode: Mode }) {
     if (changed) onChanged?.();
   }
 
+  // 上级人物或档案变化会重建这个组件，卸载时中断旧请求。
+  useEffect(() => {
+    if (peer) void request();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peer]);
   function toggle() {
     setOpen(!open);
     if (open) {
@@ -169,7 +174,8 @@ function Desk({ sessionId, mode, onChanged }: Props & { mode: Mode }) {
       void request();
     }
   }
-  const person = view?.people.find(p => p.id === personId) ?? view?.people[0];
+  const matches = view?.people.filter(p=>p.name===peer) ?? [];
+  const person = peer ? (matches.length===1 ? matches[0] : undefined) : view?.people.find(p => p.id === personId) ?? view?.people[0];
   const note = view?.notes.find(n => n.key === noteId) ?? view?.notes[0];
   const good = view?.goods.find(g => g.key === goodId) ?? view?.goods[0];
   const offer = person?.offers.find(o => o.key === offerId) ?? person?.offers[0];
@@ -182,11 +188,11 @@ function Desk({ sessionId, mode, onChanged }: Props & { mode: Mode }) {
   return (
     <div className={css.desk} data-mode={mode}>
       <div className={css.heading}>
-        <button className={css.toggle} type="button" aria-expanded={open} aria-controls={open ? id : undefined}
+        {!peer && <button className={css.toggle} type="button" aria-expanded={open} aria-controls={open ? id : undefined}
           onClick={toggle}>
           <MessagesSquare size={16} aria-hidden="true" />{open ? "收起听闻" : "听闻与打听"}
           {open ? <ChevronUp size={15} aria-hidden="true"/> : <ChevronDown size={15} aria-hidden="true"/>}
-        </button>
+        </button>}
         {open && view && <>
           <span className={css.place}>{view.place}</span>
           <strong className={css.balance}>{money(view.balance)}</strong>
@@ -200,11 +206,12 @@ function Desk({ sessionId, mode, onChanged }: Props & { mode: Mode }) {
         {error && <div role="alert" className={css.error}>{error}</div>}
         {!busy && !view && <button type="button" onClick={() => void request()}>再听一回</button>}
         {message && <div role="status" className={css.reply}>{message}</div>}
-        {view && <fieldset className={css.content} disabled={busy}>
+        {view && peer && !person && <div className={css.muted}>{matches.length ? "眼下有同名的人，认不准是谁。" : "对方不在此处或不便交谈。"}</div>}
+        {view && (!peer || person) && <fieldset className={css.content} disabled={busy}>
           {person && <>
-            <Picker label="交谈对象" rows={view.people} selected={person}
+            {!peer && <Picker label="交谈对象" rows={view.people} selected={person}
               nameOf={p => [p.name, p.role].filter(Boolean).join(" · ")}
-              choose={p => { setPerson(p.id); setWords(""); setOffer(""); setMessage(""); setError(""); }} />
+              choose={p => { setPerson(p.id); setWords(""); setOffer(""); setMessage(""); setError(""); }} />}
             <div className={css.tabs} role="group" aria-label="说些什么">
               {tabs.map(t => <button type="button" key={t} aria-pressed={page === t} onClick={() => setTab(t)}>{t}</button>)}
             </div>

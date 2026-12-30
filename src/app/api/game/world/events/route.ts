@@ -18,15 +18,22 @@ import { noteIntel, readIntel } from "@/core/game/world-intelligence";
 import { normalizePartyMembers } from "@/core/game/town-gameplay";
 import {
   advanceWorldAutoEvents,
-  deriveTreasureTroubleHooks,
+  advanceWorldAutoEventsWithModel,
   evaluateTreasureSale,
+  guardianToCharacterSheet,
   normalizeWorldAutoState,
   propagateTreasureIntel,
   recordTreasureClaim,
   resolveGuardianApproach,
+  worldAutoEventToWorldEvent,
   type GuardianApproach,
   type TreasureBuyerKind,
 } from "@/core/game/world-auto-events";
+import { completeText } from "@/core/llm/game-client";
+import { appendEvents, normalizeWorldEvents } from "@/core/game/world-events";
+import { noteRumor, normalizeRumors } from "@/core/game/world-rumor";
+import { deriveWorldTone, materializeTreasureItem } from "@/core/game/world-substance";
+import type { GameItem } from "@/core/game/types";
 
 export const dynamic = "force-dynamic";
 
@@ -46,29 +53,31 @@ async function load(sessionId: string) {
     select: {
       id: true,
       sagaId: true,
+      currentRound: true,
       extensions: true,
-      saga: { select: { playAsName: true, characterSheets: true } },
+      saga: { select: { playAsName: true, title: true, sourceSnapshot: true, characterSheets: true } },
+      states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
     },
   });
 }
 
+import {observedEvent} from "@/core/game/battle-visibility";
 export async function GET(req: Request) {
   const sessionId = (new URL(req.url).searchParams.get("sessionId") || "").trim();
   if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
   const row = await load(sessionId);
   if (!row) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
   const ext = parseExtensions(row.extensions);
-  const playerName = row.saga?.playAsName || "主角";
   const clock = normalizeClock(ext.clock);
   const state = normalizeWorldAutoState(ext.worldAutoEvents);
   const propagated = state.events.map((ev) => propagateTreasureIntel(ev, { clock, witnessFactions: {} }));
   const visible = propagated.filter((ev) => ev.knownByPlayer);
-  const troubleHooks = deriveTreasureTroubleHooks(propagated, { playerName, clock });
+
   return NextResponse.json({
     ok: true,
-    events: visible,
+    events: visible.map(observedEvent),
     hiddenCount: propagated.length - visible.length,
-    troubleHooks,
+    troubleHooks:[],
     lastSimulatedMonth: state.lastSimulatedMonth,
   });
 }
@@ -90,19 +99,51 @@ export async function POST(req: Request) {
 
   if (action === "advance_month") {
     const factions = (ext.factionLore || []).map((f) => f.name).filter(Boolean);
-    const res = advanceWorldAutoEvents(state, {
-      clock,
-      existingPortraits: existingPortraitMap(sheets),
-      factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
-      region: ext.places?.current || "落石镇",
+    const toneInfo = deriveWorldTone({
+      title: row.saga?.title || "",
+      sourceSnapshot: row.saga?.sourceSnapshot,
+      factions,
     });
-    const nextExt = mergeExtensions(row.extensions, { worldAutoEvents: res.state });
+    const res = body.useModel === true
+      ? await advanceWorldAutoEventsWithModel(state, {
+          clock,
+          title: row.saga?.title || "",
+          toneInfo,
+          existingPortraits: existingPortraitMap(sheets),
+          factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
+          region: ext.places?.current || "落石镇",
+          ask: (prompt) =>
+            completeText(
+              "你是古风/武侠/修仙世界大事策划，仅输出一个合法 JSON 对象，不加代码块，严禁照抄知名小说原著人名。",
+              prompt,
+              { json: true, maxTokens: 1200, temperature: 0.8 },
+            ),
+        })
+      : advanceWorldAutoEvents(state, {
+          clock,
+          existingPortraits: existingPortraitMap(sheets),
+          factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
+          region: ext.places?.current || "落石镇",
+          tone: toneInfo.tone,
+        });
+    let nextWorldEvents = normalizeWorldEvents(ext.worldEvents);
+    for (const s of res.settled) {
+      if (s.knownByPlayer) {
+        nextWorldEvents = appendEvents(nextWorldEvents, [
+          worldAutoEventToWorldEvent(s, { round: row.currentRound || 1, knownBy: [playerName, ...s.factions] }),
+        ]);
+      }
+    }
+    const nextExt = mergeExtensions(row.extensions, {
+      worldAutoEvents: res.state,
+      ...(res.settled.some((s) => s.knownByPlayer) ? { worldEvents: nextWorldEvents } : {}),
+    });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
     return NextResponse.json({
       ok: true,
       spawnedCount: res.spawned.length,
       settledCount: res.settled.length,
-      events: res.state.events.filter((e) => e.knownByPlayer),
+      events: res.state.events.filter((e) => e.knownByPlayer).map(observedEvent),
     });
   }
 
@@ -124,13 +165,25 @@ export async function POST(req: Request) {
       destination: target.place,
       value: 35,
     });
+    const nextWorldEvents = appendEvents(normalizeWorldEvents(ext.worldEvents), [
+      worldAutoEventToWorldEvent(nextEvent, { round: row.currentRound || 1, knownBy: [playerName] }),
+    ]);
+    const nextRumors = noteRumor(normalizeRumors(ext.itemRumors), {
+      item: target.treasure.name,
+      what: `传闻在${target.place}现世`,
+      from: "打听所得",
+      round: row.currentRound || 1,
+      credence: "mid",
+    }).list;
     const nextExt = mergeExtensions(row.extensions, {
       worldAutoEvents: { ...state, events },
       places: { ...prevPlaces, known },
       worldIntel: nextIntel,
+      worldEvents: nextWorldEvents,
+      itemRumors: nextRumors,
     });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: true, event: nextEvent, unlockedPlace: target.place });
+    return NextResponse.json({ ok: true, event: observedEvent(nextEvent), unlockedPlace: target.place });
   }
 
   if (action === "guardian_act") {
@@ -146,44 +199,67 @@ export async function POST(req: Request) {
     });
     const events = state.events.map((e, i) => (i === idx ? res.event : e));
     const patch: Record<string, unknown> = { worldAutoEvents: { ...state, events } };
+    if (res.event.guardian && row.sagaId && (res.recruitedName || res.outcome === "combat" || res.outcome === "passed")) {
+      const g = res.event.guardian;
+      const { sheet: gSheet, item: gItem } = guardianToCharacterSheet(g, target.place, row.currentRound || 1);
+      if (!sheets[g.name]) {
+        const nextSheets = { ...sheets, [g.name]: gSheet };
+        await prisma.gameSaga.update({ where: { id: row.sagaId }, data: { characterSheets: nextSheets as any } });
+      }
+      if (gItem && row.states?.[0]) {
+        const curItems = Array.isArray(row.states[0].items) ? ([...(row.states[0].items as unknown[])] as GameItem[]) : [];
+        if (!curItems.some((it) => it?.fieldItemId === gItem.fieldItemId)) {
+          curItems.push(gItem);
+          await prisma.gameState.update({ where: { id: row.states[0].id }, data: { items: curItems as any } });
+        }
+      }
+    }
     if (res.recruitedName) {
       const party = normalizePartyMembers(ext.partyMembers);
       if (!party.includes(res.recruitedName)) patch.partyMembers = [...party, res.recruitedName];
-      if (row.sagaId && res.event.guardian) {
-        const g = res.event.guardian;
-        const nextSheets = {
-          ...sheets,
-          [g.name]: {
-            name: g.name,
-            gender: g.gender,
-            age: g.age,
-            role: g.role,
-            faction: g.faction,
-            realm: g.realm,
-            portrait: g.portrait,
-            appearance: g.appearance,
-            appearanceProfile: g.appearanceProfile,
-            attireProfile: g.attireProfile,
-            background: g.background,
-          },
-        };
-        await prisma.gameSaga.update({ where: { id: row.sagaId }, data: { characterSheets: nextSheets as any } });
-      }
     }
     const nextExt = mergeExtensions(row.extensions, patch);
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: res.ok, outcome: res.outcome, line: res.line, event: res.event, recruitedName: res.recruitedName });
+    return NextResponse.json({ ok: res.ok, outcome: res.outcome, line: res.line, event: observedEvent(res.event), recruitedName: res.recruitedName });
   }
 
   if (action === "claim_treasure") {
     const witnesses = Array.isArray(body.witnesses)
       ? body.witnesses.map((x) => String(x || "").trim()).filter(Boolean)
       : [];
+    if(witnesses.some(n=>{
+      const s=sheets[n] as Record<string,any>|undefined;
+      return !s||n===playerName||s.dead||s.relationState?.dead||s.alive===false||
+        !target.place||ext.places?.current!==target.place||(s.location||s.place||s.currentPlace||s.townVenue)!==target.place;
+    }))return NextResponse.json({ok:false,error:"无此目击者"},{status:400});
     const claimed = recordTreasureClaim(target, { holder: playerName, witnesses, clock });
     const events = state.events.map((e, i) => (i === idx ? claimed : e));
-    const nextExt = mergeExtensions(row.extensions, { worldAutoEvents: { ...state, events } });
+    const nextExtPatch: Record<string, unknown> = { worldAutoEvents: { ...state, events } };
+    if (witnesses.length > 0) {
+      nextExtPatch.worldEvents = appendEvents(normalizeWorldEvents(ext.worldEvents), [{
+        id: `we-claim-${claimed.id}`,
+        tick: 0,
+        round: row.currentRound || 1,
+        scope: "local",
+        place: claimed.place,
+        text: `${playerName}在${claimed.place}取得了「${claimed.treasure.name}」`,
+        importance: "notable",
+        knownBy: [playerName, ...witnesses],
+        source: "world_auto:claim",
+      }]);
+    }
+    const nextExt = mergeExtensions(row.extensions, nextExtPatch);
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: true, event: claimed, witnesses: claimed.witnesses });
+    // 真实把宝物发进最新背包（按 fieldItemId 幂等，绝不重复刷宝）
+    if (row.states?.[0]) {
+      const curItems = Array.isArray(row.states[0].items) ? ([...(row.states[0].items as unknown[])] as GameItem[]) : [];
+      const treasureItem = materializeTreasureItem(claimed.treasure, playerName, row.currentRound || 1);
+      if (!curItems.some((it) => it?.fieldItemId === treasureItem.fieldItemId)) {
+        curItems.push(treasureItem);
+        await prisma.gameState.update({ where: { id: row.states[0].id }, data: { items: curItems as any } });
+      }
+    }
+    return NextResponse.json({ ok: true, event: observedEvent(claimed), witnesses: [] });
   }
 
   if (action === "sell_treasure") {

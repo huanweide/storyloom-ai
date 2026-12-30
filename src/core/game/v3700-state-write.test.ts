@@ -13,7 +13,7 @@ function memStore(initRaw: any, initSheets: Record<string, any> = {}, initItems:
     async readSession() {
       reads++;
       await sleep(1);
-      return { raw: raw === null ? null : JSON.parse(JSON.stringify(raw)), round: 3, stateId: "st1", stateItems: JSON.parse(JSON.stringify(items)) };
+      return { updatedAt:new Date(0), raw: raw === null ? null : JSON.parse(JSON.stringify(raw)), round: 3, stateId: "st1", stateItems: JSON.parse(JSON.stringify(items)) };
     },
     async commitSession(_id, nextRaw, stateWrites) {
       commits.push({ nextRaw, stateWrites });
@@ -22,7 +22,7 @@ function memStore(initRaw: any, initSheets: Record<string, any> = {}, initItems:
     },
     async readSheets() {
       await sleep(1);
-      return JSON.parse(JSON.stringify(sheets));
+      return {sheets: JSON.parse(JSON.stringify(sheets)), updatedAt:new Date(0)};
     },
     async commitSheets(_id, next) {
       sheets = JSON.parse(JSON.stringify(next));

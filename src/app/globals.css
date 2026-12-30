@@ -11823,6 +11823,7 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
 .mvi-atk-res.is-ok{color:#2c5c3e}
 .mvi-atk-res.is-err{color:#9b3a2c}
 .mvi-free{display:flex;align-items:stretch;gap:6px;padding-top:7px;border-top:1px dashed #d8c6a9}
+.mvi:has([data-shadow-actions] button[aria-expanded="true"]) .mvi-free{display:none}
 .mvi-free-input{flex:1;min-width:0;font-size:11.5px;padding:6px 9px}
 .mvi-free-btn{flex:0 0 auto;padding:0 13px;display:inline-flex;align-items:center;justify-content:center}
 .mvi-outcome{margin-top:8px;padding:8px 10px;border-radius:10px;border:1px solid #d9c3a1;background:#fffdf6}

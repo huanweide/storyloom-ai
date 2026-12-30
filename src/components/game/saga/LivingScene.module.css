@@ -96,6 +96,59 @@
 .top {
   gap: 14px;
 }
+.waitControls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.hour {
+  padding: 6px 12px;
+  color: #ffedc4;
+  background: #102328;
+  border-radius: 4px;
+  font-size: 14px;
+  letter-spacing: .06em;
+}
+.waitControls button.wait,
+.waitControls button.follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 16px;
+  background: #152c2c;
+  color: #ffedc4;
+  border: 1px solid #b08b56;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.waitControls button.follow {
+  background: #823827;
+}
+.waitControls button:enabled:hover {
+  background: #38514a;
+  color: white;
+}
+.root .waitControls ~ .control,
+.root .waitControls ~ .intel {
+  margin-left: 0;
+}
+@media (max-width: 760px) {
+  .hour {
+    display: none;
+  }
+  .waitControls {
+    gap: 4px;
+  }
+  .waitControls button.wait,
+  .waitControls button.follow {
+    padding: 0 8px;
+  }
+  .waitControls svg {
+    display: none;
+  }
+}
 .root .control,
 .root .send,
 .root .hot {
@@ -366,8 +419,10 @@
   font-size: 21px;
   font-weight: 400;
 }
-.row[aria-current] {
-  color: var(--sun);
+.root button.row[aria-current]:disabled {
+  opacity: 1;
+  color: #f6d69c;
+  -webkit-text-fill-color: currentColor;
 }
 .row[aria-current] b {
   font-size: 12px;
@@ -385,6 +440,58 @@
 }
 .setup {
   flex: 1;
+  min-height: 0;
+}
+.destinations {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(640px, 92vw);
+  max-height: 73dvh;
+  padding: 18px;
+  background: #11201f;
+  border: 1px solid #90734c;
+  border-radius: 8px;
+  color: #f6ecda;
+}
+.destinations h2,
+.heard {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: .08em;
+  color: #e8c68b;
+}
+.routes {
+  display: grid;
+  gap: 10px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.heard {
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+.row small {
+  margin-left: auto;
+  color: #d4b67e;
+  max-width: 54%;
+  overflow-wrap: anywhere;
+}
+.row span {
+  overflow-wrap: anywhere;
+}
+.roadActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: end;
+}
+.root .roadActions button {
+  width: auto;
+  padding: 0 16px;
+  background: #873d29;
+  color: #fff1d4;
+  border: 1px solid #ba945b;
 }
 .setup form {
   gap: 24px;
@@ -581,6 +688,9 @@
   border-radius: 3px;
 }
 .root[data-field] .people {
+  max-height: 42%;
+  overflow-y: auto;
+  padding: 6px;
   flex-wrap: wrap;
   gap: clamp(10px, 3vw, 48px);
 }

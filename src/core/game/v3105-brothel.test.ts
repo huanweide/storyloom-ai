@@ -28,7 +28,7 @@ import { inheritCrossChapterMemory, mergeExtensions, parseExtensions, serializeE
 const root = (p: string) => resolve(process.cwd(), p);
 const read = (p: string) => readFileSync(root(p), "utf8");
 
-describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
+describe("v3.105.0 · 青楼（城镇青楼）M1 骨架", () => {
   it("九区名牌齐全，分区 id 与语义切景（brothel-scene）同一套词", () => {
     expect([...BROTHEL_ROOM_IDS]).toEqual(["hall", "chamber", "loft", "yard", "bath", "room", "ledger", "alley", "quiet"]);
     expect(BROTHEL_ZONES.map((z) => z.id)).toEqual([...BROTHEL_ROOM_IDS]);
@@ -134,8 +134,8 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
     expect(r.state.room).toBe("hall");
     expect(r.state.updatedAt).toBe(1000);
     expect(r.state.events).toHaveLength(1);
-    expect(r.state.events[0]).toMatchObject({ kind: "enter", round: 3, text: "推门进了听雨楼，落在花厅。" });
-    expect(r.note).toContain("听雨楼");
+    expect(r.state.events[0]).toMatchObject({ kind: "enter", round: 3, text: "推门进了青楼，落在花厅。" });
+    expect(r.note).toContain("青楼");
 
     const again = enterBrothel(r.state, { round: 4, now: 2000 });
     expect(again.changed).toBe(false);
@@ -182,7 +182,7 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
     expect(lv.state.entered).toBe(false);
     expect(lv.state.room).toBe("loft");
     expect(lv.state.events.at(-1)).toMatchObject({ kind: "leave", round: 4 });
-    expect(lv.note).toContain("出了听雨楼");
+    expect(lv.note).toContain("出了青楼");
 
     const again = leaveBrothel(lv.state, { round: 5, now: 2100 });
     expect(again.changed).toBe(false);
@@ -203,13 +203,13 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
     expect(parsed.brothel?.room).toBe("chamber");
     expect(parsed.brothel?.entered).toBe(true);
     expect(parsed.brothel?.events).toHaveLength(2);
-    // 再写别的键，不会把听雨楼吞掉
+    // 再写别的键，不会把青楼吞掉
     const again = parseExtensions(mergeExtensions(merged, { goals: [] }));
     expect(again.brothel?.room).toBe("chamber");
     // 老存档 / 写坏的值不凭空生成
     expect(parseExtensions({}).brothel).toBeUndefined();
     expect((serializeExtensions(parseExtensions({ brothel: "junk" })) as any).brothel).toBeUndefined();
-    // 换章：听雨楼是城镇固定屋宇，名册与账本跟着人走
+    // 换章：青楼是城镇固定屋宇，名册与账本跟着人走
     const inherited = inheritCrossChapterMemory(merged as any);
     expect(inherited.brothel?.room).toBe("chamber");
     expect(inherited.brothel?.entered).toBe(true);
@@ -218,7 +218,7 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
   it("建筑与动作总表接线：名录亮灯加一处，按钮全有去处，未删任何既有场地", () => {
     const b = findDistrictBuilding("brothel");
     expect(b).toBeTruthy();
-    expect(b).toMatchObject({ name: "听雨楼", status: "open", glyph: "楼", bgUrl: "/game/ward/town-street.jpg" });
+    expect(b).toMatchObject({ name: "青楼", status: "open", glyph: "楼", bgUrl: "/game/ward/town-street.jpg" });
     expect(b!.actionLabel).toBe("推开楼门");
     const open = listDistrictBuildings().filter((x) => x.status === "open").map((x) => x.id);
     expect(open).toContain("brothel");
@@ -278,13 +278,13 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
   it("外界推演落逐客令：大闹 → 当场逐出 + 禁入八轮；禁入期内进不了门，期满可再进", () => {
     let st = enterBrothel(emptyBrothelState(), { round: 3, now: 1000 }).state;
     expect(st.entered).toBe(true);
-    const out = applyBrothelOutburst(st, { round: 3, now: 2000, reason: "在听雨楼闹事，九娘、铁牛都翻了脸" });
+    const out = applyBrothelOutburst(st, { round: 3, now: 2000, reason: "在青楼闹事，九娘、铁牛都翻了脸" });
     expect(out.expelled).toBe(true);
     st = out.state;
     expect(st.entered).toBe(false);
     expect(st.bannedUntilRound).toBe(3 + BROTHEL_BAN_ROUNDS);
     expect(st.events[st.events.length - 1].kind).toBe("expel");
-    expect(st.events[st.events.length - 1].text).toContain("听雨楼");
+    expect(st.events[st.events.length - 1].text).toContain("青楼");
 
     const blocked = enterBrothel(st, { round: 4, now: 3000 });
     expect(blocked.changed).toBe(false);
@@ -305,7 +305,7 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
     expect(emptyBrothelState().bannedUntilRound).toBe(0);
   });
 
-  it("bias → 逐客判定：只认 听雨楼驻场 + negative + strength≥2 + 未和解；口角（strength 1）与非驻场不逐", () => {
+  it("bias → 逐客判定：只认 青楼驻场 + negative + strength≥2 + 未和解；口角（strength 1）与非驻场不逐", () => {
     const st = enterBrothel(emptyBrothelState(), { round: 5, now: 1000 }).state;
     expect(brothelOutburstFromBias(st, [{ who: "周伯", tone: "negative", strength: 3, resolved: false }], 5)).toBeNull();
     expect(brothelOutburstFromBias(st, [{ who: "九娘", tone: "negative", strength: 1, resolved: false }], 5)).toBeNull();
@@ -321,12 +321,12 @@ describe("v3.105.0 · 听雨楼（城镇青楼）M1 骨架", () => {
     expect(hi!.state.bannedUntilRound).toBe(5 + BROTHEL_BAN_ROUNDS);
     expect(hi!.state.events[hi!.state.events.length - 1].text).toContain("九娘");
 
-    // 接线：主推演回执落地时调纯函数；听雨楼提示词里写了规矩；接口有 outburst 手段
+    // 接线：主推演回执落地时调纯函数；青楼提示词里写了规矩；接口有 outburst 手段
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("brothelOutburstFromBias(");
     expect(engine).toContain("patchExt.brothel = outburst.state");
     const ws = read("src/core/game/world-status.ts");
-    expect(ws).toContain("被逐出听雨楼、禁入八轮");
+    expect(ws).toContain("被逐出青楼、禁入八轮");
     const route = read("src/app/api/game/world/brothel/route.ts");
     expect(route).toContain('op === "outburst"');
   });

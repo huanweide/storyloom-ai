@@ -184,7 +184,7 @@ describe("高自由度犯罪、面具隐匿、夜潜采花与舆论自运行", (
     expect(masked.bounty).toBeGreaterThan(0);
     expect(masked.cases[0].suspectAlias).toBe("采花大盗");
 
-    const exp = rollMaskExposure({ masked: true, isAcquaintance: true, criticalFail: false, die: 3 });
+    const exp = rollMaskExposure({ masked: true, isAcquaintance: true, heardVoice: true, criticalFail: false, die: 3 });
     expect(exp.exposed).toBe(true);
     const unmasked = unmaskCases(masked, "采花大盗", "熟人认出身形", 3);
     expect(unmasked.unmaskedCount).toBe(1);

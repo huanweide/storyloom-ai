@@ -14,6 +14,7 @@ export interface SceneCastMember {
   gender?: string;
   src?: string;
   sleeping?: boolean;
+  locked?: boolean;
   schedule?: NpcDetachView;
   sheet?: Record<string, unknown>;
 }
@@ -134,12 +135,12 @@ export function SceneCastRail({
                   <button
                     type="button"
                     className="scr-ava"
-                    disabled={busy}
+                    disabled={busy||p.locked}
                     title={p.name}
                     aria-label={p.name}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (!busy) requestCharacterCard(p.name, p.sheet || { name: p.name, role: p.role, age: p.age, gender: p.gender, portrait: p.src });
+                      if (!busy&&!p.locked) requestCharacterCard(p.name, p.sheet || { name: p.name, role: p.role, age: p.age, gender: p.gender, portrait: p.src });
                     }}
                   >
                     <CastPortrait who={p} />

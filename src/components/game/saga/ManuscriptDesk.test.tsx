@@ -71,7 +71,7 @@ describe("书案", () => {
 // 老档只保存通行底册，通行身份、制衣和差事一律经真实游历入口派生。
 function courtScene(period=0,wanted=false,pass:Record<string,unknown>={},room=""){
   const justice=wanted?openCase(emptyJusticeState(),{crime:"theft",round:1,identityConfirmed:true}).state:emptyJusticeState();
-  const ext={clock:{day:2,period},justice,townVisit:{day:2,venue:"palace",room,palace:{day:2,holder:me,...pass}}};
+  const ext={clock:{day:2,period,clockVersion:2 as const},justice,townVisit:{day:2,venue:"palace",room,palace:{day:2,holder:me,...pass}}};
   const cast={...palaceCast({},me),[me]:{age:28,gender:"男"}};
   return {ext,cast,view:visitView(ext,me,cast)};
 }
@@ -99,6 +99,11 @@ describe("宫门现场",()=>{
     fireEvent.click(screen.getByRole("button",{name:"布计过关"}));
     await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
     expect(act).toHaveBeenLastCalledWith("palaceTry",{approach:"scheme",plan:"从北门走",room:"court"});
+  });
+  it("六段时钟的下午仍可具名通报",()=>{
+    const {ext,cast}=courtScene(3,false,{},"court");
+    const {patch}=visitAction(ext,me,cast,{op:"palaceReport",text:"东市失火"},2,.5,[]);
+    expect(patch.townVisit.palace.vouched).toBe(true);
   });
   it("夜间不能递话，通政司不收诗换通行",()=>{
     // 六段制时钟的夜间是第 5 段，3 对应下午。

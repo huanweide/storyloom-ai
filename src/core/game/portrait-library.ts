@@ -27,22 +27,22 @@ export type PortraitEntry = {
 };
 
 export const PORTRAIT_LIBRARY: readonly PortraitEntry[] = [
-  { src: "/portraits/ancient/baiheng.webp", category: "ancient", gender: "女", npc: "白蘅", note: "听雨楼·花魁" },
+  { src: "/portraits/ancient/baiheng.webp", category: "ancient", gender: "女", npc: "白蘅", note: "青楼·花魁" },
   { src: "/portraits/ancient/chilu.webp", category: "ancient", gender: "女", npc: "池鹭", note: "客栈·镖师" },
-  { src: "/portraits/ancient/cuiyanzhou.webp", category: "ancient", gender: "男", npc: "崔砚舟", note: "听雨楼·巡演棋师" },
+  { src: "/portraits/ancient/cuiyanzhou.webp", category: "ancient", gender: "男", npc: "崔砚舟", note: "青楼·巡演棋师" },
   { src: "/portraits/ancient/duwenzhou.webp", category: "ancient", gender: "男", npc: "杜闻舟", note: "客栈·说书人" },
   { src: "/portraits/ancient/jiangxiu.webp", category: "ancient", gender: "女", npc: "江绣", note: "客栈·绣娘" },
-  { src: "/portraits/ancient/jiuniang.webp", category: "ancient", gender: "女", npc: "九娘", note: "听雨楼·楼主" },
-  { src: "/portraits/ancient/liumian.webp", category: "ancient", gender: "女", npc: "柳眠", note: "听雨楼·红倌" },
+  { src: "/portraits/ancient/jiuniang.webp", category: "ancient", gender: "女", npc: "九娘", note: "青楼·掌事" },
+  { src: "/portraits/ancient/liumian.webp", category: "ancient", gender: "女", npc: "柳眠", note: "青楼·红倌" },
   { src: "/portraits/ancient/luozhanggui.webp", category: "ancient", gender: "男", npc: "罗掌柜", note: "客栈·酒楼掌柜" },
   { src: "/portraits/ancient/luqing.webp", category: "ancient", gender: "男", npc: "陆青", note: "庄园·裴府男佣" },
   { src: "/portraits/ancient/peiyanting.webp", category: "ancient", gender: "男", npc: "裴砚庭", note: "庄园·裴府家主" },
   { src: "/portraits/ancient/peizhiwei.webp", category: "ancient", gender: "女", npc: "裴知微", note: "庄园·裴家女儿" },
-  { src: "/portraits/ancient/qiansuanzi.webp", category: "ancient", gender: "男", npc: "钱算子", note: "听雨楼·账房" },
+  { src: "/portraits/ancient/qiansuanzi.webp", category: "ancient", gender: "男", npc: "钱算子", note: "青楼·账房" },
   { src: "/portraits/ancient/sangxing.webp", category: "ancient", gender: "男", npc: "桑行", note: "客栈·退职捕快" },
-  { src: "/portraits/ancient/shentinglan.webp", category: "ancient", gender: "女", npc: "沈听澜", note: "听雨楼·巡演花魁" },
+  { src: "/portraits/ancient/shentinglan.webp", category: "ancient", gender: "女", npc: "沈听澜", note: "青楼·巡演花魁" },
   { src: "/portraits/ancient/shenzhaotang.webp", category: "ancient", gender: "女", npc: "沈照棠", note: "庄园·裴夫人" },
-  { src: "/portraits/ancient/songqiyun.webp", category: "ancient", gender: "女", npc: "宋绮云", note: "听雨楼·巡演舞师" },
+  { src: "/portraits/ancient/songqiyun.webp", category: "ancient", gender: "女", npc: "宋绮云", note: "青楼·巡演舞师" },
   { src: "/portraits/ancient/spare-assassin.webp", category: "ancient", gender: "女", npc: "柳姨", note: "古风·蒙面刺客 · 柳姨" },
   { src: "/portraits/ancient/spare-beggar-elder.webp", category: "ancient", gender: "男", npc: "周伯", note: "古风·乞者/老者 · 周伯" },
   { src: "/portraits/ancient/spare-blacksmith.webp", category: "ancient", gender: "男", npc: "陆青砚", note: "古风·铁匠 · 陆青砚" },
@@ -56,12 +56,12 @@ export const PORTRAIT_LIBRARY: readonly PortraitEntry[] = [
   { src: "/portraits/ancient/spare-white-swordswoman.webp", category: "ancient", gender: "女", npc: "苏婉", note: "古风·白衣女侠 · 苏婉" },
   { src: "/portraits/ancient/spare-young-swordsman.webp", category: "ancient", gender: "男", npc: null, note: "古风·少年剑客（候补）" },
   { src: "/portraits/ancient/tangbi.webp", category: "ancient", gender: "女", npc: "唐璧", note: "客栈·玉匠" },
-  { src: "/portraits/ancient/tieniu.webp", category: "ancient", gender: "男", npc: "铁牛", note: "听雨楼·护院" },
+  { src: "/portraits/ancient/tieniu.webp", category: "ancient", gender: "男", npc: "铁牛", note: "青楼·护院" },
   { src: "/portraits/ancient/wenlan.webp", category: "ancient", gender: "女", npc: "闻澜", note: "客栈·商号东家" },
-  { src: "/portraits/ancient/wenzhaoying.webp", category: "ancient", gender: "女", npc: "温照影", note: "听雨楼·巡演书画名伎" },
-  { src: "/portraits/ancient/xiaoman.webp", category: "ancient", gender: "女", npc: "小满", note: "听雨楼·小婢" },
-  { src: "/portraits/ancient/xiezhezhi.webp", category: "ancient", gender: "男", npc: "谢折枝", note: "听雨楼·男侍" },
-  { src: "/portraits/ancient/yungu.webp", category: "ancient", gender: "女", npc: "云姑", note: "听雨楼·教习" },
+  { src: "/portraits/ancient/wenzhaoying.webp", category: "ancient", gender: "女", npc: "温照影", note: "青楼·巡演书画名伎" },
+  { src: "/portraits/ancient/xiaoman.webp", category: "ancient", gender: "女", npc: "小满", note: "青楼·小婢" },
+  { src: "/portraits/ancient/xiezhezhi.webp", category: "ancient", gender: "男", npc: "谢折枝", note: "青楼·男侍" },
+  { src: "/portraits/ancient/yungu.webp", category: "ancient", gender: "女", npc: "云姑", note: "青楼·教习" },
   { src: "/portraits/fantasy/spare-elf-ranger.webp", category: "fantasy", gender: "男", npc: null, note: "奇幻·精灵游侠（候补）" },
   { src: "/portraits/fantasy/spare-shaman.webp", category: "fantasy", gender: "男", npc: null, note: "奇幻·萨满（候补）" },
   { src: "/portraits/modern/spare-barista.webp", category: "modern", gender: "女", npc: null, note: "现代·咖啡师（候补）" },
@@ -86,6 +86,7 @@ export function fixedPortraitOf(name?: string | null): string {
 
 /** 把站内路径还原为本机文件路径（头像接口兜底读盘用）；不合法路径返回空串。 */
 export function portraitDiskPath(src: string): string {
+  if (/^[/]portraits[/]rain-inner[/](shenzhaowei|lin|pei|wen|yan)[.]webp$/.test(src)) return src.slice(1);
   const m = /^[/]portraits[/](ancient|fantasy|modern)[/]([a-z0-9-]+[.]webp)$/.exec(src);
   return m ? `portraits/${m[1]}/${m[2]}` : "";
 }

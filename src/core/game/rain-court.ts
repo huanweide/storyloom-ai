@@ -48,7 +48,7 @@ export function courtStep(s: RainState, b: Record<string, string>) {
       ...attire,
       worn: { ...attire.worn, accessory: { name, state: "worn", slot: "accessory" } },
     };
-    return note(me + "在听雨楼镜前戴上了" + name + "。");
+    return note(me + "在青楼镜前戴上了" + name + "。");
   }
   const clock = normalizeClock(ext.clock),
     now = clock.day * PERIODS_PER_DAY + clock.period;

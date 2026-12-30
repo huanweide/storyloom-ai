@@ -10,6 +10,9 @@
  * - 战斗渲染：出手前冲、受击震颤、刀光/本事光弧、粒子、伤害数字、回合印章、血条缓动
  */
 import "@/styles/arena.css";
+import {confirmBattle} from "./confirm-battle";
+import {FormationStage} from "./FormationStage";
+import type {FieldView} from "@/core/game/battle-formation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BattleRound } from "@/core/game/battle-types";
 import type { ArenaChoice, ArenaFighterProfile, ArenaLeaderEntry, ArenaRules, ArenaSide, ArenaState } from "@/core/game/arena";
@@ -20,6 +23,8 @@ interface ArenaFighterRow { name: string; isSelf: boolean; tag: "本人" | "队�
 interface OpponentRow { name: string; title: string; power: number; arenaRank: string; tag: string; avatarUrl: string }
 interface BoardRow extends ArenaLeaderEntry { rank: number; rankTitle: string; isSelf: boolean }
 interface ArenaView {
+  field?:FieldView;
+  sagaId:string;
   me: string;
   round: number;
   wallet: { amount: number; currency: string };
@@ -85,7 +90,7 @@ function Sparks({ heavy, tier }: { heavy: boolean; tier: string }) {
 }
 
 import { wardImage, type WardLight } from "./ward-art";
-export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: { townPlace?:string;light?: WardLight; sessionId: string; onClose: () => void }) {
+export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,onClose }: { backdrop?:string;townPlace?:string;light?: WardLight; sessionId: string; onClose: () => void }) {
   const [view, setView] = useState<ArenaView | null>(null);
   const [choices, setChoices] = useState<ArenaChoice[]>([]);
   const [busy, setBusy] = useState("");
@@ -93,6 +98,7 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
   const [note, setNote] = useState("");
   const [settlement, setSettlement] = useState<Settlement | null>(null);
   const [betAmt, setBetAmt] = useState("50");
+  const [challengers,setChallengers]=useState<string[]>([]);
   const [selLeft, setSelLeft] = useState("");
   const [selRight, setSelRight] = useState("");
   const [selRules, setSelRules] = useState<ArenaRules>("spar");
@@ -117,6 +123,7 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
         ...(j.leaderboard ? { leaderboard: j.leaderboard } : {}),
         ...(j.leftProfile ? { leftProfile: j.leftProfile } : {}),
         ...(j.rightProfile ? { rightProfile: j.rightProfile } : {}),
+        field:j.field,
         arena: j.arena as ArenaState,
       } : prev);
     }
@@ -187,7 +194,7 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
 
   // 自动推进 AI 回合 / 玩家已选完招之后接续；玩家需要选招时暂停等点选
   useEffect(() => {
-    if (!arena || arena.status !== "fighting" || choices.length > 0 || busy) return;
+    if (view?.field || !arena || arena.status !== "fighting" || choices.length > 0 || busy) return;
     const t = window.setTimeout(() => { void post({ op: "round" }, "auto"); }, 900);
     return () => window.clearTimeout(t);
   }, [arena, arena?.status, arena?.rounds.length, choices.length, busy, post]);
@@ -231,9 +238,11 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
     shoutRef.current = "";
   };
 
-  const startFight = () => {
+  const startFight = async () => {
     if (!arena || busy) return;
-    void post({ op: "round" }, "start");
+    const message = arena.leftName===view?.me ? "你将与"+[arena.rightName,...challengers.filter(n=>n!==arena.rightName)].join("、")+"登台交手。" : arena.leftName+"与"+arena.rightName+"即将登台。";
+    if(!await confirmBattle(message,"开擂在即"))return;
+    void post({ op: "exchange",kind:"start",confirmed:true,matchId:arena.id,challengers:arena.rules==="spar"&&!arena.bet&&arena.leftName===view?.me?challengers.filter(n=>n!==arena.rightName):[] }, "start");
   };
 
   const fastForward = () => {
@@ -267,6 +276,8 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
   const waitChoice = choices.length > 0 && arena?.status !== "finished";
   const canEditPair = arena?.status === "ready" && !arena.bet && !waitChoice;
 
+  if(view?.field)return <FormationStage initial={view.field} sagaId={view.sagaId}
+    backdrop={backdrop||wardImage("arena",light)} onChange={()=>{notifyLedgerChanged("arena");void load()}} onClose={onClose}/>;
   return (
     <div className="ar-shell" role="dialog" aria-modal="true" aria-label="地下竞技场">
       <header className="ar-top">
@@ -392,7 +403,7 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
                         <span className="ar-label">对手</span>
                         <select className="ar-select" aria-label="选择对手" value={selRight} disabled={!canEditPair} onChange={(e) => setSelRight(e.target.value)}>
                           {(view?.opponents || []).map((o) => (
-                            <option key={o.name} value={o.name}>{o.name}{o.title ? ` · ${o.title}` : ""}（战力 {o.power}）</option>
+                            <option key={o.name} value={o.name}>{o.name}{o.title ? ` · ${o.title}` : ""}</option>
                           ))}
                         </select>
                         <button
@@ -405,7 +416,7 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
                           type="button"
                           className={`ar-btn is-danger${selRules === "blood" ? " is-on" : ""}`}
                           disabled={!canEditPair}
-                          title="生死斗：败者伏尸台上；若你方落败，你本人也会死"
+                          title="生死斗，台上生死自负"
                           onClick={() => setSelRules("blood")}
                         >生死斗</button>
                         <button
@@ -451,9 +462,18 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
                           {busy === "start" ? "开锣…" : "开战"}
                         </button>
                       </div>
+                      {arena.rules==="spar"&&!arena.bet&&arena.leftName===view?.me&&<details>
+                        <summary style={{cursor:"pointer"}}>邀战 {challengers.length||""}</summary>
+                        <div className="ar-row" style={{maxHeight:108,overflow:"auto"}}>
+                        {view.opponents.filter(o=>o.name!==arena.rightName).map(o=><button key={o.name} type="button"
+                          className={"ar-btn"+(challengers.includes(o.name)?" is-on":"")}
+                          disabled={!challengers.includes(o.name)&&challengers.length>=6}
+                          onClick={()=>setChallengers(l=>l.includes(o.name)?l.filter(x=>x!==o.name):[...l,o.name])}>{o.name}</button>)}
+                        </div>
+                      </details>}
                       {arena.rules === "blood" && (
                         <div className="ar-msg is-dead" style={{ fontWeight: 600 }}>
-                          生死斗：败者伏尸台上。我方落败时你本人也会被杀；押注照常结算。
+                          生死有命，登台者自负。
                         </div>
                       )}
                     </div>
@@ -520,7 +540,7 @@ export function ArenaDrawer({ sessionId, light = "night", townPlace,onClose }: {
                   {arena.rounds.length === 0 ? (
                     <div className="ar-log-empty">
                       {arena.status === "ready"
-                        ? "候场中。选好双方、定好切磋或生死斗，押注后开战；轮到你出手时可自选招式。"
+                        ? "铜锣未响，台下人声渐低。"
                         : "候场中。"}
                     </div>
                   ) : (

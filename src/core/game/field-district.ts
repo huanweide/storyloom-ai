@@ -1,5 +1,8 @@
+import { waitingView } from "./field-wait";
+import { BROTHEL_NAME } from "./brothel";
+import { knownDestinations } from "./travel-knowledge";
 import { visitActors } from "./field-life";
-import { start, view, act, arrive, tickAway, type Context, type Field } from "./field-story";
+import { start, view, act, arrive, knowsFieldSite, tickAway, type Context, type Field } from "./field-story";
 import { workshopCity } from "./workshop-site";
 export { divideSites } from "./field-sites";
 type Area = { key: string; fields: Field[]; active: number; order: string[] };
@@ -8,11 +11,14 @@ export const region = (c: Context) => workshopCity(c.ext);
 export const local = (b: Book, c: Context) => b.areas.find((x) => x.key === region(c));
 const names = (s: Field) => [...s.w.people, ...s.w.things, ...s.w.places].map((x) => x.name);
 export const used = (b: Book) => b.areas.flatMap((a) => a.fields.flatMap(names));
-export function addField(b: Book, c: Context, raw: string, id: string) {
-  const s = start(raw, c, id);
+export function addField(b: Book, c: Context, raw: string, id: string, destination?: string) {
+  const s = start(raw, c, id, destination);
   const taken = new Set(used(b));
   if ([...s.w.places, ...s.w.things].some((x) => taken.has(x.name)))
     throw Error("已有同名人物、物品或地点，请换个去处。");
+  return installField(b,c,s);
+}
+export function installField(b:Book,c:Context,s:Field) {
   let a = local(b, c);
   if (!a) {
     a = { key: region(c), fields: [], active: 0, order: [] };
@@ -23,38 +29,59 @@ export function addField(b: Book, c: Context, raw: string, id: string) {
   remember(a);
   return a;
 }
-// 只登记已发现的地点。之后发现的秘境排在末尾，不挤走原有去向。
+// 旧档 order 含自动生成的邻点，只保留它的排序作用。开场点是每次建场实际到达的位置。
+function visibleIds(a: Area, c?: Context) {
+  const known = c && knownDestinations(c.ext, c.me, c.snapshot);
+  const ids = new Set<string>();
+  for (const [i, field] of a.fields.entries()) {
+    const visited = new Set([field.site, ...field.log.map(entry => entry.site)]);
+    for (const [j, place] of field.w.places.entries()) {
+      if (knowsFieldSite(field, j) || known?.has(place.name)) {
+        ids.add("s" + i + "p" + j);
+      }
+    }
+    if (visited.has("hall") || visited.has("loft") || c?.ext.brothel?.entered || known?.has(BROTHEL_NAME)) {
+      ids.add("hall");
+    }
+    if (visited.has("loft")) ids.add("loft");
+  }
+  return ids;
+}
+
 export function remember(a: Area) {
   const seen = new Set(a.order);
-  for (const [i, f] of a.fields.entries()) {
-    for (let k = 0; k < (f.discovered ? 3 : 2); k++) {
-      const id = "s" + i + "p" + k;
-      if (!seen.has(id)) a.order.push(id);
-    }
-    if (i === 0 && !seen.has("hall")) a.order.push("hall");
-  }
+  for (const id of visibleIds(a)) if (!seen.has(id)) a.order.push(id);
 }
+
 export function project(b: Book, c: Context) {
   const a = local(b, c);
   if (!a) return null;
   const f = a.fields[a.active],
     v = view(f, c);
-  const sites = a.order.map((id) => {
-    if (id === "hall") return v.sites.find((x) => x.id === "hall")!;
+  const visible = visibleIds(a, c);
+  const sites = [];
+  for (const id of new Set([...a.order, ...visible])) {
+    if (!visible.has(id)) continue;
+    if (id === "hall" || id === "loft") {
+      const room = v.sites.find(x => x.id === id);
+      if (room) sites.push(room);
+      continue;
+    }
     const [i, j] = id.slice(1).split("p").map(Number);
     const { art, name } = a.fields[i].w.places[j];
-    return { id, name, art };
-  });
-  const loft = v.sites.find((x) => x.id === "loft");
-  if (loft) sites.push(loft);
+    sites.push({ id, name, art });
+  }
   const notes = new Set(a.fields.flatMap((f) => f.notes));
   const intel = (c.ext.worldIntel || [])
     .filter((x) => notes.has(x.id))
     .map(({ source, claim, destination }) => ({ source, claim, destination }))
     .reverse();
+  const { actors, ...waiting } = waitingView(f,c);
   return {
     ...v,
+    ...waiting,
     actorList: [
+      ...actors,
       ...v.actorList,
       ...visitActors(b, c, { city: a.key, field: f.id, at: Number(f.site.slice(1)) }),
     ],
@@ -70,11 +97,15 @@ export function travel(a: Area, c: Context, op: string, target?: string) {
   const f = a.fields[a.active];
   const dest = /^s(\d+)(p[012])$/.exec(op);
   if (!dest) {
-    if (/^p\d/.test(op)) throw Error("不知去路。");
+    if (/^p\d/.test(op) || ((op === "hall" || op === "loft") && !visibleIds(a, c).has(op))) {
+      throw Error("不知去路。");
+    }
     act(f, c, op, target);
   } else {
     const i = Number(dest[1]);
-    if (!a.order.includes(op)) throw Error("不知去路。");
+    if (!visibleIds(a, c).has(op)) throw Error("不知去路。");
+    if (dest[2] === "p2") a.fields[i].discovered = true;
+    if (dest[2] === "p1") a.fields[i].nearbyKnown = true;
     if (i === a.active) act(f, c, dest[2]);
     else {
       arrive(a.fields[i], c, dest[2], true);

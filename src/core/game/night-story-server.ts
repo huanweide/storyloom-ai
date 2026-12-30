@@ -17,6 +17,7 @@ import {manuscriptView} from "./manuscript";
 import {palaceCast} from "./palace";
 import { stateWriter } from "./state-write";
 import { isDeepNight } from "./world-clock";
+import { witnessView } from "./night-identity";
 type Row = Record<string, any>;
 type View = ReturnType<typeof visitView>;
 
@@ -75,6 +76,8 @@ export async function syncNightCast(sagaId: string, view: View, round: number) {
   }
   const venue = view.v.venue;
   if (!["manor", "inn", "homes"].includes(venue)) return;
+  // 民居住户取自实有角色卡。空屋不能仅凭默认门牌客名补写一个陌生人。
+  if (venue==="homes" && !view.people.includes(view.entry.guest.name)) return;
   const estate = view.entry.estate;
   const cards: Row[] =
     venue === "manor"
@@ -404,6 +407,10 @@ export async function generateNightScene(
 ) {
   const { v, entry: e } = view,
     n = v.night;
+  const hidden = view.watch.masked;
+  const witness = witnessView(view.city.me, hidden);
+  const place = witness.line(view.place, "此处");
+  const roomHint = witness.line(view.roomHint);
   const prior = n.scene;
   if (
     op === "improvise" &&
@@ -439,7 +446,7 @@ export async function generateNightScene(
     !e.paid &&
     !isDeepNight(view.clock.period) &&
     v.night.access !== "invited";
-  const seed =
+  const seed = witness.line(
     prior?.seed ||
     (v.venue==="palace"?view.roomHint:"") ||
     (emptyRoom ? "客人此刻在楼下，屋里没人，只有客人的随身行李。" : "") ||
@@ -453,8 +460,8 @@ export async function generateNightScene(
         : e.type === "manor" &&
             (e.estate.generation > 1 || e.lodgers.length || e.estate.deed)
           ? "新邻搬家后发现的旧物"
-          : fresh[Math.floor(Math.random() * fresh.length)]);
-  const intent =
+          : fresh[Math.floor(Math.random() * fresh.length)]), "眼前的动静");
+  const intent = witness.line(
     op === "knock"
       ? "礼貌地敲门，询问可否进来"
       : op === "talkHouse"
@@ -465,7 +472,7 @@ export async function generateNightScene(
             ? prior!.choices[idx]
             : op === "improvise"
               ? String(custom).trim()
-              : "停下，观察周围的动静";
+              : "停下，观察周围的动静", "蒙面人留意四周");
   if (
     prior &&
     v.venue === "inn" &&
@@ -477,7 +484,7 @@ export async function generateNightScene(
     !e.paid
   )
     throw Error("天已亮，住客换了。请结束观察后重新打听。");
-  const cast =
+  const cast = (
     e.type === "manor"
       ? e.outside || !v.room
         ? e.occupants
@@ -486,16 +493,27 @@ export async function generateNightScene(
         ? []
         : e.type
           ? [e.guest.name].filter(Boolean)
-          : view.people;
+          : view.people
+  ).filter(name => !hidden || name !== view.city.me);
   const actor =
-    prior?.guest ||
+    (prior?.guest && witness.line(prior.guest)) ||
     (v.venue === "inn" && cast.includes(v.inn.focus) ? v.inn.focus : "") ||
     cast[Math.floor(Math.random() * cast.length)] ||
     "附近的人";
   signal?.throwIfAborted();
   const cfg = townWriter(true) ?? await getEffectiveConfig().catch(()=>null);
   signal?.throwIfAborted();
-  if(!cfg)return localObservation(view,op,actor,seed,intent,cast);
+  const local = () => {
+    const scene = localObservation(view,op,actor,seed,intent,cast);
+    return {
+      ...scene,
+      title: witness.line(scene.title, "现场见闻"),
+      text: witness.line(scene.text, "你停下脚步，留心四周的动静。"),
+      choices: scene.choices.map((choice, i) => witness.line(choice, i ? "留意退路" : "静听动静")),
+      clue: witness.line(scene.clue),
+    };
+  };
+  if(!cfg)return local();
   let hooks = "";
   if (
     v.venue === "manor" &&
@@ -533,37 +551,44 @@ export async function generateNightScene(
     messages: [
       {
         role: "system",
-        content: buildNightDirectorPrompt({
+        content: [buildNightDirectorPrompt({
           venue: v.venue,
-          place: view.place,
+          place,
           outside: e.outside,
           infiltrated: e.infiltrated,
           cast,
-          roomHint: e.type === "inn" && e.guest?.name ? `${e.guest.name} · ${e.guest.role || "住客"}` : view.roomHint,
-        }),
+          roomHint: e.type === "inn" && e.guest?.name ? witness.line(`${e.guest.name} · ${e.guest.role || "住客"}`) : roomHint,
+        }), witness.rule].filter(Boolean).join("\n"),
       },
       {
         role: "user",
         content: JSON.stringify({
-          现场: view.place,
+          现场: place,
           时辰: view.time,
           位置: e.access,
           打烊: view.closed,
           行动: intent,
           人物: cast,
-          睡着的人: view.sleeping,
+          睡着的人: view.sleeping.filter(name => !hidden || name !== view.city.me),
           人物背景:
             e.type === "manor"
-              ? manorContext(view)
+              ? witness.line(manorContext(view))
               : e.paid
                 ? "玩家租下的房间，无其他住客"
                 : emptyRoom
                   ? "房客此刻不在房内，切勿把房客写成在场"
                   : e.type || v.venue === "inn"
-                    ? e.guest.role
-                    : view.roomHint,
+                    ? witness.line(e.guest.role || "")
+                    : roomHint,
           事件引子: seed,
-          酒楼人物近况: innPrompt(view),
+          酒楼人物近况: hidden
+            ? (v.venue === "inn" ? cast.filter(name => !view.sleeping.includes(name)).map(name => ({
+                姓名: name,
+                亲历: (v.inn.people[name]?.memory || [])
+                  .filter(line => line.includes("同场见闻 · 蒙面人 · ") && witness.visible(line))
+                  .slice(-4),
+              })) : [])
+            : innPrompt(view),
           门内住户身份: v.venue==="inn" && e.type==="inn" && !emptyRoom && !e.paid?innCard(e.guest.name)?.gender:undefined,
           现场限制: emptyRoom
             ? "客人还在楼下，房内无人，不可能从房内应门。"
@@ -573,12 +598,12 @@ export async function generateNightScene(
               ? innCard(e.guest.name)?.personality
               : undefined,
           主角附近: actor,
-          已知: n.clues.slice(-5),
-          先前: prior?.history,
-          上一刻: prior?.text,
-          幕后: hooks,
+          已知: n.clues.filter(witness.visible).slice(-5),
+          先前: prior?.history.filter(witness.visible),
+          上一刻: prior && witness.line(prior.text),
+          幕后: witness.line(hooks),
           镜头锁定:
-            view.place + " · " + e.access + "。此处发生新事件，不重演过去。",
+            place + " · " + e.access + "。此处发生新事件，不重演过去。",
         }),
       },
     ],
@@ -610,6 +635,8 @@ export async function generateNightScene(
     }
   }
   if (!obj) throw Error("这段见闻没有写完，未扣行动，请重试");
+  // 不将模型猜出的姓名写入线索、分支、提议或人物关系。
+  if (!witness.visible(JSON.stringify(obj))) return local();
   const text =
     typeof obj?.text === "string" ? obj.text.trim().slice(0, 1000) : "";
   let choices = Array.isArray(obj?.choices)
@@ -644,6 +671,7 @@ export function resolveScene(
   const { v, entry } = view,
     n = v.night,
     old = n.scene;
+  const witness = witnessView(view.city.me, view.watch.masked);
   const step = (old?.step || 0) + 1;
   const scene = {
     step,
@@ -657,7 +685,7 @@ export function resolveScene(
       ...(old?.history || []),
       ...(old ? [old.text] : []),
       gen.intent,
-    ].slice(-6),
+    ].filter(witness.visible).slice(-6),
     clue: "",
   };
   n.scene = scene;
@@ -720,7 +748,7 @@ export function resolveScene(
       v.inn,
       gen.actor,
       view.clock.day,
-      "同场见闻 · " + (gen.clue || gen.title),
+      "同场见闻 · " + (view.watch.masked ? "蒙面人 · " : "") + (gen.clue || gen.title),
     );
   }
   const next = visitTime({ ...ext, townVisit: v }, 1);
@@ -748,7 +776,7 @@ export function publicVisit(view: View, sheets: Row, items:readonly unknown[]=[]
     ...view,
     manuscripts:manuscriptView(items,view.city.me),
     relics,
-    v: { ...view.v, night: mask(view.v.night) },
+    v: { ...view.v, roomHistory: [] as typeof view.v.roomHistory, night: mask(view.v.night) },
     entry: { ...view.entry, n: mask(view.entry.n) },
     residents: publicResidents(view, sheets),
     opening:

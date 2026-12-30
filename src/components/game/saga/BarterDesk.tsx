@@ -7,6 +7,7 @@ import styles from "./BarterDesk.module.css";
 type Props = {
   sessionId: string;
   spot: "field" | "town";
+  peer?: string;
   region?: string;
   sceneRev?: number;
   onChanged?: () => void;
@@ -42,12 +43,12 @@ function refusal(result: Result, status: number) {
 
 export function BarterDesk(props: Props) {
   // 同处的场景刷新要留下刚才的收据，换存档或地区则从头问价。
-  return <Counter key={JSON.stringify([props.sessionId, props.spot, props.region])} {...props} />;
+  return <Counter key={JSON.stringify([props.sessionId, props.spot, props.region, props.peer])} {...props} />;
 }
 
-function Counter({ sessionId, spot, region, sceneRev, onChanged }: Props) {
+function Counter({ sessionId, spot, region, sceneRev, onChanged, peer }: Props) {
   const panel = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!peer);
   const [snapshot, setSnapshot] = useState<{ stamp?: number; view: View }>();
   const [personKey, select] = useState("");
   const [tab, setTab] = useState<typeof tabs[number]>("买入");
@@ -63,7 +64,8 @@ function Counter({ sessionId, spot, region, sceneRev, onChanged }: Props) {
   const stamp = spot === "field" ? sceneRev : undefined;
   const ready = !!sessionId && (spot === "town" || (!!region && Number.isSafeInteger(sceneRev) && sceneRev! >= 0));
   const view = snapshot && snapshot.stamp === stamp ? snapshot.view : undefined;
-  const person = view?.people.find(p => p.key === personKey) ?? view?.people[0];
+  const matches = view?.people.filter(p=>p.name===peer) ?? [];
+  const person = peer ? (matches.length===1 ? matches[0] : undefined) : view?.people.find(p => p.key === personKey) ?? view?.people[0];
   const names = labels(view?.people.map(p => [p.name, p.role].filter(Boolean).join(" · ")) ?? []);
   const quotes = (tab === "买入" ? person?.sells : person?.buys) ?? [];
   const quoted = labels(quotes.map(q => q.name));
@@ -174,14 +176,14 @@ function Counter({ sessionId, spot, region, sceneRev, onChanged }: Props) {
   return (
     <div className={styles.desk} data-spot={spot}>
       <div className={styles.line}>
-        <button className={styles.toggle} type="button" aria-expanded={open} aria-controls={open ? panel : undefined}
+        {!peer && <button className={styles.toggle} type="button" aria-expanded={open} aria-controls={open ? panel : undefined}
           onClick={() => {
             if (open && !active.current) { setSnapshot(undefined); pickGift(""); write(""); }
             setOpen(!open);
           }}>
           <Scale size={16} aria-hidden="true" />{open ? "收起交易" : "当面交易"}
           {open ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
-        </button>
+        </button>}
         {open && view && <>
           <span className={styles.place}>{view.place}</span>
           <strong className={styles.purse}>{price(view.balance)}</strong>
@@ -195,15 +197,15 @@ function Counter({ sessionId, spot, region, sceneRev, onChanged }: Props) {
         {(error || readError) && <div className={styles.error} role="alert">{[error,readError].filter(Boolean).join(" ")}</div>}
         {!ready && <div className={styles.dim}>眼下不在交易的地方。</div>}
         {ready && !view && readError && <button type="button" onClick={reread}>重看报价</button>}
-        {view && !person && <div className={styles.dim}>眼下无人同你交易。</div>}
+        {view && !person && <div className={styles.dim}>{peer ? matches.length ? "眼下有同名的人，认不准是谁。" : "对方不在此处或不便交易。" : "眼下无人同你交易。"}</div>}
         {view && person && <fieldset disabled={saving} className={styles.controls}>
-          <select aria-label="交易对象" value={view.people.indexOf(person)}
+          {!peer && <select aria-label="交易对象" value={view.people.indexOf(person)}
             onChange={e => {
               select(view.people[Number(e.target.value)].key);
               pickGift(""); write(""); setReceipt(""); setError(""); setTab("买入");
             }}>
             {names.map((name, i) => <option key={view.people[i].key} value={i}>{name}</option>)}
-          </select>
+          </select>}
           <div className={styles.tabs} role="group" aria-label="交易方式">
             {tabs.map(t => <button key={t} type="button" aria-pressed={t === tab}
               onClick={() => { setTab(t); pickGift(""); setError(""); }}>{t}</button>)}

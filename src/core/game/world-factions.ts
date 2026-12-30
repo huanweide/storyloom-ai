@@ -64,6 +64,13 @@ function factionFromText(text: string): string | null {
   return m ? m[1] : null;
 }
 
+/** 校正门派名，避免把分支或泛称另立成派。 */
+export function factionNameOf(value: string): string {
+  const name = clean(value, 24).replace(/(外门|内门|亲传弟子|弟子堂|分坛|分舵|别院|旁支)$/, "");
+  if (name.length < 2 || /^(无门无派|无门派|无宗无派|散修|江湖|天下|人间|山门|师门|宗门|门派|家族|世家|未知|未详|不详)$/.test(name)) return "";
+  return name;
+}
+
 /** 从人物卡们里认势力：显式字段优先，其次从 identity/role/title/background 里认。 */
 export function deriveFactionsFromSheets(sheets: Record<string, any> | undefined | null): FactionInfo[] {
   const map = new Map<string, FactionInfo>();
@@ -82,10 +89,8 @@ export function deriveFactionsFromSheets(sheets: Record<string, any> | undefined
         ].filter((x): x is string => !!x);
     for (const rawF of Array.from(new Set(guesses))) {
       // v3.41.0：别把「无门无派」当势力，也别把「剑阁外门」当另一个门派；「神宫」这类简称稍后并入全称
-      if (!rawF || rawF.length < 2) continue;
-      if (/^(无门无派|无门派|无宗无派|散修|江湖|天下|人间|山门|师门|宗门|门派|家族|世家)$/.test(rawF)) continue;
-      const f = rawF.replace(/(外门|内门|亲传弟子|弟子堂|分坛|分舵|别院|旁支)$/, "");
-      if (!f || f.length < 2) continue;
+      const f = factionNameOf(rawF);
+      if (!f) continue;
       const info = map.get(f) || { name: f, members: [], leaders: [] };
       info.members.push(clean(name, 30));
       const roleText = `${s.title || ""} ${s.role || ""}`;
@@ -120,7 +125,10 @@ export function normalizeMyFactions(raw: unknown): MyFaction[] {
     out.push({
       name,
       contribution,
-      rank: name==="听雨楼" && /^(粗使|清倌|红倌|头牌|花魁|掌事|楼主)$/.test(String(o.rank)) ? String(o.rank) : resolveFactionRank(typeof o.rank === "string" ? o.rank : undefined, contribution),
+      rank: name==="青楼" && /^(粗使|清倌|红倌|头牌|花魁|掌事|大掌事|楼主)$/.test(String(o.rank))
+        ? o.rank==="楼主" ? "大掌事" : String(o.rank)
+        : name==="听雨楼" && /^(粗使|清倌|红倌|头牌|花魁|掌事|楼主)$/.test(String(o.rank))
+        ? String(o.rank) : resolveFactionRank(typeof o.rank === "string" ? o.rank : undefined, contribution),
       joinedRound: Math.max(0, Math.trunc(Number(o.joinedRound) || 0)),
     });
   }

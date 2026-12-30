@@ -1,16 +1,17 @@
 import { instant, canRetell, faceName, heard, hearsay, originate, recordWords, speech, tell } from "./tidings-network";
+import { canDisclose } from "./tidings-discretion";
 import { rainPost } from "./workshop-presence";
 import { inTown, sendOn } from "./tidings-moves";
 import type { CraftContext } from "./workshop";
 
 export function fieldKnowledge(c:CraftContext,id:string,hiddenPlaces:string[]=[]){
-  return hearsay(c.ext,id).filter(r=>canRetell(r,id,instant(c))&&!hiddenPlaces.some(p=>p&&speech(r,id).includes(p))).slice(-3).map(r=>speech(r,id));
+  return hearsay(c.ext,id).filter(r=>(r.actor===c.me ? canRetell(r,id,instant(c)) : canDisclose(c,id,r))&&!hiddenPlaces.some(p=>p&&speech(r,id).includes(p))).slice(-3).map(r=>speech(r,id));
 }
 type Meeting={id:string;name:string;role:string;city:string;place:string;heard:string;said:string;hiddenPlaces?:string[];itemQuestion?:boolean};
 const ask=/来历|听到|消息|打听|风声|谁的|何处|哪里|货|听说|见闻|怎么来|从哪|听闻/;
 const leak=/听说|听人|见到|据说|失踪|寻人|我有|手中|手里|拿着|传言|缺货|涨价|矿|有人|出价|出售|藏在|拿来|收徒|招人|路过/;
 export function fieldHearing(c:CraftContext,m:Meeting){
-  const available=hearsay(c.ext,m.id).filter(r=>canRetell(r,m.id,instant(c))&&!heard(r,c.me)&&!m.hiddenPlaces?.some(p=>p&&speech(r,m.id).includes(p)));
+  const available=hearsay(c.ext,m.id).filter(r=>canDisclose(c,m.id,r)&&!heard(r,c.me)&&!m.hiddenPlaces?.some(p=>p&&speech(r,m.id).includes(p)));
   // 单问所携物件，按当事人原话记述，不能附赠真实来历或另一条听闻。
   const tip=m.itemQuestion
     ? available.find(r=>{const words=speech(r,m.id);return words&&m.said.includes(words)})

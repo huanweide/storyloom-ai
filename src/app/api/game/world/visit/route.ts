@@ -9,6 +9,8 @@ import {
 import {applyMoneyChanges} from "@/core/game/economy";
 import {consultCourt} from "@/core/game/palace-dialogue";
 import type {CraftContext} from "@/core/game/workshop";
+import {advanceRainMarket} from "@/core/game/rain-auction-game";
+import { advanceFieldStories } from "@/core/game/field-stories";
 import {advanceWorkshops} from "@/core/game/workshop-story";
 import {townPossessions} from "@/core/game/city-property";
 import {cityMeeting,meetingOp} from "@/core/game/city-meeting";
@@ -24,6 +26,8 @@ import { prisma } from "@/lib/prisma";
 import { stateWriter } from "@/core/game/state-write";
 import {bindWound} from "@/core/game/town-rooms";
 import { visitAction, visitView } from "@/core/game/town-visit";
+import { settleRoomAction } from "@/core/game/room-dialogue-server";
+import { witnessView } from "@/core/game/night-identity";
 import {
   generateNightScene,
   resolveScene,
@@ -66,6 +70,18 @@ export async function POST(req: Request) {
         if(view.v.night.scene?.seed==="cityTalk" && !["endScene","enter"].includes(body.op))throw Error("请先结束这段交谈")
         if(view.watch.held&&!(body.op==="enter"&&body.venue==="justice"))throw Error("收押期间请先回巡守卫所。");
         if(view.watch.guard&&!["giveUp","showPapers","runWatch"].includes(body.op))throw Error("请先回应巡夜人的盘问。");
+        const witness=witnessView(me,view.crime.masked);
+        if(body.op==="roomAction"){
+          if(!row.sagaId)throw Error("会话已失效。");
+          const target=typeof body.target==="string"?body.target:"";
+          const snapshot=(cards:Record<string,any>)=>JSON.stringify([cards[me],cards[target]]);
+          const previous=snapshot(sheets);
+          const {patch,msg,visit}=await settleRoomAction(ext,view,me,sheets,body,round,items,req.signal);
+          return {patch,result:{ok:true,msg,visit},withSheets:{sagaId:row.sagaId,settle(latest:Record<string,any>){
+            if(req.signal.aborted||previous!==snapshot(latest))throw Error("人物状态已变，请重新查看。");
+            return {};
+          }}};
+        }
         await consultCourt(body,view,sheets,me,req.signal);
         if(body.op==="closing_negotiate"){
           if(!view.closed)throw Error("此刻并未打烊。");
@@ -100,13 +116,13 @@ export async function POST(req: Request) {
             room:view.v.room,
             place:view.place,
             host,
-            playerName:me,
+            playerName:witness.actor,
             words:playerWords,
             itemNames,
             balance:econ.wallet.amount,
             currency:econ.wallet.currency,
-            relationHint,
-            recentMemory,
+            relationHint:view.crime.masked?"来客蒙面，身份未明":relationHint,
+            recentMemory:view.crime.masked?[]:recentMemory,
             mode,
             signal:req.signal,
           });
@@ -165,7 +181,7 @@ export async function POST(req: Request) {
               period:view.clock.period,
             },
           ].slice(-16);
-          const summary=decision.memory||`${me}「${playerWords.slice(0,40)}」→ ${host}「${decision.reply.slice(0,48)}」`;
+          const summary=witness.line(decision.memory||"")||`${witness.actor}「${playerWords.slice(0,40)}」→ ${host}「${decision.reply.slice(0,48)}」`;
           const cityMemNote=[summary,dealNote].filter(Boolean).join(" · ").slice(0,140);
           if(vNext.city?.people?.[host]){
             const pRec=vNext.city.people[host];
@@ -187,7 +203,7 @@ export async function POST(req: Request) {
             npcEvents:appendEvent(ext.npcEvents,{
               line:`${view.place} · ${cityMemNote}`,
               kind:"panel",
-              who:[me,host],
+              who:[witness.actor,host],
               knownBy:[me,host],
               round,
               weight:decision.deal?.accepted?"notable":"minor",
@@ -330,9 +346,9 @@ export async function POST(req: Request) {
             ? {}
             : {
                 npcEvents: appendEvent(ext.npcEvents, {
-                  line: view.place + " · " + msg,
+                  line: witness.line(view.place + " · " + msg,view.place+" · 蒙面人来过。"),
                   kind: reader&&body.op!=="palaceVisit"?"gift":"panel",
-                  who: reader?[me,reader]:(body.op.startsWith("street")||["dress","helpNeighbor","receiveThanks"].includes(body.op))&&body.target&&body.target!==me?[me,body.target]:[me],
+                  who: reader?[witness.actor,reader]:(body.op.startsWith("street")||["dress","helpNeighbor","receiveThanks"].includes(body.op))&&body.target&&body.target!==me?[witness.actor,body.target]:[witness.actor],
                   knownBy: reader?[me,reader]:body.op==="manuscriptWrite"?[me]:[
                     me,
                     ...view.people.filter((n) => !view.sleeping.includes(n)),
@@ -347,16 +363,24 @@ export async function POST(req: Request) {
             throw Error("穿戴已变化，请重新核对通行资格。");
           const before=JSON.stringify(latest);
           const c:CraftContext={ext:{...ext,...patch},items:bag,sheets:latest,me,round};
+          if(events.npcEvents)c.ext.npcEvents=events.npcEvents;
           const {changed,lines}=advanceWorkshops(c,true);
+          const market=advanceRainMarket(c);
           const inspection=inspectDue(c.ext,latest);
-          if(!changed&&!inspection)return {};
+          const moved = advanceFieldStories({...c,ext:c.ext as import("@/core/game/session-extensions").GameExtensions});
+          if(!changed&&!inspection&&!market&&!moved)return {};
           const receipt=[...lines,inspection].filter(Boolean).join(" ");
           const update:Record<string,unknown>={...(changed?{workshops:c.ext.workshops,tidings:c.ext.tidings,worldIntel:c.ext.worldIntel,caravan:c.ext.caravan}:{}),...(inspection?{repute:c.ext.repute}:{})};
-          if(inspection)next=visitView(c.ext,me,latest,c.items);
+          if(market)Object.assign(update,{
+            rainAuction:c.ext.rainAuction,economy:c.ext.economy,promises:c.ext.promises,
+            npcEvents:c.ext.npcEvents,worldIntel:c.ext.worldIntel,
+          });
+          if (moved) Object.assign(update,{fieldStories:c.ext.fieldStories,npcEvents:c.ext.npcEvents,partyMembers:c.ext.partyMembers});
+          if(inspection||market)next=visitView(c.ext,me,latest,c.items);
           if(receipt){
             const keeper=c.ext.workshops?.shops.find((s:any)=>s.city===c.ext.workshops.city&&s.kind===next.v.room)?.keeper;
             const people=[me,...keeper?[keeper]:[]];
-            update.npcEvents=appendEvent(events.npcEvents||ext.npcEvents,{line:receipt,kind:"panel",who:people,knownBy:people,round,weight:"minor"});
+            update.npcEvents=appendEvent(c.ext.npcEvents||events.npcEvents||ext.npcEvents,{line:receipt,kind:"panel",who:people,knownBy:people,round,weight:"minor"});
             result.msg=[msg,receipt].filter(Boolean).join(" ");
             next.v.last=result.msg;
             update.townVisit=next.v;

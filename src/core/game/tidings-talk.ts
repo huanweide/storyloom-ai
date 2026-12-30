@@ -1,5 +1,6 @@
 import { instant, faceName, canRetell, cleanWord, hearsay, recordWords, speech, tell } from "./tidings-network";
 import type { RainState } from "./rain-house";
+import { canDisclose } from "./tidings-discretion";
 import { workshopCity } from "./workshop-site";
 import { streetAlive } from "./town-residents";
 
@@ -7,7 +8,7 @@ import { streetAlive } from "./town-residents";
 export function tableTalk(s:RainState,names:string[],pinnedKey?:string) {
   for(const speaker of names){
     if(!Object.hasOwn(s.sheets,speaker)||!streetAlive(s.sheets[speaker])||speaker===s.me)continue;
-    const list=hearsay(s.ext,speaker).filter(r=>canRetell(r,speaker,instant(s))&&(!pinnedKey||r.key===pinnedKey));
+    const list=hearsay(s.ext,speaker).filter(r=>canDisclose(s,speaker,r,"public")&&(!pinnedKey||r.key===pinnedKey));
     const last=list.at(-1);
     if(!last)continue;
     const all=speech(last,speaker);
@@ -26,6 +27,6 @@ export function recordTableTalk(s:RainState,names:string[],key:string,how:"liste
   }
   const text=cleanWord(said||"");
   if(text.length>=6)for(const n of names){
-    if(n!==s.me&&s.sheets[n]&&streetAlive(s.sheets[n]))recordWords(s,s.me,n,text,"听雨楼花厅",true);
+    if(n!==s.me&&s.sheets[n]&&streetAlive(s.sheets[n]))recordWords(s,s.me,n,text,"青楼花厅",true);
   }
 }

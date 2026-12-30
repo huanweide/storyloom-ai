@@ -18,9 +18,9 @@ afterEach(() => {
 });
 
 // 构造内存会话，走真实的进门、掷骰及跨时辰逻辑，不创建游戏存档。
-function game(skilled = true) {
+function game(skilled = true, residents: Record<string,unknown> = {}) {
   let ext = parseExtensions({ clock: {day: 3, period: 3} });
-  const sheets = { 主角: skilled ? {skills:["飞檐步法"],luck:20} : {}, 同伴: {}, 掌柜:{} };
+  const sheets = { 主角: skilled ? {skills:["飞檐步法"],luck:20} : {}, 同伴: {}, 掌柜:{}, ...residents };
   return (op:string,args:Record<string,unknown>={},roll=.999):Visit => {
     const {patch} = visitAction(ext,"主角",sheets,{op,...args},1,roll);
     ext = parseExtensions(mergeExtensions(ext,patch));
@@ -73,7 +73,7 @@ it("门锁用后台记录的技能和剩余次数，一次失败后实际减少�
 });
 
 it("进屋后展示现场住户、实龄和角色卡，潜入或睡眠时不能交谈", () => {
-  const go=game();
+  const go=game(true,{花棠:{gender:"女",age:41,title:"住户"}});
   const outside=go("enter",{venue:"homes",room:"mill"});
   const x=go("sneak");
   const name=x.entry.guest.name;

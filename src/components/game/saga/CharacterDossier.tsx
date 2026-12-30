@@ -38,7 +38,7 @@ export function SeenLoadout({
         />
       )}
       {!!pack.bag.length && (
-        <section aria-label="随身行囊">
+        <section className={styles.carried} aria-label="随身行囊">
           <h3>背包</h3>
           <ul>
             {pack.bag.map(({ name, claim, seen }, i) => (

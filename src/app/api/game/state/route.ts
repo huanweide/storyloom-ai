@@ -1,3 +1,4 @@
+import {lockedFor,observedJson} from "@/core/game/battle-observer";
 import { playerItems } from "@/core/game/field-inventory";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -9,6 +10,14 @@ import { mergeExtensions, type GameExtensions } from "@/core/game/session-extens
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
 import { normalizeFamily } from "@/core/game/family-life";
 import { loadPreviousSectionsContext, RECENT_SECTION_CONTEXT_LIMIT } from "@/core/game/section-context";
+
+async function visibleSummary(sessionId:string,payload:unknown){
+  const row=await prisma.gameSession.findUnique({where:{id:sessionId},select:{
+    extensions:true,sagaId:true,saga:{select:{playAsName:true,characterSheets:true}},
+  }});
+  if(!row?.saga||!row.sagaId)return NextResponse.json(payload);
+  return NextResponse.json(observedJson(payload,lockedFor(row.sagaId,{...row.saga,sessions:[{extensions:row.extensions}]})));
+}
 
 // PATCH /api/game/state —— 正文编辑（游戏本内直接修改某一轮叙事）
 // 入参：{ sessionId, round, narrative }
@@ -47,7 +56,7 @@ export async function PATCH(req: NextRequest) {
     });
     // 返回权威摘要（与 GET 对账接口同形状），前端整体覆盖
     const summary = await getSessionSummary(sessionId);
-    return NextResponse.json({
+    return await visibleSummary(sessionId,{
       ok: true,
       summary: {
         // 前端要靠它把 sessionId 接回来（刷新恢复时手里只有 nodeId）
@@ -199,7 +208,7 @@ export async function DELETE(req: NextRequest) {
       narrative: remaining.map((r) => r.narrative).filter(Boolean).join("\n\n"),
       options: (last?.options as unknown as any[]) || [],
     };
-    return NextResponse.json({ ok: true, rolledBackTo: currentRound, summary });
+    return await visibleSummary(sessionId,{ok:true,rolledBackTo:currentRound,summary});
   } catch (e) {
     const info = classifyError(e);
     return NextResponse.json(
@@ -264,7 +273,7 @@ export async function GET(req: NextRequest) {
     }
     const summary = await getSessionSummary(sessionId);
     const contextTurns = await loadPreviousSectionsContext(sessionId, contextSections);
-    return NextResponse.json({
+    return await visibleSummary(sessionId,{
       ok: true,
       summary: {
         // 前端要靠它把 sessionId 接回来（刷新恢复时手里只有 nodeId）

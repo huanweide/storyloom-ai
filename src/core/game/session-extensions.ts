@@ -73,7 +73,9 @@ import { normalizeBlackMarketShop, type BlackMarketShopState } from "./black-mar
 import { normalizePartyMembers, normalizePartyBuffs, type PartyBuff } from "./town-gameplay";
 import { normalizeArenaState, type ArenaState } from "./arena";
 import { normalizeCourtyardState, type CourtyardState } from "./courtyard";
+import { readFieldStories, type FieldStories } from "./field-stories";
 import { readIntel, type Intel } from "./world-intelligence";
+import { normalizeRainAuction, type RainAuctionState } from "./rain-auction";
 import { readCaravan, type Caravan } from "./caravan-ledger";
 import { readTidings, type Network } from "./tidings-network";
 import { normalizeBrothelState, type BrothelState } from "./brothel";
@@ -347,16 +349,19 @@ export interface GameExtensions {
   /** 城镇战斗增益（茶饮等，v3.104.0 补白名单） */
   partyBuffs?: PartyBuff[];
   /** 地下竞技场：当前场次 + 押注 + 动态排行榜（v3.104.0 补白名单，此前读回即丢） */
+  battleMemory?: import("./battle-exchange").BattleMemory;
   arena?: ArenaState;
   /** 庭院：交接/房间/住客/随机支线（v3.104.0） */
   courtyard?: CourtyardState;
   /** 听雨楼（v3.105.0 · M1）：进出、分区与名册/项目/班表/账本；老存档未写过时不生成 */
+  fieldStories?: FieldStories;
   worldIntel?: Intel[];
   /** 只留在服务端，客户端从在场人物中取实际听见的词句。 */
   tidings?: Network;
   orders?: import("./orders").Order[];
   orderPrep?: import("./order-guard").Preparation;
   caravan?: Caravan;
+  rainAuction?: RainAuctionState;
   brothel?: BrothelState;
   /** 百业志（v3.106.0 · M1）：八间铺面与斗兽场的口碑/人气/赛程/打工/线索；老存档未写过时不生成 */
   townLife?: TownLifeState;
@@ -565,6 +570,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (Object.prototype.hasOwnProperty.call(obj, "npcEvents")) out.npcEvents = normalizeNpcEvents((obj as any).npcEvents);
   if (Object.prototype.hasOwnProperty.call(obj, "promises")) out.promises = normalizePromises((obj as any).promises);
   if (Object.prototype.hasOwnProperty.call(obj, "moods")) out.moods = normalizeMoods((obj as any).moods);
+  if (obj.fieldStories) out.fieldStories = readFieldStories(obj.fieldStories);
   if (Object.prototype.hasOwnProperty.call(obj, "heard")) out.heard = normalizeHeard((obj as any).heard);
   if (Object.prototype.hasOwnProperty.call(obj, "chatRead")) out.chatRead = normalizeChatRead((obj as any).chatRead);
   if (Object.prototype.hasOwnProperty.call(obj, "drives")) out.drives = normalizeDrives((obj as any).drives);
@@ -682,6 +688,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const pb = normalizePartyBuffs((obj as any).partyBuffs);
     if (pb.length) out.partyBuffs = pb;
   }
+  if (obj.battleMemory && typeof obj.battleMemory === "object") out.battleMemory = obj.battleMemory as GameExtensions["battleMemory"];
   if (Object.prototype.hasOwnProperty.call(obj, "arena")) {
     const ar = normalizeArenaState((obj as any).arena);
     if (ar) out.arena = ar;
@@ -695,6 +702,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if(orders.length)out.orders=orders;
   const orderPrep=normalizeOrderPrep(obj.orderPrep);
   if(orderPrep)out.orderPrep=orderPrep;
+  if(obj.rainAuction)out.rainAuction=normalizeRainAuction(obj.rainAuction);
   const caravan=readCaravan(obj.caravan);
   if(caravan)out.caravan=caravan;
   const net=readTidings(obj.tidings);
@@ -977,6 +985,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.npcEvents) out.npcEvents = normalizeNpcEvents(ext.npcEvents);
   if (ext.promises) out.promises = normalizePromises(ext.promises);
   if (ext.moods) out.moods = normalizeMoods(ext.moods);
+  if (ext.fieldStories) out.fieldStories = ext.fieldStories;
   if (ext.heard) out.heard = normalizeHeard(ext.heard);
   if (ext.chatRead) out.chatRead = normalizeChatRead(ext.chatRead);
   if (ext.drives) out.drives = normalizeDrives(ext.drives);
@@ -1015,6 +1024,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (Array.isArray(ext.partyBuffs) && ext.partyBuffs.length) {
     out.partyBuffs = normalizePartyBuffs(ext.partyBuffs);
   }
+  if (ext.battleMemory) out.battleMemory = ext.battleMemory;
   if (ext.arena) {
     const ar = normalizeArenaState(ext.arena);
     if (ar) out.arena = ar;
@@ -1024,6 +1034,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if(ext.orders?.length)out.orders=readOrders(ext.orders);
   const cleanOrderPrep=normalizeOrderPrep(ext.orderPrep);
   if(cleanOrderPrep)out.orderPrep=cleanOrderPrep;
+  if (ext.rainAuction) out.rainAuction=normalizeRainAuction(ext.rainAuction);
   if (ext.caravan) out.caravan=readCaravan(ext.caravan);
   if (ext.tidings) out.tidings=readTidings(ext.tidings);
   if (ext.brothel) {
@@ -1183,6 +1194,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     // 还没了结的约定才带（open=还开着，due=到期未核验）——
     // 已经兑现/作废的带过去只会让模型翻旧账。
     promises: (ext.promises || []).filter((p) => p.status === "open" || p.status === "due").slice(-20),
+    ...(ext.fieldStories ? { fieldStories: ext.fieldStories } : {}),
     heard: tail(ext.heard, 60),
     moods: tail(ext.moods, 20),
     chatMemos: tail(ext.chatMemos, 40),
@@ -1229,6 +1241,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.worldIntel ? {worldIntel:readIntel(ext.worldIntel)} : {}),
     ...(ext.orders?.length?{orders:readOrders(ext.orders)}:{}),
     // orderPrep 绑定本章 round 与临时地点快照，跨章换新 session（round 从 1 重算）不继承，防止轮次错位与旧准备跨章生效。
+    ...(ext.rainAuction ? {rainAuction:normalizeRainAuction(ext.rainAuction)} : {}),
     ...(ext.caravan ? {caravan:readCaravan(ext.caravan)} : {}),
     ...(ext.tidings ? {tidings:readTidings(ext.tidings)} : {}),
     ...(normalizeBrothelState(ext.brothel) ? { brothel: normalizeBrothelState(ext.brothel)! } : {}),
@@ -1262,6 +1275,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
     // 包 3：洞府修炼与月度世界奇遇跨章延续
     ...(ext.cultivationState ? { cultivationState: normalizeCultivationState(ext.cultivationState) } : {}),
+    ...(ext.battleMemory ? {battleMemory:{locked:ext.battleMemory.locked,seen:ext.battleMemory.seen,aliases:ext.battleMemory.aliases,used:ext.battleMemory.used}} : {}),
     ...(ext.worldAutoEvents ? { worldAutoEvents: normalizeWorldAutoState(ext.worldAutoEvents) } : {}),
   };
 }

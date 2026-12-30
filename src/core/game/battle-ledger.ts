@@ -78,6 +78,14 @@ export function inferBattleVenue(rec: { mode?: BattleRecord["mode"]; title?: str
 }
 
 /** 全场累计伤害：move.damage 之和（无 moves 的老记录 = 0）。 */
+/** 山门共用野外交锋规则。首批门庭旧档只留过议事堂背景。 */
+export function battleVenueLabel(battle: BattleRecord) {
+  const venue = inferBattleVenue(battle);
+  const field = battle.formation;
+  if (venue === "street" && (field?.gate || field?.backdrop === "/weaver/sect/hall.webp")) return "山门交锋";
+  return BATTLE_VENUE_LABEL[venue];
+}
+
 export function battleTotalDamage(rec: Pick<BattleRecord, "rounds">): number {
   let sum = 0;
   for (const r of rec.rounds || []) {
@@ -173,7 +181,7 @@ export function battleFactsOf(
     ? rec.knownBy
     : battleKnownBy({ exposure, participants, witnesses: opts?.witnesses });
   const kind: BattleFactDraft["kind"] = venue === "dungeon" ? "deed" : venue === "spar" ? "spar" : "fight";
-  const line = `${BATTLE_VENUE_LABEL[venue]}：${battleSummaryLine(rec)}`;
+  const line = `${battleVenueLabel(rec)}：${battleSummaryLine(rec)}`;
   return [{ line, kind, who: participants, knownBy, round: Math.max(0, Math.round(Number(rec.triggerRound) || 0)), weight: "notable" }];
 }
 

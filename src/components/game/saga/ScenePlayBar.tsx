@@ -54,6 +54,7 @@ export interface ScenePlayBarProps {
   sceneTime?: string;
   roomRounds?:number[];
   sceneHint?: string;
+  scopedScene?: boolean;
   scenePeople?: string;
   townScene?:boolean;onBusyChange?:(busy:boolean)=>void;onDraftChange?:(draft:string)=>void;
   /** 快捷动作胶囊（可选） */
@@ -80,6 +81,7 @@ export interface ScenePlayBarProps {
   /** 外部递增信号：触发一键展开全屏大画布（不滚屏直达） */
   openTheaterNonce?: number;
   /** 一轮推演完成后的回调（通知父面板刷新背包/状态/好感） */
+  onSceneCommand?: (text:string,target?:string)=>Promise<boolean>|undefined;
   onTurnDone?: (done: Record<string, unknown>) => void;
 }
 
@@ -193,7 +195,7 @@ function MiniPersonAvatar({ name, avatarUrl }: { name: string; avatarUrl?: strin
 export function ScenePlayBar({
   sessionId,
   sagaId: sagaIdProp,
-  sceneLabel,roomRounds,sceneTime,sceneHint,scenePeople,townScene,onBusyChange,onDraftChange,
+  sceneLabel,roomRounds,sceneTime,sceneHint,scopedScene,scenePeople,townScene,onBusyChange,onDraftChange,
   quickPrompts = [],
   quickPeople = [],
   talkTarget,
@@ -205,6 +207,7 @@ export function ScenePlayBar({
   target,
   defaultDraft = "",
   submittedAction,
+  onSceneCommand,
   openTheaterNonce,
   onTurnDone,
 }: ScenePlayBarProps) {
@@ -291,6 +294,7 @@ export function ScenePlayBar({
   // TownSandbox 按存档和门牌重建组件，重进时只恢复本门牌的正文。
   const firstRounds=useRef(roomRounds);
   // 自由推演中换门牌，保留刚落地的正文、选项与全屏状态。
+  const localHistory = townScene || scopedScene;
   const previousScene=useRef(sceneLabel);
   useEffect(()=>{
     if(townScene && previousScene.current!==sceneLabel)setTurns(prev=>prev.slice(-1));
@@ -298,7 +302,7 @@ export function ScenePlayBar({
   },[sceneLabel,townScene]);
   const wrote=useRef(false);
   const loadRecent = useCallback(async () => {
-    if (!currentSessionId || (townScene && !firstRounds.current?.length)) return;
+    if (!currentSessionId || (localHistory && !firstRounds.current?.length)) return;
     try {
       const r = await fetch(`/api/game/state?sessionId=${encodeURIComponent(currentSessionId)}`, { cache: "no-store" });
       if (!r.ok) return;
@@ -306,16 +310,16 @@ export function ScenePlayBar({
       const sum = (d && typeof d === "object" && d.summary && typeof d.summary === "object") ? d.summary : d;
       if (sum?.sagaId && typeof sum.sagaId === "string") setResolvedSagaId(sum.sagaId);
       const list = Array.isArray(sum?.turns) ? (sum.turns as MiniTurn[]) : [];
-      if (townScene && wrote.current) return;
-      const valid = list.filter(t=>(!townScene || firstRounds.current?.includes(t.round)) && String(t?.narrative || "").trim().length > 0);
+      if (localHistory && wrote.current) return;
+      const valid = list.filter(t=>(!localHistory || firstRounds.current?.includes(t.round)) && String(t?.narrative || "").trim().length > 0);
       setTurns(valid.slice(-10));
-      if (townScene) return; // 旧选项不跨时段、场地或回合重复结算
+      if (localHistory) return; // 旧选项不跨时段、场地或回合重复结算
       const opts = normalizeOptions(sum?.options);
       if (opts.length) setOptions(opts);
     } catch {
       /* 静默容错，不影响当前面板 */
     }
-  }, [currentSessionId,townScene]);
+  }, [currentSessionId,localHistory]);
 
   useEffect(() => {
     void loadRecent();
@@ -471,6 +475,12 @@ export function ScenePlayBar({
     const clean = rawText.trim();
     const activeId = currentSessionId || sessionId || "";
     if (!activeId || !clean || busy || diceState) return;
+    const command=selectedOption==null?onSceneCommand?.(clean,opts?.target??activeTalkName??target):undefined;
+    if(command){
+      setBusy(true);
+      try{if(await command)setDraft("")}finally{setBusy(false)}
+      return;
+    }
     if (opts?.skipRoll || selectedOption != null) {
       await dispatchAction(clean, { selectedOption, target: opts?.target, skipRoll: opts?.skipRoll });
       return;
@@ -826,7 +836,7 @@ export function ScenePlayBar({
   );
 
   const renderInputForm = (large = false) => {
-    const dynPlaceholder = activeTalkName
+    const dynPlaceholder = scopedScene && activeTalkName ? `对${activeTalkName}说……` : activeTalkName
       ? `与${activeTalkName}说话或互动（同源推演，周围人也会听见并可能介入）…`
       : placeholder;
     return (
@@ -907,7 +917,7 @@ export function ScenePlayBar({
         onScroll={e=>{const n=e.currentTarget; follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<70;}}
         tabIndex={0} aria-label="当前场景正文">
         <div className="scene-page">
-          {!turns.length && !busy && townScene ?
+          {!turns.length && !busy && localHistory ?
             <div className="scene-intro">
               <p>{sceneHint || "四下静了片刻。"}</p>
               {scenePeople && <span>{scenePeople}</span>}

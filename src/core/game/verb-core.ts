@@ -551,6 +551,8 @@ export function resolveVerb(input: ResolveInput): VerbOutcome {
 
 /** 把一次结算写回渐进状态（交给调用方持久化）。 */
 export type VerbState = {
+  /** 收下和退回都使这份礼的旧请求失效。 */
+  giftRev?: number;
   stage: number;
   attempts: number;
   trust: Record<string, number>;
@@ -568,6 +570,7 @@ export function normalizeVerbState(raw: unknown): VerbState {
   }
   const attempts = Math.max(0, Math.trunc(Number(o.attempts) || 0));
   return {
+    ...(typeof o.giftRev==="number" && Number.isSafeInteger(o.giftRev) && o.giftRev>0 ? {giftRev:o.giftRev} : {}),
     stage: clampStage(Number(o.stage) || stageFromAttempts(attempts)),
     attempts,
     trust,

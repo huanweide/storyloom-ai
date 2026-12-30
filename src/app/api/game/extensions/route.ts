@@ -34,6 +34,7 @@ async function loadSession(sessionId: string) {
 
 function publicExtensions(ext:ReturnType<typeof parseExtensions>){
   const view={...ext};
+  delete view.fieldStories;
   delete view.tidings;
   delete view.caravan;
   // 货架、订单和收据另走到店核验，通用存档接口不带内部账册。

@@ -11,7 +11,7 @@
   --eq-gold: #9a7438;
   --eq-ink: #251b12;
   --eq-sub: #6c5945;
-  --eq-muted: #93826d;
+  --eq-muted: #75634f;
 
   /* 凹嵌器物匣 */
   --eq-well-bg: linear-gradient(160deg, #efe4ce 0%, #e6d7bb 100%);
@@ -93,7 +93,7 @@
   --eq-gold: #f0cf8f;
   --eq-ink: #fff2d8;
   --eq-sub: rgba(235, 198, 128, 0.8);
-  --eq-muted: rgba(226, 206, 170, 0.48);
+  --eq-muted: #c6b797;
 
   --eq-well-bg: linear-gradient(160deg, rgba(11, 18, 20, 0.92), rgba(20, 31, 33, 0.92));
   --eq-well-filled: linear-gradient(160deg, rgba(34, 49, 51, 0.95), rgba(19, 29, 31, 0.95));
@@ -156,7 +156,7 @@
 }
 
 .title {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.24em;
   color: var(--eq-accent);
@@ -165,8 +165,8 @@
 
 .count {
   font-family: var(--zm-mono, ui-monospace, monospace);
-  font-size: 11px;
-  color: var(--eq-muted);
+  font-size: 13px;
+  color: var(--eq-sub);
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
 }
@@ -178,12 +178,55 @@
   gap: 12px;
 }
 
-@media (min-width: 640px) {
-  .root:not([data-compact="true"]) .stage {
-    grid-template-columns: minmax(170px, 1fr) minmax(196px, 1.15fr) minmax(170px, 1fr);
-    gap: 14px;
-    align-items: stretch;
+/* 角色卡左侧还有人物栏，按装备面板的实宽安排九格。 */
+.root[data-compact="false"] {
+  container: gear / inline-size;
+  min-width: 0;
+}
+
+@container gear (min-width: 564px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr) minmax(174px, 30%) minmax(0, 1fr);
+    gap: clamp(12px, 2.5cqi, 22px);
   }
+}
+
+@container gear (width < 564px) {
+  .stage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .stage .center {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    flex-direction: row;
+    justify-content: center;
+    gap: 4cqi;
+    padding: 0;
+  }
+
+  .center .mirrorFrame { width: min(34%, 144px); }
+  .center .weaponDock { width: min(62%, 260px); }
+  .wing .slot { padding: 7px; gap: 7px; }
+  .wing .well { flex-basis: 34px; width: 34px; height: 34px; }
+  .wing .metaTop { flex-wrap: wrap; }
+  .wing .subLine { flex-wrap: wrap; }
+}
+
+@container gear (width < 340px) {
+  .wing .slot { padding: 6px; gap: 5px; }
+  .wing .well { flex-basis: 28px; width: 28px; height: 28px; }
+  .wing .slotIcon { width: 19px; height: 19px; }
+  .center .weaponSlot .well { width: 32px; height: 32px; }
+  .center .weaponSlot { padding-inline: 3px; }
+  .center .weaponPair { gap: 5px; }
+}
+
+@container gear (width < 254px) {
+  .stage { grid-template-columns: minmax(0, 1fr); }
+  .stage .center { flex-direction: column; }
+  .center .weaponDock { width: 100%; }
 }
 
 .wing {
@@ -197,7 +240,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.2em;
   color: var(--eq-sub);
@@ -220,12 +263,33 @@
 }
 
 .wingListRight {
-  gap: 12px;
+  gap: 10px;
 }
 
-.wingListRight .slot {
-  padding-block: 10px;
+.wingList .slot {
+  flex: 1 0 auto;
+  min-height: 58px;
 }
+
+.wingList .slotEmpty .meta {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.stage .slotEmpty .slotLabel {
+  font-size: 14px;
+  color: var(--eq-sub);
+}
+
+.stage .slotFilled .itemName {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.stage .stateTag { font-size: 11px; }
+.stage .subLine { font-size: 11px; line-height: 1.4; }
 
 /* ── 中庭：圆镜立绘/剪影 + 底部双兵刃 ── */
 .center {
@@ -235,14 +299,14 @@
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
-  padding: 4px 2px 0;
+  padding: 0;
 }
 
 .mirrorFrame {
   position: relative;
   width: 100%;
-  max-width: 210px;
-  aspect-ratio: 4 / 4.35;
+  max-width: 168px;
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
   background: var(--eq-mirror-glow);
@@ -260,13 +324,13 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 1px dashed var(--eq-border-inner);
+  border: 1px solid var(--eq-border-inner);
   pointer-events: none;
 }
 
 .mirrorWell {
   position: relative;
-  width: calc(100% - 26px);
+  width: calc(100% - 18px);
   aspect-ratio: 1 / 1;
   border-radius: 50%;
   overflow: hidden;
@@ -314,9 +378,9 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.24em;
+  letter-spacing: 0.2em;
   color: var(--eq-sub);
 }
 
@@ -416,7 +480,7 @@
 }
 
 .slotEmpty .slotIcon {
-  opacity: 0.42;
+  opacity: 0.85;
 }
 
 .slot:hover .slotIcon {
@@ -477,8 +541,8 @@
 }
 
 .slotLabel {
-  font-size: 10px;
-  letter-spacing: 0.1em;
+  font-size: 12px;
+  letter-spacing: 0.08em;
   color: var(--eq-muted);
   line-height: 1.1;
   flex-shrink: 0;
@@ -508,10 +572,9 @@
 }
 
 .emptyText {
-  font-size: 11.5px;
-  letter-spacing: 0.18em;
+  font-size: 12px;
+  letter-spacing: 0.08em;
   color: var(--eq-muted);
-  opacity: 0.65;
   line-height: 1.25;
 }
 
@@ -540,8 +603,8 @@
 
 .weaponSlot .well {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
 }
 
 .weaponSlot .meta {
@@ -552,6 +615,8 @@
 .weaponSlot .metaTop {
   justify-content: center;
 }
+
+.weaponSlot .subLine { flex-wrap: wrap; justify-content: center; }
 
 .weaponSlot .itemName {
   max-width: 100%;

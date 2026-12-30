@@ -11,14 +11,14 @@
 import { useMemo, useState } from "react";
 import type { BattleRecord } from "@/core/game/battle-types";
 import {
-  BATTLE_EXPOSURE_LABEL, BATTLE_VENUE_LABEL, battleSummaryLine, countBattles, filterBattles, inferBattleVenue,
+  BATTLE_EXPOSURE_LABEL, battleVenueLabel, battleSummaryLine, countBattles, filterBattles, inferBattleVenue,
 } from "@/core/game/battle-ledger";
 
 type VenueFilter = "all" | "street" | "spar" | "arena" | "dungeon";
 
 const FILTERS: { id: VenueFilter; label: string }[] = [
   { id: "all", label: "全部" },
-  { id: "street", label: "街头" },
+  { id: "street", label: "街头与山门" },
   { id: "spar", label: "切磋" },
   { id: "arena", label: "擂台" },
   { id: "dungeon", label: "暗牢调教" },
@@ -136,7 +136,7 @@ export function BattleBook({
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
                   <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 6, border: `1px solid ${VENUE_TONE[v]}`, color: VENUE_TONE[v], flexShrink: 0 }}>
-                    {BATTLE_VENUE_LABEL[v]}
+                    {battleVenueLabel(b)}
                   </span>
                   <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.title}</span>
                   <span style={{ marginLeft: "auto", flexShrink: 0, fontSize: 11, color: active ? "#E4B863" : "#bfa87f" }}>

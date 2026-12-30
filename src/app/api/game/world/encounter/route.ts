@@ -15,13 +15,16 @@ import { tradeAt } from "@/core/game/caravan-trade";
 import { launchMerchants } from "@/core/game/caravan-road";
 import { advanceWorkshops } from "@/core/game/workshop-story";
 import { visitTime, visitView } from "@/core/game/town-visit";
-import { mergeIntelligenceFeed } from "@/core/game/world-intelligence";
+import { beginFieldLeg, collectFieldPlaces, returnToField, setFieldLocation } from "@/core/game/field-travel";
+import { knownDestinations } from "@/core/game/travel-knowledge";
+import { observedEvent } from "@/core/game/battle-visibility";
 import { normalizeWorldAutoState, type WorldAutoEvent } from "@/core/game/world-auto-events";
 import {
   region,
   used,
   local,
   addField,
+  installField,
   project,
   remember,
   travel,
@@ -30,6 +33,12 @@ import {
   type DistrictView,
 } from "@/core/game/field-district";
 import * as field from "@/core/game/field-story";
+import { applyEpisode, intervene, recordMentions, settleStories, syncAutoEventAtPlace, useFieldItem, waitingGround, type LifeLog } from "@/core/game/field-wait";
+import { deriveWorldTone } from "@/core/game/world-substance";
+import { lifePrompt, lifeSystem, generateEpisode, extractMotifFromPrompt, type LifeRequest } from "@/core/game/field-generation";
+import { advanceFieldStories, mention } from "@/core/game/field-stories";
+import { readNarrative, envelopeSeeds, writeEnvelope } from "@/core/game/narrative/ledger";
+import type { RelationMap } from "@/core/game/relation-ledger";
 import type { GameItem } from "@/core/game/types";
 export const runtime = "nodejs";
 const request = z
@@ -44,7 +53,7 @@ const request = z
     target: z
       .string()
       .max(171)
-      .regex(/^(?:[nr][0-2]|vfield:.+:n[0-2])$/)
+      .regex(/^(?:life:[a-f0-9-]{36}|r[0-2]|(?:vfield:.+:)?n(?:0|[1-9]\d*))$/)
       .optional(),
     text: z.string().trim().max(500).optional(),
   })
@@ -62,8 +71,8 @@ const load = (id: string) =>
       currentRound: true,
       extensions: true,
       updatedAt: true,
-      saga: { select: { id: true, updatedAt: true, playAsName: true, characterSheets: true } },
-      states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
+      saga: { select: { id: true, updatedAt: true, playAsName: true, title:true, sourceSnapshot: true, characterSheets: true, causality:true, relations:true } },
+      states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true, narrative:true } },
     },
   });
 class ForbiddenRouteError extends Error {
@@ -72,38 +81,23 @@ class ForbiddenRouteError extends Error {
 const fail = (msg: string): never => {
   throw Error(msg);
 };
-function unlockedDestinationsOf(c: field.Context): Array<{ name: string; source: string; backdrop?: string; eventId?: string }> {
-  const out: Array<{ name: string; source: string; backdrop?: string; eventId?: string }> = [];
-  const seen = new Set<string>();
-  const push = (name: string | undefined, source: string, backdrop?: string, eventId?: string) => {
-    const clean = String(name || "").trim();
-    if (!clean || seen.has(clean)) return;
-    seen.add(clean);
-    out.push({ name: clean, source, ...(backdrop ? { backdrop } : {}), ...(eventId ? { eventId } : {}) });
+function roadView(c: field.Context, book: Book) {
+  const { to, remainingLegs, interruption, waypoint } = c.ext.journey!;
+  return { scene: null, rev: book.rev, region: region(c), journey: { to, remainingLegs, interruption, waypoint } };
+}
+function canWait(c: field.Context) {
+  const battle = c.ext.battleMemory?.current;
+  return !c.ext.journey && !c.ext.brothel?.entered && (!battle || !!battle.result);
+}
+function destinations(c: field.Context) {
+  return {
+    canWait: canWait(c),
+    unlockedDestinations: [...knownDestinations(c.ext, c.me, c.snapshot).values()],
+    autoEvents: knownAutoEventsOf(c),
   };
-  for (const p of c.ext.places?.known || []) push(p, "舆图");
-  for (const intel of mergeIntelligenceFeed({
-    playerName: c.me,
-    worldIntel: c.ext.worldIntel,
-    tidings: c.ext.tidings,
-    itemRumors: c.ext.itemRumors,
-    autoEvents: normalizeWorldAutoState(c.ext.worldAutoEvents).events,
-  })) {
-    if (intel.destination) push(intel.destination, intel.circleLabel);
-  }
-  for (const ev of normalizeWorldAutoState(c.ext.worldAutoEvents).events) {
-    if (ev.knownByPlayer) push(ev.place, ev.status === "aftermath" ? "余波" : "秘境", ev.backdrop, ev.id);
-  }
-  return out;
 }
 function knownAutoEventsOf(c: field.Context): WorldAutoEvent[] {
-  return normalizeWorldAutoState(c.ext.worldAutoEvents).events.filter((ev) => ev.knownByPlayer);
-}
-function isDestinationUnlocked(text: string, c: field.Context): boolean {
-  const want = text.trim();
-  if (!want) return false;
-  const list = unlockedDestinationsOf(c);
-  return list.some((d) => want === d.name || want.includes(d.name) || d.name.includes(want));
+  return normalizeWorldAutoState(c.ext.worldAutoEvents).events.filter((ev) => ev.knownByPlayer).map(observedEvent);
 }
 async function apply(body: Input, signal: AbortSignal) {
   const row = await load(body.sessionId);
@@ -113,12 +107,18 @@ async function apply(body: Input, signal: AbortSignal) {
     op = body.op;
   const c: field.Context = {
     me: saga.playAsName || "主角",
+    snapshot: saga.sourceSnapshot,
     round: row.currentRound,
     ext: parseExtensions(structuredClone(row.extensions)),
     sheets: structuredClone(saga.characterSheets || {}) as field.Context["sheets"],
     items: structuredClone(
       Array.isArray(row.states[0].items) ? row.states[0].items : [],
     ) as unknown as BagItem[],
+  };
+  const life: LifeLog = {
+    ledger: readNarrative(saga.causality),
+    relations: structuredClone(saga.relations || {}) as unknown as RelationMap,
+    prose: [],
   };
   const area = region(c);
   const exists = await prisma.$queryRaw<
@@ -129,6 +129,8 @@ async function apply(body: Input, signal: AbortSignal) {
     : [];
   const b: Book = saved ? JSON.parse(saved.content) : { rev: 0, areas: [] };
   ensureLives(b, c);
+  const beforePlaces = JSON.stringify(c.ext.places);
+  collectFieldPlaces(b, c);
   let a = local(b, c);
   const counter = body.counter;
   if (counter && op !== "read" && op !== "say") return fail("铺中只能交谈。");
@@ -144,10 +146,67 @@ async function apply(body: Input, signal: AbortSignal) {
       return fail("人已不在铺中。");
   }
   if (op !== "read" && (body.region !== area || body.rev !== b.rev)) return fail("此地有了变化，请重读。");
-  const unlockedDestinations = unlockedDestinationsOf(c);
-  const autoEvents = knownAutoEventsOf(c);
-  if (!a && op === "read") return { scene: null, region: area, rev: b.rev, unlockedDestinations, autoEvents };
-  if ((!a && op !== "create") || (a && op === "create")) return fail("此地有了变化，请重读。");
+  if (c.ext.battleMemory?.current && !c.ext.battleMemory.current.result && !counter) {
+    if (op !== "read") return fail("尚在交锋中。");
+    return {scene:a?project(b,c):null,region:area,rev:b.rev,...destinations(c)};
+  }
+  if (c.ext.journey && !counter && op === "read") return roadView(c, b);
+  if (c.ext.journey && op !== "continue") return fail("尚在途中。");
+  if (!c.ext.journey && op === "continue") return fail("行程有变，请重读。");
+  if (!a && op === "read") return { scene: null, region: area, rev: b.rev, ...destinations(c) };
+  const current = c.ext.places?.current;
+  if (a && !counter && !c.ext.journey && !c.ext.brothel?.entered && current && c.ext.places?.fieldRegions?.[current] === area) {
+    const active = a.fields[a.active];
+    if (active.w.places[Number(active.site.slice(1))]?.name !== current) {
+      if (op !== "read") return fail("地点已改变，请重读。");
+      returnToField(b, c, current, false);
+    }
+  }
+  const waiting = op === "wait" || op === "investigate";
+  if (waiting && !canWait(c)) {
+    return fail("此刻无法在野外停留。");
+  }
+  if (op !== "continue" && op !== "wait" && ((!a && op !== "create") || (a && op === "create"))) return fail("此地有了变化，请重读。");
+  const beforeLife = JSON.stringify(c.ext.fieldStories);
+  if (a && !counter && c.ext.fieldStories) settleStories(c,a.fields[a.active],life);
+  if (!counter && current) syncAutoEventAtPlace(c, current, life);
+  const talking = op === "say" && body.target?.startsWith("life:");
+  if (waiting || talking) {
+    if (!canWait(c)) return fail("请先结束当前行动。");
+    const old = a?.fields[a.active];
+    if (old && !/^p[012]$/.test(old.site)) return fail("不在野外。");
+    const place = old?.w.places[Number(old.site.slice(1))].name || current || area;
+    const target = talking ? project(b,c)?.actorList.find(person=>person.key===body.target && person.actorId===body.actorId) : undefined;
+    if (talking && (!target || !body.text)) return fail("本人已经离开。");
+    const clue = op === "investigate" && project(b,c)?.followUp;
+    if (op === "investigate" && !clue) return fail("此处没有待查线索。");
+    Object.assign(c.ext,visitTime(c.ext,op === "wait" ? 3 : 1));
+    advanceFieldStories(c);
+    const request:LifeRequest={place,region:area,operation:op,chapter:row.sagaChapter?.index||1,action:op==="wait"?"等待":clue||"交谈",
+      legacyClue:!!old && "waiting" in old,
+      target:target?.name,text:talking?body.text:undefined,scene:old};
+    const toneInfo=deriveWorldTone({
+      title:saga.title,
+      sourceSnapshot:saga.sourceSnapshot,
+      worldCards:life.ledger.worldCards,
+      factions:(c.ext.orders||[]).map(o=>o.name),
+    });
+    const prompt=lifePrompt(c,request,{title:saga.title,sourceSnapshot:saga.sourceSnapshot,
+      ledger:life.ledger,recent:row.states[0].narrative||""});
+    signal.throwIfAborted();
+    const episode=await generateEpisode(prompt,c.me,async input=>{
+      signal.throwIfAborted();
+      return completeText(lifeSystem,input,{json:true,maxTokens:3600});
+    },toneInfo);
+    signal.throwIfAborted();
+    if(!a) a=installField(b,c,waitingGround(place,area,episode.ground));
+    if(!c.ext.places?.current) setFieldLocation(c,place);
+    const scene=a.fields[a.active];
+    if (op==="investigate") delete (scene as field.Field & {waiting?:unknown}).waiting;
+    if (talking && body.text) scene.log.push({site:scene.site,line:body.text,who:c.me,to:target!.name});
+    settleStories(c,scene,life);
+    applyEpisode(c,scene,request,episode,life,new Set(used(b)),extractMotifFromPrompt(prompt));
+  }
   const write = async (prompt: string, maxTokens: number) => {
     signal.throwIfAborted();
     const raw = await completeText(
@@ -164,23 +223,27 @@ async function apply(body: Input, signal: AbortSignal) {
         field.catchUp(s, c, other !== a || i !== a.active || !!counter);
     advanceLives(b, c);
     remember(a);
-    if (!counter && op !== "read") field.witness(a.fields[a.active], c);
+    if (!counter && op !== "read" && op !== "continue") field.witness(a.fields[a.active], c);
   }
   let spoken: string | undefined;
-  if (op === "create" || op === "add") {
-    if (!body.text) throw new ForbiddenRouteError("无此去路，须先打听");
-    // 活世界第一铁律：禁绝无依据许愿造景，只能前往已解锁/打听到的真实地点
-    if (!isDestinationUnlocked(body.text, c)) {
-      throw new ForbiddenRouteError("无此去路，须先打听");
+  if (op === "create" || op === "add" || op === "continue") {
+    const name = op === "continue" ? c.ext.journey!.to : body.text ?? "";
+    const destination = knownDestinations(c.ext, c.me, c.snapshot).get(name);
+    if (!destination) throw new ForbiddenRouteError("无此去路，须先打听");
+    if (op !== "continue" && a?.fields.some(f => f.w.places.some(p => p.name === name))) {
+      return fail("此地已有去路。");
     }
-    const prompt =
-      field.draft(body.text) +
-      "\n所在地区：" +
-      JSON.stringify(area) +
-      "。避免重名：" +
-      JSON.stringify([c.me, ...used(b).slice(-48)]);
-    a = addField(b, c, await write(prompt, 3400), crypto.randomUUID());
-  } else if (a) {
+    const arrived = beginFieldLeg(c, row.id, name, op === "continue" ? body.text || "" : "前往" + name);
+    a = undefined;
+    if (arrived) {
+      a = returnToField(b, c, name);
+      if (!a) {
+        const prompt = field.draft(name) + "\n所在地区：" + JSON.stringify(region(c)) +
+          "。避免重名：" + JSON.stringify([c.me, ...used(b).slice(-48)]);
+        a = addField(b, c, await write(prompt, 3400), crypto.randomUUID(), name);
+      }
+    }
+  } else if (a && !waiting && !talking) {
     const s = a.fields[a.active];
     const visitor = !!body.target?.startsWith("v");
     if (op === "say" || op === "hear" || op === "distract" || /^(?:ask|buy|give)[01]$/.test(op)) {
@@ -208,10 +271,15 @@ async function apply(body: Input, signal: AbortSignal) {
           return fail("花阁里无人应声。");
         if (s.site !== "loft") field.arrive(s, c, "loft", false);
       }
-      if (saved?.content === JSON.stringify(b))
+      if (saved?.content === JSON.stringify(b) && beforeLife === JSON.stringify(c.ext.fieldStories) && beforePlaces === JSON.stringify(c.ext.places))
         return counter
           ? { visitors: visitActors(b, c, { city: area, shop: counter }), region: area, rev: b.rev }
-          : { scene: project(b, c), unlockedDestinations, autoEvents };
+          : { scene: project(b, c), ...destinations(c) };
+    } else if (op==="tend" || op==="recover") {
+      intervene(c,s,life,op);
+    } else if (op==="use_item") {
+      if (!body.text) return fail("未选定物品。");
+      useFieldItem(c,s,life,body.text);
     } else if (op === "say") {
       if (!body.target || !body.text) return fail("没有说话对象。");
       const receipt=tradeAt(b,c,counter?"town":"field",body.actorId!,body.text);
@@ -225,17 +293,28 @@ async function apply(body: Input, signal: AbortSignal) {
         field.tickAway(s, c);
       } else {
         const prompt = field.conversation(s, c, body.target, body.text);
-        field.reply(s, c, body.target, body.text, await write(prompt, 600));
+        const raw=await write(prompt+"\n若口述另一位旧人，可附mentions数组，每项{name,from,quote,relation,skill?,item?}。from是你的姓名。quote逐字摘自reply，须含姓名和提及的本领与物件。",850);
+        const reply=JSON.parse(raw.slice(raw.indexOf("{"),raw.lastIndexOf("}")+1));
+        const speaker=project(b,c)?.actorList.find(a=>a.actorId===body.actorId)?.name;
+        field.reply(s,c,body.target,body.text,raw);
+        const mentions=z.array(mention).max(6).safeParse(reply.mentions);
+        if (speaker && mentions.success) recordMentions(c,"field:"+s.id,String(reply.reply),[speaker],mentions.data);
       }
-    } else travel(a, c, op, body.target);
+    } else {
+      travel(a, c, op, body.target);
+      if (/^s\d+p[012]$/.test(op)) {
+        const active = a.fields[a.active];
+        setFieldLocation(c, active.w.places[Number(active.site.slice(1))].name);
+      }
+    }
   }
-  if (!a) return fail("此地有了变化，请重读。");
+  if (!a && !c.ext.journey) return fail("此地有了变化，请重读。");
   ensureLives(b, c);
   if (op !== "read") {
     // 和街巷共用三小步一时段。读场、校验失败和未成功落档的回合都不走时。
-    Object.assign(c.ext, visitTime(c.ext, 1));
+    if (!waiting && !talking) Object.assign(c.ext, visitTime(c.ext, c.ext.journey || op === "continue" ? 3 : 1));
     advanceWorkshops(c, false);
-    advanceOthers(a, c);
+    if (a) advanceOthers(a, c);
     for (const other of b.areas)
       if (other !== a)
         for (const f of other.fields) {
@@ -243,25 +322,36 @@ async function apply(body: Input, signal: AbortSignal) {
           field.tickAway(f, c);
         }
   }
+  if (a && c.ext.fieldStories && !counter) settleStories(c,a.fields[a.active],life);
   advanceLives(b, c);
   if (op !== "read") launchMerchants(b,c);
-  if (!counter) field.witness(a.fields[a.active], c);
-  remember(a);
+  if (a) {
+    if (!counter) field.witness(a.fields[a.active], c);
+    remember(a);
+    collectFieldPlaces(b, c);
+  }
   b.rev++;
-  const { brothel, worldIntel, itemRumors, economy, workshops, tidings, clock, townVisit, caravan, npcEvents } = c.ext;
+  const { brothel, worldIntel, worldEvents, worldAutoEvents, itemRumors, economy, workshops, tidings, clock, townVisit, caravan, npcEvents } = c.ext;
+  const extensions = mergeExtensions(row.extensions, {
+    brothel, worldIntel, worldEvents, worldAutoEvents, itemRumors, economy, workshops, tidings, clock, townVisit, caravan, npcEvents,
+    places: c.ext.places, journey: c.ext.journey, fieldStories:c.ext.fieldStories, heard:c.ext.heard,
+    acquaintances:c.ext.acquaintances, partyMembers:c.ext.partyMembers,
+  });
+  if (!c.ext.journey) delete extensions.journey;
   const result = await save(
     row,
     saga,
-    mergeExtensions(row.extensions, { brothel, worldIntel, itemRumors, economy, workshops, tidings, clock, townVisit, caravan, npcEvents }),
+    extensions,
     c.items,
     signal,
-    project(b, c)!,
-    { before: saved?.content, value: b },
+    a ? project(b, c) : null,
+    { before: saved?.content, value: b }, life,
     JSON.stringify(c.sheets) !== JSON.stringify(saga.characterSheets || {}) ? c.sheets : undefined,
   );
+  if (c.ext.journey) return roadView(c, b);
   return counter
     ? { visitors: visitActors(b, c, { city: area, shop: counter }), region: area, rev: b.rev, spoken }
-    : { scene: result, unlockedDestinations, autoEvents };
+    : { scene: result, ...destinations(c) };
 }
 async function save(
   row: Row,
@@ -269,8 +359,9 @@ async function save(
   extensions: unknown,
   bag: BagItem[],
   signal: AbortSignal,
-  result: DistrictView,
+  result: DistrictView | null,
   secret: { before?: string; value: Book },
+  life:LifeLog,
   paidSheets?: field.Context["sheets"],
 ) {
   signal.throwIfAborted();
@@ -284,8 +375,8 @@ async function save(
             status: true,
             updatedAt: true,
             extensions: true,
-            saga: { select: { id: true, updatedAt: true, characterSheets: true } },
-            states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
+            saga: { select: { id: true, updatedAt: true, characterSheets: true, causality:true, relations:true } },
+            states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true, narrative:true } },
           },
         });
         if (
@@ -296,6 +387,8 @@ async function save(
           live.saga.updatedAt.getTime() !== saga.updatedAt.getTime() ||
           JSON.stringify(live.extensions) !== JSON.stringify(row.extensions) ||
           JSON.stringify(live.saga.characterSheets) !== JSON.stringify(saga.characterSheets) ||
+          JSON.stringify(live.saga.causality) !== JSON.stringify(saga.causality) ||
+          JSON.stringify(live.saga.relations) !== JSON.stringify(saga.relations) ||
           JSON.stringify(live.states) !== JSON.stringify(row.states)
         )
           throw Error("存档刚刚变化，请重新进入");
@@ -309,10 +402,13 @@ async function save(
               : await tx.$executeRaw`UPDATE FieldStory SET content=${content} WHERE sessionId=${row.id} AND content=${secret.before}`;
           if (count !== 1) throw Error("此地有了变化，请重读。");
         }
-        if (paidSheets)
+        if (paidSheets || life.prose.length)
           await tx.gameSaga.update({
             where: { id: saga.id },
-            data: { characterSheets: paidSheets as never },
+            data: {
+              ...(paidSheets ? {characterSheets:paidSheets as never} : {}),
+              ...(life.prose.length ? {causality:writeEnvelope(saga.causality,envelopeSeeds(saga.causality),life.ledger) as never,relations:life.relations as never} : {}),
+            },
           });
         const check = await tx.gameSession.updateMany({
           where: { id: row.id, currentRound: row.currentRound },
@@ -320,7 +416,9 @@ async function save(
         });
         const state = await tx.gameState.updateMany({
           where: { id: row.states[0].id, sessionId: row.id },
-          data: { items: bag as never },
+          data: { items: bag as never, ...(life.prose.length ? {
+            narrative:[row.states[0].narrative,...life.prose].filter(Boolean).join("\n\n"),
+          } : {}) },
         });
         if (check.count !== 1 || state.count !== 1) throw Error("存档刚刚变化，本次未扣料，请重新进入");
         return result;

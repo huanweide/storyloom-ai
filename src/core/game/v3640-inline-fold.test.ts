@@ -12,7 +12,8 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     expect(s).toContain('className="mv-panel mv-inline mvi"');
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("<MarketVerbPanel");
-    expect(hub.indexOf("<MarketVerbPanel")).toBeLessThan(hub.indexOf("onIntent={(text) => onAct(text)}"));
+    const relay=hub.search(/onIntent=\{\(text\)\s*=>\s*onAct\(text,\s*\{\s*target:\s*activeName\s*\}\)\}/);
+    expect(hub.indexOf("<MarketVerbPanel")).toBeLessThan(relay);
   });
 
   it("顶层分类只有交流 / 来往（行动）/ 恶意（极端）；赠送只在来往中出现", () => {

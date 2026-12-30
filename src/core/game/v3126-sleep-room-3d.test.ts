@@ -52,13 +52,15 @@ describe("3D 睡眠模型即插即用注册表", () => {
 });
 
 describe("全房间夜间睡觉、随机角色卡民居与外门守卫椅子打盹", () => {
-  it("覆盖客房、民居、宅邸、庭院、听雨楼厢房与打烊店铺房间", () => {
+  it("客房、民居、宅院与听雨楼寝房有卧榻，正厅、琴席与铺面保持原场景", () => {
     expect(hasSleepingRoom("inn", "plum")).toBe(true);
     expect(hasSleepingRoom("homes", "mill")).toBe(true);
-    expect(hasSleepingRoom("manor", "hall")).toBe(true);
+    expect(hasSleepingRoom("manor", "hall")).toBe(false);
+    expect(hasSleepingRoom("manor", "wing")).toBe(true);
     expect(hasSleepingRoom("courtyard", "east")).toBe(true);
-    expect(hasSleepingRoom("brothel", "chamber")).toBe(true);
-    expect(hasSleepingRoom("merchant-street", "shop")).toBe(true);
+    expect(hasSleepingRoom("brothel", "chamber")).toBe(false);
+    expect(hasSleepingRoom("brothel", "room")).toBe(true);
+    expect(hasSleepingRoom("merchant-street", "shop")).toBe(false);
     expect(hasSleepingRoom("market", "")).toBe(false);
   });
 
@@ -88,6 +90,7 @@ describe("全房间夜间睡觉、随机角色卡民居与外门守卫椅子打�
     });
     expect(fallback.fromRandomCard).toBe(false);
     expect(fallback.primary.name).toBe("魏婶");
+    expect(fallback.names).toEqual([]);
   });
 
   it("解除池鹭/闻澜不睡觉限制，客房男女全员入睡；外门严禁泄露屋内住户", () => {

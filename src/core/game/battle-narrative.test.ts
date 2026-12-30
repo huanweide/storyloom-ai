@@ -25,3 +25,11 @@ describe("战录写回正文", () => {
     expect(b.narrative).toContain("【战录·b2】");
   });
 });
+
+it("直接开战首句喊话或收势写回，原正文开场只写一次",async()=>{
+ const {battleTranscript}=await import("./battle-narrative");
+ const row={index:1,narration:"且慢！",moves:[]};
+ expect(battleTranscript([row])).toBe("且慢！");
+ expect(battleTranscript([{...row,narration:"两人收势。"}])).toBe("两人收势。");
+ expect(battleTranscript([{...row,opening:true},{...row,index:2,narration:"接招。"}])).toBe("接招。");
+});

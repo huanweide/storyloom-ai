@@ -21,6 +21,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { DetailedInteraction } from "./DetailedInteraction";
 import { AttirePanel } from "./AttirePanel";
 import { AttireStatusBar } from "./AttireStatusBar";
+import { ShadowActions } from "./ShadowActions";
 import { MarketVerbPanel } from "./MarketVerbPanel";
 import { ScenePlayBar } from "./ScenePlayBar";
 import { onLedgerChanged, notifyLedgerChanged } from "@/core/game/ledger-bus";
@@ -92,7 +93,7 @@ interface Props {
   /** 此刻时间（可选） */
   timeLabel?: string;
   disabled?: boolean;
-  onAct: (text: string, opts?: { commitOutfit?: boolean }) => void | boolean | Promise<boolean>;
+  onAct: (text: string, opts?: { commitOutfit?: boolean; target?:string }) => void | boolean | Promise<boolean>;
   onOpenChat?: (name: string) => void;
   /** 旧的「递帖 · 切磋」社交互动面板入口（保留） */
   onOpenLegacy?: () => void;
@@ -696,6 +697,12 @@ export function InteractionHub({
             {/* 三栏主互动台：交流 / 来往（交易·赠送·抚摸） / 恶意（攻击·人偶联动） */}
             {!isSelf && (
               <MarketVerbPanel
+                key={JSON.stringify([sessionId,activeName,extraPresent.includes(activeName)])}
+                townPeer={extraPresent.includes(activeName)}
+                shadowSlot={!disabled && sessionId ? mode => <ShadowActions mode={mode}
+                  sessionId={sessionId} targetName={activeName} onIntent={text=>onAct(text,{target:activeName})}
+                  onChanged={()=>{notifyLedgerChanged("interact",activeName);setStatusRev(v=>v+1);}}
+                /> : undefined}
                 sessionId={sessionId}
                 targetName={activeName}
                 sagaId={sagaId}
@@ -711,7 +718,7 @@ export function InteractionHub({
                 sheet={sheets[activeName] || null}
                 forceCat={attackOpen ? "极端" : undefined}
                 forceCatNonce={attackForceNonce}
-                onIntent={(text) => onAct(text)}
+                onIntent={(text) => onAct(text,{target:activeName})}
                 onOpenRemote={onOpenChat ? () => onOpenChat(activeName) : undefined}
                 onChanged={() => { notifyLedgerChanged("interact", activeName); setStatusRev((v) => v + 1); }}
                 attackSlot={

@@ -19,6 +19,10 @@ export interface PlaceState {
   current: string;
   /** 已知可去的地方（按首次听到排序，地图据此长格子） */
   known: string[];
+  /** 旧版预填的世界地名链已从个人听闻中剥离。 */
+  personalKnown?: boolean;
+  /** 野外亲历或实际发现的地点及其地区，独立于最近听闻的容量。 */
+  fieldRegions?: Record<string, string>;
   /** 已经获知的任务落点，独立于最近 24 处听闻。任务结束只撤标，保留地名。 */
   landmarks?: string[];
   /** 每处去过几次（按地名） */
@@ -121,6 +125,14 @@ export function normalizePlaces(raw: unknown): PlaceState {
   const o = raw as Record<string, unknown>;
   const known = Array.from(new Set(asStringArray(o.known))).slice(0, MAX_KNOWN_PLACES);
   const landmarks = Array.from(new Set(asStringArray(o.landmarks))).filter(n => !(n in Object.prototype)).slice(-240);
+  const fieldRegions: Record<string, string> = {};
+  if (o.fieldRegions && typeof o.fieldRegions === "object" && !Array.isArray(o.fieldRegions)) {
+    for (const [key, value] of Object.entries(o.fieldRegions)) {
+      const site = cleanPlaceName(key);
+      const region = typeof value === "string" ? cleanPlaceName(value) : "";
+      if (site && region && !(site in Object.prototype) && !(region in Object.prototype)) fieldRegions[site] = region;
+    }
+  }
   const visits: Record<string, number> = {};
   if (o.visits && typeof o.visits === "object" && !Array.isArray(o.visits)) {
     for (const [k, v] of Object.entries(o.visits as Record<string, unknown>)) {
@@ -180,6 +192,8 @@ export function normalizePlaces(raw: unknown): PlaceState {
   return {
     current,
     // 当前所在地必须在「可去」清单里，否则地图会把玩家画到格子里却不给格子
+    ...(o.personalKnown === true ? { personalKnown: true } : {}),
+    ...(Object.keys(fieldRegions).length ? { fieldRegions } : {}),
     known: current && !known.includes(current) ? [current, ...known].slice(0, MAX_KNOWN_PLACES) : known,
     ...(landmarks.length ? { landmarks } : {}),
     visits,

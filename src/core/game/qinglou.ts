@@ -166,7 +166,7 @@ export function qinglouTogether(s: RainState, target: string, key: string): stri
   if (settled(s, idem)) throw Error("这次同行已结算，请勿重复");
   const card = s.sheets[target];
   if (!card) throw Error("此人不在此处");
-  card.status = { ...(card.status || {}), location: "听雨楼·后门暗巷" };
+  card.status = { ...(card.status || {}), location: "青楼·后门暗巷" };
   mark(s, idem);
   const note = `带${target}一起去后门暗巷，对方位置与知情范围随之改变，同行所见入账`;
   remember(s, target, note);

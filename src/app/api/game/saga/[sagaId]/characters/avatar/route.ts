@@ -41,6 +41,8 @@ function avatarsDir(sagaId: string): string {
 
 // ─── GET：读图 ────────────────────────────────────────────────
 
+import {hiddenNames} from "@/core/game/battle-exchange";
+import {parseExtensions} from "@/core/game/session-extensions";
 export async function GET(req: Request, { params }: Params) {
   const { sagaId } = await params;
   const url = new URL(req.url);
@@ -53,7 +55,9 @@ export async function GET(req: Request, { params }: Params) {
   let storageName = name;
   let sheet: any = null;
   try {
-    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } });
+    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true,playAsName:true,sessions:{orderBy:{updatedAt:"desc"},take:1,select:{extensions:true}} } });
+    if(saga&&hiddenNames(sagaId,saga.playAsName||"主角",(saga.characterSheets||{}) as Record<string,any>,parseExtensions(saga.sessions?.[0]?.extensions)).has(name))
+      return NextResponse.json({error:"未见此人"},{status:404});
     sheet = saga?.characterSheets && typeof saga.characterSheets === "object" && Object.hasOwn(saga.characterSheets, name)
       ? (saga.characterSheets as Record<string, any>)[name]
       : null;

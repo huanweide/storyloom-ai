@@ -77,7 +77,7 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     // 对话、交易和赠送共用内嵌面板，回到正文走同一入口。
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("<MarketVerbPanel");
-    expect(hub).toContain("onIntent={(text) => onAct(text)}");
+    expect(hub).toMatch(/onIntent=\{\(text\)\s*=>\s*onAct\(text,\s*\{\s*target:\s*activeName\s*\}\)\}/);
     expect(hub).not.toContain("<InteractionTalk");
     expect(hub).toContain('aria-label="输入提示词"');
     expect(hub).not.toContain("mv-open-btn");

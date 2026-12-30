@@ -16,6 +16,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
+import {observedJson} from "@/core/game/battle-observer";
 import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
@@ -47,6 +48,7 @@ import {
   type ArenaSide,
 } from "@/core/game/arena";
 
+import {begin,resolveExchange,view,ledger,hiddenNames,type Context} from "@/core/game/battle-exchange";
 export const dynamic = "force-dynamic";
 
 type Rec = Record<string, any>;
@@ -61,6 +63,17 @@ function avatarUrlOf(sagaId: string, name: string): string {
     fixedPortraitOf(name) ||
     `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}`
   );
+}
+
+function includeBattleArmor(sheets:Record<string,Rec>, items:Rec[], me:string) {
+  for (const item of items) {
+    if (!item?.equipped || item.craft || item.damaged || item.residentId || item.hidden || !item.quantity) continue;
+    const owner=!item.owner || ["主角","你","玩家","player"].includes(item.owner) ? me : item.owner;
+    const card=Object.hasOwn(sheets,owner) && sheets[owner];
+    if (!card) continue;
+    const gear=Array.isArray(card.gear)?card.gear:card.gear?[card.gear]:[];
+    sheets[owner]={...card,gear:[...gear,item]};
+  }
 }
 
 function profileOf(
@@ -107,6 +120,7 @@ function currentArena(
   const profiles = allProfiles(sagaId, sheets, me, teamTags);
   const byName = new Map(profiles.map((p) => [p.name, p]));
   const stored = ext.arena as ArenaState | undefined;
+  if(stored?.status==="finished"&&sheets[stored.leftName]&&sheets[stored.rightName])return stored;
   if (stored && stored.leftName && stored.rightName && byName.has(stored.leftName) && byName.has(stored.rightName)) {
     // 名单没变时，按最新角色卡重算赔率上限（只在 ready 阶段刷新赔率，避免打一半改盘）
     if (stored.status === "ready") {
@@ -150,6 +164,9 @@ export async function GET(req: Request) {
     const me = String(session.saga.playAsName || "主角").trim();
     const sheets = projectWorkshopGear((session.saga.characterSheets || {}) as Record<string, Rec>,Array.isArray(session.states?.[0]?.items)?session.states[0].items as any:[]);
     const ext = parseExtensions(session.extensions) as Rec;
+    includeBattleArmor(sheets,Array.isArray(session.states?.[0]?.items)?session.states[0].items as Rec[]:[],me);
+    const locked=hiddenNames(sagaId,me,sheets,ext);
+    for(const n of locked)delete sheets[n];
     const econ = normalizeEconomy(ext.economy, "");
     const partyMembers = normalizePartyMembers(ext.partyMembers);
     const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
@@ -161,17 +178,20 @@ export async function GET(req: Request) {
     const byName = new Map(profiles.map((p) => [p.name, p]));
     const leftProfile = byName.get(arena.leftName) || profileOf(sagaId, arena.leftName, sheets, me, teamTags);
     const rightProfile = byName.get(arena.rightName) || profileOf(sagaId, arena.rightName, sheets, me, teamTags);
-    const board = seedLeaderboard(arena.leaderboard, profiles).map((e, i) => ({
+    const board = seedLeaderboard(arena.leaderboard, profiles).filter(e=>!locked.has(e.name)).map((e, i) => ({
       ...e,
       rank: i + 1,
       rankTitle: rankTitleOf(e.points),
       isSelf: e.name === me,
     }));
 
-    return NextResponse.json({
+    return NextResponse.json(observedJson({
       ok: true,
       sagaId,
       me,
+      ...(ext.battleMemory?.current?.venue==="arena"&&arena.status==="fighting"?{
+        field:view({sessionId,sagaId,ext,me,sheets,round:session.currentRound,items:(session.states[0]?.items as Rec[])||[]},ext.battleMemory.current)
+      }:{}),
       round: Math.max(1, Number(session.currentRound) || 1),
       wallet: econ.wallet,
       arena,
@@ -195,7 +215,7 @@ export async function GET(req: Request) {
       shopBuffs: [],
       partyBuffs,
       rulesLabel: ARENA_RULES_LABEL,
-    });
+    },locked));
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "读取竞技场失败" }, { status: 500 });
   }
@@ -212,16 +232,21 @@ export async function POST(req: Request) {
     const op = String(body.op || "").trim();
     if (!sessionId || !op) return NextResponse.json({ ok: false, error: "缺少参数" }, { status: 400 });
 
-    const meta = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { sagaId: true, currentRound: true } });
+    const meta = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { sagaId: true, currentRound: true, status:true } });
     if (!meta?.sagaId) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
+    if(meta.status!=="active")return NextResponse.json({ok:false,error:"会话已结束"},{status:403});
     const sagaId = String(meta.sagaId);
     const sessionRound = Math.max(1, Number(meta.currentRound) || 1);
 
+    let locked=new Set<string>();
     const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round, items, stateId }) => {
       const ext = rawExt as Rec;
       const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { playAsName: true, characterSheets: true } });
       const me = String(saga?.playAsName || "主角").trim();
       const sheets = projectWorkshopGear((saga?.characterSheets || {}) as Record<string, Rec>,items);
+      includeBattleArmor(sheets,items,me);
+      locked=hiddenNames(sagaId,me,sheets,ext);
+      for(const n of locked)delete sheets[n];
       const econ = normalizeEconomy(ext.economy, "");
       const partyMembers = normalizePartyMembers(ext.partyMembers);
       const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
@@ -239,6 +264,9 @@ export async function POST(req: Request) {
         wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }]).next,
       });
 
+      const previous=ext.battleMemory?.current;
+      if(previous&&!previous.result&&op!=="exchange")return {result:{ok:false,error:"交锋已起"}};
+      if((op==="setup"||op==="reset")&&ext.arena?.bet&&!ext.arena.bet.settled)return {result:{ok:false,error:"本场已落注"}};
       if (op === "setup" || op === "reset") {
         const cur = currentArena(ext, sheets, sagaId, me, teamTags);
         let l = String(body.leftName || "").trim();
@@ -247,6 +275,7 @@ export async function POST(req: Request) {
         if (!l) l = op === "setup" ? cur.leftName : defaultPair(sheets, me)[0];
         if (!r) r = op === "setup" ? cur.rightName : defaultPair(sheets, me)[1];
         if (l === r) return { result: { ok: false, error: "需两名不同选手登台" } };
+        if(op==="setup"&&body.leftName&&!ownSet.has(l))return {result:{ok:false,error:"不能代人登台"}};
         if (!byName.has(l)) return { result: { ok: false, error: "台上没有这位选手" } };
         if (!byName.has(r)) return { result: { ok: false, error: "对手不在可战名单里" } };
         const rules: ArenaRules = body.rules === "blood" ? "blood" : (body.rules === "spar" ? "spar" : (op === "setup" && !body.leftName && !body.rightName ? cur.rules : "spar"));
@@ -298,8 +327,15 @@ export async function POST(req: Request) {
         return { patch: { arena: next, economy: nextEcon }, result: { ok: true, arena: next, wallet: nextEcon.wallet } };
       }
 
-      if (op === "round" || op === "auto") {
+      if (op === "round" || op === "auto" || op==="exchange") {
         let cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        const c:Context={sessionId,sagaId,me,sheets,round,items,ext};
+        if(op!=="exchange"&&cur.status==="ready")return {result:{ok:false,error:"请先开战"}};
+        if(op==="exchange"&&body.kind==="start"&&(body.confirmed!==true||ext.arena&&body.matchId!==cur.id))
+          return {result:{ok:false,error:"场次已变"}};
+        if(op==="exchange"&&body.kind==="read"&&previous?.venue==="arena"&&previous.id===body.battleId)
+          return {result:{ok:true,field:view(c,previous),arena:cur}};
+        if(cur.status==="finished"&&op==="exchange")return {result:{ok:false,error:"此战已毕"}};
         if (cur.status === "finished") {
           return { result: { ok: true, arena: cur, wallet: econ.wallet, finished: true, leaderboard: sortLeaderboard(seedLeaderboard(cur.leaderboard, profiles)) } };
         }
@@ -328,9 +364,22 @@ export async function POST(req: Request) {
           }
         }
 
-        const maxRounds = op === "auto" ? 24 : 1;
+        const maxRounds = op==="exchange"?0:op === "auto" ? 24 : 1;
         let next = cur;
         let lastChoice = "";
+        let field;
+        if(op==="exchange"){
+          try{
+            if(body.kind==="start"?cur.status!=="ready":!previous||previous.id!=="arena_"+cur.id||previous.venue!=="arena")
+              throw Error("场次已变");
+            if(body.kind==="bag"&&!stateId)throw Error("行囊不可用");
+            const fight=body.kind==="start"?begin(c,body,cur):await resolveExchange(c,previous,body.kind==="bag"?{...body,op:body.bagOp}:body);
+            if(c.inventoryChanged&&!stateId)throw Error("行囊不可用");
+            field=view(c,fight);
+            next={...cur,battleId:fight.id,leftHp:fight.fighters[0].hp,rightHp:fight.fighters[1].hp,
+              rounds:fight.rounds,turn:fight.rounds.length,status:fight.result?"finished":"fighting",winner:fight.outcome};
+          }catch(e){return {result:{ok:false,error:e instanceof Error?e.message:"未成"}}}
+        }
         for (let i = 0; i < maxRounds; i += 1) {
           if (next.status === "finished") break;
           const choiceId = op === "round" ? String(body.choice || body.choiceId || "").trim() : undefined;
@@ -351,7 +400,17 @@ export async function POST(req: Request) {
         const deadNames: string[] = [];
 
         if (next.status === "finished") {
-          const settled = settleArenaMatch(next, leftP, rightP, { me, round: sessionRound });
+          // 多人对局保留整队战录，榜单只记仍在场的胜者。对轰反杀取实际回击者。
+          if(field&&field.fighters.length>2&&next.winner==="right"){
+            const standing=field.fighters.filter(p=>p.side==="right"&&p.hp>0&&!p.out);
+            const blow=field.rounds.at(-1)?.moves.at(-1);
+            const finisher=standing.find(p=>p.name===(blow?.side==="right"?blow.actor:blow?.target))||standing[0];
+            if(!finisher)throw Error("台上胜者已离场");
+            next={...next,rightName:finisher.name,rightHp:finisher.hp,rightMaxHp:finisher.max};
+            field.result=finisher.name+"胜出。";
+            ext.battleMemory.current.result=field.result;
+          }
+          const settled = settleArenaMatch(next, leftP, next.rightName===rightP.name?rightP:profileFor(next.rightName), { me, round: sessionRound });
           next = settled.state;
           const credits: Array<{ who: string; delta: number; reason: string }> = [];
           if (settled.payout > 0) credits.push({ who: "主角", delta: settled.payout, reason: `擂台彩头·${next.winner === "left" ? next.leftName : next.rightName}胜` });
@@ -369,34 +428,7 @@ export async function POST(req: Request) {
             leaderboardDelta: settled.leaderboardDelta,
           };
           deadNames.push(...settled.deadNames);
-          if (settled.playerDead && !deadNames.includes(me)) deadNames.push(me);
 
-          // 死讯落到角色卡（NPC 与「被杀的本人」都记）
-          if (deadNames.length) {
-            const winName = next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : "";
-            await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
-              const ls = latest as Record<string, Rec>;
-              const out: Record<string, Rec> = { ...ls };
-              for (const n of deadNames) {
-                const curSheet = out[n] || {};
-                const rs = seedRelationState({ existing: curSheet.relationState });
-                out[n] = {
-                  ...curSheet,
-                  relationState: {
-                    ...rs,
-                    dead: true,
-                    deadAt: new Date().toISOString(),
-                    history: [
-                      ...(rs.history || []),
-                      { at: new Date().toISOString(), kind: "arena_dead", text: `在地下擂台${next.rules === "blood" ? "生死斗" : "擂台"}不敌${winName || "对手"}，力竭阵亡。`, deltas: {} },
-                    ].slice(-8),
-                  },
-                  updatedAt: new Date().toISOString(),
-                };
-              }
-              return { sheets: out, result: true };
-            }).catch(() => {});
-          }
 
           // 战录落盘（含盘口/赏金/规则，供战录页回看）
           const battleId = next.battleId || `arena_${next.id}`;
@@ -420,9 +452,10 @@ export async function POST(req: Request) {
             createdAt: next.createdAt,
             updatedAt: Date.now(),
           };
+          if(field)Object.assign(rawRec,ledger(c,ext.battleMemory.current),{result:settled.summary,mode:rawRec.mode,exposure:"public",knownBy:[BATTLE_PUBLIC]});
           const repBook = normalizeReputeBook(ext.repute);
           const fames = [me, next.leftName, next.rightName].map((n) => Number(reputeOf(repBook, n).fame) || 0);
-          const witnesses = Array.from(new Set([me, next.leftName, next.rightName, "铁疤"].filter(Boolean)));
+          const witnesses = Array.from(new Set([me, ...rawRec.left, ...rawRec.right, "铁疤"].filter(Boolean)));
           const rec = stampBattleExposure(rawRec, { fames, witnesses });
           rec.stakes = {
             odds: { left: next.leftOdds, right: next.rightOdds },
@@ -488,6 +521,7 @@ export async function POST(req: Request) {
             createdAt: next.createdAt,
             updatedAt: Date.now(),
           };
+          if(field)Object.assign(rawRec,ledger(c,ext.battleMemory.current),{mode:rawRec.mode});
           try { await saveBattle(sagaId, rawRec); } catch { /* ignore */ }
         }
 
@@ -498,11 +532,29 @@ export async function POST(req: Request) {
         const board = sortLeaderboard(seedLeaderboard(next.leaderboard, profiles));
         return {
           stateWrites: stateId && next.status==="finished" && items.some(i=>i.craft && i.equipped)
-            ? [{id:stateId,items:wearAfterBout(items,sheets,[cur.leftName,cur.rightName])}]:[],
-          patch: { arena: next, economy: nextEcon, npcEvents: nextEvents },
+            ? [{id:stateId,items:wearAfterBout(items,sheets,field?.fighters.map(f=>f.name)??[cur.leftName,cur.rightName])}]:field&&c.inventoryChanged&&stateId?[{id:stateId,items}]:[],
+          // 死讯、衣装、行囊与场次一次写回，失败不能结算半场。
+          ...(c.stripped||deadNames.length?{withSheets:{sagaId,settle:(latest:Rec)=>{
+            if(c.stripped){
+              if(!latest[c.stripped])throw Error("此人已离场");
+              latest[c.stripped].attire=c.sheets[c.stripped].attire;
+            }
+            const winner=next.winner==="left"?next.leftName:next.rightName;
+            const at=new Date().toISOString();
+            for(const name of deadNames){
+              const sheet=latest[name];
+              if(!sheet)throw Error("出战者不在册");
+              const relation=seedRelationState({existing:sheet.relationState});
+              sheet.relationState={...relation,dead:true,deadAt:at,history:[...(relation.history||[]),
+                {at,kind:"arena_dead",text:"在地下擂台生死斗不敌"+winner+"，力竭阵亡。",deltas:{}}].slice(-8)};
+              sheet.updatedAt=at;
+            }
+            return {saveSheets:true};
+          }}}:{}),
+          patch: { arena: next, economy: nextEcon, npcEvents: nextEvents,...(field?{battleMemory:ext.battleMemory}:{}) },
           result: {
             ok: true,
-            arena: next,
+            arena: next,field,
             wallet: nextEcon.wallet,
             finished: next.status === "finished",
             settlement,
@@ -517,7 +569,7 @@ export async function POST(req: Request) {
     });
 
     const result = out.result || { ok: false, error: "操作未成" };
-    return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+    return NextResponse.json(observedJson(result,locked), { status: result.ok ? 200 : 400 });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "竞技场操作失败" }, { status: 500 });
   }

@@ -1,3 +1,5 @@
+import { canDisclose, matchesQuestion, sensitivity } from "./tidings-discretion";
+import { appendEvent } from "./world-memory";
 import { normalizeEconomy } from "./economy";
 import { towerView } from "./rain-tower";
 import { visitView } from "./town-visit";
@@ -38,14 +40,15 @@ export function availableSpeakers(c:NewsContext,mode:NewsMode) {
       const a=c.sheets[n];
       const role=String(a?.role||"");
       return allowed(n)&&rainPost(c,n,city)&&workshopLocal(c,{city,kind:"sword",keeper:""},n,v.clock.day)&&
-        (mode==="host"?/^(?:听雨楼[ ·]*)?楼主$/.test(role):/^(?:听雨楼[ ·]*)?(账房|掮客|掌事)$/.test(role));
+        (mode==="host"?a.origin==="rain-inner" && a.rainIdentity==="shenzhaowei" &&
+          /^(?:听雨楼[ ·]*)?楼主$/.test(role):/^(?:听雨楼[ ·]*)?(账房|掮客|掌事)$/.test(role));
     });
-    return {city,place:mode==="broker"?"听风阁":"楼主内室",names:permitted};
+    return {city,place:mode==="broker"?"情报阁":"楼主内室",names:permitted};
   }
   const place=v.v.venue==="merchant-street"&&v.v.room==="sword"?"锻造坊":
     v.v.venue==="merchant-street"&&v.v.room==="cloth"?"制衣坊":v.place||city;
   const names=(!c.ext.townVisit||tower&&tower.place!=="floor")?[]:v.people.filter(n=>(!tower||tower.roster.includes(n))&&allowed(n)&&
-    !(v.v.venue==="brothel"&&/楼主|账房/.test(c.sheets[n]?.role||"")));
+    !(v.v.venue==="brothel"&&(/楼主|账房/.test(c.sheets[n]?.role||"") || c.sheets[n]?.origin==="rain-inner")));
   return {city,place,names};
 }
 function valuable(c:NewsContext,r:Word,who:string){
@@ -71,7 +74,7 @@ function privateView(c:NewsContext,mode:NewsMode) {
     const card=c.sheets[name];
     const p=profile(c,name);
     const role=cleanWord(String(card.role||"")).slice(0,22);
-    const words=hearsay(c.ext,name).filter(r=>!heard(r,c.me)&&canRetell(r,name,instant(c))&&
+    const words=hearsay(c.ext,name).filter(r=>!heard(r,c.me)&&canDisclose(c,name,r,mode==="broker"||mode==="host"?mode:"talk")&&
       !notes.some(m=>m.event&&m.event===r.event&&m.actor===r.actor||matchWords(speech(r,name))===matchWords(speech(m,c.me,instant(c))))).slice(-8).reverse();
     const offers=words.map((r,k)=>({word:r,key:"o"+i+"-"+k,price:Math.max(2,Math.ceil(12/reach(r))+(p.trade?2:0)),
       lead:reach(r)>2?"辗转听来的一句话":r.actor===name?"亲口说的一桩见闻":"才送到的一句话"}));
@@ -117,9 +120,12 @@ function action(c:NewsContext,b:NewsAction,mode:NewsMode){
   const offer=person.offers.find(o=>o.key===(b.op==="exchange"?b.text:b.key));
   if(b.op==="ask"||b.op==="tell"){
     if(!matchWords(text)||!b.text||b.text.length>160||/wf:|field:|\|/i.test(b.text))throw Error("换句话说吧。");
-    const matching=person.offers.find(o=>o.word.target&&text.includes(o.word.target.name));
+    const matching=person.offers.find(o=>matchesQuestion(text,o.word,who,instant(c)));
     const secret=/保密|单独|别外传|私下/.test(text)||mode==="host";
-    const sent=recordWords(c,c.me,who,text,v.place,!secret);
+    // 问题可以被对方记住，但不能变成玩家自己的情报或可出售的事实。
+    const sent=b.op==="tell"?recordWords(c,c.me,who,text,v.place,!secret):
+      originate(c,{actor:c.me,voice:faceName(c,c.me),claim:text,city:v.city,place:v.place,open:false,event:"question:"+instant(c)+":"+who+":"+matchWords(text).slice(0,40)});
+    if (b.op==="ask" && sent) tell(c,sent,c.me,who,{kind:"ask",open:false,voice:faceName(c,c.me)});
     if(!sent)throw Error("这句话没说清。");
     if(b.op==="tell"){
       if(!secret){
@@ -129,7 +135,8 @@ function action(c:NewsContext,b:NewsAction,mode:NewsMode){
       }
       return label+"听完，把你最后一句又念了一遍。";
     }
-    const choice=matching??person.offers[0];
+    const choice=matching;
+    if (!choice && sensitivity(text)) return label+"搁下茶盏：“这话，可不能逢人便说。”";
     if(!choice)return label+"摇头道：“这事我说不准。”";
     if(personProfile.trade&&!personProfile.artisan&&mode!=="host")return label+"压低声音：“要听原话，咱们先谈价。”";
     const r=choice.word;
@@ -148,7 +155,7 @@ function action(c:NewsContext,b:NewsAction,mode:NewsMode){
       const worn=item.craft.durability<35;
       return label+(worn?"摸到一道裂痕：“已经吃不住力了。”":"抚过接缝：“还经得住用。谁经的手，我不敢认。”");
     }
-    const trace=hearsay(c.ext,who).find(x=>x!==r&&x.target?.id===item.craft!.id&&canRetell(x,who,instant(c)));
+    const trace=hearsay(c.ext,who).find(x=>x!==r&&x.target?.id===item.craft!.id&&canDisclose(c,who,x));
     if(trace){tell(c,trace,who,c.me,{kind:"talk",voice:label});return speech(trace,who)}
     return label+"端详了一会儿：“我看不出来。”";
   }
@@ -183,7 +190,13 @@ function action(c:NewsContext,b:NewsAction,mode:NewsMode){
 }
 export function deal(c:NewsContext,b:NewsAction,mode:NewsMode,advance=true){
   const copy=structuredClone(c);
+  const who=b.person?privateView(copy,mode).people.find(p=>p.id===b.person)?.name:undefined;
   const msg=action(copy,b,mode);
+  const participants=who?[copy.me,who]:[copy.me];
+  const subject=faceName(copy,copy.me);
+  const actions:Record<string,string>={tell:"传了口信",investigate:"查了一条消息",share:"说了一桩见闻",trace:"追问了消息来处",hire:"托人寻访",show:"出示了随身物件",sell:"卖了消息",buy:"买了消息",exchange:"交换了消息"};
+  const line=(b.op==="ask"&&who?subject+"向"+faceName(copy,who)+"问起「"+cleanWord(b.text||"")+"」。":subject+(actions[b.op]||"问过一桩消息")+"。")+msg;
+  copy.ext.npcEvents=appendEvent(copy.ext.npcEvents,{line,kind:"panel",weight:"minor",round:copy.round,who:participants,knownBy:participants});
   if(advance){copy.ext.clock=advanceClock(normalizeClock(copy.ext.clock),1);advanceTidings(copy)}
   Object.assign(c,{sheets:copy.sheets,ext:copy.ext,items:copy.items});
   return msg;

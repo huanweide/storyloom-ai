@@ -144,7 +144,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
       drawVisitor(
         { ...sheets, [me]: true },
         v.charm,
-        ["粗使", "清倌", "红倌", "头牌", "花魁", "掌事", "楼主"].indexOf(v.rank),
+        ["粗使", "清倌", "红倌", "头牌", "花魁", "掌事", "大掌事"].indexOf(v.rank),
       );
     if (familiar) {
       const guest = sheets[familiar];
@@ -263,6 +263,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
     h.wine = false;
     h.toasted = true;
     if (hatredOf(who) >= 35) return save(name + "推开酒盏，没接你的话。", name);
+    h.toastWith = name;
     who.relationState = applyRelationDelta(relationFor(s, name), { trust: 1 }, "花厅举杯").next;
     return save(name + "举杯回礼，与你约好席间再叙。", name);
   }
@@ -271,7 +272,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
     if (!["arts", "open"].includes(b.id)) throw Error("请确认席约");
     const a = reserved(s);
     const kept = a?.ready && a.name === name;
-    const line = rainStep(s, { op: "book", name, id: b.id === "arts" ? "arts" : "" });
+    const line = rainStep(s, { op: "book", name, id: b.id });
     const note = h.messages?.[name] || (kept ? a.note : null),
       tip = h.tips?.[name];
     if (a?.name === name) delete actor.rainCareer.appointment;

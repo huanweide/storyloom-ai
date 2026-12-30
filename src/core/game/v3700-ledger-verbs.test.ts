@@ -28,6 +28,9 @@ describe("v3.70.0 候选5：普通动词进账也走账本", () => {
     expect(src).not.toMatch(/prisma\.gameSession\.update\(/);
     const calls = src.match(/stateWriter\.updateSession\(/g) || [];
     expect(calls.length).toBe(2);
-    expect(src).toMatch(/stateWrites\.push\(\{\s*id:\s*fresh\.stateId,\s*items:\s*built\s*\}\)/);
+    // 旧实现只写送礼者的剩余物品。现在必须在同一事务写入双方行囊和人物卡。
+    expect(src).toContain("deliverGift(c,target,itemName,amount)");
+    expect(src).toMatch(/stateWrites:\s*\[\{id:stateId,items:c.items\}\],saveSheets:true/);
+    expect(src).toContain("withSheets:");
   });
 });

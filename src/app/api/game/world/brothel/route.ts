@@ -1,5 +1,5 @@
 /**
- * /api/game/world/brothel —— 听雨楼（城镇青楼）接口（v3.105.0 · 听雨楼 M1 骨架）
+ * /api/game/world/brothel —— 青楼（城镇青楼）接口（v3.105.0 · 青楼 M1 骨架）
  *
  * GET  ?sessionId=          → 此刻楼层状态 + 九区表 + 驻场人物 + 视图所需元数据（轮次/时钟/钱囊）
  * POST { sessionId, op }    → 只做「可进可出 + 在九区走动」：
@@ -11,6 +11,7 @@
  * 主推演的写回白名单也已认这个键，两者不会互相抹掉。
  * 这不是另一套「玩法」接口：评估/契约/项目/班表/赎身在后续里程碑（M2+）接入同一份状态与同一条推演主线。
  */
+import { maskAt } from "@/core/game/shadow-policy";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
@@ -36,7 +37,7 @@ import {
 } from "@/core/game/brothel";
 
 /**
- * 听雨楼八位驻场各开一条「自己的线」进叙事账本（工作台的数据源），幂等：
+ * 青楼八位驻场各开一条「自己的线」进叙事账本（工作台的数据源），幂等：
  * 八条都在就不写库；补过之后主引擎的 NPC 自主章节（noteNpcChapter）会自然接进同一条线。
  */
 async function ensureBrothelStorylines(sagaId: string, round: number): Promise<void> {
@@ -126,7 +127,7 @@ export async function GET(req: Request) {
       } catch {
         sheets = {};
       }
-      // 八位驻场自己的线：补进叙事账本（老存档第一次打开听雨楼时补一次，之后只读）
+      // 八位驻场自己的线：补进叙事账本（老存档第一次打开青楼时补一次，之后只读）
       await ensureBrothelStorylines(String(session.sagaId), round);
     }
     const view = buildView(state, round, clock, econ.wallet as Rec, me);
@@ -148,7 +149,7 @@ export async function GET(req: Request) {
       cast: { realCards: view.staff.filter((p) => !!sheets[p.name]).length, total: view.staff.length },
     });
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "读取听雨楼失败" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: e?.message || "读取青楼失败" }, { status: 500 });
   }
 }
 
@@ -194,6 +195,8 @@ export async function POST(req: Request) {
         return finish(r.state, r.note);
       }
       if (op === "move") {
+        const face=maskAt(String(body.room||""),!!ext.justice?.masked);
+        if(face.blocked)return fail(face.warning);
         const r = moveRoom(cur, String(body.room || "").trim(), { round: useRound, now });
         if (r.error) return fail(r.error);
         return finish(r.state, r.note);
@@ -205,6 +208,6 @@ export async function POST(req: Request) {
     if (result.ok) await ensureBrothelStorylines(sagaId, Math.max(1, Number((result as Rec).round) || 1));
     return NextResponse.json(result, { status: result.ok ? 200 : 400 });
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "听雨楼操作失败" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: e?.message || "青楼操作失败" }, { status: 500 });
   }
 }

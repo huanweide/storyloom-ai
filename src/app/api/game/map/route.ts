@@ -22,6 +22,7 @@ import { TIER_LABEL } from "@/core/game/place-grammar";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
 import { placeImageEnabled } from "@/core/game/avatar-service";
 import { cleanPlaceName, normalizePlaces } from "@/core/game/place-ledger";
+import { knownDestinations } from "@/core/game/travel-knowledge";
 import { parseGeoChain } from "@/core/game/geo-chain";
 import { estimateTravel, isContainerOnlyNode } from "@/core/game/travel";
 import { normalizeClock } from "@/core/game/world-clock";
@@ -108,6 +109,7 @@ async function loadMapBundle(sessionId: string) {
           projectId: true,
           title: true,
           knownLocations: true,
+          playAsName: true,
           characterSheets: true,
           sourceSnapshot: true,
         },
@@ -247,28 +249,14 @@ async function loadMapBundle(sessionId: string) {
     }
   }
 
-  // 确定当前所在：ext.places.current 优先；空才轻量回溯最近 4 轮
-  let current = places.current || "";
-  if (!current) {
-    const recentStates = await prisma.gameState.findMany({
-      where: { sessionId },
-      orderBy: { round: "desc" },
-      take: 4,
-      select: { playerAction: true, narrative: true },
-    });
-    const probeList = Array.from(new Set(rawPlaces)).filter((p) => acceptPlaceName(p, peopleNames));
-    for (const st of recentStates) {
-      const hitAct = probeList.find((p) => (st.playerAction || "").includes(p));
-      if (hitAct) { current = hitAct; break; }
-      const hitNar = probeList.find((p) => (st.narrative || "").includes(p));
-      if (hitNar) { current = hitNar; break; }
-    }
-  }
+  const known = knownDestinations(ext, session.saga?.playAsName || "主角", session.saga?.sourceSnapshot);
+  const current = places.current || legacyHereName;
+  rawPlaces.push(...known.keys());
 
   // 清洗去重
   const cleaned = new Set<string>();
   for (const raw of rawPlaces) {
-    if (!(raw in Object.prototype) && acceptPlaceName(raw, peopleNames, raw === current || landmarks.has(raw))) {
+    if (known.has(raw) && !(raw in Object.prototype) && acceptPlaceName(raw, peopleNames, raw === current || landmarks.has(raw))) {
       cleaned.add(raw);
     }
   }

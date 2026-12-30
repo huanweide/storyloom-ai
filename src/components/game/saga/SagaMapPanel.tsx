@@ -16,6 +16,7 @@
  * 人在哪去看「人」那一栏——一张图不该同时当户口册（口径不变）。
  */
 
+import { SectLand } from "./SectLand";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/components/ui/icons";
@@ -103,6 +104,7 @@ export function SagaMapPanel({ sessionId, round, currentPlace, sagaId, onOpenMap
         <span className="shrink-0 text-[10px] text-[var(--nv-text-tertiary)] transition-colors group-hover:text-[var(--nv-creative)]">›</span>
       </button>
 
+      <SectLand sessionId={sessionId} place={currentPlace || here} round={round}/>
       {/* 这儿有什么（P3）：地图回答"我在哪"，这一块回答"这地方有什么" */}
       {sessionId && <PlaceContent sessionId={sessionId} round={round} />}
     </div>

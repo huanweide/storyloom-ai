@@ -56,6 +56,8 @@ export function die20(random: number): number {
 export function rollMaskExposure(input: {
   masked: boolean;
   isAcquaintance: boolean;
+  /** 熟人须实际听过本次发声，沉默或缺少记录都不能按嗓音指认。 */
+  heardVoice?: boolean;
   criticalFail: boolean;
   die: number;
 }): { exposed: boolean; maskRipped: boolean; line: string } {
@@ -64,9 +66,9 @@ export function rollMaskExposure(input: {
     if (input.die <= 10) return { exposed: true, maskRipped: true, line: `大失手扯动面具（判骰 ${input.die}），面巾滑落暴露真容！` };
     return { exposed: false, maskRipped: false, line: `险些暴露，幸好面具扣紧未落（判骰 ${input.die}），对方只记下蒙面身形。` };
   }
-  if (input.isAcquaintance) {
+  if (input.isAcquaintance && input.heardVoice === true) {
     if (input.die <= 7) return { exposed: true, maskRipped: false, line: `虽蒙着面，熟人仍从身形与嗓音认出了你（判骰 ${input.die}）！` };
-    return { exposed: false, maskRipped: false, line: `压低身形未开口，连熟人也没认出（判骰 ${input.die}）。` };
+    return { exposed: false, maskRipped: false, line: `熟人听到了声音，仍辨不清是谁（判骰 ${input.die}）。` };
   }
   return { exposed: false, maskRipped: false, line: "面具遮住真容，对方只见一名蒙面黑影。" };
 }

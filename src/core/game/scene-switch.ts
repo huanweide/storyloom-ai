@@ -30,7 +30,7 @@ export interface SceneVenueDef {
 export const SCENE_VENUES: ReadonlyArray<SceneVenueDef> = [
   {
     id: "brothel",
-    name: "听雨楼",
+    name: "青楼",
     glyph: "楼",
     bgUrl: "/game/ward/brothel-hall.jpg",
     keywords: ["听雨楼", "青楼", "花楼", "妓院", "窑子", "红倌楼", "花厅"],

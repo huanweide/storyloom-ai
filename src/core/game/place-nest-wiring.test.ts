@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { personalPlaces, spokenTravel } from "./travel-knowledge";
 
 /**
  * 嵌套地图接线（2026-11-28）。
@@ -138,7 +139,12 @@ describe("远行不拦人，但要写路", () => {
    */
   it("自己打字说要去，也算远近、也要说「已经动身」", () => {
     expect(engine).toContain('const spoken = explicit');
-    expect(engine).toContain("detectTravelIntent(input.actionText || \"\", poolNames, now?.current || \"\")");
+    expect(engine).toContain("spokenTravel(input.actionText");
+    const known = new Map([["青州", true]]);
+    expect(spokenTravel("我去青州", known, [], "北城")).toBe("青州");
+    expect(spokenTravel("先不去青州", known, [], "北城")).toBe("");
+    expect(spokenTravel("问问怎么去月宫", known, ["月宫"], "北城")).toBe("");
+    expect(spokenTravel("打听去青州的路", known, [], "北城")).toBe("");
     expect(engine).toContain(": (travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {})),");
   });
 
@@ -178,7 +184,9 @@ describe("前置地理骨架的接线", () => {
     expect(engine).toContain("base.places = normalizePlaces({");
     expect(engine).toContain("parents: { ...geo.parents, ...(inherit.parents || {}) }");
     // 只登记骨架，不设 current——"此刻在哪"该由第一轮正文决定
-    expect(engine).toContain("current: inherit.current,");
+    expect(engine).toContain("personalPlaces(base, saga.sourceSnapshot)");
+    const fresh = personalPlaces({}, JSON.stringify({ geoChain: ["东荒", "天临城"] }));
+    expect(fresh).toMatchObject({ current: "", known: [], visits: {} });
   });
 
   it("建本页能填，也能从「地理据点」卡里认出来", () => {
@@ -224,7 +232,14 @@ describe("骨架补齐是幂等的，不只在新开局那一刻", () => {
     // 有骨架就不动：玩家改过的归属不该被每次开局重置
     expect(engine).toContain('if (Object.keys(places.parents || {}).length > 0) return session;');
     // 只补骨架，不动 current
-    expect(engine).toContain("current: places.current,");
+    expect(engine).toContain("personalPlaces({ places }, sourceSnapshot)");
+    const snapshot = JSON.stringify({ geoChain: ["东荒", "天临城"] });
+    const migrated = personalPlaces({ places: {
+      current: "天临城", known: ["东荒", "天临城", "芦滩"], visits: { 天临城: 2 },
+    } }, snapshot);
+    expect(migrated).toMatchObject({ current: "天临城", known: ["天临城", "芦滩"], visits: { 天临城: 2 } });
+    migrated.known.push("东荒");
+    expect(personalPlaces({ places: migrated }, snapshot)).toEqual(migrated);
     // 走 mergeExtensions 而不是整列覆盖
     expect(engine).toContain("mergeExtensions(session.extensions, { places: next })");
   });

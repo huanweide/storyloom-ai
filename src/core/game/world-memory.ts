@@ -46,7 +46,7 @@ export type NpcEventKind =
   | "reaction"  // v3.99.0：她对玩家这一步的反应模式（只记状态，不记奖励）
   | "panel";    // 面板世界行动（兜底）
 
-export type NpcEventSource = "panel" | "narrative" | "world" | "chat" | "legacy" | "autonomy";
+export type NpcEventSource = "panel" | "narrative" | "world" | "chat" | "legacy" | "autonomy" | "shadow" | "study" | "craft" | "sensual" | "reverse";
 
 /** 面板行动写入世界事实层时附带的结构化后果；供下一回合正文、关系台、档案、3D 共读。 */
 export interface NpcEventEffects {
@@ -162,7 +162,7 @@ export function normalizeNpcEvents(raw: unknown): NpcEvent[] {
       if (o.turnId === null) ev.turnId = null;
       else if (Number.isFinite(Number(o.turnId))) ev.turnId = Math.max(0, Math.trunc(Number(o.turnId)));
     }
-    if (typeof o.source === "string" && ["panel", "narrative", "world", "chat", "legacy", "autonomy"].includes(o.source)) ev.source = o.source as NpcEventSource;
+    if (typeof o.source === "string" && ["panel", "narrative", "world", "chat", "legacy", "autonomy", "shadow", "study", "craft", "sensual", "reverse"].includes(o.source)) ev.source = o.source as NpcEventSource;
     const act = str(o.action, 30);
     if (act) ev.action = act;
     const tg = str(o.target, 20);
@@ -303,10 +303,13 @@ const REL_LABEL: Record<string, string> = { affection: "好感", trust: "信任"
 
 /** 把待消费面板事件渲染成主提示词里的一段；主正文这一拍必须接住。 */
 export function renderPendingEventsBoard(events: NpcEvent[] | undefined): string {
-  const pending = pendingEventsOf(events).slice(-12);
+  const all = pendingEventsOf(events);
+  const pending = all.filter((e,i) => e.source === "shadow" || i >= all.length - 12);
   if (!pending.length) return "";
   const lines = pending.map((e) => {
     const bits: string[] = [];
+    if (e.source === "shadow" && e.effects?.stateNote) bits.push(e.effects.stateNote);
+    if (e.effects?.nextHint) bits.push("余绪：" + e.effects.nextHint);
     const rel = e.effects?.relationChanged;
     if (rel && Object.keys(rel).length) {
       bits.push("关系：" + Object.entries(rel).map(([k, v]) => `${REL_LABEL[k] || k}${v > 0 ? "+" : ""}${v}`).join("、"));
@@ -326,6 +329,7 @@ export function renderPendingEventsBoard(events: NpcEvent[] | undefined): string
   });
   return [
     "【世界刚发生的事 · 面板行动已入世界事实（这一拍正文必须自然接住，绝不许当作没发生、也不许跳过时间当作已经过去很久）】",
+    ...(pending.some(e=>e.source === "shadow") ? ["暗中行动仅按各自目击和失物线索反应。蒙面未被识破，旁人不得推知姓名。财物与案卷已结算，勿重复增减。"] : []),
     ...lines,
     "这些是与正文同一世界、同一时间线里刚刚真实发生的事：人物的伤、衣着、姿态、关系与畏惧都要按它们接着演；正文里不必复述成清单，但她的神色、称呼、距离、痛楚与旁人的反应必须受其约束。",
   ].join("\n");

@@ -11,6 +11,8 @@ export type Intel = {
   used?: string;
   trip?: IntelTrip;
   value: number;
+  channel?: "枕边";
+  pending?: boolean;
   due?: number;
   income?: number;
   shared?: string[];
@@ -41,6 +43,8 @@ export function readIntel(raw: unknown): Intel[] {
       destination: clean(x.destination),
       verdict: ["confirmed", "false", "trap"].includes(x.verdict) ? x.verdict : "unverified",
       used: clean(x.used),
+      ...(x.channel === "枕边" ? { channel: "枕边" as const } : {}),
+      ...(x.pending === true ? { pending: true } : {}),
       value: Math.max(1, Math.min(300, Number(x.value) || 10)),
       trip: readTrip(x.trip),
       income: Math.max(0, Math.min(100, Number(x.income) || 0)),
@@ -50,7 +54,7 @@ export function readIntel(raw: unknown): Intel[] {
 }
 export function noteIntel(
   book: Intel[],
-  data: { claim: string; source: string; about?: string; destination?: string; value?: number; thread?: string },
+  data: { claim: string; source: string; about?: string; destination?: string; value?: number; thread?: string; channel?: Intel["channel"] },
 ) {
   const claim = clean(data.claim, 220);
   if (!claim || (data.thread ? book.some(x=>x.thread===data.thread) :
@@ -61,6 +65,7 @@ export function noteIntel(
     id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2),
     claim,
     source: clean(data.source),
+    ...(data.channel ? {channel:data.channel} : {}),
     ...(data.thread?{thread:data.thread}:{}),
     about,
     destination,
@@ -86,7 +91,7 @@ export function disclose(book: Intel[], line: string, who: string) {
     return { ...x, value: Math.max(1, Math.floor(x.value * 0.75)), shared: [...(x.shared || []), who].slice(-40) };
   });
 }
-export function harvest(book: Intel[], text: string, source: string, known: string[], people: string[]) {
+export function harvest(book: Intel[], text: string, source: string, known: string[], people: string[], channel?: Intel["channel"]) {
   for (const claim of text
     .split(/[。！？\n]/)
     .map((s) => s.trim())
@@ -105,10 +110,17 @@ export function harvest(book: Intel[], text: string, source: string, known: stri
       about,
       destination: destinationOf({ claim, about }, known),
       value: about ? 45 : 25,
+      channel,
     });
   }
   return book;
 }
+// 自己记下的猜想须有独立来源，原地查证仍可进行。
+export function intelDestination(item: Intel) {
+  if (item.thread || (item.source === "自述" && item.verdict !== "confirmed")) return "";
+  return item.destination;
+}
+
 export function intelAction(
   raw: Intel[],
   id: string,
@@ -138,6 +150,9 @@ export function intelAction(
   } else if (op === "depart" || op === "search") {
     if (item.verdict !== "unverified" || !item.destination) throw Error("缺少确切地点或已经查过");
     if (op === "depart") {
+      if (item.destination !== ctx.current && !book.some(clue => intelDestination(clue) === item.destination)) {
+        throw Error("无此去路，须先打听");
+      }
       const party = chooseParty(ctx.party, ctx.available);
       if (!party) throw Error("同行人不能出发");
       destination = item.destination;
@@ -195,7 +210,7 @@ export interface MergedIntelItem {
 export function mergeIntelligenceFeed(input: {
   playerName: string;
   worldIntel?: readonly Intel[];
-  tidings?: { records?: readonly { key: string; actor: string; voice: string; claim: string; place: string; edges?: readonly { from: string; to: string; voice: string; said: string }[] }[] };
+  tidings?: { records?: readonly { key: string; event?: string; actor: string; voice: string; claim: string; place: string; edges?: readonly { from: string; to: string; voice: string; said: string }[] }[] };
   itemRumors?: readonly { name: string; saidBy: readonly string[]; details: readonly string[]; stage: "whisper" | "established" }[];
   autoEvents?: readonly { id: string; title: string; place: string; rumorLine: string; kind: string; status: string; knownByPlayer: boolean; aftermath?: { summary: string } }[];
 }): MergedIntelItem[] {
@@ -229,7 +244,7 @@ export function mergeIntelligenceFeed(input: {
     if (!r) continue;
     const edge = (r.edges || []).find((e) => e.to === input.playerName);
     const mine = r.actor === input.playerName;
-    if (!mine && !edge) continue;
+    if ((!mine && !edge) || r.event?.startsWith("question:")) continue;
     const claim = mine ? r.claim : edge!.said;
     const circle: IntelCircle = edge ? "rumor" : "inner";
     push({

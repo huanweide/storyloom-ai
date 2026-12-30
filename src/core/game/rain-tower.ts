@@ -1,3 +1,9 @@
+import {maskAt} from "./shadow-policy";
+import { commandView, command } from "./rain-hq";
+import { rankOf, requireRank } from "./rain-command";
+import { cabinetView, floorSources, listenIn, settleCredit, transact, vouched, type Cabinet } from "./rain-intel";
+import { daybook, officeAction, officeView } from "./rain-office";
+import { courtKey, seatCourt, present, TOWER_OWNER, separateKeeper } from "./rain-inner";
 import {floorCast} from "./rain-presence";
 import { projectPresence, type GroupView } from "./town-story/presence";
 import { checkAction, interruptScene, type SceneState } from "./town-story/interrupt";
@@ -25,7 +31,7 @@ type Group = SceneState & {
   prompted?: string;
   response?: string;
 };
-type RecordState = {
+type RecordState = Cabinet & {
   group?: Group;
   phrase?: string;
   sponsor?: string;
@@ -34,7 +40,6 @@ type RecordState = {
   warning?: string;
   plans?: Record<string, string>;
   reports?: Record<string, string>;
-  audience?: string;
   last?: string;
 };
 type Row = Record<string, any>;
@@ -61,7 +66,7 @@ function scene(s: RainState) {
   )
     return;
   const view = visitView(ext, me, sheets);
-  if (view.closed || view.entry.outside || view.entry.infiltrated || view.v.night.scene) return;
+  if (ext.journey || view.watch.held || view.watch.guard || view.closed || view.entry.outside || view.entry.infiltrated || view.v.night.scene) return;
   const state: RecordState = actor.rainCareer?.tower || {};
   const time = normalizeClock(ext.clock),
     slot = [s.session, time.day, time.period].join("/");
@@ -72,8 +77,10 @@ function scene(s: RainState) {
       n !== me && streetAlive(sheets[n]) && !sheets[n].trainingState?.fainted && !view.sleeping.includes(n) &&
       !sheets[n].away && !sheets[n].unavailable && !sheets[n].missing && !sheets[n].rainCareer?.seat,
   );
-  const pass = state.phrase || state.sponsor || state.audience;
-  const inside = !!pass && state.admitted === visit;
+  const tune = state.tune === slot;
+  const friend = vouched(s);
+  const pass = state.barred !== slot && (state.phrase || state.sponsor || state.audience || state.hq?.pass || tune || friend);
+  const inside = !!pass && !maskAt("tower",!!s.ext.justice?.masked).blocked && state.admitted === visit;
   const gate = !inside && state.gate === visit;
   let group: Group | undefined;
   if (v.room === "hall" && !inside && !gate) {
@@ -111,7 +118,7 @@ function scene(s: RainState) {
   }
   const names = available.filter((n) => group?.members.includes(identity(s, n)));
   const token = group?.id + "." + (group?.revision || 0);
-  return { view, state, slot, visit, available, names, token, inside, gate, group, pass, actor };
+  return { view, state, slot, visit, available, names, token, inside, gate, group, pass, actor, tune, friend };
 }
 function conversation(s: RainState, names: string[], g: Group) {
   // 已经开口的谈话不能在中途换人、换题；说话人收口后也不能用旧缓存补全。
@@ -183,7 +190,11 @@ export function towerView(s: RainState) {
             prompted: g.prompted,
           }
         : undefined,
+    ...(ctx.tune ? { tune: true } : {}),
+    ...(ctx.friend ? { friend: ctx.friend } : {}),
+    ...(!gate && !inside ? { sources: floorSources(s), daybook: daybook(s,state) } : {}),
     seal: !!state.audience,
+    ...(state.hq?.pass && !state.audience ? { grayPass:true } : {}),
     access: !!pass,
     phrase: state.phrase,
     sponsor: state.sponsor,
@@ -205,7 +216,12 @@ export function towerView(s: RainState) {
             currency: t.currency,
             report: state.reports?.[t.id],
           })),
-          audience: !!state.audience,
+          audience: !!state.audience && rankOf(state)>=2,
+          ...({hq:commandView(s,state)} as {hq?:ReturnType<typeof commandView>}),
+          ...({desk:cabinetView(s,state),office:officeView(s,state)} as {
+            desk?: ReturnType<typeof cabinetView>;
+            office?: ReturnType<typeof officeView>;
+          }),
         }
       : undefined,
   };
@@ -216,6 +232,7 @@ export function towerStep(s: RainState, b: Row) {
   if (!ctx) throw Error("地点有变，先回楼里看看。");
   const { actor, group: g, names, visit, token, inside, gate, pass } = ctx;
   const state: RecordState = { ...ctx.state };
+  separateKeeper(s);
   const note = (line: string, seen: string[] = []) => {
     state.last = line;
     actor.rainCareer = { ...actor.rainCareer, tower: state };
@@ -238,6 +255,36 @@ export function towerStep(s: RainState, b: Row) {
   const bond = (n: string, d: number, why: string) => {
     s.sheets[n].relationState = applyRelationDelta(relationFor(s, n), { trust: d, affection: d }, why).next;
   };
+  if ((!gate && !inside && b.op==="tower_ambush") || (inside && b.op==="tower_declare")) {
+    const result=command(s,state,b.id,b.text,!inside);
+    return note(result.line,result.seen);
+  }
+  if (!gate && !inside && ["tower_reserve","tower_tip","tower_protect_fee","tower_trail","tower_wait"].includes(b.op))
+    return note(officeAction(s,state,b.op.slice(6),b.id,b.text,false));
+  if (!gate && !inside && b.op === "tower_listen_in")
+    return note(listenIn(s,state,b.id,ctx.slot));
+  if (!inside && b.op === "tower_force") {
+    if (state.barred === ctx.slot) throw Error("守卫认得你，这班进不去了。");
+    state.gate = state.admitted = state.warning = undefined;
+    if (state.protection) {
+      state.protection = false;
+      return note("你硬闯侧门，掌柜交出保帖，守卫松开刀柄。");
+    }
+    spend(actor, 5);
+    state.barred = ctx.slot;
+    state.suspicion = Math.min(9,(state.suspicion || 0) + 1);
+    const guards = ctx.available.filter(n => /护院|守卫/.test(s.sheets[n].role || ""));
+    for (const n of guards) bond(n,-8,"硬闯侧门");
+    return note("硬闯惊动了护院。守卫将你推回楼下，记下了你的相貌。",guards);
+  }
+  if (["tower_stairs","tower_answer"].includes(b.op)) {
+    const check=maskAt("tower",!!s.ext.justice?.masked);
+    if(check.blocked) {
+      state.gate=state.admitted=undefined;
+      state.warning=check.warning;
+      return note(check.warning);
+    }
+  }
   if (b.op === "tower_stairs") {
     if (inside || gate) throw Error("你已经在楼梯上了。");
     if (!pass) return note("守门人按住了门环。「这里不迎散客。」");
@@ -253,16 +300,31 @@ export function towerStep(s: RainState, b: Row) {
     const ok =
       (b.id === "word" && state.phrase && b.text?.trim() === state.phrase) ||
       (b.id === "sponsor" && state.sponsor) ||
-      (b.id === "seal" && state.audience);
+      (b.id === "tune" && ctx.tune) ||
+      (b.id === "friend" && ctx.friend) ||
+      (b.id === "seal" && (state.audience || state.hq?.pass));
     if (!ok) {
       state.warning = "守卫将灯举近。「再想清楚。说错了，就从原路回去。」";
       return note(state.warning);
     }
+    if (state.audience) seatCourt(s);
     state.admitted = visit;
     state.gate = state.warning = undefined;
     return note("守卫退了半步，露出楼上的悬赏壁。");
   }
   if (inside) {
+    if (b.op==="tower_skill" || b.op==="tower_speak") requireRank(state);
+    if (["tower_inspect","tower_bargain","tower_take","tower_claim","tower_fund","tower_expose",
+      "tower_assign","tower_press","tower_betray","tower_fraud","tower_wait","tower_repay","tower_life",
+      "tower_standin","tower_launder","tower_speak","tower_skill"].includes(b.op)) {
+      const line=officeAction(s,state,b.op.slice(6),b.id,b.text,true);
+      const seen=["tower_assign","tower_press"].includes(b.op) ? [b.text] : ["tower_speak","tower_skill"].includes(b.op) ? [b.id] : [];
+      return note(line,seen);
+    }
+    if (["tower_buy","tower_check","tower_half","tower_sell","tower_forge","tower_protect","tower_credit","tower_redeem"].includes(b.op)) {
+      const result = transact(s,state,b.op,b.id,b.text);
+      return note(result.line,result.buyer ? [result.buyer] : []);
+    }
     const tasks = normalizeTaskState(s.ext.tasks);
     const active = tasks.active.find((t) => t.kind === "bounty" && t.id === b.id);
     const done = tasks.history.find((t) => t.kind === "bounty" && t.outcome === "paid" && t.id === b.id);
@@ -275,11 +337,17 @@ export function towerStep(s: RainState, b: Row) {
     }
     if (b.op === "tower_report" && done && text && !state.reports?.[done.id]) {
       state.reports = { ...state.reports, [done.id]: text };
-      return note("暗雨室 · 「" + done.title + "」已交差。归档见闻：" + text);
+      return note("暗雨室 · 「" + done.title + "」已交差。归档见闻：" + text + settleCredit(s,state,done.id));
     }
-    if (b.op === "tower_audience" && done && state.reports?.[done.id] && !state.audience) {
-      state.audience = done.id;
-      return note("帘后伸出一只手，将雨纹印推到案边。今后可凭此印过关，帘中人始终没有露面。");
+    const invited = !!b.id && (state.office?.warrant === b.id || done && state.reports?.[done.id]);
+    if (b.op === "tower_audience" && invited && !state.audience) {
+      seatCourt(s);
+      const owner=courtKey(s,TOWER_OWNER);
+      if (!present(s,owner) || s.sheets[owner].rainIdentity!=="shenzhaowei")
+        throw Error("楼主今日不在内室。");
+      state.audience = b.id;
+      if(state.hq) state.hq.rank=2;
+      return note("沈照微挑起珠帘，把雨纹印扣在你掌心。“门口风大，进来坐。”",[owner]);
     }
     throw Error("查不到相应的悬赏，或此事已经办过。");
   }

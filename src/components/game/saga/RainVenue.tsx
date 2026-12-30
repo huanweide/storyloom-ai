@@ -105,6 +105,7 @@ type Data = {
   live?: ReturnType<typeof import("@/core/game/rain-live").hallView>;
   portraits?: Record<string, string>;
   tower?: TowerView;
+  openForBusiness?: boolean;
   rev?: string;
   currency?: string;
   redeem?: number;
@@ -759,7 +760,7 @@ function RoomActivity({ p }: { p: Props }) {
           <button aria-pressed={tab} onClick={() => change(true)}>
             花榜
           </button>
-          <h3>{tab ? "楼中前五" : "累计实收　" + (v?.earnings ?? "—") + " " + (v?.currency || "文")}</h3>
+          <h3>{tab ? "楼中前五" : (v?.openForBusiness ? "营业中" : "歇业") + " · 累计实收　" + (v?.earnings ?? "—") + " " + (v?.currency || "文")}</h3>
           {rows?.length ? (
             rows.map(([k, n], i) => (
               <div key={i}>

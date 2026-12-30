@@ -78,13 +78,14 @@ const stops = [
   ["workshop", "工坊", "商量定做一只暗格箱"],
   ["blackmarket", "黑市", "找回被调包的旧物"],
   ["homes", "民居巷", "给巷尾老街坊捎信"],
-  ["brothel", "听雨楼", "替戏班张罗下月场地"],
+  ["brothel", "青楼", "替戏班张罗下月场地"],
   ["erotic-shop", "幽阁", "核一张赊账单"],
   ["merchant-street", "行商街", "和铺主比价选料"],
 ];
 export const publicStops = stops.map((s) => s[1]);
 export function cityPlan(s: R, day: number) {
-  const plan = s?.cityPlan;
+  // 旧版“听雨楼”是可公开听曲的花厅，迁入青楼不授予上层准入。
+  const plan = s?.cityPlan?.place==="听雨楼" ? {...s.cityPlan,place:"青楼"} : s?.cityPlan;
   if (
     s?.streetSlot !== -2 ||
     !plan ||

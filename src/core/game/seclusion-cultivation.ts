@@ -81,7 +81,7 @@ export const EMPTY_CULTIVATION_STATE: CultivationState = {
   history: [],
 };
 
-const MANUAL_NAME_RE = /秘籍|功法|心法|剑谱|刀谱|拳谱|枪谱|身法|真解|残页|残卷|古卷|玉简|谱录|经书|宝典|秘录|法诀|口诀|诀/;
+const MANUAL_NAME_RE = /真经|秘籍|残篇|功法|心法|剑谱|刀谱|拳谱|枪谱|身法|真解|残页|残卷|古卷|玉简|谱录|经书|宝典|秘录|法诀|口诀|诀/;
 
 function cleanText(v: unknown, max = 60): string {
   return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -231,10 +231,10 @@ export function addCombatInsight(
 }
 
 /** 识别背包里归属于主角且可参悟的秘籍/功法/残页物品 */
-export function extractManualItems(items: unknown, playerName: string): Array<{ name: string; description: string; quantity: number }> {
+export function extractManualItems(items: unknown, playerName: string): Array<{ name: string; description: string; quantity: number; artName?: string; artGrade?: string; artLimit?: string }> {
   if (!Array.isArray(items)) return [];
   const me = cleanText(playerName, 40);
-  const out: Array<{ name: string; description: string; quantity: number }> = [];
+  const out: Array<{ name: string; description: string; quantity: number; artName?: string; artGrade?: string; artLimit?: string }> = [];
   const seen = new Set<string>();
   for (const raw of items) {
     if (!raw || typeof raw !== "object") continue;
@@ -242,21 +242,31 @@ export function extractManualItems(items: unknown, playerName: string): Array<{ 
     const name = cleanText(it.name, 40);
     if (!name || seen.has(name)) continue;
     const qty = Number(it.quantity ?? 1);
-    if (!Number.isFinite(qty) || qty <= 0) continue;
+    if (!Number.isFinite(qty) || qty < 1 || it.damaged || it.residentId) continue;
     const owner = cleanText(it.owner ?? it.holder ?? "", 40);
     const ownedByMe = !owner || !me || owner === me || owner === "主角" || owner === "你" || owner === "player" || owner === "玩家";
     if (!ownedByMe) continue;
     const desc = cleanText(it.description, 120);
     const cat = cleanText(it.category, 24);
-    if (cat === "manual" || MANUAL_NAME_RE.test(name) || /秘籍|心法|功法|招式/.test(desc)) {
+    const isUsableManual = it.usable?.kind === "manual";
+    if (isUsableManual || cat === "manual" || MANUAL_NAME_RE.test(name) || /秘籍|心法|功法|招式/.test(desc)) {
       seen.add(name);
-      out.push({ name, description: desc, quantity: Math.trunc(qty) });
+      out.push({
+        name,
+        description: desc,
+        quantity: Math.trunc(qty),
+        ...(it.usable?.artName ? { artName: it.usable.artName } : {}),
+        ...(it.usable?.artGrade ? { artGrade: it.usable.artGrade } : {}),
+        ...(it.usable?.artLimit ? { artLimit: it.usable.artLimit } : {}),
+      });
     }
   }
   return out;
 }
 
-function defaultArtNameFromManual(manualName: string): string {
+export function defaultArtNameFromManual(manualName: string, item?: { artName?: string; usable?: { artName?: string } }): string {
+  const explicit = cleanText(item?.artName || item?.usable?.artName || "", 26);
+  if (explicit) return explicit;
   const cleaned = cleanText(manualName, 26).replace(/(?:残页|残卷|古卷|玉简|副本)$/, "").trim();
   return cleaned || cleanText(manualName, 26) || "无名法诀";
 }
@@ -502,6 +512,8 @@ export function syncArtsToCharacterSheet(
   const merged = [...existing];
   for (const art of arts) {
     const idx = merged.findIndex((x) => cleanText(x?.name, 32) === art.name);
+    // 初悟提供日常练习的来处。未掌握的招式不能直接参加护送等检定。
+    if (art.mastery === "初学") continue;
     const entry = {
       name: art.name,
       grade: art.grade || "秘传",
@@ -512,7 +524,7 @@ export function syncArtsToCharacterSheet(
     if (idx >= 0) merged[idx] = { ...merged[idx], ...entry };
     else merged.push(entry);
   }
-  pp.arts = merged.slice(0, 12);
+  pp.arts = merged;
   base.powerPanel = pp;
   return base;
 }
