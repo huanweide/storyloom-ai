@@ -30,6 +30,7 @@ import {
   type WorldToneInfo,
 } from "./world-substance";
 import type { WorldEvent } from "./world-events";
+import { DRAMA_ARCHETYPES, planWorldEventDrama } from "./drama-director";
 
 export const MAX_ACTIVE_WORLD_EVENTS = 5;
 export const MONTHLY_SPAWN_MIN = 1;
@@ -1018,9 +1019,12 @@ export function buildWorldEventPrompt(input: {
   factions: readonly string[];
   existingTitles: readonly string[];
   clockDay: number;
+  recentMotifs?: readonly string[];
 }): string {
+  const drama = planWorldEventDrama({ toneInfo: input.toneInfo, recentMotifs: input.recentMotifs });
   return JSON.stringify({
     任务: "生成1件契合本局世界观的高质量新地点奇遇/秘境/大事，拒绝水货死鱼废品，拒绝无条件无敌神器。",
+    戏剧方向: drama.directive,
     世界: input.title,
     基调: `${input.toneInfo.label}（${input.toneInfo.forbiddenHint}）`,
     地区: input.region,
@@ -1074,6 +1078,8 @@ export function parseWorldEventProposal(
     let guardian: GuardianCharacterCard | undefined;
     if (o.guardian && typeof o.guardian === "object" && o.guardian.name) {
       const g = o.guardian;
+      const gName = String(g.name).trim().slice(0, 12);
+      if (DRAMA_ARCHETYPES.some((a) => a.label === gName) || (/(?:怪才|宗师|孤臣|双璧|毒圣|狂客|邪客|器痴|遗孤|密使|奇女|庄主)$/.test(gName) && gName.length >= 4)) return null;
       const artCheck = validateArtSubstance({ name: String(g.artName || ""), limit: String(g.artLimit || "耗气较重") });
       if (!artCheck.ok) return null;
       if (!checkSettingConsistency(`${g.role || ""} ${g.realm || ""} ${g.artName || ""} ${g.itemName || ""}`, ctx.toneInfo.tone, ctx.toneInfo).ok) return null;

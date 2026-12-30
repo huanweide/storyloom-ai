@@ -4,7 +4,7 @@ import { memoryPolicyFor } from "./npc-profile-seed";
 import { noteMention } from "./world-heard";
 import { appendEvent } from "./world-memory";
 import { clockIndex, formatCalendarClock, normalizeClock } from "./world-clock";
-import { advanceFieldStories, alive, cooperationAt, present, rememberPerson, sendPerson, storiesOf, type LifeWorld, type Thread } from "./field-stories";
+import { advanceFieldStories, alive, cooperationAt, locationOf, present, recordMotif, rememberPerson, sendPerson, storiesOf, type LifeWorld, type Thread } from "./field-stories";
 import type { Episode, LifeRequest } from "./field-generation";
 import type { NarrativeLedger } from "./narrative/types";
 import type { RelationMap } from "./relation-ledger";
@@ -36,10 +36,11 @@ export function waitingGround(here:string, region:string, ground:Episode["ground
 function addToLine(log:LifeLog,t:Thread,round:number,ref:string,text:string,tag:string) {
   const ledger=log.ledger;
   let line=ledger.storylines.find(l=>l.id===t.id);
-  if (!line && t.ongoing) {
+  // 铁律：无论当前段是否当场完结，所有随机剧情与登场角色一律入故事线工作台，绝不丢弃遗忘。
+  if (!line) {
     line={id:t.id,title:t.title,type:"side",origin:"npc",priority:"normal",visibility:"open",
-      order:ledger.storylines.length,description:t.hook,hook:t.hook,cast:[],events:[],sevenElements:{},
-      createdRound:round,updatedRound:round,status:"active",arcStage:"seed"};
+      order:ledger.storylines.length,description:t.hook || text.slice(0,80),hook:t.hook || text.slice(0,80),cast:[],events:[],sevenElements:{},
+      createdRound:round,updatedRound:round,status:t.closed?"completed":"active",arcStage:t.closed?"resolved":"seed"};
     ledger.storylines.push(line);
   }
   if (!line || line.events.some(e=>e.sourceRefs.some(r=>r.type==="field"&&r.ref===ref))) return;
@@ -47,10 +48,17 @@ function addToLine(log:LifeLog,t:Thread,round:number,ref:string,text:string,tag:
     round,role:"advance",sourceRefs:[{type:"field",ref}]});
   line.cast=[...new Set([...(line.cast||[]),...t.cast])].slice(0,8);
   line.updatedRound=round;
-  line.hook=t.hook;
+  line.hook=t.hook || line.hook;
   if (t.closed) { line.status="completed";line.arcStage="resolved"; }
   else if (line.events.length>1 && line.arcStage==="seed") line.arcStage="rising";
   ledger.updatedRound=round;
+}
+
+function appendCardExperience(card:Record<string,any>|undefined,chapter:number,title:string,text:string,round:number) {
+  if (!card || !text) return;
+  const exps=Array.isArray(card.experiences)?card.experiences:[];
+  if (exps.at(-1)?.text===text) return;
+  card.experiences=[...exps,{chapter,title:title.slice(0,24),text:text.slice(0,220),round}].slice(-24);
 }
 
 function publish(w:LifeWorld,s:Field,log:LifeLog,t:Thread,ref:string,line:string,names:string[]) {
@@ -124,6 +132,15 @@ function createPerson(w:LifeWorld, request:LifeRequest, p:Episode["people"][numb
   });
   w.sheets[p.name]=card;
   w.items.push(item);
+  if (item.usable?.kind==="manual" || item.rarity==="rare" || item.rarity==="legend") {
+    w.ext.itemRumors=noteRumor(normalizeRumors(w.ext.itemRumors),{
+      item:item.name,
+      what:`${p.name}携「${item.name}」现身${request.place}`,
+      from:p.name,
+      round:w.round,
+      credence:"high",
+    }).list;
+  }
   for (const other of [w.me,...new Set(leads.map(l=>l.from))]) {
     const [a,b]=[other,p.name].sort();
     if (!(w.ext.acquaintances??=[]).some(edge=>edge.a===a&&edge.b===b))
@@ -185,29 +202,62 @@ export function intervene(w:LifeWorld,s:Field,log:LifeLog,op:"recover"|"tend") {
   publish(w,s,log,t,id(),line,[crisis.name]);
 }
 
-export function applyEpisode(w:LifeWorld,s:Field,request:LifeRequest,episode:Episode,log:LifeLog,taken:Set<string>) {
+export function applyEpisode(w:LifeWorld,s:Field,request:LifeRequest,episode:Episode,log:LifeLog,taken:Set<string>,motifKey?:string) {
   const state=storiesOf(w.ext);
   const now=clockIndex(normalizeClock(w.ext.clock));
   const {title,focus,cast,line}=episode;
   const related=(t:Thread)=>cast.some(name=>t.cast.includes(name) ||
     state.leads.some(l=>l.name===name && l.story===t.id));
+  // 若模型误把母题编号填进 thread，或在空白冷启动局无任何旧线时误填 thread，视为新开故事线
+  const validThreadRef = episode.thread && !/^(?:build_tower|ride_momentum|familiar_return):/.test(episode.thread) && state.threads.length > 0
+    ? episode.thread
+    : undefined;
   const old=state.threads.slice().reverse().find(t=>!t.closed && related(t) &&
-    (episode.thread?t.id===episode.thread:t.title===title));
-  if (episode.thread&&!old) throw Error("旧事已变，请重新推演。");
+    (validThreadRef?t.id===validThreadRef:t.title===title));
+  if (validThreadRef&&!old) throw Error("旧事已变，请重新推演。");
   if (request.target && !cast.includes(request.target)) throw Error("说话的人不在场。");
   if (request.operation==="investigate" && !request.legacyClue && (!old?.follow || old.place!==request.place)) throw Error("线索已经变化。");
   if (old?.enemies.length && !episode.enemies.length && request.operation==="say" && !episode.orders.length)
     throw Error("交锋尚未解决。");
-  const pending=state.leads.filter(l=>l.story===old?.id && !Object.hasOwn(w.sheets,l.name));
+  const pending=state.leads.filter(l=>l.story===old?.id && !Object.hasOwn(w.sheets,l.name) &&
+    !/仇|敌|杀|凶|追杀|叛|害|对手|反目|死对头/.test(String(l.relation||"")+l.quote));
   const reinforcements=episode.people.filter(p=>episode.allies.includes(p.name));
   if (pending.length && reinforcements.length && !reinforcements.some(p=>pending.some(l=>l.name===p.name)))
     throw Error("援手未承接已经提到的故人。");
-  for(const p of episode.people) createPerson(w,request,p,taken);
+  for(const p of episode.people) {
+    // 模型偶尔在故人返场或续演时误将老朋友再次填入 people；复用原有正式卡不洗白记忆，仅新建真正新角色
+    if (Object.hasOwn(w.sheets,p.name) && state.people.some(oldP=>oldP.name===p.name) && alive(w.sheets[p.name])) {
+      continue;
+    }
+    createPerson(w,request,p,taken);
+  }
   for(const n of cast) {
-    if(n===w.me || !present(w,n,request.place) || !line.includes(n)) throw Error("来人未到此地或事迹不明。");
-    if(!state.people.some(p=>p.name===n)) state.people.push({name:n,id:id(),goal:"",memories:[]});
-    if(request.text && request.target===n) rememberPerson(state,n,w.me+"："+request.text);
+    if (n===w.me || !line.includes(n)) throw Error("来人未到此地或事迹不明。");
+    const card=w.sheets[n];
+    if (!alive(card) || card.relationState?.imprisoned) throw Error("来人未到此地或事迹不明。");
+    // 已相识的活故人在 wait 返场时，若正文明确交代其来到此地，更新其位置并记下重逢，绝不让死者复活或无故瞬移。
+    if (!present(w,n,request.place)) {
+      const isKnownReturnee=request.operation==="wait" && !state.orders.some(o=>o.who===n) &&
+        state.people.some(p=>p.name===n) && locationOf(card)!==request.place &&
+        /(?:赶来|赶到|赶回|回来|奔回|来到|回到|折返|来到此地|到了|现身|归来|重逢|寻来|来找)/.test(line);
+      if (!isKnownReturnee) throw Error("来人未到此地或事迹不明。");
+      card.location=request.place;
+      card.status={...card.status,location:request.place};
+    }
+    const wasManaged = state.people.some(p=>p.name===n);
+    if(!wasManaged) state.people.push({name:n,id:id(),goal:"",memories:[]});
+    if(request.text && request.target===n) {
+      rememberPerson(state,n,w.me+"："+request.text);
+      if (wasManaged) appendCardExperience(card,request.chapter,title,w.me+"："+request.text,w.round);
+    }
     rememberPerson(state,n,line);
+    if (wasManaged) appendCardExperience(card,request.chapter,title,line,w.round);
+    if (!log.relations[n]) {
+      log.relations[n]={level:10,reason:`初遇于${request.place}：${title}`};
+    } else if (request.operation==="say" && request.target===n) {
+      const nextLv=Math.min(100,log.relations[n].level+(/(?:酒|喝|叙旧|朋友|同行|请教|帮忙)/.test(request.text||"")?3:1));
+      log.relations[n]={level:nextLv,reason:`于${request.place}共语：${(request.text||title).slice(0,48)}`};
+    }
   }
   const t:Thread=old || {id:"field_"+id(),title,focus,cast:[],place:request.place,hook:"",follow:"",
     updated:now,ongoing:episode.ongoing,closed:false,history:[],allies:[],enemies:[]};
@@ -257,10 +307,18 @@ export function applyEpisode(w:LifeWorld,s:Field,request:LifeRequest,episode:Epi
     const matches=w.items.filter(x=>x.owner===from&&x.name===item&&x.quantity===1&&"fieldItemId" in x);
     if (!cast.includes(from)||matches.length!==1||!line.includes(item)||matches[0].equipped) throw Error("交付的原物不在手中。");
     Object.assign(matches[0],{owner:w.me,from});
+    rememberPerson(state,from,`曾将「${item}」托付给${w.me}。`);
+    w.ext.npcEvents=appendEvent(w.ext.npcEvents,{
+      kind:"gift",knownBy:[w.me,...cast],who:[from,w.me],
+      line:`${from}将「${item}」交到了${w.me}手中。`,source:"panel",round:w.round,turnId:null,weight:"notable",
+    });
   }
+  if (motifKey) recordMotif(state,motifKey);
   for(const o of episode.orders) {
-    if(!cast.includes(o.who)||!line.includes(o.to)||!knownDestinations(w.ext,w.me).has(o.to))
-      throw Error("去向不明确。");
+    // 严格守住已知地点白名单：若模型编造未知去处或未在正文中写明，不执行离场、不泄密，也不废掉整轮对话。
+    if(!cast.includes(o.who)||!line.includes(o.to)||!knownDestinations(w.ext,w.me).has(o.to)) {
+      continue;
+    }
     sendPerson(w,t,o.who,o.to,o.purpose);
   }
   tickAway(s,w);
@@ -314,8 +372,8 @@ export function useFieldItem(w:LifeWorld,s:Field,log:LifeLog,itemName:string) {
   return line;
 }
 
-/** 玩家抵达已知世界大事所在地时，确保守关活人以完整角色卡与实物落地现场 */
-export function syncAutoEventAtPlace(w:LifeWorld,place:string) {
+/** 玩家抵达已知世界大事所在地时，确保守关活人以完整角色卡与实物落地现场，并同步进入故事线工作台 */
+export function syncAutoEventAtPlace(w:LifeWorld,place:string,log?:LifeLog) {
   if(!place) return false;
   const state=normalizeWorldAutoState(w.ext.worldAutoEvents);
   const matching=state.events.filter(ev=>ev.knownByPlayer && ev.status==="active" && ev.place===place && ev.guardian && ev.guardian.state==="guarding");
@@ -327,13 +385,27 @@ export function syncAutoEventAtPlace(w:LifeWorld,place:string) {
     if(!Object.hasOwn(w.sheets,g.name)) {
       const built=guardianToCharacterSheet(g,place,w.round);
       built.sheet.actorId="life:"+g.id;
+      built.sheet.importance="core";
+      appendCardExperience(built.sheet,1,ev.title,ev.detailLine,w.round);
       w.sheets[g.name]=built.sheet;
       if(built.item && !w.items.some(i=>i.fieldItemId===built.item!.fieldItemId)) w.items.push(built.item);
+      if(!(w.ext.acquaintances??=[]).some(edge=>[edge.a,edge.b].includes(w.me)&&[edge.a,edge.b].includes(g.name))) {
+        const [a,b]=[w.me,g.name].sort();
+        w.ext.acquaintances.push({a,b,round:w.round,from:"seen"});
+      }
       changed=true;
     }
     if(!fState.people.some(p=>p.name===g.name)) {
       fState.people.push({name:g.name,id:g.id,goal:g.negotiationHint||"守住此处",memories:[ev.detailLine]});
       changed=true;
+    }
+    if(log && !log.ledger.storylines.some(l=>l.id===ev.id)) {
+      addToLine(log,{
+        id:ev.id,title:ev.title,hook:ev.detailLine,focus:g.name,place,cast:[g.name],
+        updated:clockIndex(normalizeClock(w.ext.clock)),allies:[],enemies:[],
+        follow:"",ongoing:true,history:[ev.detailLine],closed:false,
+      },w.round,"auto:"+ev.id,ev.detailLine,ev.title);
+      if(!log.relations[g.name]) log.relations[g.name]={level:5,reason:`于${place}初见：${ev.title}`};
     }
   }
   return changed;

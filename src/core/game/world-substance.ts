@@ -73,7 +73,9 @@ export function deriveWorldTone(input: {
     .slice(0, 12)
     .map((c) => `${c.title || ""} ${String(c.content || "").slice(0, 160)}`)
     .join(" ");
-  const text = `${input.title || ""} ${snapText} ${cardText} ${(input.factions || []).join(" ")}`;
+  const rawText = `${input.title || ""} ${snapText} ${cardText} ${(input.factions || []).join(" ")}`;
+  // 先剥离否定设定（如「无修仙法术」「非魔法世界」），避免否定句反向误判世界观！
+  const text = rawText.replace(/(?:无|没有|并非|不含|不存在|禁绝|绝无)(?:任何)?(?:修仙|修真|仙侠|灵气|法术|魔法|奥术|机甲|枪械|修仙法术|仙术)/g, "");
 
   const allowHybridXianxia = /灵气复苏|都市修仙|修真都市|现代修仙|高武都市/.test(text);
   const hasModern = /现代|都市|赛博|校园|公司|警局|地铁|手机|高铁|财阀|黑客|枪战|末世丧尸/.test(text);
@@ -129,6 +131,7 @@ export function deriveWorldTone(input: {
 
 const MODERN_TECH_RE = /手枪|步枪|机枪|冲锋枪|狙击枪|导弹|火箭筒|核弹|智能手机|电脑|笔记本电脑|机甲|无人机|激光枪|充电宝/;
 const HIGH_XIANXIA_RE = /元婴|化神|渡劫|大乘|炼虚|合体|飞剑|储物戒|乾坤袋|御剑飞行|灵脉|元神出窍|仙帝|渡劫期/;
+const WUXIA_XIANXIA_RE = /元婴|化神|渡劫|大乘|炼虚|合体|金丹|筑基|炼气|练气|灵石|飞剑|储物戒|乾坤袋|御剑飞行|灵脉|元神出窍|仙帝|渡劫期/;
 const XIANXIA_RE_FOR_MODERN = /元婴|化神|渡劫|大乘|飞剑|金丹|御剑|宗门大比|储物戒|灵石矿/;
 
 /** 检查文本是否符合本局世界观基调，拦截串戏词 */
@@ -142,7 +145,7 @@ export function checkSettingConsistency(
   if (tone === "wuxia" || tone === "historical") {
     const mTech = s.match(MODERN_TECH_RE);
     if (mTech) return { ok: false, reason: `古风世界不可出现现代器物「${mTech[0]}」` };
-    const mXian = s.match(HIGH_XIANXIA_RE);
+    const mXian = s.match(tone === "wuxia" ? WUXIA_XIANXIA_RE : HIGH_XIANXIA_RE);
     if (mXian) return { ok: false, reason: `${tone === "wuxia" ? "武侠" : "古风"}世界不可出现高魔修仙词「${mXian[0]}」` };
   } else if (tone === "xianxia" || tone === "fantasy") {
     const mTech = s.match(MODERN_TECH_RE);
@@ -228,10 +231,10 @@ function inferRarity(raw: string | undefined, text: string, value?: number): Ite
 function inferItemKind(explicit: FieldItemKind | undefined, name: string, desc: string): FieldItemKind {
   if (explicit) return explicit;
   const text = `${name} ${desc}`;
-  if (/秘籍|功法|心法|剑谱|刀谱|拳谱|枪谱|身法|真解|残页|残卷|古卷|玉简|谱录|宝典|秘录|法诀|口诀/.test(name)) return "manual";
+  if (/秘籍|功法|心法|剑谱|刀谱|拳谱|枪谱|身法|真解|残页|残卷|残经|残篇|古卷|孤本|经卷|玉简|谱录|宝典|秘录|法诀|口诀/.test(name)) return "manual";
   if (/丹|药|散|丸|膏|露|伤药|止血|绷带|急救包|疗伤|解毒|灵液/.test(name)) return "consumable";
   if (/护甲|甲|铠|盔|护心镜|护胸|软甲|铁衣|盾/.test(name)) return "armor";
-  if (/剑|刀|枪|棍|棒|弓|匕|矛|戟|斧|鞭|扇|弩|刃|锤|刺|杖|镐|尺/.test(name)) return "weapon";
+  if (/剑|刀|枪|棍|棒|弓|匕|矛|戟|斧|鞭|扇|弩|刃|锤|刺|杖|镐|尺|锅铲|铁铲|剪|钩/.test(name)) return "weapon";
   if (/袍|衫|衣|披风|斗篷|大氅|蓑衣|劲装|裙|裤|靴|鞋|履/.test(name)) return "outer";
   if (/符|镖|针|雷|阵盘|阵旗|印|镜|铃|笛|炉|塔|鼎|钟|盘/.test(name)) return "artifact";
   if (/玉|佩|簪|钗|戒|环|链|令|牌|带|扣|囊|坠|珠|星盘/.test(name) || /护身|佩饰|信物|令牌/.test(text)) return "accessory";

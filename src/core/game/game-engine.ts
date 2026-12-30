@@ -2412,6 +2412,19 @@ worldStateInjected?: boolean;
       for (const q of localCritical) {
         lines.push(`危急待救：${q.name}重伤濒危`);
       }
+      // 常驻已相识故人：即使原随机线已收束，切回主正文后依然记得她/他，可一起聊天、喝酒、会见新生势力
+      const sheetMap = ((ctx._sagaSnap as any)?.characterSheets || {}) as Record<string, any>;
+      const localFriends = (fs.people || [])
+        .filter((p: any) => {
+          const c = sheetMap[p.name];
+          return c && !c.dead && c.alive !== false && (c.status?.location || c.location) === herePlace;
+        })
+        .slice(-4);
+      for (const p of localFriends) {
+        const c = sheetMap[p.name];
+        const lastMem = Array.isArray(p.memories) && p.memories.length ? String(p.memories.at(-1)).slice(0, 48) : "";
+        lines.push(`同地故人「${p.name}」（${c.role || "旧友"}）${lastMem ? `：记得「${lastMem}」` : ""}`);
+      }
     }
     const autoState = normalizeWorldAutoState(extNow.worldAutoEvents);
     const knownAuto = autoState.events
@@ -2426,7 +2439,7 @@ worldStateInjected?: boolean;
       );
     }
     if (lines.length) {
-      worldLoopMemory = `\n\n【当前已知的游历与世界动向】\n${lines.join("\n").slice(0, 450)}`;
+      worldLoopMemory = `\n\n【当前已知的游历与世界动向】\n${lines.join("\n").slice(0, 560)}`;
     }
   } catch { /* 读不到不影响主正文 */ }
   // 上帝/GM：玩家输入是导演编排（而非某角色言行），显式标注，避免 AI 当成角色台词

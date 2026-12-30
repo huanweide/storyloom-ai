@@ -18,6 +18,7 @@ import { noteIntel, readIntel } from "@/core/game/world-intelligence";
 import { normalizePartyMembers } from "@/core/game/town-gameplay";
 import {
   advanceWorldAutoEvents,
+  advanceWorldAutoEventsWithModel,
   evaluateTreasureSale,
   guardianToCharacterSheet,
   normalizeWorldAutoState,
@@ -28,6 +29,7 @@ import {
   type GuardianApproach,
   type TreasureBuyerKind,
 } from "@/core/game/world-auto-events";
+import { completeText } from "@/core/llm/game-client";
 import { appendEvents, normalizeWorldEvents } from "@/core/game/world-events";
 import { noteRumor, normalizeRumors } from "@/core/game/world-rumor";
 import { deriveWorldTone, materializeTreasureItem } from "@/core/game/world-substance";
@@ -102,13 +104,28 @@ export async function POST(req: Request) {
       sourceSnapshot: row.saga?.sourceSnapshot,
       factions,
     });
-    const res = advanceWorldAutoEvents(state, {
-      clock,
-      existingPortraits: existingPortraitMap(sheets),
-      factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
-      region: ext.places?.current || "落石镇",
-      tone: toneInfo.tone,
-    });
+    const res = body.useModel === true
+      ? await advanceWorldAutoEventsWithModel(state, {
+          clock,
+          title: row.saga?.title || "",
+          toneInfo,
+          existingPortraits: existingPortraitMap(sheets),
+          factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
+          region: ext.places?.current || "落石镇",
+          ask: (prompt) =>
+            completeText(
+              "你是古风/武侠/修仙世界大事策划，仅输出一个合法 JSON 对象，不加代码块，严禁照抄知名小说原著人名。",
+              prompt,
+              { json: true, maxTokens: 1200, temperature: 0.8 },
+            ),
+        })
+      : advanceWorldAutoEvents(state, {
+          clock,
+          existingPortraits: existingPortraitMap(sheets),
+          factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
+          region: ext.places?.current || "落石镇",
+          tone: toneInfo.tone,
+        });
     let nextWorldEvents = normalizeWorldEvents(ext.worldEvents);
     for (const s of res.settled) {
       if (s.knownByPlayer) {

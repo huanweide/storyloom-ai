@@ -34,6 +34,7 @@ const stories = z.object({
     ref: words(100), story: words(80), line: words(320), who: z.array(personName), helped: z.array(personName),
   })),
   critical: z.array(z.object({name:personName, due:z.number(), story:words(80), place:words(40)})),
+  motifs: z.array(words(80)).max(24).optional(),
 });
 export type FieldStories = z.infer<typeof stories>;
 export type Thread = FieldStories["threads"][number];
@@ -57,6 +58,41 @@ export function present(w: LifeWorld, name: string, place: string) {
 export function rememberPerson(state: FieldStories, name: string, line: string) {
   const person = state.people.find(p => p.name === name);
   if (person && person.memories.at(-1) !== line) person.memories = [...person.memories, line].slice(-16);
+}
+export function recordMotif(state: FieldStories, motifKey?: string) {
+  const clean = String(motifKey || "").trim().slice(0, 80);
+  if (!clean) return;
+  const list = (state.motifs || []).filter((m) => m !== clean);
+  state.motifs = [...list, clean].slice(-12);
+}
+/**
+ * 找出所有活着、非玩家、非在途/囚禁、且已相识的常驻故人，
+ * 供后续新的随机剧情自然返场，或继续聊天/喝酒/会见新生势力。
+ */
+export function returningCandidates(w: LifeWorld, place: string) {
+  const state = w.ext.fieldStories;
+  if (!state) return [];
+  const activeFightCast = new Set(
+    state.threads.filter((t) => !t.closed && t.enemies.length > 0).flatMap((t) => t.cast),
+  );
+  return state.people.flatMap((p) => {
+    const card = w.sheets[p.name];
+    if (!alive(card) || p.name === w.me || card.relationState?.imprisoned) return [];
+    if (state.orders.some((o) => o.who === p.name) || state.critical.some((c) => c.name === p.name)) return [];
+    if (activeFightCast.has(p.name)) return [];
+    const at = locationOf(card);
+    const skill = Array.isArray(card.abilities) ? String(card.abilities[0] || "") : "";
+    const item = w.items.find((i) => i.owner === p.name && i.quantity > 0)?.name || "";
+    return [{
+      name: p.name,
+      role: String(card.role || "旧友"),
+      place: at || undefined,
+      inPlace: at === place,
+      lastMemory: p.memories.at(-1),
+      ...(skill ? { skill } : {}),
+      ...(item ? { item } : {}),
+    }];
+  });
 }
 export function sendPerson(w: LifeWorld, story: Thread, who: string, to: string, purpose: string) {
   const state = storiesOf(w.ext);

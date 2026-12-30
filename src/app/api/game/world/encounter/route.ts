@@ -35,7 +35,7 @@ import {
 import * as field from "@/core/game/field-story";
 import { applyEpisode, intervene, recordMentions, settleStories, syncAutoEventAtPlace, useFieldItem, waitingGround, type LifeLog } from "@/core/game/field-wait";
 import { deriveWorldTone } from "@/core/game/world-substance";
-import { lifePrompt, lifeSystem, generateEpisode, type LifeRequest } from "@/core/game/field-generation";
+import { lifePrompt, lifeSystem, generateEpisode, extractMotifFromPrompt, type LifeRequest } from "@/core/game/field-generation";
 import { advanceFieldStories, mention } from "@/core/game/field-stories";
 import { readNarrative, envelopeSeeds, writeEnvelope } from "@/core/game/narrative/ledger";
 import type { RelationMap } from "@/core/game/relation-ledger";
@@ -169,7 +169,7 @@ async function apply(body: Input, signal: AbortSignal) {
   if (op !== "continue" && op !== "wait" && ((!a && op !== "create") || (a && op === "create"))) return fail("此地有了变化，请重读。");
   const beforeLife = JSON.stringify(c.ext.fieldStories);
   if (a && !counter && c.ext.fieldStories) settleStories(c,a.fields[a.active],life);
-  if (!counter && current) syncAutoEventAtPlace(c, current);
+  if (!counter && current) syncAutoEventAtPlace(c, current, life);
   const talking = op === "say" && body.target?.startsWith("life:");
   if (waiting || talking) {
     if (!canWait(c)) return fail("请先结束当前行动。");
@@ -205,7 +205,7 @@ async function apply(body: Input, signal: AbortSignal) {
     if (op==="investigate") delete (scene as field.Field & {waiting?:unknown}).waiting;
     if (talking && body.text) scene.log.push({site:scene.site,line:body.text,who:c.me,to:target!.name});
     settleStories(c,scene,life);
-    applyEpisode(c,scene,request,episode,life,new Set(used(b)));
+    applyEpisode(c,scene,request,episode,life,new Set(used(b)),extractMotifFromPrompt(prompt));
   }
   const write = async (prompt: string, maxTokens: number) => {
     signal.throwIfAborted();
