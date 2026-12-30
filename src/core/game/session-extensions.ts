@@ -79,6 +79,8 @@ import { readTidings, type Network } from "./tidings-network";
 import { normalizeBrothelState, type BrothelState } from "./brothel";
 import { normalizeTownLifeState, type TownLifeState } from "./town-life";
 import { normalizeCustodyMap, type CustodyState } from "./custody";
+import { normalizeCultivationState, type CultivationState } from "./seclusion-cultivation";
+import { normalizeWorldAutoState, type WorldAutoState } from "./world-auto-events";
 
 /** 上一次闭关/跳日的记录（v3.39.0）：给界面与下一次开场一个「归来清单」 */
 export interface SeclusionRecord {
@@ -300,6 +302,10 @@ export interface GameExtensions {
   factions?: MyFaction[];
   /** 上一次闭关/跳日的记录 */
   seclusion?: SeclusionRecord;
+  /** 包 3：洞府每月硬锁 + 秘籍参悟冷却 + 已悟本事 */
+  cultivationState?: CultivationState;
+  /** 包 3：世界月度离线自演 + 守关活角色卡 + 目击传播链 */
+  worldAutoEvents?: WorldAutoState;
   /** 势力认知卡（v3.41.0）：玩家对各个势力的了解（自称、外人眼里、门规、见闻）与投帖记录 */
   factionLore?: FactionLore[];
   /** 当面交互 · 拉锯（v3.45.0）：面对面的多轮谈话（不进传音、不占正文轮次），只留最近若干场 */
@@ -736,6 +742,12 @@ export function parseExtensions(raw: unknown): GameExtensions {
       };
     }
   }
+  if (Object.prototype.hasOwnProperty.call(obj, "cultivationState")) {
+    out.cultivationState = normalizeCultivationState((obj as any).cultivationState);
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "worldAutoEvents")) {
+    out.worldAutoEvents = normalizeWorldAutoState((obj as any).worldAutoEvents);
+  }
   return out;
 }
 
@@ -1046,6 +1058,12 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.seclusion) {
     out.seclusion = ext.seclusion;
   }
+  if (ext.cultivationState) {
+    out.cultivationState = normalizeCultivationState(ext.cultivationState);
+  }
+  if (ext.worldAutoEvents) {
+    out.worldAutoEvents = normalizeWorldAutoState(ext.worldAutoEvents);
+  }
   if (Array.isArray(ext.factionLore) && ext.factionLore.length) {
     out.factionLore = normalizeFactionLore(ext.factionLore);
   }
@@ -1239,6 +1257,9 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(normalizeJourney(ext.journey) ? { journey: normalizeJourney(ext.journey)! } : {}),
     // v3.51.0：玩家改过的固化提示词也跟着人走，换章不清空
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
+    // 包 3：洞府修炼与月度世界奇遇跨章延续
+    ...(ext.cultivationState ? { cultivationState: normalizeCultivationState(ext.cultivationState) } : {}),
+    ...(ext.worldAutoEvents ? { worldAutoEvents: normalizeWorldAutoState(ext.worldAutoEvents) } : {}),
   };
 }
 

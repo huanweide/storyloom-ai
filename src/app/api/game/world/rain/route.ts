@@ -8,6 +8,9 @@ import { rainView, type RainState } from "@/core/game/rain-house";
 import { drawVisitor } from "@/core/game/rain-visitors";
 import { streetAlive } from "@/core/game/town-residents";
 import { hatredOf } from "@/core/game/world-hatred";
+import { mergeIntelligenceFeed } from "@/core/game/world-intelligence";
+import { buildUnifiedGrudgeLedger } from "@/core/game/unified-grudge";
+import { normalizeWorldAutoState } from "@/core/game/world-auto-events";
 import { createHash } from "node:crypto";
 
 type Row = Record<string, any>;
@@ -34,10 +37,40 @@ async function load(id: string) {
   return { s, rev: revision(row), sagaId: row.sagaId };
 }
 function send(s: RainState, rev: string, message = "") {
-  const data=worldView(s);
-  const picks=[...data.performers.map(x=>x.name),...data.live.guests.map(x=>x.name),data.seat?.name].filter((x):x is string=>!!x);
-  const portraits=Object.fromEntries(picks.map(name=>[name,s.sheets[name]?.avatarVersion?"custom":/^\/weaver\/ward\/city\/(female|male)-[0-5]\.webp$/.test(s.sheets[name]?.portrait)?s.sheets[name].portrait:""]));
-  return NextResponse.json({ ...data,portraits, rev, message }, { headers: { "Cache-Control": "no-store" } });
+  const data = worldView(s);
+  const picks = [...data.performers.map((x) => x.name), ...data.live.guests.map((x) => x.name), data.seat?.name].filter(
+    (x): x is string => !!x,
+  );
+  const portraits = Object.fromEntries(
+    picks.map((name) => [
+      name,
+      s.sheets[name]?.avatarVersion
+        ? "custom"
+        : /^\/weaver\/ward\/city\/(female|male)-[0-5]\.webp$/.test(s.sheets[name]?.portrait)
+          ? s.sheets[name].portrait
+          : "",
+    ]),
+  );
+  const intelFeed = mergeIntelligenceFeed({
+    playerName: s.me,
+    worldIntel: s.ext.worldIntel,
+    tidings: s.ext.tidings,
+    itemRumors: s.ext.itemRumors,
+    autoEvents: normalizeWorldAutoState(s.ext.worldAutoEvents).events,
+  });
+  const grudgeLedger = buildUnifiedGrudgeLedger({
+    playerName: s.me,
+    promises: s.ext.promises,
+    events: s.ext.npcEvents,
+    socialLog: s.ext.socialLog,
+    links: s.ext.links,
+    hatredRows: data.people,
+    plots: s.ext.plots,
+  });
+  return NextResponse.json(
+    { ...data, intelFeed, grudgeLedger, portraits, rev, message },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }
 export async function GET(req: Request) {
   try {

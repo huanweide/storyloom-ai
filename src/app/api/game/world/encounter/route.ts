@@ -15,6 +15,8 @@ import { tradeAt } from "@/core/game/caravan-trade";
 import { launchMerchants } from "@/core/game/caravan-road";
 import { advanceWorkshops } from "@/core/game/workshop-story";
 import { visitTime, visitView } from "@/core/game/town-visit";
+import { mergeIntelligenceFeed } from "@/core/game/world-intelligence";
+import { normalizeWorldAutoState, type WorldAutoEvent } from "@/core/game/world-auto-events";
 import {
   region,
   used,
@@ -64,9 +66,45 @@ const load = (id: string) =>
       states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
     },
   });
+class ForbiddenRouteError extends Error {
+  status = 403 as const;
+}
 const fail = (msg: string): never => {
   throw Error(msg);
 };
+function unlockedDestinationsOf(c: field.Context): Array<{ name: string; source: string; backdrop?: string; eventId?: string }> {
+  const out: Array<{ name: string; source: string; backdrop?: string; eventId?: string }> = [];
+  const seen = new Set<string>();
+  const push = (name: string | undefined, source: string, backdrop?: string, eventId?: string) => {
+    const clean = String(name || "").trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push({ name: clean, source, ...(backdrop ? { backdrop } : {}), ...(eventId ? { eventId } : {}) });
+  };
+  for (const p of c.ext.places?.known || []) push(p, "舆图");
+  for (const intel of mergeIntelligenceFeed({
+    playerName: c.me,
+    worldIntel: c.ext.worldIntel,
+    tidings: c.ext.tidings,
+    itemRumors: c.ext.itemRumors,
+    autoEvents: normalizeWorldAutoState(c.ext.worldAutoEvents).events,
+  })) {
+    if (intel.destination) push(intel.destination, intel.circleLabel);
+  }
+  for (const ev of normalizeWorldAutoState(c.ext.worldAutoEvents).events) {
+    if (ev.knownByPlayer) push(ev.place, ev.status === "aftermath" ? "余波" : "秘境", ev.backdrop, ev.id);
+  }
+  return out;
+}
+function knownAutoEventsOf(c: field.Context): WorldAutoEvent[] {
+  return normalizeWorldAutoState(c.ext.worldAutoEvents).events.filter((ev) => ev.knownByPlayer);
+}
+function isDestinationUnlocked(text: string, c: field.Context): boolean {
+  const want = text.trim();
+  if (!want) return false;
+  const list = unlockedDestinationsOf(c);
+  return list.some((d) => want === d.name || want.includes(d.name) || d.name.includes(want));
+}
 async function apply(body: Input, signal: AbortSignal) {
   const row = await load(body.sessionId);
   if (!row || !row.saga || !row.states[0] || row.status !== "active")
@@ -106,7 +144,9 @@ async function apply(body: Input, signal: AbortSignal) {
       return fail("人已不在铺中。");
   }
   if (op !== "read" && (body.region !== area || body.rev !== b.rev)) return fail("此地有了变化，请重读。");
-  if (!a && op === "read") return { scene: null, region: area, rev: b.rev };
+  const unlockedDestinations = unlockedDestinationsOf(c);
+  const autoEvents = knownAutoEventsOf(c);
+  if (!a && op === "read") return { scene: null, region: area, rev: b.rev, unlockedDestinations, autoEvents };
   if ((!a && op !== "create") || (a && op === "create")) return fail("此地有了变化，请重读。");
   const write = async (prompt: string, maxTokens: number) => {
     signal.throwIfAborted();
@@ -128,7 +168,11 @@ async function apply(body: Input, signal: AbortSignal) {
   }
   let spoken: string | undefined;
   if (op === "create" || op === "add") {
-    if (!body.text) return fail("请先写下想去的地方。");
+    if (!body.text) throw new ForbiddenRouteError("无此去路，须先打听");
+    // 活世界第一铁律：禁绝无依据许愿造景，只能前往已解锁/打听到的真实地点
+    if (!isDestinationUnlocked(body.text, c)) {
+      throw new ForbiddenRouteError("无此去路，须先打听");
+    }
     const prompt =
       field.draft(body.text) +
       "\n所在地区：" +
@@ -167,7 +211,7 @@ async function apply(body: Input, signal: AbortSignal) {
       if (saved?.content === JSON.stringify(b))
         return counter
           ? { visitors: visitActors(b, c, { city: area, shop: counter }), region: area, rev: b.rev }
-          : { scene: project(b, c) };
+          : { scene: project(b, c), unlockedDestinations, autoEvents };
     } else if (op === "say") {
       if (!body.target || !body.text) return fail("没有说话对象。");
       const receipt=tradeAt(b,c,counter?"town":"field",body.actorId!,body.text);
@@ -217,7 +261,7 @@ async function apply(body: Input, signal: AbortSignal) {
   );
   return counter
     ? { visitors: visitActors(b, c, { city: area, shop: counter }), region: area, rev: b.rev, spoken }
-    : { scene: result };
+    : { scene: result, unlockedDestinations, autoEvents };
 }
 async function save(
   row: Row,
@@ -301,6 +345,9 @@ export async function POST(req: Request) {
     const response = await apply(body, req.signal);
     return NextResponse.json(response);
   } catch (e) {
+    if (e instanceof ForbiddenRouteError) {
+      return NextResponse.json({ error: e.message }, { status: 403 });
+    }
     const msg =
       e instanceof z.ZodError
         ? "模型输出不完整，未写入：" + e.issues[0]?.path.join(".")

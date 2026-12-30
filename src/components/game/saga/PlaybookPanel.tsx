@@ -11,7 +11,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
-import { ScenePlayBar } from "./ScenePlayBar";
+import { CaveDwellingPanel } from "./CaveDwellingPanel";
+import { RainDesk } from "./RainDesk";
 
 interface Milestone { id: string; text: string; done: boolean; doneRound?: number }
 interface Wish { id: string; text: string; milestones: Milestone[]; status: "active" | "done" | "paused"; dueDay?: number; note?: string; createdRound: number }
@@ -120,7 +121,9 @@ function fmtDur(months: number | undefined): string {
 }
 
 export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: string | null; disabled?: boolean; onChanged?: () => void }) {
-  const [tab, setTab] = useState<"wish" | "karma" | "board" | "faction" | "secl">("wish");
+  const [tab, setTab] = useState<"wish" | "faction">("wish");
+  const [caveOpen, setCaveOpen] = useState(false);
+  const [grudgeOpen, setGrudgeOpen] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [wishes, setWishes] = useState<Wish[]>([]);
@@ -271,15 +274,17 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
   return (
     <div className="pb-root" data-testid="playbook-panel">
       <div className="pb-tabs" role="tablist">
-        {([["wish", "心愿"], ["karma", "因果账"], ["board", "幕后台"], ["faction", "势力"], ["secl", "洞府"]] as const).map(([k, label]) => (
+        {([["wish", "心愿"], ["faction", "势力"]] as const).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} className={`pb-tab${tab === k ? " is-on" : ""}`} onClick={() => setTab(k)}>{label}</button>
         ))}
-        <span className="pb-meta">第 {round} 拍 · 故事第 {day} 日</span>
+        <button type="button" className="pb-tab" onClick={() => setGrudgeOpen(true)}>恩怨簿</button>
+        <button type="button" className="pb-tab" onClick={() => setCaveOpen(true)}>洞府</button>
+        <span className="pb-meta">第 {round} 拍 · 第 {day} 日</span>
       </div>
       {err ? <div className="pb-err" role="alert">{err}</div> : null}
 
       {tab === "wish" && (
-        <div className="pb-pane">
+        <div className="pb-pane" data-testid="playbook-wish-pane">
           <div className="pb-form">
             <input className="pb-input" aria-label="心愿" placeholder="心愿" value={newWish} onChange={(e) => setNewWish(e.target.value)} disabled={disabled || busy} />
             <input className="pb-input pb-input-sm" aria-label="期限" placeholder="日" inputMode="numeric" value={newDue} onChange={(e) => setNewDue(e.target.value.replace(/[^\d]/g, ""))} disabled={disabled || busy} />
@@ -351,57 +356,6 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
               ))
             )}
           </div>
-        </div>
-      )}
-
-      {tab === "karma" && (
-        <div className="pb-pane">
-          {!ledger.length ? <div className="pb-empty">暂无</div> : null}
-          <div className="pb-list">
-            {ledger.map((e) => (
-              <div key={e.id} className={`pb-card${e.status === "settled" ? " is-done" : ""}`}>
-                <div className="pb-card-top">
-                  <span className="pb-chip">{KARMA_KIND[e.kind] || e.kind}</span>
-                  <span className={`pb-chip${e.status === "festering" || e.status === "broken" ? " is-bad" : ""}`}>{KARMA_STATUS[e.status] || e.status}{due.includes(e.id) ? " · 到期" : ""}</span>
-                  <b>{e.from} → {e.to}</b>
-                  <span className="pb-sub">第{e.round}拍{e.dueRound ? ` · 第${e.dueRound}轮` : ""}</span>
-                </div>
-                <div className="pb-line">{e.what}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === "board" && (
-        <div className="pb-pane">
-          <div className="pb-sect">暗中图谋</div>
-          {!plots.length ? <div className="pb-empty">暂无</div> : null}
-          <div className="pb-list">
-            {plots.map((p) => (
-              <div key={p.id} className="pb-card">
-                <div className="pb-card-top">
-                  <span className={`pb-chip${p.status === "closing_in" ? " is-bad" : ""}`}>{PLOT_STATUS[p.status] || p.status}</span>
-                  <b>{p.owner}{p.allies.length ? ` · ${p.allies.join("、")}` : ""}</b>
-                  <span className="pb-sub">→ {p.target}</span>
-                </div>
-                <div className="pb-line">{p.goal}</div>
-                {p.note ? <div className="pb-sub">{p.note}</div> : null}
-              </div>
-            ))}
-          </div>
-
-          <div className="pb-sect">气运</div>
-          {!auras.length ? <div className="pb-empty">暂无</div> : (
-            <div className="pb-list">
-              {auras.map((a) => (
-                <div key={a.id} className="pb-card">
-                  <div className="pb-card-top"><b>{a.name}</b><span className="pb-chip">× {a.stacks} / {a.maxStacks}</span><span className="pb-sub">{a.source || ""}</span></div>
-                  {a.desc ? <div className="pb-line">{a.desc}</div> : null}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 
@@ -854,110 +808,24 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
         </div>
       )}
 
-      {tab === "secl" && (
-        <div className="pb-pane" data-testid="cave-dwelling-panel">
-          {!seclInfo ? <div className="pb-empty">正在读取洞府与修为…</div> : (
-            <>
-              <div className="pb-card">
-                <div className="pb-card-top">
-                  <b>{seclInfo.playerName || "—"} · 洞府</b>
-                  <span className="pb-sub">{seclInfo.ageYears} 岁 · 寿元 {seclInfo.lifespanYears} 岁 · 余 {seclInfo.remainingYears} 年 · 故事第 {seclInfo.day} 日</span>
-                </div>
-                {seclInfo.cultivation ? (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
-                    <div className="pb-card-top">
-                      <span className="pb-chip is-gold">{seclInfo.cultivation.realm}</span>
-                      <span className="pb-sub">
-                        功力 {seclInfo.cultivation.points}
-                        {seclInfo.cultivation.nextAt ? ` / ${seclInfo.cultivation.nextAt}` : "（已至顶）"}
-                        {seclInfo.cultivation.nextName ? ` · 下一境 ${seclInfo.cultivation.nextName} · ${seclInfo.cultivation.progressPct}%` : " · 前路已尽"}
-                      </span>
-                    </div>
-                    <div style={{ height: 7, borderRadius: 999, background: "rgba(140,108,68,0.18)", overflow: "hidden" }} aria-label={`修为进度 ${seclInfo.cultivation.progressPct}%`}>
-                      <div style={{ height: "100%", width: `${Math.max(2, Math.min(100, seclInfo.cultivation.progressPct || 0))}%`, background: "linear-gradient(90deg, #b87b35, #d9a452)", transition: "width 0.3s ease" }} />
-                    </div>
-                  </div>
-                ) : null}
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-                  <span
-                    title={av?.guards.reason || ""}
-                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${av?.guards.ok ? "#5f9d7e" : "#cbb79a"}`, background: av?.guards.ok ? "rgba(63,128,96,0.12)" : "rgba(120,100,75,0.08)", color: av?.guards.ok ? "#2e6448" : "#78634a" }}
-                  >
-                    护法：{av ? (av.guards.ok ? av.guards.names.join("、") : "暂无") : "—"}
-                  </span>
-                  <span
-                    title={av?.wards.reason || ""}
-                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${av?.wards.ok ? "#5f9d7e" : "#cbb79a"}`, background: av?.wards.ok ? "rgba(63,128,96,0.12)" : "rgba(120,100,75,0.08)", color: av?.wards.ok ? "#2e6448" : "#78634a" }}
-                  >
-                    阵法：{av ? (av.wards.ok ? av.wards.source : "未备") : "—"}
-                  </span>
-                  <span
-                    title={av?.pills.reason || ""}
-                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${av?.pills.ok ? "#5f9d7e" : "#cbb79a"}`, background: av?.pills.ok ? "rgba(63,128,96,0.12)" : "rgba(120,100,75,0.08)", color: av?.pills.ok ? "#2e6448" : "#78634a" }}
-                  >
-                    丹药：{av ? (av.pills.ok ? av.pills.reason : "未备") : "—"}
-                  </span>
-                  <span
-                    style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, border: `1px solid ${seclInfo.threats.length ? "#c27a66" : "#cbb79a"}`, background: seclInfo.threats.length ? "rgba(165,68,50,0.1)" : "rgba(120,100,75,0.08)", color: seclInfo.threats.length ? "#8f3326" : "#78634a" }}
-                  >
-                    {seclInfo.threats.length ? `外界盯梢：${seclInfo.threats.length} 桩` : "眼下清静"}
-                  </span>
-                </div>
-                {seclInfo.threats.length ? (
-                  <div className="pb-sub" style={{ marginTop: 4 }}>
-                    {seclInfo.threats.map((t) => t.label).join("；")}
-                  </div>
-                ) : null}
-              </div>
-
-              <ScenePlayBar
-                sessionId={sessionId}
-                tone="paper"
-                sceneLabel="洞府"
-                quickPrompts={[
-                  "闭目调息休息，养足精神",
-                  "练习功法，沉淀修为求精进",
-                  "研习技艺心得，琢磨提升",
-                  "静心潜修数日，看外界有何变化",
-                  "清点洞府阵法、丹药与随身之物",
-                ]}
-                placeholder="在洞府中休息、练功、研习或闭关冲境（直连主正文同源推演）…"
-                onTurnDone={() => {
-                  void loadSecl();
-                  void loadWish();
-                  onChanged?.();
-                }}
-              />
-
-              {(lastOutcome || seclInfo.last) ? (() => {
-                const o: Outcome = (lastOutcome || seclInfo.last)!;
-                const dur = typeof o.monthsElapsed === "number" ? fmtDur(o.monthsElapsed) : `${o.yearsElapsed ?? o.years ?? 0} 年`;
-                const gainLine = typeof o.cultivationGain === "number"
-                  ? `修为进境：+${o.cultivationGain} 点${o.breakthrough ? ` · 破境：${o.previousRealm} → ${o.breakthrough}` : o.realm ? ` · 当前境界：${o.realm}（功力 ${o.points ?? "—"}）` : ""}`
-                  : "";
-                return (
-                  <details className="pb-card" style={{ cursor: "pointer" }}>
-                    <summary className="pb-card-top" style={{ listStyle: "none" }}>
-                      <b>过往闭关记录 · {OUTCOME_LABEL[o.kind] || o.kind}</b>
-                      <span className="pb-sub">{dur} · 出关时 {o.ageAfter ?? "—"} 岁</span>
-                    </summary>
-                    <div className="pb-line" style={{ marginTop: 6 }}>{o.reason}</div>
-                    {(o.diary || []).map((d, i) => <div key={i} className="pb-diary">{d}</div>)}
-                    {gainLine ? <div className="pb-sub">{gainLine}</div> : null}
-                    {chronicle.length ? (
-                      <div className="pb-chronicle">
-                        <div className="pb-sect">那些年外界发生的大事</div>
-                        {chronicle.map((c, i) => (
-                          <div key={i} className="pb-line">· 〔{CHRONICLE_KIND[c.kind] || c.kind}〕{c.title}：{c.detail}</div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </details>
-                );
-              })() : null}
-            </>
-          )}
-        </div>
+      {caveOpen && (
+        <CaveDwellingPanel
+          sessionId={sessionId}
+          originLabel="宗门"
+          onClose={() => setCaveOpen(false)}
+          onChanged={() => {
+            void loadSecl();
+            void loadWish();
+            onChanged?.();
+          }}
+        />
+      )}
+      {grudgeOpen && (
+        <RainDesk
+          sessionId={sessionId}
+          initialSection="hatred"
+          onExit={() => setGrudgeOpen(false)}
+        />
       )}
     </div>
   );

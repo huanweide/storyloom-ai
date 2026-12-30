@@ -14,6 +14,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { deriveKarmaLedger, karmaDue } from "@/core/game/karma-ledger";
+import { buildUnifiedGrudgeLedger } from "@/core/game/unified-grudge";
 import { buildUnifiedPromises, promisesForKarma } from "@/core/game/promise-sync";
 import { loadCapsules } from "@/core/game/capsule-memory";
 import { normalizePartyBuffs, normalizePartyMembers } from "@/core/game/town-gameplay";
@@ -36,11 +37,20 @@ export async function GET(req: Request) {
     // v3.92.0（P2）：因果账同时认对话约定与商铺/任务约定（统一镜像，同 id 不重复记）。
     const promises = promisesForKarma({ promises: ext.promises, tradeContracts: ext.tradeContracts, playerName });
     const ledger = deriveKarmaLedger({ promises, events: ext.npcEvents, socialLog: ext.socialLog, links: ext.links });
+    const grudgeLedger = buildUnifiedGrudgeLedger({
+      playerName,
+      promises,
+      events: ext.npcEvents,
+      socialLog: ext.socialLog,
+      links: ext.links,
+      plots: ext.plots,
+    });
     const capsules = session.sagaId ? loadCapsules(session.sagaId, { sessionId: session.id, limit: 30 }) : [];
     const extRec = ext as unknown as Record<string, unknown>;
     return NextResponse.json({
       ok: true,
       ledger,
+      grudgeLedger,
       /** 统一约定视图：active / fulfilled / broken（对话约定 + 商铺/任务契约） */
       promises: buildUnifiedPromises({ promises: ext.promises, tradeContracts: ext.tradeContracts, playerName }),
       capsules,

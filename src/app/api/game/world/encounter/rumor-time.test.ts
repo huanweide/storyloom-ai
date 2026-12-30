@@ -75,7 +75,7 @@ async function seed(id:string){
     洪师傅:{name:"洪师傅",craftPost:region+"/sword",role:"铸剑师",location:region,money:7},
     卢三:{name:"卢三",role:"镖师",location:region,money:120},
     姚五:{name:"姚五",role:"商人",location:region,money:96},
-  },ext:{places:{current:region,known:[region,"帝都"]},workshops:book,clock:{day:2,period:0},economy:{wallet:{amount:90,currency:"银两"}}}};
+  },ext:{places:{current:region,known:[region,"帝都","芦滩"]},workshops:book,clock:{day:2,period:0,clockVersion:2},economy:{wallet:{amount:90,currency:"银两"}}}};
   tickMarket(c,book,shop,1,2);
   captureShelf(c,shop,2);
   const item=c.items.find(i=>i.craft)!;
@@ -150,6 +150,15 @@ describe("游历与城镇共用时辰",()=>{
     expect(await saved(id)).toEqual(after);
     expect(sandbox.prompts).toHaveLength(prompts);
   });
+  it("禁绝无依据许愿入境与造景（403），未打听地点不可直达",async()=>{
+    const id="field-forbid-wish";
+    await seed(id);
+    const wish=await call(id,0,"create",{text:"天外浮空仙宫"});
+    expect(wish.status).toBe(403);
+    const wishJson=await wish.json();
+    expect(wishJson.error).toContain("无此去路");
+    expect(sandbox.prompts).toHaveLength(0);
+  });
   it("首次造场算一次，读场、旧版本、失败行动均不凑足第三步",async()=>{
     const id="field-clock";
     await seed(id);
@@ -164,7 +173,7 @@ describe("游历与城镇共用时辰",()=>{
     // 已经调用到造场环节，模型却只回半份资料。此时也不能先把第三步记掉。
     const unchanged=await state(id);
     sandbox.output="{}";
-    await denied(id,scene.rev,"add",{text:"沿岸往前走"});
+    await denied(id,scene.rev,"add",{text:"前往芦滩"});
     expect(await state(id)).toEqual(unchanged);
     const before=await saved(id);
     expect(before.clock).toMatchObject({day:2,period:0});
@@ -209,7 +218,7 @@ describe("游历与城镇共用时辰",()=>{
     await prisma.gameSession.update({where:{id},data:{extensions:ext}});
     const before=await state(id);
     const remote=await call(id,scene.rev,"read");
-    expect(await remote.json()).toEqual({region:"帝都",scene:null,rev:scene.rev});
+    expect(await remote.json()).toMatchObject({region:"帝都",scene:null,rev:scene.rev});
     await denied(id,scene.rev,"rest");
     await denied(id,0,"create",{region:"帝都",text:"到城外走走"});
     expect(await state(id)).toEqual(before);

@@ -13,6 +13,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { normalizePlots, plotsTargeting } from "@/core/game/world-plots";
+import { buildUnifiedGrudgeLedger } from "@/core/game/unified-grudge";
 import { normalizeAuraBuffs } from "@/core/game/aura-buffs";
 
 export const dynamic = "force-dynamic";
@@ -32,11 +33,21 @@ export async function GET(req: Request) {
   if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
   const ext = parseExtensions(session.extensions);
   const playerName = session.saga?.playAsName || "";
+  const plots = normalizePlots(ext.plots);
+  const grudgeLedger = buildUnifiedGrudgeLedger({
+    playerName,
+    promises: ext.promises,
+    events: ext.npcEvents,
+    socialLog: ext.socialLog,
+    links: ext.links,
+    plots,
+  });
   return NextResponse.json({
     ok: true,
     playerName,
     round: session.currentRound,
-    plots: normalizePlots(ext.plots),
+    plots,
+    grudgeLedger,
     plotsMine: plotsTargeting(ext.plots, playerName),
     auras: normalizeAuraBuffs(ext.auraBuffs),
   });

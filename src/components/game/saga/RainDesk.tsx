@@ -73,6 +73,7 @@ export function RainDesk({
     [party, invite] = useState<string[]>([]);
   const [restPartner, setRestPartner] = useState("");
   const [restChoiceMap, setRestChoiceMap] = useState<Record<string, string>>({});
+  const [intelFilter, setIntelFilter] = useState<"all" | "public" | "rumor" | "inner" | "secret">("all");
   const dialog = useRef<HTMLDialogElement>(null),
     active = useRef(false);
   const unit = v?.currency || "文";
@@ -670,6 +671,49 @@ export function RainDesk({
                 )}
                 {page === "intel" && (
                   <>
+                    <div
+                      data-testid="rain-intel-circles"
+                      style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}
+                    >
+                      {(
+                        [
+                          ["all", "全部"],
+                          ["public", "街谈"],
+                          ["rumor", "传闻"],
+                          ["inner", "圈内"],
+                          ["secret", "绝密"],
+                        ] as const
+                      ).map(([k, lbl]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          aria-pressed={intelFilter === k}
+                          onClick={() => setIntelFilter(k)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    {Array.isArray(v.intelFeed) && v.intelFeed.length > 0 && (
+                      <div data-testid="rain-merged-intel" style={{ display: "grid", gap: 8, marginBottom: 12 }}>
+                        {v.intelFeed
+                          .filter((x: Row) => intelFilter === "all" || x.circle === intelFilter)
+                          .map((x: Row) => (
+                            <article key={x.id}>
+                              <h3>
+                                <span style={{ fontSize: 12, marginRight: 6, opacity: 0.78 }}>
+                                  〔{x.circleLabel || "传闻"}〕
+                                </span>
+                                {x.claim}
+                              </h3>
+                              <p>
+                                {x.source}
+                                {x.destination ? " · " + x.destination : ""}
+                              </p>
+                            </article>
+                          ))}
+                      </div>
+                    )}
                     <TidingsDesk sessionId={sessionId} mode="book" onChanged={() => {
                       notifyLedgerChanged("rain");
                       void run();
@@ -745,9 +789,23 @@ export function RainDesk({
                 )}
                 {page === "hatred" && (
                   <>
-                    <h2>人情与旧怨</h2>
+                    <h2>恩怨簿</h2>
+                    {Array.isArray(v.grudgeLedger) && v.grudgeLedger.length > 0 && (
+                      <div data-testid="rain-unified-grudge" style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+                        {v.grudgeLedger.map((g: Row) => (
+                          <article key={g.id}>
+                            <h3>
+                              <span style={{ fontSize: 12, marginRight: 6, opacity: 0.8 }}>
+                                〔{g.categoryLabel} · {g.statusLabel}〕
+                              </span>
+                              {g.title}
+                            </h3>
+                            {g.detail && g.detail !== g.title && <p>{g.detail}</p>}
+                          </article>
+                        ))}
+                      </div>
+                    )}
                     {picker}
-                    <p>好感与仇恨各自增减。主动求和要花一个时段，对方也可能拒绝。</p>
                     {[...people]
                       .sort((a, b) => b.hatred - a.hatred)
                       .filter((x) => !name || x.name === name)

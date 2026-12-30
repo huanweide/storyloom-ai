@@ -26,6 +26,7 @@ import {
   type ExploreNode,
 } from "@/core/game/explore-map";
 import { tierLabel } from "@/core/game/place-hierarchy";
+import { shouldPrefetchPlaceImage } from "@/core/game/world-auto-events";
 
 export interface ExploreMapProps {
   open: boolean;
@@ -213,6 +214,15 @@ export function ExploreMap({ open, sessionId, sagaId, onClose, onGoto, autoHiera
         if (cursorNode.childLayerId) enterLayer(cursorNode.childLayerId);
         else setToast(`你就在${cursorNode.name}——这里没有更深的地方了`);
       } else {
+        // 包 3：仅在开启 AI 自动生图且尚无自定义图时异步预热，绝不阻塞前往
+        const hasCustomImage = Boolean((cursorNode as { imageVersion?: number }).imageVersion);
+        if (shouldPrefetchPlaceImage({ autoPlaceImage: Boolean(autoHierarchy), enteringBlock: true, hasCustomImage })) {
+          void fetch("/api/game/places/image", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sessionId, name: cursorNode.name }),
+          }).catch(() => {});
+        }
         onGoto(cursorNode.name, hint.trim() || undefined);
       }
       return;
