@@ -61,6 +61,11 @@ export interface GameEntity {
 // ─── 背包物品 ─────────────────────────────────────────────────
 
 export interface GameItem {
+  /** 散货成交后随单件流转；旧档和未拆包库存可以没有编号。 */
+  tradeLot?: string;
+  origin?: import("./shadow-policy").StolenOrigin;
+  /** 百工成品沿用制作时的实物编号，柜存、赎回和交割均保留。 */
+  studyPiece?: {id:string;kind:string;grade:string;detail:string;dosed?:boolean};
   /** 游历旅人穿戴的工坊实物，编号与物主同时匹配才有效。 */
   residentId?: string;
   /** 双坊实物。编号跟随物件，主人用 owner，穿戴位置用角色卡。 */
@@ -92,7 +97,28 @@ export interface GameItem {
   /** 最后一次转手给了谁 */
   to?: string;
   /** 第 6 期：机械战力/防御加成（读自 equipped 物品） */
-  effect?: { atk?: number; def?: number };
+  effect?: { atk?: number; def?: number; hp?: number; qi?: number; speed?: number; special?: string };
+  /** 游历与世界大事生成的唯一实物编号，防止重复发放与同名混淆 */
+  fieldItemId?: string;
+  /** 固定装备槽位：weapon | held | armor | accessory | equipment | outer | top | bottom | shoes */
+  slot?: string;
+  /** 物品品级：凡 / 良 / 珍 / 绝 */
+  rarity?: "common" | "fine" | "rare" | "legend";
+  /** 可主动使用的道具/法宝/秘籍元数据（战斗、游历、修炼与洞府共用） */
+  usable?: {
+    kind: "heal" | "qi" | "damage" | "shield" | "break" | "dispel" | "manual";
+    power: number;
+    desc: string;
+    cost?: string;
+    charges?: number;
+    maxCharges?: number;
+    artName?: string;
+    artGrade?: string;
+    artLimit?: string;
+  };
+  /** 装备耐久度（未填写的旧物品视为不受限） */
+  durability?: number;
+  maxDurability?: number;
   /** 第 6 期：气运禁忌标记（如 "不可丢弃"） */
   bound?: string;
   /** AI 创造/剧情里新编出来的物品（2026-12-19）：可被玩家在修改器里改名、换图标、写描述、定价 */

@@ -62,5 +62,12 @@ export function cardBag(items: CardItem[], owner: string, attire: unknown, conce
 export function effectText(effect: GameItem["effect"]) {
   const stat = (label: string, value?: number) =>
     value && Number.isFinite(value) ? label + (value > 0 ? " +" : " ") + value : "";
-  return [stat("攻击", effect?.atk), stat("防御", effect?.def)].filter(Boolean).join(" · ");
+  return [
+    stat("攻击", effect?.atk),
+    stat("防御", effect?.def),
+    stat("气血", effect?.hp),
+    stat("真气", effect?.qi),
+    stat("身法", effect?.speed),
+    effect?.special ? String(effect.special).trim() : "",
+  ].filter(Boolean).join(" · ");
 }

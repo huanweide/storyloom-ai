@@ -11,6 +11,8 @@
  *   6. 动态排行榜：每场按胜负、KO、击杀、连胜更新积分并重排；
  *   7. 归一化旧季存档里的 arena 结构（兼容 v3.91 只有 hp/odds/rounds 的记录）。
  */
+import { activeMoves, battleStats } from "./study-loadout";
+import { reversedMaster, lessonsOf } from "./study-catalog";
 import type { BattleMove, BattleRound } from "./battle-types";
 
 export type ArenaRules = "spar" | "blood";
@@ -220,6 +222,7 @@ function personaBrief(sheet: Record<string, any>): string {
 export interface BuildProfileOpts {
   tag?: ArenaRankTag;
   avatarUrl?: string;
+  bag?: any[];
 }
 
 /** 从角色卡构造战力档案：本事 / 兵刃 / 装备都真进数值与战录。 */
@@ -227,17 +230,28 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
   const s = (sheet && typeof sheet === "object" ? sheet : {}) as Record<string, any>;
   const weapons = strList(s.weapons, 4);
   const weapon = weapons[0] || "";
-  const abilities = strList(s.abilities, 5);
+  const abilities = activeMoves(s);
+  const vitals = battleStats(s, opts.bag || []);
   const equip = equipmentOf(s);
+  const bagEquipNames = (opts.bag || [])
+    .filter((i: any) => i && i.equipped && !i.damaged && (typeof i.durability !== "number" || i.durability > 0) && !/consumable|currency|quest|manual/.test(String(i.category || "")))
+    .map((i: any) => String(i.name || "").trim())
+    .filter(Boolean);
+  const mergedEquip = [...new Set([...equip.names, ...bagEquipNames])].slice(0, 8);
   const realm = String(s.realm || s.cultivation || s.level || "").trim();
   const arenaRank = String(s.arenaRank || "").trim();
+  const supreme = reversedMaster(s);
+  const injured = s.study?.reverseState?.phase === "伤脉";
+  const studied = lessonsOf(s).filter(l=>l.category==="martial" && l.xp>=l.need);
+  const training = Math.min(12,studied.reduce((n,l)=>n+(l.stage==="炉火纯青"?6:3),0));
   const power = clamp(
     Math.round(
-      10 +
+      10 + training + (supreme ? 88 : 0) - (injured ? 16 : 0) +
         realmScore(realm) +
-        Math.min(14, abilities.length * 2.2) +
-        (weapon ? 6 : 0) +
-        Math.min(10, equip.names.length * 2.2 + clamp((equip.atk + equip.def) * 0.6, 0, 8)) +
+        // 常驻护体不占招式栏，宫禁和赔率仍需计入已掌握的被动功法。
+        Math.min(14, (abilities.length + vitals.passives.length) * 2.2) +
+        (weapon || vitals.atkBonus > 0 ? 6 : 0) +
+        Math.min(10, mergedEquip.length * 2.2 + clamp((equip.atk + equip.def + vitals.atkBonus) * 0.6, 0, 8)) +
         arenaRankBonus(arenaRank),
     ),
     8,
@@ -251,12 +265,12 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     realm,
     weapon,
     abilities,
-    equipment: equip.names,
+    equipment: mergedEquip,
     persona: personaBrief(s),
-    attack: Math.round(10 + power * 0.42),
-    defense: Math.round(2 + power * 0.13),
-    speed: Math.round(8 + power * 0.18),
-    maxHp: Math.round(84 + power * 0.62),
+    attack: Math.round(10 + power * 0.42) + (supreme ? 42 : 0) + Math.min(14, vitals.atkBonus),
+    defense: Math.round(2 + power * 0.13) + vitals.guard,
+    speed: Math.round(8 + power * 0.18) + Math.min(8, vitals.speedBonus),
+    maxHp: vitals.hp,
     power,
     arenaRank,
     avatarUrl: opts.avatarUrl || "",
@@ -273,7 +287,7 @@ export function choicesForFighter(profile: ArenaFighterProfile, rules: ArenaRule
   if (profile.weapon) {
     list.push({ id: "weapon", label: `兵刃 · ${profile.weapon}`, desc: `亮出「${profile.weapon}」走一道杀招。`, kind: "weapon", source: profile.weapon });
   }
-  for (const ab of profile.abilities.slice(0, 3)) {
+  for (const ab of profile.abilities) {
     list.push({ id: `ability:${ab}`, label: `本事 · ${ab}`, desc: `催动「${ab}」压向对手。`, kind: "ability", source: ab });
   }
   if (rules === "blood") {

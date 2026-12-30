@@ -19,6 +19,17 @@ import {
   type AttireProfile,
 } from "./appearance-profile";
 import { resolveUniquePortrait } from "./portrait-uniqueness";
+import {
+  checkSettingConsistency,
+  materializeCharacterPower,
+  materializeFieldItem,
+  validateArtSubstance,
+  validateItemSubstance,
+  validateRumorSubstance,
+  type WorldTone,
+  type WorldToneInfo,
+} from "./world-substance";
+import type { WorldEvent } from "./world-events";
 
 export const MAX_ACTIVE_WORLD_EVENTS = 5;
 export const MONTHLY_SPAWN_MIN = 1;
@@ -345,6 +356,149 @@ const RELIC_TEMPLATES = [
   },
 ] as const;
 
+/** 按世界基调分档的离线奇遇模板（未传 tone 时沿用默认修仙池，兼容旧测例） */
+const TONE_EVENT_POOLS: Partial<Record<WorldTone, ReadonlyArray<{
+  kind: WorldEventKind;
+  title: string;
+  place: string;
+  rumor: string;
+  detail: string;
+  treasureName: string;
+  treasureKind: WorldEventTreasure["kind"];
+  value: number;
+  guardian?: {
+    name: string; gender: "男" | "女"; age: number; role: string; realm: string;
+    appearanceText: string; attireText: string; background: string;
+    artName: string; itemName: string; disposition: GuardianCharacterCard["disposition"];
+    negotiationHint: string; requestedPortrait: string;
+  };
+}>>> = {
+  wuxia: [
+    {
+      kind: "simple_secret",
+      title: "断桥暗格剑谱",
+      place: "枯柳断桥",
+      rumor: "老船夫夜里看见有人在断桥石缝藏了油布包裹的剑谱。",
+      detail: "石缝里压着一卷前辈剑客留下的手抄剑谱，江湖豪强尚未察觉。",
+      treasureName: "断柳十三剑谱",
+      treasureKind: "manual",
+      value: 220,
+    },
+    {
+      kind: "contested_realm",
+      title: "废庄秘库争锋",
+      place: "落雁废庄",
+      rumor: "几路镖局与山寨好手堵在废庄地窖外僵持不下。",
+      detail: "前朝镖头遗留的兵器暗库露了风声，守门老人只认信物与道义。",
+      treasureName: "惊鸿玄铁刀",
+      treasureKind: "relic",
+      value: 420,
+      guardian: {
+        name: "陆千帆", gender: "男", age: 44, role: "守库老镖头", realm: "宗师",
+        appearanceText: "鬓角微霜，右臂缠旧绷带，眼神锐利",
+        attireText: "深灰棉袍，腰挎黑鞘短刀",
+        background: "曾走遍七省镖路，为守老东家遗托独居废庄多年。",
+        artName: "回风断水刀", itemName: "精钢腰刀", disposition: "honorable",
+        negotiationHint: "查明当年劫镖旧案或立誓不滥杀无辜",
+        requestedPortrait: "/portraits/ancient/spare-cold-swordsman.webp",
+      },
+    },
+  ],
+  historical: [
+    {
+      kind: "simple_secret",
+      title: "旧驿夹墙密册",
+      place: "北郭旧驿",
+      rumor: "驿卒修墙时撬出半本记着军粮去向的旧账册。",
+      detail: "封存多年的夹墙暗格，藏着足以撬动地方官场的一份证词与信物。",
+      treasureName: "前任督粮密册",
+      treasureKind: "curio",
+      value: 260,
+    },
+    {
+      kind: "contested_realm",
+      title: "古窑暗仓对峙",
+      place: "官窑旧址",
+      rumor: "两股势力为争夺一批遗失印信与银票堵在旧窑门口。",
+      detail: "窑口藏着前朝督造留下的铁匣，老匠人死守门栓不肯退让。",
+      treasureName: "监造玄铜虎符",
+      treasureKind: "relic",
+      value: 460,
+      guardian: {
+        name: "韩守义", gender: "男", age: 49, role: "旧窑看守", realm: "名宿",
+        appearanceText: "眉目刚毅，掌心满是老茧，神情克制",
+        attireText: "靛蓝短打，腰系铜锁",
+        background: "原是边军老卒，奉旧主之命看守这批见不得光的凭据。",
+        artName: "边军横刀术", itemName: "玄铁短刀", disposition: "stern",
+        negotiationHint: "亮明公道立场或助他安置旧部遗孤",
+        requestedPortrait: "/portraits/ancient/spare-blacksmith.webp",
+      },
+    },
+  ],
+  fantasy: [
+    {
+      kind: "simple_secret",
+      title: "沉星塔残卷",
+      place: "苔石星塔",
+      rumor: "林地守望者发现塔底暗室的封印裂开了一道缝隙。",
+      detail: "无主星塔里留着一卷被遗忘的奥术手稿，高塔议会尚不知情。",
+      treasureName: "星辉塑能残卷",
+      treasureKind: "manual",
+      value: 280,
+    },
+    {
+      kind: "contested_realm",
+      title: "翡翠秘库僵持",
+      place: "翡翠石门",
+      rumor: "佣兵团与圣殿骑士在石门前各自戒备，谁也不敢先破印。",
+      detail: "古老的守护法师拦在门前，只等懂得权衡的旅人破局。",
+      treasureName: "晨曦秘银圣印",
+      treasureKind: "relic",
+      value: 500,
+      guardian: {
+        name: "林岚", gender: "女", age: 31, role: "石门守望者", realm: "高阶",
+        appearanceText: "神色冷静，发间别银叶纹饰，目光清透",
+        attireText: "墨绿旅袍，手持白蜡木法杖",
+        background: "受托看护林地秘库，厌恶贪婪的掠夺者。",
+        artName: "风语护盾术", itemName: "秘银星徽", disposition: "curious",
+        negotiationHint: "共享外部情报或立誓不毁坏封印",
+        requestedPortrait: "/portraits/ancient/spare-white-swordswoman.webp",
+      },
+    },
+  ],
+  modern: [
+    {
+      kind: "simple_secret",
+      title: "旧档室失踪卷宗",
+      place: "江城旧仓",
+      rumor: "夜班保安在废弃仓库的铁柜里发现一份被藏起的加密账本。",
+      detail: "无人留意的旧仓暗间，藏着足以扳倒幕后黑手的关键证据。",
+      treasureName: "加密资金U盘",
+      treasureKind: "curio",
+      value: 240,
+    },
+    {
+      kind: "contested_realm",
+      title: "码头交接僵局",
+      place: "七号货运码头",
+      rumor: "两拨人马为一批遗失的关键样品堵在仓库铁门外对峙。",
+      detail: "退伍安保老陈守着货箱，双方都忌惮闹大引来警方。",
+      treasureName: "核心样本手提箱",
+      treasureKind: "relic",
+      value: 450,
+      guardian: {
+        name: "陈卫国", gender: "男", age: 45, role: "仓库安保", realm: "老练",
+        appearanceText: "寸头硬朗，左眉有疤，神情警惕",
+        attireText: "深色夹克，腰挂对讲机",
+        background: "前特种安保，收了委托死守铁门不让闲杂人等靠近。",
+        artName: "近身擒拿术", itemName: "防割战术手套", disposition: "stern",
+        negotiationHint: "出示可信凭据或承诺护送货主平安",
+        requestedPortrait: "/portraits/ancient/spare-blacksmith.webp",
+      },
+    },
+  ],
+};
+
 function pickFactions(factions: readonly string[], rng: () => number, count: number): string[] {
   const pool = factions.filter(Boolean);
   if (!pool.length) return ["散修盟", "青岚宗"].slice(0, count);
@@ -371,6 +525,7 @@ export function advanceWorldAutoEvents(
     factions?: readonly string[];
     region?: string;
     forceKinds?: WorldEventKind[];
+    tone?: WorldTone;
     rng?: () => number;
   },
 ): { state: WorldAutoState; spawned: WorldAutoEvent[]; settled: WorldAutoEvent[] } {
@@ -430,13 +585,55 @@ export function advanceWorldAutoEvents(
     : Math.min(room, MONTHLY_SPAWN_MIN + (rng() >= 0.45 ? 1 : 0));
 
   const kindPool: WorldEventKind[] = ["simple_secret", "contested_realm", "ore_vein", "relic_treasure"];
+  const tonePool = input.tone && input.tone !== "xianxia" ? TONE_EVENT_POOLS[input.tone] : undefined;
 
   for (let n = 0; n < wantCount; n++) {
     serial++;
+    const id = `wae-${month}-${serial}`;
+
+    if (tonePool?.length && !input.forceKinds?.length) {
+      const tpl = tonePool[serial % tonePool.length];
+      const involved = tpl.guardian ? pickFactions(factionsPool, rng, tpl.kind === "contested_realm" ? 2 : 1) : [];
+      const guardian = tpl.guardian
+        ? buildGuardianCharacterCard({ id: `guard-${id}`, ...tpl.guardian, faction: involved[0] || "江湖客" }, usedPortraits)
+        : undefined;
+      const ev: WorldAutoEvent = {
+        id,
+        kind: tpl.kind,
+        title: tpl.title,
+        place: tpl.place,
+        region,
+        backdrop: resolveWorldEventBackdrop(tpl.kind, tpl.place),
+        rumorLine: tpl.rumor,
+        detailLine: tpl.detail,
+        createdMonth: month,
+        createdDay: clock.day,
+        resolveAfterMonth: month + (tpl.guardian ? 3 : 4),
+        status: "active",
+        knownByPlayer: false,
+        factions: involved,
+        standoffNote: tpl.kind === "contested_realm" && involved.length ? `${involved.join("与")}互不相让，皆忌惮守门人` : undefined,
+        ...(guardian ? { guardian } : {}),
+        treasure: {
+          id: `tr-${id}`,
+          name: tpl.treasureName,
+          kind: tpl.treasureKind,
+          value: tpl.value,
+          valueTier: tpl.value >= 300 ? "rich_only" : "ordinary",
+          desc: tpl.detail,
+        },
+        witnesses: [],
+        propagationQueue: [],
+        alertedFactions: [],
+      };
+      events.push(ev);
+      spawned.push(ev);
+      continue;
+    }
+
     const kind =
       input.forceKinds?.[n] ||
       kindPool[Math.floor(Math.max(0, Math.min(0.9999, rng())) * kindPool.length)];
-    const id = `wae-${month}-${serial}`;
 
     if (kind === "simple_secret") {
       const tpl = SIMPLE_TEMPLATES[serial % SIMPLE_TEMPLATES.length];
@@ -745,4 +942,228 @@ export function deriveTreasureTroubleHooks(
     }
   }
   return hooks;
+}
+
+/** 把守关活人转化为完整实装的角色卡（含 powerPanel / study.lessons / attire.worn） */
+export function guardianToCharacterSheet(
+  g: GuardianCharacterCard,
+  place: string,
+  round: number,
+): { sheet: Record<string, any>; item?: import("./types").GameItem } {
+  const item = g.items[0]
+    ? materializeFieldItem({
+        name: g.items[0],
+        desc: `${g.name}随身所持之物，见于${place}`,
+        owner: g.name,
+        round,
+        fieldItemId: `guardian-item:${g.id}`,
+        equipped: true,
+        source: `${g.name}随身`,
+      })
+    : undefined;
+  const base: Record<string, any> = {
+    name: g.name,
+    gender: g.gender,
+    age: g.age,
+    role: g.role,
+    faction: g.faction,
+    realm: g.realm,
+    portrait: g.portrait,
+    appearance: g.appearance,
+    appearanceProfile: g.appearanceProfile,
+    attireProfile: g.attireProfile,
+    background: g.background,
+    location: place,
+    status: { location: place },
+  };
+  const sheet = materializeCharacterPower(base, {
+    realm: g.realm,
+    arts: g.arts.map((a) => ({
+      name: a.name,
+      mastery: a.mastery,
+      grade: a.mastery === "化境" ? "绝品" : a.mastery === "大成" ? "上品" : "中品",
+      limit: `${g.negotiationHint || "需耗气力稳住收势"}`,
+      source: g.faction,
+    })),
+    item,
+    event: `守驻${place}`,
+  });
+  return { sheet, item };
+}
+
+/** 把已打听或已结算余波的世界大事转为标准 WorldEvent（严格保持 knownBy 信息差） */
+export function worldAutoEventToWorldEvent(
+  ev: WorldAutoEvent,
+  opts: { round: number; knownBy: string[] },
+): WorldEvent {
+  const isAftermath = ev.status === "aftermath" && ev.aftermath;
+  return {
+    id: isAftermath ? `we-aftermath-${ev.id}` : `we-auto-${ev.id}`,
+    tick: 0,
+    round: opts.round,
+    scope: isAftermath ? "faction" : "local",
+    place: ev.place,
+    text: isAftermath ? ev.aftermath!.summary : `${ev.place}出现「${ev.title}」：${ev.rumorLine}`,
+    importance: isAftermath || ev.kind === "contested_realm" ? "major" : "notable",
+    knownBy: Array.from(new Set(opts.knownBy.filter(Boolean))),
+    source: isAftermath ? "world_auto:aftermath" : "world_auto:discover",
+  };
+}
+
+/** 构造动态世界大事生成提示词（结合本局世界观、势力与已知地点） */
+export function buildWorldEventPrompt(input: {
+  title: string;
+  toneInfo: WorldToneInfo;
+  region: string;
+  factions: readonly string[];
+  existingTitles: readonly string[];
+  clockDay: number;
+}): string {
+  return JSON.stringify({
+    任务: "生成1件契合本局世界观的高质量新地点奇遇/秘境/大事，拒绝水货死鱼废品，拒绝无条件无敌神器。",
+    世界: input.title,
+    基调: `${input.toneInfo.label}（${input.toneInfo.forbiddenHint}）`,
+    地区: input.region,
+    势力: input.factions.slice(0, 6),
+    已有事件避免重复: input.existingTitles.slice(-8),
+    输出格式: {
+      kind: "simple_secret|contested_realm|ore_vein|relic_treasure",
+      title: "6-14字事件名",
+      place: "新地点名",
+      rumor: "传闻一句，含具体利益或冲突悬念",
+      detail: "现场实情，含可介入的矛盾",
+      treasureName: "具体器物/秘籍/矿藏名",
+      treasureKind: "relic|manual|ore|curio",
+      treasureValue: 180,
+      guardian: "可选：{name,gender,age,role,realm,appearanceText,attireText,background,artName,artLimit,itemName,negotiationHint}",
+    },
+  });
+}
+
+/** 校验模型生成的世界大事草稿（过串戏、反死鱼、反开挂三道闸） */
+export function parseWorldEventProposal(
+  raw: string,
+  ctx: {
+    id: string;
+    month: number;
+    day: number;
+    region: string;
+    factions: readonly string[];
+    toneInfo: WorldToneInfo;
+    usedPortraits: Map<string, string>;
+  },
+): WorldAutoEvent | null {
+  try {
+    const o = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, "")) as Record<string, any>;
+    const kind: WorldEventKind = ["simple_secret", "contested_realm", "ore_vein", "relic_treasure"].includes(o.kind)
+      ? o.kind
+      : "contested_realm";
+    const title = String(o.title || "").trim().slice(0, 24);
+    const place = String(o.place || "").trim().slice(0, 24);
+    const rumor = String(o.rumor || "").trim().slice(0, 120);
+    const detail = String(o.detail || "").trim().slice(0, 160);
+    const tName = String(o.treasureName || "").trim().slice(0, 32);
+    const tKind: WorldEventTreasure["kind"] = ["relic", "manual", "ore", "curio"].includes(o.treasureKind) ? o.treasureKind : "relic";
+    const value = Math.max(60, Math.min(800, Math.trunc(Number(o.treasureValue) || 260)));
+
+    if (!title || !place) return null;
+    if (!checkSettingConsistency(`${title} ${place} ${rumor} ${detail} ${tName}`, ctx.toneInfo.tone, ctx.toneInfo).ok) return null;
+    if (!validateRumorSubstance(rumor).ok) return null;
+    if (!validateItemSubstance({ name: tName, desc: detail }).ok) return null;
+
+    let guardian: GuardianCharacterCard | undefined;
+    if (o.guardian && typeof o.guardian === "object" && o.guardian.name) {
+      const g = o.guardian;
+      const artCheck = validateArtSubstance({ name: String(g.artName || ""), limit: String(g.artLimit || "耗气较重") });
+      if (!artCheck.ok) return null;
+      if (!checkSettingConsistency(`${g.role || ""} ${g.realm || ""} ${g.artName || ""} ${g.itemName || ""}`, ctx.toneInfo.tone, ctx.toneInfo).ok) return null;
+      guardian = buildGuardianCharacterCard(
+        {
+          id: `guard-${ctx.id}`,
+          name: String(g.name).trim().slice(0, 12),
+          gender: g.gender === "女" ? "女" : "男",
+          age: Math.max(18, Math.min(999, Math.trunc(Number(g.age) || 35))),
+          role: String(g.role || "守关人").trim().slice(0, 20),
+          faction: ctx.factions[0] || "散修",
+          realm: String(g.realm || ctx.toneInfo.realms.at(-2) || "好手").trim().slice(0, 16),
+          appearanceText: String(g.appearanceText || "神情沉静，目光有神").trim().slice(0, 60),
+          attireText: String(g.attireText || "深色旅袍，衣襟利落").trim().slice(0, 60),
+          background: String(g.background || "因旧诺独守此处。").trim().slice(0, 120),
+          artName: String(g.artName).trim().slice(0, 24),
+          itemName: String(g.itemName || "佩剑").trim().slice(0, 24),
+          negotiationHint: String(g.negotiationHint || "以理相商或出示凭据").trim().slice(0, 60),
+        },
+        ctx.usedPortraits,
+      );
+    }
+
+    return {
+      id: ctx.id,
+      kind,
+      title,
+      place,
+      region: ctx.region,
+      backdrop: resolveWorldEventBackdrop(kind, place),
+      rumorLine: rumor,
+      detailLine: detail,
+      createdMonth: ctx.month,
+      createdDay: ctx.day,
+      resolveAfterMonth: ctx.month + 3,
+      status: "active",
+      knownByPlayer: false,
+      factions: [...ctx.factions].slice(0, kind === "contested_realm" ? 2 : 1),
+      ...(guardian ? { guardian } : {}),
+      treasure: { id: `tr-${ctx.id}`, name: tName, kind: tKind, value, valueTier: value >= 300 ? "rich_only" : "ordinary", desc: detail },
+      witnesses: [],
+      propagationQueue: [],
+      alertedFactions: [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 支持可选模型动态生成 + 严格闸门校验 + 离线同基调池兜底 */
+export async function advanceWorldAutoEventsWithModel(
+  rawState: WorldAutoState | undefined,
+  input: {
+    clock: unknown;
+    title: string;
+    toneInfo: WorldToneInfo;
+    existingPortraits?: Map<string, string>;
+    factions?: readonly string[];
+    region?: string;
+    ask?: (prompt: string) => Promise<string>;
+  },
+): Promise<{ state: WorldAutoState; spawned: WorldAutoEvent[]; settled: WorldAutoEvent[] }> {
+  const st = normalizeWorldAutoState(rawState);
+  const clock = normalizeClock(input.clock);
+  const month = gameMonthOfClock(clock);
+  if (!input.ask || (st.lastSimulatedMonth !== null && month <= st.lastSimulatedMonth)) {
+    return advanceWorldAutoEvents(st, { ...input, tone: input.toneInfo.tone });
+  }
+  const usedPortraits = input.existingPortraits ? new Map(input.existingPortraits) : new Map<string, string>();
+  const factions = input.factions?.length ? input.factions : ["青岚宗", "黑风楼"];
+  const region = input.region || "落石镇";
+  const base = advanceWorldAutoEvents(st, { ...input, tone: input.toneInfo.tone, forceKinds: [] });
+  const activeCount = base.state.events.filter((e) => e.status === "active").length;
+  if (activeCount >= MAX_ACTIVE_WORLD_EVENTS) return base;
+
+  const serial = base.state.serial + 1;
+  const id = `wae-${month}-${serial}`;
+  const prompt = buildWorldEventPrompt({
+    title: input.title,
+    toneInfo: input.toneInfo,
+    region,
+    factions,
+    existingTitles: base.state.events.map((e) => e.title),
+    clockDay: clock.day,
+  });
+  const raw = await input.ask(prompt).catch(() => "");
+  const dynamic = raw
+    ? parseWorldEventProposal(raw, { id, month, day: clock.day, region, factions, toneInfo: input.toneInfo, usedPortraits })
+    : null;
+  if (!dynamic) return advanceWorldAutoEvents(st, { ...input, tone: input.toneInfo.tone });
+  const events = [...base.state.events, dynamic].slice(-24);
+  return { state: { lastSimulatedMonth: month, serial, events }, spawned: [dynamic], settled: base.settled };
 }

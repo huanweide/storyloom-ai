@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { askAboutItem } from "@/core/game/card-loadout";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
-import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import type { DistrictView as PublicScene } from "@/core/game/field-district";
 import { divideSites } from "@/core/game/field-sites";
 import { EncounterScenery } from "./EncounterScenery";
@@ -12,11 +12,23 @@ import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
 import type { GuardianApproach, WorldAutoEvent } from "@/core/game/world-auto-events";
 import c from "./LivingScene.module.css";
 
+interface Road {
+  to: string;
+  remainingLegs: number;
+  interruption?: string;
+  waypoint?: string;
+}
+
 interface UnlockedDestination {
+  region?: string;
   name: string;
   source: string;
   backdrop?: string;
   eventId?: string;
+}
+
+function placeSource(d: UnlockedDestination) {
+  return d.region && d.region !== d.name ? d.region + " · " + d.source : d.source;
 }
 
 function portrait(a: PublicScene["actorList"][number]) {
@@ -43,11 +55,15 @@ export function LivingScene({
   const [pending, setPending] = useState("read");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const [canWait, setCanWait] = useState(false);
+  const [road, setRoad] = useState<Road | null>(null);
   const [unlocked, setUnlocked] = useState<UnlockedDestination[]>([]);
   const [autoEvents, setAutoEvents] = useState<WorldAutoEvent[]>([]);
   const [tab, setTab] = useState<"main" | "near">("main");
   const context = useRef({ region: "", rev: 0 });
   const lists = divideSites(scene?.sites ?? []);
+  const localNames = new Set(scene?.sites.map(site => site.name));
+  const otherDestinations = unlocked.filter(d => !localNames.has(d.name));
   const [chosen, choose] = useState<string>();
   const [draft, setDraft] = useState("");
   const busy = useRef<AbortController | null>(null);
@@ -73,7 +89,7 @@ export function LivingScene({
           ...(actor ? { target: actor.key, actorId: actor.actorId } : {}),
           ...(op === "say"
             ? { target: actor?.key, text: draft.trim() }
-            : op === "create" || op === "add"
+            : op === "create" || op === "add" || op === "continue"
               ? { text: String(destinationText || "").trim() }
               : {}),
         }),
@@ -85,17 +101,21 @@ export function LivingScene({
       const next: PublicScene | null = data.scene;
       context.current = { region: next?.region ?? data.region, rev: next?.rev ?? data.rev };
       setScene(next);
+      setRoad(data.journey ?? null);
+      setCanWait(data.canWait === true);
+      if (!next) setMenu(null);
       if (Array.isArray(data.unlockedDestinations)) setUnlocked(data.unlockedDestinations);
       if (Array.isArray(data.autoEvents)) setAutoEvents(data.autoEvents);
       setReady(true);
       if (next) {
-        if (next.site !== scene?.site || !next.actorList.some((a) => a.key === chosen)) {
-          choose(next.actorList[0]?.key);
+        const arrival = (op === "wait" || op === "investigate") && next.guestKey;
+        if (arrival || next.region !== scene?.region || next.site !== scene?.site || !next.actorList.some((a) => a.key === chosen)) {
+          choose(arrival || next.actorList[0]?.key);
           setDraft("");
         }
         if (op === "say") setDraft("");
-        if (op !== "read") notifyLedgerChanged("world");
       }
+      if (op !== "read") notifyLedgerChanged("world");
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "连接中断，请重读此地。");
     } finally {
@@ -111,9 +131,12 @@ export function LivingScene({
       busy.current?.abort();
       busy.current = null;
     };
-    // 只在进入这份存档时读取，付费动作均须点击。
+    // 入场和账本更新只读，扣时动作须点击。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
+  useEffect(() => onLedgerChanged(() => {
+    if (!busy.current) void run("read");
+  }));
   const [menu, setMenu] = useState<"sites" | "actions" | "history" | "intel" | null>(null);
   const openers = useRef<Partial<Record<"sites" | "actions" | "history" | "intel", HTMLButtonElement>>>({});
   const child = useRef<HTMLDivElement>(null);
@@ -146,9 +169,9 @@ export function LivingScene({
     setMenu(null);
     setTab("main");
   };
-  const move = (op: string) => {
+  const move = (op: string, destination?: string) => {
     dismiss();
-    void run(op);
+    void run(op, destination);
   };
   useEffect(() => {
     if (!menu) return;
@@ -156,7 +179,7 @@ export function LivingScene({
     if (menu === "history" && history.current) history.current.scrollTop = history.current.scrollHeight;
   }, [menu]);
   const openCard = (a: NonNullable<typeof actor>) =>
-    requestCharacterCard(a.name, {
+    a.actorId.startsWith("life:") ? requestCharacterCard(a.name) : requestCharacterCard(a.name, {
       encounterView: true,
       actorId: a.actorId,
       location: scene?.location.name,
@@ -258,6 +281,40 @@ export function LivingScene({
                 </svg>
               </>,
             )}
+          {canWait && !road && (
+            <div className={c.waitControls}>
+              {scene && <span className={c.hour}>{scene.clockLabel}</span>}
+              {scene?.emergency && (
+                <button type="button" className={c.follow} disabled={frozen}
+                  title={"救治"+scene.emergency} onClick={()=>void run("tend")}>救治</button>
+              )}
+              {scene?.relic && (
+                <button type="button" className={c.follow} disabled={frozen}
+                  title={scene.relic} onClick={()=>void run("recover")}>收遗物</button>
+              )}
+              {scene?.cooperation && onBattle && (
+                <button type="button" className={c.follow} data-op="join"
+                  title={scene.cooperation.allies.join("、")+" · 对阵 "+scene.cooperation.enemies.join("、")}
+                  disabled={frozen} onClick={() => {
+                    const team=scene.cooperation!;
+                    onBattle(team.enemies[0],{id:team.id,rev:scene.rev});
+                  }}>并肩</button>
+              )}
+              {scene?.followUp && (
+                <button type="button" className={c.follow} data-op="investigate"
+                  disabled={frozen} onClick={() => void run("investigate")}>
+                  {scene.followUp}
+                </button>
+              )}
+              <button type="button" className={c.wait} data-op="wait" aria-label="等待"
+                title="等待一个时段" disabled={frozen} onClick={() => void run("wait")}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 3h14M5 21h14M7 3v3c0 3 3 4 5 6-2 2-5 3-5 6v3M17 3v3c0 3-3 4-5 6 2 2 5 3 5 6v3M9 18l3-2 3 2" />
+                </svg>
+                {pending === "wait" ? "稍候" : "等待"}
+              </button>
+            </div>
+          )}
           {!!field?.intel.length && (
             <button
               className={c.intel}
@@ -341,10 +398,30 @@ export function LivingScene({
           </div>
         ) : (
           <div className={c.setup} data-testid="unlocked-destinations-panel">
-            {ready && (
-              <div style={{ width: "min(640px, 92vw)", display: "flex", flexDirection: "column", gap: 14 }}>
+            {road ? (
+              <div className={c.destinations} aria-live="polite">
+                <h2>前往{road.to}</h2>
+                <div>{road.waypoint || "途中"} · 还剩{road.remainingLegs}程</div>
+                {road.interruption && <div>{road.interruption}</div>}
+                <div className={c.roadActions}>
+                  {road.interruption ? (
+                    /通报|凭信/.test(road.interruption) ? (
+                      <button disabled={frozen} onClick={() => void run("continue", "请人通报")}>请人通报</button>
+                    ) : (
+                      <>
+                        <button disabled={frozen} onClick={() => void run("continue", "上前查看")}>上前查看</button>
+                        <button disabled={frozen} onClick={() => void run("continue", "探路绕行")}>探路绕行</button>
+                      </>
+                    )
+                  ) : (
+                    <button disabled={frozen} onClick={() => void run("continue")}>继续赶路</button>
+                  )}
+                </div>
+              </div>
+            ) : ready && (
+              <div className={c.destinations}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h2 style={{ margin: 0, fontSize: 18, letterSpacing: "0.08em", color: "#f6ecda" }}>已闻去处</h2>
+                  <h2>已闻去处</h2>
                   <button
                     type="button"
                     onClick={onClose}
@@ -363,24 +440,24 @@ export function LivingScene({
                 {unlocked.length === 0 ? (
                   <p style={{ color: "rgba(246,236,218,0.72)", fontSize: 14, margin: "8px 0" }}>尚无去路</p>
                 ) : (
-                  <div style={{ display: "grid", gap: 10 }}>
+                  <div className={c.routes}>
                     {unlocked.map((d) => {
                       const ev = d.eventId ? autoEvents.find((x) => x.id === d.eventId) : undefined;
                       return (
                         <div
                           key={d.name}
                           style={{
-                            borderRadius: 10,
+                            borderRadius: 6,
                             overflow: "hidden",
                             border: "1px solid rgba(212,182,126,0.34)",
-                            background: "rgba(22,18,14,0.78)",
+                            background: "#182827",
                             color: "#f4e8d2",
                           }}
                         >
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", gap: 12 }}>
                             <div>
                               <strong style={{ fontSize: 15 }}>{d.name}</strong>
-                              <span style={{ marginLeft: 8, fontSize: 12, color: "#d4b67e" }}>{d.source}</span>
+                              <span style={{ marginLeft: 8, fontSize: 12, color: "#d4b67e" }}>{placeSource(d)}</span>
                               {ev?.standoffNote && (
                                 <div style={{ fontSize: 12, color: "rgba(244,232,210,0.76)", marginTop: 4 }}>
                                   {ev.standoffNote}
@@ -640,6 +717,24 @@ export function LivingScene({
                     <b aria-hidden="true">{site.id === scene.site ? "◆" : "›"}</b>
                   </button>
                 ))}
+                {otherDestinations.length > 0 && (
+                  <>
+                    <h3 className={c.heard}>已闻去处</h3>
+                    {otherDestinations.map(d => (
+                      <button
+                        className={c.row}
+                        type="button"
+                        key={d.name}
+                        disabled={frozen}
+                        onClick={() => move("add", d.name)}
+                      >
+                        <span>{d.name}</span>
+                        <small>{placeSource(d)}</small>
+                        <b aria-hidden="true">›</b>
+                      </button>
+                    ))}
+                  </>
+                )}
               </>
             ) : menu === "actions" ? (
               <>

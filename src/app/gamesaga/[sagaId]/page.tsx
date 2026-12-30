@@ -37,6 +37,7 @@ import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import { PlaybookPanel } from "@/components/game/saga/PlaybookPanel";
 import { MarketPanel } from "@/components/game/saga/MarketPanel";
 import { LivingScene } from "@/components/game/saga/LivingScene";
+import { useWorldCommand } from "@/components/game/saga/WorldCommand";
 import { TownSandbox } from "@/components/game/saga/TownSandbox";
 import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
 import "./play-surface.css";
@@ -57,7 +58,7 @@ import { BattleStage } from "@/components/game/saga/BattleStage";
 import { BattleBook } from "@/components/game/saga/BattleBook";
 import { isPlaceInsideTown } from "@/core/game/town-travel";
 import { stripProtocolBlocks } from "@/core/game/narrative-stream-filter";
-import { BATTLE_VENUE_LABEL, inferBattleVenue } from "@/core/game/battle-ledger";
+import { battleVenueLabel } from "@/core/game/battle-ledger";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { detectAutoBattle } from "@/core/game/battle-auto";
 import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
@@ -454,6 +455,7 @@ function SagaDetailInner() {
   const [detectedNames, setDetectedNames] = useState<string[]>([]);
   const [options, setOptions] = useState<GameOption[]>([]);
   const [customInput, setCustomInput] = useState("");
+  const worldCommand=useWorldCommand(sessionId);
   // v3.22.0 游玩体验：① 本轮世界变动回执（模型提的改动是否被采用）；② 行动草稿自动保存。
   const [worldNote, setWorldNote] = useState<string | null>(null);
   // v3.23.0 键盘游标：WASD / 方向键移动高亮的那条路（null = 还没高亮）。
@@ -580,6 +582,15 @@ function SagaDetailInner() {
   }, [sagaId]);
   useEffect(() => { void loadBattles(); }, [loadBattles]);
   const requestingBattle=useRef(false);
+  const fieldBattle=useRef<string|null>(null);
+  function closeBattle(id:string) {
+    setActiveBattle(null);
+    void loadBattles();
+    if (fieldBattle.current===id) {
+      fieldBattle.current=null;
+      setVisiting(true);
+    }
+  }
   const startBattle = async (rightName: string, opts?: { incomingOnly?:boolean;signal?:AbortSignal;site?:{id:string;rev:number};others?:string[];leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar"; resolveNow?: boolean }) => {
     const right = String(rightName || "").trim();
     if (!right&&!opts?.incomingOnly) return;
@@ -620,6 +631,10 @@ function SagaDetailInner() {
       if (!res.ok || !d.battle) throw new Error(d.error || "开战失败");
       const nb = d.battle as BattleRecord;
       if (nb.status === "active") {
+        if(opts?.site) {
+          fieldBattle.current=nb.id;
+          setVisiting(false);
+        }
         setActiveBattle(nb);
       } else if (opts?.resolveNow) {
         toastInfo(`玩家不在场 · 后端瞬时判定：${nb.result || "已分胜负"}`);
@@ -831,6 +846,39 @@ function SagaDetailInner() {
   // 交互（动作页）：战斗/切磋/递帖/销毁与 NPC 自主行动共用同一批函数
   const [showSocial, setShowSocial] = useState(false);
   const [showSocialLegacy, setShowSocialLegacy] = useState(false);
+  useEffect(() => {
+    if (!sessionId || !sagaId) return;
+    const stop = new AbortController();
+    let reading = false;
+    // 行刺已写入战局，只读回原战斗，不再发起一次开战。
+    const readShadow = async (event: Event) => {
+      const input = (event as CustomEvent).detail;
+      if (input?.sessionId !== sessionId || input?.sagaId !== sagaId || !input.battleId || reading) return;
+      reading = true;
+      try {
+        const response = await fetch("/api/game/battle", {
+          method: "POST", headers: {"Content-Type":"application/json"}, signal:stop.signal,
+          body: JSON.stringify({action:"exchange", kind:"read", sessionId, sagaId, battleId:input.battleId}),
+        });
+        const data = await response.json();
+        if (stop.signal.aborted) return;
+        if (!response.ok || !data.battle || data.battle.id !== input.battleId) throw Error("交锋已变，请重看战录。");
+        setShowSocial(false);
+        setMarketOpen(false);
+        setBattles(list=>[data.battle, ...list.filter(row=>row.id!==input.battleId)]);
+        setActiveBattle(data.battle);
+      } catch {
+        if (!stop.signal.aborted) toastError("战局未能读回，请从人物互动回战阵。");
+      } finally {
+        reading = false;
+      }
+    };
+    window.addEventListener("storyloom:shadow-battle", readShadow);
+    return () => {
+      stop.abort();
+      window.removeEventListener("storyloom:shadow-battle", readShadow);
+    };
+  }, [sessionId, sagaId]);
   // 说话方式 / 叙事语气：玩家可自定义，默认=我们的规则+那个人的人设
   const [showVoice, setShowVoice] = useState(false);
   /**
@@ -1710,6 +1758,13 @@ useEffect(() => {
     const sent = v.text;
     const po = pendingOptionRef.current;
     const asOption = !!po && po.text === sent;
+    if(!asOption && status==="playing" && !pendingActionRef.current && !battles.some(b=>b.status==="active")){
+      const handled=worldCommand.run(sent,saga?.playAsName||"主角",deskPresent,focusNpc||undefined);
+      if(handled){
+        void handled.then(ok=>{if(ok)setCustomInput(old=>old.trim()===sent?"":old)});
+        return;
+      }
+    }
     pendingOptionRef.current = null;
     setCustomInput("");
     const hunt=huntActionRef.current;
@@ -2611,6 +2666,8 @@ useEffect(() => {
   }, [saga?.relations]);
   const [showGive, setShowGive] = useState(false); // 赠予：展开主角物品选择
   const interactWith = (name: string, actionType: string, text: string, extra?: Record<string, unknown>) => {
+    if(actionType==="custom" && !extra && !/赎回.*〔wf:study:/.test(text) && status==="playing" && !pendingActionRef.current &&
+       !battles.some(b=>b.status==="active") && worldCommand.run(text,saga?.playAsName||"主角",[name,...deskPresent],name))return;
     setInteractChar(null);
     setShowGive(false);
     // target 显式带上：引擎结算好感时用它，不从正文里猜人名
@@ -4732,7 +4789,7 @@ useEffect(() => {
                                 inline
                                 sagaId={sagaId}
                                 battle={b}
-                                onClose={() => {setActiveBattle(null);void loadBattles()}}
+                                onClose={() => closeBattle(b.id)}
                                 onFinished={() => {
                                   void loadBattles();
                                   if (sessionId && activeChapter) void resumeChapter(activeChapter);
@@ -4744,7 +4801,7 @@ useEffect(() => {
                                 className="flex w-full items-center gap-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3 py-2 text-left text-[11px] text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
                               >
                 <Icon name="zap" size={11} className="text-[var(--nv-gold)]" />
-                <span className="truncate">{BATTLE_VENUE_LABEL[inferBattleVenue(b)]} · {b.title}</span>
+                <span className="truncate">{battleVenueLabel(b)} · {b.title}</span>
                 <span className="ml-auto shrink-0 text-[10px] text-[var(--nv-text-tertiary)]">
                   {b.status === "active" ? "进行中" : b.result || "已结束"}
                 </span>
@@ -4843,7 +4900,7 @@ useEffect(() => {
                     inline
                     sagaId={sagaId}
                     battle={activeBattle}
-                    onClose={() => {setActiveBattle(null);void loadBattles()}}
+                    onClose={() => closeBattle(activeBattle.id)}
                     onFinished={() => {
                       void loadBattles();
                       if (sessionId && activeChapter) void resumeChapter(activeChapter);
@@ -5930,6 +5987,7 @@ useEffect(() => {
       />
 
       {/* 互动抽屉（v3.31.0）：角色卡 → 互动页（身体 · 提示词 · 物品 → 推演意图）；挂在右侧，可边聊边用 */}
+      {worldCommand.panel}
       <InteractionHub
         open={showSocial}
         sessionId={sessionId}
@@ -5943,9 +6001,14 @@ useEffect(() => {
         timeLabel={formatCalendarClock(clock, { compact: true })}
         disabled={status !== "playing"}
         onAct={(t, opts) => {
+          if(opts?.target && !opts.commitOutfit && status==="playing" && !pendingActionRef.current && !battles.some(b=>b.status==="active")){
+            const command=worldCommand.run(t,saga?.playAsName||"主角",
+              [...new Set([opts.target,...(marketOpen?townPresent:deskPresent)])],opts.target);
+            if(command)return command;
+          }
           // 在城镇浮层内发起互动时，直接留在当前城镇背景的自由推演界面
           if (marketOpen && sessionId) {
-            const target = socialWith;
+            const target = opts?.target || socialWith;
             setShowSocial(false);
             setSocialWith(undefined);
             notifyLedgerChanged("interact");

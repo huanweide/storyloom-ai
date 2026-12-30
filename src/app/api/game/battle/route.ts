@@ -10,6 +10,7 @@
  */
 
 import { NextResponse } from "next/server";
+import { recordJointBattle } from "@/core/game/field-stories";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
 import { looksLikePersonName } from "@/core/game/character-admission";
@@ -18,7 +19,7 @@ import type { BattleMove, BattleNewcomer, BattleRecord, BattleRound, BattleSide 
 import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import { battleTranscript,mergeBattleNarrative } from "@/core/game/battle-narrative";
 import { quickResolveBattle } from "@/core/game/battle-quick";
-import { BATTLE_VENUE_LABEL, battleFactsOf, inferBattleVenue, stampBattleExposure } from "@/core/game/battle-ledger";
+import { battleVenueLabel, battleFactsOf, inferBattleVenue, stampBattleExposure } from "@/core/game/battle-ledger";
 import { saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
 import { stateWriter } from "@/core/game/state-write";
@@ -256,7 +257,7 @@ async function settleBattleFacts(battle: BattleRecord): Promise<void> {
     round: Math.max(0, Math.round(Number(battle.triggerRound) || 0)),
     actor: battle.left[0] || facts[0].who[0] || "",
     target: battle.right[0] || battle.left[0] || "",
-    action: `战录 · ${BATTLE_VENUE_LABEL[venue]}`,
+    action: `战录 · ${battleVenueLabel(battle)}`,
     detail: facts[0].line,
     summary,
     visibility: battle.exposure === "public" ? "public" : "secret",
@@ -388,13 +389,22 @@ export async function POST(req: Request) {
               const {project}=await import("@/core/game/field-district");
               const [saved]=await prisma.$queryRaw<{content:string}[]>`SELECT content FROM FieldStory WHERE sessionId=${sessionId}`;
               const scene=saved&&project(JSON.parse(saved.content),c as unknown as import("@/core/game/field-story").Context);
+              const team=scene?.cooperation;
+              const joining=team && team.id===site.id;
               const actor=scene?.actorList.find(a=>a.actorId===site.id);
-              if(!scene||scene.rev!==site.rev||!actor||entering&&
-                 (body.left?.length!==1||body.left[0]!==c.me||body.right?.length!==1||body.right[0]!==actor.name))
+              const target=joining?team.enemies[0]:actor?.name;
+              if(!scene||scene.rev!==site.rev||!target||entering&&
+                 (body.left?.length!==1||body.left[0]!==c.me||body.right?.length!==1||body.right[0]!==target))
                 throw Error("此人已不在场");
-              if(actor.name===c.me)throw Error("此处身份不明");
-              c.sheets={...c.sheets,[actor.name]:{name:actor.name,portrait:actor.portrait,role:actor.role,age:actor.age,gender:actor.gender,place:scene.location.name}};
+              if(target===c.me)throw Error("此处身份不明");
               c.ext={...ext,places:{...ext.places,current:scene.location.name}};
+              if(joining) {
+                if(entering && (body.mode!=="battle" || body.incomingOnly))throw Error("此处只能应战");
+                c.ext.partyMembers=[...new Set([...(ext.partyMembers||[]),...team.allies])];
+                entry={...body,left:[c.me,...team.allies],right:team.enemies};
+              } else if(actor && !actor.actorId.startsWith("life:")) {
+                c.sheets={...c.sheets,[actor.name]:{name:actor.name,portrait:actor.portrait,role:actor.role,age:actor.age,gender:actor.gender,place:scene.location.name}};
+              }
               sceneArt=scene.art==="hall"?"/game/ward/brothel-pavilion-night.jpg":scene.art==="loft"?"/weaver/ward/night/guest.webp":"/dungeon-scenes/"+scene.art+".webp";
             }
             if(action==="exchange"&&(!prev||prev.venue==="arena"||prev.id!==body.battleId))throw Error("此处没有这场交锋");
@@ -411,10 +421,18 @@ export async function POST(req: Request) {
             if(reading)return {result};
             if(action==="start"&&body.kind)throw Error("开局不可兼带出招");
             if(c.inventoryChanged&&!stateId)throw Error("行囊不可用");
-            return {result,patch:{battleMemory:c.ext.battleMemory},
+            if(site?.id?.startsWith("join:") && result.battle.status==="finished"){
+              recordJointBattle({ext,me:c.me},site.id,result.battle);
+            }
+            return {result,patch:{battleMemory:c.ext.battleMemory,fieldStories:c.ext.fieldStories,npcEvents:c.ext.npcEvents,...(c.siegeWrites?{orders:c.ext.orders,economy:c.ext.economy}:{})},
               stateWrites:c.inventoryChanged&&stateId?[{id:stateId,items}]:[],
-              ...(c.stripped?{withSheets:{sagaId,settle:(sheets:Sheet)=>{
-                const name=c.stripped!;
+              ...(c.stripped||c.siegeWrites?{withSheets:{sagaId,settle:(sheets:Sheet)=>{
+                for(const [n,patch] of Object.entries(c.siegeWrites||{})){
+                  if(!sheets[n]||sheets[n].orderId!==c.sheets[n].orderId)throw Error("守山者已离场");
+                  Object.assign(sheets[n],patch);
+                }
+                if(!c.stripped)return {saveSheets:true};
+                const name=c.stripped;
                 if(!sheets[name])throw Error("此人已离场");
                 sheets[name].attire=c.sheets[name].attire;return {saveSheets:true};
               }}}:{})};

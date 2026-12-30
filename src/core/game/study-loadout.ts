@@ -1,0 +1,244 @@
+import { categoryOf, lessonsOf, reversedMaster, schools, type Card, type School } from "./study-catalog";
+
+export const SLOT_COUNT = 5;
+export const RELEASE_GRACE = 120;
+export type Loadout = Record<School,string[]>;
+export type ArtTone = "sun"|"tide"|"petal"|"wind"|"ink"|"frost"|"shadow"|"ember";
+export type ArtEffect = {
+  passive:boolean;
+  hp:number;
+  qi:number;
+  force:number;
+  guard:number;
+  tone:ArtTone;
+  description:string;
+};
+const passive = (hp:number,qi:number,guard:number,tone:ArtTone,description:string):ArtEffect =>
+  ({passive:true,hp,qi,force:0,guard,tone,description});
+const active = (force:number,tone:ArtTone,description:string):ArtEffect =>
+  ({passive:false,hp:0,qi:0,force,guard:0,tone,description});
+
+export const namedEffects: Record<string,ArtEffect> = {
+  九阳真经: passive(36,48,3,"sun","九阳护体，真气绵长"),
+  冰心诀: passive(12,32,4,"frost","寒意守心，可压焚身"),
+  枯坐生息术: passive(22,14,1,"ink","静中养气，固本培元"),
+  听风辨影诀: passive(8,18,4,"wind","听风辨位，卸去来劲"),
+  归元吐纳法: passive(16,36,1,"tide","吐故纳新，丹田充盈"),
+  静水照心诀: passive(14,26,3,"frost","心如止水，柔劲卸力"),
+  听息诀: passive(14,20,2,"ink","敛息藏锋，稳住心脉"),
+  无相步: active(0,"wind","移形换位，借势脱战"),
+  回浪剑: active(9,"tide","叠浪回锋，借剑催劲"),
+  飞花剑谱: active(8,"petal","落瓣藏锋，花散剑至"),
+  一阳指: active(8,"ember","指劲离手，隔空点穴"),
+  飞镖: active(6,"shadow","抖腕分镖，三道寒芒"),
+  雨隙指: active(7,"frost","雨线凝锋，指力贯隙"),
+  缺页掌: active(8,"ink","掌意半弧，截断来势"),
+  断念拳: active(12,"ember","寸劲崩发，一拳断念"),
+  逆练九阳: active(16,"sun","逆阳爆发，焚身难息"),
+};
+export function shortArt(name:string) {
+  return name.replace(/[（(][^()（）]*[+＋-]\s*\d+[^()（）]*[）)]$/u,"").trim();
+}
+export function effectOf(raw:string, card?:Card):ArtEffect {
+  const name=shortArt(raw);
+  let base:ArtEffect;
+  if (Object.hasOwn(namedEffects,name)) base=namedEffects[name];
+  else if (/^逆练/.test(name)) base=active(14,"ember","逆劲裂阵，心火难平");
+  else if (/心法|内功|内经|真经|吐纳|养气|护体|炼体/.test(name)) base=passive(16,24,2,"sun","强筋固本，真气充盈");
+  else {
+    const school=categoryOf(name);
+    if (school==="shadow") base=active(5,"shadow","暗劲破绽");
+    else if (school==="craft") base={...active(0,"ink","百工 · 固甲"),hp:4};
+    else if (school==="intellect") base={...active(0,"frost","文心 · 凝神"),qi:6};
+    else if (school==="sensual") base={...active(0,"petal","风月 · 化劲"),guard:1};
+    else if (/步|轻功|身法|遁/.test(name)) base=active(0,"wind","闪身脱战");
+    else if (/火|阳|焰|拳/.test(name)) base=active(8,"ember","蓄劲重击");
+    else if (/冰|霜|雪|寒/.test(name)) base=active(7,"frost","寒芒破空");
+    else base=active(6,"tide","催动内力出招");
+  }
+  if (!card || base.passive || !Array.isArray(card.powerPanel?.arts)) return base;
+  const hit=card.powerPanel.arts.find((a:any)=>a&&shortArt(String(a.name||""))===name);
+  if (!hit) return base;
+  const m=String(hit.mastery||"");
+  const bonus=m==="化境"?6:m==="大成"||m==="炉火纯青"?4:m==="小成"||m==="登堂"?2:0;
+  if (!bonus) return base;
+  return {...base,force:Math.min(18,base.force+bonus)};
+}
+
+export function artRows(card:Card) {
+  const panelArts=Array.isArray(card.powerPanel?.arts)?card.powerPanel.arts.map((a:any)=>typeof a?.name==="string"?a.name:""):[];
+  const roster=[card.abilities,card.moves,panelArts].flatMap(a=>Array.isArray(a)?a:[]);
+  const rows: { name:string; label:string; category:School; passive:boolean }[]=[];
+  const lessons=lessonsOf(card);
+  for (const raw of roster) {
+    if (typeof raw!=="string" || !raw.trim()) continue;
+    const label=shortArt(raw);
+    if (rows.some(row=>row.label===label)) continue;
+    const l=lessons.find(x=>x.name===label);
+    if (l && l.xp<l.need) continue;
+    rows.push({name:raw,label,category:l?.category || categoryOf(label),passive:effectOf(raw).passive});
+  }
+  return rows;
+}
+
+export function currentSlots(card:Card):Loadout {
+  const rows=artRows(card);
+  const slots={} as Loadout;
+  for (const key of Object.keys(schools) as School[]) {
+    const pool=rows.filter(r=>r.category===key&&!r.passive).map(r=>r.name);
+    const saved=card.study?.loadout?.[key];
+    const list:string[]=Array.isArray(saved)?saved.filter(n=>pool.includes(n)):pool;
+    slots[key]=[...new Set(list)].slice(0,SLOT_COUNT);
+  }
+  return slots;
+}
+export function changeSlots(card:Card,key:School,names:string[],revision:number) {
+  if (!Object.hasOwn(schools,key) || !Array.isArray(names) || names.length>SLOT_COUNT || new Set(names).size!==names.length)
+    throw Error("每门最多五式，不能重复。");
+  const pool=artRows(card).filter(r=>r.category===key&&!r.passive);
+  if (!names.every(n=>pool.some(r=>r.name===n))) throw Error("只能携带本门已登堂的招式。");
+  if ((card.study?.slotRevision||0)!==revision) throw Error("出战栏已变，请重开本事页。");
+  card.study={...card.study,loadout:{...card.study?.loadout,[key]:[...names]},slotRevision:revision+1};
+}
+export function activeMoves(card:Card) {
+  const s=currentSlots(card);
+  return [...s.martial,...s.shadow];
+}
+
+function armorSources(card:Card,bag:Card[]) {
+  const worn=card.attire?.worn || {};
+  const bonuses=new Map<string,number>();
+  function apply(item:Card,fromBag:boolean) {
+    if (!item || item.damaged || item.equipped===false || item.quantity<=0 || item.craft?.durability<=0) return;
+    if (fromBag && (item.residentId || item.hidden || (item.owner && ![card.name,"主角","你","玩家","player"].includes(item.owner)))) return;
+    const slot=item.craft?.slot || item.slot;
+    const equipped=item.craft ? worn[slot]?.itemId===item.craft.id && worn[slot]?.state!=="off" :
+      fromBag ? item.equipped===true : true;
+    if (!equipped) return;
+    if (slot==="held" || /weapon|consumable|currency|quest/.test(item.category||"")) return;
+    const armor=slot==="armor" || item.category==="armor" || /甲|铠|护心镜|护胸/.test(item.name||"");
+    const def=Math.min(12,Math.max(0,Math.floor(Number(item.effect?.def)||0)));
+    if (!armor&&!def) return;
+    const key=armor?"armor":slot||item.name;
+    bonuses.set(key,Math.max(bonuses.get(key)||0,(armor?18:0)+def*2));
+  }
+  for (const source of [card.equipment,card.gear,card.items]) {
+    for (const i of Array.isArray(source)?source:source?[source]:[]) {
+      if (typeof i==="string") apply({name:i},false);
+      else if (source!==card.items || i?.equipped) apply(i,false);
+    }
+  }
+  if (worn.armor?.name && !worn.armor.itemId && worn.armor.state!=="off") apply({...worn.armor,slot:"armor"},false);
+  for (const item of bag) apply(item,true);
+  return [...bonuses.values()].reduce((a,b)=>a+b,0);
+}
+function realmVitalsBonus(realmRaw:unknown) {
+  const r=String(realmRaw||"").trim();
+  if (!r) return {hp:0,qi:0};
+  if (/神君|魔尊|仙尊|大帝|天尊|渡劫|大乘|圣人|半神|真神|域主/.test(r)) return {hp:120,qi:60};
+  if (/合体|炼虚|化神|大能|元婴|大宗师|传奇/.test(r)) return {hp:80,qi:42};
+  if (/金丹|灵寂|真君|真人|宗师|大导师|序列[0-4一二三四]/.test(r)) return {hp:48,qi:28};
+  if (/筑基|先天|高阶|序列[5-7五六七]/.test(r)) return {hp:24,qi:14};
+  return {hp:0,qi:0};
+}
+export function gearBonuses(card:Card, bag:Card[] = []) {
+  const worn=card.attire?.worn || {};
+  let hp=0, qi=0, atk=0, def=0, speed=0;
+  const seen=new Set<string>();
+  function visit(item:Card, fromBag:boolean) {
+    if (!item || item.damaged || item.equipped===false || item.quantity<=0 || item.craft?.durability<=0) return;
+    if (typeof item.durability==="number" && item.durability<=0) return;
+    if (fromBag && (item.residentId || item.hidden || (item.owner && ![card.name,"主角","你","玩家","player"].includes(item.owner)))) return;
+    const slot=item.craft?.slot || item.slot;
+    const equipped=item.craft ? worn[slot]?.itemId===item.craft.id && worn[slot]?.state!=="off" :
+      fromBag ? item.equipped===true : true;
+    if (!equipped) return;
+    if (/consumable|currency|quest|manual/.test(item.category||"")) return;
+    const eff=item.effect && typeof item.effect==="object" ? item.effect : null;
+    if (!eff) return;
+    const key=item.fieldItemId || item.craft?.id || `${slot||""}:${item.name||""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hp+=Math.max(0,Math.min(45,Math.trunc(Number(eff.hp)||0)));
+    qi+=Math.max(0,Math.min(30,Math.trunc(Number(eff.qi)||0)));
+    atk+=Math.max(0,Math.min(14,Math.trunc(Number(eff.atk)||0)));
+    def+=Math.max(0,Math.min(12,Math.trunc(Number(eff.def)||0)));
+    speed+=Math.max(0,Math.min(4,Math.trunc(Number(eff.speed)||0)));
+  }
+  for (const source of [card.equipment,card.gear,card.items]) {
+    for (const i of Array.isArray(source)?source:source?[source]:[]) {
+      if (i && typeof i==="object" && (source!==card.items || i?.equipped)) visit(i,false);
+    }
+  }
+  for (const item of bag) visit(item,true);
+  return {
+    hp:Math.min(80,hp),
+    qi:Math.min(50,qi),
+    atk:Math.min(16,atk),
+    def:Math.min(18,def),
+    speed:Math.min(8,speed),
+  };
+}
+export function battleStats(card:Card, bag:Card[] = []) {
+  const armor=armorSources(card,bag);
+  const gear=gearBonuses(card,bag);
+  const realm=realmVitalsBonus(card.realm||card.powerPanel?.realm);
+  const equipped=Object.values(currentSlots(card)).flat();
+  const passives=artRows(card).filter(r=>r.passive).map(r=>r.name);
+  const supreme=reversedMaster(card);
+  let hp=100+armor+gear.hp+realm.hp+(supreme?108:0), qi=40+gear.qi+realm.qi+(supreme?36:0), guard=Math.min(12,Math.floor(gear.def/3));
+  for (const name of [...passives,...equipped]) {
+    const e=effectOf(name,card);
+    hp+=e.hp;
+    qi+=e.qi;
+    guard+=e.guard;
+  }
+  return {hp,qi,armor,guard,passives,atkBonus:gear.atk,speedBonus:gear.speed};
+}
+export function previewArt(card:Card,bag:Card[],name:string) {
+  const copy={...card,abilities:[name,...(Array.isArray(card.abilities)?card.abilities:[])],
+    study:{...card.study,lessons:lessonsOf(card).filter(l=>l.name!==shortArt(name))}};
+  const school=categoryOf(name);
+  if (!effectOf(name).passive && copy.study.loadout?.[school] && copy.study.loadout[school].length<SLOT_COUNT) {
+    copy.study.loadout={...copy.study.loadout,[school]:[...new Set([...copy.study.loadout[school],name])]};
+  }
+  return battleStats(copy,bag);
+}
+export function canRelease(outsideMs:number,started:number,now:number) {
+  return outsideMs>=0 && outsideMs<=RELEASE_GRACE && started===now;
+}
+export function impactOf(move:{effect?:string;damage?:number;move:string}) {
+  if (/闪避|落空|未中/.test(move.effect||"")) return "evade";
+  if (/招架|格挡|防御/.test(move.effect||"")) return "guard";
+  return (move.damage||0)>0?"hit":"quiet";
+}
+
+const visuals = ["attack", "ranged", "hidden", "guard", "light"] as const;
+export type ArtVisual = typeof visuals[number];
+const translations: Record<string, ArtVisual> = {
+  近战:"attack", 攻击:"attack", 远程:"ranged", 远攻:"ranged",
+  暗器:"hidden", 防御:"guard", 轻功:"light",
+};
+
+export function readVisual(raw: unknown): ArtVisual | undefined {
+  if (typeof raw !== "string") return;
+  const key = raw.trim().replace(/类$/, "");
+  if (Object.hasOwn(translations, key)) return translations[key];
+  return visuals.find(v => v === key);
+}
+
+// 只在收到新战报时抽一次，重绘与慢放沿用本击结果。分类不参与伤害结算。
+export function visualFor(art: string, contact: ReturnType<typeof impactOf>, hint?: unknown, random = Math.random): ArtVisual {
+  if (contact === "guard") return "guard";
+  if (contact === "evade") return "light";
+  const name = shortArt(art);
+  if (/一阳指|雨隙指|六脉神剑|指劲|剑气|气箭|隔空|远射|远攻|弓箭|掌风/.test(name)) return "ranged";
+  if (/暗器|暗镖|飞镖|飞刀|飞针|银针|毒针|袖箭|袖弩|暴雨梨花|透骨钉|流星镖/.test(name)) return "hidden";
+  if (/轻功|身法|步法|凌波|踏雪|无相步|水上漂|飞檐|遁法|步$/.test(name)) return "light";
+  if (/挡|盾|铁布衫|金钟罩|护体|护身|防御|卸力|招架/.test(name)) return "guard";
+  if (/回浪剑|飞花剑谱|逆练九阳|缺页掌|断念拳|直拳/.test(name)) return "attack";
+  const model = readVisual(hint);
+  if (model) return model;
+  if (/剑|拳|刀|斩|掌|枪|锤|爪|棍|踢|肘|鞭/.test(name)) return "attack";
+  return visuals[Math.floor(random()*visuals.length)];
+}
