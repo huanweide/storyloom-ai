@@ -27,6 +27,22 @@ import type { VersionEntry } from "./changelog-meta";
 /** 完整版本历史（最新在前） */
 export const VERSIONS: VersionEntry[] = [
   {
+    "version": "v3.125.4",
+    "date": "2026-12-30",
+    "title": "八方战阵",
+    "sections": [
+      {
+        "label": "长街与擂台",
+        "items": [
+          "野外交手和地下擂台共用一座战阵，最多八人同场。",
+          "护卫赶到会先行出手，随后接回原来的招次。",
+          "迎招可闪避、对轰或护住同伴，兵刃与丹药取自随身行囊。",
+          "本事可另取招名。蒙面客露出真容后，重回战阵仍能认出。"
+        ]
+      }
+    ]
+  },
+  {
     "version": "v3.125.3",
     "date": "2026-12-30",
     "title": "城镇掷骰与夜访",

@@ -135,6 +135,7 @@ export interface CharacterSheet {
   updatedAt?: string;
 }
 
+import {hiddenNames} from "@/core/game/battle-exchange";
 export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
   const saga = await prisma.gameSaga.findUnique({
@@ -203,6 +204,7 @@ export async function GET(_req: Request, { params }: Params) {
   let streetXp:Record<string,number>={}
   let intimacyLedger: ReturnType<typeof buildIntimacyLedger> = {};
   const viewer = saga.playAsName || "";
+  let maskExt = parseExtensions(null);
   let knownAgreements = visiblePromises(viewer);
   try {
     const reqSessionId = new URL(_req.url).searchParams.get("sessionId")?.trim() || "";
@@ -215,6 +217,7 @@ export async function GET(_req: Request, { params }: Params) {
         });
     if (targetSession?.extensions) {
       const ext = parseExtensions(targetSession.extensions);
+      maskExt=ext;
       streetXp = ext.townVisit?.street.xp || {};
       knownAgreements = visiblePromises(viewer, ext.pacts, ext.promises);
       reputeBook = normalizeReputeBook(ext.repute);
@@ -294,14 +297,16 @@ export async function GET(_req: Request, { params }: Params) {
     }
   }
 
+  const locked=hiddenNames(sagaId,viewer,saved,maskExt);
+  for(const name of locked){delete ordered[name];delete intimacyLedger[name]}
   return NextResponse.json({
     ok: true,
     playAsName: saga.playAsName,
     sheets: ordered,
     /** v3.105.0：全局交合账本 { 对象名: { encounters, intimateTimes, lastRound, lastSummary, … } } */
     intimacyLedger,
-    candidates,
-    minor,
+    candidates:candidates.filter(x=>!locked.has(x.name)),
+    minor:minor.filter(x=>!locked.has(x.name)),
     /** 世界开关：全开 = 角色卡上的人都过日子（2026-11-27） */
     world: normalizeWorldSettings((saga as any).worldSettings),
   });

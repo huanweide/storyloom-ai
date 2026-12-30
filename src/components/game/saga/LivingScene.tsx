@@ -30,10 +30,11 @@ function picture(art: string) {
       : "/dungeon-scenes/" + art + ".webp";
 }
 export function LivingScene({
-  sessionId,
+  sessionId,onBattle,
   fromLoft,
   onClose,
 }: {
+  onBattle?:(name:string,site:{id:string;rev:number})=>void;
   fromLoft?: boolean;
   sessionId: string;
   onClose: () => void;
@@ -508,6 +509,7 @@ export function LivingScene({
               )}
               {actor && (
                 <>
+                  {onBattle&&<button type="button" disabled={frozen} onClick={()=>onBattle(actor.name,{id:actor.actorId,rev:scene.rev})}>交手</button>}
                   <label className={c.field}>
                     <span>{actor.name}</span>
                     <input

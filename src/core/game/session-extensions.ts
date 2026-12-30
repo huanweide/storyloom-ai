@@ -346,6 +346,7 @@ export interface GameExtensions {
   /** 城镇战斗增益（茶饮等，v3.104.0 补白名单） */
   partyBuffs?: PartyBuff[];
   /** 地下竞技场：当前场次 + 押注 + 动态排行榜（v3.104.0 补白名单，此前读回即丢） */
+  battleMemory?: import("./battle-exchange").BattleMemory;
   arena?: ArenaState;
   /** 庭院：交接/房间/住客/随机支线（v3.104.0） */
   courtyard?: CourtyardState;
@@ -681,6 +682,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const pb = normalizePartyBuffs((obj as any).partyBuffs);
     if (pb.length) out.partyBuffs = pb;
   }
+  if (obj.battleMemory && typeof obj.battleMemory === "object") out.battleMemory = obj.battleMemory as GameExtensions["battleMemory"];
   if (Object.prototype.hasOwnProperty.call(obj, "arena")) {
     const ar = normalizeArenaState((obj as any).arena);
     if (ar) out.arena = ar;
@@ -1013,6 +1015,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (Array.isArray(ext.partyBuffs) && ext.partyBuffs.length) {
     out.partyBuffs = normalizePartyBuffs(ext.partyBuffs);
   }
+  if (ext.battleMemory) out.battleMemory = ext.battleMemory;
   if (ext.arena) {
     const ar = normalizeArenaState(ext.arena);
     if (ar) out.arena = ar;
@@ -1259,6 +1262,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.promptOverrides && Object.keys(normalizePromptOverrides(ext.promptOverrides)).length ? { promptOverrides: normalizePromptOverrides(ext.promptOverrides) } : {}),
     // 包 3：洞府修炼与月度世界奇遇跨章延续
     ...(ext.cultivationState ? { cultivationState: normalizeCultivationState(ext.cultivationState) } : {}),
+    ...(ext.battleMemory ? {battleMemory:{locked:ext.battleMemory.locked,seen:ext.battleMemory.seen,aliases:ext.battleMemory.aliases,used:ext.battleMemory.used}} : {}),
     ...(ext.worldAutoEvents ? { worldAutoEvents: normalizeWorldAutoState(ext.worldAutoEvents) } : {}),
   };
 }

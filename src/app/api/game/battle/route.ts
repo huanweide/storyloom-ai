@@ -28,6 +28,7 @@ import { buildPostBattleOptions } from "@/core/game/fallback-options";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { buildStyleBlocks, normalizeGameStyle } from "@/core/game/style-channels";
 
+import {begin,resolveExchange,view,ledger,type Context} from "@/core/game/battle-exchange";
 export const maxDuration = 120;
 
 type Sheet = Record<string, any>;
@@ -338,15 +339,18 @@ export async function GET(req: Request) {
   const sagaId = (url.searchParams.get("sagaId") || "").trim();
   const battleId = (url.searchParams.get("battleId") || "").trim();
   if (!sagaId) return NextResponse.json({ error: "缺少 sagaId" }, { status: 400 });
+  const observer=(await prisma.gameSaga.findUnique({where:{id:sagaId},select:{playAsName:true}}))?.playAsName||"主角";
+  const visible=(b:Pick<BattleRecord,"exposure"|"knownBy"|"left"|"right">)=> b.exposure==="public"||b.knownBy?.includes("众人")||
+    b.knownBy?.includes(observer)||b.left.includes(observer)||b.right.includes(observer)||(!b.knownBy?.length&&b.exposure!=="secret");
   if (battleId) {
     const one = await getBattle(sagaId, battleId);
-    if (!one) return NextResponse.json({ error: "战斗不存在" }, { status: 404 });
+    if (!one||!visible(one)) return NextResponse.json({ error: "战斗不存在" }, { status: 404 });
     return NextResponse.json({ ok: true, battle: one });
   }
   const includeArchive = url.searchParams.get("includeArchive") === "1";
   const list = await readBattles(sagaId);
   const archive = includeArchive ? await readBattleArchive(sagaId) : undefined;
-  return NextResponse.json({ ok: true, battles: list.slice().reverse(), ...(archive ? { archive } : {}) });
+  return NextResponse.json({ ok: true, battles: list.filter(visible).reverse(), ...(archive ? { archive:archive.filter(visible) } : {}) });
 }
 
 export async function POST(req: Request) {
@@ -356,7 +360,66 @@ export async function POST(req: Request) {
     const sagaId = String(body.sagaId || "").trim();
     if (!sagaId) return NextResponse.json({ error: "缺少 sagaId" }, { status: 400 });
 
+    if (action==="exchange" || action==="start"&&body.resolveNow!==true) {
+      const sessionId=String(body.sessionId||"");
+      const meta=await prisma.gameSession.findUnique({where:{id:sessionId},select:{sagaId:true,status:true}});
+      if(!meta||meta.sagaId!==sagaId||meta.status!=="active")return NextResponse.json({error:"会话不可用"},{status:403});
+      try {
+        return await stateWriter.exclusive("formation:"+sagaId,async()=>{
+          const {result}=await stateWriter.updateSession<{battle:BattleRecord;field:ReturnType<typeof view>}>(sessionId,async({ext,round,items,stateId})=>{
+            const saga=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{playAsName:true,characterSheets:true}});
+            const c:Context={sessionId,sagaId,ext,round,items,me:saga?.playAsName||"主角",sheets:(saga?.characterSheets||{}) as Sheet};
+            const prev=ext.battleMemory?.current;
+            // 游历只认本会话现址的真实人物。场景居民以此刻公开的外观出战，不覆盖同名角色档案。
+            const site=action==="start"?body.site:prev?.site;
+            let sceneArt:string|undefined;
+            if(site){
+              const {project}=await import("@/core/game/field-district");
+              const [saved]=await prisma.$queryRaw<{content:string}[]>`SELECT content FROM FieldStory WHERE sessionId=${sessionId}`;
+              const scene=saved&&project(JSON.parse(saved.content),c as unknown as import("@/core/game/field-story").Context);
+              const actor=scene?.actorList.find(a=>a.actorId===site.id);
+              if(!scene||scene.rev!==site.rev||!actor||action==="start"&&
+                 (body.left?.length!==1||body.left[0]!==c.me||body.right?.length!==1||body.right[0]!==actor.name))
+                throw Error("此人已不在场");
+              if(actor.name===c.me)throw Error("此处身份不明");
+              c.sheets={...c.sheets,[actor.name]:{name:actor.name,portrait:actor.portrait,role:actor.role,age:actor.age,gender:actor.gender,place:scene.location.name}};
+              c.ext={...ext,places:{...ext.places,current:scene.location.name}};
+              sceneArt=scene.art==="hall"?"/game/ward/brothel-pavilion-night.jpg":scene.art==="loft"?"/weaver/ward/night/guest.webp":"/dungeon-scenes/"+scene.art+".webp";
+            }
+            if(action==="exchange"&&(!prev||prev.venue==="arena"||prev.id!==body.battleId))throw Error("此处没有这场交锋");
+            const reading=action==="exchange"&&body.kind==="read";
+            const b=action==="start"?begin(c,body):reading?prev:await resolveExchange(c,prev,body);
+            if(site&&action==="start"){b.site={id:site.id,rev:site.rev};b.backdrop=sceneArt}
+            const result={battle:ledger(c,b),field:view(c,b)};
+            if(reading)return {result};
+            if(action==="start"&&body.kind)throw Error("开局不可兼带出招");
+            if(body.kind==="bag"&&!stateId)throw Error("行囊不可用");
+            return {result,patch:{battleMemory:c.ext.battleMemory},
+              stateWrites:body.kind==="bag"&&stateId?[{id:stateId,items}]:[],
+              ...(body.kind==="bag"&&body.op==="strip"?{withSheets:{sagaId,settle:(sheets:Sheet)=>{
+                sheets[c.me].attire=c.sheets[c.me].attire;return {saveSheets:true};
+              }}}:{})};
+          });
+          if(action==="start"||body.kind!=="read"){
+            await saveBattle(sagaId,result.battle);
+            if(result.battle.status==="finished"){
+              await syncBattleNarrative(result.battle);
+              await settleBattleFacts(result.battle);
+            }
+          }
+          return NextResponse.json({ok:true,...result});
+        });
+      }catch(e){return NextResponse.json({error:e instanceof Error?e.message:"交锋未成"},{status:409})}
+    }
+    if(action!=="start"&&body.battleId){
+      const item=await getBattle(sagaId,String(body.battleId));
+      if(item?.formation||item?.venue==="arena")return NextResponse.json({error:"请回战阵出手"},{status:409});
+    }
     if (action === "start") {
+      const saga=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{playAsName:true,characterSheets:true}});
+      const cast=[...cleanNames(body.left),...cleanNames(body.right)];
+      if(!saga||cast.length>8||cast.includes(saga.playAsName||"主角")||cast.some(n=>(saga.characterSheets as Sheet)?.[n]?.masked))
+        return NextResponse.json({error:"不可代打"},{status:403});
       const left = cleanNames(body.left);
       const right = cleanNames(body.right);
       if (!left.length || !right.length) {

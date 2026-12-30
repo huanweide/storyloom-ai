@@ -75,6 +75,7 @@ export interface BattleNewcomer {
 }
 
 export interface BattleRecord {
+  formation?: import("./battle-formation").FieldView;
   id: string;
   sagaId: string;
   title: string;

@@ -18,7 +18,6 @@ import { noteIntel, readIntel } from "@/core/game/world-intelligence";
 import { normalizePartyMembers } from "@/core/game/town-gameplay";
 import {
   advanceWorldAutoEvents,
-  deriveTreasureTroubleHooks,
   evaluateTreasureSale,
   normalizeWorldAutoState,
   propagateTreasureIntel,
@@ -52,23 +51,23 @@ async function load(sessionId: string) {
   });
 }
 
+import {observedEvent} from "@/core/game/battle-visibility";
 export async function GET(req: Request) {
   const sessionId = (new URL(req.url).searchParams.get("sessionId") || "").trim();
   if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
   const row = await load(sessionId);
   if (!row) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
   const ext = parseExtensions(row.extensions);
-  const playerName = row.saga?.playAsName || "主角";
   const clock = normalizeClock(ext.clock);
   const state = normalizeWorldAutoState(ext.worldAutoEvents);
   const propagated = state.events.map((ev) => propagateTreasureIntel(ev, { clock, witnessFactions: {} }));
   const visible = propagated.filter((ev) => ev.knownByPlayer);
-  const troubleHooks = deriveTreasureTroubleHooks(propagated, { playerName, clock });
+
   return NextResponse.json({
     ok: true,
-    events: visible,
+    events: visible.map(observedEvent),
     hiddenCount: propagated.length - visible.length,
-    troubleHooks,
+    troubleHooks:[],
     lastSimulatedMonth: state.lastSimulatedMonth,
   });
 }
@@ -102,7 +101,7 @@ export async function POST(req: Request) {
       ok: true,
       spawnedCount: res.spawned.length,
       settledCount: res.settled.length,
-      events: res.state.events.filter((e) => e.knownByPlayer),
+      events: res.state.events.filter((e) => e.knownByPlayer).map(observedEvent),
     });
   }
 
@@ -130,7 +129,7 @@ export async function POST(req: Request) {
       worldIntel: nextIntel,
     });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: true, event: nextEvent, unlockedPlace: target.place });
+    return NextResponse.json({ ok: true, event: observedEvent(nextEvent), unlockedPlace: target.place });
   }
 
   if (action === "guardian_act") {
@@ -172,18 +171,23 @@ export async function POST(req: Request) {
     }
     const nextExt = mergeExtensions(row.extensions, patch);
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: res.ok, outcome: res.outcome, line: res.line, event: res.event, recruitedName: res.recruitedName });
+    return NextResponse.json({ ok: res.ok, outcome: res.outcome, line: res.line, event: observedEvent(res.event), recruitedName: res.recruitedName });
   }
 
   if (action === "claim_treasure") {
     const witnesses = Array.isArray(body.witnesses)
       ? body.witnesses.map((x) => String(x || "").trim()).filter(Boolean)
       : [];
+    if(witnesses.some(n=>{
+      const s=sheets[n] as Record<string,any>|undefined;
+      return !s||n===playerName||s.dead||s.relationState?.dead||s.alive===false||
+        !target.place||ext.places?.current!==target.place||(s.location||s.place||s.currentPlace||s.townVenue)!==target.place;
+    }))return NextResponse.json({ok:false,error:"无此目击者"},{status:400});
     const claimed = recordTreasureClaim(target, { holder: playerName, witnesses, clock });
     const events = state.events.map((e, i) => (i === idx ? claimed : e));
     const nextExt = mergeExtensions(row.extensions, { worldAutoEvents: { ...state, events } });
     await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    return NextResponse.json({ ok: true, event: claimed, witnesses: claimed.witnesses });
+    return NextResponse.json({ ok: true, event: observedEvent(claimed), witnesses: [] });
   }
 
   if (action === "sell_treasure") {

@@ -10,7 +10,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters } from "@/lib/approved-cards";
 import { looksLikePersonName } from "@/core/game/character-admission";
-import { causalityOnly } from "@/core/game/session-extensions";
+import {hiddenNames} from "@/core/game/battle-exchange";
+import { causalityOnly,parseExtensions } from "@/core/game/session-extensions";
 import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { readNarrative } from "@/core/game/narrative/ledger";
 import { narrativeSummary } from "@/core/game/narrative/context";
@@ -23,6 +24,7 @@ export async function GET(_req: Request, { params }: Params) {
   const saga = await prisma.gameSaga.findUnique({
     where: { id: sagaId },
     include: {
+      sessions:{orderBy:{updatedAt:"desc"},take:1,select:{extensions:true}},
       chapters: {
         orderBy: { index: "asc" },
         // 取**最近一局**（重开过一章时，旧会话的轮次不该冒充当前进度）。
@@ -151,6 +153,7 @@ export async function GET(_req: Request, { params }: Params) {
       .filter(Boolean);
   }
 
+  const locked=hiddenNames(sagaId,playAsName||"主角",(saga.characterSheets||{}) as Record<string,any>,parseExtensions(saga.sessions?.[0]?.extensions));
   return NextResponse.json({
     ok: true,
     saga: {
@@ -168,7 +171,7 @@ export async function GET(_req: Request, { params }: Params) {
             ...(Array.isArray(l.keys) && l.keys.length ? { keys: l.keys } : {}),
           }))
         : [],
-      hotspotNames,
+      hotspotNames:hotspotNames.filter(n=>!locked.has(n)),
       playAsCharacterId: saga.playAsCharacterId,
       playAsName,
       // 叙事视点：first 第二人称亲历 | third 第三人称小说镜头 | god 群像上帝/GM
@@ -204,7 +207,7 @@ export async function GET(_req: Request, { params }: Params) {
         try {
           const sheets = (saga.characterSheets || {}) as Record<string, any>;
           return Object.values(sheets)
-            .filter((s: any) => s && s.name)
+            .filter((s: any) => s && s.name&&!locked.has(s.name))
             .map((s: any) => ({ name: s.name, aliases: s.aliases, background: s.background, notes: s.notes }));
         } catch { return []; }
       })(),
@@ -222,7 +225,7 @@ export async function GET(_req: Request, { params }: Params) {
       /** 世界开关（含章名风格）：目录抽屉里那一行"章名 古典/白描/悬念"读的就是它 */
       worldSettings: normalizeWorldSettings((saga as any).worldSettings),
       // 好感账：人物卡要显示"他对你什么态度"。此前该字段只被 saga-map 读去上色，界面从不显示。
-      relations: (() => { try { return JSON.parse((saga as any).relations || "{}"); } catch { return {}; } })(),
+      relations: (() => { try { const relations=JSON.parse((saga as any).relations || "{}");for(const n of locked)delete relations[n];return relations; } catch { return {}; } })(),
       // 因果脉络（伏笔系统）：跨章持久化的种子库，玩家可见"种下的因 / 已了的果"。
       // 此前该字段只被引擎写入、提示词读取，前端从不展示——这正是游戏模式"抄小说系统伏笔"的落地点。
       causality: (() => {
@@ -293,7 +296,7 @@ export async function GET(_req: Request, { params }: Params) {
             .filter((c) => c.title && c.category),
         };
       })(),
-      playAsCandidates,
+      playAsCandidates:playAsCandidates.filter(p=>!locked.has(p.name)),
       chapters: saga.chapters.map((c) => ({
         id: c.id,
         index: c.index,

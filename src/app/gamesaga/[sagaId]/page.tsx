@@ -578,7 +578,7 @@ function SagaDetailInner() {
     } catch { /* 战斗记录读不到不影响正文 */ }
   }, [sagaId]);
   useEffect(() => { void loadBattles(); }, [loadBattles]);
-  const startBattle = async (rightName: string, opts?: { leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar"; resolveNow?: boolean }) => {
+  const startBattle = async (rightName: string, opts?: { site?:{id:string;rev:number};others?:string[];leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar"; resolveNow?: boolean }) => {
     const right = String(rightName || "").trim();
     if (!right) return;
     const left = String(opts?.leftName || saga?.playAsName || "").trim()
@@ -590,7 +590,8 @@ function SagaDetailInner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "start", sagaId, left: [left], right: [right], mode: opts?.mode || "spar", hpPercent: 60,
+          action: "start", sagaId,site:opts?.site, left: [left,...(opts?.others||[]).filter(n=>selfTownLink.partyMembers.includes(n))],
+          right: [right,...(opts?.others||[]).filter(n=>!selfTownLink.partyMembers.includes(n))], mode: opts?.mode || "spar", hpPercent: 60,
           ...(opts?.openingNarrative ? { openingNarrative: opts.openingNarrative.slice(0, 3000) } : {}),
           ...(opts?.triggerRound != null ? { triggerRound: opts.triggerRound } : {}),
           ...(opts?.sessionId || sessionId ? { sessionId: opts?.sessionId || sessionId } : {}),
@@ -617,7 +618,7 @@ function SagaDetailInner() {
     const me = String(saga?.playAsName || "").trim();
     if (!me) return;
     for (const b of battles) {
-      if (b.status !== "active") continue;
+      if (b.status !== "active"||b.formation) continue;
       const inBattle = [...(b.left || []), ...(b.right || [])].includes(me);
       if (inBattle) continue;
       if (autoResolveRef.current.has(b.id)) continue;
@@ -4716,7 +4717,7 @@ useEffect(() => {
                                 inline
                                 sagaId={sagaId}
                                 battle={b}
-                                onClose={() => setActiveBattle(null)}
+                                onClose={() => {setActiveBattle(null);void loadBattles()}}
                                 onFinished={() => {
                                   void loadBattles();
                                   if (sessionId && activeChapter) void resumeChapter(activeChapter);
@@ -4827,7 +4828,7 @@ useEffect(() => {
                     inline
                     sagaId={sagaId}
                     battle={activeBattle}
-                    onClose={() => setActiveBattle(null)}
+                    onClose={() => {setActiveBattle(null);void loadBattles()}}
                     onFinished={() => {
                       void loadBattles();
                       if (sessionId && activeChapter) void resumeChapter(activeChapter);
@@ -6008,7 +6009,8 @@ useEffect(() => {
         onExtChange={setExtSlots}
         sessionId={sessionId}
         onOpenChat={(who) => { setInteractChar(null); setChatWith(who); setShowChat(true); }}
-        onSpar={(who) => { setInteractChar(null); void startBattle(who, { triggerRound: round, sessionId: sessionId || undefined }); }}
+        companions={Array.from(new Set(entities.filter(e=>/人|角色|NPC|character/.test(e.type)).map(e=>e.name))).filter(n=>n!==interactChar&&n!==saga.playAsName)}
+        onSpar={(who,others) => { setInteractChar(null); void startBattle(who, { others,triggerRound: round, sessionId: sessionId || undefined }); }}
         onClose={() => { setInteractChar(null); notifyLedgerChanged("person"); }}
       />
 
@@ -6252,7 +6254,7 @@ useEffect(() => {
         </div>
       )}
       {visiting && sessionId && (
-        <LivingScene fromLoft={fromLoft} key={sessionId} sessionId={sessionId}
+        <LivingScene onBattle={(name,site)=>void startBattle(name,{site,mode:"battle",triggerRound:round,sessionId})} fromLoft={fromLoft} key={sessionId} sessionId={sessionId}
           onClose={()=>{setFromLoft(false);setVisiting(false);notifyLedgerChanged("world");void load()}} />
       )}
       {marketOpen && sessionId && (

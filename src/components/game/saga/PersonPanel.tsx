@@ -204,7 +204,8 @@ interface Props {
   /** 打开完整的往来界面（微信式：会话列表 + 头像 + 全部记录） */
   onOpenChat?: (name: string) => void;
   /** 和这个人切磋 / 战斗（独立战斗模块，2026-12-05） */
-  onSpar?: (name: string) => void;
+  companions?: string[];
+  onSpar?: (name: string, others?:string[]) => void;
   onClose: () => void;
 }
 
@@ -233,9 +234,12 @@ function Field({ label, value, masked }: { label: string; value?: string; masked
 
 
 export function PersonPanel({
-  open, name, sagaId, level, items, extSlots, disabled, fallbackBrief, isSelf, onAct, suggestions, onExtChange, sessionId, onOpenChat, onSpar, onClose,
+  open, name, sagaId, level, items, extSlots, disabled, fallbackBrief, isSelf, onAct, suggestions, onExtChange, sessionId, onOpenChat, onSpar, companions, onClose,
 }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
+  const [party,setParty]=useState<string[]>([]);
+  const [muster,showMuster]=useState(false);
+  useEffect(()=>{setParty([]);showMuster(false)},[name,open]);
   const composingRef = useRef(false);
   const [sheet,setSheet]=useState<CharacterSheet|null>(null)
   const [redraw,setRedraw]=useState("")
@@ -782,10 +786,11 @@ export function PersonPanel({
               </button>
             ))}
           </div>
+          {onSpar&&!isSelf&&!!companions?.length&&<button className="zp-tab" onClick={()=>showMuster(!muster)}>列阵</button>}
           {onSpar && !isSelf && (
             <button
               className="zp-tab"
-              onClick={() => { onSpar(name); onClose(); }}
+              onClick={() => { onSpar(name,party); onClose(); }}
               title="和 TA 切磋/战斗：把这一场单独拉出来推演"
             >
               ⚔ 切磋
@@ -793,6 +798,11 @@ export function PersonPanel({
           )}
           <button className="zp-close" onClick={onClose} aria-label="关闭">✕</button>
         </div>
+        {muster&&<div aria-label="邀人列阵" style={{display:"flex",gap:6,padding:10,flexWrap:"wrap",background:"#152425",color:"#e9d4a1"}}>
+          {companions?.map(n=><button key={n} aria-pressed={party.includes(n)} disabled={!party.includes(n)&&party.length>=6}
+            style={{padding:"4px 10px",border:"1px solid #ad8b51",background:party.includes(n)?"#92351e":"transparent"}}
+            onClick={()=>setParty(p=>p.includes(n)?p.filter(x=>x!==n):[...p,n])}>{n}</button>)}
+        </div>}
         {/* ── 头 ──（大立绘在左，名字/身份/印章在右） ── */}
         <header className="zp-head">
           <div className="zp-portrait-col">

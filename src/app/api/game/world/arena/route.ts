@@ -47,6 +47,7 @@ import {
   type ArenaSide,
 } from "@/core/game/arena";
 
+import {begin,resolveExchange,view,ledger,hiddenNames,type Context} from "@/core/game/battle-exchange";
 export const dynamic = "force-dynamic";
 
 type Rec = Record<string, any>;
@@ -150,6 +151,8 @@ export async function GET(req: Request) {
     const me = String(session.saga.playAsName || "主角").trim();
     const sheets = projectWorkshopGear((session.saga.characterSheets || {}) as Record<string, Rec>,Array.isArray(session.states?.[0]?.items)?session.states[0].items as any:[]);
     const ext = parseExtensions(session.extensions) as Rec;
+    const locked=hiddenNames(sagaId,me,sheets,ext);
+    for(const n of locked)delete sheets[n];
     const econ = normalizeEconomy(ext.economy, "");
     const partyMembers = normalizePartyMembers(ext.partyMembers);
     const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
@@ -161,7 +164,7 @@ export async function GET(req: Request) {
     const byName = new Map(profiles.map((p) => [p.name, p]));
     const leftProfile = byName.get(arena.leftName) || profileOf(sagaId, arena.leftName, sheets, me, teamTags);
     const rightProfile = byName.get(arena.rightName) || profileOf(sagaId, arena.rightName, sheets, me, teamTags);
-    const board = seedLeaderboard(arena.leaderboard, profiles).map((e, i) => ({
+    const board = seedLeaderboard(arena.leaderboard, profiles).filter(e=>!locked.has(e.name)).map((e, i) => ({
       ...e,
       rank: i + 1,
       rankTitle: rankTitleOf(e.points),
@@ -172,6 +175,9 @@ export async function GET(req: Request) {
       ok: true,
       sagaId,
       me,
+      ...(ext.battleMemory?.current?.venue==="arena"&&arena.status==="fighting"?{
+        field:view({sessionId,sagaId,ext,me,sheets,round:session.currentRound,items:(session.states[0]?.items as Rec[])||[]},ext.battleMemory.current)
+      }:{}),
       round: Math.max(1, Number(session.currentRound) || 1),
       wallet: econ.wallet,
       arena,
@@ -212,8 +218,9 @@ export async function POST(req: Request) {
     const op = String(body.op || "").trim();
     if (!sessionId || !op) return NextResponse.json({ ok: false, error: "缺少参数" }, { status: 400 });
 
-    const meta = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { sagaId: true, currentRound: true } });
+    const meta = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { sagaId: true, currentRound: true, status:true } });
     if (!meta?.sagaId) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
+    if(meta.status!=="active")return NextResponse.json({ok:false,error:"会话已结束"},{status:403});
     const sagaId = String(meta.sagaId);
     const sessionRound = Math.max(1, Number(meta.currentRound) || 1);
 
@@ -222,6 +229,7 @@ export async function POST(req: Request) {
       const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { playAsName: true, characterSheets: true } });
       const me = String(saga?.playAsName || "主角").trim();
       const sheets = projectWorkshopGear((saga?.characterSheets || {}) as Record<string, Rec>,items);
+      for(const n of hiddenNames(sagaId,me,sheets,ext))delete sheets[n];
       const econ = normalizeEconomy(ext.economy, "");
       const partyMembers = normalizePartyMembers(ext.partyMembers);
       const partyBuffs = normalizePartyBuffs(ext.partyBuffs);
@@ -239,6 +247,9 @@ export async function POST(req: Request) {
         wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }]).next,
       });
 
+      const previous=ext.battleMemory?.current;
+      if(previous&&!previous.result&&op!=="exchange")return {result:{ok:false,error:"交锋已起"}};
+      if((op==="setup"||op==="reset")&&ext.arena?.bet&&!ext.arena.bet.settled)return {result:{ok:false,error:"本场已落注"}};
       if (op === "setup" || op === "reset") {
         const cur = currentArena(ext, sheets, sagaId, me, teamTags);
         let l = String(body.leftName || "").trim();
@@ -247,6 +258,7 @@ export async function POST(req: Request) {
         if (!l) l = op === "setup" ? cur.leftName : defaultPair(sheets, me)[0];
         if (!r) r = op === "setup" ? cur.rightName : defaultPair(sheets, me)[1];
         if (l === r) return { result: { ok: false, error: "需两名不同选手登台" } };
+        if(op==="setup"&&body.leftName&&!ownSet.has(l))return {result:{ok:false,error:"不能代人登台"}};
         if (!byName.has(l)) return { result: { ok: false, error: "台上没有这位选手" } };
         if (!byName.has(r)) return { result: { ok: false, error: "对手不在可战名单里" } };
         const rules: ArenaRules = body.rules === "blood" ? "blood" : (body.rules === "spar" ? "spar" : (op === "setup" && !body.leftName && !body.rightName ? cur.rules : "spar"));
@@ -298,8 +310,15 @@ export async function POST(req: Request) {
         return { patch: { arena: next, economy: nextEcon }, result: { ok: true, arena: next, wallet: nextEcon.wallet } };
       }
 
-      if (op === "round" || op === "auto") {
+      if (op === "round" || op === "auto" || op==="exchange") {
         let cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        const c:Context={sessionId,sagaId,me,sheets,round,items,ext};
+        if(op!=="exchange"&&cur.status==="ready")return {result:{ok:false,error:"请先开战"}};
+        if(op==="exchange"&&body.kind==="start"&&ext.arena&&body.matchId!==cur.id)
+          return {result:{ok:false,error:"场次已变"}};
+        if(op==="exchange"&&body.kind==="read"&&previous?.venue==="arena"&&previous.id===body.battleId)
+          return {result:{ok:true,field:view(c,previous),arena:cur}};
+        if(cur.status==="finished"&&op==="exchange")return {result:{ok:false,error:"此战已毕"}};
         if (cur.status === "finished") {
           return { result: { ok: true, arena: cur, wallet: econ.wallet, finished: true, leaderboard: sortLeaderboard(seedLeaderboard(cur.leaderboard, profiles)) } };
         }
@@ -328,9 +347,21 @@ export async function POST(req: Request) {
           }
         }
 
-        const maxRounds = op === "auto" ? 24 : 1;
+        const maxRounds = op==="exchange"?0:op === "auto" ? 24 : 1;
         let next = cur;
         let lastChoice = "";
+        let field;
+        if(op==="exchange"){
+          try{
+            if(body.kind==="start"?cur.status!=="ready":!previous||previous.id!=="arena_"+cur.id||previous.venue!=="arena")
+              throw Error("场次已变");
+            if(body.kind==="bag"&&!stateId)throw Error("行囊不可用");
+            const fight=body.kind==="start"?begin(c,body,cur):await resolveExchange(c,previous,body);
+            field=view(c,fight);
+            next={...cur,battleId:fight.id,leftHp:fight.fighters[0].hp,rightHp:fight.fighters[1].hp,
+              rounds:fight.rounds,turn:fight.rounds.length,status:fight.result?"finished":"fighting",winner:fight.outcome};
+          }catch(e){return {result:{ok:false,error:e instanceof Error?e.message:"未成"}}}
+        }
         for (let i = 0; i < maxRounds; i += 1) {
           if (next.status === "finished") break;
           const choiceId = op === "round" ? String(body.choice || body.choiceId || "").trim() : undefined;
@@ -420,6 +451,7 @@ export async function POST(req: Request) {
             createdAt: next.createdAt,
             updatedAt: Date.now(),
           };
+          if(field)Object.assign(rawRec,ledger(c,ext.battleMemory.current),{result:settled.summary,mode:rawRec.mode,exposure:"public",knownBy:[BATTLE_PUBLIC]});
           const repBook = normalizeReputeBook(ext.repute);
           const fames = [me, next.leftName, next.rightName].map((n) => Number(reputeOf(repBook, n).fame) || 0);
           const witnesses = Array.from(new Set([me, next.leftName, next.rightName, "铁疤"].filter(Boolean)));
@@ -488,6 +520,7 @@ export async function POST(req: Request) {
             createdAt: next.createdAt,
             updatedAt: Date.now(),
           };
+          if(field)Object.assign(rawRec,ledger(c,ext.battleMemory.current),{mode:rawRec.mode});
           try { await saveBattle(sagaId, rawRec); } catch { /* ignore */ }
         }
 
@@ -498,11 +531,14 @@ export async function POST(req: Request) {
         const board = sortLeaderboard(seedLeaderboard(next.leaderboard, profiles));
         return {
           stateWrites: stateId && next.status==="finished" && items.some(i=>i.craft && i.equipped)
-            ? [{id:stateId,items:wearAfterBout(items,sheets,[cur.leftName,cur.rightName])}]:[],
-          patch: { arena: next, economy: nextEcon, npcEvents: nextEvents },
+            ? [{id:stateId,items:wearAfterBout(items,sheets,[cur.leftName,cur.rightName])}]:field&&body.kind==="bag"&&stateId?[{id:stateId,items}]:[],
+          ...(field&&body.kind==="bag"&&body.op==="strip"?{withSheets:{sagaId,settle:(latest:Rec)=>{
+            latest[me].attire=c.sheets[me].attire;return {saveSheets:true};
+          }}}:{}),
+          patch: { arena: next, economy: nextEcon, npcEvents: nextEvents,...(field?{battleMemory:ext.battleMemory}:{}) },
           result: {
             ok: true,
-            arena: next,
+            arena: next,field,
             wallet: nextEcon.wallet,
             finished: next.status === "finished",
             settlement,

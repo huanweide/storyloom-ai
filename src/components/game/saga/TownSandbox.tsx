@@ -1388,7 +1388,7 @@ export function TownSandbox({
       )}
 
       {arenaOpen && (
-        <ArenaDrawer
+        <ArenaDrawer backdrop={curBg}
           light={light}
           townPlace={place}
           sessionId={sessionId}

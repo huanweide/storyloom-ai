@@ -96,8 +96,9 @@ function unlockedDestinationsOf(c: field.Context): Array<{ name: string; source:
   }
   return out;
 }
+import {observedEvent} from "@/core/game/battle-visibility";
 function knownAutoEventsOf(c: field.Context): WorldAutoEvent[] {
-  return normalizeWorldAutoState(c.ext.worldAutoEvents).events.filter((ev) => ev.knownByPlayer);
+  return normalizeWorldAutoState(c.ext.worldAutoEvents).events.filter((ev) => ev.knownByPlayer).map(observedEvent);
 }
 function isDestinationUnlocked(text: string, c: field.Context): boolean {
   const want = text.trim();

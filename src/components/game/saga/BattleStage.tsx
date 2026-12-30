@@ -130,7 +130,14 @@ function FighterCard({
   );
 }
 
-export function BattleStage({
+import { FormationStage } from "./FormationStage";
+export function BattleStage(props: Parameters<typeof ClassicStage>[0]){
+ const field=props.battle.formation;
+ if(field)return <FormationStage key={field.id} initial={field} sagaId={props.sagaId} onClose={props.onClose}
+   onChange={b=>props.onFinished?.(b||props.battle)}/>;
+ return <ClassicStage {...props}/>;
+}
+function ClassicStage({
   sagaId, battle: initial, onClose, onFinished, inline,
 }: {
   sagaId: string;
