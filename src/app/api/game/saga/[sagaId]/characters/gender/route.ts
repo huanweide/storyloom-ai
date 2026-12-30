@@ -10,6 +10,7 @@
  *   4. 落账走 stateWriter.updateSheets：同一游戏本的角色卡写入排同一队，
  *      轮到自己时重读最新角色簿，只贴性别一个字段，不覆盖别处刚写的字段。
  */
+import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters } from "@/lib/approved-cards";
@@ -31,9 +32,11 @@ export async function POST(req: Request, { params }: Params) {
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { sourceSnapshot: true, projectId: true, playAsName: true, characterSheets: true },
+      select: { sourceSnapshot: true, projectId: true, playAsName: true, characterSheets: true,sessions:observerSessions },
     });
     if (!saga) return NextResponse.json({ ok: false, error: "游戏本不存在" }, { status: 404 });
+    const locked=lockedFor(sagaId,saga);
+    if(locked.has(name))return NextResponse.json({error:"此人身份未明"},{status:404});
 
     // 与角色列表 GET 同一候选顺序：项目角色卡优先，其次前传快照；过人物准入的才回补成初始壳。
     const saved: Record<string, any> =
@@ -98,7 +101,7 @@ export async function POST(req: Request, { params }: Params) {
       };
     });
 
-    return NextResponse.json(wrote.result);
+    return NextResponse.json(observedJson(wrote.result,locked));
   } catch (e) {
     if (e instanceof StateWriteError) return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     console.error("[game gender] 自动核对失败:", e);

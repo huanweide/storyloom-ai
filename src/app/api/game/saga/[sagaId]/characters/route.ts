@@ -135,12 +135,13 @@ export interface CharacterSheet {
   updatedAt?: string;
 }
 
+import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import {hiddenNames} from "@/core/game/battle-exchange";
 export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
   const saga = await prisma.gameSaga.findUnique({
     where: { id: sagaId },
-    select: { sourceSnapshot: true, characterSheets: true, projectId: true, playAsName: true, worldSettings: true },
+    select: { sourceSnapshot: true, characterSheets: true, projectId: true, playAsName: true, worldSettings: true,sessions:observerSessions },
   });
   if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
@@ -204,7 +205,7 @@ export async function GET(_req: Request, { params }: Params) {
   let streetXp:Record<string,number>={}
   let intimacyLedger: ReturnType<typeof buildIntimacyLedger> = {};
   const viewer = saga.playAsName || "";
-  let maskExt = parseExtensions(null);
+  let maskExt = parseExtensions(saga.sessions?.[0]?.extensions);
   let knownAgreements = visiblePromises(viewer);
   try {
     const reqSessionId = new URL(_req.url).searchParams.get("sessionId")?.trim() || "";
@@ -299,7 +300,7 @@ export async function GET(_req: Request, { params }: Params) {
 
   const locked=hiddenNames(sagaId,viewer,saved,maskExt);
   for(const name of locked){delete ordered[name];delete intimacyLedger[name]}
-  return NextResponse.json({
+  return NextResponse.json(observedJson({
     ok: true,
     playAsName: saga.playAsName,
     sheets: ordered,
@@ -309,7 +310,7 @@ export async function GET(_req: Request, { params }: Params) {
     minor:minor.filter(x=>!locked.has(x.name)),
     /** 世界开关：全开 = 角色卡上的人都过日子（2026-11-27） */
     world: normalizeWorldSettings((saga as any).worldSettings),
-  });
+  },locked));
 }
 
 export async function DELETE(req: Request, { params }: Params) {
@@ -317,8 +318,9 @@ export async function DELETE(req: Request, { params }: Params) {
   try {
     const name = new URL(req.url).searchParams.get("name")?.trim() || "";
     if (!name) return NextResponse.json({ error: "缺少角色名" }, { status: 400 });
-    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId } });
+    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId },include:{sessions:observerSessions} });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
+    if(lockedFor(sagaId,saga).has(name))return NextResponse.json({error:"此人身份未明"},{status:403});
     if (saga.playAsName === name) {
       return NextResponse.json({ error: "这是当前扮演的角色，先换人再移出" }, { status: 400 });
     }
@@ -375,9 +377,11 @@ export async function PATCH(req: Request, { params }: Params) {
     const renameTo = typeof body.renameTo === "string" ? body.renameTo.trim() : "";
     const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
 
-    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true, playAsName: true, sourceSnapshot: true, causality: true } });
+    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true, playAsName: true, sourceSnapshot: true, causality: true,sessions:observerSessions } });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
+    const locked=lockedFor(sagaId,saga);
+    if(locked.has(name)||locked.has(renameTo))return NextResponse.json({error:"此人身份未明"},{status:403});
     const all: Record<string, any> =
       saga.characterSheets && typeof saga.characterSheets === "object"
         ? { ...(saga.characterSheets as Record<string, any>) }
@@ -514,8 +518,8 @@ const cleaned: any = buildCharacterSheetWrite(prev, next, nextName, allowed);
       ok: true,
       created: !existed,
       name: nextName,
-      sheet: cleaned,
-      sheets: updated.characterSheets,
+      sheet: observedJson(cleaned,locked),
+      sheets: observedJson(updated.characterSheets,locked),
       playAsName: updated.playAsName,
     });
   } catch (e: any) {

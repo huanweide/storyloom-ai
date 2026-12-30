@@ -472,3 +472,23 @@
 .bf-stage .bf-arts button {
   padding-block: 3px;
 }
+
+.bf-confirm {
+  margin:auto; padding:28px 36px; width:min(430px,90vw); text-align:center;
+  background:radial-gradient(ellipse at top,#263834,#101a1b);
+  color:#f1e0b7; border:1px solid #be9858; outline:1px solid #856638; outline-offset:-7px;
+  box-shadow:0 24px 75px #000a; font:18px/1.65 STKaiti,KaiTi,serif;
+}
+.bf-confirm::backdrop {background:#0611119c}
+.bf-confirm strong {font-size:24px;letter-spacing:.23em;color:#ebc886}
+.bf-confirm p {margin:16px 0 24px;overflow-wrap:anywhere}
+.bf-confirm button {border:1px solid #af8b59;padding:5px 18px;margin:4px;color:#f4e4c6;background:#1d2827;cursor:pointer}
+.bf-confirm button:last-child {background:#873628}
+.bf-confirm button:hover,.bf-confirm button:focus-visible {color:#fff0bf;outline:1px solid #f0ce87;outline-offset:2px}
+
+
+.bf-voices {margin:6px auto;width:92%;text-align:left;line-height:1.45}
+.bf-voices p {color:#f4e8d0}
+.bf-voices b {color:#f3bf84;margin-right:.4em}
+.bf-voices [data-self=true] b {color:#a5d5be}
+.bf-voices + p {color:#d2bf9d;font-size:15px}

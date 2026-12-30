@@ -14,6 +14,7 @@
  *   ③ 名字不合法 / 没有名字的条目跳过，并在返回里点名，不静默吞。
  */
 
+import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { exportableSheet, normalizeImportedSheet } from "@/core/game/sheet-autofill";
@@ -24,7 +25,7 @@ export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
   const saga = await prisma.gameSaga.findUnique({
     where: { id: sagaId },
-    select: { title: true, characterSheets: true },
+    select: { title: true, characterSheets: true,playAsName:true,sessions:observerSessions },
   });
   if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
@@ -32,7 +33,8 @@ export async function GET(_req: Request, { params }: Params) {
     saga.characterSheets && typeof saga.characterSheets === "object"
       ? (saga.characterSheets as Record<string, any>)
       : {};
-  const list = Object.values(sheets)
+  const locked=lockedFor(sagaId,saga);
+  const list = Object.entries(sheets).filter(([name,s])=>!locked.has(name)&&!locked.has(s?.name)).map(([,s])=>s)
     .filter((s) => s && typeof s === "object" && (s as any).name)
     .map((s) => exportableSheet(s as any));
 
@@ -40,7 +42,7 @@ export async function GET(_req: Request, { params }: Params) {
     ok: true,
     sagaTitle: saga.title,
     count: list.length,
-    sheets: list,
+    sheets: observedJson(list,locked),
   });
 }
 
@@ -54,7 +56,7 @@ export async function POST(req: Request, { params }: Params) {
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { characterSheets: true, playAsName: true },
+      select: { characterSheets: true, playAsName: true,sessions:observerSessions },
     });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
@@ -63,6 +65,7 @@ export async function POST(req: Request, { params }: Params) {
         ? { ...(saga.characterSheets as Record<string, any>) }
         : {};
 
+    const locked=lockedFor(sagaId,saga);
     const created: string[] = [];
     const merged: string[] = [];
     const skipped: Array<{ name: string; reason: string }> = [];
@@ -73,6 +76,7 @@ export async function POST(req: Request, { params }: Params) {
         skipped.push({ name: String((item as any)?.name || "(无名)"), reason: "缺名字或格式不对" });
         continue;
       }
+      if(locked.has(sheet.name))return NextResponse.json({error:"此人身份未明"},{status:403});
       const prev = all[sheet.name];
       if (prev && !overwrite) {
         skipped.push({ name: sheet.name, reason: "已经有这张卡（勾选覆盖才会替换）" });

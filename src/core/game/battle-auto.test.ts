@@ -107,3 +107,10 @@ describe("detectAutoBattle —— 正文里谁打起来就接谁", () => {
     })).toEqual({ left: "樊斯瑞", right: "沈重" });
   });
 });
+
+it("面对面突袭由来袭者先手，话中的威胁、否定和争执不触发",()=>{
+ const check=(narrative:string)=>detectAutoBattle({narrative,playAsName:"沈青",knownNames:["沈青","陆云"],target:"陆云"})
+ expect(check("陆云突然向你发动攻击。")).toEqual({left:"陆云",right:"沈青"})
+ expect(check("陆云拔刀砍向沈青。")).toEqual({left:"陆云",right:"沈青"})
+ for(const s of ["陆云对沈青说：「我要出手了！」","陆云并未向沈青出手。","陆云与沈青争吵，谁也不肯退。"]) expect(check(s)).toBeNull()
+})

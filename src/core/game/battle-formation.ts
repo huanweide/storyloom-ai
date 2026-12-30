@@ -38,7 +38,9 @@ export type FieldView = {
   fighters: (Seat & { portrait: string })[];
   queue: string[];
   me?: string;
-  pending?: { actor: string; target: string; move: string };
+  pending?: { actor: string; target: string; move: string; intent?:string };
+  offer?:string;
+  dialogue?:{id:string;name:string;words:string}[];
   spent: { say?: boolean; bag?: boolean };
   skills: string[];
   aliases: Record<string, string>;

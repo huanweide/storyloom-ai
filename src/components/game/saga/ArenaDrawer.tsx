@@ -10,6 +10,7 @@
  * - 战斗渲染：出手前冲、受击震颤、刀光/本事光弧、粒子、伤害数字、回合印章、血条缓动
  */
 import "@/styles/arena.css";
+import {confirmBattle} from "./confirm-battle";
 import {FormationStage} from "./FormationStage";
 import type {FieldView} from "@/core/game/battle-formation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -237,9 +238,11 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
     shoutRef.current = "";
   };
 
-  const startFight = () => {
+  const startFight = async () => {
     if (!arena || busy) return;
-    void post({ op: "exchange",kind:"start",matchId:arena.id,challengers:arena.rules==="spar"&&!arena.bet&&arena.leftName===view?.me?challengers.filter(n=>n!==arena.rightName):[] }, "start");
+    const message = arena.leftName===view?.me ? "你将与"+[arena.rightName,...challengers.filter(n=>n!==arena.rightName)].join("、")+"登台交手。" : arena.leftName+"与"+arena.rightName+"即将登台。";
+    if(!await confirmBattle(message,"开擂在即"))return;
+    void post({ op: "exchange",kind:"start",confirmed:true,matchId:arena.id,challengers:arena.rules==="spar"&&!arena.bet&&arena.leftName===view?.me?challengers.filter(n=>n!==arena.rightName):[] }, "start");
   };
 
   const fastForward = () => {
@@ -413,7 +416,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                           type="button"
                           className={`ar-btn is-danger${selRules === "blood" ? " is-on" : ""}`}
                           disabled={!canEditPair}
-                          title="生死斗：败者伏尸台上；若你方落败，你本人也会死"
+                          title="生死斗，台上生死自负"
                           onClick={() => setSelRules("blood")}
                         >生死斗</button>
                         <button
@@ -470,7 +473,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                       </details>}
                       {arena.rules === "blood" && (
                         <div className="ar-msg is-dead" style={{ fontWeight: 600 }}>
-                          生死斗：败者伏尸台上。我方落败时你本人也会被杀；押注照常结算。
+                          生死有命，登台者自负。
                         </div>
                       )}
                     </div>

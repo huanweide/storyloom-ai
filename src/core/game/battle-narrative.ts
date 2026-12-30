@@ -6,10 +6,16 @@
  * 追加块，由 /api/game/battle 写回触发回合的 GameState.narrative。
  *
  * 约束：
- *  - 第 1 轮是触发战斗的原始正文，已经在 GameState 里，不重复追加；
+ *  - 只有带原文标记的开场和旧档已存在的开头不重复追加；
  *  - 每次用“截至当前的全部战录”重建同一小节，重复请求不会叠罗汉；
  *  - 不改物品、回合数和 plotProgress，只补叙事与 wordCount。
  */
+export function battleTranscript(rounds:import("./battle-types").BattleRound[],base=""){
+  return rounds.filter(r=>!r.opening&&r.narration?.trim()&&
+    !(r.opening===undefined&&r.index===1&&!r.moves?.length&&base.trim().startsWith(r.narration.trim())))
+    .map(r=>r.narration.trim()).join("\n\n");
+}
+
 export function battleAppendix(battleId: string, narration: string): string {
   const body = String(narration || "").trim();
   if (!body) return "";

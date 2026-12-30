@@ -52,6 +52,7 @@ import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/co
 import { CHAPTER_WORD_PRESETS, DEFAULT_CHAPTER_WORDS, clampChapterWords } from "@/core/game/chapter-words";
 import { toContextOnlyTurns } from "@/core/game/section-flow";
 import { PersonPanel } from "@/components/game/saga/PersonPanel";
+import { confirmBattle } from "@/components/game/saga/confirm-battle";
 import { BattleStage } from "@/components/game/saga/BattleStage";
 import { BattleBook } from "@/components/game/saga/BattleBook";
 import { isPlaceInsideTown } from "@/core/game/town-travel";
@@ -578,27 +579,43 @@ function SagaDetailInner() {
     } catch { /* 战斗记录读不到不影响正文 */ }
   }, [sagaId]);
   useEffect(() => { void loadBattles(); }, [loadBattles]);
-  const startBattle = async (rightName: string, opts?: { site?:{id:string;rev:number};others?:string[];leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar"; resolveNow?: boolean }) => {
+  const requestingBattle=useRef(false);
+  const startBattle = async (rightName: string, opts?: { incomingOnly?:boolean;signal?:AbortSignal;site?:{id:string;rev:number};others?:string[];leftName?: string; openingNarrative?: string; triggerRound?: number; sessionId?: string; mode?: "battle" | "spar"; resolveNow?: boolean }) => {
     const right = String(rightName || "").trim();
-    if (!right) return;
+    if (!right&&!opts?.incomingOnly) return;
     const left = String(opts?.leftName || saga?.playAsName || "").trim()
       || String(saga?.relations ? Object.keys(saga.relations)[0] || "" : "");
     if (!left) { toastError("还没有可出战的主角"); return; }
     if (left === right) { toastError("换一个人切磋"); return; }
+    if(requestingBattle.current)return;
+    requestingBattle.current=true;
     try {
-      const res = await fetch("/api/game/battle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "start", sagaId,site:opts?.site, left: [left,...(opts?.others||[]).filter(n=>selfTownLink.partyMembers.includes(n))],
+      const details = {
+          sagaId,site:opts?.site,incomingOnly:opts?.incomingOnly, left: [left,...(opts?.others||[]).filter(n=>selfTownLink.partyMembers.includes(n))],
           right: [right,...(opts?.others||[]).filter(n=>!selfTownLink.partyMembers.includes(n))], mode: opts?.mode || "spar", hpPercent: 60,
           ...(opts?.openingNarrative ? { openingNarrative: opts.openingNarrative.slice(0, 3000) } : {}),
           ...(opts?.triggerRound != null ? { triggerRound: opts.triggerRound } : {}),
           ...(opts?.sessionId || sessionId ? { sessionId: opts?.sessionId || sessionId } : {}),
           // v3.111.0：玩家不在场 → 后端开局即瞬时判定收束，不开交互舞台、不占正文推进
           ...(opts?.resolveNow ? { resolveNow: true } : {}),
-        }),
+      };
+      const request = (action:string,confirmation?:string)=>fetch("/api/game/battle",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...details,action,confirmation}),
       });
+      let confirmation:string|undefined;
+      if(!opts?.resolveNow){
+        const response=await request("preview");
+        const {preview,error}=await response.json();
+        if(opts?.signal?.aborted||opts?.incomingOnly&&response.ok&&!preview)return;
+        if(!response.ok||!preview)throw Error(error||"此人不在场");
+        const msg=preview.incoming ? preview.name+"向你发动攻击，你即将进入战斗。"
+          : "你将向"+preview.name+(details.mode==="spar"?"发起切磋。":"发动攻击。");
+        if(!await confirmBattle(msg,preview.incoming?"来袭":"交手在即"))return;
+        if(opts?.signal?.aborted)return;
+        confirmation=preview.confirmation;
+      }
+      const res=await request("start",confirmation);
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d.battle) throw new Error(d.error || "开战失败");
       const nb = d.battle as BattleRecord;
@@ -610,7 +627,7 @@ function SagaDetailInner() {
       void loadBattles();
     } catch (e) {
       toastError(e instanceof Error ? e.message : "开战失败");
-    }
+    } finally { requestingBattle.current=false; }
   };
   // v3.111.0：还卡着的「玩家不在场」战录（旧档 / 自动接起的旁人对打）→ 纯后端瞬时判定收束，不再卡住正文推进
   const autoResolveRef = useRef<Set<string>>(new Set());
@@ -683,22 +700,7 @@ function SagaDetailInner() {
       });
       return;
     }
-    /**
-     * 不硬拉（2026-12-05 用户令）：
-     * 检测到战斗只是「可以进入战斗推演」，由玩家确认；
-     * 不进入就按正文正常继续，绝不把人强拽进战斗界面。
-     */
-    const enter = await confirmDialog({
-      title: "进入战斗推演？",
-      description: `检测到「${pair.left} vs ${pair.right}」已经在正文里动起手。进入后按双方本事自动推演，过程写进这一轮正文；不进入就照常往下走。`,
-      confirmText: "进入战斗",
-      cancelText: "不进入",
-    });
-    if (!enter) {
-      toastInfo("已跳过战斗推演，正文照常继续");
-      return;
-    }
-    toastInfo(`进入战斗：${pair.left} vs ${pair.right}`);
+    // 来袭与主动交手统一在服务端核对姓名后询问。
     void startBattle(pair.right, {
       leftName: pair.left,
       openingNarrative: narrative,
@@ -716,7 +718,7 @@ function SagaDetailInner() {
   const openBattleBook = () => {
     // v3.92 战录升级：「战录」打开的是一本能翻的记录（街头/切磋/擂台/调教），不再只跳最近一场。
     if (battles.length === 0) {
-      toastInfo("还没有战录——正文里真打起来会自动接战；城镇暗处有擂台与暗牢，人物卡的 ⚔ 是切磋");
+      toastInfo("还没有战录——正文里交手前会先询问；城镇暗处有擂台与暗牢，人物卡的 ⚔ 是切磋");
       return;
     }
     setBattleBookOpen(true);
@@ -955,6 +957,19 @@ function SagaDetailInner() {
 
   // ── 游戏面板状态（移植自旧游戏模式，数据源 = 同一引擎的 SSE 事件）──
   const [round, setRound] = useState(0);
+  // 读档或正文落定后，只询问本回合真实来袭。拒绝不消耗截杀事件。
+  const warnedRound=useRef("");
+  useEffect(()=>{
+    if(!sessionId||!saga?.playAsName||status!=="playing"||sessionEnded||activeBattleRef.current)return;
+    const key=sessionId+"#"+round;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      if(warnedRound.current===key||requestingBattle.current||activeBattleRef.current)return;
+      warnedRound.current=key;
+      void startBattle("",{incomingOnly:true,signal:controller.signal,mode:"battle",triggerRound:round,sessionId});
+    },500);
+    return ()=>{clearTimeout(timer);controller.abort()};
+  },[sessionId,saga?.playAsName,status,sessionEnded,round]);
   const pactDesk = usePacts(sessionId, round, status === "playing");
   const openPacts = (menu:"journal"|"draft"|"public"|"board", text="") => {
     openTaskDesk();

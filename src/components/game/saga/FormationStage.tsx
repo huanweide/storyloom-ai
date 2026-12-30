@@ -65,7 +65,7 @@ export function FormationStage({
     [item, select] = useState(""),
     [visible, show] = useState(false);
   const [seen, ack] = useState(-1);
-  const [infer, setInfer] = useState(false);
+  const retry=useRef<Cmd|null>(null);
   const flight = useRef(false);
   const arena = f.venue === "arena",
     active = !f.result;
@@ -82,9 +82,11 @@ export function FormationStage({
   const last = f.rounds.at(-1),
     hit = last?.moves[0],
     chosen = f.bag.find((i) => i.name === item) || f.bag[0];
+  const lines=(f.dialogue||[]).filter((line,i,all)=>!all.slice(i+1).some(x=>x.id===line.id)).slice(-3);
   const send = async (cmd: Cmd) => {
     if (flight.current) return;
     flight.current = true;
+    retry.current=cmd;
     lock(true);
     fail("");
     try {
@@ -97,11 +99,12 @@ export function FormationStage({
           battleId: f.id,
           revision: f.revision,
           ...cmd,
-          ...(cmd.kind === "advance" && infer ? { infer: true } : {}),
+          ...(!f.spent.say && text.trim() && ["attack","respond","defend","run"].includes(cmd.kind) ? {speech:text.trim()} : {}),
         }),
       });
       const j = await res.json();
       if (!res.ok || !j.field) throw Error(j.error || "未能出手");
+      retry.current=null;
       set(j.field);
       if (cmd.kind === "say" || cmd.kind === "unmask") say("");
       if (!["read", "rename", "say", "bag"].includes(cmd.kind)) {
@@ -128,7 +131,7 @@ export function FormationStage({
     if (!visible || !active || busy || turn || error || reply) return;
     const t = setTimeout(() => void send({ kind: "advance" }), f.notice?.length ? 2400 : 1450);
     return () => clearTimeout(t);
-  }, [visible, active, busy, turn, error, reply, f.revision, infer]);
+  }, [visible, active, busy, turn, error, reply, f.revision]);
   useEffect(() => {
     if (!f.notice?.length) return;
     const id = setTimeout(() => ack(f.revision), 2300);
@@ -136,7 +139,7 @@ export function FormationStage({
   }, [f.revision]);
   const quick = (kind: string) =>
     void send({ kind, target: target?.id, note, skill: kind === "attack" || kind === "run" ? skill : "" });
-  const bag = (op: string, name = chosen?.name) => void send({ kind: "bag", op, item: name });
+  const bag = (op: string, name = chosen?.name) => void send({ kind: "bag", ...(arena?{bagOp:op}:{op}), item: name });
   const background = backdrop || f.backdrop || scenery(f);
   const landscape =
     f.backdrop === "/dungeon-scenes/river.webp"
@@ -171,15 +174,12 @@ export function FormationStage({
             <span key={id}>{get(id)?.name}</span>
           ))}
         </nav>
-        {active && (
-          <button aria-pressed={infer} title="调用已配置模型拟招" onClick={() => setInfer(!infer)}>
-            拟招
-          </button>
-        )}
+        {error && retry.current && <button disabled={busy} onClick={()=>retry.current&&void send(retry.current)}>重试</button>}
         <button onClick={() => mute(!sound)}>{sound ? "静音" : "开声"}</button>
+        {active&&turn&&f.venue==="spar"&&!f.revision&&f.fighters.length===2&&<button disabled={busy} onClick={()=>void send({kind:"stop"})}>停手</button>}
         {active && !arena && (
-          <button disabled={busy} onClick={() => void send({ kind: "stop" })}>
-            停手
+          <button disabled={disabled||(!f.offer&&f.spent.say)} onClick={() => void send(f.offer?{kind:"agree"}:{ kind: "say",text:"且慢，咱们罢手谈谈。",target:target?.id })}>
+            {f.offer?"同意罢手":"求和"}
           </button>
         )}
         <button disabled={busy} onClick={onClose}>
@@ -268,7 +268,10 @@ export function FormationStage({
             ) : (
               <>
                 <h2>{f.result || (reply ? "应对拍" : actor?.name + " · 出招")}</h2>
-                <p aria-live="polite">{last?.narration || "风过衣袂，四下无声。"}</p>
+                {lines.length>0&&<div className="bf-voices" aria-label="阵前对话" aria-live="polite">
+                  {lines.map(line=><p key={line.id} data-self={line.id===me?.id}><b>{line.name}</b>「{line.words}」</p>)}
+                </div>}
+                {!last?.narration.includes("道：「")&&<p aria-live="polite">{last?.narration || "风过衣袂，四下无声。"}</p>}
                 {last?.events?.map((e) => (
                   <p key={e}>{e}</p>
                 ))}
@@ -422,6 +425,7 @@ export function FormationStage({
                 value={text}
                 maxLength={140}
                 onChange={(e) => say(e.target.value)}
+                onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&text.trim())void send({kind:"say",text,target:target?.id})}}
               />
               <button
                 disabled={disabled || f.spent.say || !text.trim()}
@@ -460,7 +464,7 @@ export function FormationStage({
             {Object.entries(reactions).map(([choice, label]) => (
               <button
                 key={choice}
-                disabled={busy || (dest === me ? choice === "protect" : ["block", "run"].includes(choice))}
+                disabled={busy || (dest === me && choice === "protect")}
                 onClick={() =>
                   void send({
                     kind: "respond",
@@ -470,7 +474,7 @@ export function FormationStage({
                   })
                 }
               >
-                {label}
+                {dest!==me&&choice==="block"?"防御自身":dest!==me&&choice==="run"?"独自逃跑":label}
               </button>
             ))}
           </>

@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters } from "@/lib/approved-cards";
 import { looksLikePersonName } from "@/core/game/character-admission";
+import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import {hiddenNames} from "@/core/game/battle-exchange";
 import { causalityOnly,parseExtensions } from "@/core/game/session-extensions";
 import { normalizeWorldSettings } from "@/core/game/npc-line";
@@ -154,7 +155,7 @@ export async function GET(_req: Request, { params }: Params) {
   }
 
   const locked=hiddenNames(sagaId,playAsName||"主角",(saga.characterSheets||{}) as Record<string,any>,parseExtensions(saga.sessions?.[0]?.extensions));
-  return NextResponse.json({
+  return NextResponse.json(observedJson({
     ok: true,
     saga: {
       id: saga.id,
@@ -318,7 +319,7 @@ export async function GET(_req: Request, { params }: Params) {
         sessionUpdatedAt: c.sessions[0]?.updatedAt ?? null,
       })),
     },
-  });
+  },locked));
 }
 
 export async function PATCH(req: Request, { params }: Params) {
@@ -346,8 +347,12 @@ export async function PATCH(req: Request, { params }: Params) {
     if (Object.keys(data).length === 0) {
       return NextResponse.json({ error: "无可更新字段" }, { status: 400 });
     }
+    const current=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{characterSheets:true,playAsName:true,sessions:observerSessions}});
+    if(!current)return NextResponse.json({error:"游戏本不存在"},{status:404});
+    const locked=lockedFor(sagaId,current);
+    if(locked.has(data.playAsName))return NextResponse.json({error:"此人身份未明"},{status:403});
     const saga = await prisma.gameSaga.update({ where: { id: sagaId }, data });
-    return NextResponse.json({ ok: true, saga });
+    return NextResponse.json({ ok: true, saga:observedJson(saga,locked) });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "更新游戏本失败" }, { status: 500 });
   }

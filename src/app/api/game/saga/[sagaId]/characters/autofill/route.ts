@@ -13,6 +13,7 @@
  *
  * 铁律：只补空白，绝不编造已填字段；不写任何「世界常识」（年龄/外貌/性格由模型按角色名推，不由这里定死）。
  */
+import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
@@ -50,7 +51,7 @@ export async function POST(req: Request, { params }: Params) {
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { characterSheets: true, projectId: true },
+      select: { characterSheets: true, projectId: true,playAsName:true,sessions:observerSessions },
     });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
@@ -58,6 +59,8 @@ export async function POST(req: Request, { params }: Params) {
       saga.characterSheets && typeof saga.characterSheets === "object"
         ? { ...(saga.characterSheets as Record<string, any>) }
         : {};
+    const locked=lockedFor(sagaId,saga);
+    if(locked.has(name))return NextResponse.json({error:"此人身份未明"},{status:404});
     const sheet: GameSheet = all[name] || { name };
 
     // 哪些字段空着要补（已填的不动）
@@ -77,7 +80,7 @@ export async function POST(req: Request, { params }: Params) {
     if (!Array.isArray(sheet.relations) || sheet.relations.length === 0) empty.push("relations");
     if (!sheet.notes || !sheet.notes.trim()) empty.push("notes");
     if (empty.length === 0) {
-      return NextResponse.json({ ok: true, filled: [], sheet, message: "档案已完整，无需补全" });
+      return NextResponse.json({ ok: true, filled: [], sheet:observedJson(sheet,locked), message: "档案已完整，无需补全" });
     }
 
     // 项目世界观上下文（让补全贴这个世界，而不是凭空编）
@@ -154,7 +157,7 @@ export async function POST(req: Request, { params }: Params) {
     return NextResponse.json({
       ok: true,
       filled: filledKeys,
-      sheet: (updated.characterSheets as any)[name],
+      sheet: observedJson((updated.characterSheets as any)[name],locked),
       message: filledKeys.length ? `已补全 ${filledKeys.length} 项` : "模型未返回可写入内容",
     });
   } catch (e: any) {

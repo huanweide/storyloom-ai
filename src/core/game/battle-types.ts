@@ -54,6 +54,8 @@ export interface BattleMove {
 }
 
 export interface BattleRound {
+  /** 已存在正文中的开场，不重复归档。 */
+  opening?:boolean;
   index: number;
   moves: BattleMove[];
   /** 双方这一轮交锋的叙事正文 */

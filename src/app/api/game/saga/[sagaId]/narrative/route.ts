@@ -48,6 +48,8 @@ import { NARRATIVE_CAPS } from "@/core/game/narrative/types";
 import { cardsFromMaterials, mergeMaterials } from "@/core/game/materials";
 import { MATERIAL_TABLE_CATEGORIES, materialsForSaga } from "@/lib/materials";
 import { collectThreads } from "@/core/game/session-threads";
+import {observedJson} from "@/core/game/battle-observer";
+import {hiddenNames} from "@/core/game/battle-exchange";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { ensureImportedCards } from "@/lib/saga-card-pool";
 import { normalizeAppearance } from "@/core/game/item-cards";
@@ -62,6 +64,7 @@ export async function GET(_req: Request, { params }: Params) {
     where: { id: sagaId },
     select: {
       causality: true,
+      characterSheets: true,
       relations: true,
       playAsName: true,
       projectId: true,
@@ -181,7 +184,8 @@ export async function GET(_req: Request, { params }: Params) {
   const viewLedger: NarrativeLedger = isGod ? ledger : playerSafeLedger(ledger, { chapterIndex });
   const viewSeeds = isGod ? envelopeSeeds(saga.causality) as any[] : playerSafeSeeds(envelopeSeeds(saga.causality) as any[], ledger);
 
-  return NextResponse.json({
+  const locked=hiddenNames(sagaId,saga.playAsName||"主角",(saga.characterSheets||{}) as Record<string,any>,ext);
+  return NextResponse.json(observedJson({
     ok: true,
     ledger: viewLedger,
     /** 是否能看见暗线（界面据此决定要不要解释"标着暗的那几条是什么"） */
@@ -206,7 +210,7 @@ export async function GET(_req: Request, { params }: Params) {
     here: (ext as any)?.places?.current || "",
     /** 线的走法：工作台三选一读它（2026-11-29） */
     lineStyle: normalizeWorldSettings((saga as any).worldSettings).lineStyle,
-  });
+  },locked));
 }
 
 export async function PATCH(req: Request, { params }: Params) {

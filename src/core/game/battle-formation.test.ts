@@ -179,7 +179,7 @@ it("离线拟招只接合法意图，伪造数值、空物与蒙面姓名不入�
   for (const valid of [true, false]) {
     const c = sample(),
       b = play(c, open(c), { kind: "defend" });
-    const next = await resolveExchange(
+    const proposal = resolveExchange(
       c,
       b,
       { kind: "advance", battleId: b.id, revision: b.revision, infer: true },
@@ -195,9 +195,11 @@ it("离线拟招只接合法意图，伪造数值、空物与蒙面姓名不入�
         });
       },
     );
+    if(!valid) {await expect(proposal).rejects.toThrow();continue}
+    const next=await proposal;
     expect(next.fighters[0].hp).toBe(100);
     expect(next.pending?.move).toBe("穿云掌");
-    expect(next.rounds.at(-1)?.narration.includes("试你一试")).toBe(valid);
+    expect(next.rounds.some(r=>r.narration.includes("试你一试"))).toBe(true);
   }
 });
 it("救命抢拍回来仍扣着说话和物品槽，保留一招", () => {
@@ -246,4 +248,134 @@ it("同行者不占对峙位，站位变换不改身份队列", () => {
   const b = begin(c, { left: ["沈青", "韩七"], right: ["陆云"] });
   expect(formationSlots(3, b.fighters)).toEqual(["s", "w1", "n"]);
   expect(b.queue).toEqual(["p0", "p2", "p1"]);
+});
+
+it("交谈由对手决定，拒绝后可继续交手，同一拍不能重复问话",async()=>{
+ const c=sample(), b=open(c)
+ const cmd={kind:"say",target:"p1",text:"住手，听我解释",battleId:b.id,revision:0}
+ const next=await resolveExchange(c,b,cmd,async(_,prompt)=>{
+   expect(prompt).toContain("住手，听我解释")
+   return JSON.stringify({action:"reply",words:"先把刀放下！"})
+ })
+ expect(next.result).toBeUndefined()
+ expect(next.queue[0]).toBe("p0")
+ expect(next.rounds.map(r=>r.narration).join("")).toContain("陆云道：「先把刀放下！」")
+ let calls=0
+ await expect(resolveExchange(c,next,{...cmd,revision:1},async()=>{calls++;return "{}"})).rejects.toThrow()
+ expect(calls).toBe(0)
+ const hit=await resolveExchange(c,next,{kind:"attack",target:"p1",battleId:b.id,revision:1,note:"试探虚实"},async(_,p)=>{
+   expect(p).toContain("先把刀放下");expect(p).toContain("试探虚实")
+   return JSON.stringify({action:"block",words:"好掌！"})
+ })
+ expect(hit.rounds.at(-1)?.moves[0].effect).toBe("招架")
+})
+it("对手可受降或抢先守势，模型失败不得冒充推演",async()=>{
+ const c=sample(), b=open(c)
+ const idx={battleId:b.id,revision:0}
+ const peace=await resolveExchange(c,b,{...idx,kind:"say",target:"p1",text:"议和吧"},async()=>JSON.stringify({action:"accept",words:"依你。"}))
+ expect(peace.result).toContain("罢手")
+ const d=sample(), q=play(d,open(d),{kind:"defend"})
+ const cmd={battleId:q.id,revision:q.revision,kind:"advance",infer:false}
+ await expect(resolveExchange(d,q,cmd,async()=>{throw Error("offline")})).rejects.toThrow()
+ expect(q.revision).toBe(1)
+ const guard=await resolveExchange(d,q,cmd,async()=>JSON.stringify({action:"defend",words:"静待破绽。"}))
+ expect(guard.fighters[1].guard).toBe(true)
+ expect(guard.pending).toBeUndefined()
+})
+it("对手吃自己的药、护住同伴，不得动用玩家行囊",async()=>{
+ const c=sample(), b=open(c,3)
+ b.fighters[2].hp=48
+ c.items.push({name:"金疮药",owner:"韩七",quantity:2})
+ const cmd={kind:"attack",target:"p1",battleId:b.id,revision:0}
+ const next=await resolveExchange(c,b,cmd,async(_,p)=>{
+   expect(p).toContain("protect")
+   return JSON.stringify({action:"protect",actor:"p2",words:"我来挡！",bag:{op:"eatAll",item:"金疮药"}})
+ })
+ expect(next.fighters[1].hp).toBe(100)
+ expect(next.fighters[2].hp).toBeGreaterThan(48)
+ expect(c.items.map(i=>i.quantity)).toEqual([3,0])
+})
+
+it("对手主动求和要玩家点头，不能自己判停",async()=>{
+ const c=sample(), b=play(c,open(c),{kind:"defend"})
+ const q=await resolveExchange(c,b,{battleId:b.id,revision:1,kind:"advance"},async()=>JSON.stringify({action:"propose",words:"各退一步，如何？"}))
+ expect(q.result).toBeUndefined()
+ expect(q.offer).toBe("p1")
+ expect(play(c,q,{kind:"agree"}).outcome).toBe("draw")
+ expect(play(c,q,{kind:"attack",target:"p1"}).offer).toBeUndefined()
+})
+it("玩家不代挡时，遭袭同伴自行选择应对",async()=>{
+ const c=sample(), b=begin(c,{left:["沈青","韩七"],right:["陆云"]})
+ b.fighters[1].hp=50
+ const pending=play(c,play(c,b,{kind:"defend"}),{kind:"advance"})
+ const q=await resolveExchange(c,pending,{kind:"respond",choice:"pass",revision:2,battleId:b.id},async(_,p)=>{
+  expect(JSON.parse(p).本人.称呼).toBe("韩七")
+  return JSON.stringify({action:"block",words:"我来接。"})
+ })
+ expect(q.rounds.at(-1)?.moves[0].effect).toBe("招架")
+ expect(q.dialogue?.at(-1)?.name).toBe("韩七")
+})
+it("作势抢攻不得用越权物品，假回答不会落档",async()=>{
+ const c=sample(),b=play(c,open(c),{kind:"defend"})
+ await expect(resolveExchange(c,b,{kind:"advance",revision:1,battleId:b.id},async()=>JSON.stringify({action:"attack",target:"p0",move:"穿云掌",bag:{op:"eatAll",item:"金疮药"}}))).rejects.toThrow()
+ expect(c.items[0].quantity).toBe(3)
+ expect(c.ext.battleMemory.current.revision).toBe(1)
+})
+it("对手逐项选应对、调用身法和真招，玩家既不能指定代打也不能夹带第二句话", async () => {
+  for(const action of ["pass","block","run","counter"]) {
+    const c=sample(),b=open(c);
+    const cmd={kind:"attack",target:"p1",battleId:b.id,revision:0,speech:"请赐教。"};
+    const q=await resolveExchange(c,b,cmd,async(_,p)=>{
+      const envelope=JSON.parse(p);
+      expect(envelope.眼前.喊话).toBe("请赐教。");
+      expect(envelope.可选).toContain(action);
+      return JSON.stringify({action,move:action==="run"?"凌波微步":"穿云掌",words:"当心。"});
+    });
+    expect(q.dialogue?.map(d=>d.name)).toEqual(["沈青","陆云"]);
+    if(action==="pass")expect(q.fighters[1].hp).toBeLessThan(100);
+    if(action==="block")expect(q.rounds.at(-1)?.moves[0].effect).toBe("招架");
+    if(action==="counter")expect(q.fighters[0].hp).toBeLessThan(100);
+    if(action==="run")expect(q.fighters[1].out).toBe(true);
+  }
+  const c=sample(),b=play(c,open(c),{kind:"say",text:"一句",target:"p1"});
+  let calls=0;
+  await expect(resolveExchange(c,b,{kind:"attack",battleId:b.id,revision:1,target:"p1",speech:"二句"},async()=>{calls++;return "{}"})).rejects.toThrow();
+  expect(calls).toBe(0);
+});
+it("同伴先攻，另一方独立应对，两次推演均不能决定伤害值", async () => {
+  const c=sample(), b=begin(c,{left:["沈青","韩七"],right:["陆云"]});
+  b.queue=["p1","p2","p0"];
+  const actors:string[]=[];
+  const next=await resolveExchange(c,b,{kind:"advance",battleId:b.id,revision:0},async(_,p)=>{
+    const data=JSON.parse(p);
+    actors.push(data.本人.称呼);
+    return JSON.stringify(data.阶段==="出招"
+      ?{action:"attack",target:"p2",move:"穿云掌",words:"请。",damage:999}
+      :{action:"block",words:"好！",hp:999});
+  });
+  expect(actors).toEqual(["韩七","陆云"]);
+  expect(next.fighters[2].hp).toBeLessThan(100);
+  expect(next.fighters[2].hp).toBeGreaterThan(0);
+  expect(next.queue[0]).toBe("p2");
+});
+
+it("防御后主动对轰仍然反击，放弃应对也不套用守势",()=>{
+ for(const choice of ["counter","pass"]){
+  const c=sample(), b=play(c,play(c,open(c),{kind:"defend"}),{kind:"advance"});
+  const q=play(c,b,{kind:"respond",choice});
+  expect(q.rounds.at(-1)?.moves[0].effect).not.toBe("招架");
+  if(choice==="counter")expect(q.fighters[1].hp).toBeLessThan(100);
+ }
+});
+it("同伴遭袭可各自防御或逃跑，不点保护不转移伤害",async()=>{
+ for(const choice of ["block","run"]){
+  const c=sample(),b=begin(c,{left:["沈青","韩七"],right:["陆云"]});
+  b.fighters[1].hp=55;
+  const pending=play(c,play(c,b,{kind:"defend"}),{kind:"advance"});
+  const next=await resolveExchange(c,pending,{battleId:b.id,revision:2,kind:"respond",choice},async()=>JSON.stringify({action:"block"}));
+  expect(next.fighters[1].hp).toBeLessThan(55);
+  expect(next.fighters[0].hp).toBe(100);
+  if(choice==="run")expect(next.fighters[0].out).toBe(true);
+  else expect(next.fighters[0].guard).toBe(true);
+ }
 });

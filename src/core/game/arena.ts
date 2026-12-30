@@ -753,12 +753,11 @@ export function settleArenaMatch(
   let deadRight = false;
   let playerDead = false;
   if (state.rules === "blood" && ko && winSide) {
-    if (winSide === "left") deadRight = true;
-    else deadLeft = true;
-    if (playerSide !== "none") {
-      const playerLose = winSide !== playerSide;
-      if (playerLose) playerDead = true;
-    }
+    deadRight = winSide === "left" && state.rightHp <= 0;
+    deadLeft = winSide === "right" && state.leftHp <= 0;
+    // 队友或俘虏也能代表玩家一方出战，死讯只归实际倒下的人。
+    playerDead = (deadLeft && playerSide==="left" && state.leftName===opts.me)
+      || (deadRight && playerSide==="right" && state.rightName===opts.me);
   }
   const deadNames: string[] = [];
   if (deadLeft) deadNames.push(state.leftName);

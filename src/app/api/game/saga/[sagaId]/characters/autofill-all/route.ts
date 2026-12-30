@@ -13,6 +13,7 @@
  *   ② 不动玩家自己（playAs）；
  *   ③ 补不出来就跳过，不编造：模型返回的名字不在本批名单里一律丢。
  */
+import {lockedFor,observerSessions} from "@/core/game/battle-observer";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
@@ -42,7 +43,7 @@ export async function POST(req: Request, { params }: Params) {
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { characterSheets: true, projectId: true },
+      select: { characterSheets: true, projectId: true,playAsName:true,sessions:observerSessions },
     });
     if (!saga) return NextResponse.json({ ok: false, error: "游戏本不存在" }, { status: 404 });
 
@@ -52,6 +53,8 @@ export async function POST(req: Request, { params }: Params) {
         : {};
 
     // 谁缺角：判据在 sheet-autofill.pickDeficient（与引擎建卡同源，别在这里另写一套）
+    const locked=lockedFor(sagaId,saga);
+    for(const name of locked)delete sheets[name];
     const deficient = pickDeficient(sheets, { playAs, limit });
     const targets = deficient.map((d) => [d.name, d.sheet] as [string, SheetLike]);
 
