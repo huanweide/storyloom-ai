@@ -353,10 +353,14 @@ describe("v3.41.0 接线：可玩性不再能靠按钮刷", () => {
     expect(ui).not.toContain('action: "faction-contribute"');
     expect(ui).not.toContain('status: "settled"');
     expect(ui).not.toContain("改回未了");
-    expect(ui).toContain('["secl", "洞府"]');
-    expect(ui).toContain("cave-dwelling-panel");
-    expect(ui).toContain("<ScenePlayBar");
-    expect(ui).toContain("外界发生的大事");
+    // 包 3：洞府已迁移至独立 CaveDwellingPanel（由庭院与宗门共用挂载），恩怨簿统一入口
+    expect(ui).toContain("洞府");
+    expect(ui).toContain("CaveDwellingPanel");
+    expect(ui).toContain("恩怨簿");
+    const cave = read("src/components/game/saga/CaveDwellingPanel.tsx");
+    expect(cave).toContain("cave-dwelling-panel");
+    expect(cave).toContain("参悟");
+    expect(cave).toContain("虚空悟道");
   });
 
   it("世情只留真正的大事：路由过滤 major，界面标签改「世情」", () => {

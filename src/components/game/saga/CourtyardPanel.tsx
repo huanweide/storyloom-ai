@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
+import { CaveDwellingPanel } from "./CaveDwellingPanel";
 
 interface CyRoom {
   id: string; name: string; glyph: string; desc: string; capacity: number; residents: string[]; bonus: string;
@@ -156,6 +157,7 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
   const [pickRoom, setPickRoom] = useState(initialRoom);
   const [customText, setCustomText] = useState("");
   const [lastRest, setLastRest] = useState<CyLastRest | null>(null);
+  const [caveOpen, setCaveOpen] = useState(false);
   const sceneRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -269,7 +271,10 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
           <span className="cy-top-title">庭院 · {state?.propertyName || "竹影小院"}</span>
           <small>{view ? `钱囊 ${view.wallet.amount} ${cur} · 第 ${view.round} 轮${state?.restCount ? ` · 已歇 ${state.restCount} 轮` : ""}` : ""}</small>
         </span>
-        <button type="button" className="cy-close" onClick={onClose}>离开 ✕</button>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <button type="button" className="cy-btn" onClick={() => setCaveOpen(true)}>洞府</button>
+          <button type="button" className="cy-close" onClick={onClose}>离开 ✕</button>
+        </div>
       </header>
 
       <div className="cy-body">
@@ -645,6 +650,17 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
             emptyText="院里暂无人影"
             onTalk={(n) => requestCharacterCard(n)}
             onInteract={(n) => requestCharacterCard(n)}
+          />
+        )}
+        {caveOpen && (
+          <CaveDwellingPanel
+            sessionId={sessionId}
+            originLabel="庭院"
+            onClose={() => setCaveOpen(false)}
+            onChanged={() => {
+              notifyLedgerChanged("courtyard");
+              void load();
+            }}
           />
         )}
       </div>

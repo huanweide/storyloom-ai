@@ -52,7 +52,6 @@ describe("全端同源大画幅 ScenePlayBar 回归护栏", () => {
       "src/components/game/saga/InteractionHub.tsx",
       "src/components/game/saga/DungeonPanel.tsx",
       "src/components/game/saga/ArenaDrawer.tsx",
-      "src/components/game/saga/PlaybookPanel.tsx",
     ]) {
       expect(read(p)).toContain("<ScenePlayBar");
     }

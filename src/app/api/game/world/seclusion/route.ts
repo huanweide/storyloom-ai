@@ -23,6 +23,18 @@ import {
   resolveSeclusion, lifespanOfSheet, cultivationRealmOf, formatDuration,
   SECLUSION_MAX_YEARS, SECLUSION_MAX_MONTHS, totalMonthsOf, type SeclusionThreat,
 } from "@/core/game/seclusion";
+import {
+  addCombatInsight,
+  advanceArtMastery,
+  attemptManualComprehension,
+  attemptVoidEnlightenment,
+  canUseMonthlyCultivation,
+  extractManualItems,
+  markMonthlyCultivationUsed,
+  normalizeCultivationState,
+  syncArtsToCharacterSheet,
+} from "@/core/game/seclusion-cultivation";
+import { normalizeClock } from "@/core/game/world-clock";
 import { buildChroniclePrompt, parseChronicleAnswer, chronicleToWorldEvent, mergeChronicleEvents } from "@/core/game/world-chronicle";
 import { normalizeWorldEvents } from "@/core/game/world-events";
 import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
@@ -180,6 +192,10 @@ export async function GET(req: Request) {
     const points = Number(ps?.cultivation?.points) || Number(ps?.cultivationPoints) || 0;
     const realmInfo = cultivationRealmOf(points);
     const remainingYears = Math.max(0, ins.lifespanYears - ins.ageYears);
+    const cultState = normalizeCultivationState(ins.ext.cultivationState);
+    const clock = normalizeClock(ins.ext.clock);
+    const monthlyLock = canUseMonthlyCultivation(cultState, clock);
+    const manuals = extractManualItems(ins.items, ins.playerName);
     return NextResponse.json({
       ok: true, playerName: ins.playerName, ageYears: ins.ageYears, lifespanYears: ins.lifespanYears,
       remainingYears, remainingMonths: Math.round(remainingYears * 12),
@@ -187,6 +203,12 @@ export async function GET(req: Request) {
       threats: threatsOf(ins.ext, ins.playerName),
       availability: ins.avail,
       cultivation: { points, ...realmInfo },
+      monthlyLock,
+      manuals,
+      arts: cultState.arts,
+      insights: cultState.insights,
+      combatCount: cultState.combatCount,
+      manualCooldowns: cultState.manualCooldowns,
       last: ins.ext.seclusion || null,
     });
   } catch (e: any) {
@@ -204,6 +226,99 @@ export async function POST(req: Request) {
     if (!ins) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
     const { session, ext, playerName, sheets, ageYears, lifespanYears, day, avail } = ins;
     if (!playerName) return NextResponse.json({ ok: false, error: "上帝视角 / 未扮演任何角色，无法闭关——先切回沉浸或指定一个角色" }, { status: 400 });
+
+    const action = String(body?.action || "seclude").trim();
+    const clock = normalizeClock(ext.clock);
+    const cultState = normalizeCultivationState(ext.cultivationState);
+
+    // 记录实战 / 游历感悟（不占用月度静修硬锁）
+    if (action === "record_combat") {
+      const nextCult = addCombatInsight(
+        cultState,
+        Math.max(1, Math.min(20, Math.trunc(Number(body?.insights) || 3))),
+        String(body?.note || "实战心得").slice(0, 32),
+        Math.max(0, Math.min(5, Math.trunc(Number(body?.combats) || 1))),
+      );
+      const nextExt = mergeExtensions(session.extensions, { cultivationState: nextCult });
+      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+      return NextResponse.json({ ok: true, insights: nextCult.insights, combatCount: nextCult.combatCount });
+    }
+
+    // 秘籍参悟 / 虚空悟道 / 本事升阶 / 闭关 —— 全项共用「每月最多 1 次」硬锁
+    const lock = canUseMonthlyCultivation(cultState, clock);
+    if (!lock.ok) {
+      return NextResponse.json({ ok: false, error: lock.reason, monthlyLock: lock }, { status: 409 });
+    }
+
+    if (action === "comprehend") {
+      const manuals = extractManualItems(ins.items, playerName);
+      const manualName = String(body?.manualName || "").trim();
+      const hit = manuals.find((m) => m.name === manualName);
+      if (!hit) return NextResponse.json({ ok: false, error: "行囊里没有这卷秘籍。" }, { status: 400 });
+      const res = attemptManualComprehension(cultState, { manualName: hit.name, desc: hit.description, clock });
+      if (!res.ok) return NextResponse.json({ ok: false, error: res.reason }, { status: 409 });
+      const nextExt = mergeExtensions(session.extensions, { cultivationState: res.state });
+      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+      if (res.succeeded && session.sagaId) {
+        const nextSheets = { ...sheets, [playerName]: syncArtsToCharacterSheet(sheets[playerName], res.state.arts) };
+        await prisma.gameSaga.update({ where: { id: session.sagaId }, data: { characterSheets: nextSheets as any } });
+      }
+      return NextResponse.json({
+        ok: true,
+        action: "comprehend",
+        succeeded: res.succeeded,
+        art: res.art,
+        cooldownMonths: res.cooldownMonths,
+        reason: res.reason || (res.art ? `悟得「${res.art.name} · ${res.art.mastery}」` : "参悟完毕"),
+        monthlyLock: canUseMonthlyCultivation(res.state, clock),
+        arts: res.state.arts,
+        insights: res.state.insights,
+        manualCooldowns: res.state.manualCooldowns,
+      });
+    }
+
+    if (action === "void_enlighten") {
+      const res = attemptVoidEnlightenment(cultState, { clock });
+      if (!res.ok) return NextResponse.json({ ok: false, error: res.reason }, { status: 409 });
+      const nextExt = mergeExtensions(session.extensions, { cultivationState: res.state });
+      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+      if (res.succeeded && session.sagaId) {
+        const nextSheets = { ...sheets, [playerName]: syncArtsToCharacterSheet(sheets[playerName], res.state.arts) };
+        await prisma.gameSaga.update({ where: { id: session.sagaId }, data: { characterSheets: nextSheets as any } });
+      }
+      return NextResponse.json({
+        ok: true,
+        action: "void_enlighten",
+        succeeded: res.succeeded,
+        art: res.art,
+        reason: res.reason || (res.art ? `虚空悟得「${res.art.name} · ${res.art.mastery}」` : "枯坐无所得"),
+        monthlyLock: canUseMonthlyCultivation(res.state, clock),
+        arts: res.state.arts,
+        insights: res.state.insights,
+      });
+    }
+
+    if (action === "upgrade_art") {
+      const artName = String(body?.artName || "").trim();
+      const res = advanceArtMastery(cultState, { artName, clock });
+      if (!res.ok) return NextResponse.json({ ok: false, error: res.reason }, { status: 400 });
+      const nextExt = mergeExtensions(session.extensions, { cultivationState: res.state });
+      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+      if (session.sagaId) {
+        const nextSheets = { ...sheets, [playerName]: syncArtsToCharacterSheet(sheets[playerName], res.state.arts) };
+        await prisma.gameSaga.update({ where: { id: session.sagaId }, data: { characterSheets: nextSheets as any } });
+      }
+      return NextResponse.json({
+        ok: true,
+        action: "upgrade_art",
+        artName,
+        previousMastery: res.previousMastery,
+        newMastery: res.newMastery,
+        reason: `「${artName}」精进至${res.newMastery}`,
+        monthlyLock: canUseMonthlyCultivation(res.state, clock),
+        arts: res.state.arts,
+      });
+    }
 
     // 准备三样：前端求了，也要真备得齐；没有就明说，不硬上
     if (body?.guards === true && !avail.guards.ok) return NextResponse.json({ ok: false, error: `没有可用的护法：${avail.guards.reason}` }, { status: 400 });
@@ -325,8 +440,10 @@ export async function POST(req: Request) {
       reason: outcome.reason, diary: outcome.diary, newDay: outcome.newDay,
     };
     const nextPlots = advancePlots(ext.plots, Math.min(12, Math.max(1, Math.ceil(outcome.monthsElapsed / 6))));
+    const nextCultState = markMonthlyCultivationUsed(cultState, newClock);
     const nextExt = mergeExtensions(session.extensions, {
       clock: newClock, plots: nextPlots, seclusion: record,
+      cultivationState: nextCultState,
       worldEvents: nextWorldEvents,
       npcEvents: nextNpcEvents,
       factionLore: nextLore,

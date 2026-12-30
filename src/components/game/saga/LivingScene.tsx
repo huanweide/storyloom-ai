@@ -9,7 +9,15 @@ import { divideSites } from "@/core/game/field-sites";
 import { EncounterScenery } from "./EncounterScenery";
 import { BarterDesk } from "./BarterDesk";
 import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
+import type { GuardianApproach, WorldAutoEvent } from "@/core/game/world-auto-events";
 import c from "./LivingScene.module.css";
+
+interface UnlockedDestination {
+  name: string;
+  source: string;
+  backdrop?: string;
+  eventId?: string;
+}
 
 function portrait(a: PublicScene["actorList"][number]) {
   return a.portrait;
@@ -34,8 +42,9 @@ export function LivingScene({
   const [pending, setPending] = useState("read");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
-  const [seed, setSeed] = useState("");
-  const [tab, setTab] = useState<"main" | "near" | "new">("main");
+  const [unlocked, setUnlocked] = useState<UnlockedDestination[]>([]);
+  const [autoEvents, setAutoEvents] = useState<WorldAutoEvent[]>([]);
+  const [tab, setTab] = useState<"main" | "near">("main");
   const context = useRef({ region: "", rev: 0 });
   const lists = divideSites(scene?.sites ?? []);
   const [chosen, choose] = useState<string>();
@@ -45,7 +54,7 @@ export function LivingScene({
   const actor = scene?.actorList.find((a) => a.key === chosen) ?? scene?.actorList[0];
   const field = scene;
   const hot = scene?.actions.find((a) => a.hot && (!("target" in a) || !a.target || a.target === actor?.key));
-  const run = async (op: string) => {
+  const run = async (op: string, destinationText?: string) => {
     if (busy.current) return;
     const controller = new AbortController();
     busy.current = controller;
@@ -64,7 +73,7 @@ export function LivingScene({
           ...(op === "say"
             ? { target: actor?.key, text: draft.trim() }
             : op === "create" || op === "add"
-              ? { text: seed.trim() }
+              ? { text: String(destinationText || "").trim() }
               : {}),
         }),
         signal: controller.signal,
@@ -75,7 +84,8 @@ export function LivingScene({
       const next: PublicScene | null = data.scene;
       context.current = { region: next?.region ?? data.region, rev: next?.rev ?? data.rev };
       setScene(next);
-      if (op === "add" || op === "create") setSeed("");
+      if (Array.isArray(data.unlockedDestinations)) setUnlocked(data.unlockedDestinations);
+      if (Array.isArray(data.autoEvents)) setAutoEvents(data.autoEvents);
       setReady(true);
       if (next) {
         if (next.site !== scene?.site || !next.actorList.some((a) => a.key === chosen)) {
@@ -107,6 +117,29 @@ export function LivingScene({
   const openers = useRef<Partial<Record<"sites" | "actions" | "history" | "intel", HTMLButtonElement>>>({});
   const child = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLInputElement>(null);
+  const actGuardian = async (eventId: string, approach: GuardianApproach) => {
+    if (busy.current) return;
+    setPending(approach);
+    setError("");
+    try {
+      const res = await fetch("/api/game/world/events", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId, action: "guardian_act", eventId, approach, hasLeverage: approach !== "fight" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw Error(data.error || "未成");
+      if (data.event) {
+        setAutoEvents((prev) => prev.map((ev) => (ev.id === eventId ? data.event : ev)));
+      }
+      if (data.line) setError(String(data.line));
+      notifyLedgerChanged("world");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "暂未回应");
+    } finally {
+      setPending("");
+    }
+  };
   const dismiss = () => {
     if (menu) openers.current[menu]?.focus();
     setMenu(null);
@@ -306,28 +339,147 @@ export function LivingScene({
             </div>
           </div>
         ) : (
-          <div className={c.setup}>
+          <div className={c.setup} data-testid="unlocked-destinations-panel">
             {ready && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (seed.trim()) void run("create");
-                }}
-              >
-                <textarea
-                  value={seed}
-                  onChange={(e) => setSeed(e.target.value)}
-                  maxLength={500}
-                  rows={3}
-                  disabled={frozen}
-                  aria-label="地区设想"
-                  placeholder="想去怎样的地方？"
-                  autoFocus
-                />
-                <button type="submit" disabled={frozen || !seed.trim()}>
-                  入境
-                </button>
-              </form>
+              <div style={{ width: "min(640px, 92vw)", display: "flex", flexDirection: "column", gap: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h2 style={{ margin: 0, fontSize: 18, letterSpacing: "0.08em", color: "#f6ecda" }}>已闻去处</h2>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    style={{
+                      padding: "6px 14px",
+                      borderRadius: 6,
+                      border: "1px solid rgba(212,182,126,0.45)",
+                      background: "rgba(22,18,14,0.72)",
+                      color: "#f6ecda",
+                      cursor: "pointer",
+                    }}
+                  >
+                    返回
+                  </button>
+                </div>
+                {unlocked.length === 0 ? (
+                  <p style={{ color: "rgba(246,236,218,0.72)", fontSize: 14, margin: "8px 0" }}>尚无去路</p>
+                ) : (
+                  <div style={{ display: "grid", gap: 10 }}>
+                    {unlocked.map((d) => {
+                      const ev = d.eventId ? autoEvents.find((x) => x.id === d.eventId) : undefined;
+                      return (
+                        <div
+                          key={d.name}
+                          style={{
+                            borderRadius: 10,
+                            overflow: "hidden",
+                            border: "1px solid rgba(212,182,126,0.34)",
+                            background: "rgba(22,18,14,0.78)",
+                            color: "#f4e8d2",
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", gap: 12 }}>
+                            <div>
+                              <strong style={{ fontSize: 15 }}>{d.name}</strong>
+                              <span style={{ marginLeft: 8, fontSize: 12, color: "#d4b67e" }}>{d.source}</span>
+                              {ev?.standoffNote && (
+                                <div style={{ fontSize: 12, color: "rgba(244,232,210,0.76)", marginTop: 4 }}>
+                                  {ev.standoffNote}
+                                </div>
+                              )}
+                              {ev?.aftermath?.summary && (
+                                <div style={{ fontSize: 12, color: "rgba(244,232,210,0.76)", marginTop: 4 }}>
+                                  {ev.aftermath.summary}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={frozen}
+                              onClick={() => void run("create", d.name)}
+                              style={{
+                                padding: "6px 14px",
+                                borderRadius: 6,
+                                border: "1px solid #d4b67e",
+                                background: "rgba(212,182,126,0.18)",
+                                color: "#f6ecda",
+                                cursor: "pointer",
+                                whiteSpace: "nowrap",
+                              }}
+                            >
+                              前往
+                            </button>
+                          </div>
+                          {ev?.guardian && ev.status === "active" && (
+                            <div
+                              data-testid={`guardian-card-${ev.id}`}
+                              style={{
+                                borderTop: "1px solid rgba(212,182,126,0.18)",
+                                padding: "10px 14px",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 10,
+                                background: "rgba(12,10,8,0.45)",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <img
+                                  src={ev.guardian.portrait}
+                                  alt={ev.guardian.name}
+                                  style={{ width: 42, height: 42, borderRadius: 8, objectFit: "cover" }}
+                                />
+                                <div style={{ fontSize: 12 }}>
+                                  <b style={{ fontSize: 13 }}>{ev.guardian.name}</b> · {ev.guardian.role}
+                                  <div style={{ color: "rgba(244,232,210,0.7)" }}>
+                                    {ev.guardian.state === "guarding"
+                                      ? "拦路守关"
+                                      : ev.guardian.state === "persuaded"
+                                        ? "已放行"
+                                        : ev.guardian.state === "left"
+                                          ? "已离去"
+                                          : ev.guardian.state === "recruited"
+                                            ? "已入伙"
+                                            : "已退走"}
+                                  </div>
+                                </div>
+                              </div>
+                              {ev.guardian.state === "guarding" && (
+                                <div style={{ display: "flex", gap: 6 }}>
+                                  {(
+                                    [
+                                      ["persuade", "说服"],
+                                      ["dismiss", "劝离"],
+                                      ["recruit", "收编"],
+                                      ["fight", "迎战"],
+                                    ] as const
+                                  ).map(([ap, lbl]) => (
+                                    <button
+                                      key={ap}
+                                      type="button"
+                                      disabled={frozen}
+                                      onClick={() => void actGuardian(ev.id, ap)}
+                                      style={{
+                                        padding: "4px 10px",
+                                        borderRadius: 6,
+                                        border: "1px solid rgba(212,182,126,0.45)",
+                                        background: ap === "fight" ? "rgba(165,68,50,0.45)" : "rgba(255,255,255,0.08)",
+                                        color: "#f6ecda",
+                                        fontSize: 12,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -465,51 +617,27 @@ export function LivingScene({
                       周边 · {lists.near.length}
                     </button>
                   )}
-                  <button aria-pressed={tab === "new"} onClick={() => setTab("new")}>
-                    另寻去处
-                  </button>
                 </div>
-                {tab === "new" ? (
-                  <form
-                    className={c.more}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (seed.trim()) move("add");
-                    }}
+                {lists[tab].map((site) => (
+                  <button
+                    type="button"
+                    className={c.row}
+                    key={site.id}
+                    data-op={site.id}
+                    aria-current={site.id === scene.site ? "location" : undefined}
+                    disabled={site.id === scene.site}
+                    onClick={() => move(site.id)}
                   >
-                    <textarea
-                      autoFocus
-                      aria-label="新去处"
-                      placeholder="想去怎样的地方？"
-                      rows={3}
-                      maxLength={500}
-                      value={seed}
-                      onChange={(e) => setSeed(e.target.value)}
+                    <i
+                      data-land={site.id}
+                      style={
+                        "art" in site ? { backgroundImage: "url(" + picture(site.art) + ")" } : undefined
+                      }
                     />
-                    <button disabled={!seed.trim() || frozen}>动身</button>
-                  </form>
-                ) : (
-                  lists[tab].map((site) => (
-                    <button
-                      type="button"
-                      className={c.row}
-                      key={site.id}
-                      data-op={site.id}
-                      aria-current={site.id === scene.site ? "location" : undefined}
-                      disabled={site.id === scene.site}
-                      onClick={() => move(site.id)}
-                    >
-                      <i
-                        data-land={site.id}
-                        style={
-                          "art" in site ? { backgroundImage: "url(" + picture(site.art) + ")" } : undefined
-                        }
-                      />
-                      <span>{site.name}</span>
-                      <b aria-hidden="true">{site.id === scene.site ? "◆" : "›"}</b>
-                    </button>
-                  ))
-                )}
+                    <span>{site.name}</span>
+                    <b aria-hidden="true">{site.id === scene.site ? "◆" : "›"}</b>
+                  </button>
+                ))}
               </>
             ) : menu === "actions" ? (
               <>

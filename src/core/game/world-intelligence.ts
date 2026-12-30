@@ -168,3 +168,117 @@ export function intelAction(
   }
   return { book, destination, money, item };
 }
+
+export type IntelCircle = "public" | "rumor" | "inner" | "secret";
+export const INTEL_CIRCLE_LABEL: Readonly<Record<IntelCircle, string>> = {
+  public: "街谈",
+  rumor: "传闻",
+  inner: "圈内",
+  secret: "绝密",
+};
+
+export interface MergedIntelItem {
+  id: string;
+  claim: string;
+  source: string;
+  destination: string;
+  circle: IntelCircle;
+  circleLabel: string;
+  origin: "intel" | "tidings" | "item_rumor" | "world_event";
+  verdict: Intel["verdict"] | "rumor" | "aftermath";
+}
+
+/**
+ * 统一融合情报库（worldIntel）+ 传闻流（tidings）+ 器物传闻（itemRumors）+ 月度奇遇（仅玩家已知）。
+ * 严守信息隔离：非玩家已知绝不入簿。
+ */
+export function mergeIntelligenceFeed(input: {
+  playerName: string;
+  worldIntel?: readonly Intel[];
+  tidings?: { records?: readonly { key: string; actor: string; voice: string; claim: string; place: string; edges?: readonly { from: string; to: string; voice: string; said: string }[] }[] };
+  itemRumors?: readonly { name: string; saidBy: readonly string[]; details: readonly string[]; stage: "whisper" | "established" }[];
+  autoEvents?: readonly { id: string; title: string; place: string; rumorLine: string; kind: string; status: string; knownByPlayer: boolean; aftermath?: { summary: string } }[];
+}): MergedIntelItem[] {
+  const out: MergedIntelItem[] = [];
+  const seen = new Set<string>();
+  const push = (row: MergedIntelItem) => {
+    const key = identity(row.claim);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(row);
+  };
+
+  // 1) 听雨楼情报库（worldIntel）
+  for (const x of input.worldIntel || []) {
+    if (!x || !x.claim) continue;
+    const circle: IntelCircle = x.verdict === "confirmed" ? "inner" : x.thread ? "rumor" : x.destination ? "public" : "rumor";
+    push({
+      id: `intel:${x.id}`,
+      claim: x.claim,
+      source: x.source || "听雨楼",
+      destination: x.destination || "",
+      circle,
+      circleLabel: INTEL_CIRCLE_LABEL[circle],
+      origin: "intel",
+      verdict: x.verdict,
+    });
+  }
+
+  // 2) 传闻流（tidings）：仅收录玩家亲口或经人转述听见的条目
+  for (const r of input.tidings?.records || []) {
+    if (!r) continue;
+    const edge = (r.edges || []).find((e) => e.to === input.playerName);
+    const mine = r.actor === input.playerName;
+    if (!mine && !edge) continue;
+    const claim = mine ? r.claim : edge!.said;
+    const circle: IntelCircle = edge ? "rumor" : "inner";
+    push({
+      id: `tidings:${r.key}`,
+      claim,
+      source: mine ? "亲见" : edge!.voice || r.voice,
+      destination: r.place || "",
+      circle,
+      circleLabel: INTEL_CIRCLE_LABEL[circle],
+      origin: "tidings",
+      verdict: "rumor",
+    });
+  }
+
+  // 3) 器物传闻（itemRumors）
+  for (const ir of input.itemRumors || []) {
+    if (!ir || !ir.name) continue;
+    const detail = ir.details[0] ? `${ir.name}：${ir.details[0]}` : `坊间流传「${ir.name}」的下落`;
+    const circle: IntelCircle = ir.stage === "established" ? "inner" : "rumor";
+    push({
+      id: `ir:${ir.name}`,
+      claim: detail,
+      source: ir.saidBy[0] || "坊间",
+      destination: "",
+      circle,
+      circleLabel: INTEL_CIRCLE_LABEL[circle],
+      origin: "item_rumor",
+      verdict: ir.stage === "established" ? "confirmed" : "rumor",
+    });
+  }
+
+  // 4) 月度奇遇/秘境（严禁泄露玩家未知情事件）
+  for (const ev of input.autoEvents || []) {
+    if (!ev || !ev.knownByPlayer) continue;
+    const circle: IntelCircle = ev.kind === "simple_secret" ? "secret" : ev.kind === "contested_realm" ? "inner" : "public";
+    const text = ev.status === "aftermath" && ev.aftermath?.summary
+      ? `${ev.title} · ${ev.aftermath.summary}`
+      : `${ev.title} · ${ev.rumorLine}`;
+    push({
+      id: `wae:${ev.id}`,
+      claim: text,
+      source: ev.status === "aftermath" ? "余波传闻" : "打听所得",
+      destination: ev.place,
+      circle,
+      circleLabel: INTEL_CIRCLE_LABEL[circle],
+      origin: "world_event",
+      verdict: ev.status === "aftermath" ? "aftermath" : "unverified",
+    });
+  }
+
+  return out;
+}
