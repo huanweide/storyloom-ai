@@ -11,12 +11,13 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./JusticeTrial.css";
 import {
-  COURT_PHASE_FLOW, PHASE_LABEL, CRY_GROUNDS,
+  COURT_PHASE_FLOW, PHASE_LABEL, CRY_GROUNDS, auditChecklistProgress,
   type LitigationViewData,
 } from "@/core/game/justice-trial";
-import { INITIAL_CLOCK, type WorldClock } from "@/core/game/world-clock";
+import { INITIAL_CLOCK, isFixedEventActive, type WorldClock } from "@/core/game/world-clock";
 import { resolveSceneSchedule } from "@/core/game/npc-schedule";
 import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
+import { PenalCodeBook } from "./PenalCodeBook";
 
 type ActFn = (action: string, payload?: Record<string, unknown>) => Promise<boolean | void> | boolean | void;
 
@@ -46,6 +47,9 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
   const [flow,setFlow]=useState(false);
   const [page,setPage]=useState(0);
   const [lineId,read]=useState("");
+  const [bookOpen,setBookOpen]=useState(false);
+  const [raiseOpen,setRaiseOpen]=useState(false);
+  const [infOpen,setInfOpen]=useState(false);
   const input=useRef<HTMLInputElement>(null);
   useEffect(()=>{home()},[t?.id]);
   const seats:{name:string;role:string;label:string;place:string}[]=[];
@@ -94,10 +98,14 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
   const note=selected?(chat?.text||[card?.title,selected.role==="witness"&&witness?.called?witness.testimony:"",selected.role==="plaintiff"?t?.plaintiff.demand:"",selected.role==="defendant"?t?.defendant.demand:""].filter(Boolean).join(" · ")||"正候在堂前。"):
     (closed&&!lineId?t?.verdictNote:"")||line?.text||t?.summary||"眼下无案。若有冤情，可到值房递状。";
   const courtNames=[...seats,...gallery].map(s=>s.name).filter((n,i,a)=>n && a.indexOf(n)===i && n!==cast.me);
+  const activeClock = clock || INITIAL_CLOCK;
+  const sessionOpen = isFixedEventActive("court_session", activeClock);
+  const auditItems = t?.auditChecklist ? auditChecklistProgress(t.auditChecklist).items : [];
+  const hasUnexposedInfluence = Boolean(t?.judgeInfluence && !t.judgeInfluence.exposed);
   const courtSchedules=resolveSceneSchedule({
     names: courtNames,
     scene: "court",
-    clock: clock || INITIAL_CLOCK,
+    clock: activeClock,
     trial: t ? {
       status: t.status,
       judge: cast.judge,
@@ -128,8 +136,20 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
       {own.map(c=><button key={c.id} onClick={()=>void onAction("trial_open",{caseId:c.id,kind:"player_case"})}>自辩 · {c.label}</button>)}
       {gallery.map(person=><button key={person.name} type="button" aria-pressed={target===person.name} title={(cast.people[person.name]?.title||"旁听者")+" · 点击交谈"} onClick={()=>choose(person)}>旁听 · {person.name}</button>)}
       {t&&!closed&&gallery.length===0&&<small role="status">旁听席空席</small>}
+      <button type="button" onClick={()=>setBookOpen(true)} data-testid="btn-open-penal-code">罪名书</button>
       <button onClick={onIntake}>递状</button>
     </header>
+    {t&&<div className="court-p2-strip" data-testid="court-audit-strip">
+      <div className="court-audit-row" aria-label="核案清单">
+        {auditItems.map(it=><span key={it.key} className={`court-audit-chip${it.done?" done":""}`}>{it.label} {it.done?"✓":"·"}</span>)}
+      </div>
+      <div className="court-p2-badges">
+        <span className={`court-stamp-tag${sessionOpen?" is-session":""}`} data-testid="court-session-badge">{sessionOpen?"开庭":"候审"}</span>
+        {t.articleName&&<span className="court-stamp-tag" data-testid="court-article-badge">{t.escalated?`提格 · ${t.articleName}`:t.articleName}</span>}
+        {t.doubtDismissed&&<span className="court-stamp-tag is-doubt" data-testid="court-doubt-badge">疑罪从无</span>}
+        {t.biased&&<span className="court-stamp-tag is-bias" data-testid="court-bias-badge">偏判</span>}
+      </div>
+    </div>}
     <div className="court-floor" aria-label="堂上席位">
       {seats.map(s=><button type="button" key={s.name} data-place={s.place} className="court-seat" aria-pressed={s.name===target}
         data-speaking={s.name===who} onClick={()=>choose(s)}>
@@ -162,6 +182,9 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
               {canTestify&&<button onClick={()=>{setMode("testify");input.current?.focus()}}>{t.playerTestified?"补充证词":"出列作证"}</button>}
               {!!t&&(t.evidence.length>0||!!items.length)&&<button onClick={()=>setMode("proof")}>凭据 {t.evidence.length}</button>}
               {!!lines.length&&<button onClick={()=>setMode("log")}>堂录 {lines.length}</button>}
+              {!!t&&!closed&&<button type="button" onClick={()=>setRaiseOpen(true)} disabled={Boolean(t.galleryEjected)} data-testid="btn-raise-hand">{t.galleryEjected?"已逐出":"举手"}</button>}
+              {!!t&&!closed&&<button type="button" onClick={()=>setInfOpen(true)} data-testid="btn-judge-influence">打点</button>}
+              {!!t&&hasUnexposedInfluence&&<button type="button" className="court-red" onClick={()=>void onAction("judge_expose",{trialId:t.id})} data-testid="btn-judge-expose">检举</button>}
               {!!t&&<button onClick={()=>onOpenCry({label:t.title,trialId:t.id,caseId:t.caseRef||undefined})}>喊冤</button>}
               {active&&next&&<button className="court-red" onClick={()=>{home();void onAction("court_advance",{trialId:t.id})}}>{PHASE_LABEL[next]} ›</button>}
             </>}
@@ -212,6 +235,26 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
         setMode("act");
         write(`我当堂打断${n}，`);
         setTimeout(()=>input.current?.focus(),0);
+      }}
+    />
+    <PenalCodeBook open={bookOpen} activeArticleId={t?.articleId} onClose={()=>setBookOpen(false)} />
+    <RaiseHandModal
+      open={raiseOpen}
+      locked={locked}
+      onClose={()=>setRaiseOpen(false)}
+      onSubmit={async (payload)=>{
+        if (!t) return;
+        await onAction("raise_hand",{trialId:t.id,...payload});
+      }}
+    />
+    <JudgeInfluenceModal
+      open={infOpen}
+      judgeName={cast.judge||"主审推官"}
+      locked={locked}
+      onClose={()=>setInfOpen(false)}
+      onSubmit={async (kind,payload)=>{
+        if (!t) return;
+        await onAction(kind==="bribe"?"judge_bribe":"judge_threaten",{trialId:t.id,...payload});
       }}
     />
   </section>
@@ -489,5 +532,161 @@ export function IntakePanel({
         </section>
       )}
     </div>
+  );
+}
+
+export function RaiseHandModal({
+  open, locked, onClose, onSubmit,
+}: {
+  open: boolean;
+  locked: boolean;
+  onClose: () => void;
+  onSubmit: (payload: { statement: string; evidenceText?: string }) => Promise<void> | void;
+}) {
+  const [statement, setStatement] = useState("");
+  const [evidenceText, setEvidenceText] = useState("");
+  useEffect(() => {
+    if (open) { setStatement(""); setEvidenceText(""); }
+  }, [open]);
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div className="of-modal-mask cry-mask" data-testid="raise-hand-mask" onClick={onClose}>
+      <section className="cry-modal" role="dialog" aria-modal="true" aria-label="举手进言" onClick={(e) => e.stopPropagation()}>
+        <header className="tr-gallery-head">
+          <div>
+            <h2>举手进言</h2>
+          </div>
+          <button type="button" className="of-close-btn" onClick={onClose} aria-label="收起">✕</button>
+        </header>
+        <div className="cry-body">
+          <textarea
+            className="js-textarea"
+            rows={4}
+            maxLength={400}
+            value={statement}
+            onChange={(e) => setStatement(e.target.value)}
+            placeholder="要点 / 矛盾 / 隐情"
+            aria-label="举手进言内容"
+          />
+          <input
+            className="js-input"
+            value={evidenceText}
+            onChange={(e) => setEvidenceText(e.target.value)}
+            maxLength={160}
+            placeholder="附证（选填）"
+            aria-label="进言附证"
+          />
+          <div className="js-btn-row">
+            <button
+              type="button"
+              className="js-act js-key"
+              disabled={locked || !statement.trim()}
+              data-testid="btn-submit-raise-hand"
+              onClick={async () => {
+                await onSubmit({
+                  statement: statement.trim(),
+                  ...(evidenceText.trim() ? { evidenceText: evidenceText.trim() } : {}),
+                });
+                onClose();
+              }}
+            >递呈</button>
+            <button type="button" className="js-act" onClick={onClose}>收起</button>
+          </div>
+        </div>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
+export function JudgeInfluenceModal({
+  open, judgeName, locked, onClose, onSubmit,
+}: {
+  open: boolean;
+  judgeName: string;
+  locked: boolean;
+  onClose: () => void;
+  onSubmit: (kind: "bribe" | "threat", payload: Record<string, unknown>) => Promise<void> | void;
+}) {
+  const [kind, setKind] = useState<"bribe" | "threat">("bribe");
+  const [side, setSide] = useState<"defendant" | "plaintiff">("defendant");
+  const [amount, setAmount] = useState("400");
+  const [leverage, setLeverage] = useState("4");
+  const [detail, setDetail] = useState("");
+  useEffect(() => {
+    if (open) { setKind("bribe"); setSide("defendant"); setAmount("400"); setLeverage("4"); setDetail(""); }
+  }, [open]);
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div className="of-modal-mask cry-mask" data-testid="judge-influence-mask" onClick={onClose}>
+      <section className="cry-modal" role="dialog" aria-modal="true" aria-label="私下打点" onClick={(e) => e.stopPropagation()}>
+        <header className="tr-gallery-head">
+          <div>
+            <h2>{judgeName}</h2>
+          </div>
+          <button type="button" className="of-close-btn" onClick={onClose} aria-label="收起">✕</button>
+        </header>
+        <div className="cry-body">
+          <div className="court-inf-tabs">
+            <button type="button" className={`cry-ground${kind === "bribe" ? " on" : ""}`} onClick={() => setKind("bribe")}>贿赂</button>
+            <button type="button" className={`cry-ground${kind === "threat" ? " on" : ""}`} onClick={() => setKind("threat")}>威胁</button>
+          </div>
+          <div className="court-inf-row">
+            <label>
+              偏袒
+              <select className="js-input" value={side} onChange={(e) => setSide(e.target.value as "defendant" | "plaintiff")} aria-label="偏袒一方">
+                <option value="defendant">被告</option>
+                <option value="plaintiff">原告</option>
+              </select>
+            </label>
+            {kind === "bribe" ? (
+              <label>
+                灵石
+                <input className="js-input" type="number" min={1} max={99999} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="打点银额" />
+              </label>
+            ) : (
+              <label>
+                筹码
+                <select className="js-input" value={leverage} onChange={(e) => setLeverage(e.target.value)} aria-label="威胁筹码">
+                  <option value="1">一</option>
+                  <option value="2">二</option>
+                  <option value="3">三</option>
+                  <option value="4">四</option>
+                  <option value="5">五</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <input
+            className="js-input"
+            value={detail}
+            onChange={(e) => setDetail(e.target.value)}
+            maxLength={200}
+            placeholder={kind === "bribe" ? "来由 / 托词" : "把柄 / 筹码"}
+            aria-label="打点事由"
+          />
+          <div className="js-btn-row">
+            <button
+              type="button"
+              className="js-act js-key"
+              disabled={locked || (kind === "threat" && !detail.trim())}
+              data-testid="btn-submit-influence"
+              onClick={async () => {
+                if (kind === "bribe") {
+                  await onSubmit("bribe", { side, amount: Math.max(1, Number(amount) || 0), detail: detail.trim() });
+                } else {
+                  await onSubmit("threat", { side, leverage: Math.max(1, Math.min(5, Number(leverage) || 3)), detail: detail.trim() });
+                }
+                onClose();
+              }}
+            >{kind === "bribe" ? "行贿" : "施压"}</button>
+            <button type="button" className="js-act" onClick={onClose}>收起</button>
+          </div>
+        </div>
+      </section>
+    </div>,
+    document.body,
   );
 }

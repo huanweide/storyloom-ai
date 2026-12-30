@@ -434,17 +434,26 @@ export interface JudgeInput {
   round: number;
 }
 
+export interface JudgeInfluenceLite {
+  kind: "bribe" | "threat";
+  side: "plaintiff" | "defendant";
+  accepted: boolean;
+  exposed?: boolean;
+  biasNote?: string;
+}
+
 /**
  * 公堂判决：证据分量 vs 辩护分量。
  * 空口无凭 → 罪成（极刑罪进入复核期，不是当场砍头）；
- * 有实证或辩词扎实 → 从轻；证据不足且辩护有力 → 无罪开释。
+ * 有实证或辩词扎实 → 从轻；证据不足且辩护有力 → 无罪开释；
+ * 若主审已受贿或受胁屈服，真实触发偏判（仍保留喊冤复核翻案口子）。
  */
 export function judgeCase(
   s: JusticeState,
   caseId: string,
   input: JudgeInput,
-  bench?: { judgeName?: string; leaning?: string },
-): { state: JusticeState; verdict: Verdict; note: string } {
+  bench?: { judgeName?: string; leaning?: string; influence?: JudgeInfluenceLite },
+): { state: JusticeState; verdict: Verdict; note: string; biased?: boolean } {
   const c = s.cases.find((x) => x.id === caseId);
   if (!c) return { state: s, verdict: "acquitted", note: "案卷不存在" };
   const leaning = bench?.leaning && ["strict", "lenient", "greedy", "evidence"].includes(bench.leaning) ? bench.leaning : undefined;
@@ -463,11 +472,29 @@ export function judgeCase(
   let sentenceDays = c.sentenceDays;
   let fine = c.fine;
   let reviewUntil: number | undefined;
+  let biased = false;
 
-  if (pros === 0) {
+  if (bench?.influence?.accepted && !bench.influence.exposed) {
+    biased = true;
+    const tag = bench.influence.kind === "bribe" ? "暗受重贿·偏判" : "受胁屈从·偏判";
+    if (bench.influence.side === "defendant") {
+      verdict = "acquitted";
+      status = "pardoned";
+      sentenceDays = 0;
+      fine = 0;
+      note = `主审${tag}：曲解旧证，当堂偏判开释。（留有痕迹，可喊冤复核）`;
+    } else {
+      verdict = CRIME_DEFS[c.crime].capital ? "death" : "guilty";
+      status = verdict === "death" ? "trial" : "custody";
+      sentenceDays = Math.max(c.sentenceDays || 3, CRIME_DEFS[c.crime].baseDays || 3);
+      fine = Math.max(c.fine || 30, Math.round((CRIME_DEFS[c.crime].baseFine || 30) * 1.4));
+      if (verdict === "death") reviewUntil = clamp(Number(input.round) || 0, 0, 99999) + 3;
+      note = `主审${tag}：强按口袋罪由，硬判${verdict === "death" ? "死刑待复核" : `服刑 ${sentenceDays} 日、罚 ${fine} 灵石`}。（留有痕迹，可喊冤复核）`;
+    }
+  } else if (pros === 0) {
     verdict = "acquitted";
     status = "pardoned";
-    note = "堂上无一份人证物证，空口难以定罪，当堂开释。";
+    note = "堂上无一份人证物证，疑罪从无，当堂开释。";
   } else if (counter > 0 && def > pros + 6 + shift && roll >= 35) {
     verdict = "acquitted";
     status = "pardoned";
@@ -514,6 +541,7 @@ export function judgeCase(
     state: deriveWanted({ ...s, cases, lastNote: note }, input.round),
     verdict,
     note,
+    ...(biased ? { biased: true } : {}),
   };
 }
 
