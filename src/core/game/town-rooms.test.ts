@@ -12,7 +12,7 @@ const sheets = {
 };
 function fixture(period = 1, amount = 100) {
   let ext: any = {
-    clock: { day: 1, period },
+    clock: { day: 1, period, clockVersion: 2 },
     economy: { wallet: { currency: "银钱", amount } },
     partyMembers: ["甲", "乙", "丙"],
   };
@@ -148,7 +148,7 @@ it("快攻失败不发印，收集情报与护腕可抵风险，花红仅兑一�
   expect(() => g.act("local-0")).toThrow();
 });
 it("打烊、余额不足、错地点与伪造的奖励均不能穿过服务端", () => {
-  const g = fixture(3);
+  const g = fixture(5);
   expect(g.enter("arena", "clinic").site).toBeNull();
   expect(() => g.act("local-2")).toThrow();
   const poor = fixture(1, 1);

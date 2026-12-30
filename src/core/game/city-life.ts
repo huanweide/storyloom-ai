@@ -9,6 +9,7 @@ import { remember, stance } from "./inn-life";
 import { innCard } from "./inn-cast";
 import { cityPortrait } from "./city-portraits";
 import { streetAlive, cityVisitor } from "./town-residents";
+import { isDeepNight } from "./world-clock";
 type R = Record<string, any>;
 type Life = {
   needs: Needs;
@@ -322,7 +323,7 @@ export function cityLocation(s: R, clock: R) {
   if (s?.streetSlot !== -2) return null;
   if (s.arrival === clock.day) return stops[0];
   const plan = cityPlan(s, clock.day);
-  if (plan && plan.day === clock.day && clock.period !== 3) {
+  if (plan && plan.day === clock.day && !isDeepNight(clock.period)) {
     const place = stops.find((z) => z[1] === plan.place)!;
     return [place[0], place[1], plan.purpose] as const;
   }
@@ -338,7 +339,7 @@ export function cityLocation(s: R, clock: R) {
 function rainStop(name:string, sheet:R, clock:R, person?:Life){
  const plan=cityPlan(sheet,clock.day);
  const need=person?.needs;
- if(plan && plan.day===clock.day && clock.period!==3)return ["hall",plan.purpose];
+ if(plan && plan.day===clock.day && !isDeepNight(clock.period))return ["hall",plan.purpose];
  if(need?.attention===clock.day)return ["hall","在门边等人"];
  if(need && need.risk>64)return ["alley","留意巷口的脚步"];
  if(need && need.fatigue>65)return ["hall","靠窗歇脚"];
@@ -372,7 +373,7 @@ export function cityHere(
     if(seat?.host && seat.name===n)return v.venue==="brothel" && v.room==="chamber";
     const c = v.inn.people[n];
     if (c && (c.date === clock.day || c.stay === clock.day))
-      return v.venue === "inn" && clock.period !== 3;
+      return v.venue === "inn" && !isDeepNight(clock.period);
     if (cityLocation(sheets[n], clock)?.[0] !== v.venue) return false;
     return v.venue!=="brothel" || !v.room || rainStop(n,sheets[n],clock,v.city.people[n])[0]===v.room;
   });

@@ -4,8 +4,8 @@ import { visitTime,visitView } from "./town-visit";
 
 it("普通行动可能平静，主动留意可触发线索，关门后只在门外",()=>{
  const base={townVisit:{venue:"merchant-street",room:"shop"}};
- const open=visitView({...base,clock:{day:1,period:1}},"我",{});
- const shut=visitView({...base,clock:{day:1,period:3}},"我",{});
+ const open=visitView({...base,clock:{day:1,period:1,clockVersion:2}},"我",{});
+ const shut=visitView({...base,clock:{day:1,period:5,clockVersion:2}},"我",{});
  expect(townEncounter(open,"走走",.75)).toBe("");
  expect(townEncounter(open,"留意此地的动静",.75)).toContain("线索");
  expect(townEncounter(shut,"留意此地的动静",0)).toContain("门外");

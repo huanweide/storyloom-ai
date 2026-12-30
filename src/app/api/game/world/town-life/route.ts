@@ -22,7 +22,7 @@ import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy } from "@/core/game/economy";
 import { normalizeMarketState, wageIndex } from "@/core/game/market-ledger";
-import { normalizeClock, PERIOD_NAMES } from "@/core/game/world-clock";
+import { normalizeClock, PERIOD_NAMES, PERIODS_PER_DAY } from "@/core/game/world-clock";
 import { adjustRepute, normalizeReputeBook } from "@/core/game/reputation";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { recordTransgression } from "@/core/game/transgression";
@@ -58,7 +58,7 @@ type Rec = Record<string, any>;
 
 function normClockOf(ext: Rec): { day: number; period: number } {
   const c = normalizeClock(ext.clock);
-  return { day: Math.max(1, c.day), period: ((c.period % 4) + 4) % 4 };
+  return { day: Math.max(1, c.day), period: ((c.period % PERIODS_PER_DAY) + PERIODS_PER_DAY) % PERIODS_PER_DAY };
 }
 
 function buildView(state: TownLifeState, round: number, clock: { day: number; period: number }, wi: number, wallet: Rec, me: string) {

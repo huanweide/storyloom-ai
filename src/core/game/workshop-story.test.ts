@@ -59,7 +59,7 @@ describe("正文里的造物",()=>{
   say(c,"这单先不做了");expect(workshopView(c).quote).toBeUndefined();
  });
  it("打烊、跨店、缺钱和师傅失踪不能成交，停工退款不多送代购材料",()=>{
-   const c=start();say(c,ask,plan);c.ext.clock.period=3;
+   const c=start();say(c,ask,plan);c.ext.clock.period=5;
    expect(craftScene(c,"开工")?.prompt).toContain("停工");c.ext.clock.period=0;
    c.ext.townVisit.room="cloth"; say(c,"照这个价，托你包办");expect(funds(c)).toBe(500);
    c.ext.townVisit.room="sword";c.ext.economy=normalizeEconomy({wallet:{amount:1}});

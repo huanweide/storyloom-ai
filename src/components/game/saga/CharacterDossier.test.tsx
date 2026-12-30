@@ -42,6 +42,7 @@ it("概览不触发推演，点击穿戴打开对应工坊物并按编号卸下"
   await waitFor(()=>expect(remove).toBeEnabled());
   fireEvent.click(remove);
   await waitFor(()=>expect(submit).toHaveBeenCalledWith({sessionId:"档",revision:3,id:"wf:2",op:"unequip"}));
+  fireEvent.click(screen.getByRole("button",{name:"查看"}));
   expect(screen.getByText("第 1 号")).toBeInTheDocument();
   fireEvent.click(screen.getByText("第 1 号"));
   expect(screen.getByText("王铁匠 制")).toBeInTheDocument();

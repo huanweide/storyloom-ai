@@ -7,7 +7,7 @@ import { prisonView, commitSentence, visitPrisoner, tickPrison, planEscape, chec
 import { applyCourtTurn, emptyLitigation } from "./justice-trial";
 const sheets={甲:{},乙:{},丁:{},沈捕头:{},吴弓手:{}};
 const trial:any={id:"a",origin:"npc_daily",crime:"burglary",plaintiff:{name:"乙"},defendant:{name:"甲"},status:"closed",verdict:"guilty",title:"金库案",evidence:[{kind:"physical",side:"plaintiff",weight:3,text:"失物",source:"差役勘查"}],transcript:[],witnesses:[],defenseScore:0,phase:"open_court"};
-const today={day:3,period:3};
+const today={day:3,period:5,clockVersion:2 as const};
 function demo(){const j=emptyJusticeState();j.litigation!.trials=[structuredClone(trial)];commitSentence(j,trial,3);return normalizeJustice(j)}
 describe("卫所与夜巡",()=>{
  it("实判入狱，民事与无罪不入狱；跨日刑满",()=>{
@@ -53,7 +53,7 @@ it("未介入的民间案隔日依卷判决，介入过的保留；不重复关�
 it("夜访失手被有名有姓的当班人拦下，不能换街消除盘问，投案后只可回卫所",()=>{
  const j=normalizeJustice({career:{seats:{patrol_runner:"巡甲"}}});
  const sheets={我:{skills:["飞檐步法"]},巡甲:{age:32}};
- let ext:any={justice:j,clock:{day:1,period:3}};
+ let ext:any={justice:j,clock:{day:1,period:5,clockVersion:2}};
  const go=(op:string,rest={})=>{const res=visitAction(ext,"我",sheets,{op,...rest},1,0);ext=parseExtensions(mergeExtensions(ext,res.patch));return visitView(ext,"我",sheets)};
  go("enter",{venue:"manor"});const hit=go("sneak");
  expect(hit.watch.guard).toBe("巡甲");

@@ -13,7 +13,7 @@ afterEach(cleanup);
 function inn(room: string, period = 1, extra: Record<string, unknown> = {}) {
   const sheets: Record<string, object> = { 程照: { age: 28 } };
   let ext: Record<string, any> = {
-    clock: { day: 7, period },
+    clock: { day: 7, period, clockVersion: 2 },
     economy: { wallet: { amount: 200, currency: "灵石" } },
     ...extra,
   };
@@ -109,7 +109,7 @@ describe("栖云酒楼入景", () => {
     expect(p.enter).toHaveBeenCalledWith(link.venue, link.room, link.zone);
   });
   it("夜里柜房歇业，记事可以回来，等开门后领票、核销并退还旧押金", () => {
-    const { view, p } = inn("coffer", 3, { townVisit: { escrow: 20 } });
+    const { view, p } = inn("coffer", 5, { townVisit: { escrow: 20 } });
     expect(screen.queryByText(/领一摞/)).toBeNull();
     click(/^记事/);
     click(/^回到柜房/);

@@ -98,7 +98,7 @@ async function seed(id:string,amount=100,withSword=false){
     柳伯:{name:"柳伯",role:"隐居高手",money:2,location:"帝都",level:999},
   },items:[],ext:{workshops:book,economy:{wallet:{currency:"银两",amount}},places:{current:"落石镇"},
     worldIntel:noteIntel([],{claim:"东市今天照常开门",source:"门口的告示"}),
-    townVisit:visitState({venue:"merchant-street",room:"sword"}),clock:{day:2,period:0}}};
+    townVisit:visitState({venue:"merchant-street",room:"sword"}),clock:{day:2,period:0,clockVersion:2}}};
   c.ext.townVisit.bond=["卢三","姚五"];
   tickMarket(c,book,shop,1,2);
   captureShelf(c,shop,2);

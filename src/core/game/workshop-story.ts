@@ -256,6 +256,8 @@ export function advanceWorkshops(c:CraftContext,atCounter:boolean){
   const kind=atCounter?shopAt(c):null;
   const lines:string[]=[];
   let changed=recallMerchants(c);
+  // 先结算跨天前已到期的听闻/买货任务，避免玩家一次睡到次日时新开市路人抢买昨日已约之物。
+  if(advanceTidings(c))changed=true;
   // 有常驻匠人的铺子随城镇开市，异地掌柜只在实质来往后入档。
   for(const k of ["sword","cloth"] as const){
     if(book.shops.some(s=>s.city===city&&s.kind===k))continue;

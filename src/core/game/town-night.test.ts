@@ -15,7 +15,7 @@ const residents = (sh: object) =>
   Object.fromEntries(MANOR_RESIDENTS.map((c) => [c.name, { ...sh }]));
 function game(extra: Record<string, any> = {}, money = 5500) {
   let ext: Record<string, any> = {
-    clock: { day: 1, period: 3 },
+    clock: { day: 1, period: 5, clockVersion: 2 },
     economy: { wallet: { amount: money, currency: "灵石" } },
   };
   const sheets = {
@@ -59,7 +59,7 @@ describe("实际门牌与场景", () => {
     ])
       expect(townDestination(s, {})).toBeUndefined();
     const dest = townDestination("我沿着大街走到回春堂门前，看看门。", {});
-    const base = { clock: { period: 3, day: 2 } };
+    const base = { clock: { period: 5, day: 2, clockVersion: 2 } };
     const next = visitTime(walkTo(base, dest), 1, 18);
     const x = visitView(next, "主角", {});
     expect(x.place).toBe("商业街 · 回春堂 · 门前");

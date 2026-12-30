@@ -15,7 +15,7 @@ function session(): RainState {
     ext: {
       brothel: { ...emptyBrothelState(), entered: true },
       economy: { wallet: { amount: 500, currency: "灵石" } },
-      clock: { day: 3, period: 2 },
+      clock: { day: 3, period: 2, clockVersion: 2 },
       townVisit: visitState({ venue: "brothel", room: "hall" }),
     },
   };
@@ -72,9 +72,9 @@ it("同一班只递一笺，重复递笺被拦下且不扣钱", () => {
 
 it("等散场只耗一个时段；夜里闭馆就等到次日开厅，笺照样带进雅间", () => {
   const s = session();
-  s.ext.clock = { day: 3, period: 3 }; // 夜：下一格闭馆
+  s.ext.clock = { day: 3, period: 5, clockVersion: 2 }; // 夜：下一格闭馆
   worldStep(s, { op: "hall_note", name: "白蘅", text: "散场留步", id: "wait" });
-  expect(clockOf(s)).toEqual({ day: 4, period: 1 });
+  expect(clockOf(s)).toEqual({ day: 4, period: 1, clockVersion: 2 });
   expect(worldView(s).live.messages?.["白蘅"]?.text).toBe("散场留步");
   expect(worldView(s).live.unsent).toEqual([]);
   worldStep(s, { op: "hall_book", name: "白蘅", id: "arts" });

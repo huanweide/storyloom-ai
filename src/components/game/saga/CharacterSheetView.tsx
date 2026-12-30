@@ -523,9 +523,15 @@ export function CharacterSheetView({
       {tab === "attr" && (
         <>
           {visible ? <SeenLoadout pack={visible} askItem={askItem} /> : (
-            <EquippedList inventory={unifiedItemsAll} onPick={id => {
-              setPickItem(id); setBagCat("all"); setTab("bag");
-            }}/>
+            <EquippedList
+              inventory={unifiedItemsAll}
+              ownerName={sheet.name}
+              sessionId={sessionId}
+              readonly={!!sheet.dead}
+              onPick={id => {
+                setPickItem(id); setBagCat("all"); setTab("bag");
+              }}
+            />
           )}
           <div className={styles.profile}>
             <Frame title="名牒" sub={sheet.dead ? "已殁" : sheet.isPlayer ? "当前扮演" : undefined}>

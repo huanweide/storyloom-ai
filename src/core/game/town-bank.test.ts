@@ -28,7 +28,7 @@ function fixture(over: Record<string, any> = {}) {
       return ext.economy.wallet.amount;
     },
     setDay(d: number, p = 1) {
-      ext = { ...ext, clock: { day: d, period: p } };
+      ext = { ...ext, clock: { day: d, period: p, clockVersion: 2 } };
     },
   };
 }
@@ -128,7 +128,7 @@ describe("栖云酒楼 · 一楼柜房（原钱庄并入）", () => {
   it("柜房入夜落闩：夜里不能存也不能取", () => {
     const g = fixture();
     g.act("bankPut", { amount: 50 });
-    g.setDay(1, 3);
+    g.setDay(1, 5);
     const v = g.view();
     expect(v.closed).toBe(true);
     expect(v.vault?.closed).toBe(true);
@@ -166,7 +166,7 @@ describe("栖云酒楼 · 一楼柜房（原钱庄并入）", () => {
     expect(prompt).toContain("柜房账目");
     expect(prompt).toContain("活期 80 灵石");
     const h = fixture();
-    h.setDay(1, 3);
+    h.setDay(1, 5);
     expect(visitPrompt(h.ext, me, sheets)).toContain("柜房已落闩");
   });
 });

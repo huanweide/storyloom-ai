@@ -102,7 +102,7 @@ describe("约定落点", () => {
   });
 
   it("按世界时刻与行程给其他约定提示，同日截止不提前判迟", () => {
-    const report = journeyDeadline({day:2,period:3},2,pins);
+    const report = journeyDeadline({day:2,period:5,clockVersion:2},2,pins);
     expect(report.late.map(x=>x.id)).toEqual(["b"]);
   });
 });

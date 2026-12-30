@@ -140,7 +140,7 @@ describe("随世界变化的人物来信", () => {
     expect(w.book.jobs).toEqual([j]); expect(w.sheets.灯娘).toBeUndefined();
   });
   it("夜里不再要求赶今天日落，明日仍能接单", () => {
-    const w = game(); w.ext.clock!.period = 3;
+    const w = game(); w.ext.clock = { ...w.ext.clock!, period: 5, clockVersion: 2 };
     expect(candidates(w).timeNow).toBe("夜");
     expect(() => postLetters(w, [{ ...newFace, letter: "请在日落前点亮灯笼。" }])).toThrow();
     expect(postLetters(w, [{ ...newFace, letter: "请在明日日落前点亮灯笼。" }])).toBe(1);

@@ -54,7 +54,7 @@ describe("集体选拔 · 侍卫 6 进 2 / 内侍 6 进 4", () => {
 
   it("特定开放时间准确判定：侍卫每 3 日白日，内侍每 2 日白日，入夜关闭", () => {
     expect(selectionSchedule("guard", { day: 1, period: 0 }).open).toBe(true);
-    expect(selectionSchedule("guard", { day: 1, period: 3 }).open).toBe(false);
+    expect(selectionSchedule("guard", { day: 1, period: 5 }).open).toBe(false);
     expect(selectionSchedule("guard", { day: 2, period: 0 }).open).toBe(false);
     expect(selectionSchedule("guard", { day: 2, period: 0 }).nextDay).toBe(4);
     expect(selectionSchedule("guard", { day: 4, period: 1 }).open).toBe(true);
@@ -131,7 +131,7 @@ describe("集体选拔 · 侍卫 6 进 2 / 内侍 6 进 4", () => {
     expect(w.sheets[sel.candidates[3].name]).toBeUndefined();
 
     // 夜间进入练武场/侍卫营房：沈执衡值守清醒，其余卸甲侍卫（含录取 NPC）进入熟睡名单
-    const nightView = visitView({ ...w.get(), clock: { day: 4, period: 3 }, townVisit: { ...w.view().v, venue: "palace", room: "training" } }, me, w.sheets, w.bag());
+    const nightView = visitView({ ...w.get(), clock: { day: 4, period: 5, clockVersion: 2 }, townVisit: { ...w.view().v, venue: "palace", room: "training" } }, me, w.sheets, w.bag());
     expect(nightView.palace?.awake).toContain("沈执衡");
     expect(nightView.sleeping).toContain(sel.candidates[1].name);
     expect(nightView.sleepScene.active).toBe(true);

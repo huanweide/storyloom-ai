@@ -581,7 +581,8 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
 
     const third = settleTownLife(second.state, { day: 3, period: 1 }, { round: 3, wageIndex: 1, now: 400 });
     expect(third.changed).toBe(true);
-    expect(third.periods).toBe(2);
+    // 6 段时钟下从第 2 日 period=3 到第 3 日 period=1 共经过 4 个时段（4傍晚、5夜、0凌晨、1上午）
+    expect(third.periods).toBe(4);
     const arena = third.state.arena;
     expect(arena.lastSettled).toEqual({ day: 3, period: 1 });
     const todayCards = arena.cards.filter((c) => c.day === 3);

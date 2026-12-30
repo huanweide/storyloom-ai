@@ -80,7 +80,7 @@ async function seed(id:string,field=false){
   };
   const c:Context={me:"阿青",round:3,sheets:toJson(sheets),items:[],ext:parseExtensions({
     places:{current:region,known:[region,"帝都"]},
-    economy:{wallet:{currency:"银两",amount:120}},clock:{day:2,period:0},
+    economy:{wallet:{currency:"银两",amount:120}},clock:{day:2,period:0,clockVersion:2},
     townVisit:visitState({venue:"merchant-street",room:"sword",bond:["清和"]}),
   })};
   const book:Book={rev:4,areas:[]};

@@ -16,6 +16,7 @@ import { visitView, visitTime } from "./town-visit";
 import {manuscriptView} from "./manuscript";
 import {palaceCast} from "./palace";
 import { stateWriter } from "./state-write";
+import { isDeepNight } from "./world-clock";
 type Row = Record<string, any>;
 type View = ReturnType<typeof visitView>;
 
@@ -321,7 +322,7 @@ function localObservation(view:View, op:string, actor:string, seed:string, inten
   let text:string;
   if(invite) text="门闩轻响，有人出来打了个照面。「有话进前厅说，别在风口站着。」门扇朝里推开，留出一条路。";
   else if(atDoor){
-    if(op==="knock")text=clock.period===3
+    if(op==="knock")text=isDeepNight(clock.period)
       ?"敲门声传过院墙，门闩纹丝未动。街口响起两声更梆。"
       :"你叩了三下门，等了一会儿。门还关着。";
     else if(heard)text=view.watch.patrol.length?"一阵脚步踩过青石板，巡夜人正沿巷口往这边走。":"门里没传出能听清的话。门闩还扣着。";
@@ -384,7 +385,7 @@ export async function generateNightScene(
   const emptyRoom =
     e.type === "inn" &&
     !e.paid &&
-    view.clock.period !== 3 &&
+    !isDeepNight(view.clock.period) &&
     v.night.access !== "invited";
   const seed =
     prior?.seed ||

@@ -801,7 +801,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
       const room=shop?group:id
       const zone=shop?id:""
       const dest=shop?.zones.find(z=>z.id===id)?.name||interiors[venue].find(d=>d.id===room)?.name
-      return {...link,venue,room,zone,place:(shop?.name||listDistrictBuildings().find(b=>b.id===venue)?.name)+" · "+dest,shut:isShut(group,clock.period)||(link.code==="inn/coffer"&&clock.period===3)}
+      return {...link,venue,room,zone,place:(shop?.name||listDistrictBuildings().find(b=>b.id===venue)?.name)+" · "+dest,shut:isShut(group,clock.period)||(link.code==="inn/coffer"&&isDeepNight(clock.period))}
     })
   }:null
   const check = venue + "/" + room + "/" + zone;

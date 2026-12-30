@@ -19,7 +19,7 @@ type Route = (typeof routes)[number];
 function play(period = 1, amount = 200, extra = {}, justice?: unknown) {
   const sheets = { [me]: { age: 30 }, ...extra };
   let ext = parseExtensions({
-    clock: { day: 7, period },
+    clock: { day: 7, period, clockVersion: 2 },
     economy: { wallet: { amount, currency: "灵石" } },
     courtyard: acceptHandover(emptyCourtyardState(), 1, me),
     ...(justice ? { justice: normalizeJustice(justice) } : {}),
@@ -122,7 +122,7 @@ const interiorDoors = publicDoors.flatMap(d =>
 );
 function walk(sentence: string, period = 1, from = { venue: "market", room: "board", zone: "" }) {
   const dest = townDestination(sentence, from);
-  const next = walkTo({ clock: { day: 7, period }, townVisit: from }, dest);
+  const next = walkTo({ clock: { day: 7, period, clockVersion: 2 }, townVisit: from }, dest);
   const saved = parseExtensions(JSON.parse(JSON.stringify(next)));
   return visitView(saved, me, { [me]: { age: 30 } });
 }
@@ -150,7 +150,7 @@ describe("正文自由行走与门牌落点", () => {
     expect(inside.site?.code, short).toBe(room + "/" + zone);
     const local = walk("我走到" + section, 1, { venue, room, zone: other.zone });
     expect(local.site?.code, section).toBe(room + "/" + zone);
-    const closed = walk(short, venue === "blackmarket" ? 0 : 3);
+    const closed = walk(short, venue === "blackmarket" ? 0 : 5);
     expect([closed.v.venue, closed.v.room, closed.v.zone]).toEqual([venue, room, ""]);
     expect(closed.entry.outside).toBe(true);
     expect(closed.site).toBeNull();
@@ -313,7 +313,7 @@ describe("城区逐门实走", () => {
   it("夜里柜房落闩，手里的失物只能按已打烊指路，不能误导去领赏", () => {
     const g = play(2);
     g.prepare("未开密匣");
-    if (g.view().clock.period !== 3) g.act("night");
+    if (g.view().clock.period !== 5) g.act("night");
     const at = g.travel("black/door");
     const link = at.site?.links.find(l => l.code === "inn/coffer" && l.item === "未开密匣");
     expect(link).toBeDefined();
@@ -326,7 +326,7 @@ describe("城区逐门实走", () => {
 
 // 跟随屏幕上的指路，检查背包前后两个状态。指路上标明缺料的，只能到门，暂时不能交货。
 describe("指路与房间行动一致", () => {
-  it.each([0, 3])("第 %i 时段 · 逐门检查营业、闭店禁办与跨店指路", period => {
+  it.each([0, 5])("第 %i 时段 · 逐门检查营业、闭店禁办与跨店指路", period => {
     const g = play(period);
     const shuts = (code: string) => {
       const group = code.split("/")[0];

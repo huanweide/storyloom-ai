@@ -12,7 +12,7 @@ function session(): RainState {
     ext: {
       brothel: { ...emptyBrothelState(), entered: true },
       economy: { wallet: { amount: 500, currency: "灵石" } },
-      clock: { day: 3, period: 2 },
+      clock: { day: 3, period: 2, clockVersion: 2 },
       townVisit: visitState({ venue: "brothel", room: "hall" }),
     },
   };
@@ -81,7 +81,7 @@ it("未应约的客人随时辰散场，不能用旧名帖接席", () => {
   worldStep(s, { op: "join" });
   worldStep(s, { op: "hall_work", id: "wait" });
   const name = worldView(s).live.guests[0].name;
-  s.ext.clock.period = 3;
+  s.ext.clock.period = 5;
   expect(() => worldStep(s, { op: "hall_host", name })).toThrow();
   expect(worldView(s).live.guests).toHaveLength(0);
 });
@@ -102,12 +102,12 @@ it("点曲后细听只学一次，隔日重听也不能刷谈资", () => {
 it("跨夜赴约带上花笺，入座前不预扣，散席留收据", () => {
   const s = session(),
     name = "白蘅";
-  s.ext.clock.period = 3;
+  s.ext.clock.period = 5;
   worldStep(s, { op: "hall_note", name, text: "记得带琴" });
   worldStep(s, { op: "hall_reserve", name });
   expect(worldView(s).balance).toBe(500);
   expect(() => worldStep(s, { op: "hall_reserve", name })).toThrow();
-  s.ext.clock = { day: 4, period: 0 };
+  s.ext.clock = { day: 4, period: 0, clockVersion: 2 };
   expect(worldView(s).live.appointment.ready).toBe(false);
   s.ext.clock.period = 1;
   expect(worldView(s).live.appointment.ready).toBe(true);

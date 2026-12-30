@@ -1678,7 +1678,7 @@ export function workShift(state: TownLifeState, building: string, jobId: string,
 // 十、时段结算（铺子进账、斗兽场开赛记分、街面上自己长开场线索）
 // ============================================================================
 
-const PERIOD_FACTOR = [0.55, 0.9, 1.2, 0.95] as const;
+const PERIOD_FACTOR = [0.45, 0.75, 0.95, 1.15, 0.95, 0.65] as const;
 
 function buildCardsForDay(circuit: ArenaFighterEntry[], day: number): ArenaCard[] {
   const names = circuit.map((c) => c.name);
@@ -1803,7 +1803,7 @@ export function settleTownLife(
       const rep = cur.reputation;
       const bustleTarget = clamp100(def.baseBustle + (rep - def.baseRep) * 0.5);
       const bustle = clamp100(cur.bustle * 0.72 + bustleTarget * 0.28);
-      const income = Math.max(0, Math.round(def.income * wi * PERIOD_FACTOR[period] * (0.5 + bustle / 100) * (0.7 + rep / 200)));
+      const income = Math.max(0, Math.round(def.income * wi * (PERIOD_FACTOR[period] ?? 0.65) * (0.5 + bustle / 100) * (0.7 + rep / 200)));
       let l = { ...cur, bustle, lastSettled: cursorClock, updatedAt: nowTs };
       if (income > 0) {
         l = {
@@ -1860,7 +1860,7 @@ export function settleTownLife(
       }
       arena = { ...arena, circuit, cards, events, ledger };
     }
-    const heatTarget = period === 2 ? 46 : period === 3 ? 38 : period === 1 ? 26 : 16;
+    const heatTarget = period === 3 ? 46 : period === 4 ? 42 : period === 5 ? 34 : period === 2 ? 32 : period === 1 ? 24 : 16;
     arena = { ...arena, heat: clamp100(arena.heat * 0.8 + heatTarget * 0.2) };
     next = { ...next, arena, updatedAt: nowTs };
 

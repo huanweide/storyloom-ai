@@ -5,7 +5,7 @@ import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { applyDungeonAction } from "@/core/game/dungeon";
-import { normalizeClock, PERIOD_NAMES } from "@/core/game/world-clock";
+import { isDeepNight, normalizeClock, PERIOD_NAMES } from "@/core/game/world-clock";
 import { normalizePlaces, registerPlace, cleanPlaceName } from "@/core/game/place-ledger";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
 import { appendEvent } from "@/core/game/world-memory";
@@ -101,7 +101,7 @@ export async function runWorldRound(input:Input):Promise<Row>{
     if(onStreet!==(rec.phase==="street"))return bad("请按当前现场继续或结束示众。");
     if(action==="kill" && body.confirm!==true)return bad("需要先确认处置。");
     if((action==="street_next"||deceased) && !text)return bad("请先输入这一步行动。");
-    if(deceased && /晚上|夜里|夜半|深夜|入夜|夜间/.test(text) && clock.period!==3)
+    if(deceased && /晚上|夜里|夜半|深夜|入夜|夜间/.test(text) && !isDeepNight(clock.period))
       return bad("现在是"+time+"。请在游戏里推进至夜间再行动。");
     const coma=prior.health<=COMA_HP;
     if(coma && !deceased && !["street_end","continue_punishment","treat_injury","kill"].includes(action))

@@ -1,4 +1,4 @@
-import { normalizeClock } from "./world-clock";
+import { isDeepNight, normalizeClock } from "./world-clock";
 type Row = Record<string, any>;
 export function canAttend(x?: Row) {
   return (
@@ -27,7 +27,7 @@ export function floorCast(ext: Row, me: string, sheets: Row) {
   const ready = (n: string) => n !== me && n !== seat && canAttend(sheets[n]) && !ext.partyMembers?.includes(n);
   const guests: string[] = (active.offers || []).filter(ready);
   const order =
-    clock.period === 3 || clock.day % 3 === 1
+    isDeepNight(clock.period) || clock.day % 3 === 1
       ? ["白蘅", "柳眠", "谢折枝"]
       : clock.period === 0
         ? ["谢折枝", "柳眠", "白蘅"]

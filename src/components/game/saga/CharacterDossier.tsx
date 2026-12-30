@@ -1,29 +1,29 @@
 "use client";
 
-import { slotTitles, type CardLoadout } from "@/core/game/card-loadout";
+import type { CardLoadout } from "@/core/game/card-loadout";
 import { effectText } from "@/core/game/character-dossier";
 import type { UnifiedInventoryItem } from "@/core/game/unified-inventory";
+import { EquipmentSlots } from "./EquipmentSlots";
 import { useWorkshopWardrobe } from "./useWorkshopWardrobe";
 import styles from "./CharacterDossier.module.css";
 
-export function SeenLoadout({ pack, askItem }: { pack: CardLoadout; askItem?: (name: string) => void }) {
-  const order = Object.keys(slotTitles);
-  const gear = [...pack.gear].sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot));
-  if (!gear.length && !pack.bag.length) return null;
+export function SeenLoadout({
+  pack,
+  askItem,
+  compact = false,
+  theme = "auto",
+  hideSlots = false,
+}: {
+  pack: CardLoadout;
+  askItem?: (name: string) => void;
+  compact?: boolean;
+  theme?: "auto" | "paper" | "dark";
+  hideSlots?: boolean;
+}) {
   return (
     <div className={styles.loadout}>
-      {!!gear.length && (
-        <section aria-label="此刻穿戴">
-          <h3>装备</h3>
-          <dl>
-            {gear.map(({ slot, name }, i) => (
-              <div key={i}>
-                <dt>{slotTitles[slot]}</dt>
-                <dd>{name}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+      {!hideSlots && (
+        <EquipmentSlots observer={pack} askItem={askItem} compact={compact} theme={theme} />
       )}
       {!!pack.bag.length && (
         <section aria-label="随身行囊">
@@ -58,32 +58,36 @@ export function SeenLoadout({ pack, askItem }: { pack: CardLoadout; askItem?: (n
   );
 }
 
-export function EquippedList({ inventory, onPick }: {
+export function EquippedList({
+  inventory,
+  onPick,
+  ownerName,
+  sessionId,
+  readonly = false,
+  compact = false,
+  theme = "auto",
+  onChanged,
+}: {
   inventory: UnifiedInventoryItem[];
-  onPick: (id: string) => void;
+  onPick?: (id: string) => void;
+  ownerName?: string;
+  sessionId?: string | null;
+  readonly?: boolean;
+  compact?: boolean;
+  theme?: "auto" | "paper" | "dark";
+  onChanged?: () => void;
 }) {
-  const worn = inventory.filter(row => row.worn && !row.slot?.startsWith("insert:"));
-  if (!worn.length) return null;
-  const priority = (item: UnifiedInventoryItem) => item.slot === "held" ? 0 : item.craft ? 1 : 2;
-  worn.sort((a, b) => priority(a) - priority(b));
   return (
-    <section className={styles.equipment} aria-label="此刻穿戴">
-      <header>
-        <b>此刻穿戴</b>
-        <span>点选一件查看来历</span>
-      </header>
-      <div className={styles.rack}>
-        {worn.map(item => (
-          <button key={item.id} type="button" onClick={() => onPick(item.id)} title={item.name}>
-            <span>{item.slotLabel || "装备"}</span>
-            <b>{item.name}</b>
-            <small className={item.equipped ? styles.active : styles.quiet}>
-              {item.equipped ? effectText(item.effect) || item.craft?.maker : "未生效"}
-            </small>
-          </button>
-        ))}
-      </div>
-    </section>
+    <EquipmentSlots
+      inventory={inventory}
+      ownerName={ownerName}
+      sessionId={sessionId}
+      readonly={readonly}
+      compact={compact}
+      theme={theme}
+      onPickItem={onPick}
+      onChanged={onChanged}
+    />
   );
 }
 

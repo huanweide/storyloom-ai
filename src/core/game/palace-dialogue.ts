@@ -5,6 +5,7 @@ import {parseSelectionDecision,selectionSchedule,SELECTION_RULES,type SelectionT
 import {parseDecision,requests,ruling,selectionRuling,needsDecision} from "./palace-decision";
 import {resolveGuardOfficer} from "./palace-service";
 import type {visitView} from "./town-visit";
+import { isDeepNight } from "./world-clock";
 type Row=Record<string,any>;
 export async function consultCourt(body:Row,here:ReturnType<typeof visitView>,sheets:Row,me:string,signal:AbortSignal){
  if(!needsDecision(body))return;
@@ -55,12 +56,12 @@ export async function consultCourt(body:Row,here:ReturnType<typeof visitView>,sh
  const noOfferOps=["palaceGuard","palaceApply","palacePost"];
  if(noOfferOps.includes(body.op)&&body.amount!=null&&Number(body.amount)!==0)throw Error("应募与当值凭本事或口才，不收银封。");
  if(body.op==="palaceGuard"||body.op==="palaceApply"){
-  if(room!=="court"||!x.service.clerk||here.clock.period===3||!x.service.adult||job.role)throw Error("白日到外朝应募，须成年、未通缉、未在籍。");
+  if(room!=="court"||!x.service.clerk||isDeepNight(here.clock.period)||!x.service.adult||job.role)throw Error("白日到外朝应募，须成年、未通缉、未在籍。");
   if(body.op==="palaceApply"&&!x.service.canSwear)throw Error("不符合内侍报名条件。");
   if(body.op==="palaceGuard"&&!x.staff.some(n=>sheets[n]?.courtUniform==="guard"))throw Error("当值将领不在。");
  }
  if(body.op==="palaceInspection"){
-  if(room!=="court"||!x.service.clerk||here.clock.period===3||!["pending","applicant"].includes(job.role))throw Error("白天回外朝找掌事，须已报名且未到验身日。");
+  if(room!=="court"||!x.service.clerk||isDeepNight(here.clock.period)||!["pending","applicant"].includes(job.role))throw Error("白天回外朝找掌事，须已报名且未到验身日。");
   if(body.choice!=="bargain"||sheets[me]?.eunuch||job.due&&here.clock.day>=job.due)throw Error("请在验身日前亲自商量。");
  }
  const post=body.op==="palacePost"?guardPosts.find(t=>t.id===body.task):undefined;

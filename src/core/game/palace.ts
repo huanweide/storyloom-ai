@@ -9,6 +9,7 @@ import {normalizeJustice,openCase,setCaseStatus} from "./justice";
 import {palaceCheck,type PalaceApproach} from "./palace-check";
 import {normalizeEconomy} from "./economy";
 import {manuscriptCitation} from "./manuscript";
+import {isDeepNight} from "./world-clock";
 
 type Row=Record<string,any>;
 type Clock={day:number;period:number};
@@ -160,7 +161,7 @@ export function palaceView(v:Visit,ext:Row,me:string,sheets:Row,clock:Clock,item
   const cells=law?prisonView(law,sheets,clock,undefined,"palace").cells.map(c=>({id:c.id,name:c.name,charge:c.charge,until:c.until,heard:c.heard,fed:c.fed,review:!!c.heldForReview,visits:c.visits})):[];
   const onDuty=Object.entries(ext.justice?.career?.seats||{}).some(([k,n])=>n===me&&["judge","commander","vice_judge"].includes(k));
   const sovereign=isSovereign(sheets[me]);
-  const closing=clock.period===3&&v.step===2;
+  const closing=isDeepNight(clock.period)&&v.step===2;
   const patrolHint=p.duty==="patrol"?(p.observed?(clock.day%2?"东":"西")+"廊交班稍迟，角门旁还挂着一盏灯。":"巡签上写着「查验两廊角门」。"):
     p.duty==="found"?"你袖里收着断成两截的铅封，须去御前复命。":"";
   const registered=hasHousehold(sheets);
@@ -171,7 +172,7 @@ export function palaceView(v:Visit,ext:Row,me:string,sheets:Row,clock:Clock,item
   const watching=!!look?.lookout&&sheets[look.maid]?.maidRoom===look.room&&staffAt("harem",sheets,ext,me,clock.day).includes(look.maid);
   const present=!ext.deaths?.[me]&&!ext.townVisit?.night?.sedated?.includes(me);
   const service=courtView(p,access,me,sheets,staff,clock,v.room,witness,watching,present);
-  const awake=v.room==="training"&&clock.period===3
+  const awake=v.room==="training"&&isDeepNight(clock.period)
     ?staff.filter(n=>sheets[n]?.palaceSeat==="沈执衡"||n===witness)
     :staff.filter(n=>!royalRoom(v.room)||n===p.accompanied||service.inRoom&&service.companion===n);
   const funds=normalizeEconomy(ext.economy).wallet.amount;
@@ -230,7 +231,7 @@ export function palaceAct(v:Visit,ext:Row,me:string,sheets:Row,clock:Clock,body:
         if(d.outcome!=="accept")break;
         if(d.take)patch.__paid=body.amount;
       }else{
-        if(here==="harem"&&!x.sovereign&&(!card.servant||clock.period===3))throw Error("此刻无人通报，请白日再来。");
+        if(here==="harem"&&!x.sovereign&&(!card.servant||isDeepNight(clock.period)))throw Error("此刻无人通报，请白日再来。");
         msg=(card.servant||"内官")+"先行通报。你走进"+card.room+"，见到了"+card.name+"。";
       }
       p.accompanied=body.op==="palaceAudience"?card.servant:"";
@@ -250,7 +251,7 @@ export function palaceAct(v:Visit,ext:Row,me:string,sheets:Row,clock:Clock,body:
     case "palaceReport":{
       if(here!=="court")requireOffice("");
       if(x.access.wanted)throw Error("通缉在案，不能具名通报。");
-      if(clock.period===3)throw Error("夜间不收门状，天亮再来。");
+      if(isDeepNight(clock.period))throw Error("夜间不收门状，天亮再来。");
       if(!hasWords(line))throw Error("请写明来意，至少两个不同的字。");
       if(ext.justice?.masked)throw Error("遮面不能署名通报。");
       if(p.vouched)throw Error("今日已递过门状。");
@@ -323,7 +324,7 @@ export function palaceAct(v:Visit,ext:Row,me:string,sheets:Row,clock:Clock,body:
       if(royalWings.some(w=>w.id===dest.id))throw Error("请先到外朝查阅宫籍。");
       if(privateRoom){
         if(here!==privateRoom.wing||!x.family.some(c=>c.id===dest.id&&c.active))throw Error("须先到本殿查清住处。");
-        if(body.approach==="sneak"&&clock.period!==3)throw Error("夜里才有潜入寝殿的机会。");
+        if(body.approach==="sneak"&&!isDeepNight(clock.period))throw Error("夜里才有潜入寝殿的机会。");
         if(x.closing)throw Error("天色将明，不能趁夜入殿。");
       }
       const a=body.approach as PalaceApproach;

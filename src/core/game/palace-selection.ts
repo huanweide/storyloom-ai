@@ -1,3 +1,4 @@
+import { isDeepNight } from "./world-clock";
 export type SelectionTrack = "guard" | "eunuch";
 export type SelectionStatus = "admitted" | "waitlist" | "rejected";
 
@@ -64,11 +65,12 @@ export function selectionSchedule(track: SelectionTrack, clock: { day: number; p
   const rule = SELECTION_RULES[track];
   const day = Math.max(1, Math.floor(Number(clock.day) || 1));
   const matchDay = (day - rule.offset) % rule.cycle === 0 && day >= rule.offset;
-  const open = matchDay && clock.period !== 3;
+  const night = isDeepNight(clock.period);
+  const open = matchDay && !night;
   let nextDay = day;
   if (!open) {
-    nextDay = clock.period === 3 && matchDay ? day + rule.cycle : day;
-    while ((nextDay - rule.offset) % rule.cycle !== 0 || nextDay < rule.offset || (nextDay === day && clock.period === 3)) {
+    nextDay = night && matchDay ? day + rule.cycle : day;
+    while ((nextDay - rule.offset) % rule.cycle !== 0 || nextDay < rule.offset || (nextDay === day && night)) {
       nextDay++;
     }
   }

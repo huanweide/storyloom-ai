@@ -6,6 +6,7 @@ import { parseAge } from "@/core/game/family-life";
 import {reconcileCareer} from "@/core/game/justice-office";
 import {normalizeJustice} from "@/core/game/justice";
 import {confined} from "@/core/game/justice-prison";
+import {isDeepNight} from "@/core/game/world-clock";
 /* 城中生活 */
 import {syncCity} from "@/core/game/city-server";
 /**
@@ -163,7 +164,7 @@ export async function GET(req: Request) {
     }
     // 夜班复用在任巡捕。首次入夜建档，后续只在缺员时递补。
     const duty=ext.justice?.career?.seats;
-    if(ext.clock?.period===3&&(!duty||["patrol_runner","patrol_captain","commander"].some(k=>{
+    if(isDeepNight(ext.clock?.period ?? 0)&&(!duty||["patrol_runner","patrol_captain","commander"].some(k=>{
       const sh=sheets[duty[k]];return !sh||sh.dead||sh.relationState?.dead||sh.alive===false;
     }))){
       const next=await stateWriter.updateSession(sessionId,async({ext:latest,round})=>{

@@ -13,6 +13,7 @@ import {stageAvailable} from "./duet-stage";
 import {royalRoom} from "./royal-house";
 import {openCase,setCaseStatus,normalizeJustice} from "./justice";
 import {aliveHere} from "./justice-prison";
+import {isDeepNight} from "./world-clock";
 import {attireOfSheetGendered,ATTIRE_SLOT_IDS} from "./attire";
 import type {GameItem} from "./types";
 
@@ -233,7 +234,7 @@ export function courtAction({v,x,ext,me,sheets,clock,round,items,body,die}:Court
     }
     case "palaceGuard":
     case "palaceApply":{
-      if(!office||clock.period===3||access.wanted||!service.adult||job.role)throw Error("白日到外朝应募，须成年、未通缉、未在籍。");
+      if(!office||isDeepNight(clock.period)||access.wanted||!service.adult||job.role)throw Error("白日到外朝应募，须成年、未通缉、未在籍。");
       if(body.amount!=null&&Number(body.amount)!==0)throw Error("应募凭本事或口才，不收银封。");
       const guard=body.op==="palaceGuard";
       if(!guard&&!service.canSwear)throw Error("不符合内侍报名条件。");
@@ -248,7 +249,7 @@ export function courtAction({v,x,ext,me,sheets,clock,round,items,body,die}:Court
       break;
     }
     case "palaceInspection":{
-      if(!office||access.wanted||clock.period===3||!["pending","applicant"].includes(job.role))throw Error("白天回外朝找掌事，须已报名且未到验身日。");
+      if(!office||access.wanted||isDeepNight(clock.period)||!["pending","applicant"].includes(job.role))throw Error("白天回外朝找掌事，须已报名且未到验身日。");
       if(body.choice==="cancel"){
         if(job.role!=="applicant")throw Error("已领衣入候验簿，到期前须找掌事交涉免验。");
         job.role="";msg="你取回旧报名单。";break;
@@ -406,7 +407,7 @@ export function courtAction({v,x,ext,me,sheets,clock,round,items,body,die}:Court
         msg="你收好茶具，照常回到值房，没人多问一句。";break;
       }
       if(body.choice!=="meet"||!service.invited)throw Error("这次没有收到本人的邀约。");
-      if(clock.period!==3||x.closing)throw Error("须在夜间、交更之前应约。");
+      if(!isDeepNight(clock.period)||x.closing)throw Error("须在夜间、交更之前应约。");
       const witness=service.witness;
       cost=1;
       const reply=answer(t.person);

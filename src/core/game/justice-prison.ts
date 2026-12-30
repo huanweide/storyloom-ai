@@ -1,6 +1,7 @@
 import { parseAge } from "@/core/game/family-life";
 import type { JusticeState } from "./justice";
 import { advanceReports, computeDisputeOutcome, closeTrialWithVerdict, type TrialCase } from "./justice-trial";
+import { isDeepNight } from "./world-clock";
 
 type Clock = { day:number; period:number };
 type Sheets = Record<string,any>;
@@ -28,7 +29,7 @@ export const aliveHere=(s:any)=>!!s&&!s.dead&&s.alive!==false&&!s.relationState?
 export function patrolFor(seats:Record<string,string>={}, sheets:Sheets,clock:Clock){
   const order=["patrol_runner","patrol_captain","commander"];
   const offset=(clock.day+clock.period)%3;
-  return [...order.slice(offset),...order.slice(0,offset)].map(k=>seats[k]).filter(n=>aliveHere(sheets[n])).slice(0,clock.period===3?2:1);
+  return [...order.slice(offset),...order.slice(0,offset)].map(k=>seats[k]).filter(n=>aliveHere(sheets[n])).slice(0,isDeepNight(clock.period)?2:1);
 }
 export function confined(j:JusticeState|undefined,name:string,day:number){
   return !!j?.prison?.cells?.some(c=>c.name===name&&c.until>day);
@@ -112,7 +113,7 @@ export function planEscape(j:JusticeState,id:string,clock:Clock,mode:string,skil
   if(mode!=="escape")throw Error("请选择脱身方式。");
   p.attempted=day;
   const bonus=skill+(p.studied===day?3:0)+(p.aid===day?2:0);
-  const dc=12+guards*2+c.severity+(clock.period===3?-2:1);
+  const dc=12+guards*2+c.severity+(isDeepNight(clock.period)?-2:1);
   const escaped=die!==1&&die+bonus>=dc;
   p.roll=`骰点 ${die} ＋ 身法与准备 ${bonus} / 难度 ${dc} · ${escaped?"脱身，官府加赏追缉":"惊动守卫，加刑三日"}`;
   return {note:p.roll,escaped};

@@ -8,7 +8,7 @@ import { settleDays } from "./workshop-daily";
 import type { GameItem } from "./types";
 import {patterns,produce,stockList,type Recipe,type Produced} from "./workshop-patterns";
 export {patterns,produce,stockList,type Recipe} from "./workshop-patterns";
-import { normalizeClock, advanceClock } from "./world-clock";
+import { normalizeClock, advanceClock, isDeepNight } from "./world-clock";
 import { normalizeEconomy, applyMoneyChanges } from "./economy";
 import { isSelfOwner } from "./trade-bag";
 import { workshopCity, workshopKeeper, workshopPost, type Kind } from "./workshop-site";
@@ -130,7 +130,7 @@ export function transact(before:CraftContext,cmd:Command){
     message=(op==="equip"?"穿戴":"收起")+item.name;
   }else{
     if(!view.kind || !cmd.address || cmd.address!==view.address)throw Error("地点或时辰已变，请重新查看铺面");
-    if(view.period===3)throw Error("夜里已打烊，明早再来");
+    if(isDeepNight(view.period))throw Error("夜里已打烊，明早再来");
     const shop=localShop(c,view.kind);
     const {keeper,kind}=shop;
     if(op!=="refund"&&view.stopped)throw Error("匠师不在，暂时停工。可取回原料与工钱。");

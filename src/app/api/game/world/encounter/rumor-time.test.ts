@@ -75,7 +75,7 @@ async function seed(id:string){
     洪师傅:{name:"洪师傅",craftPost:region+"/sword",role:"铸剑师",location:region,money:7},
     卢三:{name:"卢三",role:"镖师",location:region,money:120},
     姚五:{name:"姚五",role:"商人",location:region,money:96},
-  },ext:{places:{current:region,known:[region,"帝都"]},workshops:book,clock:{day:2,period:0},economy:{wallet:{amount:90,currency:"银两"}}}};
+  },ext:{places:{current:region,known:[region,"帝都"]},workshops:book,clock:{day:2,period:0,clockVersion:2},economy:{wallet:{amount:90,currency:"银两"}}}};
   tickMarket(c,book,shop,1,2);
   captureShelf(c,shop,2);
   const item=c.items.find(i=>i.craft)!;
