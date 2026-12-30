@@ -1,5 +1,6 @@
 "use client";
 import {createPortal} from "react-dom";
+import {canParticipate} from "@/core/game/participant-policy";
 import {PerformanceBook} from "./PerformanceBook";
 import {ageMark} from "./role-age";
 
@@ -67,6 +68,7 @@ export interface HubItem {
 }
 
 interface SheetLite {
+  age?:number|string|null;
   attire?: import("@/core/game/attire").AttireState;
   name?: string;
   gender?: string;
@@ -661,7 +663,7 @@ export function InteractionHub({
                 )}
               </div>
               <div className="ih-topbar-actions">
-                {Number(sheets[activeName]?.age)>=18&&<PerformanceBook gender={gender??undefined} onOpen={setBookOpen}/>}
+                {canParticipate(sheets[activeName],{strictAgeFormat:true})&&<PerformanceBook gender={gender??undefined} onOpen={setBookOpen}/>}
                 {!isSelf && (
                   <button
                     type="button"

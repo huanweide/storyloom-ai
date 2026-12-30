@@ -99,6 +99,7 @@ export function dressSleeper(root:T.Group,actor:SleepActorSlot){
 
 // 源自云汐 V4.6 工程/src/dance.ts 的 bed、sideBed、nap。先在原始站姿坐标瞄准关节，
 // 再把原工程脚向 +Z 转为游戏的 +X。禁止用缩小模型消除越界。
+export type BedResponse = {kind:string;elapsed:number};
 export function poseSleeper(root:T.Group, actor:SleepActorSlot, pose:Posture, place:Place, bed:Bed) {
   const female=actor.gender==="female",side=pose==="side",chair=pose==="chair";
   const v=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
@@ -163,10 +164,50 @@ export function poseSleeper(root:T.Group, actor:SleepActorSlot, pose:Posture, pl
   root.updateMatrixWorld(true);
   if(!actor.awake)closeSleepEyes(root);
   const base=chest.quaternion.clone(),baseHead=head.quaternion.clone();
-  return {head:pos(head), tick(t:number){
+  const baseSpine=spine.quaternion.clone(),baseNeck=neck.quaternion.clone();
+  // 视角为玩家在床侧。只响应服务器已确认的当前对象，空闲姿态每帧从基准姿态恢复。
+  const arms=legs.map(({k,u,l,hand})=>({k,u,l,hand,upper:u.quaternion.clone(),lower:l.quaternion.clone()}));
+  const eyes:{m:number[],idx:number,base:number}[]=[];
+  if(actor.awake)root.traverse(node=>{
+    const mesh=node as T.Mesh,idx=mesh.morphTargetDictionary?.Fcl_EYE_Close,m=mesh.morphTargetInfluences;
+    if(m && idx!==undefined)eyes.push({m,idx,base:m[idx]||0});
+  });
+  return {head:pos(head), tick(t:number,action?:BedResponse){
     const breath=.010*Math.sin(t*1.54)+.0021*Math.sin(t*3.08-.93);
     chest.quaternion.copy(base);chest.rotateX(breath);
     head.quaternion.copy(baseHead);head.rotateX(chair&&!actor.awake?.04*Math.sin(t*.75):breath*.25);
+    if(!actor.awake||!chair)return;
+    spine.quaternion.copy(baseSpine);
+    neck.quaternion.copy(baseNeck);
+    for(const arm of arms){
+      arm.u.quaternion.copy(arm.upper);
+      arm.l.quaternion.copy(arm.lower);
+    }
+    for(const eye of eyes)eye.m[eye.idx]=eye.base;
+    if(!action||action.elapsed<0)return;
+    const {kind,elapsed}=action;
+    const span=kind==="talk"?.92:kind==="wake"?1.45:1.85;
+    if(elapsed>=span)return;
+    const ratio=elapsed/span;
+    const a=T.MathUtils.smoothstep(ratio,0,.39)*(1-T.MathUtils.smoothstep(ratio,.61,1));
+    if(kind==="talk"||kind==="wake"){
+      turn(head,Y, (kind==="wake"?.32:.14)*a*facing);
+      turn(head,X, a*(kind==="wake"?.09:.14*Math.sin(ratio*8)));
+      turn(chest,X,.065*a);
+      return;
+    }
+    if((actor.age??0)<18||!["hug","kiss"].includes(kind))return;
+    const hug=kind==="hug";
+    turn(spine,X,(hug?.20:.25)*a);
+    turn(chest,X,(hug?.05:.13)*a);
+    turn(neck,X,-.13*a);
+    turn(head,X,-.18*a);
+    turn(head,Z,(hug?.09:.21)*a*facing);
+    if(!hug)for(const eye of eyes)eye.m[eye.idx]=Math.max(eye.base,a);
+    if(hug)for(const {k,u,l,hand,upper,lower} of arms){
+      aim(u,l,v(.72*k,.05,1));u.quaternion.slerp(upper,1-a);
+      aim(l,hand,v(-.63*k,.16,1));l.quaternion.slerp(lower,1-a);
+    }
   }};
 }
 

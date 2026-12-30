@@ -26,5 +26,7 @@ it("只取当前实穿和袜层，角色与存档隔离",()=>{
   expect(bedActor("甲","female",sheet).attire.hosiery).toBeUndefined();
   expect(a.id).not.toBe(bedActor("乙","female",sheet).id);
   expect(canRehearse(sheet)).toBe(true);
-  for(const invalid of [{age:17},{age:null},{age:30,consent:false},{age:26,isMinor:true},{age:23,fainted:true}])expect(canRehearse(invalid)).toBe(false);
+  expect(canRehearse({age:null})).toBe(true);
+  expect(canRehearse({age:"22岁"})).toBe(true);
+  for(const invalid of [{age:17},{age:"年龄不详"},{age:30,consent:false},{age:26,isMinor:true},{age:23,fainted:true}])expect(canRehearse(invalid)).toBe(false);
 });

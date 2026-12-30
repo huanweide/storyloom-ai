@@ -204,3 +204,21 @@ it("男模始终只渲染着装分件，完整人物底层不得穿出衣物",as
     expect(root.getObjectByName(name)?.visible,name).toBe(true);
   releaseSleepTree(root);
 });
+
+for(const original of actors) it("清醒动作有真实骨骼变化且结束后完全恢复 "+original.gender,async()=>{
+  const actor={...original,age:26,awake:true,sleepDepth:"awake" as const};
+  const root=await realRig(actor.gender),place=bedPlaces(bed,[actor])[0];
+  const body=poseSleeper(root,actor,"chair",place,bed);
+  const get=(f:string,m:string)=>root.getObjectByName(actor.gender==="female"?f:m)!.getWorldPosition(new T.Vector3());
+  const head=()=>get("J_Bip_C_Head","Head");
+  const hand=()=>get("J_Bip_L_Hand","hand_l");
+  body.tick(1); const normal=head(),base=hand();
+  body.tick(1,{kind:"kiss",elapsed:.62});
+  expect(head().distanceTo(normal)).toBeGreaterThan(.044);
+  body.tick(1,{kind:"hug",elapsed:.64});
+  expect(hand().distanceTo(base)).toBeGreaterThan(.135);
+  body.tick(1,{kind:"hug",elapsed:4});
+  expect(head().distanceTo(normal)).toBeLessThan(.001);
+  expect(hand().distanceTo(base)).toBeLessThan(.001);
+  releaseSleepTree(root);
+});

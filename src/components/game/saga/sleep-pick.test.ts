@@ -49,7 +49,7 @@ it("物件不触发选人，换房和忙碌时不串人",()=>{
   expect(select).not.toHaveBeenCalled();
   ui.rerender(createElement(SleepRoomStage,{...props,busy:true}));
   fireEvent.click(button("head"));expect(select).not.toHaveBeenCalled();
-  ui.rerender(createElement(SleepRoomStage,{...props,scene:buildSleepScene({...input,venue:"manor",outside:true,patrol:["守门人"]})}));
+  ui.rerender(createElement(SleepRoomStage,{...props,scene:buildSleepScene({...input,venue:"manor",outside:true,patrol:["守门人"],sheets:{...input.sheets,守门人:{age:36,gender:"男"}}})}));
   expect(ui.container.textContent).not.toMatch(/林清|周明|青衫|赤衣/);
   expect(button("bed")).toBeNull();expect(button("chest")).toBeNull();expect(button("clothes")).toBeNull();
   fireEvent.click(button("head"));expect(pick).toHaveBeenLastCalledWith({name:"守门人",part:"head"});
@@ -58,7 +58,7 @@ it("物件不触发选人，换房和忙碌时不串人",()=>{
 });
 it("同名新卡不会沿用旧衣物，旧调用方可切焦点",()=>{
   const {ui,props,button,pick}=setup();
-  const scene=buildSleepScene({...input,sheets:{周明:{characterId:"ID3",gender:"男",attire:{worn:{armor:{name:"铁甲"}}}}}});
+  const scene=buildSleepScene({...input,sheets:{...input.sheets,周明:{characterId:"ID3",gender:"男",attire:{worn:{armor:{name:"铁甲"}}}}}});
   ui.rerender(createElement(SleepRoomStage,{...props,scene}));
   expect(ui.container.textContent).not.toContain("赤衣");
   fireEvent.click(button("clothes"));expect(pick).toHaveBeenCalledWith({name:"周明",part:"clothes",slot:"armor"});

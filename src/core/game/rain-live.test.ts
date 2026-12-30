@@ -46,6 +46,16 @@ it("从去处直达听雨楼落在默认花厅，雅间不能重复入席", () =
   expect(()=>worldStep(other,{op:"hall_book",name:"柳眠",id:"open"})).toThrow("请回到花厅");
 });
 
+it("雅席可直接私邀，角色应允后能切换演出，回席清除状态",()=>{
+  const s=session();
+  worldStep(s,{op:"hall_book",name:"柳眠",id:"open"});
+  s.ext.townVisit.room="chamber";
+  const invite={op:"invite",name:"柳眠",choice:"direct"};
+  worldStep(s,invite,{consent:true,reply:"好。"});
+  expect(worldView(s).seat).toMatchObject({agreed:true,canStage:true});
+  worldStep(s,{op:"stop",name:"柳眠"});
+  expect(worldView(s).seat?.agreed).toBe(false);
+});
 it("散座当天不重复收茶钱，换人不串账", () => {
   const s = session();
   const act = { op: "hall_song", name: "柳眠" };

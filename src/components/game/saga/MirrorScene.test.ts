@@ -53,7 +53,7 @@ it("只在点击后加载，换人关闭旧帧，超时保留返回按钮",async
 vi.mock("./Doll3D",()=>({Doll3D:()=>createElement("span",{"data-testid":"old-doll"}),STRIKE_SPOT_OPTIONS:[]}));
 it.each([[true,20,false,true],[false,20,false,false],[true,17,false,false],[true,26,true,false]])("正式调教视窗遵循参与条件并可切回原人偶 %s/%i/%s",async(willing,age,fainted,allow)=>{
   const common={age:25,axes:{affection:36,trust:30,desire:0,fear:0},training:normalizeTrainingState({health:90,stamina:90}),search:{level:"none",by:[]},binding:"none",upkeep:{food:1,coins:1},pressure:0};
-  const data={ok:true,me:first.name,self:{...common,...first,isSelf:true},prisoners:[{...common,...second,age,training:{...common.training,fainted},recordedWillingness:willing}],round:1,attitude:{enforcementAttention:0},upkeep:{records:[]},wallet:{amount:10,currency:"钱"},enforcement:{}};
+  const data={ok:true,me:first.name,self:{...common,...first,isSelf:true},prisoners:[{...common,...second,age,training:{...common.training,fainted},canParticipate:willing,recordedWillingness:willing}],round:1,attitude:{enforcementAttention:0},upkeep:{records:[]},wallet:{amount:10,currency:"钱"},enforcement:{}};
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>({ok:true,json:async()=>url.startsWith("/api/game/world/dungeon?")?data:{}})));
   const ui=render(createElement(DungeonPanel,{sessionId:"mirror-local-test",initialTarget:second.name,onClose:()=>{}}));
   expect(await ui.findByTestId("old-doll")).toBeTruthy();

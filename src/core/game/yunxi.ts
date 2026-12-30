@@ -2,6 +2,7 @@ import {actualItems} from "./wear-memory";
 import {CLOUD_SET} from "./pink-layers";
 import type {AttireState} from "./attire";
 import { CAST_RECIPES } from "./3d-cast-recipes";
+import { canParticipate } from "./participant-policy";
 import { stageAvailable } from "./duet-stage";
 
 export type Sex3D = "female" | "male";
@@ -59,9 +60,7 @@ export function assignCast(name:string,sheet:Sheet3D,source?:Sheet3D){
   return {...sheet.appearance3D,id:info.id,recipeId:info.recipeId,hairColor:info.hair};
 }
 export function canRehearse(sheet?:Sheet3D){
-  const age=sheet?.age;
-  return !!sheet && !sheet.dead && /^\d+$/.test(String(age)) && Number.isSafeInteger(Number(age))
-    && Number(age)>=18 && stageAvailable(sheet);
+  return !!sheet && canParticipate(sheet,{strictAgeFormat:true}) && stageAvailable(sheet);
 }
 export function roomWitness(name:string,present:string[],sheets:Record<string,Sheet3D>){
   const sheet=sheets[name];

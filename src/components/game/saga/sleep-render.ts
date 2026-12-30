@@ -1,10 +1,10 @@
+import {styleRig} from "./yunxi-rig";
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import {styleRig} from "./yunxi-rig";
 import { sleepAppearance } from "@/core/game/sleep-appearance";
 import type {SleepActorSlot} from "@/core/game/sleep-scene";
 import {resolveSleepModelSpec,validSleepClip,type SleepModelManifest} from "@/core/game/sleep-model-registry";
-import {type Bed,bedPlaces,closeSleepEyes,dressSleeper,poseSleeper,releaseSleepTree,trySleepModels} from "./sleep-bed";
+import {type Bed,type BedResponse,bedPlaces,closeSleepEyes,dressSleeper,poseSleeper,releaseSleepTree,trySleepModels} from "./sleep-bed";
 import {createQuilt,supportHead} from "./sleep-quilt";
 import {bindSleepPointer,sleepHit,type SleepPick} from "./sleep-picking";
 
@@ -14,6 +14,7 @@ export function mountSleepers(options:{
   mats:{mattress:T.Material;pillow:T.Material;quilt:T.MeshStandardMaterial};
   signal:AbortSignal; canvas:HTMLCanvasElement; camera:T.Camera;
   rotate:(dx:number)=>void; pick:(p:SleepPick)=>void;
+  action?:(name:string)=>BedResponse|undefined;
   ready:(name:string,custom:boolean)=>void;
 }){
   const {actors,guard,stage,furniture,mats,signal,camera,canvas}=options;
@@ -28,6 +29,7 @@ export function mountSleepers(options:{
   const region=single?{...bed,width:places[index].lane,z:places[index].z}:bed;
   const quilt=guard||!asleep.length?undefined:createQuilt(furniture,region,mats.quilt);
   const ticks:((t:number,dt:number)=>void)[]=[];
+  let motion="";
   const mixers:T.AnimationMixer[]=[];
   const ray=new T.Raycaster();
   const detach=bindSleepPointer(canvas,options.rotate,(x,y)=>{
@@ -49,7 +51,7 @@ export function mountSleepers(options:{
     const urls=[...(custom?[spec.url]:[]),sleepAppearance(actor).modelUrl,...(female?["/dolls/doll-female-v3.glb","/dolls/doll-female-opt.glb","/dolls/doll-female.glb"]:["/dolls/doll-male.glb"])];
     const loader=new GLTFLoader();
     let mixer:T.AnimationMixer|undefined;
-    let tick:((t:number)=>void)|undefined;
+    let tick:((t:number,action?:BedResponse)=>void)|undefined;
     let head:T.Vector3|undefined;
     const pose=actor.awake||guard?"chair":actors.length>1?(single||i===0?"side":"back"):actor.sleepDepth==="deep"?"side":"back";
     const root=await trySleepModels(urls,signal,async url=>{
@@ -92,7 +94,11 @@ export function mountSleepers(options:{
     if(signal.aborted){releaseSleepTree(root);return;}
     stage.add(root);
     if(mixer)mixers.push(mixer);
-    if(tick)ticks.push(t=>tick!(t+i*1.4));
+    if(tick)ticks.push(t=>{
+      const action=actor.awake ? options.action?.(actor.name) : undefined;
+      tick!(t+i*1.4,action);
+      if(action)motion=action.kind;
+    });
     if(!actor.awake&&head){
       supportHead(furniture,head,bed,place.lane,place.pillow, mats.pillow,guard);
       quilt?.add(root,!!mixer);
@@ -110,7 +116,12 @@ export function mountSleepers(options:{
   return {
     tick(t:number,dt:number){
       mixers.forEach(m=>m.update(dt));
+      motion="";
       ticks.forEach(step=>step(t,dt));
+      if(motion!== (canvas.dataset.roomMotion||"")){
+        if(motion)canvas.dataset.roomMotion=motion;
+        else delete canvas.dataset.roomMotion;
+      }
       quilt?.tick(t);
     },
     dispose(){

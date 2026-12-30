@@ -5,7 +5,9 @@ import { useState } from "react";
 import { BarterDesk } from "./BarterDesk";
 import { LivingScene } from "./LivingScene";
 
-vi.mock("@/core/game/ledger-bus",()=>({notifyLedgerChanged:vi.fn()}));
+vi.mock("@/core/game/ledger-bus",async(importOriginal)=>({
+  ...await importOriginal<typeof import("@/core/game/ledger-bus")>(),notifyLedgerChanged:vi.fn(),
+}));
 const api="/api/game/world/barter";
 const sessionId="江湖&1";
 const person={

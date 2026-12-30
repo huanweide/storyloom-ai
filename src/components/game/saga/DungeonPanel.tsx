@@ -335,8 +335,7 @@ function DungeonDesk({townPlace,sessionId,meName,initialTarget,onClose}:DungeonP
   const female=curGender==="female"?cur:selfChar;
   const male=curGender==="male"?cur:selfChar;
   const eligiblePair=canParticipatePair(selfChar,cur,{self:isSelf,allowImprisoned:true});
-  const stageReady=stageSession===sessionId && !busy && stageAvailable(selfChar) && stageAvailable(cur)
-    && (isSelf || cur?.recordedWillingness!==false);
+  const stageReady=stageSession===sessionId && !busy && stageAvailable(selfChar) && stageAvailable(cur);
   const agreed=eligiblePair&&(isSelf||cur?.canStage!==false);
   useEffect(()=>{
     if(!eligiblePair){endMotion();setLick(false);setHandTarget("");setWhipTarget("");setDraft(null)}

@@ -41,7 +41,7 @@ export function BedDoor({actor,present,room,skin,disabled}:Door){
     if(win?.singleBed49)notifyLedgerChanged('bedroom',actor.name);
   }
   const eligible=!!key&&actor.pose==="bed_sleep"&&actor.sleepDepth!=="sedated"&&
-    actor.name!==player&&canRehearse(self)&&canRehearse(person)&&Number(actor.age??person?.age)>=18;
+    actor.name!==player&&canRehearse(self)&&canRehearse(person)&&canRehearse({...person,age:actor.age??person?.age});
   useEffect(()=>{
     if(!started||!eligible)return;
     const timer=setTimeout(()=>fail(true),80000);
@@ -65,12 +65,10 @@ export function BedDoor({actor,present,room,skin,disabled}:Door){
   },[eligible]);
   if(!eligible)return null;
   return <>
-    <button type="button" className="srs-link-btn" disabled={disabled} onClick={()=>dialog.current?.showModal()}>入寝</button>
+    <button type="button" className="srs-link-btn" disabled={disabled} onClick={()=>{start(true);dialog.current?.showModal()}}>入寝</button>
     <dialog data-yunxi-room="" ref={dialog} onCancel={e=>{e.preventDefault();closeRoom()}} className={css.bed} aria-label={actor.name+" · 寝房"} onClose={()=>{start(false);fail(false)}}>
       <header><b>{room}　·　{actor.name}</b><button type="button" onClick={closeRoom}>返回</button></header>
-      {!started?<div className={css.prompt}><p>与{actor.name}自愿排演？</p>
-        <button type="button" onClick={()=>start(true)}>双方同意</button></div>
-       :error?<div className={css.prompt} role="alert">寝房载入失败 <button type="button" onClick={()=>{fail(false);start(false)}}>重试</button></div>
+      {!started?null:error?<div className={css.prompt} role="alert">寝房载入失败 <button type="button" onClick={()=>{fail(false);start(false)}}>重试</button></div>
        :<iframe title="单人寝房" ref={frame} src="/dolls/yunxi/bed.html" onError={()=>fail(true)}/>}
     </dialog>
   </>;

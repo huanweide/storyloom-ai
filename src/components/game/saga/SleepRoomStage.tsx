@@ -512,7 +512,7 @@ export function SleepRoomStage(props:Props) {
 
 function SleepRoomView({
   scene,
-  activeName, onSelectActor, onScenePick,
+  activeName, onSelectActor, onScenePick, lastCue,
   busy,
   compact = false,
   skinId,
@@ -588,6 +588,14 @@ function SleepRoomView({
   };
   const pickRef=useRef(pick);
   useEffect(()=>{pickRef.current=pick;});
+  const response=useRef<{id:string;target:string;kind:string;began?:number}|undefined>(undefined);
+  useEffect(()=>{
+    if(!lastCue || lastCue.target!==actor?.name || !actor.awake){
+      response.current=undefined;
+      return;
+    }
+    if(response.current?.id!==lastCue.id)response.current={...lastCue};
+  },[lastCue?.id,lastCue?.target,lastCue?.kind,actor?.name,actor?.awake]);
   const clothes=actor?Object.values(outerLayers(actor)).filter(x=>!!x):[];
   const fallback=webglState!=="ready"||!Object.hasOwn(loaded,actor?.name??"");
   const labels={person:"人物",head:"头部",hand:"双手",foot:"双足",torso:"身躯",clothes:"衣着",bed:"床榻",table:"桌案",chest:"木箱"};
@@ -724,6 +732,16 @@ function SleepRoomView({
           signal:abort.signal,canvas:renderer.domElement,camera,
           rotate:dx=>{yawRef.current+=dx*.008;},
           pick:hit=>pickRef.current(hit),
+          action:name=>{
+            const a=response.current;
+            if(!a || a.target!==name)return;
+            // 从真实模型首次就绪算起，切人或重进不重播旧动作。
+            const now=performance.now();
+            a.began??=now;
+            const elapsed=(now-a.began)/1000;
+            if(elapsed>=(a.kind==="talk"?.92:a.kind==="wake"?1.45:1.85))return;
+            return {kind:a.kind,elapsed};
+          },
           ready:(name,custom)=>{if(!disposed)setLoaded(old=>({...old,[name]:custom}));}
         });
         const resize=new ResizeObserver(setCamera);
@@ -786,7 +804,7 @@ function SleepRoomView({
     >
       <img
         className="srs-backdrop"
-        src={skin.backdrop.url}
+        src={onScenePick && !guard && scene.backdrop || skin.backdrop.url}
         alt=""
         aria-hidden="true"
         style={{ filter: skin.moodFilter.cssFilter }}
@@ -942,7 +960,7 @@ function SleepRoomView({
                 <b>{actor.name}</b>
                 <span>{ageMark(actor.age)} · {actor.gender === "female" ? "女" : "男"} · {actor.role}</span>
                 {(!fallback || !onScenePick) && clothes.map(c=><span key={c.slot} className="srs-worn">{c.name}</span>)}
-                {!guard&&<BedDoor key={actor.name+scene.roomTitle} present={visibleActors.filter(a=>a.sleepDepth!=="sedated"&&Number(a.age)>=18).map(a=>a.name)} actor={actor} room={scene.roomTitle} skin={skin.bedStyle.id} disabled={busy}/>}
+                {!guard&&<BedDoor key={actor.name+scene.roomTitle} present={visibleActors.filter(a=>a.sleepDepth!=="sedated").map(a=>a.name)} actor={actor} room={scene.roomTitle} skin={skin.bedStyle.id} disabled={busy}/>}
                 {onInspectActor && scene.mode !== "door_guard" && (
                   <button type="button" className="srs-link-btn" disabled={busy} onClick={() => onInspectActor(actor.name)}>
                     角色卡

@@ -5,6 +5,12 @@ const make=()=>({
  player:"甲",name:"乙",room:"东厢",round:4,ext:parseExtensions({}),sheets:{乙:{age:24,gender:"女",attire:{worn:{top:{slot:"top",name:"青衫",state:"worn"}}},revealed:{inventory:[{name:"旧簪"}]}}},
  items:[{name:"竹笛",owner:"乙",quantity:2,category:"other",source:"自备",acquiredRound:0}],
 });
+it("同名换人后，旧寝房页面不能操作新角色的物品",()=>{
+ const state=make();
+ const first=bedroomCommand(state,{op:"open"});
+ const next={...state,sheets:{乙:{...state.sheets.乙,characterId:"other"}}};
+ expect(()=>bedroomCommand(next,{op:"search",revision:0,id:"old",actorId:first.result.id})).toThrow("人物已变更");
+});
 it("同一物只转移一次，失物在醒后才进入本人记忆",()=>{
  const state=make();
  const action={op:"clothes",slot:"top",item:"青衫",id:"first",revision:0,awake:false};

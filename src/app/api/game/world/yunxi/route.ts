@@ -28,7 +28,7 @@ export async function POST(req:Request){
    const items:GameItem[]=Array.isArray(state.items)?state.items as unknown as GameItem[]:[];
    const view=visitView(ext,player,sheets,items);
    const scene=view.sleepScene;
-   const present=scene?.actors.filter(a=>a.pose==="bed_sleep"&&a.sleepDepth!=="sedated"&&Number(a.age)>=18).map(a=>a.name)??[];
+   const present=scene?.actors.filter(a=>a.pose==="bed_sleep"&&a.sleepDepth!=="sedated"&&canRehearse({...sheets[a.name],age:a.age??sheets[a.name]?.age})).map(a=>a.name)??[];
    if(!scene?.active||scene.roomTitle!==room||!present.includes(name)||name===player||
     !canRehearse(sheets[player])||!canRehearse(sheets[name])||!sexOf(sheets[name]))throw new StateWriteError("请重新确认在场人物和床位",409);
    const witness=roomWitness(name,present,sheets)?.name;

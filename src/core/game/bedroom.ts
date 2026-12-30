@@ -19,7 +19,7 @@ type Context={
   sheets:Record<string,Record<string,any>>;items:GameItem[];witness?:string;
 };
 export type RequestData={
-  id?:string;op:string;revision?:number;slot?:string;item?:string;awake?:boolean;move?:string;choice?:string;
+  id?:string;actorId?:string;op:string;revision?:number;slot?:string;item?:string;awake?:boolean;move?:string;choice?:string;
 };
 const takeSlot=new Set(["outer","armor","top","bottom","intimate","underwear","shoes","hosiery"]);
 const usable=(it:GameItem)=>it.quantity>0&&!it.hidden&&!it.equipped&&!it.residentId&&!it.manorTitle&&!it.craft;
@@ -28,6 +28,7 @@ export function bedroomCommand(ctx:Context,cmd:RequestData,random=Math.random){
  const {player,name,room,round,witness}=ctx;
  const card=ctx.sheets[name];
  const person=bedActor(name,sexOf(card)!,card);
+ if(cmd.actorId!==undefined && cmd.actorId!==person.id)throw Error("人物已变更，请重新入寝");
  const logKey="actor:"+person.id;
  const log:RoomLog=structuredClone(ctx.ext.bedrooms?.[logKey]??{revision:0,searches:0,pending:[],lost:[],receipts:[]});
  const items=ctx.items.map(item=>({...item}));

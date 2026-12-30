@@ -2,13 +2,13 @@
  * sleep-scene.ts —— 全房间夜间睡觉生态、随机角色卡民居与外门守卫椅子打盹（纯函数、零 IO）
  *
  * 设计要点：
- *   - 任何带室内房间的场所（酒楼客房、民居、宅邸、庭院、听雨楼厢房、打烊店铺等），
- *     入夜（clock.period === 3）且未被惊醒的人（男男女女）均进入 bed_sleep 卧榻态；
+ *   - 只为有真实角色卡的寝房绘制卧榻。清醒者坐起，与同屋熟睡者各自独立。
  *   - 民居（homes）优先按稳定哈希抽选城中在世真实角色卡作为户主（有配偶则双人同榻），
  *     无可用卡片时无缝回退默认 household；
  *   - 外门门口（outside === true）绝不泄露屋内住户姓名，只展示外门守卫椅子打盹（chair_sleep），
  *     并支持趁打盹偷摸「门房钥匙」d20 检定。
  */
+import { royalRoom } from "./royal-house";
 import { sleepIdentity } from "./sleep-appearance";
 import { parseAge } from "./family-life";
 import { looksLikePersonName } from "./character-admission";
@@ -80,10 +80,18 @@ export function resolveRandomHomeOccupants(input: {
   fallback: { name: string; role: string };
 }): { names: string[]; primary: { name: string; role: string }; fromRandomCard: boolean } {
   const excl = new Set([input.me, ...Array.from(input.excluded || [])]);
+  // 商户、宫人和按街巷日程移动的人，不能在展开寝房时被再次抽成住户。
+  const atHome = (name:string, s?:Rec) => {
+    if (!name || excl.has(name) || !s || !aliveCard(s) || s.imprisoned || s.careerPost || s.palaceSeat) return false;
+    const venue=s.townVenue || s.relationState?.townVenue;
+    if (venue && venue!=="homes") return false;
+    if (s.homeRoom) return s.homeRoom===input.room;
+    return venue==="homes" || (!s.isTownNpc && !s.streetId &&
+      !["town-resident","ward-career","town-night","palace","brothel"].includes(s.origin));
+  };
   const pool = Object.entries(input.sheets || {})
     .filter(([name, s]) => {
-      if (!name || excl.has(name) || !aliveCard(s)) return false;
-      if (s?.careerPost) return false;
+      if (!atHome(name,s)) return false;
       if (!looksLikePersonName(name)) return false;
       const hasProfile = Boolean(s?.title || s?.role || s?.bio || s?.background || s?.personality || s?.gender || s?.age);
       return hasProfile;
@@ -93,16 +101,17 @@ export function resolveRandomHomeOccupants(input: {
 
   if (!pool.length) {
     return {
-      names: [input.fallback.name].filter(Boolean),
+      names: atHome(input.fallback.name,input.sheets[input.fallback.name]) ? [input.fallback.name] : [],
       primary: input.fallback,
       fromRandomCard: false,
     };
   }
 
-  const pick = pool[hashStr(`${input.room}:${input.day}:${input.skin}`) % pool.length];
+  const pick = pool.find(p=>p.sheet.homeRoom===input.room) ?? pool.find(p=>p.name===input.fallback.name)
+    ?? pool[hashStr(`${input.room}:${input.day}:${input.skin}`) % pool.length];
   const names = [pick.name];
   const spouseRaw = String(pick.sheet?.spouse || pick.sheet?.partner || pick.sheet?.relationState?.spouse || "").trim();
-  if (spouseRaw && spouseRaw !== pick.name && !excl.has(spouseRaw) && aliveCard(input.sheets[spouseRaw])) {
+  if (spouseRaw && spouseRaw !== pick.name && atHome(spouseRaw,input.sheets[spouseRaw])) {
     names.push(spouseRaw);
   }
   const role = String(pick.sheet?.title || pick.sheet?.role || "民居住户").slice(0, 24);
@@ -115,18 +124,16 @@ export function resolveRandomHomeOccupants(input: {
 
 /** 判定当前地址是否属于带可睡卧榻的室内房间 */
 export function hasSleepingRoom(venue: string, room: string, zone = "", place = ""): boolean {
-  if (venue === "palace" || /宫|殿|御|寝殿|椒房|暖阁/.test(`${room} ${place}`)) return true;
+  if (venue === "palace") return !!royalRoom(room) || (room==="main" && /寝殿|寝宫/.test(place));
   if (venue === "inn") return ["plum", "bamboo", "rain"].includes(room);
   if (venue === "homes") return ["willow", "bridge", "mill"].includes(room);
-  if (venue === "manor") return Boolean(room) || true;
-  if (venue === "courtyard") return ["main", "east", "west"].includes(room) || !room;
-  if (venue === "brothel") return ["chamber", "room", "quiet", "loft", "bath"].includes(room);
-  if (["workshop", "merchant-street", "erotic-shop", "blackmarket"].includes(venue)) return Boolean(room || zone);
+  if (venue === "manor") return room === "wing";
+  if (venue === "courtyard") return ["main", "east", "west"].includes(room);
+  if (venue === "brothel") return room === "room";
   return false;
 }
 
 function backdropFor(venue: string, room: string, outside: boolean, skin = 0): string {
-  if (venue === "palace" && room === "training") return "/weaver/ward/night/guest.webp";
   if (outside) {
     if (venue === "manor") return "/weaver/ward/night/manor.webp";
     if (venue === "inn") return "/weaver/ward/night/inn.webp";
@@ -173,15 +180,16 @@ export function buildSleepScene(input: {
     guardDozeBonus: 0,
     canStealGuardKey: false,
   };
-  if (!input.night) return empty;
+  if (input.outside && !input.night) return empty;
   const skinId = defaultPresetForVenue(input.venue, input.room, input.place, input.skin || 0);
 
   // 外门门口：只显示门口值守椅子打盹的守卫，严禁泄露任何屋内住户！
   if (input.outside) {
     const showGuard = input.privateDoor || ["palace", "manor", "inn", "homes", "brothel", "workshop", "merchant-street", "erotic-shop", "blackmarket"].includes(input.venue);
     if (!showGuard) return empty;
-    const guardName = input.patrol[0] || (input.venue === "palace" ? "御前值守" : input.venue === "manor" ? "裴宅门房" : input.venue === "inn" ? "店夜守卫" : "巡夜值守");
-    const guardSheet = input.sheets[guardName] || {};
+    const guardName = input.patrol.find(n=>n!==input.me && aliveCard(input.sheets[n]));
+    if(!guardName) return empty;
+    const guardSheet = input.sheets[guardName];
     const isAwake = input.guardAlerted || input.awake.includes(guardName) || input.noise >= 3;
     const actor: SleepActorSlot = {
       ...sleepIdentity(guardSheet, `sleep:${input.venue}:${input.room}:guard`),
@@ -211,10 +219,13 @@ export function buildSleepScene(input: {
     };
   }
 
-  // 室内卧榻：任何带房间的场所，男男女女皆可入睡
-  if (!hasSleepingRoom(input.venue, input.room, input.zone, input.place)) return empty;
+  // 地点 ID 和实际角色卡同时命中才展开，空屋仍为空屋。
+  // 御前校场夜间兼作当届侍卫营房，白天仍是选拔场。旧档靠实际入籍的制服和席位识别。
+  const barracks = input.venue==="palace" && input.room==="training" && input.night
+    && input.people.some(n=>input.sheets[n]?.courtUniform==="guard" && aliveCard(input.sheets[n]));
+  if (!barracks && !hasSleepingRoom(input.venue, input.room, input.zone, input.place)) return empty;
   const sleepers = Array.from(new Set(input.people)).filter(
-    (n) => n && n !== input.me && !input.patrol.includes(n) && (!input.sheets[n] || aliveCard(input.sheets[n])),
+    (n) => n && n !== input.me && !input.patrol.includes(n) && aliveCard(input.sheets[n]),
   ).slice(0, 2);
   if (!sleepers.length) return empty;
 
@@ -222,7 +233,7 @@ export function buildSleepScene(input: {
     const sh = input.sheets[name] || {};
     const g = genderOf(name, sh);
     const isSedated = input.sedated.includes(name);
-    const isAwake = !isSedated && input.awake.includes(name) && !input.sleeping.includes(name);
+    const isAwake = !isSedated && !input.sleeping.includes(name);
     const sleepDepth: SleepActorSlot["sleepDepth"] = isSedated ? "sedated" : isAwake ? "awake" : input.infiltrated ? "deep" : "light";
     return {
       ...sleepIdentity(sh, `sleep:${input.venue}:${input.room}:${index}`),
@@ -243,9 +254,7 @@ export function buildSleepScene(input: {
     active: true,
     mode: "room_bed",
     skinId,
-    backdrop: (input.venue === "palace" && input.room === "training")
-      ? backdropFor(input.venue, input.room, false, input.skin)
-      : resolveRoomSkin(skinId, undefined, "room_bed").backdrop.url || backdropFor(input.venue, input.room, false, input.skin),
+    backdrop: barracks ? "/weaver/ward/night/guest.webp" : resolveRoomSkin(skinId, undefined, "room_bed").backdrop.url || backdropFor(input.venue, input.room, false, input.skin),
     roomTitle: input.place.replace(/\s*·\s*潜入$/, ""),
     atmosphere: sleepingCount
       ? `月色透入窗棂，烛影压低，床榻上${actors.filter((a) => !a.awake).map((a) => a.name).join("与")}正安然沉睡。`

@@ -154,7 +154,7 @@ export function Doll3D({
   gender,
   pose,
   side = "front",
-  attire,
+  attire: equippedAttire,
   showcase = true,
   stage = "ward",
   restraints = [],
@@ -247,6 +247,10 @@ export function Doll3D({
   /** v3.105.0：姿态微调（7 轴 -1..1；不传时用控制条里的本地滑杆） */
   tweak?: Partial<DollTweak>;
 }) {
+  // 试衣搭配仅影响本次渲染，物品操作始终取宿主传入的实穿状态。
+  const attire:DollAttireLike|null|undefined=fitting ? {
+    worn:Object.fromEntries(Object.entries(fitting.pieces).map(([slot,name])=>[slot,{name,state:"worn"}]))
+  } : equippedAttire;
   const baseCast=useCast3D(actorName,gender,actorSheet);
   const cast=baseCast&&fitting?{
     ...baseCast,suite:fitting.name,
