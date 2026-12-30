@@ -1,105 +1,165 @@
-/* ── 游戏式固定槽位装备栏（宣纸朱墨 / 黑金双主题自适应，支持 compact 群战侧栏模式） ── */
+/* ── 游戏式纸娃娃固定槽位装备阵（宣纸金石 / 黑金鎏金双主题 · 支持 compact 群战复用） ── */
 
 .root {
-  --eq-bg: #faf5ea;
-  --eq-panel: #f4ecdc;
-  --eq-slot-bg: #fdfaf2;
-  --eq-slot-empty-bg: rgba(120, 98, 66, 0.045);
-  --eq-slot-hover: #efe4cc;
-  --eq-border: #d8cbb0;
-  --eq-border-strong: #9b3a2c;
-  --eq-empty-border: rgba(120, 98, 66, 0.34);
-  --eq-title: #8f382a;
-  --eq-zone: #6e5842;
-  --eq-ink: #2c2116;
-  --eq-muted: #8b7b68;
-  --eq-accent: #9b3a2c;
-  --eq-accent-text: #ffffff;
-  --eq-ok-bg: rgba(33, 100, 74, 0.12);
-  --eq-ok-fg: #1d5d44;
-  --eq-warn-bg: rgba(168, 102, 24, 0.14);
-  --eq-warn-fg: #8c5210;
-  --eq-bad-bg: rgba(155, 58, 44, 0.14);
-  --eq-bad-fg: #8f2d21;
-  --eq-shadow: 0 2px 10px -6px rgba(44, 33, 22, 0.25);
+  /* 宣纸金石（角色卡默认） */
+  --eq-canvas: radial-gradient(circle at 50% 42%, #fbf6ea 0%, #f3ead6 58%, #eadcc0 100%);
+  --eq-border: #cfc0a3;
+  --eq-border-inner: rgba(143, 56, 42, 0.22);
+  --eq-accent: #943729;
+  --eq-accent-soft: rgba(148, 55, 41, 0.12);
+  --eq-accent-text: #fbf4e6;
+  --eq-gold: #9a7438;
+  --eq-ink: #251b12;
+  --eq-sub: #6c5945;
+  --eq-muted: #93826d;
+
+  /* 凹嵌器物匣 */
+  --eq-well-bg: linear-gradient(160deg, #efe4ce 0%, #e6d7bb 100%);
+  --eq-well-filled: linear-gradient(160deg, #fffaf0 0%, #f3e8d2 100%);
+  --eq-well-empty: rgba(112, 88, 58, 0.06);
+  --eq-well-shadow: inset 0 1px 4px rgba(56, 38, 18, 0.16), 0 1px 0 rgba(255, 252, 244, 0.8);
+
+  /* 槽位卡片 */
+  --eq-slot-bg: linear-gradient(180deg, rgba(255, 251, 243, 0.82), rgba(246, 237, 220, 0.72));
+  --eq-slot-empty-bg: rgba(116, 92, 62, 0.035);
+  --eq-slot-hover: linear-gradient(180deg, #fffaf0, #f0e3c9);
+  --eq-slot-border: rgba(132, 106, 74, 0.3);
+  --eq-slot-empty-border: rgba(126, 102, 70, 0.28);
+
+  /* 品级边光 */
+  --eq-r-common: #a89375;
+  --eq-r-fine: #3b7459;
+  --eq-r-rare: #496394;
+  --eq-r-legend: #a23326;
+
+  /* 状态色 */
+  --eq-ok: #266c4f;
+  --eq-ok-bg: rgba(38, 108, 79, 0.12);
+  --eq-warn: #9c5b12;
+  --eq-warn-bg: rgba(156, 91, 18, 0.13);
+  --eq-bad: #9c2e22;
+  --eq-bad-bg: rgba(156, 46, 34, 0.13);
+
+  /* 中庭圆镜 */
+  --eq-mirror-ring: rgba(143, 56, 42, 0.28);
+  --eq-mirror-glow: radial-gradient(circle at 50% 42%, rgba(214, 174, 108, 0.24) 0%, rgba(148, 55, 41, 0.06) 58%, transparent 76%);
+  --eq-mirror-bg: radial-gradient(circle at 50% 35%, #2e2420 0%, #1d1614 68%, #130e0c 100%);
+
+  /* 底部操作签条 */
+  --eq-drawer-bg: linear-gradient(180deg, #f8f1e4, #efe4ce);
 
   position: relative;
-  margin-bottom: 10px;
-  padding: 12px 14px;
+  margin-bottom: 12px;
+  padding: 13px 15px 14px;
   border: 1px solid var(--eq-border);
-  border-radius: 6px;
-  background: var(--eq-bg);
+  border-radius: 8px;
+  background: var(--eq-canvas);
   color: var(--eq-ink);
-  font-family: var(--zm-kai, "STKaiti", "KaiTi", serif);
-  box-shadow: var(--eq-shadow);
+  font-family: var(--zm-kai, "STKaiti", "KaiTi", "Kaiti SC", "Songti SC", "Microsoft YaHei", serif);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 252, 245, 0.55),
+    0 6px 20px -14px rgba(42, 26, 12, 0.42);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
-.root::before,
-.root::after {
-  content: "";
+/* 四角金石回纹角饰 */
+.cornerTL,
+.cornerTR,
+.cornerBL,
+.cornerBR {
   position: absolute;
-  width: 9px;
-  height: 9px;
+  width: 11px;
+  height: 11px;
   pointer-events: none;
   border-color: var(--eq-accent);
-  opacity: 0.65;
+  opacity: 0.55;
 }
-.root::before {
-  top: 4px;
-  left: 4px;
-  border-top: 1.5px solid var(--eq-accent);
-  border-left: 1.5px solid var(--eq-accent);
-}
-.root::after {
-  right: 4px;
-  bottom: 4px;
-  border-right: 1.5px solid var(--eq-accent);
-  border-bottom: 1.5px solid var(--eq-accent);
-}
+.cornerTL { top: 4px; left: 4px; border-top: 1.5px solid var(--eq-accent); border-left: 1.5px solid var(--eq-accent); }
+.cornerTR { top: 4px; right: 4px; border-top: 1.5px solid var(--eq-accent); border-right: 1.5px solid var(--eq-accent); }
+.cornerBL { bottom: 4px; left: 4px; border-bottom: 1.5px solid var(--eq-accent); border-left: 1.5px solid var(--eq-accent); }
+.cornerBR { bottom: 4px; right: 4px; border-bottom: 1.5px solid var(--eq-accent); border-right: 1.5px solid var(--eq-accent); }
 
-/* 黑金主题：显式 data-theme="dark" 或置于夜/暮游戏主题下自动生效 */
+/* 黑金鎏金（夜/暮主题自动切换，或显式 theme="dark"） */
 .root[data-theme="dark"],
 :global([data-game-theme="night"]) .root:not([data-theme="paper"]),
 :global([data-game-theme="twilight"]) .root:not([data-theme="paper"]) {
-  --eq-bg: linear-gradient(180deg, rgba(16, 26, 28, 0.96), rgba(11, 18, 20, 0.98));
-  --eq-panel: rgba(24, 38, 40, 0.92);
-  --eq-slot-bg: linear-gradient(180deg, rgba(30, 44, 46, 0.9), rgba(18, 28, 30, 0.95));
-  --eq-slot-empty-bg: rgba(235, 198, 128, 0.045);
-  --eq-slot-hover: rgba(48, 66, 68, 0.94);
-  --eq-border: rgba(235, 198, 128, 0.34);
-  --eq-border-strong: #f0ca82;
-  --eq-empty-border: rgba(235, 198, 128, 0.28);
-  --eq-title: #f3d296;
-  --eq-zone: rgba(235, 214, 174, 0.78);
-  --eq-ink: #fff0d4;
-  --eq-muted: rgba(235, 214, 174, 0.5);
+  --eq-canvas: radial-gradient(circle at 50% 36%, #1a292b 0%, #111b1d 58%, #0b1214 100%);
+  --eq-border: rgba(235, 198, 128, 0.36);
+  --eq-border-inner: rgba(235, 198, 128, 0.2);
   --eq-accent: #ebc680;
-  --eq-accent-text: #161e20;
-  --eq-ok-bg: rgba(88, 196, 146, 0.16);
-  --eq-ok-fg: #7ce2b3;
-  --eq-warn-bg: rgba(240, 186, 92, 0.18);
-  --eq-warn-fg: #f4cb7e;
-  --eq-bad-bg: rgba(224, 106, 92, 0.2);
-  --eq-bad-fg: #f59b8f;
-  --eq-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 232, 186, 0.12);
+  --eq-accent-soft: rgba(235, 198, 128, 0.14);
+  --eq-accent-text: #141c1d;
+  --eq-gold: #f0cf8f;
+  --eq-ink: #fff2d8;
+  --eq-sub: rgba(235, 198, 128, 0.8);
+  --eq-muted: rgba(226, 206, 170, 0.48);
+
+  --eq-well-bg: linear-gradient(160deg, rgba(11, 18, 20, 0.92), rgba(20, 31, 33, 0.92));
+  --eq-well-filled: linear-gradient(160deg, rgba(34, 49, 51, 0.95), rgba(19, 29, 31, 0.95));
+  --eq-well-empty: rgba(235, 198, 128, 0.035);
+  --eq-well-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 232, 186, 0.08);
+
+  --eq-slot-bg: linear-gradient(180deg, rgba(28, 42, 44, 0.86), rgba(17, 27, 29, 0.92));
+  --eq-slot-empty-bg: rgba(235, 198, 128, 0.03);
+  --eq-slot-hover: linear-gradient(180deg, rgba(40, 58, 60, 0.94), rgba(24, 36, 38, 0.96));
+  --eq-slot-border: rgba(235, 198, 128, 0.28);
+  --eq-slot-empty-border: rgba(235, 198, 128, 0.2);
+
+  --eq-r-common: #9f8b6d;
+  --eq-r-fine: #5ec094;
+  --eq-r-rare: #7aa6e0;
+  --eq-r-legend: #efb35b;
+
+  --eq-ok: #7be2b2;
+  --eq-ok-bg: rgba(94, 192, 148, 0.16);
+  --eq-warn: #f4ca7d;
+  --eq-warn-bg: rgba(244, 202, 125, 0.16);
+  --eq-bad: #f4998c;
+  --eq-bad-bg: rgba(232, 108, 92, 0.18);
+
+  --eq-mirror-ring: rgba(235, 198, 128, 0.42);
+  --eq-mirror-glow: radial-gradient(circle at 50% 42%, rgba(235, 198, 128, 0.2) 0%, rgba(235, 198, 128, 0.05) 56%, transparent 74%);
+  --eq-mirror-bg: radial-gradient(circle at 50% 34%, #243335 0%, #131e20 68%, #0b1113 100%);
+
+  --eq-drawer-bg: linear-gradient(180deg, rgba(22, 34, 36, 0.96), rgba(14, 22, 24, 0.98));
+
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 186, 0.12),
+    0 12px 30px -16px rgba(0, 0, 0, 0.72);
 }
 
+/* ── 抬头 ── */
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 9px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--eq-border-inner);
+}
+
+.titleWrap {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  padding-bottom: 8px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--eq-border);
+}
+
+.titleSeal {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  background: var(--eq-accent);
+  opacity: 0.85;
+  flex-shrink: 0;
 }
 
 .title {
-  color: var(--eq-title);
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.24em;
+  color: var(--eq-accent);
   line-height: 1.2;
 }
 
@@ -107,176 +167,340 @@
   font-family: var(--zm-mono, ui-monospace, monospace);
   font-size: 11px;
   color: var(--eq-muted);
+  letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
 }
 
-.zones {
+/* ── 标准态：对称纸娃娃装备阵 ── */
+.stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
 }
 
-@media (min-width: 720px) {
-  /* 桌面标准态：武器(2) + 装备(3) 纵向叠放于左栏（2行），衣服(2x2) 放于右栏（2行），两侧等高零空洞 */
-  .root:not([data-compact="true"]) .zones {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    gap: 10px 14px;
+@media (min-width: 640px) {
+  .root:not([data-compact="true"]) .stage {
+    grid-template-columns: minmax(170px, 1fr) minmax(196px, 1.15fr) minmax(170px, 1fr);
+    gap: 14px;
     align-items: stretch;
   }
-  .root:not([data-compact="true"]) .zoneWeapon {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .root:not([data-compact="true"]) .zoneGear {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  .root:not([data-compact="true"]) .zoneClothing {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-  .root:not([data-compact="true"]) .zoneClothing .grid {
-    flex: 1;
-  }
 }
 
-.zone {
-  min-width: 0;
+.wing {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
+  min-width: 0;
 }
 
-.zoneHead {
+.zoneLabel {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.14em;
-  color: var(--eq-zone);
+  letter-spacing: 0.2em;
+  color: var(--eq-sub);
+  padding: 0 2px;
 }
 
-.zoneHead::after {
+.zoneLabel::after {
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--eq-border);
-  opacity: 0.7;
+  background: linear-gradient(90deg, var(--eq-border-inner), transparent);
 }
 
-.grid {
-  display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.gridGear {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-@media (min-width: 720px) {
-  .root:not([data-compact="true"]) .gridWeapon {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .root:not([data-compact="true"]) .gridGear {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .root:not([data-compact="true"]) .gridClothing {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 480px) {
-  .gridGear {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.slot {
-  position: relative;
+.wingList {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  justify-content: center;
+}
+
+.wingListRight {
+  gap: 12px;
+}
+
+.wingListRight .slot {
+  padding-block: 10px;
+}
+
+/* ── 中庭：圆镜立绘/剪影 + 底部双兵刃 ── */
+.center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: space-between;
+  gap: 10px;
   min-width: 0;
-  min-height: 68px;
-  padding: 7px 8px;
-  border-radius: 5px;
-  border: 1px solid var(--eq-border);
+  padding: 4px 2px 0;
+}
+
+.mirrorFrame {
+  position: relative;
+  width: 100%;
+  max-width: 210px;
+  aspect-ratio: 4 / 4.35;
+  display: grid;
+  place-items: center;
+  background: var(--eq-mirror-glow);
+}
+
+.mirrorOrbit {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--eq-mirror-ring);
+  pointer-events: none;
+}
+
+.mirrorOrbitOuter {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px dashed var(--eq-border-inner);
+  pointer-events: none;
+}
+
+.mirrorWell {
+  position: relative;
+  width: calc(100% - 26px);
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid var(--eq-mirror-ring);
+  background: var(--eq-mirror-bg);
+  box-shadow:
+    inset 0 0 22px rgba(0, 0, 0, 0.45),
+    0 8px 20px -12px rgba(0, 0, 0, 0.55);
+  display: grid;
+  place-items: center;
+}
+
+.portraitImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 34%;
+  transform: scale(1.1);
+  opacity: 0.96;
+}
+
+.silhouetteSvg {
+  width: 68%;
+  height: 78%;
+  color: var(--eq-accent);
+  opacity: 0.36;
+}
+
+.mirrorLit .mirrorWell {
+  box-shadow:
+    inset 0 0 18px rgba(235, 198, 128, 0.16),
+    0 0 18px -6px var(--eq-accent),
+    0 8px 20px -12px rgba(0, 0, 0, 0.55);
+}
+
+.weaponDock {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.weaponLabel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  color: var(--eq-sub);
+}
+
+.weaponLabel::before,
+.weaponLabel::after {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: var(--eq-border-inner);
+}
+
+.weaponPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+/* ── 单个装备槽位（凹嵌器物匣 + 签文） ── */
+.slot {
+  --slot-rarity: var(--eq-r-common);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--eq-slot-border);
   background: var(--eq-slot-bg);
   color: var(--eq-ink);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
 }
 
 .slot:hover,
 .slot:focus-visible {
   background: var(--eq-slot-hover);
-  border-color: var(--eq-border-strong);
-  outline: none;
+  border-color: var(--slot-rarity);
+  box-shadow: 0 4px 12px -8px var(--slot-rarity);
   transform: translateY(-1px);
+  outline: none;
 }
 
-.slotSelected {
-  border-color: var(--eq-border-strong);
-  box-shadow: 0 0 0 1px var(--eq-border-strong) inset, 0 3px 10px -6px var(--eq-border-strong);
+.slotFilled {
+  border-color: color-mix(in srgb, var(--slot-rarity) 62%, var(--eq-slot-border));
 }
 
 .slotEmpty {
   border-style: dashed;
-  border-color: var(--eq-empty-border);
+  border-color: var(--eq-slot-empty-border);
   background: var(--eq-slot-empty-bg);
 }
 
-.slotTop {
+.slotSelected {
+  border-style: solid;
+  border-color: var(--eq-accent);
+  box-shadow:
+    0 0 0 1px var(--eq-accent) inset,
+    0 6px 16px -10px var(--eq-accent);
+}
+
+.rarityCommon { --slot-rarity: var(--eq-r-common); }
+.rarityFine   { --slot-rarity: var(--eq-r-fine); }
+.rarityRare   { --slot-rarity: var(--eq-r-rare); }
+.rarityLegend { --slot-rarity: var(--eq-r-legend); }
+
+/* 独立正方形器物匣 */
+.well {
+  position: relative;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--slot-rarity) 48%, transparent);
+  background: var(--eq-well-filled);
+  box-shadow: var(--eq-well-shadow);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--slot-rarity);
+}
+
+.slotEmpty .well {
+  border-style: dashed;
+  border-color: var(--eq-slot-empty-border);
+  background: var(--eq-well-empty);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08);
+  color: var(--eq-muted);
+}
+
+.slotIcon {
+  width: 24px;
+  height: 24px;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.slotEmpty .slotIcon {
+  opacity: 0.42;
+}
+
+.slot:hover .slotIcon {
+  transform: scale(1.06);
+}
+
+/* 器物匣底边耐久细条 */
+.durBar {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(120, 100, 70, 0.2);
+  overflow: hidden;
+}
+
+.durFill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--eq-ok);
+}
+
+.durFillWarn { background: var(--eq-warn); }
+.durFillBad  { background: var(--eq-bad); }
+
+/* 器物匣右上状态圆点 */
+.dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
+.dotOk   { background: var(--eq-ok); }
+.dotWarn { background: var(--eq-warn); }
+.dotBad  { background: var(--eq-bad); }
+
+/* 签文区 */
+.meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.metaTop {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  width: 100%;
 }
 
 .slotLabel {
-  font-size: 10.5px;
-  line-height: 1;
-  letter-spacing: 0.08em;
+  font-size: 10px;
+  letter-spacing: 0.1em;
   color: var(--eq-muted);
+  line-height: 1.1;
   flex-shrink: 0;
 }
 
-.badge {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 3px;
-  padding: 1px 4px;
-  font-size: 9.5px;
+.stateTag {
+  font-size: 9px;
   line-height: 1.2;
+  padding: 0 4px;
+  border-radius: 2px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.badgeOk {
-  background: var(--eq-ok-bg);
-  color: var(--eq-ok-fg);
-}
-
-.badgeWarn {
-  background: var(--eq-warn-bg);
-  color: var(--eq-warn-fg);
-}
-
-.badgeBad {
-  background: var(--eq-bad-bg);
-  color: var(--eq-bad-fg);
-}
+.stateOk   { color: var(--eq-ok); background: var(--eq-ok-bg); }
+.stateWarn { color: var(--eq-warn); background: var(--eq-warn-bg); }
+.stateBad  { color: var(--eq-bad); background: var(--eq-bad-bg); }
 
 .itemName {
-  margin-top: 5px;
   font-size: 13px;
-  line-height: 1.25;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--eq-ink);
   white-space: nowrap;
   overflow: hidden;
@@ -284,44 +508,62 @@
 }
 
 .emptyText {
-  margin-top: 4px;
-  align-self: center;
-  font-size: 12px;
-  letter-spacing: 0.2em;
+  font-size: 11.5px;
+  letter-spacing: 0.18em;
   color: var(--eq-muted);
-  opacity: 0.72;
+  opacity: 0.65;
+  line-height: 1.25;
 }
 
-.slotFoot {
-  margin-top: 4px;
+.subLine {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  min-height: 14px;
-  font-size: 10px;
-  line-height: 1;
+  gap: 6px;
+  font-family: var(--zm-mono, ui-monospace, monospace);
+  font-size: 9.5px;
+  line-height: 1.1;
   color: var(--eq-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.durability {
-  font-family: var(--zm-mono, ui-monospace, monospace);
-}
-
-.effect {
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-/* ── 槽位详情与快速穿卸操作条 ── */
+/* 武器槽：垂直小匣，放在中庭下方对称并排 */
+.weaponSlot {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 7px 6px 6px;
+  gap: 5px;
+}
+
+.weaponSlot .well {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.weaponSlot .meta {
+  width: 100%;
+  align-items: center;
+}
+
+.weaponSlot .metaTop {
+  justify-content: center;
+}
+
+.weaponSlot .itemName {
+  max-width: 100%;
+}
+
+/* ── 选中槽位后的详情签条 ── */
 .drawer {
-  margin-top: 10px;
-  padding: 9px 11px;
+  margin-top: 12px;
+  padding: 10px 12px;
   border: 1px solid var(--eq-border);
-  border-radius: 5px;
-  background: var(--eq-panel);
+  border-radius: 6px;
+  background: var(--eq-drawer-bg);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -338,20 +580,20 @@
 .drawerMeta {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 6px 10px;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .drawerMeta strong {
   font-size: 14px;
-  color: var(--eq-title);
+  color: var(--eq-accent);
 }
 
 .drawerSub {
   font-size: 11.5px;
-  color: var(--eq-muted);
+  color: var(--eq-sub);
   font-variant-numeric: tabular-nums;
 }
 
@@ -370,20 +612,22 @@
 
 .btn,
 .btnPrimary {
-  padding: 3px 10px;
+  padding: 3px 11px;
   border-radius: 4px;
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: 1.45;
+  letter-spacing: 0.08em;
   cursor: pointer;
   border: 1px solid var(--eq-border);
   background: var(--eq-slot-bg);
   color: var(--eq-ink);
-  transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+  transition: opacity 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
 }
 
 .btn:hover:not(:disabled),
 .btnPrimary:hover:not(:disabled) {
-  border-color: var(--eq-border-strong);
+  border-color: var(--eq-accent);
+  transform: translateY(-0.5px);
 }
 
 .btnPrimary {
@@ -402,9 +646,9 @@
 .candidates {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  border-top: 1px dashed var(--eq-border);
-  padding-top: 6px;
+  gap: 5px;
+  border-top: 1px dashed var(--eq-border-inner);
+  padding-top: 7px;
 }
 
 .candidateRow {
@@ -412,10 +656,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 6px;
-  border-radius: 4px;
+  padding: 5px 8px;
+  border-radius: 5px;
   background: var(--eq-slot-bg);
-  border: 1px solid var(--eq-border);
+  border: 1px solid var(--eq-slot-border);
   font-size: 12px;
 }
 
@@ -428,7 +672,7 @@
 }
 
 .candidateEmpty {
-  padding: 4px 2px;
+  padding: 2px;
   font-size: 11.5px;
   color: var(--eq-muted);
 }
@@ -439,78 +683,93 @@
   justify-content: space-between;
   gap: 8px;
   font-size: 11.5px;
-  color: var(--eq-bad-fg);
+  color: var(--eq-bad);
 }
 
-/* ── compact 模式（包 4 群战右侧背包装备栏复用） ── */
+/* ── compact 模式（包 4 群战右侧背包装备栏复用：无大圆镜，保留全套器物匣图标与品级光边） ── */
 .root[data-compact="true"] {
-  padding: 8px 9px;
+  padding: 9px 10px 10px;
   margin-bottom: 6px;
 }
 
 .root[data-compact="true"] .header {
-  padding-bottom: 5px;
-  margin-bottom: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .root[data-compact="true"] .title {
-  font-size: 12.5px;
-  letter-spacing: 0.12em;
+  font-size: 12px;
+  letter-spacing: 0.18em;
 }
 
-.root[data-compact="true"] .zones {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
+.compactZones {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.root[data-compact="true"] .grid {
+.compactGroup {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
 
-.root[data-compact="true"] .gridWeapon {
+.compactGrid2 {
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
 }
 
-.root[data-compact="true"] .gridGear {
+.compactGrid3 {
+  display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.root[data-compact="true"] .gridClothing {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .root[data-compact="true"] .slot {
-  min-height: 52px;
-  padding: 5px 5px;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 5px 3px 4px;
+  gap: 3px;
 }
 
-.root[data-compact="true"] .slotTop {
-  gap: 2px;
+.root[data-compact="true"] .well {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+.root[data-compact="true"] .slotIcon {
+  width: 20px;
+  height: 20px;
+}
+
+.root[data-compact="true"] .meta {
+  width: 100%;
+  align-items: center;
+  gap: 1px;
+}
+
+.root[data-compact="true"] .metaTop {
+  justify-content: center;
 }
 
 .root[data-compact="true"] .slotLabel {
-  font-size: 9.5px;
-  letter-spacing: 0.02em;
-}
-
-.root[data-compact="true"] .badge {
-  font-size: 8.5px;
-  padding: 1px 3px;
-  letter-spacing: 0;
+  font-size: 9px;
+  letter-spacing: 0.04em;
 }
 
 .root[data-compact="true"] .itemName {
-  margin-top: 3px;
-  font-size: 11px;
-}
-
-.root[data-compact="true"] .emptyText {
-  margin-top: 2px;
+  max-width: 100%;
   font-size: 10.5px;
 }
 
-.root[data-compact="true"] .slotFoot {
-  margin-top: 2px;
-  min-height: 11px;
-  font-size: 9px;
+.root[data-compact="true"] .emptyText {
+  font-size: 10px;
+}
+
+.root[data-compact="true"] .stateTag {
+  font-size: 8px;
+  padding: 0 3px;
 }

@@ -62,6 +62,10 @@ export const EQUIPMENT_ZONES: readonly EquipmentZoneMeta[] = [
   },
 ] as const;
 
+const CLOTHING_SLOTS: readonly EquipmentSlotMeta[] = EQUIPMENT_ZONES[2].slots;
+const GEAR_SLOTS: readonly EquipmentSlotMeta[] = EQUIPMENT_ZONES[1].slots;
+const WEAPON_SLOTS: readonly EquipmentSlotMeta[] = EQUIPMENT_ZONES[0].slots;
+
 const SLOT_SET = new Set<string>([
   "held",
   "weapon",
@@ -88,7 +92,7 @@ const ATTIRE_SLOT_MAP: Record<EquipmentSlotKey, AttireSlot> = {
   shoes: "shoes",
 };
 
-const WEAPON_NAME_RE = /剑|刀|枪|棍|棒|弓|匕|矛|戟|斧|鞭|扇|弩|刃|锤|戟|刺|杖|笛|箫/;
+const WEAPON_NAME_RE = /剑|刀|枪|棍|棒|弓|匕|矛|戟|斧|鞭|扇|弩|刃|锤|刺|杖|笛|箫/;
 const ARMOR_NAME_RE = /甲|盔|铠|护心|盾|胄/;
 const OUTER_NAME_RE = /袍|披风|斗篷|大氅|鹤氅|罩衫|外衣/;
 const TOP_NAME_RE = /衫|短打|上衣|袄|褂|襦|中衣/;
@@ -138,7 +142,6 @@ export function candidatesForSlot(
     const target = resolveEquipmentSlot(item);
     if (!target) return false;
     if (target === slot) return true;
-    // 武器区（手持/兵器）与装备区通用位允许同组候选，但工坊件优先各自明确槽位
     if (slot === "weapon" && target === "held") return true;
     if (slot === "held" && target === "weapon") return true;
     return false;
@@ -156,10 +159,126 @@ function isDamaged(item: UnifiedInventoryItem): boolean {
   return Boolean(item.damaged || (item.craft ? item.craft.durability <= 0 : false));
 }
 
-function slotGridClass(zoneKey: EquipmentZoneMeta["key"]): string {
-  if (zoneKey === "weapon") return `${styles.grid} ${styles.gridWeapon}`;
-  if (zoneKey === "gear") return `${styles.grid} ${styles.gridGear}`;
-  return `${styles.grid} ${styles.gridClothing}`;
+function rarityClass(item?: UnifiedInventoryItem): string {
+  switch (item?.rarity) {
+    case "legend": return styles.rarityLegend;
+    case "rare": return styles.rarityRare;
+    case "fine": return styles.rarityFine;
+    default: return styles.rarityCommon;
+  }
+}
+
+/** 古风单色线框器物图标（9 槽位各一专属轮廓，无 emoji、无外部依赖） */
+function SlotGlyph({ slot }: { slot: EquipmentSlotKey }) {
+  const common = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.5,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    className: styles.slotIcon,
+    "aria-hidden": true,
+  };
+  switch (slot) {
+    case "held": // 长剑
+      return (
+        <svg {...common}>
+          <path d="M19 5L9.5 14.5" />
+          <path d="M19 5l-3 .6-5.8 5.8" />
+          <path d="M19 5l-.6 3-5.8 5.8" />
+          <path d="M7.5 12.5l4 4" />
+          <path d="M8.5 15.5L5.5 18.5" />
+          <circle cx="5" cy="19" r="1" />
+        </svg>
+      );
+    case "weapon": // 交叉双刃
+      return (
+        <svg {...common}>
+          <path d="M5 19l9-9" />
+          <path d="M14 10l4-5-1.5 5-2.5 0z" />
+          <path d="M19 19l-6-6" />
+          <path d="M7.5 7L5 5l1 3.5" />
+          <path d="M10.5 10L7.5 7" />
+          <path d="M4.5 15.5l4 4" />
+          <path d="M19.5 15.5l-4 4" />
+        </svg>
+      );
+    case "armor": // 古风胸甲
+      return (
+        <svg {...common}>
+          <path d="M7 5l2.5 2h5L17 5l3 3-2 3v8H6v-8L4 8l3-3z" />
+          <path d="M9.5 7c0 2 1 3 2.5 3s2.5-1 2.5-3" />
+          <path d="M8 14h8" />
+          <path d="M12 10v9" />
+        </svg>
+      );
+    case "accessory": // 玉佩环穗
+      return (
+        <svg {...common}>
+          <path d="M12 3v3" />
+          <circle cx="12" cy="10.5" r="4.5" />
+          <circle cx="12" cy="10.5" r="1.6" />
+          <path d="M12 15v2.5" />
+          <path d="M10 21l2-3.5 2 3.5" />
+          <path d="M12 17.5V21" />
+        </svg>
+      );
+    case "equipment": // 乾坤锦囊
+      return (
+        <svg {...common}>
+          <path d="M9 5h6l-1.2 3h-3.6L9 5z" />
+          <path d="M10.2 8C7.2 9.4 5.5 12.2 5.5 15.2 5.5 18 8 20 12 20s6.5-2 6.5-4.8c0-3-1.7-5.8-4.7-7.2" />
+          <path d="M9 8.5c1.5.8 4.5.8 6 0" />
+          <path d="M12 12v4" />
+          <path d="M10.5 14h3" />
+        </svg>
+      );
+    case "outer": // 广袖外袍
+      return (
+        <svg {...common}>
+          <path d="M9 4l3 3 3-3 5 4-2 5-2-1v8H8v-8l-2 1-2-5 5-4z" />
+          <path d="M9 4l3 7 3-7" />
+          <path d="M12 11v9" />
+        </svg>
+      );
+    case "top": // 交领上衣
+      return (
+        <svg {...common}>
+          <path d="M9.5 5L12 8l2.5-3 4.5 3-1.8 4-2.2-1v8H9v-8l-2.2 1L5 8l4.5-3z" />
+          <path d="M9.5 5l5.5 9" />
+          <path d="M9 15h6" />
+        </svg>
+      );
+    case "bottom": // 褶裙下装
+      return (
+        <svg {...common}>
+          <path d="M8 5h8l2.8 14.5H5.2L8 5z" />
+          <path d="M8 8.5h8" />
+          <path d="M10.5 8.5L9.2 19.5" />
+          <path d="M13.5 8.5l1.3 11" />
+        </svg>
+      );
+    case "shoes": // 云头靴履
+      return (
+        <svg {...common}>
+          <path d="M8 6v9.5c0 2 1.2 3 3 3h7.5c.8 0 1-.8.5-1.5l-1.5-1.2-3.5-.6c-1.3-.2-2-1-2-2.2V6H8z" />
+          <path d="M8 10h4" />
+          <path d="M6.5 18.5h12.5" />
+        </svg>
+      );
+  }
+}
+
+/** 未传立绘时中庭古风人物剪影占位 */
+function CenterSilhouette() {
+  return (
+    <svg viewBox="0 0 120 140" className={styles.silhouetteSvg} fill="currentColor" aria-hidden="true">
+      <circle cx="60" cy="30" r="16" />
+      <path d="M44 20c4-10 28-10 32 0" />
+      <path d="M60 50c-22 0-34 14-38 36l-8 50h92l-8-50c-4-22-16-36-38-36z" />
+    </svg>
+  );
 }
 
 export interface EquipmentSlotsProps {
@@ -169,6 +288,8 @@ export interface EquipmentSlotsProps {
   observer?: CardLoadout;
   /** 角色名（普通衣物穿卸走 attire 路由时的目标名） */
   ownerName?: string;
+  /** 角色立绘/剪影 URL，显示在纸娃娃中庭圆镜内 */
+  portraitUrl?: string;
   /** 当前会话 ID；传入且非他人卡/只读时启用真实穿卸 */
   sessionId?: string | null;
   /** 只读态（如死者或仅浏览视图） */
@@ -189,6 +310,7 @@ export function EquipmentSlots({
   inventory = [],
   observer,
   ownerName,
+  portraitUrl,
   sessionId,
   readonly = false,
   compact = false,
@@ -204,6 +326,7 @@ export function EquipmentSlots({
   const [replacing, setReplacing] = useState(false);
   const [attireBusy, setAttireBusy] = useState(false);
   const [attireError, setAttireError] = useState("");
+  const [imgBroken, setImgBroken] = useState(false);
   // 懒加载：仅在主角打开槽位详情后拉取工坊账本，避免概览首屏产生多余请求
   const workshop = useWorkshopWardrobe(sessionId || "", canEdit && activeSlot !== null);
 
@@ -332,6 +455,98 @@ export function EquipmentSlots({
   const combinedError = attireError || workshop.error;
   const workshopAvailable = (id: string) => workshop.gear.some((g) => g.craft?.id === id);
 
+  const renderSlot = ({ key, label }: EquipmentSlotMeta, isWeaponDock = false) => {
+    const selected = activeSlot === key;
+    const dockCls = isWeaponDock && !compact ? styles.weaponSlot : "";
+
+    if (isObserver) {
+      const name = observerMap.get(key);
+      return (
+        <button
+          key={key}
+          type="button"
+          data-testid={`equip-slot-${label}`}
+          aria-pressed={selected}
+          onClick={() => toggleSlot(key)}
+          title={name ? `${label}：${name}` : `${label}：空`}
+          className={`${styles.slot} ${dockCls} ${name ? `${styles.slotFilled} ${styles.rarityCommon}` : styles.slotEmpty} ${selected ? styles.slotSelected : ""}`}
+        >
+          <span className={styles.well}>
+            <SlotGlyph slot={key} />
+          </span>
+          <span className={styles.meta}>
+            <span className={styles.metaTop}>
+              <span className={styles.slotLabel}>{label}</span>
+            </span>
+            {name ? (
+              <span className={styles.itemName}>{name}</span>
+            ) : (
+              <span className={styles.emptyText}>空</span>
+            )}
+          </span>
+        </button>
+      );
+    }
+
+    const item = selfMap.get(key);
+    const st = item ? statusOf(item) : null;
+    const eff = item ? effectText(item.effect) : "";
+    const dur = item?.craft ? Math.max(0, Math.min(100, item.craft.durability)) : null;
+    const durFillCls =
+      dur !== null && dur <= 0
+        ? styles.durFillBad
+        : dur !== null && dur < 40
+          ? styles.durFillWarn
+          : "";
+    const dotCls = st ? (st.tone === "ok" ? styles.dotOk : st.tone === "bad" ? styles.dotBad : styles.dotWarn) : "";
+    const stateCls = st ? (st.tone === "ok" ? styles.stateOk : st.tone === "bad" ? styles.stateBad : styles.stateWarn) : "";
+
+    return (
+      <button
+        key={key}
+        type="button"
+        data-testid={`equip-slot-${label}`}
+        aria-pressed={selected}
+        onClick={() => toggleSlot(key)}
+        title={item ? `${label}：${item.name}${dur !== null ? ` · 耐久 ${item.craft!.durability}` : ""}` : `${label}：空`}
+        className={`${styles.slot} ${dockCls} ${item ? `${styles.slotFilled} ${rarityClass(item)}` : styles.slotEmpty} ${selected ? styles.slotSelected : ""}`}
+      >
+        <span className={styles.well}>
+          <SlotGlyph slot={key} />
+          {st && <i className={`${styles.dot} ${dotCls}`} aria-hidden="true" />}
+          {dur !== null && (
+            <span className={styles.durBar} aria-hidden="true">
+              <i className={`${styles.durFill} ${durFillCls}`} style={{ width: `${dur}%` }} />
+            </span>
+          )}
+        </span>
+        <span className={styles.meta}>
+          <span className={styles.metaTop}>
+            <span className={styles.slotLabel}>{label}</span>
+            {st && !compact && !isWeaponDock && (
+              <span className={`${styles.stateTag} ${stateCls}`}>{st.label}</span>
+            )}
+          </span>
+          {item ? (
+            <span className={styles.itemName}>{item.name}</span>
+          ) : (
+            <span className={styles.emptyText}>空</span>
+          )}
+          {item && !compact && (st && isWeaponDock || dur !== null || eff) && (
+            <span className={styles.subLine}>
+              {st && isWeaponDock ? <span className={`${styles.stateTag} ${stateCls}`}>{st.label}</span> : null}
+              {item.craft ? <span>耐久 {item.craft.durability}</span> : null}
+              {!isWeaponDock && eff ? <span>{eff}</span> : null}
+            </span>
+          )}
+          {item && compact && st && (
+            <span className={`${styles.stateTag} ${stateCls}`}>{st.label}</span>
+          )}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <section
       className={styles.root}
@@ -339,105 +554,80 @@ export function EquipmentSlots({
       data-compact={compact ? "true" : "false"}
       data-theme={theme}
     >
+      <i className={styles.cornerTL} aria-hidden="true" />
+      <i className={styles.cornerTR} aria-hidden="true" />
+      <i className={styles.cornerBL} aria-hidden="true" />
+      <i className={styles.cornerBR} aria-hidden="true" />
+
       <header className={styles.header}>
-        <b className={styles.title}>装备栏</b>
+        <div className={styles.titleWrap}>
+          <i className={styles.titleSeal} aria-hidden="true" />
+          <b className={styles.title}>装备栏</b>
+        </div>
         <span className={styles.count}>
-          {filledCount}/{totalCount}
+          {filledCount} / {totalCount}
         </span>
       </header>
 
-      <div className={styles.zones}>
-        {EQUIPMENT_ZONES.map((zone) => (
-          <div
-            key={zone.key}
-            className={`${styles.zone} ${
-              zone.key === "weapon"
-                ? styles.zoneWeapon
-                : zone.key === "gear"
-                  ? styles.zoneGear
-                  : styles.zoneClothing
-            }`}
-          >
-            <div className={styles.zoneHead}>{zone.title}</div>
-            <div className={slotGridClass(zone.key)}>
-              {zone.slots.map(({ key, label }) => {
-                const selected = activeSlot === key;
-                if (isObserver) {
-                  const name = observerMap.get(key);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      data-testid={`equip-slot-${label}`}
-                      aria-pressed={selected}
-                      onClick={() => toggleSlot(key)}
-                      title={name ? `${label}：${name}` : `${label}：空`}
-                      className={`${styles.slot} ${name ? "" : styles.slotEmpty} ${selected ? styles.slotSelected : ""}`}
-                    >
-                      <span className={styles.slotTop}>
-                        <span className={styles.slotLabel}>{label}</span>
-                      </span>
-                      {name ? (
-                        <span className={styles.itemName}>{name}</span>
-                      ) : (
-                        <span className={styles.emptyText}>空</span>
-                      )}
-                      {!compact && <span className={styles.slotFoot} />}
-                    </button>
-                  );
-                }
+      {compact ? (
+        <div className={styles.compactZones}>
+          <div className={styles.compactGroup}>
+            <div className={styles.zoneLabel}>武器</div>
+            <div className={styles.compactGrid2}>{WEAPON_SLOTS.map((s) => renderSlot(s))}</div>
+          </div>
+          <div className={styles.compactGroup}>
+            <div className={styles.zoneLabel}>装备</div>
+            <div className={styles.compactGrid3}>{GEAR_SLOTS.map((s) => renderSlot(s))}</div>
+          </div>
+          <div className={styles.compactGroup}>
+            <div className={styles.zoneLabel}>衣服</div>
+            <div className={styles.compactGrid2}>{CLOTHING_SLOTS.map((s) => renderSlot(s))}</div>
+          </div>
+        </div>
+      ) : (
+        <div className={styles.stage}>
+          {/* 左翼：衣服 4 槽（按人体自上而下） */}
+          <div className={styles.wing}>
+            <div className={styles.zoneLabel}>衣服</div>
+            <div className={styles.wingList}>{CLOTHING_SLOTS.map((s) => renderSlot(s))}</div>
+          </div>
 
-                const item = selfMap.get(key);
-                const st = item ? statusOf(item) : null;
-                const eff = item ? effectText(item.effect) : "";
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    data-testid={`equip-slot-${label}`}
-                    aria-pressed={selected}
-                    onClick={() => toggleSlot(key)}
-                    title={item ? `${label}：${item.name}` : `${label}：空`}
-                    className={`${styles.slot} ${item ? "" : styles.slotEmpty} ${selected ? styles.slotSelected : ""}`}
-                  >
-                    <span className={styles.slotTop}>
-                      <span className={styles.slotLabel}>{label}</span>
-                      {st && (
-                        <span
-                          className={`${styles.badge} ${
-                            st.tone === "ok"
-                              ? styles.badgeOk
-                              : st.tone === "bad"
-                                ? styles.badgeBad
-                                : styles.badgeWarn
-                          }`}
-                        >
-                          {st.label}
-                        </span>
-                      )}
-                    </span>
-                    {item ? (
-                      <span className={styles.itemName}>{item.name}</span>
-                    ) : (
-                      <span className={styles.emptyText}>空</span>
-                    )}
-                    <span className={styles.slotFoot}>
-                      {item?.craft ? (
-                        <span className={styles.durability}>耐久 {item.craft.durability}</span>
-                      ) : (
-                        <span />
-                      )}
-                      {!compact && eff ? <span className={styles.effect}>{eff}</span> : null}
-                    </span>
-                  </button>
-                );
-              })}
+          {/* 中庭：古风圆镜立绘/剪影 + 底部双兵刃槽 */}
+          <div className={styles.center}>
+            <div className={`${styles.mirrorFrame} ${filledCount > 0 ? styles.mirrorLit : ""}`}>
+              <i className={styles.mirrorOrbitOuter} aria-hidden="true" />
+              <i className={styles.mirrorOrbit} aria-hidden="true" />
+              <div className={styles.mirrorWell}>
+                {portraitUrl && !imgBroken ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={portraitUrl}
+                    alt={ownerName ? `${ownerName} 立绘` : "角色立绘"}
+                    className={styles.portraitImg}
+                    onError={() => setImgBroken(true)}
+                  />
+                ) : (
+                  <CenterSilhouette />
+                )}
+              </div>
+            </div>
+            <div className={styles.weaponDock}>
+              <div className={styles.weaponLabel}>武器</div>
+              <div className={styles.weaponPair}>{WEAPON_SLOTS.map((s) => renderSlot(s, true))}</div>
             </div>
           </div>
-        ))}
-      </div>
 
-      {/* 槽位详情与穿卸操作条 */}
+          {/* 右翼：装备 3 槽 */}
+          <div className={styles.wing}>
+            <div className={styles.zoneLabel}>装备</div>
+            <div className={`${styles.wingList} ${styles.wingListRight}`}>
+              {GEAR_SLOTS.map((s) => renderSlot(s))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 选中槽位详情与穿卸操作条 */}
       {activeMeta && isObserver && activeObserverName && (
         <div className={styles.drawer} data-testid="equip-drawer">
           <div className={styles.drawerRow}>
@@ -471,12 +661,12 @@ export function EquipmentSlots({
                     const st = statusOf(activeSelfItem);
                     return (
                       <span
-                        className={`${styles.badge} ${
+                        className={`${styles.stateTag} ${
                           st.tone === "ok"
-                            ? styles.badgeOk
+                            ? styles.stateOk
                             : st.tone === "bad"
-                              ? styles.badgeBad
-                              : styles.badgeWarn
+                              ? styles.stateBad
+                              : styles.stateWarn
                         }`}
                       >
                         {st.label}

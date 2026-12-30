@@ -10,12 +10,16 @@ import styles from "./CharacterDossier.module.css";
 export function SeenLoadout({
   pack,
   askItem,
+  portraitUrl,
+  ownerName,
   compact = false,
   theme = "auto",
   hideSlots = false,
 }: {
   pack: CardLoadout;
   askItem?: (name: string) => void;
+  portraitUrl?: string;
+  ownerName?: string;
   compact?: boolean;
   theme?: "auto" | "paper" | "dark";
   hideSlots?: boolean;
@@ -23,7 +27,14 @@ export function SeenLoadout({
   return (
     <div className={styles.loadout}>
       {!hideSlots && (
-        <EquipmentSlots observer={pack} askItem={askItem} compact={compact} theme={theme} />
+        <EquipmentSlots
+          observer={pack}
+          askItem={askItem}
+          portraitUrl={portraitUrl}
+          ownerName={ownerName}
+          compact={compact}
+          theme={theme}
+        />
       )}
       {!!pack.bag.length && (
         <section aria-label="随身行囊">
@@ -62,6 +73,7 @@ export function EquippedList({
   inventory,
   onPick,
   ownerName,
+  portraitUrl,
   sessionId,
   readonly = false,
   compact = false,
@@ -71,6 +83,7 @@ export function EquippedList({
   inventory: UnifiedInventoryItem[];
   onPick?: (id: string) => void;
   ownerName?: string;
+  portraitUrl?: string;
   sessionId?: string | null;
   readonly?: boolean;
   compact?: boolean;
@@ -81,6 +94,7 @@ export function EquippedList({
     <EquipmentSlots
       inventory={inventory}
       ownerName={ownerName}
+      portraitUrl={portraitUrl}
       sessionId={sessionId}
       readonly={readonly}
       compact={compact}

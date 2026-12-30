@@ -49,6 +49,7 @@ import type { VisiblePromise } from "@/core/game/visible-career";
 import { cardBag, workshopDuty, type CardItem } from "@/core/game/character-dossier";
 import { observerLoadout, type CardLoadout } from "@/core/game/card-loadout";
 import { CraftRecord, EquippedList, SeenLoadout } from "./CharacterDossier";
+import { portraitOrSilhouette } from "@/core/game/portrait-library";
 import styles from "./CharacterDossier.module.css";
 import {
   UNIFIED_CATEGORY_LABEL,
@@ -376,6 +377,11 @@ export function CharacterSheetView({
   const personal = cityNotes(sheet.cityPersonal).reverse();
   const inn = town ? cityNotes(sheet.innMemory).reverse().filter((m) => !shared.includes(m)) : [];
   const memories = [...shared, ...inn, ...personal];
+  const avatarUrl =
+    sheet.avatarVersion && sagaId
+      ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(sheet.name)}&v=${sheet.avatarVersion}`
+      : "";
+  const centerPortraitUrl = avatarUrl || sheet.portrait || portraitOrSilhouette(sheet.name, sheet);
   const TABS: Array<{ k: TabKey; label: string; n?: number }> = [
     { k: "attr", label: "概览" },
     { k: "skill", label: "本事" },
@@ -522,10 +528,18 @@ export function CharacterSheetView({
       {/* ═══ 属性 ═══ */}
       {tab === "attr" && (
         <>
-          {visible ? <SeenLoadout pack={visible} askItem={askItem} /> : (
+          {visible ? (
+            <SeenLoadout
+              pack={visible}
+              askItem={askItem}
+              ownerName={sheet.name}
+              portraitUrl={centerPortraitUrl}
+            />
+          ) : (
             <EquippedList
               inventory={unifiedItemsAll}
               ownerName={sheet.name}
+              portraitUrl={centerPortraitUrl}
               sessionId={sessionId}
               readonly={!!sheet.dead}
               onPick={id => {
@@ -661,7 +675,7 @@ export function CharacterSheetView({
       {tab === "skill" && <PracticePanel key={sheet.name} sheet={sheet} passive sessionId={contextSessionId||sessionId} sagaId={sagaId}/>}
 
       {tab === "bag" && visible && (visible.gear.length || visible.bag.length
-        ? <SeenLoadout pack={visible} askItem={askItem} />
+        ? <SeenLoadout pack={visible} askItem={askItem} ownerName={sheet.name} portraitUrl={centerPortraitUrl} />
         : <p className="py-8 text-center text-sm">未见随身物</p>)}
       {tab === "bag" && !visible && (
         <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>
