@@ -117,8 +117,8 @@ describe("v3.97.0 · 女偶 v3 精细化资产与回退链", () => {
     const dollSrc = fs.readFileSync(path.join(ROOT, "src/components/game/saga/Doll3D.tsx"), "utf8");
     const limbSrc = fs.readFileSync(path.join(ROOT, "src/components/game/saga/LimbFigure.tsx"), "utf8");
     const dgSrc = fs.readFileSync(path.join(ROOT, "src/components/game/saga/DungeonPanel.tsx"), "utf8");
-    expect(dollSrc).toContain("loadFemaleDoll");
-    expect(limbSrc).toContain("loadFemaleDoll");
+    expect(dollSrc).toContain("loadRig(");
+    expect(limbSrc).toContain("loadRig(");
     expect(dgSrc).toContain("<Doll3D");
     expect(dollSrc).toContain("chestRope1.quaternion.copy(qChest)");
     expect(dollSrc).toContain("hipRope.quaternion.copy(qHips)");

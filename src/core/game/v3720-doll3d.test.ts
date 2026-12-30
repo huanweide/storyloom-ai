@@ -67,7 +67,7 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(src).toContain('import("three")');
     expect(src).toContain("await Promise.all([");
     expect(src).toContain('import("three/examples/jsm/loaders/GLTFLoader.js")');
-    expect(src).toContain("/dolls/doll-${gender}.glb");
+    expect(src).toContain("loadRig(loader,textureLoader,gender)");
     expect(src).toContain("new THREE.AnimationMixer(root)");
     expect(src).toContain("new THREE.WebGLRenderer");
     expect(src).toContain('actions.set(clip.name, action)');
@@ -88,7 +88,7 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(src).toContain('booth.name = "pink.booth"');
     expect(src).toContain('data-pink-nude=');
     expect(src).toContain('nm.includes("Body_00_SKIN")');
-    expect(src).toContain("textureLoader.loadAsync(`/dolls/doll-${gender}-nude.png`)");
+    expect(read("src/components/game/saga/yunxi-rig.ts")).toContain("/dolls/doll-male-nude.png");
     expect(src).toContain('"outfit.torso"');
     expect(src).toContain("const node = findNode(root, n)");
     expect(src).toContain("const showBody = !upper || !lower || !clothes.shoes");

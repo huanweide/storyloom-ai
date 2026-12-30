@@ -1,4 +1,5 @@
 "use client";
+import {CastPortrait} from "./YunxiRoom";
 import {RainDesk} from "./RainDesk";
 
 /**
@@ -957,6 +958,7 @@ function SheetBody({
                   全身
                 </button>
               </div>
+              {name&&sheet&&<CastPortrait key={name} name={name} sheet={sheet as import("@/core/game/yunxi").Sheet3D}/>}
               {portraitMode === "fullbody" && (
                 <button
                   type="button"

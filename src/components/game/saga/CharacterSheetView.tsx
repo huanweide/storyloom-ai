@@ -443,7 +443,7 @@ export function CharacterSheetView({
                   <ol className="zm-exp">
                     {(sheet.townMemories || []).map((m) => (
                       <li key={m.id} className="zm-exp-item">
-                        <span className="zm-exp-when">第 {m.round} 轮 · {m.venue === "shop" ? "商铺" : m.venue === "blackmarket" ? "黑市" : m.venue === "arena" ? "擂台" : m.venue === "dungeon" ? "暗牢" : "集市"}</span>
+                        <span className="zm-exp-when">第 {m.round} 轮 · {m.venue === "bedroom" ? "寝房" : m.venue === "shop" ? "商铺" : m.venue === "blackmarket" ? "黑市" : m.venue === "arena" ? "擂台" : m.venue === "dungeon" ? "暗牢" : "集市"}</span>
                         <p className="zm-exp-text" style={{ fontSize: 13.5 }}>{m.summary}</p>
                       </li>
                     ))}

@@ -104,7 +104,7 @@ it("体验台只在雅间私席和地牢双人演出显示入口，切到清席�
 });
 
 vi.mock("./Doll3D",()=>({Doll3D:()=>createElement("span",{"data-testid":"legacy-doll"}),STRIKE_SPOT_OPTIONS:[]}));
-it.each([[true,19,false,true],[false,19,false,false],[true,17,false,false],[true,28,true,false]])("地牢真人物条件 %s/%i/%s 控制两个视窗，原人偶可恢复",async(willing,age,fainted,allowed)=>{
+it.each([[true,19,false,true],[false,19,false,true],[true,17,false,false],[true,28,true,false]])("地牢真人物条件 %s/%i/%s 控制两个视窗，原人偶可恢复",async(willing,age,fainted,allowed)=>{
  const {DungeonPanel}=await import("./DungeonPanel");
  const {normalizeTrainingState}=await import("@/core/game/training-buttons");
  const common={age:29,axes:{affection:40,trust:38,desire:0,fear:0},training:normalizeTrainingState({health:90,stamina:90}),search:{level:"none",by:[]},binding:"none",upkeep:{food:1,coins:1},pressure:0};

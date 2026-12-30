@@ -35,6 +35,17 @@ it("上台的艺人只在台上，邀席后人随席走，花笺带入交谈", (
   expect(visitView(s.ext, s.me, s.sheets).people).toContain(name);
   expect(() => worldStep(s, { op: "invite" }, { consent: true })).toThrow();
 });
+it("从去处直达听雨楼落在默认花厅，雅间不能重复入席", () => {
+  const s = session();
+  s.ext.townVisit.room = "";
+  worldStep(s, { op:"hall_book", name:"柳眠", id:"open" });
+  expect(worldView(s).seat?.name).toBe("柳眠");
+  expect(worldView(s).balance).toBe(440);
+  const other = session();
+  other.ext.townVisit.room = "chamber";
+  expect(()=>worldStep(other,{op:"hall_book",name:"柳眠",id:"open"})).toThrow("请回到花厅");
+});
+
 it("散座当天不重复收茶钱，换人不串账", () => {
   const s = session();
   const act = { op: "hall_song", name: "柳眠" };

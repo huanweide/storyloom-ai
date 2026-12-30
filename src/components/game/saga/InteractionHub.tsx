@@ -1,4 +1,6 @@
 "use client";
+import {createPortal} from "react-dom";
+import {PerformanceBook} from "./PerformanceBook";
 import {ageMark} from "./role-age";
 
 /**
@@ -149,6 +151,7 @@ export function InteractionHub({
   const [detailOpen, setDetailOpen] = useState(false);
   // v3.45.0 P3：衣装 · 纸娃娃面板（自己也可以换装）
   const [attireOpen, setAttireOpen] = useState(false);
+  const [bookOpen,setBookOpen]=useState(false);
   // 攻击功能已合并至互动页「恶意」Tab，并与人偶部位联动
   const [attackOpen, setAttackOpen] = useState(false);
   const [attackForceNonce, setAttackForceNonce] = useState(0);
@@ -657,6 +660,7 @@ export function InteractionHub({
                 )}
               </div>
               <div className="ih-topbar-actions">
+                {Number(sheets[activeName]?.age)>=18&&<PerformanceBook gender={gender??undefined} onOpen={setBookOpen}/>}
                 {!isSelf && (
                   <button
                     type="button"
@@ -831,8 +835,8 @@ export function InteractionHub({
                       data-figure-3d={useMannequin3d ? "1" : "0"}
                       data-figure-fallback={body3dFailed ? "1" : "0"}
                     >
-                      {useMannequin3d && (
-                        <BodyMannequin3D
+                      {useMannequin3d && !attireOpen && !bookOpen && (
+                        <BodyMannequin3D actorName={activeName}
                           key={activeName}
                           attire={sheets[activeName]?.attire}
                           gender={gender}
@@ -1114,7 +1118,8 @@ export function InteractionHub({
             onClose={() => setDetailOpen(false)}
           />
         )}
-        {attireOpen && activeName && (
+        {attireOpen && activeName && createPortal(
+          <div style={{position:"fixed",inset:0,zIndex:2000}}>
           <AttirePanel
             key={activeName}
             sessionId={sessionId}
@@ -1127,6 +1132,7 @@ export function InteractionHub({
             }}
             onClose={() => { setAttireOpen(false); setStatusRev((v) => v + 1); }}
           />
+          </div>, document.body
         )}
       </aside>
   );

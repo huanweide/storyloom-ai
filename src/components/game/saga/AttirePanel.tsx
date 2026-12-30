@@ -20,6 +20,8 @@ import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABE
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
 import {actualItems} from "@/core/game/wear-memory";
+import type {Fitting} from "@/core/game/yunxi-fittings";
+import {YunxiWardrobe} from "./YunxiWardrobe";
 import { wardrobeLookName } from "@/core/game/wardrobe-look";
 import { garmentMatch, isWorkshopId } from "@/core/game/wardrobe-physical";
 import type { GameItem } from "@/core/game/types";
@@ -233,8 +235,6 @@ export function AttirePanel({
   const [reactTag, setReactTag] = useState<"" | "settle" | "now">("");
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<SlotId>("outer");
-  const [wetAllowed,setWetAllowed]=useState(false);
-  useEffect(()=>setWetAllowed(false),[targetName,sessionId]);
   const [viewKey,changeView]=useState(0);
   const [side, setSide] = useState<"front" | "back">("front");
   const [insName, setInsName] = useState("");
@@ -249,6 +249,8 @@ export function AttirePanel({
   const [room, setRoom] = useState<"main" | "wardrobe">("main");
   /** v3.72.0：平面纸娃娃 / 3D 布偶（CC0 合成模型） */
   const [dollMode, setDollMode] = useState(false);
+  const [preview,tryOn]=useState<Fitting>();
+  useEffect(()=>tryOn(undefined),[targetName,gender,room,dollMode]);
   const [targetArousal, setTargetArousal] = useState(0);
   /** v3.76.0：默认先看无衣肢体结构图（六张独立 PNG 拼成素体）；布偶 3D 与旧平面 SVG 都还在。 */
   const [limbMode, setLimbMode] = useState(true);
@@ -507,6 +509,7 @@ export function AttirePanel({
   }
 
   async function act(payload: Record<string, unknown>): Promise<boolean> {
+    tryOn(undefined);
     if (busy || !!fbBusy || atkBusy || workshop.busy) { setMsg("稍等。"); return false; }
     if (isSelf && isWorkshopId(String(payload.itemId)) && (payload.action==="wear" || payload.action==="remove")) {
       setErr(""); setMsg("");
@@ -1181,19 +1184,21 @@ export function AttirePanel({
                   </div>
                 </div>
 
+                {dollMode&&<YunxiWardrobe name={targetName} gender={gender} preview={preview} tryOn={tryOn}/>}
                 <p className="at-posebar" data-pose={attire.pose || "stand"}>
-                  <span className="at-pose-tag">姿态 · {poseLabel || "站好"}</span>
+                  {preview?<span className="at-pose-tag">试衣 · {Object.values(preview.pieces).join(" · ")}</span>:
+                    <span className="at-pose-tag">姿态 · {poseLabel || "站好"}</span>}
                   {restLabels.map((r) => <span key={r} className="at-restraint-tag">⛓ {r}</span>)}
                   {marksList.map((m, i) => <span key={`${m.label}-${i}`} className="at-mark-tag">痕 · {m.label}</span>)}
                   {(attire.wounds || []).map((w) => <span key={w.id} className="at-wound-tag" data-wound-part={w.part}>伤 · {w.method}{w.partLabel}</span>)}
                 </p>
 
-                {dollMode&&<label style={{fontSize:12}}><input type="checkbox" checked={wetAllowed} onChange={e=>setWetAllowed(e.target.checked)}/> 轻抚与湿润互动 · 确认参与者均已成年且自愿</label>}
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} viewKey={viewKey} allowTouch={wetAllowed} onWet={(point,itemId)=>void act({action:"wet",point,itemId,confirmedAdults:wetAllowed})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={preview?{worn:Object.fromEntries(Object.entries(preview.pieces).map(([k,name])=>[k,{name,state:"worn"}]))}:attire}
+                fitting={preview} actorName={targetName} viewKey={viewKey} allowTouch={!preview} onWet={(point,itemId)=>void act({action:"wet",point,itemId})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
                   ) : (
-                    <LimbFigure
+                    <LimbFigure actorName={targetName}
                       gender={gender}
                       side={side}
                       wounds={attire.wounds || []}

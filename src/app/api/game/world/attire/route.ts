@@ -50,6 +50,7 @@ import { updateWornSheets } from "@/core/game/wardrobe-writer";
 import type { GameItem } from "@/core/game/types";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
 import {eligible} from "@/core/game/wear-closet";
+import {canParticipatePair,UNAVAILABLE_INTERACTION_MSG} from "@/core/game/participant-policy";
 import {cleanTrace,recordTrace} from "@/core/game/wear-memory";
 import { buildWardrobeView, mergeCustomIntoWardrobeView, mergeWardrobeOwned, normalizeCustomWardrobe, upsertCustomGarment } from "@/core/game/wardrobe";
 import { autoOutfitImageEnabled } from "@/core/game/avatar-service";
@@ -650,8 +651,8 @@ export async function POST(req: Request) {
   }
 
   if(action==="wash_piece"||action==="wet"){
-    if(action==="wet"&&(!eligible(targetSheet,!isSelf,body.confirmedAdults===true)||!eligible((sheets[me] as AnyRec)||{},false,body.confirmedAdults===true)))
-      return NextResponse.json({ok:false,error:"仅限成年且自愿的角色，需先确认参与条件"},{status:403});
+    if(action==="wet"&&!canParticipatePair((sheets[me] as AnyRec)||{},targetSheet,{self:isSelf,allowImprisoned:true}))
+      return NextResponse.json({ok:false,error:UNAVAILABLE_INTERACTION_MSG},{status:403});
     if(!isSelf&&perm==="look")return NextResponse.json({ok:false,error:"尚未获得衣物操作许可"},{status:403});
     try{
       const result=await stateWriter.updateSheets<typeof attire>(session.saga!.id,({sheets})=>{

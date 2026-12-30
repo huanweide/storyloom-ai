@@ -125,10 +125,10 @@ export function bindDollView(T:Three,camera:PerspectiveCamera,dom:HTMLCanvasElem
     magnify(Math.exp(-e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?400:1)*.0014),e.clientX,e.clientY);
   },{...opts,passive:false});
   setYaw(back?Math.PI:0);
-  const portrait=(point:import("three").Vector3)=>{
+  const portrait=(point:import("three").Vector3,height=.45,elevation=0)=>{
     focus.copy(point);
-    orbit.phi=Math.PI/2;
-    zoom=clamp(2*initial.radius*Math.tan(camera.fov*Math.PI/360)/.45,.7,8);
+    orbit.phi=Math.PI/2-elevation;
+    zoom=clamp(2*initial.radius*Math.tan(camera.fov*Math.PI/360)/height,.7,8);
     apply();
   };
   return {setYaw,resetView,zoomFoot,portrait,dispose:()=>{clearHold();listeners.abort()},

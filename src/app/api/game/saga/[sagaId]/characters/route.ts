@@ -135,6 +135,8 @@ export interface CharacterSheet {
   updatedAt?: string;
 }
 
+import {assignCast,type Sheet3D} from "@/core/game/yunxi";
+
 export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
   const saga = await prisma.gameSaga.findUnique({
@@ -152,12 +154,14 @@ export async function GET(_req: Request, { params }: Params) {
       : {};
 
   // 候选（用于「还没有档案时」的初始壳）：项目角色卡优先，其次前传快照
+  const sourceLooks=new Map<string,Sheet3D>();
   const candidates: Array<{ name: string; role: string; brief: string }> = [];
   if (saga.projectId) {
     try {
       const chars = await getApprovedCharacters(prisma, saga.projectId, { take: 30 });
       for (const c of chars as any[]) {
         if (!c?.name) continue;
+        sourceLooks.set(c.name,c);
         candidates.push({ name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120) });
       }
     } catch { /* ignore */ }
@@ -168,6 +172,7 @@ export async function GET(_req: Request, { params }: Params) {
     for (const c of snapshot.characters) {
       if (!c?.name || !looksLikePersonName(String(c.name))) continue;
       if (playerBg && c.name !== saga.playAsName && String(c.background || "").slice(0, 80) === playerBg) continue;
+      if(!sourceLooks.has(c.name))sourceLooks.set(c.name,c);
       if (!candidates.some((x) => x.name === c.name)) {
         candidates.push({ name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120) });
       }
@@ -177,7 +182,11 @@ export async function GET(_req: Request, { params }: Params) {
   // 初始壳：未编辑过的角色也能展示（档案字段留空，等玩家填）
   // 2026-11-14 准入机制：泛称无名者（店小二这类）不建卡——他们进 minor 名单，
   // 理由一并返回（名录悬浮提示用）。已建档的永远保留（准入只挡新的，不倒删）。
-  const sheets: Record<string, CharacterSheet> = { ...saved };
+  // 旧存档和动态住户可能只在字典键中记录姓名，先补齐再去重。
+  const sheets: Record<string, CharacterSheet> = Object.fromEntries(
+    Object.entries(saved).filter(([,s])=>s&&typeof s==="object")
+      .map(([key,s])=>[key,{...s,name:s.name?.trim()||key}])
+  );
   const minor: Array<{ name: string; reason: string }> = [];
   for (const c of candidates) {
     if (sheets[c.name]) continue;
@@ -200,6 +209,7 @@ export async function GET(_req: Request, { params }: Params) {
   // 只影响列目录，不删库：老黄 卡还在，只是不再重复占一行。
   let reputeBook = normalizeReputeBook(null);
   // v3.105.0：交合账本（按 NPC 累计次数 + 最近一次），供角色卡「风月」只读展示
+  let bedroomEvents: import('@/core/game/world-memory').NpcEvent[]=[];
   let streetXp:Record<string,number>={}
   let intimacyLedger: ReturnType<typeof buildIntimacyLedger> = {};
   const viewer = saga.playAsName || "";
@@ -215,6 +225,7 @@ export async function GET(_req: Request, { params }: Params) {
         });
     if (targetSession?.extensions) {
       const ext = parseExtensions(targetSession.extensions);
+      bedroomEvents=(ext.npcEvents??[]).filter(e=>e.action==='bedroom'&&e.knownBy.includes(viewer)).reverse();
       streetXp = ext.townVisit?.street.xp || {};
       knownAgreements = visiblePromises(viewer, ext.pacts, ext.promises);
       reputeBook = normalizeReputeBook(ext.repute);
@@ -243,6 +254,8 @@ export async function GET(_req: Request, { params }: Params) {
     const baseCorr = hasRecordedRepute ? (rep.corruption ?? 0) : hy.initialRepute.corruption;
     const mergedCorruption = Math.max(ws.corruption, baseCorr);
     const displayMarks = hasRecordedRepute && (rep.marks || []).length > 0 ? (rep.marks || []) : hy.initialRepute.marks;
+    const bedroomMemories=bedroomEvents.filter(e=>e.knownBy.includes(s.name)).slice(0,20)
+      .map(e=>({id:e.id,round:e.round,venue:'bedroom',summary:e.line}));
     const townMemories = capsules
       .filter((c) => c.actor === s.name || c.target === s.name || (Array.isArray(c.knownBy) && c.knownBy.includes(s.name)))
       .slice(0, hy.memoryPolicy.capsuleKeep)
@@ -250,6 +263,7 @@ export async function GET(_req: Request, { params }: Params) {
     const townArchive = capsuleDoc._archive?.[s.name] || [];
     ordered[s.name] = {
       ...hy.sheet,
+      appearance3D:assignCast(s.name,raw,sourceLooks.get(s.name)),
       isPlayer: !!viewer && viewer === s.name,
       knownAgreements: knownAgreements.get(s.name) ?? [],
       streetXp:streetXp[s.name]||0,
@@ -266,7 +280,7 @@ export async function GET(_req: Request, { params }: Params) {
         dualPartners: rep.dualPartners || [],
       },
       memoryPolicy: hy.memoryPolicy,
-      townMemories,
+      townMemories:[...bedroomMemories,...townMemories].sort((a,b)=>b.round-a.round),
       townArchive,
         } as unknown as CharacterSheet;
   }
@@ -490,6 +504,8 @@ const prev: Record<string, any> = originalSheet ? { ...originalSheet, name: next
 // 白名单只限制「这次前端能改哪些字段」；prev 里引擎写的其它字段（经历、旁白、小传、衣装等）必须原样留下，
 // 否则只改一个性别或只改一个头衔，就会把它们整批抹掉（v3.69.0 真机踩到：改性别丢了周伯的 witnessed）。
 const cleaned: any = buildCharacterSheetWrite(prev, next, nextName, allowed);
+    const profile=assignCast(name,cleaned);
+    if(profile)cleaned.appearance3D=profile;
     all[nextName] = cleaned;
 
     const updated = await prisma.gameSaga.update({

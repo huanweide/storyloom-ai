@@ -18,7 +18,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { BODY_PARTS, type AttackMethod } from "@/core/game/body-attack";
 import type { AttireWound } from "@/core/game/attire";
 import { FOOT_SHELLS } from "./doll-footwear";
-import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
+import type {FemaleDollVer} from "./doll-assets";
+import {loadRig,styleRig} from "./yunxi-rig";
+import {useCast3D} from "./YunxiCast";
 import { applyAnimeLook } from "./doll-anime-look";
 import { createExpressionDriver } from "./doll-expressions";
 
@@ -53,6 +55,7 @@ function findNode(root: Obj3D, name: string): Obj3D | undefined {
 }
 
 export function LimbFigure({
+  actorName,
   gender,
   side,
   wounds = [],
@@ -65,6 +68,7 @@ export function LimbFigure({
   onPickMethod,
   onAttack,
 }: {
+  actorName?:string;
   gender: "female" | "male";
   side: "front" | "back";
   wounds?: Array<Pick<AttireWound, "part" | "kind" | "method">>;
@@ -78,6 +82,7 @@ export function LimbFigure({
   onAttack?: () => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const cast=useCast3D(actorName,gender);
   const mountRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [status, setStatus] = useState<"loading" | "ready" | "fallback">("loading");
@@ -183,17 +188,14 @@ export function LimbFigure({
         let animeLook: { dispose: () => void } | null = null;
         let gltf: import("three/examples/jsm/loaders/GLTFLoader.js").GLTF;
         let nudeTexRaw: import("three").Texture | null;
-        if (gender === "female") {
-          const loaded = await loadFemaleDoll(loader, texLoader, femaleDollOrder(readFemaleDollPref()));
-          gltf = loaded.gltf;
-          nudeTexRaw = loaded.nudeTex;
-          femVer = loaded.ver;
-        } else {
-          [gltf, nudeTexRaw] = await Promise.all([
-            loader.loadAsync(`/dolls/doll-${gender}.glb`),
-            texLoader.loadAsync("/dolls/doll-male-nude.png").catch(() => null),
-          ]);
-        }
+        const rig=await loadRig(loader,texLoader,gender);
+        gltf=rig.gltf;
+        nudeTexRaw=rig.nudeTex;
+        femVer=rig.ver;
+        if(disposed)return;
+        mount.dataset.rig=rig.url;
+        mount.dataset.recipe=cast?.recipeId??"";
+        mount.dataset.hair=cast?.hair??"";
         if (disposed) return;
         const nudeTex = nudeTexRaw;
         if (nudeTex) {
@@ -209,6 +211,7 @@ export function LimbFigure({
         if (gender === "female" && femVer === "v3") {
           animeLook = applyAnimeLook(root, THREE, { bodyToon: true });
         }
+        if(rig.url.startsWith("/dolls/yunxi/"))styleRig(THREE,root,cast);
         const exprDriver = gender === "female" ? createExpressionDriver(root) : null;
 
         if (gender === "female") {
@@ -606,7 +609,7 @@ export function LimbFigure({
       disposed = true;
       cleanup();
     };
-  }, [gender]);
+  }, [gender,cast?.recipeId,cast?.hair,actorName]);
 
   const activeLabel = BODY_PARTS.find((p) => p.id === attackPart)?.label || "";
   const activeMethod = methods.find((m) => m.id === methodId);

@@ -1,5 +1,6 @@
 import { ROOM_SKIN_PRESETS, type RoomSkinPresetId } from "./room-skin-kit";
 import type { ActionPhase, ActionSlotKey } from "./action-model-registry";
+import { isExplicitAdultOrUnset } from "./participant-policy";
 
 export const DUET_SHOTS = [
   { no: 1, title: "横抱落榻" },
@@ -15,40 +16,22 @@ export const DUET_SHOTS = [
   { no: 11, title: "相拥余温" },
   { no: 12, title: "奉茶辞履" },
 ] as const;
-const slots: Partial<Record<ActionSlotKey, number>> = {
-  doggy_rear: 2, cowgirl: 4, titjob: 5, oral_deepthroat: 6, missionary_bed: 7,
-  hand_foot_edge: 7, intercrural: 4, cunnilingus_rimming: 6,
-  wall_press: 8, sleep_tease_wake: 9, shy_undress: 10, embrace_kiss: 11,
-  brothel_tea: 12, brothel_qin: 12, brothel_dance: 12, brothel_games: 12,
-  bath_care: 11, bound_struggle: 3,
+// 旧双人舞台只自动选确有对应内容的场次。其余动作由独立播放器承担。
+const slots:Partial<Record<ActionSlotKey,number>>={
+  doggy_rear:2,cowgirl:4,titjob:5,oral_deepthroat:6,wall_press:8,
+  sleep_tease_wake:9,shy_undress:10,embrace_kiss:11,brothel_tea:12,
 };
-const EXACT_DUET_SLOTS = new Set<ActionSlotKey>([
-  "doggy_rear", "cowgirl", "titjob", "oral_deepthroat", "missionary_bed",
-  "wall_press", "sleep_tease_wake", "shy_undress", "embrace_kiss", "brothel_tea",
-]);
-const moves = new Map<string, number>([
-  ["carry",1],["vaginal",2],["anal",2],["hush",3],["cowgirl",4],["titjob",5],["oral",6],["deepthroat",6],
-  ["cunnilingus",6],["rimming",6],["intercrural",4],["handjob",7],["footjob",7],
-  ["edge_start",7],["edge_stroke",7],["edge_hold",7],["edge_abort",7],
-  ["voluntary_sex",7],["wall_press",8],["mirror",8],["lean_wall",8],["wake",9],["shy_undress",10],
-  ["embrace",11],["aftercare_hug",11],["soothe",11],["touch",11],["kiss",11],["sniff",11],["warm_bath",11],["bath",11],
-  ["tea",12],["story",12],["tip",12],["show",12],["qin",12],["music",12],["dance",12],["perform",12],
+const moves=new Map<string,number>([
+  ["carry",1],["vaginal",2],["anal",2],["hush",3],["cowgirl",4],["titjob",5],
+  ["oral",6],["deepthroat",6],["wall_press",8],["mirror",8],["lean_wall",8],
+  ["wake",9],["shy_undress",10],["embrace",11],["aftercare_hug",11],["tea",12],
 ]);
 
-export function resolveDuetShotInfo(input: { action?: string; slot?: ActionSlotKey; initial?: number }) {
-  const { action = "", slot, initial } = input;
-  const fixed = DUET_SHOTS.find((x) => x.no === initial);
-  if (fixed) return { ...fixed, exact: true };
-  const fromMove = moves.get(action);
-  if (fromMove) {
-    const meta = DUET_SHOTS[fromMove - 1];
-    return { ...meta, exact: !["cunnilingus","rimming","intercrural","handjob","footjob","edge_start","edge_stroke","edge_hold","edge_abort","touch","sniff","warm_bath","bath","story","tip","show","qin","music","dance","perform"].includes(action) };
-  }
-  if (slot && slots[slot]) {
-    const meta = DUET_SHOTS[slots[slot]! - 1];
-    return { ...meta, exact: EXACT_DUET_SLOTS.has(slot) };
-  }
-  return { ...DUET_SHOTS[7], exact: false };
+export function resolveDuetShotInfo(input:{action?:string;slot?:ActionSlotKey;initial?:number}){
+  const chosen=DUET_SHOTS.find(x=>x.no===input.initial);
+  const match=chosen?.no??(input.action?moves.get(input.action):input.slot?slots[input.slot]:8);
+  if(!match)return {no:0,title:"另选双人场次",exact:false};
+  return {...DUET_SHOTS[match-1],exact:true};
 }
 
 type Gender = "male" | "female";
@@ -110,9 +93,8 @@ export function stageAvailable(person:StageFlags|null|undefined){
 function admitted(person:DuetRole){
   if(!person || typeof person.name!=="string" || !person.name.trim())return false;
   if(person.gender!=="female" && person.gender!=="male")return false;
-  const x=person.age;
-  if(typeof x!=="number" && (typeof x!=="string"||!/^\d+$/.test(x.trim())))return false;
-  return Number.isSafeInteger(Number(x)) && Number(x)>=18 && stageAvailable(person);
+  if(!isExplicitAdultOrUnset(person.age,true))return false;
+  return stageAvailable(person);
 }
 export function canPlayDuet(input:DuetInput){
   return input.agreed===true && admitted(input.first) && admitted(input.second) &&
@@ -122,7 +104,7 @@ export function canPlayDuet(input:DuetInput){
 export function describeDuet(input: DuetInput) {
   if(!canPlayDuet(input))return null;
   const {first,second,skinId,initial,slot,action=""}=input;
-  const shot=DUET_SHOTS.find(x=>x.no===initial)?.no ?? moves.get(action) ?? (slot && slots[slot]) ?? 8;
+  const shot=resolveDuetShotInfo({initial,action,slot}).no;
   const cast=first.gender[0]+second.gender[0];
   const variant=shot===2 ? (action==="anal"||cast==="mm"?"anal":"vaginal")
     :shot===6 ? (action==="deepthroat"?"deepthroat":"oral") : "";

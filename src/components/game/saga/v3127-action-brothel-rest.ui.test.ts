@@ -107,7 +107,9 @@ it("模块C：ActionStage3D 去掉开发黑话并显示 3D 接续状态；私席
     }),
   );
   expect(stageUi.container.querySelector(".as3-track-pill")).toBeNull();
-  expect(stageUi.container.textContent).toContain("07 枕畔耳语");
+  expect(stageUi.container.textContent).not.toContain("07 枕畔耳语");
+  expect(stageUi.container.querySelector("[data-action-slot]")?.getAttribute("data-action-slot")).toBe("hand_foot_edge");
+  expect(stageUi.container.querySelector('[data-testid="duet-open"]')?.hasAttribute("disabled")).toBe(true);
   expect(stageUi.container.textContent).not.toContain(".glb");
   expect(stageUi.container.textContent).not.toContain("原点");
   expect(stageUi.container.textContent).not.toContain("剪辑");

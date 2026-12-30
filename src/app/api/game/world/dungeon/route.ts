@@ -30,6 +30,7 @@ import {memoryContext,recordTrace,cleanTrace,places,type PendingFinish} from "@/
 import {parseAge} from "@/core/game/family-life";
 import {stageAvailable} from "@/core/game/duet-stage";
 import {outfit,eligible} from "@/core/game/wear-closet";
+import {canParticipatePair,UNAVAILABLE_INTERACTION_MSG} from "@/core/game/participant-policy";
 import {applyPhysiology} from "@/core/game/training-physiology";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
 import { ATTIRE_MARK_MAX, markPoint, normalizeAttire, attireOfSheetGendered } from "@/core/game/attire";
@@ -204,10 +205,8 @@ export async function GET(req: Request) {
   }
 }
 
-// 老档缺少年龄或意愿字段，允许本场明确确认；已知不符合条件的角色不能覆盖。
-function allowed(me:AnyRec,other:AnyRec,self:boolean,b:AnyRec){
-  const check=(x:AnyRec,npc:boolean)=>eligible(x,npc,b.confirmedAdults===true);
-  return check(me,false)&&(self||check(other,true));
+function allowed(me:AnyRec,other:AnyRec,self:boolean,_b:AnyRec){
+  return canParticipatePair(me,other,{self,allowImprisoned:true});
 }
 
 export async function POST(req: Request) {
@@ -263,7 +262,7 @@ export async function POST(req: Request) {
         const selfLook=body.forSelf===true&&["wardrobe","outfit","wash"].includes(action);
         const receiver=selfLook||(pending?.subject===name&&pending.receiver===c.me)?c.me:name;
         if(receiver!==c.me&&["outfit","wash"].includes(action)&&!allowed(me,subject,false,body))
-          return fail("请先确认参与者均已成年且自愿参与");
+          return fail(UNAVAILABLE_INTERACTION_MSG);
         const person=asRecord(sheets[receiver]);
         const a=attireOfSheetGendered(person);
         const catalog=physicalCatalog(a,person,me,items,c.me,receiver);
@@ -277,7 +276,7 @@ export async function POST(req: Request) {
           if(action==="wash")return write(cleanTrace(a,body.itemId||undefined));
           if(action==="wet"){
             if(receiver!==name)return fail("请先完成待选结算");
-            if(!allowed(me,subject,isSelf,body))return fail("仅限双方自愿参与的成年角色");
+            if(!allowed(me,subject,isSelf,body))return fail(UNAVAILABLE_INTERACTION_MSG);
             return write(recordTrace(a,"lick",body.itemId||undefined,[c.me,name],c.round,body.point));
           }
           if(!pending||pending.subject!==name||pending.id!==body.ticket||!allowed(me,subject,isSelf,body))return fail("这次选择已处理，请刷新");
@@ -308,7 +307,7 @@ export async function POST(req: Request) {
         const sheet=asRecord(sheets[name]);
         if(!Object.hasOwn(sheets,name)||(!isSelf && !sheet.relationState?.imprisoned))
           return {result:{ok:false,error:"目标不在地牢内"}};
-        if(!allowed(asRecord(sheets[c.me]),sheet,isSelf,body))return {result:{ok:false,error:"本场需成年且自愿参与"}};
+        if(!allowed(asRecord(sheets[c.me]),sheet,isSelf,body))return {result:{ok:false,error:UNAVAILABLE_INTERACTION_MSG}};
         let attire=attireOfSheetGendered(sheet);
         const now=Date.now();
         for(const m of hits)attire=addAttireMark(attire,{kind:m.kind,part:m.part.trim().slice(0,12),point:markPoint(m.point)},now,chapter?.index??0).attire;
@@ -341,7 +340,7 @@ export async function POST(req: Request) {
           const preAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
           if(actorSheet.pendingFinish)return {result:{ok:false,error:"请先完成与"+actorSheet.pendingFinish.subject+"的待选结算"}};
           const intimate=TRAINING_BUTTONS.some(x=>x.id===buttonId&&x.tab==="sex")||["handjob","edge_stroke","footjob"].includes(buttonId);
-          if(intimate&&(/rape/.test(buttonId)||!allowed(actorSheet,curSheet,isSelf,body)))return {result:{ok:false,error:"仅限双方自愿参与的成年角色，请确认本场条件"}};
+          if(intimate&&(/rape/.test(buttonId)||!allowed(actorSheet,curSheet,isSelf,body)))return {result:{ok:false,error:UNAVAILABLE_INTERACTION_MSG}};
           const gearBlock=(!isSelf&&actorGender!==targetGender?
             pairBlock(buttonId,actorGender==="female"?attireOfSheetGendered(actorSheet):preAttire,
               actorGender==="male"?attireOfSheetGendered(actorSheet):preAttire):null)||trainingAccess(preAttire,buttonId);
@@ -377,7 +376,7 @@ export async function POST(req: Request) {
           const peak=!isSelf&&(reverse?res.climax:actorGender==="male"&&targetGender==="female"&&res.actorClimax);
           let pending:PendingFinish|undefined;
           if(peak&&res.actorState&&!res.fainted&&!res.actorFainted){
-            if(!allowed(actorSheet,curSheet,false,body))return {result:{ok:false,error:"仅限双方自愿参与的成年角色"}};
+            if(!allowed(actorSheet,curSheet,false,body))return {result:{ok:false,error:UNAVAILABLE_INTERACTION_MSG}};
             pending={id:crypto.randomUUID(),subject:name,actor:reverse?name:c.me,receiver:reverse?c.me:name,button:buttonId,round};
             const male=reverse?res.state:res.actorState,previous=reverse?curTraining:actorTraining;
             male.climaxCount=previous.climaxCount;

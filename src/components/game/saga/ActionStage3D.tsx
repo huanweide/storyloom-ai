@@ -1,18 +1,11 @@
 "use client";
-/**
- * ActionStage3D —— 电影级「听雨演出视窗」& 真 GLB 即插即用播放器
- *
- * 原则：
- *   - 仅当 /dolls/actions/manifest.json 中对应槽位 ready === true 时，才动态启动 Three.js 加载真实 GLB；
- *   - 默认态（3D 视作外部已完成待放入）绝不渲染 T-Pose 假小人，改为高颜值古风动态演出视窗：
- *     高清实景底图 × 阶层光影滤镜 × 呼吸暖晕 × 宋楷朱金题名卡 × 五柱三段动态节拍光波条 × 机位/暂停/换皮控坞。
- */
+import {mountPerformance,type Projection} from "./action-projector";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ACTION_PHASE_LABEL,
   ACTION_TIER_META,
   getActionSlot,
-  resolveActionModelSpec,
+  actionProjection,
   type ActionModelManifest,
   type ActionPhase,
   type ActionSlotKey,
@@ -29,6 +22,8 @@ import "./ActionStage3D.css";
 
 export type StageCameraAngle = "front" | "side" | "closeup" | "back";
 
+const defaultAction:Partial<Record<ActionSlotKey,string>>={self_masturbation:"女式",hand_foot_edge:"足交",oral_deepthroat:"口交",doggy_rear:"后入",cunnilingus_rimming:"舔阴"};
+const branchLabel:Record<string,string>={male_solo:"男式",handjob:"手交",deepthroat:"深喉",anal:"肛交",rimming:"舔肛"};
 const CAMERA_LABEL: Record<StageCameraAngle, string> = {
   front: "正面",
   side: "侧面",
@@ -44,22 +39,14 @@ type Props = {
   compact?: boolean;
   showSkinPicker?: boolean;
   actorNames?: string;
+  move?: string;
+  soloGender?: "female"|"male";
+  playable?: boolean;
   mirrorPair?: MirrorPair;
   duetPair?: Omit<DuetStageProps, "slot" | "skinId" | "phase">;
   onPhaseChange?: (phase: ActionPhase) => void;
   onSkinChange?: (skinId: RoomSkinPresetId) => void;
 };
-
-function canUseWebGL(): boolean {
-  if (typeof window === "undefined" || typeof document === "undefined") return false;
-  if (/jsdom/i.test(window.navigator?.userAgent || "")) return false;
-  try {
-    const c = document.createElement("canvas");
-    return Boolean(c.getContext("webgl2") || c.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
 
 export function ActionStage3D({
   actionSlot,
@@ -69,13 +56,16 @@ export function ActionStage3D({
   compact = false,
   showSkinPicker = false,
   actorNames,
+  move,
+  soloGender,
+  playable=true,
   mirrorPair,
   duetPair,
   onPhaseChange,
   onSkinChange,
 }: Props) {
   const [localPhase, setLocalPhase] = useState<ActionPhase>(phaseProp ?? "slow");
-  const [localSkinId, setLocalSkinId] = useState<RoomSkinPresetId>(getActionSlot(actionSlot).defaultSkinId);
+  const [room, setRoom] = useState<{slot:ActionSlotKey; id:RoomSkinPresetId}>();
   const [cameraAngle, setCameraAngle] = useState<StageCameraAngle>("front");
   const [paused, setPaused] = useState(false);
   const [manifest, setManifest] = useState<ActionModelManifest | null>(null);
@@ -87,8 +77,17 @@ export function ActionStage3D({
   useEffect(()=>{
     if(phaseProp)setLocalPhase(phaseProp);
   },[phaseProp,actionSlot,actorNames]);
-  const activeSkinId = skinId ?? localSkinId;
-  const spec = useMemo(() => resolveActionModelSpec(actionSlot, manifest), [actionSlot, manifest]);
+  const activeSkinId = skinId ?? (room?.slot===actionSlot ? room.id : getActionSlot(actionSlot).defaultSkinId);
+  const [selection,select]=useState<{slot:string;move:string}|null>(null);
+  const requested=actionSlot==="self_masturbation"&&soloGender==="male"
+    ? "male_solo" : move||duetPair?.action||"";
+  const variant=selection?.slot===actionSlot?selection.move:requested;
+  useEffect(()=>{select(null)},[requested,actionSlot,actorNames]);
+  const spec = useMemo(()=>actionProjection(actionSlot,manifest,variant),[actionSlot,manifest,variant]);
+  const choices=manifest?.slots?.[actionSlot]?.variants;
+  const [failure,fail]=useState(false);
+  const [attempt,retry]=useState(0);
+  const engine=useRef<Projection|null>(null);
   const def = spec.def;
   const skin = useMemo(
     () => resolveRoomSkin(activeSkinId, undefined, "room_bed"),
@@ -111,10 +110,6 @@ export function ActionStage3D({
     : "";
 
   useEffect(() => {
-    if (!skinId) setLocalSkinId(def.defaultSkinId);
-  }, [skinId, def.defaultSkinId]);
-
-  useEffect(() => {
     let alive = true;
     if (typeof fetch !== "function") return;
     fetch("/dolls/actions/manifest.json", { cache: "no-store" })
@@ -130,97 +125,18 @@ export function ActionStage3D({
     };
   }, []);
 
-  // 仅当同事把真实 GLB 放入并设 ready: true 时才启动 Three.js 播放器（零 T-Pose 假人）
-  useEffect(() => {
-    if (!spec.isCustom || !spec.url || !canUseWebGL()) {
-      setGlbReady(false);
-      return;
-    }
-    const host = mountRef.current;
-    if (!host) return;
-    let disposed = false;
-    let raf = 0;
-    let cleanup = () => {};
-
-    (async () => {
-      try {
-        const [THREE, { GLTFLoader }] = await Promise.all([
-          import("three"),
-          import("three/examples/jsm/loaders/GLTFLoader.js"),
-        ]);
-        if (disposed || !mountRef.current) return;
-
-        const w = Math.max(280, host.clientWidth || 640);
-        const h = Math.max(180, host.clientHeight || stageHeight || 340);
-        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-        renderer.setSize(w, h);
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.2;
-        host.replaceChildren(renderer.domElement);
-
-        const world = new THREE.Scene();
-        const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 40);
-        const lt = skin.lighting;
-        world.add(new THREE.HemisphereLight(lt.hemiSky, lt.hemiGround, lt.hemiIntensity));
-        const keyLight = new THREE.DirectionalLight(lt.keyColor, lt.keyIntensity);
-        keyLight.position.set(-2.2, 3.0, 2.0);
-        world.add(keyLight);
-
-        const posMap: Record<StageCameraAngle, [number, number, number]> = {
-          front: [0, 1.35, 2.9],
-          side: [2.7, 1.35, 0.4],
-          closeup: [0.4, 1.25, 1.65],
-          back: [0, 1.4, -2.8],
-        };
-        camera.position.set(...posMap[cameraAngle]);
-        camera.lookAt(0, 0.8, 0);
-
-        const loader = new GLTFLoader();
-        const gltf = await loader.loadAsync(spec.url);
-        if (disposed) return;
-        const root = gltf.scene;
-        if (def.originAnchor === "bed_y0") root.position.y += 0.44;
-        world.add(root);
-
-        let mixer: import("three").AnimationMixer | null = null;
-        if (gltf.animations.length > 0) {
-          mixer = new THREE.AnimationMixer(root);
-          const clipName = spec.clips[phase];
-          const clip = gltf.animations.find((c) => c.name === clipName) || gltf.animations[0];
-          mixer.clipAction(clip).play();
-        }
-        setGlbReady(true);
-
-        let lastTime = performance.now();
-        const loop = () => {
-          if (disposed) return;
-          raf = requestAnimationFrame(loop);
-          const now = performance.now();
-          const dt = Math.min(0.05, (now - lastTime) / 1000);
-          lastTime = now;
-          if (mixer && !paused) mixer.update(dt);
-          renderer.render(world, camera);
-        };
-        loop();
-
-        cleanup = () => {
-          disposed = true;
-          cancelAnimationFrame(raf);
-          renderer.dispose();
-          if (host.contains(renderer.domElement)) host.removeChild(renderer.domElement);
-        };
-      } catch {
-        if (!disposed) setGlbReady(false);
-      }
-    })();
-
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(raf);
-      cleanup();
-    };
-  }, [spec, def.originAnchor, skin.lighting, phase, cameraAngle, paused, stageHeight]);
+  useEffect(()=>{
+    const host=mountRef.current;
+    setGlbReady(false);
+    fail(false);
+    if(!host||!spec.isCustom||!playable||!spec.url||/jsdom/i.test(navigator.userAgent))return;
+    const player=mountPerformance(host,spec,skin.lighting,skin.fabric,()=>setGlbReady(true),()=>fail(true));
+    engine.current=player;
+    return ()=>{engine.current=null;player.dispose()};
+  },[spec,skin.lighting,skin.fabric,playable,attempt]);
+  useEffect(()=>{
+    engine.current?.change(phase,cameraAngle,paused);
+  },[phase,cameraAngle,paused,spec,skin.lighting,skin.fabric,playable,attempt]);
 
   const setPhase = (next: ActionPhase) => {
     setLocalPhase(next);
@@ -244,17 +160,22 @@ export function ActionStage3D({
       <header className="as3-head">
         <div className="as3-title-wrap">
           <span className="as3-tier" style={{ borderColor: `${tierMeta.accent}99`, color: tierMeta.accent }}>
-            {def.tier}
+            预演
           </span>
           <strong>{def.brothelName}</strong>
           <small>
-            {def.label} · {def.participants === 2 ? "双人戏" : "单人戏"}
+            {branchLabel[variant]??defaultAction[def.slot]??def.label} · {def.participants === 2 ? "双人戏" : "单人戏"}
             {actorNames ? ` · ${actorNames}` : ""}
           </small>
         </div>
         <div className="as3-controls">
-          {duetPair && <DuetStage {...duetPair} slot={actionSlot} skinId={activeSkinId} phase={phase} />}
+          {duetPair && <DuetStage {...duetPair} action={variant||undefined} slot={actionSlot} skinId={activeSkinId} phase={phase} />}
           {mirrorPair && <MirrorScene {...mirrorPair} skinId={activeSkinId} />}
+          {choices&&<select aria-label="动作分支" className="as3-select" value={Object.hasOwn(choices,variant)?variant:""}
+            onChange={e=>select({slot:actionSlot,move:e.target.value})}>
+            <option value="">{defaultAction[actionSlot]??def.label}</option>
+            {Object.keys(choices).map(k=><option key={k} value={k}>{branchLabel[k]??k}</option>)}
+          </select>}
           <div className="as3-seg" role="group" aria-label="节拍切换">
             {(["slow", "fast", "climax"] as ActionPhase[]).map((p) => (
               <button
@@ -284,7 +205,7 @@ export function ActionStage3D({
               value={activeSkinId}
               onChange={(e) => {
                 const next = e.target.value as RoomSkinPresetId;
-                setLocalSkinId(next);
+                setRoom({slot:actionSlot,id:next});
                 onSkinChange?.(next);
               }}
             >
@@ -310,7 +231,7 @@ export function ActionStage3D({
         <div className="as3-vignette" style={{ background: skin.moodFilter.vignetteCss }} aria-hidden="true" />
         <div className="as3-lantern-glow" style={{ background: skin.moodFilter.glowCss }} aria-hidden="true" />
 
-        {/* 真 GLB 播放器容器（仅 ready=true 时启用，零假人） */}
+        {failure&&<button type="button" className="as3-ghost-btn" style={{position:'absolute',bottom:8,right:8,zIndex:5}} onClick={()=>retry(n=>n+1)}>重新载入</button>}
         <div ref={mountRef} className="as3-canvas-host" />
 
         {/* 电影级古风演出题名画框 */}
@@ -356,15 +277,15 @@ export function ActionStage3D({
         </div>
 
         {glbReady && (
-          <span className="as3-track-pill">3D 动作已载入 · {def.label}</span>
+          <span className="as3-track-pill">{def.brothelName} · {ACTION_PHASE_LABEL[phase]}</span>
         )}
       </div>
 
       <footer className="as3-foot">
         <span className="as3-foot-desc">{def.desc}</span>
         <span className="as3-foot-meta">
-          {duetInfo
-            ? `${duetInfo.exact ? "双人演出" : "对应镜头"} · ${duetLabel}`
+          {glbReady ? `${def.participants===2?"双人":"单人"} · ${ACTION_PHASE_LABEL[phase]}` : duetInfo?.exact
+            ? `双人演出 · ${duetLabel}`
             : mirrorPair
               ? "可开启镜室 · 双人夜话"
               : `${def.participants === 2 ? "双人场景" : "单人场景"} · ${ACTION_PHASE_LABEL[phase]}`}

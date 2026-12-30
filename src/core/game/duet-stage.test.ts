@@ -31,9 +31,12 @@ describe("V4.7 演出请求",()=>{
     expect(describeDuet({...example,action:"oral",initial:8})?.init.action).toBe("");
     expect(describeDuet({...example,action:"vaginal",first:{...example.first,gender:"male"}})?.init.action).toBe("anal");
   });
-  it("默认收起，成年、自愿且双方可参加才开放",()=>{
+  it("默认收起，未填年龄视为成年；明确未成年、显式拒绝或不可参加才拦截",()=>{
     expect(canPlayDuet(example)).toBe(true);
-    for(const first of [{age:null},{age:NaN},{age:17},{age:Infinity},{age:"18a"},{age:undefined},{minor:true},{isMinor:true},
+    for(const first of [{age:null},{age:undefined}]){
+      expect(describeDuet({...example,first:{...example.first,...first}})).toBeTruthy();
+    }
+    for(const first of [{age:NaN},{age:17},{age:Infinity},{age:"18a"},{minor:true},{isMinor:true},
      {canParticipate:false},{fainted:true},{gender:"unknown"},{name:""}]){
       for(const who of ["first","second"] as const){
         const input={...example,[who]:{...example[who],...first}} as DuetInput;
@@ -62,11 +65,11 @@ it("上游已明确禁止的角色不因旧同意字段或正确年龄重新获�
    expect(canPlayDuet({...example,first:{...example.first,...mark}})).toBe(false);
  }
 });
-it("resolveDuetShotInfo 正确映射新增槽位与动作并区分精确/近似镜头",()=>{
+it("独立动作不会自动打开无关的双人场次",()=>{
   expect(resolveDuetShotInfo({ action: "titjob" })).toMatchObject({ no: 5, title: "雪拥双峰", exact: true });
-  expect(resolveDuetShotInfo({ action: "handjob", slot: "hand_foot_edge" })).toMatchObject({ no: 7, title: "枕畔耳语", exact: false });
-  expect(resolveDuetShotInfo({ slot: "intercrural" })).toMatchObject({ no: 4, title: "回身反骑", exact: false });
-  expect(resolveDuetShotInfo({ slot: "brothel_qin" })).toMatchObject({ no: 12, title: "奉茶辞履", exact: false });
-  expect(resolveDuetShotInfo({ slot: "bound_struggle" })).toMatchObject({ no: 3, title: "掩唇轻颤", exact: false });
+  expect(resolveDuetShotInfo({ action: "handjob", slot: "hand_foot_edge" })).toMatchObject({ no: 0, title: "另选双人场次", exact: false });
+  expect(resolveDuetShotInfo({ slot: "intercrural" })).toMatchObject({ no: 0, title: "另选双人场次", exact: false });
+  expect(resolveDuetShotInfo({ slot: "brothel_qin" })).toMatchObject({ no: 0, title: "另选双人场次", exact: false });
+  expect(resolveDuetShotInfo({ slot: "bound_struggle" })).toMatchObject({ no: 0, title: "另选双人场次", exact: false });
   expect(resolveDuetShotInfo({ slot: "embrace_kiss" })).toMatchObject({ no: 11, title: "相拥余温", exact: true });
 });

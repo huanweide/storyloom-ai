@@ -1,0 +1,12 @@
+.open,.bed button,.portrait button{border:1px solid #aa8b56;border-radius:6px;color:inherit;padding:4px 12px;cursor:pointer;font-size:13px}
+.open:hover,.bed button:hover,.portrait button:hover{background:#87623840}
+.bed,.portrait{margin:auto;padding:0;border:1px solid #96754a;border-radius:14px;overflow:hidden;background:#14212a;color:#f2dfb7;box-shadow:0 12px 60px #0007}
+.bed::backdrop,.portrait::backdrop{background:#0a111dd6}
+.bed{width:min(1480px,96vw);height:94dvh;max-height:96dvh}
+.portrait{width:min(570px,88vw);height:min(82dvh,820px)}
+.bed header,.portrait header{display:flex;align-items:center;justify-content:space-between;height:46px;padding:0 18px;background:#202e35}
+.bed iframe,.model,.prompt{width:100%;height:calc(100% - 46px);border:none;display:block}
+.model>div,.model :global(.at-d3-stage){width:100%;height:100%;min-height:0;position:relative;overflow:hidden}
+.model canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block;cursor:grab}
+.prompt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-size:20px}
+.prompt button{background:#efdbaf;color:#28201b;font-size:16px;padding:8px 20px}

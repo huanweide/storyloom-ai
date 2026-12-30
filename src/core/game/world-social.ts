@@ -347,7 +347,7 @@ export const SOCIAL_VERBS: Record<SocialVerbId, SocialVerb> = {
   dual: {
     id: "dual", label: "双修", group: "关系", where: "here",
     relation: [3, 8],
-    hint: "仅限成年、自愿的道侣；亲密场景含蓄留白，是否有孕由后续剧情与家庭账确认",
+    hint: "与道侣同修一周天，后续动静归入正文与家事账",
   },
   family: {
     id: "family", label: "家室", group: "关系", where: "either",
@@ -478,7 +478,7 @@ export function gateSocial(id: SocialVerbId, ctx: SocialContext): VerbAvailabili
   }
   if (id === "dual") {
     const bond = findLink(ctx.links, me, target)?.bond;
-    if (bond !== "lover") return fail("只有已结为道侣的成年双方才能双修");
+    if (bond !== "lover") return fail("只有已结为道侣的双方才能双修");
     const a = ctx.sheets?.[me];
     const b = ctx.sheets?.[target];
     const g = gateDualCultivation(

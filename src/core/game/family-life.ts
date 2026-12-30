@@ -10,6 +10,7 @@
  */
 
 import { formatCalendarDay } from "./world-clock";
+import { isExplicitMinor } from "./participant-policy";
 import type {
   FamilyAttempt,
   FamilyChild,
@@ -353,17 +354,15 @@ export interface AdultCheckInput {
   gender?: unknown;
 }
 
-/** 双修限制：双方明确成年、性别已知且不是男男；道侣与在场由社交门另行校验。 */
+/** 双修限制：明确未成年的不可互动；未填年龄按虚构成年角色处理。 */
 export function gateDualCultivation(a: AdultCheckInput, b: AdultCheckInput): { ok: boolean; reason: string; mother?: string } {
   for (const p of [a, b]) {
-    const age = parseAge(p.age);
-    if (age === null) return { ok: false, reason: `请先在「${p.name}」的角色卡填写明确年龄；不能凭外观判断是否成年` };
-    if (age < ADULT_AGE) return { ok: false, reason: "未成年角色不能进行亲密互动" };
+    if (isExplicitMinor({ age: p.age })) return { ok: false, reason: "未成年角色不能进行亲密互动" };
   }
   const ga = normalizeGender(a.gender);
   const gb = normalizeGender(b.gender);
   if (ga === "未知" || gb === "未知") {
-    return { ok: false, reason: "请先在双方角色卡填写性别（男 / 女 / 其他），否则无法判断孕育与互动限制" };
+    return { ok: false, reason: "请先在双方角色卡填写性别（男 / 女 / 其他），否则无法判断孕育组合" };
   }
   if (ga === "男" && gb === "男") return { ok: false, reason: "这段关系不符合当前设定的双修组合限制" };
   const mother = ga === "女" ? a.name : gb === "女" ? b.name : "";

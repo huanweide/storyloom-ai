@@ -774,6 +774,16 @@ function SagaDetailInner() {
   const [worldOpen, setWorldOpen] = useState(false);
   /** 家庭/孕育/子嗣：从「自」或「互动」进入，复用同一面板。 */
   const [familyOpen, setFamilyOpen] = useState(false);
+  useEffect(() => {
+    const onOpenFamily = () => {
+      setBattleBookOpen(false);
+      setActiveBattle(null);
+      setChronicleTab("family");
+      setFamilyOpen(true);
+    };
+    window.addEventListener("storyloom:open-family", onOpenFamily);
+    return () => window.removeEventListener("storyloom:open-family", onOpenFamily);
+  }, []);
   /** 纪事合并面板里当前看哪一页：家事（血脉/姻缘/人情/儿女教养）或心事（心愿/因果账/幕后台/势力/闭关）。 */
   const [chronicleTab, setChronicleTab] = useState<"family" | "heart">("family");
   /** 坊市：右侧书口独立入口，只此一处；不再藏在互动抽屉或角色卡里。 */
@@ -3482,6 +3492,7 @@ useEffect(() => {
   const activeChapterOutline = activeChapter?.outline || null;
 
   return (
+      <YunxiCast key={JSON.stringify([sagaId,sessionId])} sagaId={sagaId} sessionId={sessionId}>
       <div
       data-game-theme="paper"
       className={`game-root relative flex h-screen flex-col overflow-hidden bg-[var(--nv-void)] text-[var(--nv-text-secondary)] font-sans${zen ? " nv-zen" : ""}`}
@@ -6440,8 +6451,11 @@ el?.scrollIntoView({ behavior: "smooth", block: "center" });
         />
       )}
     </div>
+      </YunxiCast>
   );
 }
+
+import {YunxiCast} from "@/components/game/saga/YunxiCast";
 
 export default function SagaDetailPage() {
   return (

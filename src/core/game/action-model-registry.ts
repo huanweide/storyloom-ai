@@ -41,6 +41,7 @@ export type ActionSlotKey =
 export interface ActionManifestSlot {
   ready?: boolean;
   customModel?: string;
+  variants?: Record<string,string>;
   clips?: Partial<Record<ActionPhase, string>>;
   originAnchor?: ActionOriginAnchor;
   participants?: 1 | 2;
@@ -570,6 +571,15 @@ export function resolveActionModelSpec(
     originAnchor: entry?.originAnchor || def.originAnchor,
     participants: entry?.participants || def.participants,
   };
+}
+
+export function actionProjection(slot:ActionSlotKey,manifest?:ActionModelManifest|null,action=""){
+  const spec=resolveActionModelSpec(slot,manifest);
+  const variants=manifest?.slots?.[slot]?.variants;
+  if(spec.isCustom && variants && Object.hasOwn(variants,action)){
+    return {...spec,url:variants[action]};
+  }
+  return spec;
 }
 
 export function groupActionSlotsByTier(): Record<ActionTier, ActionSlotDef[]> {

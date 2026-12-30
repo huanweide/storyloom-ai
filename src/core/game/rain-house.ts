@@ -1,4 +1,5 @@
 import { stageAvailable } from "./duet-stage";
+import { isExplicitMinor } from "./participant-policy";
 import { advanceBeat, availableEnds, endRequest, resolveBeat, tempos, tempoOf } from "./rain-beat";
 import { bills, allowedClose, closeness, stageWear, artTurn, guestLook } from "./rain-salon";
 import {
@@ -63,9 +64,7 @@ export const relationFor = (s: RainState, name: string) =>
   seedRelationState({ existing: s.sheets[name]?.relationState, score: s.relations?.[name]?.level });
 const adult = (s: Row) =>
   !!s &&
-  (!s.age || parseInt(s.age, 10) >= 18) &&
-  !s.minor &&
-  !s.isMinor &&
+  !isExplicitMinor(s) &&
   streetAlive(s) &&
   !s.trainingState?.fainted;
 export function money(s: RainState, delta: number, reason: string) {
@@ -127,7 +126,7 @@ export function validateInvitation(s: RainState, b: Row) {
   const me = s.sheets[s.me],
     seat = me?.rainCareer?.seat,
     other = s.sheets[seat?.name];
-  if (!seat || !adult(me) || !adult(other) || !allowedClose(me, other)) throw Error("双方均须确认成年且能赴席");
+  if (!seat || !adult(me) || !adult(other) || !allowedClose(me, other)) throw Error("眼下不宜继续，待清醒后再谈");
   if (
     seat.agreed ||
     seat.refused ||

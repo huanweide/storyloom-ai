@@ -9,6 +9,7 @@
  *   - 外门门口（outside === true）绝不泄露屋内住户姓名，只展示外门守卫椅子打盹（chair_sleep），
  *     并支持趁打盹偷摸「门房钥匙」d20 检定。
  */
+import { sleepIdentity } from "./sleep-appearance";
 import { parseAge } from "./family-life";
 import { looksLikePersonName } from "./character-admission";
 import type { SleepModelSlotKey } from "./sleep-model-registry";
@@ -20,12 +21,13 @@ import {
 
 type Rec = Record<string, any>;
 
-export interface SleepActorSlot {
+export interface SleepActorSlot extends Partial<ReturnType<typeof sleepIdentity>> {
   name: string;
   gender: "female" | "male";
   age: number | null;
   role: string;
   pose: "bed_sleep" | "chair_sleep";
+  hairColor?:string;
   modelSlot: SleepModelSlotKey;
   sleepDepth: "light" | "deep" | "sedated" | "awake";
   awake: boolean;
@@ -182,6 +184,7 @@ export function buildSleepScene(input: {
     const guardSheet = input.sheets[guardName] || {};
     const isAwake = input.guardAlerted || input.awake.includes(guardName) || input.noise >= 3;
     const actor: SleepActorSlot = {
+      ...sleepIdentity(guardSheet, `sleep:${input.venue}:${input.room}:guard`),
       name: guardName,
       gender: genderOf(guardName, guardSheet),
       age: parseAge(guardSheet?.age),
@@ -215,13 +218,14 @@ export function buildSleepScene(input: {
   ).slice(0, 2);
   if (!sleepers.length) return empty;
 
-  const actors: SleepActorSlot[] = sleepers.map((name) => {
+  const actors: SleepActorSlot[] = sleepers.map((name, index) => {
     const sh = input.sheets[name] || {};
     const g = genderOf(name, sh);
     const isSedated = input.sedated.includes(name);
     const isAwake = !isSedated && input.awake.includes(name) && !input.sleeping.includes(name);
     const sleepDepth: SleepActorSlot["sleepDepth"] = isSedated ? "sedated" : isAwake ? "awake" : input.infiltrated ? "deep" : "light";
     return {
+      ...sleepIdentity(sh, `sleep:${input.venue}:${input.room}:${index}`),
       name,
       gender: g,
       age: parseAge(sh?.age),
@@ -244,7 +248,7 @@ export function buildSleepScene(input: {
       : resolveRoomSkin(skinId, undefined, "room_bed").backdrop.url || backdropFor(input.venue, input.room, false, input.skin),
     roomTitle: input.place.replace(/\s*·\s*潜入$/, ""),
     atmosphere: sleepingCount
-      ? `月色透入窗棂，烛影压低，床榻上${actors.filter((a) => !a.awake).map((a) => a.name).join("与")}正安然沉睡（可容 ${2} 席）。`
+      ? `月色透入窗棂，烛影压低，床榻上${actors.filter((a) => !a.awake).map((a) => a.name).join("与")}正安然沉睡。`
       : `屋内灯火尚明，${actors.map((a) => a.name).join("、")}仍保持警醒。`,
     capacity: 2,
     actors,

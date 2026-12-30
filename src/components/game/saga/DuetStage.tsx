@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DUET_SHOTS, describeDuet, type DuetInput } from "@/core/game/duet-stage";
 import css from "./DuetStage.module.css";
+import {useCast3D} from "./YunxiCast";
 import {useStageExit} from "./use-stage-exit";
 
 type Status="closed"|"checking"|"loading"|"assembling"|"playing"|"unavailable";
@@ -20,9 +21,10 @@ function Stage({input,start}:{input:DuetInput;start:number}) {
   return (
     <div className={css.choice} data-testid="duet-controls">
       <select className={css.cue} aria-label="选择双人演出" value={no} onChange={e=>setNo(Number(e.target.value))}>
+        {!start&&<option value={0}>另选双人场次</option>}
         {DUET_SHOTS.map(x=><option key={x.no} value={x.no}>{String(x.no).padStart(2,"0")}　{x.title}</option>)}
       </select>
-      <Player key={request.src} input={input} request={request}/>
+      {no>0?<Player key={request.src} input={input} request={request}/>:<button type="button" className={css.start} disabled data-testid="duet-open">双人演出</button>}
     </div>
   );
 }
@@ -35,7 +37,12 @@ function Player({input,request}:{input:DuetInput;request:NonNullable<ReturnType<
   const frame=useRef<HTMLIFrameElement>(null);
   const visible=status!=="closed";
   const mounting=status==="loading"||status==="assembling";
-  const source=request.src;
+  const first=useCast3D(input.first.name,input.first.gender);
+  const second=useCast3D(input.second.name,input.second.gender);
+  const source=request.src+"&"+new URLSearchParams({
+    a:String(first?.index??0),b:String(second?.index??0),
+    aH:first?.hair.slice(1)??"",bH:second?.hair.slice(1)??"",
+  });
   // 依赖使用不可变的文本值，避免宿主数值刷新重启加载。
   const outfit=JSON.stringify(request.init);
   const {ready,close,leaving,finishing}=useStageExit(frame,"duet-v47",()=>{
@@ -106,12 +113,12 @@ function Player({input,request}:{input:DuetInput;request:NonNullable<ReturnType<
 
   return <>
     <button ref={open} type="button" data-testid="duet-open" className={css.start}
-      aria-haspopup="dialog" onClick={startLoad}>成人演出</button>
-    <dialog className={css.dialog} ref={dialog} aria-label="成年双人演出"
+      aria-haspopup="dialog" onClick={startLoad}>双人演出</button>
+    <dialog className={css.dialog} ref={dialog} aria-label="双人演出"
       onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}>
       <div className={css.bar}>
         <b>双人演出</b><span>{input.first.name}　与　{input.second.name}</span>
-        <small>成年 · 双方自愿　｜　试衣仅此场有效</small>
+        <small>试衣仅此场有效</small>
         <button data-testid="duet-close" type="button" onClick={close}>{leaving?"正在返回…":"停止并返回　×"}</button>
       </div>
       {(mounting||status==="playing")&&

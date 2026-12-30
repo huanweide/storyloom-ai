@@ -144,7 +144,7 @@ export default function RainChamber({
         )}
       </div>
       <div className={css.chamber} aria-label="席间三维场景" data-private={agreed}>
-        <Doll3D
+        <Doll3D actorName={actor}
           key={actor + gender}
           gender={gender}
           portrait={near && !pair}

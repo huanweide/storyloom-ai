@@ -101,14 +101,15 @@ describe("宫门现场",()=>{
     expect(act).toHaveBeenLastCalledWith("palaceTry",{approach:"scheme",plan:"从北门走",room:"court"});
   });
   it("夜间不能递话，通政司不收诗换通行",()=>{
-    const {ext,cast,view}=courtScene(3,false,{},"court");
+    // 六段制时钟的夜间是第 5 段，3 对应下午。
+    const {ext,cast,view}=courtScene(5,false,{},"court");
     const x:any=view;
     const props={act:vi.fn(),x,busy:false,error:"",appeal:vi.fn()};
     const root=render(createElement(PalaceActions,props));
     expect(x.palace.allowed).toEqual(["court","archive","training"]);
     expect(screen.queryByRole("button",{name:/署名递话/})).toBeNull();
     expect(()=>visitAction(ext,me,cast,{op:"palaceReport",text:"东市失火"},2,.5,[])).toThrow(/夜间不收门状/);
-    props.x=courtScene(3,false,{},"archive").view;
+    props.x=courtScene(5,false,{},"archive").view;
     props.x.manuscripts={records:[]};
     props.x.manuscripts.records=[{mine:true,author:other,id:"gift",text:"别人赠的诗",title:"故人赠诗",kind:"诗"},{mine:true,author:me,id:"own",text,kind:"诗",title:"冬夜"}];
     root.rerender(createElement(PalaceActions,props));

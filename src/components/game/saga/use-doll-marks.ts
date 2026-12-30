@@ -13,7 +13,7 @@ export function impactMark(tool:"hand"|"whip",hit?:Impact){
 }
 
 // 队列属于会话和角色，切换目标后旧队列仍只写回原目标。
-export function useDollMarks(sessionId:string,target:string,onError:(message:string)=>void,dungeon=false,confirmedAdults=false){
+export function useDollMarks(sessionId:string,target:string,onError:(message:string)=>void,dungeon=false,confirmedAdults=true){
   const queue=useMemo(()=>{
     const list:ReturnType<typeof impactMark>[]=[];
     let timer:ReturnType<typeof setTimeout>|undefined,active:Promise<void>|undefined;

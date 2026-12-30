@@ -54,11 +54,11 @@ describe("共用本事与角色卡", () => {
     expect(resolvedSkills(null, "邀请双修", "对方应下明日邀约", "gained", true)).toEqual([]);
     expect(resolvedSkills(null, "邀请", "", "gained", false)).toEqual([]);
   });
-  it("只对在册成年角色结算，未成年、在押、死亡或无年龄整组不写", () => {
+  it("明确未成年、在押、死亡整组不写；未填年龄默认视为成年", () => {
     for (const flag of [
       { ageYears: 17 },
       { dead: true },
-      { ageYears: undefined },
+      { minor: true },
       { relationState: { imprisoned: true } },
       { family: { age: 12, stage: "child", childId: "a" } },
     ]) {
@@ -67,6 +67,10 @@ describe("共用本事与角色卡", () => {
       expect(practiceTogether(sheets, ["甲", "乙"], ["dual"], "s/2", 18)).toBeNull();
       expect(sheets.甲.practice).toBeUndefined();
     }
+    const sheets = pair();
+    delete sheets.乙.age;
+    delete sheets.乙.ageYears;
+    expect(practiceTogether(sheets, ["甲", "乙"], ["dual"], "s/3", 18)).toHaveLength(2);
   });
   it("数字年龄的居民可生成档案提示词", () => expect(composePortraitPrompt(pair().甲)).toContain("23"));
 });

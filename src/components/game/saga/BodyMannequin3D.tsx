@@ -29,6 +29,7 @@ export interface MannequinDraftPoint {
 }
 
 interface Props {
+  actorName?:string;
   attire?: import("@/core/game/pink-layers").DollAttireLike | null;
   gender: BodyGender;
   side: BodySide;
@@ -137,7 +138,7 @@ export function BodyMannequin3D(props: Props) {
       data-gender={gender}
       data-side={side}
     >
-      <Doll3D gender={gender} pose="stand" side={side} attire={props.attire} showcase={false} hideControls />
+      <Doll3D actorName={props.actorName} gender={gender} pose="stand" side={side} attire={props.attire} showcase={false} hideControls />
     </div>
   );
 }

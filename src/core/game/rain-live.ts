@@ -76,13 +76,15 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
     !ext.brothel?.entered ||
     isBrothelBanned(ext.brothel, s.round) ||
     here.v.venue !== "brothel" ||
-    here.v.room !== "hall" ||
+    (here.v.room !== "" && here.v.room !== "hall") ||
     here.entry.outside ||
     here.closed ||
     here.entry.infiltrated ||
     here.v.night.scene
   )
     throw Error("请回到花厅再行动");
+  // 去处直达楼内与旧档都可能省略房间。通过门禁后才落座到默认花厅。
+  if (!here.v.room && ext.townVisit) ext.townVisit.room = "hall";
   const v = rainView(s),
     { stage, key, active, guests } = floorCast(ext, me, sheets),
     name = String(b.name || "");

@@ -60,6 +60,19 @@ function Invitation({ v, button }: Props) {
     </div>
   );
 }
+const acts = {
+  brothel_qin:"抚琴", brothel_dance:"扇舞", brothel_tea:"奉茶", brothel_games:"投壶",
+};
+function TablePerformance({program}:{program:string}) {
+  const [slot, choose]=useState<keyof typeof acts>(program==="琴"?"brothel_qin":program==="舞"?"brothel_dance":"brothel_tea");
+  return <div className={css.stageWrap}>
+    <div className={css.salonRow} aria-label="席间节目">
+      {(Object.keys(acts) as (keyof typeof acts)[]).map(key=>
+        <button key={key} type="button" aria-pressed={slot===key} onClick={()=>choose(key)}>{acts[key]}</button>)}
+    </div>
+    <ActionStage3D actionSlot={slot} stageHeight={390} compact/>
+  </div>;
+}
 function TeaTable(props: Props) {
   const { v, button } = props,
     { seat: s, actor: a } = v;
@@ -77,7 +90,7 @@ function TeaTable(props: Props) {
         </div>
       )}
       <div className={`${css.salonRow} ${css.tabs}`}>
-        {["席间", s.host ? "献艺" : "行令", "邀约", "看人物"]
+        {["席间", s.host ? "献艺" : "行令", "邀约", "看人物", "看演出"]
           .filter((x) => x !== "邀约" || (!s.only && s.canClose && !s.refused && !s.declinedInvite))
           .map((x) => (
             <button key={x} disabled={props.busy} aria-pressed={panel === x} onClick={() => set(x)}>
@@ -220,6 +233,7 @@ function TeaTable(props: Props) {
           </div>
         </div>
       )}
+      {panel === "看演出" && <TablePerformance program={s.program}/>}
       {panel === "看人物" && (
         <div className={css.stageWrap}>
           <Suspense fallback={<p>正在引座…</p>}>
@@ -365,6 +379,9 @@ function PrivateTable({ v, busy, button }: Props) {
           <div className={css.stageWrap}>
             <ActionStage3D
               actionSlot={slot}
+              soloGender={s.gender}
+              move={s.last || s.gesture}
+              playable={slot.startsWith('brothel_') || (s.agreed===true && !s.refused && !s.declinedInvite && Number(a.age)>=18 && Number(s.age)>=18)}
               phase={phase}
               actorNames={`${a.name} · ${s.name}`}
               stageHeight={460}

@@ -1,15 +1,17 @@
 "use client";
 /**
- * SleepRoomStage —— 夜间房间 + 3D 睡眠模型与模块化换皮舞台
+ * SleepRoomStage —— 夜间房间 + 3D 睡眠模型与模块化布置舞台
  *
  * 特性：
- *   1. 支持 9 套阶层预设（宫中 3 / 一般 3 / 富有 3）与 9 组独立换皮组件实时混搭（背景 × N）；
+ *   1. 支持 9 套阶层预设（宫中 3 / 一般 3 / 富有 3）与 9 组独立布置组件实时混搭（背景 × N）；
  *   2. 5 种 3D 床型统一对齐床面 y = 0.44，兼容既有男/女素体与 public/dolls/sleep/manifest.json 新睡眠 GLB；
  *   3. 3 种外门守卫椅（宫门官椅立戟 / 世家太师椅佩刀 / 客栈旧木椅哨棒）；
  *   4. 双人同榻自动分前后两席挂载，切换组件自动释放旧几何体与材质；
  *   5. 无 WebGL 环境（如 jsdom）自动优雅降级。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import {BedDoor} from "./YunxiRoom";
+import {useRoster3D,tintedCast} from "./YunxiCast";
 import { ageMark } from "./role-age";
 import {
   BED_STYLES,
@@ -36,17 +38,15 @@ import {
   type RoomSkinPresetId,
   type WoodPaletteId,
 } from "@/core/game/room-skin-kit";
-import {
-  SLEEP_MODEL_DEFAULTS,
-  resolveSleepModelSpec,
-  type SleepModelManifest,
-  type SleepModelSpec,
-} from "@/core/game/sleep-model-registry";
+import { furnishings, outerLayers, type SleepPick } from "./sleep-picking";
 import type { SleepActorSlot, SleepSceneView } from "@/core/game/sleep-scene";
 import "./SleepRoomStage.css";
 
 type Props = {
   scene: SleepSceneView;
+  activeName?: string;
+  onSelectActor?: (name:string)=>void;
+  onScenePick?: (pick:SleepPick)=>void;
   busy?: boolean;
   compact?: boolean;
   skinId?: RoomSkinPresetId;
@@ -66,19 +66,6 @@ const DEPTH_LABEL: Record<SleepActorSlot["sleepDepth"], string> = {
   sedated: "迷睡",
   awake: "已惊醒",
 };
-
-const gltfBufferCache = new Map<string, Promise<ArrayBuffer>>();
-
-function fetchGlbBuffer(url: string): Promise<ArrayBuffer> {
-  const hit = gltfBufferCache.get(url);
-  if (hit) return hit;
-  const p = fetch(url).then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.arrayBuffer();
-  });
-  gltfBufferCache.set(url, p);
-  return p;
-}
 
 function canUseWebGL(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false;
@@ -233,11 +220,6 @@ function buildBedGeometry(
     addBox(THREE, group, 0.06, 0.28, 1.08, mats.wood, -1.04, 0.52, 0);
   }
 
-  // 通用枕头与叠被（按织物色板切换）
-  addBox(THREE, group, 0.3, 0.11, 0.44, mats.pillow, -0.78, 0.485, -0.22);
-  addBox(THREE, group, 0.3, 0.11, 0.44, mats.pillow, -0.78, 0.485, 0.22);
-  addBox(THREE, group, 1.14, 0.11, 1.04, mats.quilt, 0.32, 0.48, 0);
-  addBox(THREE, group, 0.08, 0.115, 1.05, mats.trim, -0.25, 0.482, 0);
 }
 
 function buildCurtainGeometry(
@@ -354,8 +336,8 @@ function buildPropSetGeometry(
     group.add(lamp);
   } else if (p === "manor_vanity") {
     // 梳妆台 + 铜镜 + 锦匣 + 火盆
-    addBox(THREE, group, 0.78, 0.56, 0.44, mats.wood, -1.58, 0.28, 0.16);
-    addBox(THREE, group, 0.82, 0.04, 0.48, mats.trim, -1.58, 0.58, 0.16);
+    addBox(THREE, group, 0.78, 0.56, 0.44, mats.wood, -1.58, 0.28, 0.16).userData.furnishing="table";
+    addBox(THREE, group, 0.82, 0.04, 0.48, mats.trim, -1.58, 0.58, 0.16).userData.furnishing="table";
     const mirror = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.03, 20), mats.trim);
     mirror.rotation.z = Math.PI / 2;
     mirror.rotation.y = Math.PI / 2.2;
@@ -387,10 +369,10 @@ function buildPropSetGeometry(
     group.add(scroll);
   } else if (p === "tea_table") {
     // 矮几 + 茶壶茶盏
-    addBox(THREE, group, 0.68, 0.06, 0.5, mats.wood, 1.48, 0.38, -0.15);
+    addBox(THREE, group, 0.68, 0.06, 0.5, mats.wood, 1.48, 0.38, -0.15).userData.furnishing="table";
     for (const lx of [1.2, 1.76]) {
       for (const lz of [-0.34, 0.04]) {
-        addBox(THREE, group, 0.06, 0.36, 0.06, mats.dark, lx, 0.18, lz);
+        addBox(THREE, group, 0.06, 0.36, 0.06, mats.dark, lx, 0.18, lz).userData.furnishing="table";
       }
     }
     const pot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), mats.ceramic);
@@ -401,10 +383,10 @@ function buildPropSetGeometry(
     group.add(cup);
   } else if (p === "inn_chest") {
     // 包铁行旅木箱 + 陶壶 + 矮凳
-    addBox(THREE, group, 0.68, 0.4, 0.44, mats.wood, -1.5, 0.2, 0.3);
-    addBox(THREE, group, 0.7, 0.04, 0.04, mats.trim, -1.5, 0.32, 0.52);
-    addBox(THREE, group, 0.04, 0.42, 0.46, mats.trim, -1.78, 0.2, 0.3);
-    addBox(THREE, group, 0.04, 0.42, 0.46, mats.trim, -1.22, 0.2, 0.3);
+    addBox(THREE, group, 0.68, 0.4, 0.44, mats.wood, -1.5, 0.2, 0.3).userData.furnishing="chest";
+    addBox(THREE, group, 0.7, 0.04, 0.04, mats.trim, -1.5, 0.32, 0.52).userData.furnishing="chest";
+    addBox(THREE, group, 0.04, 0.42, 0.46, mats.trim, -1.78, 0.2, 0.3).userData.furnishing="chest";
+    addBox(THREE, group, 0.04, 0.42, 0.46, mats.trim, -1.22, 0.2, 0.3).userData.furnishing="chest";
     const jug = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.22, 10), mats.ceramic);
     jug.position.set(1.38, 0.11, -0.2);
     group.add(jug);
@@ -492,8 +474,44 @@ function buildGuardChairGeometry(
   }
 }
 
-export function SleepRoomStage({
+export function SleepRoomStage(props:Props) {
+  const anchor=useRef<HTMLDivElement>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [narrow,setNarrow]=useState(false);
+  const [expanded,setExpanded]=useState(false);
+  const {scene}=props;
+  const present=scene.active&&scene.actors.some(a=>a.pose===(scene.mode==="door_guard"?"chair_sleep":"bed_sleep"));
+  useEffect(()=>{
+    const node=anchor.current;
+    if(!node||typeof ResizeObserver==="undefined")return;
+    const observer=new ResizeObserver(([entry])=>{
+      if(entry.contentRect.width<=0)return;
+      const small=entry.contentRect.width<420;
+      setNarrow(small);
+      if(!small)setExpanded(false);
+    });
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  },[present]);
+  useEffect(()=>{dialog.current?.close();setExpanded(false);},[scene.roomTitle,scene.mode,present]);
+  if(!present)return null;
+  const close=()=>{dialog.current?.close();setExpanded(false);};
+  return <div ref={anchor} className="srs-dock">
+    {narrow?<><button type="button" className="srs-link-btn" data-sleep-action="open-room"
+      onClick={()=>{dialog.current?.showModal();setExpanded(true);}}>{scene.mode==="door_guard"?"看门房":"看寝房"}</button>
+      <dialog ref={dialog} className="srs-dialog" aria-label={scene.roomTitle} onClose={()=>setExpanded(false)}>
+        <button type="button" className="srs-link-btn" onClick={close}>返回</button>
+        {expanded&&<SleepRoomView {...props} compact={false}
+          onInspectActor={props.onInspectActor && (name=>{close();props.onInspectActor?.(name);})}
+          onStealGuardKey={props.onStealGuardKey && (()=>{close();props.onStealGuardKey?.();})}
+          onScenePick={props.onScenePick && (hit=>{close();props.onScenePick?.(hit);})}/>}
+      </dialog></>:<SleepRoomView {...props}/>}
+  </div>;
+}
+
+function SleepRoomView({
   scene,
+  activeName, onSelectActor, onScenePick,
   busy,
   compact = false,
   skinId,
@@ -508,11 +526,11 @@ export function SleepRoomStage({
   const [skinPanelOpen, setSkinPanelOpen] = useState(false);
   const [localPresetId, setLocalPresetId] = useState<RoomSkinPresetId>(skinId || scene.skinId || "common_inn");
   const [localOverrides, setLocalOverrides] = useState<RoomSkinOverrides>(skinOverrides || {});
-  const [focusIdx, setFocusIdx] = useState(0);
+  const [focusId,setFocusId]=useState("");
   const [viewMode, setViewMode] = useState<"near" | "wide">("near");
-  const [manifest, setManifest] = useState<SleepModelManifest | null>(null);
+  const [loaded,setLoaded]=useState<Record<string,boolean>>({});
   const [webglState, setWebglState] = useState<"checking" | "ready" | "fallback">("checking");
-  const [loadNote, setLoadNote] = useState("");
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const yawRef = useRef(0);
 
@@ -542,33 +560,48 @@ export function SleepRoomStage({
     onSkinChange?.(activePresetId, next);
   };
 
-  const actor = scene.actors[Math.min(focusIdx, Math.max(0, scene.actors.length - 1))] || null;
-  const actorsKey = scene.actors.map((a) => `${a.name}:${a.gender}:${a.awake ? 1 : 0}:${a.modelSlot}`).join("|");
-  const spec: SleepModelSpec | null = useMemo(
-    () => (actor ? resolveSleepModelSpec(actor.modelSlot, manifest) : null),
-    [actor?.modelSlot, manifest],
-  );
+  const guard=scene.mode==="door_guard";
+  const roster=useRoster3D();
+  const visibleActors=scene.actors.filter(a=>guard?a.pose==="chair_sleep":a.pose==="bed_sleep").slice(0,guard?1:2).map(a=>{
+    const sheet=roster.sheets[a.name];
+    if(!sheet)return a;
+    const cast=tintedCast(roster.key,a.name,a.gender,sheet);
+    return {...a,characterId:cast.id,recipeId:cast.recipeId,hairColor:cast.hair};
+  });
+  const actorsKey=JSON.stringify(visibleActors);
+  const id=(a:SleepActorSlot)=>JSON.stringify([a.characterId,a.name]);
+  const actor=visibleActors.find(a=>activeName!==undefined?a.name===activeName:id(a)===focusId)??visibleActors[0];
+  const select=(a:SleepActorSlot)=>{
+    if(busy)return;
+    if(activeName===undefined)setFocusId(id(a));
+    onSelectActor?.(a.name);
+  };
+  const pick=(hit:SleepPick)=>{
+    if(busy)return;
+    if(hit.name){
+      const target=visibleActors.find(a=>a.name===hit.name);
+      if(!target)return;
+      select(target);
+    }
+    onScenePick?.(hit);
+  };
+  const pickRef=useRef(pick);
+  useEffect(()=>{pickRef.current=pick;});
+  const clothes=actor?Object.values(outerLayers(actor)).filter(x=>!!x):[];
+  const fallback=webglState!=="ready"||!Object.hasOwn(loaded,actor?.name??"");
+  const labels={person:"人物",head:"头部",hand:"双手",foot:"双足",torso:"身躯",clothes:"衣着",bed:"床榻",table:"桌案",chest:"木箱"};
+  const targets:SleepPick[]=actor?[
+    ...(["person","head","torso","hand","foot"] as const).map(part=>({part,name:actor.name})),
+    ...clothes.map(c=>({part:"clothes" as const,name:actor.name,slot:c.slot})),
+    ...furnishings(guard,skin.propSet.id).map(part=>({name:"",part})),
+  ]:[];
 
-  // 动态读取 /dolls/sleep/manifest.json，同事放进新 GLB 改 ready=true 即可秒接
+  // Three.js 参数化布置场景：随 skin / actorsKey / viewMode 实时重构并彻底释放旧资源
   useEffect(() => {
-    let alive = true;
-    if (typeof fetch !== "function") return;
-    fetch("/dolls/sleep/manifest.json", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (alive && data && typeof data === "object") setManifest(data as SleepModelManifest);
-      })
-      .catch(() => {
-        if (alive) setManifest({ version: 1, slots: SLEEP_MODEL_DEFAULTS });
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  // Three.js 参数化换皮场景：随 skin / actorsKey / viewMode 实时重构并彻底释放旧资源
-  useEffect(() => {
-    if (!open || !scene.active || !actor || !spec) return;
+    if (!open || !scene.active || !actor) return;
+    yawRef.current=0;
+    setLoaded({});
+    setWebglState("checking");
     if (!canUseWebGL()) {
       setWebglState("fallback");
       return;
@@ -576,15 +609,16 @@ export function SleepRoomStage({
     const host = mountRef.current;
     if (!host) return;
 
+    const abort=new AbortController();
     let disposed = false;
     let raf = 0;
     let cleanupFn = () => {};
 
     (async () => {
       try {
-        const [THREE, { GLTFLoader }] = await Promise.all([
+        const [THREE, {mountSleepers, releaseSleepTree}] = await Promise.all([
           import("three"),
-          import("three/examples/jsm/loaders/GLTFLoader.js"),
+          import("./sleep-render"),
         ]);
         if (disposed || !mountRef.current) return;
 
@@ -601,6 +635,11 @@ export function SleepRoomStage({
         host.replaceChildren(renderer.domElement);
 
         const world = new THREE.Scene();
+        cleanupFn=()=>{
+          releaseSleepTree(world);
+          renderer.dispose();
+          renderer.domElement.remove();
+        };
         const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 40);
         const stageGroup = new THREE.Group();
         const furnitureGroup = new THREE.Group();
@@ -656,6 +695,7 @@ export function SleepRoomStage({
 
         if (scene.mode === "room_bed") {
           buildBedGeometry(THREE, furnitureGroup, skin, mats);
+          for(const obj of furnitureGroup.children)obj.userData.furnishing="bed";
           buildCurtainGeometry(THREE, furnitureGroup, skin, mats);
           buildPropSetGeometry(THREE, furnitureGroup, skin, mats);
         } else {
@@ -663,37 +703,33 @@ export function SleepRoomStage({
         }
 
         const setCamera = () => {
-          const near = viewMode === "near";
-          if (scene.mode === "room_bed") {
-            camera.position.set(near ? 2.08 : 2.95, near ? 1.72 : 2.25, near ? 3.05 : 4.15);
-            camera.lookAt(-0.1, 0.72, 0);
-          } else {
-            camera.position.set(near ? 1.25 : 2.0, near ? 1.5 : 1.85, near ? 2.55 : 3.45);
-            camera.lookAt(0, 0.88, -0.06);
+          const near=viewMode==="near";
+          const width=host.clientWidth||w, height=host.clientHeight||h;
+          camera.aspect=width/height;
+          renderer.setSize(width,height);
+          if(!guard){
+            const up=visibleActors.some(a=>a.awake);
+            camera.position.set(near?.30:1.55,near?2.32:2.7,near?2.02:4.1);
+            camera.lookAt(near?-.14:0,up?.86:.57,0);
+          }else{
+            camera.position.set(near?.96:2,near?1.42:1.85,near?2.48:3.45);
+            camera.lookAt(0,.82,-.06);
           }
+          camera.zoom=Math.min(1,camera.aspect/(guard?1:1.45));
+          camera.updateProjectionMatrix();
         };
         setCamera();
-
-        // 先立即渲染 3D 家具与氛围灯光，杜绝换皮/加载期间出现空白画布
+        const view=mountSleepers({actors:visibleActors,stage:stageGroup,furniture:furnitureGroup,guard,mats,
+          signal:abort.signal,canvas:renderer.domElement,camera,
+          rotate:dx=>{yawRef.current+=dx*.008;},
+          pick:hit=>pickRef.current(hit),
+          ready:(name,custom)=>{if(!disposed)setLoaded(old=>({...old,[name]:custom}));}
+        });
+        const resize=new ResizeObserver(setCamera);
+        resize.observe(host);
+        const disposeWorld=cleanupFn;
+        cleanupFn=()=>{resize.disconnect();view.dispose();disposeWorld();};
         setWebglState("ready");
-        renderer.render(world, camera);
-
-        let dragging = false;
-        let lastX = 0;
-        const onDown = (ev: PointerEvent) => { dragging = true; lastX = ev.clientX; };
-        const onMove = (ev: PointerEvent) => {
-          if (!dragging) return;
-          yawRef.current += (ev.clientX - lastX) * 0.008;
-          lastX = ev.clientX;
-        };
-        const onUp = () => { dragging = false; };
-        renderer.domElement.addEventListener("pointerdown", onDown);
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-
-        const mixers: import("three").AnimationMixer[] = [];
-        const breathTargets: Array<{ spine?: import("three").Object3D; head?: import("three").Object3D; spineBaseX: number; headBaseX: number; awake: boolean; phase: number }> = [];
-
         const startTime = performance.now();
         let lastTime = startTime;
         const animate = () => {
@@ -702,153 +738,36 @@ export function SleepRoomStage({
           const now = performance.now();
           const dt = Math.min(0.1, (now - lastTime) / 1000);
           lastTime = now;
+          if(document.hidden||document.querySelector("dialog[data-yunxi-room][open]"))return;
           const t = (now - startTime) / 1000;
-          for (const m of mixers) m.update(dt);
+          view.tick(t,dt);
           stageGroup.rotation.y = yawRef.current;
           accentLight.intensity = lt.accentIntensity * (0.94 + Math.sin(t * 4.3) * 0.06 + Math.cos(t * 7.1) * 0.03);
           if (particles) {
             particles.rotation.y = t * 0.06;
             particles.position.y = Math.sin(t * 0.9) * 0.06;
           }
-          for (const bt of breathTargets) {
-            if (!bt.awake) {
-              if (bt.spine) bt.spine.rotation.x = bt.spineBaseX + Math.sin(t * 1.4 + bt.phase) * 0.045;
-              if (bt.head && scene.mode === "door_guard") {
-                const nod = Math.sin(t * 0.75);
-                bt.head.rotation.x = bt.headBaseX + 0.28 + Math.max(0, nod) * 0.16;
-              }
-            }
-          }
           renderer.render(world, camera);
         };
         animate();
-
-        // 异步加载 3D 角色模型（走 ArrayBuffer 缓存 + 包围盒自动贴合枕头与床面 y=0.44）
-        const loader = new GLTFLoader();
-        const visibleActors = scene.mode === "room_bed" ? scene.actors.slice(0, 2) : scene.actors.slice(0, 1);
-        let anyCustom = false;
-
-        try {
-          for (let i = 0; i < visibleActors.length; i++) {
-            const act = visibleActors[i];
-            const actSpec = resolveSleepModelSpec(act.modelSlot, manifest);
-            const buf = await fetchGlbBuffer(actSpec.url);
-            if (disposed) return;
-            const gltf = await loader.parseAsync(buf.slice(0), "/dolls/");
-            if (disposed) return;
-            const root = gltf.scene;
-            if (actSpec.isCustom) anyCustom = true;
-
-            if (gltf.animations && gltf.animations.length > 0) {
-              const mixer = new THREE.AnimationMixer(root);
-              const clip =
-                actSpec.preferredClips.map((n) => gltf.animations.find((c) => c.name === n)).find(Boolean) ||
-                gltf.animations[0];
-              if (clip) mixer.clipAction(clip).play();
-              mixers.push(mixer);
-            }
-
-            let spineBone: import("three").Object3D | undefined;
-            let headBone: import("three").Object3D | undefined;
-            root.traverse((o) => {
-              if (!spineBone && /spine|chest/i.test(o.name)) spineBone = o;
-              if (!headBone && /head/i.test(o.name)) headBone = o;
-            });
-            breathTargets.push({
-              spine: spineBone,
-              head: headBone,
-              spineBaseX: spineBone?.rotation.x ?? 0,
-              headBaseX: headBone?.rotation.x ?? 0,
-              awake: act.awake,
-              phase: i * 1.4,
-            });
-
-            if (actSpec.isCustom) {
-              root.position.set(...actSpec.mount.position);
-              root.rotation.set(...actSpec.mount.rotation);
-              root.scale.setScalar(actSpec.mount.scale);
-              if (visibleActors.length > 1) root.position.z += i === 0 ? -0.24 : 0.24;
-            } else {
-              const baseScale = visibleActors.length > 1 ? 0.78 : act.gender === "female" ? 0.88 : 0.9;
-              root.scale.setScalar(baseScale);
-              if (scene.mode === "room_bed") {
-                const slotZ = visibleActors.length > 1 ? (i === 0 ? -0.24 : 0.24) : 0.0;
-                if (!act.awake) {
-                  // 尝试收拢默认站姿 T-Pose 的左右上臂，避免躺床时呈大字形伸出床外
-                  root.traverse((o) => {
-                    if (/upper.?arm|arm_?[lr]$/i.test(o.name)) {
-                      if (/left|_l\b|\.l\b/i.test(o.name)) o.rotation.z += 1.05;
-                      else if (/right|_r\b|\.r\b/i.test(o.name)) o.rotation.z -= 1.05;
-                    }
-                  });
-                  // 正确朝向：头朝左红枕头(-x)、脚朝右被褥(+x)、面部朝上(+y)
-                  root.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
-                  root.position.set(0, 0, 0);
-                  root.updateMatrixWorld(true);
-                  const box = new THREE.Box3().setFromObject(root);
-                  const targetHeadX = -0.86;
-                  const targetBedY = 0.44;
-                  root.position.x = targetHeadX - box.min.x;
-                  root.position.y = targetBedY - box.min.y;
-                  root.position.z = slotZ - (box.min.z + box.max.z) / 2;
-                } else {
-                  root.rotation.set(0, 0.25, 0);
-                  root.position.set(-0.2, 0.44, slotZ);
-                }
-              } else {
-                // 外门守卫椅打盹：对齐椅面与青石阶
-                root.rotation.set(0, 0, 0);
-                root.position.set(0, 0, 0);
-                root.updateMatrixWorld(true);
-                const box = new THREE.Box3().setFromObject(root);
-                root.position.y = 0 - box.min.y;
-                root.position.z = act.awake ? 0.22 : 0.12;
-              }
-            }
-            stageGroup.add(root);
-          }
-          setLoadNote(
-            anyCustom
-              ? "已接入新睡眠 3D 模型"
-              : `${skin.bedStyle.label} · ${skin.curtainStyle.label} · 模型已贴合 · 预留新 GLB 插槽`,
-          );
-        } catch {
-          setLoadNote("3D 模型加载失败，已保留参数化房间道具");
-        }
-
-        cleanupFn = () => {
-          disposed = true;
-          cancelAnimationFrame(raf);
-          renderer.domElement.removeEventListener("pointerdown", onDown);
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          furnitureGroup.traverse((obj) => {
-            const mesh = obj as import("three").Mesh;
-            if (mesh.geometry) mesh.geometry.dispose();
-            const mat = mesh.material as import("three").Material | import("three").Material[] | undefined;
-            if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-            else if (mat) mat.dispose();
-          });
-          if (particles) {
-            particles.geometry.dispose();
-            (particles.material as import("three").Material).dispose();
-          }
-          renderer.dispose();
-          if (host.contains(renderer.domElement)) host.removeChild(renderer.domElement);
-        };
       } catch {
+        cancelAnimationFrame(raf);
+        abort.abort();
+        cleanupFn();
+        cleanupFn=()=>{};
         if (!disposed) setWebglState("fallback");
       }
     })();
 
     return () => {
       disposed = true;
+      abort.abort();
       cancelAnimationFrame(raf);
       cleanupFn();
     };
-  }, [open, scene.active, scene.mode, actorsKey, skin, viewMode, compact, stageHeight, manifest, actor?.name, spec?.url]);
+  }, [open, scene.active, scene.mode, actorsKey, skin, viewMode, compact, stageHeight]);
 
-  if (!scene.active) return null;
+  if (!scene.active || !actor) return null;
 
   return (
     <section
@@ -884,16 +803,16 @@ export function SleepRoomStage({
             {scene.mode === "door_guard" ? "外门值守" : "夜宿卧榻"} · {scene.roomTitle}
           </strong>
           <small>
-            {skin.name} · {scene.mode === "door_guard" ? "椅子打盹槽 · 1 席" : `床榻容纳 ${scene.actors.length}/${scene.capacity} 席`}
+            {skin.name}{guard && !onScenePick && webglState==="fallback" ? " · 椅子打盹槽" : ""}
           </small>
         </div>
         <div className="srs-head-btns">
-          {scene.actors.length > 1 && scene.actors.map((a, idx) => (
+          {visibleActors.length > 1 && visibleActors.map((a) => (
             <button
-              key={a.name}
+              key={id(a)}
               type="button"
-              aria-pressed={idx === focusIdx}
-              onClick={() => setFocusIdx(idx)}
+              aria-pressed={actor===a} disabled={busy}
+              onClick={() => select(a)}
             >
               {a.name}
             </button>
@@ -905,20 +824,20 @@ export function SleepRoomStage({
               data-sleep-action="toggle-skin-drawer"
               onClick={() => setSkinPanelOpen((v) => !v)}
             >
-              换皮
+              布置
             </button>
           )}
           <button type="button" onClick={() => setViewMode((m) => (m === "near" ? "wide" : "near"))}>
             {viewMode === "near" ? "全景" : "近景"}
           </button>
           <button type="button" onClick={() => setOpen((o) => !o)}>
-            {open ? "收起3D" : "展开3D"}
+            {open ? "收起" : "展开"}
           </button>
         </div>
       </header>
 
       {showSkinSwitcher && skinPanelOpen && (
-        <div className="srs-skin-drawer" role="region" aria-label="快速换皮">
+        <div className="srs-skin-drawer" role="region" aria-label="快速布置">
           <div className="srs-skin-tiers">
             {(["palace", "common", "wealthy"] as const).map((tier) => (
               <div key={tier} className="srs-tier-row">
@@ -1000,10 +919,10 @@ export function SleepRoomStage({
           <div
             className="srs-canvas-wrap"
             data-webgl={webglState}
-            data-model-custom={spec?.isCustom ? "1" : "0"}
+            data-model-custom={loaded[actor.name]===true ? "1" : "0"}
           >
-            <div ref={mountRef} className="srs-canvas-host" />
-            {webglState !== "ready" && actor && (
+            <div ref={mountRef} className="srs-canvas-host" data-sleep-ready={Object.keys(loaded).length===visibleActors.length?"true":"false"} />
+            {fallback && actor && (
               <div className="srs-fallback-slot">
                 <i className="srs-furniture-icon" aria-hidden="true">
                   {scene.mode === "door_guard" ? "椅" : "榻"}
@@ -1014,32 +933,30 @@ export function SleepRoomStage({
                 </div>
               </div>
             )}
-            {actor && !actor.awake && (
-              <span className="srs-zzz" aria-hidden="true">Zzz</span>
-            )}
-            <span className="srs-skin-badge">
-              {skin.backdrop.label} × {skin.moodFilter.label} × {scene.mode === "door_guard" ? skin.guardChair.label : skin.bedStyle.label}
-            </span>
           </div>
-
           <div className="srs-meta">
             {actor && (
               <div className="srs-actor-chip">
                 <span className={`srs-depth srs-depth-${actor.sleepDepth}`}>{DEPTH_LABEL[actor.sleepDepth]}</span>
                 <b>{actor.name}</b>
                 <span>{ageMark(actor.age)} · {actor.gender === "female" ? "女" : "男"} · {actor.role}</span>
+                {(!fallback || !onScenePick) && clothes.map(c=><span key={c.slot} className="srs-worn">{c.name}</span>)}
+                {!guard&&<BedDoor key={actor.name+scene.roomTitle} present={visibleActors.filter(a=>a.sleepDepth!=="sedated"&&Number(a.age)>=18).map(a=>a.name)} actor={actor} room={scene.roomTitle} skin={skin.bedStyle.id} disabled={busy}/>}
                 {onInspectActor && scene.mode !== "door_guard" && (
-                  <button type="button" className="srs-link-btn" onClick={() => onInspectActor(actor.name)}>
+                  <button type="button" className="srs-link-btn" disabled={busy} onClick={() => onInspectActor(actor.name)}>
                     角色卡
                   </button>
                 )}
               </div>
             )}
-            <p className="srs-atmo">{scene.atmosphere}</p>
+            {fallback && (onScenePick||onSelectActor) && <div className="srs-picks">
+              {targets.filter(hit=>onScenePick||hit.part==="person").map(hit=>
+                <button key={hit.slot??hit.part} type="button" className="srs-link-btn"
+                  disabled={busy} data-sleep-pick={hit.part} onClick={()=>pick(hit)}>
+                  {hit.slot?clothes.find(c=>c.slot===hit.slot)?.name:labels[hit.part]}
+                </button>)}
+            </div>}
             <div className="srs-foot">
-              <small className="srs-slot-note">
-                {spec?.isCustom ? `新模型：${spec.label}` : `插槽 ${spec?.slot || ""} · ${loadNote || "预留新 3D 睡眠模型位"}`}
-              </small>
               {scene.canStealGuardKey && onStealGuardKey && (
                 <button
                   type="button"
@@ -1048,7 +965,7 @@ export function SleepRoomStage({
                   data-sleep-action="steal-guard-key"
                   onClick={onStealGuardKey}
                 >
-                  趁打盹摸门房钥匙
+                  摸取钥匙
                 </button>
               )}
             </div>

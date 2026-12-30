@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ROOM_SKIN_PRESETS, type RoomSkinPresetId } from "@/core/game/room-skin-kit";
 import css from "./MirrorScene.module.css";
+import {useRoster3D,tintedCast} from "./YunxiCast";
+import type {Sheet3D} from "@/core/game/yunxi";
 import {useStageExit} from "./use-stage-exit";
 
 type Piece = { name: string; state: string };
@@ -24,18 +26,13 @@ const shoes = {
   male: ["长靴","胡桃骑靴","黑革便靴","铜扣军靴","墨蓝翘头靴"],
 };
 
-// 仅根据角色名在本机选择固定外观。不把姓名、衣物文本或存档传给独立舞台。
-function preset(name: string) {
-  let n = 0;
-  for (const c of name) n = (31*n + c.charCodeAt(0)) >>> 0;
-  return n % 6;
-}
-export function mirrorSource({first,second,skinId,shot="mirror"}: Props, version:46|47=46) {
-  const a = preset(first.name), b = preset(second.name);
+export function mirrorSource({first,second,skinId,shot="mirror"}: Props, version:46|47=46, sheets:Record<string,Sheet3D>={},scope="") {
+  const a=tintedCast(scope,first.name,first.gender,sheets[first.name]);
+  const b=tintedCast(scope,second.name,second.gender,sheets[second.name]);
   const query = new URLSearchParams({
     embedded:"1",cast:(first.gender==="female"?"f":"m")+(second.gender==="female"?"f":"m"),
     shot:String(version===46 && shots[shot]>12 ? shots.mirror : shots[shot]),room:String(Math.max(1,ROOM_SKIN_PRESETS.findIndex(s=>s.id===skinId)+1)),
-    a:String(a),b:String(a===b && first.gender===second.gender ? (b+1)%6 : b),
+    a:String(a.index),b:String(b.index),aH:a.hair.slice(1),bH:b.hair.slice(1),
   });
   const add = (key:string, piece: Piece|undefined, allowed:string[])=>{
     if (piece?.state !== "worn") return;
@@ -51,7 +48,8 @@ export function mirrorSource({first,second,skinId,shot="mirror"}: Props, version
 
 export function MirrorScene(props: Props) {
   // 切人、换房或换装后卸载旧舞台，连同 WebGL 上下文一起释放。
-  const src=mirrorSource(props,47), legacy=mirrorSource(props,46);
+  const {sheets,key}=useRoster3D();
+  const src=mirrorSource(props,47,sheets,key), legacy=mirrorSource(props,46,sheets,key);
   return <MirrorDialog key={JSON.stringify([props.first.name,props.second.name,src])}
     src={src} legacy={legacy} title={props.first.name+" · "+props.second.name}/>;
 }

@@ -1,5 +1,6 @@
 import { CULTIVATION_REALMS, cultivationRealmOf } from "./seclusion";
 import type { IntimacyRecord } from "./intimacy-memory";
+import { canParticipate } from "./participant-policy";
 
 // 分开存熟练度，不把亲密技法算进竞技场的攻击招式。
 export const techniques = {
@@ -45,21 +46,7 @@ export function pointsOfCard(card: Row) {
   return CULTIVATION_REALMS.find((r) => old.startsWith(r.name))?.min ?? 0;
 }
 export function adultCard(p: Row | undefined) {
-  const age = Number(
-    String(p?.family?.age ?? p?.ageYears ?? p?.age ?? "")
-      .trim()
-      .match(/^([0-9]+)(?:岁|歲)?$/)?.[1],
-  );
-  return (
-    !!p &&
-    age >= 18 &&
-    (!p.family?.childId || p.family.stage === "adult") &&
-    !p.dead &&
-    !p.relationState?.dead &&
-    p.alive !== false &&
-    !p.relationState?.imprisoned &&
-    !p.imprisoned
-  );
+  return canParticipate(p, { allowImprisoned: false, strictAgeFormat: true });
 }
 export function resolvedSkills(
   record: IntimacyRecord | null,

@@ -110,6 +110,7 @@ export interface GameExtensions {
   workshops?: import("./workshop").WorkshopBook;
   townVisit?: ReturnType<typeof visitState>;
   townBag?: Record<string,number>;
+  bedrooms?: Record<string,import('./bedroom').RoomLog>;
   /** 栖云酒楼柜房（原钱庄）的存票与定期账 */
   bankVault?: BankVault;
   /** 巡守卫所：立案/通缉/公堂/服刑/赎刑/死刑账 */
@@ -705,6 +706,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if(isObj(obj.workshops) && Array.isArray(obj.workshops.shops) && Number.isSafeInteger(obj.workshops.revision)) out.workshops=obj.workshops as unknown as GameExtensions["workshops"];
   if(obj.townVisit) out.townVisit=visitState(obj.townVisit);
   if(obj.townBag) out.townBag=savedBag(obj.townBag);
+  if(obj.bedrooms&&typeof obj.bedrooms==='object'&&!Array.isArray(obj.bedrooms))out.bedrooms=obj.bedrooms as GameExtensions['bedrooms'];
   if(obj.bankVault) out.bankVault=normalizeBankVault(obj.bankVault);
   if(obj.justice) out.justice=normalizeJustice(obj.justice);
   if(obj.rumorMill) out.rumorMill=normalizeRumorMill(obj.rumorMill);
@@ -1031,6 +1033,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if(ext.workshops) out.workshops=ext.workshops;
   if(ext.townVisit) out.townVisit=visitState(ext.townVisit);
   if(ext.townBag) out.townBag=savedBag(ext.townBag);
+  if(ext.bedrooms)out.bedrooms=ext.bedrooms;
   if(ext.bankVault) out.bankVault=normalizeBankVault(ext.bankVault);
   if(ext.justice) out.justice=normalizeJustice(ext.justice);
   if(ext.rumorMill) out.rumorMill=normalizeRumorMill(ext.rumorMill);

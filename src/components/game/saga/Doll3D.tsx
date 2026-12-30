@@ -34,7 +34,9 @@ import { axialClearance, buckle, cordSolver, cuffFitter, fitBand, skinCuff } fro
 import { bindPoseFloor } from "./doll-pose-floor";
 import { createMotion, impactDepth } from "@/core/game/doll-motion";
 import { FOOT_SHAPES, FREE_POSES, FREE_POSE_OPTIONS, DOLL_TWEAK_AXES, DOLL_TWEAK_DEFAULT, tweakRotations, type DollTweak, type FreePoseId } from "@/core/game/doll-poses";
-import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
+import type {FemaleDollVer} from "./doll-assets";
+import {loadRig,styleRig} from "./yunxi-rig";
+import {useCast3D} from "./YunxiCast";
 import { applyAnimeLook } from "./doll-anime-look";
 import {limbSolver,limbContact,gripCenter,strokeMotion} from "./doll-limbs";
 import {actualItems,activeTraces} from "@/core/game/wear-memory";
@@ -160,7 +162,7 @@ export function Doll3D({
   fearLevel = 0,
   arousal = 0,
   hideControls = false,
-  actorHair, kissGlow=false, portrait=false,
+  actorName, actorSheet, actorHair, fitting, kissGlow=false, portrait=false,
   freeWhip = false,
   squat = false,
   reactionPulse = "none",
@@ -196,6 +198,9 @@ export function Doll3D({
   arousal?: number;
   /** 暗牢模式下隐藏日常「起舞/走走」控制条，保留纯净画面 */
   hideControls?: boolean;
+  actorName?:string;
+  fitting?:import("@/core/game/yunxi-fittings").Fitting;
+  actorSheet?:import("@/core/game/yunxi").Sheet3D;
   actorHair?: string;
   kissGlow?: boolean;
   portrait?:boolean;
@@ -239,6 +244,12 @@ export function Doll3D({
   /** v3.105.0：姿态微调（7 轴 -1..1；不传时用控制条里的本地滑杆） */
   tweak?: Partial<DollTweak>;
 }) {
+  const baseCast=useCast3D(actorName,gender,actorSheet);
+  const cast=baseCast&&fitting?{
+    ...baseCast,suite:fitting.name,
+    dyes:fitting.colors.coat?fitting.colors:null,
+    look:{...baseCast.look,...fitting.colors},
+  }:baseCast;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -248,8 +259,10 @@ export function Doll3D({
   // 快捷预览覆盖。穿戴变动后回到实际袜型。
   const [hosieryOverride, setHosieryOverride] = useState<HosieryStyle | null>(null);
   const sockIdentity=outerSock(attire);
-  const motionRef=useRef({pairPartner,pairPaused,pairHold,onPairState});
-  motionRef.current={pairPartner,pairPaused,pairHold,onPairState};
+  // 听雨楼使用普通房间背景，双人动作由实际在场的搭档开启。
+  const sceneActions=stage==="dungeon"||compareMode||!!pairPartner;
+  const motionRef=useRef({pairPartner,pairPaused,pairHold,onPairState,viewKey});
+  motionRef.current={pairPartner,pairPaused,pairHold,onPairState,viewKey};
 
   useEffect(()=>setHosieryOverride(null),[sockIdentity?.itemId,sockIdentity?.name,sockIdentity?.state]);
   // v3.103.0：玉足三档姿态 + M 字开腿预览（仅女偶，默认 flat / 关，零回归）
@@ -312,13 +325,18 @@ export function Doll3D({
     else if (k === "shiver") playVoice(vg, "soft");
   };
   // v3.106.0：头部染发
-  const [localHairTint, setLocalHairTint] = useState<string>(() => readHairTintPref());
+  const [globalHairTint, setLocalHairTint] = useState<string>(() => readHairTintPref());
+  const localHairTint=cast?cast.tint:globalHairTint;
   const hairTintRef = useRef<string>(localHairTint);
-  hairTintRef.current = actorHair && /^#[0-9a-f]{6}$/i.test(actorHair)?actorHair:localHairTint;
+  hairTintRef.current = cast?"":actorHair && /^#[0-9a-f]{6}$/i.test(actorHair)?actorHair:localHairTint;
   const portraitRef=useRef(portrait);portraitRef.current=portrait;
   const kissRef=useRef(kissGlow);
   kissRef.current=kissGlow;
   const layers = pinkLayersFromAttire(attire);
+  if(cast?.dyes){
+    const {coat,lining,trousers}=cast.dyes;
+    layers.tints={puffer:coat,cardigan:lining,skirt:trousers};
+  }
   const wear = dollWearFromLayers(layers);
   const effectiveHosiery: HosieryStyle = layers.xianxia?.hosiery&&!sockIdentity ? "none" : hosieryOverride ?? layers.hosieryStyle;
   const fabricName=hosieryOverride===null?sockIdentity?.name||"":"";
@@ -555,21 +573,19 @@ export function Doll3D({
           tex.needsUpdate = true;
           return tex;
         };
-        if (isPink) {
-          const loaded = await loadFemaleDoll(loader, textureLoader, femaleDollOrder(readFemaleDollPref()));
-          gltf = loaded.gltf;
-          nudeLoad = loaded.nudeTex;
-          femVer = loaded.ver;
-          if (femVer === "v3" && !gltf.scene.getObjectByName("JadeSilk")) {
-            [sckBodyTex, sckFeetTex] = await Promise.all([
-              textureLoader.loadAsync(`/dolls/doll-female-socks-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
-              textureLoader.loadAsync(`/dolls/doll-female-feet-socks-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
-            ]);
-          }
-        } else {
-          [gltf, nudeLoad] = await Promise.all([
-            loader.loadAsync(`/dolls/doll-${gender}.glb`),
-            textureLoader.loadAsync(`/dolls/doll-${gender}-nude.png`).catch(() => null),
+        const rig=await loadRig(loader,textureLoader,gender);
+        gltf=rig.gltf;
+        nudeLoad=rig.nudeTex;
+        femVer=rig.ver;
+        if(disposed)return;
+        mount.dataset.rig=rig.url;
+        mount.dataset.suite=cast?.suite||"";
+        mount.dataset.recipe=cast?.recipeId??"";
+        mount.dataset.hair=cast?.hair??"";
+        if (isPink && femVer==="v3" && !gltf.scene.getObjectByName("JadeSilk")) {
+          [sckBodyTex, sckFeetTex] = await Promise.all([
+            textureLoader.loadAsync(`/dolls/doll-female-socks-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
+            textureLoader.loadAsync(`/dolls/doll-female-feet-socks-v3.png${HOSIERY_TEX_VER}`).then(prepTex).catch(() => null),
           ]);
         }
         if (disposed) return;
@@ -587,6 +603,7 @@ export function Doll3D({
         if (isPink && femVer === "v3") {
           animeLook = applyAnimeLook(root, THREE, { bodyToon: true });
         }
+        if(rig.url.startsWith("/dolls/yunxi/"))styleRig(THREE,root,cast);
         const exprDriver = isPink ? createExpressionDriver(root) : null;
         // v3.90：初始化时缓存皮肤/身体材质，避免在 tick() 里每帧 traverse
         const skinMaterials: Array<{ emissive?: { setRGB: (r: number, g: number, b: number) => void }; roughness?: number }> = [];
@@ -3039,7 +3056,6 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
         }
 
         // v3.96：男偶轻几何生殖器组（随 arousal 0–100 从垂软平滑过渡到挺起增大一档）
-        const sceneActions=stage==="dungeon"||compareMode;
         const maleOrganGroup = new THREE.Group();
         maleOrganGroup.name = "body.maleOrgan";
         const maleSkinMat = new THREE.MeshStandardMaterial({ color: 0x9a5c40, roughness: 0.48, metalness: 0.02 });
@@ -3306,7 +3322,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           limbStarted = true;
           void (async () => {
             try {
-              const loadedF = await loadFemaleDoll(loader, textureLoader, ["v3"]);
+              const loadedF = await loadRig(loader,textureLoader,"female");
               if (disposed) return;
               const fRoot = loadedF.gltf.scene;
               const nudeF = prepTex(loadedF.nudeTex);
@@ -4229,6 +4245,20 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           ()=>[boneFootL,boneFootR].flatMap(b=>b?[b.getWorldPosition(new THREE.Vector3())]:[]),isPink?stroke:undefined);
         const {setYaw,resetView,zoomFoot}=view;
         let framed=false;
+        let pairFrame="";
+        function frameCompanion(){
+          if(stage!=="ward"||!motionRef.current.pairPartner||lastState!=="linked")return;
+          const nextFrame=lastMove+":"+poseRef.current+":"+sideRef.current+":"+motionRef.current.viewKey;
+          if(pairFrame===nextFrame)return;
+          // 听雨楼横向视窗优先显示接触点。只在换动作、转面或按复位后重新取景。
+          const tool=contactRef.current.kind==="none"?insertRig:partner;
+          const center=tool.localToWorld(new THREE.Vector3(0,0,.06));
+          const height=contactRef.current.kind==="foot"?.58:.72;
+          const yaw=poseRef.current==="legsUp"?2.47:.61;
+          setYaw(yaw+(sideRef.current==="back"?Math.PI:0));
+          view.portrait(center,height/Math.min(1,camera.aspect),.58);
+          pairFrame=nextFrame;
+        }
         let lastState:PartnerState|undefined,lastMove="";
         const report=(state:PartnerState)=>{
           if(disposed||state===lastState)return;
@@ -4287,6 +4317,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
             return;
           }
           if((pairPaused||holding)&&lastState==="linked"){
+            frameCompanion();
             renderer.render(scene,camera);
             return;
           }
@@ -4395,7 +4426,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
  }
  applyWoundBones();
  root.updateMatrixWorld(true);
- if(!restraintsRef.current?.includes("suspension")&&(stage==="dungeon"||compareMode||freePoseRef.current!=="none")){
+ if(!restraintsRef.current?.includes("suspension")&&(sceneActions||freePoseRef.current!=="none")){
    const bottom=skinFloor();
    if(Number.isFinite(bottom)){
      root.position.y+=((poseRef.current==="legsUp"||freePoseRef.current==="lie_side")?.016:.006)-bottom;
@@ -4538,6 +4569,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
             }
           }
           reportContact();
+          frameCompanion();
           const sitting = currentClip === "Sitting_Idle_Loop" || poseRef.current === "sit";
           stool.visible = sitting;
           if (sitting && pelvisNode) {
@@ -4608,7 +4640,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       disposed = true;
       cleanup();
     };
-  }, [gender, retry, showcase, stage,compareMode]);
+  }, [gender, retry, showcase, stage,sceneActions,cast?.suite,fitting?.name,cast?.recipeId,cast?.hair,actorName]);
 
   useEffect(() => {
     apiRef.current?.play(anim);
@@ -4667,7 +4699,8 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       data-sfx={isFemale ? (sfxOn ? "on" : "off") : undefined}
       data-strike-count={isFemale ? strikeCount : undefined}
       data-tweak={isFemale || stage==="dungeon" ? JSON.stringify(activeTweak) : undefined}
-      data-hair-tint={isFemale ? (hairTintRef.current || "base") : actorHair ? hairTintRef.current : undefined} data-kiss-glow={kissGlow?"on":undefined}
+      data-hair-tint={isFemale ? (cast?.hair || hairTintRef.current || "base") : (cast?.hair || actorHair || undefined)}
+      data-kiss-glow={kissGlow?"on":undefined}
       data-lingerie-bra={isFemale ? (layers.lingerie.bra ? `${layers.lingerie.bra.kind}:${layers.lingerie.bra.visible ? "show" : "hide"}${layers.lingerie.bra.slip ? ":slip" : ""}` : "none") : undefined}
       data-lingerie-panty={isFemale ? (layers.lingerie.panty ? `${layers.lingerie.panty.kind}:${layers.lingerie.panty.visible ? "show" : "hide"}${layers.lingerie.panty.slip ? ":slip" : ""}` : "none") : undefined}
     >
@@ -4881,8 +4914,16 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
                   aria-pressed={localHairTint === h.hex}
                   className={localHairTint === h.hex ? "is-on" : ""}
                   onClick={() => {
-                    setLocalHairTint(h.hex);
-                    writeHairTintPref(h.hex);
+                    if(cast){
+                      try{
+                        if(h.hex)localStorage.setItem(cast.tintKey,h.hex);
+                        else localStorage.removeItem(cast.tintKey);
+                        window.dispatchEvent(new Event("yunxi-hair"));
+                      }catch{}
+                    }else{
+                      setLocalHairTint(h.hex);
+                      writeHairTintPref(h.hex);
+                    }
                   }}
                 >
                   <span
