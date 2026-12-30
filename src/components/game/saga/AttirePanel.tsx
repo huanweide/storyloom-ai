@@ -21,6 +21,8 @@ import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod }
 import { garmentPaths } from "@/core/game/attire-visual";
 import {actualItems} from "@/core/game/wear-memory";
 import type {Fitting} from "@/core/game/yunxi-fittings";
+import {useRoster3D} from "./YunxiCast";
+import {canRehearse} from "@/core/game/yunxi";
 import {YunxiWardrobe} from "./YunxiWardrobe";
 import { wardrobeLookName } from "@/core/game/wardrobe-look";
 import { garmentMatch, isWorkshopId } from "@/core/game/wardrobe-physical";
@@ -192,6 +194,7 @@ export function AttirePanel({
   onClose: () => void;
 }) {
   const workshop=useWorkshopWardrobe(sessionId,isSelf);
+  const roster=useRoster3D();
   const [data, setData] = useState<{
     attire: Attire;
     permission?: "look" | "adjust" | "full";
@@ -1195,7 +1198,7 @@ export function AttirePanel({
 
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} actorName={targetName} fitting={preview} viewKey={viewKey} allowTouch={!preview} onWet={(point,itemId)=>void act({action:"wet",point,itemId})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} actorName={targetName} fitting={preview} wardrobeBody={canRehearse(roster.sheets[targetName])} viewKey={viewKey} allowTouch={!preview} onWet={(point,itemId)=>void act({action:"wet",point,itemId})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
                   ) : (
                     <LimbFigure actorName={targetName}
                       gender={gender}

@@ -36,7 +36,7 @@ import { disciplineImpact, disciplineRecoil } from "./use-doll-marks";
 import { createMotion, impactDepth } from "@/core/game/doll-motion";
 import { FOOT_SHAPES, FREE_POSES, FREE_POSE_OPTIONS, DOLL_TWEAK_AXES, DOLL_TWEAK_DEFAULT, tweakRotations, type DollTweak, type FreePoseId } from "@/core/game/doll-poses";
 import type {FemaleDollVer} from "./doll-assets";
-import {loadRig,styleRig} from "./yunxi-rig";
+import {bindBoxers,loadRig,maleWardrobeLayers,styleRig} from "./yunxi-rig";
 import {useCast3D} from "./YunxiCast";
 import { applyAnimeLook } from "./doll-anime-look";
 import {limbSolver,limbContact,gripCenter,strokeMotion} from "./doll-limbs";
@@ -163,7 +163,7 @@ export function Doll3D({
   fearLevel = 0,
   arousal = 0,
   hideControls = false,
-  actorName, actorSheet, actorHair, fitting, kissGlow=false, portrait=false,
+  actorName, actorSheet, actorHair, fitting, wardrobeBody=false, kissGlow=false, portrait=false,
   freeWhip = false,
   squat = false,
   reactionPulse = "none",
@@ -201,6 +201,7 @@ export function Doll3D({
   /** 暗牢模式下隐藏日常「起舞/走走」控制条，保留纯净画面 */
   hideControls?: boolean;
   actorName?:string;
+  wardrobeBody?:boolean;
   fitting?:import("@/core/game/yunxi-fittings").Fitting;
   actorSheet?:import("@/core/game/yunxi").Sheet3D;
   actorHair?: string;
@@ -268,6 +269,8 @@ export function Doll3D({
   const sockIdentity=outerSock(attire);
   // 听雨楼使用普通房间背景，双人动作由实际在场的搭档开启。
   const sceneActions=stage==="dungeon"||compareMode||!!pairPartner;
+  // 衣柜只装配随骨盆运动的身体部件。动作、搭档和粒子仍由演出场景控制。
+  const maleBody=gender==="male" && (sceneActions || wardrobeBody);
   const motionRef=useRef({pairPartner,pairPaused,pairHold,onPairState,viewKey});
   motionRef.current={pairPartner,pairPaused,pairHold,onPairState,viewKey};
 
@@ -3099,7 +3102,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
         const shaftPivot = new THREE.Group();
         const shaftTip = new THREE.Object3D();
         maleOrganGroup.add(shaftPivot);
-        if(sceneActions){
+        if(maleBody){
           // 阴囊
           for (const s of [-1, 1]) {
             const test = new THREE.Mesh(new THREE.SphereGeometry(0.019, 14, 12), maleSkinMat);
@@ -3232,12 +3235,8 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
         const ankleRope = mkBridge(ropeMat, 0.009);
         const suspLineL = mkBridge(ropeMat, 0.009);
         const suspLineR = mkBridge(ropeMat, 0.009);
-        gearGroup.add(
-          chestRope1, chestRope2, hipRope, collarRing, leashLine, blindfoldBand, gagGroup,
-          analPlug, analBeads, ...(sceneActions?[maleOrganGroup,fluidGroup]:[]),
-          wristCuffL, wristCuffR, wristLink, ankleCuffL, ankleCuffR, spreaderBar, ankleRope,
-          suspLineL, suspLineR,
-        );
+        if(maleBody) gearGroup.add(maleOrganGroup);
+        if(sceneActions) gearGroup.add(fluidGroup);
 
         // v3.103.2：女施主的手 / 足「虚空接触」动画 —— 不用任何手搓几何体，直接取项目自有 3D 女偶模型
         // （public/dolls/doll-female-v3.glb）的真实部件：右脚 JadeFeet 足部（独立甲面）+ 右手小臂连五指（Body 皮肤）。
@@ -3292,7 +3291,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
         const rearAxis = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.24,0,0));
         gearGroup.add(
           chestRope1, chestRope2, hipRope, collarRing, leashLine, blindfoldBand, gagGroup,
-          analPlug, analBeads, ...(sceneActions?[maleOrganGroup,fluidGroup]:[]),
+          analPlug, analBeads,
           contactRig,
           wristCuffL, wristCuffR, wristLink, ankleCuffL, ankleCuffR, spreaderBar, ankleRope,
           suspLineL, suspLineR,
@@ -3923,7 +3922,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           }
 
           // v3.96：男偶生殖器随性欲 arousal 平滑垂软/半勃/挺起增大一档（下身无遮挡时可见）
-          const showMaleOrgan = sceneActions && !isPink && !!layersRef.current.lowerOpen;
+          const showMaleOrgan = maleBody && !!layersRef.current.lowerOpen;
           maleOrganGroup.visible = showMaleOrgan;
           if (showMaleOrgan && boneHips && getBonePos(boneHips, vA)) {
             boneHips.getWorldQuaternion(qHips);
@@ -4212,6 +4211,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           else applyNudeSkin(!next.hosiery);
         };
 
+        const boxers=maleBody && wardrobeBody ? bindBoxers(THREE,findNode(root,"doll.body")) : undefined;
         const applyWear = () => {
           if (isPink) {
             // 粉色女偶不再用本组件的三档开关：衣层由妆阁 attire.worn 逐槽推导（见 pinkLayersFromAttire）
@@ -4219,20 +4219,23 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
             return;
           }
           const clothes = layersRef.current;
-          surface.fit(clothes);
           const body = findNode(root, "doll.body");
           const head = findNode(root, "doll.head");
           const hair = findNode(root, "doll.hair");
           const vulva = findNode(root, "doll.vulva");
-          applyNudeSkin(!clothes.skirt || !clothes.cardigan);
+          const layer=maleWardrobeLayers(clothes);
+          if(boxers) boxers.visible=layer==="boxers";
+          const lower=boxers ? layer==="trousers" : clothes.skirt && !clothes.lowerOpen;
+          // 只有长裤需要隐藏整段腿部。贴身短裤沿皮肤法线外扩，保留下面的腿部网格。
+          surface.fit({...clothes,skirt:lower});
+          applyNudeSkin(!lower || !clothes.cardigan);
           const upper = clothes.puffer || clothes.cardigan;
-          const lower = clothes.skirt && !clothes.lowerOpen;
           const hood = clothes.puffer && clothes.accessory;
           const showBody = !upper || !lower || !clothes.shoes;
           if (body) body.visible = showBody;
           if (head) head.visible = !showBody;
           if (hair) hair.visible = !hood;
-          if (vulva) vulva.visible = !lower;
+          if (vulva) vulva.visible = !lower && !boxers?.visible;
           for (const n of ALL_OUTFIT) {
             const node = findNode(root, n);
             if (!node) continue;
@@ -4676,7 +4679,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       disposed = true;
       cleanup();
     };
-  }, [gender, retry, showcase, stage,sceneActions,cast?.suite,fitting?.name,cast?.recipeId,cast?.hair,actorName]);
+  }, [gender, retry, showcase, stage,sceneActions,maleBody,cast?.suite,fitting?.name,cast?.recipeId,cast?.hair,actorName]);
 
   useEffect(() => {
     apiRef.current?.play(anim);

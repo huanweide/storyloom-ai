@@ -1,8 +1,22 @@
 import {it,expect,vi} from "vitest";
-import {loadRig} from "./yunxi-rig";
+import {pinkLayersFromAttire} from "@/core/game/pink-layers";
+import {maleWardrobeLayers,loadRig} from "./yunxi-rig";
 import {rigUrls} from "@/core/game/yunxi";
 import type {GLTFLoader} from "three/examples/jsm/loaders/GLTFLoader.js";
 import type {TextureLoader} from "three";
+
+it("男装按实穿显示长裤、平角裤或下体，穿回任一层即遮住",()=>{
+  const pants={name:"长裤",state:"worn"};
+  const shorts={name:"平角裤",state:"worn"};
+  const display=(bottom?:typeof pants,underwear?:typeof shorts)=>
+    maleWardrobeLayers(pinkLayersFromAttire({worn:{top:{name:"猎装"},bottom,underwear}}));
+  expect(display(pants,shorts)).toBe("trousers");
+  expect(display(undefined,shorts)).toBe("boxers");
+  expect(display()).toBe("bare");
+  expect(display(pants)).toBe("trousers");
+  expect(display(undefined,{...shorts,state:"off"})).toBe("bare");
+  expect(maleWardrobeLayers(pinkLayersFromAttire(null))).toBe("trousers");
+});
 
 for(const gender of ["female","male"] as const){
   it(gender+" 优先完整骨架，资源失效才回退",async()=>{
