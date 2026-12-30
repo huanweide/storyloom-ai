@@ -13,6 +13,8 @@ import {
 } from "./narrative/ledger";
 import { roomBook, roomCode } from "./town-rooms";
 import { visitView, visitTime } from "./town-visit";
+import {manuscriptView} from "./manuscript";
+import {palaceCast} from "./palace";
 import { stateWriter } from "./state-write";
 type Row = Record<string, any>;
 type View = ReturnType<typeof visitView>;
@@ -63,6 +65,13 @@ export function publicResidents(view: View, sheets: Row) {
 
 // 延迟建卡。只填缺失的卡片，已存在的玩家设定永远优先。
 export async function syncNightCast(sagaId: string, view: View, round: number) {
+  if(view.v.venue==="palace"){
+    const roster=await stateWriter.updateSheets(sagaId,({sheets})=>{
+      const extra=palaceCast(sheets,view.city.me);
+      return Object.keys(extra).length?{sheets:{...sheets,...extra}}:{};
+    });
+    return roster.sheets;
+  }
   const venue = view.v.venue;
   if (!["manor", "inn", "homes"].includes(venue)) return;
   const estate = view.entry.estate;
@@ -379,6 +388,7 @@ export async function generateNightScene(
     v.night.access !== "invited";
   const seed =
     prior?.seed ||
+    (v.venue==="palace"?view.roomHint:"") ||
     (emptyRoom ? "客人此刻在楼下，屋里没人，只有客人的随身行李。" : "") ||
     (v.venue === "inn" && e.type === "inn" && !e.paid && !e.guest.name
       ? "空客房里无人，只有上个客人留下的痕迹"
@@ -656,6 +666,7 @@ export function publicVisit(view: View, sheets: Row, items:readonly unknown[]=[]
   });
   return {
     ...view,
+    manuscripts:manuscriptView(items,view.city.me),
     relics,
     v: { ...view.v, night: mask(view.v.night) },
     entry: { ...view.entry, n: mask(view.entry.n) },

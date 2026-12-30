@@ -75,9 +75,10 @@ export async function POST(req: Request) {
         reachable: Array.isArray(scene?.reachable) ? scene.reachable : undefined,
       };
   if(body.townScene===true&&scenePlace){
-    const current=await prisma.gameSession.findUnique({where:{id:sessionId},select:{extensions:true,saga:{select:{playAsName:true,characterSheets:true}}}});
+    const current=await prisma.gameSession.findUnique({where:{id:sessionId},select:{extensions:true,states:{take:1,orderBy:{round:"desc"},select:{items:true}},saga:{select:{playAsName:true,characterSheets:true}}}});
     if(!current?.saga)return NextResponse.json({error:"找不到存档"},{status:404});
-    const local=visitView(parseExtensions(current.extensions),current.saga.playAsName||"主角",(current.saga.characterSheets||{}) as Record<string,any>);
+    const worn=current.states[0]?.items;
+    const local=visitView(parseExtensions(current.extensions),current.saga.playAsName||"主角",(current.saga.characterSheets||{}) as Record<string,any>,Array.isArray(worn)?worn:[]);
     if(local.place!==scenePlace)return NextResponse.json({error:"地点已改变，请回到当前房间再推演"},{status:409});
     sceneSnap.presentNames=local.people;
     loaded.scene.place=local.place;

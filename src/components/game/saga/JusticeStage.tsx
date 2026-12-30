@@ -206,7 +206,7 @@ export function JusticeStage(p: JusticeStageProps) {
         }),
       });
       const d = await r.json();
-      if (!d.ok) { p.onToast(d.error || "办不成这件事", true); void load(focusCaseId,focusTrialId); return; }
+      if (!d.ok) { p.onToast(d.error || "办不成这件事", true); void load(focusCaseId,focusTrialId); return false; }
       revision.current++;
       if (d.state) setState(d.state);
       if (d.view) {
@@ -219,8 +219,10 @@ export function JusticeStage(p: JusticeStageProps) {
       if (d.note) p.onToast(d.note);
       else if (d.message) p.onToast(d.message);
       p.onDone();
+      return true;
     } catch {
       p.onToast("卫所里暂时没回音，稍后再试", true);
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -430,7 +432,7 @@ export function JusticeStage(p: JusticeStageProps) {
                     <div className="js-rep-list">
                       {(v?.litigation?.reports || []).slice(-6).reverse().map((r) => (
                         <article key={r.id} className="js-rep-item">
-                          <b>[{r.status}] {r.anonymousToken ? `匿名(${r.anonymousToken})` : r.reporterName || "报案人"} · {r.targetPlace ? `协查 ${r.targetPlace}` : r.originPlace}</b>
+                          <b>{({ open: "待查", investigating: "核查中", resolved: "已结", closed: "已结", rejected: "已驳回" } as Record<string, string>)[r.status] || "已记录"} · {r.anonymousToken ? "匿名报案" : r.reporterName || "报案人"} · {r.targetPlace ? `协查 ${r.targetPlace}` : r.originPlace}</b>
                           <p>{r.statement}{r.corroboratedBy.length > 1 ? `（同源转述 ${r.corroboratedBy.length} 人）` : ""}</p>
                           <small>{r.notes.at(-1)}</small>
                         </article>

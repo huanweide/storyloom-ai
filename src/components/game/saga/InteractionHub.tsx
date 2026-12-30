@@ -15,7 +15,6 @@ import {ageMark} from "./role-age";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { InteractionTalk } from "./InteractionTalk";
 // v3.43.0：详细互动（角色卡升级版）——双修 / 结缘 / 论道提升 / 索要 / 洞房大婚，结算式渲染
 import { DetailedInteraction } from "./DetailedInteraction";
 import { AttirePanel } from "./AttirePanel";
@@ -78,6 +77,8 @@ interface Props {
   sessionId: string | null;
   sagaId: string;
   initialWith?: string;
+  /** 城镇等叠加场景中明确就在眼前的人物名单 */
+  extraPresent?: string[];
   /** 主角名（页面 saga.playAsName，先顶着；social 接口回来后用接口的 me） */
   meName?: string;
   /** 主角背包（页面 items） */
@@ -122,6 +123,7 @@ export function InteractionHub({
   sessionId,
   sagaId,
   initialWith,
+  extraPresent = [],
   meName,
   items = [],
   places = [],
@@ -562,17 +564,17 @@ export function InteractionHub({
         <div className="min-w-0">
           <p className="ih-title">互 动</p>
           <p className="ih-sub">
-            {activeName ? "点身体 · 写一句话 · 用物品 → 一起往下演" : "选一个人，点角色卡进互动页（你自己在最上面）"}
+            {activeName ? `${placeLabel || "此处"}${timeLabel ? ` · ${timeLabel}` : ""}` : "在场与相识"}
           </p>
         </div>
         <div className="ih-head-tools">
           {activeName && onOpenChat && activeName !== selfName && (
-            <button type="button" className="ih-x ih-x-text" onClick={() => onOpenChat(activeName)} title="找 TA 传音">
+            <button type="button" className="ih-x ih-x-text" onClick={() => onOpenChat(activeName)}>
               传音
             </button>
           )}
           {onOpenLegacy && (
-            <button type="button" className="ih-x ih-x-text" onClick={onOpenLegacy} title="递帖、切磋、结盟、赠礼——旧的社交互动台">
+            <button type="button" className="ih-x ih-x-text" onClick={onOpenLegacy}>
               递帖切磋
             </button>
           )}
@@ -629,11 +631,11 @@ export function InteractionHub({
           <>
             <div className="ih-topbar">
               <button type="button" className="ih-back" onClick={() => { setActiveName(null); setGenderErr(""); setSent(""); }}>
-                ‹ 返回角色卡
+                ‹ 返回
               </button>
               <div className="ih-who">
                 <b>{activeName}</b> <small>{ageMark(sheets[activeName]?.age)}</small>
-                <span className="ih-who-tag">{isSelf ? "我自己" : "互动对象"}</span>
+                <span className="ih-who-tag">{isSelf ? "我自己" : ""}</span>
                 {gender && (
                   <span
                     className="ih-gender-badge"
@@ -654,71 +656,82 @@ export function InteractionHub({
                   </span>
                 )}
               </div>
-            <div className="ih-where">此刻：{placeLabel || "所在未详"}{timeLabel ? ` · ${timeLabel}` : ""}</div>
-              {!isSelf && (
+              <div className="ih-topbar-actions">
+                {!isSelf && (
+                  <button
+                    type="button"
+                    className="ih-detail-btn"
+                    onClick={() => setDetailOpen(true)}
+                  >
+                    详细互动
+                  </button>
+                )}
                 <button
                   type="button"
                   className="ih-detail-btn"
-                  onClick={() => setDetailOpen(true)}
-                  title="详细互动：双修、结缘（道侣/师父/徒弟/兄弟姐妹/夫妻）、论道提升、索要、洞房大婚"
+                  onClick={() => setAttireOpen(true)}
                 >
-                  ✦ 详细互动
+                  衣装
                 </button>
-              )}
-              <button
-                type="button"
-                className="ih-detail-btn"
-                onClick={() => setAttireOpen(true)}
-                title="衣装：逐件穿脱、松紧、塞入或取出体内物"
-              >
-                ✂ 衣装
-              </button>
-              <button
-                type="button"
-                className="ih-detail-btn ih-attack-btn"
-                data-testid="hub-attack-btn"
-                onClick={() => {
-                  setAttackOpen(true);
-                  setAttackForceNonce((v) => v + 1);
-                }}
-                title="攻击：与下方人偶部位联动，合并在「恶意」中发起攻击、压制或施加效果"
-              >
-                ⚔ 攻击
-              </button>
+                {!isSelf && (
+                  <button
+                    type="button"
+                    className="ih-detail-btn ih-attack-btn"
+                    data-testid="hub-attack-btn"
+                    onClick={() => {
+                      setAttackOpen(true);
+                      setAttackForceNonce((v) => v + 1);
+                    }}
+                  >
+                    攻击
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* 来往就贴在角色卡旁（内嵌抽屉），攻击面板已合并至「恶意」并联动下方人偶部位 */}
+            {/* 三栏主互动台：交流 / 来往（交易·赠送·抚摸） / 恶意（攻击·人偶联动） */}
             {!isSelf && (
               <MarketVerbPanel
                 sessionId={sessionId}
                 targetName={activeName}
                 sagaId={sagaId}
+                actorName={selfName}
+                near={present.includes(activeName) || extraPresent.includes(activeName)}
+                items={splitBags(items, [selfName, meName || ""], activeName).mine.map((it) => it.name)}
+                bag={items}
+                places={places}
+                placeLabel={placeLabel}
+                timeLabel={timeLabel}
+                selectedZoneLabel={selHint?.label || ""}
+                disabled={!!disabled}
                 sheet={sheets[activeName] || null}
                 forceCat={attackOpen ? "极端" : undefined}
                 forceCatNonce={attackForceNonce}
                 onIntent={(text) => onAct(text)}
+                onOpenRemote={onOpenChat ? () => onOpenChat(activeName) : undefined}
+                onChanged={() => { notifyLedgerChanged("interact", activeName); setStatusRev((v) => v + 1); }}
                 attackSlot={
-                  <div className="mt-2 rounded-md border border-[#9b3a2c]/40 bg-[#f6ebe7] p-2" data-testid="malice-attack-panel">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <b className="text-[12px] text-[#7a281d]">⚔ 部位攻击 · 与人偶联动</b>
-                      <span className="text-[10.5px] text-[#80554e]">
+                  <div className="mvi-atk" data-testid="malice-attack-panel">
+                    <div className="mvi-atk-head">
+                      <b>⚔ 部位攻击 · 与人偶联动</b>
+                      <span className="mvi-atk-cur">
                         当前：{BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}
                       </span>
                     </div>
-                    <div className="mb-1.5 flex flex-wrap gap-1" role="group" aria-label="攻击部位">
+                    <div className="mvi-atk-grid" role="group" aria-label="攻击部位">
                       {BODY_PARTS.map((p) => (
                         <button
                           key={p.id}
                           type="button"
                           onClick={() => setAtkPart(p.id)}
                           aria-pressed={atkPart === p.id}
-                          className={`rounded border px-1.5 py-0.5 text-[10.5px] ${atkPart === p.id ? "border-[#9b3a2c] bg-[#9b3a2c] text-white" : "border-[#d4bbb5] bg-white text-[#5d3731]"}`}
+                          className={`mvi-atk-btn${atkPart === p.id ? " is-on" : ""}`}
                         >
                           {p.label}
                         </button>
                       ))}
                     </div>
-                    <div className="mb-1.5 flex flex-wrap gap-1" role="group" aria-label="攻击手法">
+                    <div className="mvi-atk-methods" role="group" aria-label="攻击手法">
                       {[...ATTACK_METHODS, ...customMethods].map((m) => (
                         <button
                           key={m.id}
@@ -726,7 +739,7 @@ export function InteractionHub({
                           onClick={() => setAtkMethod(m.id)}
                           aria-pressed={atkMethod === m.id}
                           title={m.desc}
-                          className={`rounded border px-1.5 py-0.5 text-[10.5px] ${atkMethod === m.id ? "border-[#6e2217] bg-[#6e2217] text-white" : "border-[#d4bbb5] bg-white text-[#5d3731]"}`}
+                          className={`mvi-atk-method${atkMethod === m.id ? " is-on" : ""}`}
                         >
                           {m.label}
                         </button>
@@ -748,7 +761,7 @@ export function InteractionHub({
                           if (!res?.ok) {
                             setAtkResult({ ok: false, text: res?.error || "此刻无法得手" });
                           } else {
-                            setAtkResult({ ok: true, text: `已落手：${res.wound?.method || ""} ${res.wound?.partLabel || ""}（伤势与战录已更新）` });
+                            setAtkResult({ ok: true, text: `已落手：${res.wound?.method || ""} ${res.wound?.partLabel || ""}` });
                             notifyLedgerChanged("interact", activeName);
                             setStatusRev((v) => v + 1);
                           }
@@ -758,38 +771,17 @@ export function InteractionHub({
                           setAtkBusy(false);
                         }
                       }}
-                      className="w-full rounded bg-[#8b2c1f] px-2 py-1 text-[11.5px] font-medium text-white hover:bg-[#702217] disabled:opacity-50"
+                      className="mvi-atk-go"
                     >
                       {atkBusy ? "出手中…" : `对${activeName}的「${BODY_PARTS.find((p) => p.id === atkPart)?.label || atkPart}」下手`}
                     </button>
                     {atkResult && (
-                      <p role="status" className={`mt-1 text-[11px] ${atkResult.ok ? "text-[#2c5c3e]" : "text-[#9b3a2c]"}`}>
+                      <p role="status" className={`mvi-atk-res${atkResult.ok ? " is-ok" : " is-err"}`}>
                         {atkResult.text}
                       </p>
                     )}
                   </div>
                 }
-              />
-            )}
-
-            {/* 面对面 · 说话（v3.32.0）：互动本身是面对面——右边说的话与身体互动一样，推演全部演在正文；远程才用「传音」 */}
-            {!isSelf && (
-              <InteractionTalk
-                actorName={selfName}
-                targetName={activeName}
-                sagaId={sagaId}
-                sheet={sheets[activeName] || null}
-                near={present.includes(activeName)}
-                placeLabel={placeLabel}
-                timeLabel={timeLabel}
-        items={splitBags(items, [selfName, meName || ""], activeName).mine.map((it) => it.name)}
-        bag={items}
-        places={places}
-                disabled={!!disabled}
-                onSpeak={(intent) => {
-                  onAct(intent);
-                }}
-                onOpenRemote={onOpenChat ? () => onOpenChat(activeName) : undefined}
               />
             )}
 
@@ -1101,19 +1093,15 @@ export function InteractionHub({
             )}
           </>
         )}
-        {/* P1 全端一体化：互动抽屉内直接同源推演，原文直接写入主正文河 */}
-        {activeName && (
+        {/* 仅自己页面保留轻量同源推演框，避免NPC页面重复堆叠输入 */}
+        {activeName && isSelf && (
           <ScenePlayBar
             sessionId={sessionId}
             tone="paper"
             target={activeName}
-            sceneLabel={isSelf ? "此刻自处" : `互动 · ${activeName}`}
-            quickPrompts={
-              isSelf
-                ? ["静下来察觉自己身体状态", "整理衣着调整呼吸"]
-                : [`逼近试探${activeName}`, `冷笑挑衅${activeName}`, `低声跟${activeName}说句话`]
-            }
-            placeholder={isSelf ? "输入此刻你想做的事（同步写入主正文）…" : `输入想对${activeName}做的事（同步写入主正文）…`}
+            sceneLabel="此刻自处"
+            quickPrompts={["静下来察觉自己身体状态", "整理衣着调整呼吸"]}
+            placeholder="写一句此刻想做的事…"
             onTurnDone={() => { setStatusRev((v) => v + 1); notifyLedgerChanged("relation"); }}
           />
         )}

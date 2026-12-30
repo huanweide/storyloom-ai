@@ -72,7 +72,10 @@ describe("键盘选路：页面接线", () => {
     expect(src).toContain("resolveOptionKey(e, { count: options.length, cursor: optionCursor })");
     // v3.80.0：键盘直达与鼠标点选一样，只把选项填进行动框（可改再发）；原文发出去才按原选项走
     expect(src).toContain("fillRef.current(opt.text, { index: opt.index, text: opt.text });");
-    expect(src).toContain('void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined)');
+    expect(src).toContain("const asOption = !!po && po.text === sent;");
+    // 原样选项保留选项序号，只有改写的输入可附带同一会话的悬赏对象。
+    expect(src).toMatch(/const bound\s*=\s*!asOption\s*&&\s*hunt\s*&&\s*hunt\.session\s*===\s*sessionId/);
+    expect(src.replace(/,\s*bound\)/g, ", bound)")).toContain('void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined, bound)');
     expect(src).toContain("aria-keyshortcuts=");
     expect(src).toContain("{optionCursorHint(options.length, optionCursor)}");
   });

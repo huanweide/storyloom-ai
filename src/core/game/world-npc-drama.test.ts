@@ -485,7 +485,7 @@ describe("世界动静 · 接线（改引擎/路由/界面的人别把线拆了�
   it("引擎：每轮起一次 NPC 传音（并行发出、写库前等它回）并写入 threadsForWrite", () => {
     expect(engine).toContain("const npcDramaPromise: Promise<NpcDramaLine[]>");
     expect(engine).toContain("buildNpcDramaPrompt({");
-    expect(engine).toContain('completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 520 })');
+    expect(engine).toMatch(/const rawAns\s*=\s*await completeText\(pr\.system,\s*pr\.user,\s*\{\s*config:\s*llmConfig,\s*temperature:\s*0\.9,\s*maxTokens:\s*520\s*\}\)/);
     expect(engine).toContain("parseNpcDramaAnswer(rawAns, [...cast.map((c) => c.name), playerName], npcDramaEdges)");
     expect(engine).toContain("const npcDramaLines = await npcDramaPromise;");
     expect(engine).toContain("mergeNpcDramaIntoThreads({");

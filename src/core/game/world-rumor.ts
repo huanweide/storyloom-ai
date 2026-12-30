@@ -1,12 +1,4 @@
-/**
- * 情报真实化（传闻 -> 真实物品）+ 物品气运/机械效果（第 6 期）
- *
- * 防刷四道闸（软判断为主，硬数字为兜底安全阀）：
- *   1. 入口过 isItemCandidate 拒泛称；
- *   2. credence（high/mid/low）由模型自评；
- *   3. 数值兜底：每章 established 上限 2 件、每拍最多升格 1 件；
- *   4. buff 闸：established 初期不带 buff，玩家真获得时由物品卡 LLM 判定生成。
- */
+/** 口述只产生说法。相符的原件可登记持有事实，物品能力与来历另行查验。 */
 
 import type { GameItem } from "./types";
 import type { SagaWorldCard } from "./narrative/types";
@@ -121,9 +113,18 @@ export function noteRumor(
   return { list: next, entry };
 }
 
+// 私藏、同名冲突和旧版「传闻」占位都不能作为见证。
+function evidence(r: ItemRumor, items: readonly GameItem[]) {
+  if(r.sceneLinked || r.stage !== "whisper") return;
+  const seen = items.filter(i => i.name === r.name && i.owner && r.saidBy.includes(i.owner) &&
+    !i.hidden && i.source !== "传闻" && Number.isSafeInteger(i.quantity) && i.quantity > 0 &&
+    i.category !== "currency" && !i.craft && !("sceneKey" in i));
+  return seen.length === 1 ? seen[0] : undefined;
+}
+
 export function promotableRumors(
   list: ItemRumor[] | undefined,
-  opts?: { chapterEstablished?: number; capPerChapter?: number; capPerTick?: number }
+  opts?: { items?: readonly GameItem[]; chapterEstablished?: number; capPerChapter?: number; capPerTick?: number }
 ): ItemRumor[] {
   const chapterEstablished = Math.max(0, Math.trunc(opts?.chapterEstablished ?? 0));
   const capPerChapter = Math.max(1, Math.trunc(opts?.capPerChapter ?? MAX_RUMOR_ESTABLISHED_PER_CHAPTER));
@@ -133,7 +134,7 @@ export function promotableRumors(
 
   return (list || [])
     .filter((r) => {
-      if (r.sceneLinked || r.stage !== "whisper" || !r.saidBy.length) return false;
+      if (!evidence(r, opts?.items ?? [])) return false;
       if (r.credence === "high" && r.mentions >= 2) return true;
       return r.mentions >= 3 || r.saidBy.length >= 2;
     })
@@ -152,13 +153,10 @@ export function establishRumor(input: {
   items: GameItem[];
   worldEvents: WorldEvent[];
 } {
-  if (input.rumor.sceneLinked) return input;
-  const owner = input.rumor.saidBy[0] || "江湖传闻";
-  const detailText = input.rumor.details.length
-    ? `据说${input.rumor.details.join("；")}`
-    : `据${owner}提起的一件传闻之物`;
-
-  // ① 据说体物品卡（初期不带气运/buff）
+  const item = evidence(input.rumor, input.items);
+  if (!item?.owner) return input;
+  const owner = item.owner;
+  const detailText = owner + "手中有「" + item.name + "」。";
   const up = upsertItemCard(input.worldCards, {
     name: input.rumor.name,
     owner,
@@ -166,24 +164,6 @@ export function establishRumor(input: {
     round: input.round,
   });
 
-  // ② 落入首提者背包（hidden: true, 幂等）
-  const alreadyHas = input.items.some((it) => it.name === input.rumor.name && it.owner === owner);
-  const nextItems = alreadyHas
-    ? input.items
-    : [
-        ...input.items,
-        {
-          name: input.rumor.name,
-          quantity: 1,
-          category: "quest",
-          source: "传闻",
-          acquiredRound: input.round,
-          owner,
-          hidden: true,
-        },
-      ];
-
-  // ③ 世界事件簿
   const nextEvents = appendEvents(input.worldEvents, [
     {
       id: `ev-rumor-${input.rumor.name}-${input.round}`,
@@ -192,7 +172,7 @@ export function establishRumor(input: {
       text: `坊间传闻坐实：${owner}手中确有「${input.rumor.name}」`,
       place: "",
       scope: "local",
-      knownBy: [...input.rumor.saidBy],
+      knownBy: [owner],
       importance: "notable",
       source: "rumor",
     },
@@ -201,7 +181,7 @@ export function establishRumor(input: {
   return {
     rumor: { ...input.rumor, stage: "established" },
     worldCards: up.cards,
-    items: nextItems,
+    items: input.items,
     worldEvents: nextEvents,
   };
 }

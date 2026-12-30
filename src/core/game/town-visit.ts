@@ -1,5 +1,8 @@
-import {palaceAct,palaceDoors,palaceState,palaceView,palacePrompt,refreshPalace,departPalace} from "./palace";
-import {manuscriptAct} from "./manuscript";
+import {arraign} from "./palace-law";
+import {warrantKey} from "./palace-access";
+import {royalPrompt} from "./royal-house";
+import {checkPalace,palaceAct,palaceDoors,palaceMainDoors,palaceState,palaceView,palacePrompt,refreshPalace,departPalace} from "./palace";
+import {buyStationery,stationery,manuscriptAct} from "./manuscript";
 import {parseAge} from "./family-life";
 import { workshopKeeper, workshopPost } from "./workshop-site";
 import {checkDoor,confined,patrolFor,tickPrison,aliveHere} from "./justice-prison";
@@ -80,7 +83,7 @@ const make = (rows: string[]): Door[] =>
     return { id, name, hint };
   });
 const interiors: Record<string, Door[]> = {
-  palace: palaceDoors,
+  palace: palaceMainDoors,
   market: make([
     "board|告示栏|委托与悬赏",
     "tea|周伯茶摊|辨印与闲话",
@@ -173,7 +176,7 @@ export function visitState(input: unknown) {
       : "market";
   const room = legacyBank
     ? "coffer"
-    : doorsFor(venue).find((d) => d.id === o.room)?.id || "";
+    : (venue==="palace"?palaceDoors:doorsFor(venue)).find((d) => d.id === o.room)?.id || "";
   const zone =
     room && SHOPS.some((s) => s.id === room)
       ? doorsFor(venue, room).find((d) => d.id === o.zone)?.id || ""
@@ -214,6 +217,17 @@ export function visitState(input: unknown) {
     last: str(o.last),
     quote: num(o.quote),
     bond: lines(o.bond, 30),
+    ...(o.closingStay && typeof o.closingStay === "object"
+      ? {
+          closingStay: {
+            venue: str((o.closingStay as Rec).venue),
+            day: num((o.closingStay as Rec).day),
+            period: num((o.closingStay as Rec).period),
+            host: str((o.closingStay as Rec).host),
+            reply: str((o.closingStay as Rec).reply),
+          },
+        }
+      : {}),
   };
 }
 
@@ -489,12 +503,12 @@ function cofferView(vault: BankVault, day: number, closed: boolean) {
     lastDay: vault.lastDay,
   };
 }
-export function visitView(ext: Rec, me: string, sheets: Rec) {
+export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unknown[]=[]) {
   const clock = normalizeClock(ext.clock),
     v = synced(ext.townVisit, clock);
   refreshPalace(v,clock.day,me);
+  const palace=v.venue==="palace"?palaceView(v,ext,me,sheets,clock,items):null;
   const { venue, room, zone } = v;
-  const palace=venue==="palace"?palaceView(v,ext,me,sheets,clock):null;
   // 路过异地只构造现场人物，首笔实质往来才入档。不能补回已失踪的在任掌柜。
   if(venue==="merchant-street" && (room==="sword"||room==="cloth")){
     const post=workshopPost(ext,room,sheets);
@@ -509,7 +523,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     inHome = venue === "courtyard",
     night = clock.period === 3;
   const building = listDistrictBuildings().find((x) => x.id === venue)!;
-  const doors = doorsFor(venue).map((d) => {
+  const doors = (venue==="palace"?palaceDoors:doorsFor(venue)).map((d) => {
     const c = inHome ? home.rooms.find((x) => x.id === d.id) : null;
     return c
       ? {
@@ -707,7 +721,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
   street.locals=street.locals.filter(x=>!confined(j,x.name,clock.day));
   const canSleepHere = night && !entry.outside && (inHome || entry.privateDoor || hasSleepingRoom(venue, room, zone));
   const sleeping = canSleepHere
-    ? people.filter((n) => !v.awake.includes(n) && !patrol.includes(n) && n !== me)
+    ? people.filter((n) => !v.awake.includes(n) && !patrol.includes(n) && n !== me && !palace?.awake.includes(n))
     : [];
   const sleepScene = buildSleepScene({
     venue,
@@ -718,7 +732,8 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
     infiltrated: entry.infiltrated,
     noise: v.night.noise,
     guardAlerted: Boolean(v.night.patrol),
-    people,
+    // 宫门巡卫、值房与应约之人都不占卧榻。只给真正就寝的人建立睡眠场景。
+    people:palace?sleeping:people,
     sleeping,
     sedated: v.night.sedated || [],
     awake: v.awake,
@@ -873,6 +888,11 @@ export function visitView(ext: Rec, me: string, sheets: Rec) {
   }
   if (!closed && room === "tea" && v.caseId === "copy")
     add("verify", "请周伯辨印", "核实后追回 55 灵石，得到托运单");
+  if(available&&venue==="merchant-street"&&room==="merchant"&&!entry.infiltrated){
+    const {currency}=normalizeEconomy(ext.economy,"").wallet;
+    add("buyPaper","买一张宣纸",stationery.buyPaper.price+" "+currency+" · 回庭院写诗作书",0);
+    add("buyInkstone","买一方砚台",stationery.buyInkstone.price+" "+currency+" · 可反复研墨",0);
+  }
   if (!closed && room === "merchant" && v.caseId === "verified")
     add("freight", "查托运单", "追回两份木料，交工坊");
   if (!closed && room === "merchant")
@@ -1078,7 +1098,7 @@ export function visitAction(
   roll = Math.random(),
   items:readonly unknown[]=[],
 ) {
-  const view = visitView(ext, me, sheets),
+  const view = visitView(ext, me, sheets,items),
     { v, clock } = view;
   const op = str(body.op),
     target = str(body.target);
@@ -1158,7 +1178,16 @@ export function visitAction(
       msg+=" · "+patrol+"循声赶来，横刀拦住去路。";
     }else msg+=" · 巷口传来梆子声，再响一次就会招来巡夜人。";
   };
-  if(op==="manuscriptWrite"||op==="manuscriptGive"){
+  if(op==="buyPaper"||op==="buyInkstone"){
+    if(v.venue!=="merchant-street"||v.room!=="merchant"||view.entry.infiltrated||!view.choices.some(c=>c.id===op))
+      throw Error("请到开门营业的商业街行商百货置办纸砚。");
+    const sku=stationery[op];
+    const changed=buyStationery(items,me,op,round);
+    pay(-sku.price,"在行商百货买"+sku.name);
+    patch.__writtenItems=changed;
+    msg="掌柜包好一"+sku.unit+sku.name+"，你付了 "+sku.price+" "+econ.wallet.currency+"，收入行囊。";
+  }else if(op==="manuscriptWrite"||op==="manuscriptGive"){
+    if(op==="manuscriptWrite"&&(v.venue!=="courtyard"||!view.own))throw Error("请先接过房契，回自宅庭院的书案落笔。");
     if(view.palace?.hidden||view.entry.infiltrated)throw Error("身在暗处不便落笔或送礼。");
     const present=view.people.filter(n=>!view.sleeping.includes(n)&&!ext.deaths?.[n]);
     const written=manuscriptAct(items,me,sheets,present,body,round);
@@ -1167,6 +1196,9 @@ export function visitAction(
   }else if(op.startsWith("palace")){
     const out=palaceAct(v,ext,me,sheets,clock,body,die,round,items,view.entry);
     msg=out.msg;cost=out.cost;Object.assign(patch,out.patch);
+    if(patch.__court?.money)pay(patch.__court.money,patch.__court.reason);
+    if(patch.__paid)pay(-patch.__paid,"给内侍茶钱");delete patch.__paid;
+    if(op==="palaceDebrief")pay(20,"御前复命，领巡禁赏银");
     if(op==="palaceVisit"&&body.food===true)pay(-3,"诏狱送饭");
     if(patch.justice)patch.worldMarks=buildWantedMarks(ext.worldMarks,patch.justice,me,round,econ.wallet.currency);
   }else if(op==="wearMask"){
@@ -1340,9 +1372,17 @@ export function visitAction(
       next.zone !== (body.zone || "")
     )
       throw Error("这里没有这道门");
-    if(next.venue==="palace"&&next.room&&(v.venue!=="palace"||!v.palace.allowed.includes(next.room)))
-      throw Error("宫门尚未放行，请先核验这处的通行资格。");
     if(v.venue==="palace"&&(next.venue!=="palace"||!next.room))departPalace(v);
+    if(next.venue==="palace"&&warrantKey(ext.justice)){
+      patch.justice=arraign(v,ext,me,round,clock.day);
+      patch.worldMarks=buildWantedMarks(ext.worldMarks,patch.justice,me,round,econ.wallet.currency);
+      next.venue="justice";next.room="court";next.zone="";msg=v.last;
+    }
+    if(next.venue==="palace"){
+      const access=checkPalace(v,ext,me,sheets,items);
+      if(next.room&&!v.palace.allowed.includes(next.room))throw Error("宫门尚未放行，请先核验这处的通行资格。");
+      if(!next.room&&v.venue!=="palace"&&v.palace.allowed.includes("court"))next.room=access.inner?"garden":"court";
+    }
     if (next.venue === "courtyard" && next.room && !view.own)
       throw Error("请先接过房契");
     const movingInside = next.venue === v.venue && next.room === v.room;
@@ -1358,7 +1398,7 @@ export function visitAction(
         },
       },
       me,
-      sheets,
+      sheets,items,
     );
     const singleBuilding = [
       "workshop",
@@ -2027,8 +2067,8 @@ export function visitAction(
     sheets,
     false,
   ).estate;
-  if (op === "enter")
-    msg = "已到" + visitView({ ...ext, ...next }, me, sheets).place;
+  if (op === "enter"&&!patch.justice)
+    msg = "已到" + visitView({ ...ext, ...next }, me, sheets,items).place;
   else {
     if (["dawn", "night", "wait"].includes(op))
       msg = "等到第" + next.clock.day + "日" + PERIOD_NAMES[next.clock.period];
@@ -2059,6 +2099,8 @@ export function visitAction(
   }
   if (vaultDirty) patch.bankVault = vault;
   if (settleNote) msg = msg ? msg + " · " + settleNote : settleNote;
+  // 宫中私人往来走知情人事件。全城共读的行程不记银封与私语。
+  if(patch.__court)next.townVisit.trail=[...v.trail];
   next.townVisit.last = msg;
   cityHere(next.townVisit,next.clock,sheets,me,[...normalizeCourtyardState(patch.courtyard||ext.courtyard,sheets).rooms.flatMap(r=>r.residents),...(patch.partyMembers||party)],true);
   return { patch: { ...patch, ...next }, msg };
@@ -2068,11 +2110,11 @@ function lootName(key: string) {
     ? key.slice(3) + "的随身钱袋"
     : (SHOPS.find((s) => s.id === key.slice(2))?.name || "店铺") + "的封存货包";
 }
-export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string) {
-  const x = visitView(ext, me, sheets);
+export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string,items:readonly unknown[]=[]) {
+  const x = visitView(ext, me, sheets,items);
   return [
     "城镇当前事实优先于旧场景。地点：" + x.place,
-    ...(x.palace?[palacePrompt(x.palace,x.v.palace)]:[]),
+    ...(x.palace?[palacePrompt(x.palace,x.v.palace,target),royalPrompt(sheets,x.v.room)]:[]),
     x.time,
     ...(x.site?[x.site.scene]:[]),
     ...x.people.filter(n=>x.v.neighbors[n]&&!x.v.neighbors[n].paid).map(n=>n+"欠一份回礼，须见面后领取。"),
@@ -2200,7 +2242,7 @@ export function townDestination(input: string, raw: unknown) {
     if (!hit) continue;
     const {venue,room,zone}=hit;
     const outside =
-      (!!room ||
+      (venue==="palace"||!!room ||
         ["inn", "workshop", "arena", "brothel", "erotic-shop"].includes(
           venue,
         )) &&
@@ -2230,15 +2272,32 @@ export function townDestination(input: string, raw: unknown) {
   return result;
 }
 
-export function walkTo(ext: Rec, dest: ReturnType<typeof townDestination>) {
-  if (!dest) return ext;
+export function walkTo(ext: Rec, dest: ReturnType<typeof townDestination>,me="",sheets:Rec={},items:readonly unknown[]=[]) {
+  if(!dest&&ext.townVisit?.venue!=="palace")return ext;
   const v = visitState(ext.townVisit);
+  if(!dest){
+    refreshPalace(v,normalizeClock(ext.clock).day,me);
+    if(v.venue==="palace"&&warrantKey(ext.justice)){
+      const justice=arraign(v,ext,me,Number(ext.round)||1,normalizeClock(ext.clock).day);
+      return {...ext,justice,townVisit:v};
+    }
+    checkPalace(v,ext,me,sheets,items);
+    return {...ext,townVisit:v};
+  }
   if (v.night.patrol || (dest.venue!=="justice" && ext.justice?.cases?.some((c:Rec)=>["custody","trial"].includes(c.status)))) return ext;
   v.night.scene = null;
-  refreshPalace(v,normalizeClock(ext.clock).day);
+  refreshPalace(v,normalizeClock(ext.clock).day,me);
   if(v.venue==="palace"&&(dest.venue!=="palace"||!dest.room||dest.outside))departPalace(v);
-  if(dest.venue==="palace"&&dest.room&&(v.venue!=="palace"||!v.palace.allowed.includes(dest.room)||dest.outside))
-    dest={...dest,room:"",outside:false};
+  if(dest.venue==="palace"&&warrantKey(ext.justice)){
+    const justice=arraign(v,ext,me,Number(ext.round)||1,normalizeClock(ext.clock).day);
+    return {...ext,justice,townVisit:v};
+  }
+  if(dest.venue==="palace"){
+    const access=checkPalace(v,ext,me,sheets,items);
+    const entry=!dest.outside&&v.palace.allowed.includes("court")?(access.inner?"garden":"court"):"";
+    if(dest.outside||!dest.room||!v.palace.allowed.includes(dest.room))
+      dest={...dest,room:entry,outside:false};
+  }
   v.night.access = dest.outside ? "outside" : "";
   v.night.lastRoll = "";
   v.last = "";

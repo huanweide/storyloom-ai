@@ -138,23 +138,40 @@
 /* ---------- 三栏 ---------- */
 
 .body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 312px;
+  grid-template-columns: 60px minmax(0, 1fr) 312px;
   overflow: hidden;
 }
 
-/* 左：九区 */
+/* 左：九区（默认收起仅露实景图标轨，鼠标划过丝滑展开） */
 
 .rail {
+  position: relative;
+  z-index: 20;
+  width: 60px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 10px 16px;
+  padding: 12px 8px 16px;
   border-right: 1px solid #3d211c;
   background: linear-gradient(180deg, #1b0e10, #130a0b);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+}
+
+.rail::-webkit-scrollbar {
+  display: none;
+}
+
+.rail:hover,
+.rail:focus-within {
+  width: 224px;
+  box-shadow: 10px 0 30px rgba(0, 0, 0, 0.65);
 }
 
 .railHead {
@@ -162,11 +179,19 @@
   flex-direction: column;
   gap: 2px;
   margin-bottom: 4px;
-  padding: 2px 8px 8px;
+  padding: 2px 6px 8px;
   border-bottom: 1px dashed #3d211c;
   color: #d9b78f;
   font-size: 13px;
   letter-spacing: 0.1em;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.rail:hover .railHead,
+.rail:focus-within .railHead {
+  opacity: 1;
 }
 
 .railHead small {
@@ -236,6 +261,14 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.rail:hover .zoneText,
+.rail:focus-within .zoneText {
+  opacity: 1;
 }
 
 .zoneText b {

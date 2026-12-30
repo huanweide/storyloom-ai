@@ -274,7 +274,16 @@ it.each(["工坊","现场"])("城镇%s到 ScenePlayBar 只送一次正式 action
   vi.stubGlobal("fetch",async (url:string,init?:RequestInit)=>{
     if(url.startsWith("/api/game/world/town?"))return {ok:true,json:async()=>({ok:true,visit:v,cards:[],capsules:[],wallet:{amount:40,currency:"文"},attitude:{}})};
     if(url.startsWith("/api/game/world/workshop?"))return {ok:true,json:async()=>market()};
-    if(init?.method==="POST")posts(url,JSON.parse(String(init.body)));
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      // 进铺和返回现场会读取同柜访客。只有空白名单查询不属于这次正文提交。
+      if (url === "/api/game/world/encounter" && body.op === "read" &&
+          body.sessionId === "test" && body.counter === "sword" && body.rev === 0 &&
+          Object.keys(body).every(k => ["op", "sessionId", "counter", "rev"].includes(k))) {
+        return {ok:true,json:async()=>({visitors:[],region:"落石镇",rev:0})};
+      }
+      posts(url,body);
+    }
     return {ok:false,json:async()=>({error:"测试断线"})};
   });
   render(<TownSandbox sessionId="test" onClose={()=>{}} />);

@@ -1,7 +1,7 @@
 "use client";
 import {ageMark} from "./role-age";
 import { gameAudio } from "./game-audio";
-import { RainLive, RainRooms } from "./RainLive";
+import { RainLive, RainRooms, RainEdgeRail } from "./RainLive";
 import { useEffect, useRef, useState } from "react";
 import { BROTHEL_PEOPLE, BROTHEL_ZONES, isBrothelRoomId, type BrothelRoomId } from "@/core/game/brothel";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
@@ -899,6 +899,7 @@ function Court(p: Props) {
     );
   return (
     <div className="rv-stage rc-stage">
+      <RainEdgeRail room={x.id} move={(id) => { if (!p.locked) go(id); }} />
       <div className="rv-scene" data-room-scene={x.id} hidden={!!panel}>
         <header className="rc-head">
           {hall ? (
@@ -929,7 +930,7 @@ function Court(p: Props) {
           )}
           {p.inspect && (
             <button data-op="inspect" onClick={p.inspect.run} title={p.inspect.hint}>
-              {p.inspect.label} · {p.inspect.cost} 行动
+              {p.inspect.label}
             </button>
           )}
           <button onClick={p.observe}>留意动静</button>

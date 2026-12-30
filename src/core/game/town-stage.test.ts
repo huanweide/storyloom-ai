@@ -6,7 +6,7 @@ type View=Parameters<typeof castAt>[0];
 const scene=(names:string[])=>{
  const base=visitView({clock:{period:1,day:1}},"我",{我:{}});
  const night={...base.v.night,seen:[]};
- return {...base,v:{...base.v,night},entry:{...base.entry,n:night},people:names,sleeping:["乙"],residents:[],relics:[],opening:"",
+ return {...base,v:{...base.v,night},entry:{...base.entry,n:night},manuscripts:{records:[]},people:names,sleeping:["乙"],residents:[],relics:[],opening:"",
    watch:{...base.watch,patrol:["丙"],ages:{丙:29}}} satisfies View;
 };
 const card=(name:string,role:string,age?:number)=>({name,role,age,bio:"",title:"",gender:"",avatarUrl:"",isSelf:false});

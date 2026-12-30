@@ -1,3 +1,5 @@
+import { faceName } from "./tidings-network";
+import { forbiddenOrder } from "./palace-law";
 import { normalizeClock } from "./world-clock";
 import { applyMoneyChanges, normalizeEconomy } from "./economy";
 import { workshopLocal, travellingArtisans } from "./workshop-presence";
@@ -77,7 +79,7 @@ function offers(c:CraftContext,shop:Shop,day:number):Offer[] {
         market.receipts.some(row=>row.id===id)) continue;
     const rows=c.items.filter(it=>it.craft?.id===id);
     const item=rows[0], craft=item?.craft;
-    if (rows.length!==1 || !craft || craft.city!==shop.city || craft.maker!==shop.keeper || craft.day>day ||
+    if (rows.length!==1 || !craft || craft.id.startsWith("wf:court:") || forbiddenOrder(item.name) || craft.city!==shop.city || craft.maker!==shop.keeper || craft.day>day ||
         item.owner!==shop.keeper || item.quantity!==1 || craft.resale || item.hidden || item.bound || item.damaged ||
         item.equipped || !(craft.durability>0) || c.sheets[shop.keeper]?.attire?.worn?.[craft.slot]?.itemId===id) continue;
     const discovery=discoveries.find(r=>r.id===craft.recipe && r.day<=craft.day);
@@ -100,7 +102,7 @@ export function novelShelf(c:CraftContext,shop:Shop):{id:string;name:string;pric
 }
 
 // 调用方完成钱袋核验后才交割，不另造同名物。只有居民会自动穿到空着的部位。
-function handOver(c:CraftContext,shop:Shop,offer:Offer,buyer:string,day:number,currency:string,label=buyer) {
+function handOver(c:CraftContext,shop:Shop,offer:Offer,buyer:string,day:number,currency:string,label=faceName(c,buyer)) {
   const {item,price,discovery}=offer,market=shop.market!;
   const {id,slot}=item.craft;
   const line="第"+day+"日，"+label+"在"+shop.city+"向"+shop.keeper+"购得"+item.name+"〔"+id+"〕，付"+price+currency+"。";
@@ -143,6 +145,22 @@ export function buyNovel(c:CraftContext,shop:Shop,id:string):string {
   if (me?.spiritStones!=null) me.spiritStones=payment.next.amount;
   transferBalance(c,shop.keeper,currency,seller+offer.price);
   return handOver(c,shop,offer,c.me,day,currency);
+}
+
+/** 买家凭听闻赶来仍要核对当日货架。与正常日结共用原件和钱袋。 */
+export function shelfOffer(c:CraftContext,shop:Shop,id:string,day:number) {
+  return offers(c,shop,day).find(o=>o.item.craft.id===id);
+}
+export function sellToResident(c:CraftContext,shop:Shop,id:string,buyer:string,day:number) {
+  const offer=shelfOffer(c,shop,id,day);
+  if(!offer||buyer===shop.keeper||!workshopLocal(c,shop,buyer,day)||!workshopLocal(c,shop,shop.keeper,day))return;
+  if(c.items.some(i=>i.owner===buyer&&i.craft?.recipe===offer.item.craft.recipe&&!i.damaged))return;
+  const {currency}=normalizeEconomy(c.ext.economy).wallet;
+  const cash=balance(c,buyer,currency),maker=balance(c,shop.keeper,currency);
+  if(cash===null||cash<offer.price||maker===null||!Number.isSafeInteger(maker+offer.price))return;
+  transferBalance(c,buyer,currency,cash-offer.price);
+  transferBalance(c,shop.keeper,currency,maker+offer.price);
+  return handOver(c,shop,offer,buyer,day,currency);
 }
 
 function stocked(shop:Shop,r:Recipe) {

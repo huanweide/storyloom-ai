@@ -12,6 +12,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
+import { ordinaryGiftQuantity } from "@/core/game/manuscript";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { applyMoneyChanges, formatMoney, normalizeEconomy } from "@/core/game/economy";
@@ -33,6 +34,7 @@ import { applyRelationDelta, giftRelationDelta, relationView, seedRelationState 
 import { verbRelationShift } from "@/core/game/verb-relation";
 import { pickD100 } from "@/core/game/roll-arbiter";
 import { loadScene } from "@/lib/game-scene";
+import { visitView } from "@/core/game/town-visit";
 import {
   buildVerbMenu, resolveVerb, normalizeVerbState, applyVerbOutcome, isPrivate, VERB_STAGES, VERB_DEFS,
   depthFromFacts, trustBaseFromFacts, verbEventFor,
@@ -57,14 +59,14 @@ function powerOf(realm: unknown): number {
   return 50;
 }
 
-function giftItemsOf(items: unknown): string[] {
+function giftItemsOf(items: unknown, me: string): string[] {
   if (!Array.isArray(items)) return [];
   const out: string[] = [];
   for (const it of items) {
     if (!it || typeof it !== "object") continue;
     const o = it as Record<string, unknown>;
     const name = String(o.name || "").trim();
-    const qty = num(o.qty ?? o.count ?? 1, 1);
+    const qty = ordinaryGiftQuantity(it, me);
     if (!name || qty <= 0) continue;
     if (/^(灵石|银两|银两|铜钱|文钱|货币)$/.test(name)) continue;
     out.push(name);
@@ -133,7 +135,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   const mySheet = sheets[me] || {};
   const verbState = normalizeVerbState(ext.verbs);
   const latestItems = Array.isArray((session.states?.[0] as any)?.items) ? ((session.states?.[0] as any).items as any[]) : [];
-  const giftItems = giftItemsOf(latestItems);
+  const giftItems = giftItemsOf(latestItems, me);
   const econ = normalizeEconomy(ext.economy, "");
   const priv = verbState.privateWith && verbState.privateWith === target;
   const sagaRelations = (session.saga as any)?.relations || null;
@@ -147,12 +149,18 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     bondKind: ties.bondKind, bondStage: ties.stage, affinity: ties.affinity, eventScore: ties.eventScore,
     trustStored: storedTrust, me, target, events,
   });
-  // 在不在场以当前场景为准（与互动抽屉同一口径）；读不到场景时保守按在场处理。
+  // 在不在场以当前场景为准；若正身处城镇且此人就在当前地点，也算当面在场。
   let isPresent = true;
   try {
     const { scene } = await loadScene(sessionId);
     if (Array.isArray(scene?.present)) isPresent = (scene.present as string[]).includes(target);
   } catch { /* 场景读不到时不改旧行为 */ }
+  if (!isPresent && ext.townVisit) {
+    try {
+      const tv = visitView(ext, me, sheets, latestItems);
+      if (Array.isArray(tv?.people) && tv.people.includes(target)) isPresent = true;
+    } catch { /* 城镇状态不可用时维持原判断 */ }
+  }
   const targetInfo: TargetInfo = {
     id: target, name: target, kind: "npc",
     alive: !(Array.isArray(ext.deaths) && ext.deaths.includes(target)),
@@ -270,7 +278,7 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
       const extNow = fresh.ext;
       const econNow = normalizeEconomy(extNow.economy, "");
       const itemsNow = Array.isArray(fresh.items) ? fresh.items : [];
-      if (itemName && !giftItemsOf(itemsNow).includes(itemName)) throw new StateWriteError("行囊里没有这件东西。", 400);
+      if (itemName && !giftItemsOf(itemsNow, me).includes(itemName)) throw new StateWriteError("行囊里没有这件东西。", 400);
       const warn = giftAmountWarn(amount, econNow.wallet.amount);
       if (amount > econNow.wallet.amount) throw new StateWriteError(warn || `钱不够：你只有 ${econNow.wallet.amount}。`, 400);
 
@@ -324,10 +332,16 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
           const built: any[] = [];
           let took = false;
           for (const it of itemsNow) {
-            if (!took && it && typeof it === "object" && String((it as any).name || "") === itemName) {
-              const q = Math.max(1, Math.trunc(num((it as any).qty ?? (it as any).count ?? 1, 1))) - 1;
+            const qty = ordinaryGiftQuantity(it, me);
+            if (!took && qty > 0 && String((it as any).name || "").trim() === itemName) {
+              const q = qty - 1;
               took = true;
-              if (q > 0) built.push({ ...(it as any), qty: q });
+              if (q > 0) {
+                const next = { ...(it as any), quantity: q };
+                if ("qty" in next) next.qty = q;
+                if ("count" in next) next.count = q;
+                built.push(next);
+              }
             } else built.push(it);
           }
           if (took && fresh.stateId) {
@@ -380,7 +394,7 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
     data.ext = wrote.ext;
     data.events = r.nextEvents;
     data.verbState = r.nextState;
-    if (r.builtItems) { data.latestItems = r.builtItems; data.giftItems = giftItemsOf(r.builtItems); }
+    if (r.builtItems) { data.latestItems = r.builtItems; data.giftItems = giftItemsOf(r.builtItems, me); }
     // v3.74.0：收下的礼不只记进旧来往账，也在已建立的关系轴上落一笔，妆阁关系台与外头读的是同一份。
     let relationEcho: any = null;
     if (r.reactionOut.accepted) {

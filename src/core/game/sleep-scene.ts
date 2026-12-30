@@ -124,6 +124,7 @@ export function hasSleepingRoom(venue: string, room: string, zone = "", place = 
 }
 
 function backdropFor(venue: string, room: string, outside: boolean, skin = 0): string {
+  if (venue === "palace" && room === "training") return "/weaver/ward/night/guest.webp";
   if (outside) {
     if (venue === "manor") return "/weaver/ward/night/manor.webp";
     if (venue === "inn") return "/weaver/ward/night/inn.webp";
@@ -238,7 +239,9 @@ export function buildSleepScene(input: {
     active: true,
     mode: "room_bed",
     skinId,
-    backdrop: resolveRoomSkin(skinId, undefined, "room_bed").backdrop.url || backdropFor(input.venue, input.room, false, input.skin),
+    backdrop: (input.venue === "palace" && input.room === "training")
+      ? backdropFor(input.venue, input.room, false, input.skin)
+      : resolveRoomSkin(skinId, undefined, "room_bed").backdrop.url || backdropFor(input.venue, input.room, false, input.skin),
     roomTitle: input.place.replace(/\s*·\s*潜入$/, ""),
     atmosphere: sleepingCount
       ? `月色透入窗棂，烛影压低，床榻上${actors.filter((a) => !a.awake).map((a) => a.name).join("与")}正安然沉睡（可容 ${2} 席）。`

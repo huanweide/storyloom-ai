@@ -9,12 +9,15 @@ import { relationFor, type RainState } from "./rain-house";
 import { applyRelationDelta } from "./relation-state";
 import { spend } from "./rain-service";
 import { appendEvent } from "./world-memory";
-import { readIntel, noteIntel } from "./world-intelligence";
+import { tableTalk, recordTableTalk } from "./tidings-talk";
+import { faceName } from "./tidings-network";
 import { normalizeTaskState } from "./task-core";
 
 type Group = SceneState & {
   cue: GroupView["cue"];
-  topic?: string[];
+  talkKey?: string;
+  speakerId?: string;
+  overheard?: boolean;
   hidden?: boolean;
   heard?: boolean;
   joined?: boolean;
@@ -36,14 +39,7 @@ type RecordState = {
 };
 type Row = Record<string, any>;
 const codes = ["檐下不留灯", "明月照归舟", "一夜过重山", "雨歇听残钟", "白露湿青苔", "燕子过南桥"];
-const rumours = [
-  ["花阁撤下的曲谱，背面有一串船号。", "琴师说那页纸，是从码头送来的。"],
-  ["有人把两份一模一样的拜帖分别送进了雅间。", "第二份压在乌木琴底下。"],
-  ["上月失踪的账房先生，昨天还托人来取旧伞。", "来人一口咬定，伞柄里藏着半张当票。"],
-  ["后巷收灯以后，送茶的人还来了两趟。", "第二趟的茶箱里，全是空白花牌。"],
-  ["有人出重金寻花阁的一张旧琴弦。", "琴弦上结了个双环扣，买主只认这记号。"],
-];
-// 用存档与游戏时间选择真人和线索，重新打开面板不掷第二次。
+// 同一时段沿用原席和口信，消息只能取自此刻仍在席上的人。
 function roll(s: string) {
   let h = 2166136261;
   for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
@@ -51,11 +47,6 @@ function roll(s: string) {
 }
 function identity(s: RainState, name: string) {
   return String(s.sheets[name]?.streetId || "人/" + name);
-}
-function shortName(s: RainState, n: string) {
-  const x = s.sheets[n];
-  if (x?.masked || x?.disguised || /蒙面|覆面/.test(x?.role || "")) return "蒙面客";
-  return n;
 }
 function scene(s: RainState) {
   const { me, ext, sheets } = s;
@@ -78,7 +69,8 @@ function scene(s: RainState) {
   const {stage,guests}=floorCast(ext,me,sheets);
   const available = view.people.filter(
     (n) =>
-      n !== me && streetAlive(sheets[n]) && !sheets[n].trainingState?.fainted && !view.sleeping.includes(n),
+      n !== me && streetAlive(sheets[n]) && !sheets[n].trainingState?.fainted && !view.sleeping.includes(n) &&
+      !sheets[n].away && !sheets[n].unavailable && !sheets[n].missing && !sheets[n].rainCareer?.seat,
   );
   const pass = state.phrase || state.sponsor || state.audience;
   const inside = !!pass && state.admitted === visit;
@@ -121,12 +113,14 @@ function scene(s: RainState) {
   const token = group?.id + "." + (group?.revision || 0);
   return { view, state, slot, visit, available, names, token, inside, gate, group, pass, actor };
 }
-function subject(s: RainState, g: Group) {
-  const t = normalizeTaskState(s.ext.tasks).active.find((t) => t.kind === "bounty");
-  if (g.cue === "cry") return ["有人抢了她手里的信。", "她认得那人的袖口，缝着半片银叶。"];
-  if (g.cue === "clash") return ["两人都说这块腰牌是自己的。", "背面刻着个陆字，谁也不肯翻过来。"];
-  if (t) return ["有人在打听「" + t.title + "」的进展。", "那人还问起了" + t.location + "，却不肯留名。"];
-  return rumours[roll(g.id + "story") % rumours.length];
+function conversation(s: RainState, names: string[], g: Group) {
+  // 已经开口的谈话不能在中途换人、换题；说话人收口后也不能用旧缓存补全。
+  if (g.talkKey === "" || (g.talkKey === undefined && (g.joined || g.heard || g.overheard))) return;
+  const topic = g.talkKey ? tableTalk(s, names, g.talkKey) : tableTalk(s, names);
+  if (!topic?.key || !names.includes(topic.speaker)) return;
+  if (g.talkKey !== undefined &&
+    (topic.key !== g.talkKey || identity(s, topic.speaker) !== g.speakerId)) return;
+  return topic;
 }
 export function towerView(s: RainState) {
   const ctx = scene(s);
@@ -135,7 +129,7 @@ export function towerView(s: RainState) {
   const urgent = g?.cue === "clash" || g?.cue === "cry";
   const faces = available.map((name, i) => {
     const card = s.sheets[name],
-      alias = shortName(s, name);
+      alias = faceName(s, name);
     const known =
       alias === name &&
       ((!!g?.joined && names.includes(name)) ||
@@ -165,6 +159,8 @@ export function towerView(s: RainState) {
       : [],
   );
   const group = projection.groups[0];
+  const speaker = names.find(n => identity(s, n) === g?.speakerId);
+  const quotedBy = speaker && group?.members.find(m => m.token === faces[available.indexOf(speaker)].token)?.label;
   const tasks = normalizeTaskState(s.ext.tasks);
   const done = tasks.history.filter((t) => t.kind === "bounty" && t.outcome === "paid");
   return {
@@ -177,9 +173,12 @@ export function towerView(s: RainState) {
             ...group,
             urgent,
             hidden: !!g.hidden,
+            overheard: !!g.overheard,
             heard: !!g.heard,
+            word: g.heard ? state.phrase : undefined,
             joined: !!g.joined,
-            response: g.response,
+            quotedBy,
+            response: g.talkKey !== undefined ? g.response : undefined,
             said: g.said,
             prompted: g.prompted,
           }
@@ -241,7 +240,7 @@ export function towerStep(s: RainState, b: Row) {
   };
   if (b.op === "tower_stairs") {
     if (inside || gate) throw Error("你已经在楼梯上了。");
-    if (!pass) return note("守门人按住了门环。「这里不迎散客。去花厅听听旁人说什么。」");
+    if (!pass) return note("守门人按住了门环。「这里不迎散客。」");
     state.gate = visit;
     state.warning = undefined;
     return note("暗门开了一线。石阶尽头，守卫提灯拦住了你。");
@@ -290,20 +289,23 @@ export function towerStep(s: RainState, b: Row) {
   const next: Group = { ...g, revision: g.revision + 1 };
   state.group = next;
   const close = () => Object.assign(next, interruptScene(g, { id: "end/" + token, kind: "dispersed" }));
-  const code = codes[roll(g.id + "pass") % codes.length];
-  next.topic = g.topic ?? subject(s, g);
-  const [a, z] = next.topic;
-  const phrase = "「" + code + "」";
-  const learn = () => {
-    state.phrase = code;
-    s.ext.worldIntel = noteIntel(readIntel(s.ext.worldIntel), {
-      source: "花厅耳闻",
-      claim: a + z + " 屏风背后的递话是" + phrase + "。",
-    });
+  const hear = (how: "listen" | "overhear" | "join") => {
+    const topic = conversation(s, names, g);
+    next.talkKey = topic?.key || "";
+    next.speakerId = topic ? identity(s, topic.speaker) : undefined;
+    if (topic) recordTableTalk(s, names, topic.key, how);
+    return topic;
   };
+  if (b.op === "tower_overhear" && !urgent && !g.overheard && !g.hidden && !g.joined && !g.heard) {
+    const topic = hear("overhear");
+    next.overheard = true;
+    next.response = "“" + (topic?.first || "这茶凉了，添些热水吧。") + "”";
+    return note("近处传来半句话，余下的被杯盏声盖住了。");
+  }
   if (b.op === "tower_hide" && !urgent && !g.hidden && !g.joined && !g.heard) {
     spend(actor, 1);
     next.hidden = true;
+    next.response = undefined;
     return note("你借着过路茶客的身影，藏到了绣帘后。");
   }
   if (b.op === "tower_listen" && !g.heard && !g.joined && !urgent) {
@@ -312,20 +314,22 @@ export function towerStep(s: RainState, b: Row) {
       for (const n of names) bond(n, -2, "花厅偷听被发觉");
       return note("茶盏停在半空。「朋友，想听就过来坐。」几个人散开了，你的举动已被察觉。", names);
     }
-    learn();
+    const topic = hear("listen");
     next.heard = true;
-    next.response = "“" + a + "”\n“" + z + " 去屏风后，记住这句，" + phrase + "。”";
-    return note("隔帘听到" + a + z + " 口信" + phrase + "已记入传闻簿。");
+    next.response = topic ? "“" + topic.first + "”\n“" + topic.second + "”" : "“茶还是烫些好。”\n“这一壶我来续。”";
+    state.phrase = codes[roll(g.id + "pass") % codes.length];
+    return note("绣帘拂过桌角，有人另向邻座递了句口信。");
   }
   if (b.op === "tower_join" && !g.joined) {
+    const topic = hear("join");
     next.joined = true;
     next.hidden = false;
-    next.response = urgent
-      ? "一人把你拉到灯下。“来得正好，给我们评评理。" + a + "”"
-      : "对方腾出一张凳子。“你也听说了？" + a + "”";
-    return note("你" + (urgent ? "拦在两人之间" : "在旁边坐下") + "，听他们说起" + a, names);
+    const first = topic?.first || (urgent ? "先把凳子扶起来。" : "新添的茶，喝一盏？");
+    next.response = (urgent ? "一人把你拉到灯下。" : "对方腾出一张凳子。") + "“" + first + "”";
+    return note(urgent ? "你拦在两人之间。" : "你在旁边坐下。", names);
   }
   if (b.op === "tower_reply" && g.joined && !g.said && b.text?.trim()) {
+    next.talkKey ??= "";
     next.said = b.text.trim().slice(0, 160);
     const rude = /闭嘴|滚开|胡扯|蠢货/.test(next.said!);
     // 给没接上话的人一次追问的机会，闲聊不反复刷好感。
@@ -335,30 +339,34 @@ export function towerStep(s: RainState, b: Row) {
         next.said!,
       )
     ) {
+      recordTableTalk(s, names, "", "reply", next.said);
       if (g.prompted) {
         close();
         return note("几个人见你无意细问，转头招呼小二撤了茶。", names);
       }
       next.prompted = next.said;
       next.said = undefined;
-      next.response = "“" + a + " 你想问什么，直说便是。”";
+      next.response = "“你想问什么，直说便是。”";
       return note("你应了一声，对面的人在等你开口。", names);
     }
     for (const n of names) bond(n, rude ? -2 : 1, "花厅当面接话");
     if (rude) {
+      recordTableTalk(s, names, "", "reply", next.said);
       close();
       return note("你一句话噎住了满桌人。对方拂袖而去。", names);
     }
     if (urgent) next.cue = "murmur";
-    next.response = "“" + z + " 去后巷问守门的，就说有人替你作保。”";
-    state.sponsor = shortName(s, names[0]);
-    s.ext.worldIntel = noteIntel(readIntel(s.ext.worldIntel), { claim: a + z, source: "花厅交谈" });
-    return note("你说「" + next.said + "」 " + z + " " + state.sponsor + "答应为你引荐。", names);
+    const topic = conversation(s, names, g);
+    recordTableTalk(s, names, topic?.key || "", "reply", next.said);
+    if (!topic) next.speakerId = undefined;
+    state.sponsor = faceName(s, topic?.speaker || names[0]);
+    next.response = "“" + (topic?.second || "也没什么新鲜事，坐下来喝口茶罢。") + "”";
+    return note(state.sponsor + "放下茶盏。“你若有意上楼，我替你引荐。”", names);
   }
   if (b.op === "tower_break") {
     close();
     for (const n of names) bond(n, urgent ? 2 : g.joined ? 0 : -1, urgent ? "花厅解围" : "打断谈话");
-    if (urgent) state.sponsor = shortName(s, names[0]);
+    if (urgent) state.sponsor = faceName(s, names[0]);
     return note(
       urgent
         ? "你隔开争执的两人。" + state.sponsor + "低声道谢，答应在侧梯为你引荐。"

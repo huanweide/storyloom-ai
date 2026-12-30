@@ -96,7 +96,7 @@ describe("InteractionTalk · v3.70.0 斯瑞改版：赠送回到交互按钮行�
     expect(document.querySelector(".it-sent")?.textContent).toContain("会演在正文里");
   });
 
-  it("赠送只在交互按钮行里出现一次：钱囊没有独立赠银区，角色卡旁的补充动作面板也不再另设赠送入口", () => {
+  it("钱囊没有独立赠银区，角色卡的来往面板仅有一个赠送入口", () => {
     render(<InteractionTalk {...baseProps} onSpeak={vi.fn()} />);
     expect(kindBtn("赠送")).toBeTruthy();
     const money = read("src/components/game/saga/MoneyPanel.tsx");
@@ -105,7 +105,8 @@ describe("InteractionTalk · v3.70.0 斯瑞改版：赠送回到交互按钮行�
     expect(money).not.toContain("ec-gift-card");
     const verb = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(verb).not.toContain("添些灵石");
-    expect(verb).not.toContain("mvi-picks");
+    expect(verb.match(/data-testid="mvi-btn-gift"/g)).toHaveLength(1);
+    expect(verb).toContain("mvi-panel-gift");
     expect(verb).not.toContain('"赠送": "赠送"');
     expect(verb).not.toContain("GIFT_OPT");
     expect(verb).toContain('v.id !== "gift"');

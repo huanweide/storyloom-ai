@@ -67,6 +67,7 @@ import {
   advanceReports,
   requestDossier,
   rollDailyNpcCases,
+  seatGallery,
   ensurePlayerCriminalTrial,
   joinGallery,
   beginTrialHearing,
@@ -109,7 +110,37 @@ const CRIMES = Object.keys(CRIME_DEFS) as CrimeKind[];
 const EVIDENCE_KINDS = ["witness", "physical", "confession", "paper"];
 
 function isDeadSheet(sheet: any): boolean {
-  return Boolean(sheet && (sheet.dead || sheet.relationState?.dead));
+  return Boolean(sheet && (sheet.dead || sheet.alive === false || sheet.status?.dead || sheet.relationState?.dead));
+}
+
+function isUnavailableForCourt(sheet: any): boolean {
+  return Boolean(
+    !sheet ||
+    isDeadSheet(sheet) ||
+    sheet.fainted ||
+    sheet.trainingState?.fainted ||
+    sheet.away ||
+    sheet.imprisoned ||
+    sheet.relationState?.imprisoned ||
+    sheet.asleep ||
+    sheet.incapacitated ||
+    sheet.status?.unconscious,
+  );
+}
+
+/** 统一计算可入旁听席的真实角色卡候选人：排除本人、死者、官席、羁押、昏迷、离场与非人名条目。 */
+function eligibleGalleryNames(
+  sheets: Rec,
+  me: string,
+  dead: Set<string>,
+  seats: Record<string, string> | undefined,
+  j: JusticeState,
+  day: number,
+): string[] {
+  const officials = new Set(Object.values(seats || {}).filter(Boolean));
+  return npcCandidatesOf(sheets, me, dead)
+    .map((c) => c.name)
+    .filter((name) => !officials.has(name) && !confined(j, name, day) && !isUnavailableForCourt(sheets[name]));
 }
 
 function deadNamesOf(sheets: Rec): Set<string> {
@@ -143,6 +174,7 @@ function courtroom(j: JusticeState,sheets: Rec,sagaId:string,me:string){
   const judge=posts?.judge, clerk=posts?.penal_registrar||posts?.penal_clerk, advisor=posts?.advisor;
   const names=new Set([me,judge,clerk,advisor]);
   for(const t of j.litigation?.trials||[]){
+    for(const name of t.gallery||[])names.add(name);
     names.add(t.plaintiff.name);names.add(t.defendant.name);
     for(const w of t.witnesses) names.add(w.name);
   }
@@ -237,8 +269,9 @@ function personaOf(sheets: Rec, name: string) {
 }
 
 const SPEECH_ROLES = new Set(["judge", "advisor", "clerk", "plaintiff", "defendant", "witness", "player", "spectator", "narrator", "stage"]);
-function parseLlmSpeeches(raw: any, judgeName: string): LlmCourtSpeech[] {
+function parseLlmSpeeches(raw: any, judgeName: string, allowedGallery?: string[]): LlmCourtSpeech[] {
   if (!Array.isArray(raw)) return [];
+  const gallerySet = allowedGallery ? new Set(allowedGallery) : null;
   return raw.slice(0, 5).map((x: any) => {
     let role = str(x?.role, 16) as TranscriptItem["role"];
     if (!SPEECH_ROLES.has(role)) {
@@ -248,7 +281,7 @@ function parseLlmSpeeches(raw: any, judgeName: string): LlmCourtSpeech[] {
     let speaker = str(x?.speaker, 24) || (role === "judge" ? judgeName : role === "narrator" ? "堂上实景" : "堂上");
     if (role === "judge") speaker = judgeName;
     return { speaker, role, text: str(x?.text, 380) };
-  }).filter((m) => m.text);
+  }).filter((m) => m.text && (m.role !== "spectator" || (gallerySet ? gallerySet.has(m.speaker) : true)));
 }
 
 function validNewEvidence(raw: any, sheets: Rec, dead: Set<string>, me: string): TrialEvidence[] {
@@ -316,7 +349,8 @@ export async function GET(req: Request) {
         candidates: npcCandidatesOf(sheets, me, dead).filter(n=>!confined(cur,n.name,gameDayOf(ctxExt,ctx.round)) && !Object.values(synced.career.seats).includes(n.name)),
         rng: Math.random,
       });
-      cur = { ...cur, litigation: rolled.litigation };
+      const gallery = eligibleGalleryNames(sheets, me, dead, synced.career.seats, cur, gameDayOf(ctxExt, ctx.round));
+      cur = { ...cur, litigation: seatGallery(rolled.litigation, gallery) };
       const rmNext = tickRumorMill(ctxExt.rumorMill, { day: gameDayOf(ctxExt, ctx.round), sheets, me });
       return {
         patch: {
@@ -466,14 +500,17 @@ export async function POST(req: Request) {
           if (c0.verdict || !["wanted", "custody", "trial"].includes(c0.status)) {
             return NextResponse.json({ ok: false, error: "此刑案已销案或刑结归档，不可重复提堂；若确有新冤，请到值房「告状 · 申冤」递状。" }, { status: 409 });
           }
-          t0 = ensurePlayerCriminalTrial(lit0, c0, { round: round0, day: day0, me }).trial;
+          const ens0 = ensurePlayerCriminalTrial(lit0, c0, { round: round0, day: day0, me });
+          t0 = ens0.trial;
+          seatGallery(ens0.litigation, eligibleGalleryNames(sheetsFinal, me, dead, j0.career?.seats, j0, day0));
         } else {
           t0 = pickTrial0();
+          if (t0) seatGallery(lit0, eligibleGalleryNames(sheetsFinal, me, dead, j0.career?.seats, j0, day0));
         }
         if (!t0 || (!useCaseMode && t0.status !== "scheduled") || (useCaseMode && lit0.trials.some(t=>t.caseRef===caseId&&t.status==="hearing"))) return NextResponse.json({ ok: false, error: "找不到可开堂的案卷，或此案已画押归档。" }, { status: 409 });
         const pr = buildCourtTurnPrompt(t0, ctxForTrial(t0, `（升堂鼓三通，皂隶喝堂威。请主持写开场堂录：推官升座喝问案情，原告扼要陈词，被告当堂回话，全部用角色真实姓名与性格说话）`, true));
         const r = await courtLlmComplete(pr.system, pr.user, { json: true, maxTokens: 1300 });
-        let speeches = parseLlmSpeeches(r?.json?.speeches, judge0.name);
+        let speeches = parseLlmSpeeches(r?.json?.speeches, judge0.name, t0.gallery || []);
         if (!speeches.length) {
           speeches = [
             { speaker: judge0.name, role: "judge", text: `升堂！本官${judge0.name}今日主审《${t0.title}》。堂下原告${t0.plaintiff.name}、被告${t0.defendant.name}，把所告何事从实说来！` },
@@ -485,6 +522,7 @@ export async function POST(req: Request) {
       } else if (action === "court_say") {
         const t0 = pickTrial0();
         if (!t0 || t0.status === "closed") return NextResponse.json({ ok: false, error: "这场堂审已结案，去旁听新案或对旧案喊冤申诉吧。" }, { status: 409 });
+        seatGallery(lit0, eligibleGalleryNames(sheetsFinal, me, dead, j0.career?.seats, j0, day0));
         const playerInput = str(body?.text || body?.message, 500);
         if (!playerInput) return NextResponse.json({ ok: false, error: "写下你此刻在公堂上要说的话或要做的动作。" }, { status: 400 });
         const isAct = body?.mode === "act";
@@ -493,7 +531,7 @@ export async function POST(req: Request) {
         const addressed=pressed?.witnessName||t0.defendant.name;
         const pr = buildCourtTurnPrompt(t0, ctxForTrial(t0, playerInput, isAct));
         const r = await courtLlmComplete(pr.system, pr.user, { json: true, maxTokens: 1400 });
-        let speeches = parseLlmSpeeches(r?.json?.speeches, judge0.name);
+        let speeches = parseLlmSpeeches(r?.json?.speeches, judge0.name, t0.gallery || []);
         let advanceTo = r?.json && COURT_PHASE_FLOW.includes(r.json.advanceTo) ? (r.json.advanceTo as any) : null;
         let newEv: TrialEvidence[] = validNewEvidence(r?.json?.newEvidence, sheets, dead, me);
         let defDelta = r?.json ? Math.max(0, Math.min(3, Math.round(Number(r.json.defenseDelta) || 0))) : 0;
@@ -592,25 +630,58 @@ export async function POST(req: Request) {
           pre = { kind: "court_advance", trialId: t0.id, to, speeches };
         }
       } else if (action === "court_chat") {
+        const reqTrialId = str(body?.trialId || body?.focusTrialId, 40);
         const t0 = pickTrial0() || null;
-        const target = str(body?.target, 24) || "spectator";
-        let targetName = str(body?.targetName, 24);
-        let roleLabel = "旁听百姓";
-        targetName="";
-        if (target === "judge") { targetName = judge0.name; roleLabel = "主审推官"; }
-        else if(target==="advisor" && office0.advisor){targetName=office0.advisor.name;roleLabel="幕友";}
-        else if (target === "clerk") { targetName = clerkName; roleLabel = clerkPersona.title || "值房书吏"; }
-        else if (target === "plaintiff" && t0 && !t0.plaintiff.isPlayer) { targetName = t0.plaintiff.name; roleLabel = `本案原告·${t0.plaintiff.title || "苦主"}`; }
-        else if (target === "defendant" && t0 && !t0.defendant.isPlayer) { targetName = t0.defendant.name; roleLabel = `本案被告·${t0.defendant.title || "被告"}`; }
-        else if (target === "witness" && t0) {
-          const w = t0.witnesses.find((x: any) => x.name !== me && !dead.has(x.name) && (!body.targetName || x.name===body.targetName));
-          if (w) { targetName = w.name; roleLabel = "本案证人"; }
+        if (reqTrialId && !t0) {
+          return NextResponse.json({ ok: false, error: "找不到指定的堂审案卷。" }, { status: 409 });
         }
-        if (!targetName || targetName === me || dead.has(targetName) || (targetName !== clerkName && targetName !== judge0.name && !sheetsFinal[targetName])) {
-          const litigants = new Set(t0 ? [t0.plaintiff.name, t0.defendant.name] : []);
-          const cand = npcCandidatesOf(sheetsFinal, me, dead).find((c) => !litigants.has(c.name) && c.name !== judge0.name && !/推官|幕友/.test(c.title));
-          targetName = cand?.name || str(targetName, 24) || "老茶客";
-          roleLabel = cand ? `旁听百姓·${cand.title}` : "堂下百姓";
+        const target = str(body?.target, 24) || "spectator";
+        const reqName = str(body?.targetName, 24);
+        const eligible = new Set(eligibleGalleryNames(sheetsFinal, me, dead, j0.career?.seats, j0, day0));
+        let targetName = "";
+        let roleLabel = "旁听百姓";
+        if (target === "spectator") {
+          if (!t0) return NextResponse.json({ ok: false, error: "当前没有可旁听的案卷。" }, { status: 409 });
+          const barred = new Set([
+            t0.plaintiff.name,
+            t0.defendant.name,
+            ...t0.witnesses.map((w: any) => w.name),
+            ...t0.evidence.map((e: any) => e.witnessName).filter(Boolean),
+          ]);
+          if (!reqName || !t0.gallery?.includes(reqName) || barred.has(reqName) || !eligible.has(reqName)) {
+            return NextResponse.json({ ok: false, error: "此人不在本案旁听席。" }, { status: 409 });
+          }
+          targetName = reqName;
+          roleLabel = "旁听者·" + str(sheetsFinal[reqName]?.title || "百姓", 30);
+        } else if (target === "judge") {
+          targetName = judge0.name;
+          roleLabel = "主审推官";
+        } else if (target === "advisor") {
+          if (!office0.advisor) return NextResponse.json({ ok: false, error: "堂上暂未设幕友。" }, { status: 409 });
+          targetName = office0.advisor.name;
+          roleLabel = "幕友";
+        } else if (target === "clerk") {
+          targetName = clerkName;
+          roleLabel = clerkPersona.title || "值房书吏";
+        } else if (target === "plaintiff") {
+          if (!t0 || t0.plaintiff.isPlayer || dead.has(t0.plaintiff.name)) {
+            return NextResponse.json({ ok: false, error: "原告不在堂前或不可交谈。" }, { status: 409 });
+          }
+          targetName = t0.plaintiff.name;
+          roleLabel = `本案原告·${t0.plaintiff.title || "苦主"}`;
+        } else if (target === "defendant") {
+          if (!t0 || t0.defendant.isPlayer || dead.has(t0.defendant.name)) {
+            return NextResponse.json({ ok: false, error: "被告不在堂前或不可交谈。" }, { status: 409 });
+          }
+          targetName = t0.defendant.name;
+          roleLabel = `本案被告·${t0.defendant.title || "被告"}`;
+        } else if (target === "witness") {
+          const w = t0?.witnesses.find((x: any) => x.name !== me && !dead.has(x.name) && (!reqName || x.name === reqName));
+          if (!w) return NextResponse.json({ ok: false, error: "此人不是本案证人。" }, { status: 409 });
+          targetName = w.name;
+          roleLabel = "本案证人";
+        } else {
+          return NextResponse.json({ ok: false, error: "未知的交谈对象。" }, { status: 400 });
         }
         const message = str(body?.message || body?.text, 350);
         if (!message) return NextResponse.json({ ok: false, error: "写句你想说的话。" }, { status: 400 });
@@ -671,7 +742,11 @@ export async function POST(req: Request) {
         const time=visitTime(ext,steps,undefined,undefined,true);
         Object.assign(patch,time);clock=time.clock;tickPrison(j,clock.day);
       };
-      const finish = () => ({
+      const finish = () => {
+        if (j.litigation) {
+          j = { ...j, litigation: seatGallery(j.litigation, eligibleGalleryNames(sheetsFinal, me, dead, j.career?.seats, j, clock.day)) };
+        }
+        return ({
 
         patch: {
           ...patch,
@@ -701,6 +776,7 @@ export async function POST(req: Request) {
           courtLlm: { available: Boolean(llmCfgPost), label: llmCfgPost?.label || "堂审 LLM" },
         },
       });
+      };
 
       const withWitnessNames = (list: Evidence[]): Evidence[] => {
         const used = new Set<string>();
@@ -1021,10 +1097,9 @@ export async function POST(req: Request) {
           const settled=getLit(j).trials.find(t=>t.id===tNow.id)!;
           commitSentence(j,settled,clock.day);
           if(confined(j,settled.defendant.name,clock.day))patch.partyMembers=(ext.partyMembers||[]).filter((n:string)=>n!==settled.defendant.name);
-          result.note=tNow.title+" · "+verdictLabel+" · "+verdictNote;
-          result.people=[tNow.plaintiff.name,tNow.defendant.name].filter(n=>n!==me);
+          const people = [tNow.plaintiff.name, tNow.defendant.name].filter((n) => n !== me);
           focusTrialForView = preData.trialId;
-          result = { verdict, verdictLabel, note: `${verdictLabel}！判词已宣。` };
+          result = { verdict, verdictLabel, people, note: `${verdictLabel}！判词已宣。` };
         } else {
           const adv = advancePhasePure(getLit(j), preData.trialId, round);
           let litNext = adv.litigation;

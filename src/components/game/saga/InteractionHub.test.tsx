@@ -135,8 +135,8 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     await openCard(u, "阮白");
     expect(u.container.querySelector(".ih-who")?.textContent).toContain("阮白");
     expect(u.container.querySelector(".ih-who")?.textContent).toContain("我自己");
-    expect(u.container.querySelector(".ih-where")?.textContent).toBe("此刻：揽月殿 · 第3日·午");
-    fireEvent.click(u.getByRole("button", { name: "‹ 返回角色卡" }));
+    expect(u.container.querySelector(".ih-sub")?.textContent).toBe("揽月殿 · 第3日·午");
+    fireEvent.click(u.getByRole("button", { name: "‹ 返回" }));
     await waitFor(() => expect(u.container.querySelectorAll(".ih-card").length).toBe(5));
   });
 
@@ -300,7 +300,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
     expect(block).toContain("position: fixed");
     expect(block).toContain("right: 56px");
     expect(block).toMatch(/width:\s*440px/);
-    expect(block).toMatch(/z-index:\s*70/);
+    expect(block).toMatch(/z-index:\s*1950/);
     // v3.31.1 复盘（实测截图抓到的）：--nv-surface-1 在宣纸主题里是 rgba(...,0.030)，几乎全透明 →
     // 抽屉底下的正文、别的抽屉整片透出来叠字。抽屉的底必须是实色纸面。
     const decl = block.replace(/\/\*[\s\S]*?\*\//g, ""); // 去掉注释，只看真生效的声明
@@ -315,7 +315,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
 
   it("v3.31.1 复盘：互动抽屉与其它大抽屉互斥（别的抽屉后开，互动自动收起；点互动会把别的都关了）", () => {
     expect(page).toContain(
-      "if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen || tasksOpen || dungeonOpen) setShowSocial(false);"
+      "if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || tasksOpen || dungeonOpen) setShowSocial(false);"
     );
     expect(page).toContain(
       "setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false);"

@@ -207,7 +207,7 @@ export function normalizeFamily(raw: unknown): FamilyLedger {
       round: Math.max(0, Math.trunc(num(a.round, 0))),
       day: Math.max(1, Math.trunc(num(a.day, 1))),
       checkAfterRound: Math.max(1, Math.trunc(num(a.checkAfterRound, 1))),
-      status: (["pending", "conceived", "none"].includes(String(a.status)) ? a.status : "pending") as "pending" | "conceived" | "none",
+      status: (["pending", "conceived", "none", "uncertain"].includes(String(a.status)) ? a.status : "pending") as FamilyAttempt["status"],
       ...(typeof a.chance === "number" && Number.isFinite(a.chance) ? { chance: Math.max(0, Math.min(1, a.chance)) } : {}),
       ...(a.unknownFather === true ? { unknownFather: true } : {}),
     };
@@ -220,7 +220,7 @@ export function normalizeFamily(raw: unknown): FamilyLedger {
     const mother = str(p.mother, 60);
     if (!id || !parents || !mother) return null;
     return {
-      id, parents, mother,
+      id, parents:p.fatherKnown===false?[mother,"生父未明"]:parents, mother,
       conceivedDay: Math.max(1, Math.trunc(num(p.conceivedDay, 1))),
       dueDay: Math.max(1, Math.trunc(num(p.dueDay, 1))),
       status: p.status === "born" ? "born" as const : "active" as const,
@@ -242,7 +242,7 @@ export function normalizeFamily(raw: unknown): FamilyLedger {
     return {
       id,
       name: c.name === null ? null : str(c.name, 60) || null,
-      parents, mother,
+      parents:c.fatherKnown===false?[mother,"生父未明"]:parents, mother,
       sex: c.sex === "男" ? "男" as const : "女" as const,
       birthDay,
       birthChapter: Math.max(0, Math.trunc(num(c.birthChapter, 0))),
@@ -340,7 +340,7 @@ export type Gender = "男" | "女" | "其他" | "未知";
 
 export function normalizeGender(raw: unknown): Gender {
   const text = str(raw, 20);
-  if (/男|male/i.test(text) && !/女/.test(text)) return "男";
+  if (/男|^male$/i.test(text) && !/女/.test(text)) return "男";
   if (/女|female/i.test(text)) return "女";
   if (/其他|other|非二元/.test(text)) return "其他";
   return "未知";
@@ -395,6 +395,35 @@ export interface AdvanceFamilyInput {
 }
 
 /** 记录一次已被正文确认的双修；round+父母决定幂等键，重复解析同一轮不会重复抽签。 */
+export function knownParents(row:{mother:string;parents:string[];fatherKnown?:boolean}){
+  return row.fatherKnown===false?[row.mother]:row.parents;
+}
+
+type FamilyReceipt={kind:string;outcome:string;target:string;mother?:string};
+// NPC 事件和玩家回执分别结算，不能从旁观文字反推出玩家也参与其中。
+export function isNpcOnlyScene(marks:FamilyReceipt[],partners:string[],explicit:boolean){
+  if(marks.some(m=>m.kind==="dual"&&m.outcome==="completed"))return false;
+  const people=new Set(marks.filter(m=>m.kind==="npc").flatMap(m=>[m.mother,m.target]));
+  return people.size>0&&(!explicit||partners.every(n=>people.has(n)));
+}
+
+export function recordNpcFamilies(family:FamilyLedger,marks:FamilyReceipt[],sheets:Record<string,any>|null,me:string,round:number,day:number,deaths:Record<string,unknown>={}){
+  if(!sheets)return family;
+  let result=family;
+  for(const m of marks){
+    if(m.kind!=="npc"||m.outcome!=="completed"||!m.mother)continue;
+    const a=m.mother,b=m.target;
+    if(a===b||[a,b].includes(me)||marks.some(other=>other.kind==="npc"&&other.outcome==="blocked"&&other.mother===a&&other.target===b))continue;
+    const valid=[a,b].every(name=>{
+      const s=Object.hasOwn(sheets,name)&&sheets[name];
+      return s&&!deaths?.[name]&&!s.dead&&!s.status?.dead&&!s.relationState?.dead&&s.alive!==false&&!s.eunuch&&(parseAge(s.age)??0)>=ADULT_AGE;
+    });
+    if(!valid||normalizeGender(sheets[a].gender||sheets[a].sex)!=="女"||normalizeGender(sheets[b].gender||sheets[b].sex)!=="男")continue;
+    result=recordDualAttempt(result,{parents:[a,b],mother:a,round,day}).family;
+  }
+  return result;
+}
+
 export function recordDualAttempt(
   family: FamilyLedger,
   input: { parents: [string, string]; mother: string; round: number; day: number; chance?: number; unknownFather?: boolean },
@@ -436,12 +465,12 @@ export function resolveConceptions(
     const chance = typeof attempt.chance === "number" ? attempt.chance : next.settings.conceptionChance;
     const lucky = input.random(attempt.id) < chance;
     if (!busy && lucky) {
-      const id = `p_${attempt.id}`;
+      const id = `p_${attempt.mother}_${attempt.day}_${attempt.round}`;
       if (!next.pregnancies.some((p) => p.id === id)) {
         // v3.37.0 血脉存疑：同一段受孕窗口（前后 20 日）里母亲身边出现过别的男人，或本就说不清是谁 → 生父记「？？」。
         const candidates = new Set<string>([attempt.parents[0], attempt.parents[1]].filter((n) => n && n !== attempt.mother));
         for (const other of next.attempts) {
-          if (other.id === attempt.id || other.mother !== attempt.mother || other.status === "none") continue;
+          if (other.id === attempt.id || other.mother !== attempt.mother || other.chance === 0) continue;
           if (Math.abs(other.day - attempt.day) > 20) continue;
           const man = other.parents.find((n) => n && n !== other.mother);
           if (man) candidates.add(man);
@@ -450,18 +479,18 @@ export function resolveConceptions(
         const pregnancy: Pregnancy = {
           id,
           mother: attempt.mother,
-          parents: attempt.parents,
+          parents: uncertain ? [attempt.mother,"生父未明"] : attempt.parents,
           // 孕期从双修当天算起；后续回合只是“确认有孕”，不是那天才受孕。
           conceivedDay: attempt.day,
           dueDay: attempt.day + next.settings.pregnancyDays,
           status: "active",
-          ...(uncertain ? { fatherKnown: false, fatherCandidates: [...candidates].slice(0, 4) } : {}),
+          ...(uncertain ? { fatherKnown: false, fatherCandidates: [...candidates].sort().slice(0, 8) } : {}),
         };
         next.pregnancies.push(pregnancy);
         conceived.push(pregnancy);
         appendEvent(next.events, {
           id: `preg_${id}`, type: "pregnancy", day: input.day, chapter: input.chapter, round: input.round,
-          text: `${attempt.mother} 有孕，预计第 ${input.day + next.settings.pregnancyDays} 日生产${uncertain ? "（孩子的生父是谁，却一时说不清）" : ""}`,
+          text: `${attempt.mother} 有孕，预计第 ${pregnancy.dueDay} 日生产${uncertain ? "（孩子的生父是谁，却一时说不清）" : ""}`,
         }, id);
       }
       attempt.status = "conceived";
@@ -470,7 +499,15 @@ export function resolveConceptions(
       missed.push(attempt);
     }
   }
-  return { family: next, conceived, missed };
+  // 同一受孕窗口不保留哪一个候选命中了随机数。读档或送往正文都只能知道候选人。
+  for(const p of next.pregnancies){
+    if(p.fatherKnown!==false)continue;
+    for(const a of next.attempts){
+      if(a.mother===p.mother&&Math.abs(a.day-p.conceivedDay)<=20&&
+        a.parents.some(n=>p.fatherCandidates?.includes(n)))a.status="uncertain";
+    }
+  }
+  return {family:next,conceived,missed:missed.filter(a=>a.status==="none")};
 }
 
 export interface AdvanceFamilyResult {
@@ -806,4 +843,29 @@ export function nurtureChild(
       : `${child.name}在「${track}」上受了第 ${counts[track]} 番教导`,
   }, track);
   return { family: next, child, ...(gained ? { gained } : {}) };
+}
+
+// 仅处理正文已取名、母亲名下恰有一名未取名子女的 NPC 家庭。玩家子女仍走原有取名页。
+export function registerNpcChildren(ledger:FamilyLedger,marks:FamilyReceipt[],current:Record<string,any>,me:string){
+  const sheets={...current};
+  let family=ledger,changed=false;
+  for(const m of marks){
+    if(m.kind!=="name"||!m.mother||m.outcome!=="completed"||!/^[\p{Script=Han}]{2,6}$/u.test(m.target))continue;
+    const name=m.target,waiting=family.children.filter(c=>c.mother===m.mother&&!c.named);
+    if(waiting.length!==1||name===me||Object.hasOwn(sheets,name))continue;
+    const child=waiting[0],parents=knownParents(child);
+    if(parents.includes(me)||!parents.every(n=>Object.hasOwn(sheets,n)))continue;
+    const mother=sheets[child.mother];
+    const atCourt=!!mother.royalSeat&&!mother.eunuch;
+    sheets[name]={name,age:child.age,gender:child.sex,role:atCourt?(child.sex==="男"?"宫中男孩":"宫中女孩"):"孩子",
+      background:child.mother+"所生。"+(child.fatherKnown===false?"生父未明。":"")+(atCourt?"是否记入玉牒，尚待朝廷议定。":""),
+      family:{childId:child.id,parents,birthDay:child.birthDay,stage:child.stage,...(child.fatherKnown===false?{fatherKnown:false}:{})},
+      relations:parents.map(parent=>({name:parent,kind:"kin",relation:parent===child.mother?"母亲":"父亲",level:60}))};
+    for(const parent of parents){
+      const old=sheets[parent],relations=Array.isArray(old.relations)?old.relations:[];
+      sheets[parent]={...old,relations:[...relations.filter((r:any)=>r?.name!==name),{name,kind:"kin",relation:childRelationFor(parent,child),level:60}]};
+    }
+    family=markChildNamed(family,child.id,name,true);changed=true;
+  }
+  return {family,sheets,changed};
 }

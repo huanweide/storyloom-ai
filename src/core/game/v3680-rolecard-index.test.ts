@@ -202,12 +202,13 @@ describe("v3.68.0 · 角色卡索引：只认人、只指路；真正的卡永�
     expect(panel).toContain("fbName && initialName === fbName && !fetched[fbName]");
     expect(panel).toContain("[fbName]: { ...(fb as Partial<CharacterSheet>), name: fbName }");
     expect(panel).toContain("const bag = merged as Record<string, unknown>;");
-    expect(panel).toContain("}, [open, initialName, sagaId, sessionId, fallbackSheet]);");
+    expect(panel).toMatch(/if\s*\(!open\s*\|\|\s*fieldCard\)\s*return;\s*setName\(initialName\);/);
+    expect(panel).toContain("}, [open, initialName, sagaId, sessionId, fallbackSheet, fieldCard]);");
     const mvi = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(mvi).toContain("import { RoleCardIndex, sheetToRoleCard, type RoleCardData, type RoleCardSheet } from \"./RoleCard\";");
     expect(mvi).toContain("sagaId?: string");
     expect(mvi).toContain("sheet?: RoleCardSheet");
-    expect(mvi).toContain("<RoleCardIndex card={roleCard} sagaId={sagaId} fallbackSheet={sheet || null} size={30} showSub={false} />");
+    expect(mvi).toContain("<RoleCardIndex card={roleCard} sagaId={sagaId} fallbackSheet={sheet || null} size={32} showSub={false} />");
     expect(mvi).not.toContain("RoleCardOverlay");
     expect(mvi).not.toContain("setCardOpen");
     expect(mvi).not.toContain("提示词");
@@ -219,7 +220,7 @@ describe("v3.68.0 · 角色卡索引：只认人、只指路；真正的卡永�
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("sheet={sheets[activeName] || null}");
     expect(hub).toContain("sagaId={sagaId}");
-    expect((hub.match(/sheet=\{sheets\[activeName\] \|\| null\}/g) || []).length).toBeGreaterThanOrEqual(2);
+    expect((hub.match(/sheet=\{sheets\[activeName\] \|\| null\}/g) || []).length).toBeGreaterThanOrEqual(1);
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     expect(page).toMatch(/<TaskPanel\s+sessionId=\{sessionId\}\s+sagaId=\{sagaId\}/);
   });

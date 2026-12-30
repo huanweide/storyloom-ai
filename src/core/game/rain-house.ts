@@ -1,3 +1,4 @@
+import { stageAvailable } from "./duet-stage";
 import { advanceBeat, availableEnds, endRequest, resolveBeat, tempos, tempoOf } from "./rain-beat";
 import { bills, allowedClose, closeness, stageWear, artTurn, guestLook } from "./rain-salon";
 import {
@@ -72,12 +73,13 @@ export function money(s: RainState, delta: number, reason: string) {
   if (econ.wallet.amount + delta < 0) throw Error("钱囊不足");
   s.ext.economy = { ...econ, wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }]).next };
 }
-export function remember(s: RainState, n: string, line: string) {
+export function remember(s: RainState, n: string, line: string, known: string[] = []) {
   s.ext.npcEvents = appendEvent(s.ext.npcEvents, {
     line,
     kind: "deed",
     who: [s.me, n],
-    knownBy: [s.me, n],
+    // 谁在场谁知道：旁观者只进 knownBy，不进当事人 who，后来的人得靠口耳相传才知道。
+    knownBy: Array.from(new Set([s.me, n, ...known])),
     round: s.round,
     weight: "notable",
     turnId: null,
@@ -365,6 +367,7 @@ export function rainView(s: RainState) {
           name: seat.name as string,
           pot: seat.pot as number[] | undefined,
           agreed: can,
+          canStage: can && stageAvailable(actor) && stageAvailable(other),
           beat: can ? seat.beat : undefined,
           ends: can ? availableEnds({ ...seat, gender: theirs, mine }) : [],
           requested: can ? String(seat.requested || "") : "",

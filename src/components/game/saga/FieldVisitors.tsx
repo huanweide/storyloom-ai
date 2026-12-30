@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { askAboutItem } from "@/core/game/card-loadout";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import type { FieldView } from "@/core/game/field-story";
@@ -78,7 +79,13 @@ export function FieldVisitors({ sessionId, counter }: { sessionId: string; count
                 age: p.age,
                 portrait: p.portrait,
                 gender: p.gender,
-                appearance: p.look,
+                appearance: p.features ?? p.look,
+                loadout: p.loadout,
+                onAskItem: (name: string) => {
+                  select(p.actorId);
+                  edit((draft) => askAboutItem(name, selected === p.actorId ? draft : ""));
+                  requestAnimationFrame(() => input.current?.focus());
+                },
                 location: counter === "cloth" ? "制衣坊" : "锻造坊",
               })
             }

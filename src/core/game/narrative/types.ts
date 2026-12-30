@@ -338,7 +338,7 @@ export interface FamilyAttempt {
   round: number;
   day: number;
   checkAfterRound: number;
-  status: "pending" | "conceived" | "none";
+  status: "pending" | "conceived" | "none" | "uncertain";
   /** 本场受孕概率（0~1）；不填就按家庭设置里的基础概率。 */
   chance?: number;
   /** v3.37.0：有一方说不清是谁（多人同夜/不详）→ 生父存疑，血脉显示「？？」。 */

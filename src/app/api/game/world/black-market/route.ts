@@ -4,6 +4,7 @@
  * 所有资金流动 100% 走统一物品栏 currency 物品（readCurrencyAmount / adjustCurrencyItem），
  * 并同步镜像写回 extensions.economy.wallet 保证老接口零崩溃。
  */
+import { forbiddenOrder, reportCourtGear, shouldReportCourtGear } from "@/core/game/palace-law";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
@@ -75,7 +76,7 @@ export async function GET(req: Request) {
   if (!ctx) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
 
   const balance = readCurrencyAmount(ctx.items, ctx.me, ctx.curName);
-  const myItems = ctx.items.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
+  const myItems = ctx.items.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
   const clothGoods = rollClothShopStock(ctx.session.currentRound || 1);
 
   return NextResponse.json({
@@ -108,6 +109,7 @@ export async function POST(req: Request) {
 
     let nextItems = [...ctx.items];
     let nextShop = { ...ctx.shop };
+    let nextJustice: unknown = undefined;
     const round = ctx.session.currentRound || 1;
     let msg = "";
     let extra: Record<string, unknown> = {};
@@ -126,6 +128,7 @@ export async function POST(req: Request) {
           stateWrites: [{ id: sCtx.stateId, items: nextItems }],
           patch: {
             blackMarketShop: nextShop,
+            ...(nextJustice ? { justice: nextJustice } : {}),
             economy: { ...normalizeEconomy(sCtx.ext.economy, ""), wallet: mirrored },
           },
         };
@@ -173,7 +176,7 @@ export async function POST(req: Request) {
       const askPrice = Math.max(1, Math.round(Number(body?.askPrice) || 0));
       const qty = Math.max(1, Math.round(Number(body?.qty) || 1));
       const idx = nextItems.findIndex(
-        (i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity >= qty,
+        (i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity >= qty,
       );
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包中该物品数量不足" }, { status: 400 });
       const src = nextItems[idx];
@@ -259,9 +262,10 @@ export async function POST(req: Request) {
       const itemName = String(body?.name || "").trim();
       const askPrice = Math.max(1, Math.round(Number(body?.askPrice) || 0));
       const pitchText = String(body?.pitchText || "");
-      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
+      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包中没有这件货" }, { status: 400 });
       const it = nextItems[idx];
+      const courtItem = Boolean(it.craft?.id?.startsWith("wf:court:") || forbiddenOrder(it.name));
       const sh = ctx.sheets[npc] || {};
       if (isCityRelic(it) && (!Object.hasOwn(ctx.sheets, npc) || npc === ctx.me || sh.dead || sh.alive === false || sh.relationState?.dead))
         return NextResponse.json({ ok: false, error: "找不到可接手的买家" }, { status: 400 });
@@ -291,7 +295,7 @@ export async function POST(req: Request) {
               return NextResponse.json({ ok: false, error: "原物无法交割，未收款" }, { status: 409 });
           } else {
             const left = it.quantity - 1;
-            if (left <= 0) nextItems = nextItems.filter((x) => !((x.owner || "主角") === ctx.me && x.name === it.name));
+            if (left <= 0) nextItems = nextItems.filter((x) => !((x.owner || "主角") === ctx.me && x.name === it.name && !("manuscript" in x)));
             else {
               const pIdx = nextItems.findIndex((x) => (x.owner || "主角") === ctx.me && x.name === it.name);
               if (pIdx >= 0) nextItems[pIdx] = { ...nextItems[pIdx], quantity: left };
@@ -299,11 +303,20 @@ export async function POST(req: Request) {
             nextItems.push({ name: it.name, quantity: 1, category: it.category, owner: npc, source: `购自${ctx.me}`, acquiredRound: round, price: it.price, description: it.description });
           }
           msg = `兜售成功！${npc}付了 ${askPrice} ${ctx.curName}买走「${it.name}」`;
+          if (courtItem && shouldReportCourtGear(sh)) {
+            nextJustice = reportCourtGear(ctx.ext.justice, { me: ctx.me, witness: npc, itemName: it.name, itemId: it.craft?.id, action: "私售宫服", round });
+            msg += `；但${npc}收下后转头向官府举报了你（宫禁重罪立案）`;
+          }
           extra = { verdict };
           await saveAll();
         }
       } else {
         msg = `${npc}：${verdict.reason}`;
+        if (courtItem && shouldReportCourtGear(sh)) {
+          nextJustice = reportCourtGear(ctx.ext.justice, { me: ctx.me, witness: npc, itemName: it.name, itemId: it.craft?.id, action: "兜售宫服", round });
+          msg += `；${npc}转身向官府举报了你（宫禁重罪立案）`;
+          await saveAll();
+        }
         extra = { verdict };
       }
     } else if (action === "buyCloth") {
@@ -335,9 +348,10 @@ export async function POST(req: Request) {
       msg = `已根据偏好「${pref || "全品类"}」精选 ${recommendClothGoods(pref).length} 件推荐货品`;
     } else if (action === "sellCloth") {
       const itemName = String(body?.name || "").trim();
-      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
+      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包里没有这件衣物" }, { status: 400 });
       const it = nextItems[idx];
+      const courtSale = Boolean(it.craft?.id?.startsWith("wf:court:") || forbiddenOrder(it.name));
       const payout = Math.max(10, Math.round((Number(it.price) || 80) * 0.6));
       const left = it.quantity - 1;
       if (isCityRelic(it)) {
@@ -348,6 +362,10 @@ export async function POST(req: Request) {
       const gain = adjustCurrencyItem(nextItems, ctx.me, ctx.curName, payout, round);
       nextItems = gain.items;
       msg = `已将「${itemName}」售予霓裳阁，实收 ${payout} ${ctx.curName}`;
+      if (courtSale && shouldReportCourtGear(ctx.sheets["锦娘"])) {
+        nextJustice = reportCourtGear(ctx.ext.justice, { me: ctx.me, witness: "锦娘", itemName: it.name, itemId: it.craft?.id, action: "私售宫服", round });
+        msg += "；但掌柜收下后向官府举报了你（宫禁重罪立案）";
+      }
       await saveAll();
     } else {
       return NextResponse.json({ ok: false, error: `不支持的 action: ${action}` }, { status: 400 });
@@ -359,7 +377,7 @@ export async function POST(req: Request) {
       currency: ctx.curName,
       balance: readCurrencyAmount(nextItems, ctx.me, ctx.curName),
       shop: nextShop,
-      myItems: nextItems.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0),
+      myItems: nextItems.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0),
       ...extra,
     });
   } catch (e: any) {

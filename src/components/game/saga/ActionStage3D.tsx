@@ -22,6 +22,9 @@ import {
   resolveRoomSkin,
   type RoomSkinPresetId,
 } from "@/core/game/room-skin-kit";
+import { MirrorScene, type MirrorPair } from "./MirrorScene";
+import { DuetStage, type DuetStageProps } from "./DuetStage";
+import { resolveDuetShotInfo } from "@/core/game/duet-stage";
 import "./ActionStage3D.css";
 
 export type StageCameraAngle = "front" | "side" | "closeup" | "back";
@@ -41,6 +44,8 @@ type Props = {
   compact?: boolean;
   showSkinPicker?: boolean;
   actorNames?: string;
+  mirrorPair?: MirrorPair;
+  duetPair?: Omit<DuetStageProps, "slot" | "skinId" | "phase">;
   onPhaseChange?: (phase: ActionPhase) => void;
   onSkinChange?: (skinId: RoomSkinPresetId) => void;
 };
@@ -64,10 +69,12 @@ export function ActionStage3D({
   compact = false,
   showSkinPicker = false,
   actorNames,
+  mirrorPair,
+  duetPair,
   onPhaseChange,
   onSkinChange,
 }: Props) {
-  const [localPhase, setLocalPhase] = useState<ActionPhase>("slow");
+  const [localPhase, setLocalPhase] = useState<ActionPhase>(phaseProp ?? "slow");
   const [localSkinId, setLocalSkinId] = useState<RoomSkinPresetId>(getActionSlot(actionSlot).defaultSkinId);
   const [cameraAngle, setCameraAngle] = useState<StageCameraAngle>("front");
   const [paused, setPaused] = useState(false);
@@ -75,7 +82,11 @@ export function ActionStage3D({
   const [glbReady, setGlbReady] = useState(false);
   const mountRef = useRef<HTMLDivElement | null>(null);
 
-  const phase = phaseProp ?? localPhase;
+  // 正式面板给出初始节拍，只有同时传回调的宿主才持续控制节拍。
+  const phase = onPhaseChange ? phaseProp ?? localPhase : localPhase;
+  useEffect(()=>{
+    if(phaseProp)setLocalPhase(phaseProp);
+  },[phaseProp,actionSlot,actorNames]);
   const activeSkinId = skinId ?? localSkinId;
   const spec = useMemo(() => resolveActionModelSpec(actionSlot, manifest), [actionSlot, manifest]);
   const def = spec.def;
@@ -84,6 +95,20 @@ export function ActionStage3D({
     [activeSkinId],
   );
   const tierMeta = ACTION_TIER_META[def.tier];
+  const duetInfo = useMemo(
+    () =>
+      duetPair
+        ? resolveDuetShotInfo({
+            action: duetPair.action,
+            slot: actionSlot,
+            initial: duetPair.initial,
+          })
+        : null,
+    [duetPair, actionSlot],
+  );
+  const duetLabel = duetInfo
+    ? `${String(duetInfo.no).padStart(2, "0")} ${duetInfo.title}`
+    : "";
 
   useEffect(() => {
     if (!skinId) setLocalSkinId(def.defaultSkinId);
@@ -228,6 +253,8 @@ export function ActionStage3D({
           </small>
         </div>
         <div className="as3-controls">
+          {duetPair && <DuetStage {...duetPair} slot={actionSlot} skinId={activeSkinId} phase={phase} />}
+          {mirrorPair && <MirrorScene {...mirrorPair} skinId={activeSkinId} />}
           <div className="as3-seg" role="group" aria-label="节拍切换">
             {(["slow", "fast", "climax"] as ActionPhase[]).map((p) => (
               <button
@@ -328,15 +355,19 @@ export function ActionStage3D({
           ))}
         </div>
 
-        <span className="as3-track-pill">
-          {glbReady ? `3D 已加载 · ${spec.clips[phase]}` : `3D 轨道已对接 · ${def.slot}.glb`}
-        </span>
+        {glbReady && (
+          <span className="as3-track-pill">3D 动作已载入 · {def.label}</span>
+        )}
       </div>
 
       <footer className="as3-foot">
         <span className="as3-foot-desc">{def.desc}</span>
         <span className="as3-foot-meta">
-          原点 {def.originAnchor} · 剪辑 {spec.clips[phase]}
+          {duetInfo
+            ? `${duetInfo.exact ? "双人演出" : "对应镜头"} · ${duetLabel}`
+            : mirrorPair
+              ? "可开启镜室 · 双人夜话"
+              : `${def.participants === 2 ? "双人场景" : "单人场景"} · ${ACTION_PHASE_LABEL[phase]}`}
         </span>
       </footer>
     </section>

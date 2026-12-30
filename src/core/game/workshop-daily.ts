@@ -1,3 +1,4 @@
+import {advanceTidings,captureShelf} from "./tidings-moves";
 import {researchDay} from "./workshop-research";
 import {tickMarket} from "./workshop-market";
 import {workshopLocal} from "./workshop-presence";
@@ -15,7 +16,9 @@ export function settleDays(c:CraftContext,book:WorkshopBook,shop:Shop,day:number
     shop.ready=Math.min(3,shop.ready+1);
     const discovery=researchDay(c,shop,d,book);
     if(discovery)news.push(discovery);
+    advanceTidings(c,(d-1)*4);
     news.push(...tickMarket(c,book,shop,d-1,d));
+    captureShelf(c,shop,d);
     for(const order of shop.orders){
       if(!order.managed||order.finished||order.due>d||order.maker!==shop.keeper)continue;
       const r=book.designs?.find(d=>d.id===order.recipe);

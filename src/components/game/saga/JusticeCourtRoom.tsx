@@ -15,7 +15,7 @@ import {
   type LitigationViewData,
 } from "@/core/game/justice-trial";
 
-type ActFn = (action: string, payload?: Record<string, unknown>) => Promise<void> | void;
+type ActFn = (action: string, payload?: Record<string, unknown>) => Promise<boolean | void> | boolean | void;
 
 export type CourtCast = {
   judge?:string; clerk?:string; advisor?:string; me:string;
@@ -43,6 +43,7 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
   const [page,setPage]=useState(0);
   const [lineId,read]=useState("");
   const input=useRef<HTMLInputElement>(null);
+  useEffect(()=>{home()},[t?.id]);
   const seats:{name:string;role:string;label:string;place:string}[]=[];
   function seat(name:string|undefined,role:string,label:string,place=role){
     if(name && !seats.some(s=>s.name===name))seats.push({name,role,label,place});
@@ -56,7 +57,8 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
   const lines=t?.transcript||[];
   const last=lines.at(-1);
   const line=lines.find(l=>l.id===lineId)||last;
-  const selected=seats.find(s=>s.name===target);
+  const gallery=(t?.gallery||[]).map(name=>({name,role:"spectator",label:"旁听",place:"gallery"}));
+  const selected=[...gallery,...seats].find(s=>s.name===target);
   const chat=mode==="chat"?lit.chatLog.filter(l=>!l.fromPlayer&&l.speaker===target&&(!l.trialId||l.trialId===t?.id)).at(-1):null;
   const speaker=selected||seats.find(s=>s.name===line?.speaker)||seats.find(s=>s.role===line?.role);
   const who=speaker?.name||(line?.role==="stage"?cast.clerk:line?.speaker)||cast.clerk||"堂候";
@@ -75,10 +77,14 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
   async function send(){
     const text=draft.trim();if(!text||locked)return;
     const trialId=t?.id;
-    if(mode==="chat"&&selected)await onAction("court_chat",{trialId,target:selected.role,targetName:selected.name,message:text});
-    else if(mode==="testify"&&canTestify)await onAction("player_testify",{trialId,stance:defend?"defend":"accuse",text});
-    else if(active)await onAction("court_say",{trialId,mode,text,pace:flow?"flow":"hold"});
-    else return;
+    let ok:boolean|void=true;
+    try{
+      if(mode==="chat"&&selected)ok=await onAction("court_chat",{trialId,target:selected.role,targetName:selected.name,message:text});
+      else if(mode==="testify"&&canTestify)ok=await onAction("player_testify",{trialId,stance:defend?"defend":"accuse",text});
+      else if(active)ok=await onAction("court_say",{trialId,mode,text,pace:flow?"flow":"hold"});
+      else return;
+    }catch{ok=false}
+    if(ok===false)return;
     write("");if(mode!=="chat")home()
   }
   const note=selected?(chat?.text||[card?.title,selected.role==="witness"&&witness?.called?witness.testimony:"",selected.role==="plaintiff"?t?.plaintiff.demand:"",selected.role==="defendant"?t?.defendant.demand:""].filter(Boolean).join(" · ")||"正候在堂前。"):
@@ -89,6 +95,8 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
         {(!lit.docket.some(d=>d.id===t.id)?[t,...lit.docket]:lit.docket).map(d=><option key={d.id} value={d.id}>{d.title} · {d.status==="scheduled"?"候审":d.status==="closed"?"已结":d.phaseLabel}</option>)}
       </select>}
       {own.map(c=><button key={c.id} onClick={()=>void onAction("trial_open",{caseId:c.id,kind:"player_case"})}>自辩 · {c.label}</button>)}
+      {gallery.map(person=><button key={person.name} type="button" aria-pressed={target===person.name} title={(cast.people[person.name]?.title||"旁听者")+" · 点击交谈"} onClick={()=>choose(person)}>旁听 · {person.name}</button>)}
+      {t&&!closed&&gallery.length===0&&<small role="status">旁听席空席</small>}
       <button onClick={onIntake}>递状</button>
     </header>
     <div className="court-floor" aria-label="堂上席位">

@@ -89,15 +89,15 @@ const TONE_ACCENT: Record<ZoneTone, string> = {
 };
 
 const ROOM_STAGE_CONFIG: Record<string, { img: string; caption: string; slot: ActionSlotKey; skin: RoomSkinPresetId }> = {
-  hall: { img: "/weaver/ward/60.webp", caption: "花厅 · 红灯迎客", slot: "brothel_tea", skin: "palace_crimson" },
-  chamber: { img: "/weaver/ward/night/guest.webp", caption: "雅间 · 帘内私谈", slot: "embrace_kiss", skin: "wealthy_silk" },
-  loft: { img: "/weaver/ward/15.webp", caption: "花阁 · 隔帘听琴", slot: "brothel_qin", skin: "palace_jade" },
-  yard: { img: "/weaver/world/valley-spring.webp", caption: "教习院 · 水袖演艺", slot: "brothel_dance", skin: "wealthy_garden" },
-  bath: { img: "/weaver/ward/rooms/cloth-pattern.webp", caption: "浴房 · 温汤洗尘", slot: "bath_care", skin: "wealthy_garden" },
-  room: { img: "/weaver/ward/night/house1.webp", caption: "厢房 · 夜半卧榻", slot: "sleep_tease_wake", skin: "common_inn" },
-  ledger: { img: "/weaver/ward/rooms/inn-coffer.webp", caption: "账房 · 算盘私账", slot: "brothel_games", skin: "common_shop" },
-  alley: { img: "/weaver/ward/night/street.webp", caption: "暗巷 · 后门风声", slot: "wall_press", skin: "wealthy_manor" },
-  quiet: { img: "/weaver/ward/night/hall.webp", caption: "静室 · 规矩训诫", slot: "bound_struggle", skin: "common_shop" },
+  hall: { img: "/weaver/ward/56.webp", caption: "花厅 · 红灯迎客", slot: "brothel_tea", skin: "palace_crimson" },
+  chamber: { img: "/weaver/ward/hall.webp", caption: "雅间 · 帘内私谈", slot: "embrace_kiss", skin: "wealthy_silk" },
+  loft: { img: "/weaver/ward/52.webp", caption: "花阁 · 隔帘听琴", slot: "brothel_qin", skin: "palace_jade" },
+  yard: { img: "/weaver/ward/court.webp", caption: "教习院 · 水袖演艺", slot: "brothel_dance", skin: "wealthy_garden" },
+  bath: { img: "/weaver/ward/34.webp", caption: "浴房 · 温汤洗尘", slot: "bath_care", skin: "wealthy_garden" },
+  room: { img: "/weaver/ward/night/guest.webp", caption: "厢房 · 夜半卧榻", slot: "sleep_tease_wake", skin: "common_inn" },
+  ledger: { img: "/weaver/ward/16.webp", caption: "账房 · 算盘私账", slot: "brothel_games", skin: "common_shop" },
+  alley: { img: "/weaver/ward/75.webp", caption: "暗巷 · 后门风声", slot: "wall_press", skin: "wealthy_manor" },
+  quiet: { img: "/weaver/ward/19.webp", caption: "静室 · 规矩训诫", slot: "bound_struggle", skin: "common_shop" },
 };
 
 const ZONE_SKILL_ITEMS: Array<{ key: string; label: string; note: string }> = [
@@ -140,6 +140,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
   /** 正在跟哪位驻场人说话（走后端 /api/game/world/chat：真角色卡 + 记忆现写回复） */
   const [talkWith, setTalkWith] = useState<string | null>(null);
   const [showZone3D, setShowZone3D] = useState(false);
+  const [zoneSlotOverride, setZoneSlotOverride] = useState<{ room: string; slot: ActionSlotKey; skin?: RoomSkinPresetId; phase?: "slow" | "fast" | "climax"; actor?: string } | null>(null);
   const [rainData, setRainData] = useState<Record<string, any> | null>(null);
   const [zoneBusy, setZoneBusy] = useState(false);
   const [zoneNotice, setZoneNotice] = useState("");
@@ -164,7 +165,11 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
   }, [syncRain]);
 
   const callRainOp = useCallback(
-    async (op: string, extra: Record<string, any> = {}) => {
+    async (
+      op: string,
+      extra: Record<string, any> = {},
+      stageLink?: { slot: ActionSlotKey; skin?: RoomSkinPresetId; phase?: "slow" | "fast" | "climax"; actor?: string },
+    ) => {
       if (zoneBusy) return;
       setZoneBusy(true);
       setZoneNotice("");
@@ -189,6 +194,10 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
         }
         setRainData(j);
         setZoneNotice(String(j?.message || "已办妥。"));
+        if (stageLink) {
+          setZoneSlotOverride({ room: view?.state.room || "hall", ...stageLink });
+          setShowZone3D(true);
+        }
         setView((prev) =>
           prev
             ? {
@@ -205,7 +214,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
         setZoneBusy(false);
       }
     },
-    [sessionId, rainData, zoneBusy],
+    [sessionId, rainData, zoneBusy, view?.state.room],
   );
   const [talkLines, setTalkLines] = useState<TalkLine[]>([]);
   const [talkInput, setTalkInput] = useState("");
@@ -447,7 +456,15 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                   onClick={() => move(z.id)}
                   data-room={z.id}
                 >
-                  <span className={styles.zoneGlyph} aria-hidden="true">{z.glyph}</span>
+                  <span
+                    className={styles.zoneGlyph}
+                    style={{
+                      backgroundImage: `linear-gradient(180deg, rgba(16,8,9,.28), rgba(16,8,9,.72)), url("${(ROOM_STAGE_CONFIG[z.id] || ROOM_STAGE_CONFIG.hall).img}")`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }}
+                    aria-hidden="true"
+                  >{z.glyph}</span>
                   <span className={styles.zoneText}>
                     <b>{z.name}</b>
                     <small>{z.eyebrow}</small>
@@ -488,17 +505,26 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                           <small>听雨楼 · {room?.name || "花厅"}</small>
                         </span>
                       </div>
-                      {showZone3D && (
-                        <div className={styles.zone3dWrap}>
-                          <ActionStage3D
-                            actionSlot={cfg.slot}
-                            skinId={cfg.skin}
-                            compact
-                            stageHeight={230}
-                            showSkinPicker
-                          />
-                        </div>
-                      )}
+                      {showZone3D && (() => {
+                        const overrideHere = zoneSlotOverride?.room === currentRoom ? zoneSlotOverride : null;
+                        const activeNames =
+                          overrideHere?.actor ||
+                          (view.people.length
+                            ? `${room?.name || "花厅"} · ${view.people.slice(0, 3).map((p) => p.name).join(" / ")}`
+                            : room?.name || "花厅");
+                        return (
+                          <div className={styles.zone3dWrap}>
+                            <ActionStage3D
+                              actionSlot={overrideHere?.slot || cfg.slot}
+                              phase={overrideHere?.phase || "slow"}
+                              skinId={overrideHere?.skin || cfg.skin}
+                              actorNames={activeNames}
+                              stageHeight={460}
+                              showSkinPicker
+                            />
+                          </div>
+                        );
+                      })()}
                     </>
                   );
                 })()}
@@ -527,7 +553,13 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                             type="button"
                             className={styles.skillBtn}
                             disabled={zoneBusy}
-                            onClick={() => void callRainOp("qinglou_practice", { name: sk.key, id: `yard_${sk.key}_${Date.now()}` })}
+                            onClick={() =>
+                              void callRainOp(
+                                "qinglou_practice",
+                                { name: sk.key, id: `yard_${sk.key}_${Date.now()}` },
+                                { slot: sk.key === "service" ? "brothel_tea" : "brothel_qin", phase: "fast", actor: `${room?.name || "教习院"} · ${sk.label}` },
+                              )
+                            }
                           >
                             <span className={styles.skillTop}>
                               <b>{sk.label}</b>
@@ -572,7 +604,13 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                           type="button"
                           className={styles.funcBtnDanger}
                           disabled={zoneBusy || !alleyTarget.trim()}
-                          onClick={() => void callRainOp("qinglou_rob_color", { name: alleyTarget.trim(), id: `robc_${Date.now()}` })}
+                          onClick={() =>
+                            void callRainOp(
+                              "qinglou_rob_color",
+                              { name: alleyTarget.trim(), id: `robc_${Date.now()}` },
+                              { slot: "wall_press", phase: "fast", actor: alleyTarget.trim() },
+                            )
+                          }
                         >
                           强行亲近
                         </button>
@@ -580,7 +618,13 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                           type="button"
                           className={styles.funcBtn}
                           disabled={zoneBusy || !alleyTarget.trim()}
-                          onClick={() => void callRainOp("qinglou_together", { name: alleyTarget.trim(), id: `tog_${Date.now()}` })}
+                          onClick={() =>
+                            void callRainOp(
+                              "qinglou_together",
+                              { name: alleyTarget.trim(), id: `tog_${Date.now()}` },
+                              { slot: "wall_press", phase: "slow", actor: alleyTarget.trim() },
+                            )
+                          }
                         >
                           带人赴暗巷
                         </button>
@@ -637,11 +681,20 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                                 className={styles.funcBtnPrimary}
                                 disabled={zoneBusy || needPartner}
                                 onClick={() =>
-                                  void callRainOp("rest_activity", {
-                                    id: actId,
-                                    name: restPartner,
-                                    choice: chosen,
-                                  })
+                                  void callRainOp(
+                                    "rest_activity",
+                                    {
+                                      id: actId,
+                                      name: restPartner,
+                                      choice: chosen,
+                                    },
+                                    {
+                                      slot: act.actionSlot,
+                                      skin: act.skinId,
+                                      phase: chosen === "tease" || chosen === "kiss_quiet" ? "fast" : "slow",
+                                      actor: restPartner ? `你 · ${restPartner}` : "你",
+                                    },
+                                  )
                                 }
                               >
                                 {needPartner ? "先选共憩伴侣" : `就这样做 · ${act.choices.find((c) => c.id === chosen)?.label || ""}`}

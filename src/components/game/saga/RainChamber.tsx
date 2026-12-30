@@ -187,7 +187,7 @@ export default function RainChamber({
         <span>
           {(() => {
             const slotDef = resolveActionForButton(last || interaction || "");
-            return slotDef ? `3D插槽 ${slotDef.slot}（${slotDef.brothelName}）` : "拖动环绕　滚轮缩放";
+            return slotDef ? `当前动作 · ${slotDef.brothelName}` : "拖动环绕　滚轮缩放";
           })()}
         </span>
       </div>

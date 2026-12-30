@@ -46,7 +46,8 @@ it("重新打开仍取存档时辰，夜间显示全名按钮", async () => {
     expect(
       document.querySelector('[data-venue="courtyard"]')?.textContent,
     ).toBe("庭院");
-    expect(document.querySelectorAll(".fv-nav [data-venue]")).toHaveLength(13);
+    expect(document.querySelectorAll(".fv-nav [data-venue]")).toHaveLength(14);
+    expect(document.querySelector('[data-venue="palace"]')?.textContent).toBe("皇城");
     expect(document.querySelector('[data-night="observe"]')?.textContent).toContain("观察");
     screen.unmount();
   }

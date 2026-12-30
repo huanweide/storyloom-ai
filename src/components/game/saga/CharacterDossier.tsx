@@ -1,9 +1,62 @@
 "use client";
 
+import { slotTitles, type CardLoadout } from "@/core/game/card-loadout";
 import { effectText } from "@/core/game/character-dossier";
 import type { UnifiedInventoryItem } from "@/core/game/unified-inventory";
 import { useWorkshopWardrobe } from "./useWorkshopWardrobe";
 import styles from "./CharacterDossier.module.css";
+
+export function SeenLoadout({ pack, askItem }: { pack: CardLoadout; askItem?: (name: string) => void }) {
+  const order = Object.keys(slotTitles);
+  const gear = [...pack.gear].sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot));
+  if (!gear.length && !pack.bag.length) return null;
+  return (
+    <div className={styles.loadout}>
+      {!!gear.length && (
+        <section aria-label="此刻穿戴">
+          <h3>装备</h3>
+          <dl>
+            {gear.map(({ slot, name }, i) => (
+              <div key={i}>
+                <dt>{slotTitles[slot]}</dt>
+                <dd>{name}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+      {!!pack.bag.length && (
+        <section aria-label="随身行囊">
+          <h3>背包</h3>
+          <ul>
+            {pack.bag.map(({ name, claim, seen }, i) => (
+              <li key={i}>
+                {askItem ? (
+                  <button type="button" onClick={() => askItem(name)}>
+                    {name}
+                  </button>
+                ) : (
+                  <span>{name}</span>
+                )}
+                {claim && (
+                  <p>
+                    <b>本人说法</b>「{claim}」
+                  </p>
+                )}
+                {seen && (
+                  <p>
+                    <b>亲眼所见</b>
+                    {seen}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
 
 export function EquippedList({ inventory, onPick }: {
   inventory: UnifiedInventoryItem[];

@@ -1,4 +1,5 @@
 import type { GameItem } from "./types";
+import { guardManuscriptChange } from "./manuscript";
 
 type Sheets = Record<string, Record<string, any>>;
 type RelicSpec = { name: string; mark: string };
@@ -113,6 +114,7 @@ type Change = { operation: string; name: string; quantity?: number; owner?: stri
 
 /** 返回 true 代表已处理（含拦截），防止旧的同名堆叠逻辑再次发物。 */
 export function applyCityRelicChange(items: GameItem[], change: Change, round: number): boolean {
+  if (guardManuscriptChange(items, change)) return true;
   if (change.name === "裴宅地契") return true; // 只在宅务过户
   if (change.operation !== "transfer" && change.operation !== "gain") return false;
   const matches = items.filter(it => it.name === change.name && it.quantity > 0);

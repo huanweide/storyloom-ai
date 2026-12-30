@@ -1,0 +1,97 @@
+.desk {
+  width: min(650px, 94vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #c39e67;
+  border-radius: 5px;
+  background: #102d2e;
+  color: #ffedc9;
+  box-shadow: 0 18px 80px #140e09a6;
+  font: 17px/1.5 "STKaiti", "KaiTi", "Songti SC", serif;
+  overscroll-behavior: contain;
+}
+.desk::backdrop { background: #0a1518bf; }
+.frame { padding: 8px; }
+.frame header, .row, .frame footer, .kinds { display: flex; gap: 8px; align-items: center; }
+.frame header { padding: 4px 4px 12px; }
+.frame header b { font-size: 22px; letter-spacing: .14em; margin-right: 8px; }
+.frame button {
+  padding: 5px 11px;
+  min-height: 38px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  font: inherit;
+  border-radius: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.frame header button:last-child { margin-left: auto; }
+.frame header [aria-pressed=true], .frame header button:hover {
+  border-color: #b79a68;
+  background: #294743;
+}
+.frame button:disabled { opacity: .55; cursor: default; }
+.frame :focus-visible { outline: 2px solid #d69744; outline-offset: 2px; }
+.paper, .empty {
+  display: grid;
+  gap: 13px;
+  margin: 0;
+  padding: clamp(16px, 4vw, 28px);
+  background: #f6ebd0 linear-gradient(105deg, #ebd8ad, #fff6df 30%, #f6ebd0 80%, #ead9b8);
+  color: #382918;
+  box-shadow: inset 0 0 0 3px #dcc59a, inset 0 0 0 4px #987041;
+}
+.paper input, .paper select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 4px 7px;
+  border: 1px solid #a48a59;
+  border-radius: 2px;
+  color: inherit;
+  background-color: #fff8e6aa;
+  font: inherit;
+}
+.paper input { background: none; border-width: 0 0 1px; }
+.kinds { gap: 4px; }
+.kinds button { border-color: #b9986e; }
+.kinds [aria-pressed=true], .paper .primary { background: #873926; color: #fff5dc; border-color: #82331d; }
+.kinds button:hover:not(:disabled), .paper .primary:hover:not(:disabled) { background: #682719; color: #fff5dc; }
+.paper pre, .paper textarea {
+  display: block;
+  margin: 0;
+  padding: 0 4px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: clamp(140px, 39dvh, 380px);
+  overflow: auto;
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #302216;
+  font: 19px/36px "STKaiti", "KaiTi", "Songti SC", serif;
+  border: none;
+  background: repeating-linear-gradient(transparent 0 35px, #b589554d 35px 36px);
+}
+.paper small { color: #745133; font-size: 15px; }
+.paper footer { justify-content: space-between; }
+.error { color: #ffcfb1; margin: 10px 6px 2px; font-size: 16px; }
+@media (max-width: 480px) {
+  .frame header, .row { gap: 3px; }
+  .frame button { padding: 4px 7px; }
+  .frame header b { font-size: 19px; margin: 0; }
+  .paper { gap: 10px; grid-template-columns: minmax(0, 1fr); }
+  .paper small { font-size: 14px; }
+  .paper footer select { font-size: 15px; }
+}
+
+.tools {display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 17px;border-bottom:1px solid #b9986e;padding-bottom:8px}
+.tools b {color:#69311c;font:600 16px/1.6 "STKaiti","KaiTi",serif}
+.tools span {margin-left:auto;color:#65513c;font:14px/1.5 "Microsoft YaHei",sans-serif}
+.missing {color:#802f20;margin:0;font:15px/1.6 "Microsoft YaHei",sans-serif}
+.paper textarea:disabled {cursor:not-allowed;opacity:.7}
+@media(max-width:520px){.tools span{margin-left:0}.frame header{flex-wrap:wrap}.paper footer{flex-wrap:wrap}.frame header b{font-size:18px}}

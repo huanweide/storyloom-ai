@@ -1,5 +1,7 @@
 import { destinationOf, checkSearch, chooseParty, readTrip, type IntelTrip } from "./dungeon-trail";
 export type Intel = {
+  /** 走现场交易的说法。这里只保留听到的版本，不放见证或原件编号。 */
+  thread?: string;
   id: string;
   claim: string;
   about: string;
@@ -14,7 +16,17 @@ export type Intel = {
   shared?: string[];
 };
 const clean = (s: unknown, n = 36) => (typeof s === "string" ? s.trim().slice(0, n) : "");
-const identity = (s: string) => s.replace(/[\s，。！？、,.!?]/g, "");
+export const matchWords=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\p{C}\s]/gu,"");
+const identity=matchWords;
+// 席间转述和模型摘句都走这里。整条、其中一句或加了引语的复述不能再挂旧簿兑现。
+function fromThread(book:Intel[],line:string){
+  const text=identity(line);
+  return text.length>=4&&book.some(row=>{
+    if(!row.thread)return false;
+    const known=identity(row.claim);
+    return known.includes(text)||(known.length>=4&&text.includes(known));
+  });
+}
 export function readIntel(raw: unknown): Intel[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -22,6 +34,7 @@ export function readIntel(raw: unknown): Intel[] {
     .filter((x) => x && clean(x.claim) && clean(x.id, 90))
     .map((x) => ({
       id: clean(x.id, 90),
+      ...(/^w[1-9]\d{0,15}$/.test(x.thread) ? {thread:x.thread} : {}),
       claim: clean(x.claim, 220),
       about: clean(x.about),
       source: clean(x.source),
@@ -37,16 +50,18 @@ export function readIntel(raw: unknown): Intel[] {
 }
 export function noteIntel(
   book: Intel[],
-  data: { claim: string; source: string; about?: string; destination?: string; value?: number },
+  data: { claim: string; source: string; about?: string; destination?: string; value?: number; thread?: string },
 ) {
   const claim = clean(data.claim, 220);
-  if (identity(claim).length < 4 || book.some((x) => identity(x.claim) === identity(claim))) return book;
+  if (!claim || (data.thread ? book.some(x=>x.thread===data.thread) :
+      identity(claim).length<4||fromThread(book,claim)||book.some(x=>identity(x.claim)===identity(claim))))return book;
   const about = clean(data.about);
-  const destination = destinationOf({ claim, about, destination: clean(data.destination) }, []);
+  const destination = data.thread ? "" : destinationOf({ claim, about, destination: clean(data.destination) }, []);
   const item: Intel = {
     id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2),
     claim,
     source: clean(data.source),
+    ...(data.thread?{thread:data.thread}:{}),
     about,
     destination,
     verdict: "unverified",
@@ -66,7 +81,7 @@ export function noteIntel(
 export function disclose(book: Intel[], line: string, who: string) {
   const text = identity(line);
   return book.map((x) => {
-    if (!who || x.source === who || x.used || x.shared?.includes(who) || !text.includes(identity(x.claim)))
+    if (x.thread || !who || x.source === who || x.used || x.shared?.includes(who) || !text.includes(identity(x.claim)))
       return x;
     return { ...x, value: Math.max(1, Math.floor(x.value * 0.75)), shared: [...(x.shared || []), who].slice(-40) };
   });
@@ -112,6 +127,7 @@ export function intelAction(
   const book = readIntel(raw),
     item = book.find((x) => x.id === id);
   if (!item) throw Error("消息不存在");
+  if (item.thread || (!item.used&&!item.trip&&fromThread(book,item.claim))) throw Error("这桩买卖得找当事人面谈。");
   let destination = "",
     money = 0;
   const day = ctx.day || 1;

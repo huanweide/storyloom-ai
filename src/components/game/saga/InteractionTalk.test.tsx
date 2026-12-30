@@ -96,14 +96,15 @@ describe("InteractionTalk · 面对面说话 → 正文推演", () => {
 });
 
 describe("InteractionTalk · 接线（v3.32.0 口径）", () => {
-  it("互动抽屉的个人页挂着说话：仅非自己；near 取此刻在场名单；onSpeak 直接 onAct（→ 正文）", () => {
+  it("互动抽屉的个人页挂着说话：仅非自己；near 合并额外在场者，发言直达 onAct（→ 正文）", () => {
     const hub = read("src/components/game/saga/InteractionHub.tsx");
-    expect(hub).toContain('import { InteractionTalk } from "./InteractionTalk";');
-    expect(hub).toContain("<InteractionTalk");
-    expect(hub).toContain("near={present.includes(activeName)}");
-    expect(hub).toContain("onSpeak={(intent) => {");
-    expect(hub).toContain("onAct(intent);");
-    expect(hub).toContain("!isSelf && (");
+    expect(hub).toMatch(/!isSelf && \(\s*<MarketVerbPanel/);
+    expect(hub).toContain("near={present.includes(activeName) || extraPresent.includes(activeName)}");
+    expect(hub).toContain("onIntent={(text) => onAct(text)}");
+    const panel = read("src/components/game/saga/MarketVerbPanel.tsx");
+    expect(panel).toContain("onIntent(full);");
+    expect(panel).toContain("onClick={submitSpeak}");
+    expect(hub).not.toContain("<InteractionTalk");
   });
 
   it("说话不走独立的聊天接口 / SSE——结果全部交给正文回合机器（页面 onAct → act(\"custom\", …)）", () => {

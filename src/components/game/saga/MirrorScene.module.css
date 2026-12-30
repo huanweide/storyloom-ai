@@ -1,0 +1,27 @@
+.open,.bar button {
+  appearance:none; cursor:pointer; border:1px solid #c59d68; color:#ffe3ab;
+  background:linear-gradient(105deg,#73352c,#4d2524);
+  border-radius:6px; padding:6px 12px; font:600 13px/1.35 "Microsoft YaHei",sans-serif;
+  white-space:nowrap; min-height:30px;
+}
+.open:hover,.bar button:hover { background:#874033 }
+.open:focus-visible,.bar button:focus-visible { outline:2px solid #fff0c8;outline-offset:2px }
+.screen {
+  position:fixed;inset:0;margin:auto;border:1px solid #b99265;padding:0;
+  width:min(96vw,1780px);height:94dvh;max-width:98vw;max-height:96dvh;
+  overflow:hidden;border-radius:12px;background:#141018;color:#ffe8bb;
+}
+.screen:not([open]) { display:none }
+.screen[open] { display:flex;flex-direction:column }
+.screen::backdrop { background:rgb(12 7 11 / 88%) }
+.bar {display:flex;align-items:center;gap:18px;padding:8px 14px;background:#2c1c21;flex-shrink:0}
+.bar span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar small {color:#cfb598;white-space:nowrap}
+.bar button {margin-left:auto;flex-shrink:0}
+@media(max-width:620px){
+  .bar {gap:8px;padding:6px 9px}
+  .bar small {display:none}
+  .bar span {min-width:0}
+}
+.screen iframe {flex:1;display:block;width:100%;min-height:0;border:0;background:#141018}
+.screen p {position:absolute;inset:50% 0 auto;text-align:center;color:#f4ce98;pointer-events:none}

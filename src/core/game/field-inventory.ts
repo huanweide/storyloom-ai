@@ -47,7 +47,17 @@ export function visibleFieldItems<T extends LinkedItem>(
     if (!mine && f && item.owner?.startsWith("field:")) {
       const i = f.actors.findIndex((a, k) => (a.life?.id ?? "field:" + f.id + ":n" + k) === item.owner);
       if (i < 0) return [];
-      copy.owner = "游历 · " + f.w.people[i].name;
+      // 已见过的物名可在物品索引出现。实物说明和数值留在底账，亲历与口述由现场卡另取。
+      return [
+        {
+          name: item.name,
+          owner: "游历 · " + f.w.people[i].name,
+          source: copy.source,
+          quantity: 1,
+          category: "other",
+          acquiredRound: 0,
+        } as T,
+      ];
     }
     if (copy.from && !mine && copy.from !== me) delete copy.from;
     return [copy];

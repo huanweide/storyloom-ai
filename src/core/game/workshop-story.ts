@@ -1,3 +1,4 @@
+import { forbiddenOrder, reportCourtGear, shouldReportCourtGear } from "./palace-law";
 import { applyMoneyChanges, normalizeEconomy } from "./economy";
 import { normalizeClock } from "./world-clock";
 import { visitView } from "./town-visit";
@@ -8,6 +9,9 @@ import { workshopCity, workshopPost, type Kind } from "./workshop-site";
 import { beginResearch, researchLead } from "./workshop-research";
 import { buyNovel } from "./workshop-market";
 import { patterns } from "./workshop-patterns";
+import { recallMerchants } from "./caravan-ledger";
+import { captureTraces } from "./tidings-traces";
+import { advanceTidings, captureShelf } from "./tidings-moves";
 import { settleDays } from "./workshop-daily";
 import { bookFor, localShop, shopAt, stockPrices, workshopView,
   type CraftContext, type Quote, type Recipe, type Shop, type WorkshopBook } from "./workshop";
@@ -19,7 +23,7 @@ type Decision="study"|"buy"|"missing"|"ask"|"accept"|"cancel"|"stale"|"closed"|"
 type Scene={kind:Kind;maker:string;address:string;revision:number;prompt:string;action:string;
   purchase?:{id:string;price:number;name:string};lead?:ReturnType<typeof researchLead>;maxMaterials:number;reserved?:string[];
   quote?:Quote;decision:Decision;prices:ReturnType<typeof stockPrices>;day:number;currency:string};
-type Reply={scene:Scene;offer?:Quote;idea?:Draft;line:string;protect:boolean};
+type Reply={scene:Scene;offer?:Quote;idea?:Draft;forbidden?:string;report?:boolean;line:string;protect:boolean};
 
 export function readDraft(raw:string){
   const rows:string[]=[];
@@ -132,7 +136,7 @@ function namedRequest(s:Scene):Draft|undefined{
   return validateDraft({name,slot,needs,method:(metal?"依样锻坯，细锉修边。":"依样裁片，双线锁边。")+(detail?detail+"。":"")},s);
 }
 
-export function craftReply(scene:Scene,raw:unknown,prose=""):Reply{
+export function craftReply(scene:Scene,raw:unknown,prose="",opts?:{report?:boolean}):Reply{
   const {maker,kind,quote:q,day,decision,currency}=scene;
   const failed={stale:"旧工单已换，按新图样重新问价。",empty:"还没定下图样，没有扣钱。",sold:"这批料用尽了，明日再来。",short:"钱袋不够，这单暂未开工。",full:"积单已满，这单暂未开工。"};
   if(decision==="closed")return {scene,line:"",protect:true};
@@ -149,7 +153,10 @@ export function craftReply(scene:Scene,raw:unknown,prose=""):Reply{
   }
   if(decision==="ask"&&raw&&(raw as {research?:unknown}).research!==undefined)return {scene,protect:true,line:""};
   if(decision==="cancel")return {scene,line:maker+"收起了草图，这单作罢。",protect:true};
-  if(decision==="accept"&&q)return {scene,line:maker+"收下"+q.fee+currency+"，包办"+q.needs.join("、")+"与全部工序。第"+(day+q.days)+"日回铺即可拿到「"+q.name+"」。",protect:true};
+  if(decision==="accept"&&q){
+    if(forbiddenOrder(q.name))return {scene,forbidden:q.name,report:opts?.report,protect:true,line:maker+"收下"+q.fee+currency+"，包办「"+q.name+"」。（此属宫禁重罪，若遇告密或走漏风声必遭重处。）"};
+    return {scene,line:maker+"收下"+q.fee+currency+"，包办"+q.needs.join("、")+"与全部工序。第"+(day+q.days)+"日回铺即可拿到「"+q.name+"」。",protect:true};
+  }
   if(decision!=="ask")return {scene,line:failed[decision as keyof typeof failed]||"",protect:true};
   const intended=/锻|铸|打[造制]|定[制做]|订[制做]|缝|绣|做|改[样成]|制作|造一|制一|裁|设计/.test(scene.action);
   if(raw===null||/不接(?:这|此)|做不了|做不出|不能接|无法承接|拒绝了|办不到|不肯接|不愿接|锻不了|缺少材料/.test(prose))
@@ -157,6 +164,7 @@ export function craftReply(scene:Scene,raw:unknown,prose=""):Reply{
   if(/天气如何|打听|闲聊|只问进度|不想做|不要开工/.test(scene.action)&&!intended)return {scene,line:"",protect:false};
   const draft=raw===undefined?namedRequest(scene):validateDraft(raw,scene);
   if(!draft||/^(?:别|不要|不用|不必|取消)/.test(scene.action))return {scene,line:raw!==undefined?"这份草图还缺可行的工法或材料，未接单。":"",protect:intended||raw!==undefined};
+  const isTailoring=forbiddenOrder(draft.name)&&!/[?？]|能不能|可不可以|是否|如果|假如|听说|只是问|问问/.test(scene.action);
   const {name,needs,slot}=draft;
   const metal=kind==="sword";
   const token=metal&&slot==="accessory";
@@ -167,7 +175,7 @@ export function craftReply(scene:Scene,raw:unknown,prose=""):Reply{
   const fee=labor+cost;
   const offer={...draft,method,id:String(scene.revision+1),maker,kind,labor,fee,days,
     atk:slot==="held"?Math.min(5,needs.length+2):0,def:token||slot==="held"?0:slot==="armor"?4:Math.min(3,needs.length+1)};
-  return {scene,offer,protect:true,line:maker+"递来「"+name+"」的样签。"+method+" "+needs.join("、")+"由铺里备齐，料钱"+cost+currency+"，工钱"+labor+currency+"，共"+fee+currency+"，工期"+days+"日。说「照这个价，托你包办」才开工。"};
+  return {scene,offer,...(isTailoring?{forbidden:draft.name,report:opts?.report}:{}),protect:true,line:maker+"递来「"+name+"」的样签。"+method+" "+needs.join("、")+"由铺里备齐，料钱"+cost+currency+"，工钱"+labor+currency+"，共"+fee+currency+"，工期"+days+"日。说「照这个价，托你包办」才开工。"+(isTailoring?"（私制宫服属重罪，须确认此人靠得住，否则可能去举报。）":"")};
 }
 
 function register(c:CraftContext,book:WorkshopBook,shop:Shop){
@@ -179,7 +187,7 @@ function register(c:CraftContext,book:WorkshopBook,shop:Shop){
 
 export function craftSettlement(c:CraftContext,reply:Reply){
   const {scene:s,offer,line}=reply;
-  if(!offer&&!reply.idea&&s.decision!=="buy"&&s.decision!=="accept"&&s.decision!=="cancel")return c;
+  if(!offer&&!reply.idea&&!reply.forbidden&&s.decision!=="buy"&&s.decision!=="accept"&&s.decision!=="cancel")return c;
   const now=craftScene(c,s.action);
   if(!now||now.address!==s.address||now.revision!==s.revision||now.maker!==s.maker||
       now.quote?.id!==s.quote?.id||now.decision!==s.decision||now.currency!==s.currency||
@@ -188,7 +196,13 @@ export function craftSettlement(c:CraftContext,reply:Reply){
   const book=bookFor(c);
   for(const old of book.shops)settleDays(c,book,old,s.day);
   const shop=localShop(c,s.kind);
-  if(reply.idea&&s.lead)beginResearch(c,shop,s.lead,reply.idea,s.day);
+  let finalLine=line;
+  if(reply.forbidden&&shouldReportCourtGear(c.sheets[s.maker],reply.report)){
+    c.ext.justice=reportCourtGear(c.ext.justice,{me:c.me,witness:s.maker,itemName:reply.forbidden,action:"私订制式宫服",round:c.round});
+    delete shop.quote;
+    finalLine=s.maker+"听你要私订制式宫服「"+reply.forbidden+"」，当即拒接并往官府举报（重罪立案）。未收银两，也未交货。";
+  }
+  else if(reply.idea&&s.lead)beginResearch(c,shop,s.lead,reply.idea,s.day);
   else if(s.decision==="buy"&&s.purchase)buyNovel(c,shop,s.purchase.id);
   else if(offer)shop.quote=offer;
   else if(s.decision==="cancel")delete shop.quote;
@@ -211,7 +225,7 @@ export function craftSettlement(c:CraftContext,reply:Reply){
     shop.orders.push({id:"order:"+ ++book.serial,recipe:r.id,name:r.name,used:r.needs,fee:q.fee,maker:q.maker,due:s.day+r.days,managed:true});
     delete shop.quote;
   }
-  shop.news=line;
+  shop.news=finalLine;
   register(c,book,shop);
   book.revision++;
   return c;
@@ -241,7 +255,7 @@ export function advanceWorkshops(c:CraftContext,atCounter:boolean){
   const book=bookFor(c),city=workshopCity(c.ext),day=normalizeClock(c.ext.clock).day;
   const kind=atCounter?shopAt(c):null;
   const lines:string[]=[];
-  let changed=false;
+  let changed=recallMerchants(c);
   // 有常驻匠人的铺子随城镇开市，异地掌柜只在实质来往后入档。
   for(const k of ["sword","cloth"] as const){
     if(book.shops.some(s=>s.city===city&&s.kind===k))continue;
@@ -253,12 +267,17 @@ export function advanceWorkshops(c:CraftContext,atCounter:boolean){
   for(const shop of book.shops){
     const present=kind===shop.kind&&city===shop.city;
     if(settleDays(c,book,shop,day))changed=true;
+    const before=c.ext.tidings?.serial;
+    captureShelf(c,shop,day);
+    if(c.ext.tidings?.serial!==before)changed=true;
     if(present&&shop.orders.some(o=>o.managed&&o.due<=day)&&!workshopView(c).stopped&&allowed(c,shop.keeper)){
       book.city=city;
       const done=deliver(c,book,shop,day);
       if(done.length){shop.news=done.join(" ");lines.push(...done);changed=true}
     }
   }
+  if(captureTraces(c))changed=true;
+  if(advanceTidings(c))changed=true;
   if(changed){book.revision++;c.ext.workshops=book}
   return {changed,lines};
 }

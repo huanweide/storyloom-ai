@@ -9,6 +9,7 @@ import { applyRelationDelta } from "./relation-state";
 import { isShut, visitView } from "./town-visit";
 import { hatredOf } from "./world-hatred";
 import { cityPortrait } from "./city-portraits";
+import { favorsOf, hallNote, noteVia, unsentOf } from "./rain-note";
 type Row = Record<string, any>;
 const performances: Record<string, string> = {
   qin: "抚琴",
@@ -52,9 +53,21 @@ export function hallView(s: RainState) {
     toasted: !!active.toasted,
     wine: !!active.wine,
     ticket: p?.seat?.name || "",
+    unsent: unsentOf(active),
+    favors: favorsOf(p),
+    // 知情簿：谁亲眼在场、谁只是听说，玩家在规则层也能查，不只喂给模型。
+    ledger: (s.ext.npcEvents || [])
+      .filter((e: Row) => e.knownBy?.includes(s.me) && (e.who || []).includes(s.me))
+      .slice(-6)
+      .reverse()
+      .map((e: Row) => ({
+        line: e.line,
+        parties: e.who || [],
+        seen: (e.knownBy || []).filter((n: string) => !(e.who || []).includes(n)),
+      })),
   };
 }
-export function hallStep(s: RainState, b: Row, allowed?: string[]) {
+export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {}) {
   const { ext, me, sheets } = s,
     actor = sheets[me];
   const here = visitView(ext, me, sheets);
@@ -75,10 +88,10 @@ export function hallStep(s: RainState, b: Row, allowed?: string[]) {
     name = String(b.name || "");
   const h: Row = { ...active, key };
   const p: Row = { ...actor.rainCareer, hall: h };
-  const save = (line: string, target = me) => {
+  const save = (line: string, target = me, known: string[] = []) => {
     h.buzz = [line, ...(h.buzz || [])].slice(0, 5);
     actor.rainCareer = { ...actor.rainCareer, hall: h };
-    remember(s, target, line);
+    remember(s, target, line, known);
     return line;
   };
   if (b.op === "hall_cancel") {
@@ -302,6 +315,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[]) {
         "接了你送的花，向你欠身一礼。" +
         (witness && amount >= 30 ? witness + "也朝这边望了一眼。" : "花钱 " + amount + "。"),
       name,
+      witness && amount >= 30 ? [witness] : [],
     );
   }
   if (b.op === "hall_note") {
@@ -309,19 +323,10 @@ export function hallStep(s: RainState, b: Row, allowed?: string[]) {
       .trim()
       .slice(0, 120);
     if (!text || h.messages?.[name]) throw Error("一班只递一笺，请先写下要说的话");
-    const who = materialize();
-    const reply =
-      hatredOf(who) >= 35
-        ? "笺我退回去了，今夜不见。"
-        : /小心|留神|有人|危险/.test(text)
-          ? "知道了。你别往这边看，散场再说。"
-          : /曲|琴|弹/.test(text)
-            ? "下半阕我留给你，别急着走。"
-            : bill.only
-              ? "我只赴清席。要谈的事，留到席上说。"
-              : "我收到了，待会儿席上说。";
-    h.messages = { ...h.messages, [name]: { text, reply } };
-    return save("你托人递笺给" + name + "「" + text + "」。回笺「" + reply + "」", name);
+    materialize();
+    const sent = hallNote(s, h, name, text, noteVia(b.id), allowed, !!bill?.only, ai);
+    // 没送出去的笺只记在玩家这边，不能写成对方已经知道。
+    return sent.sent ? save(sent.message, name, sent.witnesses) : save(sent.message, me);
   }
   throw Error("花厅里没有这个动作");
 }

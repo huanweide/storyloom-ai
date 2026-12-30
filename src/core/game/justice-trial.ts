@@ -58,6 +58,7 @@ export const PHASE_RITE_HINT: Record<CourtPhase, string> = {
 };
 
 export const CRIME_NAME: Record<CrimeKind, string> = {
+  palace_intrusion:"擅闯禁宫",palace_affair:"宫闱私通",palace_tailoring:"私制/私售宫服",
   theft: "盗窃",
   burglary: "擅入屋舍",
   assault: "斗殴伤人",
@@ -122,6 +123,7 @@ export interface TranscriptItem {
 }
 
 export interface TrialCase {
+  gallery?: string[];
   id: string;
   title: string;
   origin: TrialOrigin;
@@ -274,6 +276,7 @@ export function normalizeLitigation(raw: unknown): LitigationState {
         const phase: CourtPhase = phases.includes(t?.phase) ? t.phase : "open_court";
         return {
           id: clean(t?.id, 40) || `tr_${i}`,
+          ...(Array.isArray(t?.gallery)?{gallery:[...new Set<string>(t.gallery.map((n:unknown)=>clean(n,24)).filter(Boolean))].slice(0,3)}:{}),
           title: clean(t?.title, 60) || `${CRIME_NAME[crime]}案`,
           origin: (["npc_daily", "player_report", "player_appeal", "player_criminal"] as TrialOrigin[]).includes(t?.origin) ? t.origin : "npc_daily",
           crime,
@@ -883,7 +886,7 @@ export function applyCourtTurn(
   }
 
   const validSpeeches = (input.speeches || [])
-    .filter((s) => s && clean(s.text, 300))
+    .filter((s) => s && clean(s.text, 300) && (s.role!=="spectator"||t.gallery?.includes(s.speaker)))
     .slice(0, 5)
     .map((s) => ({
       speaker: clean(s.speaker, 24) || "堂上",
@@ -1167,7 +1170,7 @@ export function computeDisputeOutcome(t: TrialCase): {
   const dW = dEvW + Math.min(t.defenseScore, dEvW ? 3 : 1);
   const hasMaliciousProof = dEv.some((e) => e.maliciousProof || MALICIOUS_PROOF_RE.test(e.text));
   const baseFine = ({
-    theft: 24, burglary: 90, assault: 60, defiance: 48, contract: 24, homicide: 300,
+    palace_intrusion:300, palace_affair:300, palace_tailoring:300, theft: 24, burglary: 90, assault: 60, defiance: 48, contract: 24, homicide: 300,
     stalking: 72, missing: 0, rumor_panic: 36,
   } as Record<CrimeKind, number>)[t.crime] ?? 24;
   const fine = baseFine === 0 ? 0 : CLAMP(baseFine + pW * 4, 12, 600);
@@ -1222,6 +1225,7 @@ export function appendCourtSpeeches(
     const txt = clean(s?.text, 400);
     if (!txt) continue;
     const role = (["judge", "advisor", "clerk", "plaintiff", "defendant", "witness", "player", "spectator", "narrator", "stage"] as TranscriptItem["role"][]).includes(s.role) ? s.role : "narrator";
+    if(role==="spectator"&&!cur.gallery?.includes(s.speaker))continue;
     items.push({ speaker: clean(s.speaker, 24) || "堂上", role, kind: role === "narrator" || role === "stage" ? "stage" : "speech", text: txt });
   }
   pushTranscript(next, items, round);
@@ -1331,13 +1335,32 @@ export function appendGalleryChat(
 /** 公堂视图：今日堂期榜 + 聚焦庭审全文 + 书吏问话簿 */
 export const ORIGIN_LABEL: Record<TrialOrigin, string> = { npc_daily: "民间自讼", player_report: "我具状控告", player_appeal: "我的申冤案", player_criminal: "控告我的刑案" };
 
+// 旁听人按案落座。读档只移走已不在场的人，不刷新席位碰运气。
+export function seatGallery(lit:LitigationState,names:string[],rng= Math.random){
+  for(const t of lit.trials){
+    if(t.status==="closed")continue;
+    const barred=new Set([
+      t.plaintiff.name,
+      t.defendant.name,
+      ...t.witnesses.map(w=>w.name),
+      ...t.evidence.map(e=>e.witnessName).filter((n):n is string=>Boolean(n)),
+    ]);
+    const available=[...new Set(names)].filter(n=>n&&!barred.has(n));
+    if(t.gallery){t.gallery=t.gallery.filter(n=>available.includes(n));continue}
+    const min=t.defendant.isPlayer||t.plaintiff.isPlayer?1:0;
+    const count=Math.min(available.length,min+Math.floor(rng()*(4-min)));
+    t.gallery=[];
+    while(t.gallery.length<count)t.gallery.push(available.splice(Math.floor(rng()*available.length),1)[0]);
+  }
+  return lit;
+}
 export function litigationView(lit: LitigationState, day: number, focusTrialId?: string, opts?: { npcDirectory?: Array<{ name: string; title: string }> }) {
   const ordered = [...lit.trials].sort((a, b) => {
     const rank = (t: TrialCase) => t.status === "hearing" ? 0 : t.status === "scheduled" ? 1 : 2;
     return rank(a) - rank(b) || (Number(b.courtDay === day) - Number(a.courtDay === day)) || (b.courtDay - a.courtDay) || (b.createdRound - a.createdRound) || a.id.localeCompare(b.id);
   });
   const openTrials = ordered.filter((t) => t.status !== "closed" || day - t.courtDay <= 1 || t.plaintiff.isPlayer || t.defendant.isPlayer);
-  const focus = (focusTrialId && lit.trials.find((t) => t.id === focusTrialId)) || openTrials[0] || lit.trials[lit.trials.length - 1] || null;
+  const focus = (focusTrialId && lit.trials.find((t) => t.id === focusTrialId)) || openTrials.find(t=>t.origin==="player_criminal"&&t.status==="hearing") || openTrials[0] || lit.trials[lit.trials.length - 1] || null;
   const projTrial = (t: TrialCase) => ({
     id: t.id, title: t.title, origin: t.origin, originLabel: ORIGIN_LABEL[t.origin] || "公堂案卷", crime: t.crime, crimeLabel: CRIME_NAME[t.crime],
     plaintiff: t.plaintiff, defendant: t.defendant, status: t.status, phase: t.phase, phaseLabel: PHASE_LABEL[t.phase],
@@ -1357,7 +1380,7 @@ export function litigationView(lit: LitigationState, day: number, focusTrialId?:
     trialCountOpen: lit.trials.filter((t) => t.status !== "closed").length,
     todayCount: lit.trials.filter((t) => t.courtDay === day && t.status !== "closed").length,
     trial: focus ? {
-      ...projTrial(focus),
+      ...projTrial(focus),gallery:focus.gallery||[],
       summaryNote: focus.verdictNote || "",
       evidence: focus.evidence,
       witnesses: focus.witnesses,
@@ -1584,6 +1607,7 @@ export function buildCourtTurnPrompt(
   const lines = t.transcript.slice(-12).map((m) => `${m.speaker}：${m.text}`).join("\n");
 
   const user =
+    "【旁听席】"+(t.gallery?.join("、")||"空席")+"。可由在席者用 spectator 身份低声议论，必须用本名，旁听意见不作证据。\n"+
     `【案卷】《${t.title}》 罪名：${CRIME_NAME[t.crime]} 当前堂程：${PHASE_LABEL[t.phase]}（${PHASE_RITE_HINT[t.phase]}）\n` +
     `【堂上官席】主审推官：${ctx.judge.name}（断案风骨：${ctx.judge.leaningLabel}；性情：${(ctx.judge.personality || "").slice(0, 50)}；口吻：${(ctx.judge.speech || "").slice(0, 40)}）；刑名幕友：${ctx.advisor ? `${ctx.advisor.name}（${ctx.advisor.leaningLabel}）` : "当值书吏代笔"}；书吏：${ctx.clerkName}。\n` +
     `【原告】${personaLine(t.plaintiff.name, t.plaintiff.title)}${t.plaintiff.isPlayer ? "［这是玩家本人！玩家说的任何话就是原告的话］" : ""}\n诉求：${t.plaintiff.demand}；状词：${t.plaintiff.statement}\n` +

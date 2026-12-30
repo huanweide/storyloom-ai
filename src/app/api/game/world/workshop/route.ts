@@ -1,3 +1,4 @@
+import {inspectDue} from "@/core/game/palace-inspection";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { stateWriter } from "@/core/game/state-write";
@@ -75,10 +76,11 @@ export async function POST(req:Request){
         const people=[...new Set([me,...personal?[]:[workshopView(c).keeper],...body.op==="give"?[body.target]:[]])];
         updated.npcEvents=appendEvent(ext.npcEvents,{line:(personal?"衣装":updated.workshops.city+" · "+here.place)+" · "+out.message,
           kind:"panel",who:people,knownBy:people,round,weight:"minor"});
+        const check=inspectDue(updated,out.sheets);if(check)out.message+=" "+check;
         const extensions=mergeExtensions(row.extensions,updated);
         await tx.gameSession.update({where:{id},data:{extensions:extensions as any}});
         await tx.gameState.update({where:{id:row.states[0].id},data:{items:out.items as any}});
-        if(JSON.stringify(sheets)!==JSON.stringify(out.sheets))
+        if(check||JSON.stringify(sheets)!==JSON.stringify(out.sheets))
           await tx.gameSaga.update({where:{id:sagaId},data:{characterSheets:out.sheets}});
         return NextResponse.json({...workshopView({...out,ext:extensions}),message:out.message});
       }));

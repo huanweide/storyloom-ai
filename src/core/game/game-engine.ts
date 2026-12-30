@@ -1,3 +1,4 @@
+import {inspectDue} from "./palace-inspection";
 /* 城中生活 */
 /**
  * 游戏模式 —— 核心引擎
@@ -13,6 +14,20 @@
 import { workshopPrompt, type CraftContext } from "./workshop";
 import { advanceWorkshops, craftReply, craftScene, craftSettlement, readDraft } from "./workshop-story";
 import { workshopCity } from "./workshop-site";
+import {
+  assess,
+  checkResult,
+  consumePoisonItem,
+  createSafeStreamGate,
+  judicialVerdictsFromJustice,
+  shouldConsumePoison,
+  shouldDropPoisonItemChange,
+} from "./order-guard";
+import {advance as advanceOrders,orderNarrativeLines} from "./orders";
+import { settleBarter } from "./caravan-trade";
+import { prepareBarter, saveBarterTurn } from "./caravan-story";
+import { watchAt } from "./tidings-traces";
+import { previewTidings, applyTidings } from "./tidings-story";
 import { resolvePackOperation } from "./pack-operation";
 import { prisma } from "@/lib/prisma";
 import { brothelOutburstFromBias, normalizeBrothelState as normalizeBrothelOutburstState } from "@/core/game/brothel";
@@ -237,7 +252,7 @@ import { appendIntimacyRecord, buildIntimacyRecord, inferIntimacyDraftFromText, 
 // 叙事系统移植：账本信封 / 提示词上下文 / 每轮协同推进
 import { readNarrative, writeEnvelope, envelopeSeeds } from "./narrative/ledger";
 import { ingestChapterHistory, ingestFamilyHistory, buildRuleDirectorAdvice } from "./world-history";
-import { advanceFamilyTime, gateDualCultivation, inheritTalents, mergeFamilyLedgers, normalizeGender, parseAge, recordDualAttempt, resolveConceptions } from "./family-life";
+import { advanceFamilyTime, gateDualCultivation, inheritTalents, mergeFamilyLedgers, normalizeGender, parseAge, recordDualAttempt, recordNpcFamilies, isNpcOnlyScene, registerNpcChildren, knownParents, resolveConceptions } from "./family-life";
 import { noteNpcChapter } from "./narrative/storyline";
 import { runStorylineOrchestrator } from "./narrative/orchestrate";
 import { buildNarrativeContext } from "./narrative/context";
@@ -338,10 +353,12 @@ async function commitWorldOutcomePatch(input: {
   round: number;
   patch: WorldOutcomePatch | null | undefined;
   narrative: string;
+  blockedDead?: string[];
 }): Promise<void> {
-  const { sagaId, sessionId, playerName, round, patch, narrative } = input;
+  const { sagaId, sessionId, playerName, round, patch, narrative, blockedDead } = input;
+  const blockedSet = new Set(blockedDead || []);
   const deadNames = Array.isArray(patch?.dead)
-    ? Array.from(new Set(patch!.dead!.map((n) => String(n || "").trim()).filter(Boolean)))
+    ? Array.from(new Set(patch!.dead!.map((n) => String(n || "").trim()).filter((n) => Boolean(n) && !blockedSet.has(n))))
     : [];
   const needSheetUpdate = Boolean(
     sagaId && (
@@ -2609,7 +2626,27 @@ worldStateInjected?: boolean;
     return saved.sheets;
   };
   let counter:ReturnType<typeof craftScene>;
+  let tidingsTurn:ReturnType<typeof previewTidings>;
+  let barterTurn:Awaited<ReturnType<typeof prepareBarter>>;
   const orderWords=input.actionText||selectedOptionText||"";
+  const orderSheets=((ctx._sagaSnap as any)?.characterSheets||{}) as Record<string,any>;
+  const orderContext={
+    sheets:orderSheets,
+    me:ctx.playAsName||"主角",
+    words:orderWords,
+    target:input.target,
+    items:ctx.items,
+    place:pactStart.journey?"":pactStart.places?.current||"",
+    round:session.currentRound+1,
+    prepared:pactStart.orderPrep,
+    actionType:input.actionType,
+    judicial:judicialVerdictsFromJustice(pactStart.justice,session.currentRound+1,Object.keys(orderSheets)),
+  };
+  const guard=assess(orderContext);
+  if(guard.blocked.size&&(guard.violent||guard.activePoisonAttack||guard.preparing))
+    narrativeAction+="\n不得把未具备同场、准备或实力条件的目标写死或签发丧命结果；否定、转述、计划不等于既成结果。受限人物："+[...guard.blocked].join("、");
+  for(const line of orderNarrativeLines(pactStart.orders,{place:orderContext.place,words:orderWords,playerName:orderContext.me,myFactions:pactStart.factions,sheets:orderContext.sheets,items:ctx.items}))
+    narrativeAction+="\n"+line;
   const benchExt=parseExtensions(session.extensions);
   const visibleWearers=new Set<string>(benchExt.partyMembers||[]);
   let destination:ReturnType<typeof townDestination>;
@@ -2624,13 +2661,15 @@ worldStateInjected?: boolean;
       const me=ctx.playAsName||"主角";
       const raw=((ctx._sagaSnap as any)?.characterSheets||{}) as Record<string,any>
       const cast=location===TOWN_DESTINATION?await ensureResidents(raw,me):raw;
-      const streetHere=visitView(townExt,me,cast)
+      const streetHere=visitView(townExt,me,cast,ctx.items)
       if(location===streetHere.place||location===TOWN_DESTINATION){
         for(const person of streetHere.people)visibleWearers.add(person);
-        counter=craftScene({ext:townExt,sheets:cast,items:ctx.items,me,round:session.currentRound},orderWords,input.target);
+        tidingsTurn=previewTidings({session:session.id,ext:townExt,sheets:cast,items:ctx.items,me,round:session.currentRound},orderWords,input.target);
+        if(!tidingsTurn)barterTurn=await prepareBarter(session.id,session.states.at(-1),{ext:townExt,sheets:cast,items:ctx.items,me,round:session.currentRound},orderWords,input.target);
+        if(!tidingsTurn&&!barterTurn)counter=craftScene({ext:townExt,sheets:cast,items:ctx.items,me,round:session.currentRound},orderWords,input.target);
         const book=manuscriptPrompt(ctx.items||[],me,streetHere.people,input.target);
         if(book)narrativeAction+="\n"+book;
-        if(streetHere.palace)narrativeAction+="\n"+visitPrompt(townExt,me,cast,input.target);
+        if(streetHere.palace)narrativeAction+="\n"+visitPrompt(townExt,me,cast,input.target,ctx.items);
       }
       if((location===streetHere.place||location===TOWN_DESTINATION)&&streetHere.street.spot>=0&&streetHere.street.locals.length){
         streetScene={me,cast};
@@ -2645,13 +2684,15 @@ worldStateInjected?: boolean;
     const original = parseExtensions(session.extensions);
     destination=townDestination(input.actionText||"",original.townVisit);
     if(destination?.venue==="courtyard"&&destination.room&&!visitView(original,current?.playAsName||"主角",(current?.characterSheets||{}) as Record<string,any>).own) destination.room="";
-    const extHere = walkTo(original,destination);
     const who = current?.playAsName || "主角";
     const cast = await ensureResidents((current?.characterSheets || {}) as Record<string,any>,who);
     streetScene={me:who,cast};
-    const here = visitView(extHere,who,cast);
+    const extHere = walkTo(original,destination,who,cast,ctx.items);
+    const here = visitView(extHere,who,cast,ctx.items);
     for(const person of here.people)visibleWearers.add(person);
-    counter=craftScene({ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
+    tidingsTurn=previewTidings({session:session.id,ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
+    if(!tidingsTurn)barterTurn=await prepareBarter(session.id,session.states.at(-1),{ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
+    if(!tidingsTurn&&!barterTurn)counter=craftScene({ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
     const pages=manuscriptPrompt(ctx.items||[],who,here.people,input.target);
     if(pages)narrativeAction+="\n"+pages;
     const relics=cityRelicHints(ctx.items,cast,here.people.filter(n=>!here.sleeping.includes(n)),who);
@@ -2672,7 +2713,7 @@ worldStateInjected?: boolean;
       "已经抵达该处，不要再写路上或从上一处出发";
     townAnchor = [here.place,here.time,standing,innAnchor(here)].filter(Boolean).join(" / ");
 
-    narrativeAction += "\n\n"+visitPrompt(extHere,who,cast,input.target)+"\n"+manorContext(here)+"\n"+incident+
+    narrativeAction += "\n\n"+visitPrompt(extHere,who,cast,input.target,ctx.items)+"\n"+manorContext(here)+"\n"+incident+
       "\n从当前房间的动作写起，第一段用自然细节交代地方和时段。人物各有眼下的打算、顾虑与知情范围。别念名单，别重复上轮桥段，别代玩家行动。地点以这份现场为准。";
   }else if (cleanScenePlace) {
     narrativeAction += `\n\n（当前所在场景：${cleanScenePlace}。直接承接上文自然推演即可，不需要另起章节或反复强调切换。）`;
@@ -2769,6 +2810,13 @@ worldStateInjected?: boolean;
     userPrompt += "\n【开笔前核对】" + townAnchor + "。地点与时段直接作为事实使用，正文不必报地名。第一句直接回应玩家或写人物正办的事，避免反复描写晨光、窗棂、大堂和茶气。提及不在场的人只能追述，不能写成当场看见。按人物性格回应，保留原有正文和选项格式。";
   }
   if(counter)userPrompt+="\n"+counter.prompt;
+  if(barterTurn)userPrompt+="\n"+barterTurn.prompt;
+  if(tidingsTurn)userPrompt+="\n"+tidingsTurn.prompt;
+  {
+    const world=parseExtensions(session.extensions);
+    const guard=watchAt({ext:world,me:ctx.playAsName||"主角",items:ctx.items||[],round:session.currentRound,sheets:(ctx._sagaSnap as {characterSheets?:Record<string,any>}|undefined)?.characterSheets||{}},world.places?.current||"");
+    if(guard)userPrompt+="\n【眼前可见】"+guard;
+  }
   const messages = [
     { role: "system" as const, content: finalSystemPrompt },
     { role: "user" as const, content: userPrompt },
@@ -2776,6 +2824,7 @@ worldStateInjected?: boolean;
 
   let fullResponse = "";
   let tailStartAt: number | null = null;
+  const safeGate = createSafeStreamGate(guard);
   const streamFilter = createNarrativeStreamFilter();
   try {
     const stream = streamAdultNarrative(client, {
@@ -2804,13 +2853,14 @@ worldStateInjected?: boolean;
         if (firstTokenAt === null) firstTokenAt = Date.now();
         fullResponse += chunk.content;
         const filtered = streamFilter.push(chunk.content);
-        if (filtered.text) yield { type: "token", content: filtered.text };
-        for (const m of filtered.marks) if(!counter||!m.startsWith("CI|"))yield { type: "mark", content: m };
+        if (filtered.text) for (const ev of safeGate.pushToken(filtered.text)) yield ev;
+        for (const m of filtered.marks) if(!(counter||tidingsTurn||barterTurn)||!m.startsWith("CI|")) for (const ev of safeGate.pushMark(m)) yield ev;
       }
     }
     const flushed = streamFilter.flush();
-    if (flushed.text) yield { type: "token", content: flushed.text };
-    for (const m of flushed.marks) if(!counter||!m.startsWith("CI|"))yield { type: "mark", content: m };
+    if (flushed.text) for (const ev of safeGate.pushToken(flushed.text)) yield ev;
+    for (const m of flushed.marks) if(!(counter||tidingsTurn||barterTurn)||!m.startsWith("CI|")) for (const ev of safeGate.pushMark(m)) yield ev;
+    for (const ev of safeGate.flush()) yield ev;
     // W10：尾账计时起点 = 流式正文结束之后（解析 → 判定 → 结算 → 落库 → 入队）
     tailStartAt = Date.now();
   } catch (err: any) {
@@ -2831,9 +2881,14 @@ worldStateInjected?: boolean;
   // 5. 解析输出（v3.90：先剥离 <world_patch> 避免标签漏进正文，若真的发生穿衣/解绑/堕落则写回人物卡）
   const sketch=readDraft(fullResponse);
   const reply=counter?craftReply(counter,sketch.malformed?{}:sketch.draft,sketch.text.split(/\n(?:===|CRAFT\||【情节进度)/)[0]):undefined;
-  const { cleanText: rawWithoutWorldPatch, patch: mainWorldPatch } = extractWorldPatch(sketch.text);
+  const { cleanText: rawWithoutWorldPatch, patch: proposedPatch } = extractWorldPatch(sketch.text);
+  const mainWorldPatch = tidingsTurn||barterTurn ? undefined : proposedPatch;
   const parsed = parseGameOutput(rawWithoutWorldPatch);
-  if(!parsed.narrative.trim()&&counter){
+  const fatalCheckText = parsed.narrative + (deathSettlementAllowed(parsed.attempt.outcome) ? "\nRESULT|fatal" : "");
+  const denied=checkResult(guard,fatalCheckText,proposedPatch?.dead||[]);
+  if(denied){yield {type:"error",error:denied+"，本轮未落账。"};return;}
+  for(const event of safeGate.releaseHeld())yield event;
+  if(!parsed.narrative.trim()&&(counter||tidingsTurn||barterTurn)){
     yield {type:"error",error:"师傅没有作答，本轮未入账。"};
     return;
   }
@@ -2844,8 +2899,8 @@ worldStateInjected?: boolean;
     townTravelOutcome = resolveTownTravelOutcome(input.townTravel, parsed.narrative);
     parsed.narrative = townTravelOutcome.cleanNarrative;
   }
-  // v3.95.0 + P2：此刻状态跟随正文 + 统一世界后果提交（死亡双口径/店铺易主/偏见/调价/契约/关注度）
-  if (
+  // v3.95.0 + P2 + 06 原子性修复：世界后果补丁不在主事务之前提前落盘，延后到 saveTurn 提交成功后统一落库（防止 abort/并发冲突/事务失败留下半截脏数据）
+  const shouldCommitMainWorldPatch = Boolean(
     mainWorldPatch?.attire ||
     mainWorldPatch?.stats ||
     mainWorldPatch?.buff ||
@@ -2855,16 +2910,8 @@ worldStateInjected?: boolean;
     mainWorldPatch?.shopTransfer ||
     (Number(mainWorldPatch?.alertDelta) > 0) ||
     (hasRestraintReleaseCue(parsed.narrative)||/洗|沐浴/.test(parsed.narrative))
-  ) {
-    await commitWorldOutcomePatch({
-      sagaId: String((session as any).sagaId || ""),
-      sessionId: session.id,
-      playerName: String(ctx.playAsName || "").trim(),
-      round: (session.currentRound || 0) + 1,
-      patch: mainWorldPatch,
-      narrative: parsed.narrative,
-    });
-  }
+  );
+  const blockedDeadForPatch = [...guard.blocked].filter((n) => !guard.judicialAllowed.has(n));
 
   // v3.94：正文推演里玩家因害羞/抗拒明确违反自己亲口立下的自定规矩（如「好害羞，不想自称母狗」）时，
   // 不靠 AI 随口改数值：按固定代价确定性结算进人物卡。只在行动文本出现显式拒绝时触发，不查漏称谓，避免错罚旁白。
@@ -2897,7 +2944,7 @@ worldStateInjected?: boolean;
         narrative: parsed.narrative,
         partnerNames: (ctx.characters || []).map((c) => c.name),
       });
-  const intimacyRecord = intimacyDraft
+  const intimacyRecord = intimacyDraft && !isNpcOnlyScene(parsed.familyMarks || [],intimacyDraft.partners||[],!!parsed.intimacyRaw)
     ? buildIntimacyRecord({ round: session.currentRound + 1, ...intimacyDraft, at: Date.now(), inferred: !parsed.intimacyRaw })
     : null;
   const wordCount = parsed.narrative.length;
@@ -2910,7 +2957,7 @@ worldStateInjected?: boolean;
 
   // 6. R7：模型只提案，应用层校验后才落库（防幻觉状态污染世界）
   const proposal = validateStateProposal({
-    itemChanges: reply?.protect ? [] : parsed.itemChanges as any,
+    itemChanges: tidingsTurn||barterTurn||reply?.protect ? [] : parsed.itemChanges as any,
     newEntities: parsed.newEntities as any,
   });
   if (proposal.rejected.length > 0) {
@@ -2933,6 +2980,7 @@ worldStateInjected?: boolean;
   // 被拦下（blocked）仍然一律不放——那是真的没到手。
   const lootSettled = itemSettlementAllowed(attempt.outcome);
   let storedItemChanges = acceptedItemChanges.filter((c) => {
+    if(shouldDropPoisonItemChange(guard,c,ctx.items))return false;
     if (session.sagaId && benchExt.workshops?.shops.some(s=>s.quote?.name===c.name||s.orders.some(o=>o.name===c.name)||
       s.research?.project?.idea.name===c.name||s.research?.recipes.some(r=>r.name===c.name)))return false;
     if (!pactGuard.allows(c)) return false;
@@ -2992,11 +3040,12 @@ worldStateInjected?: boolean;
       ? profileForDescribe(input.actionText || "", input.actionType || "custom")?.costPeriods ?? baseVerbCost
       : baseVerbCost;
   const inputCost = Number(input.costPeriods);
+  const walkFrom=(state:typeof extBefore,bag:GameItem[]=ctx.items)=>walkTo(state,destination,streetScene?.me||ctx.playAsName||"主角",streetScene?.cast||{},bag);
   if(input.townScene&&!destination){
     destination=narratedDoor(input.actionText||"",parsed.narrative,extBefore.townVisit,ctx.playAsName||"");
-    if(destination)townLocation=visitView(walkTo(extBefore,destination),ctx.playAsName||"主角",{}).place;
+    if(destination)townLocation=visitView(walkFrom(extBefore),ctx.playAsName||"主角",streetScene?.cast||{},ctx.items).place;
   }
-  const townTick=input.townScene?visitTime(walkTo(extBefore,destination),1):null;
+  const townTick=input.townScene?visitTime(walkFrom(extBefore),1):null;
   const periods = townTick ? Number(townTick.clock.period!==prevClock.period) : 1 + (Number.isFinite(inputCost) ? Math.max(0, Math.trunc(inputCost)) : verbCost);
   const actionClock = advanceClock(prevClock, periods);
   const narrativeTimeShift = extractNarrativeTimeShift(parsed.narrative);
@@ -3464,6 +3513,7 @@ worldStateInjected?: boolean;
     if (e.actor === playerName) continue;
     if (!e.ok) continue;
     if (e.kind === "kill" && e.target) {
+      if(assess({...orderContext,me:e.actor,target:e.target,words:"杀",place:cardPlace(orderContext.sheets[e.actor]),items:ctx.items.filter(i=>i.owner===e.actor),prepared:undefined,judicial:undefined,actionType:"combat"}).blocked.has(e.target))continue;
       npcKilled.push({ by: e.actor, victim: e.target, place: nextPlaces.current || "" });
     }
     if (e.delta && e.target) {
@@ -4224,7 +4274,7 @@ worldStateInjected?: boolean;
   // v3.49.0 P5：钱财回执 MONEY → 钱包过账（只认主角本人，透支整笔拒绝）
   const economyStep = settleMoneyReceipt(
     normalizeEconomy((rawExt as any).economy, String(ctx.worldFacts || "")),
-    reply?.protect ? "" : pactGuard.money(parsed.moneyRaw),
+    tidingsTurn||barterTurn||reply?.protect ? "" : pactGuard.money(parsed.moneyRaw),
     playerName || "主角",
   );
   // 相识账：这一拍见到的/谈过的/同过事的都并入底账，往后章也带着走
@@ -4309,7 +4359,13 @@ worldStateInjected?: boolean;
         }
       : {}),
   });
-  let updatedItems = applyItemChanges(ctx.items, storedItemChanges, newRound);
+  const patchKilledTarget = Boolean(
+    mainWorldPatch?.dead?.some((n) => guard.focus.has(n) && !guard.blocked.has(n))
+  );
+  const effectivePoisonOutcome =
+    attempt.outcome === "undecided" && patchKilledTarget ? "fatal" : attempt.outcome;
+  const poisonSpend = consumePoisonItem(ctx.items, guard, effectivePoisonOutcome, storedItemChanges);
+  let updatedItems = applyItemChanges(poisonSpend.items, storedItemChanges, newRound);
 
   // 合并实体
   const existingEntities = ctx.entities;
@@ -4385,9 +4441,10 @@ worldStateInjected?: boolean;
   // W7（2026-12-19）：原先这里 fire-and-forget 的两件「可晚点补的账」（新角色建卡、缺失头像补齐）
   // 已改走补账箱 Outbox —— 本轮末尾入队，game_done 之后按 kind 分派处理（见 yield 下方的 runOutbox）。
 
-  // 第 6 期：传闻升格真实物品（推进一拍零模型段，每拍 cap 1，每章安全阀 cap 2）
+  // 仅从已有物品核对持有事实，流言本身无权造物。
   {
     const toPromote = promotableRumors(extForWrite.itemRumors, {
+      items: updatedItems,
       chapterEstablished: extForWrite.rumorPromotedChapter || 0,
       capPerChapter: 2,
       capPerTick: 1,
@@ -4456,24 +4513,27 @@ worldStateInjected?: boolean;
     // v3.102.0（P0-2）：主推演流不直接修改 consequences（地牢/越界/信念），绝不用回合初快照覆盖并发期间写入的新 consequences
     const posted = parseExtensions(freshExt?.extensions ?? rawExt).commissions;
     const freshTown = parseExtensions(freshExt?.extensions ?? rawExt);
-    if(session.sagaId && (counter||freshTown.workshops||extBefore.workshops) &&
+    // 面板若在正文生成期间完成一笔，不能把旧背包盖回去。
+    if((freshTown.caravan?.serial||0)!==(extBefore.caravan?.serial||0))throw Error("已经有另一笔交易完成，请重新核对。");
+    if((barterTurn||tidingsTurn)&&JSON.stringify(freshTown.tidings)!==JSON.stringify(extBefore.tidings))throw Error("这桩消息的来路已经变了。");
+    if(session.sagaId && (counter||tidingsTurn||barterTurn||freshTown.workshops||extBefore.workshops) &&
         ((freshTown.workshops?.revision||0)!==(extBefore.workshops?.revision||0)||
         freshExt?.currentRound!=null&&freshExt.currentRound!==session.currentRound||
-        counter&&(freshTown.townVisit?.revision!==extBefore.townVisit?.revision||
+        (counter||tidingsTurn||barterTurn)&&(freshTown.townVisit?.revision!==extBefore.townVisit?.revision||
           JSON.stringify(freshTown.clock)!==JSON.stringify(extBefore.clock)||
           JSON.stringify(freshTown.economy?.wallet)!==JSON.stringify(extBefore.economy?.wallet))))
       throw Error("回合或铺面账目已变，请刷新再试。");
-    const walked = townTick ? walkTo(freshTown,destination) : freshTown;
+    const walked = townTick ? walkFrom(freshTown,updatedItems) : freshTown;
     const timePatch = townTick
       ? visitTime(walked,1,newRound,innListener?{name:innListener,action:input.actionText||"交谈",prose:parsed.narrative}:undefined)
-      : {clock:extForWrite.clock, ...(streetScene ? {townVisit:visitView(walked,streetScene.me,streetScene.cast).v} : {})};
+      : {clock:extForWrite.clock, ...(streetScene ? {townVisit:visitView(walked,streetScene.me,streetScene.cast,updatedItems).v} : {})};
     let teamPatch: {partyMembers?:string[]}={}
     let money=extForWrite.economy
     if(streetScene && timePatch.townVisit && timePatch.clock){
       const {me,cast}=streetScene;
-      const start=visitView(walked,me,cast);
+      const start=visitView(walked,me,cast,updatedItems);
       const intentText=input.actionText||selectedOptionText||""
-      const expected=visitView(townTick?walkTo(extBefore,destination):extBefore,me,cast)
+      const expected=visitView(townTick?walkFrom(extBefore):extBefore,me,cast,ctx.items)
       const action=streetIntent(expected.street,intentText,input.target||undefined)
       if(action){
         // 正文运行期间侧栏可能已经交货或换班。拒绝把旧选择套在新货签上。
@@ -4487,7 +4547,7 @@ worldStateInjected?: boolean;
           consequences.you.push("【同行】"+out.msg)
         }catch(e){consequences.you.push("【同行】"+(e instanceof Error?e.message:"未能同行"))}
       }else advanceStreet(start,{townVisit:timePatch.townVisit,clock:timePatch.clock},me,freshTown.partyMembers||[],cast);
-      const afterLife=visitView({...walked,...timePatch,...teamPatch},me,cast);timePatch.townVisit.street=afterLife.street.state;timePatch.townVisit.city=afterLife.v.city;
+      const afterLife=visitView({...walked,...timePatch,...teamPatch},me,cast,updatedItems);timePatch.townVisit.street=afterLife.street.state;timePatch.townVisit.city=afterLife.v.city;
       const batch=adventureItems(freshTown.townVisit?.street,afterLife.street.state,updatedItems,cast,me,normalizeEconomy(money).wallet,newRound)
       updatedItems=townPossessions(batch.items,me,newRound,afterLife.v.estate.deed)
       const sagaId=session.sagaId
@@ -4506,7 +4566,7 @@ worldStateInjected?: boolean;
     const extMerged = mergeExtensions(freshExt?.extensions ?? rawExt, {
       ...(huntJobs.length&&freshTown.pacts?{pacts:recordHuntTurn(freshTown.pacts,teamPatch.partyMembers||freshTown.partyMembers||[],
         ctx.playAsName||"主角",nextJourney?"":nextPlaces.current||"",huntCards,huntTarget,
-        huntVerb,attempt.outcome,newRound,
+        huntVerb,guard.blocked.has(huntTarget)&&!guard.judicialAllowed.has(huntTarget)&&(huntVerb==="kill"||attempt.outcome==="fatal"||guard.violent||guard.activePoisonAttack)?"blocked":attempt.outcome,newRound,
         nextJourney&&nextJourney.startedRound===newRound&&!/潜行|隐匿|悄悄|甩开|藏身|偷偷/.test(input.actionText||"")
           ?{from:nextJourney.from,to:nextJourney.to}:undefined)}:{}),
       ...(freshTown.pacts?.jobs.length && !nextJourney ? { pactNews: recordPactDeeds(freshTown.pacts.jobs,
@@ -4516,6 +4576,7 @@ worldStateInjected?: boolean;
       declaredFacts: extForWrite.declaredFacts,
       goals: extForWrite.goals,
       ...timePatch,...teamPatch,
+      ...(walked.justice !== freshTown.justice ? { justice: walked.justice } : {}),
       // 城内正文会把 current 改成门牌。保留进入街市前的城名。
       ...((townLocation || (input.townTravel && townTravelOutcome?.arrived && townTravelOutcome.kind==="depart")) ? {
         workshops: { ...(freshTown.workshops || {revision:0, shops:[], skill:{}, serial:0}), city: workshopCity(freshTown) }
@@ -4561,6 +4622,10 @@ worldStateInjected?: boolean;
       else delete extMerged.journey;
     }
 
+    if(JSON.stringify(freshTown.orders)!==JSON.stringify(extBefore.orders))throw Error("组织名册有更新，请重新推演");
+    if(JSON.stringify(freshTown.orderPrep)!==JSON.stringify(extBefore.orderPrep))throw Error("准备状态有更新，请重新推演");
+    if(guard.next&&attempt.outcome!=="blocked")extMerged.orderPrep=guard.next;
+    else if(shouldConsumePoison(guard,effectivePoisonOutcome)||extMerged.orderPrep&&newRound-extMerged.orderPrep.round>3)delete extMerged.orderPrep;
     const saveTurn=async(sagaId?:string)=>{
     let changedSheets:Record<string,any>|undefined;
     if(sagaId){
@@ -4569,7 +4634,26 @@ worldStateInjected?: boolean;
       const sheets=(roster.characterSheets||{}) as Record<string,any>;
       const before=JSON.stringify(sheets);
       const c:CraftContext={ext:{...walked,economy:extMerged.economy},me:ctx.playAsName||"主角",sheets,round:newRound,items:updatedItems};
-      if(reply)craftSettlement(c,reply);
+      if(reply){craftSettlement(c,reply);if(c.ext.justice!==walked.justice)extMerged.justice=c.ext.justice;}
+      if(barterTurn){
+        const line=settleBarter(c,barterTurn,barterTurn.book);
+        extMerged.caravan=c.ext.caravan;
+        extMerged.tidings=c.ext.tidings;
+        extMerged.worldIntel=c.ext.worldIntel;
+        workshopReceipt=line;
+        parsed.narrative+="\n\n"+line;
+      }
+      if(tidingsTurn){
+        const visit={...c,session:session.id,round:session.currentRound};
+        const spoken=applyTidings(visit,tidingsTurn);
+        Object.assign(sheets,visit.sheets);
+        c.items=visit.items;
+        c.ext=visit.ext;
+        extMerged.tidings=c.ext.tidings;
+        extMerged.worldIntel=c.ext.worldIntel;
+        workshopReceipt=spoken;
+        parsed.narrative+="\n\n"+spoken;
+      }
       // 用行动前的钱物办单，再按行动后的钟点推进生产和交货。
       c.ext={...extMerged,workshops:c.ext.workshops||extMerged.workshops,economy:c.ext.economy};
       const settled=advanceWorkshops(c,!!counter&&!nextJourney);
@@ -4581,18 +4665,27 @@ worldStateInjected?: boolean;
       }
       updatedItems=c.items;
       extMerged.workshops=c.ext.workshops;
+      if(c.ext.caravan)extMerged.caravan=c.ext.caravan;
+      if(c.ext.tidings){extMerged.tidings=c.ext.tidings;extMerged.worldIntel=c.ext.worldIntel;}
       extMerged.economy=c.ext.economy;
       if(workshopReceipt){
-        const people=[c.me,...counter?[counter.maker]:[]];
+        const people=[c.me,...barterTurn?[barterTurn.peer]:tidingsTurn?.peer?[tidingsTurn.peer]:counter?[counter.maker]:[]];
         extMerged.npcEvents=appendEvent(extMerged.npcEvents,{line:workshopReceipt,who:people,knownBy:people,kind:"panel",round:newRound,weight:"minor"});
         if(extMerged.townVisit)extMerged.townVisit.last=workshopReceipt;
+      }
+      const inspection=inspectDue(extMerged,sheets);if(inspection){parsed.narrative+="\n\n"+inspection;consequences.you.push(inspection)}
+      if(extMerged.orders?.length){
+        const orderState={sheets,items:updatedItems,orders:extMerged.orders,myFactions:extMerged.factions?extMerged.factions.map(f=>({...f})):undefined};
+        advanceOrders(orderState,newRound);
+        updatedItems=orderState.items;
+        if(orderState.myFactions)extMerged.factions=orderState.myFactions;
       }
       if(JSON.stringify(sheets)!==before)changedSheets=sheets;
     }
     if(signal?.aborted)throw new DOMException("取消本轮","AbortError");
-    await prisma.$transaction([
-      ...(sagaId&&changedSheets?[prisma.gameSaga.update({where:{id:sagaId},data:{characterSheets:changedSheets}})]:[]),
-      prisma.gameState.upsert({
+    const writes=(db:Pick<typeof prisma,"gameSaga"|"gameState"|"gameSession">)=>[
+      ...(sagaId&&changedSheets?[db.gameSaga.update({where:{id:sagaId},data:{characterSheets:changedSheets}})]:[]),
+      db.gameState.upsert({
         where: { sessionId_round: { sessionId: session.id, round: newRound } },
         create: {
           sessionId: session.id,
@@ -4621,7 +4714,7 @@ worldStateInjected?: boolean;
           wordCount:parsed.narrative.length,
         },
       }),
-      prisma.gameSession.update({
+      db.gameSession.update({
         where: { id: session.id },
         data: {
           currentRound: newRound,
@@ -4631,13 +4724,27 @@ worldStateInjected?: boolean;
           extensions: extMerged as any,
         },
       }),
-    ]);
+    ];
+    if(barterTurn)await saveBarterTurn(barterTurn,writes);
+    else await prisma.$transaction(writes(prisma));
     };
     const id=session.sagaId;
-    if(id&&(counter||freshTown.workshops?.shops.length||streetScene))
+    if(id&&(counter||tidingsTurn||barterTurn||freshTown.workshops?.shops.length||freshTown.tidings?.jobs.length||streetScene))
       await stateWriter.exclusive("saga:"+id,()=>saveTurn(id));
     else await saveTurn();
   });
+  // 06 原子性修复：主事务成功提交后，再落地 <world_patch> 的世界后果（死亡/偏见/店铺易主/调价/契约/关注度），并二次剔除受限人物
+  if (shouldCommitMainWorldPatch && !signal?.aborted) {
+    await commitWorldOutcomePatch({
+      sagaId: String((session as any).sagaId || ""),
+      sessionId: session.id,
+      playerName: String(ctx.playAsName || "").trim(),
+      round: newRound,
+      patch: mainWorldPatch,
+      narrative: parsed.narrative,
+      blockedDead: blockedDeadForPatch,
+    });
+  }
   if(workshopReceipt)yield {type:"token",content:"\n\n"+workshopReceipt};
 
   if(mirrorAdventure)await mirrorAdventure().catch(()=>console.warn("[同行] 角色摘要暂未同步，收据已保存"))
@@ -4985,7 +5092,7 @@ worldStateInjected?: boolean;
           if (other === mother) continue;
           const os = familySheets?.[other];
           const otherAge = parseAge(os?.age);
-          if (otherAge !== null && otherAge < 18) continue;
+          if (otherAge === null || otherAge < 18 || os?.eunuch || os?.dead || os?.alive===false || rawExt.deaths?.[other]) continue;
           const recorded = recordDualAttempt(familyForTurn, {
             parents: [mother, other],
             mother,
@@ -5006,6 +5113,7 @@ worldStateInjected?: boolean;
       const targetName = mark.target || "";
       const a = familySheets?.[meName];
       const b = familySheets?.[targetName];
+      if(a?.eunuch || b?.eunuch || rawExt.deaths?.[targetName])continue;
       const gate = gateDualCultivation(
         { name: meName, age: a?.age, gender: a?.gender || a?.sex },
         { name: targetName, age: b?.age, gender: b?.gender || b?.sex },
@@ -5019,6 +5127,7 @@ worldStateInjected?: boolean;
       });
       familyForTurn = recorded.family;
     }
+    familyForTurn = recordNpcFamilies(familyForTurn, parsed.familyMarks || [], familySheets, meName, newRound, nextClock.day, rawExt.deaths);
     const conceptionResolved = resolveConceptions(familyForTurn, {
       round: newRound,
       day: nextClock.day,
@@ -5043,7 +5152,7 @@ worldStateInjected?: boolean;
       elapsedYears: narrativeTimeShift.years || 0,
       timeAdvanced: narrativeTimeShift.vagueYears || narrativeTimeShift.days > 0,
       timeKey: `turn:${currentChapterNumber}:${newRound}`,
-      sexForChild: () => (stableFamilySeed(`${session.sagaId}:${newRound}:${nextClock.day}`) % 2 === 0 ? "男" : "女"),
+      sexForChild: (_parents,mother) => (stableFamilySeed(`${session.sagaId}:${mother}:${newRound}:${nextClock.day}`) % 2 === 0 ? "男" : "女"),
       // v3.37.0：魔丸降世按家庭设置的概率（默认 3%）掷一次；天资从父母身上各取一份继承。
       omenForBirth: () => (stableFamilySeed(`${session.sagaId}:omen:${newRound}:${nextClock.day}`) % 10000) / 10000 < (familyForTurn.settings.omenChance ?? 0.03),
       talentsForChild: (parents, _mother, _sex, omen) => {
@@ -5060,7 +5169,14 @@ worldStateInjected?: boolean;
         return inheritTalents(familySheets?.[fatherName], familySheets?.[motherName], rnd, omen);
       },
     });
-    familyAdvancedBirthIds = familyAdvanced.births.map((c) => c.id);
+    if(parsed.familyMarks?.some(m=>m.kind==="name")){
+      const named=await stateWriter.updateSheets<typeof familyAdvanced.family>(session.sagaId,({sheets})=>{
+        const result=registerNpcChildren(familyAdvanced.family,parsed.familyMarks,sheets,meName);
+        return {result:result.family,...(result.changed?{sheets:result.sheets}:{})};
+      });
+      familyAdvanced.family=named.result;
+    }
+    familyAdvancedBirthIds = familyAdvanced.births.filter(c=>knownParents(c).includes(meName)).map(c=>c.id);
     if (familyAdvanced.births.length || familyAdvanced.stageChanges.length) {
       narrativeDiscoveries.push(...familyAdvanced.discoveries.map((text) => ({ kind: "event" as const, text })));
     }
@@ -5268,20 +5384,20 @@ worldStateInjected?: boolean;
       // 硬闸门（2026-11-15 用户口径「不能判定完我就已经死了」）：只有正文里
       // 明写 RESULT|丧命 才允许标死，且动词必须是 kill。绝不从「杀」字或骰面推导。
       if (verb === "kill" && deathSettlementAllowed(attempt.outcome)) {
-        const sheetsMap: Record<string, any> =
-          sagaRel?.characterSheets && typeof sagaRel.characterSheets === "object"
-            ? { ...(sagaRel.characterSheets as Record<string, any>) }
-            : {};
         const pending=pactStart.pacts?.jobs.filter(j=>activeHunt(j)&&j.terms.subject===target)||[];
-        const validTarget=!pending.length||pending.some(j=>j.trail?.identified===nextPlaces.current&&j.trail?.key&&
-          j.trail.key===sheetsMap[target]?.pactIdentity&&input.target===target&&!nextJourney&&
-          cardPlace(sheetsMap[target])===nextPlaces.current&&namesOriginal(input.actionText||"",target,Object.keys(sheetsMap)));
-        if(validTarget&&(!reservedTarget(pactStart.pacts,target)||sheetsMap[target]))
-          sheetsMap[target] = markDead(sheetsMap[target], newRound);
-    await prisma.gameSaga.update({
-          where: { id: session.sagaId },
-          data: { characterSheets: sheetsMap as any },
-        });
+        const canKillByGuard=!guard.blocked.has(target)||guard.judicialAllowed.has(target);
+        if(canKillByGuard&&session.sagaId){
+          await stateWriter.updateSheets(session.sagaId,({sheets})=>{
+            const sheetsMap: Record<string, any> =
+              sheets && typeof sheets === "object" ? { ...(sheets as Record<string, any>) } : {};
+            const validTarget=!pending.length||pending.some(j=>j.trail?.identified===nextPlaces.current&&j.trail?.key&&
+              j.trail.key===sheetsMap[target]?.pactIdentity&&input.target===target&&!nextJourney&&
+              cardPlace(sheetsMap[target])===nextPlaces.current&&namesOriginal(input.actionText||"",target,Object.keys(sheetsMap)));
+            if(!validTarget||!sheetsMap[target]||sheetsMap[target].dead===true)return {result:false};
+            sheetsMap[target] = markDead(sheetsMap[target], newRound);
+            return {sheets:sheetsMap,result:true};
+          });
+        }
       }
     }
   }
@@ -6438,6 +6554,16 @@ export async function* processGameStart(
   if (openingAdultMode) messages[messages.length - 1].content += `\n\n${buildAdultNarrativeModeBlock()}`;
 
   let fullResponse = "";
+  const firstSafeGuard=assess({
+    sheets:openingSheets,
+    me:openingMeName,
+    items:inheritedItems as any[],
+    words:"",
+    place:String(openingCarriedExt?.places?.current||""),
+    round:1,
+    judicial:judicialVerdictsFromJustice(openingCarriedExt?.justice,1,Object.keys(openingSheets)),
+  });
+  const firstSafeGate=createSafeStreamGate(firstSafeGuard);
   const openingFilter = createNarrativeStreamFilter();
   try {
     const stream = streamAdultNarrative(client, {
@@ -6456,13 +6582,14 @@ export async function* processGameStart(
       if (chunk.content) {
         fullResponse += chunk.content;
         const filtered = openingFilter.push(chunk.content);
-        if (filtered.text) yield { type: "token", content: filtered.text };
-        for (const m of filtered.marks) yield { type: "mark", content: m };
+        if (filtered.text) for (const ev of firstSafeGate.pushToken(filtered.text)) yield ev;
+        for (const m of filtered.marks) for (const ev of firstSafeGate.pushMark(m)) yield ev;
       }
     }
     const flushed = openingFilter.flush();
-    if (flushed.text) yield { type: "token", content: flushed.text };
-    for (const m of flushed.marks) yield { type: "mark", content: m };
+    if (flushed.text) for (const ev of firstSafeGate.pushToken(flushed.text)) yield ev;
+    for (const m of flushed.marks) for (const ev of firstSafeGate.pushMark(m)) yield ev;
+    for (const ev of firstSafeGate.flush()) yield ev;
   } catch (err: any) {
     if (err?.name === "AbortError" || signal?.aborted) return;
     yield { type: "error", error: `LLM 调用失败：${err?.message ?? err}` };
@@ -6477,7 +6604,12 @@ export async function* processGameStart(
   // 5. 解析（v3.95.0：开篇同样剥 <world_patch> 并写回；模型漏写时按开篇正文保守对账解除束缚——如「口球早已取下」）
   const { cleanText: openingCleanText, patch: openingWorldPatch } = extractWorldPatch(fullResponse);
   const parsed = parseGameOutput(openingCleanText);
-  if (
+  const openingFatalText = parsed.narrative + (deathSettlementAllowed(parsed.attempt.outcome) ? "\nRESULT|fatal" : "");
+  const openingDenied=checkResult(firstSafeGuard,openingFatalText,openingWorldPatch?.dead||[]);
+  if(openingDenied){yield {type:"error",error:openingDenied};return;}
+  for(const event of firstSafeGate.releaseHeld())yield event;
+  // 06 原子性修复：开篇 world_patch 延后到 gameState.create + gameSession.update 成功后再落盘，防止中途中止/写库失败留脏数据
+  const shouldCommitOpeningWorldPatch = Boolean(
     (session as any).sagaId &&
     String(ctx.playAsName || "").trim() &&
     (
@@ -6489,16 +6621,7 @@ export async function* processGameStart(
       (Number(openingWorldPatch?.alertDelta) > 0) ||
       (hasRestraintReleaseCue(parsed.narrative)||/洗|沐浴/.test(parsed.narrative))
     )
-  ) {
-    await commitWorldOutcomePatch({
-      sagaId: String((session as any).sagaId),
-      sessionId: session.id,
-      playerName: String(ctx.playAsName || "").trim(),
-      round: (session.currentRound || 0) + 1,
-      patch: openingWorldPatch,
-      narrative: parsed.narrative,
-    });
-  }
+  );
   const wordCount = parsed.narrative.length;
 
   let finalOptions = parsed.options;
@@ -6666,7 +6789,7 @@ export async function* processGameStart(
       sexForChild: () => (stableFamilySeed(`${input.sagaId}:opening:${openingClock.day}`) % 2 === 0 ? "男" : "女"),
     });
     openingFamily = openingAdvanced.family;
-    openingFamilyBirthIds = openingAdvanced.births.map((c) => c.id);
+    openingFamilyBirthIds = openingAdvanced.births.filter(c=>knownParents(c).includes(sagaPlayAs?.playAsName||"")).map((c) => c.id);
     const beforeAges = (openingLedger.family?.children || []).map((c) => `${c.id}:${c.age}`).join("|");
     const afterAges = openingAdvanced.family.children.map((c) => `${c.id}:${c.age}`).join("|");
     const familyTimeChanged = beforeAges !== afterAges
@@ -6738,6 +6861,18 @@ export async function* processGameStart(
       }) as any,
     },
   });
+
+  if (shouldCommitOpeningWorldPatch) {
+    await commitWorldOutcomePatch({
+      sagaId: String((session as any).sagaId),
+      sessionId: session.id,
+      playerName: String(ctx.playAsName || "").trim(),
+      round: 1,
+      patch: openingWorldPatch,
+      narrative: parsed.narrative,
+      blockedDead: [...firstSafeGuard.blocked].filter((n) => !firstSafeGuard.judicialAllowed.has(n)),
+    });
+  }
 
   // W12（2026-12-19）：开局即第 1 轮也要落一版世界图——此前只有行动回合才落图，
   // 导致第 2 轮开头注入世界现状时读不到上一轮（read → null）。失败只告警，不影响开局。

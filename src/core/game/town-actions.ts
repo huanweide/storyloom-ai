@@ -17,7 +17,7 @@ export type TownVenueId =
   | "arena"
   | "courtyard"
   | "brothel"
-  | "workshop" | "inn" | "manor" | "homes" | "dungeon" | "justice";
+  | "workshop" | "inn" | "manor" | "homes" | "dungeon" | "justice" | "palace";
 
 export type MarketTab = "shop" | "tea" | "sword" | "merchant" | "cloth" | "erotic" | "black" | "slave";
 export type TownPanelId = "tasks" | "arena" | "dungeon" | "courtyard" | "brothel" | "caps" | "shops" | "arena-life";
@@ -43,7 +43,7 @@ export const API_VENUE_MAP: Record<TownVenueId, string> = {
   arena: "arena",
   courtyard: "courtyard",
   brothel: "brothel",
-  inn:"inn",manor:"manor",homes:"homes",workshop:"workshop", dungeon: "dungeon", justice: "justice",
+  inn:"inn",manor:"manor",homes:"homes",workshop:"workshop", dungeon: "dungeon", justice: "justice", palace:"palace",
 };
 
 export const MARKET_TABS: ReadonlyArray<MarketTab> = ["shop", "tea", "sword", "merchant", "cloth", "erotic", "black", "slave"];
@@ -110,6 +110,7 @@ export const VENUE_ACTIONS: Record<TownVenueId, TownAction[]> = {
     { ico: "问", label: "向小婢打听楼里规矩", sub: "先问清楚，再往里走", fill: "我叫住听雨楼的小婢小满，问她楼里的规矩、分成与赎身要多少银。" },
     { ico: "街", label: "返回集市主街", sub: "灯火集市", go: "market" },
   ],
+  palace: [{ico:"卫",label:"去巡守卫所",sub:"报案与复审",go:"justice"}],
   justice: [
     { ico: "卫", label: "进巡守卫所", sub: "悬赏墙 · 监牢 · 公堂", fill: "我走进巡守卫所，先看悬赏墙上有没有与自己有关的告示。" },
     { ico: "榜", label: "看悬赏墙", sub: "缉拿告示与赏格", open: "tasks" },

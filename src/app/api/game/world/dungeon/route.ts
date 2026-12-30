@@ -28,6 +28,7 @@ import { physicalCatalog } from "@/core/game/wardrobe-physical";
 import { updateWornSheets } from "@/core/game/wardrobe-writer";
 import {memoryContext,recordTrace,cleanTrace,places,type PendingFinish} from "@/core/game/wear-memory";
 import {parseAge} from "@/core/game/family-life";
+import {stageAvailable} from "@/core/game/duet-stage";
 import {outfit,eligible} from "@/core/game/wear-closet";
 import {applyPhysiology} from "@/core/game/training-physiology";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
@@ -137,6 +138,7 @@ function attachTraining<T extends { name: string; axes: { fear: number; affectio
     attire:attireOfSheetGendered(s),
     age:parseAge(s.age),
     canParticipate:eligible(s,true,true),
+    canStage:stageAvailable(s) && !training.fainted,
     recordedWillingness:eligible(s,true,false),
     pending:s.pendingFinish??null,
     punishThreshold: punishThresholdOf(training),

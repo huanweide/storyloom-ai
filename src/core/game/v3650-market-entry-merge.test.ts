@@ -71,12 +71,14 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     const v = verbPanel();
     expect(v).toContain("export const INLINE_VERBS");
     for (const k of ['"look"', '"ask"', '"gift"', '"touch"', '"invite"', '"steal"', '"threaten"', '"detain"', '"crossline"']) expect(v).toContain(k);
-    expect(v).toContain("点一下，对方当场回应");
+    expect(v).not.toContain("点一下，对方当场回应");
+    expect(v).toContain('className="mvi-say"');
     expect(v).toContain("mvi-outcome");
-    // 旧的当面互动（说话/切磋/杀死/交易）仍由 InteractionTalk 保留，来往条只是附加上去
+    // 对话、交易和赠送共用内嵌面板，回到正文走同一入口。
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("<MarketVerbPanel");
-    expect(hub).toContain("InteractionTalk");
+    expect(hub).toContain("onIntent={(text) => onAct(text)}");
+    expect(hub).not.toContain("<InteractionTalk");
     expect(hub).toContain('aria-label="输入提示词"');
     expect(hub).not.toContain("mv-open-btn");
   });
@@ -93,7 +95,7 @@ describe("v3.65.0 · 坊市独立入口、纪事合并、角色卡只留精挑�
     expect(css).toContain(".mk-tags{grid-template-columns:1fr}");
     expect(css).not.toContain(".mk-preset.is-on{");
     expect(css).not.toContain(".mk-stats{");
-    expect(verbPanel()).toContain("mvi-addon");
-    expect(css).toContain(".mvi-addon{");
+    expect(verbPanel()).toContain("mvi-catbar");
+    expect(css).toContain(".mvi-catbar{");
   });
 });

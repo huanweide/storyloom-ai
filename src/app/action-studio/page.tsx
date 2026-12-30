@@ -1,6 +1,6 @@
 "use client";
 /**
- * /action-studio —— 听雨楼（含只卖艺区分 & 高潮/射精值）× 调教面板美化 UI × 22 动作轨道 × 趣味歇息
+ * /action-studio —— 听雨楼侍奉面板（含只卖艺区分 & 高潮/射精值）× 地牢调教面板 UI × 22 动作轨道 × 趣味歇息
  */
 import { useMemo, useState } from "react";
 import { ActionStage3D } from "@/components/game/saga/ActionStage3D";
@@ -187,6 +187,8 @@ function DualClimaxMeter({
 
 export default function ActionStudioPage() {
   const [tab, setTab] = useState<StudioTab>("brothel");
+  // 独立体验台使用虚构成年示例，正式面板只使用存档中的年龄和参与状态。
+  const [previewMove,setPreviewMove] = useState("");
   const [zoneId, setZoneId] = useState<ZoneId>("chamber");
   const [guestId, setGuestId] = useState<GuestId>("liumian");
   const [baihengUnlocked, setBaihengUnlocked] = useState(false);
@@ -194,7 +196,6 @@ export default function ActionStudioPage() {
   const [slot, setSlot] = useState<ActionSlotKey>("titjob");
   const [phase, setPhase] = useState<ActionPhase>("fast");
   const [skinId, setSkinId] = useState<RoomSkinPresetId>("palace_crimson");
-  const [copied, setCopied] = useState(false);
 
   // 青楼双人数值
   const [otherGauge, setOtherGauge] = useState(74);
@@ -208,13 +209,13 @@ export default function ActionStudioPage() {
     { title: "雪拥双峰 · 乳交", reply: "她垂眼拢住胸前起伏贴合，指尖抵着你肩口轻喘：「这样……可合你意？」", delta: "高潮值 +22 · 射精值 +18" },
   ]);
 
-  // 调教面板模拟状态
+  // 地牢调教面板模拟状态
   const [dgGender, setDgGender] = useState<"female" | "male">("male");
   const [dgTargetGauge, setDgTargetGauge] = useState(76);
   const [dgActorGauge, setDgActorGauge] = useState(52);
   const [dgCount, setDgCount] = useState(1);
   const [dgEdgeStage, setDgEdgeStage] = useState(2);
-  const [dgEcho, setDgEcho] = useState("点击上方调教按钮：左侧演出视窗与双人高潮值/射精值实时同步。");
+  const [dgEcho, setDgEcho] = useState("点击上方调教按钮：右侧演出视窗与双人高潮值/射精值实时同步。");
   const dgEdgeLine = [70, 80, 88, 93][dgEdgeStage - 1] || 70;
 
   // 教习院 & 暗巷
@@ -231,10 +232,22 @@ export default function ActionStudioPage() {
   const activeZone = ZONES.find((z) => z.id === zoneId) || ZONES[0];
   const activeGuest = GUESTS[guestId];
   const guestAllowsPrivate = activeGuest.policy === "private" || (activeGuest.policy === "gated" && baihengUnlocked);
+  const privateSeat = zoneId === "chamber" && guestAllowsPrivate && seatMode === "private";
+  // 四个标签共用动作状态。清席只接受本席的才艺动作，跨标签也要重新判定。
+  const publicAction = slot === "brothel_qin" || slot === "brothel_dance" || slot === "brothel_games" || slot === "brothel_tea";
+  const seatSlot = !guestAllowsPrivate || seatMode === "parlor" ? (publicAction ? slot : "brothel_qin") : slot;
+  const switchSeat = (mode: "parlor" | "private") => {
+    setSeatMode(mode);
+    setPreviewMove("");
+    setSlot(mode === "parlor" ? "brothel_qin" : activeGuest.defaultSlot);
+    setPhase(mode === "parlor" ? "slow" : "fast");
+    setEchoLog([]);
+  };
   const activePartner = DEMO_PARTNERS[partnerIdx] || DEMO_PARTNERS[0];
 
   const selectGuest = (id: GuestId) => {
     setGuestId(id);
+    setPreviewMove("");
     const g = GUESTS[id];
     setSlot(g.defaultSlot);
     setSkinId(g.defaultSkin);
@@ -266,13 +279,16 @@ export default function ActionStudioPage() {
 
   const selectZone = (z: typeof ZONES[number]) => {
     setZoneId(z.id);
-    setSlot(z.slot);
+    setPreviewMove("");
+    setSlot(z.id === "chamber" ? (guestAllowsPrivate && seatMode === "private" ? activeGuest.defaultSlot : "brothel_qin") : z.slot);
+    if (z.id !== zoneId) setEchoLog([]);
     setSkinId(z.skin);
-    setPhase(z.id === "chamber" && guestAllowsPrivate ? "fast" : "slow");
+    setPhase(z.id === "chamber" && guestAllowsPrivate && seatMode === "private" ? "fast" : "slow");
   };
 
   const triggerPrivateMove = (item: { id: string; label: string; cost: number; delta: number; reply: string }) => {
-    if (!guestAllowsPrivate) return;
+    if (!privateSeat) return;
+    setPreviewMove(item.id);
     const mapped = resolveActionForButton(item.id);
     if (mapped) setSlot(mapped.slot);
     const nextOther = Math.max(0, Math.min(100, otherGauge + item.delta));
@@ -290,6 +306,7 @@ export default function ActionStudioPage() {
   };
 
   const runDungeonMove = (item: typeof DUNGEON_GROUPS[number]["items"][number]) => {
+    setPreviewMove(item.id);
     const mapped = resolveActionForButton(item.id);
     if (mapped) setSlot(mapped.slot);
     const nextT = Math.max(0, Math.min(100, dgTargetGauge + item.tDelta));
@@ -360,59 +377,33 @@ export default function ActionStudioPage() {
     if (res.intelClue) setClues((prev) => [res.intelClue!.claim, ...prev].slice(0, 5));
   };
 
-  const handleCopySpec = async () => {
-    const payload = {
-      version: 1,
-      total: ACTION_SLOTS.length,
-      slots: ACTION_SLOTS.map((a) => ({
-        slot: a.slot,
-        tier: a.tier,
-        label: a.label,
-        brothelName: a.brothelName,
-        originAnchor: a.originAnchor,
-        clips: a.clips,
-        customModel: `/dolls/actions/${a.slot}.glb`,
-      })),
-    };
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   return (
     <main className="ui-page">
       <header className="ui-topbar">
         <div className="ui-brand">
           <span className="ui-plaque" aria-hidden="true">听</span>
           <div>
-            <h1>听雨楼 × 调教面板 · 美化 UI 体验台</h1>
+            <h1>听雨楼 × 地牢调教 · 演出联动预览</h1>
             <p>
-              3D 已视为完成 · 只卖艺绝无私密与高潮/射精条 · 体力 <b>{stamina}</b>/100 · 钱囊 <b>{balance.toLocaleString("zh-CN")}</b> 文
+              只卖艺绝无私密与高潮/射精条 · 体力 <b>{stamina}</b>/100 · 钱囊 <b>{balance.toLocaleString("zh-CN")}</b> 文
             </p>
           </div>
         </div>
         <div className="ui-top-actions">
           <div className="ui-tab-group" role="tablist" aria-label="工坊视图">
-            <button type="button" role="tab" aria-pressed={tab === "brothel"} data-tab-btn="brothel" onClick={() => setTab("brothel")}>
-              听雨楼九区 &amp; 私席
+            <button type="button" role="tab" aria-pressed={tab === "brothel"} data-tab-btn="brothel" onClick={() => { if (tab !== "brothel") selectZone(activeZone); setTab("brothel"); }}>
+              听雨楼 · 侍奉面板
             </button>
-            <button type="button" role="tab" aria-pressed={tab === "dungeon"} data-tab-btn="dungeon" onClick={() => { setTab("dungeon"); setSlot("hand_foot_edge"); }}>
-              调教面板 · 美化 UI
+            <button type="button" role="tab" aria-pressed={tab === "dungeon"} data-tab-btn="dungeon" onClick={() => { setTab("dungeon"); setPreviewMove(""); setSlot("hand_foot_edge"); }}>
+              地牢调教面板
             </button>
             <button type="button" role="tab" aria-pressed={tab === "actions"} data-tab-btn="actions" onClick={() => setTab("actions")}>
-              22 动作轨道
+              22 动作一览
             </button>
             <button type="button" role="tab" aria-pressed={tab === "rest"} data-tab-btn="rest" onClick={() => setTab("rest")}>
               趣味歇息
             </button>
           </div>
-          <button type="button" className="ui-btn-gold" onClick={handleCopySpec}>
-            {copied ? "已复制规范" : "复制 3D JSON"}
-          </button>
         </div>
       </header>
 
@@ -463,18 +454,27 @@ export default function ActionStudioPage() {
             </div>
 
             <ActionStage3D
-              actionSlot={slot}
+              actionSlot={seatSlot}
               phase={phase}
               skinId={skinId}
               stageHeight={320}
               actorNames={`你 · ${activeGuest.name}`}
+              duetPair={privateSeat ? {
+                agreed:true, action:previewMove,
+                first:{name:"你",age:26,gender:activeGuest.gender==="male"?"female":"male"},
+                second:{name:activeGuest.name,age:24,gender:activeGuest.gender},
+              } : undefined}
+              mirrorPair={privateSeat ? {
+                first:{name:"你",gender:activeGuest.gender==="male"?"female":"male"},
+                second:{name:activeGuest.name,gender:activeGuest.gender},
+              } : undefined}
               showSkinPicker
               onPhaseChange={setPhase}
               onSkinChange={setSkinId}
             />
 
             {/* 严守规则：只卖艺/门槛未满绝不显示任何情动、高潮值或射精值 */}
-            {guestAllowsPrivate ? (
+            {privateSeat ? (
               <DualClimaxMeter
                 leftName={activeGuest.name}
                 leftLabel={activeGuest.gender === "male" ? "射精值" : "高潮值"}
@@ -485,6 +485,8 @@ export default function ActionStudioPage() {
                 rightVal={selfGauge}
                 rightNote={`余力 ${stamina}`}
               />
+            ) : guestAllowsPrivate ? (
+              <div className="ui-art-only-banner"><b>清席 · 赏艺与交谈</b><span>{activeGuest.name} · 《{activeGuest.work}》</span></div>
             ) : (
               <div className="ui-art-only-banner" data-testid="studio-art-only-banner">
                 <b>{activeGuest.policy === "art_only" ? "清倌 · 只卖艺不卖身" : "隔帘琴席 · 私邀门槛未满"}</b>
@@ -495,7 +497,7 @@ export default function ActionStudioPage() {
                 </span>
                 {activeGuest.policy === "gated" && (
                   <button type="button" className="ui-btn-gold" onClick={() => { setBaihengUnlocked(true); setSeatMode("private"); setPhase("fast"); }}>
-                    模拟达标掀帘
+                    好感达标 · 掀帘
                   </button>
                 )}
               </div>
@@ -522,17 +524,17 @@ export default function ActionStudioPage() {
               </div>
               {zoneId === "chamber" && guestAllowsPrivate && (
                 <div className="ui-mini-seg">
-                  <button type="button" aria-pressed={seatMode === "private"} onClick={() => setSeatMode("private")}>
-                    帘内合欢
+                  <button type="button" aria-pressed={seatMode === "private"} onClick={() => switchSeat("private")}>
+                    侍奉面板
                   </button>
-                  <button type="button" aria-pressed={seatMode === "parlor"} onClick={() => setSeatMode("parlor")}>
+                  <button type="button" aria-pressed={seatMode === "parlor"} onClick={() => switchSeat("parlor")}>
                     席间行令
                   </button>
                 </div>
               )}
             </div>
 
-            {zoneId === "chamber" && guestAllowsPrivate && seatMode === "private" && (
+            {privateSeat && (
               <div className="ui-move-groups" data-testid="studio-private-moves">
                 {PRIVATE_GROUPS.map((grp) => (
                   <section key={grp.title} className="ui-move-box">
@@ -610,7 +612,7 @@ export default function ActionStudioPage() {
                   <button type="button" className="ui-btn-crimson" onClick={() => { setBalance((b) => b + 48); setAlleyEcho("趁夜色摸走灰衣客钱袋，实得 48 文！"); }}>
                     暗巷劫财
                   </button>
-                  <button type="button" className="ui-btn-crimson" onClick={() => { setSlot("wall_press"); setPhase("fast"); setAlleyEcho("压向墙根逼问试探，演出视窗已切至「菱花照影」。"); }}>
+                  <button type="button" disabled={!guestAllowsPrivate || seatMode === "parlor"} className="ui-btn-crimson" onClick={() => { setSlot("wall_press"); setPhase("fast"); setAlleyEcho("压向墙根逼问试探，演出视窗已切至「菱花照影」。"); }}>
                     强行亲近 · 壁咚
                   </button>
                 </div>
@@ -673,11 +675,11 @@ export default function ActionStudioPage() {
         <section className="ui-split-grid" data-testid="studio-dungeon-ui">
           <div className="ui-center-col">
             <div className="ui-guest-strip">
-              <button type="button" aria-pressed={dgGender === "male"} onClick={() => { setDgGender("male"); setDgTargetGauge(76); setSlot("hand_foot_edge"); }}>
+              <button type="button" aria-pressed={dgGender === "male"} onClick={() => { setDgGender("male"); setPreviewMove(""); setDgTargetGauge(76); setSlot("hand_foot_edge"); }}>
                 <b>男体目标（陆沉舟）</b>
                 <small>射精值 · 寸止红线 {dgEdgeLine}</small>
               </button>
-              <button type="button" aria-pressed={dgGender === "female"} onClick={() => { setDgGender("female"); setDgTargetGauge(68); setSlot("titjob"); }}>
+              <button type="button" aria-pressed={dgGender === "female"} onClick={() => { setDgGender("female"); setPreviewMove(""); setDgTargetGauge(68); setSlot("titjob"); }}>
                 <b>女体目标（苏晚晴）</b>
                 <small>高潮值 · 敏感反馈</small>
               </button>
@@ -733,6 +735,15 @@ export default function ActionStudioPage() {
             skinId={skinId}
             stageHeight={430}
             actorNames={dgGender === "male" ? "你 · 陆沉舟" : "你 · 苏晚晴"}
+            duetPair={{
+              agreed:true,action:previewMove,
+              first:{name:"你",age:26,gender:dgGender==="male"?"female":"male"},
+              second:{name:dgGender==="male"?"陆沉舟":"苏晚晴",age:25,gender:dgGender},
+            }}
+            mirrorPair={{
+              first:{name:"你",gender:dgGender==="male"?"female":"male"},
+              second:{name:dgGender==="male"?"陆沉舟":"苏晚晴",gender:dgGender},
+            }}
             showSkinPicker
             onPhaseChange={setPhase}
             onSkinChange={setSkinId}
@@ -776,7 +787,7 @@ export default function ActionStudioPage() {
                         <b>{item.brothelName}</b>
                         <span>{item.participants === 2 ? "双人" : "单人"}</span>
                       </div>
-                      <small>{item.label} · {item.slot}.glb</small>
+                      <small>{item.label} · {item.participants === 2 ? "双人" : "单人"}</small>
                     </button>
                   ))}
                 </div>

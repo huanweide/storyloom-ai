@@ -8,6 +8,7 @@
  * 每次写入都先读旧信封，再 writeEnvelope，保留故事线/伏笔/世界卡与种子。
  */
 
+import { knownParents } from "@/core/game/family-life";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { envelopeSeeds, readNarrative, writeEnvelope } from "@/core/game/narrative/ledger";
@@ -220,18 +221,19 @@ export async function PATCH(req: Request, { params }: Params) {
       gender: child.sex,
       age: String(child.age),
       role: prev.role || "孩子",
-      background: prev.background || `生于第 ${child.birthChapter} 章，是 ${child.parents.join(" 与 ")} 的孩子。`,
+      background: prev.background || `生于第 ${child.birthChapter} 章，是 ${knownParents(child).join(" 与 ")} 的孩子。`,
       relations: [...(Array.isArray(prev.relations) ? prev.relations : [])],
       family: {
         childId: child.id,
-        parents: child.parents,
+        parents: knownParents(child),
+        ...(child.fatherKnown===false?{fatherKnown:false}:{}),
         birthDay: child.birthDay,
         stage: child.stage,
         avatarKey: familyAvatarName(child.id, child.stage),
       },
       updatedAt: new Date().toISOString(),
     };
-    for (const parentName of child.parents) {
+    for (const parentName of knownParents(child)) {
       const parent = all[parentName] || { name: parentName };
       const relations = Array.isArray(parent.relations) ? [...parent.relations] : [];
       const idx = relations.findIndex((r: any) => r?.name === name || (oldName && r?.name === oldName));
@@ -297,7 +299,7 @@ export async function PATCH(req: Request, { params }: Params) {
     if (!pregnancy) return NextResponse.json({ error: "找不到这段孕期" }, { status: 404 });
     if (pregnancy.status === "born") return NextResponse.json({ error: "已经出生了" }, { status: 409 });
     const sheets = (saga.characterSheets || {}) as Record<string, any>;
-    for (const parentName of pregnancy.parents) {
+    for (const parentName of knownParents(pregnancy)) {
       if ((parseAge(sheets[parentName]?.age) ?? 0) < 18) {
         return NextResponse.json({ error: `${parentName} 尚未成年，不能记录生育` }, { status: 400 });
       }

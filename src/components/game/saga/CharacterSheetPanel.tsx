@@ -39,6 +39,7 @@ import { word } from "@/core/game/power-panel";
 import { CharacterSheetView, type TownSheetFields } from "./CharacterSheetView";
 import { Figure, NameGlyph } from "@/components/game/NameGlyph";
 import { looksLikePersonName } from "@/core/game/character-admission";
+import { readCardLoadout, type CardLoadout } from "@/core/game/card-loadout";
 import { dossierMatch, visiblePack, type CardItem } from "@/core/game/character-dossier";
 import { ageMark } from "./role-age";
 import styles from "./CharacterDossier.module.css";
@@ -132,7 +133,8 @@ export interface CharacterSheet extends TownSheetFields {
 /** 城镇立绘是本地静态素材。头像和衣柜各自优先保留玩家的图。 */
 export function sheetPortrait(sheet: CharacterSheet | null, mode: "avatar" | "fullbody", avatarUrl: string) {
   const portrait = typeof sheet?.portrait === "string" ? sheet.portrait : "";
-  const townUrl = /^\/weaver\/ward\/city\/(?:fe)?male-[0-5]\.webp$/.test(portrait) ||
+  const townUrl = /^\/portraits\/ancient\/(?:spare-[a-z-]+|jiuniang|baiheng|xiaoman)\.webp$/.test(portrait) ||
+    /^\/weaver\/ward\/city\/(?:fe)?male-[0-5]\.webp$/.test(portrait) ||
     (sheet?.origin === "town-night" && /^\/weaver\/ward\/night\/portrait-[a-z]+\.webp$/.test(portrait)) ? portrait : "";
   const outfit = mode === "fullbody" ? sheet?.latestOutfitShot?.url : "";
   const fixed = !avatarUrl ? fixedPortraitOf(sheet?.name) : "";
@@ -178,6 +180,7 @@ export function CharacterSheetPanel(props: Props) {
   if (fb?.encounterView !== true) return <SheetBody key="roster" {...props} />;
   if (!props.open || !props.initialName || fb.name !== props.initialName) return null;
   const source = typeof fb.actorId === "string" ? fb.actorId : "unbound";
+  const ask = fb.onAskItem;
   const fieldCard: CharacterSheet = {
     name: props.initialName,
     role: typeof fb.role === "string" ? fb.role : "",
@@ -188,13 +191,15 @@ export function CharacterSheetPanel(props: Props) {
     portrait: typeof fb.portrait === "string" && /^\/portraits\/ancient\/(?:spare-[a-z-]+|jiuniang|baiheng|xiaoman)\.webp$/.test(fb.portrait) ? fb.portrait : "",
   };
   return <SheetBody key={"field:" + props.sessionId + ":" + source} {...props} fieldCard={fieldCard}
+    fieldPack={readCardLoadout(fb.loadout)}
+    askItem={typeof ask === "function" ? (item: string) => { props.onClose(); ask(item); } : undefined}
     items={[]} fallbackSheet={null} protagonistDead={false} onUseItem={undefined} focusTab={null} />;
 }
 
 function SheetBody({
   sagaId, sessionId, open, initialName, isPlayerView, items, onClose, onUseItem,
-  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard,
-}: Props & {fieldCard?: CharacterSheet}) {
+  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard, fieldPack, askItem,
+}: Props & {fieldCard?: CharacterSheet; fieldPack?: CardLoadout; askItem?: (name: string) => void}) {
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
     if (!open) return;
@@ -690,7 +695,7 @@ function SheetBody({
       if (!res.ok) throw new Error(data.error || "没改上");
       if (data.world) setWorld(data.world);
       toastSubtle(next
-        ? "信息裂变已开：NPC 会自发四处传音、传话（每拍额外调用，费 token）。"
+        ? "信息裂变已开：NPC 会自发四处传音、传话（消耗较多推演额度）。"
         : "信息裂变已关：NPC 不再主动传音。");
     } catch (e: any) {
       setWorld(prevWorld);
@@ -769,46 +774,6 @@ function SheetBody({
       }
     } catch (e: any) {
       toastError(e.message || "创建失败");
-    }
-  };
-
-  const exportCards = async () => {
-    try {
-      const r = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/bulk`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d?.error || "导出失败");
-      const blob = new Blob([JSON.stringify(d.sheets || [], null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${(d.sagaTitle || "角色卡").replace(/[\\/:*?"<>|]/g, "_")}-角色卡.json`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      toastSubtle(`已导出 ${d.count || 0} 张角色卡`);
-    } catch (e: any) {
-      toastError(e?.message || "导出失败");
-    }
-  };
-
-  const importCards = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const list = Array.isArray(parsed) ? parsed : parsed?.sheets;
-      if (!Array.isArray(list) || !list.length) throw new Error("文件里没有角色卡数组");
-      const r = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/bulk`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sheets: list }),
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d?.error || "导入失败");
-      toastSubtle(d.message || "已导入");
-      const rr = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`);
-      const dd = await rr.json();
-      if (rr.ok) setSheets(dd.sheets || {});
-    } catch (err: any) {
-      toastError(err?.message || "导入失败");
     }
   };
 
@@ -1301,7 +1266,7 @@ function SheetBody({
               </label>
               <p className="text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
                 {world.infoFission
-                  ? "开着：NPC 每拍会自发写 0–3 条传音、至多 4 路传话；很费 token。"
+                  ? "开着：NPC 每拍会自发四处传话传音，消耗较多推演额度。"
                   : "默认关：NPC 不主动四处传音。想打听事，去传音里「托打听」（每轮至多 1 次）。"}
               </p>
               {/* 个人传记：兼容无界分节（按节/章、按万字、按故事月），改用紧凑胶囊避免原生 select 盖字 */}
@@ -1357,23 +1322,6 @@ function SheetBody({
                   {`约 ${(Math.max(1, Math.min(24, Math.floor(Number(bioEvery)) || 3))) * (Math.max(1, Math.min(80, Math.floor(Number(bioMax)) || 20)))} ${bioUnit === "months" ? "个故事月" : bioUnit === "words" ? "万字" : "节/章"}的个人史；无界单节模式建议选「万字」。到期由他自己挑要紧事写成自传。`}
                 </p>
               </div>
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={exportCards}
-                  className="flex-1 rounded border border-[var(--nv-border-2)] px-1 py-0.5 text-[11.5px] text-[var(--nv-text-muted)] hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
-                >
-                  导出档案
-                </button>
-                <label className="flex-1 cursor-pointer rounded border border-[var(--nv-border-2)] px-1 py-0.5 text-center text-[11.5px] text-[var(--nv-text-muted)] hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]">
-                  导入档案
-                  <input
-                    type="file"
-                    accept="application/json,.json"
-                    className="hidden"
-                    onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; void importCards(f); }}
-                  />
-                </label>
-              </div>
             </div>
             </>}
           </aside>
@@ -1400,7 +1348,7 @@ function SheetBody({
 
             {!fieldCard&&!loading&&!editing&&!isSelf&&name&&<RainDesk sessionId={sessionId} focus={name}/>}
             {fieldCard ? (
-              <CharacterSheetView sheet={fieldCard} grouped={{}} fieldOnly />
+              <CharacterSheetView sheet={fieldCard} grouped={{}} fieldOnly loadout={fieldPack} askItem={askItem} />
             ) : loading ? (
               <p className="py-16 text-center text-xs text-[var(--nv-text-muted)]">读取角色卡…</p>
             ) : roster.length === 0 && !name ? (

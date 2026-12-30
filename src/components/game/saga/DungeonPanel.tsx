@@ -23,6 +23,7 @@ import {WearDock,FinishChoice,draftOf,previewLook,type ClosetDraft} from "./Wear
 import type {PendingFinish} from "@/core/game/wear-memory";
 import { Doll3D, STRIKE_SPOT_OPTIONS, type StrikeSpotChoice } from "./Doll3D";
 import { ActionStage3D } from "./ActionStage3D";
+import { stageAvailable } from "@/core/game/duet-stage";
 import { resolveActionForButton } from "@/core/game/action-model-registry";
 import { AttireStatusBar } from "./AttireStatusBar";
 import { ScenePlayBar } from "./ScenePlayBar";
@@ -58,6 +59,7 @@ interface Prisoner {
   age?:number|null;
   recordedWillingness?:boolean;
   canParticipate?:boolean;
+  canStage?:boolean;
   name: string;
   disposition: string;
   dispositionLabel: string;
@@ -198,21 +200,36 @@ export function DungeonPanel({townPlace,
   const [customRuleText, setCustomRuleText] = useState("");
   const [theaterNonce, setTheaterNonce] = useState(0);
 
+  // 只准最新一次成功读取的人物进入舞台。刷新失败仍保留原面板与重读入口。
+  const [stageSession,verifyStage]=useState<string|null>();
+  const readSeq=useRef(0);
+  const session=useRef(sessionId);
   const load = useCallback(async () => {
+    if(session.current!==sessionId)return;
+    const seq=++readSeq.current;
+    verifyStage(undefined);
     try {
       const r = await fetch(`/api/game/world/dungeon?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
       const j = await r.json();
-      if (!r.ok || !j?.ok) { setErr(j?.error || "打不开暗牢。"); return; }
+      if(seq!==readSeq.current)return;
+      if (!r.ok || !j?.ok) { verifyStage(null);setErr(j?.error || "打不开暗牢。"); return; }
+      verifyStage(sessionId);
       setData(j as DungeonData);
       setErr("");
     } catch {
+      if(seq!==readSeq.current)return;
+      verifyStage(null);
       setErr("网络不稳，未能打开暗牢。");
     } finally {
-      setLoading(false);
+      if(seq===readSeq.current)setLoading(false);
     }
   }, [sessionId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    session.current=sessionId;
+    void load();
+    return ()=>{readSeq.current++};
+  }, [sessionId,load]);
 
   useEffect(() => {
     document.body.classList.add("dg-panel-open");
@@ -259,6 +276,8 @@ export function DungeonPanel({townPlace,
   const [draft,setDraft]=useState<ClosetDraft|null>(null);
   const [confirmedAdults,confirmPair]=useState(false);
   const [activeButton,selectAction]=useState("");
+  // 原人偶只有持续动作才保留 activeButton。另记成功结算的按钮，供只读演出选择对应场次。
+  const [stageAction,setStageAction]=useState("");
   const [paused,pause]=useState(false);
   const [link,reportLink]=useState<PartnerState>("aligning");
   const generation=useRef(0),posting=useRef(false);
@@ -271,7 +290,7 @@ export function DungeonPanel({townPlace,
   },[]);
   const [previewPose,setPreviewPose]=useState("");
   useEffect(()=>{
-    endMotion();setLayout("split");searchActions("");
+    endMotion();setStageAction("");setLayout("split");searchActions("");
     setAdjust({...DOLL_TWEAK_DEFAULT});setImpact("");setDraft(null);confirmPair(false);
     setPreviewPose("");setWhipTarget("");setHandTarget("");setHitRegion("auto");
   },[cur?.name,sessionId,view,endMotion]);
@@ -305,6 +324,7 @@ export function DungeonPanel({townPlace,
   const male=curGender==="male"?cur:selfChar;
   const eligiblePair=cur?.canParticipate!==false&&selfChar?.canParticipate!==false&&!st?.fainted&&!selfSt?.fainted;
   // 档案已记录意愿时，沿用服务端判断。切换角色不沿用上一人的临时确认。
+  const stageReady=stageSession===sessionId && !busy && stageAvailable(selfChar) && stageAvailable(cur);
   const knownAdults=Number(cur?.age)>=18 && Number(selfChar?.age)>=18;
   const ready=knownAdults&&eligiblePair&&(isSelf||cur?.recordedWillingness===true);
   const agreed=eligiblePair&&(ready||confirmedAdults);
@@ -388,6 +408,7 @@ export function DungeonPanel({townPlace,
       const action=pairMotion(bid);
       const fainted=j.fainted||j.actorFainted;
       if(payload.act==="train"&&!payload.continuing){
+        setStageAction(fainted ? "" : bid);
         selectAction(!fainted&&action!=="none"?bid:"");
         pause(false);
         setHandTarget("");setWhipTarget("");setLick(false);
@@ -501,6 +522,7 @@ export function DungeonPanel({townPlace,
       notifyLedgerChanged("dungeon");
       return true;
     } catch {
+      if(session.current===sessionId)verifyStage(null);
       setErr("网络不稳，未能落定。");
       return false;
     } finally {
@@ -725,7 +747,8 @@ export function DungeonPanel({townPlace,
     return ()=>document.removeEventListener("visibilitychange",sync);
   },[]);
   useEffect(()=>{
-    if(!activeButton||!cur||view!=="train"||busy)return;
+    // 演出视窗卸载了交互人偶。清除其计时器，切回来后重新等候对位。
+    if(stageMode!=="doll"||!activeButton||!cur||view!=="train"||busy)return;
     if(!agreed||blocked||link==="failed"){
       endMotion();
       if(link==="failed")setErr("手足模型加载失败，已停止自动结算。");
@@ -741,7 +764,7 @@ export function DungeonPanel({townPlace,
       if(!ok&&generation.current===token)endMotion(true);
     },4200);
     return ()=>window.clearTimeout(timer);
-  },[view,cur?.name,contact,activeButton,penetrate.stage,playing,paused,draft,pending,busy,agreed,blocked,hasPair,link,foreground,layout,endMotion]);
+  },[stageMode,view,cur?.name,contact,activeButton,penetrate.stage,playing,paused,draft,pending,busy,agreed,blocked,hasPair,link,foreground,layout,endMotion]);
 
   return (
     <div className="dg-panel dg-hardcore" data-dg-view={view} data-layout={layout} role="dialog" aria-modal="true" aria-label="暗牢">
@@ -997,6 +1020,7 @@ export function DungeonPanel({townPlace,
               {layout==="desk"&&inMotion&&<div className="dg-resume-note">动作已暂停 <button type="button" className="dg-chip" onClick={()=>setLayout("split")}>返回同屏</button></div>}
               {err && (!failedIntel || tab!=="interrogate") && <p className="dg-err" role="alert">{err}</p>}
 
+              {stageSession===null && !busy && <button type="button" className="dg-chip" data-testid="stage-refresh" onClick={()=>void load()}>重新读取人物状态</button>}
               {notice && <div className="dg-result-line" role="status">{notice}</div>}
               {cur&&eligiblePair&&!ready&&tab==="sex"&&<label className="dg-agree"><input data-adult-consent type="checkbox" disabled={!eligiblePair} checked={agreed} onChange={e=>{
                 confirmPair(e.target.checked);
@@ -1810,7 +1834,7 @@ export function DungeonPanel({townPlace,
                     </select> : <span>{cur?.attire?.pose ? (ATTIRE_POSE_LABEL[cur.attire.pose as keyof typeof ATTIRE_POSE_LABEL] || cur.attire.pose) : "站好"}</span>}
                 </div>
                 <div className="dg-side-seg" style={{flexWrap:"wrap"}}>
-                  <button type="button" className={stageMode === "theater" ? "is-on" : ""} data-stage-mode="theater" onClick={() => setStageMode((m) => (m === "theater" ? "doll" : "theater"))}>
+                  <button type="button" className={stageMode === "theater" ? "is-on" : ""} data-stage-mode="theater" onClick={() => { reportLink("aligning"); setStageMode((m) => (m === "theater" ? "doll" : "theater")); }}>
                     {stageMode === "theater" ? "切回3D人偶" : "演出视窗"}
                   </button>
                   {cur&&<button type="button" data-open-closet disabled={!!busy||!!draft} onClick={()=>void callPost({act:"wardrobe"},"衣柜")}>衣柜</button>}
@@ -1915,11 +1939,19 @@ export function DungeonPanel({townPlace,
               <div className="dg-figure">
                 {cur && stageMode === "theater" ? (
                   <ActionStage3D
-                    actionSlot={resolveActionForButton(activeButton || "titjob")?.slot || "titjob"}
+                    actionSlot={resolveActionForButton(stageAction || activeButton || "")?.slot || (isSelf ? "self_masturbation" : "wall_press")}
                     phase={(st?.climaxGauge ?? 0) >= 90 ? "climax" : (st?.climaxGauge ?? 0) >= 55 ? "fast" : "slow"}
                     actorNames={isSelf ? cur.name : `${selfName || "你"} · ${cur.name}`}
-                    compact
-                    stageHeight={340}
+                    stageHeight={480}
+                    duetPair={stageReady && selfChar && !isSelf && knownAdults && agreed && !pending && !draft && !fieldOnly ? {
+                      first:{name:selfName,gender:selfGender,age:selfChar.age,attire:selfChar.attire,canParticipate:selfChar.canParticipate,fainted:selfSt?.fainted},
+                      second:{name:cur.name,gender:curGender,age:cur.age,attire:cur.attire,canParticipate:cur.canParticipate,fainted:st?.fainted},
+                      agreed,action:stageAction || activeButton,
+                    } : undefined}
+                    mirrorPair={stageReady && selfChar && !isSelf && agreed && knownAdults && !pending && !draft && !fieldOnly ? {
+                      first:{name:selfName,gender:selfGender,attire:selfChar.attire},
+                      second:{name:cur.name,gender:curGender,attire:cur.attire},
+                    } : undefined}
                     showSkinPicker
                   />
                 ) : cur ? (

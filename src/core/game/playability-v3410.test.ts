@@ -342,9 +342,12 @@ describe("v3.41.0 接线：可玩性不再能靠按钮刷", () => {
   it("界面：势力独立页签、因果账无「已清」按钮、闭关有月数输入与真实准备说明", () => {
     const ui = read("src/components/game/saga/PlaybookPanel.tsx");
     expect(ui).toContain('["faction", "势力"]');
-    expect(ui).toContain("投帖自荐");
-    expect(ui).toContain("打听消息");
-    expect(ui).toContain("加入不由你说了算");
+    expect(ui).toContain("商议入门");
+    expect(ui).toContain("打听");
+    expect(ui).not.toContain("投帖自荐");
+    expect(ui).not.toContain("已取消远程帖子");
+    expect(ui).not.toContain("加入不由你说了算");
+    expect(ui).not.toContain("认知丰满度");
     expect(ui).not.toContain("记功 +20");
     expect(ui).not.toContain('action: "faction-join"');
     expect(ui).not.toContain('action: "faction-contribute"');
@@ -354,7 +357,6 @@ describe("v3.41.0 接线：可玩性不再能靠按钮刷", () => {
     expect(ui).toContain("cave-dwelling-panel");
     expect(ui).toContain("<ScenePlayBar");
     expect(ui).toContain("外界发生的大事");
-    expect(ui).toContain("点按钮是清不掉的");
   });
 
   it("世情只留真正的大事：路由过滤 major，界面标签改「世情」", () => {

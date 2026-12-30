@@ -17,6 +17,7 @@ type Props = {
   busy:boolean; error:string; notice:string; still:boolean;
   enter:(venue:string,room?:string,zone?:string)=>void;
   talk:(name:string, draft?:string)=>void;
+  onInteract?:(name:string)=>void;
   selected:string; select:(name:string)=>void;
   draft:string; saveDraft:(text:string)=>void; submit:(text:string)=>void;
   actions:ReactNode; company:ReactNode; kit:ReactNode; journey:ReactNode; links:ReactNode;
@@ -60,7 +61,7 @@ export function stageSeats(people:Person[],type:string,still:boolean){
     return left;
   });
 }
-export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
+export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
   const {v,site,entry}=x;
   const {venue,room,zone}=v;
   const residential=venue==="manor"||venue==="homes";
@@ -70,6 +71,7 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
   const [slot,switchTo]=useState<Slot>("现场");
   const [object,inspect]=useState(false);
   const [text,edit]=useState(draft);
+  const [railOpen,setRailOpen]=useState(false);
   const examine=()=>{
     choose("");
     const next=text.trim()||site?.ask||"";
@@ -99,9 +101,9 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
     {!x.palace&&<TownScenery code={site?.code||[venue,room].join("/")} dark={x.clock.period>=2} painted={!!site&&!still}/>}
     <header className="stage-head">
       <div>
-        {room&&<button disabled={busy} onClick={()=>enter(venue,zone?room:"")}>‹ {zone?x.doors.find(d=>d.id===room)?.name:"出门"}</button>}
+        {room&&<button disabled={busy} onClick={()=>enter(!zone&&venue==="brothel"?"market":venue,zone?room:"")}>‹ {zone?x.doors.find(d=>d.id===room)?.name:"出门"}</button>}
         <h1>{title}</h1>
-        {x.palace&&<b>{x.palace.hidden?"隐匿中":room?"宫禁之内":x.palace.allowed.includes("court")?"今日已验":"宫门待验"}</b>}
+        {x.palace&&<b>{x.palace.hidden?"隐匿中":x.palace.access.title}</b>}
         {(entry.gate||x.closed)&&<b>{x.closed?"打烊":entry.access}</b>}
         {progress&&<span title={progress.caption}>{progress.caption} · {progress.done}/{progress.total}</span>}
       </div>
@@ -118,7 +120,7 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
         />
       )}
       {still&&site&&<TownStillLife code={site.code} open={examine}/>}
-      <div className="stage-actors" key={page} data-count={shown.length} data-still={still}>
+      <div className="stage-actors" key={page} data-count={shown.length} data-still={still} data-rail={railOpen && cast.length > 0 ? "open" : "closed"}>
         {shown.map((p,i)=><button key={p.name} className="stage-seat" data-rank={p.rank} style={{left:xs[i]+"%",scale:"none"}}
           aria-label={p.name+" · "+ageMark(p.age)+" · "+p.role} aria-pressed={p===person}
           onClick={()=>choose(person===p?"":p.name)} disabled={busy}>
@@ -126,6 +128,41 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
         </button>)}
       </div>
       {pages>1&&<button className="stage-page" onClick={()=>{choose("");move((page+1)%pages)}}>在场 {cast.length} 人 · {page+1}/{pages} ›</button>}
+      {!residential && (
+        railOpen ? (
+          <aside className="stage-cast-rail" aria-label="在场人物侧栏">
+            <div className="stage-rail-head">
+              <b>在场人物 · {cast.length}</b>
+              <button type="button" className="stage-rail-toggle" onClick={()=>setRailOpen(false)} aria-label="收起侧栏">收起 ›</button>
+            </div>
+            <div className="stage-rail-list">
+              {cast.length === 0 ? (
+                <p className="stage-rail-empty">此刻暂无人影</p>
+              ) : (
+                cast.map((p)=>(
+                  <article key={p.name} className="stage-rail-card" data-selected={p===person ? "1" : undefined}>
+                    <button type="button" className="stage-rail-person" disabled={busy} onClick={()=>choose(p===person?"":p.name)}>
+                      <span className="stage-rail-ava"><Portrait who={p}/></span>
+                      <span className="stage-rail-meta">
+                        <b>{p.name}</b>
+                        <small>{ageMark(p.age)} · {p.sleeping?"已睡":p.role}</small>
+                      </span>
+                    </button>
+                    <div className="stage-rail-btns">
+                      {!p.sleeping && <button type="button" disabled={busy} onClick={()=>talk(p.name)}>交谈</button>}
+                      <button type="button" className="is-primary" disabled={busy} onClick={()=>onInteract ? onInteract(p.name) : talk(p.name)}>交互</button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          </aside>
+        ) : (
+          <button type="button" className="stage-rail-tab" onClick={()=>setRailOpen(true)} aria-label="展开在场人物侧栏">
+            ‹ 在场 · {cast.length}
+          </button>
+        )
+      )}
     </div>
     <section className="stage-desk" aria-label="现场交互">
       <nav aria-label="场内切换">
@@ -137,13 +174,14 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
         {person?<button className="stage-closeup" onClick={open} title="查看角色卡"><Portrait key={person.name} who={person}/><b>{person.name} · {ageMark(person.age)}</b></button>:
           me&&<button className="stage-self" onClick={()=>requestCharacterCard(me.name)} title="查看我的角色卡"><Portrait who={{name:me.name,src:me.avatarUrl}}/><span>{me.name} · {ageMark(me.age)}</span></button>}
         <div className="stage-line">
-          <div><b>{person?person.role:object?site?.title:title}</b><small>{Math.max(0,3-v.step)} 次行动可用</small></div>
+          <div><b>{person?person.role:object?site?.title:title}</b></div>
           <p role={error?"alert":"status"} data-error={!!error}>{error||notice||v.last||summary}</p>
           {summary&&(notice||v.last||error)&&<small>{summary}</small>}
         </div>
-        {person&&<div className="stage-person"><button onClick={open}>查看角色卡</button>
-          {!person.sleeping&&<button disabled={busy} onClick={()=>talk(person.name)}>与{person.name}交谈</button>}
-          <button onClick={()=>choose("")}>回到现场</button></div>}
+        {person&&<div className="stage-person">
+          {!person.sleeping&&<button disabled={busy} onClick={()=>talk(person.name)}>交谈</button>}
+          <button disabled={busy} onClick={()=>onInteract ? onInteract(person.name) : talk(person.name)}>交互</button>
+          <button onClick={()=>choose("")}>返回</button></div>}
       </div>
       <div key={tab+String(object)} className="stage-tray" data-tab={tab}>
         {tab==="去处"?routes:tab==="往来"?company:tab==="顺路"?links:tab==="行囊"?kit:tab==="行程"?journey:

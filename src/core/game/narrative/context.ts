@@ -373,10 +373,10 @@ export function buildNarrativeContext(
   if (family && (family.pregnancies.some((p) => p.status === "active") || family.children.length > 0)) {
     const lines: string[] = ["## 家室与子嗣（已发生的家庭事实，不要擅自改写年龄与亲属关系）"];
     for (const p of family.pregnancies.filter((p) => p.status === "active")) {
-      lines.push(`- ${p.mother} 正怀着孩子，双亲为 ${p.parents.join(" 与 ")}；预计第 ${p.dueDay} 日前后生产。不要提前写成已经出生。`);
+      lines.push(`- ${p.mother} 正怀着孩子，${p.fatherKnown===false?"生父未明，不得认定任何候选人为父":("双亲为 "+p.parents.join(" 与 "))}；预计第 ${p.dueDay} 日前后生产。不要提前写成已经出生。`);
     }
     for (const c of family.children.slice(-12)) {
-      lines.push(`- ${c.name || "尚未取名的孩子"}：${c.sex}，${c.age} 岁，${c.parents.join(" 与 ")}的孩子，出生于第 ${c.birthDay} 日。`);
+      lines.push(`- ${c.name || "尚未取名的孩子"}：${c.sex}，${c.age} 岁，${c.fatherKnown===false?c.mother+"的孩子，生父未明":c.parents.join(" 与 ")+"的孩子"}，出生于第 ${c.birthDay} 日。`);
     }
     sections.push(lines.join("\n"));
   }

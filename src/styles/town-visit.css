@@ -584,9 +584,36 @@
 .stage-head>div:first-child {display:flex;align-items:center;gap:14px;flex-shrink:0;text-shadow:1px 2px 4px #0c1013}
 .town-stage h1 {margin:0;font:700 clamp(24px,2.3vw,42px)/1.3 "STKaiti","KaiTi",serif;letter-spacing:.1em}
 .stage-head b,.stage-head span {font-size:14px;background:#17302ed9;border-left:2px solid var(--brass);padding:3px 8px}
-.stage-doors {display:flex;gap:6px;min-width:0;overflow:auto;scrollbar-width:thin;padding:4px}
-.stage-doors button,.stage-head>div>button,.stage-page,.stage-index button,.stage-clue button {flex:none;border:1px solid #dbbc83b8;border-radius:3px;background:#11292be0;padding:7px 14px;color:#faebc9;box-shadow:0 2px 5px #0c13136b}
-.stage-doors button[aria-pressed=true],.stage-doors button:hover,.stage-head>div>button:hover {background:#f4dca8;color:#2c2015;text-decoration:none}
+.stage-doors {display:flex;gap:8px;min-width:0;overflow:auto;scrollbar-width:thin;padding:4px}
+.stage-doors button,.stage-head>div>button,.stage-page,.stage-index button,.stage-clue button {
+  flex:none;
+  border:1px solid rgba(235, 198, 128, 0.48);
+  border-radius:7px;
+  background:linear-gradient(180deg, rgba(28, 52, 54, 0.92), rgba(15, 31, 33, 0.96));
+  padding:7px 16px;
+  color:#faebc9;
+  font:600 14px/1.3 "STSong","SimSun",serif;
+  letter-spacing:0.06em;
+  box-shadow:inset 0 1px 0 rgba(255,232,186,0.16), 0 3px 10px rgba(8,14,16,0.42);
+  cursor:pointer;
+  transition:transform 0.18s cubic-bezier(0.22,1,0.36,1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
+}
+.stage-doors button[aria-pressed=true],
+.stage-doors button:hover:not(:disabled),
+.stage-head>div>button:hover:not(:disabled),
+.stage-page:hover:not(:disabled),
+.stage-index button:hover:not(:disabled),
+.stage-clue button:hover:not(:disabled) {
+  transform:translateY(-2px);
+  background:linear-gradient(180deg, #f3d79e 0%, #cfa463 100%);
+  border-color:#fff0c4;
+  color:#2b1a10;
+  text-decoration:none;
+  box-shadow:inset 0 1px 0 rgba(255,250,235,0.6), 0 6px 18px rgba(240,198,120,0.32);
+}
+.stage-doors button:active:not(:disabled),.stage-head>div>button:active:not(:disabled) {
+  transform:translateY(0);
+}
 .stage-space {min-height:0;position:relative;isolation:isolate;container-type:size;margin:0 3vw}
 .fv .stage-space .fv-still {top:49%;width:min(39%,49vh,125cqh);right:2%;transform:translateY(-50%);z-index:1}
 .stage-space .fv-still span {letter-spacing:.16em}
@@ -607,10 +634,48 @@
 .stage-seat[aria-pressed=true] b {background:#843523;color:#fff2ce}
 .stage-page {position:absolute;bottom:4px;right:0;z-index:3}
 .stage-desk {position:relative;z-index:3;margin:0 auto 1.5vh;width:min(95%,1380px);display:grid;filter:drop-shadow(0 5px 12px #101a1d77);min-width:0}
-.stage-desk>nav {display:flex;gap:3px;justify-self:end;max-width:100%;overflow-x:auto;scrollbar-width:thin}
-.stage-desk>nav button {padding:7px clamp(12px,1.7vw,26px);background:#142828f5;color:#f3ddb6;border:1px solid #b29863;border-bottom:none;border-radius:5px 5px 0 0;white-space:nowrap;font-size:15px}
-.stage-desk>nav button[aria-pressed=true] {background:#f1dfba;color:#392615;font-weight:bold}
-.stage-desk>nav button:last-child {background:#803d2b;color:#fff0cc}
+.stage-desk>nav {display:flex;gap:6px;justify-self:end;max-width:100%;overflow-x:auto;scrollbar-width:thin;padding:6px 2px 0}
+.stage-desk>nav button {
+  position:relative;
+  padding:8px clamp(14px,1.7vw,26px);
+  background:linear-gradient(180deg, rgba(28, 50, 50, 0.94), rgba(16, 32, 33, 0.97));
+  color:#f3ddb6;
+  border:1px solid rgba(220, 184, 118, 0.44);
+  border-bottom:none;
+  border-radius:8px 8px 0 0;
+  white-space:nowrap;
+  font:600 15px/1.3 "STSong","SimSun",serif;
+  letter-spacing:0.06em;
+  box-shadow:inset 0 1px 0 rgba(255,232,186,0.14);
+  cursor:pointer;
+  transition:transform 0.18s cubic-bezier(0.22,1,0.36,1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
+}
+.stage-desk>nav button:not([aria-pressed=true]):hover:not(:disabled) {
+  transform:translateY(-3px);
+  background:linear-gradient(180deg, rgba(64, 88, 78, 0.96), rgba(30, 50, 46, 0.98));
+  border-color:#f2cf88;
+  color:#fff6de;
+  box-shadow:inset 0 1px 0 rgba(255,240,204,0.36), 0 4px 14px rgba(240,198,120,0.22);
+}
+.stage-desk>nav button[aria-pressed=true] {
+  background:linear-gradient(180deg, #fff5dc 0%, #ead6aa 100%);
+  border-color:#f5d896;
+  color:#322012;
+  font-weight:700;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,0.65), 0 -2px 10px rgba(242,202,126,0.18);
+}
+.stage-desk>nav button:last-child {
+  background:linear-gradient(180deg, #9c4c34 0%, #6d2e21 100%);
+  border-color:rgba(240, 198, 120, 0.6);
+  color:#fff2d4;
+}
+.stage-desk>nav button:last-child:hover:not(:disabled) {
+  transform:translateY(-3px);
+  background:linear-gradient(180deg, #bd6240 0%, #833928 100%);
+  border-color:#ffe4a6;
+  color:#ffffff;
+  box-shadow:inset 0 1px 0 rgba(255,236,196,0.48), 0 4px 16px rgba(239,176,102,0.34);
+}
 .stage-paper {display:flex;align-items:center;gap:18px;min-width:0;position:relative;min-height:88px;background:linear-gradient(102deg,#deca9e,#fff4d9 30%,#f6eacb 84%,#e6d5b3);border:1px solid #f2d799;box-shadow:inset 0 0 0 3px #dcc59a,inset 0 0 0 4px #987041;border-radius:4px 0 0 0;padding:12px 22px;color:#322318}
 .stage-line {flex:1;min-width:0}
 .stage-line>div {display:flex;gap:14px;align-items:center;justify-content:space-between;line-height:1.35;color:#804125}
@@ -629,8 +694,29 @@
 .stage-tray {max-height:clamp(98px,21vh,206px);background:#0f2325f5;color:#ffebc2;padding:9px 12px;overflow:auto;scrollbar-width:thin;border:1px solid #ad8f5c;border-top:none;overscroll-behavior:contain}
 .town-stage[data-wide=true] .stage-tray,.town-stage[data-private=true] .stage-tray {max-height:31vh}
 .stage-tray>fieldset,.stage-actions,.stage-tray .fv-local-links,.stage-journey,.stage-tray .fv-time {border:0;display:flex;flex-wrap:wrap;gap:7px;min-width:0;padding:0;margin:0;align-items:stretch}
-.stage-actions>button,.stage-journey>button,.stage-journey .fv-time button,.stage-tray .fv-local-links button,.stage-journey summary,.stage-journey details button {background:linear-gradient(135deg,#2a4442,#1b3130);color:#ffedc9;border:1px solid #9c895e;padding:6px 12px;min-height:42px;flex:1 1 164px;border-radius:3px;text-align:left;font-size:16px;line-height:1.4}
-.stage-actions>button:first-child {background:linear-gradient(135deg,#90472f,#693325);border-color:#d4a65b}
+.stage-actions>button,.stage-journey>button,.stage-journey .fv-time button,.stage-tray .fv-local-links button,.stage-journey summary,.stage-journey details button {
+  background:linear-gradient(180deg, rgba(38, 60, 58, 0.94), rgba(21, 37, 36, 0.98));
+  color:#ffedc9;
+  border:1px solid rgba(226, 192, 126, 0.36);
+  padding:8px 16px;
+  min-height:46px;
+  flex:1 1 156px;
+  border-radius:7px;
+  text-align:center;
+  font:600 15px/1.35 "STSong","SimSun",serif;
+  letter-spacing:0.06em;
+  box-shadow:inset 0 1px 0 rgba(255,232,186,0.14), 0 3px 10px rgba(0,0,0,0.28);
+  cursor:pointer;
+  transition:transform 0.18s cubic-bezier(0.22,1,0.36,1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.stage-actions>button:not(:disabled):hover,.stage-journey>button:not(:disabled):hover,.stage-journey .fv-time button:not(:disabled):hover,.stage-tray .fv-local-links button:not(:disabled):hover {
+  transform:translateY(-2px);
+  background:linear-gradient(180deg, #b86640 0%, #7d3c28 100%);
+  border-color:#f4d28e;
+  color:#fffaf0;
+  box-shadow:inset 0 1px 0 rgba(255,240,204,0.45), 0 6px 20px rgba(239,194,118,0.28);
+}
+.stage-actions>button:first-child {background:linear-gradient(180deg,#984b36 0%,#6d2f22 100%);border-color:rgba(239,194,118,0.58)}
 .stage-tray button small {display:block;color:#e6d6b9;font-size:13px;line-height:1.5}
 .stage-tray .stage-doors button small {color:inherit;white-space:normal}
 .stage-tray .stage-doors {flex-wrap:wrap}
@@ -734,4 +820,299 @@
 .fv .stage-space button.stage-seat:active:not(:disabled) {transform:translateX(-50%);scale:1}
 @media(max-width:760px),(max-height:610px){
   .fv .stage-space button.stage-seat:active:not(:disabled) {transform:none}
+}
+
+/* ── 统一暗金极细滚动条（彻底消灭亮白系统原生滚动条） ── */
+.fv ::-webkit-scrollbar { width: 6px; height: 6px; }
+.fv ::-webkit-scrollbar-track { background: rgba(12, 20, 22, 0.45); }
+.fv ::-webkit-scrollbar-thumb { background: rgba(206, 168, 108, 0.44); border-radius: 99px; }
+.fv ::-webkit-scrollbar-thumb:hover { background: rgba(240, 202, 134, 0.72); }
+.fv * { scrollbar-width: thin; scrollbar-color: rgba(206, 168, 108, 0.44) rgba(12, 20, 22, 0.35); }
+
+/* ── 右侧统一可收起「在场人物与交互」侧边栏（黑金高级质感） ── */
+.stage-actors[data-rail="open"] { right: 274px; }
+.stage-cast-rail {
+  position: absolute;
+  top: 12px;
+  right: 0;
+  bottom: 12px;
+  width: 262px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(235, 198, 128, 0.36);
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+  background: linear-gradient(180deg, rgba(16, 26, 28, 0.94), rgba(11, 18, 20, 0.96));
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 232, 186, 0.14);
+  overflow: hidden;
+}
+.stage-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(235, 198, 128, 0.22);
+  background: linear-gradient(90deg, rgba(64, 42, 30, 0.48), transparent);
+}
+.stage-rail-head b {
+  font: 600 14px/1.2 "STSong","SimSun",serif;
+  color: #f3d296;
+  letter-spacing: 0.08em;
+}
+.stage-rail-toggle {
+  padding: 4px 9px;
+  border: 1px solid rgba(235, 198, 128, 0.34);
+  border-radius: 6px;
+  background: rgba(24, 38, 40, 0.9);
+  color: #ebd6ae;
+  font-size: 12px;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.stage-rail-toggle:hover {
+  transform: translateY(-1px);
+  border-color: #f4d28e;
+  background: rgba(138, 72, 46, 0.85);
+  color: #fff6e0;
+}
+.stage-rail-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage-rail-empty {
+  margin: 24px 0;
+  text-align: center;
+  color: rgba(235, 214, 174, 0.56);
+  font-size: 13px;
+}
+.stage-rail-card {
+  border: 1px solid rgba(235, 198, 128, 0.24);
+  border-radius: 9px;
+  padding: 8px;
+  background: linear-gradient(180deg, rgba(30, 44, 46, 0.86), rgba(18, 28, 30, 0.92));
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+.stage-rail-card:hover,
+.stage-rail-card[data-selected="1"] {
+  border-color: rgba(243, 206, 136, 0.72);
+  box-shadow: 0 4px 14px rgba(239, 194, 118, 0.18);
+  transform: translateY(-1px);
+}
+.stage-rail-person {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #fff0d4;
+  text-align: left;
+  cursor: pointer;
+}
+.stage-rail-ava {
+  flex: none;
+  width: 42px;
+  height: 46px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(235, 198, 128, 0.48);
+  background: #223536;
+  display: grid;
+  place-items: center;
+}
+.stage-rail-ava img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.stage-rail-ava i { font: normal 700 20px "STKaiti","KaiTi",serif; color: #f3d296; }
+.stage-rail-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stage-rail-meta b {
+  font: 600 15px/1.25 "STSong","SimSun",serif;
+  color: #fff2d6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stage-rail-meta small {
+  font: 12px/1.3 "Microsoft YaHei", sans-serif;
+  color: #cbb896;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stage-rail-btns {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+.stage-rail-btns button {
+  flex: 1;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid rgba(235, 198, 128, 0.34);
+  border-radius: 6px;
+  background: rgba(24, 42, 42, 0.9);
+  color: #f3e0bc;
+  font: 600 12px/1 "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.stage-rail-btns button.is-primary {
+  background: linear-gradient(180deg, #984b36, #6d2f22);
+  border-color: rgba(239, 194, 118, 0.56);
+  color: #fff4d8;
+}
+.stage-rail-btns button:not(:disabled):hover {
+  transform: translateY(-1px);
+  border-color: #f4d28e;
+  background: linear-gradient(180deg, #b86640, #7d3c28);
+  color: #fff;
+}
+.stage-rail-tab {
+  position: absolute;
+  bottom: 20px;
+  right: 0;
+  z-index: 6;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid rgba(235, 198, 128, 0.48);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(180deg, rgba(24, 38, 40, 0.94), rgba(14, 24, 26, 0.96));
+  color: #f5d69c;
+  font: 600 13px/1.2 "STSong","SimSun",serif;
+  letter-spacing: 0.08em;
+  box-shadow: -4px 4px 16px rgba(0, 0, 0, 0.42);
+  cursor: pointer;
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+.stage-rail-tab:hover {
+  transform: translateX(-3px);
+  background: linear-gradient(180deg, #984b36, #6d2f22);
+  border-color: #f5d896;
+  color: #fff6e0;
+}
+
+/* ── 重构「行程」高级紧凑状态栏（告别松散大绿框） ── */
+.stage-journey.sj-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sj-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sj-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #f4d69c;
+  font: 600 15px/1.3 "STSong","SimSun",serif;
+  letter-spacing: 0.06em;
+}
+.sj-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f0be6e;
+  box-shadow: 0 0 8px rgba(240, 190, 110, 0.72);
+}
+.sj-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sj-actions button,
+.sj-goal-btn,
+.sj-more > summary,
+.sj-more-list button {
+  padding: 7px 16px;
+  min-height: 38px;
+  border: 1px solid rgba(235, 198, 128, 0.38);
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(36, 56, 54, 0.94), rgba(20, 34, 34, 0.96));
+  color: #f7e8ca;
+  font: 600 14px/1.2 "STSong","SimSun",serif;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.22,1,0.36,1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.sj-actions button.sj-accent,
+.sj-goal-btn {
+  background: linear-gradient(180deg, #984b36, #6d2f22);
+  border-color: rgba(239, 194, 118, 0.56);
+  color: #fff3d6;
+}
+.sj-actions button:not(:disabled):hover,
+.sj-goal-btn:not(:disabled):hover,
+.sj-more > summary:hover,
+.sj-more-list button:not(:disabled):hover {
+  transform: translateY(-2px);
+  background: linear-gradient(180deg, #b86640, #7d3c28);
+  border-color: #f4d28e;
+  color: #fffaf0;
+  box-shadow: 0 5px 16px rgba(239, 194, 118, 0.26);
+}
+.sj-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sj-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 198, 128, 0.26);
+  background: rgba(14, 24, 25, 0.78);
+  color: #d8c6a3;
+  font: 500 12.5px/1.2 "Microsoft YaHei", sans-serif;
+}
+.sj-pill b {
+  color: #ffe3a8;
+  font-weight: 700;
+}
+.sj-goal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 18px;
+}
+.sj-goal-btn small {
+  color: #ffe2a8;
+  font-size: 12px;
+}
+.sj-more > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+}
+.sj-more-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.sj-clue {
+  margin: 0;
+  color: #e4cf9f;
+  font-size: 13px;
+}
+@media(max-width:860px){
+  .stage-actors[data-rail="open"] { right: 0; }
+  .stage-cast-rail { width: min(248px, 78vw); }
 }

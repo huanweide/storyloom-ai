@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { originate, tell } from "./tidings-network";
+import { identity } from "./field-life";
 import { promotableRumors, normalizeRumors } from "./world-rumor";
 import { start, conversation, reply, act, view, catchUp, type Context } from "./field-story";
 function scenario() {
@@ -72,12 +74,21 @@ it("玩家先拿到时对手不会复制，失去实物后不能继续操作", (
   catchUp(s, c);
   expect(view(s, c).actions.some((x) => x.id === "study0")).toBe(false);
 });
+// 到花阁只见到白蘅。先有到她手里的公开口信，才有可转述的内容。
+function passToLoft(s:ReturnType<typeof start>, c:Context, claim=s.w.things[0].clue!) {
+  const actor=identity(s,0);
+  const word=originate(c,{actor,voice:s.w.people[0].name,claim,open:true,city:s.region,place:s.w.places[0].name,
+    target:{kind:"goods",id:s.id+".0",name:s.w.things[0].name}});
+  tell(c,word,actor,"白蘅",{kind:"relay"});
+}
 it("听雨楼按楼层隔开情报，重复的传言不发实物", () => {
   const { s, c } = scenario();
   expect(() => act(s, c, "loft")).toThrow();
   act(s, c, "hall");
   expect(c.ext.brothel?.room).toBe("hall");
   act(s, c, "loft");
+  expect(view(s,c).actions.some(a=>a.id==="hear")).toBe(false);
+  passToLoft(s,c);
   act(s, c, "hear");
   expect(c.ext.worldIntel?.[0]).toMatchObject({ source: "白蘅", verdict: "unverified" });
   expect(c.ext.itemRumors?.[0]?.stage).toBe("whisper");
@@ -101,6 +112,7 @@ it("多人转述也不会从旧传闻机制多发一件", () => {
   const { s, c } = scenario();
   act(s, c, "hall");
   act(s, c, "loft");
+  passToLoft(s,c);
   act(s, c, "hear");
   const list = normalizeRumors([{ ...c.ext.itemRumors![0], mentions: 5, saidBy: ["白蘅", "九娘"] }]);
   expect(promotableRumors(list)).toEqual([]);
@@ -112,6 +124,7 @@ it("外部听雨楼的花阁和离楼状态同步，不能在厅里冒领楼上�
   c.ext.brothel!.room = "loft";
   catchUp(s, c);
   expect(view(s, c).site).toBe("loft");
+  passToLoft(s,c);
   act(s, c, "hear", "r0");
   c.ext.brothel!.entered = false;
   catchUp(s, c);
@@ -175,9 +188,10 @@ it("持有人能主动交给别人，转述来自已经发生的事", () => {
   expect(c.items.filter((x) => x.name === "鱼纹玉笛").map((x) => x.owner)).toEqual(["field:gift:n1"]);
   act(s, c, "hall");
   act(s, c, "loft");
+  expect(()=>act(s,c,"hear")).toThrow();
+  passToLoft(s,c,s.objects[0].trail.at(-1)!);
   act(s, c, "hear");
-  act(s, c, "hear");
-  act(s, c, "hear");
+  expect(()=>act(s,c,"hear")).toThrow();
   expect(view(s, c).intel[0].claim).toContain("交给了兰若");
 });
 import { addField, project, travel, local, advanceOthers, type Book, divideSites } from "./field-district";
@@ -272,6 +286,7 @@ it("模糊的楼中口信不补出暗处地址", () => {
   s.w.things[0].at = 2;
   act(s, c, "hall");
   act(s, c, "loft");
+  passToLoft(s,c);
   act(s, c, "hear");
   expect(JSON.stringify(view(s, c))).not.toContain("废井");
 });

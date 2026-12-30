@@ -108,7 +108,10 @@ describe("v3.88.0 · 沙盒 RPG 城镇、开源实拍背景、全员真卡与时
 
   it("九处沿用地景 JPEG，夜访三处及公堂用独立 WebP", () => {
     const open = listDistrictBuildings().filter((b) => b.status === "open");
-    expect(open.length).toBe(13);
+    expect(open.length).toBe(14);
+    const palace=open.find(b=>b.id==="palace")!;
+    expect(palace.name).toBe("皇城");
+    expect(fs.existsSync(path.join(ROOT,"public",palace.bgUrl))).toBe(true);
     const night = open.filter(b=>["inn","manor","homes","justice"].includes(b.id));
     expect(new Set(night.map(b=>b.bgUrl)).size).toBe(4);
     for(const b of night){
@@ -118,7 +121,7 @@ describe("v3.88.0 · 沙盒 RPG 城镇、开源实拍背景、全员真卡与时
       expect(file.subarray(8,12).toString()).toBe("WEBP");
     }
     const seen = new Set<string>();
-    for (const b of open.filter(b=>!night.includes(b))) {
+    for (const b of open.filter(b=>!night.includes(b)&&b.id!=="palace")) {
       const fp = path.join(ROOT, "public", b.bgUrl.replace(/^\//, ""));
       expect(fs.existsSync(fp), fp).toBe(true);
       const buf = fs.readFileSync(fp);

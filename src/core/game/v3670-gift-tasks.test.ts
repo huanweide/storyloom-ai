@@ -268,14 +268,14 @@ describe("v3.67.0 · 接线（前后端 + 正文）", () => {
     expect(x).toContain("tasks: normalizeTaskState(ext.tasks)");
   });
 
-  it("角色卡补充动作面板：内嵌不传送、只点开分类；不再另设赠送入口；结果显示她的话", () => {
+  it("角色卡互动面板内嵌，来往单独收礼，结果显示对方说的话", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    for (const k of ["点一下，对方当场回应", "mvi-say", "mvi-body", "mvi-catbar", "FALLBACK_EXTREME", 'v.id !== "gift"']) expect(s).toContain(k);
-    for (const gone of ["mvi-picks", "赠送时说的话", "添些灵石", "递过去时想说点什么", "GIFT_OPT", '"赠送": "赠送"']) expect(s).not.toContain(gone);
+    for (const k of ["mvi-picks", "mvi-panel-gift", "mvi-say", "mvi-body", "mvi-catbar", "FALLBACK_EXTREME", 'v.id !== "gift"']) expect(s).toContain(k);
+    for (const gone of ["点一下，对方当场回应", "赠送时说的话", "添些灵石", "递过去时想说点什么", "GIFT_OPT", '"赠送": "赠送"']) expect(s).not.toContain(gone);
     expect(s).not.toContain("createPortal");
     expect(s).not.toContain("提示词");
-    expect(s).toContain("顺着这一步往下");
-    // 赠送全部合并成「赠送」交互行为，放在当面互动的交互按钮行里与说话 / 切磋 / 杀死 / 交易并行
+    expect(s).toContain("顺势往下");
+    // 独立的意图编辑器仍支持赠送，角色卡里的直接赠送由来往处理。
     const talk = read("src/components/game/saga/InteractionTalk.tsx");
     expect(talk).not.toContain('k !== "gift"');
     expect(talk).toContain("SOCIAL_KINDS.map((k) => (");

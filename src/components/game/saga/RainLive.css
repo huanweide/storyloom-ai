@@ -703,3 +703,294 @@
 .fv[data-rain] .rc-stage .rl-rooms button {
   min-width: max-content;
 }
+
+/* ── 大侠立志传风增强：默认收起左侧九区（划过展开）+ 房间图标缩略图 + 顶栏/底栏防裁切 ── */
+.fv[data-rain] .rl-root .rl-top {
+  padding-inline: 24px 20px;
+}
+.rl-stage-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+.rl-stage-shell > .rl-main {
+  flex: 1;
+  min-width: 0;
+  padding-left: 62px;
+}
+.rl-edge-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 16;
+  width: 52px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 6px;
+  background: linear-gradient(180deg, rgba(16, 12, 16, 0.94), rgba(11, 9, 13, 0.97));
+  border-right: 1px solid rgba(242, 207, 145, 0.28);
+  box-shadow: 4px 0 18px rgba(0, 0, 0, 0.35);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+}
+.rl-edge-rail::-webkit-scrollbar {
+  display: none;
+}
+.rl-edge-rail:hover,
+.rl-edge-rail:focus-within {
+  width: 224px;
+  box-shadow: 10px 0 32px rgba(0, 0, 0, 0.62);
+}
+.rl-edge-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px dashed rgba(242, 207, 145, 0.24);
+  white-space: nowrap;
+  color: #f0cc90;
+  font-size: 13px;
+}
+.rl-edge-mark {
+  flex: none;
+  width: 34px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid rgba(240, 204, 144, 0.4);
+  background: rgba(112, 54, 38, 0.42);
+  font-family: var(--song);
+  font-weight: 700;
+}
+.rl-edge-head b {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.rl-edge-rail:hover .rl-edge-head b,
+.rl-edge-rail:focus-within .rl-edge-head b {
+  opacity: 1;
+}
+.rl-edge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fv[data-rain] .rl-root .rl-scene .rl-edge-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #f0dfc4;
+  text-align: left;
+  white-space: nowrap;
+}
+.fv[data-rain] .rl-root .rl-scene .rl-edge-item[aria-current="page"] {
+  border-color: rgba(240, 204, 144, 0.72);
+  background: linear-gradient(90deg, rgba(138, 72, 46, 0.65), rgba(40, 24, 24, 0.85));
+}
+.rl-edge-thumb {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid rgba(240, 204, 144, 0.36);
+  background-size: cover;
+  background-position: center;
+  color: #ffe9be;
+  font-family: var(--song);
+  font-size: 14px;
+  font-weight: 700;
+  text-shadow: 0 1px 4px #000;
+}
+.rl-edge-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.rl-edge-rail:hover .rl-edge-meta,
+.rl-edge-rail:focus-within .rl-edge-meta {
+  opacity: 1;
+}
+.rl-edge-meta b {
+  font-size: 14px;
+  line-height: 1.25;
+  color: #fff0d1;
+}
+.rl-edge-meta small {
+  font-size: 11px;
+  line-height: 1.3;
+  color: #cbb090;
+}
+.fv[data-rain] :is(.rl-root .rl-scene, .rc-stage) .rl-rooms {
+  padding: 6px 14px;
+  gap: 8px;
+}
+.fv[data-rain] :is(.rl-root .rl-scene, .rc-stage) .rl-rooms button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+}
+.rl-room-ico {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid rgba(240, 204, 144, 0.38);
+  background-size: cover;
+  background-position: center;
+  font-family: var(--song);
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe9be;
+  text-shadow: 0 1px 3px #000;
+}
+.rl-room-txt {
+  line-height: 1;
+}
+
+/* 其余 8 间房（rc-stage）底部房间卡片：实景图铺满整个卡片，杜绝黑空方框，且左侧对齐悬停边栏 */
+.fv[data-rain] .rc-stage {
+  position: relative;
+  padding-left: 52px;
+}
+.fv[data-rain] .rc-stage .rl-edge-rail {
+  z-index: 24;
+}
+.fv[data-rain] .rc-stage .rl-rooms {
+  background: linear-gradient(180deg, rgba(16, 12, 14, 0.92), rgba(10, 8, 10, 0.98));
+  border-top: 1px solid rgba(242, 207, 145, 0.25);
+  padding: 6px 12px;
+}
+.fv[data-rain] .rc-stage .rl-rooms button {
+  position: relative;
+  isolation: isolate;
+  flex: 1 0 92px;
+  height: 62px;
+  padding: 0 6px 7px;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid rgba(217, 183, 122, 0.36);
+  background: #1a1415;
+}
+.fv[data-rain] .rc-stage .rl-rooms button .rl-room-ico {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  z-index: -1;
+  font-size: 0;
+  background-size: cover;
+  background-position: center;
+  transition: transform 0.22s ease;
+}
+.fv[data-rain] .rc-stage .rl-rooms button:hover .rl-room-ico {
+  transform: scale(1.06);
+}
+.fv[data-rain] .rc-stage .rl-rooms button .rl-room-txt {
+  position: relative;
+  z-index: 1;
+  font: 600 13px/1.2 var(--song);
+  color: #fff2d8;
+  text-shadow: 0 1px 4px #000, 0 0 8px rgba(0, 0, 0, 0.85);
+}
+.fv[data-rain] .rc-stage .rl-rooms button[aria-current="page"] {
+  border-color: #f3ce88;
+  box-shadow: inset 0 0 0 1.5px rgba(243, 206, 136, 0.72), 0 0 12px rgba(229, 165, 83, 0.24);
+}
+.fv[data-rain] .rc-stage .rl-rooms button[aria-current="page"] .rl-room-txt {
+  color: #ffe4a8;
+}
+/* 统一暗金极细滚动条，消灭刺眼白色原生滚动条 */
+.fv[data-rain] ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.fv[data-rain] ::-webkit-scrollbar-track {
+  background: rgba(14, 10, 12, 0.55);
+}
+.fv[data-rain] ::-webkit-scrollbar-thumb {
+  background: rgba(176, 136, 86, 0.45);
+  border-radius: 99px;
+}
+.fv[data-rain] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(224, 180, 118, 0.72);
+}
+.fv[data-rain] * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(176, 136, 86, 0.45) rgba(14, 10, 12, 0.4);
+}
+
+.rl-vias {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.fv[data-rain] .rl-root .rl-scene .rl-vias button {
+  font-size: 13px;
+  padding: 4px 11px;
+  border-radius: 20px;
+  color: var(--rl-gold);
+}
+.rl-via-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: #d8c3a1;
+  line-height: 1.5;
+}
+.rl-unsent {
+  display: block;
+  font-size: 12.5px;
+  color: #e5b98f;
+  border-left: 2px solid #c98b55;
+  padding-left: 7px;
+}
+.rl-ledger {
+  margin-top: 10px;
+  border-top: 1px solid var(--rl-line, #5a4a33);
+  padding-top: 8px;
+}
+.rl-ledger-head {
+  font-size: 12.5px;
+  color: var(--rl-gold);
+  padding: 4px 0;
+}
+.rl-ledger-row {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d8c3a1;
+  margin-top: 5px;
+}
+.rl-ledger-row em {
+  display: block;
+  font-style: normal;
+  color: #9a8768;
+  font-size: 11.5px;
+}

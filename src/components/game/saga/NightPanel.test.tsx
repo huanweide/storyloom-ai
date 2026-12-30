@@ -53,7 +53,10 @@ it("门锁用后台记录的技能和剩余次数，一次失败后实际减少�
   const act=vi.fn();
   const ui=render(<NightActions x={first} act={act} busy={false}/>);
   expect(first.entry.remaining).toBe(2);
-  expect(btn("sneak")?.textContent).toContain("10 点");
+  expect(btn("sneak")).not.toBeDisabled();
+  expect(ui.container.textContent).not.toContain("二十面骰");
+  expect(ui.container.textContent).not.toContain("难度");
+  expect(ui.container.textContent).not.toContain("消耗 1 行动");
   const failed=go("sneak",{},0);
   expect(failed.entry.remaining).toBe(1);
   ui.rerender(<NightActions x={failed} act={act} busy={false}/>);
@@ -105,7 +108,7 @@ it("换户、装备、访客和拦查随最新响应切换，收押后不显示�
   x.v.night.kit=1;
   x.roomItems=["夜路图","撬锁工具"];
   ui.rerender(<NightActions x={x} act={act} busy={false}/>);
-  expect(btn("sneakKit")?.textContent).toContain("3 点");
+  expect(btn("sneakKit")).not.toBeNull();
   fireEvent.click(btn("sneakKit")!);
   expect(act).toHaveBeenCalledWith("sneakKit");
   x.watch.guard="巡卫";
@@ -187,8 +190,8 @@ it("行囊清单截断时不误报必败，完整清单才展示确切门槛", (
   expect(btn("sneak")).toBeDisabled();
   x.roomItems=Array.from({length:50},(_,i)=>"物品"+i);
   ui.rerender(<NightActions x={x} act={act} busy={false}/>);
-  expect(btn("sneak")?.textContent).toContain("按随身行装结算");
   expect(btn("sneak")).not.toBeDisabled();
+  expect(ui.container.textContent).not.toContain("难度");
 });
 
 it("客房房钱不足与大堂背囊已满时不下单，已租住才给安寝入口", () => {

@@ -9,6 +9,7 @@ import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { costs, minEnergy } from "@/core/game/rain-service";
 import { REST_ACTIVITIES, type RestActivityId } from "@/core/game/rest-activities";
 import { RainTableActions } from "./RainTableActions";
+import { TidingsDesk } from "./TidingsDesk";
 type Row = Record<string, any>;
 export type RainSection = "book" | "work" | "ledger" | "rest" | "intel" | "hatred";
 type Page = "house" | "intel" | "hatred";
@@ -135,6 +136,7 @@ export function RainDesk({
       if (op === "finish" && seat?.host && j.receipt) changeSection("ledger");
 
       say(j.message);
+      if (!op && page === "intel") onSync?.(j);
       if (op) {
         write("");
         locate("");
@@ -213,6 +215,7 @@ export function RainDesk({
     </form>
   );
   const people = v?.people || [];
+  const oldBook = (v?.book || []).filter((row: Row) => !row.thread);
   return (
     <>
       {!initialSection && (
@@ -643,7 +646,7 @@ export function RainDesk({
                       {input("talk", "接对方的话，试着哄一哄或自拟动作")}
                       <select value="" aria-label="选择谈资" onChange={(e) => write(e.target.value)}>
                         <option value="">从情报簿挑一条谈资</option>
-                        {v.book.map((x: Row) => (
+                        {oldBook.map((x: Row) => (
                           <option key={x.id} value={x.claim}>
                             {x.claim}
                           </option>
@@ -667,76 +670,77 @@ export function RainDesk({
                 )}
                 {page === "intel" && (
                   <>
-                    <h2>新记一条风声</h2>
-                    {picker}
-                    <input
-                      placeholder="原话中的地点（可空）"
-                      value={place}
-                      onChange={(e) => locate(e.target.value)}
-                    />
-                    {input("note", "写下听闻或亲历的秘密")}
-                    <p>自述需先核实。已交易的消息不能再卖。同行可选，留空独行。</p>
-                    {v.party.map((n: string) => (
-                      <label key={n}>
-                        <input
-                          type="checkbox"
-                          checked={party.includes(n)}
-                          onChange={(e) =>
-                            invite(e.target.checked ? [...party, n] : party.filter((x) => x !== n))
-                          }
-                        />
-                        {n}
-                      </label>
-                    ))}
-                    {v.book.length === 0 && <p>暂无消息。与人物交谈，带有秘密或行踪的消息会记在这里。</p>}
-                    {v.book.map((x: Row) => (
-                      <article key={x.id}>
-                        <h3>{x.claim}</h3>
-                        <p>
-                          {x.source}　·　{x.about}　
-                          {(x.shared?.length || 0) > 0 && "已另传 " + x.shared.length + " 人"}　
-                          {
-                            ({ unverified: "待查", confirmed: "属实", false: "不实", trap: "圈套" } as Row)[
-                              x.verdict
-                            ]
-                          }
-                          　{x.used}
-                        </p>
-                        {x.verdict === "unverified" &&
-                          (x.destination ? (
+                    <TidingsDesk sessionId={sessionId} mode="book" onChanged={() => {
+                      notifyLedgerChanged("rain");
+                      void run();
+                    }} />
+                    <details>
+                      <summary>旧簿 · {oldBook.length} 条</summary>
+                      <h2>新记一条风声</h2>
+                      {picker}
+                      <input
+                        placeholder="原话中的地点（可空）"
+                        value={place}
+                        onChange={(e) => locate(e.target.value)}
+                      />
+                      {input("note", "写下听闻或亲历的秘密")}
+                      {v.party.map((n: string) => (
+                        <label key={n}>
+                          <input
+                            type="checkbox"
+                            checked={party.includes(n)}
+                            onChange={(e) =>
+                              invite(e.target.checked ? [...party, n] : party.filter((x) => x !== n))
+                            }
+                          />
+                          {n}
+                        </label>
+                      ))}
+                      {!oldBook.length && <p>旧簿空白。</p>}
+                      {oldBook.map((x: Row) => (
+                        <article key={x.id}>
+                          <h3>{x.claim}</h3>
+                          <p>
+                            {x.source}{x.about && "　·　" + x.about}
+                            {!!x.shared?.length && "　已另传 " + x.shared.length + " 人"}
+                            {x.used && "　" + x.used}
+                          </p>
+                          {x.verdict === "unverified" &&
+                            (x.destination ? (
+                              <>
+                                {button("depart", "前往" + x.destination, { id: x.id })}
+                                {button(
+                                  "search",
+                                  "到场寻找",
+                                  { id: x.id },
+                                  x.trip?.destination !== v.here || !x.trip,
+                                )}
+                              </>
+                            ) : (
+                              button("verify", "找知情人查证", { id: x.id })
+                            ))}
+                          {!x.used && !["false", "trap"].includes(x.verdict) && (
                             <>
-                              {button("depart", "前往" + x.destination, { id: x.id })}
                               {button(
-                                "search",
-                                "到场寻找",
+                                "sell",
+                                "出售 " + x.value * (x.verdict === "confirmed" ? 3 : 1) + " " + unit,
                                 { id: x.id },
-                                x.trip?.destination !== v.here || !x.trip,
+                                x.source === "自述" && x.verdict !== "confirmed",
                               )}
+                              {button("exchange", "交换消息", { id: x.id })}
+                              {x.about && button("leverage", "冒险向" + x.about + "交涉", { id: x.id })}
                             </>
-                          ) : (
-                            button("verify", "找知情人查证", { id: x.id })
-                          ))}
-                        {!x.used && !["false", "trap"].includes(x.verdict) && (
-                          <>
-                            {button(
-                              "sell",
-                              "出售 " + x.value * (x.verdict === "confirmed" ? 3 : 1) + " " + unit,
-                              { id: x.id },
-                              x.source === "自述" && x.verdict !== "confirmed",
-                            )}
-                            {button("exchange", "交换消息", { id: x.id })}
-                            {x.about && button("leverage", "冒险向" + x.about + "交涉", { id: x.id })}
-                          </>
-                        )}
-                        {!!x.income &&
-                          button(
-                            "collect",
-                            "第 " + x.due + " 日收 " + x.income + " " + unit,
-                            { id: x.id },
-                            v.clock.day < x.due,
                           )}
-                      </article>
-                    ))}
+                          {!!x.income &&
+                            button(
+                              "collect",
+                              "第 " + x.due + " 日收 " + x.income + " " + unit,
+                              { id: x.id },
+                              v.clock.day < x.due,
+                            )}
+                        </article>
+                      ))}
+                    </details>
                   </>
                 )}
                 {page === "hatred" && (

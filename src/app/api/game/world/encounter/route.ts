@@ -11,7 +11,10 @@ import { prisma } from "@/lib/prisma";
 import { stateWriter } from "@/core/game/state-write";
 import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { completeText } from "@/core/llm/game-client";
-import { visitView } from "@/core/game/town-visit";
+import { tradeAt } from "@/core/game/caravan-trade";
+import { launchMerchants } from "@/core/game/caravan-road";
+import { advanceWorkshops } from "@/core/game/workshop-story";
+import { visitTime, visitView } from "@/core/game/town-visit";
 import {
   region,
   used,
@@ -167,7 +170,12 @@ async function apply(body: Input, signal: AbortSignal) {
           : { scene: project(b, c) };
     } else if (op === "say") {
       if (!body.target || !body.text) return fail("没有说话对象。");
-      if (visitor) {
+      const receipt=tradeAt(b,c,counter?"town":"field",body.actorId!,body.text);
+      if(receipt){
+        spoken=receipt;
+        if(counter)field.tickAway(s,c);
+        else field.finishSale(s,c);
+      }else if (visitor) {
         const prompt = visitConversation(b, c, body.actorId!, body.text, counter);
         spoken = visitReply(b, c, body.actorId!, body.text, await write(prompt, 600), counter);
         field.tickAway(s, c);
@@ -180,6 +188,9 @@ async function apply(body: Input, signal: AbortSignal) {
   if (!a) return fail("此地有了变化，请重读。");
   ensureLives(b, c);
   if (op !== "read") {
+    // 和街巷共用三小步一时段。读场、校验失败和未成功落档的回合都不走时。
+    Object.assign(c.ext, visitTime(c.ext, 1));
+    advanceWorkshops(c, false);
     advanceOthers(a, c);
     for (const other of b.areas)
       if (other !== a)
@@ -189,19 +200,20 @@ async function apply(body: Input, signal: AbortSignal) {
         }
   }
   advanceLives(b, c);
+  if (op !== "read") launchMerchants(b,c);
   if (!counter) field.witness(a.fields[a.active], c);
   remember(a);
   b.rev++;
-  const { brothel, worldIntel, itemRumors, economy, workshops } = c.ext;
+  const { brothel, worldIntel, itemRumors, economy, workshops, tidings, clock, townVisit, caravan, npcEvents } = c.ext;
   const result = await save(
     row,
     saga,
-    mergeExtensions(row.extensions, { brothel, worldIntel, itemRumors, economy, workshops }),
+    mergeExtensions(row.extensions, { brothel, worldIntel, itemRumors, economy, workshops, tidings, clock, townVisit, caravan, npcEvents }),
     c.items,
     signal,
     project(b, c)!,
     { before: saved?.content, value: b },
-    c.paidKeepers?.size ? c.sheets : undefined,
+    JSON.stringify(c.sheets) !== JSON.stringify(saga.characterSheets || {}) ? c.sheets : undefined,
   );
   return counter
     ? { visitors: visitActors(b, c, { city: area, shop: counter }), region: area, rev: b.rev, spoken }

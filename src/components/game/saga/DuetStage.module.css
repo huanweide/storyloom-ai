@@ -1,0 +1,41 @@
+.choice{display:inline-flex;align-items:stretch;max-width:100%;min-width:0;gap:0;flex:0 1 auto}
+.choice .cue,.choice .start,.dialog button{
+  font:600 13px/1.4 "Microsoft YaHei",sans-serif;cursor:pointer;border:1px solid #bd9366;
+  min-height:31px;padding:5px 10px;white-space:nowrap;letter-spacing:.02em;
+}
+.choice .cue{color:#f1d7b3;background:#261a22;border-radius:7px 0 0 7px;max-width:10.8em;min-width:0}
+.choice .start,.dialog button{background:linear-gradient(140deg,#bc5540,#7a2d30);color:#fff1cf;border-radius:0 7px 7px 0}
+.choice .start{margin-left:-1px}
+.choice .start:hover,.dialog button:hover{background:#a04431}
+.choice :focus-visible,.dialog button:focus-visible{outline:2px solid #ffdda0;outline-offset:2px;z-index:2}
+.dialog{position:fixed;inset:0;border-radius:12px;overflow:hidden;padding:0;margin:auto;
+  max-width:99vw;max-height:98dvh;width:min(1800px,97vw);height:95dvh;
+  color:#ffeccc;border:1px solid #aa815c;background:#1b1218;font-family:"Microsoft YaHei",sans-serif}
+.dialog:not([open]){display:none}
+.dialog[open]{display:flex;flex-direction:column}
+.dialog::backdrop{background:rgba(10,6,9,.89)}
+.dialog iframe{display:block;flex:1;min-height:0;width:100%;border:0;}
+.bar{display:flex;align-items:center;gap:16px;flex-shrink:0;padding:7px 14px;border-bottom:1px solid #98623f69;background:#2f1b20;white-space:nowrap}
+.bar b,.loading b{font:600 18px/1.35 "STKaiti","KaiTi",serif;letter-spacing:2px}
+.bar span{max-width:48%;overflow:hidden;text-overflow:ellipsis}
+.bar small{color:#ceb295}
+.dialog button{border-radius:5px}
+.bar button{margin-left:auto}
+.loading{position:absolute;inset:48px 0 0;display:grid;align-content:center;justify-items:center;gap:18px;background:radial-gradient(ellipse at 50% 55%,#52242b,#211421 68%);font-size:14px}
+.loading b{font-size:26px}
+.loading[role=status]{pointer-events:none}
+
+.bar button{flex-shrink:0}
+@media(max-width:640px){
+  .bar{gap:8px;padding:6px 9px}
+  .bar small{display:none}
+  .bar b{font-size:16px;letter-spacing:0}
+  .bar span{min-width:0;max-width:none;font-size:12px}
+  .bar button{padding-inline:7px}
+  .loading{padding:12px;text-align:center}
+}
+@media(max-width:360px){.bar b{display:none}}
+.loading small{color:#d2b9a5;max-width:90%;text-align:center;line-height:1.7}
+.steps{display:flex;gap:6px;align-items:center;justify-content:center;width:min(220px,62vw)}
+.steps i{background:#88634d66;height:3px;border-radius:3px;flex:1}
+.steps i:first-child,.loading[data-step=loading] .steps i:nth-child(2),.loading[data-step=assembling] .steps i{background:linear-gradient(90deg,#ba7452,#f4d7a2);box-shadow:0 0 8px #e7bb7930}

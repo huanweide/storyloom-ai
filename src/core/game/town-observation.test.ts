@@ -55,3 +55,11 @@ describe("离线现场见闻",()=>{
     expect(w.now().people.length).toBeGreaterThan(0)
   })
 })
+
+it("在承明门打听动静只取宫禁当下的景和人，不能借用商铺事件",async()=>{
+  const w=walk("palace","",0)
+  const seen=await w.step("observe")
+  expect(seen.seed).toContain("宫门")
+  expect(seen.text).toContain("直达外朝")
+  expect(w.now().v.palace.allowed).toEqual(["court","archive","training"])
+})

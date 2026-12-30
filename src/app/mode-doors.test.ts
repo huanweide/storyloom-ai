@@ -168,10 +168,11 @@ describe("⑦ 广域聊与大纲导入导出流程", () => {
     expect(setup).toContain('value="free"');
   });
 
-  it("导出与导入都存在，且能接着同一份世界聊", () => {
-    expect(setup).toContain("exportSetup");
-    expect(setup).toContain("importSetup");
-    expect(setup).toContain('accept=".json,application/json"');
+  it("移除突兀的 JSON 导出导入按钮，仅保留玩家设定与大纲导入流程", () => {
+    expect(setup).not.toContain("exportSetup");
+    expect(setup).not.toContain("importSetup");
+    expect(setup).not.toContain('accept=".json,application/json"');
+    expect(setup).toContain("大纲导入解析");
   });
 
   it("多意图不会丢：剩下的摆成继续聊的 chips", () => {

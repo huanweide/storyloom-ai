@@ -1,3 +1,5 @@
+import {forbiddenOrder,reportCourtGear,shouldReportCourtGear} from "./palace-law";
+import {onPalaceWardrobe} from "./palace";
 import { buyNovel, novelShelf } from "./workshop-market";
 import { researchView, type Research } from "./workshop-research";
 import { workshopLocal } from "./workshop-presence";
@@ -17,7 +19,7 @@ type Order = { finished?:Produced; managed?:boolean; id:string; recipe:string; m
 export type Shop = { research?:Research; market?:import("./workshop-market").Market; quote?:Quote;city:string; kind:Kind; keeper:string; day:number; stock:Record<string,number>; orders:Order[]; ready:number; news:string};
 export type WorkshopBook = {designs?:Recipe[];revision:number; city:string; shops:Shop[]; skill:Record<string,number>; serial:number};
 export type CraftContext = {ext:Record<string,any>; me:string; sheets:Record<string,any>; round:number; items:GameItem[]};
-type Command = {op:string; address?:string; revision:number; id?:string; name?:string; target?:string; recipe?:string; text?:string};
+type Command = {op:string; address?:string; revision:number; id?:string; name?:string; target?:string; recipe?:string; text?:string; report?:boolean};
 export type WorkshopView = ReturnType<typeof workshopView>;
 const owned = (c:CraftContext,i:GameItem) => isSelfOwner(i.owner,[c.me]);
 const present = (s:any) => !!s && !s.dead && s.alive!==false && !s.relationState?.dead && !s.relationState?.imprisoned && !s.missing;
@@ -89,7 +91,7 @@ export function workshopView(c:CraftContext){
     .map(x=>({...x,held:!!source(c,x.name)})):[];
   return {me:c.me,revision:book.revision,city,kind,day,period,keeper,gear,recipes,amount:wallet.amount,currency:wallet.currency,
     innovation:shop?{...researchView(c,shop),shelf:novelShelf(c,shop)}:undefined,
-    trades:shop?.market?.receipts||[], quote:shop?.quote, address:shop?JSON.stringify([city,kind,c.ext.townVisit.zone||"",c.ext.townVisit.revision||0,day,period]):"",
+    trades:(shop?.market?.receipts||[]).map(({day,name,price,currency,buyer,id})=>({day,name,price,currency,buyer,id})), quote:shop?.quote, address:shop?JSON.stringify([city,kind,c.ext.townVisit.zone||"",c.ext.townVisit.revision||0,day,period]):"",
     stopped:!!shop&&stopped(c,shop),orders:shop?.orders||[],news:shop?.news||"",ready:shop?.ready||0,
     stock:shop?stockPrices(shop):[],companions:companions(c),returns,extras,age:c.sheets[keeper]?.age|| (kind==="cloth"?36:43)};
 }
@@ -167,7 +169,11 @@ export function transact(before:CraftContext,cmd:Command){
     }else if(["study","make","order","ready"].includes(op)){
       const r=view.recipes.find(r=>r.id===cmd.recipe);
       if(!r)throw Error("本铺不做此物");
-      if(op==="ready"){
+      const tailoring=op!=="study"&&forbiddenOrder(r.name);
+      if(tailoring&&shouldReportCourtGear(sheets[keeper],cmd.report)){
+        ext.justice=reportCourtGear(ext.justice,{me,witness:keeper,itemName:r.name,action:"私订制式宫服",round:c.round});
+        message=keeper+"拒接私制宫服「"+r.name+"」，已向官府举报（重罪立案）。未收银两，也未交货。";
+      }else if(op==="ready"){
         if(!shop.ready||r.id!==view.recipes[0].id)throw Error("架上没有这件现货");
         pay(-2*r.fee,"买下"+r.name);shop.ready--;
         c.items.push(produce(c,book,r,keeper,1,day));
@@ -202,10 +208,11 @@ export function transact(before:CraftContext,cmd:Command){
       original.craft.history.push(message);
     }else if(item){
       const real=c.items.find(i=>i.craft?.id===id)! as Produced;
+      const isCourtGear=real.craft.id.startsWith("wf:court:")||forbiddenOrder(real.name);
       const r=view.recipes.find(r=>r.id===real.craft.recipe)||book.designs?.find(d=>d.id===real.craft.recipe&&d.kind===kind)||
         book.shops.flatMap(s=>s.research?.recipes||[]).find(d=>d.id===real.craft.recipe&&d.kind===kind);
-      if(!r||r.kind!==kind)throw Error("请去原行当办理");
-      if((op==="temper"||op==="refit")&&!r.atk&&!r.def)throw Error("信物不能改成兵刃，保留原样");
+      if((!r||r.kind!==kind)&&!(isCourtGear&&(op==="give"||op==="sell")))throw Error("请去原行当办理");
+      if((op==="temper"||op==="refit")&&r&&!r.atk&&!r.def)throw Error("信物不能改成兵刃，保留原样");
       if(op==="give"||op==="sell"){
         const target=op==="sell"?keeper:cmd.target;
         if(!target||target===me||!present(sheets[target])||(op==="give"&&!companions(c).includes(target)))throw Error("收件人不在同行队伍中");
@@ -218,8 +225,14 @@ export function transact(before:CraftContext,cmd:Command){
         // 受赠者空槽才戴上，不替对方换下已有的同类装备。
         if(!sheets[target].attire?.worn?.[real.craft.slot])sheets[target]=setCraftWorn(sheets[target],real,true);
         message=real.name+"归"+target+"所有";
+        if(isCourtGear&&shouldReportCourtGear(sheets[target],cmd.report)){
+          ext.justice=reportCourtGear(ext.justice,{me,witness:target,itemName:real.name,itemId:real.craft.id,action:op==="sell"?"私售宫服":"私赠宫服",round:c.round});
+          message+="；"+target+"收下后转头向官府举报了你（宫禁重罪立案）。";
+        }else if(isCourtGear){
+          message+="（对方收下替你保密；涉宫禁重罪，仍须留神。）";
+        }
       }else if(op==="temper"||op==="reinforce"){
-        if(!book.skill[r.id])throw Error("先研讨原图样，再尝试改样");
+        if(!r||!book.skill[r.id])throw Error("先研讨原图样，再尝试改样");
         if(real.craft.cut===op)throw Error("这件已经按此法改过");
         if(real.damaged)throw Error("先修整，再改样");
         const mat=kind==="sword"?(op==="temper"?"泉水":"净布"):(op==="temper"?"丝线":"皮革");
@@ -230,7 +243,7 @@ export function transact(before:CraftContext,cmd:Command){
         message=me+"用"+mat+"为"+real.name+(op==="temper"?(kind==="sword"?"再淬":"密绗"):"加固");
         real.craft.history.push(message);
       }else if(op==="refit"){
-        if(real.craft.work>=2)throw Error("此件已无改进余地");
+        if(!r||real.craft.work>=2)throw Error("此件已无改进余地");
         consume(c,kind==="sword"?"断刃":"净布");
         pay(-7,"改制"+real.name);improve(real,1,r);periods=1;
         message=keeper+"改制了"+real.name;real.craft.history.push(message);
@@ -239,7 +252,7 @@ export function transact(before:CraftContext,cmd:Command){
         pay(-4,"修整"+real.name);real.damaged=false;real.craft.durability=100;
         message=keeper+"修好了"+real.name;real.craft.history.push(message);
       }else if(op==="salvage"){
-        if(real.bound)throw Error("绑定物不可拆解");
+        if(!r||real.bound)throw Error("绑定物不可拆解");
         sheets[me]=releaseCraft(sheets[me]||{name:me},real);
         c.items=c.items.filter(i=>i!==real);
         bag[r.needs[0]]=(bag[r.needs[0]]||0)+1;
@@ -251,6 +264,8 @@ export function transact(before:CraftContext,cmd:Command){
   ext.workshops=book;
   if(periods)ext.clock=advanceClock(normalizeClock(ext.clock),periods);
   c.items=syncCraftEquipment(c.items,sheets,me);
+  if((op==="equip"||op==="unequip")&&ext.townVisit?.venue==="palace")
+    ext.townVisit=onPalaceWardrobe(ext,me,sheets,c.items);
   return {...c,message};
 }
 

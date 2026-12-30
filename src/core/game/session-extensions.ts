@@ -15,6 +15,8 @@
  *      超出时保留"未兑现/较早"的部分（新的因更可能被兑现，旧事实更该被记住）。
  */
 
+import {readOrders} from "./orders";
+import {normalizeOrderPrep} from "./order-guard";
 import type { CausalitySeed, CausalityType, DeclaredFact, PlayerGoal } from "./types";
 import type { TurnReceipt } from "./turn-receipt";
 import type { FamilyLedger } from "./narrative/types";
@@ -72,6 +74,8 @@ import { normalizePartyMembers, normalizePartyBuffs, type PartyBuff } from "./to
 import { normalizeArenaState, type ArenaState } from "./arena";
 import { normalizeCourtyardState, type CourtyardState } from "./courtyard";
 import { readIntel, type Intel } from "./world-intelligence";
+import { readCaravan, type Caravan } from "./caravan-ledger";
+import { readTidings, type Network } from "./tidings-network";
 import { normalizeBrothelState, type BrothelState } from "./brothel";
 import { normalizeTownLifeState, type TownLifeState } from "./town-life";
 import { normalizeCustodyMap, type CustodyState } from "./custody";
@@ -341,6 +345,11 @@ export interface GameExtensions {
   courtyard?: CourtyardState;
   /** 听雨楼（v3.105.0 · M1）：进出、分区与名册/项目/班表/账本；老存档未写过时不生成 */
   worldIntel?: Intel[];
+  /** 只留在服务端，客户端从在场人物中取实际听见的词句。 */
+  tidings?: Network;
+  orders?: import("./orders").Order[];
+  orderPrep?: import("./order-guard").Preparation;
+  caravan?: Caravan;
   brothel?: BrothelState;
   /** 百业志（v3.106.0 · M1）：八间铺面与斗兽场的口碑/人气/赛程/打工/线索；老存档未写过时不生成 */
   townLife?: TownLifeState;
@@ -675,6 +684,14 @@ export function parseExtensions(raw: unknown): GameExtensions {
     if (cy.stage === "settled" || (cy.log && cy.log.length > 0)) out.courtyard = cy;
   }
   if (Array.isArray(obj.worldIntel)) out.worldIntel=readIntel(obj.worldIntel);
+  const orders=readOrders(obj.orders);
+  if(orders.length)out.orders=orders;
+  const orderPrep=normalizeOrderPrep(obj.orderPrep);
+  if(orderPrep)out.orderPrep=orderPrep;
+  const caravan=readCaravan(obj.caravan);
+  if(caravan)out.caravan=caravan;
+  const net=readTidings(obj.tidings);
+  if(net)out.tidings=net;
   if (Object.prototype.hasOwnProperty.call(obj, "brothel")) {
     const br = normalizeBrothelState((obj as any).brothel);
     if (br) out.brothel = br;
@@ -990,6 +1007,11 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   }
   if (ext.courtyard) out.courtyard = normalizeCourtyardState(ext.courtyard);
   if (ext.worldIntel) out.worldIntel=readIntel(ext.worldIntel);
+  if(ext.orders?.length)out.orders=readOrders(ext.orders);
+  const cleanOrderPrep=normalizeOrderPrep(ext.orderPrep);
+  if(cleanOrderPrep)out.orderPrep=cleanOrderPrep;
+  if (ext.caravan) out.caravan=readCaravan(ext.caravan);
+  if (ext.tidings) out.tidings=readTidings(ext.tidings);
   if (ext.brothel) {
     const br = normalizeBrothelState(ext.brothel);
     if (br) out.brothel = br;
@@ -1184,6 +1206,10 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.economy ? { economy: normalizeEconomy(ext.economy) } : {}),
     // 听雨楼是城镇里的固定屋宇：名册、账本与分区跟着人换章走（老档没写过就不生成）
     ...(ext.worldIntel ? {worldIntel:readIntel(ext.worldIntel)} : {}),
+    ...(ext.orders?.length?{orders:readOrders(ext.orders)}:{}),
+    // orderPrep 绑定本章 round 与临时地点快照，跨章换新 session（round 从 1 重算）不继承，防止轮次错位与旧准备跨章生效。
+    ...(ext.caravan ? {caravan:readCaravan(ext.caravan)} : {}),
+    ...(ext.tidings ? {tidings:readTidings(ext.tidings)} : {}),
     ...(normalizeBrothelState(ext.brothel) ? { brothel: normalizeBrothelState(ext.brothel)! } : {}),
     // 百业志是城镇铺面与斗兽场的活账：打过工、追过的线索与榜上积分跟着人换章走（老档没写过就不生成）
     ...(ext.courtyard?{courtyard:ext.courtyard}:{}),

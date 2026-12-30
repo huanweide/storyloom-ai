@@ -33,7 +33,6 @@ import {
 } from "@/core/explore/types";
 import { stripAdoptBlocks } from "@/core/explore/adopt";
 import { adoptedFromCard, resolveAssetKind, ASSET_KIND_LABELS, findExistingAsset, mergeAssetRevision } from "@/core/explore/assets";
-import { itemsFromAnyBundle } from "@/core/transfer/world-setup-transfer";
 import {
   WORLD_SETUP_DIRECTION,
   WORLD_SETUP_LABELS,
@@ -66,7 +65,6 @@ interface Stored {
   flow?: "step" | "free" | "outline";
 }
 
-const EXPORT_KIND = "game_world_setup";
 
 function WorldSetupInner() {
   const router = useRouter();
@@ -115,7 +113,6 @@ function WorldSetupInner() {
   }, [outlineOpen]);
   const [outlineText, setOutlineText] = useState("");
   const [importingOutline, setImportingOutline] = useState(false);
-  const importRef = useRef<HTMLInputElement>(null);
 
   const messagesRef = useRef(messages);
   const adoptedRef = useRef(adopted);
@@ -526,7 +523,7 @@ function WorldSetupInner() {
     if (streaming || creating) return;
     const ok = await confirmDialog({
       title: "重新聊这个世界？",
-      description: `当前对话记录和已收下的 ${adopted.length} 条设定都会被清空，且不能撤回。已经导出的设定文件不受影响。`,
+      description: `当前对话记录和已收下的 ${adopted.length} 条设定都会被清空，且不能撤回。`,
       confirmText: "清空重聊",
       cancelText: "保留",
     });
@@ -544,55 +541,6 @@ function WorldSetupInner() {
     setOutlineOpen(false);
     setOutlineText("");
     toastSuccess("对话已清空，可以从第一句重新聊。");
-  };
-
-  /** 导出/导入：和探讨模式一样，换设备也能接着同一份世界聊 */
-  const exportSetup = () => {
-    const data = { kind: EXPORT_KIND, version: 1, exportedAt: new Date().toISOString(), title, geoChain, playAsName, playAsCardId, adopted, messages, step: currentStep, flow };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${title.trim() || "未命名世界"}.世界设定.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const importSetup = async (file?: File) => {
-    if (!file) return;
-    try {
-      const d = JSON.parse(await file.text());
-      /**
-       * 跨模式 / 跨书导入（2026-12-05）：小说探讨快照、游戏本导出的设定包
-       * 都能在这里吃——统一转成已收设定卡，不要求玩家先转格式。
-       */
-      const bundle = itemsFromAnyBundle(d);
-      if (bundle) {
-        if (!bundle.items.length) throw new Error("这个文件里没有可导入的设定");
-        setAdopted((prev) => {
-          const seen = new Set(prev.map((a) => `${a.title}::${a.content.slice(0, 120)}`));
-          return [
-            ...prev,
-            ...bundle.items.filter((i) => !seen.has(`${i.title}::${i.content.slice(0, 120)}`)),
-          ];
-        });
-        toastSuccess(`已导入「${bundle.label}」${bundle.items.length} 项设定`);
-        setOutlineOpen(false);
-        return;
-      }
-      if (d?.kind !== EXPORT_KIND) throw new Error("不是世界设定导出文件");
-      if (!Array.isArray(d.adopted)) throw new Error("文件里没有设定");
-      if ((adopted.length || messages.length > 1 || title || geoChain || playAsName) && !window.confirm("恢复游戏快照将替换当前设定、聊天与世界信息。继续恢复？")) return;
-      setTitle(typeof d.title === "string" ? d.title : "");
-      if (typeof d.geoChain === "string") setGeoChain(d.geoChain);
-      if (typeof d.playAsName === "string") setPlayAsName(d.playAsName);
-      if (typeof d.playAsCardId === "string") setPlayAsCardId(d.playAsCardId);
-      setAdopted(normalizeAdoptedSteps(d.adopted));
-      setMessages(Array.isArray(d.messages) && d.messages.length ? d.messages : [{ role: "agent", content: GREETING }]);
-      if (WORLD_SETUP_STEPS.includes(d.step)) setCurrentStep(d.step);
-      if (d.flow === "free" || d.flow === "outline") setFlow(d.flow);
-    } catch (e: any) {
-      toastError(e?.message || "导入失败");
-    }
   };
 
   /** 大纲直接导入：走探讨页的解析接口，再把角色/世界书/梗概按内容归到各步骤 */
@@ -690,11 +638,6 @@ function WorldSetupInner() {
             </select>
           </label>
           <button onClick={() => setOutlineOpen(true)} className="hover:text-[var(--nv-creative)]">大纲导入</button>
-          <details className="relative">
-            <summary className="cursor-pointer py-1">更多工具</summary>
-            <div className="absolute right-0 z-30 flex w-40 flex-col gap-4 rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-4 text-xs shadow-xl">
-          <button onClick={exportSetup} className="hover:text-[var(--nv-creative)]">导出设定</button>
-          <button onClick={() => importRef.current?.click()} className="hover:text-[var(--nv-creative)]">设定包 / 快照</button>
           <button
             onClick={() => void resetChat()}
             disabled={streaming || creating}
@@ -703,15 +646,6 @@ function WorldSetupInner() {
           >
             重新聊
           </button>
-            </div>
-          </details>
-          <input
-            ref={importRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => { void importSetup(e.target.files?.[0]); e.target.value = ""; }}
-          />
           <Link href="/settings" className="ml-auto hover:text-[var(--nv-creative)]">设置 →</Link>
         </div>
         <div className="px-2 pb-1 xl:hidden">

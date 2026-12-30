@@ -63,35 +63,90 @@
 }
 .fv .nv-porch :is(select, button), .fv .nv-scenes button, .fv .nv-scenes .nv-input input {
   margin: 0;
-  padding: 8px 12px;
-  min-height: 44px;
+  padding: 10px 18px;
+  min-height: 46px;
   width: auto;
   max-width: 100%;
   min-width: 0;
-  border: 1px solid var(--nv-line);
-  border-radius: 3px;
-  background: #223735e8;
-  color: var(--nv-paper);
-  font: 600 16px/1.45 "STSong","SimSun",serif;
-  white-space: normal;
-  text-align: left;
-  text-shadow: none;
+  border: 1px solid rgba(235, 198, 128, 0.34);
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(38, 58, 56, 0.92), rgba(21, 35, 34, 0.96));
+  color: #f7e8ca;
+  font: 600 15px/1.35 "STSong","SimSun",serif;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.14), 0 3px 10px rgba(0, 0, 0, 0.28);
   cursor: pointer;
   box-sizing: border-box;
-  transition: background-color .18s, border-color .18s;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
 }
 .fv .nv-porch button[data-night="knock"], .fv .nv-porch button[data-night="cross"],
-.fv .nv-porch button[data-night="rent"], .fv .nv-scenes .nv-input button {
-  background: #813e2f;
-  border-color: #c88958;
+.fv .nv-porch button[data-night="rent"], .fv .nv-porch button.nv-btn-primary,
+.fv .nv-porch button[data-night="sneak"], .fv .nv-porch button[data-night="sneakKit"],
+.fv .nv-scenes .nv-input button {
+  background: linear-gradient(180deg, #984b36 0%, #6d2f22 100%);
+  border-color: rgba(239, 194, 118, 0.58);
+  color: #fff3d6;
+  box-shadow: inset 0 1px 0 rgba(255, 228, 178, 0.3), 0 4px 14px rgba(0, 0, 0, 0.36);
 }
-.fv .nv-porch button:disabled, .fv .nv-scenes button:disabled { opacity: .67; cursor: not-allowed; }
-.fv :is(.nv-porch,.nv-scenes) :is(button,select,summary):not(:disabled):hover { color: #fff8e6; background: #64412d; border-color: #efca88; }
+.fv .nv-porch button.nv-btn-accent {
+  background: linear-gradient(180deg, #4b4f78 0%, #2d304e 100%);
+  border-color: rgba(212, 196, 255, 0.45);
+}
+.fv .nv-porch button:disabled, .fv .nv-scenes button:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+  filter: saturate(0.45);
+  box-shadow: none;
+}
+.fv :is(.nv-porch,.nv-scenes) :is(button,select,summary):not(:disabled):hover {
+  transform: translateY(-2px);
+  color: #fffaf0;
+  background: linear-gradient(180deg, #b86640 0%, #7d3c28 100%);
+  border-color: #f4d28e;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 204, 0.45), 0 6px 20px rgba(239, 194, 118, 0.28);
+}
+.fv :is(.nv-porch,.nv-scenes) :is(button,select,summary):not(:disabled):active {
+  transform: translateY(0);
+}
 .fv :is(.nv-porch,.nv-scenes) :focus-visible { outline: 2px solid #fddc9a; outline-offset: 2px; }
-.fv .nv-porch .nv-inline > * { flex: 1 1 118px; }
+.fv .nv-porch .nv-inline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fv .nv-porch .nv-inline > button,
+.fv .nv-porch .nv-inline > select {
+  flex: 1 1 136px;
+  max-width: 240px;
+}
+.fv .nv-porch .nv-inline > .nv-threshold {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fv .nv-porch .nv-threshold > button {
+  flex: 1 1 136px;
+  max-width: 220px;
+}
+.fv .nv-porch .nv-rem {
+  margin-left: auto;
+  font: 500 13px/1.2 "Microsoft YaHei", sans-serif;
+  color: #d9bf8e;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
 .fv .nv-porch .nv-inline > strong { flex-basis: 100%; color: #ffc499; font-weight: 500; }
 .fv .nv-porch .nv-inline > select { background-color: #182a2a; }
-.fv .nv-porch .nv-inline button:only-child { flex: 0 1 auto; min-width: 110px; text-align: center; }
+.fv .nv-porch .nv-inline button:only-child { flex: 0 1 auto; min-width: 120px; text-align: center; }
 .fv .nv-porch .nv-sign button { flex-shrink: 0; padding: 6px 9px; }
 .fv .nv-here { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); margin: 0 0 10px; padding: 0; gap: 8px; }
 .fv .nv-here li { list-style: none; background: linear-gradient(90deg,#f1cf8d1a,transparent); border-bottom: 1px solid #f4dea53d; }
@@ -155,8 +210,7 @@
 .fv .nv-scenes fieldset { margin: 0; gap: 8px; }
 .fv .nv-scenes button[data-branch] em { color: #efca88; margin-inline-end: .7em; font: 600 17px Georgia, serif; }
 @container night-visit (min-width: 600px) {
-  .nv-layout:has(.nv-threshold) { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: center; }
-  .fv .nv-layout .nv-threshold { margin: 0; padding: 0 0 0 16px; border: 0; border-left: 1px solid var(--nv-line); }
+  .nv-layout { display: flex; flex-direction: column; gap: 10px; }
 }
 @container night-visit (max-width: 445px) {
   .fv .nv-scenes button[data-branch] { flex-basis: 100%; font-size: 16px; }
@@ -322,4 +376,42 @@
   font-size: 13px;
   padding-inline-start: 8px;
   border-inline-start: 2px solid #c99754;
+}
+.fv .nv-closing-bar {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(235, 198, 128, 0.36);
+  border-inline-start: 3px solid #d9a45c;
+  border-radius: 7px;
+  background: linear-gradient(90deg, rgba(46, 30, 22, 0.88), rgba(20, 32, 32, 0.86));
+}
+.fv .nv-closing-say {
+  margin: 0 0 8px;
+  color: #f8e6c2;
+  font-size: 14px;
+}
+.fv .nv-closing-say b {
+  color: #f3ce88;
+}
+.fv .nv-closing-ok {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #d9f0d6;
+}
+.fv .nv-closing-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.fv .nv-closing-form input {
+  flex: 1 1 220px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid rgba(235, 198, 128, 0.42);
+  border-radius: 7px;
+  background: rgba(14, 24, 24, 0.92);
+  color: #fff2d6;
+  font: 14px/1.4 "Microsoft YaHei", sans-serif;
 }

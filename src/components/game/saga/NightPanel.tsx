@@ -206,7 +206,7 @@ function VisitCast({ x, act, busy, avatars, canKnock, here }: Props & {canKnock:
           </g>
           <path d="M39 30h12v15H39z" fill="#f4d4a1" stroke="#845331" strokeWidth="2"/>
         </svg>
-        <b>敲门拜访</b><small>等主人应门 · 1 行动</small>
+        <b>敲门拜访</b><small>等主人应门</small>
       </button>
     </li>}
     {actors.map(name => <li key={"person-" + name}>
@@ -226,31 +226,28 @@ function Threshold({ x, busy, act }: Props) {
   const bonus = (x.roomItems.includes("撬锁工具") ? 2 : 0) + (x.roomItems.includes("夜路图") ? 1 : 0);
   // 老接口只返回末 50 种物品。缺席不代表未持有，不能据此拦截玩家。
   const incomplete = x.roomItems.length >= 50 && bonus < 3;
-  // 这里只预告点数，不掷骰、不扣物。最终判定以服务端回执为准。
+  // 判定完全内置，前端不露出难度点数、二十面骰或行动消耗说明。
   const reason = watch.doorReason || (e.remaining === 0 ? "今日机会已尽" : "");
   const roll = (useKit: boolean) => {
     const goal = Math.max(2, e.dc - e.skill - e.luck - bonus - (useKit ? 4 : 0));
-    const hint = reason ? "暂不可用" : incomplete ? "按随身行装结算" : goal > 20 ? "本次点数不足" : "须掷出 " + goal + " 点以上";
     const op = useKit ? "sneakKit" : "sneak";
-    return <button type="button" data-night={op} disabled={busy || !!reason || (!incomplete && goal > 20)} onClick={() => act(op)}>
+    return <button
+      type="button"
+      className={useKit ? "nv-btn-accent" : "nv-btn-primary"}
+      data-night={op}
+      title={reason || (useKit ? `余 ${kit} 份` : `今日余 ${e.remaining} 次`)}
+      disabled={busy || !!reason || (!incomplete && goal > 20)}
+      onClick={() => act(op)}
+    >
       {useKit ? "用夜行囊潜入" : "潜入"}
-      <small>{hint}{useKit && " · 余 " + kit + " 份"}</small>
     </button>;
   };
   return <div className="nv-threshold">
-    <div className="nv-title">
-      <b>{e.dc >= 18 ? "重锁" : "门锁"} · 难度 {e.dc}</b>
-      <span>今日此门余 {e.remaining} 次</span>
-    </div>
+    {roll(false)}
+    {kit > 0 && roll(true)}
     {reason
-      ? <p role="status" className="nv-caution">{reason}</p>
-      : <p>二十面骰 · 身法 +{e.skill}　气运 +{e.luck}
-        {!incomplete && bonus > 0 && "　行装 +" + bonus}{kit > 0 && "　用囊另加 4"}</p>}
-    <div className="nv-inline">
-      {roll(false)}
-      {kit > 0 && roll(true)}
-    </div>
-    {!reason && <small>消耗 1 行动 · 失手会惊动附近的人{watch.patrol.length ? "，有巡卫经过" : ""}</small>}
+      ? <span role="status" className="nv-caution">{reason}</span>
+      : <span className="nv-rem">余 {e.remaining} 次</span>}
   </div>;
 }
 
@@ -296,6 +293,18 @@ export function NightActions(props: Props) {
   const [markOpen, setMarkOpen] = useState(false);
   const [markAlias, setMarkAlias] = useState("采花大盗");
   const [markMsg, setMarkMsg] = useState("");
+  const [negOpen, setNegOpen] = useState(false);
+  const [negText, setNegText] = useState("");
+  const closingStayRaw = (v as { closingStay?: { venue?: string; day?: number; period?: number; host?: string; reply?: string } }).closingStay;
+  const stayedTonight = Boolean(
+    closingStayRaw &&
+    closingStayRaw.venue === v.venue &&
+    closingStayRaw.day === x.clock.day &&
+    closingStayRaw.period === x.clock.period,
+  );
+  const closingHost =
+    (closingStayRaw?.host && stayedTonight ? closingStayRaw.host : "") ||
+    (v.venue === "brothel" ? "九娘" : v.venue === "inn" ? "掌柜" : v.venue === "workshop" ? "东家" : "值守伙计");
   const target = crime?.target || null;
   const canNightCrime = Boolean((e.infiltrated || (e.privateDoor && !e.outside && !e.paid && !e.mine)) && target);
 
@@ -309,6 +318,64 @@ export function NightActions(props: Props) {
           {crime?.masked ? " · 已蒙面" : ""}</small></div>
     </header>}
     {receipt}
+    {x.closed && !e.infiltrated && !e.paid && (
+      <div className="nv-closing-bar" role="region" aria-label="打烊商量">
+        {stayedTonight ? (
+          <div className="nv-closing-ok">
+            <b>{closingHost}已应允你今夜暂留</b>
+            {closingStayRaw?.reply && <small>「{closingStayRaw.reply}」</small>}
+          </div>
+        ) : (
+          <>
+            <p className="nv-closing-say">
+              <b>{closingHost}</b>：「夜深打烊了，客官请回吧。」
+            </p>
+            <div className="nv-inline">
+              <button
+                type="button"
+                data-night="closing-leave"
+                disabled={busy}
+                onClick={() => act("enter", { venue: "market", room: "" })}
+              >
+                起身离开
+              </button>
+              <button
+                type="button"
+                className="nv-btn-primary"
+                data-night="closing-open"
+                disabled={busy}
+                aria-expanded={negOpen}
+                onClick={() => setNegOpen((o) => !o)}
+              >
+                等等，我有个商量
+              </button>
+            </div>
+            {negOpen && (
+              <form
+                className="nv-closing-form"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  if (!negText.trim() || busy) return;
+                  act("closing_negotiate", { text: negText.trim(), acceptCost: true });
+                }}
+              >
+                <input
+                  value={negText}
+                  maxLength={400}
+                  disabled={busy}
+                  aria-label="商量留宿的话"
+                  placeholder="说说你的理由、带来的东西或条件…"
+                  onChange={(ev) => setNegText(ev.target.value)}
+                />
+                <button type="submit" className="nv-btn-primary" disabled={busy || !negText.trim()}>
+                  递话商量
+                </button>
+              </form>
+            )}
+          </>
+        )}
+      </div>
+    )}
     {sleepScene?.active && (
       <SleepRoomStage
         scene={sleepScene}
@@ -323,20 +390,19 @@ export function NightActions(props: Props) {
     <div className="nv-layout">
       <div className="nv-inline">
         {canExit && action("withdraw","退回门外")}
-        {!manor && !homes && canKnock && action("knock","敲门拜访","等主人应门 · 1 行动")}
+        {!manor && !homes && canKnock && action("knock","敲门拜访")}
         {e.outside && !e.gate && !x.closed && action("cross","进门")}
-        {action("observe", v.venue==="palace"?"听动静":"观察", v.venue==="palace"?"留心近处的见闻":scoped ? (sign && e.outside ? x.roomHint : "留意动静") + " · 1 行动" : undefined)}
-        {manor && !e.infiltrated && awake.length > 0 && action("talkHouse","问起往事","打听宅中旧事 · 1 行动")}
-        {homes && action("findHome",street ? "寻访民居" : "沿巷换一家",street ? "随缘走到一户门前" : undefined)}
+        {action("observe", v.venue==="palace"?"听动静":"观察", v.venue==="palace"?"留心近处见闻":scoped && sign && e.outside ? x.roomHint : undefined)}
+        {manor && !e.infiltrated && awake.length > 0 && action("talkHouse","问起往事")}
+        {homes && action("findHome",street ? "寻访民居" : "沿巷换一家")}
         {v.venue === "inn" && !e.outside && (!v.room || v.room === "lobby") &&
-          action("buyKit","购买夜行囊",kitFull ? "已带满五份" : kitShort ? "钱囊不足" : "12 " + currency + " · 1 行动",kitFull || kitShort)}
+          action("buyKit","购买夜行囊",kitFull ? "已带满" : kitShort ? "钱囊不足" : "12 " + currency,kitFull || kitShort)}
         {e.type === "inn" && e.outside &&
-          action("rent","租下客房",rentShort ? "钱囊不足" : "30 " + currency + " · 住到天明",rentShort)}
+          action("rent","租下客房",rentShort ? "钱囊不足" : "30 " + currency,rentShort)}
         {e.paid && action("sleepInn","一觉到天亮")}
         {sleepScene?.canStealGuardKey && (
           <button type="button" data-night="nightStealGuard" disabled={busy} onClick={() => act("nightStealGuard")}>
             趁打盹摸钥匙
-            <small>d20 检定 · 得手后潜入 +4</small>
           </button>
         )}
         {(scoped || crime?.hasMask || crime?.masked) && (
@@ -344,15 +410,15 @@ export function NightActions(props: Props) {
             type="button"
             data-night="nightMask"
             className={crime?.masked ? "nv-mask-on" : ""}
+            title={crime?.masked ? "隐匿真容中" : crime?.hasMask ? "覆面防识破" : "可在黑市购置面具"}
             disabled={busy || (!crime?.masked && !crime?.hasMask)}
             onClick={() => act("nightMask", { masked: !crime?.masked })}
           >
             {crime?.masked ? "摘下面具" : "戴上面具"}
-            <small>{crime?.masked ? "隐匿真容中 · 只记神秘名号" : crime?.hasMask ? "覆面防识破" : "先去黑市巷口购置"}</small>
           </button>
         )}
+        {gate && <Threshold {...props} />}
       </div>
-      {gate && <Threshold {...props} />}
     </div>
     {canNightCrime && target && (
       <div className="nv-crime-bar" aria-label="夜行操作">
@@ -363,7 +429,6 @@ export function NightActions(props: Props) {
         <div className="nv-inline">
           <button type="button" data-night="nightSteal" disabled={busy} onClick={() => act("nightSteal", { target: target.name })}>
             摸索偷窃
-            <small>d20 检定 · 偷财物与随身物</small>
           </button>
           <button
             type="button"

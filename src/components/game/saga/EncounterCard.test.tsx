@@ -93,3 +93,25 @@ it.each(["", "/wrong.webp", temp.portrait])("现场无可用立绘仅显示姓�
   expect(x.container.querySelector('button[title*="立绘"]')).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
+
+it("游历卡不读取正式背包，点物名只预填提问，口述和观察分开", () => {
+  const ask = vi.fn(),
+    read = mock();
+  const detail = {
+    ...temp,
+    onAskItem: ask,
+    loadout: {
+      gear: [{ slot: "held", name: "乌木刀" }],
+      bag: [{ name: "旧砚", claim: "端州旧物。", seen: "石底有裂纹", description: "伪造底账", price: 989 }],
+    },
+  };
+  const x = render(<CharacterSheetPanel {...props} fallbackSheet={detail} />);
+  expect(screen.getByLabelText("此刻穿戴")).toHaveTextContent("乌木刀");
+  expect(screen.getByLabelText("随身行囊")).toHaveTextContent("旧砚");
+  expect(x.container.textContent).toMatch(/本人说法.*端州旧物/);
+  expect(x.container.textContent).toMatch(/亲眼所见.*石底有裂纹/);
+  expect(x.container.textContent).not.toMatch(/外来玉印|伪造底账|989/);
+  fireEvent.click(screen.getByRole("button", { name: /旧砚/ }));
+  expect(ask).toHaveBeenCalledWith("旧砚");
+  expect(read).not.toHaveBeenCalled();
+});

@@ -22,7 +22,7 @@ import {readPrison, type Prison} from "./justice-prison";
 import { normalizeCareer, LEANING_LABEL, type JusticeCareerState, type OfficeView } from "./justice-office";
 import { normalizeLitigation, emptyLitigation, type LitigationState } from "./justice-trial";
 
-export const CRIME_KINDS = ["theft", "burglary", "assault", "defiance", "homicide", "contract", "stalking", "missing", "rumor_panic"] as const;
+export const CRIME_KINDS = ["palace_intrusion","palace_affair","palace_tailoring","theft", "burglary", "assault", "defiance", "homicide", "contract", "stalking", "missing", "rumor_panic"] as const;
 export type CrimeKind = (typeof CRIME_KINDS)[number];
 
 export type WantedLevel = "clear" | "noticed" | "wanted" | "hunted" | "dead_or_alive";
@@ -107,6 +107,9 @@ export interface CrimeDef {
 }
 
 export const CRIME_DEFS: Record<CrimeKind, CrimeDef> = {
+  palace_intrusion: { label:"擅闯禁宫（死罪）",severity:3,baseDays:30,baseFine:300,baseBounty:160,capital:true },
+  palace_affair: { label:"宫闱私通（死罪）",severity:3,baseDays:30,baseFine:300,baseBounty:160,capital:true },
+  palace_tailoring: { label:"私制/私售宫服（重罪）",severity:3,baseDays:30,baseFine:300,baseBounty:160,capital:true },
   theft: { label: "盗窃", severity: 1, baseDays: 2, baseFine: 24, baseBounty: 18, capital: false },
   burglary: { label: "擅入屋舍", severity: 2, baseDays: 6, baseFine: 90, baseBounty: 45, capital: false },
   assault: { label: "斗殴伤人", severity: 2, baseDays: 5, baseFine: 60, baseBounty: 32, capital: false },
@@ -740,9 +743,12 @@ export function justiceView(
   const c = (focusId ? active.find((x) => x.id === focusId) : undefined) || currentCase(s);
   const deathUnderReview = c?.verdict === "death" && c.reviewUntil !== undefined && round < c.reviewUntil;
   const info = opts?.witnessInfo || {};
+  // 收押会撤掉本案悬赏。顶栏与监牢用同一本牢簿，另案的通缉提示仍优先。
+  const detained = active.filter(x => x.status === "custody" || x.status === "trial");
+  const heldLabel = detained.some(x => !x.verdict) ? "在押候审" : "在押";
   return {
     wanted: s.wanted,
-    wantedLabel: WANTED_LABEL[s.wanted],
+    wantedLabel: s.wanted === "clear" && detained.length ? heldLabel : WANTED_LABEL[s.wanted],
     attention: s.attention,
     bounty: s.bounty,
     masked: s.masked,
@@ -765,7 +771,7 @@ export function justiceView(
     maskedAliasCases: huntedCases(s).filter((x) => x.identityConfirmed === false).map((x) => ({
       id: x.id, alias: x.suspectAlias || "蒙面无名客", label: x.label, bounty: caseBounty(x), crime: x.crime, since: x.since,
     })),
-    custodyList: s.cases.filter((x) => x.status === "custody" || x.status === "trial").map((x) => ({
+    custodyList: detained.map((x) => ({
       id: x.id, label: x.label, status: x.status, sentenceDays: x.sentenceDays, daysServed: x.daysServed,
       daysLeft: Math.max(0, x.sentenceDays - x.daysServed), fine: x.fine, verdict: x.verdict,
       verdictNote: x.verdictNote, pros: evidenceWeight(x), bounty: caseBounty(x),

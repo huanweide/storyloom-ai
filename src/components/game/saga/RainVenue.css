@@ -408,7 +408,7 @@
   outline: 1px solid #fdd49433;
   outline-offset: -5px;
   box-shadow: 0 15px 42px #0005;
-  backdrop-filter: blur(12px);
+  background: rgba(22, 16, 18, 0.92);
   padding: 21px 24px;
   width: min(430px, 100%);
   overflow-wrap: anywhere;

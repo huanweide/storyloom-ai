@@ -216,8 +216,8 @@ export function FamilyPanel({
         body: JSON.stringify({
           childId: nameChild.id,
           sex: nameChild.sex,
-          parents: nameChild.parents,
-          surname: nameChild.parents[0]?.slice(0, 1) || "",
+          parents: nameChild.fatherKnown===false?[nameChild.mother]:nameChild.parents,
+          surname: (nameChild.fatherKnown===false?nameChild.mother:nameChild.parents[0])?.slice(0, 1) || "",
         }),
       });
       const json = await res.json();
@@ -304,7 +304,7 @@ export function FamilyPanel({
         detail:
           opts?.detailOverride ||
           (opts?.child
-            ? `${opts.child.parents.join(" 与 ")}的${opts.child.sex === "男" ? "儿子" : "女儿"} · ${STAGE_AGE_LABEL[opts.child.stage]}`
+            ? `${opts.child.fatherKnown===false?opts.child.mother+"（生父未明）":opts.child.parents.join(" 与 ")}的${opts.child.sex === "男" ? "儿子" : "女儿"} · ${STAGE_AGE_LABEL[opts.child.stage]}`
             : [sheet?.role, sheet?.relationNote, data.sagaRelations?.[name]?.reason].filter(Boolean).join(" · ") ||
               relation),
         level: typeof level === "number" ? level : undefined,
@@ -907,7 +907,7 @@ export function FamilyPanel({
           <Icon name="bookmarked" size={16} /> 给孩子取名
         </h2>
         <p className="nv-hint mt-2">
-          {nameChild?.parents.join(" 与 ")}的{nameChild?.sex}孩。确认后写入人物卡，并在双亲卡里登记亲属关系；名字之后仍可在角色卡中修改。
+          {nameChild?.fatherKnown===false?nameChild.mother+"（生父未明）":nameChild?.parents.join(" 与 ")}的{nameChild?.sex}孩。确认后写入人物卡，只登记已确认的亲属；名字之后仍可在角色卡中修改。
         </p>
         <div className="mt-4 flex gap-2">
           <input

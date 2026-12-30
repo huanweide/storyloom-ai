@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { TowerView } from "@/core/game/rain-tower";
 import { TownLeads, type KnownLead } from "./town-story/TownLeads";
+import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { TidingsDesk } from "./TidingsDesk";
 import "./RainTower.css";
 
 type Run = (action: string, id?: string, text?: string) => Promise<void>;
@@ -21,6 +23,7 @@ export function Gathering({
   const call = (act: string, text?: string) => void run(act, g.token, text);
   return (
     <div className="rt-group">
+      {g.quotedBy && g.response && <small>{g.quotedBy}</small>}
       <p className="rt-quote">
         {g.response ||
           (g.hidden
@@ -43,7 +46,7 @@ export function Gathering({
         )}
       </div>
       {(g.said || g.prompted) && <p>你说「{g.said || g.prompted}」</p>}
-      {g.heard && <p className="rt-success">入楼口信已记入传闻簿，去屏风后可试着登楼。</p>}
+      {g.word && <p className="rt-success">邻座低声道：“口信是「{g.word}」。”</p>}
       {g.joined && !g.said && (
         <form
           onSubmit={(e) => {
@@ -66,23 +69,21 @@ export function Gathering({
           </button>
         </form>
       )}
-      {!g.joined && !g.urgent && !g.heard && (
-        <p className="rt-risk">{g.hidden ? "已潜伏 · 此刻可以偷听" : "未潜伏 · 直接偷听会被发现"}</p>
-      )}
       <div className="rt-actions">
         {!g.joined && !g.urgent && !g.heard && (
           <>
+            {!g.hidden && !g.overheard && <button onClick={() => call("overhear")}>旁听</button>}
             {!g.hidden && (
               <button disabled={stamina < 1} onClick={() => call("hide")}>
-                潜伏 · −1 体力
+                藏帘 · −1 体力
               </button>
             )}
             <button className={g.hidden ? "rt-main" : ""} onClick={() => call("listen")}>
-              偷听
+              {g.hidden ? "隔帘偷听" : "凑近偷听"}
             </button>
           </>
         )}
-        {!g.joined && <button onClick={() => call("join")}>{g.urgent ? "上前问缘由" : "加入谈话"}</button>}
+        {!g.joined && <button onClick={() => call("join")}>{g.urgent ? "上前问缘由" : "坐下搭话"}</button>}
         <button onClick={() => call("break")}>
           {g.urgent ? "打断冲突" : g.joined ? "告辞散席" : "打断谈话"}
         </button>
@@ -92,7 +93,7 @@ export function Gathering({
 }
 const rooms = [
   ["悬赏壁", "风雨堂", "接榜问价，与城中同一笔委托。", "51"],
-  ["情报柜", "听风阁", "辨一辨席间的话，有几分真。", "16"],
+  ["听风阁", "情报柜", "柜上摆着茶，屏风两边各留一张椅子。", "16"],
   ["落雨轩", "行前", "按手中悬赏，记下接应与去处。", "19"],
   ["暗雨室", "归档", "事毕留一份见闻，楼里只存一份。", "17"],
   ["楼主内室", "帘后", "只闻其声，不见其人。", "52"],
@@ -189,14 +190,16 @@ export function UpperFloor({
   locked: boolean;
   open: (id?: string) => void;
   intel: () => void;
-  book: { id: string; claim: string; used?: string }[];
+  book: { id: string; claim: string; used?: string; thread?: string }[];
   error: string;
 }) {
   const [page, to] = useState(0),
     [text, write] = useState(""),
     [chosen, pick] = useState("");
   const gate = t.place === "gate",
-    u = t.upper;
+    u = t.place === "upper" ? t.upper : undefined;
+  const oldBook = book.filter(r => !r.thread && !r.used).slice(0, 6);
+  const sync = () => notifyLedgerChanged("rain");
   const [title, kicker, desc, art] = rooms[page];
   const active = u?.active.find((x) => x.id === chosen) ?? u?.active[0],
     done = u?.done.find((x) => x.id === chosen) ?? u?.done[0];
@@ -206,7 +209,7 @@ export function UpperFloor({
     to(i);
     write("");
     pick("");
-    panel.current?.scrollTo(0, 0);
+    panel.current?.scrollTo?.(0, 0);
   };
   const select = (id: string) => {
     pick(id);
@@ -270,19 +273,14 @@ export function UpperFloor({
                   {page === 0 && <Board session={session} open={open} task={u} />}
                   {page === 1 && (
                     <>
-                      <h2>传闻簿</h2>
-                      <button className="rt-main" onClick={intel}>
-                        查证与交易
-                      </button>
-                      {book
-                        .filter((r) => !r.used)
-                        .slice(0, 6)
-                        .map((r) => (
-                          <p className="rt-record" key={r.id}>
-                            {r.claim}
-                          </p>
-                        ))}
-                      {!book.length && <p>此刻簿中空白。</p>}
+                      {session && <TidingsDesk sessionId={session} mode="broker" onChanged={sync} />}
+                      <button onClick={intel}>翻阅情报簿</button>
+                      {oldBook.length > 0 && (
+                        <details>
+                          <summary>旧簿摘抄</summary>
+                          {oldBook.map(r => <p className="rt-record" key={r.id}>{r.claim}</p>)}
+                        </details>
+                      )}
                     </>
                   )}
                   {page === 2 &&
@@ -373,7 +371,10 @@ export function UpperFloor({
                     <>
                       <h2>一帘之隔</h2>
                       {u.audience ? (
-                        <p className="rt-record">雨纹印已入手。下次可凭印通过守卫。</p>
+                        <>
+                          <p className="rt-record">帘后的人听见雨纹印在案上一磕，示意门童退下。</p>
+                          {session && <TidingsDesk sessionId={session} mode="host" onChanged={sync} />}
+                        </>
                       ) : link ? (
                         <>
                           <p>帘后传来一个声音。“把那宗案子的卷宗递进来。”</p>

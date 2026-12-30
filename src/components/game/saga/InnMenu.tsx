@@ -98,7 +98,7 @@ export function InnMenu({
             {!!p.wine && btn("sober", "醒酒汤 · 2", "")}
           </div>
           {!!p.wine && (
-            <small>潜入难度 +{Math.min(p.wine, 4)} · 睡到天亮可醒酒</small>
+            <small>微醺 · 脚步略沉 · 睡到天亮可醒酒</small>
           )}
         </section>
       )}

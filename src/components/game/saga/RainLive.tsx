@@ -3,6 +3,7 @@ import {ageMark} from "./role-age";
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { fixedPortraitOf } from "@/core/game/portrait-library";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { NOTE_VIAS, type NoteVia } from "@/core/game/rain-note";
 import type { RainProps } from "./RainVenue";
 import { gameAudio } from "./game-audio";
 import { Gathering } from "./RainTower";
@@ -11,26 +12,63 @@ import css from "./RainDesk.module.css";
 import "./RainLive.css";
 
 type Row = Record<string, any>;
-const rooms = [
-  ["hall", "花厅"],
-  ["chamber", "雅间"],
-  ["loft", "花阁"],
-  ["quiet", "静室"],
-  ["yard", "教习院"],
-  ["bath", "浴房"],
-  ["room", "厢房"],
-  ["ledger", "账房"],
-  ["alley", "暗巷"],
+const rooms: ReadonlyArray<{ id: string; title: string; sub: string; icon: string; img: string }> = [
+  { id: "hall", title: "花厅", sub: "寻欢 · 听曲 · 迎客", icon: "灯", img: "/weaver/ward/56.webp" },
+  { id: "chamber", title: "雅间", sub: "私谈 · 入席 · 3D", icon: "帘", img: "/weaver/ward/hall.webp" },
+  { id: "loft", title: "花阁", sub: "隔帘抚琴 · 邀约", icon: "琴", img: "/weaver/ward/52.webp" },
+  { id: "quiet", title: "静室", sub: "理账 · 规矩 · 疗伤", icon: "静", img: "/weaver/ward/19.webp" },
+  { id: "yard", title: "教习院", sub: "研习七艺 · 升阶", icon: "袖", img: "/weaver/ward/court.webp" },
+  { id: "bath", title: "浴房", sub: "温汤洗尘 · 梳妆", icon: "汤", img: "/weaver/ward/34.webp" },
+  { id: "room", title: "厢房", sub: "夜榻歇息 · 留信", icon: "榻", img: "/weaver/ward/night/guest.webp" },
+  { id: "ledger", title: "账房", sub: "分成 · 赎身 · 花榜", icon: "账", img: "/weaver/ward/16.webp" },
+  { id: "alley", title: "暗巷", sub: "打探 · 劫财 · 私通", icon: "巷", img: "/weaver/ward/75.webp" },
 ];
 export function RainRooms({ room, move }: { room: string; move: (id: string) => void }) {
   return (
     <nav className="rl-rooms" aria-label="楼内去处">
-      {rooms.map(([id, title]) => (
-        <button key={id} aria-current={room === id ? "page" : undefined} onClick={() => move(id)}>
-          {title}
+      {rooms.map((r) => (
+        <button key={r.id} aria-current={room === r.id ? "page" : undefined} onClick={() => move(r.id)} title={r.sub}>
+          <span className="rl-room-ico" style={{ backgroundImage: `linear-gradient(180deg, rgba(16,10,12,.2), rgba(16,10,12,.72)), url("${r.img}")` }} aria-hidden="true">
+            {r.icon}
+          </span>
+          <span className="rl-room-txt">{r.title}</span>
         </button>
       ))}
     </nav>
+  );
+}
+export function RainEdgeRail({ room, move }: { room: string; move: (id: string) => void }) {
+  return (
+    <aside className="rl-edge-rail" aria-label="楼内九区快切">
+      <div className="rl-edge-head">
+        <span className="rl-edge-mark" aria-hidden="true">廊</span>
+        <b>楼内九区</b>
+      </div>
+      <div className="rl-edge-list">
+        {rooms.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            className="rl-edge-item"
+            aria-current={room === r.id ? "page" : undefined}
+            onClick={() => move(r.id)}
+            title={`${r.title} · ${r.sub}`}
+          >
+            <span
+              className="rl-edge-thumb"
+              style={{ backgroundImage: `linear-gradient(180deg, rgba(12,8,9,.18), rgba(12,8,9,.72)), url("${r.img}")` }}
+              aria-hidden="true"
+            >
+              {r.icon}
+            </span>
+            <span className="rl-edge-meta">
+              <b>{r.title}</b>
+              <small>{r.sub}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+    </aside>
   );
 }
 const subscribe = (cb: () => void) => gameAudio.subscribe(cb);
@@ -73,7 +111,9 @@ export function RainLive(p: RainProps) {
   const atSeat = p.room === "chamber" && !!seat;
   const [focus, pick] = useState(p.initialFocus || ""),
     [note, write] = useState(""),
-    [text, say] = useState("");
+    [noteVia, setNoteVia] = useState<NoteVia>("xiaoman"),
+    [text, say] = useState(""),
+    [showLedger, setShowLedger] = useState(false);
   const [notice, tell] = useState(""),
     [busy, wait] = useState(false),
     [area, open] = useState(p.workFirst ? "work" : "stage"),
@@ -189,6 +229,19 @@ export function RainLive(p: RainProps) {
             </div>
             <h2>《{chosen.work}》</h2>
             <p>{reply ? "回笺　「" + reply + "」" : chosen.appearance || chosen.background}</p>
+            {reply && live?.messages?.[name]?.via && (
+              <small className="rl-via-hint">
+                {live.messages[name].via === "flower"
+                  ? "夹在花里"
+                  : live.messages[name].via === "wait"
+                    ? "等散场亲手递的"
+                    : "托小满转交"}
+                {" · "}
+                {live.messages[name].witnesses?.length
+                  ? live.messages[name].witnesses.join("、") + "知道"
+                  : "没有旁人经手"}
+              </small>
+            )}
             <div className="rl-actions">
               {chosen.art === "琴" && !seat && (
                 <button
@@ -204,21 +257,22 @@ export function RainLive(p: RainProps) {
                 !seat &&
                 !live?.heardWorks?.includes(chosen.work) &&
                 button("hall_hear", "细听 · 体力 −1", { name }, v?.actor?.stamina < 1)}
-              {!seat && (
+              {!seat && !chosen.only && (
                 <button
                   className={chosen.art === "琴" ? "" : "rl-primary"}
+                  disabled={(v?.balance || 0) < chosen.price}
+                  onClick={() => enter("hall_book", name, "open")}
+                >
+                  花钱入席 · 先聊聊 · {chosen.price}
+                </button>
+              )}
+              {!seat && (
+                <button
+                  className={chosen.only && chosen.art !== "琴" ? "rl-primary" : ""}
                   disabled={(v?.balance || 0) < chosen.price}
                   onClick={() => enter("hall_book", name, "arts")}
                 >
                   清席赏艺 · {chosen.price}
-                </button>
-              )}
-              {!seat && !chosen.only && (
-                <button
-                  disabled={(v?.balance || 0) < chosen.price}
-                  onClick={() => enter("hall_book", name, "open")}
-                >
-                  邀入雅间 · {chosen.price}
                 </button>
               )}
               {seat && (
@@ -253,22 +307,51 @@ export function RainLive(p: RainProps) {
               )}
             </div>
             {!reply && (
-              <form
-                className="rl-write"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (note.trim()) void act("hall_note", { name, text: note });
-                }}
-              >
-                <input
-                  aria-label="花笺"
-                  maxLength={120}
-                  placeholder={"写给" + name + "的花笺…"}
-                  value={note}
-                  onChange={(e) => write(e.target.value)}
-                />
-                <button disabled={!note.trim()}>递笺</button>
-              </form>
+              <>
+                <div className="rl-vias" role="group" aria-label="花笺怎么送">
+                  {NOTE_VIAS.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      aria-pressed={noteVia === v.id}
+                      disabled={v.id === "flower" && !live?.tips?.[name]}
+                      title={v.cost + " · " + v.risk}
+                      onClick={() => setNoteVia(v.id)}
+                    >
+                      {v.label}
+                      {v.id === "flower" && !live?.tips?.[name] ? " · 先赠花" : ""}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  className="rl-write"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (note.trim()) void act("hall_note", { name, text: note, id: noteVia });
+                  }}
+                >
+                  <input
+                    aria-label="花笺"
+                    maxLength={120}
+                    placeholder={"写给" + name + "的花笺…"}
+                    value={note}
+                    onChange={(e) => write(e.target.value)}
+                  />
+                  <button disabled={!note.trim()}>递笺</button>
+                </form>
+                <small className="rl-via-hint">
+                  {noteVia === "flower"
+                    ? live?.tips?.[name]
+                      ? "夹在花里送去，厅里有人看得见。"
+                      : "先给" + name + "赠一朵花，才夹得住笺。"
+                    : noteVia === "xiaoman"
+                      ? "小满替你送，快；她会记住你在找" +
+                        name +
+                        "。" +
+                        ((live?.favors || 0) > 0 ? "已欠小满 " + live.favors + " 个人情。" : "")
+                      : "自己等到散场，多耗一个时段；夜里闭馆就等到开厅再递。"}
+                </small>
+              </>
             )}
           </section>
         ) : (
@@ -277,6 +360,11 @@ export function RainLive(p: RainProps) {
       </div>
       <aside className="rl-sounds">
         <h3>满堂动静</h3>
+        {(live?.unsent || []).slice(-2).map((u: Row, i: number) => (
+          <small className="rl-unsent" key={i}>
+            未送出的笺 · {u.name}：{u.text}
+          </small>
+        ))}
         {due && (
           <>
             <button className="rl-now" onClick={() => switchTo(due.name)}>
@@ -325,8 +413,27 @@ export function RainLive(p: RainProps) {
         </div>
         {p.inspect && (
           <button onClick={p.inspect.run}>
-            {p.inspect.label} · {p.inspect.cost} 行动
+            {p.inspect.label}
           </button>
+        )}
+        {!!live?.ledger?.length && (
+          <div className="rl-ledger" data-testid="hall-ledger">
+            <button
+              className="rl-ledger-head"
+              aria-expanded={showLedger}
+              onClick={() => setShowLedger((x) => !x)}
+            >
+              谁知道这件事 · {live.ledger.length} 件
+            </button>
+            {showLedger &&
+              live.ledger.map((row: Row, i: number) => (
+                <small className="rl-ledger-row" key={i}>
+                  {row.line}
+                  <em>当面 · {row.parties.join("、") || "—"}</em>
+                  <em>听说 · {row.seen.join("、") || "无"}</em>
+                </small>
+              ))}
+          </div>
         )}
       </aside>
     </div>
@@ -554,9 +661,9 @@ export function RainLive(p: RainProps) {
               >
                 勾栏听曲
               </button>
+              {chip("work", v?.member ? "今日迎客" : "投帖问契")}
               {chip("board", "花榜")}
               {chip("screen", "屏风")}
-              {!seat && chip("work", v?.member ? "今日迎客" : "投帖问契")}
             </>
           )}
           {atSeat && <button onClick={() => move("hall")}>留席回花厅</button>}
@@ -573,9 +680,12 @@ export function RainLive(p: RainProps) {
             ♫ {song}
           </button>
         </header>
-        <main className="rl-main" key={area}>
-          {empty ? <p>{p.roster.warning || "灯影渐亮，正在取花名册…"}</p> : content}
-        </main>
+        <div className="rl-stage-shell">
+          <RainEdgeRail room={p.room} move={move} />
+          <main className="rl-main" key={area}>
+            {empty ? <p>{p.roster.warning || "灯影渐亮，正在取花名册…"}</p> : content}
+          </main>
+        </div>
         {!atSeat && (
           <div className="rl-cast" aria-label="曲台花牌">
             {(area === "work" && guests.length ? guests : list).map((r: Row) => (

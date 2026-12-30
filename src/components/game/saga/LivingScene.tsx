@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { askAboutItem } from "@/core/game/card-loadout";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import type { DistrictView as PublicScene } from "@/core/game/field-district";
 import { divideSites } from "@/core/game/field-sites";
 import { EncounterScenery } from "./EncounterScenery";
+import { BarterDesk } from "./BarterDesk";
 import c from "./LivingScene.module.css";
 
 function portrait(a: PublicScene["actorList"][number]) {
@@ -127,7 +129,13 @@ export function LivingScene({
       gender: a.gender,
       ...(a.age ? { age: a.age } : {}),
       role: a.role,
-      appearance: a.look,
+      appearance: a.features ?? a.look,
+      loadout: a.loadout,
+      onAskItem: (name: string) => {
+        choose(a.key);
+        setDraft((draft) => askAboutItem(name, actor === a ? draft : ""));
+        requestAnimationFrame(() => editor.current?.focus());
+      },
       portrait: portrait(a),
     });
   const frozen = !!pending;
@@ -415,7 +423,7 @@ export function LivingScene({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key !== "Tab") return;
-              const btn = child.current!.querySelectorAll<HTMLElement>("button:not(:disabled),textarea");
+              const btn = child.current!.querySelectorAll<HTMLElement>("button:enabled,select:enabled,textarea:enabled");
               const first = btn[0],
                 end = btn[btn.length - 1];
               if (e.shiftKey && e.target === first) {
@@ -503,12 +511,16 @@ export function LivingScene({
                 )}
               </>
             ) : menu === "actions" ? (
-              actions.map((a) => (
-                <button className={c.row} key={a.id} data-op={a.id} onClick={() => move(a.id)}>
-                  {a.label}
-                  <b aria-hidden="true">›</b>
-                </button>
-              ))
+              <>
+                <BarterDesk sessionId={sessionId} spot="field" region={scene.region} sceneRev={scene.rev}
+                  onChanged={() => { notifyLedgerChanged("world"); void run("read"); }} />
+                {actions.map((a) => (
+                  <button className={c.row} key={a.id} data-op={a.id} onClick={() => move(a.id)}>
+                    {a.label}
+                    <b aria-hidden="true">›</b>
+                  </button>
+                ))}
+              </>
             ) : (
               <div className={c.history} ref={history}>
                 {scene.log.map((entry, i) => (

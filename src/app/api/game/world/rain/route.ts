@@ -118,7 +118,7 @@ async function narrate(s: RainState, b: Row) {
     return result;
   } catch {
     if (visitor) return { visitor, fallback: true };
-    if (["talk", "move", "attend","cadence"].includes(b.op) || b.op === "invite")
+    if (["talk", "move", "attend", "cadence", "hall_note"].includes(b.op) || b.op === "invite")
       return { fallback: true };
     throw Error("模型暂时未能裁定，这次操作未结算。");
   }

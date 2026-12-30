@@ -105,7 +105,6 @@ export default function SleepStudioPage() {
   const [presetId, setPresetId] = useState<RoomSkinPresetId>("palace_vermilion");
   const [overrides, setOverrides] = useState<RoomSkinOverrides>({});
   const [demoMode, setDemoMode] = useState<DemoMode>("female_bed");
-  const [copied, setCopied] = useState(false);
 
   const presetsByTier = useMemo(() => listPresetsByTier(), []);
   const counts = useMemo(() => computeSkinCombinationCount(), []);
@@ -120,43 +119,6 @@ export default function SleepStudioPage() {
 
   const setPart = <K extends keyof RoomSkinOverrides>(key: K, val: RoomSkinOverrides[K]) => {
     setOverrides((prev) => ({ ...prev, [key]: val }));
-  };
-
-  const jsonPayload = useMemo(
-    () =>
-      JSON.stringify(
-        {
-          presetId,
-          tier: resolved.tier,
-          name: resolved.name,
-          mode: stageMode,
-          overrides,
-          resolvedIds: {
-            backdrop: resolved.backdrop.id,
-            moodFilter: resolved.moodFilter.id,
-            bedStyle: resolved.bedStyle.id,
-            curtainStyle: resolved.curtainStyle.id,
-            wood: resolved.wood.id,
-            fabric: resolved.fabric.id,
-            propSet: resolved.propSet.id,
-            lighting: resolved.lighting.id,
-            guardChair: resolved.guardChair.id,
-          },
-        },
-        null,
-        2,
-      ),
-    [presetId, resolved, stageMode, overrides],
-  );
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(jsonPayload);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setCopied(false);
-    }
   };
 
   return (
@@ -176,9 +138,6 @@ export default function SleepStudioPage() {
           </button>
           <button type="button" onClick={() => setOverrides({})} disabled={overrideKeys.length === 0}>
             重置为预设{overrideKeys.length > 0 ? `（已改 ${overrideKeys.length} 项）` : ""}
-          </button>
-          <button type="button" className="ss-primary-btn" onClick={handleCopy}>
-            {copied ? "已复制配置 JSON" : "复制 JSON 配置"}
           </button>
         </div>
       </header>
@@ -301,7 +260,7 @@ export default function SleepStudioPage() {
 
           <div className="ss-kit-group">
             <h3>
-              3. 3D 床型（{BED_STYLES.length} 款 · 床面统一 y=0.44）
+              3. 3D 床型（{BED_STYLES.length} 款）
               {overrides.bedStyle && <em>已自定义</em>}
             </h3>
             <div className="ss-chip-grid">
@@ -440,11 +399,6 @@ export default function SleepStudioPage() {
               ))}
             </div>
           </div>
-
-          <details className="ss-json-box">
-            <summary>查看当前换皮 JSON 配方</summary>
-            <pre>{jsonPayload}</pre>
-          </details>
         </aside>
       </section>
     </main>

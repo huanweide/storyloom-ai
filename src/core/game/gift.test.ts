@@ -166,7 +166,7 @@ describe("v3.50.0 · 赠银 · 钱的回声", () => {
     expect(talk).toContain("送出 · 交给正文");
     expect(talk).toContain("SOCIAL_KINDS.map");
     const verb = fs.readFileSync(path.join(process.cwd(), "src/components/game/saga/MarketVerbPanel.tsx"), "utf8");
-    expect(verb).toContain("顺着这一步往下");
+    expect(verb).toContain("顺势往下");
     expect(verb).not.toContain("添些灵石");
   });
 

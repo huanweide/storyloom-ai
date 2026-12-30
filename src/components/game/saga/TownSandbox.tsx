@@ -34,6 +34,10 @@ import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { WorkshopBench } from "./workshop/WorkshopBench";
 import benchStyles from "./workshop/bench.module.css";
+import royalStyles from "./RoyalCourt.module.css";
+import {PalaceScenery} from "./PalaceScenery";
+import {PalaceActions} from "./PalaceActions";
+import {ManuscriptDesk} from "./ManuscriptDesk";
 import {TownStage,watchAge,castAt} from "./TownStage";
 import {WardBadge} from "./TownScenery";
 import roomPaintings from "./room-paintings.json";
@@ -177,8 +181,12 @@ export type {
   TownVenueId,
 } from "@/core/game/town-actions";
 
+import { BarterDesk } from "./BarterDesk";
+import { TidingsDesk } from "./TidingsDesk";
+
 export function TownSandbox({
   onEncounter,
+  onInteract,
   sessionId,
   initialVenue,
   initialTarget,
@@ -188,6 +196,7 @@ export function TownSandbox({
   initialVenue?: TownVenueId;
   initialTarget?: string;
   onEncounter?: (loft:boolean)=>void;
+  onInteract?: (name:string, presentNames?: string[])=>void;
   onClose: () => void;
 }) {
   const [data, setData] = useState<TownData | null>(null);
@@ -324,9 +333,9 @@ export function TownSandbox({
     [data],
   );
 
-  const perform = useCallback(
+  const performChecked = useCallback(
     async (op: string, payload: Record<string, unknown> = {}) => {
-      if (!v || lock.current || writing) return;
+      if (!v || lock.current || writing) return false;
       lock.current = true;
       setMoving(true);
       setErr("");
@@ -346,7 +355,7 @@ export function TownSandbox({
         if (!res.ok || !j.ok) {
           await load();
           setErr(j.error || "行动失败");
-          return;
+          return false;
         }
         seq.current++;
         setData((d) => (d ? { ...d, visit: j.visit } : d));
@@ -372,13 +381,15 @@ export function TownSandbox({
         if(op==="leaveBloom")setBloom("");
         flash(j.msg);
         if(op==="enter"||j.visit.place!==place)selectGuest("");
-        if (op !== "enter"||j.visit.city?.rows?.length||j.visit.street?.locals?.length||["inn","manor","homes"].includes(j.visit.v.venue)) {
+        if (op !== "enter"||j.visit.city?.rows?.length||j.visit.street?.locals?.length||["inn","manor","homes","palace"].includes(j.visit.v.venue)) {
           notifyLedgerChanged("market");
           await load();
         }
+        return true;
       } catch {
         setErr("网络中断，请刷新进度后再试。");
         await load();
+        return false;
       } finally {
         lock.current = false;
         setMoving(false);
@@ -386,6 +397,20 @@ export function TownSandbox({
     },
     [sessionId, v, writing, place, load, flash],
   );
+  const perform=useCallback(async(op:string,body?:Record<string,unknown>)=>{await performChecked(op,body)},[performChecked]);
+  async function appeal(data:Record<string,unknown>){
+    if(!visit||blocked||lock.current)return;
+    lock.current=true;setMoving(true);
+    try{
+      const res=await fetch("/api/game/world/justice",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...data,action:"cry_injustice",sessionId,day:visit.clock.day,period:visit.clock.period})});
+      const result=await res.json();
+      await load();
+      if(!result.ok)setErr(result.error||"代诉未能送达");
+      else flash(result.note||result.result?.note||"原案已记下你的申诉。");
+    }catch{setErr("代诉回执未送达，请重查原案。")}
+    finally{lock.current=false;setMoving(false)}
+  }
   const enter = useCallback(
     (id: string, r = "", z = "") => {
       if (id === "courtyard" && r && !visit?.own) {
@@ -393,7 +418,7 @@ export function TownSandbox({
         setCourtyardOpen(true);
         return;
       }
-      void perform("enter", { venue: id, room: id==="brothel"&&!r?"hall":r, zone: z });
+      void perform("enter", { venue: id, room: id === "brothel" && r === undefined ? "hall" : r, zone: z });
     },
     [perform, visit?.own],
   );
@@ -620,6 +645,8 @@ export function TownSandbox({
   const nightProps={currency:data?.wallet.currency||"灵石",wallet:data?.wallet.amount||0,avatars:Object.fromEntries(localCards.map(c=>[c.name,c.avatarUrl]))};
   const stage=!!visit&&!reading&&!v?.night.scene&&!rain&&!innDesk&&!justiceDesk;
   const present=visit?castAt(visit,localCards,data?.partyMembers||[]):[];
+  const royalSpeaker=reading&&visit?.palace&&!visit.palace.hidden&&!!visit.palace.staff.length
+    ?present.find(c=>c.name===talkTarget&&c.src):undefined;
   const watchYears=(name:string)=>ageMark(data?.cards.find(c=>c.name===name)?.age??(visit&&watchAge(visit,name)));
   return (
     <div
@@ -702,11 +729,12 @@ export function TownSandbox({
       {!visit&&err&&<div role="alert" className="stage-load-error">{err} <button onClick={()=>void load()}>重新读取城镇</button></div>}
       <div className="fv-body">
         <section className="fv-view">
-          <img className="ts-bg-img" key={key+curBg} src={curBg} alt={place} onError={()=>{if(interior)setFailedRoom(interior)}} />
+          {venue==="palace"?<PalaceScenery room={room} night={light==="night"}/>:<img className="ts-bg-img" key={key+curBg} src={curBg} alt={place} onError={()=>{if(interior)setFailedRoom(interior)}} />}
           {stage && visit && v && <TownStage key={key} x={visit} cards={localCards} me={pcCard} party={data?.partyMembers||[]}
             busy={blocked} enter={enter} place={place} error={err} notice={notice} still={!!site&&curBg===fallbackBg}
             draft={drafts.current.get(key)||""} saveDraft={text=>drafts.current.set(key,text)}
             submit={submitScene}
+            onInteract={onInteract ? (name) => onInteract(name, visit.people) : undefined}
             selected={selectedGuest} select={selectGuest} talk={(name,draft)=>{
               const current=drafts.current.get(key)?.trim()||"";
               setTalkTarget(name||null);setTargetName(name);setLiveStage("");
@@ -716,10 +744,22 @@ export function TownSandbox({
             actions={<fieldset disabled={blocked} className="stage-actions">
               {inWorkshop && !restriction && !visit.entry.outside && !visit.closed && (room==="cloth"||room==="sword") && <FieldVisitors key={shopKey} sessionId={sessionId} counter={room}/>}
               {inWorkshop&&focus&&<button disabled={!!restriction} onClick={()=>setWorkshop(shopKey)}>{room==="sword"?"锻造坊":"制衣坊"}<small>托师傅包办 · 查报价 · 选图样亲制</small></button>}
+              {visit.palace&&<PalaceActions x={visit} act={performChecked} busy={blocked} appeal={appeal} error={err} currency={nightProps.currency} talk={(name,draft)=>{
+                if(!visit.people.includes(name)||visit.sleeping.includes(name)||visit.palace?.hidden)return;
+                const current=drafts.current.get(key)?.trim()||"";
+                setTalkTarget(name);setTargetName(name);setLiveStage("");
+                setDraftSeed(draft&&!current.includes(draft)?[current,draft].filter(Boolean).join("\n"):current);
+                setReading(true);
+              }}/>}
               {visit.choices.map(c=><button key={c.id+"-"+c.target} data-op={c.id} onClick={()=>void perform(c.id,{target:c.target})}>
                   {c.label}<small>{c.hint}{c.cost?" · 耗 "+c.cost:""}</small>
                 </button>)}
               {focus&&<>
+                {venue!=="brothel" && !visit.closed && !visit.entry.outside && !visit.entry.infiltrated &&
+                  !visit.watch.held && !visit.watch.guard && <>
+                    <BarterDesk sessionId={sessionId} spot="town" onChanged={load}/>
+                    <TidingsDesk sessionId={sessionId} mode="room" key={"news/"+key} onChanged={load}/>
+                  </>}
                 {venue==="market"&&room==="board"&&<button onClick={()=>setTasksOpen(true)}>翻阅告示，挑一份委托 ›</button>}
                 {venue==="arena"&&["stand","ring","box"].includes(room)&&<button onClick={()=>setArenaOpen(true)}>{room==="ring"?"上擂台挑战":room==="box"?"查看场次与下注":"看一场比武"} ›</button>}
                 {activeShop&&<button onClick={()=>setMarketTab(activeShop)}>查看{venue==="erotic-shop"?"幽阁":visit.doors.find(d=>d.id===room)?.name}货架与交易 ›</button>}
@@ -783,6 +823,7 @@ export function TownSandbox({
                     按当前衣着出街
                   </button>
                 )}
+              {venue==="courtyard"&&visit.own&&<ManuscriptDesk canWrite book={visit.manuscripts} people={visit.people.filter(n=>!visit.sleeping.includes(n)&&n!==visit.city.me)} act={performChecked} busy={blocked} error={err}/>}
               <NightActions {...nightProps} x={visit} act={perform} busy={blocked}/>
             </fieldset>}
             links={<fieldset disabled={blocked}>
@@ -805,75 +846,80 @@ export function TownSandbox({
                 talk={(name,draft)=>{setTalkTarget(name);setTargetName(name);setDraftSeed(draft||"");setReading(true)}}/>}
             </>}
             kit={<>
-              {!visit.roomItems?.length&&<p>行囊尚空。可到商铺购入物件，或在各处办事收集。</p>}
+              {!visit.palace?.hidden&&!visit.entry.infiltrated&&!!visit.manuscripts?.records.length&&<ManuscriptDesk book={visit.manuscripts} people={visit.people.filter(n=>!visit.sleeping.includes(n)&&n!==visit.city.me)} act={performChecked} busy={blocked} error={err}/>}
+              {((visit.manuscripts?.paper||0)>0||visit.manuscripts?.inkstone)&&<p>随身文具　纸 {visit.manuscripts.paper} 张　{visit.manuscripts.inkstone?"砚台一方":"未带砚台"}</p>}
+              {!visit.roomItems?.length&&!visit.manuscripts?.paper&&!visit.manuscripts?.inkstone&&!visit.manuscripts?.records.some(m=>m.mine)&&<p>行囊尚空。可到商铺购入物件，或在各处办事收集。</p>}
               <TownKitPanel bag={Object.fromEntries((visit?.roomItems || []).map((k) => [k, 1]))}/>
               <p>木料 {v.supply} · 存款 {v.deposit} · 托管 {v.escrow}</p>
             </>}
-            journey={<fieldset disabled={blocked} className="stage-journey">
-                <details>
-                  <summary>交谈与其他去处</summary>
-                  {VENUE_ACTIONS[venue]
-                    .filter((a) => a.fill || a.go)
-                    .filter(
-                      (a) =>
-                        ![
-                          "在院里歇一轮",
-                          "院里的人",
-                          "议价立约",
-                          "带状走街",
-                          "上庭院",
-                          "下暗牢",
-                        ].includes(a.label),
-                    )
-                    .map((a) => (
-                      <button
-                        key={a.label}
-                        onClick={() => {
-                          runAction(a);
-                          if (a.fill) setReading(true);
-                        }}
-                      >
-                        {a.label}
-                        {a.fill ? " · 拟稿" : ""}
-                      </button>
-                    ))}
-                </details>
-                <div className="fv-sub">时辰　·　{visit.time}</div>
-                <div className="fv-time">
-                  <button onClick={() => void perform("wait")}>下一时段</button>
-                  <button
-                    onClick={() =>
-                      void perform(visit.clock.period === 3 ? "dawn" : "night")
-                    }
-                  >
-                    {visit.clock.period === 3 ? "等到天亮" : "等到夜里"}
-                  </button>
+            journey={<fieldset disabled={blocked} className="stage-journey sj-grid">
+                <div className="sj-row sj-top">
+                  <div className="sj-clock">
+                    <span className="sj-dot" aria-hidden="true" />
+                    <b>{visit.time.replace(/\s*·\s*\d+\s*行动/g, "")}</b>
+                  </div>
+                  <div className="sj-actions">
+                    <button type="button" onClick={() => void perform("wait")}>下一时段</button>
+                    <button
+                      type="button"
+                      className="sj-accent"
+                      onClick={() =>
+                        void perform(visit.clock.period === 3 ? "dawn" : "night")
+                      }
+                    >
+                      {visit.clock.period === 3 ? "等到天亮" : "等到夜里"}
+                    </button>
+                    <button type="button" onClick={() => setCapsOpen(true)}>往事记录</button>
+                  </div>
                 </div>
-                <div className="fv-sub">街面委托 · 第 {v.serial + 1} 站</div>
-                <button
-                  onClick={() => enter(visit.goal.venue, visit.goal.room)}
-                >
-                  {visit.goal.label}
-                  <small>前往{visit.goal.name} ›</small>
-                </button>
-                {visit.clue && <p>{visit.clue}</p>}
-                <details>
-                  <summary>行囊与近况 · {v.trail.length}</summary>
-                  <p>
-                    {v.tokens.join("、") || "暂无见闻"}
-                    {!!visit.roomItems?.length&&<><br/>随身物件 · {visit.roomItems.join("、")}</>}
-
-                    <br />
-                    木料 {v.supply} · 存款 {v.deposit} · 托管 {v.escrow}
-                  </p>
-                  {v.stolen.map((t) => (
-                    <p key={t}>待归还 · {t}</p>
-                  ))}
-                  {[...v.trail].reverse().map((t, i) => (
-                    <p key={i}>{t}</p>
-                  ))}
-                </details>
-                <button onClick={() => setCapsOpen(true)}>往事记录</button>
+                <div className="sj-status-bar" aria-label="随身状态栏">
+                  <span className="sj-pill">木料 <b>{v.supply}</b></span>
+                  <span className="sj-pill">存款 <b>{v.deposit}</b></span>
+                  <span className="sj-pill">托管 <b>{v.escrow}</b></span>
+                  <span className="sj-pill">见闻 <b>{v.tokens.length}</b></span>
+                  <span className="sj-pill">行装 <b>{visit.roomItems?.length ?? 0}</b></span>
+                </div>
+                <div className="sj-row sj-goal">
+                  <button
+                    type="button"
+                    className="sj-goal-btn"
+                    onClick={() => enter(visit.goal.venue, visit.goal.room)}
+                  >
+                    <b>{visit.goal.label}</b>
+                    <small>前往{visit.goal.name} ›</small>
+                  </button>
+                  <details className="sj-more">
+                    <summary>其他去处</summary>
+                    <div className="sj-more-list">
+                      {VENUE_ACTIONS[venue]
+                        .filter((a) => a.fill || a.go)
+                        .filter(
+                          (a) =>
+                            ![
+                              "在院里歇一轮",
+                              "院里的人",
+                              "议价立约",
+                              "带状走街",
+                              "上庭院",
+                              "下暗牢",
+                            ].includes(a.label),
+                        )
+                        .map((a) => (
+                          <button
+                            type="button"
+                            key={a.label}
+                            onClick={() => {
+                              runAction(a);
+                              if (a.fill) setReading(true);
+                            }}
+                          >
+                            {a.label}
+                          </button>
+                        ))}
+                    </div>
+                  </details>
+                </div>
+                {visit.clue && <p className="sj-clue">{visit.clue}</p>}
             </fieldset>}
           />}
           {rain && !v?.night.scene && <RainStage {...rain}/>}
@@ -907,7 +953,8 @@ export function TownSandbox({
               </p>
             )}
           </div>
-          <div className="fv-story" hidden={!reading}>
+          <div className={"fv-story"+(royalSpeaker?" "+royalStyles.dialogue:"")} hidden={!reading}>
+            {royalSpeaker&&<figure className={royalStyles.speaker}><img alt={royalSpeaker.name} src={royalSpeaker.src}/><figcaption>{royalSpeaker.name}<small>{royalSpeaker.role}</small></figcaption></figure>}
             <ScenePlayBar
               key={liveStage||key}
               sessionId={sessionId}

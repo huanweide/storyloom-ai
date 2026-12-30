@@ -93,6 +93,7 @@ const badges:Record<string,string>={
   inn:"M7 3h10M9 3v4q-7 5-4 11l2 3h10l2-3q3-6-4-11V3M7 10h10M5 14h14M8 17h8",
   manor:"M2 8h20L12 3ZM5 8v13h14V8M8 21V11h8v10m-4-10v10M3 21h18M9 15h1m4 0h1",
   homes:"M2 11l6-5 6 5M4 10v10h8V10m-5 10v-5h2v5M13 7l3-3 6 5m-7 2h5v9h-5",
+  palace:"M2 10Q8 9 12 3Q16 9 22 10L21 12H3ZM5 12V19M9 12V19M15 12V19M19 12V19M2 20H22M12 3V1",
   justice:"M12 3v17M6 21h12M4 7l8-2 8 2M5 7l-3 8h6Zm14 0-3 8h6ZM2 15q3 4 6 0m8 0q3 4 6 0",
 };
 export function WardBadge({venue}:{venue:string}){

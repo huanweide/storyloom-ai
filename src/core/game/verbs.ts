@@ -208,7 +208,10 @@ export function specForExtended(a: ExtendedAction): VerbSpec {
   };
 }
 
-/** 从行动类型/文本猜出用的是哪个基础动词（只用于记好感，不用于拦人） */
+/** 从行动类型/文本猜出用的是哪个基础动词（只用于记好感与意图归类，不用于拦人） */
+const KILL_NON_VIOLENT_NOISE = /(刺绣|刺探|讽刺|刺激|刺眼|冲刺|刺耳|刺骨|勒马|勒索|杀价|杀青|杀气|杀风景|砍价|砍柴|毒舌|毒誓|恶毒|歹毒|狠毒|毒打|毒瘤|解毒|避毒|抗毒|防毒|验毒|无毒|消毒)/g;
+const KILL_NEG_OR_REPORT = /(?:听说|据说|传闻|谣传|听人说|有人说|据称|曾说|道是|旁人说|消息称|转述|提到|说起|谈及|打听|询问|问起|查阅|回忆|打算|准备|想要|想办法|企图|试图|计划|谋划|如果|若是|倘若|假如|能否|能不能|可否|是否|怎么|如何|没|未|不|别|莫|勿|不敢|不愿|不想|不能|不会|差点|险些|未能|未曾)\s*.{0,6}(?:毒死|下毒|投毒|施毒|放毒|毒杀|杀|砍|捅|刺|勒|掐死)/;
+
 export function inferVerb(actionType: string, actionText: string): BaseVerb {
   const t = actionText || "";
   if (actionType === "dual") return "dual";
@@ -221,7 +224,14 @@ export function inferVerb(actionType: string, actionText: string): BaseVerb {
   if (/(双修|合籍|阴阳合|周天之礼|采补|共修炉鼎)/.test(t)) return "dual";
   if (/(送|赠|给|递|塞给|交给|献给|献上)/.test(t)) return "gift";
   if (/(偷|盗|摸走|顺走|扒|窃)/.test(t)) return "steal";
-  if (/(杀|砍|捅|刺|勒|掐死)/.test(t)) return "kill";
+  const cleanedKill = t.replace(KILL_NON_VIOLENT_NOISE, "");
+  if (/(毒死|毒杀|下毒|投毒|施毒|杀|砍|捅|刺|勒|掐死)/.test(cleanedKill)) {
+    const clauses = cleanedKill.split(/[\n。！？；;!?]+/).map((s) => s.trim()).filter(Boolean);
+    const hasCommittedKill = clauses.some(
+      (cl) => /(毒死|毒杀|下毒|投毒|施毒|杀|砍|捅|刺|勒|掐死)/.test(cl) && !KILL_NEG_OR_REPORT.test(cl) && !/[？?]$/.test(cl)
+    );
+    if (hasCommittedKill) return "kill";
+  }
   return "describe";
 }
 

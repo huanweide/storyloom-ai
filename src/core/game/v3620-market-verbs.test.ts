@@ -422,7 +422,7 @@ describe("v3.62.0 · v3.62 接线与存档往返", () => {
     expect(mk).not.toContain("就这样开市");
     expect(s).toContain("mv-panel");
     expect(s).toContain("mv-inline");
-    expect(s).toContain("顺着这一步往下");
+    expect(s).toContain("顺势往下");
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("MarketVerbPanel");
     expect(hub).toContain("<MarketVerbPanel");

@@ -55,7 +55,8 @@ it("查看别人的关系和装备时不允许代替他换装",()=>{
   fireEvent.click(screen.getByRole("button",{name:"师父"}));
   expect(screen.getAllByText("师父").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button",{name:/物品栏/}));
-  expect(screen.getByText("章铁匠 制")).toBeInTheDocument();
+  expect(screen.queryByText("章铁匠 制")).not.toBeInTheDocument();
+  expect(screen.getByText("寒泉剑")).toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"卸下"})).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
@@ -85,4 +86,49 @@ it("名册能按别名和地点定位，回车跟去同一张卡，星标和人�
   fireEvent.change(search,{target:{value:""}});
   fireEvent.change(screen.getByLabelText("筛选人物"),{target:{value:"marked"}});
   expect(screen.getByText("1/3")).toBeInTheDocument();
+});
+
+it("他人装备按部位，行囊只露名字，概览和物品栏均不展示真实详情", () => {
+  const other = {
+    ...sheet,
+    attire: {
+      worn: {
+        ...sheet.attire.worn,
+        outer: { name: "烟雨披风", state: "worn" },
+        top: { name: "遮住的短衫", state: "worn" },
+        underwear: { name: "私衣", state: "worn" },
+      },
+    },
+  };
+  const { container } = render(
+    <CharacterSheetView
+      sheet={other}
+      playerName="阿宁"
+      grouped={{
+        equipment: [
+          second,
+          {
+            name: "铜匣",
+            owner: "江绣",
+            description: "底有夹层",
+            source: "秘密商铺",
+            quantity: 9,
+            price: 983,
+          },
+        ],
+        other: [{ owner: "江绣", name: "暗袋", hidden: true }],
+      }}
+    />,
+  );
+  for (const op of ["概览", "物品栏"]) {
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(op) }));
+    const gear = screen.getByLabelText("此刻穿戴");
+    expect(gear).toHaveTextContent("寒泉剑");
+    expect(gear).toHaveTextContent("烟雨披风");
+    expect(screen.getByLabelText("随身行囊")).toHaveTextContent("铜匣");
+    expect(screen.getByLabelText("随身行囊")).not.toHaveTextContent("寒泉剑");
+    expect(container.innerHTML).not.toMatch(
+      /底有夹层|秘密商铺|暗袋|章铁匠|遮住的短衫|私衣|983|wf:2|攻击 [+]4|统一物品栏|工坊履历/,
+    );
+  }
 });

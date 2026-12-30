@@ -844,8 +844,9 @@ function SagaDetailInner() {
    */
   useEffect(() => {
     if (!showSocial) return;
-    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || marketOpen || tasksOpen || dungeonOpen) setShowSocial(false);
-  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen, marketOpen, tasksOpen, dungeonOpen]);
+    // 允许在城镇沙盒（marketOpen）内点「交互」叠加打开互动抽屉；与其他大抽屉仍保持互斥。
+    if (showRightDrawer || showPushDrawer || showChat || showVoice || familyOpen || tasksOpen || dungeonOpen) setShowSocial(false);
+  }, [showSocial, showRightDrawer, showPushDrawer, showChat, showVoice, familyOpen, tasksOpen, dungeonOpen]);
   /**
    * 攻防文风（2026-12-11）：四条通道的笔法。
    * styleApplied 是引擎**真的拼进提示词**的那几段（SSE 回报），用来做监测显示——
@@ -854,6 +855,7 @@ function SagaDetailInner() {
   const [showStyle, setShowStyle] = useState(false);
   const [styleApplied, setStyleApplied] = useState<string[]>([]);
   const [socialWith, setSocialWith] = useState<string | undefined>(undefined);
+  const [townPresent, setTownPresent] = useState<string[]>([]);
 
   // 未读徽标：书口那个红点要真，不能靠"感觉有消息"。
   // 20 秒拉一次概览（只读，不推进任何东西）；聊天中心开着时不打扰。
@@ -5599,33 +5601,6 @@ useEffect(() => {
 
             {rightTab === "world" && (
               <div>
-                {/* 导出设定（2026-12-05 用户令）：放在「本局」最上面，两种范围都支持 */}
-                <div className="mb-3 border border-[var(--nv-creative)]/35 bg-[var(--nv-creative)]/[0.06] p-3">
-                  <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--nv-text-primary)]">
-                    <Icon name="upload" size={12} className="text-[var(--nv-creative)]" /> 导出设定
-                  </p>
-                  <p className="mt-1 text-[10px] leading-relaxed text-[var(--nv-text-tertiary)]">
-                    世界卡、角色卡、人物卡一并带走；也可以只带走最初探讨出来的那一份。
-                  </p>
-                  <div className="mt-2 grid grid-cols-2 gap-1.5">
-                    <a
-                      href={`/api/game/saga/${sagaId}/export?scope=initial`}
-                      download
-                      title="只导出建本时冻结的探讨设定（世界/角色/世界书）"
-                      className="border border-[var(--nv-border-2)] px-2 py-1.5 text-center text-[10.5px] text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-creative)]/50 hover:text-[var(--nv-creative)]"
-                    >
-                      只导出探讨设定
-                    </a>
-                    <a
-                      href={`/api/game/saga/${sagaId}/export?scope=current`}
-                      download
-                      title="导出当前全部：世界卡、角色卡、故事线、因果"
-                      className="border border-[var(--nv-creative)]/45 bg-[var(--nv-creative)]/12 px-2 py-1.5 text-center text-[10.5px] font-medium text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/20"
-                    >
-                      导出当前全部
-                    </a>
-                  </div>
-                </div>
                 {/* 城里的动静：只在你脚下这块地方才出现，且第一眼只给环境异常 */}
                 {marksHere.length > 0 && (
                   <div className="mb-3 space-y-2">
@@ -5951,6 +5926,7 @@ useEffect(() => {
         sessionId={sessionId}
         sagaId={sagaId}
                 initialWith={socialWith}
+                extraPresent={marketOpen ? townPresent : []}
                 meName={saga?.playAsName || ""}
                 items={items}
                 places={[places.current || "", ...(places.known || [])].filter(Boolean)}
@@ -6092,7 +6068,7 @@ useEffect(() => {
         <h2 id="newborn-title" className="nv-wb-title"><Icon name="sparkles" size={17} /> 家中添丁</h2>
         {newbornNotice.map((child) => (
           <p key={child.id} className="mt-3 text-[13px] leading-relaxed text-[var(--nv-text-secondary)]">
-            {child.parents.join(" 与 ")}的{child.sex}孩已出生。出生记录已留下，还没有取名入卡；你可以现在取名，也可以稍后再到「自 · 家室」处理。
+            {child.fatherKnown===false?child.mother+"（生父未明）":child.parents.join(" 与 ")}的{child.sex}孩已出生。出生记录已留下，还没有取名入卡；你可以现在取名，也可以稍后再到「自 · 家室」处理。
           </p>
         ))}
         <div className="mt-5 flex justify-end gap-2">
@@ -6273,6 +6249,7 @@ useEffect(() => {
       {marketOpen && sessionId && (
         <TownSandbox
           onEncounter={(loft)=>{handleTownPanelClose();setFromLoft(loft);setVisiting(true)}}
+          onInteract={(name, people)=>{setSocialWith(name);setTownPresent(Array.isArray(people)?people:[name]);setShowSocial(true)}}
           sessionId={sessionId}
           onClose={handleTownPanelClose}
         />

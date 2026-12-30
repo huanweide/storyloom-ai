@@ -42,6 +42,7 @@ export function NewBuildBanner() {
   if (!stale) return null;
   return (
     <button
+      data-build-notice=""
       onClick={() => window.location.reload()}
       className="fixed left-1/2 top-3 z-[999] -translate-x-1/2 rounded-full border px-4 py-1.5 text-[12px] font-medium shadow-lg backdrop-blur"
       style={{ background: "var(--nv-abyss, #1E1A13)", borderColor: "var(--nv-creative)", color: "var(--nv-creative)" }}

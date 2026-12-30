@@ -5,6 +5,7 @@ import { RainMusic } from "./RainMusic";
 import { tempos, type tempoOf } from "@/core/game/rain-beat";
 import { resolveActionForButton } from "@/core/game/action-model-registry";
 import { ActionStage3D } from "./ActionStage3D";
+import { stageAvailable } from "@/core/game/duet-stage";
 import css from "./RainDesk.module.css";
 const Chamber = lazy(() => import("./RainChamber"));
 
@@ -126,6 +127,19 @@ function TeaTable(props: Props) {
                 另赏 {s.tipPaid} {v.currency}
               </p>
             )}
+            {!s.only && !s.art && s.canClose && !s.refused && !s.declinedInvite && !s.incident && (
+              <div className={css.invite} data-testid="rain-go-perform">
+                <p className={css.hint}>先喝茶闲聊、不急着定主题；聊好了再进房间自选表演。</p>
+                <button
+                  type="button"
+                  className={css.primary}
+                  disabled={props.busy}
+                  onClick={() => set("邀约")}
+                >
+                  聊好了 · 去房间开始表演
+                </button>
+              </div>
+            )}
           </div>
         ))}
       {panel === "行令" && (
@@ -224,10 +238,11 @@ function TeaTable(props: Props) {
 }
 function PrivateTable({ v, busy, button }: Props) {
   const { seat: s, actor: a } = v;
+  const stageReady=!busy && stageAvailable(a) && stageAvailable(s) && s.gesture!=="decline";
   const [lead, choose] = useState(s.lead === "partner" ? "partner" : "me"),
     [tab, select] = useState("相依"),
     [model, toggle] = useState(false),
-    [stageView, setStageView] = useState(false),
+    [stageView, setStageView] = useState(true),
     [tempo, pace] = useState<ReturnType<typeof tempoOf>>(s.beat?.tempo || "even"),
     [note, setNote] = useState("");
   const high = s.beat?.level === 100;
@@ -252,10 +267,32 @@ function PrivateTable({ v, busy, button }: Props) {
         </b>
         <span className={css.seatTools}>
           {button("stop", "停下 · 回到交谈")}
-          <button type="button" aria-pressed={stageView} disabled={busy} onClick={() => setStageView((v) => !v)}>
+          <button
+            type="button"
+            aria-pressed={stageView}
+            disabled={busy}
+            onClick={() =>
+              setStageView((v) => {
+                const next = !v;
+                if (next) toggle(false);
+                return next;
+              })
+            }
+          >
             {stageView ? "收起视窗" : "演出视窗"}
           </button>
-          <button disabled={busy} onClick={() => toggle(!model)}>
+          <button
+            type="button"
+            aria-pressed={model}
+            disabled={busy}
+            onClick={() =>
+              toggle((v) => {
+                const next = !v;
+                if (next) setStageView(false);
+                return next;
+              })
+            }
+          >
             {model ? "收起 3D" : "看 3D"}
           </button>
         </span>
@@ -321,7 +358,8 @@ function PrivateTable({ v, busy, button }: Props) {
         </div>
       )}
       {stageView && (() => {
-        const slot = resolveActionForButton(s.last || s.gesture || "titjob")?.slot || "titjob";
+        const fallbackSlot = s.only || s.art || !s.agreed ? "brothel_tea" : "embrace_kiss";
+        const slot = resolveActionForButton(s.last || s.gesture || "")?.slot || fallbackSlot;
         const phase = high || beatState === "ended" ? "climax" : tempo === "fast" ? "fast" : "slow";
         return (
           <div className={css.stageWrap}>
@@ -329,8 +367,18 @@ function PrivateTable({ v, busy, button }: Props) {
               actionSlot={slot}
               phase={phase}
               actorNames={`${a.name} · ${s.name}`}
-              compact
-              stageHeight={215}
+              stageHeight={460}
+              duetPair={stageReady && s.canClose && !s.only && !s.art && !s.refused && !s.declinedInvite ? {
+                agreed:s.agreed===true,
+                first:{name:a.name,gender:a.gender ?? s.mine,age:a.age,attire:s.selfAttire ?? a.attire,minor:a.minor,isMinor:a.isMinor},
+                second:{name:s.name,gender:s.gender,age:s.age,attire:s.attire,minor:s.minor,isMinor:s.isMinor},
+                action:s.last || s.gesture,
+              } : undefined}
+              mirrorPair={stageReady && s.agreed && s.canClose && !s.art && !s.only && !s.refused && !s.declinedInvite
+                && Number(a.age)>=18 && Number(s.age)>=18 ? {
+                  first:{name:a.name,gender:a.gender ?? s.mine},
+                  second:{name:s.name,gender:s.gender,attire:s.attire},
+                } : undefined}
               showSkinPicker
             />
           </div>
@@ -430,7 +478,7 @@ function PrivateTable({ v, busy, button }: Props) {
                         <span
                           key={x.id}
                           className={isWish ? css.wishMove : undefined}
-                          title={slotDef ? `动作：${slotDef.label}（${slotDef.slot}）` : undefined}
+                          title={slotDef ? `动作：${slotDef.label}` : undefined}
                         >
                           {button(
                             "move",

@@ -12,23 +12,25 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     expect(s).toContain('className="mv-panel mv-inline mvi"');
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toContain("<MarketVerbPanel");
-    expect(hub.indexOf("<MarketVerbPanel")).toBeLessThan(hub.indexOf("onSpeak={(intent)"));
+    expect(hub.indexOf("<MarketVerbPanel")).toBeLessThan(hub.indexOf("onIntent={(text) => onAct(text)}"));
   });
 
-  it("顶层分类只有交流 / 来往（行动）/ 恶意（极端）；赠送不在这里另设入口（v3.70.0 斯瑞改版：赠送回到当面互动的交互按钮行）", () => {
+  it("顶层分类只有交流 / 来往（行动）/ 恶意（极端）；赠送只在来往中出现", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(s).toContain('const CAT_ORDER = ["交流", "行动", "极端"] as const');
     expect(s).toContain('"行动": "来往"');
     expect(s).not.toContain('"赠送": "赠送"');
     expect(s).toContain('"极端": "恶意"');
     expect(s).toContain('useState<string>("交流")');
-    expect(s).toContain('onClick={() => { setOpenCat((v) => (v === c ? "" : c)); setPicked(null); setActErr(""); }}');
-    expect(s).toContain("{openCat && (");
+    expect(s).toMatch(/setOpenCat\(c\);\s*setPicked\(null\);\s*setActErr\(""\);/);
+    expect(s).toContain('aria-selected={openCat === c}');
+    expect(s.match(/data-testid="mvi-btn-gift"/g)).toHaveLength(1);
   });
 
   it("点「恶意」才看得到侵犯等：顶层不直接列极端动词；未到时机本地占位也全灰", () => {
     const s = read("src/components/game/saga/MarketVerbPanel.tsx");
-    expect(s).toContain('const VERB_LABEL: Record<string, string> = { crossline: "侵犯", gift: "赠送" }');
+    const labels = s.slice(s.indexOf("const VERB_LABEL"), s.indexOf("const SUBMIT_LABEL"));
+    for (const label of ['crossline: "侵犯"', 'gift: "赠送"', 'touch: "抚摸"']) expect(labels).toContain(label);
     const block = s.slice(s.indexOf("const FALLBACK_EXTREME"), s.indexOf("export function MarketVerbPanel"));
     for (const id of ["steal", "threaten", "detain", "crossline"]) expect(block).toContain(`id: "${id}"`);
     expect(block.match(/enabled: false/g)?.length).toBe(4);
@@ -48,7 +50,7 @@ describe("v3.64.0 · 来往贴在角色卡旁，分类收着点开才展开", ()
     for (const leak of ["为什么是这一档", "stageWhy.join", "recentFacts.join", "世界记住的", "packet?.stageDesc", "{packet.stage", "修为粗分", "把这一步交给故事演下去", "提示词"]) {
       expect(s).not.toContain(leak);
     }
-    expect(s).toContain("顺着这一步往下");
+    expect(s).toContain("顺势往下");
     expect(s).not.toContain("outcome.intent as string}>\n");
   });
 

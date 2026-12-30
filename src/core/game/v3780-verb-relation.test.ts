@@ -96,6 +96,6 @@ describe("v3.78.0 · 世界动词后果写进妆阁同一关系轴", () => {
     const panel = readFileSync(join(process.cwd(), "src/components/game/saga/MarketVerbPanel.tsx"), "utf8");
     expect(panel).toContain("relation?: { changed?: Record<string, number>; note?: string } | null;");
     expect(panel).toContain('const AXIS_LABEL: Record<string, string> = { affection: "好感", trust: "信任", desire: "情动", fear: "畏惧" };');
-    expect(panel).toContain("妆阁记下：{relationWords(packet.relation.changed)}——{packet.relation.note}");
+    expect(panel).toContain("{relationWords(packet.relation.changed)} · {packet.relation.note}");
   });
 });

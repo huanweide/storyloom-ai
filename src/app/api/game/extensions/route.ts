@@ -32,6 +32,16 @@ async function loadSession(sessionId: string) {
   });
 }
 
+function publicExtensions(ext:ReturnType<typeof parseExtensions>){
+  const view={...ext};
+  delete view.tidings;
+  delete view.caravan;
+  // 货架、订单和收据另走到店核验，通用存档接口不带内部账册。
+  delete view.workshops;
+  if(view.worldIntel)view.worldIntel=view.worldIntel.filter(row=>!row.thread);
+  return view;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const sessionId = req.nextUrl.searchParams.get("sessionId");
@@ -42,7 +52,7 @@ export async function GET(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ ok: false, error: "游戏会话不存在" }, { status: 404 });
     }
-    return NextResponse.json({ ok: true, extensions: parseExtensions(session.extensions) });
+    return NextResponse.json({ ok: true, extensions: publicExtensions(parseExtensions(session.extensions)) });
   } catch (err) {
     const { error, status } = classifyError(err);
     return NextResponse.json({ ok: false, error }, { status });
@@ -130,7 +140,7 @@ export async function POST(req: NextRequest) {
 
     if (error) {
       // 校验失败不改库（宁可拒绝，也不写脏数据进存档）
-      return NextResponse.json({ ok: false, error, extensions: ext }, { status: 400 });
+      return NextResponse.json({ ok: false, error, extensions: publicExtensions(ext) }, { status: 400 });
     }
 
     // 写前重读：声明事实/目标与正文推进并发，只覆盖本次改的那一个键。
@@ -142,7 +152,7 @@ export async function POST(req: NextRequest) {
       where: { id: sessionId },
       data: { extensions: payload as any },
     });
-    return NextResponse.json({ ok: true, extensions: payload });
+    return NextResponse.json({ ok: true, extensions: publicExtensions(payload) });
   } catch (err) {
     const { error, status } = classifyError(err);
     return NextResponse.json({ ok: false, error }, { status });

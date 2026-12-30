@@ -85,7 +85,9 @@ describe("实体兜底 · 从正文捞项目角色", () => {
     const engine = read("src/core/game/game-engine.ts");
     // 回合路径
     expect(engine).toContain("const rescuedEntities = rescueEntitiesFromNarrative({");
-    expect(engine).toContain("const newEntities = [...acceptedEntities, ...rescuedEntities];");
+    // 合并正文救回的人物后，仍须过滤未揭晓的悬赏目标。
+    expect(engine).toContain("const newEntities = [...acceptedEntities, ...rescuedEntities].filter(");
+    expect(engine).toMatch(/\.filter\(e\s*=>\s*e\.type\s*!==\s*"character"\s*\|\|\s*!reservedTarget\(pactStart\.pacts,\s*e\.name\)\)/);
     expect(engine).toContain("narrative: parsed.narrative");
     expect(engine).toContain("firstSeenRound: session.currentRound + 1");
     // 开局路径（真机踩过：第一轮走的是这条路，只接回合路径等于没接）

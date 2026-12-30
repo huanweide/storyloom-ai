@@ -28,6 +28,26 @@ describe("司法账 · 立案与通缉", () => {
     expect(justiceView(s, 1).wantedLabel).toBe("无事");
   });
 
+  it("皇城夜访被押到卫所，收押、定罪、销案各自显示本人的处境", () => {
+    const a = openCase(emptyJusticeState(), { crime: "burglary", location: "皇城·兰昭宫", round: 3, evidence: [witness], identityConfirmed: true });
+    const held = setCaseStatus(a.state, a.case.id, "custody", 3);
+    expect(justiceView(held, 3)).toMatchObject({ wanted: "clear", wantedLabel: "在押候审", bounty: 0 });
+    expect(justiceView(setCaseStatus(held, a.case.id, "trial", 3), 3).wantedLabel).toBe("在押候审");
+    const convicted = judgeCase(held, a.case.id, { defenseScore: 0, roll: 40, round: 4 });
+    expect(justiceView(convicted.state, 4).wantedLabel).toBe("在押");
+    expect(justiceView(setCaseStatus(held, a.case.id, "pardoned", 5), 5).wantedLabel).toBe("无事");
+  });
+
+  it("在押期间另有实名通缉，顶栏仍提示追捕，羁押案保留在牢簿", () => {
+    const a = openCase(emptyJusticeState(), { crime: "burglary", round: 3, evidence: [witness] });
+    const held = setCaseStatus(a.state, a.case.id, "custody", 3);
+    const b = openCase(held, { crime: "theft", round: 4, evidence: [physical], identityConfirmed: true });
+    const view = justiceView(b.state, 4);
+    expect(view.wanted).not.toBe("clear");
+    expect(view.wantedLabel).toMatch(/通缉|重赏缉拿|生死不论|被留意/);
+    expect(view.custodyList.map(c => c.id)).toEqual([a.case.id]);
+  });
+
   it("立案生成通缉、赏格、罚金与刑期；同罪叠加证据不开新案", () => {
     const a = openCase(emptyJusticeState(), { crime: "burglary", round: 3, evidence: [witness] });
     expect(a.opened).toBe(true);

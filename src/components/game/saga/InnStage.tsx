@@ -342,7 +342,7 @@ export function InnStage(p: InnStageProps) {
               <small>
                 掷 20 面骰 ＋ 身法 {entry.skill} ＋ 气运 {entry.luck}
                 {x.roomItems.includes("撬锁工具") && " ＋ 撬锁工具 2"}
-                {x.roomItems.includes("夜路图") && " ＋ 夜路图 1"} · 难度 {entry.dc}
+                {x.roomItems.includes("夜路图") && " ＋ 夜路图 1"}
               </small>
             </button>
           )}
@@ -412,7 +412,7 @@ export function InnStage(p: InnStageProps) {
           此刻 · {wineLabel(wine)}
           <small>
             {wine
-              ? "　夜里脚步发沉，潜入难度 +" + Math.min(wine, 4)
+              ? "　夜里脚步发沉"
               : "　脚下稳当"}
           </small>
         </p>

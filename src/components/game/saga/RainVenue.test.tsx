@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { existsSync } from "node:fs";
 import { BROTHEL_ROOM_IDS } from "@/core/game/brothel";
 import { cityHere, arrivals } from "@/core/game/city-life";
@@ -107,7 +107,7 @@ describe("听雨楼城镇场景", () => {
     fireEvent.click(screen.getByText("落座推演"));
     fireEvent.click(screen.getByRole("button", { name: /^推演/ }));
     expect(p.draft).toHaveBeenCalledWith(expect.stringContaining("听雨"));
-    fireEvent.click(screen.getByText("花阁"));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "楼内去处" })).getByText("花阁"));
     expect(p.go).toHaveBeenCalledWith("loft");
     expect(p.launch).not.toHaveBeenCalled();
   });
@@ -140,6 +140,9 @@ describe("听雨楼城镇场景", () => {
         tips: {},
         messages: {},
         buzz: [],
+        unsent: [],
+        favors: 0,
+        ledger: [],
       },
       performers: [
         { name: "柳眠", price: 60, art: "琴", work: "雨过西窗" },

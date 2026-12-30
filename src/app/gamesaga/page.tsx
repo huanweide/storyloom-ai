@@ -557,7 +557,7 @@ function SagaGateInner() {
 
 
         <p className="mt-10 text-[10px] leading-relaxed text-[var(--nv-text-muted)]">
-          游戏模式自成一体：进度不写回小说，玩完想用再导出。想接着写书，去「写小说模式」——两边共用同一份世界设定，流程各走各的。
+          游戏模式自成一体：进度不写回小说，独立存档游玩。想接着写书，去「写小说模式」——两边共用同一份世界设定，流程各走各的。
         </p>
       </div>
     </div>

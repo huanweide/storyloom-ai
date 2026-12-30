@@ -25,12 +25,14 @@
  * 解析失败按"没有增量"处理：抽取不许影响聊天。
  */
 
-import { disclose, harvest,readIntel } from "@/core/game/world-intelligence";
+import { disclose, readIntel } from "@/core/game/world-intelligence";
+import { beginTidingsChat, finishTidingsChat } from "@/core/game/tidings-chat";
+import { stateWriter } from "@/core/game/state-write";
 import { hatredPrompt } from "@/core/game/world-hatred";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
-import { parseExtensions, serializeExtensions, mergeExtensions, type GameExtensions } from "@/core/game/session-extensions";
+import { parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { normalizeThreads, repairDmPeers, openThread, pushOutgoing, appendNpcReply, advanceThreads, speakingAvailability, type RemoteThread } from "@/core/game/world-inbox";
 import { pickGroupResponders, groupMemosByNpc, memoFromDelta, mergeMemos, type ChatMemo } from "@/core/game/world-chat";
 import { appendEvent, buildMemoryBlock } from "@/core/game/world-memory";
@@ -158,6 +160,9 @@ export async function POST(req: NextRequest) {
   const links = (ext.links || []) as ContactLink[];
   const threads = repairDmPeers(normalizeThreads(ext.threads), session.saga?.playAsName?.trim() || "你");
   const me = session.saga?.playAsName?.trim() || "你";
+  const sheets = (session.saga?.characterSheets && typeof session.saga.characterSheets === "object")
+    ? (session.saga.characterSheets as Record<string, Sheet>)
+    : {};
   const round = session.currentRound || 0;
   const seed = stableSeed(session.id);
   const place = ext.places?.current || "";
@@ -177,32 +182,29 @@ export async function POST(req: NextRequest) {
       select: { round: true, narrative: true, items: true },
     }).catch(() => [] as Array<{ round: number; narrative: string }>),
   ]);
-  let coLocated = false;
-  try {
-    coLocated = ((sceneRes as any)?.scene?.present || []).includes(peer);
-  } catch {
-    coLocated = false;
-  }
   /**
    * 相识账（v3.38.0）：旧实现把 characterSheets 全部名字 + 他处已知 + 地图上的人
    * 都当成「相识」——全天下都认识主角、都能给主角传音。现在只认证据：
    * 开局快照写明的背景关系、这一拍在跟前（scene.present）、真说过话的传音线程、
    * 同过事的当事人、打过交道的名帖/流水，以及存档里的底账。听闻/名册/别处名单不算。
    */
-  const presentNames: string[] = Array.from(
-    new Set(((sceneRes as any)?.scene?.present || []).map((n: unknown) => String(n || "").trim()).filter(Boolean))
-  );
   /**
    * 听雨楼在楼（v3.105.1）：主角此刻在楼内某一区，这一区的驻场人就在跟前——
    * 同处一室即算「见过」，也就能当面说话（不再是没见过、传不了音）。
    * 只认 brothel.entered 时所在区的驻场人；离楼后不再算。
    */
-  const brothelHere = normalizeBrothelTalkState((ext as any)?.brothel);
-  if (brothelHere?.entered) {
-    for (const bp of brothelPeopleInRoom(brothelHere.room)) {
-      if (bp.name && !presentNames.includes(bp.name)) presentNames.push(bp.name);
+  function peopleHere(present: string[], snapshot: Pick<GameExtensions, "brothel">) {
+    const names = new Set(present.map((n) => String(n || "").trim()).filter(Boolean));
+    const brothelHere = normalizeBrothelTalkState(snapshot.brothel);
+    if (brothelHere?.entered) {
+      for (const bp of brothelPeopleInRoom(brothelHere.room)) {
+        if (bp.name) names.add(bp.name);
+      }
     }
+    return [...names];
   }
+  const presentNames = peopleHere(sceneRes?.scene?.present || [], ext);
+  const coLocated = presentNames.includes(peer);
   const requestAcqEdges = mergeAcquaintanceEdges(
     normalizeAcquaintances(ext.acquaintances),
     deriveAcquaintanceEdges({
@@ -224,7 +226,7 @@ export async function POST(req: NextRequest) {
     .slice()
     .reverse()
     .map((r: any) => String(r.narrative || ""))
-    .filter(Boolean)
+    .filter((line: string) => line && line.includes(peer))
     .join("\n")
     .slice(-1100);
   // 先认出这是私聊还是群（群名 = 线程的 with，以 kind 判，不靠名字猜）
@@ -249,13 +251,14 @@ export async function POST(req: NextRequest) {
   // 非群聊的通道判定放在下面（要读上一封信的回合，判断"这封能不能收到回信"）。
 
   // 先落玩家这句（刷新也不丢），再流式生成回复
+  const ownDm = (t: RemoteThread) => t.kind === "dm" && t.with === peer
+    && t.members.includes(me) && t.members.includes(peer) && t.members.length === 2;
   const existing = isGroup
     ? groupThread
-    : (threads.find((t) => t.kind === "dm" && t.with === peer && t.status !== "closed")
-      || threads.find((t) => t.kind === "dm" && t.with === peer));
+    : (threads.find((t) => ownDm(t) && t.status !== "closed") || threads.find(ownDm));
   const base = existing || openThread({
     kind: "dm", with: peer, from: me, members: [me, peer],
-    topic: text.slice(0, 14), intent: "chat", round, seed,
+    topic: text.slice(0, 14), intent: "chat", round, seed: seed + stableSeed(me),
   });
   /**
    * 不在身边时的往返节奏（2026-11-26）：
@@ -278,7 +281,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const withMine = pushOutgoing(base, { text, round, from: me, seed, by: "player" });
+  let withMine = pushOutgoing(base, { text, round, from: me, seed, by: "player" });
   let nextThreads = existing
     ? threads.map((t) => (t.id === existing.id ? withMine : t))
     : [...threads, withMine].slice(-40);
@@ -293,11 +296,11 @@ export async function POST(req: NextRequest) {
    * 写前重读的理由（2026-11-21 系统解剖的真 bug）：等模型的 5–30 秒里，
    * 正文推进可能已经写下 worldEvents / sim / attempts。用请求进来那份 ext 整份写回会静默吞掉。
    */
+  let tidingsTurn: ReturnType<typeof beginTidingsChat>;
+  let spokenReply = "";
   const persist = async (
     list: typeof nextThreads,
     mutate?: (latest: {
-      places: GameExtensions["places"];
-      worldIntel: GameExtensions["worldIntel"];
       events: NonNullable<GameExtensions["npcEvents"]>;
       moods: MoodState[];
       promises: ChatPromise[];
@@ -311,14 +314,30 @@ export async function POST(req: NextRequest) {
       consequences: ConsequenceState;
     }) => Partial<GameExtensions>
   ) => {
-    const fresh = await prisma.gameSession.findUnique({
-      where: { id: sessionId }, select: { extensions: true },
-    });
-    const raw = fresh?.extensions ?? ext;
-    const latest = parseExtensions(raw);
-    const patch = mutate
-      ? mutate({
-          places:latest.places,worldIntel:latest.worldIntel,
+    // 模型等待不占锁。每次发话、收话分别在会话队列重读，再由 stateWriter 用 mergeExtensions 合并。
+    await stateWriter.updateSession(sessionId, async ({ ext: latest, round: now }) => {
+      const fresh = repairDmPeers(normalizeThreads(latest.threads), me);
+      const prior = fresh.find(t => t.id === withMine.id);
+      if (prior && (isGroup ? prior.kind !== "group" || !prior.members.includes(me) : !ownDm(prior))) {
+        throw new Error("当前会话成员已变化。");
+      }
+      let current = prior || withMine;
+      if (!mutate) {
+        if (prior) current = pushOutgoing(prior, { text, round, from: me, seed, by: "player" });
+        withMine = current;
+      } else {
+        // 即使另一段对话已经写回，也只追加本次新生成的几句。
+        const answered = list.find(t => t.id === withMine.id);
+        const replies = answered?.messages.slice(withMine.messages.length) || [];
+        for (const from of new Set(replies.map(m => m.from))) {
+          current = appendNpcReply(current, {
+            from, round, seed: seed + from.length, texts: replies.filter(m => m.from === from).map(m => m.text),
+          });
+        }
+      }
+      nextThreads = prior ? fresh.map(t => t.id === current.id ? current : t) : [...fresh, current].slice(-40);
+      const patch: Partial<GameExtensions> = mutate
+        ? mutate({
           events: latest.npcEvents || [],
           moods: normalizeMoods(latest.moods as MoodState[] | undefined),
           promises: normalizePromises(latest.promises as ChatPromise[] | undefined),
@@ -330,10 +349,33 @@ export async function POST(req: NextRequest) {
           acquaintances: latest.acquaintances || [],
           chatMemory: normalizeChatMemory(latest.chatMemory),
           consequences: normalizeConsequenceState((latest as any).consequences),
-        })
-      : {};
-    const next = mergeExtensions(raw, { threads: list, ...patch });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
+          })
+        : {};
+      const changes = { patch: { threads: nextThreads, ...patch } };
+      if (isGroup || needLetter || selfGag !== "none" || !coLocated || now !== round
+          || (latest.places?.current || "") !== place || !session.sagaId) return changes;
+      if (mutate && (!tidingsTurn?.key || !spokenReply)) return changes;
+      const sceneNow = mutate ? await loadScene(sessionId).catch(() => null) : sceneRes;
+      if (!sceneNow) return changes;
+      const here = peopleHere(sceneNow.scene.present, latest);
+      if (!here.includes(peer)) return changes;
+      // 等待说完期间对方可能已经离席，旧名单与旧角色卡均不能授权入账。
+      return { ...changes, withSheets: { sagaId: session.sagaId, settle(freshSheets: Record<string, any>) {
+        const state = { ext: latest, me, sheets: freshSheets, round: now };
+        const messages: Partial<GameExtensions> = {};
+        if (!mutate) {
+          const line = withMine.messages.at(-1)?.text || "";
+          tidingsTurn = beginTidingsChat(state, peer, here, line);
+          if (tidingsTurn && latest.tidings) messages.tidings = latest.tidings;
+          // 旧情报只记曾向谁透露。新线索一律由真实转述入簿。
+          if (latest.worldIntel) messages.worldIntel = disclose(readIntel(latest.worldIntel), line, peer);
+        } else if (tidingsTurn && finishTidingsChat(state, tidingsTurn, spokenReply)) {
+          messages.tidings = latest.tidings;
+          messages.worldIntel = latest.worldIntel;
+        }
+        return { patch: messages };
+      } } };
+    });
   };
   await persist(nextThreads);
 
@@ -362,9 +404,6 @@ export async function POST(req: NextRequest) {
   }
 
   // ── 生成回复 ────────────────────────────────────────────────────────────
-  const sheets = (session.saga?.characterSheets && typeof session.saga.characterSheets === "object")
-    ? (session.saga.characterSheets as Record<string, Sheet>)
-    : {};
   const relRaw = (session.saga?.relations && typeof session.saga.relations === "object")
     ? (session.saga.relations as Record<string, { level?: number; reason?: string }>)
     : {};
@@ -379,6 +418,10 @@ export async function POST(req: NextRequest) {
     : [peer];
 
   // 对每个回话者的系统提示（信息差按人算——群里各知道各的）
+  function spokenText(line: string) {
+    return tidingsTurn && tidingsTurn.voice !== me && me !== "你"
+      ? line.replaceAll(me, tidingsTurn.voice) : line;
+  }
   function systemFor(speaker: string): string {
     const level = Number(relRaw[speaker]?.level ?? 0);
     const bond = detectBond(sheets[speaker]?.relationNote || sheets[speaker]?.status?.relationNote || relRaw[speaker]?.reason);
@@ -484,7 +527,7 @@ export async function POST(req: NextRequest) {
         return `${head}\n${board}\n（写着「已脱」「没穿」就是真没穿；若你身上衣不蔽体、或你正面对着衣不蔽体的对方——你的语气、神态与回话要按你的性子与关系如实带上这份感受，不能当作没这回事。）`;
       } catch { return ""; }
     })();
-    return [
+    const prompt = [
       `你在扮演「${speaker}」，正在跟${me}用${setting}的方式聊天。${others}`,
       ...(attireBlock ? [attireBlock] : []),
       // v3.45.0 v2：自己(玩家主角)嘴里有口塞时，说话被降级——模型要把「我方来话」处理为闷响
@@ -502,7 +545,7 @@ export async function POST(req: NextRequest) {
       ...(memBlock ? [memBlock] : []),
       // 最近正文（2026-11-26）：他刚和你一起经历过的事。没有这块，他会问"什么账房"
       // 这种刚在正文里演过的东西——记忆断在聊天这一步，人就不是同一个人。
-      ...(recentNarrative
+      ...(!isGroup && coLocated && !tidingsTurn && recentNarrative
         ? [`你们最近一起经历的事（正文，你是当事人之一；引用时按你自己的见闻说，不要复述全文）：\n${recentNarrative}`]
         : []),
       ...(factsBlock ? [`你知道这些事（可以引用，不必全说）：\n${factsBlock}`] : []),
@@ -510,11 +553,13 @@ export async function POST(req: NextRequest) {
       ...(heardBlock ? [heardBlock] : []),
       ...(memoBlock ? [memoBlock] : []),
       ...(shortMemoryBlock ? [shortMemoryBlock] : []),
+      ...(tidingsTurn && speaker === peer ? [tidingsTurn.prompt] : []),
     ...(angerPrompt ? [angerPrompt] : []),
     ...(attitudePrompt ? [attitudePrompt] : []),
       // 尾巴记录：位置放最后，权重最高，且它永远不进玩家视野（流式就被切掉）
       buildDeltaInstruction(),
     ].join("\n");
+    return spokenText(prompt);
   }
 
   /**
@@ -527,7 +572,8 @@ export async function POST(req: NextRequest) {
    * 它只进模型上下文，不进气泡、不落库（存档里玩家那句仍是原话）。
    */
   function historyFor(messages: typeof withMine.messages) {
-    const list = messages.slice(-12);
+    const list = (isGroup ? messages : messages.filter(m => m.from === me || m.from === peer))
+      .slice(tidingsTurn && tidingsTurn.voice !== me ? -1 : -12);
     return list.map((m, i) => {
       const last = i === list.length - 1;
       if (m.by === "player") {
@@ -536,7 +582,7 @@ export async function POST(req: NextRequest) {
           : last
             ? "\n\n（说完另起一段，只写一行 <<DELTA>>{\"mood\":\"…\",\"toward\":1}；mood 与 toward 必写）"
             : "";
-        return { role: "user" as const, content: `${m.from}：${m.text}${trigger}` };
+        return { role: "user" as const, content: spokenText(`${m.from}：${m.text}${trigger}`) };
       }
       if (isGroup) return { role: "assistant" as const, content: `${m.from}：${m.text}` };
       // 私聊：对方的话不带前缀（真机踩过：带了模型就在回复里也加「林舟：」）
@@ -558,7 +604,6 @@ export async function POST(req: NextRequest) {
       };
       const ac = new AbortController();
 
-      const intelligenceLines:{speaker:string;text:string}[]=[];
       let anyFallback = false;
       let repliedThread = withMine;
       /** 每个回话者抽出来的尾巴（等全部说完再统一落地：两个人同时改同一份账会互相覆盖） */
@@ -596,7 +641,7 @@ export async function POST(req: NextRequest) {
             if (chunk.content) {
               reply += chunk.content;
               const safe = stripper.push(chunk.content);
-              if (safe) send({ type: "token", content: safe, from: speaker });
+              if (safe && !tidingsTurn) send({ type: "token", content: safe, from: speaker });
             }
           }
         } catch (err) {
@@ -604,11 +649,10 @@ export async function POST(req: NextRequest) {
           void err;
         }
         const tail = stripper.flush();
-        if (tail) send({ type: "token", content: tail, from: speaker });
+        if (tail && !tidingsTurn) send({ type: "token", content: tail, from: speaker });
 
         // 拆分：台词给玩家，增量留给引擎（解析失败就当没有增量，台词照常落库）
         const parsed = parseChatDelta(reply);
-        if(parsed.text) intelligenceLines.push({speaker,text:parsed.text});
         let deltaObj = parsed.delta;
         let via: "tail" | "fallback" | "none" = deltaObj ? "tail" : "none";
         let deltaErr = parsed.error;
@@ -616,7 +660,7 @@ export async function POST(req: NextRequest) {
         // 降级补齐（P1-1）：模型不吐尾巴时单独问一次判断。
         // 真机实测：写长人设的中小模型有一半概率把台词当全部任务，只在系统提示里要求不够。
         // 闸门：只在缺失时调、只问判断（160 token、温度 0.2）、一次往来最多 2 次。
-        if (!deltaObj && !ac.signal.aborted && extraCalls < MAX_EXTRA_CALLS
+        if (!tidingsTurn && !deltaObj && !ac.signal.aborted && extraCalls < MAX_EXTRA_CALLS
           && parsed.text.replace(/\s/g, "").length >= 6) {
           extraCalls += 1;
           try {
@@ -645,6 +689,12 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        // 现场信息只沿传闻网走。不能经模型尾注另造宝物、传给旁人或把拒答写成经历。
+        if (tidingsTurn && deltaObj) {
+          deltaObj = Object.fromEntries(Object.entries(deltaObj).filter(([k, v]) =>
+            (k === "toward" || k === "anger") && typeof v === "number" || k === "silent"));
+          if (deltaObj.silent) deltaObj.silent = true;
+        }
         deltas.push({
           speaker,
           delta: deltaObj,
@@ -657,11 +707,11 @@ export async function POST(req: NextRequest) {
           const silentReason = typeof deltaObj?.silent === "string" && deltaObj.silent.trim()
             ? deltaObj.silent.trim().slice(0, 60)
             : "他冷着脸，没有回复";
-          send({ type: "silent", from: speaker, reason: silentReason });
+          send({ type: "silent", from: speaker, reason: tidingsTurn ? "他没有接话。" : silentReason });
           continue;
         }
 
-        let texts = parsed.text
+        let texts = (tidingsTurn && fallback ? "" : parsed.text)
           .split(/\n+/)
           .map((l) => l
             // 剥行首「一个短名字 + 冒号」：气泡上已有名字，句子里不该再有。
@@ -680,6 +730,11 @@ export async function POST(req: NextRequest) {
 
         // 在上一个回话者之后继续追加（群聊里第二个人能看见第一个人说了什么）
         repliedThread = appendNpcReply(repliedThread, { texts, round, seed: seed + speaker.length, from: speaker });
+        if (tidingsTurn && speaker === peer) {
+          const visible = repliedThread.messages.slice(withMine.messages.length).map(m => m.text).join("\n");
+          if (!fallback) spokenReply = visible;
+          send({ type: "token", content: visible, from: speaker });
+        }
         nextThreads = nextThreads.map((t) => (t.id === repliedThread.id ? repliedThread : t));
       }
 
@@ -839,7 +894,6 @@ export async function POST(req: NextRequest) {
           offersAfter = offers;
           return {
             npcEvents: events, moods, promises, heard, chatMemos, offers, itemRumors, consequences,
-            worldIntel: intelligenceLines.reduce((list,line)=>harvest(disclose(list,text,line.speaker),line.text,line.speaker,latest.places?.known||[],Object.keys(sheets)),readIntel(latest.worldIntel)),
             acquaintances: acqNext, chatMemory: memStep.memory,
           };
         });

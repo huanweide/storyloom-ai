@@ -1,3 +1,4 @@
+import {dueForInspection,inspectDue} from "@/core/game/palace-inspection";
 import {readdir} from "node:fs/promises";
 import path from "node:path";
 import {avatarFileHash} from "@/core/game/avatar";
@@ -110,6 +111,7 @@ function summarizeSheet(name: string, sheet: Rec, sagaId: string, isSelf: boolea
 import {publicVisit,syncNightCast} from "@/core/game/night-story-server";
 import {streetCast} from "@/core/game/town-residents";
 import {visitView} from "@/core/game/town-visit";
+import {sealWithdrawnAccord} from "@/core/game/palace-service-server";
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
@@ -152,6 +154,13 @@ export async function GET(req: Request) {
       Object.assign(sheets,seeded.sheets)
     }
     const ext = parseExtensions(session.extensions) as Rec;
+    if(dueForInspection(ext)){
+      const current=await stateWriter.updateSession(sessionId,({ext:live})=>({withSheets:{sagaId,settle(latest){
+        // 在队列里再读一次，防止并发的交涉或新一天覆盖。
+        const note=inspectDue(live,latest);if(!note)return {};Object.assign(sheets,latest);return {saveSheets:true,patch:{townVisit:live.townVisit,repute:live.repute}};
+      }}}));
+      Object.assign(ext,current.ext);
+    }
     // 夜班复用在任巡捕。首次入夜建档，后续只在缺员时递补。
     const duty=ext.justice?.career?.seats;
     if(ext.clock?.period===3&&(!duty||["patrol_runner","patrol_captain","commander"].some(k=>{
@@ -169,7 +178,8 @@ export async function GET(req: Request) {
       });
       ext.justice=next.result;
     }
-    let nightView=visitView(ext,me,sheets);
+    const townItems=Array.isArray(session.states[0]?.items)?session.states[0].items:[];
+    let nightView=visitView(ext,me,sheets,townItems);
     if(nightView.v.venue==="manor"&&JSON.stringify(ext.townVisit?.estate)!==JSON.stringify(nightView.entry.estate)){
       await stateWriter.updateSession(sessionId,({ext:latest,round})=>{
         const local=visitView(latest,me,sheets);
@@ -177,13 +187,15 @@ export async function GET(req: Request) {
         return {patch:{townVisit:local.v}};
       });
     }
-    if(sagaId&&["manor","inn","homes"].includes(nightView.v.venue)){
+    if(sagaId&&["manor","inn","homes","palace"].includes(nightView.v.venue)){
       const updated=await syncNightCast(sagaId,nightView,session.currentRound);
       if(updated)Object.assign(sheets,updated);
     }
 
 
-    if(sagaId)nightView=await syncCity(sagaId,ext,me,sheets,session.currentRound);
+    if(sagaId)nightView=await syncCity(sagaId,ext,me,sheets,session.currentRound,undefined,undefined,townItems);
+    if(nightView.palace&&nightView.v.palace.service.shift?.accord?.closed&&!ext.townVisit?.palace?.service?.shift?.accord?.closed)
+      await sealWithdrawnAccord(sessionId,nightView);
     const econ = normalizeEconomy(ext.economy, typeof session.saga.sourceSnapshot === "string" ? session.saga.sourceSnapshot : "");
     const cons = normalizeConsequenceState(ext.consequences);
     const att = deriveWorldAttitude(cons.transgression);
@@ -242,7 +254,7 @@ export async function GET(req: Request) {
       sagaId,
       me,
       round: Math.max(1, Number(session.currentRound) || 1),
-      visit: publicVisit(nightView,sheets,Array.isArray(session.states[0]?.items)?session.states[0].items:[]),
+      visit: publicVisit(nightView,sheets,townItems),
       currentPlace,
       presentNames,
       journey,

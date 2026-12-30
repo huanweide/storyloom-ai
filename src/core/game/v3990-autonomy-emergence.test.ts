@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-vi.mock("@/core/llm/client", () => ({ completeText: vi.fn() }));
+vi.mock("@/core/llm/game-client", () => ({ completeText: vi.fn() }));
 
-import { completeText } from "@/core/llm/client";
+import { completeText } from "@/core/llm/game-client";
 import {
   ACTION_SEMANTICS,
   buildSemanticBoard,
@@ -285,6 +285,7 @@ describe("运行时：LLM 优先，失败退回纯函数兜底", () => {
   it("LLM 失败退回字面规则", async () => {
     mockComplete.mockRejectedValueOnce(new Error("network"));
     const r = await resolveActionSemantics("我把她按在墙上");
+    expect(mockComplete).toHaveBeenCalledTimes(1);
     expect(r.source).toBe("rule");
     expect(r.tags).toContain("coercion");
   });

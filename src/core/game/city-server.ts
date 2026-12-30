@@ -13,8 +13,9 @@ export async function syncCity(
   round: number,
   move?: { name: string; room: string },
   involved?: string,
+  items:readonly unknown[]=[],
 ) {
-  const view = visitView(ext, me, sheets);
+  const view = visitView(ext, me, sheets, items);
   const day =
     view.v.venue === "inn" && !view.entry.outside && !view.entry.privateDoor
       ? view.clock.day
@@ -24,7 +25,7 @@ export async function syncCity(
     Object.assign(latest, add);
     if (move && Object.hasOwn(latest, move.name))
       latest[move.name] = residentSheet(latest[move.name], move.room, round);
-    const current = visitView(ext, me, latest);
+    const current = visitView(ext, me, latest, items);
     const changed = writeCityCards(current, latest);
     return move || changed || Object.keys(add).length ? { sheets: latest } : {};
   });
@@ -64,5 +65,5 @@ export async function syncCity(
       }
     });
   }
-  return visitView(ext, me, sheets);
+  return visitView(ext, me, sheets, items);
 }

@@ -1,3 +1,7 @@
+import {inspectDue} from "@/core/game/palace-inspection";
+import {closingHostOf,negotiateClosingStay} from "@/core/game/closing-negotiation";
+import {applyMoneyChanges} from "@/core/game/economy";
+import {consultCourt} from "@/core/game/palace-dialogue";
 import type {CraftContext} from "@/core/game/workshop";
 import {advanceWorkshops} from "@/core/game/workshop-story";
 import {townPossessions} from "@/core/game/city-property";
@@ -6,6 +10,9 @@ import {cityMeeting,meetingOp} from "@/core/game/city-meeting";
 import {adventureItems,recordAdventure} from "@/core/game/adventure-items"
 import {normalizeEconomy} from "@/core/game/economy"
 import {syncCity} from "@/core/game/city-server";
+import {isCourtAction} from "@/core/game/palace-service";
+import {settleCourtAction} from "@/core/game/palace-service-server";
+import {commissionHousehold} from "@/core/game/royal-house-server";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { stateWriter } from "@/core/game/state-write";
@@ -46,12 +53,67 @@ export async function POST(req: Request) {
         if (!row?.saga) throw Error("会话不存在");
         const sheets = (row.saga.characterSheets || {}) as Record<string, any>,
           me = row.saga.playAsName || "主角";
-        const view = visitView(ext, me, sheets);
+        const view = visitView(ext, me, sheets,items);
+        const checkedAttire=view.palace||body.venue==="palace"?JSON.stringify(sheets[me]?.attire??null):null;
         if (body.revision !== view.v.revision)
           throw Error("进度已更新，请重试");
         if(view.v.night.scene?.seed==="cityTalk" && !["endScene","enter"].includes(body.op))throw Error("请先结束这段交谈")
         if(view.watch.held&&!(body.op==="enter"&&body.venue==="justice"))throw Error("收押期间请先回巡守卫所。");
         if(view.watch.guard&&!["giveUp","showPapers","runWatch"].includes(body.op))throw Error("请先回应巡夜人的盘问。");
+        await consultCourt(body,view,sheets,me,req.signal);
+        if(body.op==="closing_negotiate"){
+          if(!view.closed)throw Error("此刻并未打烊。");
+          const host=closingHostOf(view.v.venue,view.people);
+          const econ=normalizeEconomy(ext.economy);
+          const itemNames=items.map((it:any)=>String(it?.name||"")).filter(Boolean);
+          const decision=await negotiateClosingStay({
+            venue:view.v.venue,
+            place:view.place,
+            host,
+            playerName:me,
+            words:String(body.text||""),
+            itemNames,
+            balance:econ.wallet.amount,
+            currency:econ.wallet.currency,
+            signal:req.signal,
+          });
+          let nextExt:Record<string,any>={...ext};
+          let paidNote="";
+          const vNext={...view.v,last:`${host}：${decision.reply}`} as Record<string,any>;
+          if(decision.outcome==="allow"){
+            if(decision.cost>0&&body.acceptCost===true){
+              if(econ.wallet.amount<decision.cost)throw Error(`钱囊不足，${host}开价 ${decision.cost} ${econ.wallet.currency}。`);
+              const nextWallet=applyMoneyChanges(econ.wallet,[{who:"主角",delta:-decision.cost,reason:`打烊留宿·${host}`}]).next;
+              nextExt={...nextExt,economy:{...econ,wallet:nextWallet}};
+              paidNote=`（实付 ${decision.cost} ${econ.wallet.currency}）`;
+            }
+            vNext.closingStay={venue:view.v.venue,day:view.clock.day,period:view.clock.period,host,reply:decision.reply};
+          }
+          const nextView=visitView({...nextExt,townVisit:vNext},me,sheets,items);
+          const msg=`${host}：「${decision.reply}」${paidNote}`;
+          return {
+            patch:{
+              townVisit:nextView.v,
+              ...(nextExt.economy!==ext.economy?{economy:nextExt.economy}:{}),
+              npcEvents:appendEvent(ext.npcEvents,{line:`${view.place} · ${msg}`,kind:"panel",who:[me,host],knownBy:[me,host],round,weight:"minor"}),
+            },
+            result:{ok:true,msg,decision,visit:publicVisit(nextView,sheets,items)},
+          };
+        }
+        if(isCourtAction(body.op)){
+          if(!row.sagaId||!stateId)throw Error("请先完成开场，再到值房办事。");
+          const result:Record<string,unknown>={};
+          return {result,withSheets:{sagaId:row.sagaId,settle(latest:Record<string,any>){
+            const out=settleCourtAction({ext,round,items,stateId},me,latest,body);
+            Object.assign(result,{ok:true,msg:out.msg,visit:publicVisit(out.view,latest,out.items)});
+            return {patch:out.patch,stateWrites:[{id:stateId,items:out.items}],saveSheets:true};
+          }}};
+        }
+        if(body.op==="palaceRoster"){
+          if(!row.sagaId||!view.palace||view.v.room!=="court"||view.palace.hidden||!view.palace.allowed.includes("court"))
+            throw Error("请先到外朝查阅宫籍。");
+          Object.assign(sheets,await commissionHousehold(row.sagaId,me,sheets,req.signal));
+        }
         const gen = sceneOps.has(body.op)
           ? await generateNightScene(
               view,
@@ -83,7 +145,7 @@ export async function POST(req: Request) {
           })
           Object.assign(sheets,updated.sheets)
         }
-        let next = visitView({ ...ext, ...patch }, me, sheets);
+        let next = visitView({ ...ext, ...patch }, me, sheets,newPages??items);
         // 过夜换户与行动一起保存，避免下次读档误判同名、重复建卡。
         if (patch.townVisit) patch.townVisit.street = next.street.state;
         if (patch.townVisit) patch.townVisit.estate = next.entry.estate;
@@ -91,7 +153,7 @@ export async function POST(req: Request) {
           const roster=await syncNightCast(row.sagaId,next,round)
           if(roster&&next.palace)Object.assign(sheets,roster)
           const move=["settle","moveOut"].includes(body.op)?{name:body.target,room:body.op==="settle"?body.room:""}:undefined
-          next=await syncCity(row.sagaId,{...ext,...patch},me,sheets,round,move,body.op==="streetSnatch"?body.target:undefined)
+          next=await syncCity(row.sagaId,{...ext,...patch},me,sheets,round,move,body.op==="streetSnatch"?body.target:undefined,newPages??items)
           if(patch.townVisit)patch.townVisit.city=next.v.city
         }
 
@@ -144,7 +206,7 @@ export async function POST(req: Request) {
             return {sheets:{...latest,[name]:updated}}
           })
           Object.assign(sheets,healed.sheets)
-          next=visitView({...ext,...patch},me,sheets)
+          next=visitView({...ext,...patch},me,sheets,bag)
         }
         const events =
           body.op === "enter"
@@ -164,14 +226,18 @@ export async function POST(req: Request) {
               };
         const result={ok:true,msg,visit:publicVisit(next,sheets,bag)};
         const withSheets=sagaId&&stateId?{sagaId,settle:(latest:Record<string,any>)=>{
+          if(checkedAttire!==null&&JSON.stringify(latest[me]?.attire??null)!==checkedAttire)
+            throw Error("穿戴已变化，请重新核对通行资格。");
           const before=JSON.stringify(latest);
           const c:CraftContext={ext:{...ext,...patch},items:bag,sheets:latest,me,round};
           const {changed,lines}=advanceWorkshops(c,true);
-          if(!changed)return {};
-          const receipt=lines.join(" ");
-          const update:Record<string,unknown>={workshops:c.ext.workshops};
+          const inspection=inspectDue(c.ext,latest);
+          if(!changed&&!inspection)return {};
+          const receipt=[...lines,inspection].filter(Boolean).join(" ");
+          const update:Record<string,unknown>={...(changed?{workshops:c.ext.workshops,tidings:c.ext.tidings,worldIntel:c.ext.worldIntel,caravan:c.ext.caravan}:{}),...(inspection?{repute:c.ext.repute}:{})};
+          if(inspection)next=visitView(c.ext,me,latest,c.items);
           if(receipt){
-            const keeper=c.ext.workshops.shops.find((s:any)=>s.city===c.ext.workshops.city&&s.kind===next.v.room)?.keeper;
+            const keeper=c.ext.workshops?.shops.find((s:any)=>s.city===c.ext.workshops.city&&s.kind===next.v.room)?.keeper;
             const people=[me,...keeper?[keeper]:[]];
             update.npcEvents=appendEvent(events.npcEvents||ext.npcEvents,{line:receipt,kind:"panel",who:people,knownBy:people,round,weight:"minor"});
             result.msg=[msg,receipt].filter(Boolean).join(" ");

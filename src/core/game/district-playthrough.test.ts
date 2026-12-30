@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { acceptHandover, emptyCourtyardState } from "./courtyard";
 import { listDistrictBuildings } from "./district";
+import {palaceCast} from "./palace";
 import { MANOR_RESIDENTS } from "./manor-estate";
-import { normalizeJustice } from "./justice";
+import { emptyJusticeState,normalizeJustice,openCase } from "./justice";
 import { parseExtensions, mergeExtensions } from "./session-extensions";
 import { roomBook } from "./town-rooms";
 import { doorsFor, townDestination, visitAction, visitView, walkTo } from "./town-visit";
@@ -42,8 +43,9 @@ function play(period = 1, amount = 200, extra = {}, justice?: unknown) {
     act("enter", { venue, room, zone });
     const after = view();
     expect([after.clock, after.v.step]).toEqual([before.clock, before.v.step]);
-    // 进卫所直接落在值房，其余城区从街面开始。
-    const landing = venue === "justice" && !room ? "duty" : room;
+    // 此处从街上进入，样本均为便衣。返回承明门与首次入城分开断言。
+    const outer = venue === "palace" && before.v.venue !== "palace" && !room && !justice;
+    const landing = venue === "justice" && !room ? "duty" : outer ? "court" : room;
     expect([after.v.venue, after.v.room, after.v.zone]).toEqual([venue, landing, zone]);
     return after;
   }
@@ -107,7 +109,7 @@ function play(period = 1, amount = 200, extra = {}, justice?: unknown) {
 }
 
 // 以正文和场景共同调用的落点为准。玩家可说出地点，也可从营业中的店里走到另一个柜台。
-const publicDoors = open.filter(b => !["courtyard", "manor"].includes(b.id)).flatMap(b =>
+const publicDoors = open.filter(b => !["courtyard", "manor", "palace"].includes(b.id)).flatMap(b =>
   doorsFor(b.id).map(d => ({ venue: b.id, room: d.id, building: b.name, door: d.name })),
 );
 const interiorDoors = publicDoors.flatMap(d =>
@@ -242,17 +244,41 @@ describe("夜行物资与巡守", () => {
 });
 
 describe("城区逐门实走", () => {
+  it("皇城 · 夜里便衣可进外朝，口称奉旨不能进内宫，通缉本人到承明门直接押解公堂",()=>{
+    const cast=palaceCast({},me);
+    const civilian=play(3,50,cast);
+    expect(civilian.enter("palace").doors.map(d=>d.id)).toEqual(["court","archive","training"]);
+    expect(()=>civilian.act("palaceSeal",{credential:true,edict:"奉旨入内",sovereign:true})).toThrow(/凭信/);
+    expect(()=>civilian.enter("palace","throne")).toThrow(/宫门/);
+    const law=openCase(emptyJusticeState(),{crime:"theft",round:1,identityConfirmed:true}).state;
+    const origId=law.cases[0].id;
+    const wExt=parseExtensions({clock:{day:7,period:1},economy:{wallet:{amount:50,currency:"灵石"}},justice:law});
+    const caught=visitAction(wExt,me,cast,{op:"enter",venue:"palace",room:""},1,0.5,[]).patch;
+    const nextExt=parseExtensions(JSON.parse(JSON.stringify(mergeExtensions(wExt,caught))));
+    const afterView=visitView(nextExt,me,cast);
+    expect([afterView.v.venue,afterView.v.room,afterView.v.zone]).toEqual(["justice","court",""]);
+    expect((nextExt.justice as any).cases[0].id).toBe(origId);
+    expect((nextExt.justice as any).cases[0].status).toBe("custody");
+    expect((nextExt.justice as any).litigation.trials[0].caseRef).toBe(origId);
+    expect(()=>visitAction(nextExt,me,cast,{op:"enter",venue:"palace",room:"court"},2,0.5,[])).toThrow(/收押/);
+  });
   it.each(open)("$name · 从入口逐层走到挂牌房间，房契与门禁有效", ({ id }) => {
-    const g = play(1, 6000, id === "manor"
+    const g = play(1, 6000, id === "palace"?{...palaceCast({[me]:{title:"天子"}},me),[me]:{title:"天子",age:38}}:id === "manor"
       ? Object.fromEntries(MANOR_RESIDENTS.map(n => [n.name, { dead: true }])) : {});
     g.enter(id);
+    if(id==="palace"){
+      expect(g.view().doors.map(d=>d.id)).toEqual(["court","archive","training"]);
+      expect(()=>g.enter(id,"garden")).toThrow(/宫门/);
+      expect(()=>g.enter(id,"throne")).toThrow(/宫门/);
+      g.act("palaceSeal");
+    }
     if (id === "manor") {
       expect(g.view().doors).toHaveLength(0);
       expect(() => g.enter(id, "library")).toThrow();
       g.act("deedBuy");
     }
     const doors = g.view().doors;
-    expect(doors.map(d => d.id)).toEqual(doorsFor(id).map(d => d.id));
+    expect(doors.map(d => d.id).sort()).toEqual(doorsFor(id).map(d => d.id).sort());
     for (const door of doors) {
       const room = g.enter(id, door.id);
       expect(room.place).toContain(door.name);

@@ -47,7 +47,8 @@ import {
 import { readSheetVitals } from "@/core/game/courtyard";
 import type { VisiblePromise } from "@/core/game/visible-career";
 import { cardBag, workshopDuty, type CardItem } from "@/core/game/character-dossier";
-import { CraftRecord, EquippedList } from "./CharacterDossier";
+import { observerLoadout, type CardLoadout } from "@/core/game/card-loadout";
+import { CraftRecord, EquippedList, SeenLoadout } from "./CharacterDossier";
 import styles from "./CharacterDossier.module.css";
 import {
   UNIFIED_CATEGORY_LABEL,
@@ -275,12 +276,14 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 }
 
 export function CharacterSheetView({
-  allLive = false, fieldOnly = false,
+  allLive = false, fieldOnly = false, loadout, askItem,
   sheet, grouped, concealed, playerName, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
 }: {
   sheet: SheetLike | null;
   allLive?: boolean;
   fieldOnly?: boolean;
+  loadout?: CardLoadout;
+  askItem?: (name: string) => void;
   grouped: Record<string, SheetItemLike[]>;
   concealed?: ReadonlySet<string>;
   playerName?: string | null;
@@ -325,6 +328,8 @@ export function CharacterSheetView({
     return <p className="py-16 text-center text-xs text-[var(--nv-text-muted)]">从左边名录里选一个人</p>;
   }
 
+  const observer = fieldOnly || (playerName ? sheet.name !== playerName : !sessionId && !sheet.isPlayer);
+  const visible = observer ? loadout ?? observerLoadout(unifiedItemsAll, concealed) : null;
   const relCount = groups.kin.length + groups.close.length + groups.other.length;
   const relation = playerName && playerName !== sheet.name
     ? sheet.relations?.find(r => r.name === playerName)?.relation : "";
@@ -374,7 +379,7 @@ export function CharacterSheetView({
   const TABS: Array<{ k: TabKey; label: string; n?: number }> = [
     { k: "attr", label: "概览" },
     { k: "skill", label: "本事" },
-    { k: "bag", label: "物品栏", n: unifiedItemsAll.length },
+    { k: "bag", label: "物品栏", n: visible ? visible.gear.length + visible.bag.length : unifiedItemsAll.length },
     { k: "social", label: "人际", n: relCount },
     { k: "life", label: "生涯" },
     { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length + memories.length },
@@ -517,6 +522,11 @@ export function CharacterSheetView({
       {/* ═══ 属性 ═══ */}
       {tab === "attr" && (
         <>
+          {visible ? <SeenLoadout pack={visible} askItem={askItem} /> : (
+            <EquippedList inventory={unifiedItemsAll} onPick={id => {
+              setPickItem(id); setBagCat("all"); setTab("bag");
+            }}/>
+          )}
           <div className={styles.profile}>
             <Frame title="名牒" sub={sheet.dead ? "已殁" : sheet.isPlayer ? "当前扮演" : undefined}>
               <Row k="身份" v={[...new Set([sheet.role, sheet.title].filter(Boolean))].join(" · ")} />
@@ -547,9 +557,6 @@ export function CharacterSheetView({
             </Frame>
           </div>
           {!fieldOnly && <>
-          <EquippedList inventory={unifiedItemsAll} onPick={id => {
-            setPickItem(id); setBagCat("all"); setTab("bag");
-          }}/>
           <PracticePanel key={sheet.name} sheet={sheet} compact passive sessionId={contextSessionId||sessionId} sagaId={sagaId}/>
 
           {((town && (bio || sheet.cares)) || cityChapter || cityRelations.length > 0 || memories.length > 0) && (
@@ -647,7 +654,10 @@ export function CharacterSheetView({
       {/* ═══ 本事 ═══ */}
       {tab === "skill" && <PracticePanel key={sheet.name} sheet={sheet} passive sessionId={contextSessionId||sessionId} sagaId={sagaId}/>}
 
-      {tab === "bag" && (
+      {tab === "bag" && visible && (visible.gear.length || visible.bag.length
+        ? <SeenLoadout pack={visible} askItem={askItem} />
+        : <p className="py-8 text-center text-sm">未见随身物</p>)}
+      {tab === "bag" && !visible && (
         <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>
           <div className="mb-2.5 flex flex-wrap gap-1.5" role="tablist" aria-label="物品分类筛选">
             {UNIFIED_CATEGORY_ORDER.map((cat) => {

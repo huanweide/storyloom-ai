@@ -417,6 +417,8 @@ const GAME_SYSTEM_PROMPT = `你是一位资深互动小说大师，正在与用�
 17. 若本轮确实写到成年双方自愿完成的亲密（双修/床笫之事，不限道侣），另写一行 FAMILY|dual|completed|对方名字（对方是成年女性；不止一位就各写一行）；
    若被拒绝、打断、尚未发生或一方不自愿，写 FAMILY|dual|blocked|对方名字。
    用了避孕套/避孕药、或只在体外结束，就别写 completed（写 INTIMACY 回执即可）。
+   已出生而未命名的非玩家子女，若本轮由家人正式取名，可单列 FAMILY|name|母亲姓名|孩子全名。不可代玩家给自己的孩子取名，不能将血缘存疑写成获认皇嗣。
+   两名非玩家角色之间，只有本轮正文已经确认双方成年、自愿、确实可能受孕，才单列 FAMILY|npc|completed|母亲姓名|另一方姓名。两者都须用角色卡真名，同一母亲可有多位候选，每对一行。不得把玩家填进 npc 回执，亦不另写 dual 或玩家的 INTIMACY。传闻、猜疑、同室、请安、夜访、受贿或防护均不算。血缘存疑保留悬念，不能指定生父。
    没有亲密互动就完全不写这行。不要写怀孕、生产或孩子年龄等 FAMILY 结果，那些由系统按日子与概率结算。
 19. **世界变动（可选；涉及所在、持有、人物状态或证据推进时尽量写）**：在选项之后另起一行写段头 ===世界变动===，下一行写 WG| 加一行 JSON，形如：
 WG|{"summary":"这一拍世界变了什么（一句话）","entities":{"upsert":[{"id":"actor:掌柜","kind":"actor","label":"掌柜"}]},"edges":{"upsert":[{"fromId":"actor_player","type":"at","toId":"loc:临江渡酒馆","value":{"role":"placement"}}],"expire":[]},"stateSlots":{"upsert":[]},"evidence":{"transitions":[{"entityId":"evidence:城南旧案","to":"seen"}]}}
@@ -1066,7 +1068,7 @@ export function parseGameOutput(rawOutput: string): {
    */
   beat: string;
   /** 家庭结算凭据：只报告双修是否自愿完成，不报告怀孕结果。 */
-  familyMarks: Array<{ kind: "dual"; outcome: "completed" | "blocked"; target: string }>;
+  familyMarks: Array<{ kind: "dual" | "npc" | "name"; outcome: "completed" | "blocked"; target: string; mother?:string }>;
   /** 尝试律：本轮结果档位（默认「未定」= 什么都不结算）。引擎只认这个，不认玩家输入 */
   attempt: AttemptResult;
   /** 世界变动（W12 · 2026-12-19）：===世界变动=== 段里 WG| 之后的 JSON 原文；没有就是 null。写坏了不罚正文 */
@@ -1090,7 +1092,7 @@ export function parseGameOutput(rawOutput: string): {
   const newReveals: Array<{ name: string; owner: string }> = [];
   const causality: Array<{ type: string; subject: string; description: string }> = [];
   const causalityDone: Array<{ subject: string; type?: string }> = [];
-  const familyMarks: Array<{ kind: "dual"; outcome: "completed" | "blocked"; target: string }> = [];
+  const familyMarks: Array<{ kind: "dual" | "npc" | "name"; outcome: "completed" | "blocked"; target: string; mother?:string }> = [];
   let plotProgress = -1;
   /** 这一拍（BEAT|）：只取第一条，多余的忽略——一轮只该有一拍 */
   let beat = "";
@@ -1345,6 +1347,14 @@ if (relationLines.length) relationRaw = relationLines.filter(Boolean).join("\n")
       if (parts.length >= 3 && parts[0] && parts[1] && parts[2]) {
         causality.push({ type: parts[0], subject: parts[1], description: parts[2] });
       }
+    } else if (/^FAMILY\s*\|\s*name\s*\|/.test(line.trim())) {
+      const parts=line.trim().split("|").map(s=>s.trim());
+      if(parts.length===4&&parts[2]&&parts[3])familyMarks.push({kind:"name",outcome:"completed",mother:parts[2],target:parts[3]});
+    } else if (/^FAMILY\s*\|\s*npc\s*\|/.test(line.trim())) {
+      const parts = line.trim().split("|").map(s=>s.trim());
+      if(parts.length===5 && parts[3] && parts[4] && parts[3].length<=60 && parts[4].length<=60 &&
+        (parts[2]==="completed" || parts[2]==="blocked"))
+        familyMarks.push({kind:"npc",outcome:parts[2],mother:parts[3],target:parts[4]});
     } else if (/^FAMILY\s*\|\s*dual\s*\|/.test(line.trim())) {
       const parts = line.trim().split("|").map((s) => s.trim());
       const outcome = parts[2] === "completed" ? "completed" : parts[2] === "blocked" ? "blocked" : null;
