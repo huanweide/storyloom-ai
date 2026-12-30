@@ -1,6 +1,7 @@
+import {adjustHit, strikeTraits, tickTraits, traitSpeed, traitsOf} from "./combat-traits";
 import { defend, type GateDefense } from "./sect-defense";
 import { createHash, randomUUID } from "node:crypto";
-import { activeMoves, battleStats, effectOf, readVisual } from "./study-loadout";
+import { artRows, activeMoves, battleStats, effectOf, readVisual } from "./study-loadout";
 import { reversedMaster, lessonsOf, publicWitnesses } from "./study-catalog";
 import { appendEvent } from "./world-memory";
 import { buildFighterProfile, type ArenaState } from "./arena";
@@ -117,6 +118,12 @@ const strings = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()) : [];
 const moves = (s: Dict) => activeMoves(s);
 const arts = (s: Dict) => [...moves(s), ...strings(s.traits), ...strings(s.tags)].join(" ");
+function traits(c:Context,f:Fighter,move?:string){
+  const owner=who(c,f),card=sheet(c,f);
+  if(!card)return [];
+  const passives=card.sectArts?artRows(card).filter(r=>r.passive).map(r=>r.name):[];
+  return traitsOf(card,c.items,owner,passives,move,owner===c.me);
+}
 function stats(c: Context, f: Fighter) {
   const s = sheet(c, f),
     owner = who(c, f),
@@ -125,7 +132,7 @@ function stats(c: Context, f: Fighter) {
     r = parseRealm(p.realm);
   return {
     ...p,
-    speed: Number(s.speed) || p.speed,
+    speed: (Number(s.speed) || p.speed) + traitSpeed(f,traits(c,f)),
     rank: r.rank,
     level: r.level,
     master: reversedMaster(s) || /绝世|无双|登峰造极|天下无敌/.test(arts(s)),
@@ -365,7 +372,7 @@ export function invitation(c:Context,b:Exchange,previousId?:string){
       JSON.stringify([b.queue,b.fighters,b.site,memory(c).used,b.rounds]))};
 }
 const mine = (c: Context, i: Dict) => !i.owner || i.owner === "主角" || i.owner === c.me;
-const weapon = (i: Dict) => !i.damaged && (i.craft?.slot==="held" || /武器|兵器|weapon|剑|刀|枪|棍|暗器/.test(i.category + " " + i.name));
+const weapon = (i: Dict) => !i.damaged && !(i.durability<=0 || i.craft?.durability<=0) && (i.craft?.slot==="held" || /武器|兵器|weapon|剑|刀|枪|棍|暗器/.test(i.category + " " + i.name));
 const ground = (c: Context, i: Dict) =>
   !!here(c) && i.owner === "场景" && i.place === here(c) && i.quantity > 0 && !i.hidden && weapon(i);
 export function view(c: Context, b: Exchange): FieldView {
@@ -415,7 +422,7 @@ export function view(c: Context, b: Exchange): FieldView {
     night: isNightPeriod(clock.period),
     queue: b.queue,
     spent: b.spent,
-    pending: b.pending,
+    pending: b.pending && { ...b.pending, original: undefined },
     dialogue:b.dialogue,
     offer:b.offer,
     notice: b.notice,
@@ -526,6 +533,7 @@ function itemAction(c: Context, cmd: Dict, f: Fighter, target?: Fighter) {
       return `使用${i.name}，真气恢复${gain}`;
     }
     if (u.kind === "dispel") {
+      delete f.conditions;
       const gain = Math.max(1, Math.min(22, Math.trunc(Number(u.power) || 10)));
       f.hp = Math.min(f.max, f.hp + gain);
       return `使用${i.name}，气息渐稳，恢复${gain}`;
@@ -847,6 +855,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
     if(t.move&&t.action!=="run")check(usable(c,p,t.move),"兵刃不合");
     speak(p,t.words);
   };
+  let usedArt: string | undefined;
   const strike = (a: Fighter, d: Fighter, move: string, choice: string, reaction?:Tactic) => {
     if(reaction){
       d=by(reaction.actor)!;
@@ -854,6 +863,12 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       choice=reaction.action;
     }
     const defendingSkill=d===me?skill:reaction?.move||"";
+    const original = a===me ? skill : pending?.original || (pending ? move : tactic?.move || move);
+    if (original && original!=="直拳" && (a.qi??a.maxQi??40)>=8 && moves(sheet(c,a)).includes(original)) {
+      usedArt=original;
+    }
+    const attackTraits=traits(c,a,usedArt);
+    const guardTraits=traits(c,d);
     const A = stats(c, a),
       D = stats(c, d),
       crush = beats(A, D);
@@ -879,7 +894,6 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
           c.inventoryChanged = true;
         }
       }
-      const original=a===me?skill:tactic?.move;
       const reserve = a.maxQi ?? battleStats(sheet(c,a)).qi;
       const qi = a.qi ?? reserve;
       const focus = original && original!=="直拳" ? effectOf(original, sheet(c, a)).force : 0;
@@ -904,6 +918,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       if(original&&move!==original&&D.power>=20&&!a.masked)line+="对手认出了「"+original+"」的路数，";
       if (/蓄力|重击|下死手/.test(a===me?note:pending?.intent||tactic?.intent||"")) dmg += 3;
     }
+    dmg=adjustHit(dmg,a,attackTraits,guardTraits,d);
     if (choice === "run") {
       if (!crush && (D.speed >= A.speed || footwork.test(defendingSkill))) {
         d.out = true;
@@ -919,16 +934,18 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
         line += choice === "protect" ? "横身护住同伴。" : "架住来势。";
       }
     } else if (choice === "counter") {
-      const back = crush ? 0 : Math.min(a.hp, Math.ceil(D.attack * 0.7));
+      const back = crush ? 0 : Math.min(a.hp, adjustHit(Math.ceil(D.attack * 0.7),d,guardTraits,attackTraits,a));
       a.hp -= back;
+      if(back)line+=strikeTraits(d,a,guardTraits,attackTraits,back);
       line += (defendingSkill ? d===me?alias(defendingSkill):reaction?.alias||defendingSkill : "出拳") + "对轰，" + a.name + "受创" + back + "。";
     }
     delete d.guard;
     dmg = Math.min(d.hp, dmg);
     d.hp -= dmg;
+    line+=strikeTraits(a,d,attackTraits,guardTraits,dmg);
     // 对轰也可能先把攻击者打倒，不能按队伍或最后一行战报推算归属。
     if (b.venue==="street") {
-      if (a.hp===0 && choice==="counter") (b.defeats??=[]).push({by:d.id,target:a.id,positions:positions(c,d,a)});
+      if (a.hp===0 && (choice==="counter"||guardTraits.some(t=>t.kind==="反震"))) (b.defeats??=[]).push({by:d.id,target:a.id,positions:positions(c,d,a)});
       if (d.hp===0 && dmg>0) (b.defeats??=[]).push({by:a.id,target:d.id,positions:positions(c,a,d)});
     }
     const text =
@@ -994,7 +1011,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
           "。",
       );
       if (me && standing(me) && me.side === d.side) {
-        b.pending = { actor: actor.id, target: d.id, move,intent:tactic?.intent,fx:tactic?.fx };
+        b.pending = { actor: actor.id, target: d.id, move,original:tactic?.move || move,intent:tactic?.intent,fx:tactic?.fx };
         b.spent = {};
       } else strike(actor, d, move, d.guard ? "block" : "pass",tactic?.response);
     }
@@ -1129,6 +1146,17 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
     }
   }
   if (end) {
+    if(!b.result&&standing(actor)){
+      const tick=tickTraits(actor,traits(c,actor,usedArt));
+      if(tick.text){
+        const last=b.rounds.at(-1);
+        if(last)last.narration+=" "+actor.name+"："+tick.text;
+        if(tick.lethal && b.venue==="street"){
+          const source=by(tick.lethal);
+          if(source)(b.defeats??=[]).push({by:source.id,target:actor.id,positions:positions(c,source,actor)});
+        }
+      }
+    }
     if(actor===me||responding)delete b.offer;
     delete b.pending;
     b.spent = {};

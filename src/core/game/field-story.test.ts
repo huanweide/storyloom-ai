@@ -50,7 +50,8 @@ function scenario() {
 it("地点、人物和计划来自新稿，公开视图不含意图与未到场的物品", () => {
   const { s, c } = scenario();
   const v = JSON.stringify(view(s, c));
-  expect(v).not.toMatch(/不肯告人|流云香囊|废井|peer|goal|plan|rumor/);
+  expect(v).not.toMatch(/不肯告人|流云香囊|废井|树屋|peer|goal|plan|rumor/);
+  expect(() => act(s, c, "p1")).toThrow();
   expect(c.items).toHaveLength(0);
   expect(c.sheets).toEqual({});
 });
@@ -204,11 +205,14 @@ it("满五个后只在周边出现，回访、读档、异地行动独立，隐�
     addField(b, c, JSON.stringify(d), prefix);
   }
   const a = local(b, c)!;
+  expect(project(b, c)!.sites).toHaveLength(5);
+  expect(() => travel(a, c, "s0p1")).toThrow();
+  c.ext.places = { current: "", known: a.fields.map(f => f.w.places[1].name), visits: {} };
   const v = project(b, c)!;
   const { main, near } = divideSites(v.sites);
   expect(main).toHaveLength(5);
-  expect(near).toHaveLength(6);
-  expect(near.some((x) => x.id === v.site)).toBe(true);
+  expect(near).toHaveLength(5);
+  expect(main.some((x) => x.id === v.site)).toBe(true);
   expect(JSON.stringify(v)).not.toContain("废井");
   expect(() => travel(a, c, "s0p2")).toThrow();
   expect(() => travel(a, c, "p1")).toThrow();

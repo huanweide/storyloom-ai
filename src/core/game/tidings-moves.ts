@@ -120,11 +120,11 @@ function pass(c:CraftContext,r:Word,job:Errand,day:number){
   const card=c.sheets[n],contacts=profile(c,n).contacts;
   const next=Object.keys(c.sheets).find(name=>{
     const role=c.sheets[name]?.role||"";
-    const staff=rainPost(c,name,r.city)&&/^(?:听雨楼[ ·]*)?(楼主|账房|茶房|小婢)$/.test(role);
+    const staff=rainPost(c,name,r.city)&&c.sheets[name]?.origin!=="rain-inner"&&/^(?:青楼[ ·]*)?(掌事|账房|茶房|小婢)$/.test(role);
     const access=contacts.includes(name)||
       (card.rain?.visits>0&&staff)||
       (card.craftPost&&/行商|跑堂|伙计/.test(role))||
-      (rainPost(c,n,r.city)&&/楼主|账房|小婢/.test(card.role||"")&&staff);
+      (rainPost(c,n,r.city)&&card.origin!=="rain-inner"&&/掌事|账房|小婢/.test(card.role||"")&&staff);
     return name!==c.me&&!heard(r,name)&&access&&inTown(c,name,r.city,day);
   });
   if(next)sendOn(c,r,n,next,job.due);

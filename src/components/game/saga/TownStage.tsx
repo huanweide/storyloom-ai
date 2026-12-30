@@ -6,8 +6,8 @@ import type {publicVisit} from "@/core/game/night-story-server";
 import palaceStyles from "./PalaceActions.module.css";
 import {TownScenery} from "./TownScenery";
 import {TownStillLife} from "./TownStillLife";
-import {SleepRoomStage} from "./SleepRoomStage";
-import type {SleepSceneView} from "@/core/game/sleep-scene";
+import {RoomActions} from "./RoomActions";
+import {roomScene,type RoomAct} from "./room-actions";
 import {isNightPeriod} from "@/core/game/world-clock";
 import {resolveSceneSchedule} from "@/core/game/npc-schedule";
 import {SceneCastRail, type SceneCastMember} from "./SceneCastRail";
@@ -23,6 +23,8 @@ type Props = {
   talk:(name:string, draft?:string)=>void;
   onInteract?:(name:string)=>void;
   onOpenChat?:(who?:string)=>void;
+  roomAct?:RoomAct;
+  onService?:()=>void;
   markers?:SceneMarker[];
   onTriggerMarker?:(marker:SceneMarker)=>void;
   onDismissMarker?:(id:string)=>void;
@@ -69,7 +71,7 @@ export function stageSeats(people:Person[],type:string,still:boolean){
     return left;
   });
 }
-export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,onOpenChat,markers,onTriggerMarker,onDismissMarker,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
+export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,onOpenChat,roomAct,onService,markers,onTriggerMarker,onDismissMarker,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
   const {v,site,entry}=x;
   const {venue,room,zone}=v;
   const residential=venue==="manor"||venue==="homes";
@@ -123,6 +125,17 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
       aria-pressed={(x.zones.length?zone:room)===d.id}
       onClick={()=>x.zones.length?enter(venue,room,d.id):enter(venue,d.id)}>{d.name}{tab==="去处"&&<small>{d.hint}</small>}</button>)}
   </div>;
+  if(roomAct && roomScene(x)){
+    const options = [["附近",routes],["见闻",actions],["往来",company],["行囊",kit],["行程",journey],["顺路",links]] as const;
+    return <RoomActions x={x} act={roomAct} busy={busy} error={error} notice={notice} onSelect={select}
+      onInteract={onInteract} onOpenChat={onOpenChat} onStory={talk} onService={onService}
+      more={<div className="room-play-more">
+        {options.map(([label,content])=>{
+          if ((label==="附近" && !doors.length) || (label==="顺路" && !site?.links.length)) return null;
+          return <details key={label} name="room-more"><summary>{label}</summary><div>{content}</div></details>;
+        })}
+      </div>}/>;
+  }
   return <div className={x.palace?"town-stage "+palaceStyles.venue:"town-stage"} data-venue={venue} data-site={site?.code||x.shopId||venue} data-wide={tab!=="现场"} data-private={residential} data-outside={entry.outside}>
     {!x.palace&&<TownScenery code={site?.code||[venue,room].join("/")} dark={isNightPeriod(x.clock.period)} painted={!!site&&!still}/>}
     <header className="stage-head">
@@ -195,15 +208,7 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
           })}
         </div>
       )}
-      {!residential && (x as {sleepScene?: SleepSceneView}).sleepScene?.active && (
-        <SleepRoomStage
-          scene={(x as {sleepScene: SleepSceneView}).sleepScene}
-          busy={busy}
-          compact
-          onInspectActor={(n) => requestCharacterCard(n)}
-          onStealGuardKey={() => submit("趁门口守卫打盹，轻轻摸走门房钥匙")}
-        />
-      )}
+
       {still&&site&&<TownStillLife code={site.code} open={examine}/>}
       <div className="stage-actors" key={page} data-count={shown.length} data-still={still} data-rail={railOpen && cast.length > 0 ? "open" : "closed"}>
         {shown.map((p,i)=><button key={p.name} className="stage-seat" data-rank={p.rank} style={{left:xs[i]+"%",scale:"none"}}

@@ -61,7 +61,7 @@ it("守卫盘问前不得接触掮客，准入后仍要获印才可私会",async
   const {rerender}=render(<UpperFloor {...props} t={{...floor,place:"gate",upper:undefined}}/>);
   expect(screen.queryByRole("button",{name:"听闻与打听"})).not.toBeInTheDocument();
   rerender(<UpperFloor {...props} t={floor}/>);
-  fireEvent.click(screen.getByRole("button",{name:/听风阁/}));
+  fireEvent.click(screen.getByRole("button",{name:/情报阁/}));
   const changed=vi.fn();
   const stop=onLedgerChanged(changed);
   try{

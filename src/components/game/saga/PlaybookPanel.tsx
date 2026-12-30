@@ -5,11 +5,13 @@
  *    点门中人或世界卡里点到的人，就地翻开他的角色卡（头衔、身份、所属、来历、认不认得、是否主事）。
  * v3.41.0：
  *  · 因果账只读（清不清由真事说了算，界面上不再能手标状态）；
- *  · 势力独立页签：势力认知卡（门内自述、传闻、门规、风闻）+ 在场商议入门 + 真实功绩；
+ *  · 势力独立页签：势力认知卡（门内自述、传闻、门规、风闻）+ 已知门人 + 真实功绩；
  *    不再有一键投效、一键记功的按钮；
  *  · 闭关：可填 年 + 个月；三样准备要看「真的备没备得齐」（接口查真人真物），没备齐的勾不了；结果显示真实成长与外界大事。
  */
 import { useCallback, useEffect, useState } from "react";
+import { Insignia } from "./SectInsignia";
+import type { sectView } from "@/core/game/sect-view";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { formatCalendarDay } from "@/core/game/world-clock";
 import { CaveDwellingPanel } from "./CaveDwellingPanel";
@@ -76,7 +78,8 @@ interface OrderMeetingView {
   id: string; round: number; siteName: string; attendees: string[]; guardsKept: string[];
   topic: string; decision: string; outcome: string;
 }
-interface OrderView {
+export interface OrderView {
+  society?: ReturnType<typeof sectView>;
   id?: string; name: string; base: string; creed: string; style?: string; ranks: string[];
   phase?: string; memberCount?: number | null; sizeTier?: Exclude<FactionTierKey, "all">; sizeRumor?: string;
   knownPeople?: OrderKnownPerson[];
@@ -96,7 +99,7 @@ interface OrderView {
   canRecall?: boolean; canDispatch?: boolean;
 }
 const SITE_KIND_LABEL: Record<string, string> = { main: "总舵", branch: "分舵", outpost: "哨所", secret: "暗桩" };
-const ORDER_VOUCHER_LABEL: Record<string, string> = { issued: "待领", claimed: "已领", lost: "遗失", revoked: "已撤", transferred: "已转手", missing: "未造" };
+
 const STANDING_LABEL: Record<string, string> = { none: "未入", trial: "待核", rejected: "已拒", member: "门中" };
 type FactionTierKey = "all" | "major" | "medium" | "minor" | "unknown";
 const FACTION_TIERS: Array<{ key: Exclude<FactionTierKey, "all">; label: string }> = [
@@ -136,18 +139,14 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
   const [plots, setPlots] = useState<Plot[]>([]);
   const [auras, setAuras] = useState<Aura[]>([]);
   const [factions, setFactions] = useState<FactionCard[]>([]);
-  const [idea, setIdea] = useState("");
-  const [pickedTeam, setPickedTeam] = useState<string[]>([]);
-  const [dispatchDest, setDispatchDest] = useState("");
-  const [dispatchNote, setDispatchNote] = useState("");
+
   const [factionTier, setFactionTier] = useState<FactionTierKey>("all");
   const [orders, setOrders] = useState<OrderView[]>([]);
-  const [factionNote, setFactionNote] = useState("");
+
   const [selFaction, setSelFaction] = useState("");
   /** v3.42.0：在势力档案册里点开的那位门中人（角色卡）；空 = 正在看势力本身 */
   const [cardWho, setCardWho] = useState("");
-  const [applyNote, setApplyNote] = useState("");
-  const [factionMsg, setFactionMsg] = useState("");
+
   const [newWish, setNewWish] = useState("");
   const [newDue, setNewDue] = useState("");
   const [seclInfo, setSeclInfo] = useState<SeclInfo | null>(null);
@@ -204,8 +203,8 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
   }, [getJson, sessionId]);
   const loadFactions = useCallback(async () => {
     if (!sessionId) return;
-    const j = await getJson(`/api/game/world/faction?sessionId=${encodeURIComponent(sessionId)}`);
-    setOrders(j.orders||[]);setFactions(j.factions || []); setFactionNote(String(j.note || ""));
+    const j = await getJson(`/api/game/world/faction?scope=archive&sessionId=${encodeURIComponent(sessionId)}`);
+    setOrders(j.orders||[]);setFactions(j.factions || []);
   }, [getJson, sessionId]);
   const loadSecl = useCallback(async () => {
     if (!sessionId) return;
@@ -228,7 +227,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
     }
   }, [loadWish, loadKarma, loadBoard, loadFactions, loadSecl, sessionId]);
 
-  useEffect(() => { setLastOutcome(null); setChronicle([]); setFactionMsg(""); void refresh(); }, [refresh]);
+  useEffect(() => { setLastOutcome(null); setChronicle([]);  void refresh(); }, [refresh]);
 
   const post = useCallback(async (url: string, body: any) => {
     setBusy(true); setErr("");
@@ -265,12 +264,6 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
   const activeMembers = activeFaction?.memberCards || [];
   const activeWorld = activeFaction?.world || null;
   const cardMember = activeFaction && cardWho ? activeMembers.find((m) => m.name === cardWho) || null : null;
-  /** 点一个人名：是本势力的人就在本页翻卡；只是被世界卡点到（如闯进宫的外人）就跳去他所属的势力再翻卡 */
-  const openCharacter = (name: string) => {
-    if (activeMembers.some((m) => m.name === name)) { setCardWho(name); return; }
-    const host = factions.find((f) => (f.memberCards || []).some((m) => m.name === name));
-    if (host) { setSelFaction(host.name); setCardWho(name); setFactionMsg(""); }
-  };
 
   return (
     <div className="pb-root" data-testid="playbook-panel">
@@ -362,32 +355,6 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
 
       {tab === "faction" && (
         <div className="pb-pane">
-          <details className="pb-ord-create" open={!factions.length}>
-            <summary>立新门</summary>
-            <div className="pb-ord-create-body">
-              <textarea
-                className="pb-ord-textarea"
-                aria-label="新门构想"
-                maxLength={320}
-                value={idea}
-                onChange={(e) => setIdea(e.target.value)}
-                placeholder="门名、理念、行事"
-              />
-              <div className="pb-row">
-                <button className="pb-btn" disabled={busy || disabled || !idea.trim()} onClick={async () => {
-                  const j = await post("/api/game/world/faction", { action: "organize", name: idea.trim() });
-                  if (j?.ok) {
-                    setIdea("");
-                    await loadFactions();
-                    setFactionTier("all");
-                    setSelFaction(j.name);
-                    setPickedTeam([]);
-                    setFactionMsg(`${j.name}已立。`);
-                  }
-                }}>创立</button>
-              </div>
-            </div>
-          </details>
 
           {!factions.length ? <div className="pb-empty">暂无</div> : (
             <>
@@ -423,9 +390,9 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                           type="button"
                           className={`pb-fac-chip${activeFaction?.name === f.name ? " is-on" : ""}`}
                           aria-pressed={activeFaction?.name === f.name}
-                          onClick={() => { setSelFaction(f.name); setFactionMsg(""); setCardWho(""); setPickedTeam([]); setDispatchDest(""); setDispatchNote(""); }}
+                          onClick={() => { setSelFaction(f.name);  setCardWho(""); }}
                         >
-                          {f.name}
+                          {orders.find(o=>o.name===f.name)?.society?.emblem && <Insignia size={24} emblem={orders.find(o=>o.name===f.name)!.society!.emblem}/>} {f.name}
                           <span className="pb-fac-chip-n"> · {f.standing === "member" ? (f.rank || "门中") : rumorLabel}</span>
                         </button>
                       ))}
@@ -472,6 +439,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                     </div>
                   </div>
                   {activeFaction.leader ? <div className="pb-fac-row"><span className="pb-fac-k">首领</span><span>{activeFaction.leader}</span></div> : null}
+                  {activeOrder?.society?.rules.length ? <div className="pb-fac-row"><span className="pb-fac-k">门规</span><span>{activeOrder.society.rules.join("。")}</span></div>:null}
                   {activeOrder?.style ? <div className="pb-fac-row"><span className="pb-fac-k">行事</span><span>{activeOrder.style}</span></div> : null}
                   {activeOrder?.inside && activeOrder.ranks?.length ? (
                     <div className="pb-fac-row">
@@ -487,210 +455,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                     </div>
                   ) : null}
 
-                  {activeOrder ? (
-                    <section className="pb-ord-section" aria-label="堂口">
-                      <div className="pb-ord-head">
-                        <div className="pb-sect">{activeOrder.inside ? "堂口" : "据点"}</div>
-                        {activeOrder.inside ? (
-                          <button type="button" className="pb-btn pb-btn-sm pb-btn-ghost" disabled={busy || disabled} onClick={async () => {
-                            const j = await post("/api/game/world/faction", { action: "recruit", name: activeOrder.name });
-                            if (j?.ok) {
-                              await loadFactions();
-                              setFactionMsg(`${j.candidate?.name || "新人"}：${j.preview?.accepted ? "合意" : "拒收"}`);
-                            }
-                          }}>招人</button>
-                        ) : null}
-                      </div>
-
-                      {activeOrder.sitesKnown?.length ? (
-                        <div className="pb-wentries">
-                          {activeOrder.sitesKnown.map((site) => (
-                            <article key={"site-" + site.id} className={`pb-wentry${site.kind === "main" ? " is-rule" : " is-lore"}`}>
-                              <div className="pb-wentry-h">
-                                <span className={`pb-wentry-tag${site.kind === "main" ? " is-rule" : " is-lore"}`}>{SITE_KIND_LABEL[site.kind] || "据点"}</span>
-                                <b>{site.name}</b>
-                                {activeOrder.inside && site.guardCount != null ? <span className="pb-sub">把守 {site.guardCount}</span> : null}
-                                {site.here ? <span className="pb-chip is-gold">在此</span> : null}
-                              </div>
-                            </article>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="pb-sub">据点未详</div>
-                      )}
-
-                      {activeOrder.inside && activeOrder.expedition && activeOrder.expedition.stage !== "done" ? (
-                        <div className="pb-ord-banner">
-                          <div className="pb-ord-banner-main">
-                            <b>出勤</b> · {activeOrder.expedition.team.join("、")} → {activeOrder.expedition.destination}（{activeOrder.expedition.mission}）
-                          </div>
-                          {activeOrder.canRecall ? (
-                            <button type="button" className="pb-btn pb-btn-sm" disabled={busy || disabled} onClick={async () => {
-                              const j = await post("/api/game/world/faction", { action: "recall", name: activeOrder.name, note: dispatchNote.trim() || "撤回" });
-                              if (j?.ok) { await loadFactions(); setFactionMsg("已撤回。"); }
-                            }}>撤回</button>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      {activeOrder.inside && activeOrder.treasury ? (
-                        <>
-                          <div className="pb-ord-stats">
-                            <div className="pb-ord-stat">
-                              <span className="pb-ord-stat-k">库银</span>
-                              <span className="pb-ord-stat-v">{activeOrder.treasury.silver.toLocaleString("zh-CN")} 两</span>
-                            </div>
-                            <div className="pb-ord-stat">
-                              <span className="pb-ord-stat-k">工料</span>
-                              <span className="pb-ord-stat-v">{Object.entries(activeOrder.treasury.materials).map(([k, v]) => `${k}×${v}`).join("、") || "无"}</span>
-                            </div>
-                            {activeOrder.ledgerSummary ? (
-                              <div className="pb-ord-stat">
-                                <span className="pb-ord-stat-k">核账</span>
-                                <span className={`pb-ord-stat-v${activeOrder.ledgerSummary.balanced ? " is-ok" : " is-warn"}`}>
-                                  {activeOrder.ledgerSummary.balanced ? "相符" : "异常"}
-                                </span>
-                              </div>
-                            ) : null}
-                          </div>
-
-                          {activeOrder.shortages?.length ? (
-                            <div className="pb-ord-banner is-warn" role="status">
-                              <div className="pb-ord-banner-main">
-                                {activeOrder.shortages.slice(0, 3).map((s) => `${s.itemName}·${s.reason}`).join("；")}
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {activeOrder.members?.length ? (
-                            <>
-                              <div className="pb-sect">名册</div>
-                              <div className="pb-ord-roster">
-                                {activeOrder.members.map((m) => {
-                                  const canPick = !m.dead && !m.injured && m.location === activeOrder.base && m.gear.every((g) => g.ready);
-                                  const checked = pickedTeam.includes(m.name);
-                                  const away = !m.dead && m.location !== activeOrder.base;
-                                  return (
-                                    <div key={"om-" + activeOrder.name + "-" + m.name} className={`pb-ord-member${checked ? " is-picked" : ""}${m.dead ? " is-dead" : away ? " is-away" : ""}`}>
-                                      <div className="pb-ord-m-top">
-                                        <label className="pb-ord-check">
-                                          <input
-                                            type="checkbox"
-                                            aria-label={m.name}
-                                            disabled={!canPick || busy || disabled || activeOrder.canRecall}
-                                            checked={checked}
-                                            onChange={(e) => setPickedTeam((prev) => e.target.checked ? [...prev, m.name] : prev.filter((x) => x !== m.name))}
-                                          />
-                                          <span className="pb-member-seal" aria-hidden="true">{m.name.slice(0, 1)}</span>
-                                          <span className="pb-ord-m-info">
-                                            <span className="pb-ord-m-name">
-                                              {m.name}
-                                              {m.leader ? <em className="pb-member-flag">首领</em> : m.onGuard ? <em className="pb-member-flag">把守</em> : null}
-                                              {m.dead ? <em className="pb-member-flag is-dead">故</em> : m.injured ? <em className="pb-member-flag is-dead">伤</em> : null}
-                                            </span>
-                                            <span className="pb-ord-m-meta">{m.rank} · {m.realm} · {m.location}</span>
-                                          </span>
-                                        </label>
-                                      </div>
-                                      {m.gear.length ? (
-                                        <div className="pb-ord-gear">
-                                          {m.gear.map((g) => (
-                                            <span key={"og-" + m.name + "-" + g.slot} className={`pb-ord-gear-chip is-${g.status}`}>
-                                              {g.itemName}·{ORDER_VOUCHER_LABEL[g.status] || g.status}
-                                              {(g.status === "missing" || g.status === "revoked" || g.status === "lost") ? (
-                                                <button type="button" className="pb-ord-gear-act" disabled={busy || disabled} onClick={async () => {
-                                                  const j = await post("/api/game/world/faction", { action: "craft", name: activeOrder.name, member: m.name, slot: g.slot, requestId: `ui-${activeOrder.name}-${m.name}-${g.slot}-${Date.now()}` });
-                                                  if (j?.ok) { await loadFactions(); setFactionMsg(`${m.name}已领${g.itemName}。`); }
-                                                }}>造领</button>
-                                              ) : null}
-                                              {g.voucherId && (g.status === "claimed" || g.status === "transferred") ? (
-                                                <button type="button" className="pb-ord-gear-act" disabled={busy || disabled} onClick={async () => {
-                                                  const j = await post("/api/game/world/faction", { action: "revoke", name: activeOrder.name, voucherId: g.voucherId, reason: "挂失" });
-                                                  if (j?.ok) { await loadFactions(); setFactionMsg(`已挂失。`); }
-                                                }}>挂失</button>
-                                              ) : null}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </>
-                          ) : null}
-
-                          {!activeOrder.canRecall ? (
-                            <div className="pb-ord-dispatch">
-                              <input className="pb-input" aria-label="出队目的地" placeholder={activeOrder.destination || "目的地"} value={dispatchDest} onChange={(e) => setDispatchDest(e.target.value)} disabled={busy || disabled} />
-                              <input className="pb-input" aria-label="组队目的" placeholder="事由" value={dispatchNote} onChange={(e) => setDispatchNote(e.target.value)} disabled={busy || disabled} />
-                              <button type="button" className="pb-btn" disabled={busy || disabled || !dispatchNote.trim()} onClick={async () => {
-                                const j = await post("/api/game/world/faction", {
-                                  action: "dispatch",
-                                  name: activeOrder.name,
-                                  note: dispatchNote.trim(),
-                                  destination: dispatchDest.trim() || undefined,
-                                  members: pickedTeam.length ? pickedTeam : undefined,
-                                });
-                                if (j?.ok) {
-                                  setDispatchNote(""); setDispatchDest(""); setPickedTeam([]);
-                                  await loadFactions();
-                                  setFactionMsg("已出队。");
-                                }
-                              }}>出队{pickedTeam.length ? ` (${pickedTeam.length})` : ""}</button>
-                            </div>
-                          ) : null}
-
-                          {activeOrder.ledgerSummary ? (
-                            <details className="pb-ord-drawer">
-                              <summary>账册 · 支出 {activeOrder.ledgerSummary.spentSilver.toLocaleString("zh-CN")} 两</summary>
-                              <div className="pb-ord-drawer-body">
-                                {activeOrder.ledgerSummary.anomalies.map((a, idx) => (
-                                  <div key={"an-" + idx} className="pb-ord-ledger-row"><span>{a}</span></div>
-                                ))}
-                                {(activeOrder.ledger || []).slice(-10).map((l) => (
-                                  <div key={"lg-" + l.id} className="pb-ord-ledger-row">
-                                    <span>第{l.round}拍 · {l.note}</span>
-                                    {l.silverDelta ? (
-                                      <span className={`pb-ord-ledger-amt${l.silverDelta < 0 ? " is-neg" : ""}`}>
-                                        {l.silverDelta > 0 ? "+" : ""}{l.silverDelta.toLocaleString("zh-CN")} 两
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                ))}
-                              </div>
-                            </details>
-                          ) : null}
-
-                          {activeOrder.meetings?.length ? (
-                            <details className="pb-ord-drawer">
-                              <summary>议事 · {activeOrder.meetings.length}</summary>
-                              <div className="pb-ord-drawer-body">
-                                {activeOrder.meetings.slice(-6).reverse().map((mt) => (
-                                  <div key={"mt-" + mt.id} className="pb-ord-ledger-row">
-                                    <span>第{mt.round}拍 · {mt.siteName} · {mt.topic}：{mt.decision}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </details>
-                          ) : null}
-
-                          {activeOrder.applications?.length ? (
-                            <details className="pb-ord-drawer">
-                              <summary>录拒 · {activeOrder.applications.length}</summary>
-                              <div className="pb-ord-drawer-body">
-                                {activeOrder.applications.slice(-8).map((a, idx) => (
-                                  <div key={"ap-" + idx} className="pb-ord-ledger-row">
-                                    <span>第{a.round}拍 · {a.name} · {a.decision === "accepted" ? "录" : a.decision === "rejected" ? "拒" : "缓"} · {a.reason}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            </details>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </section>
-                  ) : null}
+                  {activeOrder?.sitesKnown?.map(site=><div className="pb-fac-row" key={site.id}><span className="pb-fac-k">{SITE_KIND_LABEL[site.kind]||"据点"}</span><span>{site.name}</span></div>)}
 
                   {activeWorld && (activeWorld.entries.length || activeWorld.seat) ? (
                     <section className="pb-fac-world" aria-label="旧录">
@@ -713,7 +478,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                   ) : null}
 
                   {/* 冰山原则：只显示真正认识的真人 + 职位 */}
-                  {activeOrder?.inside ? null : (
+                  {(
                     (activeOrder?.knownPeople?.length || activeMembers.length) ? (
                       <section className="pb-fac-members" aria-label="已知门人">
                         <div className="pb-sect">已知门人</div>
@@ -772,36 +537,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                   </>
                   )}
 
-                  {cardMember ? null : (
-                  <>
-                  {activeFaction.standing !== "member" && activeOrder?.canNegotiateHere ? (
-                    <div className="pb-form">
-                      <input className="pb-input" aria-label="当面商议入门的话" placeholder={activeOrder.hostsHere?.join("、") || "来意"} value={applyNote} onChange={(e) => setApplyNote(e.target.value)} disabled={disabled || busy} />
-                      <button className="pb-btn" disabled={disabled || busy} onClick={async () => {
-                        const j = await post("/api/game/world/faction", { action: "apply", name: activeFaction.name, note: applyNote });
-                        if (j) {
-                          if (j.view) setFactions((list) => list.map((f) => f.name === j.view.name ? j.view : f));
-                          const d = j.decision || {};
-                          setFactionMsg(d.decision === "accepted" ? `已入「${d.rank || "外门"}」。` : d.decision === "trial" ? `待核：${d.task || ""}` : `未收：${d.reason || ""}`);
-                          setApplyNote(""); await loadFactions(); onChanged?.();
-                        }
-                      }}>商议入门</button>
-                    </div>
-                  ) : null}
-                  {factionMsg ? <div className="pb-result" role="status">{factionMsg}</div> : null}
 
-                  <div className="pb-row">
-                    <button className="pb-btn pb-btn-sm pb-btn-ghost" disabled={disabled || busy} onClick={async () => {
-                      const j = await post("/api/game/world/faction", { action: "scout", name: activeFaction.name });
-                      if (j) {
-                        if (j.view) setFactions((list) => list.map((f) => f.name === j.view.name ? j.view : f));
-                        await loadFactions();
-                        setFactionMsg((j.facts || []).length ? `新闻 ${(j.facts || []).length} 条` : (j.reason || "无所得"));
-                      }
-                    }}>打听</button>
-                  </div>
-                  </>
-                  )}
                 </div>
               ) : null}
             </>

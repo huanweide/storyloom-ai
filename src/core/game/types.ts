@@ -61,6 +61,7 @@ export interface GameEntity {
 // ─── 背包物品 ─────────────────────────────────────────────────
 
 export interface GameItem {
+  battleTraits?: import("./combat-traits").CombatTrait[];
   /** 散货成交后随单件流转；旧档和未拆包库存可以没有编号。 */
   tradeLot?: string;
   origin?: import("./shadow-policy").StolenOrigin;

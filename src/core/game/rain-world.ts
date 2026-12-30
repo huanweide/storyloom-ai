@@ -1,8 +1,12 @@
 import { hallView, hallStep } from "./rain-live";
+import { ordinaryReceipt, treasury } from "./rain-books";
+import { settleOffice } from "./rain-office";
+import { settleInquiry } from "./rain-inquiry";
+import { separateKeeper } from "./rain-inner";
 import { canAttend } from "./rain-presence";
 import { endRequest, tempos, tempoOf } from "./rain-beat";
 import { towerStep, towerView } from "./rain-tower";
-import { visitView } from "./town-visit";
+import { isShut, visitView } from "./town-visit";
 import { courtStep } from "./rain-court";
 import { harvest, intelAction, noteIntel, readIntel } from "./world-intelligence";
 import { hatredOf, hatredPrompt, resent } from "./world-hatred";
@@ -43,6 +47,11 @@ function party(s: RainState): string[] {
 export function worldView(s: RainState) {
   const places = normalizePlaces(s.ext.places);
   const publicView = rainView(s);
+  const till = treasury(s,"明");
+  const entries = till.rows.filter(row => row.side === "明").slice(0,12);
+  const ledger = entries.map(row => ({
+    amount:row.amount, note:[row.when,row.label,row.note].filter(Boolean).join(" · "),
+  })).reverse();
   const people = Object.entries(s.sheets)
     .filter(([n, x]) => n !== s.me && x && typeof x === "object")
     .map(([name, x]) => {
@@ -60,6 +69,7 @@ export function worldView(s: RainState) {
   return {
     letter: s.sheets[s.me]?.rainCareer?.letter,
     accessory: s.sheets[s.me]?.attire?.worn?.accessory?.name,
+    openForBusiness: !isShut("brothel",normalizeClock(s.ext.clock).period),
     live: hallView(s),
     tower: towerView(s),
     people,
@@ -77,6 +87,8 @@ export function worldView(s: RainState) {
     },
     lastRest: s.sheets[s.me]?.rainCareer?.lastRest || null,
     ...publicView,
+    dayIncome:till.net,
+    ledger:ledger.length ? ledger : publicView.ledger,
     performers: publicView.performers.filter(({name,preview}) =>
       canAttend(s.sheets[name] || preview) && !s.ext.partyMembers?.includes(name) && name!==publicView.seat?.name
     ),
@@ -87,6 +99,19 @@ export function worldView(s: RainState) {
   };
 }
 export function worldStep(s: RainState, b: Row, ai: Row = {}) {
+  separateKeeper(s);
+  settleOffice(s);
+  settleInquiry(s);
+  const before = normalizeEconomy(s.ext.economy).wallet.amount;
+  const hosted = !!s.sheets[s.me]?.rainCareer?.seat?.host;
+  const line = step(s,b,ai);
+  ordinaryReceipt(s,b.op,before,hosted);
+  settleOffice(s);
+  settleInquiry(s);
+  return line;
+}
+
+function step(s: RainState, b: Row, ai: Row) {
   if (b.op?.startsWith("hall_")) {
     const tower = towerView(s);
     if (tower && tower.place !== "floor") throw Error("先回楼下花厅");
@@ -110,7 +135,13 @@ export function worldStep(s: RainState, b: Row, ai: Row = {}) {
     const present = here.people.filter(
       (n) => known(n) && !here.sleeping.includes(n) && !s.sheets[n]?.imprisoned,
     );
-    if (b.op === "qinglou_visitors") return present.length ? "巷口来人 · " + present.join("、") : "此处无人。";
+    if (b.op === "qinglou_visitors") {
+      const actor = s.sheets[me];
+      if (actor && present.length) actor.rainCareer = {
+        ...actor.rainCareer, alleyWitness: {name:present[0],day:clock.day},
+      };
+      return present.length ? "巷口来人 · " + present.join("、") : "此处无人。";
+    }
     if (!present.includes(b.name)) throw Error("对方已经不在巷中。");
   }
   if (b.op === "qinglou_practice") {
@@ -334,6 +365,8 @@ export function inference(s: RainState, b: Row) {
     cadence:
       "按具体约定和人物性格作一句简短回复。返回 reply。若同意返回 consent:true，若要停止则 consent:false。仅极端恶劣客人可能违约，事件记为 result=违约，不展开细节。不能替玩家同意或扣款。",
     move: "按双方已约定的互动和人物性格，以含蓄对话回应。给 reply 和满意增减 delta(-25至24)。想停则 consent:false。",
+    confide: "只问是否愿到雅间内房谈心，清席也可以应允。由本人按交情、性格选择，返回 consent 布尔值和 reply。谈心不代表同意进一步亲近或更换花牌。",
+    listing: "只问角色往后的挂牌打算。自主决定，私交、付钱和玩家的要求都不能代替本人的决定。只在角色本人明确说出更换意愿时，另给 listing 字段，清席为 arts，雅席为 open。其余保持原牌。reply 给出本人的一句原话。",
     invite: "按人物意愿决定是否接受私邀，绝不因付费而默认同意。返回 consent 布尔值和 reply。",
     exchange: "以情报掮客身份换一条价值相当的不同消息，给 clue、about、destination 和 reply。",
     verify:
@@ -346,8 +379,8 @@ export function inference(s: RainState, b: Row) {
       "你是收笺的人。依据身份、性格、此刻正在做的事和你们的关系，用本人的口吻写一句回笺。可以婉拒、敷衍、记住或另提条件，但不要替玩家行动，也不要许诺你办不到的事。只输出 reply 一个简短中文字符串。",
   };
   if (!Object.hasOwn(tasks, b.op)) return;
-  if (b.op === "invite") validateInvitation(s, b);
-  const atTable = ["talk", "invite", "move", "attend", "cadence"].includes(b.op);
+  if (["invite", "confide", "listing"].includes(b.op)) validateInvitation(s, b);
+  const atTable = ["talk", "invite", "confide", "listing", "move", "attend", "cadence"].includes(b.op);
   if (b.op === "host" && view.actor.stamina < minEnergy) throw Error("体力不足，先歇息再挂牌");
   const n = atTable ? seat?.name : b.op === "reconcile" || b.op === "hall_note" ? b.name : clue?.about;
   if (b.op === "hall_note" && (!n || !Object.hasOwn(s.sheets, n))) throw Error("收笺的人不在这座城里");
@@ -364,20 +397,11 @@ export function inference(s: RainState, b: Row) {
     (!clue?.trip || clue.trip.session !== s.session || clue.trip.destination !== s.ext.places?.current)
   )
     throw Error("请先赶到现场");
-  if (
-    b.op === "invite" &&
-    seat?.name === "白蘅" &&
-    (view.topics < 8 || seat.axes.trust < 35 || seat.axes.affection < 55)
-  )
-    throw Error("白蘅要听八件不同的见闻，还需信任 35、好感 55");
   const x = s.sheets[n] || {};
   const host = atTable && !!(seat as Row)?.host;
   const act = b.op === "attend" ? actionOf(b.id, x, seat!) : null;
-  if (b.op === "invite" && (seat as Row)?.only) throw Error("本席只卖艺");
-  if (b.op === "invite" && b.id && !view.choices.some((x) => x.id === b.id)) throw Error("无法提出这一项邀约");
+  if (atTable && s.sheets[s.me]?.rainCareer?.seat?.inner && !seat?.inner) throw Error("此刻不便私谈，请先回席。");
   if (act && !host) throw Error("当前无法招待");
-  if (host && b.op === "invite" && ((seat as Row).art || (seat as Row).refused || !(seat as Row).turns))
-    throw Error("请按本席约定接待");
   const cost = b.op === "cadence" ? 0 : b.op === "move" ? moveCost(b.id) : host ? (act?.cost ?? costs.talk) : 0;
   if (view.actor.stamina < cost) throw Error("当前体力不足，请换一种招待方式");
   const context = {
@@ -385,6 +409,10 @@ export function inference(s: RainState, b: Row) {
     ...(atTable
       ? {
           player: view.actor,
+          performance: s.sheets[s.me]?.study?.flower?.title,
+          invitationInterest: x.study?.invitation?.by===s.me && s.round-x.study.invitation.round<=3
+            ? x.study.invitation.interest : undefined,
+          unsettling: s.sheets[s.me]?.powerPanel?.madness,
           playerRole: host ? "挂牌接客的人" : "付费来客",
           npcRole: host ? "付钱的客人" : "楼中相陪的人",
           currentWish: (seat as Row).nextWant || x.rain?.want,
@@ -392,6 +420,8 @@ export function inference(s: RainState, b: Row) {
           rhythm: view.seat?.beat,
           agreed: (seat as Row).agreed,
           artOnly: (seat as Row).art,
+          listedArt: seat?.listedArt,
+          place: seat?.inner ? "雅间内房" : "席间",
           choices: view.moves.map((v) => [v.id, v.label]),
         }
       : {}),
@@ -409,7 +439,8 @@ export function inference(s: RainState, b: Row) {
         ? describeMove(s, view.moves.find((m) => m.id === b.id)!.label, b.lead) +
           " · " +
           tempos[tempoOf(b.tempo)]
-        : cadence || act?.line || (b.op === "invite" ? "请求私邀" : b.text),
+        : cadence || act?.line || (b.op === "confide" ? "邀入内房谈心" : b.op === "listing" ? "问起往后的花牌" :
+          b.op === "invite" ? (seat?.inner ? "私下另问是否愿意进一步亲近" : "请求私邀") : b.text),
     clue: atTable ? undefined : clue,
     here: s.ext.places?.current,
     people: Object.keys(s.sheets).slice(-30),
@@ -432,7 +463,7 @@ export function inference(s: RainState, b: Row) {
       tasks[b.op] +
       " context.npcKnows 只列此角色亲眼见过或听人转述的事；没列出的一律按不知情处理，不要认出来。" +
       (atTable
-        ? " 你只演npc，依据其身份、口吻、需求、反感项和先前对话作答，不替玩家行动。reply为直接对玩家说的话。给出delta(-25到24)、reason(简短理由)、fulfilled(玩家是否回应真实需要)、nextWant(下一句具体期盼)。可用requested指定希望的下一项可选互动id。未同意前仅作普通交谈，不展示私席项目。只卖艺时不要提出亲密要求。敷衍、重复或冒犯须减分，顺心可以加分。拒绝或撤回亲密同意时返回consent:false。禁止自行结账、修改钱与体力。"
+        ? " 你只演npc，依据其身份、口吻、需求、反感项和先前对话作答，不替玩家行动。reply为直接对玩家说的话。给出delta(-25到24)、reason(简短理由)、fulfilled(玩家是否回应真实需要)、nextWant(下一句具体期盼)。可用requested指定希望的下一项可选互动id。未同意前仅作普通交谈，不展示私席项目。挂牌只约束公开交易。清席可自愿入内房谈心，进一步亲近须单独征得本人明确同意。除专问挂牌外不得改动花牌。敷衍、重复或冒犯须减分，顺心可以加分。拒绝或撤回亲密同意时返回consent:false。禁止自行结账、修改钱与体力。"
         : ""),
     context,
   };

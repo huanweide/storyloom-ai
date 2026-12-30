@@ -100,7 +100,7 @@ describe("InteractionTalk · 接线（v3.32.0 口径）", () => {
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toMatch(/!isSelf && \(\s*<MarketVerbPanel/);
     expect(hub).toContain("near={present.includes(activeName) || extraPresent.includes(activeName)}");
-    expect(hub).toContain("onIntent={(text) => onAct(text)}");
+    expect(hub).toMatch(/onIntent=\{\(text\)\s*=>\s*onAct\(text,\s*\{\s*target:\s*activeName\s*\}\)\}/);
     const panel = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(panel).toContain("onIntent(full);");
     expect(panel).toContain("onClick={submitSpeak}");

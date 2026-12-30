@@ -13,6 +13,7 @@
  *   4. 可选慢操作：「补全层级」仅玩家手点才调 POST /api/game/map，写回同一个 extensions.places。
  */
 
+import { SectLand } from "./SectLand";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { indexPactPins, journeyDeadline, type PactPin } from "@/core/game/pact-map";
 import { describeClock, formatCalendarDay, type WorldClock } from "@/core/game/world-clock";
@@ -825,6 +826,7 @@ export function SagaMapFull({
             background: "linear-gradient(to top, rgba(242,234,217,.99), rgba(242,234,217,.92))",
           }}
         >
+          {current && !journey && <SectLand sessionId={sessionId} place={current} round={round} disabled={busy || gotoBusy}/>}
           {sel && selId ? (
             <>
               <div className="flex min-w-0 flex-col leading-tight">

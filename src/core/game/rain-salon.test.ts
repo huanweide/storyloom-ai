@@ -1,3 +1,4 @@
+import { mutualInvitation } from "./rain-test-seat";
 import { describe, it, expect } from "vitest";
 import { brothelSheetsSeed, emptyBrothelState, ensureBrothelCast } from "./brothel";
 import { visitState } from "./town-visit";
@@ -19,7 +20,7 @@ const start = (): RainState => ({
 function ready() {
   const s = start();
   rainStep(s, { op: "book", name: "柳眠" });
-  rainStep(s, { op: "invite" }, { consent: true });
+  mutualInvitation(s);
   return s;
 }
 const tender = (s: RainState, id: string) => worldStep(s, { op: "tender", name: "柳眠", id });

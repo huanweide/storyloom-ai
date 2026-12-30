@@ -22,7 +22,7 @@ const basePlan = {
     { name: "吴六", realm: "后天", skill: "操舟", motive: "躲避官府" },
     { name: "郑七", realm: "后天", skill: "哨探", motive: "求口热饭" },
     { name: "冯八", realm: "后天", skill: "守门", motive: "报答沈狂" },
-  ],
+  ].map(member => ({ ...member, consent: true })),
   candidate: { name: "懦弱书生", realm: "凡人", skill: "吟诗", motive: "混口饭吃" },
 };
 

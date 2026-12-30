@@ -1,8 +1,8 @@
 import { houseLook } from "./rain-salon";
 /**
- * brothel.ts —— 听雨楼（城镇青楼建筑）：状态、分区与骨架纯函数（v3.105.0 · 听雨楼 M1）
+ * brothel.ts —— 青楼（城镇青楼建筑）：状态、分区与骨架纯函数（v3.105.0 · 青楼 M1）
  *
- * 只做一件事：让「听雨楼」在老存档里可以零迁移地出现，并且**可进、可出、可在九区之间走动**。
+ * 只做一件事：让「青楼」在老存档里可以零迁移地出现，并且**可进、可出、可在九区之间走动**。
  * 评估 / 契约 / 项目 / 班表 / 赎身 / 回执留给后续里程碑；本文件不碰任何既有玩法。
  *
  * 并账口径（协作台批注 m_qmwith）：整栋楼只保留一份状态 `extensions.brothel`。
@@ -13,7 +13,7 @@ import { houseLook } from "./rain-salon";
  */
 import type { BrothelCustodyPatch } from "./brothel-custody";
 
-export const BROTHEL_NAME = "听雨楼";
+export const BROTHEL_NAME = "青楼";
 export const BROTHEL_KEEPER = "九娘";
 
 /** 九区 id —— 与 brothel-scene.ts 的 BrothelRoom 完全一致（语义切景、面板与状态同一套词）。 */
@@ -203,10 +203,10 @@ export interface BrothelEvent {
 
 export interface BrothelState {
   houseName: string;
-  /** 玩家此刻是否在听雨楼里 */
+  /** 玩家此刻是否在青楼里 */
   entered: boolean;
   enteredRound: number;
-  /** 外界推演落了逐客令：此轮之前不许再进听雨楼（0 = 没被禁） */
+  /** 外界推演落了逐客令：此轮之前不许再进青楼（0 = 没被禁） */
   bannedUntilRound: number;
   /** 此刻所在分区 */
   room: BrothelRoomId;
@@ -231,7 +231,7 @@ export interface BrothelPersona {
 
 /** 驻场的八位种子人物（真 NPC；名字、性子与所在分区以这里为正本，后续入卡沿用同一份）。 */
 export const BROTHEL_PEOPLE: ReadonlyArray<BrothelPersona> = Object.freeze([
-  { name: "九娘", role: "楼主", room: "hall", motif: "听雨楼当家的。什么客都见过，什么价都敢压；嘴上带笑，算盘比谁都响。" },
+  { name: "九娘", role: "青楼掌事", room: "hall", motif: "青楼当家的。什么客都见过，什么价都敢压；嘴上带笑，算盘比谁都响。" },
   { name: "小满", role: "小婢", room: "hall", tier: "粗使", motif: "提着一把大茶壶满楼跑的小丫鬟。嘴甜，也藏不住话。" },
   { name: "云姑", role: "教习", room: "yard", motif: "后院教习，最讲究规矩。教琴也教人怎么在席间低头、怎么把话接得漂亮。" },
   { name: "钱算子", role: "账房", room: "ledger", motif: "一支秃笔一本死账，每笔分成、每笔欠款都记着；情面归情面，账不能乱。" },
@@ -242,10 +242,10 @@ export const BROTHEL_PEOPLE: ReadonlyArray<BrothelPersona> = Object.freeze([
 ]);
 
 /**
- * 听雨楼驻场八人的「人物小传底稿」（v3.105.1）。
+ * 青楼驻场八人的「人物小传底稿」（v3.105.1）。
  *
  * 口径（斯瑞 2026-12-25）：「NPC 是真实 NPC 依旧是一样的，有角色卡——当然你可设定他们，你可内置。」
- * 所以这八个人不是贴在面板上的名字：第一次打开听雨楼时，底稿会被落成 saga.characterSheets 里的
+ * 所以这八个人不是贴在面板上的名字：第一次打开青楼时，底稿会被落成 saga.characterSheets 里的
  * 真实角色卡，从此 world/chat、world/memory、PersonPanel、CharacterSheetPanel 等原系统全都认他们。
  * 只补「还没有卡」的人，已有档案（玩家改过的、模型长出来的）一律不覆盖。
  * 每张卡的来历只给模糊的底子（「从不细说」「只说……」），深处的事留给他们自己在剧情里慢慢露。
@@ -264,10 +264,10 @@ export const BROTHEL_CAST_DETAILS: Readonly<Record<string, BrothelCastDetail>> =
   九娘: {
     gender: "女",
     appearance: "三十许的当家娘子，乌发挽得一丝不乱，鸦青长衫外罩绛红比甲，鬓边只簪一支旧银簪；常倚在柜台边嗑瓜子，眼风一扫，满厅动静都在心里。",
-    personality: "见惯世面的当家娘子，嘴上带笑、心里拨算盘；护短，也最护听雨楼的规矩。",
+    personality: "见惯世面的当家娘子，嘴上带笑、心里拨算盘；护短，也最护青楼的规矩。",
     speech: "软中带硬，先笑着说，再把价钱和规矩摆出来；从不把话说死。",
     background: "从教坊乐籍里一路熬出来的，旁的旧事她从不细说；城里三教九流都要卖她三分面子。",
-    core: { want: "把听雨楼平平安安撑下去", fear: "楼里姑娘再被人当成货物折价卖掉", toward: "先看你懂不懂规矩、出不出得起价" },
+    core: { want: "把青楼平平安安撑下去", fear: "楼里姑娘再被人当成货物折价卖掉", toward: "先看你懂不懂规矩、出不出得起价" },
     mood: "倚栏待客",
   },
   小满: {
@@ -329,13 +329,13 @@ export const BROTHEL_CAST_DETAILS: Readonly<Record<string, BrothelCastDetail>> =
     appearance: "三十来岁的壮实汉子，古铜脸膛，旧短褂绷着宽肩，腰间别一根短棍；守在后门暗巷里，像一堵墙。",
     personality: "寡言、认死理、手上有分寸；喝了酒更沉默。",
     speech: "能点头就不开口，开口也是短句：「嗯。」「站住。」「后门不许带人。」",
-    background: "早年打过擂台，也跟过镖，手上见过血；为什么落到听雨楼守门，他不说，只把酒壶揣在怀里。",
-    core: { want: "守住听雨楼的后门，不叫九娘失望", fear: "夜里再出那桩自己没拦住的事", toward: "看你有没有把楼里的规矩放在眼里" },
+    background: "早年打过擂台，也跟过镖，手上见过血；为什么落到青楼守门，他不说，只把酒壶揣在怀里。",
+    core: { want: "守住青楼的后门，不叫九娘失望", fear: "夜里再出那桩自己没拦住的事", toward: "看你有没有把楼里的规矩放在眼里" },
     mood: "抱臂靠门",
   },
 });
 
-/** 生成八张「听雨楼驻场」角色卡底稿（key = 名字，形状与 saga.characterSheets 一致）。 */
+/** 生成八张「青楼驻场」角色卡底稿（key = 名字，形状与 saga.characterSheets 一致）。 */
 /**
  * 八位驻场「手上真正在办的事」——接进原系统的 Pursuit（npc-line / 镜头挑人 / 自主章）：
  *   · 引擎只给 `sheet.live === true`（或世界全开）且 `sheet.pursuit` 存在的人过日子、排自主章；
@@ -364,7 +364,7 @@ export function brothelSheetsSeed(): Record<string, Record<string, unknown>> {
     out[p.name] = {
       name: p.name,
       role: p.role,
-      title: `听雨楼 · ${p.role}`,
+      title: p.name===BROTHEL_KEEPER ? "青楼 · 掌事" : `青楼 · ${p.role}`,
       gender: d.gender,
       ...houseLook(p.name,d.gender),
       personality: d.personality,
@@ -373,19 +373,19 @@ export function brothelSheetsSeed(): Record<string, Record<string, unknown>> {
       background: d.background,
       core: { ...d.core },
       notes: `${p.motif}\n来历：${d.background}`,
-      status: { location: `听雨楼·${zone.name}`, mood: d.mood },
+      status: { location: `青楼·${zone.name}`, mood: d.mood },
       origin: "brothel-seed",
       // 过日子 + 手上有件事：原系统挑自主章的两道硬门槛（shouldLive / focusList 的 `s.pursuit`）
       live: true,
       ...(life
-        ? { pursuit: { what: life.what, step: 0, of: life.of, since: 1, place: `听雨楼·${zone.name}` } }
+        ? { pursuit: { what: life.what, step: 0, of: life.of, since: 1, place: `青楼·${zone.name}` } }
         : {}),
     };
   }
   return out;
 }
 
-/** 把听雨楼驻场落成角色卡：只补缺，不覆盖已有档案；返回新 sheets 与本次补进的名字。 */
+/** 把青楼驻场落成角色卡：只补缺，不覆盖已有档案；返回新 sheets 与本次补进的名字。 */
 export function ensureBrothelCast(sheets: Record<string, any> | null | undefined): {
   sheets: Record<string, any>;
   added: string[];
@@ -406,6 +406,24 @@ export function ensureBrothelCast(sheets: Record<string, any> | null | undefined
       const cur = out[name] as Record<string, any>;
       let touched = false;
       const next = { ...cur };
+      // 只迁移原驻场种子的旧默认值，保留自订头衔、经历、金额与关系。
+      const oldName="听雨楼";
+      if(name===BROTHEL_KEEPER && cur.role==="楼主") { next.role=card.role;touched=true; }
+      if(cur.title===oldName+" · "+(name===BROTHEL_KEEPER?"楼主":card.role)){
+        next.title=card.title;touched=true;
+      }
+      const oldSite=String((card.status as {location:string}).location).replace(/^青楼/,oldName);
+      if(cur.status?.location===oldSite){
+        next.status={...cur.status,location:(card.status as {location:string}).location};touched=true;
+      }
+      if(cur.pursuit?.place===oldSite){
+        next.pursuit={...cur.pursuit,place:(card.status as {location:string}).location};touched=true;
+      }
+      for(const key of ["personality","notes","background","core"]){
+        if(card[key] && JSON.stringify(cur[key])===JSON.stringify(card[key]).replaceAll("青楼",oldName)){
+          if(JSON.stringify(cur[key])!==JSON.stringify(card[key])){next[key]=card[key];touched=true;}
+        }
+      }
       if(cur.live!==false)for(const field of ["name","role","title","gender","age","personality","appearance","background","speech","core","rainHair","attire"]){
         if((cur[field]==null||cur[field]==="")&&card[field]!=null){next[field]=card[field];touched=true;}
       }
@@ -556,13 +574,13 @@ function normalizeEvent(raw: unknown): BrothelEvent | null {
 const compact = <T>(list: Array<T | null>, cap: number): T[] => list.filter((x): x is T => x !== null).slice(-cap);
 
 /**
- * 读存档 -> 听雨楼状态。未写过（或不是对象）返回 null：老存档不凭空多出这个键。
+ * 读存档 -> 青楼状态。未写过（或不是对象）返回 null：老存档不凭空多出这个键。
  * 字段缺失/被写坏时不抛错：回到保守默认（分区回花厅、分成楼七她三、契约活契）。
  */
 export function normalizeBrothelState(raw: unknown): BrothelState | null {
   if (!isObj(raw)) return null;
   return {
-    houseName: str(raw.houseName, 30) || BROTHEL_NAME,
+    houseName: str(raw.houseName,30)==="听雨楼" ? BROTHEL_NAME : str(raw.houseName, 30) || BROTHEL_NAME,
     entered: raw.entered === true,
     enteredRound: int(raw.enteredRound, 0, 0, 1_000_000_000),
     bannedUntilRound: int(raw.bannedUntilRound, 0, 0, 1_000_000_000),
@@ -607,29 +625,29 @@ export function enterBrothel(state: BrothelState, opts: { round: number; now?: n
       state,
       changed: false,
       note: "",
-      error: `九娘拦在门内：闹过事的人，${state.bannedUntilRound - round + 1} 轮之内不许再踏进听雨楼。`,
+      error: `九娘拦在门内：闹过事的人，${state.bannedUntilRound - round + 1} 轮之内不许再踏进青楼。`,
     };
   }
   const next = withEvent(
     { ...state, entered: true, enteredRound: round, bannedUntilRound: 0, room: "hall", updatedAt: now },
-    { at: now, round, kind: "enter", text: "推门进了听雨楼，落在花厅。" },
+    { at: now, round, kind: "enter", text: "推门进了青楼，落在花厅。" },
   );
-  return { state: next, changed: true, note: "你推开了听雨楼的门，暖香与琵琶声扑面而来。" };
+  return { state: next, changed: true, note: "你推开了青楼的门，暖香与琵琶声扑面而来。" };
 }
 
 /** 出楼：保留此刻所在分区作「上次离开的地方」，下次再进仍从花厅起。 */
 export function leaveBrothel(state: BrothelState, opts: { round: number; now?: number }): BrothelActionOutcome {
   const { round, now } = stamp(opts.round, opts.now);
   if (!state.entered) return { state, changed: false, note: "你本就不在楼里。" };
-  const next = withEvent({ ...state, entered: false, updatedAt: now }, { at: now, round, kind: "leave", text: "掀帘出了听雨楼。" });
-  return { state: next, changed: true, note: "你掀帘出了听雨楼，身后的琵琶声渐远。" };
+  const next = withEvent({ ...state, entered: false, updatedAt: now }, { at: now, round, kind: "leave", text: "掀帘出了青楼。" });
+  return { state: next, changed: true, note: "你掀帘出了青楼，身后的琵琶声渐远。" };
 }
 
 /** 在楼里换一处走动：必须是九区之一；原地踏步不写事件。 */
 export function moveRoom(state: BrothelState, room: string, opts: { round: number; now?: number }): BrothelActionOutcome {
   const { round, now } = stamp(opts.round, opts.now);
   if (!isBrothelRoomId(room)) return { state, changed: false, note: "", error: "楼里没有这处地方。" };
-  if (!state.entered) return { state, changed: false, note: "", error: "还没进楼，先推开听雨楼的门。" };
+  if (!state.entered) return { state, changed: false, note: "", error: "还没进楼，先推开青楼的门。" };
   const target = zoneDefOf(room);
   if (state.room === room) return { state, changed: false, note: `你已在${target.name}。` };
   const from = zoneDefOf(state.room).name;
@@ -640,15 +658,15 @@ export function moveRoom(state: BrothelState, room: string, opts: { round: numbe
   return { state: next, changed: true, note: `你走进了${target.name}。` };
 }
 
-// ---------- 外界推演的后果：大闹听雨楼 → 被赶出去、禁入几轮 ----------
+// ---------- 外界推演的后果：大闹青楼 → 被赶出去、禁入几轮 ----------
 
-/** 这人是不是听雨楼驻场（九娘、铁牛、小满……）——外界推演回执里点到他/她们，才可能触发逐客。 */
+/** 这人是不是青楼驻场（九娘、铁牛、小满……）——外界推演回执里点到他/她们，才可能触发逐客。 */
 export function isBrothelCastName(name: string): boolean {
   const n = String(name || "").trim();
   return BROTHEL_PEOPLE.some((p) => p.name === n);
 }
 
-/** 这一轮是不是还被听雨楼的逐客令关在门外。 */
+/** 这一轮是不是还被青楼的逐客令关在门外。 */
 export function isBrothelBanned(state: BrothelState | null | undefined, round: number): boolean {
   const r = Math.max(1, Math.round(Number(round) || 1));
   return !!state && state.bannedUntilRound > r;
@@ -662,9 +680,9 @@ export interface BrothelOutburstOutcome {
 }
 
 /**
- * 在楼里闹到九娘/铁牛都翻了脸：当场逐出听雨楼，往后 BROTHEL_BAN_ROUNDS 轮不许再进。
- * 由 game-engine 的 `<world_patch>` 落地（bias 里听雨楼的人 tone=negative、strength≥2）+ alertDelta（地区关注度）
- * 触发；这里只改听雨楼自己的状态，不碰别家的键。
+ * 在楼里闹到九娘/铁牛都翻了脸：当场逐出青楼，往后 BROTHEL_BAN_ROUNDS 轮不许再进。
+ * 由 game-engine 的 `<world_patch>` 落地（bias 里青楼的人 tone=negative、strength≥2）+ alertDelta（地区关注度）
+ * 触发；这里只改青楼自己的状态，不碰别家的键。
  */
 export const BROTHEL_BAN_ROUNDS = 8;
 
@@ -674,7 +692,7 @@ export function applyBrothelOutburst(
 ): BrothelOutburstOutcome {
   const { round, now } = stamp(opts.round, opts.now);
   if (!state.entered) {
-    return { state, expelled: false, note: "人不在听雨楼里，这一闹没落在楼里。" };
+    return { state, expelled: false, note: "人不在青楼里，这一闹没落在楼里。" };
   }
   const reason = String(opts.reason || "").trim() || "在楼里闹事";
   const until = Math.max(state.bannedUntilRound || 0, round + BROTHEL_BAN_ROUNDS);
@@ -684,19 +702,19 @@ export function applyBrothelOutburst(
       at: now,
       round,
       kind: "expel",
-      text: `${reason}——被护院铁牛请出门去；九娘放了话：${BROTHEL_BAN_ROUNDS} 轮之内不许再踏进听雨楼。`,
+      text: `${reason}——被护院铁牛请出门去；九娘放了话：${BROTHEL_BAN_ROUNDS} 轮之内不许再踏进青楼。`,
     },
   );
   return {
     state: next,
     expelled: true,
-    note: `你被赶出了听雨楼。九娘冷着脸放话：${BROTHEL_BAN_ROUNDS} 轮之内不许再踏进门。`,
+    note: `你被赶出了青楼。九娘冷着脸放话：${BROTHEL_BAN_ROUNDS} 轮之内不许再踏进门。`,
   };
 }
 
 /**
- * 把外界推演 `<world_patch>.bias` 翻成听雨楼的逐客判定（纯函数）：
- * 人在楼里 + 回执里点了听雨楼驻场（九娘/铁牛/小满……）+ tone=negative + strength≥2 + 未和解 → 逐出、禁入八轮。
+ * 把外界推演 `<world_patch>.bias` 翻成青楼的逐客判定（纯函数）：
+ * 人在楼里 + 回执里点了青楼驻场（九娘/铁牛/小满……）+ tone=negative + strength≥2 + 未和解 → 逐出、禁入八轮。
  * 只是口角、没闹到翻脸（strength 1 / 非 negative / resolved）不逐；不在楼里的人不逐。没触发返回 null。
  */
 export function brothelOutburstFromBias(
@@ -722,7 +740,7 @@ export function brothelOutburstFromBias(
   const out = applyBrothelOutburst(state, {
     round,
     now,
-    reason: `在听雨楼闹事，${Array.from(new Set(offending)).join("、")}都翻了脸`,
+    reason: `在青楼闹事，${Array.from(new Set(offending)).join("、")}都翻了脸`,
   });
   return out.expelled ? out : null;
 }

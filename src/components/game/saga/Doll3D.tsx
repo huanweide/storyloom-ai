@@ -32,6 +32,7 @@ import { createContactTrack, traceInk, traceWeight, type CycleInput, type CycleS
 import { motionTool, contactDetail, profileRadius } from "./doll-fittings";
 import { axialClearance, buckle, cordSolver, cuffFitter, fitBand, skinCuff } from "./doll-gear-fit";
 import { bindPoseFloor } from "./doll-pose-floor";
+import { disciplineImpact, disciplineRecoil } from "./use-doll-marks";
 import { createMotion, impactDepth } from "@/core/game/doll-motion";
 import { FOOT_SHAPES, FREE_POSES, FREE_POSE_OPTIONS, DOLL_TWEAK_AXES, DOLL_TWEAK_DEFAULT, tweakRotations, type DollTweak, type FreePoseId } from "@/core/game/doll-poses";
 import { femaleDollOrder, loadFemaleDoll, readFemaleDollPref, type FemaleDollVer } from "./doll-assets";
@@ -164,6 +165,7 @@ export function Doll3D({
   freeWhip = false,
   squat = false,
   reactionPulse = "none",
+  disciplinePulse=false,
   pulseKey = 0,
   rainTempo,
   contactMove = "none",
@@ -204,6 +206,7 @@ export function Doll3D({
   /** v3.89：瞬时反应动画信号（climax 高潮弓背微颤 / hit 受击回弹 / shiver 惊颤 / spank 掌责 / whip 鞭打） */
   reactionPulse?: "none" | "climax" | "hit" | "shiver" | "spank" | "whip";
   pulseKey?: number;
+  disciplinePulse?: boolean;
   rainTempo?:"slow"|"even"|"fast";
   /** v3.103：女施主手 / 足的虚空接触动画（foot=足交丝足虚踏 / hand=手交·撸动套弄；男偶下身无遮挡时可见） */
   contactMove?: "none" | "foot" | "hand";
@@ -347,10 +350,18 @@ export function Doll3D({
   const tempoRate=()=>tempoRef.current==="slow"?.68:tempoRef.current==="fast"?1.42:1;
   const arousalRef = useRef<number>(arousal);
   arousalRef.current = arousal;
-  const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver" | "spank" | "whip"; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
+  const pulseRef = useRef<{ kind: "none" | "climax" | "hit" | "shiver" | "spank" | "whip"; discipline?:boolean; startAt: number; key: number }>({ kind: "none", startAt: -999, key: -1 });
   const impactKeyRef = useRef(-1);
+  const externalPulseKey=useRef(-1);
   useEffect(() => {
-    if (reactionPulse && reactionPulse !== "none" && pulseKey !== pulseRef.current.key) {
+    if (pulseKey===externalPulseKey.current)return;
+    externalPulseKey.current=pulseKey;
+    if(disciplinePulse){
+      // 回包只驱动动作。声音由面板负责，印迹以刷新后的人物卡为准。
+      pulseRef.current={kind:reactionPulse,discipline:true,startAt:-1,key:pulseKey};
+      return;
+    }
+    if (reactionPulse && reactionPulse !== "none") {
       pulseRef.current = { kind: reactionPulse, startAt: -1, key: pulseKey };
       if (reactionPulse === "spank" || reactionPulse === "whip") impactKeyRef.current = pulseKey;
       // v3.107.0：剧情驱动的受击/高潮也带音效（女偶用女声、男偶用男声）
@@ -366,7 +377,7 @@ export function Doll3D({
         else if (reactionPulse === "hit" || reactionPulse === "shiver") playVoice("male", "soft");
       }
     }
-  }, [reactionPulse, pulseKey, gender]);
+  }, [reactionPulse, pulseKey, gender, disciplinePulse]);
   useEffect(() => {
     if (demoKind !== "none" && demoSeq > 0) {
       pulseRef.current = { kind: demoKind, startAt: -1, key: 100000 + demoSeq };
@@ -1427,6 +1438,15 @@ export function Doll3D({
           lashes.push({spot,point,at:poseTime+.134});
         };
         const landStrike = (tool: "hand" | "whip", spot: StrikeSpot, point: Vector3) => {
+          if(isDungeon&&tool==="hand"){
+            const kind=disciplineImpact(spot);
+            if(!kind||!touchRef.current||strikeToolRef.current!=="hand")return;
+            // 手动落点即刻响应一次，不预写掌印。与道具预览共用的累计次数不参与结算。
+            pulseRef.current={kind,discipline:true,startAt:poseTime,key:pulseRef.current.key+1};
+            onImpactRef.current?.("hand",{spot,count:1,point:[point.x,point.y,point.z]});
+            try{playSlap("hand")}catch{/* 无声音设备仍可操作 */}
+            return;
+          }
           const combo = strikeMarks.filter(m=>m.tool===tool && m.spot===spot && m.point.distanceTo(point)<.043).reduce((n,m)=>Math.max(n,Math.round(m.hits??1)),0);
           lastRegion = spot;
           if (spot.startsWith("butt")) buttJiggleV = Math.min(36, buttJiggleV + (tool === "whip" ? 28 : 19));
@@ -1815,7 +1835,7 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
           // 瞬时动作冲击（切换进 climax/hit/shiver/spank/whip 时给一记饱满 Q 弹初速；
           // v3.105.0：同一类落手连点也要每一下都有冲量——按 pulse.key 判新，不只看 kind 变化）
           const prKey = pulseRef.current.key;
-          if (prKind !== "none" && (prKind !== jiggle.prevPulse || prKey !== jiggle.prevKey)) {
+          if (!pulseRef.current.discipline && prKind !== "none" && (prKind !== jiggle.prevPulse || prKey !== jiggle.prevKey)) {
             if (prKind === "climax") { jiggle.vyL += 84; jiggle.vyR += 94; jiggle.vxL += 36; jiggle.vxR -= 42; }
             else if (prKind === "hit") { jiggle.vyL -= 72; jiggle.vyR -= 66; jiggle.vxL += 32; jiggle.vxR += 24; }
             else if (prKind === "shiver") { jiggle.vyL += 30; jiggle.vyR -= 26; }
@@ -2133,7 +2153,11 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
           if (pr.kind !== "none") {
             if (pr.startAt < 0) pr.startAt = t;
             const age = t - pr.startAt;
-            if (pr.kind === "climax" && age < 3.6) {
+            if(pr.discipline){
+              const {yaw,lean}=disciplineRecoil(pr.kind,age);
+              headYaw+=yaw;spineLeanX+=lean;chestLeanX+=lean*.45;
+              if(age>=.8)pr.kind="none";
+            } else if (pr.kind === "climax" && age < 3.6) {
               const full = Math.min(1, age / 3.6);
               const env = Math.sin(full * Math.PI);
               const peak = Math.min(1, age / 0.5) * Math.max(0, 1 - Math.max(0, age - 2.5) / 1.1);
@@ -2337,7 +2361,7 @@ const X_AXIS = new THREE.Vector3(1, 0, 0);
               poseRotWorld("J_Bip_R_UpperArm", Z_AXIS, -20 * gd);
               poseRotWorld("J_Bip_C_Spine", X_AXIS, -4 * gd);
             }
-            if (pr.kind === "spank" || pr.kind === "whip") {
+            if (!pr.discipline && (pr.kind === "spank" || pr.kind === "whip")) {
               const k = regionImpulse*fm;
               const sideBone = lastRegion.endsWith("L") ? "L" : "R";
               if (lastRegion.startsWith("arm")) poseRotWorld('J_Bip_'+sideBone+'_LowerArm', X_AXIS, 14*k);
@@ -2616,7 +2640,11 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
  armL = 78; armR = 78; armSwingL = 24; armSwingR = 24; elbowL = 76; elbowR = 76;
  }
  if (fear >= 65) headNod += 6 + tremble * 0.8;
- if (pr.kind === "climax" && prAge < 2.8) {
+ if(pr.discipline){
+ const {yaw,lean}=disciplineRecoil(pr.kind,prAge);
+ headYaw+=yaw; spineLeanX+=lean; chestLeanX+=lean*.45;
+ if(prAge>=.8)pr.kind="none";
+ } else if (pr.kind === "climax" && prAge < 2.8) {
  const env = Math.sin((prAge / 2.8) * Math.PI);
  spineLeanX -= 4.2 * env; chestLeanX -= 3.4 * env; headNod -= 4.5 * env;
  hipSway += Math.sin(prAge * 22.0) * 1.4 * env; armL -= 3.0 * env; armR -= 3.0 * env; kneeL += 2.4 * env; kneeR += 2.4 * env;
@@ -2736,7 +2764,11 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
  mRot("thigh_l", Z_AXIS, 0.8 * sway);
  mRot("thigh_r", Z_AXIS, -0.8 * sway);
  }
- if (pr.kind === "climax" && prAge < 2.8) {
+ if(pr.discipline){
+ const {yaw,lean}=disciplineRecoil(pr.kind,prAge);
+ mRot("head",Y_AXIS,yaw);mRot("spine_01",X_AXIS,lean);mRot("spine_02",X_AXIS,lean*.45);
+ if(prAge>=.8)pr.kind="none";
+ } else if (pr.kind === "climax" && prAge < 2.8) {
  const env = Math.sin((prAge / 2.8) * Math.PI);
  mRot("spine_01", X_AXIS, -1.8 * env);
  mRot("spine_02", X_AXIS, -1.6 * env);
@@ -4663,7 +4695,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       data-free-pose={isFemale ? activeFreePose : undefined}
       data-foot-shape={isFemale ? activeFootShape : undefined}
       data-strike-tool={isFemale ? (strikeTool || "none") : undefined}
-      data-strike-spot={isFemale ? strikeSpot : undefined}
+      data-strike-spot={isFemale ? strikeSpotRef.current : undefined}
       data-sfx={isFemale ? (sfxOn ? "on" : "off") : undefined}
       data-strike-count={isFemale ? strikeCount : undefined}
       data-tweak={isFemale || stage==="dungeon" ? JSON.stringify(activeTweak) : undefined}

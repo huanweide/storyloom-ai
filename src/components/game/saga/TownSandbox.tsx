@@ -1,4 +1,5 @@
 "use client";
+import { SectLand } from "./SectLand";
 import {FieldVisitors} from "./FieldVisitors";
 import {ageMark} from "./role-age";
 import {isDeepNight, isNightPeriod} from "@/core/game/world-clock";
@@ -11,7 +12,7 @@ import {isDeepNight, isNightPeriod} from "@/core/game/world-clock";
  *     新增场地 = district 名录加一条 + 这里加一组动作，不用再改 switchVenue 白名单。
  *   - 动作执行一定给可见回执（notice）：切换场地、打开面板、填入话框都有提示，不存在点了没动静的按钮。
  *   - 新增「庭院」：暗牢上方的掩身之所（CourtyardPanel）。
- *   - 新增「听雨楼」：街尾红灯青楼（BrothelPanel · 听雨楼 M1 骨架，可进可出、九区可走）。
+ *   - 新增「青楼」：街尾红灯青楼（BrothelPanel · 青楼 M1 骨架，可进可出、九区可走）。
  *   - 顶栏快捷槽与原版铺面 / 告示 / 擂台 / 暗牢 / 幽阁 / 黑市 全部可点。
  */
 import "@/styles/town-sandbox.css";
@@ -40,6 +41,7 @@ import {PalaceScenery} from "./PalaceScenery";
 import {PalaceActions} from "./PalaceActions";
 import {ManuscriptDesk} from "./ManuscriptDesk";
 import {TownStage,watchAge,castAt} from "./TownStage";
+import {roomScene} from "./room-actions";
 import {WardBadge} from "./TownScenery";
 import roomPaintings from "./room-paintings.json";
 import { wardImage, type WardLight } from "./ward-art";
@@ -52,6 +54,7 @@ import { RainStage, RainMenu, rainArt, rainPeople, useRainRoster } from "./RainV
 import { BrothelPanel } from "./BrothelPanel";
 import type { RainIntent } from "./BrothelPanel";
 import { TownLifePanel } from "./TownLifePanel";
+import { useWorldCommand } from "./WorldCommand";
 import { ScenePlayBar } from "./ScenePlayBar";
 
 
@@ -182,8 +185,6 @@ export type {
   TownVenueId,
 } from "@/core/game/town-actions";
 
-import { BarterDesk } from "./BarterDesk";
-import { TidingsDesk } from "./TidingsDesk";
 import { resolveSceneMarkers } from "@/core/game/scene-markers";
 
 export function TownSandbox({
@@ -206,6 +207,7 @@ export function TownSandbox({
   onClose: () => void;
 }) {
   const [data, setData] = useState<TownData | null>(null);
+  const command=useWorldCommand(sessionId);
   const visit = data?.visit;
   const v = visit?.v;
   const venue = (v?.venue || initialVenue || "market") as TownVenueId;
@@ -393,8 +395,8 @@ export function TownSandbox({
         }
         return true;
       } catch {
-        setErr("网络中断，请刷新进度后再试。");
         await load();
+        setErr("网络中断，请重试。");
         return false;
       } finally {
         lock.current = false;
@@ -485,7 +487,7 @@ export function TownSandbox({
         }
         if (p === "brothel") {
           setBrothelOpen(true);
-          flash("已推开听雨楼的门。");
+          flash("已推开青楼的门。");
           return;
         }
         if (p === "shops") {
@@ -589,9 +591,14 @@ export function TownSandbox({
   }
   const [rainSpot,setRainSpot]=useState<{name?:string;work?:boolean}>({});
   const [rainIntent,setRainIntent]=useState<RainIntent>();
+  const bedroom=roomScene(visit);
+  const [serviceKey,showService]=useState("");
+  const roomId=bedroom ? key+"/"+visit?.crime.roomKey : "";
+  const inBedroom=!!bedroom && !reading && serviceKey!==roomId;
+  useEffect(()=>{showService("")},[roomId]);
   const hasRain=!!visit && venue==="brothel" && !visit.entry.outside && !visit.closed && !visit.entry.infiltrated;
   // 栖云酒楼整栋走「场景 + 人物」那一套：从大堂到柜房、客房、夜门前，都收进同一块 .iv-scene
-  const inInn=venue==="inn" && !!visit && !v?.night.scene;
+  const inInn=!inBedroom && venue==="inn" && !!visit && !v?.night.scene;
   const innDesk=inInn && !reading ? {
     x: visit!, sessionId, busy: blocked,
     selected: selectedGuest, select: selectGuest,
@@ -621,7 +628,7 @@ export function TownSandbox({
     error: err,
   } : null;
   // 巡守卫所整栋走「值房 / 悬赏墙 / 监牢 / 公堂」一屏融入态，不弹二级面板
-  const inJustice=venue==="justice" && !!visit && !v?.night.scene;
+  const inJustice=!inBedroom && venue==="justice" && !!visit && !v?.night.scene;
   const justiceDesk=inJustice && !reading ? {
     x:visit!, act:perform, enter,
     sessionId,
@@ -642,7 +649,7 @@ export function TownSandbox({
   const upstairs=roster.data?.tower;
   const rosterFilter=upstairs?.room===room&&!v?.night.scene?upstairs.roster:undefined;
   const inspect=hasRain ? visit.choices.find(c=>c.id==="inspect") : undefined;
-  const rain=hasRain && !reading ? {
+  const rain=hasRain && !reading && !inBedroom ? {
     room,light,roster,sessionId,sagaId:data?.sagaId,initialFocus:rainSpot.name,workFirst:rainSpot.work,task:(id?:string)=>{setTowerTask(id);setTasksOpen(true)},locked:blocked || brothelOpen || tasksOpen,message:notice||v?.last,error:err,
     talk:(name:string)=>void perform("cityTalk",{target:name}),
     meeting:!!v?.night.scene,
@@ -717,6 +724,7 @@ export function TownSandbox({
       aria-modal="true"
       aria-label="城镇"
     >
+      {command.panel}
       {workshop===shopKey && inWorkshop && <WorkshopBench key={shopKey}
         sessionId={sessionId} seed={workshopDrafts.current.get(shopKey)||""}
         onDraft={text=>workshopDrafts.current.set(shopKey,text)}
@@ -731,14 +739,14 @@ export function TownSandbox({
       <header className="ts-top">
         <div className="ts-top-left">
           <span data-testid="town-clock">{visit?.time || "读取时辰…"}</span>
-          <span>第 {data?.round ?? "—"} 轮</span>
-          <span className="ts-top-sep">|</span>
+          {!inBedroom && <span>第 {data?.round ?? "—"} 轮</span>}
+          {!inBedroom && <span className="ts-top-sep">|</span>}
           <span>
             钱囊：{data ? `${data.wallet.amount} ${data.wallet.currency}` : "—"}
           </span>
-          <span className="ts-top-sep">|</span>
-          <span>关注：{data?.attitude.enforcementAttention ?? 0}</span>
-          <span className="ts-top-sep">|</span>
+          {!inBedroom && <span className="ts-top-sep">|</span>}
+          {!inBedroom && <span>关注：{data?.attitude.enforcementAttention ?? 0}</span>}
+          {!inBedroom && <span className="ts-top-sep">|</span>}
           <span className="ts-top-place">
             {curBuilding?.name || "集市"} · {light === "day" ? "日景" : "夜景"}
           </span>
@@ -749,6 +757,7 @@ export function TownSandbox({
             </span>
           )}
         </div>
+        {bedroom && !reading && serviceKey===roomId && <button type="button" className="ts-close" disabled={blocked} onClick={()=>showService("")}>回寝房</button>}
         {onEncounter && <button type="button" className="ts-close" disabled={blocked || !!v?.night.scene} onClick={()=>onEncounter(!!rain && room==="loft" && rain.people.some(x=>x.name==="白蘅") && !visit?.sleeping.includes("白蘅"))}>游历</button>}
         <button type="button" className="ts-close" onClick={onClose}>
           返回正文 ✕
@@ -800,6 +809,8 @@ export function TownSandbox({
             onDismissMarker={(id)=>setDismissedMarkers(prev=>prev.includes(id)?prev:[...prev,id])}
             onInteract={onInteract ? (name) => onInteract(name, visit.people) : undefined}
             onOpenChat={onOpenChat}
+            roomAct={inBedroom ? performChecked : undefined}
+            onService={inBedroom && (venue==="inn" || hasRain) ? ()=>showService(roomId) : undefined}
             selected={selectedGuest} select={selectGuest} talk={(name,draft)=>{
               const current=drafts.current.get(key)?.trim()||"";
               setTalkTarget(name||null);setTargetName(name);setLiveStage("");
@@ -816,15 +827,11 @@ export function TownSandbox({
                 setDraftSeed(draft&&!current.includes(draft)?[current,draft].filter(Boolean).join("\n"):current);
                 setReading(true);
               }}/>}
-              {visit.choices.map(c=><button key={c.id+"-"+c.target} data-op={c.id} onClick={()=>void perform(c.id,{target:c.target})}>
+              {visit.choices.filter(c=>!inBedroom || !c.target || !visit.people.includes(c.target)).map(c=><button key={c.id+"-"+c.target} data-op={c.id} onClick={()=>void perform(c.id,{target:c.target})}>
                   {c.label}<small>{c.hint}{c.cost?" · 耗 "+c.cost:""}</small>
                 </button>)}
               {focus&&<>
-                {venue!=="brothel" && !visit.closed && !visit.entry.outside && !visit.entry.infiltrated &&
-                  !visit.watch.held && !visit.watch.guard && <>
-                    <BarterDesk sessionId={sessionId} spot="town" onChanged={load}/>
-                    <TidingsDesk sessionId={sessionId} mode="room" key={"news/"+key} onChanged={load}/>
-                  </>}
+                {venue==="market"&&room==="board"&&!restriction&&<SectLand sessionId={sessionId} town disabled={blocked}/>}
                 {venue==="market"&&room==="board"&&<button onClick={()=>setTasksOpen(true)}>翻阅告示，挑一份委托 ›</button>}
                 {venue==="arena"&&["stand","ring","box"].includes(room)&&<button onClick={()=>setArenaOpen(true)}>{room==="ring"?"上擂台挑战":room==="box"?"查看场次与下注":"看一场比武"} ›</button>}
                 {activeShop&&<button onClick={()=>setMarketTab(activeShop)}>查看{venue==="erotic-shop"?"幽阁":visit.doors.find(d=>d.id===room)?.name}货架与交易 ›</button>}
@@ -874,7 +881,7 @@ export function TownSandbox({
                 )}
                 {!rain && venue === "brothel" && !visit.entry.outside && !visit.closed && (
                   <button onClick={() => setBrothelOpen(true)}>
-                    听雨楼 · 人物与经营
+                    青楼 · 人物与经营
                   </button>
                 )}
                 {venue === "courtyard" && (
@@ -889,7 +896,7 @@ export function TownSandbox({
                   </button>
                 )}
               {venue==="courtyard"&&visit.own&&<ManuscriptDesk canWrite book={visit.manuscripts} people={visit.people.filter(n=>!visit.sleeping.includes(n)&&n!==visit.city.me)} act={performChecked} busy={blocked} error={err}/>}
-              <NightActions {...nightProps} x={visit} act={perform} busy={blocked}/>
+              <NightActions {...nightProps} x={visit} act={perform} busy={blocked} roomExtras={inBedroom}/>
             </fieldset>}
             links={<fieldset disabled={blocked}>
                 {!!site?.links.length&&<div className="fv-local-links">
@@ -1055,6 +1062,8 @@ export function TownSandbox({
                 venueCards.length ? "问问在场的人近况" : "听听远处的声音",
               ]}
               placeholder={"在" + place + "，你打算做什么？"}
+              onSceneCommand={(text,target)=>inBedroom ? undefined :
+                command.run(text,data?.me||"",present.filter(p=>!p.sleeping).map(p=>p.name),target)}
               submittedAction={sentRain}
               defaultDraft={draftSeed || drafts.current.get(key) || ""}
               onTurnDone={() => {

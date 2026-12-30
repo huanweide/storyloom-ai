@@ -10,6 +10,11 @@ export type OrderRole = "leader" | "guard" | "artisan" | "steward" | "field" | "
 export type OrderKitKind = "token" | "weapon" | "tool" | "other";
 
 export type OrderPerson = {
+  consent?: boolean;
+  age?: number;
+  gender?: string;
+  preference?: string;
+  spouse?: string;
   name: string;
   realm: string;
   skill: string;
@@ -212,6 +217,7 @@ export function rumorScaleOf(count: number): { tier: Exclude<OrderRumorTier, "un
 }
 
 export type Order = Omit<OrderPlan, "base"> & {
+  society?: import("./sect-state").Society;
   id: string;
   /** 兼容旧版镜像字段：仅有已建成主据点时才有值 */
   base: string;
@@ -291,7 +297,7 @@ function sumMaterials(m: Record<string, number>): number {
   return total;
 }
 
-function syncMirrors(o: Order): void {
+export function syncMirrors(o: Order): void {
   o.silver = Math.max(0, Math.trunc(o.treasury.silver));
   o.treasury.silver = o.silver;
   o.stock = sumMaterials(o.treasury.materials);
@@ -326,7 +332,7 @@ function validPlanCore(p: any, allowCandidateOverlap = false): p is OrderPlan {
   if (p.style !== undefined && !line(p.style, 80)) return false;
   if (!Array.isArray(p.ranks) || p.ranks.length < 3 || p.ranks.length > 9) return false;
   if (!p.ranks.every((r: unknown) => line(r)) || new Set(p.ranks).size !== p.ranks.length) return false;
-  if (!Array.isArray(p.members) || p.members.length < 8 || p.members.length > 24) return false;
+  if (!Array.isArray(p.members) || p.members.length < (allowCandidateOverlap ? 1 : 7) || p.members.length > 24) return false;
   if (!p.members.every(personValid) || !personValid(p.candidate)) return false;
   const extra = Array.isArray(p.candidates) ? p.candidates : [];
   if (!extra.every(personValid)) return false;
@@ -391,7 +397,7 @@ function normalizeOrder(o: any): Order {
   const recruitPolicy: OrderRecruitPolicy = {
     ...(line(policyRaw.minRealm, 24) ? { minRealm: policyRaw.minRealm } : {}),
     ...(line(policyRaw.requiredSkill, 40) ? { requiredSkill: policyRaw.requiredSkill } : {}),
-    maxMembers: isNonNegInt(policyRaw.maxMembers) && policyRaw.maxMembers >= 8 ? Math.min(32, policyRaw.maxMembers) : 24,
+    maxMembers: isNonNegInt(policyRaw.maxMembers) && policyRaw.maxMembers >= 7 ? Math.min(32, policyRaw.maxMembers) : 24,
     openRecruit: typeof policyRaw.openRecruit === "boolean" ? policyRaw.openRecruit : true,
     ...(line(policyRaw.note, 80) ? { note: policyRaw.note } : {}),
   };
@@ -500,7 +506,7 @@ function appendLog(o: Order, lineText: string): void {
   o.log = [...o.log.slice(-39), lineText];
 }
 
-function appendLedger(
+export function appendLedger(
   o: Order,
   entry: Omit<OrderLedgerEntry, "id">
 ): OrderLedgerEntry {
@@ -755,6 +761,8 @@ function rallyMembersToSite(o: Order, site: OrderSite, sheets: Cards, round: num
   for (const n of members) {
     if (inExpedition.has(n)) continue;
     const s = sheets[n];
+    if (o.society && site.kind !== "main" && (s.orderLeader || s.orderRole === "artisan" ||
+        s.orderRole === "steward" || s.isPlayer || s.injured || s.battleCaptive || s.captive || moved.length >= 1)) continue;
     // 分舵完工时不抽走原有总舵的把守人员
     if (site.kind !== "main" && otherSiteGuards.has(n)) continue;
     setCardLocation(s, site.name);
@@ -856,7 +864,7 @@ function holdOrderMeeting(o: Order, site: OrderSite, sheets: Cards, round: numbe
   appendLog(o, `门中骨干议事：${topic}，议定${decision}`);
 }
 
-function admit(o: Order, m: OrderPerson, sheets: Cards, round: number, source: "founder" | "candidate" | "player" | "recruit"): void {
+export function admit(o: Order, m: OrderPerson, sheets: Cards, round: number, source: "founder" | "candidate" | "player" | "recruit"): void {
   const isFounderLeader = source === "founder" && m.name === o.members[0].name;
   const hasExplicitGuards = o.members.some((p) => p.role === "guard");
   const role: OrderRole = isFounderLeader
@@ -866,6 +874,10 @@ function admit(o: Order, m: OrderPerson, sheets: Cards, round: number, source: "
   const home = primarySite(o)?.name || "";
   const card: Cards = {
     name: m.name,
+    ...(Number.isSafeInteger(m.age) && Number(m.age) >= 18 ? {age:m.age} : {}),
+    ...(m.gender === "男" || m.gender === "女" ? {gender:m.gender} : {}),
+    ...(m.preference && line(m.preference,24) ? {preference:m.preference} : {}),
+    ...(m.spouse && line(m.spouse,16) ? {spouse:m.spouse} : {}),
     realm: m.realm,
     orderId: o.id,
     orderLeader: isFounderLeader,
@@ -904,18 +916,27 @@ export function found(
   sheets: Cards,
   orders: Order[],
   round: number,
-  existingFactionNames: string[] = []
+  existingFactionNames: string[] = [],
+  invited: string[] = []
 ): State {
   if (!raw.trim()) throw Error("模型未返回组织方案，未建立");
   const parsed: OrderPlan = JSON.parse(raw.trim().replace(/^`{3}(json)?|`{3}$/gi, ""));
-  if (!validPlanCore(parsed)) throw Error("组织方案不完整，需八至二十四位成员、候选人及至少三阶");
+  if (!validPlanCore(parsed)) throw Error("组织方案不完整，需七至二十四位成员、候选人及至少三阶");
+  if (parsed.members.some(m => m.consent !== true)) throw Error("创派人尚未全体同意门规");
+  if (invited.some(n => !parsed.members.some(m => m.name === n))) throw Error("联署名单不全");
   const dupReason = checkDiversity(parsed);
   if (dupReason) throw Error(dupReason);
   if (orders.some((o) => o.name === parsed.name) || existingFactionNames.includes(parsed.name)) {
     throw Error("组织名与既有势力冲突，未建立");
   }
   const extra = Array.isArray(parsed.candidates) ? parsed.candidates : [];
-  if ([...parsed.members, parsed.candidate, ...extra].some((m) => m.name in sheets)) {
+  for (const name of invited) {
+    const card = sheets[name];
+    if (!Object.hasOwn(sheets,name) || !card || card.dead || card.status?.dead || card.alive === false ||
+        card.currentStatus === "dead" || card.orderId || card.captive || card.imprisoned || card.foundingConsent === false ||
+        (card.age != null && Number(card.age) < 18)) throw Error("联署人已离开、拒绝或另有所属");
+  }
+  if ([...parsed.members, parsed.candidate, ...extra].some((m) => m.name in sheets && !invited.includes(m.name))) {
     throw Error("组织或成员重名，未建立");
   }
 
@@ -1005,7 +1026,20 @@ export function found(
     note: `建派立账（来源：${treasury.source}）`,
   });
   const state: State = { sheets: { ...sheets }, items: [], orders: [...orders, o] };
-  parsed.members.forEach((m) => admit(o, m, state.sheets, round, "founder"));
+  parsed.members.forEach(m => {
+    const prior = sheets[m.name];
+    admit(o, m, state.sheets, round, "founder");
+    const seat = state.sheets[m.name];
+    if (prior) {
+      state.sheets[m.name] = {
+        ...prior, name:m.name, faction:o.name, orderId:o.id, rank:seat.rank, orderLeader:seat.orderLeader,
+        orderRole:seat.orderRole, orderJoinedRound:round, onGuard:false, merit:0,
+        orderHistory:[...(prior.orderHistory || []), ...seat.orderHistory],
+        knownSites:[...(prior.knownSites || []), ...seat.knownSites],
+      };
+    }
+    state.sheets[m.name].foundingOath = { orderId:o.id, creed:o.creed, round, agreed:true };
+  });
   return state;
 }
 
@@ -1090,6 +1124,7 @@ export function admitPlayerToOrder(
     rank,
     merit: typeof existing.merit === "number" && existing.orderId === o.id ? existing.merit : 0,
     orderJoinedRound: round,
+    ...(o.society?{quarters:"弟子房",foundingOath:{orderId:o.id,creed:o.creed,round,agreed:true}}:{}),
     orderHistory: [...(Array.isArray(existing.orderHistory) ? existing.orderHistory.slice(-19) : []), `第${round}拍投帖入门，授${rank}`],
   };
   o.applications = [
@@ -1245,7 +1280,7 @@ export function craftAndClaim(
   }
 
   const matsNeed = spec.materials && Object.keys(spec.materials).length ? spec.materials : { "通用工料": 1 };
-  const laborNeed = Math.max(0, Math.trunc(spec.labor ?? 2));
+  const laborNeed = Math.max(o.society && slot === "held" ? 1 : 0, Math.trunc(spec.labor ?? 2));
   const silverDeficit = Math.max(0, laborNeed - o.treasury.silver);
   const matShortages: OrderShortage["materials"] = [];
   for (const [mName, need] of Object.entries(matsNeed)) {
@@ -1667,7 +1702,7 @@ function finishExpedition(o: Order, state: State, round: number, outcome: Expedi
   appendLog(o, `${exp.summary}${meritDelta > 0 ? `，归队者各记${meritDelta}功` : meritDelta < 0 ? "，失利记过" : "，保全性命未记功"}`);
 }
 
-export function advance(state: State, round: number, opts: { forcedOutcome?: ExpeditionOutcome } = {}): void {
+export function advance(state: State, round: number, opts: { forcedOutcome?: ExpeditionOutcome; autonomous?: boolean } = {}): void {
   const { sheets, orders } = state;
   for (const o of orders) {
     if (round <= o.last) continue;
@@ -1704,11 +1739,12 @@ export function advance(state: State, round: number, opts: { forcedOutcome?: Exp
 
     // 4. 定期回来办公开会商议事件（把守各据点的人员不动，绝不空城）
     const meetingSite = primarySite(o);
-    if (meetingSite && !meetingSite.pendingRally && round - o.lastMeetingRound >= o.meetingEveryRounds) {
+    if (!(opts.autonomous && o.society) && meetingSite && !meetingSite.pendingRally && round - o.lastMeetingRound >= o.meetingEveryRounds) {
       holdOrderMeeting(o, meetingSite, sheets, round);
     }
 
-    if (o.phase === "归驻") continue;
+    // 自治宗门按当天的分工和预算决策，手动派出的队伍仍由原出勤链路结算。
+    if (o.phase === "归驻" || (opts.autonomous && o.society && o.phase === "筹备")) continue;
 
     if (o.phase === "在外" || o.phase === "交锋") {
       const exp = o.expedition;
@@ -1762,7 +1798,7 @@ export function advance(state: State, round: number, opts: { forcedOutcome?: Exp
     if (!main || main.pendingRally) continue;
 
     // 5. 审理候审候选人（按 recruitPolicy 真实录用或拒绝，不再无条件全收！）
-    if (o.candidates.length) {
+    if (o.candidates.length && !(opts.autonomous && o.society)) {
       const candidate = o.candidates[0];
       o.candidates = o.candidates.slice(1);
       const verdict = evaluateCandidate(o, candidate, sheets);
@@ -2091,29 +2127,23 @@ export function orderNarrativeLines(
     if (!inside && !local && !mentioned) continue;
     const siteText = visSites.length ? `已知据点：${visSites.map((s) => s.name).join("、")}` : "据点未详";
     if (inside) {
-      const shortages = o.shortages.length ? `缺料：${o.shortages.slice(0, 3).map((s) => s.itemName + "(" + s.reason + ")").join("、")}` : "物料齐整";
-      const meet = o.meetings.at(-1);
-      out.push(
-        `组织实况（门内可见）：${[o.name, siteText, o.creed, o.phase, o.mission, meet ? `近期议事：${meet.topic}（${meet.decision}）` : "", o.expedition?.summary || o.log.at(-1), `库银${o.treasury.silver}两`, shortages].filter(Boolean).join("；")}`
-      );
+      const supply = o.shortages.length ? "缺料" : "物料齐整";
+      out.push([o.name, siteText, o.phase, supply, "库银" + o.treasury.silver + "两"].join("；"));
     } else {
-      // 严禁向未发现据点的非门内玩家泄露后台据点位置、暗谋与账本！
-      out.push(
-        `组织公开风声（严禁泄露未知据点、首领暗谋与内部账本）：${[o.name, siteText, o.creed, local ? o.log.at(-1) : ""].filter(Boolean).join("；")}`
-      );
+      out.push([o.name, siteText].join("；"));
     }
   }
   return out;
 }
 
 export const designOrder =
-  "只返回一个 JSON 对象，按玩家构想自由创作全新组织（可以是宗门、匪帮、行会、镖局、学塾、医馆或任何组织，禁止套用固定门派模板或复用现有人名）。" +
+  "只返回一个 JSON 对象，按玩家构想自由创作全新组织（可以是宗门、匪帮、行会、镖局、学塾、医馆或任何组织，仅受邀者可复用现有人名，其他人须新建）。" +
   "结构 {name,base?,plannedSite?,creed,style,ambition,ranks,rankThresholds,mission,destination,risk,kit,recruitPolicy,treasury,members,candidate,candidates}。" +
   "允许先有势力而无已建据点：若暂未落成总舵，请将 base 省略并填写 plannedSite:{name,kind:'main',purpose,costSilver,costMaterials,buildRounds}，后端将按时机耗料真实建起。" +
-  "creed 是招人理念，style 是行事风格，ambition 是首领真实野心，mission 是眼下围绕野心采取的具体行动，destination 是目的地，risk 为 1 到 10 的整数。" +
+  "creed 须逐字保留给定门规，style 是行事风格，ambition 是首领真实野心，mission 是眼下围绕野心采取的具体行动，destination 是目的地，risk 为 1 到 10 的整数。" +
   "ranks 为从低到高 3 至 9 个职名；rankThresholds 为同长度递增整数数组（首位 0）。" +
   "kit 是每人制式装备数组（可空，至多 2 项），每项 {name,slot,kind,materials,labor,work}，slot 只许 accessory 或 held，每槽至多一件，kind 为 token/weapon/tool/other，materials 为原料对象如 {\"玄铁\":1}，labor 为工钱整数，work 为工期。" +
   "recruitPolicy 为可执行招人门槛 {minRealm?,requiredSkill?,maxMembers?,openRecruit?,note?}。" +
   "treasury 为初始预算 {silver,materials,source}，必须写明资金与工料真实来源，禁止无来源凭空造物。" +
-  "members 为 8 至 24 名各不相同的真实人物，禁止全部复制粘贴相同的 skill 或 motive；每人 {name,realm,skill,motive,role}，role 为 leader/guard/artisan/steward/field 之一，首位必须为 leader，至少安排 1 到 2 位 guard 留守。" +
+  "members 为 7 至 24 名各不相同的真实人物，禁止全部复制粘贴相同的 skill 或 motive；每人 {name,realm,skill,motive,role,age,gender,preference,consent}。每人独立考虑是否接受全部门规，明确同意才填 consent:true，拒绝填 false，不能擅代受邀者同意。creed 写明门规，允许狂暴门派、敌视女角、见人就砍及只收战斗好手。可附 region、town、vacancies(0至3)、specialBuilding、artName、garment、dish、toolName、weaponName；按地形和技艺取名。role 为 leader/guard/artisan/steward/field 之一，首位必须为 leader，至少安排 1 到 2 位 guard 留守。" +
   "另给符合或不符合招人理念的 candidate 及可选 candidates 数组（体现真实考核筛选）。";

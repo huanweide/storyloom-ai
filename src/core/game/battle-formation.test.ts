@@ -24,6 +24,31 @@ const open = (c: Context, n = 2) => begin(c, { left: [c.me], right: names.slice(
 function play(c: Context, b: ReturnType<typeof open>, cmd: Record<string, unknown>) {
   return step(c, b, { battleId: b.id, revision: b.revision, ...cmd });
 }
+it("暗中行刺离线自动回到规则战斗，保留蒙面和队列，过期手令照常拒收",async()=>{
+ const c=sample(),b=open(c);
+ Object.assign(b,{shadow:true});
+ b.fighters[0].name="蒙面刺客";
+ b.fighters[0].masked=true;
+ const after=play(c,b,{kind:"defend"});
+ const cmd={kind:"advance",battleId:b.id,revision:1};
+ const next=await resolveExchange(c,after,cmd,async()=>{throw Error("offline")});
+ expect(view(c,next).stock).toBe(true);
+ expect(next.pending).toMatchObject({actor:"p1",target:"p0"});
+ expect(next.revision).toBe(2);
+ expect(next.rounds.at(-1)?.narration).not.toContain("沈青");
+ let calls=0;
+ await expect(resolveExchange(c,next,cmd,async()=>{calls++;return "{}"})).rejects.toThrow();
+ expect(calls).toBe(0);
+ const blocked=play(c,next,{kind:"respond",choice:"block"});
+ const hit=await resolveExchange(c,blocked,{kind:"attack",target:"p1",revision:blocked.revision,battleId:b.id},async()=>"格式损坏");
+ expect(hit.stock).toBe(true);
+ expect(hit.revision).toBe(blocked.revision+1);
+ const other=sample(),first=open(other);
+ Object.assign(first,{shadow:true});
+ const ok=await resolveExchange(other,first,{kind:"attack",target:"p1",revision:0,battleId:first.id},async()=>JSON.stringify({action:"block"}));
+ expect(ok.stock).toBeFalsy();
+ expect(ok.rounds.at(-1)?.moves[0].effect).toBe("招架");
+});
 describe("八方阵", () => {
   for (const n of [2, 3, 6, 7, 8])
     it(n + "人位置和拍序", () => {

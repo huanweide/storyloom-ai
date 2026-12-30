@@ -342,8 +342,15 @@ describe("v3.41.0 接线：可玩性不再能靠按钮刷", () => {
   it("界面：势力独立页签、因果账无「已清」按钮、闭关有月数输入与真实准备说明", () => {
     const ui = read("src/components/game/saga/PlaybookPanel.tsx");
     expect(ui).toContain('["faction", "势力"]');
-    expect(ui).toContain("商议入门");
-    expect(ui).toContain("打听");
+    expect(ui).toContain("scope=archive");
+    expect(ui).not.toContain('post("/api/game/world/faction"');
+    expect(ui).not.toMatch(/商议入门|申请拜入|打听门派|招人|闯山|立新门|造领|挂失/);
+    const business = read("src/components/game/saga/SectBusiness.tsx");
+    expect(business).toContain("申请拜入");
+    expect(business).toContain('send("apply")');
+    const land = read("src/components/game/saga/SectLand.tsx");
+    expect(land).toContain("打听门派");
+    expect(land).toContain('action: "scout"');
     expect(ui).not.toContain("投帖自荐");
     expect(ui).not.toContain("已取消远程帖子");
     expect(ui).not.toContain("加入不由你说了算");

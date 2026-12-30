@@ -105,9 +105,9 @@ export const VENUE_ACTIONS: Record<TownVenueId, TownAction[]> = {
     { ico: "街", label: "返回主街", sub: "灯火集市", go: "market" },
   ],
   brothel: [
-    { ico: "楼", label: "推开听雨楼的门", sub: "九娘坐堂，花厅迎客", open: "brothel" },
-    { ico: "厅", label: "在花厅坐一坐", sub: "听曲、看今夜来客", fill: "我在听雨楼花厅靠窗坐下，听一曲琵琶，看今夜都有哪些客人来。" },
-    { ico: "问", label: "向小婢打听楼里规矩", sub: "先问清楚，再往里走", fill: "我叫住听雨楼的小婢小满，问她楼里的规矩、分成与赎身要多少银。" },
+    { ico: "楼", label: "推开青楼的门", sub: "九娘坐堂，花厅迎客", open: "brothel" },
+    { ico: "厅", label: "在花厅坐一坐", sub: "听曲、看今夜来客", fill: "我在青楼花厅靠窗坐下，听一曲琵琶，看今夜都有哪些客人来。" },
+    { ico: "问", label: "向小婢打听楼里规矩", sub: "先问清楚，再往里走", fill: "我叫住青楼的小婢小满，问她楼里的规矩、分成与赎身要多少银。" },
     { ico: "街", label: "返回集市主街", sub: "灯火集市", go: "market" },
   ],
   palace: [{ico:"卫",label:"去巡守卫所",sub:"报案与复审",go:"justice"}],

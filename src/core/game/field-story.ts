@@ -18,6 +18,7 @@ import {
 import { isItemCandidate } from "./item-cards";
 import { shouldAdmitCard } from "./character-admission";
 import { noteRumor } from "./world-rumor";
+import { canDisclose } from "./tidings-discretion";
 import { fieldKnowledge, fieldWitness } from "./tidings-field";
 import { canRetell, heard, hearsay, instant, speech } from "./tidings-network";
 import { streetAlive } from "./town-residents";
@@ -102,13 +103,14 @@ export function draft(seed: string) {
   return `为可自由行动的中国古风游戏创作一隅。只输出一份紧凑JSON，不用代码框。用户想法仅作题材：${JSON.stringify(seed)}
 wear 写实际穿戴的物名，可选 armor 护甲、outer 外袍、top 上衣、bottom 下装、shoes 鞋、accessory 饰品、held 手持兵器等。无则省略，别把 things 里的东西提前给人，不写效果和介绍。after 是此人办完手头事后的打算，依愿望选择 cloth 去制衣坊、sword 去锻造坊、wander 远行、stay 留在原处。人物各有生计，物件可以是寻常日用品。允许安静无事、没有传闻。只写眼前可见的细节，不预设奇遇、神兵、楼中线索或争斗。私下打算只填在 want 里，不写到容貌、场景和口吻。禁用日期、倒计时、任务提示。
 {"title":"地名","places":[{"name":"地点","intro":"眼前的景象，24字内","art":"river"}],"people":[{"name":"真实中文姓名","age":30,"gender":"女","role":"社会身份","look":"相貌特征，不重复衣着","wear":{"top":"上衣名","held":"手持物名"},"voice":"口吻","want":"私下目的与缘由","at":0,"goal":0,"plan":"study","peer":1,"pace":2,"after":"wander"}],"things":[{"name":"具体物名","look":"形状与可辨细节","at":0,"work":1,"method":"能在work当地做的具体工序，动词短语","skill":"能力名","effect":"trace","change":"工序后肉眼可见的变化"}]}
-数组数量严格为3地点、3成年人、2件器物。下标从0起。places各选不同art，限river,house,sky-isle,town,forest,village,ruins,wilds,sect,sanctum,stronghold。0是开场，1可直接去，2隐蔽。每人取不同的姓和名，禁止称号、职业、数字名、叠字和已有名（如陆行舟、九娘、白蘅、小满）。人物at起点必须有人在0，也有人在别处。goal为人物此刻要经手的物件下标0或1，可以各自做自己的事。plan依日常需要选择，限study研究、hide藏匿、give送给peer、sell出售、refit改造、display公开展出。peer是另一个人的下标。pace行动间隔2至4。器物at初始地点一个在0、另一个在1或2，work工序地点。effect选trace追寻另一件物品、mend修复另一件、guard装备护身，能力和工序据此具体设计，两物能力不同。每段短句，总长1400汉字内。`;
+数组数量严格为3地点、3成年人、2件器物。下标从0起。places各选不同art，限river,house,sky-isle,town,forest,village,ruins,wilds,sect,sanctum,stronghold。0是开场，名称必须与所选地名完全一致。1与2须经查探，开场不可泄露。每人取不同的姓和名，禁止称号、职业、数字名、叠字和已有名（如陆行舟、九娘、白蘅、小满）。人物at起点必须有人在0，也有人在别处。goal为人物此刻要经手的物件下标0或1，可以各自做自己的事。plan依日常需要选择，限study研究、hide藏匿、give送给peer、sell出售、refit改造、display公开展出。peer是另一个人的下标。pace行动间隔2至4。器物at初始地点一个在0、另一个在1或2，work工序地点。effect选trace追寻另一件物品、mend修复另一件、guard装备护身，能力和工序据此具体设计，两物能力不同。每段短句，总长1400汉字内。`;
 }
 type Bag = GameItem & { sceneKey?: string };
 export type Context = {
   fieldOwners?: Set<string>;
   paidKeepers?: Set<string>;
   hiddenPlaces?: string[];
+  snapshot?: string | null;
   privateWishes?: string[];
   me: string;
   round: number;
@@ -124,8 +126,13 @@ const faceNames = {
   女: ["white-swordswoman", "red-heroine", "assassin"],
   男: ["young-swordsman", "taoist", "blacksmith", "old-doctor", "cold-swordsman"],
 };
-export function start(raw: string, c: Context, id: string) {
+export function start(raw: string, c: Context, id: string, destination?: string) {
   const w = spec.parse(parse(raw));
+  if (destination) {
+    // 落脚点由服务端核定，模型只提供场景细节。
+    w.title = destination;
+    w.places[0].name = destination;
+  }
   if (new Set(w.places.map((x) => x.name)).size !== 3) fail("两处地点同名");
   if (w.things[0].name === w.things[1].name) fail("两件物品同名");
   if (w.people.some((p) => p.name === c.me || BROTHEL_PEOPLE.some((a) => a.name === p.name)))
@@ -152,6 +159,7 @@ export function start(raw: string, c: Context, id: string) {
     tick: 0,
     lastRound: c.round,
     discovered: false,
+    nearbyKnown: false,
     log: [] as Log[],
     heard: [] as string[],
     notes: [] as string[],
@@ -451,7 +459,7 @@ function info(s: Field, c: Context, target: string) {
   const { id } = contact(s, actor);
   const hidden = withheld(c, s, inHouse(s) ? undefined : s.actors[Number(target.slice(1))].life);
   const now = instant(c);
-  return hearsay(c.ext, id).filter(r => canRetell(r, id, now) && !heard(r, c.me) &&
+  return hearsay(c.ext, id).filter(r => canDisclose(c,id,r) && !heard(r, c.me) &&
     !hidden.some(n => speech(r, id).includes(n))).at(-1);
 }
 
@@ -510,10 +518,15 @@ function movement(s: Field, c: Context, dest: string) {
   if (prev !== dest)
     say(s, inHouse(s) ? zoneDefOf(dest === "hall" ? "hall" : "loft").blurb : s.w.places[pin(s)].intro);
 }
+export function knowsFieldSite(s: Field, index: number) {
+  const site = "p" + index;
+  return index === 0 || s.site === site || s.log.some(entry => entry.site === site) ||
+    (index === 1 && s.nearbyKnown) || (index === 2 && s.discovered);
+}
 export function view(s: Field, c: Context) {
   const people = actors(s, c),
     sites = s.w.places.flatMap((p, i) =>
-      i === 2 && !s.discovered ? [] : [{ id: "p" + i, name: p.name, art: p.art as string }],
+      knowsFieldSite(s, i) ? [{ id: "p" + i, name: p.name, art: p.art as string }] : [],
     );
   sites.push({ id: "hall", name: BROTHEL_NAME + " · " + zoneDefOf("hall").name, art: "hall" });
   if (inHouse(s)) sites.push({ id: "loft", name: "三层 · " + zoneDefOf("loft").name, art: "loft" });
@@ -619,6 +632,7 @@ function activateObject(s: Field, c: Context, j: number) {
     t = s.w.things[j],
     other = s.objects[1 - j];
   if (t.effect === "trace") {
+    if (!other.lost && other.at === 1) s.nearbyKnown = true;
     if (!other.lost && other.at === 2) s.discovered = true;
     say(
       s,
@@ -650,6 +664,10 @@ function search(s: Field, c: Context) {
         : s.w.things[j].look,
     ];
   });
+  if (!s.nearbyKnown) {
+    s.nearbyKnown = true;
+    found.push("沿着脚印望去，路牌上写着“" + loc(s, 1) + "”。");
+  }
   if (!s.discovered) {
     s.discovered = true;
     found.push("路边旧碑上刻着通往" + loc(s, 2) + "的路。");
@@ -690,6 +708,7 @@ export function act(s: Field, c: Context, op: string, target = "") {
       say(s, "你把" + t.name + "收入行囊。" + t.look);
     } else if (op === "study" + j) {
       inspect(s, j, c.me);
+      if (t.work === 1) s.nearbyKnown = true;
       if (t.work === 2) s.discovered = true;
     } else if (op === "work" + j) work(s, c, j, c.me);
     else if (op === "use" + j) activateObject(s, c, j);

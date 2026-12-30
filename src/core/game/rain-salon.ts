@@ -118,7 +118,7 @@ export function bills(s: RainState) {
         live: true,
         speech: personality,
         core: { want: "寻觅知音", fear: "失约", toward: "初见" },
-        status: { location: "听雨楼·花阁", mood: "候场" },
+        status: { location: "青楼·花阁", mood: "候场" },
       };
       return { name, price, art, work, only, card: { ...base, ...guestLook(base) } };
     })

@@ -5,6 +5,13 @@ import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { applyDungeonAction } from "@/core/game/dungeon";
+import { disciplineId, disciplineSteps, DISCIPLINE_BUTTONS, type DisciplineAction } from "@/core/game/dungeon-discipline";
+import { trailStatus } from "@/core/game/dungeon-trail";
+import { eligible } from "@/core/game/wear-closet";
+import { canParticipatePair, UNAVAILABLE_INTERACTION_MSG } from "@/core/game/participant-policy";
+import { stageAvailable } from "@/core/game/duet-stage";
+import { addAttireMark, resolveMark } from "@/core/game/mark-heal";
+import { witnessView } from "@/core/game/night-identity";
 import { formatCalendarClock, isDeepNight, normalizeClock } from "@/core/game/world-clock";
 import { normalizePlaces, registerPlace, cleanPlaceName } from "@/core/game/place-ledger";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
@@ -48,7 +55,8 @@ export function worldView(sheets:Row,ext:Row,actor:string,session:string, locate
   return {time:timeLabel(ext),masked:wearingMask(attireOfSheetGendered(sheets[actor]||{})),standing:book.chars[actor]?.standing??0,people};
 }
 export function worldAction(action:string,body:Row) {
-  return ["interrogate","continue_punishment","treat_injury","street_next","street_end","remains_act","kill","whip"].includes(action) ||
+  return action==="discipline" || !!disciplineId(action,body) ||
+    ["interrogate","continue_punishment","treat_injury","street_next","street_end","remains_act","kill","whip"].includes(action) ||
     (action==="train" && TRAINING_BUTTONS.some(b=>b.id===String(body.buttonId||"").trim() && b.tab==="punish"));
 }
 export function activeStreet(sheets:Row,session:string) {
@@ -73,11 +81,19 @@ const bad=(error:string,status=400)=>({result:{ok:false,error,status}});
 export async function runWorldRound(input:Input):Promise<Row>{
   const {actor,name,body,sessionId,sagaId,action}=input;
   const request=String(body.requestId||"").slice(0,80);
-  const text=String(body.question||body.text||"").trim().slice(0,240);
+  const discipline=action==="discipline" || !!disciplineId(action,body);
+  const steps=disciplineSteps(action,body);
+  if(discipline && [body.name,body.with,body.target].some(value=>value!==undefined && (typeof value!=="string" || value.trim()!==name)))
+    return {ok:false,error:"操作对象不一致。",status:400};
+  if(discipline && !steps)return {ok:false,error:"落点或次数无效。",status:400};
+  if(discipline && (typeof body.requestId!=="string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(body.requestId) ||
+    !Number.isSafeInteger(body.revision) || body.revision<0))
+    return {ok:false,error:"缺少有效的操作编号或现场版本。",status:400};
+  let text=String(discipline ? (action==="chat"||action==="free_chat"?body.text:"") : body.question||body.text||"").trim().slice(0,240);
   const out=await stateWriter.updateSession<Row>(sessionId,async({ext,round})=>{
     const snapshot=(await stateWriter.updateSheets<Row>(sagaId,({sheets})=>({result:sheets}))).result;
     const person=snapshot[name],me=snapshot[actor];
-    if(!Object.hasOwn(snapshot,name)||!me||actor===name)return bad("无效角色。");
+    if(!Object.hasOwn(snapshot,name)||!Object.hasOwn(snapshot,actor)||!me||!person||actor===name)return bad("无效角色。");
     const deceased=person.relationState?.dead===true;
     const rec=recordFor(person.dungeonWorld,sessionId,deceased);
     if(request && rec.requests.includes(request))return bad("本次操作已经记账。",409);
@@ -90,6 +106,16 @@ export async function runWorldRound(input:Input):Promise<Row>{
     const now=new Date().toISOString();
     const time=timeLabel(ext);
     const places=normalizePlaces(ext.places);
+    if(steps){
+      if(Object.values(snapshot).some(p=>p?.dungeonWorld?.session===sessionId && p.dungeonWorld.requests?.includes(request)))
+        return bad("本次操作已经记账。",409);
+      if((person.dungeonWorld?.session && person.dungeonWorld.session!==sessionId) ||
+        (person.dungeonWorld?.phase && person.dungeonWorld.phase!=="cell") || trailStatus(ext.journey,places.current).onRoad)
+        return bad("请回到当前地牢。",409);
+      if(me.relationState?.imprisoned || person.relationState?.imprisoned!==true || person.pendingFinish ||
+        !stageAvailable(me) || !stageAvailable(person) || !canParticipatePair(me,person,{allowImprisoned:true}))
+        return bad(UNAVAILABLE_INTERACTION_MSG,409);
+    }
     const prior=normalizeTrainingState(person.trainingState,person.relationState?.axes);
     const button=action==="whip"?"flog":action==="train"?String(body.buttonId||"").trim():"";
     const def=TRAINING_BUTTONS.find(x=>x.id===button && x.tab==="punish");
@@ -118,10 +144,56 @@ export async function runWorldRound(input:Input):Promise<Row>{
     let event="",visibleActor=actor;
     let witnesses:string[]=[];
     const patch:Row={};
+    let settlement:{actions:DisciplineAction[];replies:string[]}|undefined;
     const recent=rec.turns.slice(-6).map(t=>[t.time,t.action,t.question,t.reply].join(" ")).join("\n");
     let place=rec.place;
     try {
-      if (action==="kill") {
+      if(steps){
+        const identity=witnessView(actor,masked || Boolean(ext.justice?.masked));
+        visibleActor=identity.actor;
+        text=identity.line(text);
+        let acting=normalizeTrainingState(me.trainingState,me.relationState?.axes);
+        const initialStamina=acting.stamina;
+        let attire=attireOfSheetGendered(person);
+        const actions:DisciplineAction[]=[],replies:string[]=[];
+        const labels:string[]=[];
+        // 为同批落点保留先后顺序，后续交谈才能说出最后一掌的位置。
+        const firstAt=Math.max(Date.parse(now),...(attire.marks??[]).map(mark=>mark.at+1));
+        for(const step of steps){
+          const pose=step.id==="stand"||step.id==="kneel";
+          if(pose && attire.restraints?.includes("suspension"))return bad("悬吊中不能变换站跪姿态。");
+          const def=DISCIPLINE_BUTTONS.find(b=>b.id===step.id)!;
+          let repeats=0;
+          if(step.part){
+            // 旧档和规范化后的单次掌印都可能省略 count。
+            repeats=attire.marks?.map(resolveMark).find(m=>m.kind==="掌印"&&m.part===step.part)?.count??0;
+          }else if(attire.pose===step.id){
+            // 同一角色只回看两次即可分清三段回应。换动作、换姿势都从头起算。
+            for(const turn of rec.turns.slice(-2).reverse()){
+              if(turn.discipline?.[0]!==step.id)break;
+              repeats++;
+            }
+          }
+          const result=applyTrainingButton({state,actorState:acting,buttonId:step.id,actor,target:name,round,
+            disciplineIndex:repeats,isSelf:false});
+          if(!result.ok||!result.actorState)return bad(result.error||"该动作无法完成。");
+          state=result.state;
+          acting=result.actorState;
+          pulse=result.pulse;
+          if(step.part)attire=addAttireMark(attire,{kind:"掌印",part:step.part,point:step.point},firstAt+actions.length).attire;
+          else if(step.id==="stand"||step.id==="kneel")attire={...attire,pose:step.id};
+          labels.push(def.label);
+          actions.push(step.id);
+          replies.push(result.fixedReply);
+        }
+        settlement={actions,replies};
+        label=[...new Set(labels)].map(x=>x+(labels.length===1?"":"×"+labels.filter(y=>y===x).length)).join("、");
+        reply=replies.filter((line,i)=>!i||line!==replies[i-1]).join("\n");
+        deltas.push("体力-"+(prior.stamina-state.stamina),"你的体力-"+(initialStamina-acting.stamina),
+          "畏惧+"+(state.fear-prior.fear),"心境-"+(prior.mood-state.mood));
+        sheets[actor]={...me,trainingState:acting,updatedAt:now};
+        sheets[name]={...person,attire};
+      } else if (action==="kill") {
         label="处决";dead=true;
       } else if (action==="treat_injury") {
         label="救治";
@@ -235,21 +307,23 @@ export async function runWorldRound(input:Input):Promise<Row>{
     }
     rec.revision++;
     if(request)rec.requests=[...rec.requests,request].slice(-32);
-    rec.turns=[...rec.turns,{action:label,question:text,reply,time,place}].slice(-20);
+    rec.turns=[...rec.turns,{action:label,question:text,reply,time,place,...(settlement?{discipline:settlement.actions}:{})}].slice(-20);
     const rs=sheets[name].relationState;
-    const history=[...(rs.history||[]),{kind:"dungeon:"+action,at:now,text:label+" · "+reply.slice(0,180),deltas:{}}].slice(-12);
+    const actionKey=steps?"discipline":action;
+    const history=[...(rs.history||[]),{kind:"dungeon:"+actionKey,at:now,text:label+" · "+reply.slice(0,180),deltas:{}}].slice(-12);
     sheets[name]={...sheets[name],dungeonWorld:rec,trainingState:state,updatedAt:now,
-      relationState:{...rs,history,axes:{...rs.axes,fear:state.fear,trust:state.taming}}};
+      relationState:{...rs,history,axes:{...rs.axes,fear:state.fear,...(steps?{}:{trust:state.taming})}}};
     patch.consequences=cons;
     patch.npcEvents=appendEvent(ext.npcEvents,{round,kind:event?"witness":"deed",line:event||name+" · "+label+" · "+reply.slice(0,160),
-      who:[event?visibleActor:actor,name],knownBy:[actor,...(deceased?[]:[name]),...witnesses],source:"panel",
-      action:"dungeon:"+action,target:name,outcome:event||label,weight:"notable",turnId:null});
+      who:[event||steps?visibleActor:actor,name],knownBy:[actor,...(deceased?[]:[name]),...witnesses],source:"panel",
+      action:"dungeon:"+actionKey,target:name,outcome:event||label,weight:"notable",turnId:null});
     // 模型等待期间不占数据库事务。迟到回应不得覆盖新的角色或世界状态。
     await stateWriter.updateSheets(sagaId,async({sheets:latest})=>{
       if(JSON.stringify(latest)!==JSON.stringify(snapshot))throw new StateWriteError("现场已变化，本轮未扣除数值。",409);
       await prisma.$transaction(async tx=>{
         const live=await tx.gameSession.findUniqueOrThrow({where:{id:sessionId},select:{extensions:true,currentRound:true,sagaId:true}});
-        const saga=await tx.gameSaga.findUniqueOrThrow({where:{id:sagaId},select:{characterSheets:true}});
+        const saga=await tx.gameSaga.findUniqueOrThrow({where:{id:sagaId},select:{characterSheets:true,playAsName:true}});
+        if(steps && String(saga.playAsName||"").trim()!==actor)throw new StateWriteError("当前操作者已变化。",409);
         if(live.sagaId!==sagaId || live.currentRound!==round || JSON.stringify(parseExtensions(live.extensions))!==JSON.stringify(ext)
           || JSON.stringify(saga.characterSheets)!==JSON.stringify(snapshot))throw new StateWriteError("进度已变化，请重新操作。",409);
         await tx.gameSaga.update({where:{id:sagaId},data:{characterSheets:sheets}});
@@ -257,7 +331,7 @@ export async function runWorldRound(input:Input):Promise<Row>{
       });
       return {};
     });
-    return {result:{ok:true,reply,deltas,pulse,fainted:state.fainted,dead,health:state.health,
+    return {result:{ok:true,reply,deltas,pulse,...(settlement?{discipline:settlement}:{}),fainted:state.fainted,dead,health:state.health,
       clue:clues?{id:clues.id,topic:clues.topic}:undefined,phase:rec.phase,place:rec.place,revision:rec.revision}};
   });
   return out.result;

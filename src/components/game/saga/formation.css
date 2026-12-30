@@ -4,6 +4,7 @@
   z-index: 1920;
   isolation: isolate;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 60px minmax(0, 1fr) 76px;
   color: #eedcb6;
   font:
@@ -124,6 +125,10 @@
   gap: 16px;
 }
 .bf-quick button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   font-size: 21px;
   padding: 14px 0;
   letter-spacing: 0.12em;
@@ -131,6 +136,10 @@
     inset 0 0 0 3px #111c1b,
     inset 0 0 0 4px #79613e,
     0 5px 12px #07090788;
+}
+.bf-quick [data-action-icon] {
+  width: 1.14em;
+  height: 1.14em;
 }
 .bf-quick button:first-child {
   background: #842e21;
@@ -143,7 +152,8 @@
 }
 .bf-stage .bf-piece {
   position: absolute;
-  transform: translate(-50%, -50%);
+  /* 主题按下效果会改 transform，阵位居中独立计算。 */
+  translate: -50% -50%;
   width: min(16cqw, 20cqh, 146px);
   padding: 4px;
   background: linear-gradient(155deg, #5d4931, #141919 85%);
@@ -245,6 +255,23 @@
 .bf-piece[data-slot="e2"] {
   left: 87%;
   top: 68%;
+}
+/* 八名守卫按四、二、二分列。增援沿用空位，行动顺序与选中目标按角色编号处理。 */
+.bf-stage[data-seats="9"] .bf-piece:is([data-slot="n-left"], [data-slot="n-right"]) {
+  top: 16%;
+}
+.bf-stage[data-seats="9"] .bf-piece[data-slot="nw"] { left: 17%; }
+.bf-stage[data-seats="9"] .bf-piece[data-slot="n-left"] { left: 39%; }
+.bf-stage[data-seats="9"] .bf-piece[data-slot="n-right"] { left: 61%; }
+.bf-stage[data-seats="9"] .bf-piece[data-slot="ne"] { left: 83%; }
+.bf-stage[data-seats="9"] .bf-piece:is([data-slot="w1"], [data-slot="e1"]) { top: 46%; }
+.bf-stage[data-seats="9"] .bf-piece:is([data-slot="w2"], [data-slot="e2"]) { top: 76%; }
+.bf-stage[data-seats="9"] .bf-piece[data-slot="s"] { top: 83%; }
+.bf-stage[data-seats="9"] .bf-piece { width: min(17cqw, 19cqh, 144px); }
+.bf-stage[data-seats="9"] .bf-vitals {
+  flex-wrap: wrap;
+  gap: 0 5px;
+  font-size: 11px;
 }
 .bf-center {
   position: absolute;
@@ -356,6 +383,32 @@
   background: #6a2c20;
   min-width: 102px;
 }
+.bf-stage footer button:has(> [data-action-icon]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 1px;
+  gap: 4px;
+}
+.bf-stage footer [data-action-icon] {
+  width: 20px;
+  height: 20px;
+}
+.bf-stage footer [data-action-icon="watch"] {
+  width: 16px;
+  height: 16px;
+}
+/* 街景明暗变化大，保留实底，用灰色图文区分不可用的动作。 */
+.bf-stage[role="dialog"] :is(.bf-quick, footer) button:disabled:has(> [data-action-icon]) {
+  opacity: 1;
+  color: #b6ad99;
+  background: #242b2a;
+  border-color: #625e51;
+}
+.bf-stage button:disabled > [data-action-icon] {
+  filter: grayscale(.8);
+  opacity: .74;
+}
 .bf-stage footer strong {
   font-size: 15px;
   color: #ffbb99;
@@ -457,6 +510,58 @@
     font-size: 12px;
   }
 }
+@media (max-width: 760px) {
+  .bf-stage {
+    grid-template-rows: 44px minmax(0, 1fr) auto;
+    font-size: 14px;
+  }
+  .bf-stage header, .bf-stage footer {
+    min-width: 0;
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .bf-stage header > strong {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 28vw;
+    font-size: 16px;
+  }
+  .bf-stage header > button { flex: none; padding: 5px 8px; }
+  .bf-stage header > nav { flex: 1; }
+  .bf-stage nav span:not(:first-child) { display: none; }
+  .bf-stage footer { min-height: 45px; max-height: 16dvh; overflow-y: auto; }
+  .bf-stage footer > span { max-height: 3em; }
+  .bf-stage footer > button { min-height: 34px; }
+  .bf-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto clamp(158px, 25dvh, 214px);
+    gap: 5px;
+    padding: 5px 8px;
+  }
+  .bf-stage main { grid-row: 1; }
+  .bf-quick { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .bf-stage .bf-quick button { min-height: 38px; padding: 5px; }
+  .bf-hand {
+    min-width: 0;
+    padding: 7px 9px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .bf-hand .bf-mark, .bf-hand .bf-tabs { min-width: 0; gap: 3px; }
+  .bf-hand .bf-mark b { font-size: 14px; }
+  .bf-hand .bf-scroll, .bf-hand .bf-notes { grid-column: 1 / -1; min-width: 0; }
+  .bf-hand .bf-notes { gap: 4px; }
+  .bf-hand :is(button,input,select) { padding: 3px 6px; }
+  .bf-stage .bf-piece { padding: 2px; }
+  .bf-stage .bf-vitals { flex-wrap: wrap; gap: 0 4px; font-size: 10px; }
+  .bf-stage .bf-face small { font-size: 10px; padding: 1px; top: 1px; right: 1px; }
+  .bf-stage .bf-center { font-size: 12px; padding: 4px 7px; }
+  .bf-stage .bf-center h2 { font-size: 15px; }
+  .bf-body > .scr-tab { right: 9px; top: 55%; }
+  .bf-body > .scr-rail { right: 8px !important; width: min(320px, calc(100% - 16px)); }
+}
 @media (prefers-reduced-motion: reduce) {
   .bf-stage * {
     animation: none !important;
@@ -492,3 +597,12 @@
 .bf-voices b {color:#f3bf84;margin-right:.4em}
 .bf-voices [data-self=true] b {color:#a5d5be}
 .bf-voices + p {color:#d2bf9d;font-size:15px}
+
+.bf-piece .bf-conditions {
+  position:absolute;inset:6px 5px auto;pointer-events:none;
+  display:flex;flex-wrap:wrap;gap:3px;justify-content:center;z-index:2;
+}
+.bf-piece .bf-conditions span {
+  background:#30233a;color:#f6e6bb;border:1px solid #bf9769;
+  padding:1px 4px;font:600 12px/1.45 "Microsoft YaHei",sans-serif;
+}

@@ -1,5 +1,5 @@
 /**
- * 听雨楼 · 驻场的「自己的线」——接进原系统的故事线账本（叙事工作台的数据源）。
+ * 青楼 · 驻场的「自己的线」——接进原系统的故事线账本（叙事工作台的数据源）。
  *
  * 原系统里「一个人自己的线」真正怎么长（本次按源码对齐）：
  *   1. 角色卡要有 `live: true`（或世界 `allLive` 全开）—— shouldLive() 才让他过日子；
@@ -22,7 +22,7 @@ import { noteNpcChapter } from "./narrative/storyline";
 import type { NarrativeLedger, SagaLineEvent, SagaStoryline } from "./narrative/types";
 import { appendEvent, normalizeNpcEvents, type NpcEvent } from "./world-memory";
 
-/** 听雨楼驻场的线 id —— 与 noteNpcChapter 的 `sl_npc_${name}` 同一口径，不能改前缀。 */
+/** 青楼驻场的线 id —— 与 noteNpcChapter 的 `sl_npc_${name}` 同一口径，不能改前缀。 */
 export function brothelLineId(name: string): string {
   return `sl_npc_${String(name || "").trim()}`;
 }
@@ -58,7 +58,7 @@ export function ensureBrothelNpcLines<T extends NarrativeLedger>(
     const id = brothelLineId(p.name);
     const idx = storylines.findIndex((s) => s.id === id);
     if (idx >= 0) {
-      // 老存档：上一版开的线可能是「明线 / 旧标题」。只纠偏带听雨楼种子节点的线，不动别人的线。
+      // 老存档：上一版开的线可能是「明线 / 旧标题」。只纠偏带青楼种子节点的线，不动别人的线。
       const cur = storylines[idx];
       const isBrothelSeed = Array.isArray(cur.events) && cur.events.some((e) => String(e?.id || "").startsWith("ev_brothel_"));
       if (isBrothelSeed && (cur.visibility !== "hidden" || cur.title !== brothelLineTitle(p.name))) {
@@ -75,8 +75,8 @@ export function ensureBrothelNpcLines<T extends NarrativeLedger>(
     const seedEvent: SagaLineEvent = {
       id: `ev_brothel_${round}_${p.name}_seed`,
       kind: "EVENT",
-      tag: "听雨楼",
-      title: `${p.name}在听雨楼`,
+      tag: "青楼",
+      title: `${p.name}在青楼`,
       content: `${p.name}（${p.role}）常在${zoneName}当差，${det?.mood || "照常"}。${p.motif}。这一段日子看着寻常，可心里那点没说出口的想头，没谁问过。`,
       position: 1,
       role: "advance",
@@ -87,7 +87,7 @@ export function ensureBrothelNpcLines<T extends NarrativeLedger>(
       id,
       type: "side",
       title: brothelLineTitle(p.name),
-      description: `${p.name}（${p.role}）在听雨楼过自己的日子，${p.motif}。${toward ? `待人接物：${toward}。` : ""}这条线只在她/他自己的日子里往前走，主角未必知道。`,
+      description: `${p.name}（${p.role}）在青楼过自己的日子，${p.motif}。${toward ? `待人接物：${toward}。` : ""}这条线只在她/他自己的日子里往前走，主角未必知道。`,
       hook: want,
       status: "active",
       order: ++order,
@@ -176,7 +176,7 @@ export function appendBrothelWorldEvents<T extends NarrativeLedger>(
  */
 export const BROTHEL_HAZY_MEMORIES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   九娘: [
-    "听雨楼这块地，先前好像不是做这行的。旧灯牌背面刻过一个字，像“听”又不全像；那年的雪下得很大，别的记不清了。",
+    "青楼这块地，先前好像不是做这行的。旧灯牌背面刻过一个字，像“听”又不全像；那年的雪下得很大，别的记不清了。",
     "刚接这楼那年，有人半夜从前门丢下一只旧木匣就走了。匣子里是什么，我记不真了，只记得匣角有一道新磕的痕。",
   ],
   小满: [
@@ -232,7 +232,7 @@ export function hazyMemoryOf(name: string, sessionSeed: string): string {
  *   · kind: "rumor"（私下听来 / 隐约记得）、weight: "notable"（够格进对话记忆块）、source: "legacy"（旧底子）
  *   · who / knownBy 都只有本人 → 只有他（她）自己在 world/chat 的【他最近经历过的】里读得到
  *   · appendEvent 按内容 id 去重 → 同一局重复调用幂等；不同 sessionSeed 抽到不同片段 → 每次开局不一样
- * 事件 round 固定为 1（开局前就有的旧事），所以同一局里无论第几轮打开听雨楼补的 id 都相同、不会重复。
+ * 事件 round 固定为 1（开局前就有的旧事），所以同一局里无论第几轮打开青楼补的 id 都相同、不会重复。
  */
 export function seedBrothelHazyMemories(
   events: NpcEvent[] | null | undefined,

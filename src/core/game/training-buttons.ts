@@ -16,6 +16,7 @@
 
 import { EXTRA_TRAINING_BUTTONS, applyExtraTrainingButton } from "./training-fixed-extra";
 import { applyPhysiology } from "./training-physiology";
+import { DISCIPLINE_BUTTONS, isDisciplineAction, settleDiscipline } from "./dungeon-discipline";
 import { adaptTrainingText, resolveActorGender, resolveTargetGender, trainingButtonLock, trainingPronoun } from "./training-gender";
 import { normalizeInterrogationState, type InterrogationState } from "./dungeon-interrogation";
 import { normalizePacing, planPacing, type PacingState } from "./training-pacing";
@@ -356,6 +357,7 @@ export const TRAINING_BUTTONS: ReadonlyArray<TrainingButtonDef> = Object.freeze(
   { id: "edge_abort", tab: "sex", label: "寸止挑战 · 中止", hint: "主动收手放弃本轮：不算失败、不掉阶，也不清零射精值；可重新点开始", pulse: "none" },
 
   // 惩罚菜单（严格对照敏感阈值）
+  ...DISCIPLINE_BUTTONS,
   { id: "scold", tab: "punish", label: "严厉训斥", hint: "强度 15；低于敏感阈值无效反降 Fear！", punishLevel: 15 },
   { id: "flog", tab: "punish", label: "鞭刑", danger: true, hint: "等级 5/阈值 0 必有效；重复效果稳，留鞭痕", punishLevel: 50, ignoreThreshold: true, pulse: "whip" },
   { id: "heavy_flog", tab: "punish", label: "重鞭（需皮鞭）", danger: true, requireItem: "皮鞭", hint: "需在黑市购入「皮鞭」；高效率压 Pride", punishLevel: 65, ignoreThreshold: true, pulse: "whip" },
@@ -423,6 +425,7 @@ export interface TrainingOutcome {
 /** 执行一次确定性调教按钮（纯函数，1ms 完成，不调 LLM） */
 export function applyTrainingButton(input: {
   deferFinish?:boolean;
+  disciplineIndex?:number;
   state: TrainingState;
   buttonId: string;
   actor: string;
@@ -447,6 +450,7 @@ export function applyTrainingButton(input: {
   if (!def) {
     return { ok: false, error: "不认识的调教按钮", state: input.state, fixedReply: "", deltas: [], climax: false, pulse: "none", capsuleLine: "" };
   }
+  if (isDisciplineAction(buttonId)) return settleDiscipline(input, buttonId);
   const isSelf = input.isSelf ?? actor === target;
   const actorGender = resolveActorGender(input.actorGender);
   const targetGender = resolveTargetGender(input.targetGender);

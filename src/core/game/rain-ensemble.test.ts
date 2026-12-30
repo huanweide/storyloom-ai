@@ -1,3 +1,4 @@
+import { mutualInvitation } from "./rain-test-seat";
 import { describe, it, expect } from "vitest";
 import { brothelSheetsSeed, emptyBrothelState } from "./brothel";
 import { worldStep, worldView, inference } from "./rain-world";
@@ -18,7 +19,7 @@ const setup = (id = "", name = "谢折枝") => {
 };
 function ready(name = "谢折枝") {
   const s = setup("", name);
-  worldStep(s, { op: "invite" }, { consent: true });
+  mutualInvitation(s);
   for (let k = 0; k < 3; k++) worldStep(s, { op: "move", name, id: "footjob", lead: "partner" }, { delta: 3 });
   return s;
 }
@@ -75,7 +76,7 @@ describe("同席听曲与互动", () => {
 });
 it("留春令需要先发起，七成以上可守住，动作结算与体力同步", () => {
   const s = setup();
-  worldStep(s, { op: "invite" }, { consent: true });
+  mutualInvitation(s);
   const go = (id: string) => worldStep(s, { op: "move", id, tempo: "even" }, { fallback: true });
   expect(() => go("edge_stroke")).toThrow();
   go("edge_start");
@@ -103,7 +104,7 @@ it("恶客违约转冲突，普通客人不能用同一裁定越界", () => {
 });
 it("未明确接受不执行额外约定，离场后旧动作无效", () => {
   const s = setup();
-  worldStep(s, { op: "invite" }, { consent: true });
+  mutualInvitation(s);
   for (let i = 0; i < 2; i++) worldStep(s, { op: "move", id: "vaginal", tempo: "fast" });
   const act = { op: "cadence", name: "谢折枝", id: "inside" };
   worldStep(s, act, { fallback: true });

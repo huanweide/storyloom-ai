@@ -1,5 +1,6 @@
 import { ROOM_SKIN_PRESETS, type RoomSkinPresetId } from "./room-skin-kit";
 import type { ActionPhase, ActionSlotKey } from "./action-model-registry";
+import { isExplicitAdultOrUnset } from "./participant-policy";
 
 export const DUET_SHOTS = [
   { no: 1, title: "横抱落榻" },
@@ -110,9 +111,8 @@ export function stageAvailable(person:StageFlags|null|undefined){
 function admitted(person:DuetRole){
   if(!person || typeof person.name!=="string" || !person.name.trim())return false;
   if(person.gender!=="female" && person.gender!=="male")return false;
-  const x=person.age;
-  if(typeof x!=="number" && (typeof x!=="string"||!/^\d+$/.test(x.trim())))return false;
-  return Number.isSafeInteger(Number(x)) && Number(x)>=18 && stageAvailable(person);
+  if(!isExplicitAdultOrUnset(person.age,true))return false;
+  return stageAvailable(person);
 }
 export function canPlayDuet(input:DuetInput){
   return input.agreed===true && admitted(input.first) && admitted(input.second) &&

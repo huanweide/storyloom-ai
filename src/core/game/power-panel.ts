@@ -1,7 +1,8 @@
+import { lessonsOf, originOf, type School } from "./study-catalog";
 // 角色卡只接受定性增量。数值结算、原始回合号与显示文本彼此隔离。
 type Row = Record<string, any>;
 type Trait = { name: string; level: string; desc: string };
-type Art = { name: string; grade: string; mastery: string; desc: string; source: string };
+type Art = { selfCreated?:boolean; reverse?:boolean; defect?:string; category?:School; teacher?:string; name: string; grade: string; mastery: string; desc: string; source: string };
 type Ultimate = { name: string; trigger: string; cost: string; effect: string; desc: string };
 export type PowerPanel = {
   name: string;
@@ -11,6 +12,8 @@ export type PowerPanel = {
   overview: string;
   traits: Trait[];
   arts: Art[];
+  defects?: string[];
+  madness?: string;
   ultimate: Ultimate | null;
   equipment: string[];
   currentState: string;
@@ -79,6 +82,8 @@ export function patchPower(sheet: Row, raw: unknown, b: Basis): PowerPanel {
     realm = next(previous, proposed, b.realms);
   // 首张卡允许列出多项已有本事。纯手动复核不能反复刷出新招。
   let budget = old.name ? (b.event === "根据已知经历复核" ? 0 : 1) : 8;
+  // 已进入修习记录的招式，只认回合结算。未掌握前不能用于游历或检定。
+  const lessons = lessonsOf(sheet);
   const traits: Trait[] = [],
     arts: Art[] = [];
   function rows(kind: "arts" | "traits", target: (Trait | Art)[]) {
@@ -88,6 +93,7 @@ export function patchPower(sheet: Row, raw: unknown, b: Basis): PowerPanel {
         const v = obj(rawRow),
           name = allow(v.name, 26);
         if (!name) continue;
+        if (kind === "arts" && lessons.some((l: Row) => l?.name === name)) continue;
         const i = target.findIndex((x) => x.name === name);
         if (i < 0 && (target.length >= 8 || (!initial && budget <= 0))) continue;
         if (i < 0 && !initial) budget--;
@@ -117,6 +123,16 @@ export function patchPower(sheet: Row, raw: unknown, b: Basis): PowerPanel {
         if (i < 0) target.push(item);
         else target[i] = item;
       }
+    }
+  }
+  for (const lesson of lessons) {
+    if (lesson?.xp >= lesson?.need && allow(lesson.name, 40)) {
+      const existing = Array.isArray(old.arts) && old.arts.find((art: Row) => art?.name === lesson.name);
+      arts.push({
+        name: allow(lesson.name, 40), mastery: allow(lesson.stage, 20), source: allow(originOf(lesson), 40),
+        category:lesson.category,teacher:lesson.teacher,defect:lesson.defect,selfCreated:lesson.selfCreated,reverse:lesson.reverse,
+        grade: allow(existing?.grade, 20), desc: allow(existing?.desc || lesson.style),
+      });
     }
   }
   rows("arts", arts);
@@ -161,6 +177,8 @@ export function patchPower(sheet: Row, raw: unknown, b: Basis): PowerPanel {
     overview: value(d.overview, old.overview, 96),
     traits,
     arts,
+    madness: old.madness,
+    defects: old.defects,
     ultimate,
     equipment: list(d.equipment ?? old.equipment).filter((t) => allow(t)),
     currentState: value(d.currentState, old.currentState || sheet.status?.injury),
@@ -197,6 +215,8 @@ export function powerCue(sheet: Row) {
   return [
     p.realm,
     p.currentState,
+    p.madness,
+    ...(p.defects || []),
     ...(p.arts || []).slice(0, 3).map((a) => a.name + "·" + a.mastery),
     p.ultimate?.name,
     p.growth?.nextHint,

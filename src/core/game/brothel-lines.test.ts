@@ -29,7 +29,7 @@ describe("听雨楼驻场：真正接进原系统的过日子 / 自主章 / 暗�
       expect(pu.step).toBe(0);
       expect(pu.of).toBeGreaterThanOrEqual(3);
       expect(pu.since).toBe(1);
-      expect(String(pu.place)).toContain("听雨楼");
+      expect(String(pu.place)).toContain("青楼");
       expect(pu.what).toBe(BROTHEL_LIFE_PURSUITS[p.name].what);
     }
   });

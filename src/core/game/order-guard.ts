@@ -339,7 +339,11 @@ export function assess(c: GuardContext): GuardAssessment {
 
     const trained = (actor?.powerPanel?.arts || []).some((a: any) => /毒|药理|暗杀|医/.test(String(a?.name || "")));
     const weapon = c.items.some((i) => isUsableWeapon(i, actor, me));
-    const attack = actorRank + (weapon ? 1 : 0) + (ready ? 2 : 0) + (trained && wantsPoison ? 4 : 0);
+    const studied = Array.isArray(actor?.study?.lessons) && actor.study.lessons.some((l:any)=>
+      l?.category==="shadow" && l.xp>=l.need && /伪装|易容|行刺|暗杀|跟踪/.test(l.name));
+    const lead = actor?.study?.lead;
+    const lure = lead?.name===name && lead?.place===c.place && round>lead.round && round-lead.round<=3;
+    const attack = actorRank + (studied ? 1 : 0) + (lure ? 1 : 0) + (weapon ? 1 : 0) + (ready ? 2 : 0) + (trained && wantsPoison ? 4 : 0);
     const defence = Math.max(leader ? 3 : 1, targetRank) + Math.min(guards, 2);
 
     if (primary) {

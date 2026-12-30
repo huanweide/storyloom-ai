@@ -14,13 +14,18 @@ function hall(){
  go("hide");go("listen");go("stairs");go("answer","word",towerView(c)?.phrase);
  c.ext.tasks={history:[{id:"j",offerId:"bounty:001",kind:"bounty",title:"寻物",location:"城外",giver:"掌柜",summary:"寻回",pay:120,currency:"银两",acceptedRound:1,stage:"done",outcome:"paid"}]};
  go("report","j","已经送到");go("audience","j");
- c.sheets.九娘.money=80;
- originate(c,{actor:"九娘",claim:"西边的码头缺上好的药材。",city:"落石镇",place:"花厅",open:true});
+ c.sheets.沈照微??={name:"沈照微",origin:"rain-inner",rainIdentity:"shenzhaowei",role:"听雨楼楼主",townVenue:"brothel",city:"落石镇",status:{location:"听雨楼·楼主内室"}};
+ c.sheets.沈照微.money=80;
+ originate(c,{actor:"沈照微",claim:"西边的码头缺上好的药材。",city:"落石镇",place:"花厅",open:true});
  return c;
 }
 describe("准入、在岗、同城分别核实",()=>{
  it("初始城有本地楼主与账房，已见价签也不能异地交款",()=>{
-  const c=hall(),q=projectNews(c,"host").people.find(x=>x.name==="九娘")!;
+  const c=hall(),q=projectNews(c,"host").people.find(x=>x.name==="沈照微")!;
+  expect(projectNews(c,"host").people.map(x=>x.name)).not.toContain("九娘");
+  const fake=structuredClone(c);
+  fake.sheets.九娘.role="楼主";
+  expect(projectNews(fake,"host").people.map(x=>x.name)).toEqual(["沈照微"]);
   expect(projectNews(c,"broker").people.map(x=>x.name)).toContain("钱算子");
   const b={op:"buy",person:q.id,key:q.offers[0].key};
   const here=structuredClone(c);
@@ -28,7 +33,7 @@ describe("准入、在岗、同城分别核实",()=>{
   expect(here.ext.economy.wallet.amount).toBe(116);
   for(const away of [{location:"松月镇"},{city:"松月镇"},{status:{location:"异城"}},{location:"松月镇",city:"松月镇",status:{location:"松月镇"}},{status:{dead:true}},{unavailable:true},{townVenue:"inn"}]){
     const moved=structuredClone(c);
-    Object.assign(moved.sheets.九娘,away);
+    Object.assign(moved.sheets.沈照微,away);
     expect(projectNews(moved,"host").people).toEqual([]);
     expect(()=>deal(moved,b,"host")).toThrow();
     expect(moved.ext.economy.wallet.amount).toBe(130);

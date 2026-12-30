@@ -7,7 +7,7 @@ import { CityPactButton } from "./CityPactButton";
 import { ageMark } from "./role-age";
 import { SleepRoomStage } from "./SleepRoomStage";
 import { ClosingBar } from "./ClosingBar";
-import type { SleepSceneView } from "@/core/game/sleep-scene";
+
 import "./NightPanel.css";
 
 type Visit = ReturnType<typeof publicVisit>;
@@ -21,6 +21,7 @@ type Props = {
   currency?: string;
   wallet?: number;
   avatars?: Record<string, string>;
+  roomExtras?: boolean;
 };
 const doorSigns: Record<string, [string, string]> = {
   willow: ["铃", "柳巷小院"],
@@ -280,50 +281,56 @@ function Threshold({ x, busy, act }: Props) {
 }
 
 export function NightActions(props: Props) {
-  const { x, act, busy, wallet, currency="灵石" } = props;
-  const { v, entry: e, watch } = x;
-  const n = v.night;
-  const manor = v.venue === "manor";
-  const homes = v.venue === "homes";
-  const sign = homes && v.room ? doorSigns[v.room] : undefined;
-  const gate = e.outside && e.gate;
-  const street = homes && !v.room;
-  const household = manor ? e.occupants : homes && !street ? [e.guest.name] : [];
-  const here = e.outside ? [] : x.people.filter(name => household.includes(name));
-  const awake = here.filter(name => !x.sleeping.includes(name));
-  const label = manor && e.outside ? "裴宅大门" : sign?.[1] || x.doors.find(d => d.id === v.room)?.name || x.place;
-  const action = (op:string,title:string,hint?:string,disabled=false) =>
-    <button type="button" data-night={op} disabled={busy || disabled} onClick={() => act(op)}>
-      {title}{hint && <small>{hint}</small>}
-    </button>;
-  const receipt = n.lastRoll && <RollReceipt text={n.lastRoll} key={n.lastRoll + e.tries}/>;
+  const {v,entry:e,watch}=props.x;
+  const n=v.night;
+  const manor=v.venue==="manor",homes=v.venue==="homes";
+  const receipt=n.lastRoll && <RollReceipt text={n.lastRoll} key={n.lastRoll+e.tries}/>;
   if (watch.held) return null;
   if (watch.guard) return <section className="nv-porch nv-held">{receipt}
     {(manor || homes) && <VisitCast {...props} canKnock={false} here={[]}/>}
   </section>;
   if (n.scene) return null;
+  return <VisitActions {...props} />;
+}
+
+function VisitActions(props:Props) {
+  const { x, act, busy, wallet, currency="灵石" } = props;
+  const { v, entry: e, watch } = x;
+  const n=v.night;
+  const manor=v.venue==="manor", homes=v.venue==="homes";
+  const sign = homes && v.room ? doorSigns[v.room] : undefined;
+  const gate=e.outside && e.gate, street=homes && !v.room;
+  const household = manor ? e.occupants : homes && !street ? [e.guest.name] : [];
+  const here = e.outside ? [] : x.people.filter(name => household.includes(name));
+  const awake=here.filter(name=>!x.sleeping.includes(name));
+  const label=manor && e.outside ? "裴宅大门" : sign?.[1] || x.doors.find(d=>d.id===v.room)?.name || x.place;
+  const action = (op:string,title:string,hint?:string,disabled=false) =>
+    <button type="button" data-night={op} disabled={busy || disabled} onClick={() => act(op)}>
+      {title}{hint && <small>{hint}</small>}
+    </button>;
+  const receipt=n.lastRoll && <RollReceipt text={n.lastRoll} key={n.lastRoll+e.tries}/>;
   const kitFull = n.kit >= 5;
   const kitShort = wallet != null && wallet < 12;
   const rentShort = wallet != null && wallet < 30;
   const canKnock = gate && e.privateDoor && !e.paid && (!manor || e.occupants.length > 0);
   const canExit = !e.outside && (e.infiltrated || (e.privateDoor && !e.mine && !e.paid));
   const scoped = manor || homes || e.outside || e.privateDoor || e.infiltrated;
-  const crime = (x as any).crime as {
-    masked?: boolean;
-    hasMask?: boolean;
-    hasSedative?: boolean;
-    rumorAlert?: number;
-    hotRumors?: Array<{ id: string; headline: string; reach: string; heat: number; credibility: number; linkedToPlayer: boolean }>;
-    chatter?: string[];
-    target?: { name: string; role: string; gender: string; adult: boolean; married: boolean; temper: string; sleeping: boolean; sedated: boolean } | null;
-  } | undefined;
-  const sleepScene = (x as any).sleepScene as SleepSceneView | undefined;
+  const {crime,sleepScene}=x;
   const [markOpen, setMarkOpen] = useState(false);
   const [markAlias, setMarkAlias] = useState("采花大盗");
   const [markMsg, setMarkMsg] = useState("");
   const target = crime?.target || null;
   const canNightCrime = Boolean((e.infiltrated || (e.privateDoor && !e.outside && !e.paid && !e.mine)) && target);
 
+  if(props.roomExtras) return <div className="room-extras">
+    {action("observe","观察")}
+    {manor && !e.infiltrated && awake.length>0 && action("talkHouse","问起往事")}
+    {homes && action("findHome","换一家")}
+    {e.paid && action("sleepInn","歇至天明")}
+    {manor && <Deed {...props}/>}
+    {crime.chatter?.slice(-2).map((line,i)=><p key={i}>{line}</p>)}
+    {[...n.clues].reverse().map((line,i)=><p key={i}>{line}</p>)}
+  </div>;
   return <section className={"nv-porch" + (scoped ? " nv-home" : "")}
     aria-label={scoped ? "到访" + label : "现场见闻"} aria-busy={busy}>
     {scoped && <header className="nv-sign">
@@ -344,7 +351,7 @@ export function NightActions(props: Props) {
         onFreePlay={props.onFreePlay}
       />
     )}
-    {sleepScene?.active && (
+    {e.outside && sleepScene?.active && sleepScene.mode==="door_guard" && (
       <SleepRoomStage
         scene={sleepScene}
         busy={busy}

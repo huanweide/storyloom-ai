@@ -9,6 +9,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RoleCardIndex, sheetToRoleCard, type RoleCardData, type RoleCardSheet } from "./RoleCard";
+import { BarterDesk } from "./BarterDesk";
+import { TidingsDesk } from "./TidingsDesk";
 import { TradeBoard } from "./TradeBoard";
 import { buildSpeechIntent } from "@/core/game/body-intent";
 import { buildSocialIntent } from "@/core/game/social-intent";
@@ -20,6 +22,8 @@ type Props = {
   sagaId?: string;
   actorName?: string;
   near?: boolean;
+  townPeer?: boolean;
+  shadowSlot?: (mode:"act"|"return")=>React.ReactNode;
   items?: string[];
   bag?: BagItemLike[];
   places?: string[];
@@ -47,6 +51,7 @@ type Packet = {
   ok: boolean; error?: string; me: string; relationLabel?: string; stageName?: string;
   target: { id: string; name: string; relation?: string; power?: number; trust?: number; money?: number; tell?: string; present?: boolean };
   giftItems?: string[];
+  giftRev?: number;
   wallet?: { currency: string; amount: number };
   menu: { groups: Array<{ name: string; verbs: VerbOpt[] }>; greyCount: number };
   outcome?: { verb: string; status: string; line: string; intent?: string; reaction?: Reaction | null };
@@ -96,7 +101,7 @@ const FALLBACK_EXTREME: VerbOpt[] = [
   { id: "crossline", label: "侵犯", group: "极端", enabled: false, reason: "时机未到", hint: "" },
 ];
 
-type SubMode = "" | "talk" | "trade" | "gift" | "attack";
+type SubMode = "" | "ask" | "talk" | "trade" | "gift" | "attack";
 
 export function MarketVerbPanel({
   sessionId,
@@ -104,6 +109,8 @@ export function MarketVerbPanel({
   sagaId,
   actorName = "",
   near = true,
+  townPeer = false,
+  shadowSlot,
   items = [],
   bag,
   places = [],
@@ -216,7 +223,7 @@ export function MarketVerbPanel({
     }
     setBusy("gift"); setActErr("");
     try {
-      const payload: Record<string, unknown> = { sessionId, target: targetName, verb: "gift" };
+      const payload: Record<string, unknown> = { sessionId, target: targetName, verb: "gift", giftRev:packet?.giftRev };
       if (giftItem) payload.itemName = giftItem;
       if (Number.isFinite(moneyNum) && moneyNum > 0) payload.money = Math.floor(moneyNum);
       if (giftWords.trim()) payload.words = giftWords.trim();
@@ -230,6 +237,7 @@ export function MarketVerbPanel({
         setSubMode("");
         onChanged?.();
       } else {
+        if (r?.refresh) { setGiftItem("");setGiftMoney("");setGiftWords("");await load(); }
         setActErr(String(r?.error || "礼物没递成"));
       }
     } catch {
@@ -256,7 +264,7 @@ export function MarketVerbPanel({
   };
 
   const selfName = (actorName || packet?.me || "我").trim();
-  const isPresent = packet?.target?.present !== undefined ? !!packet.target.present : near;
+  const isPresent = townPeer || (packet?.target?.present !== undefined ? !!packet.target.present : near);
   const wallet = packet?.wallet;
   const currency = wallet?.currency || "灵石";
   const walletAmount = wallet?.amount ?? 0;
@@ -272,7 +280,7 @@ export function MarketVerbPanel({
 
   const giftOptions = useMemo(() => {
     const fromServer = Array.isArray(packet?.giftItems) ? packet.giftItems.filter(Boolean) : [];
-    if (fromServer.length > 0) return fromServer;
+    if (Array.isArray(packet?.giftItems)) return fromServer;
     return Array.from(new Set(tradeBags.mine.map((it) => it.name).filter((n) => n && !/^(灵石|银两|铜钱|文钱|货币)$/.test(n))));
   }, [packet?.giftItems, tradeBags.mine]);
 
@@ -426,6 +434,7 @@ export function MarketVerbPanel({
                   >
                     <span>赠送</span>
                   </button>
+                  {isPresent && !disabled && shadowSlot?.("return")}
                 </>
               )}
 
@@ -443,7 +452,12 @@ export function MarketVerbPanel({
               )}
 
               {/* 服务端动态动词（观察 / 打听 / 抚摸 / 邀请 / 偷窃 / 威胁 / 羁留 / 侵犯） */}
+              {townPeer && openCat === "交流" && (
+                <button type="button" className={`mvi-chip mvi-chip-key${subMode==="ask"?" is-picked":""}`}
+                  disabled={disabled || !!busy} aria-pressed={subMode==="ask"} onClick={()=>toggleSub("ask")}>打听</button>
+              )}
               {activeVerbs.map((v) => {
+                if ((townPeer && v.id==="ask") || (shadowSlot && v.id==="steal")) return null;
                 const lab = VERB_LABEL[v.id] || v.label;
                 const isTouch = v.id === "touch";
                 return (
@@ -463,6 +477,11 @@ export function MarketVerbPanel({
               })}
             </div>
 
+            {openCat==="极端" && shadowSlot && <div className="mvi-subpanel" aria-label="江湖行动">{shadowSlot("act")}</div>}
+            {townPeer && openCat === "交流" && subMode === "ask" &&
+              <TidingsDesk sessionId={sessionId} mode="room" peer={targetName} onChanged={onChanged}/>}
+            {townPeer && openCat === "行动" && subMode === "trade" &&
+              <BarterDesk sessionId={sessionId} spot="town" peer={targetName} onChanged={onChanged}/>}
             {/* ── 交流 · 当面交谈 ── */}
             {openCat === "交流" && subMode === "talk" && onIntent && (
               <div className="mvi-subpanel" data-testid="mvi-panel-talk">
@@ -523,7 +542,7 @@ export function MarketVerbPanel({
             )}
 
             {/* ── 来往 · 交易（双背包报价板） ── */}
-            {openCat === "行动" && subMode === "trade" && onIntent && (
+            {!townPeer && openCat === "行动" && subMode === "trade" && onIntent && (
               <div className="mvi-subpanel" data-testid="mvi-panel-trade">
                 <TradeBoard
                   actorName={selfName}

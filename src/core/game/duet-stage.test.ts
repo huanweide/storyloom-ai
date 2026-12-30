@@ -31,9 +31,12 @@ describe("V4.7 演出请求",()=>{
     expect(describeDuet({...example,action:"oral",initial:8})?.init.action).toBe("");
     expect(describeDuet({...example,action:"vaginal",first:{...example.first,gender:"male"}})?.init.action).toBe("anal");
   });
-  it("默认收起，成年、自愿且双方可参加才开放",()=>{
+  it("默认收起，未填年龄视为成年；明确未成年、显式拒绝或不可参加才拦截",()=>{
     expect(canPlayDuet(example)).toBe(true);
-    for(const first of [{age:null},{age:NaN},{age:17},{age:Infinity},{age:"18a"},{age:undefined},{minor:true},{isMinor:true},
+    for(const first of [{age:null},{age:undefined}]){
+      expect(describeDuet({...example,first:{...example.first,...first}})).toBeTruthy();
+    }
+    for(const first of [{age:NaN},{age:17},{age:Infinity},{age:"18a"},{minor:true},{isMinor:true},
      {canParticipate:false},{fainted:true},{gender:"unknown"},{name:""}]){
       for(const who of ["first","second"] as const){
         const input={...example,[who]:{...example[who],...first}} as DuetInput;

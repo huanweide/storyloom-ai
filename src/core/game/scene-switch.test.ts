@@ -57,7 +57,7 @@ describe("scene-switch · 语义推演切景", () => {
 
   it("舞台外观：名字、字、背景图一应俱全", () => {
     const stage = sceneStageOf("brothel");
-    expect(stage.name).toBe("听雨楼");
+    expect(stage.name).toBe("青楼");
     expect(stage.glyph).toBe("楼");
     expect(stage.bgUrl).toContain("brothel");
     for (const v of SCENE_VENUES) {

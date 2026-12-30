@@ -161,7 +161,7 @@ it("模块C：ActionStage3D 去掉开发黑话并显示 3D 接续状态；私席
 
   cleanup();
 
-  // 3. 可私邀角色在普通席面（先聊不设主题）：不出现高潮/射精条，但有「聊好了 · 去房间开始表演」直达入口
+  // 琴席先演奏，公开席面不能直接进入私席。
   const parlorOpenUi = render(
     createElement(RainTableActions, {
       busy: false,
@@ -191,8 +191,7 @@ it("模块C：ActionStage3D 去掉开发黑话并显示 3D 接续状态；私席
     }),
   );
   expect(parlorOpenUi.container.querySelector('[data-testid="rain-climax-meters"]')).toBeNull();
-  const goPerform = parlorOpenUi.container.querySelector('[data-testid="rain-go-perform"] button')!;
-  expect(goPerform.textContent).toContain("聊好了 · 去房间开始表演");
-  fireEvent.click(goPerform);
-  expect(parlorOpenUi.container.textContent).toContain("询问是否愿意同赴厢房");
+  expect(parlorOpenUi.container.querySelector('[data-testid="rain-go-perform"]')).toBeNull();
+  expect(parlorOpenUi.container.textContent).not.toContain("询问是否愿意同赴厢房");
+  expect(parlorOpenUi.container.textContent).not.toContain("表明心意");
 });

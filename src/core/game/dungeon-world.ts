@@ -1,8 +1,10 @@
 import { normalizeReputeBook, reputeOf, type ReputeBook } from "./reputation";
 import type { TrainingState } from "./training-buttons";
+import type { DisciplineAction } from "./dungeon-discipline";
 
 export type WorldPhase = "cell" | "street" | "remains" | "moved";
 export interface WorldLine {
+  discipline?:DisciplineAction[];
   action:string; question:string; reply:string; time:string; place:string;
 }
 export type WorldRecord = {

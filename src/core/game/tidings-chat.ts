@@ -2,6 +2,7 @@ import {
   arrival, canRetell, cleanWord, faceName, hearsay, instant, originate, speech, tell,
   type Conversation, type Word,
 } from "./tidings-network";
+import { canDisclose, matchesQuestion, sensitivity } from "./tidings-discretion";
 import { streetAlive } from "./town-residents";
 import { workshopCity } from "./workshop-site";
 
@@ -25,7 +26,7 @@ function eligible(s: Conversation, peer: string) {
 
 // 同一条传闻可能有多种措辞。只用当前说话者确实收到的、获准复述的完整版本。
 function available(s: Conversation, r: Word, peer: string) {
-  if (r.actor === s.me || r.edges.length >= 96 || !canRetell(r, peer, instant(s))) return "";
+  if (r.actor === s.me || r.edges.length >= 96 || !canDisclose(s, peer, r)) return "";
   const said = speech(r, peer);
   return internal.test(said) || said.length > 160 ? "" : said;
 }
@@ -36,7 +37,7 @@ function selectReply(s: Conversation, peer: string, text: string) {
   let selected: { key: string; said: string } | undefined;
   for (const r of hearsay(s.ext, peer).slice().reverse()) {
     const said = available(s, r, peer);
-    if (!said) continue;
+    if (!said || (sensitivity(text)>0 && !matchesQuestion(text,r,peer,instant(s)))) continue;
     const quote = plain(said);
     let score = topic.length < 2 ? 1 : 0;
     for (let i = 0; i < topic.length - 1; ++i) {

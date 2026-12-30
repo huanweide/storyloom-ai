@@ -1,3 +1,4 @@
+import { mutualInvitation, speakInside } from "./rain-test-seat";
 import { describe, it, expect } from "vitest";
 import { brothelSheetsSeed, emptyBrothelState } from "./brothel";
 import { worldStep, worldView, inference } from "./rain-world";
@@ -16,7 +17,7 @@ const at = (name = "柳眠", gender = "女") => {
   worldStep(s, { op: "book", name });
   return s;
 };
-const invite = (s: RainState) => worldStep(s, { op: "invite" }, { consent: true });
+const invite = mutualInvitation;
 describe("明席与私席", () => {
   it("邀约之前不下发项目，不能跳过选择", () => {
     const s = at();
@@ -62,7 +63,8 @@ describe("明席与私席", () => {
   });
   it("受邀方明确拒绝就收回入口，普通相处仍然可用", () => {
     const s = at();
-    worldStep(s, { op: "invite" }, { consent: false });
+    worldStep(s, { op: "invite", name: speakInside(s) }, { consent: false });
+    worldStep(s, { op: "stop" });
     expect(() => invite(s)).toThrow();
     expect(() => worldStep(s, { op: "parlor", name: "柳眠", id: "tea" })).not.toThrow();
   });

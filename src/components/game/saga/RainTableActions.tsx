@@ -27,39 +27,6 @@ const skillNames = [
   ["shu", "题扇"],
   ["hua", "写照"],
 ];
-function Invitation({ v, button }: Props) {
-  const { seat: s, actor: a } = v;
-  const bai = s.name === "白蘅" && (v.topics < 8 || s.axes.trust < 35 || s.axes.affection < 55);
-  if (s.incident) return <p className={css.hint}>护院已到，私席结束。此事已记入往事。</p>;
-  if (s.refused || s.declinedInvite) return <p className={css.hint}>对方想留在席上。可以继续喝茶、说话。</p>;
-  if (s.only) return <p className={css.hint}>{s.name}只应才艺席。</p>;
-  if (!s.canClose) return <p className={css.hint}>本席仅开放清谈与才艺。</p>;
-  if (bai)
-    return (
-      <p className={css.hint}>
-        白蘅还不愿赴约。谈资 {v.topics}/8 · 信任 {s.axes.trust}/35 · 好感 {s.axes.affection}/55
-      </p>
-    );
-  return (
-    <div className={css.invite}>
-      {s.host && button("boundary", s.art ? "本席只卖艺 · 改为可私邀" : "改回只卖艺")}
-      {(!s.art || !s.host) && (
-        <>
-          <p>
-            先问{s.name}是否愿意移步厢房。{s.host && !s.turns ? "先交谈或献艺一次。" : ""}
-          </p>
-          {button(
-            "invite",
-            s.host ? "提出私邀 −2" : "询问是否愿意同赴厢房",
-            { name: s.name, id: "" },
-            s.host && (!s.turns || a.stamina < costs.invite),
-            css.primary,
-          )}
-        </>
-      )}
-    </div>
-  );
-}
 function TeaTable(props: Props) {
   const { v, button } = props,
     { seat: s, actor: a } = v;
@@ -68,17 +35,17 @@ function TeaTable(props: Props) {
   const offer = (id: string, title: string, disabled = false) =>
     button("parlor", title, { id, name: s.name }, disabled || done(id));
   const program = s.work || "席上才艺";
+  const mayAsk = s.canClose && !s.refused && !s.declinedInvite && !s.incident;
   return (
     <section aria-label="普通席面" data-testid="rain-public">
       {(s.only || s.art || !s.canClose) && (
         <div className={css.artOnlyBadge} data-testid="rain-art-only-badge">
           <b>清倌 · 只卖艺不卖身</b>
-          <span>本席仅开放清谈、茶叙与才艺，不开放私密合欢或高潮/射精数值</span>
+          <span>{s.name} · 《{program}》</span>
         </div>
       )}
       <div className={`${css.salonRow} ${css.tabs}`}>
-        {["席间", s.host ? "献艺" : "行令", "邀约", "看人物"]
-          .filter((x) => x !== "邀约" || (!s.only && s.canClose && !s.refused && !s.declinedInvite))
+        {["席间", s.host ? "献艺" : "行令", "看人物"]
           .map((x) => (
             <button key={x} disabled={props.busy} aria-pressed={panel === x} onClick={() => set(x)}>
               {x}
@@ -105,6 +72,10 @@ function TeaTable(props: Props) {
                 </span>
               ))}
             </div>
+            <div className={css.salonRow}>
+              {button("boundary", s.art ? "可议私邀" : "只接清席", { name: s.name })}
+              {mayAsk && !!s.turns && button("confide", "邀入内房", { name: s.name })}
+            </div>
             <p className={css.hint}>{s.progress.hint}</p>
           </div>
         ) : (
@@ -113,10 +84,11 @@ function TeaTable(props: Props) {
               {s.name} · 《{program}》
             </h3>
             <p>
-              点席已付 {s.price} {v.currency} · {s.only ? "只卖艺" : "本席节目已含在席钱中"}
+              席钱已付 {s.price} {v.currency}
             </p>
             <div className={css.salonRow}>
               {offer("show", s.program === "琴" ? "听曲 · " + program : "请赏 · " + program)}
+              {mayAsk && done("show") && button("confide", "邀入内房", { name: s.name }, false, css.primary)}
               {offer("tea", "煮茶相叙")}
               {offer("story", "问一段往事")}
               {offer("tip", "打赏 10 " + v.currency, v.balance < 10)}
@@ -126,19 +98,6 @@ function TeaTable(props: Props) {
               <p className={css.hint}>
                 另赏 {s.tipPaid} {v.currency}
               </p>
-            )}
-            {!s.only && !s.art && s.canClose && !s.refused && !s.declinedInvite && !s.incident && (
-              <div className={css.invite} data-testid="rain-go-perform">
-                <p className={css.hint}>先喝茶闲聊、不急着定主题；聊好了再进房间自选表演。</p>
-                <button
-                  type="button"
-                  className={css.primary}
-                  disabled={props.busy}
-                  onClick={() => set("邀约")}
-                >
-                  聊好了 · 去房间开始表演
-                </button>
-              </div>
             )}
           </div>
         ))}
@@ -227,7 +186,7 @@ function TeaTable(props: Props) {
           </Suspense>
         </div>
       )}
-      {(panel === "邀约" || s.only || s.refused || s.declinedInvite) && <Invitation {...props} />}
+      {(s.refused || s.declinedInvite) && <p className={css.hint}>茶还热，坐下说说话吧。</p>}
       {s.lines.length > 0 && (
         <p className={css.echo}>
           {s.name}　{s.lines.at(-1).reply}
@@ -266,7 +225,7 @@ function PrivateTable({ v, busy, button }: Props) {
           厢房 · {s.name}　亲密 {s.closeness}
         </b>
         <span className={css.seatTools}>
-          {button("stop", "停下 · 回到交谈")}
+          {button("stop", "停下 · 回到交谈", { name: s.name })}
           <button
             type="button"
             aria-pressed={stageView}
@@ -527,5 +486,19 @@ function PrivateTable({ v, busy, button }: Props) {
 }
 export function RainTableActions(props: Props) {
   const s = props.v.seat;
+  if (s.inner && !s.agreed) {
+    return (
+      <section aria-label="内房谈心" className={css.group}>
+        <h3 className={css.groupTitle}>{s.name} · 帘下私语</h3>
+        <p>{s.declinedInvite ? "先说说话吧。" : "帘外还有几声雨，茶盏挪到了你手边。"}</p>
+        <div className={css.salonRow}>
+          {s.confided && !s.declinedInvite && (!s.host || !s.art) &&
+            props.button("invite", "表明心意", { name: s.name }, s.host && props.v.actor.stamina < costs.invite)}
+          {!s.host && s.confided && !s.declinedInvite && !s.listingAsked && props.button("listing", "问花牌", { name: s.name })}
+          {props.button("stop", "回席", { name: s.name })}
+        </div>
+      </section>
+    );
+  }
   return s.agreed && !s.only && !s.art ? <PrivateTable {...props} /> : <TeaTable {...props} />;
 }

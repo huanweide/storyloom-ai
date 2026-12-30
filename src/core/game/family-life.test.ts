@@ -41,8 +41,8 @@ describe("双修资格", () => {
     expect(male.reason).toContain("组合限制");
   });
 
-  it("年龄不明或未成年一律拒绝，不按外观猜测", () => {
-    expect(gateDualCultivation({ name: "甲", age: "未知", gender: "女" }, { name: "乙", age: 20, gender: "男" }).reason).toContain("明确年龄");
+  it("明确未成年一律拒绝，未填或未知年龄默认按成年处理", () => {
+    expect(gateDualCultivation({ name: "甲", age: "未知", gender: "女" }, { name: "乙", age: 20, gender: "男" }).ok).toBe(true);
     expect(gateDualCultivation({ name: "甲", age: 17, gender: "女" }, { name: "乙", age: 20, gender: "男" }).reason).toContain("未成年");
     expect(parseAge("一百二十岁")).toBeNull();
     expect(parseAge("年方十八")).toBeNull();

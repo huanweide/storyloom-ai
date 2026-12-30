@@ -11,8 +11,9 @@ import {ageMark} from "./role-age";
  */
 import { trainingAccess } from "@/core/game/doll-equipment";
 import "@/styles/dungeon-hardcore.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { impactMark, useDollMarks, type Impact } from "./use-doll-marks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { impactMark, useDollMarks, useManualDiscipline, type Impact } from "./use-doll-marks";
+import { DISCIPLINE_BUTTONS, disciplineCue, isDisciplineAction, isDisciplineSpot } from "@/core/game/dungeon-discipline";
 import { addAttireMark } from "@/core/game/mark-heal";
 import type { ContactKind, CycleInput, CycleStage } from "@/core/game/doll-contact";
 import { DOLL_TWEAK_DEFAULT, DOLL_TWEAK_AXES } from "@/core/game/doll-poses";
@@ -24,6 +25,7 @@ import type {PendingFinish} from "@/core/game/wear-memory";
 import { Doll3D, STRIKE_SPOT_OPTIONS, type StrikeSpotChoice } from "./Doll3D";
 import { ActionStage3D } from "./ActionStage3D";
 import { stageAvailable } from "@/core/game/duet-stage";
+import { canParticipatePair } from "@/core/game/participant-policy";
 import { resolveActionForButton } from "@/core/game/action-model-registry";
 import { AttireStatusBar } from "./AttireStatusBar";
 import { ScenePlayBar } from "./ScenePlayBar";
@@ -97,6 +99,7 @@ type OverviewFilter = "all" | "watch" | "search" | "branded";
 type MeterTone = "good" | "warn" | "danger" | "neutral" | "pink";
 
 interface Feedback {
+  discipline?:boolean;
   reply: string;
   deltas: string[];
   ruleBreach?: string;
@@ -112,6 +115,10 @@ interface HistoryEntry extends Feedback {
   id: number;
   name: string;
   label: string;
+}
+
+function disciplineLabel(actions:string[]){
+  return [...new Set(actions)].map(id=>DISCIPLINE_BUTTONS.find(b=>b.id===id)?.label).filter(Boolean).join(" · ");
 }
 
 const PULSE_LABEL: Record<string, string> = {
@@ -149,17 +156,18 @@ function Tag({ tone = "gold", children }: { tone?: "gold" | "self" | "danger" | 
   return <span className={`dg-tag is-${tone}`}>{children}</span>;
 }
 
-export function DungeonPanel({townPlace,
-  sessionId,
-  meName,
-  initialTarget,
-  onClose,
-}: {
-  sessionId: string;
-  townPlace?:string;meName?: string;
-  initialTarget?: string;
-  onClose: () => void;
-}) {
+type DungeonPanelProps={
+  sessionId:string;
+  townPlace?:string;
+  meName?:string;
+  initialTarget?:string;
+  onClose:()=>void;
+};
+export function DungeonPanel(props:DungeonPanelProps){
+  return <DungeonDesk key={props.sessionId} {...props}/>;
+}
+
+function DungeonDesk({townPlace,sessionId,meName,initialTarget,onClose}:DungeonPanelProps){
   const [data, setData] = useState<DungeonData | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -175,7 +183,7 @@ export function DungeonPanel({townPlace,
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  const [pulse, setPulse] = useState<{ kind: "none" | "climax" | "hit" | "shiver" | "whip" | "spank"; key: number }>({ kind: "none", key: 0 });
+  const [pulse, setPulse] = useState<{ kind: "none" | "climax" | "hit" | "shiver" | "whip" | "spank"; discipline?:boolean; key: number }>({ kind: "none", key: 0 });
   const [footStyle,setFootStyle]=useState<"classic"|"clasp">("classic");
   const [contact, setContact] = useState<{ kind: "none" | "foot" | "hand"; key: number }>({ kind: "none", key: 0 });
   const [penetrate,setPenetrate]=useState<{kind:ContactKind;key:number;owner:string;input:CycleInput;stage:CycleStage}>(
@@ -228,7 +236,7 @@ export function DungeonPanel({townPlace,
   useEffect(() => {
     session.current=sessionId;
     void load();
-    return ()=>{readSeq.current++};
+    return ()=>{readSeq.current++;generation.current++};
   }, [sessionId,load]);
 
   useEffect(() => {
@@ -274,7 +282,6 @@ export function DungeonPanel({townPlace,
   const [impact,setImpact]=useState("");
   useEffect(()=>setSfxOn(isDollSfxEnabled()),[]);
   const [draft,setDraft]=useState<ClosetDraft|null>(null);
-  const [confirmedAdults,confirmPair]=useState(false);
   const [activeButton,selectAction]=useState("");
   // 原人偶只有持续动作才保留 activeButton。另记成功结算的按钮，供只读演出选择对应场次。
   const [stageAction,setStageAction]=useState("");
@@ -289,15 +296,20 @@ export function DungeonPanel({townPlace,
       {...p,kind:"none",owner:"",input:{},key:p.key+1,stage:"idle"});
   },[]);
   const [previewPose,setPreviewPose]=useState("");
-  useEffect(()=>{
+  // 换人先清除上一人的工具与临时确认，再开放新模型的第一次点击。
+  useLayoutEffect(()=>{
     endMotion();setStageAction("");setLayout("split");searchActions("");
-    setAdjust({...DOLL_TWEAK_DEFAULT});setImpact("");setDraft(null);confirmPair(false);
+    setAdjust({...DOLL_TWEAK_DEFAULT});setImpact("");setDraft(null);
     setPreviewPose("");setWhipTarget("");setHandTarget("");setHitRegion("auto");
   },[cur?.name,sessionId,view,endMotion]);
   const override=cur?.attire?.restraints?.includes("suspension") ? "" : previewPose;
-  const saveImpact=useDollMarks(sessionId,cur?.name||"",setNotice,true,confirmedAdults);
+  const saveImpact=useDollMarks(sessionId,cur?.name||"",setNotice,true,true);
   const recordImpact=(tool:"hand"|"whip",info?:Impact)=>{
     if(!cur || !info?.count)return;
+    if(tool==="hand"){
+      if(canUseHand&&handTarget===cur.name&&!posting.current)manual.push(info);
+      return;
+    }
     const entry=impactMark(tool,info),now=Date.now();
     const mark=(p:Prisoner)=>p.name!==cur.name||!p.attire?p:{...p,attire:addAttireMark(p.attire,entry,now).attire};
     setData(prev=>prev?{...prev,self:prev.self?mark(prev.self):null,prisoners:prev.prisoners.map(mark)}:prev);
@@ -322,18 +334,19 @@ export function DungeonPanel({townPlace,
   const mixed=!!selfChar&&!isSelf&&curGender!==selfGender;
   const female=curGender==="female"?cur:selfChar;
   const male=curGender==="male"?cur:selfChar;
-  const eligiblePair=cur?.canParticipate!==false&&selfChar?.canParticipate!==false&&!st?.fainted&&!selfSt?.fainted;
-  // 档案已记录意愿时，沿用服务端判断。切换角色不沿用上一人的临时确认。
+  const eligiblePair=canParticipatePair(selfChar,cur,{self:isSelf,allowImprisoned:true});
   const stageReady=stageSession===sessionId && !busy && stageAvailable(selfChar) && stageAvailable(cur);
-  const knownAdults=Number(cur?.age)>=18 && Number(selfChar?.age)>=18;
-  const ready=knownAdults&&eligiblePair&&(isSelf||cur?.recordedWillingness===true);
-  const agreed=eligiblePair&&(ready||confirmedAdults);
+  const agreed=eligiblePair&&(isSelf||cur?.canStage!==false);
   useEffect(()=>{
-    if(!eligiblePair){confirmPair(false);endMotion();setLick(false);setHandTarget("");setWhipTarget("");setDraft(null)}
+    if(!eligiblePair){endMotion();setLick(false);setHandTarget("");setWhipTarget("");setDraft(null)}
   },[eligiblePair,endMotion]);
   const lockOf = (buttonId: string): string | null => {
+    if(isDisciplineAction(buttonId)){
+      if(!canDiscipline)return "本场暂停。";
+      if((buttonId==="stand"||buttonId==="kneel")&&cur?.attire?.restraints?.includes("suspension"))return "先解除悬吊。";
+    }
     if(pairMotion(buttonId)!=="none"){
-      if(!agreed)return "请先确认本场均为自愿参与的成年人。";
+      if(!agreed)return "当前无法互动。";
       if(mixed){
         const reason=pairBlock(buttonId,female?.attire,male?.attire);
         if(reason)return reason;
@@ -362,9 +375,32 @@ export function DungeonPanel({townPlace,
   const receiving=pending?.receiver===selfChar?.name?selfChar:cur;
   const inMotion=contact.kind!=="none"||playing;
   const hasPair=mixed&&agreed&&inMotion;
+  const canDiscipline=!!cur && view==="train" && agreed && !isSelf && !fieldOnly && !draft && !pending && !cur.pending && !selfChar?.pending
+    && stageSession!==null && stageAvailable(cur) && stageAvailable(selfChar) && !data?.world?.onRoad
+    && [cur,selfChar].every(p=>p?.age==null||Number(p.age)>=18)
+    && (selfSt?.health??100)>30 && scenePerson?.phase==="cell" && !data?.world?.people.some(p=>p.phase==="street");
+  const canUseHand=canDiscipline && !inMotion && !busy && stageMode==="doll" && !paused;
+  const manual=useManualDiscipline({
+    sessionId,name:canDiscipline&&stageMode==="doll"?cur.name:"",confirmedAdults:true,revision:scenePerson?.revision??0,
+    refresh:load,
+    onError:name=>{if(activeTarget.current===name)setHandTarget("");setErr(name+"的落掌未能确认，请核对人物卡。")},
+    onResult:j=>{
+      const label=disciplineLabel(j.discipline.actions);
+      const next={label,reply:j.reply,deltas:j.deltas??[],round:data?.round,discipline:true};
+      setErr("");setImpact("");setFeedback(next);
+      setPulse(prev=>prev.kind==="none"?prev:{kind:"none",key:prev.key+1});
+      setHistory(prev=>[{...next,id:Date.now()+Math.random(),name:cur!.name},...prev].slice(0,36));
+      notifyLedgerChanged("dungeon");
+    },
+  });
   const callPost = async (payload: Record<string, unknown>, label: string): Promise<boolean> => {
     if (!cur || busy || posting.current) return false;
     const token=generation.current;
+    const command=payload.act==="chat"?disciplineCue(String(payload.text??"")):payload.act==="train"?String(payload.buttonId):"";
+    if(command&&isDisciplineAction(command)){
+      const reason=lockOf(command);
+      if(reason){setErr(reason);return false}
+    }
     if(payload.act==="train"&&!agreed&&TRAINING_BUTTONS.some(b=>b.id===payload.buttonId&&b.tab==="sex"))return false;
     if(payload.act==="train"&&pairMotion(String(payload.buttonId))!=="none"&&!agreed)return false;
     setFailedIntel("");
@@ -373,14 +409,16 @@ export function DungeonPanel({townPlace,
     setErr("");
     try {
       await saveImpact.flush();
+      if(await manual.flush()===false)return false;
       if((activeTarget.current!==cur.name && view==="train")||token!==generation.current)return false;
       const r = await fetch("/api/game/world/dungeon", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, name: cur.name, confirmedAdults, requestId:crypto.randomUUID(),
-          ...(scenePerson?{revision:scenePerson.revision}:{}),...payload }),
+        body: JSON.stringify({ sessionId, name: cur.name, requestId:crypto.randomUUID(),
+          ...payload,...(scenePerson&&(!payload.name||payload.name===cur.name)?{revision:manual.version()}:{}) }),
       });
       const j = await r.json().catch(() => ({}));
+      if(token!==generation.current||view==="train" && activeTarget.current!==cur.name)return false;
       if (!r.ok || !j?.ok) {
         if (r.status===409) await load();
         if (payload.act === "depart_intel" || payload.act === "pursue_intel") await load();
@@ -399,7 +437,13 @@ export function DungeonPanel({townPlace,
       }
       if(token!==generation.current||view==="train" && activeTarget.current!==cur.name){await load();return true;}
       if(payload.act==="wardrobe"){setLayout("split");setDraft(draftOf({...j,forSelf:payload.forSelf===true}));document.querySelector(".dg-desk-main")?.scrollTo({top:0});return true}
-      const bid=String(payload.buttonId||"");
+      const discipline=j.discipline?.actions as string[]|undefined;
+      const bid=discipline?.at(-1)||String(payload.buttonId||"");
+      if(discipline){
+        endMotion();setStageAction("");setStageMode("doll");setHandTarget("");setWhipTarget("");setLick(false);
+        setPreviewPose("");setGesture("auto");setSkirtLift(false);setSpreadPose("none");setImpact("");
+        setPulse(prev=>({kind:j.pulse||"none",discipline:true,key:prev.key+1}));
+      }
       if (payload.act==="train" && !payload.continuing && challenge && st) {
         const after = (isSelf ? j.self : j.prisoners?.find((p:Prisoner)=>p.name===cur.name))?.training;
         const category = TRAINING_BUTTONS.find(b=>b.id===bid)?.tab;
@@ -407,7 +451,7 @@ export function DungeonPanel({townPlace,
       }
       const action=pairMotion(bid);
       const fainted=j.fainted||j.actorFainted;
-      if(payload.act==="train"&&!payload.continuing){
+      if(!discipline&&payload.act==="train"&&!payload.continuing){
         setStageAction(fainted ? "" : bid);
         selectAction(!fainted&&action!=="none"?bid:"");
         pause(false);
@@ -445,11 +489,11 @@ export function DungeonPanel({townPlace,
       }
       playSfx(pickSfxFromResult(payload, j));
       const route:ContactKind=action==="anus"||action==="vagina"?action:"none";
-      if(j.pulse&&j.pulse!=="none"&&!(route!=="none"&&j.pulse==="climax"))
+      if(!discipline&&j.pulse&&j.pulse!=="none"&&!(route!=="none"&&j.pulse==="climax"))
         setPulse(prev=>({kind:j.pulse,key:prev.key+1}));
       if(fainted||["set_dress","release","kill","outfit"].includes(String(payload.act))){
         endMotion();
-      }else if(payload.act==="train"){
+      }else if(!discipline&&payload.act==="train"){
         if(!payload.continuing){
           const kind=action==="foot"||action==="hand"?action:"none";
           setContact(p=>({kind,key:p.key+1}));
@@ -489,7 +533,7 @@ export function DungeonPanel({townPlace,
       }
       if (j.reply || j.note || j.capsuleLine || j.ruleBreach) {
         const payloadButton = String(payload.buttonId || "");
-        const actionLabel = TRAINING_BUTTONS.find((b) => b.id === payloadButton)?.label
+        const actionLabel = (discipline&&disciplineLabel(discipline)) || TRAINING_BUTTONS.find((b) => b.id === payloadButton)?.label
           || (payload.ruleId ? `规则 · ${RULE_DEFS.find((r) => r.id === payload.ruleId)?.label || String(payload.ruleId)}` : "")
           || (payload.pose ? (ATTIRE_POSE_LABEL[payload.pose as keyof typeof ATTIRE_POSE_LABEL] || String(payload.pose)) : "")
           || (payload.restraint ? (ATTIRE_RESTRAINT_LABEL[payload.restraint as keyof typeof ATTIRE_RESTRAINT_LABEL] || String(payload.restraint)) : "")
@@ -501,6 +545,7 @@ export function DungeonPanel({townPlace,
           || (payload.act === "set_custom_rules" ? "自定义规矩" : "")
           || (payload.act === "release" ? "解除/释放" : payload.act === "kill" ? "处决" : label);
         const next: Feedback = {
+          discipline:!!discipline,
           reply: String(j.reply || j.note || ""),
           deltas: Array.isArray(j.deltas) ? j.deltas : Array.isArray(j.deltaWords) ? j.deltaWords : [],
           ruleBreach: j.ruleBreach ? String(j.ruleBreach) : undefined,
@@ -589,7 +634,7 @@ export function DungeonPanel({townPlace,
     if (!text || busy) return;
     if (raw == null) setChatText("");
     const ok = await callPost({ act: "chat", text }, `chat:${text.slice(0, 12)}`);
-    if (!ok && raw == null) setChatText(text);
+    if (!ok && raw == null && activeTarget.current===cur?.name && session.current===sessionId) setChatText(text);
   };
   const setDress = (mode: "nude" | "clothed") => void callPost({ act: "set_dress", mode }, `dress:${mode}`);
   const addCustomRule = () => {
@@ -608,7 +653,7 @@ export function DungeonPanel({townPlace,
   };
 
   const openTrain = (name: string) => {
-    setSelName(name);
+    setSelName(name);setChatText("");
     setView("train");
     setTab("talk");
     setRoundQuestion("");
@@ -1022,10 +1067,6 @@ export function DungeonPanel({townPlace,
 
               {stageSession===null && !busy && <button type="button" className="dg-chip" data-testid="stage-refresh" onClick={()=>void load()}>重新读取人物状态</button>}
               {notice && <div className="dg-result-line" role="status">{notice}</div>}
-              {cur&&eligiblePair&&!ready&&tab==="sex"&&<label className="dg-agree"><input data-adult-consent type="checkbox" disabled={!eligiblePair} checked={agreed} onChange={e=>{
-                confirmPair(e.target.checked);
-                if(!e.target.checked){endMotion();setLick(false);setHandTarget("");setWhipTarget("");setDraft(null)}
-              }}/>本场双方均已成年且自愿参与</label>}
               {pending&&!draft&&<button type="button" className="dg-chip" disabled={!!busy} data-cancel-finish
                 onClick={()=>void callPost({act:"cancel_finish",ticket:pending.id},"结束互动")}>结束互动 · 取消待选</button>}
               {draft&&draft.receiver!==cur?.name&&<div style={{height:310}}><Doll3D gender={selfGender} side="front" pose="stand" attire={previewLook(draft)}/></div>}
@@ -1518,7 +1559,7 @@ export function DungeonPanel({townPlace,
                                 aria-label={`问${curPronoun}什么`}
                                 onChange={(e) => setIntelQuestion(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void askIntel(); }
+                                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.repeat) { e.preventDefault(); void askIntel(); }
                                 }}
                                 disabled={!!busy || st.fainted}
                               />
@@ -1604,7 +1645,7 @@ export function DungeonPanel({townPlace,
                           <div className="dg-chat" data-chat="free">
                             <div className="dg-chat-head">
                               <b>自由交谈 · 推演</b>
-                              <small>对{isSelf ? "自己" : curPronoun}说任意的话——语气会被听进去，可能涨/掉数值；单句最多 +6，每轮总涨幅最多 +{CHAT_ROUND_CAP}，说满就只剩对话与反应。</small>
+                              <small>语气与措辞都会被记在心里，牵动心境与敬畏。</small>
                             </div>
                             {(st.chatLog || []).length > 0 && (
                               <div className="dg-chat-log" aria-label="最近对话">
@@ -1639,7 +1680,7 @@ export function DungeonPanel({townPlace,
                                 aria-label={`对${isSelf ? "自己" : curPronoun}说的话`}
                                 onChange={(e) => setChatText(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChat(); }
+                                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !e.repeat) { e.preventDefault(); void sendChat(); }
                                 }}
                               />
                               <button type="button" className="dg-chat-send" disabled={!!busy || st.fainted || !chatText.trim()} onClick={() => void sendChat()}>
@@ -1662,7 +1703,7 @@ export function DungeonPanel({townPlace,
                           {findAction&&<button type="button" className="dg-chip" onClick={()=>searchActions("")}>清空</button>}
                           {tab==="sex"&&mixed&&agreed&&<button type="button" className="dg-chip" disabled={!!busy} onClick={()=>void callPost({act:"wardrobe"},"衣柜")}>调整穿戴</button>}
                         </div>}
-                        {tab==="sex"&&mixed&&!agreed&&<p className="dg-mark">{eligiblePair?"双方已有约定后再继续。":"本场暂停，可改为交谈或离开。"}</p>}
+                        {tab==="sex"&&mixed&&!agreed&&<p className="dg-mark">{eligiblePair?"当前暂不可用。":"本场暂停，可改为交谈或离开。"}</p>}
                         {tab==="sex"&&outfitHints.length>0&&<div className="dg-mark" data-gear-hint>
                           {outfitHints.join(" ")} 右侧“衣柜”调整{cur.name}，“我的衣柜”调整自己。
                         </div>}
@@ -1711,7 +1752,7 @@ export function DungeonPanel({townPlace,
                                 title={btnHint}
                                 disabled={disabled}
                                 onClick={async() => {
-                                  const ask=tab==="punish"&&!isSelf;
+                                  const ask=tab==="punish"&&!isSelf&&!isDisciplineAction(b.id);
                                   const ok=await callPost({act:"train",buttonId:b.id,...(ask?{question:roundQuestion.trim()}: {})},b.id);
                                   if(ok&&ask){setRoundQuestion("");jumpTo(".dg-world");}
                                 }}
@@ -1792,6 +1833,7 @@ export function DungeonPanel({townPlace,
                     <AttireStatusBar attire={cur.attire} emptyText="身上没有束缚、体内物、痕迹与伤势。" />
                   </div>
                   <ScenePlayBar
+                    key={sessionId+"-"+cur.name}
                     sessionId={sessionId}
                     townScene={!!townPlace} sceneLabel={townPlace||(isSelf ? "暗牢" : `暗牢 · ${cur.name}`)}
                     tone="dark"
@@ -1804,6 +1846,10 @@ export function DungeonPanel({townPlace,
                         : ["按规矩训诫几句", "试探对方眼下的口风", "细察神色与身体反应"]
                     }
                     placeholder={isSelf ? "承接上文直接推演…" : `对${cur.name}承接上文直接推演…`}
+                    onSceneCommand={(text,target)=>{
+                      if(isSelf||target!==cur.name||!disciplineCue(text))return;
+                      return callPost({act:"chat",text},"chat");
+                    }}
                     onTurnDone={() => {
                       void load();
                       notifyLedgerChanged("dungeon");
@@ -1868,17 +1914,18 @@ export function DungeonPanel({townPlace,
                   {cur&&<button type="button" data-free-lick disabled={!agreed||!!draft||!!pending} aria-pressed={lick} className={lick?"is-on":""}
                     onClick={()=>{setHandTarget("");setWhipTarget("");setLick(v=>!v)}} title="点选皮肤留下湿润光泽，拖动仍可环绕">{lick?"👅 舔舐中":"👅 舔舐"}</button>}
                   {cur && curGender==="female" && <button type="button" data-free-whip disabled={!agreed||!!draft||!!pending} aria-pressed={whipTarget===cur.name}
-                    className={whipTarget===cur.name?"is-on":""} onClick={()=>{setLick(false);setHandTarget("");setWhipTarget(whipTarget===cur.name?"":cur.name)}}
+                    className={whipTarget===cur.name?"is-on":""} onClick={()=>{setLick(false);setHandTarget("");if(hitRegion==="head")setHitRegion("auto");setWhipTarget(whipTarget===cur.name?"":cur.name)}}
                     title="开启后点击模型落鞭，拖动仍可旋转">自由鞭打</button>}
                   </div>
               {cur && curGender==="female" && (
                 <div className="dg-side-seg dg-target-tools" >
-                  <button type="button" data-free-hand disabled={!agreed||!!draft||!!pending} aria-pressed={handTarget===cur.name}
+                  <button type="button" data-free-hand disabled={!canUseHand} aria-pressed={handTarget===cur.name}
                     className={handTarget===cur.name?"is-on":""}
-                    onClick={()=>{setLick(false);setWhipTarget("");setHandTarget(handTarget===cur.name?"":cur.name)}}>手掌拍打</button>
+                    onClick={()=>{setLick(false);setWhipTarget("");if(hitRegion==="head"||!isDisciplineSpot(hitRegion))setHitRegion("auto");setHandTarget(handTarget===cur.name?"":cur.name)}}>手掌拍打</button>
                   {lick?<span>点击皮肤 · 湿润约 14 秒</span>:<select className="dg-chip" aria-label="命中部位" value={hitRegion}
                     onChange={e=>setHitRegion(e.target.value as StrikeSpotChoice)}>
-                    {STRIKE_SPOT_OPTIONS.map(o=><option key={o.id} value={o.id}>{o.id==="auto"?"自由落点":"锁定 · "+o.label}</option>)}
+                    {handTarget===cur.name&&<option value="head">锁定 · 头面</option>}
+                    {STRIKE_SPOT_OPTIONS.filter(o=>handTarget!==cur.name||o.id==="auto"||isDisciplineSpot(o.id)).map(o=><option key={o.id} value={o.id}>{o.id==="auto"?"自由落点":"锁定 · "+o.label}</option>)}
                   </select>}
                 </div>
               )}
@@ -1902,7 +1949,12 @@ export function DungeonPanel({townPlace,
                 {impactText && <button type="button" className="dg-chip" data-impact-chat disabled={!!busy || st?.fainted}
                   onClick={()=>void callPost({act:"chat",impactFeedback:true,text:"刚才碰到的地方现在感觉怎么样？"},"chat:impact")}>听听回应</button>}
               </div>}
-              {pulse.kind !== "none" && (
+              {feedback?.discipline&&stageMode==="doll"&&(
+                <div className="dg-reaction-pill" data-discipline-echo aria-live="polite">
+                  <b>{feedback.label}</b>　{feedback.reply}
+                </div>
+              )}
+              {!feedback?.discipline && pulse.kind !== "none" && !pulse.discipline && (
                 <div key={pulse.key} className="dg-reaction-pill" aria-live="polite">
                   动作回响 · {PULSE_LABEL[pulse.kind] || pulse.kind}
                 </div>
@@ -1943,12 +1995,12 @@ export function DungeonPanel({townPlace,
                     phase={(st?.climaxGauge ?? 0) >= 90 ? "climax" : (st?.climaxGauge ?? 0) >= 55 ? "fast" : "slow"}
                     actorNames={isSelf ? cur.name : `${selfName || "你"} · ${cur.name}`}
                     stageHeight={480}
-                    duetPair={stageReady && selfChar && !isSelf && knownAdults && agreed && !pending && !draft && !fieldOnly ? {
+                    duetPair={stageReady && selfChar && !isSelf && agreed && !pending && !draft && !fieldOnly ? {
                       first:{name:selfName,gender:selfGender,age:selfChar.age,attire:selfChar.attire,canParticipate:selfChar.canParticipate,fainted:selfSt?.fainted},
                       second:{name:cur.name,gender:curGender,age:cur.age,attire:cur.attire,canParticipate:cur.canParticipate,fainted:st?.fainted},
                       agreed,action:stageAction || activeButton,
                     } : undefined}
-                    mirrorPair={stageReady && selfChar && !isSelf && agreed && knownAdults && !pending && !draft && !fieldOnly ? {
+                    mirrorPair={stageReady && selfChar && !isSelf && agreed && !pending && !draft && !fieldOnly ? {
                       first:{name:selfName,gender:selfGender,attire:selfChar.attire},
                       second:{name:cur.name,gender:curGender,attire:cur.attire},
                     } : undefined}
@@ -1977,14 +2029,15 @@ export function DungeonPanel({townPlace,
                     wounds={cur.attire?.wounds || []}
                     fearLevel={isSelf ? 0 : (st?.fear ?? cur.axes.fear)}
                     arousal={st?.climaxGauge ?? cur.axes.desire ?? 0}
-                            reactionPulse={pulse.kind}
+                    reactionPulse={pulse.kind}
+                    disciplinePulse={pulse.discipline}
                     pulseKey={pulse.key}
                     contactMove={playing && !["recover","done","idle"].includes(penetrate.stage)?"none":contact.kind}
                     contactKey={contact.key} footStyle={footStyle}
                     freeWhip={agreed&&!draft&&!pending&&whipTarget===cur.name}
                     onImpact={recordImpact}
-                    freeHand={agreed&&!draft&&!pending&&handTarget===cur.name}
-                    hitRegion={hitRegion}
+                    freeHand={canUseHand&&handTarget===cur.name}
+                    hitRegion={hitRegion==="head"&&handTarget!==cur.name?"auto":hitRegion}
                     cycle={penetrate.input}
                     onCycleStage={onCycleStage}
                     penetrateMove={playing?penetrate.kind:"none"}

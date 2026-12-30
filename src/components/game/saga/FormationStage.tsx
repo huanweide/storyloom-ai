@@ -9,8 +9,18 @@ import { EncounterScenery } from "./EncounterScenery";
 import { wardImage } from "./ward-art";
 import { EquipmentSlots } from "./EquipmentSlots";
 import { SceneCastRail } from "./SceneCastRail";
-import { gameAudio } from "./game-audio";
+import { ArtImpact, useReleaseGrace, type Contact } from "./ArtImpact";
+import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
+import { BattleAfter } from "./BattleAfter";
+import { ActionIcon, type ActionIconName } from "./ActionIcon";
+
+const quickActions = [
+  ["attack", "攻击", "attack"], ["defend", "防御", "defense"], ["run", "逃跑", "flee"],
+] as const;
+const reactionIcons = {
+  pass: "watch", run: "flee", counter: "clash", block: "defense", protect: "protect",
+} satisfies Record<keyof typeof reactions, ActionIconName>;
 
 function scenery(f: FieldView) {
   const light = f.night ? "night" : "day";
@@ -65,6 +75,13 @@ export function FormationStage({
     [item, select] = useState(""),
     [visible, show] = useState(false);
   const [seen, ack] = useState(-1);
+  const [contact, showContact] = useState<Contact|null>(null);
+  const grace=useReleaseGrace(f.revision);
+  useEffect(()=>{
+    if (!contact) return;
+    const timer=window.setTimeout(()=>showContact(null),1050);
+    return ()=>window.clearTimeout(timer);
+  },[contact]);
   const retry=useRef<Cmd|null>(null);
   const flight = useRef(false);
   const arena = f.venue === "arena",
@@ -80,7 +97,7 @@ export function FormationStage({
   const disabled = !turn || busy,
     slots = formationSlots(f.fighters.length, f.fighters);
   const last = f.rounds.at(-1),
-    hit = last?.moves[0],
+    hit = contact?.move,
     chosen = f.bag.find((i) => i.name === item) || f.bag[0];
   const lines=(f.dialogue||[]).filter((line,i,all)=>!all.slice(i+1).some(x=>x.id===line.id)).slice(-3);
   const send = async (cmd: Cmd) => {
@@ -112,8 +129,14 @@ export function FormationStage({
         learn("");
         rename("");
         say("");
-        const dmg = j.field.rounds.at(-1)?.moves[0]?.damage;
-        if (sound && dmg) gameAudio.clash(Math.min(1, dmg / 30));
+        const next:FieldView=j.field;
+        const moves=next.rounds.filter(r=>r.index>(last?.index??0)).flatMap(r=>r.moves);
+        const move=moves.find(m=>m.target && impactOf(m)!=="quiet");
+        if (move) {
+          const art=move.actor===me?.name && cmd.skill ? cmd.skill : move.move;
+          const visual=visualFor(art,impactOf(move),move.effects?.fx);
+          showContact({move,art,visual,revision:next.revision,sound});
+        }
       }
       if (j.field.result) onChange?.(j.battle);
     } catch (e) {
@@ -156,7 +179,8 @@ export function FormationStage({
       className="bf-stage"
       role="dialog"
       aria-modal="true"
-      aria-label="八方战阵"
+      aria-label={f.gate || f.fighters.length === 9 ? "山门战阵" : "八方战阵"}
+      data-seats={f.fighters.length}
       data-revision={f.revision}
     >
       {landscape ? (
@@ -169,6 +193,7 @@ export function FormationStage({
       <header>
         <strong>{f.place || (arena ? "地下擂台" : "野外")}</strong>
         <span>{f.clock}</span>
+        {f.stock && <span role="status">保底演出中</span>}
         <nav>
           {f.queue.map((id) => (
             <span key={id}>{get(id)?.name}</span>
@@ -188,12 +213,13 @@ export function FormationStage({
       </header>
       <div className="bf-body">
         <aside className="bf-quick">
-          {["攻击", "防御", "逃跑"].map((label, i) => (
+          {quickActions.map(([kind, label, icon]) => (
             <button
-              key={label}
+              key={kind}
               disabled={disabled || !!reply}
-              onClick={() => quick(["attack", "defend", "run"][i])}
+              onClick={() => quick(kind)}
             >
+              <ActionIcon name={icon} />
               {label}
             </button>
           ))}
@@ -206,6 +232,7 @@ export function FormationStage({
                 className="bf-piece"
                 data-slot={slots[i]}
                 data-seat={p.id}
+                data-aura={p===me && (p.maxQi||0)>40}
                 data-acting={p === actor}
                 data-focus={p === target}
                 data-out={p.out || !p.hp}
@@ -251,12 +278,20 @@ export function FormationStage({
                   )}
                 </span>
                 <b>{p.name}</b>
+                {!!p.conditions?.length&&p.hp>0&&!p.out&&<span className="bf-conditions"
+                  aria-label={p.name+"的状态"} title={p.conditions.map(t=>t.kind+" · 余"+t.remaining+"次行动").join("，")}>
+                  {p.conditions.map(t=><span key={t.kind}>{t.kind}{t.remaining}</span>)}
+                </span>}
                 <i>
                   <u style={{ width: (100 * p.hp) / p.max + "%" }} />
                 </i>
+                {p===me && <span className="bf-vitals" aria-label="战中气血与内功">
+                  血 {p.hp}/{p.max}<span>气 {p.qi??40}/{p.maxQi??40}</span>
+                </span>}
               </button>
             );
           })}
+          {contact && <ArtImpact key={contact.revision} contact={contact} field={f}/>}
           <article className="bf-center">
             {pane ? (
               f.notice?.map((n) => (
@@ -332,6 +367,9 @@ export function FormationStage({
                     </button>
                   ))}
                 </div>
+                {skill && <p className="bf-move-hint">
+                  {effectOf(skill).description} · {effectOf(skill).force ? (me?.qi??40)>=8 ? "耗气 8" : "气力不足 · 平击" : "身法"}
+                </p>}
                 {skill && (
                   <div className="bf-input bf-rename">
                     <input
@@ -461,20 +499,21 @@ export function FormationStage({
             <b>
               {get(reply.actor)?.name}　「{reply.move}」袭向{dest?.name}
             </b>
-            {Object.entries(reactions).map(([choice, label]) => (
+            {(Object.keys(reactions) as (keyof typeof reactions)[]).map((choice) => (
               <button
                 key={choice}
                 disabled={busy || (dest === me && choice === "protect")}
-                onClick={() =>
+                {...grace(() =>
                   void send({
                     kind: "respond",
                     choice,
                     skill: choice === "counter" || choice === "run" ? skill : "",
                     note,
                   })
-                }
+                )}
               >
-                {dest!==me&&choice==="block"?"防御自身":dest!==me&&choice==="run"?"独自逃跑":label}
+                <ActionIcon name={reactionIcons[choice]} />
+                {dest!==me&&choice==="block"?"防御自身":dest!==me&&choice==="run"?"独自逃跑":reactions[choice]}
               </button>
             ))}
           </>
@@ -483,6 +522,7 @@ export function FormationStage({
             {f.result || last?.narration || [me?.name, target?.name].filter(Boolean).join("　对　")}
           </span>
         )}
+        {!active && !arena && (!!f.aftermath?.length || f.hasSettlement) && <BattleAfter key={f.id} sessionId={f.sessionId} battleId={f.id}/>}
       </footer>
     </section>,
     document.body,

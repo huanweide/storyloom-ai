@@ -29,6 +29,7 @@ vi.mock("@/core/game/state-write", async (importOriginal) => {
   const stateWriter = actual.createStateWriter({
     readSession: async () => ({
       raw: structuredClone(db.raw),
+      updatedAt: new Date(0),
       round: db.round,
       stateId: "row",
       stateItems: structuredClone(db.items),
@@ -39,7 +40,7 @@ vi.mock("@/core/game/state-write", async (importOriginal) => {
       if (writes.length) db.items = structuredClone(writes[0].items);
       if (sheet) db.saga.characterSheets = sheet.sheets;
     },
-    readSheets: async () => structuredClone(db.saga.characterSheets),
+    readSheets: async () => ({sheets: structuredClone(db.saga.characterSheets), updatedAt: new Date(0)}),
     commitSheets: async () => {},
   });
   return { ...actual, stateWriter };

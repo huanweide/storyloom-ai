@@ -61,7 +61,7 @@ export function collectClosingMemory(input: {
   if (venue === "brothel" && br) {
     const member = br.members.find((m) => m.name === me);
     if (member) {
-      push(`听雨楼花册在册：${member.name}（${member.tier} · ${member.contract.kind} · 自留${Math.round(member.contract.shareSelf * 100)}%）`);
+      push(`青楼花册在册：${member.name}（${member.tier} · ${member.contract.kind} · 自留${Math.round(member.contract.shareSelf * 100)}%）`);
     }
   }
 
@@ -114,7 +114,7 @@ export function collectClosingMemory(input: {
 }
 
 /**
- * 将已谈妥的求职 / 卖身 / 分成约定真实落盘（兼容听雨楼 brothel.members 与全楼盘 townVisit.jobs）
+ * 将已谈妥的求职 / 卖身 / 分成约定真实落盘（兼容青楼 brothel.members 与全楼盘 townVisit.jobs）
  */
 export function applyTownDeal(input: {
   venue: string;

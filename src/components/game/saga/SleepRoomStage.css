@@ -339,3 +339,39 @@
     animation: none;
   }
 }
+.srs-picks { display:flex; gap:6px; flex-wrap:wrap; }
+.srs-worn { color:#dcc497; }
+.srs-foot:empty { display:none; }
+.srs-canvas-host canvas { touch-action:none; }
+.srs-fallback-slot { pointer-events:none; }
+.srs-shell .srs-head-btns button:focus-visible,
+.srs-shell .srs-link-btn:focus-visible { outline:2px solid #f2be7a; outline-offset:2px; }
+
+.srs-dock { min-width:0; width:100%; }
+.stage-space > .srs-dock {
+  position:relative;
+  width:min(54%,740px);
+  margin-inline-start:34%;
+  z-index:2;
+  max-height:100%;
+  overflow:auto;
+  scrollbar-width:thin;
+}
+.srs-dialog {
+  margin:auto;
+  width:min(90vw,890px);
+  max-height:88vh;
+  padding:12px;
+  background:#101d1e;
+  color:#f7ead0;
+  border:1px solid #b6945e;
+}
+.srs-dialog::backdrop { background:#03090cba; }
+.srs-dialog .srs-shell { margin:8px 0 0; }
+.srs-dialog .srs-canvas-wrap { height:var(--srs-height, min(45vh,370px)); }
+.srs-head strong + small { display:block; margin-top:2px; }
+.srs-dialog .srs-head strong + small { display:inline-block; }
+.srs-shell .srs-actor-chip { line-height:1.3; }
+@media(max-width:850px) {
+  .stage-space > .srs-dock { width:auto; margin-inline-start:0; }
+}

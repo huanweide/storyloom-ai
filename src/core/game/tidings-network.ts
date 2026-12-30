@@ -57,7 +57,7 @@ export function ledger(s:Conversation):Network {
 }
 export const heard=(r:Word,who:string)=>r.actor===who||r.edges.some(e=>e.to===who);
 export const reach=(r:Word)=>new Set([r.actor,...r.edges.map(e=>e.to)]).size;
-export const hearsay=(ext:Store,who:string):Word[]=>(ext.tidings?.records??[]).filter(r=>heard(r,who));
+export const hearsay=(ext:Store,who:string):Word[]=>(ext.tidings?.records??[]).filter(r=>heard(r,who) && !(r.actor===who && r.event?.startsWith("question:")));
 export const witnesses=(ext:Store,who:string,event:string)=>new Set(hearsay(ext,who).filter(r=>r.event===event).map(r=>r.actor)).size;
 export const arrival=(r:Word,who:string,at=Infinity)=>r.edges.find(e=>e.to===who&&!e.partial&&e.at<=at)??r.edges.find(e=>e.to===who&&e.at<=at);
 export const speech=(r:Word,who:string,at=Infinity)=>r.at>at?"":r.actor===who?r.claim:arrival(r,who,at)?.said??"";

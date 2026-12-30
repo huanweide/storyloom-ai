@@ -47,6 +47,7 @@ import { semanticBrief } from "@/core/game/play-switch";
 import { INSPECT_CHANNELS, type InspectChannel } from "@/core/game/inspect";
 import type { ExtendedAction } from "@/core/game/verbs";
 import {PracticePanel} from "./PracticePanel"
+import { StudyPanel } from "./StudyPanel"
 import {PortraitStudio} from "./PortraitStudio"
 import {onLedgerChanged,notifyLedgerChanged} from "@/core/game/ledger-bus"
 import type { CharacterSheet } from "./CharacterSheetPanel";
@@ -1342,6 +1343,9 @@ export function PersonPanel({
               )}
 
               {/* ── 本事：功法神通（检定时按它给探查/判定加成） ── */}
+              {tab === "skills" && sheet && sessionId && !sheet.dead && (
+                <StudyPanel key={"study:" + name} sheet={sheet} self={self} items={items} disabled={disabled} onAct={onAct} />
+              )}
               {tab==="skills"&&sheet&&<PracticePanel key={name} sheet={sheet} sessionId={sessionId} sagaId={sagaId}/>}
               {/* ── 交往：他跟谁、做过什么（2026-11-28） ──
                   用户要"工整的一行一件"，也要"完整过程不是一堆流水账"。
@@ -1627,7 +1631,8 @@ export function PersonPanel({
           </div>
         </div>
 
-        {/* ── 自己写一句：自由输入永远在底部，永远不被拒绝 ── */}
+        {/* 本事页已有可编辑的行动栏，避免两处同时收取声明。 */}
+        {!(tab === "skills" && sheet && sessionId && !sheet.dead) && <>
         <div className="zp-write">
           <input
             className="zp-input"
@@ -1658,6 +1663,7 @@ export function PersonPanel({
         <p className="zp-foot">
           {riskLabel("deadly") === "必翻脸" ? "动作标「必翻脸」的，做完他会记着。" : ""}
         </p>
+        </>}
       </aside>
 
       {/* 自定义物品修改器（2026-12-19）：点背包里物品旁的 ✎ 打开，改完即落库 */}

@@ -1,0 +1,157 @@
+.room-play {
+  position:absolute;
+  inset:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) clamp(310px,26vw,390px);
+  isolation:isolate;
+  background:#101c1f;
+  color:#f0e4ce;
+  font:16px/1.5 "STKaiti","KaiTi","Songti SC",serif;
+}
+.room-play-scene {
+  position:relative;
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+}
+.room-play-scene .srs-dock,
+.room-play-scene .srs-shell {
+  box-sizing:border-box;
+  width:100%;
+  height:100%;
+  margin:0;
+  border:0;
+  border-radius:0;
+}
+.room-play-scene .srs-stage-body {
+  position:absolute;
+  inset:0;
+  display:block;
+  padding:0;
+}
+.room-play-scene .srs-canvas-wrap {
+  height:100%;
+  border:0;
+  border-radius:0;
+  box-sizing:border-box;
+}
+.room-play-scene .srs-head {
+  position:absolute;
+  top:12px;
+  right:12px;
+  z-index:4;
+  background:transparent;
+  border:0;
+  padding:0;
+}
+.room-play-scene .srs-head>div:first-child {display:none}
+.room-play-scene .srs-meta {
+  position:absolute;
+  inset:auto 12px 14px;
+}
+.room-play-scene .srs-meta:not(:has(button)) {display:none}
+.room-play-desk {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  min-width:0;
+  min-height:0;
+  padding:clamp(12px,1.6vw,24px);
+  background:linear-gradient(125deg,#253734,#142224 58%,#121f21);
+  border-left:1px solid #ad915e80;
+  box-shadow:-8px 0 28px #060e1126;
+  z-index:1;
+}
+.room-play-heading,.room-play-actors,.room-play-tools,.room-play-chat,.room-play-note,.room-play-more {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  border:0;
+  padding:0;
+  margin:0;
+  min-width:0;
+}
+.room-play-heading strong { flex:1; color:#f5d598; font-size:20px; letter-spacing:.04em; }
+.room-play-actors { border-block:1px solid #bca07052; padding-block:9px; }
+.room-play-actors small { margin-inline-start:auto; color:#c3cab9; }
+.room-play-desk button,.room-play-more summary {
+  font:inherit;
+  color:inherit;
+  cursor:pointer;
+  padding:5px 9px;
+  border:1px solid #baa16b5e;
+  border-radius:3px;
+  background:#d6c29108;
+  line-height:1.45;
+}
+.room-play-desk button:has(> [data-action-icon]) {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:2px;
+  padding-inline:2px;
+  inline-size:calc(2em + 20px);
+  block-size:calc(1.45em + 12px);
+}
+.room-play-desk [data-action-icon] + span { font-size:.875em; }
+.room-play-desk button:disabled { opacity:.56; cursor:default; }
+.room-play-desk button:not(:disabled):hover,.room-play-more summary:hover { background:#4b5640; color:#fff2d9; }
+.room-play-desk button:focus-visible,.room-play-more summary:focus-visible,.room-play-desk input:focus-visible {
+  outline:2px solid #e6ba70;
+  outline-offset:1px;
+}
+.room-play-actors button[aria-pressed=true],.room-play-chat button { color:#fff1d3; background:#793d2c; border-color:#d6a563; }
+.room-play-tools .room-garment { color:#d3decf; border:1px dashed #aebca175; }
+.room-play-pages {
+  flex:1;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:#987e56 transparent;
+  min-height:0;
+}
+.room-play-tools:not(:empty),.room-play-note { margin-bottom:10px; }
+.room-play-more { font-size:14px; gap:5px; color:#d9c394; }
+.room-play-more details[open] { flex-basis:100%; }
+.room-play-more summary { border:0; padding:4px; }
+.room-play-more details[open]>div { padding:8px; max-height:235px; overflow:auto; background:#0d181978; }
+.room-play-more .stage-doors,.room-extras { display:flex; gap:5px; flex-wrap:wrap; }
+.room-play-more .stage-doors button { padding:5px 8px; background:#192d2d; color:#ecdabe; }
+.room-play-log { border-top:1px solid #bda66c38; margin-top:12px; padding-block:6px; font-size:15px; }
+.room-play-log p { margin:7px 0; overflow-wrap:anywhere; }
+.room-play-log b { margin-inline-end:9px; color:#cead74; font-weight:400; }
+.room-play-receipt { max-height:25%; overflow:auto; overflow-wrap:anywhere; color:#edcc8f; }
+.room-play-receipt:empty { display:none; }
+.room-play-receipt [role=alert] { color:#ffc9b5; }
+.room-play-receipt button { margin-left:9px; }
+.room-play-chat { flex-wrap:nowrap; }
+.room-play-chat input,.room-play-note input {
+  min-width:0;
+  flex:1;
+  font:inherit;
+  padding:8px;
+  border:1px solid #ac936b80;
+  border-radius:3px;
+  background:#0d1b1c;
+  color:#fff2dc;
+}
+.room-play-desk input::placeholder { color:#a6b7ad; }
+.room-play-note input:first-child { flex-basis:100%; }
+.room-play-chat button { padding:8px 12px; }
+@media(max-width:760px) and (orientation:portrait) {
+  .room-play { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,48%); }
+  .room-play-desk { padding:8px 14px; gap:6px; border-left:0; border-top:1px solid #ad915e80; }
+  .room-play-heading { position:absolute; top:4px; left:8px; right:8px; justify-content:flex-end; pointer-events:none; }
+  .room-play-heading strong { display:none; }
+  .room-play-heading button { background:#101d1ded; pointer-events:auto; }
+  .room-play-actors { padding:1px 0 5px; border-top:0; }
+  .room-play-tools { display:inline-flex; margin-right:6px; }
+}
+@media(max-height:540px) and (orientation:landscape) {
+  .room-play { grid-template-columns:minmax(0,1fr) 280px; font-size:14px; }
+  .room-play-desk { padding:6px; gap:4px; }
+  .room-play-heading strong { font-size:16px; }
+  .room-play-actors { padding-block:3px; }
+  .room-play-desk button { padding:3px 7px; }
+}

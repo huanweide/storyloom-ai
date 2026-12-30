@@ -1,3 +1,4 @@
+import { mutualInvitation, speakInside } from "./rain-test-seat";
 import { describe, it, expect } from "vitest";
 import { drawVisitor, arrivalOdds } from "./rain-visitors";
 import { streetSpot, streetCharm } from "./town-residents";
@@ -88,7 +89,7 @@ it("入楼挂牌，来客进入原人物名册，结算一次且保留分账", (
   expect(s.sheets.阿青.trainingState.stamina).toBe(left);
   expect(s.ext.economy.wallet.amount).toBeGreaterThan(500);
   expect(s.sheets[who].rain.visits).toBe(1);
-  expect(s.ext.factions[0].name).toBe("听雨楼");
+  expect(s.ext.factions[0].name).toBe("青楼");
   expect(() => rainStep(s, { op: "finish" })).toThrow();
 });
 it("只卖艺不开放亲密，余额不足不扣款，未成年不可开席", () => {
@@ -110,7 +111,7 @@ import { worldStep, worldView } from "./rain-world";
 it("女女同席，选择双方同意的项目并结账，双方留档", () => {
   const s = start();
   rainStep(s, { op: "book", name: "柳眠" });
-  rainStep(s, { op: "invite" }, { consent: true });
+  mutualInvitation(s);
   const options = rainView(s).moves.map((x) => x.id);
   expect(options).toContain("cunnilingus");
   expect(options).not.toContain("vaginal");
@@ -131,9 +132,11 @@ it("八件谈资不靠重复刷取，花魁仍能拒绝", () => {
   expect(() => rainStep(s, { op: "invite" }, { consent: true })).toThrow();
   for (let i = 0; i < 8; i++)
     rainStep(s, { op: "talk", text: "我带来第" + i + "件见闻" }, { topic: "见闻" + i, delta: 24 });
-  rainStep(s, { op: "invite" }, { consent: false });
-  expect(rainView(s).moves).toHaveLength(0);
-  rainStep(s, { op: "invite" }, { consent: true });
+  const refused = structuredClone(s);
+  rainStep(refused, { op: "invite", name: speakInside(refused) }, { consent: false });
+  expect(rainView(refused).moves).toHaveLength(0);
+  expect(() => rainStep(refused, { op: "invite", name: "白蘅" }, { consent: true })).toThrow();
+  mutualInvitation(s);
   expect(rainView(s).moves.length).toBeGreaterThan(0);
 });
 it("三天才可再领，伪证交易失败，求和不重置其他关系", () => {
@@ -268,7 +271,7 @@ it("本人接客获得私邀同意后方可选项目，每次耗体力，撤回�
   const id = rainView(s).choices[0].id;
   expect(() => rainStep(s, { op: "move", id })).toThrow();
   rainStep(s, { op: "talk", text: "先听听你的心事" }, { delta: 17 });
-  rainStep(s, { op: "invite", id }, { consent: true, reply: "好" });
+  mutualInvitation(s);
   const before = rainView(s).actor.stamina;
   rainStep(s, { op: "move", id }, { delta: 15, reply: "合意" });
   expect(rainView(s).actor.stamina).toBeLessThan(before);
@@ -293,21 +296,24 @@ it("训练体力优先，耗尽不能继续，取消也不返还，客人回到�
   expect(s.ext.economy.wallet.amount).toBe(500);
 });
 
-it("离线客人只按自己的卡作答，回应偏好，不把我的提议当作他的要求", () => {
-  const s = playing(),
-    n = rainView(s).seat!.name;
-  const person = s.sheets[n];
-  Object.assign(person.rain, { privateWish: true, favorite: 1 });
-  rainStep(s, { op: "talk", text: "一路上辛苦了，先坐坐吧。" }, { delta: 20 });
-  const [one, two] = rainView(s).choices;
-  rainStep(s, { op: "invite", id: one.id }, { fallback: true });
-  expect(rainView(s).seat?.requested).toBe(two.id);
-  expect(rainView(s).moves.length).toBeGreaterThan(0);
-  rainStep(s, { op: "move", id: two.id }, { consent: false });
-  expect(() => rainStep(s, { op: "invite", id: one.id }, { fallback: true })).toThrow();
-  const t = playing();
-  t.sheets[rainView(t).seat!.name].rain.privateWish = false;
-  rainStep(t, { op: "attend", id: "tea" }, { delta: 20 });
-  rainStep(t, { op: "invite" }, { fallback: true });
-  expect(rainView(t).moves).toEqual([]);
+it("角色偏好、满意度和离线回退都不能代替本次应允", () => {
+  for (const privateWish of [true, false]) {
+    const s = playing();
+    const name = rainView(s).seat!.name;
+    Object.assign(s.sheets[name].rain, { privateWish, favorite: 1 });
+    rainStep(s, { op: "talk", text: "一路上辛苦了，先坐坐吧。" }, { delta: 20 });
+    speakInside(s);
+    const before = rainView(s).actor.stamina;
+    const [one, two] = rainView(s).choices;
+    expect(() => rainStep(s, { op: "invite", name }, { fallback: true })).toThrow();
+    expect(() => rainStep(s, { op: "invite", name, id: one.id }, { consent: true })).toThrow();
+    expect(rainView(s).moves).toEqual([]);
+    expect(rainView(s).actor.stamina).toBe(before);
+    rainStep(s, { op: "invite", name }, { consent: true, requested: two.id });
+    expect(rainView(s).seat?.requested).toBe(two.id);
+    expect(rainView(s).moves.length).toBeGreaterThan(0);
+    rainStep(s, { op: "move", id: two.id }, { consent: false });
+    expect(() => rainStep(s, { op: "invite", name }, { consent: true })).toThrow();
+  }
 });
+

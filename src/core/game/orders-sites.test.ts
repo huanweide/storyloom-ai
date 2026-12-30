@@ -47,7 +47,7 @@ const homelessPlan = {
     { name: "陆羽", realm: "练气", skill: "暗哨预警", motive: "报恩林夜", role: "guard" as const },
     { name: "温简", realm: "练气", skill: "守门巡夜", motive: "安身立命", role: "guard" as const },
     { name: "杜霜", realm: "练气", skill: "飞刃截路", motive: "求银治病", role: "field" as const },
-  ],
+  ].map(member => ({ ...member, consent: true })),
   candidate: { name: "白影", realm: "练气", skill: "潜行窃听", motive: "求庇护" },
 };
 

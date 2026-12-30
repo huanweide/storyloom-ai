@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { word, type PowerPanel } from "@/core/game/power-panel";
+import { CardStudy } from "./StudyPanel";
 import styles from "./CardPractice.module.css";
 type Props = { sheet: any; sagaId?: string | null; sessionId?: string | null; compact?: boolean; passive?: boolean };
 export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = false }: Props) {
@@ -55,6 +56,9 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = fal
     .join(" · ");
   const line = (...items: unknown[]) => items.filter(Boolean).join(" · ");
   return (
+    <>
+    {passive && !compact && sheet.isPlayer && !sheet.dead && sessionId && sagaId &&
+      <CardStudy key={sessionId + name} sheet={sheet} sessionId={sessionId} sagaId={sagaId} />}
     <section className={styles.practice + " " + styles.power} aria-label="本事与成长" aria-busy={busy}>
       <header>
         <strong>{title || "本事"}</strong>
@@ -124,11 +128,9 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = fal
           )}
         </>
       )}
-      {!p && <p>{busy ? "正从近期经历整理本事…" : passive && !sheet.dead && sagaId
-        ? compact ? "暂无成长记录，可在「本事」中推演。" : "暂无成长记录，点「推演成长」会调用模型。"
-        : "尚未显露"}</p>}
-      {!compact && <small>可在正文问「你擅长什么？」或细看某一招。</small>}
+      {!p && <p>{busy ? "整理中…" : "尚未显露"}</p>}
       {error && <small role="status">{error}</small>}
     </section>
+    </>
   );
 }

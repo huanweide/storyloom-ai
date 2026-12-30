@@ -1,5 +1,6 @@
 "use client";
 /** 栖云酒楼。座次、留约和柜上生意全取本轮回包，切换焦点不推进时辰。 */
+import { SectLand } from "./SectLand";
 import { formatCalendarDay } from "@/core/game/world-clock";
 import { useEffect, useRef, useState } from "react";
 import type { publicVisit } from "@/core/game/night-story-server";
@@ -681,6 +682,7 @@ export function InnStage(p: InnStageProps) {
               </button>)}
             </div>}
             {(lobby || canCompany) && <div className="iv-points" role="group" aria-label="现场可选">
+              {lobby && !x.closed && !x.entry.infiltrated && <SectLand sessionId={p.sessionId} town disabled={p.busy}/>}
               {lobby && <>
                 <button type="button" aria-pressed={area === "wine"} onClick={() => open("wine")}>
                   <b>酒单</b><small>{wineLabel(wine)}</small>

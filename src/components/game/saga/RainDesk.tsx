@@ -14,7 +14,7 @@ import { TidingsDesk } from "./TidingsDesk";
 type Row = Record<string, any>;
 export type RainSection = "book" | "work" | "ledger" | "rest" | "intel" | "hatred";
 type Page = "house" | "intel" | "hatred";
-const labels = { house: "听雨楼", intel: "情报簿", hatred: "恩怨簿" };
+const labels = { house: "青楼", intel: "情报簿", hatred: "恩怨簿" };
 const endpoint = "/api/game/world/rain";
 const axes = { affection: "好感", hatred: "仇恨", trust: "信任", desire: "情动", fear: "畏惧" };
 function Meters({ p }: { p: Row }) {
@@ -119,7 +119,9 @@ export function RainDesk({
           ? {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ sessionId, op, rev, name, text, place, party, ...opts }),
+              body: JSON.stringify({ sessionId, op, rev,
+                name: seat && ["talk", "cancel", "finish", "move", "stop", "cadence", "tender"].includes(op)
+                  ? seat.name : name, text, place, party, ...opts }),
             }
           : { cache: "no-store" },
       );
@@ -464,7 +466,7 @@ export function RainDesk({
                                 {button(
                                   "book",
                                   (x.only ? "清席 · 只卖艺 " : "点席 ") + x.price + " " + unit,
-                                  { name: x.name },
+                                  { name: x.name, id: x.only ? "arts" : "open" },
                                   v.balance < x.price,
                                   css.primary,
                                 )}
@@ -479,7 +481,7 @@ export function RainDesk({
                               </article>
                             ))}
                         </div>
-                        <p>点席费只付本席。白蘅看重见闻、好感与信任，私邀须得本人应允。</p>
+
                         {solo && <button onClick={() => showSolo(false)}>查看全部花名册</button>}
                       </>
                     )}
@@ -492,7 +494,7 @@ export function RainDesk({
                           </h3>
                           <p>
                             魅力与名次越高，越可能遇到富客、强者或有特殊偏好的来客。
-                            {v.member && <>本席自留 {Math.round((v.share ?? 0.3) * 100)}%。</>}
+                            {v.member && <>本席自留 {Math.round((v.share ?? 0.3) * 10)} 成。</>}
                           </p>
                           {v.member ? (
                             <>
@@ -531,6 +533,8 @@ export function RainDesk({
                     )}
                     {section === "ledger" && (
                       <>
+                        <h2>明账 · {v.openForBusiness ? "营业中" : "歇业"}</h2>
+                        <p>楼中净收　{v.dayIncome ?? 0} {unit}　·　个人实收　{v.earnings ?? 0} {unit}</p>
                         <h2>花榜</h2>
                         {v.board.map((x: Row, i: number) => (
                           <p key={x.name}>
@@ -538,10 +542,10 @@ export function RainDesk({
                           </p>
                         ))}
                         <details open>
-                          <summary>最近五笔楼账</summary>
+                          <summary>近期楼账</summary>
                           {v.ledger.map((x: Row, i: number) => (
                             <p key={i}>
-                              {x.note} · 总价 {x.amount} {unit}
+                              {x.note}　{x.amount > 0 ? "+" : ""}{x.amount} {unit}
                             </p>
                           ))}
                         </details>
@@ -572,7 +576,7 @@ export function RainDesk({
                       </details>
                       {seat.host && (
                         <small>
-                          {seat.visits ? "回头客 · 第 " + (seat.visits + 1) + " 次赴席" : "初来听雨楼"}
+                          {seat.visits ? "回头客 · 第 " + (seat.visits + 1) + " 次赴席" : "初来青楼"}
                         </small>
                       )}
                       {seat.host && (
@@ -594,15 +598,10 @@ export function RainDesk({
                           </strong>
                           　席钱 {seat.pay.fee} ＋ 赏钱 {seat.pay.tip} {unit}
                           <p>
-                            满意达到 45 开始有赏钱，自留 {Math.round((v.share ?? 0.3) * 100)}%。
+                            自留 {Math.round((v.share ?? 0.3) * 10)} 成。
                             {seat.progress.hint}
                           </p>
                         </div>
-                      )}
-                      {seat.name === "白蘅" && (
-                        <p>
-                          谈资 {v.topics}/8　信任 {seat.axes.trust}/35　好感 {seat.axes.affection}/55
-                        </p>
                       )}
                     </aside>
                     <div className={css.parley}>
@@ -617,8 +616,8 @@ export function RainDesk({
                           </small>
                         )}
                       </div>
-                      <h2>{seat.agreed ? "帘内私语" : "席间交谈"}</h2>
-                      {!seat.agreed && seat.opening && (
+                      <h2>{seat.inner ? "雅间 · 内房" : seat.agreed ? "帘内私语" : "席间交谈"}</h2>
+                      {!seat.inner && !seat.agreed && seat.opening && (
                         <blockquote className={css.guest}>
                           {seat.name}　「{seat.opening}」
                         </blockquote>
@@ -747,6 +746,7 @@ export function RainDesk({
                           <h3>{x.claim}</h3>
                           <p>
                             {x.source}{x.about && "　·　" + x.about}
+                            {x.verdict === "confirmed" ? "　确证" : x.verdict === "unverified" && (x.pending ? "　待证" : "　传闻")}
                             {!!x.shared?.length && "　已另传 " + x.shared.length + " 人"}
                             {x.used && "　" + x.used}
                           </p>

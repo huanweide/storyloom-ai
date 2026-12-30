@@ -71,7 +71,7 @@ describe("书案", () => {
 // 老档只保存通行底册，通行身份、制衣和差事一律经真实游历入口派生。
 function courtScene(period=0,wanted=false,pass:Record<string,unknown>={},room=""){
   const justice=wanted?openCase(emptyJusticeState(),{crime:"theft",round:1,identityConfirmed:true}).state:emptyJusticeState();
-  const ext={clock:{day:2,period},justice,townVisit:{day:2,venue:"palace",room,palace:{day:2,holder:me,...pass}}};
+  const ext={clock:{day:2,period,clockVersion:2 as const},justice,townVisit:{day:2,venue:"palace",room,palace:{day:2,holder:me,...pass}}};
   const cast={...palaceCast({},me),[me]:{age:28,gender:"男"}};
   return {ext,cast,view:visitView(ext,me,cast)};
 }
@@ -100,15 +100,20 @@ describe("宫门现场",()=>{
     await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
     expect(act).toHaveBeenLastCalledWith("palaceTry",{approach:"scheme",plan:"从北门走",room:"court"});
   });
+  it("六段时钟的下午仍可具名通报",()=>{
+    const {ext,cast}=courtScene(3,false,{},"court");
+    const {patch}=visitAction(ext,me,cast,{op:"palaceReport",text:"东市失火"},2,.5,[]);
+    expect(patch.townVisit.palace.vouched).toBe(true);
+  });
   it("夜间不能递话，通政司不收诗换通行",()=>{
-    const {ext,cast,view}=courtScene(3,false,{},"court");
+    const {ext,cast,view}=courtScene(5,false,{},"court");
     const x:any=view;
     const props={act:vi.fn(),x,busy:false,error:"",appeal:vi.fn()};
     const root=render(createElement(PalaceActions,props));
     expect(x.palace.allowed).toEqual(["court","archive","training"]);
     expect(screen.queryByRole("button",{name:/署名递话/})).toBeNull();
     expect(()=>visitAction(ext,me,cast,{op:"palaceReport",text:"东市失火"},2,.5,[])).toThrow(/夜间不收门状/);
-    props.x=courtScene(3,false,{},"archive").view;
+    props.x=courtScene(5,false,{},"archive").view;
     props.x.manuscripts={records:[]};
     props.x.manuscripts.records=[{mine:true,author:other,id:"gift",text:"别人赠的诗",title:"故人赠诗",kind:"诗"},{mine:true,author:me,id:"own",text,kind:"诗",title:"冬夜"}];
     root.rerender(createElement(PalaceActions,props));

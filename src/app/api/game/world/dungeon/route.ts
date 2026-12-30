@@ -9,6 +9,8 @@ import {pairBlock} from "@/core/game/pair-runtime";
  *         act: "set_work" + work      → 分配石室工作
  */
 import { trainingAccess } from "@/core/game/doll-equipment";
+import { disciplineId, isDisciplineAction } from "@/core/game/dungeon-discipline";
+import { recordFor } from "@/core/game/dungeon-world";
 import { activeStreet, runWorldRound, worldView, worldAction } from "./world-round";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -30,6 +32,7 @@ import {memoryContext,recordTrace,cleanTrace,places,type PendingFinish} from "@/
 import {parseAge} from "@/core/game/family-life";
 import {stageAvailable} from "@/core/game/duet-stage";
 import {outfit,eligible} from "@/core/game/wear-closet";
+import {canParticipatePair,UNAVAILABLE_INTERACTION_MSG} from "@/core/game/participant-policy";
 import {applyPhysiology} from "@/core/game/training-physiology";
 import { CLOUD_SET, CLOUD_SLOTS } from "@/core/game/pink-layers";
 import { ATTIRE_MARK_MAX, markPoint, normalizeAttire, attireOfSheetGendered } from "@/core/game/attire";
@@ -48,6 +51,7 @@ import {
   type IntelClue, type InterrogationProfile,
 } from "@/core/game/dungeon-interrogation";
 import { applyFreeChat, buildDungeonChatPrompt, normalizeCustomRules } from "@/core/game/dungeon-chat";
+import { witnessView } from "@/core/game/night-identity";
 import { normalizeTrainingGender, trainingPronoun } from "@/core/game/training-gender";
 import { saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
@@ -204,10 +208,8 @@ export async function GET(req: Request) {
   }
 }
 
-// 老档缺少年龄或意愿字段，允许本场明确确认；已知不符合条件的角色不能覆盖。
-function allowed(me:AnyRec,other:AnyRec,self:boolean,b:AnyRec){
-  const check=(x:AnyRec,npc:boolean)=>eligible(x,npc,b.confirmedAdults===true);
-  return check(me,false)&&(self||check(other,true));
+function allowed(me:AnyRec,other:AnyRec,self:boolean,_b:AnyRec){
+  return canParticipatePair(me,other,{self,allowImprisoned:true});
 }
 
 export async function POST(req: Request) {
@@ -221,6 +223,8 @@ export async function POST(req: Request) {
     const c = await loadCtx(sessionId);
     const isSelf = name === c.me;
 
+    if (isSelf && (action==="discipline" || disciplineId(action,body)))
+      return NextResponse.json({ok:false,error:"请先选择在押角色。"},{status:400});
     if (worldAction(action,body) && !isSelf) {
       const result = await runWorldRound({sessionId, sagaId:c.sagaId, actor:c.me, name, action, body,
         profile:interrogationProfileOf, destination:cluePlace, message:intelError});
@@ -228,6 +232,10 @@ export async function POST(req: Request) {
         const latest=await loadCtx(sessionId);
         const cons=normalizeConsequenceState(latest.ext.consequences);
         result.prisoners=listPrisoners(cons.dungeon,latest.sheets).map(p=>attachTraining(p,latest.sheets));
+        if(result.discipline){
+          const self=buildSelfDungeonView(latest.me,latest.sheets[latest.me],cons.dungeon);
+          result.self=self?attachTraining(self,latest.sheets):null;
+        }
       }
       return NextResponse.json(result,{status:result.ok ? 200 : result.status || 400});
     }
@@ -263,7 +271,7 @@ export async function POST(req: Request) {
         const selfLook=body.forSelf===true&&["wardrobe","outfit","wash"].includes(action);
         const receiver=selfLook||(pending?.subject===name&&pending.receiver===c.me)?c.me:name;
         if(receiver!==c.me&&["outfit","wash"].includes(action)&&!allowed(me,subject,false,body))
-          return fail("请先确认参与者均已成年且自愿参与");
+          return fail(UNAVAILABLE_INTERACTION_MSG);
         const person=asRecord(sheets[receiver]);
         const a=attireOfSheetGendered(person);
         const catalog=physicalCatalog(a,person,me,items,c.me,receiver);
@@ -277,7 +285,7 @@ export async function POST(req: Request) {
           if(action==="wash")return write(cleanTrace(a,body.itemId||undefined));
           if(action==="wet"){
             if(receiver!==name)return fail("请先完成待选结算");
-            if(!allowed(me,subject,isSelf,body))return fail("仅限双方自愿参与的成年角色");
+            if(!allowed(me,subject,isSelf,body))return fail(UNAVAILABLE_INTERACTION_MSG);
             return write(recordTrace(a,"lick",body.itemId||undefined,[c.me,name],c.round,body.point));
           }
           if(!pending||pending.subject!==name||pending.id!==body.ticket||!allowed(me,subject,isSelf,body))return fail("这次选择已处理，请刷新");
@@ -308,7 +316,7 @@ export async function POST(req: Request) {
         const sheet=asRecord(sheets[name]);
         if(!Object.hasOwn(sheets,name)||(!isSelf && !sheet.relationState?.imprisoned))
           return {result:{ok:false,error:"目标不在地牢内"}};
-        if(!allowed(asRecord(sheets[c.me]),sheet,isSelf,body))return {result:{ok:false,error:"本场需成年且自愿参与"}};
+        if(!allowed(asRecord(sheets[c.me]),sheet,isSelf,body))return {result:{ok:false,error:UNAVAILABLE_INTERACTION_MSG}};
         let attire=attireOfSheetGendered(sheet);
         const now=Date.now();
         for(const m of hits)attire=addAttireMark(attire,{kind:m.kind,part:m.part.trim().slice(0,12),point:markPoint(m.point)},now,chapter?.index??0).attire;
@@ -341,7 +349,7 @@ export async function POST(req: Request) {
           const preAttire = normalizeAttire(curSheet.attire || attireOfSheetGendered(curSheet));
           if(actorSheet.pendingFinish)return {result:{ok:false,error:"请先完成与"+actorSheet.pendingFinish.subject+"的待选结算"}};
           const intimate=TRAINING_BUTTONS.some(x=>x.id===buttonId&&x.tab==="sex")||["handjob","edge_stroke","footjob"].includes(buttonId);
-          if(intimate&&(/rape/.test(buttonId)||!allowed(actorSheet,curSheet,isSelf,body)))return {result:{ok:false,error:"仅限双方自愿参与的成年角色，请确认本场条件"}};
+          if(intimate&&(/rape/.test(buttonId)||!allowed(actorSheet,curSheet,isSelf,body)))return {result:{ok:false,error:UNAVAILABLE_INTERACTION_MSG}};
           const gearBlock=(!isSelf&&actorGender!==targetGender?
             pairBlock(buttonId,actorGender==="female"?attireOfSheetGendered(actorSheet):preAttire,
               actorGender==="male"?attireOfSheetGendered(actorSheet):preAttire):null)||trainingAccess(preAttire,buttonId);
@@ -377,7 +385,7 @@ export async function POST(req: Request) {
           const peak=!isSelf&&(reverse?res.climax:actorGender==="male"&&targetGender==="female"&&res.actorClimax);
           let pending:PendingFinish|undefined;
           if(peak&&res.actorState&&!res.fainted&&!res.actorFainted){
-            if(!allowed(actorSheet,curSheet,false,body))return {result:{ok:false,error:"仅限双方自愿参与的成年角色"}};
+            if(!allowed(actorSheet,curSheet,false,body))return {result:{ok:false,error:UNAVAILABLE_INTERACTION_MSG}};
             pending={id:crypto.randomUUID(),subject:name,actor:reverse?name:c.me,receiver:reverse?c.me:name,button:buttonId,round};
             const male=reverse?res.state:res.actorState,previous=reverse?curTraining:actorTraining;
             male.climaxCount=previous.climaxCount;
@@ -804,10 +812,20 @@ knownBy: [c.me, name],
 
     // ── v3.91：自由聊天推演（LLM 说人话，数值/上限由确定性分析器结算）──
     if (action === "chat" || action === "free_chat") {
-      const text = String(body.text || "").trim().slice(0, 160);
-      if (!text) return NextResponse.json({ ok: false, error: "先对她说点什么。" }, { status: 400 });
+      const message = String(body.text || "").trim().slice(0, 160);
+      if (!message) return NextResponse.json({ ok: false, error: "先对她说点什么。" }, { status: 400 });
+      const hidden = !isSelf && Boolean(c.ext.justice?.masked);
+      const witness = witnessView(c.me, hidden);
+      const text = witness.line(message, "（蒙面人低声说了几句。）");
       const curSheet0 = asRecord(c.sheets[name]);
       if (!isSelf && !curSheet0?.relationState?.imprisoned) return NextResponse.json({ ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` }, { status: 400 });
+      const sceneBefore=recordFor(curSheet0.dungeonWorld,sessionId);
+      if(!isSelf && ((curSheet0.dungeonWorld?.session && curSheet0.dungeonWorld.session!==sessionId) ||
+        (body.revision!==undefined && body.revision!==sceneBefore.revision)))
+        return NextResponse.json({ok:false,error:"交谈现场已变化，请刷新。"},{status:409});
+      const recentActions=sceneBefore.turns.filter(t=>Array.isArray(t.discipline) &&
+        t.discipline.length>0 && t.discipline.every(isDisciplineAction)).slice(-3);
+      const memories=recentActions.map(t=>witness.line(t.action+" · "+t.reply.slice(0,220))).filter(Boolean);
       const curTraining0 = normalizeTrainingState(curSheet0.trainingState, asRecord(curSheet0.relationState).axes);
       const actorSheet0 = asRecord((c.sheets as AnyRec)[c.me]);
       const actorGender0 = normalizeTrainingGender(actorSheet0?.gender, "female");
@@ -821,30 +839,55 @@ knownBy: [c.me, name],
           .filter(m=>["掌印","鞭痕"].includes(m.kind) && /^[左右前后臀臂腿足手颈部外阴肛周腹胸背小头面大]{1,6}$/.test(m.part))
           .sort((a,b)=>b.at-a.at).slice(0,5);
       try {
-        const p = buildDungeonChatPrompt({ actor: c.me, target: name, text, state: curTraining0, round: c.round, targetGender: targetGender0, isSelf, recent });
-        const scene=memoryContext(name,attireOfSheetGendered(curSheet0));
-        const raw = await completeText(p.system, [p.user,scene].filter(Boolean).join("\n"), { temperature: 0.85, maxTokens: 140 }).catch(() => "");
-        replyOverride = cleanDungeonReaction(raw, "");
+        const state = hidden ? {
+          ...curTraining0,
+          chatLog: curTraining0.chatLog.filter(m => witness.visible(m.text)),
+          customRules: curTraining0.customRules.filter(witness.visible),
+        } : curTraining0;
+        const p = buildDungeonChatPrompt({ actor: witness.actor, target: name, text, state, round: c.round, targetGender: targetGender0, isSelf, recent });
+        const scene = witness.line(memoryContext(name,attireOfSheetGendered(curSheet0)));
+        const system = [p.system, witness.rule].filter(Boolean).join("\n");
+        const memory=memories.length?"你刚经历的动作与当时的回应，按先后排列。只作回忆，不重复执行。\n"+memories.join("\n"):"";
+        const raw = await completeText(system, [p.user,scene,memory].filter(Boolean).join("\n"), { temperature: 0.85, maxTokens: 140 }).catch(() => "");
+        replyOverride = witness.line(cleanDungeonReaction(raw, ""));
       } catch { replyOverride = ""; }
       const last=recent[0];
+      const recalling=/(?:刚才|刚刚|方才|之前|还记得).*(?:什么|怎么|哪|记得|忘了|经过)/u.test(message);
+      const phrases={slap:"挨了耳光",spank:"挨了掌责",stand:"被罚站",kneel:"被罚跪"};
+      const recall=recalling && recentActions.length
+        ? "我记得，"+recentActions.map(t=>[...new Set(t.discipline)].map(id=>phrases[id]).join("，又")).join("，后来又")+"。"
+        : "";
       const localResponse=body.impactFeedback===true && last
         ? last.grade==="heavy" ? "我的"+last.part+"还疼，先停一下。" : "刚才是"+last.part+"，"+(last.count>1?"这几下都在同一处。":"现在还有一点感觉。")
-        : "";
+        : recall;
       const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
+        if (hidden !== (!isSelf && Boolean(ext.justice?.masked))) {
+          return { result: { ok: false, error: "面具状态已变化，请重试。" } };
+        }
         const now = new Date().toISOString();
         const written = await stateWriter.updateSheets<AnyRec>(c.sagaId, ({ sheets }) => {
           const sheet = asRecord((sheets as AnyRec)[name]);
           if (!isSelf && !sheet?.relationState?.imprisoned) {
             return { result: { ok: false, error: `${name}不在地牢里——得先在正文里战胜对方掳走，或将其诱骗进来关押。` } };
           }
+          if(!isSelf && (sheet.dead || sheet.relationState?.dead || activeStreet(sheets,sessionId) ||
+            (sheet.dungeonWorld?.session && sheet.dungeonWorld.session!==sessionId) ||
+            recordFor(sheet.dungeonWorld,sessionId).revision!==sceneBefore.revision))
+            return {result:{ok:false,error:"交谈现场已变化，旧回应未写入。"}};
           const baseRs = asRecord(sheet.relationState);
           const curTraining = normalizeTrainingState(sheet.trainingState, baseRs.axes);
+          // 隐去涉及实名的称谓，保留规矩数量，避免改变日常数值结算。
+          const state = hidden ? {
+            ...curTraining,
+            customRules: curTraining.customRules.map(rule => witness.line(rule)),
+          } : curTraining;
           const res = applyFreeChat({
-            state: curTraining, text, actor: c.me, target: name, round, nowIso: now,
+            state, text, actor: witness.actor, target: name, round, nowIso: now,
             actorGender: actorGender0, targetGender: targetGender0, isSelf,
             ...(replyOverride || localResponse ? { replyOverride:replyOverride||localResponse } : {}),
           });
           if (!res.ok) return { result: res };
+          if (hidden) res.state.customRules = curTraining.customRules;
           const prevAxes = asRecord(baseRs.axes);
           const nextRs = {
             ...baseRs,
@@ -873,7 +916,7 @@ knownBy: [c.me, name],
           sessionId,
           venue: "dungeon",
           round,
-          actor: c.me,
+          actor: witness.actor,
           target: name,
           action: "chat",
           detail: `${text} → ${String(res.fixedReply || "").slice(0, 220)}${res.ruleBreach ? ` | ${res.ruleBreach}` : ""}`,
@@ -884,7 +927,7 @@ knownBy: [c.me, name],
         const nextEvents = appendEvent((ext as AnyRec).npcEvents, {
           line: res.capsuleLine,
           kind: isSelf ? "pose" : "deed",
-          who: Array.from(new Set([c.me, name])).filter(Boolean),
+          who: Array.from(new Set([witness.actor, name])).filter(Boolean),
           knownBy: Array.from(new Set([c.me, name])).filter(Boolean),
           round,
           weight: "minor",

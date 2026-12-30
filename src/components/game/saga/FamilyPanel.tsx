@@ -150,7 +150,7 @@ export function FamilyPanel({
   const [nameValue, setNameValue] = useState("");
   const [nameCandidates, setNameCandidates] = useState<string[]>([]);
   const [nameLoading, setNameLoading] = useState(false);
-  const [settingOpen, setSettingOpen] = useState(true);
+  const [settingOpen, setSettingOpen] = useState(false);
   const [timelineFilter, setTimelineFilter] = useState<"family" | "chapter">("family");
 
   const load = useCallback(async () => {
@@ -600,9 +600,7 @@ export function FamilyPanel({
             随游戏日与年度时间线成长
           </label>
           <p>
-            无防护（没戴套、没吃药）· 射在体内 · 尽兴的一场亲密，会按上面的怀孕概率结算一次；可能怀上的是成年的女性参与者——对方，或你扮演的主角本人。
-            孩子出生时从父母各继承一份天资；同一教养方向满 {NURTURE_MASTERY_AT} 次化为一门天资；出生时还有概率天生异象「魔丸降世」。
-            默认孕期 280 日，可按世界观修改；连续三章无时间推进时会在第三章收束自动给孩子长 1 岁保底。
+            同修或亲密后按此处概率计孕讯，孕期满则诞子入谱；同一教养方向满 {NURTURE_MASTERY_AT} 次可成一门天资，出生时偶有天生异象「魔丸降世」。
           </p>
         </section>
       )}

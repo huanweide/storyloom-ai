@@ -8,7 +8,7 @@ import type { ActionSlotKey } from "@/core/game/action-model-registry";
 import type { RoomSkinPresetId } from "@/core/game/room-skin-kit";
 
 /**
- * BrothelPanel —— 听雨楼（城镇青楼）舞台面板 · M1 骨架
+ * BrothelPanel —— 青楼（城镇青楼）舞台面板 · M1 骨架
  *
  * 这一版只做「可进可出 + 九区舞台」：
  *   - 打开即推门进楼（POST op:"enter"，幂等），落在花厅；离楼按钮写下 leave 再关门；
@@ -242,7 +242,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
         if (j.message) setFlash(j.message);
         return j;
       } catch {
-        if (!quiet) setErr("网络不稳，听雨楼一时没应声。");
+        if (!quiet) setErr("网络不稳，青楼一时没应声。");
         return null;
       } finally {
         setBusy(false);
@@ -266,10 +266,10 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
           setView(g);
           setErr("");
         } else {
-          setErr(g?.error || "推不开听雨楼的门。");
+          setErr(g?.error || "推不开青楼的门。");
         }
       } catch {
-        setErr("推不开听雨楼的门。");
+        setErr("推不开青楼的门。");
       }
     })();
   }, [call, sessionId,initialRoom,intent]);
@@ -407,7 +407,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
     return <RainDesk house sessionId={sessionId} initialSection={intent.action} focus={intent.name} onExit={onClose}/>;
   }
   const node = (
-    <div className={styles.overlay} style={{zIndex: 1850,...(intent?{background:"rgba(14, 10, 11, .5)",alignItems:"center"}:{})}} role="dialog" aria-modal="true" aria-label="听雨楼">
+    <div className={styles.overlay} style={{zIndex: 1850,...(intent?{background:"rgba(14, 10, 11, .5)",alignItems:"center"}:{})}} role="dialog" aria-modal="true" aria-label="青楼">
       {intent && !talkWith && <div className={styles.talkBox} role="status">
         <div className={styles.talkHead}>{err || "正在引座…"}{err && <button className={styles.talkClose} onClick={onClose}>返回</button>}</div>
       </div>}
@@ -416,7 +416,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
           <div className={styles.brand}>
             <span className={styles.plaque} aria-hidden="true">楼</span>
             <div className={styles.brandText}>
-              <h2 className={styles.title}>听雨楼</h2>
+              <h2 className={styles.title}>青楼</h2>
               <p className={styles.subtitle}>{view ? `${room?.name || "花厅"} · ${room?.eyebrow || "前厅 · 迎客"}` : "红灯 · 花厅"}</p>
             </div>
           </div>
@@ -440,7 +440,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
         </header>
 
         <div className={styles.body}>
-          <nav className={styles.rail} aria-label="听雨楼九区">
+          <nav className={styles.rail} aria-label="青楼九区">
             <div className={styles.railHead}>
               <span>楼内九区</span>
               <small>想走动，点区名</small>
@@ -490,7 +490,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                         className={styles.scene}
                         style={{ backgroundImage: `linear-gradient(180deg, rgba(14,8,9,.22), rgba(14,8,9,.78)), url("${cfg.img}")` }}
                         role="img"
-                        aria-label={`听雨楼${room?.name || "花厅"}实景`}
+                        aria-label={`青楼${room?.name || "花厅"}实景`}
                       >
                         <button
                           type="button"
@@ -503,7 +503,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                         </button>
                         <span className={styles.sceneCaption} aria-hidden="true">
                           <b>{cfg.caption}</b>
-                          <small>听雨楼 · {room?.name || "花厅"}</small>
+                          <small>青楼 · {room?.name || "花厅"}</small>
                         </span>
                       </div>
                       {showZone3D && (() => {
@@ -808,7 +808,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
             )}
           </main>
 
-          <aside className={styles.aside} aria-label="听雨楼概况">
+          <aside className={styles.aside} aria-label="青楼概况">
             {view && (
               <>
                 <section className={styles.card}>
@@ -869,7 +869,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
             <header className={styles.talkHead}>
               <div>
                 <b>{talkWith}</b>
-                <small>{view?.staff.find((s) => s.name === talkWith)?.role || "听雨楼"}</small>
+                <small>{view?.staff.find((s) => s.name === talkWith)?.role || "青楼"}</small>
               </div>
               <button type="button" className={styles.talkClose} onClick={closeTalk} disabled={talking} data-action="close-talk">
                 收起 ✕

@@ -11,8 +11,9 @@ describe("同足叠穿",()=>{
    expect(p.xianxia?.hosiery).toBe("worn");
    expect(p.hosieryStyle).toBe("stockings");
  });
- it("拒绝、未成年或昏迷不可用",()=>{
-   for(const who of [{age:17},{age:25,consent:false},{age:25,trainingState:{fainted:true}}])expect(eligible(who,true,true)).toBe(false);
+ it("拒绝、未成年或昏迷不可用，未填年龄默认可用且无需额外确认",()=>{
+   for(const who of [{age:17},{age:25,consent:false},{age:25,trainingState:{fainted:true}},{minor:true}])expect(eligible(who,true,true)).toBe(false);
+   expect(eligible({gender:"女"},true,false)).toBe(true);
  });
 });
 import {pairBlock,pairMotion,nextSegment} from "./pair-runtime";

@@ -1,3 +1,4 @@
+import { mutualInvitation } from "./rain-test-seat";
 import { expect,it } from "vitest";
 import { brothelSheetsSeed,emptyBrothelState } from "./brothel";
 import { visitState } from "./town-visit";
@@ -9,7 +10,7 @@ it("私席保留原有记录，演出另查双方当前是否已离席或撤回�
   ext:{brothel:{...emptyBrothelState(),entered:true},townVisit:visitState({venue:"brothel",room:"hall"}),
        clock:{day:1,period:2},economy:{wallet:{amount:500,currency:"灵石"}}}};
  rainStep(s,{op:"book",name:"柳眠"});
- rainStep(s,{op:"invite"},{consent:true});
+ mutualInvitation(s);
  expect(rainView(s).seat?.agreed).toBe(true);
  for(const name of ["阿青","柳眠"]){
   const initial=s.sheets[name];

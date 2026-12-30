@@ -1,4 +1,5 @@
 import { stageAvailable } from "./duet-stage";
+import { isExplicitMinor } from "./participant-policy";
 import { advanceBeat, availableEnds, endRequest, resolveBeat, tempos, tempoOf } from "./rain-beat";
 import { bills, allowedClose, closeness, stageWear, artTurn, guestLook } from "./rain-salon";
 import {
@@ -23,6 +24,7 @@ import { applyMoneyChanges, normalizeEconomy } from "./economy";
 import { adjustRepute } from "./reputation";
 import { recordIntimacy } from "./brothel-intimacy";
 import { applyRelationDelta, seedRelationState } from "./relation-state";
+import { studyFame } from "./study-catalog";
 import { streetAlive, streetCharm } from "./town-residents";
 import { normalizeClock, advanceClock, PERIOD_NAMES } from "./world-clock";
 import { drawVisitor } from "./rain-visitors";
@@ -33,8 +35,8 @@ import { normalizeTrainingGender } from "./training-gender";
 import { appendEvent } from "./world-memory";
 
 type Row = Record<string, any>;
-export type RainState = { session: string; me: string; round: number; sheets: Row; ext: Row; relations?: Row };
-const ranks = [...BROTHEL_TIERS, "掌事", "楼主"];
+export type RainState = { items?: import("./types").GameItem[]; session: string; me: string; round: number; sheets: Row; ext: Row; relations?: Row };
+const ranks = [...BROTHEL_TIERS, "掌事", "大掌事"];
 const limits = [0, 12, 30, 60, 100, 165, 260];
 const menu: Record<string, string> = {
   footjob: "三寸金莲",
@@ -63,9 +65,7 @@ export const relationFor = (s: RainState, name: string) =>
   seedRelationState({ existing: s.sheets[name]?.relationState, score: s.relations?.[name]?.level });
 const adult = (s: Row) =>
   !!s &&
-  (!s.age || parseInt(s.age, 10) >= 18) &&
-  !s.minor &&
-  !s.isMinor &&
+  !isExplicitMinor(s) &&
   streetAlive(s) &&
   !s.trainingState?.fainted;
 export function money(s: RainState, delta: number, reason: string) {
@@ -96,7 +96,7 @@ function profile(s: RainState) {
   const tier = Math.max(0, limits.filter((x) => xp >= x).length - 1);
   const seat: Row | null = p.seat || null;
   const member = s.ext.brothel?.members?.find((x: Row) => x.name === s.me && x.entry === "willing");
-  return { actor, p, xp, tier, seat, member, charm: streetCharm(actor) };
+  return { actor, p, xp, tier, seat, member, charm: Math.max(0,streetCharm(actor)+studyFame(actor)*10-(actor.powerPanel?.madness?18:0)) };
 }
 // 各项奖励共用同一张报价，实收不超过本席总价，赏钱不突破来客预算。
 function levelBonus(actor: Row, key: string, amount: number) {
@@ -107,7 +107,7 @@ function settlement(actor: Row, seat: Row, budget: number, share?: number) {
   if (!seat.host) return pay;
   const extra =
     seat.performed && pay.tip > 0
-      ? Math.max(0, Math.min(Math.floor(budget) - pay.gross, levelBonus(actor, "song", 4)))
+      ? Math.max(0, Math.min(Math.floor(budget) - pay.gross, levelBonus(actor, "song", 4)+studyFame(actor)*3))
       : 0;
   const gross = pay.gross + extra;
   return {
@@ -123,24 +123,47 @@ export function describeMove(s: RainState, label: string, lead?: string) {
   const n = s.sheets[s.me]?.rainCareer?.seat?.name;
   return lead === "partner" ? n + "主动 · " + label : s.me + "主动 · " + label;
 }
+// 挂牌只管交易。内房邀谈与更进一步的意愿，每次都按在场双方的现状核对。
+function readyTogether(s: RainState, name: string) {
+  const night = s.ext.townVisit?.night;
+  return [s.me, name].every((n) => {
+    const x = s.sheets[n];
+    return adult(x) && !x.away && !x.unavailable && !x.imprisoned && !x.relationState?.imprisoned &&
+      x.canParticipate !== false && x.consent !== false && x.relationState?.consent !== false &&
+      !s.ext.deaths?.[n] && !night?.sedated?.includes(n) &&
+      ![x, x.status, x.trainingState].some(state =>
+        state?.sleeping || state?.asleep || state?.fainted || state?.sedated || state?.drunk || state?.unconscious);
+  }) && allowedClose(s.sheets[s.me], s.sheets[name]);
+}
+function baiPromise(s: RainState, name: string) {
+  if (name !== "白蘅") return;
+  const axes = relationFor(s, name).axes;
+  if ((s.sheets[s.me].rainCareer?.topics?.length || 0) < 8 || axes.trust < 35 || axes.affection < 55)
+    throw Error("白蘅还记挂着那八件见闻，尚未向你敞开心扉。");
+}
 export function validateInvitation(s: RainState, b: Row) {
   const me = s.sheets[s.me],
     seat = me?.rainCareer?.seat,
     other = s.sheets[seat?.name];
-  if (!seat || !adult(me) || !adult(other) || !allowedClose(me, other)) throw Error("双方均须确认成年且能赴席");
-  if (
-    seat.agreed ||
-    seat.refused ||
-    seat.declinedInvite ||
-    seat.only ||
-    other.artOnly ||
-    (seat.host && (seat.art || !seat.turns))
-  )
-    throw Error("本席约定已变，请留在席上交谈");
+  if (!seat || !readyTogether(s, seat.name)) throw Error("眼下不宜继续，待清醒后再谈");
+  if (b.name !== seat.name) throw Error("请重新确认席上的人。");
   if (b.id) throw Error("先征得同意，再选择互动");
+  if (seat.agreed || seat.refused || seat.declinedInvite || seat.incident || hatredOf(other) >= 55)
+    throw Error("本席约定已变，请留在席上交谈");
+  if (seat.host ? !seat.turns : !seat.tableDone?.includes("show"))
+    throw Error(seat.host ? "先招待来客。" : "先听完这席的节目。");
+  if (b.op === "confide" ? seat.inner : !seat.inner || !seat.confided)
+    throw Error("先听听对方的心意。");
+  if (seat.host && (b.op === "listing" || (b.op === "invite" && seat.art)))
+    throw Error("请按本席约定接待。");
+  if (b.op === "listing" && seat.listingAsked) throw Error("对方已谈过挂牌的打算。");
+  baiPromise(s, seat.name);
 }
 function returnToTable(seat: Row, refused: boolean) {
   seat.agreed = false;
+  seat.inner = false;
+  seat.confided = false;
+  seat.art = seat.tableArt ?? seat.art;
   seat.coatOff = false;
   seat.gesture = "";
   seat.last = "";
@@ -162,7 +185,7 @@ function returnToTable(seat: Row, refused: boolean) {
   delete seat.beat;
 }
 function parlor(s: RainState, b: Row, seat: Row, npc: Row, rng: () => number) {
-  if (seat.name !== b.name || seat.host || seat.agreed) throw Error("席面已变，请重新看看");
+  if (seat.name !== b.name || seat.host || seat.agreed || seat.inner) throw Error("席面已变，请重新看看");
   const id = b.id,
     key = ["odd", "even"].includes(id)
       ? "guess"
@@ -263,16 +286,10 @@ export function rainView(s: RainState) {
   const mine = normalizeTrainingGender(actor.gender),
     theirs = normalizeTrainingGender(npc.gender);
   const opposite = mine !== theirs;
-  const can =
-    !!seat?.agreed &&
-    adult(actor) &&
-    adult(other) &&
-    allowedClose(actor, npc) &&
-    !seat.art &&
-    !seat.only &&
-    !seat.refused &&
-    !npc.artOnly &&
-    hatredOf(npc) < 55;
+  const ready = !!seat && readyTogether(s, n) && hatredOf(npc) < 55 && !seat.refused && !seat.incident;
+  const inner = !!seat?.inner && ready;
+  const can = inner && !!seat.confided && !!seat.agreed && !seat.art && !seat.declinedInvite;
+  const secluded = !!(seat?.inner || seat?.agreed);
   const choices =
     seat && adult(actor) && adult(other) && allowedClose(actor, npc)
       ? TRAINING_BUTTONS.filter((b) => b.tab === "sex" && menu[b.id] && !b.danger)
@@ -312,7 +329,8 @@ export function rainView(s: RainState) {
     return [
       {
         ...x,
-        only: !!item.artOnly || x.only,
+        price: x.price + studyFame(item)*3,
+        only: item.artOnly ?? x.only,
         role: item.role,
         background: item.background,
         appearance: item.appearance,
@@ -366,12 +384,16 @@ export function rainView(s: RainState) {
           ...seat,
           name: seat.name as string,
           pot: seat.pot as number[] | undefined,
-          agreed: can,
+          inner,
+          confided: inner && !!seat.confided,
+          listingAsked: !!seat.listingAsked,
+          listedArt: !!npc.artOnly,
+          agreed: !!can,
           canStage: can && stageAvailable(actor) && stageAvailable(other),
           beat: can ? seat.beat : undefined,
           ends: can ? availableEnds({ ...seat, gender: theirs, mine }) : [],
           requested: can ? String(seat.requested || "") : "",
-          lines: (seat.agreed && !can ? seat.beforePrivate || [] : seat.lines) as Row[],
+          lines: (secluded && !can && !inner ? seat.beforePrivate || [] : seat.lines) as Row[],
           beforePrivate: undefined,
           seen: can ? seat.seen : (seat.seen || []).filter((item: string) => item.startsWith("craft/")),
           last: can ? seat.last : "",
@@ -392,8 +414,8 @@ export function rainView(s: RainState) {
           hair: npc.rainHair,
           selfHair: actor.rainHair,
           closeness: closeness(seat, axes),
-          canClose: allowedClose(actor, npc),
-          only: !!npc.artOnly || !!seat.only,
+          canClose: ready,
+          only: !can && !!(seat.only ?? npc.artOnly),
           hasOuter: !!stageWear(npc, false).worn?.outer && !!stageWear(npc, false).worn?.top,
           selfAttire: stageWear(actor, false),
           realm: npc.realm,
@@ -413,7 +435,7 @@ export function rainView(s: RainState) {
 export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) {
   const { ext, me, round } = s;
   const house = normalizeBrothelState(ext.brothel) || emptyBrothelState();
-  if (!house.entered || isBrothelBanned(house, round)) throw Error("请先进入听雨楼");
+  if (!house.entered || isBrothelBanned(house, round)) throw Error("请先进入青楼");
   ext.brothel = house;
   const { actor, xp, tier, member, seat, charm } = profile(s);
   const clock = normalizeClock(ext.clock);
@@ -453,11 +475,11 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
             : { kind: "活契", shareHouse: 0.7, shareSelf: 0.3, redeemPrice: 300 },
       });
       p.art = true;
-      remember(s, me, me + "在听雨楼签下活契，先接才艺席。");
+      remember(s, me, me + "在青楼签下活契，先接才艺席。");
       return "九娘收下名帖，初挂牌只卖艺。";
     }
     if (op === "redeem" && member) {
-      money(s, -member.contract.redeemPrice, "听雨楼赎身");
+      money(s, -member.contract.redeemPrice, "青楼赎身");
       house.members = house.members.filter((x) => x !== member);
       ext.factions = (ext.factions || []).filter((x: Row) => x.name !== BROTHEL_NAME);
       return "契书已销，旧客仍记得你。";
@@ -494,7 +516,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
       guest.attire ??= look.attire;
       s.sheets[guest.name] = guest;
       guest.streetSlot = -2;
-      guest.status = { ...guest.status, location: "听雨楼·雅间" };
+      guest.status = { ...guest.status, location: "青楼·雅间" };
       p.seat = {
         name: guest.name,
         host: true,
@@ -508,7 +530,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
         spent: costs.host,
         opening: guest.rain.opening || "今日来是想" + guest.rain.want + "。你愿意陪我一会儿吗？",
       };
-      remember(s, guest.name, guest.name + "慕名前往听雨楼，点了" + me + "的席。");
+      remember(s, guest.name, guest.name + "慕名前往青楼，点了" + me + "的席。");
       return guest.name + "来访，先看看对方想要什么。";
     }
     if (op === "book" || op === "recital") {
@@ -532,13 +554,20 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
         remember(s, v.name, line);
         return line;
       }
-      money(s, -v.price, "听雨楼点席 · " + v.name);
+      const payment = "点席 · " + v.name + "《" + v.work + "》";
+      money(s, -v.price, "青楼" + payment);
+      house.ledger = [
+        ...house.ledger,
+        { at: Date.now(), round, kind: "income" as const, amount: v.price, note: payment },
+      ].slice(-200);
       if (fresh && !s.sheets[v.name]) s.sheets[v.name] = fresh;
       p.seat = {
         name: v.name,
         host: false,
         art: b.id === "arts" || v.only || v.name === "白蘅",
         only: b.id === "arts" || v.only,
+        tableArt: b.id === "arts" || v.only || v.name === "白蘅",
+        posted: true,
         work: v.work,
         program: v.art,
         opening:
@@ -558,13 +587,31 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
           ? "此席只卖艺。"
           : v.name === "白蘅"
             ? "白蘅只应琴席。"
-            : "可先交谈或另约私席。")
+            : "请入席赏艺。")
       );
     }
     throw Error("请先入楼挂牌或选一位相陪");
   }
   const n = seat.name,
     card = s.sheets[n];
+  if (b.name && b.name !== n) throw Error("席上已换人");
+  // 旧档仅有早期直达应允，缺席内交谈凭据，恢复为已有的公开席面。
+  if (seat.agreed && !(seat.inner && seat.confided)) returnToTable(seat, false);
+  // 每次散席只调用一次。两张人物卡共用同一笔互动记录，谈心和拒绝不记亲密。
+  const postIntimacy = (summary: string, fame: number) => {
+    const corruption = seat.intimate ? 2 : 0;
+    if (fame || corruption)
+      ext.repute = adjustRepute(ext.repute, { name: me, fame, corruption, round }).book;
+    if (seat.intimate && card) {
+      s.sheets = recordIntimacy(s.sheets, {
+        player: me, npc: n, round, day: clock.day, period: PERIOD_NAMES[clock.period],
+        summary, corruptionDelta: corruption,
+        intercourse: !!seat.intercourse ||
+          seat.seen.some((v: string) => ["云雨", "鸳鸯交颈", "飞燕乘风", "后庭花"].includes(v)),
+      }).sheets;
+    }
+    return corruption;
+  };
   const release = () => {
     if (seat.host && card) {
       card.streetSlot = -1;
@@ -573,12 +620,18 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     delete p.seat;
   };
   if (op === "cancel") {
-    if (seat.host && card) remember(s, n, "本席提前结束 · 互动 " + (seat.turns || 0) + " 轮，未收钱。");
+    const note = "本席提前结束 · " + n + (seat.host ? " · 未收钱。" : " · 席钱已付。");
+    if (card) remember(s, n, note);
     release();
+    postIntimacy(note, 0);
     ext.clock = advanceClock(clock, 1);
     return seat.host ? "提前散席，未收取席钱，已用体力不返还。" : "已经散席，点席费不退。";
   }
   if (!adult(card)) throw Error("对方无法赴约，请散席");
+  if (seat.inner && !["stop", "finish"].includes(op) &&
+      (!readyTogether(s, n) || hatredOf(card) >= 55))
+    throw Error("此刻不便私谈，请先回席。");
+  if (seat.inner && ["attend", "perform", "boundary"].includes(op)) throw Error("请先回席。");
   const rel = relationFor(s, n);
   const bond = (delta: number, reason: string) => {
     card.relationState = applyRelationDelta(
@@ -587,7 +640,6 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
       reason,
     ).next;
   };
-  if (["move", "tender", "cadence", "invite"].includes(op) && b.name && n !== b.name) throw Error("席上已换人");
   if (op === "cadence") {
     const view = rainView(s).seat!;
     const text = endRequest(view, b);
@@ -602,11 +654,11 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
       seat.lines.at(-1).reply = reply;
       seat.cool = true;
       seat.incident = true;
-      bond(-12, "听雨楼 · 违约散席");
+      bond(-12, "青楼 · 违约散席");
       remember(s, n, n + " · " + reply);
       return reply;
     }
-    if (ended && !decline) bond(1, "听雨楼 · 依约收势");
+    if (ended && !decline) bond(1, "青楼 · 依约收势");
     seat.lines = [...seat.lines, { text, reply, change: 0, reason: "缓急", cost: 0, kind: op }].slice(-18);
     remember(s, n, n + " · " + text + " · " + reply);
     return reply;
@@ -633,11 +685,9 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
       if (act.matches) seat.responded = true;
     } else {
       if (
-        !allowedClose(actor, card) ||
-        !seat.agreed ||
-        seat.art ||
-        seat.refused ||
-        card.artOnly ||
+        !readyTogether(s, n) ||
+        !seat.inner || !seat.confided || !seat.agreed ||
+        seat.art || seat.refused || seat.declinedInvite ||
         hatredOf(card) >= 55
       )
         throw Error("本席还没有双方的应允。");
@@ -673,6 +723,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
             seat.coatOff = true;
             reply = id === "help" ? "好，替我收好。" : "我自己来。对方把外衣搭在椅背上。";
           } else {
+            seat.intimate = true;
             const key = "tender/" + id;
             if (!seat.seen.includes(key)) {
               seat.seen.push(key);
@@ -689,7 +740,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     const change = Math.min(gain, 100 - seat.score);
     seat.score += change;
     seat.spent = (seat.spent || 0) + cost;
-    if (gain) bond(Math.ceil(gain / 3), "听雨楼 · " + text);
+    if (gain) bond(Math.ceil(gain / 3), "青楼 · " + text);
     seat.lines = [
       ...seat.lines,
       {
@@ -713,28 +764,40 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     seat.requested = "";
     return seat.art ? "本席只卖艺" : "可向对方询问私邀，尚未得到应允";
   }
+  if (op === "confide" || op === "listing") {
+    validateInvitation(s, b);
+    const entering = op === "confide";
+    const accepted = ai.consent === true;
+    const stated = typeof ai.reply === "string" ? ai.reply.trim().slice(0, 180) : "";
+    if (entering) {
+      if (ai.fallback || typeof ai.consent !== "boolean") throw Error("还没听清对方的答复。");
+      if (accepted) {
+        seat.beforePrivate = seat.lines;
+        seat.lines = [];
+        seat.inner = true;
+        seat.confided = false;
+      } else if (ai.consent === false) seat.declinedInvite = true;
+    } else {
+      seat.listingAsked = true;
+      // 只收本次专门问牌时角色给出的决定，不读玩家传入的牌面，不追改已付的席约。
+      if (stated && ai.consent !== false && (ai.listing === "arts" || ai.listing === "open")) {
+        card.artOnly = ai.listing === "arts";
+        remember(s, n, n + "自行定下往后的花牌：" + (card.artOnly ? "只接清席" : "可接雅席") + "。" + stated);
+      }
+    }
+    const reply = entering
+      ? (typeof ai.consent === "boolean" && stated) || (accepted ? "进屋慢慢说吧。" : "我们还是在这里坐吧。")
+      : stated || "往后的花牌，我还想再想想。";
+    const text = entering ? "邀入内房谈心" : "问起往后的花牌";
+    seat.lines = [...seat.lines, { kind: op, text, reply, change: 0, cost: 0 }].slice(-18);
+    if (entering) remember(s, n, n + (accepted ? "应邀到雅间内房谈心。" : "留在席上。") + reply);
+    return n + " · " + reply;
+  }
   if (op === "invite") {
-    if (!allowedClose(actor, card)) throw Error("双方须确认成年");
-    if (seat.only || card.artOnly) throw Error("本席只卖艺");
-    if (seat.agreed) throw Error("本席已获应允");
-    if (seat.host && !seat.turns) throw Error("先与客人交谈");
-    if (seat.host && seat.refused) throw Error("对方已拒绝，本席请换其他方式招待");
-    if (seat.host && seat.art) throw Error("当前只卖艺");
-    if (n === "白蘅" && ((p.topics?.length || 0) < 8 || rel.axes.trust < 35 || rel.axes.affection < 55))
-      throw Error("白蘅要听八件不同的见闻，还需信任 35、好感 55");
-    if (b.id && !rainView(s).choices.some((x) => x.id === b.id)) throw Error("请改选双方可参与的项目");
-    const choices = rainView(s).choices;
-    const proposed = choices.find((x) => x.id === b.id);
-    const fallback = ai.fallback === true && ai.consent === undefined;
-    const willing = fallback
-      ? allowedClose(actor, card) &&
-        !seat.cool &&
-        (seat.host ? card.rain?.privateWish === true && seat.score >= 45 : seat.score >= 52 && seat.turns >= 2)
-      : ai.consent === true;
-    const accepted = hatredOf(card) < 55 && !card.artOnly && willing && seat.score >= 30;
-    const preferred =
-      choices.find((x) => x.id === ai.requested) ||
-      (fallback && seat.host ? choices[Number(card.rain?.favorite) % choices.length] : undefined);
+    validateInvitation(s, b);
+    if (ai.fallback || typeof ai.consent !== "boolean") throw Error("还没听清对方的答复。");
+    const accepted = ai.consent;
+    const preferred = rainView(s).choices.find((x) => x.id === ai.requested);
     if (seat.host) {
       spend(actor, costs.invite);
       seat.spent = (seat.spent || 0) + costs.invite;
@@ -750,7 +813,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     seat.lines = [
       ...seat.lines,
       {
-        text: proposed ? "提议 · " + proposed.label : "询问私邀",
+        text: "表明心意",
         reply,
         change: 0,
         cost: seat.host ? costs.invite : 0,
@@ -762,7 +825,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
       if (seat.host) seat.refused = true;
       return n + "婉拒了私邀。";
     }
-    seat.beforePrivate = seat.lines.slice(0, -1);
+    remember(s, n, n + "在内房应允了心意。" + reply);
     seat.lines = seat.lines.slice(-1);
     seat.requested = preferred?.id || "";
     seat.last = "";
@@ -771,7 +834,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     return n + "应允私邀，可以随时停下。";
   }
   if (op === "stop") {
-    if (!seat.agreed) throw Error("已经回到席上");
+    if (!seat.agreed && !seat.inner) throw Error("已经回到席上");
     returnToTable(seat, false);
     remember(s, n, "双方结束私席，回到闲谈。");
     return "已停下，回到闲谈。";
@@ -786,7 +849,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     if (op === "move" && !move) throw Error("此刻不能进行这项互动");
     if (op === "attend" && !seat.host) throw Error("只有接待客人时才能招待");
     const action = op === "attend" ? actionOf(b.id, card, seat) : null;
-    if (seat.agreed && ai.consent === false) {
+    if ((seat.agreed || seat.inner) && ai.consent === false) {
       returnToTable(seat, true);
       remember(s, n, n + "提出停止，双方回到席上。");
       return n + "叫停了本次互动，回到交谈。";
@@ -832,6 +895,8 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     seat.score = Math.max(0, Math.min(100, before + feedback.delta));
     const change = seat.score - before;
     if (fresh) {
+      if (seat.inner && op === "talk" && !feedback.offended && !ai.fallback &&
+          typeof ai.reply === "string" && ai.reply.trim()) seat.confided = true;
       seat.turns = (seat.turns || 0) + 1;
       seat.seen.push(key);
       if (feedback.addressed) seat.responded = true;
@@ -851,7 +916,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
       -18,
     );
     if (fresh) {
-      bond(Math.round(feedback.delta / 3), "听雨楼 · " + text.slice(0, 35));
+      bond(Math.round(feedback.delta / 3), "青楼 · " + text.slice(0, 35));
       if (change < 0) s.sheets[n] = resent(card, Math.abs(change), "席间不快", round);
       if (op === "talk" && n === "白蘅") {
         const topic = readIntel(ext.worldIntel).find(
@@ -866,16 +931,20 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
           p.topics = [...(p.topics || []), signature].slice(-50);
       }
     }
+    if (seat.inner && op === "talk" && fresh) remember(s, n, "雅间内房 · " + me + "：" + text.slice(0, 50) + " · " + n + "：" + reply.slice(0, 50));
+    const channel = seat.inner && op === "talk" ? "枕边" : undefined;
     ext.worldIntel = harvest(
       disclose(readIntel(ext.worldIntel), text, n),
       reply,
       n,
       ext.places?.known || [],
       Object.keys(s.sheets),
+      channel,
     );
     if (ai.clue && reply.includes(ai.clue))
       ext.worldIntel = noteIntel(ext.worldIntel, {
         claim: ai.clue,
+        channel,
         about: ai.about,
         destination: ai.destination,
         source: n,
@@ -896,7 +965,7 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     note += " · 席钱 " + pay.fee + " + 赏钱 " + pay.tip + " · 楼里 " + (gross - income) + " " + unit;
   }
   if (seat.host && member) {
-    money(s, income, "听雨楼分成");
+    money(s, income, "青楼分成");
     member.served = (member.served || 0) + 1;
     member.privatePurse = (member.privatePurse || 0) + income;
     house.shifts = [
@@ -924,27 +993,16 @@ export function rainStep(s: RainState, b: Row, ai: Row = {}, rng = Math.random) 
     }
     note += " · 实收 " + income + " " + unit + (level > tier ? " · 晋为" + ranks[level] : "");
   }
-  house.ledger = [
-    ...house.ledger,
-    { at: Date.now(), round, kind: "income" as const, amount: gross, note },
-  ].slice(-200);
+  // 旧档点席时尚未登账。新席已在付款时登记，散席不重复记入。
+  if (seat.host || !seat.posted) {
+    house.ledger = [
+      ...house.ledger,
+      { at: Date.now(), round, kind: "income" as const, amount: gross, note },
+    ].slice(-200);
+  }
   bond(score > 65 ? 5 : score < 25 ? -5 : 1, note);
   const fame = seat.host && score >= 60 ? 2 : 0;
-  const corruption = seat.intimate ? 2 : 0;
-  ext.repute = adjustRepute(ext.repute, { name: me, fame, corruption, round }).book;
-  if (seat.intimate)
-    s.sheets = recordIntimacy(s.sheets, {
-      player: me,
-      npc: n,
-      round,
-      day: clock.day,
-      period: PERIOD_NAMES[clock.period],
-      summary: note,
-      corruptionDelta: corruption,
-      intercourse:
-        !!seat.intercourse ||
-        seat.seen.some((v: string) => ["云雨", "鸳鸯交颈", "飞燕乘风", "后庭花"].includes(v)),
-    }).sheets;
+  const corruption = postIntimacy(note, fame);
   release();
   if (seat.host && s.sheets[n]) {
     s.sheets[n].streetSlot = -1;

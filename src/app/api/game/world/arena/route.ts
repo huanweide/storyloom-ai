@@ -65,6 +65,17 @@ function avatarUrlOf(sagaId: string, name: string): string {
   );
 }
 
+function includeBattleArmor(sheets:Record<string,Rec>, items:Rec[], me:string) {
+  for (const item of items) {
+    if (!item?.equipped || item.craft || item.damaged || item.residentId || item.hidden || !item.quantity) continue;
+    const owner=!item.owner || ["主角","你","玩家","player"].includes(item.owner) ? me : item.owner;
+    const card=Object.hasOwn(sheets,owner) && sheets[owner];
+    if (!card) continue;
+    const gear=Array.isArray(card.gear)?card.gear:card.gear?[card.gear]:[];
+    sheets[owner]={...card,gear:[...gear,item]};
+  }
+}
+
 function profileOf(
   sagaId: string,
   name: string,
@@ -153,6 +164,7 @@ export async function GET(req: Request) {
     const me = String(session.saga.playAsName || "主角").trim();
     const sheets = projectWorkshopGear((session.saga.characterSheets || {}) as Record<string, Rec>,Array.isArray(session.states?.[0]?.items)?session.states[0].items as any:[]);
     const ext = parseExtensions(session.extensions) as Rec;
+    includeBattleArmor(sheets,Array.isArray(session.states?.[0]?.items)?session.states[0].items as Rec[]:[],me);
     const locked=hiddenNames(sagaId,me,sheets,ext);
     for(const n of locked)delete sheets[n];
     const econ = normalizeEconomy(ext.economy, "");
@@ -232,6 +244,7 @@ export async function POST(req: Request) {
       const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { playAsName: true, characterSheets: true } });
       const me = String(saga?.playAsName || "主角").trim();
       const sheets = projectWorkshopGear((saga?.characterSheets || {}) as Record<string, Rec>,items);
+      includeBattleArmor(sheets,items,me);
       locked=hiddenNames(sagaId,me,sheets,ext);
       for(const n of locked)delete sheets[n];
       const econ = normalizeEconomy(ext.economy, "");

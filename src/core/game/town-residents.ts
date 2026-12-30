@@ -1,4 +1,5 @@
 // 居民身份只建一次。日程由同一份存档的日期推导，打开侧栏不掷骰、不调模型。
+import { isRainName } from "./rain-names";
 import { capable, contract, duty, ledger, settle, support } from "./adventure";
 import { PERIODS_PER_DAY } from "./world-clock";
 import { word } from "./power-panel";
@@ -166,7 +167,7 @@ function profile(i: number, seed: number, sheets: Row, guest = false) {
   for (let j = 0; j < 512; j++) {
     const k = (seed + j) % 512;
     name = surnames[k % 32] + names[Math.floor(k / 32)];
-    if (!Object.hasOwn(sheets, name)) break;
+    if (!isRainName(name) && !Object.hasOwn(sheets, name)) break;
     name = "";
   }
   if (!name) {
@@ -180,7 +181,7 @@ function profile(i: number, seed: number, sheets: Row, guest = false) {
         extra[generation % extra.length] +
         names[Math.floor(k / 32)] +
         (generation >= extra.length ? String(generation) : "");
-      if (!Object.hasOwn(sheets, candidate)) name = candidate;
+      if (!isRainName(candidate) && !Object.hasOwn(sheets, candidate)) name = candidate;
     }
   }
   return {

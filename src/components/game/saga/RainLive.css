@@ -716,6 +716,10 @@
   display: flex;
   overflow: hidden;
 }
+.rl-scene[data-inner="true"] .rl-stage-shell > .rl-main {
+  padding-left: 0;
+  background: linear-gradient(115deg, rgba(28, 15, 24, .5), rgba(55, 26, 22, .32));
+}
 .rl-stage-shell > .rl-main {
   flex: 1;
   min-width: 0;

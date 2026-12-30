@@ -79,6 +79,11 @@ export interface JusticeCase {
 }
 
 export interface JusticeState {
+  /** 人物卡暗行。随案卷跨章，换日重置已尝试名单。 */
+  shadow?: {
+    revision: number; day: number; attempted: string[];
+    scout?: {session: string; target: string; place: string; round: number};
+  };
   prison?: Prison;
   version: 1;
   cases: JusticeCase[];
@@ -159,6 +164,7 @@ export function normalizeJustice(raw: unknown): JusticeState {
   const base = emptyJusticeState();
   if (!raw || typeof raw !== "object") return base;
   const o = raw as Record<string, any>;
+  let inferredAnonymous = false;
   const cases: JusticeCase[] = Array.isArray(o.cases)
     ? o.cases.slice(0, 24).map((c: any, i: number) => {
         const crime: CrimeKind = CRIME_KINDS.includes(c?.crime) ? c.crime : "theft";
@@ -178,10 +184,15 @@ export function normalizeJustice(raw: unknown): JusticeState {
               }))
           : [];
         const evWeight = evidence.reduce((sum: number, e: Evidence) => sum + e.weight, 0);
+        // 当前戴着面具不代表案发时也蒙面。已明确指认的旧案保留原判。
+        const maskedAtCrime = Boolean(c?.maskedAtCrime);
+        const confirmed = typeof c?.identityConfirmed === "boolean" ? c.identityConfirmed : !maskedAtCrime;
+        const alias = text(c?.suspectAlias, 24) || (!confirmed ? "蒙面人" : "");
+        if (!confirmed && typeof c?.identityConfirmed !== "boolean") inferredAnonymous = true;
         return {
-          maskedAtCrime: Boolean(c?.maskedAtCrime ?? o.masked),
-          ...(c?.suspectAlias && text(c.suspectAlias, 24) ? { suspectAlias: text(c.suspectAlias, 24) } : {}),
-          ...(typeof c?.identityConfirmed === "boolean" ? { identityConfirmed: c.identityConfirmed } : {}),
+          maskedAtCrime,
+          ...(alias ? { suspectAlias: alias } : {}),
+          identityConfirmed: confirmed,
           id: text(c?.id, 40) || `case_${i + 1}`,
           crime,
           label: text(c?.label, 40) || def.label,
@@ -207,8 +218,23 @@ export function normalizeJustice(raw: unknown): JusticeState {
       })
     : [];
   const wanted: WantedLevel = WANTED_ORDER.includes(o.wanted) ? o.wanted : "clear";
-  return {
+  const state: JusticeState = {
     version: 1,
+    ...(o.shadow && Number.isSafeInteger(o.shadow.revision) && o.shadow.revision >= 0 ? {
+      shadow: {
+        revision: o.shadow.revision,
+        day: Number.isSafeInteger(o.shadow.day) ? o.shadow.day : 0,
+        ...(o.shadow.scout && ["session","target","place"].every(k =>
+          typeof o.shadow.scout[k] === "string" && o.shadow.scout[k].trim() && o.shadow.scout[k].length <= 180)
+          && Number.isSafeInteger(o.shadow.scout.round) && o.shadow.scout.round >= 0 ? {
+          scout: {session:o.shadow.scout.session, target:o.shadow.scout.target,
+            place:o.shadow.scout.place, round:o.shadow.scout.round},
+        } : {}),
+        attempted: Array.isArray(o.shadow.attempted)
+          ? o.shadow.attempted.filter((n: unknown) => typeof n === "string" && n.length > 0)
+          : [],
+      },
+    } : {}),
     ...(o.career && typeof o.career === "object" ? { career: normalizeCareer(o.career) } : {}),
     litigation: normalizeLitigation(o.litigation),
     prison: readPrison(o.prison),
@@ -219,6 +245,7 @@ export function normalizeJustice(raw: unknown): JusticeState {
     bounty: clamp(Number(o.bounty) || 0, 0, 99999),
     ...(o.lastNote ? { lastNote: text(o.lastNote, 240) } : {}),
   };
+  return inferredAnonymous ? deriveWanted(state, 0) : state;
 }
 
 /** 罚金/刑期/赎金随罪名与证据分量浮动 */
@@ -268,9 +295,9 @@ export function openCase(
 ): { state: JusticeState; case: JusticeCase; opened: boolean } {
   const def = CRIME_DEFS[input.crime] || CRIME_DEFS.theft;
   const location = text(input.location, 30);
-  const alias = text(input.suspectAlias, 24);
   const isMasked = Boolean(input.masked ?? s.masked);
-  const confirmed = typeof input.identityConfirmed === "boolean" ? input.identityConfirmed : !isMasked || !alias;
+  const confirmed = typeof input.identityConfirmed === "boolean" ? input.identityConfirmed : !isMasked;
+  const alias = text(input.suspectAlias, 24) || (!confirmed ? "蒙面人" : "");
   const label = input.crime === "burglary" && location ? "擅闯 · " + location : !confirmed && alias ? `${alias} · ${def.label}` : def.label;
   // 未坐实的蒙面案按 alias 与 confirmed 区分，避免把玩家真名案和蒙面无名案错误合并
   const existing = activeCases(s).find(
@@ -340,7 +367,7 @@ export function caseBounty(c: JusticeCase): number {
   return c.bounty > 0 ? c.bounty : bountyOf(c.crime, evidenceWeight(c));
 }
 
-/** 面具被扯落或被熟人坐实身份时，将此前所有未坐实的蒙面案并案坐实真名 */
+/** 证据只能指向对应名号，不能凭“蒙面”二字牵连其他案件。 */
 export function unmaskCases(
   s: JusticeState,
   alias: string,
@@ -351,7 +378,7 @@ export function unmaskCases(
   let unmaskedCount = 0;
   const cases = s.cases.map((c) => {
     if (c.identityConfirmed !== false || !["wanted", "escaped", "trial"].includes(c.status)) return c;
-    if (targetAlias && c.suspectAlias && c.suspectAlias !== targetAlias && !targetAlias.includes("蒙面")) return c;
+    if (!targetAlias || c.suspectAlias !== targetAlias) return c;
     unmaskedCount += 1;
     const ev: Evidence = { kind: "physical", text: text(proofText || "面具当场扯落，旧案并案查实", 160), weight: 3 };
     const evidence = [...c.evidence, ev].slice(0, 24);

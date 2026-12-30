@@ -2,6 +2,7 @@ import {ATTIRE_SLOT_IDS,WARDROBE_LIBRARY,wearItem,removeSlot,type AttireState,ty
 import {STARTER_WARDROBE,normalizeCustomWardrobe} from "./wardrobe";
 import {CLOUD_SET,CLOUD_SLOTS} from "./pink-layers";
 import {actualItems,pieceId,type WearPiece} from "./wear-memory";
+import {canParticipate} from "./participant-policy";
 type Sheet=Record<string,unknown>;
 export function closetPieces(attire:AttireState,owner:Sheet,player:Sheet,bag:Sheet[]=[]):WearPiece[]{
  const pieces=new Map<string,WearPiece>();
@@ -62,10 +63,6 @@ export function outfit(a:AttireState,catalog:WearPiece[],ids:string[],preset?:st
  if(name)next.presets=[...(a.presets??[]).filter(x=>x.name!==name),{name,ids}].slice(-16);
  return next;
 }
-export function eligible(person:Sheet,other:boolean,confirmed=false){
- const age=Number.parseInt(String(person.age??""),10);
- const rel=person.relationState as {consent?:boolean}|undefined;
- const st=person.trainingState as {fainted?:boolean}|undefined;
- if(!(age>=18||confirmed&&person.age==null)||st?.fainted||person.consent===false||rel?.consent===false)return false;
- return !other||confirmed||person.consent===true||rel?.consent===true;
+export function eligible(person:Sheet,_other:boolean,_confirmed=true){
+ return canParticipate(person,{allowImprisoned:true});
 }

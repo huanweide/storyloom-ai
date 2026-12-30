@@ -1,0 +1,327 @@
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1880;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  color: #fff2d7;
+  background: #102326;
+  font:
+    17px/1.45 "Noto Serif SC",
+    "SimSun",
+    serif;
+  --gold: #ebc995;
+  --border: 1px solid #bd9d66;
+  outline: none;
+}
+.stage * {
+  box-sizing: border-box;
+}
+.stage button {
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+.stage button:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.stage button:focus-visible {
+  outline: 2px solid #fff0bc;
+  outline-offset: 2px;
+}
+.landscape {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.backdrop {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 56%;
+  transition: transform 0.75s ease;
+}
+.backdrop[data-frame="近景"] {
+  transform: scale(1.1);
+}
+.heading,
+.rooms,
+.actor,
+.object,
+.error,
+.detail {
+  background: #11292b;
+  border: var(--border);
+  box-shadow: 0 5px 18px #06161366;
+}
+.heading {
+  position: absolute;
+  top: 26px;
+  left: 32px;
+  display: flex;
+  gap: 22px;
+  align-items: center;
+  padding: 12px 23px 12px 12px;
+}
+.heading button,
+.rooms button,
+.actor button,
+.error button {
+  background: none;
+  border: 0;
+}
+.heading button {
+  border-right: 1px solid #b99a64;
+  padding: 10px 14px 10px 4px;
+  color: var(--gold);
+}
+.heading small,
+.actor small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0.11em;
+  color: var(--gold);
+}
+.heading h2 {
+  font-size: 26px;
+  letter-spacing: 0.18em;
+  margin: 2px 0 0;
+  line-height: 1.25;
+  font-weight: 600;
+}
+.heading span {
+  background: #883825;
+  color: #ffe1ae;
+  font-size: 15px;
+  padding: 4px;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.14em;
+}
+.rooms {
+  position: absolute;
+  right: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  max-height: 92%;
+  overflow: auto;
+  scrollbar-width: thin;
+  max-width: 16vw;
+}
+.rooms button {
+  padding: 7px 18px;
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+.rooms button[aria-pressed="true"] {
+  color: #182b28;
+  background: #efcf98;
+  font-weight: 700;
+}
+.rooms button:hover,
+.heading button:hover,
+.actor button:hover {
+  color: #ffd786;
+  background: #354439;
+}
+.object {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 6px 14px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-radius: 2px;
+  max-width: 17vw;
+}
+.object i {
+  display: block;
+  width: 10px;
+  height: 10px;
+  background: #f0c583;
+  transform: rotate(45deg);
+  outline: 1px solid #efcf98;
+  outline-offset: 3px;
+  flex: none;
+}
+.cast {
+  position: absolute;
+  display: flex;
+  left: 48%;
+  bottom: 5%;
+  max-width: 41%;
+  transform: translateX(-50%);
+  gap: 12px;
+}
+.actor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 122px;
+  flex:0 1 122px;
+  min-width: 0;
+  padding: 3px;
+  text-align: center;
+}
+.actor button {
+  padding: 0;
+  line-height: 1.5;
+}
+.actor button + button {
+  padding:4px;
+  background:#20433f;
+  border-top:1px solid #a88b5f;
+  margin-top:4px;
+}
+.identity {position:relative;width:100%}
+.identity b,.identity small{display:block;line-height:1.55}
+.identity small{letter-spacing:0}
+.identity span{position:absolute;top:4px;right:4px;font-size:12px;letter-spacing:.08em;padding:2px 5px;background:#102a2b;color:#f6dbab;border:1px solid #cca871}
+.identity img{background:#dbc499}
+.cast:has(.actor:only-child){width:122px}
+.landscape:has([aria-label$="办事"]) .cast {left:57%;max-width:39%}
+.actor img {
+  width: 100%;
+  height: clamp(72px, 14vh, 126px);
+  object-position: 50% 24%;
+  object-fit: cover;
+  display: block;
+}
+.actor[data-active="true"],
+.object:hover,
+.actions button:hover {
+  background: #6d3424;
+  border-color: #f3da90;
+}
+.error,
+.detail {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+}
+.footer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: clamp(242px, 30vh, 340px);
+  border-top: var(--border);
+  background: linear-gradient(115deg, #112e2c, #101e22 60%, #142726);
+}
+.detail {
+  bottom: calc(100% + 6px);
+  max-height: 68px;
+  overflow: auto;
+  max-width: 75%;
+  width: max-content;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 16px 4px;
+  flex-wrap: wrap;
+}
+.actions span {
+  font-size: 14px;
+  color: #d6c5a0;
+  letter-spacing: 0.1em;
+}
+.actions button,
+.actions input {
+  border: var(--border);
+  background: #1b3938;
+  color: #fff0cd;
+  padding: 6px 22px;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+}
+.actions input {
+  width: min(60%, 450px);
+}
+.actions .seal {
+  background: #893a2c;
+}
+.footer :global(.scene-cap) {
+  padding: 0 var(--pad);
+}
+.footer :global(.scene-location strong) {
+  font-size: 15px;
+  color: var(--gold);
+}
+.footer :global(.scene-page) {
+  margin: auto;
+  max-width: 1030px;
+}
+.footer :global(.scene-intro) {
+  margin: 0;
+}
+.footer :global(.scene-intro p) {
+  font-size: 19px;
+  line-height: 1.6 !important;
+}
+.footer :global(.scene-command) {
+  padding-bottom: 16px;
+}
+@media (max-width: 800px) {
+  .heading {
+    left: 10px;
+    top: 10px;
+    gap: 9px;
+    max-width: 90%;
+    padding: 7px;
+  }
+  .heading h2 {
+    font-size: 20px;
+  }
+  .rooms {
+    right: 0;
+    top: auto;
+    bottom: 0;
+    transform: none;
+    max-width: 100%;
+    display: flex;
+    white-space: nowrap;
+  }
+  .rooms button {
+    padding: 4px 10px;
+  }
+  .cast {
+    bottom: 18%;
+    max-width: 64%;
+    gap: 4px;
+  }
+  .actor img {
+    height: 68px;
+  }
+  .object {
+    max-width: 32vw;
+    font-size: 14px !important;
+    padding: 5px 8px;
+  }
+  .actions {
+    gap: 5px;
+  }
+  .actions button {
+    padding: 5px 9px;
+    font-size: 15px;
+  }
+  .footer {
+    height: 38vh;
+    min-height: 240px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .backdrop {
+    transition: none;
+  }
+}

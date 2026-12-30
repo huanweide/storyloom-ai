@@ -209,3 +209,12 @@ describe("arena 结算：押注 / 赏金 / 生死 / 排行榜", () => {
     expect(normalizeArenaState({ leftName: "", rightName: "x" })).toBeNull();
   });
 });
+it("护体功法不占出战栏，但仍计入战力；同一功法两处登记不重算",()=>{
+  const active=["御前剑术","踏雪无痕"];
+  const basic=buildFighterProfile("守卫",{abilities:active});
+  const known=buildFighterProfile("守卫",{abilities:[...active,"金钟护体"]});
+  const both=buildFighterProfile("守卫",{abilities:[...active,"金钟护体"],moves:["金钟护体"]});
+  expect(known.abilities).toEqual(active);
+  expect(known.power).toBeGreaterThan(basic.power);
+  expect(both.power).toBe(known.power);
+});

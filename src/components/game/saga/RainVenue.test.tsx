@@ -4,6 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { existsSync } from "node:fs";
 import { BROTHEL_ROOM_IDS } from "@/core/game/brothel";
 import { cityHere, arrivals } from "@/core/game/city-life";
+import { brothelSheetsSeed, emptyBrothelState } from "@/core/game/brothel";
+import { worldStep, worldView } from "@/core/game/rain-world";
+import type { RainState } from "@/core/game/rain-house";
 import { visitState } from "@/core/game/town-visit";
 import { rainArt, rainPeople, RainMenu, RainStage } from "./RainVenue";
 
@@ -118,6 +121,59 @@ describe("听雨楼城镇场景", () => {
     expect(p.launch).toHaveBeenCalledWith({ action: "book", name: "柳眠" });
     fireEvent.click(screen.getByText(/留请柬/));
     expect(p.inspect.run).toHaveBeenCalledOnce();
+  });
+  it.each([true, false])("清席或琴席听琴后邀入内房，谈心与问牌分开，回席不再收钱（清席 %s）", async only => {
+    const p = props();
+    const s: RainState = {
+      session: "雨声", me: "阿青", round: 2,
+      sheets: { ...brothelSheetsSeed(), 阿青: { name: "阿青", age: 27, gender: "女" } },
+      ext: { brothel: { ...emptyBrothelState(), entered: true }, clock: { day: 3, period: 2 },
+        townVisit: visitState({ venue: "brothel", room: "hall" }),
+        economy: { wallet: { amount: 500, currency: "文" } } },
+    };
+    s.sheets.柳眠.artOnly = only;
+    worldStep(s, { op: "hall_book", name: "柳眠", id: only ? "arts" : "open" });
+    s.ext.townVisit.room = "chamber";
+    const run = vi.fn(async (op: string, body = {}) =>
+      worldStep(s, { op, ...body }, { consent: true, reply: "我也想家了。" }));
+    const renderSeat = () => {
+      const { seat, actor, live, performers, balance, currency, moves, member, rank } = worldView(s);
+      const scene = { seat: seat ?? undefined, actor, live, performers, balance, currency, moves, member, rank };
+      return <RainStage {...p} roster={{ warning: "", data: scene, qinglouAct: run }} />;
+    };
+    const ui = render(renderSeat());
+    const click = async (name: string | RegExp) => {
+      const button = screen.getByRole("button", { name });
+      fireEvent.click(button);
+      await waitFor(() => expect(button.closest("fieldset")).toBeEnabled());
+      ui.rerender(renderSeat());
+    };
+    expect(screen.queryByText("邀入内房")).toBeNull();
+    await click(/听曲 · 雨过西窗/);
+    expect(screen.queryByRole("button", { name: "邀约" })).toBeNull();
+    expect(screen.queryByTestId("rain-go-perform")).toBeNull();
+    expect(screen.queryByText("表明心意")).toBeNull();
+    await click("邀入内房");
+    expect(screen.getByText("雅间 · 内房")).toBeVisible();
+    expect(screen.queryByText("问花牌")).toBeNull();
+    expect(screen.queryByText("表明心意")).toBeNull();
+    fireEvent.change(screen.getByLabelText("内房私语"), { target: { value: "我想念故乡的花。" } });
+    await click("说给对方");
+    expect(run).toHaveBeenCalledWith("talk", { name: "柳眠", text: "我想念故乡的花。" });
+    expect(screen.getByText("问花牌")).toBeVisible();
+    expect(screen.getByText("表明心意")).toBeVisible();
+    expect(screen.queryByTestId("rain-private")).toBeNull();
+    if (only) {
+      await click("表明心意");
+      expect(screen.getByTestId("rain-private")).toBeVisible();
+      await click(/轻抚/);
+      expect(worldView(s).seat?.gesture).toBe("touch");
+      await click(/停下 · 回到交谈/);
+    } else {
+      await click("回席");
+    }
+    expect(screen.getByText("临窗雅间")).toBeVisible();
+    expect(worldView(s).balance).toBe(440);
   });
   it("花厅原地选人不扣钱，清席付费后再转场，游客看不到迎客", async () => {
     const p = props(),

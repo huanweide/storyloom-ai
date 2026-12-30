@@ -1,0 +1,206 @@
+.entry,
+.desk button,
+.stone button,
+.counter button {
+  border: 1px solid #b99964;
+  background: #163733;
+  color: #fff0cd;
+  padding: 7px 14px;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 14px;
+}
+.entry:hover,
+.desk button:hover,
+.counter button:hover,
+.counter button[aria-pressed="true"],
+.stone button:hover {
+  background: #674131;
+  color: #ffdda2;
+}
+.counter button:disabled,
+.desk button:disabled,
+.entry:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.ground,
+.inn {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  color: #ffedc8;
+  font:
+    17px/1.55 "KaiTi",
+    "SimSun",
+    serif;
+}
+.ground {
+  background: #152929;
+}
+.land {
+  position: absolute;
+  inset: 0;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.inn {
+  background: #04161866;
+}
+.stone,
+.desk,
+.counter {
+  position: relative;
+  background: #102a2b;
+  color: #fff1d5;
+  border: 1px solid #c6a874;
+  box-shadow:
+    0 12px 40px #00171066,
+    inset 0 0 0 5px #122728,
+    inset 0 0 0 6px #8e784c;
+  padding: 24px;
+  max-height: 88vh;
+  overflow: auto;
+}
+.stone {
+  align-self: end;
+  text-align: center;
+  margin-bottom: 10vh;
+  min-width: 340px;
+}
+.stone h2 {
+  font-size: 26px;
+  letter-spacing: 0.1em;
+  margin: 4px 0 18px;
+}
+.stone button + button {
+  margin-left: 14px;
+}
+.desk,
+.counter fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.desk {
+  width: min(630px, 88vw);
+}
+.desk header,
+.counter header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #efcc91;
+  font-size: 20px;
+  gap: 12px;
+}
+.desk :is(input:not([type="checkbox"]), textarea, select),
+.counter :is(input:not([type="checkbox"]), select) {
+  background: #071e20;
+  color: #fff0cf;
+  border: 1px solid #a58b61;
+  min-width: 0;
+  padding: 9px 10px;
+  font:
+    16px/1.4 "Microsoft YaHei",
+    sans-serif;
+  box-sizing: border-box;
+  border-radius: 2px;
+}
+.desk :is(input, textarea)::placeholder,
+.counter input::placeholder {
+  color: #ccc3a8;
+}
+.desk textarea {
+  min-height: 110px;
+}
+.desk option,
+.counter option {
+  background: #102a2b;
+  color: #fff1d5;
+}
+.counter {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  left: 32px;
+  transform: translateY(-50%);
+  width: min(435px, 48vw);
+  max-height: 91%;
+  font-size: 16px;
+}
+.counter fieldset {
+  border: none;
+  padding: 0;
+  margin: 16px 0 0;
+  min-width: 0;
+}
+.counter header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #807351;
+}
+.counter button {
+  font-size: 15px;
+  padding: 6px 12px;
+}
+.counter div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.counter input:not([type="checkbox"]) {
+  flex: 1;
+  max-width: 100%;
+}
+.counter label {
+  display: block;
+}
+.counter summary {
+  cursor: pointer;
+  color: #e7be7c;
+}
+.counter details > * {
+  margin: 9px 0;
+}
+.counter p,
+.desk p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.counter [role="status"] {
+  margin-top: 12px;
+  color: #f8d68e;
+}
+.counter .danger {
+  background: #883e2b;
+}
+
+.counter textarea {
+ flex: 1 0 100%;
+ width:100%;
+ min-height:96px;
+ max-height:180px;
+ resize:vertical;
+ font:16px/1.65 "Microsoft YaHei",sans-serif;
+ color:#fff0cf;
+ background:#071e20;
+ border:1px solid #a58b61;
+ padding:10px;
+}
+.counter textarea::placeholder{color:#ccc3a8}
+.counter small{width:100%;color:#dfcda5;overflow-wrap:anywhere}

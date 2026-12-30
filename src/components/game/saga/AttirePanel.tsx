@@ -233,8 +233,6 @@ export function AttirePanel({
   const [reactTag, setReactTag] = useState<"" | "settle" | "now">("");
   const [err, setErr] = useState("");
   const [sel, setSel] = useState<SlotId>("outer");
-  const [wetAllowed,setWetAllowed]=useState(false);
-  useEffect(()=>setWetAllowed(false),[targetName,sessionId]);
   const [viewKey,changeView]=useState(0);
   const [side, setSide] = useState<"front" | "back">("front");
   const [insName, setInsName] = useState("");
@@ -1188,10 +1186,9 @@ export function AttirePanel({
                   {(attire.wounds || []).map((w) => <span key={w.id} className="at-wound-tag" data-wound-part={w.part}>伤 · {w.method}{w.partLabel}</span>)}
                 </p>
 
-                {dollMode&&<label style={{fontSize:12}}><input type="checkbox" checked={wetAllowed} onChange={e=>setWetAllowed(e.target.checked)}/> 轻抚与湿润互动 · 确认参与者均已成年且自愿</label>}
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} viewKey={viewKey} allowTouch={wetAllowed} onWet={(point,itemId)=>void act({action:"wet",point,itemId,confirmedAdults:wetAllowed})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} viewKey={viewKey} allowTouch={true} onWet={(point,itemId)=>void act({action:"wet",point,itemId})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
                   ) : (
                     <LimbFigure
                       gender={gender}

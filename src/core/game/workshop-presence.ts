@@ -37,7 +37,7 @@ export function rainPost(c:Pick<CraftContext,"ext"|"sheets">,name:string,city:st
   const stops=[a.status?.location,a.location,a.city,a.place].filter(Boolean);
   return stops.length>0&&stops.every(p=>{
     const root=cityOfStop(c,p);
-    return (root==="听雨楼"?home:root)===city;
+    return (root==="听雨楼"||root==="青楼"?home:root)===city;
   });
 }
 export function workshopLocal(c:CraftContext,shop:Pick<Shop,"keeper"|"city"|"kind">,name:string,day:number,inTransit=travellingArtisans(c)) {

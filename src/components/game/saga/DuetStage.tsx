@@ -106,12 +106,12 @@ function Player({input,request}:{input:DuetInput;request:NonNullable<ReturnType<
 
   return <>
     <button ref={open} type="button" data-testid="duet-open" className={css.start}
-      aria-haspopup="dialog" onClick={startLoad}>成人演出</button>
-    <dialog className={css.dialog} ref={dialog} aria-label="成年双人演出"
+      aria-haspopup="dialog" onClick={startLoad}>双人演出</button>
+    <dialog className={css.dialog} ref={dialog} aria-label="双人演出"
       onCancel={e=>{e.preventDefault();close()}} onKeyDown={e=>e.stopPropagation()}>
       <div className={css.bar}>
         <b>双人演出</b><span>{input.first.name}　与　{input.second.name}</span>
-        <small>成年 · 双方自愿　｜　试衣仅此场有效</small>
+        <small>试衣仅此场有效</small>
         <button data-testid="duet-close" type="button" onClick={close}>{leaving?"正在返回…":"停止并返回　×"}</button>
       </div>
       {(mounting||status==="playing")&&

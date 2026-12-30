@@ -171,7 +171,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
               <div className={css.caption}>{isGuard?(s.officer||"将领离席"):(s.clerk||"掌事离席")}　·　{stamp}</div>
               {isGuard?<>
                 <h3>{s.guardRankName}{job.rank>=s.guardMaxRank?"（已至顶品）":""} · 立功 {job.merit} 次</h3>
-                <small>当值试定俸禄：{s.guardWage} {currency}/差（开发试定工资，非请托价）　·　今日：{job.lastDay===x.clock.day?"已当值":"未当值"}</small>
+                <small>当值俸禄：{s.guardWage} {currency}/差　·　今日：{job.lastDay===x.clock.day?"已当值":"未当值"}</small>
                 {access.uniform!=="guard"&&<div className={css.risk}>
                   <strong>尚未穿齐亲卫全套值服，无法当值。</strong>
                   <div className={css.actions}><button type="button" onClick={()=>open("clothes")}>去尚衣局查缺件与换装</button></div>
@@ -203,7 +203,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
                 <h3>{job.role==="pending"?"候验到期提醒":"旧报名单待验"}</h3>
                 {job.role==="pending"?<div className={css.risk}>
                   <strong>{formatCalendarDay(job.due)} 验身到期（当前 {formatCalendarDay(x.clock.day)}）</strong>
-                  <small>逾期未与掌事谈妥免验，将不可逆净身入籍：生命值减 10，名声加「阉人」。当前第 3 日到期为开发试定规则。</small>
+                  <small>逾期未与掌事谈妥免验，将不可逆净身入籍：生命值减 10，名声加「阉人」。</small>
                 </div>:<p>门闩落下，掌事停了笔。「旧花名册还挂着你的名。你想怎么办？」</p>}
                 {!s.clerk?<p>内侍监掌事今日不在。</p>:night?<p>今日的花名册已封，请明早再来。</p>:<>
                   {!s.alreadySworn&&<div className={css.envelope}>

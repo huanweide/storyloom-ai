@@ -13,6 +13,45 @@ export function transferSource(items: GameItem[], c: {name:string; owner?:string
   if(source&&source.quantity>=q)return source
 }
 
+/** 带交易编号的物品按件流转；两端只在整笔可兑现后修改本轮副本。 */
+export function applyTradeLotChange(items:GameItem[], change:{name:string;owner?:string;fromOwner?:string;quantity?:number;operation:string;category?:string}, round:number) {
+  const {operation,name}=change, owner=change.owner||"主角", qty=change.quantity??1;
+  const rows=items.filter(i=>i.name===name);
+  if (!rows.some(i=>i.tradeLot)) return false;
+  if (!Number.isSafeInteger(qty) || qty<1 || rows.some(i=>i.craft)) return true;
+  const holder=(i:GameItem)=>i.owner||"主角";
+  const mine=rows.filter(i=>holder(i)===owner);
+  if (operation==="gain") {
+    if (mine.length===0) return false;
+    const kind=change.category||mine[0].category;
+    if (isUniqueItem(name,kind)) return true;
+    const pile=mine.find(i=>!i.tradeLot && !i.hidden && !i.damaged && i.category===kind);
+    if (pile && Number.isSafeInteger(pile.quantity+qty)) pile.quantity+=qty;
+    else if (!pile) items.push({name,owner,quantity:qty,category:kind,acquiredRound:round,source:"第"+round+"轮获得"});
+    return true;
+  }
+  const transfer=operation==="transfer";
+  if (!transfer && !["consume","discard","destroy"].includes(operation)) return false;
+  const others=rows.filter(i=>holder(i)!==owner);
+  const from=change.fromOwner || (others.some(i=>holder(i)==="主角") ? "主角" :
+    new Set(others.map(holder)).size===1 ? holder(others[0]) : undefined);
+  if (transfer && (!from || from===owner)) return true;
+  const candidates=(transfer?others.filter(i=>holder(i)===from):mine)
+    .filter(i=>Number.isSafeInteger(i.quantity) && i.quantity>0 && !i.manorTitle && !i.residentId && !("sceneKey" in i)
+      && (!i.tradeLot||i.quantity===1) && (!transfer || (!i.bound && !i.equipped && !i.hidden)));
+  if(candidates.reduce((n,i)=>n+i.quantity,0)<qty)return true;
+  let remaining=qty;
+  for(const row of candidates) {
+    const n=Math.min(remaining,row.quantity);
+    if(transfer) items.push({...row,quantity:n,owner,from,fromRound:round,acquiredRound:round,equipped:false});
+    row.quantity-=n;
+    if(!row.quantity)items.splice(items.indexOf(row),1);
+    remaining-=n;
+    if(!remaining)break;
+  }
+  return true;
+}
+
 // 后端 GET /api/game/state 返回的权威摘要（字段子集，兼容性宽松）
 export interface BackendGameSummary {
   currentRound: number;
@@ -87,6 +126,7 @@ export function applyFrontendItemChanges(
   let items: GameItem[] = prevItems.map((i) => ({ ...i }));
   for (const change of changes) {
     if (applyCityRelicChange(items, change, newRound)) continue;
+    if (applyTradeLotChange(items,change,newRound)) continue;
     const owner = change.owner || DEFAULT_OWNER;
     const match = (i: GameItem) =>
       i.name === change.name && (i.owner || DEFAULT_OWNER) === owner;
