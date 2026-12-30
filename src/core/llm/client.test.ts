@@ -509,6 +509,38 @@ describe("用量记账（成本看板准不准全看这里）", () => {
 
 // ─── 流式 ───────────────────────────────────────────────────
 
+describe("整次调用用量", () => {
+  it("流末无换行且只有总量也只记一次", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+      'data: {"choices":[{"delta":{"content":"正文"}}]}\n\n',
+      'data:{"choices":[],"usage":{"total_tokens":123}}',
+    ])));
+    const events = [];
+    for await (const event of createLLMClient(mkConfig()).chatStream({ ...userMsg(), model: "deepseek-chat" })) events.push(event);
+    expect(events.at(-1)?.usage.totalTokens).toBe(123);
+    expect(recordLlmCall).toHaveBeenCalledTimes(1);
+    expect(recordLlmCall).toHaveBeenCalledWith(expect.objectContaining({ totalTokens: 123 }));
+  });
+
+  it("未回报用量时不拿文本分片充作计费 token", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+      'data: {"choices":[{"delta":{"content":"一整段文字"}}]}\n\ndata: [DONE]\n\n',
+    ])));
+    for await (const event of createLLMClient(mkConfig()).chatStream({ ...userMsg(), model: "deepseek-chat" })) {
+      if (event.type === "done") break;
+    }
+    expect(recordLlmCall).toHaveBeenCalledWith(expect.objectContaining({ completionTokens: 0, totalTokens: 0 }));
+  });
+
+  it("空候选回包照计输入与输出", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      choices: [], usage: { prompt_tokens: 120, completion_tokens: 8 },
+    })));
+    const res = await createLLMClient(mkConfig()).chat({ ...userMsg(), model: "deepseek-chat" });
+    expect(res.usage).toEqual({ promptTokens: 120, completionTokens: 8, totalTokens: 128 });
+  });
+});
+
 describe("chatStream —— 流式读取", () => {
   it("逐 token 产出，末尾给一条 done 并带上用量", async () => {
     vi.stubGlobal(

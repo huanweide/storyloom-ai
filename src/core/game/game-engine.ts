@@ -64,6 +64,7 @@ import { causalityOnly, EXT_CAPS, parseExtensions, serializeExtensions, mergeExt
 import { buildStyleBlocks, channelsForAction, normalizeGameStyle } from "./style-channels";
 import { injectNarrativeStyle, narrativeStyleFromConfig } from "./narrative-style";
 // 自由模式三件套：动词表 / 好感账 / 拾取门槛
+import { withoutTheftReports } from "./shadow-intent";
 import { BASE_VERBS, inferVerb } from "./verbs";
 import { profileForDescribe } from "./action-family";
 // 世界层（2026-11-15）：真实时钟 / 地点账 / 后果三行。三件都是逻辑事，不含世界常识。
@@ -2817,7 +2818,7 @@ worldStateInjected?: boolean;
     me:ctx.playAsName||"主角",city:workshopCity(benchExt),present:[...visibleWearers]
   }):"";
   if(benchContext)narrativeAction+="\n"+benchContext;
-  if (input.interactionBias === "talk" && input.target && input.target.trim() && !/抢劫|抢走|抢夺|打劫|劫财|偷走|偷取/.test(input.actionText||"")) {
+  if (input.interactionBias === "talk" && input.target && input.target.trim() && !/抢劫|抢走|抢夺|打劫|劫财|偷走|偷取/.test(withoutTheftReports(input.actionText || ""))) {
     narrativeAction += `\n（交互侧重：本轮更偏向与「${input.target.trim()}」直接交谈互动；依然承接上文已发生的一切事实，若周围有人听见或有动静，也可自然插话或介入，不要割裂。）`;
   }
   if (session.sagaId) {
@@ -3119,7 +3120,7 @@ worldStateInjected?: boolean;
   });
 
   // 抢夺只能转移该目标真正持有的东西；同一轮逐笔预扣，防止重复回执。
-  const taking=/抢劫|抢走|抢夺|打劫|劫财|偷走|偷取/.test(input.actionText||"")
+  const taking=/抢劫|抢走|抢夺|打劫|劫财|偷走|偷取/.test(withoutTheftReports(input.actionText || ""))
   const available=ctx.items.map(i=>({...i}))
   storedItemChanges=storedItemChanges.filter(c=>{
     const takingMine=taking&&(!c.owner||isPlayerOwnedItem({owner:c.owner} as GameItem,ctx.playAsName||""))

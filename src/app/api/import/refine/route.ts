@@ -19,6 +19,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { badRequest } from "@/lib/validators";
+import { tokenUsage } from "@/core/llm/usage";
 import { getSettings, recordLlmCall } from "@/lib/llm";
 import { parseAIJson } from "@/lib/json-parser";
 import {
@@ -142,8 +143,8 @@ export async function POST(request: Request) {
             }),
           });
           if (!res.ok) throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 160)}`);
-          const data = (await res.json()) as { choices: { message: { content: string } }[] };
-          recordLlmCall({ model: cfg.model, role, promptTokens: 0, completionTokens: 0, totalTokens: 0, baseURL: cfg.baseUrl, durationMs: Date.now() - t0 });
+          const data = (await res.json()) as { usage?: Record<string, unknown>; choices: { message: { content: string } }[] };
+          recordLlmCall({ model: cfg.model, role, ...tokenUsage(data.usage), baseURL: cfg.baseUrl, durationMs: Date.now() - t0 });
           return parseAIJson(data.choices[0]?.message?.content ?? "{}");
         };
 

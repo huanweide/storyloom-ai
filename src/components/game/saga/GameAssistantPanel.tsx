@@ -87,6 +87,54 @@ function opHeadline(op: AssistantOp): string {
   }
 }
 
+type Meter = {
+  prompt: number;
+  completion: number;
+  total: number;
+  today: number;
+  calls: number;
+  unreported: number;
+};
+
+function useUsageMeter(open: boolean) {
+  const [meter, setMeter] = useState<Meter>();
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let reading = false;
+    async function refresh() {
+      if (reading || controller.signal.aborted) return;
+      clearTimeout(timer);
+      if (document.hidden) return;
+      reading = true;
+      try {
+        const response = await fetch("/api/stats/usage", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const data: Meter = await response.json();
+        if (!controller.signal.aborted) {
+          setMeter(data);
+          setStale(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setStale(true);
+      } finally {
+        reading = false;
+        if (!controller.signal.aborted && !document.hidden) timer = setTimeout(refresh, 2000);
+      }
+    }
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [open]);
+  return { meter, stale };
+}
+
 export function GameAssistantPanel({
   player, chapter,
   sagaId,
@@ -105,6 +153,7 @@ export function GameAssistantPanel({
   const [messages, setMessages] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const { meter, stale } = useUsageMeter(open);
   const [usage, setUsage] = useState({ total: 0, calls: 0, prompt: 0, completion: 0 });
   const pending = messages.reduce((n,m) => n + (m.ops?.filter(op => op.status === "pending").length || 0),0);
   const applying = useRef(new Set<string>());
@@ -124,6 +173,7 @@ export function GameAssistantPanel({
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) setMessages(parsed.map((m: Msg) => ({ ...m, ops: m.ops?.map(op => op.status === "running" ? { ...op, status: "error", error: "执行结果未知，请核对存档后再决定是否重试" } : op) })));
       }
+      setUsage({ total: 0, calls: 0, prompt: 0, completion: 0 });
       const u = localStorage.getItem(`${USAGE_PREFIX}${sagaId}`);
       if (u) {
         const parsed = JSON.parse(u);
@@ -234,7 +284,7 @@ export function GameAssistantPanel({
   }, [messages, sagaId, onChanged]);
 
   const clearAll = () => {
-    if (!window.confirm("清空本游戏的助手聊天与用量统计？")) return;
+    if (!window.confirm("清空本书助手聊天与助手小计？")) return;
     setMessages([]);
     try {
       localStorage.removeItem(`${STORE_PREFIX}${sagaId}`);
@@ -263,7 +313,7 @@ export function GameAssistantPanel({
           <div className="flex shrink-0 border-b border-[var(--nv-border-2)] text-[11px]">
             {([
               ["chat", "助手"],
-              ["usage", `统计 · ${usage.total} tokens`],
+              ["usage", `统计 · ${meter ? meter.total.toLocaleString() : "—"} tokens`],
               ["guide", "权限说明"],
             ] as const).map(([k, label]) => (
               <button
@@ -400,7 +450,7 @@ export function GameAssistantPanel({
                 </div>
                 <div className="mt-1 flex items-center justify-between text-[9px] text-[var(--nv-text-muted)]">
                   <span>记录存在本机</span>
-                  <button onClick={clearAll} className="hover:text-[var(--nv-danger)]">清空记录与统计</button>
+                  <button onClick={clearAll} className="hover:text-[var(--nv-danger)]">清空聊天与助手小计</button>
                 </div>
               </div>
             </>
@@ -409,22 +459,28 @@ export function GameAssistantPanel({
           {tab === "usage" && (
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-[12px]">
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3">
-                <p className="text-[11px] text-[var(--nv-text-tertiary)]">累计消耗</p>
-                <p className="mt-1 text-2xl font-bold text-[var(--nv-creative)]">{usage.total.toLocaleString()}</p>
-                <p className="text-[10px] text-[var(--nv-text-muted)]">tokens · 共 {usage.calls} 次调用</p>
+                <p className="text-[11px] text-[var(--nv-text-tertiary)]">本机累计 · tokens</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-[var(--nv-creative)]">
+                  {meter ? meter.total.toLocaleString() : "—"}
+                </p>
+                <p className="text-[11px] text-[var(--nv-text-muted)]">
+                  {meter && `今日 ${meter.today.toLocaleString()} · 共 ${meter.calls.toLocaleString()} 次调用`}
+                  {stale && " · 更新中断"}
+                </p>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg border border-[var(--nv-border-2)] p-2">
-                  <p className="text-[10px] text-[var(--nv-text-muted)]">输入</p>
-                  <p className="text-sm font-semibold">{usage.prompt.toLocaleString()}</p>
+              {meter && (
+                <div className="grid grid-cols-2 gap-2">
+                  {([["输入", meter.prompt], ["输出", meter.completion]] as const).map(([label, count]) => (
+                    <div key={label} className="rounded-lg border border-[var(--nv-border-2)] p-2">
+                      <p className="text-[11px] text-[var(--nv-text-muted)]">{label}</p>
+                      <p className="text-sm font-semibold tabular-nums">{count.toLocaleString()}</p>
+                    </div>
+                  ))}
                 </div>
-                <div className="rounded-lg border border-[var(--nv-border-2)] p-2">
-                  <p className="text-[10px] text-[var(--nv-text-muted)]">输出</p>
-                  <p className="text-sm font-semibold">{usage.completion.toLocaleString()}</p>
-                </div>
-              </div>
-              <p className="text-[10px] leading-relaxed text-[var(--nv-text-muted)]">
-                统计按本机保存，换设备不累计。每次调用把输入（角色/世界卡摘要 + 对话）与输出一起计入。
+              )}
+              {meter && meter.unreported > 0 && <p>{meter.unreported} 次调用未返回用量</p>}
+              <p className="text-[var(--nv-text-tertiary)]">
+                本书助手 · {usage.total.toLocaleString()} tokens · {usage.calls} 次
               </p>
             </div>
           )}
@@ -449,7 +505,7 @@ export function GameAssistantPanel({
               </p>
               <p className="text-[13px] font-bold text-[var(--nv-text-primary)]">聊天记录</p>
               <p className="text-[11px]">
-                记录与 token 统计都存在本机，切章、切工作台、刷新都不会丢；本机保留最近 60 条消息，清除站点数据也会清空。
+                本机保留最近 60 条消息。清除站点数据会清空聊天与本书助手小计。
               </p>
             </div>
           )}

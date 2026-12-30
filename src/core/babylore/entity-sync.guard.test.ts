@@ -10,6 +10,7 @@ const updatedAliases: Array<{ id: string; aliases: string[] }> = [];
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    llmCallLog: { create: vi.fn(async () => ({})) },
     characterCard: {
       findMany: vi.fn(async () => []),
       create: vi.fn(async (args: any) => {

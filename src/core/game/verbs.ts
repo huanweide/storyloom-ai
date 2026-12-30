@@ -13,6 +13,7 @@
  *   3. 扩展动作（玩家自定义的那 6 格）与基础动词**同权**，不许降级处理。
  */
 
+import { theftVerb, withoutTheftReports } from "./shadow-intent";
 import type { GameActionType } from "./types";
 
 /** 基础动词 + 论交三件（切磋/论道/教诲）+ 双修 + 一个永远存在的自由描述 */
@@ -213,7 +214,7 @@ const KILL_NON_VIOLENT_NOISE = /(刺绣|刺探|讽刺|刺激|刺眼|冲刺|刺�
 const KILL_NEG_OR_REPORT = /(?:听说|据说|传闻|谣传|听人说|有人说|据称|曾说|道是|旁人说|消息称|转述|提到|说起|谈及|打听|询问|问起|查阅|回忆|打算|准备|想要|想办法|企图|试图|计划|谋划|如果|若是|倘若|假如|能否|能不能|可否|是否|怎么|如何|没|未|不|别|莫|勿|不敢|不愿|不想|不能|不会|差点|险些|未能|未曾)\s*.{0,6}(?:毒死|下毒|投毒|施毒|放毒|毒杀|杀|砍|捅|刺|勒|掐死)/;
 
 export function inferVerb(actionType: string, actionText: string): BaseVerb {
-  const t = actionText || "";
+  const t = withoutTheftReports(actionText || "");
   if (actionType === "dual") return "dual";
   if (actionType === "combat") return "kill";
   if (actionType === "dialogue") return "talk";
@@ -223,7 +224,7 @@ export function inferVerb(actionType: string, actionText: string): BaseVerb {
   if (/(指点|传授|教导|教诲|授业|指点他|开课)/.test(t)) return "teach";
   if (/(双修|合籍|阴阳合|周天之礼|采补|共修炉鼎)/.test(t)) return "dual";
   if (/(送|赠|给|递|塞给|交给|献给|献上)/.test(t)) return "gift";
-  if (/(偷|盗|摸走|顺走|扒|窃)/.test(t)) return "steal";
+  if (theftVerb.test(t)) return "steal";
   const cleanedKill = t.replace(KILL_NON_VIOLENT_NOISE, "");
   if (/(毒死|毒杀|下毒|投毒|施毒|杀|砍|捅|刺|勒|掐死)/.test(cleanedKill)) {
     const clauses = cleanedKill.split(/[\n。！？；;!?]+/).map((s) => s.trim()).filter(Boolean);
@@ -232,6 +233,7 @@ export function inferVerb(actionType: string, actionText: string): BaseVerb {
     );
     if (hasCommittedKill) return "kill";
   }
+  if (actionText && t !== actionText) return "talk";
   return "describe";
 }
 

@@ -17,6 +17,7 @@
  * 这一层零模型调用、确定性可回放。
  */
 
+import { theftVerb, withoutTheftReports } from "./shadow-intent";
 export type ActionKind =
   /** 杀人/除人 */
   | "kill"
@@ -420,7 +421,7 @@ export function normalizeActions(raw: unknown): PendingAction[] {
  */
 const PLAYER_INTENT_PATTERNS: Array<{ kind: ActionKind; re: RegExp }> = [
   { kind: "kill", re: /(?:杀|除掉|做掉|了结|刺杀|暗杀)/ },
-  { kind: "steal", re: /(?:偷|摸走|顺走|窃|盗取)/ },
+  { kind: "steal", re: theftVerb },
   { kind: "deliver", re: /(?:送(?:信|去|到)|递(?:信|东西)|带货)/ },
   { kind: "escort", re: /(?:护送|带着.+(?:走|去)|陪.+(?:去|走))/ },
   { kind: "travel", re: /(?:前往|赶往|动身去|启程去|远行)/ },
@@ -435,7 +436,7 @@ export function detectPlayerIntent(input: {
   seed: number;
   place?: string;
 }): PendingAction | null {
-  const text = String(input.text || "").trim();
+  const text = withoutTheftReports(String(input.text || "")).trim();
   if (!text) return null;
   const known = (input.known || []).filter((n) => n && n !== input.actor);
   for (const { kind, re } of PLAYER_INTENT_PATTERNS) {

@@ -11,6 +11,8 @@
  * 密钥只在运行时从环境变量或本机配置读取，绝不硬编码入库。
  * 失败返回 null，由调用方走有据可查的确定性回退（不伪造“已调 LLM”）。
  */
+import { tokenUsage } from "@/core/llm/usage";
+import { recordLlmCall } from "@/lib/llm";
 import { readFile } from "fs/promises";
 import os from "os";
 import path from "path";
@@ -136,6 +138,7 @@ export async function courtLlmComplete(
       return null;
     }
     const data: any = await r.json();
+    recordLlmCall({ model: String(data?.model || cfg.model), role: "court", ...tokenUsage(data?.usage), durationMs: Date.now() - t0 });
     const text = String(data?.choices?.[0]?.message?.content || "").trim();
     if (!text) return null;
     return {

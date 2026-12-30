@@ -14,6 +14,7 @@
  * 去请求，报「含非法字符」400，明明系统里有真 Key 却用不上。故通用 Key 缺失/为占位时
  * 按服务商专属变量回退，并同步 provider / model / baseUrl（否则 Key 与地址会错配）。
  */
+import { tokenUsage } from "@/core/llm/usage";
 import { prisma } from "@/lib/prisma";
 
 // ─── 提供商默认 Base URL ────────────────────────────────
@@ -255,6 +256,7 @@ export async function testLLMConnection(provider: string, apiKey: string, baseUr
     }
 
     const data = await res.json().catch(() => null);
+    if (data?.usage) recordLlmCall({ model: resolvedModel, role: "connection", ...tokenUsage(data.usage) });
     // 兼容推理模型：只要返回了合法的 choices[0]（无论正文 content 还是 reasoning_content）即视为连接成功
     const choice = data?.choices?.[0];
     if (!choice) {
@@ -354,7 +356,7 @@ export function recordLlmCall(input: LlmCallLogInput): void {
         role: input.role && input.role.length > 0 ? input.role : "general",
         promptTokens: input.promptTokens || 0,
         completionTokens: input.completionTokens || 0,
-        totalTokens: input.totalTokens || 0,
+        totalTokens: input.totalTokens || (input.promptTokens || 0) + (input.completionTokens || 0),
         estimatedCost: cost.cost,
         baseURL: input.baseURL ?? null,
         isFallback: input.isFallback ?? false,

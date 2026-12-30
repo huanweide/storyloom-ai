@@ -18,10 +18,19 @@ export function useWorldCommand(sessionId?:string|null) {
   const [ticket,show]=useState<Ticket>();
   const active=useRef<Ticket|undefined>(undefined);
   const changed=useRef(false);
-  useEffect(()=>()=>{active.current?.resolve(changed.current);active.current=undefined;},[sessionId]);
+  useEffect(() => {
+    show(undefined);
+    return () => {
+      active.current?.resolve(changed.current);
+      active.current = undefined;
+    };
+  }, [sessionId]);
   function run(text:string,me:string,names:string[],target?:string):Promise<boolean>|undefined{
-    const input=routeDeclaration(text,me,names,target);
-    if(!sessionId || !input || !me)return;
+    // 只有玩家主动指定入口才能接管输入。原话、选项和填入的草稿一律交回正文。
+    const command = /^\/(暗中|交易)\s+([\s\S]+)$/.exec(text.trim());
+    if (!sessionId || !me || !command) return;
+    const input = routeDeclaration(command[2], me, names, target);
+    if (!input || input.type !== (command[1] === "暗中" ? "shadow" : "market")) return;
     if(active.current)return Promise.resolve(false);
     return new Promise<boolean>(resolve=>{
       changed.current=false;

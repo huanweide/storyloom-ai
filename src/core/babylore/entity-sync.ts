@@ -12,6 +12,8 @@
  * 速度：每章 1 次轻量 LLM 调用（复用 fillModelOf：推理模型映射 deepseek-chat）。
  */
 
+import { tokenUsage } from "@/core/llm/usage";
+import { recordLlmCall } from "@/lib/llm";
 import { prisma } from "@/lib/prisma";
 import {
   isSimilarName,
@@ -114,6 +116,9 @@ export async function syncChapterEntities(
       return result;
     }
     const data = await res.json();
+    recordLlmCall({
+      projectId, model: fillModelOf(llm.model, llm.baseURL), role: "entity-sync", ...tokenUsage(data?.usage),
+    });
     const msg0 = data?.choices?.[0]?.message || {};
     let s = (msg0.content || "").trim();
     // 推理模型兜底：content 为空时从推理内容提取 JSON 块（统一容错解析器处理）

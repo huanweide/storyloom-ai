@@ -19,6 +19,7 @@
  *   所以所有规则都必须"确定才知道"，拿不准一律 ok。
  */
 
+import { withoutTheftReports } from "./shadow-intent";
 export type BlockCode = "not_present" | "no_item" | "unreachable" | "implausible";
 
 export type NarrativeMode = "first" | "third" | "god";
@@ -251,7 +252,7 @@ export function decideAct(
     return { choice: "block", confidence: 0.95, code: v.code, reason: v.reason, alternatives: v.alternatives, weight };
   }
   // v3.66.0：拿镜头的人也要掷骰——god 不再跳过判定。
-  if (opts.allowRoll !== false && weight === "scene" && RISK_WORDS.test(intent.actionText || "")) {
+  if (opts.allowRoll !== false && weight === "scene" && RISK_WORDS.test(withoutTheftReports(intent.actionText || ""))) {
     return { choice: "roll", confidence: 0.6, weight };
   }
   return { choice: "act", confidence: weight === "light" ? 0.9 : 0.75, weight };

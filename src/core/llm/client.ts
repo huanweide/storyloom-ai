@@ -8,6 +8,7 @@
  *    用户设置页改什么模型，所有 API 调用即时生效。
  */
 
+import { tokenUsage } from "./usage";
 import { geminiRequest } from "./town-gemini";
 import { getSettings, mapLLMError, recordLlmCall, assertValidApiKey } from "@/lib/llm";
 import type { LLMConfig, FallbackModel } from "@/core/types";
@@ -279,18 +280,19 @@ async function attemptChat(
 
   const data = await response.json();
 
+  const usage = tokenUsage(data?.usage);
   // 容错：API 可能因内容过滤返回空 choices
   if (!data.choices || !Array.isArray(data.choices) || data.choices.length === 0) {
     if (data.error) {
       return { ok: false, fatal: true, error: new Error(`LLM API 拒绝: ${typeof data.error === "string" ? data.error : JSON.stringify(data.error)}`) };
     }
-    return { ok: true, value: { content: "", usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } } };
+    return { ok: true, value: { content: "", usage } };
   }
 
   const choice = data.choices[0];
   const message = choice?.message;
   if (!message) {
-    return { ok: true, value: { content: "", usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } } };
+    return { ok: true, value: { content: "", usage } };
   }
   // 检查 finish_reason——content_filter 表示被拦截
   if (choice.finish_reason === "content_filter") {
@@ -298,7 +300,7 @@ async function attemptChat(
       ok: true,
       value: {
         content: "",
-        usage: { promptTokens: data.usage?.prompt_tokens || 0, completionTokens: 0, totalTokens: data.usage?.total_tokens || 0 },
+        usage,
       },
     };
   }
@@ -318,11 +320,7 @@ async function attemptChat(
     value: {
       content: message?.content || "",
       ...(typeof choice.finish_reason==="string"?{finishReason:choice.finish_reason}:{}),
-      usage: {
-        promptTokens: data.usage?.prompt_tokens || 0,
-        completionTokens: data.usage?.completion_tokens || 0,
-        totalTokens: data.usage?.total_tokens || 0,
-      },
+      usage,
       toolCalls,
     },
   };
@@ -406,83 +404,53 @@ async function* readStream(
 
   const decoder = new TextDecoder();
   let buffer = "";
-  let promptTokens = 0;
-  let completionTokens = 0;
-  // L5-01：流式 finish_reason 透传（在最后的 data chunk 中携带，早于 [DONE]）
+  let reported: LLMResponse["usage"] | undefined;
+  let fragments = 0;
   let finishReason: string | undefined;
+  // 保留旧调用方的流式进度估计。只有供应商回报的数值进入总账。
+  const progress = () => reported ?? { promptTokens: 0, completionTokens: fragments, totalTokens: fragments };
 
   try {
-    while (true) {
+    read: while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
+      buffer = done ? "" : lines.pop() || "";
 
       for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data: ")) continue;
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (payload === "[DONE]") break read;
 
-        const dataStr = trimmed.slice(6);
-        if (dataStr === "[DONE]") {
-          const finalUsage = { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
-          onUsage?.(finalUsage);
-          yield {
-            type: "done" as const,
-            content: "",
-            usage: finalUsage,
-            finishReason,
-          };
-          return;
-        }
-
-          try {
-            const data = JSON.parse(dataStr);
-            const delta = data.choices?.[0]?.delta;
-
-            // L5-01：捕获流式 finish_reason（截断检测依据，早于 [DONE] 到达）
-            const fr = data.choices?.[0]?.finish_reason;
-            if (typeof fr === "string" && fr.length > 0) finishReason = fr;
-
-          // 推理模型把思考链放在 delta.reasoning_content，它同样占用 max_tokens
-          // 预算与 completion_tokens 计数。这里把 reasoning token 也计入 completionTokens，
-          // 保证流式用量计数与最终 usage 一致（N1 配套修正，否则监测面板少算推理消耗）。
-          if (delta?.reasoning_content) {
-            completionTokens++;
-          }
-
-          if (delta?.content) {
-              completionTokens++;
-              if (onFirstToken) onFirstToken(); // 首个正文 token 到达——记录首 token 延迟
-              yield {
-                type: "token" as const,
-                content: delta.content,
-                usage: { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens },
-              };
-            }
-
-          if (data.usage) {
-            promptTokens = data.usage.prompt_tokens;
-            completionTokens = data.usage.completion_tokens;
-          }
+        let data;
+        try {
+          data = JSON.parse(payload);
         } catch {
-          // 忽略解析失败的行
+          continue;
+        }
+        if (data?.usage) {
+          const usage = tokenUsage(data.usage);
+          if (usage.totalTokens) reported = usage;
+        }
+        const choice = data?.choices?.[0];
+        if (typeof choice?.finish_reason === "string" && choice.finish_reason) finishReason = choice.finish_reason;
+        const delta = choice?.delta;
+        if (delta?.reasoning_content) fragments++;
+        if (delta?.content) {
+          fragments++;
+          onFirstToken?.();
+          yield { type: "token", content: delta.content, usage: progress() };
         }
       }
+      if (done) break;
     }
   } finally {
     reader.releaseLock();
+    onUsage?.(reported ?? tokenUsage());
   }
 
-  const finalUsage = { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
-  onUsage?.(finalUsage);
-  yield {
-    type: "done" as const,
-    content: "",
-    usage: finalUsage,
-    finishReason,
-  };
+  yield { type: "done", content: "", usage: progress(), finishReason };
 }
 
 // ─── 客户端工厂 ─────────────────────────────────────────────

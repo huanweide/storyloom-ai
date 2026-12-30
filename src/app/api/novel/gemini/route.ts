@@ -1,3 +1,5 @@
+import { tokenUsage } from "@/core/llm/usage";
+import { recordLlmCall } from "@/lib/llm";
 import { models } from "@/core/novel-gemini/compose";
 
 function local(req:Request){
@@ -22,7 +24,9 @@ export async function POST(req:Request){
       body:JSON.stringify({model:data.model,messages:[{role:"system",content:data.instruction},{role:"user",content:data.body}]})
     });
     if(!res.ok)return fail(res.status===429?"Gemini 额度或频率受限，请稍后再试": "Gemini 返回 "+res.status+"，请核对模型权限与 API 配置",res.status===429?429:502);
-    const result=(await res.json()).choices?.[0];
+    const reply = await res.json();
+    recordLlmCall({ model: data.model, role: "novel", ...tokenUsage(reply?.usage) });
+    const result = reply?.choices?.[0];
     if(result?.finish_reason!=="stop"||typeof result.message?.content!=="string"||!result.message.content.trim())return fail("未收到完整文本，候选稿保持原样",502);
     return Response.json({text:result.message.content});
   }catch{return fail("Gemini 网络异常或超时，候选稿保持原样",502)}

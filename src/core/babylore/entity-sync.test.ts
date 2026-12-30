@@ -11,6 +11,7 @@ const createdChars: string[] = [];
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    llmCallLog: { create: vi.fn(async () => ({})) },
     characterCard: {
       findMany: vi.fn(async () => []),
       create: vi.fn(async (args: any) => {
@@ -32,6 +33,7 @@ function mockLlm(entities: Array<Record<string, unknown>>) {
   (globalThis as any).fetch = vi.fn(async () => ({
     ok: true,
     json: async () => ({
+      usage: { prompt_tokens: 10, completion_tokens: 3 },
       choices: [{ message: { content: JSON.stringify({ entities }) } }],
     }),
   }));
@@ -80,10 +82,14 @@ describe("R2-002 15 类世界卡分类全部可达（TYPE_TO_CATEGORY 直接落�
     entities.push({ name: "陈凡", type: "character", summary: "主角", description: "少年陈凡", role: "主角" });
 
     mockLlm(entities);
+    vi.mocked(prisma.llmCallLog.create).mockClear();
     const r = await syncChapterEntities("proj-r2-002", "正文占位", {
       baseURL: "https://api.deepseek.com/v1",
       apiKey: "k",
       model: "m",
+    });
+    expect(prisma.llmCallLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ projectId: "proj-r2-002", role: "entity-sync", totalTokens: 13 }),
     });
     expect(r.error).toBeUndefined();
 
