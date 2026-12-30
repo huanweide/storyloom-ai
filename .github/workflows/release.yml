@@ -110,7 +110,7 @@ jobs:
             git push origin "HEAD:refs/heads/ci-logs" --force
           }
 
-      # 发布 Release + 上传三件套资产。GITHUB_TOKEN 由 Actions 自动注入（无需任何 secret 配置）。
+      # 发布 Windows 安装版、自动更新文件和免安装绿色版。GITHUB_TOKEN 由 Actions 自动注入（无需任何 secret 配置）。
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -120,3 +120,4 @@ jobs:
             release/Storyloom-*-setup.exe
             release/Storyloom-*-setup.exe.blockmap
             release/latest.yml
+            release/Storyloom-*.zip

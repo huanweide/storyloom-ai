@@ -16,6 +16,8 @@ const SAFE_SHOTS = new Set([
   'explore.png',
   'settings.png',
   'changelog.png',
+  'town.png',
+  'character.png',
   'desktop-scene.png',
 ]);
 const ALLOWED_DOLLS = [/^public\/dolls\/CREDITS\.md$/, /^public\/dolls\/licenses\//];

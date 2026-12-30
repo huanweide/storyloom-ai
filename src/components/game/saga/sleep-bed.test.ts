@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import * as T from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -41,6 +41,8 @@ it("换边时保持两人的枕高，按褥宽分位，床面只抬一次",()=>{
 });
 
 // 仅读正式 GLB 的骨骼和网格，剥离图片，Node 测试不依赖浏览器纹理解码。
+const noRigs=!existsSync("public/dolls/yunxi/female-rig.glb")&&!existsSync("public/dolls/yunxi/male-rig.glb");
+const withRig=it.skipIf(noRigs);
 async function realRig(gender:string){
   const buf=readFileSync("public/dolls/yunxi/"+gender+"-rig.glb");
   const end=20+buf.readUInt32LE(12);
@@ -52,7 +54,7 @@ async function realRig(gender:string){
   glb.writeUInt32LE(glb.length,8); glb.writeUInt32LE(header.length,12);
   return (await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset,glb.byteOffset+glb.length) as ArrayBuffer,"")).scene;
 }
-for(const actor of actors) describe(actor.gender,()=>{
+for(const actor of actors) describe.skipIf(noRigs)(actor.gender,()=>{
   it("六套配方均装配成功，保留姿势骨架和足部",async()=>{
     const root=await realRig(actor.gender);
     for(let i=1;i<=6;i++){
@@ -86,7 +88,7 @@ for(const actor of actors) describe(actor.gender,()=>{
     result.tick(1); releaseSleepTree(root);
   });
 });
-it("文件名或空闲动作不能证明专用模型可用", async()=>{
+withRig("文件名或空闲动作不能证明专用模型可用", async()=>{
   const root=await realRig("male");
   const clip=new T.AnimationClip("Sleep_Bed",1,[new T.NumberKeyframeTrack("Head.rotation[x]",[0,1],[0,.1])]);
   const spec=resolveSleepModelSpec("bed_male");
@@ -120,7 +122,7 @@ it("单击一次，跨阈值拖动和取消均不触发选中，卸载后解绑"
   detach();fire("pointerdown",5);fire("pointerup",5);
   expect(pick).toHaveBeenCalledTimes(1);expect(rotate).toHaveBeenCalled();
 });
-it("真实蒙皮三角面、外衣与家具分别回传，醒来还原眼睛",async()=>{
+withRig("真实蒙皮三角面、外衣与家具分别回传，醒来还原眼睛",async()=>{
   const {sleepHit}=await import("./sleep-picking");
   const {dressSleeper}=await import("./sleep-bed");
   for(const a of actors){
@@ -154,7 +156,7 @@ it("真实蒙皮三角面、外衣与家具分别回传，醒来还原眼睛",as
   expect(sleepHit({object:box,point:new T.Vector3(),distance:1})).toEqual({name:"",part:"chest"});
 });
 
-it("实模双人被面覆盖，交换顺序后也不穿出",async()=>{
+withRig("实模双人被面覆盖，交换顺序后也不穿出",async()=>{
   const {createQuilt}=await import("./sleep-quilt");
   const {dressSleeper}=await import("./sleep-bed");
   vi.stubGlobal("document",{createElement:()=>({getContext:()=>({beginPath(){},moveTo(){},lineTo(){},fillRect(){},stroke(){}})})});
@@ -195,7 +197,7 @@ it("实模双人被面覆盖，交换顺序后也不穿出",async()=>{
     }
   }finally{vi.unstubAllGlobals();}
 });
-it("男模始终只渲染着装分件，完整人物底层不得穿出衣物",async()=>{
+withRig("男模始终只渲染着装分件，完整人物底层不得穿出衣物",async()=>{
   const {dressSleeper}=await import("./sleep-bed");
   const root=await realRig("male");
   dressSleeper(root,{...actors[1],age:15,attire:undefined});
@@ -205,7 +207,7 @@ it("男模始终只渲染着装分件，完整人物底层不得穿出衣物",as
   releaseSleepTree(root);
 });
 
-for(const original of actors) it("清醒动作有真实骨骼变化且结束后完全恢复 "+original.gender,async()=>{
+for(const original of actors) withRig("清醒动作有真实骨骼变化且结束后完全恢复 "+original.gender,async()=>{
   const actor={...original,age:26,awake:true,sleepDepth:"awake" as const};
   const root=await realRig(actor.gender),place=bedPlaces(bed,[actor])[0];
   const body=poseSleeper(root,actor,"chair",place,bed);

@@ -18,7 +18,10 @@ describe("22 动作 3D 即插即用协议", () => {
     expect(sum.EXT).toBe(5);
 
     const manifestPath = path.resolve(process.cwd(), "public/dolls/actions/manifest.json");
-    expect(fs.existsSync(manifestPath)).toBe(true);
+    if (!fs.existsSync(manifestPath)) {
+      for (const def of ACTION_SLOTS) expect(resolveActionModelSpec(def.slot).isCustom).toBe(false);
+      return;
+    }
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     for (const def of ACTION_SLOTS) {
       expect(manifest.slots[def.slot], `manifest 缺少槽位 ${def.slot}`).toBeTruthy();

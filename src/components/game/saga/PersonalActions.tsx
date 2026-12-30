@@ -17,20 +17,18 @@ export function PersonalActions({sessionId,sagaId,actor,view,disabled,refresh,cl
   const request=useRef("");
   const [open,show]=useState(false);
   const [move,select]=useState<PersonalMove>("shy_undress");
-  const [ready,setReady]=useState(false);
   const [working,busy]=useState(false);
   const [error,report]=useState("");
   const [result,settle]=useState<Result>();
   const blocked=view.blocks[move];
   function choose(id:PersonalMove){
-    if(move!==id)setReady(false);
     select(id);
     request.current="";
     settle(undefined);
     report("");
   }
   async function commit(){
-    if(working||blocked||!ready||result)return;
+    if(working||blocked||result)return;
     busy(true);
     report("");
     try{
@@ -65,7 +63,7 @@ export function PersonalActions({sessionId,sagaId,actor,view,disabled,refresh,cl
       dialog.current?.showModal();
     }}>个人动作</button>
     <dialog ref={dialog} className={css.panel} aria-label="个人动作" onCancel={e=>{if(working)e.preventDefault()}}
-      onClose={()=>{show(false);setReady(false)}}>
+      onClose={()=>show(false)}>
       {open&&<>
         <header><strong>{actor.name}</strong><span>{view.place}</span><em>{result?.title||view.title}</em>
           <button type="button" disabled={working} onClick={()=>dialog.current?.close()}>返回</button></header>
@@ -73,14 +71,14 @@ export function PersonalActions({sessionId,sagaId,actor,view,disabled,refresh,cl
           <button key={id} type="button" aria-pressed={move===id} disabled={working||move===id}
             onClick={()=>choose(id)}>{personalMoves[id]}</button>)}</nav>
         {blocked?<p className={css.block}>{blocked}</p>:
-          <ActionStage3D key={move} actionSlot={move} actorNames={actor.name} roles={[actor]} onReady={setReady}
+          <ActionStage3D key={move} actionSlot={move} actorNames={actor.name} roles={[actor]}
             soloGender={actor.gender==="male"?"male":"female"} stageHeight={Math.min(490,window.innerHeight*.50)} compact/>}
         <footer>
           <span role="status">{error||result?.line||view.last&&"上次 · "+view.last}</span>
           {result?.change?<em>声望 {result.change}</em>:null}
           {result?<><button type="button" disabled={working} onClick={()=>choose(move)}>再来</button>
             {onAct&&<button type="button" disabled={working} onClick={continueStory}>续写</button>}</>:
-            <button type="button" disabled={working||!ready||!!blocked} onClick={commit}>{working?"推演中":"推演"}</button>}
+            <button type="button" disabled={working||!!blocked} onClick={commit}>{working?"推演中":"推演"}</button>}
         </footer>
       </>}
     </dialog>

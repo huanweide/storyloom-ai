@@ -41,7 +41,6 @@ export type StageRole={name:string;gender?:string;age?:number|string|null;attire
 type Props = {
   roles?:StageRole[];
   allowImprisoned?:boolean;
-  onReady?:(ready:boolean)=>void;
   actionSlot: ActionSlotKey;
   phase?: ActionPhase;
   skinId?: RoomSkinPresetId;
@@ -68,7 +67,6 @@ export function ActionStage3D({
   actorNames,
   roles,
   allowImprisoned=false,
-  onReady,
   move,
   soloGender,
   playable=true,
@@ -143,7 +141,7 @@ export function ActionStage3D({
     fetch("/dolls/actions/manifest.json", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (alive && data && typeof data === "object") setManifest(data as ActionModelManifest);
+        if (alive) setManifest(data?.slots ? data : {version:1,slots:{}});
       })
       .catch(() => {
         if (alive) setManifest({ version: 1, slots: {} });
@@ -156,22 +154,30 @@ export function ActionStage3D({
   useEffect(()=>{
     const host=mountRef.current;
     setGlbReady(false);
-    onReady?.(false);
     if(performers?.some(person=>!person))return;
     fail(false);
     if(!host||!spec.isCustom||!playable||!spec.url||/jsdom/i.test(navigator.userAgent))return;
-    const player=mountPerformance(host,spec,skin.lighting,skin.fabric,()=>{setGlbReady(true);onReady?.(true)},()=>fail(true),performers);
+    const player=mountPerformance(host,spec,skin.lighting,skin.fabric,()=>setGlbReady(true),()=>fail(true),performers);
     engine.current=player;
     return ()=>{engine.current=null;player.dispose()};
-  },[spec,skin.lighting,skin.fabric,playable,attempt,performers,onReady]);
+  },[spec,skin.lighting,skin.fabric,playable,attempt,performers]);
   useEffect(()=>{
     engine.current?.change(phase,cameraAngle,paused);
-  },[phase,cameraAngle,paused,spec,skin.lighting,skin.fabric,playable,attempt,performers,onReady]);
+  },[phase,cameraAngle,paused,spec,skin.lighting,skin.fabric,playable,attempt,performers]);
 
   const setPhase = (next: ActionPhase) => {
     setLocalPhase(next);
     onPhaseChange?.(next);
   };
+
+  if(roles && manifest && !spec.isCustom && !duetPair && !mirrorPair){
+    return <section className="as3-shell" data-action-slot={def.slot} aria-label={def.label}>
+      <div className="as3-head"><strong>{actorNames}</strong><span>{def.brothelName}</span></div>
+      <div className="as3-viewport" style={{height:"min(36vh, 320px)"}}>
+        <img className="as3-scene-img" src={skin.backdrop.url} alt={skin.name}/>
+      </div>
+    </section>;
+  }
 
   return (
     <section

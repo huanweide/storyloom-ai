@@ -403,7 +403,9 @@ it("同一性格用本人小传、传音、旧约和已知事实。模型提供�
   const invalid=await planAfter(c,req,async()=>({agree:true,line:""}));
   expect(invalid.stock).toBe(true);
   c.sheets.江白.relationState.axes.trust=2;
-  const answer=await planAfter(c,req,async()=>({line:"我愿同练。"}));
+  await expect(planAfter(c,req)).rejects.toThrow("战局已变，请重看。");
+  const refreshed=command(c,"dual",{text:req.text});
+  const answer=await planAfter(c,refreshed,async()=>({line:"我愿同练。"}));
   expect(answer.line).toBe("我愿同练。");
 });
 it("旧记忆版本失效，角色的对白不替玩家改变双修结算",async()=>{

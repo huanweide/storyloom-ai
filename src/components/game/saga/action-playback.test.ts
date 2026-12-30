@@ -1,13 +1,15 @@
-import {it,expect,vi} from "vitest";
+import {describe,expect,it,vi} from "vitest";
 import {ACTION_SLOTS, actionProjection} from "@/core/game/action-model-registry";
 import {bindPerformers} from "./stage-rig";
 import {castFor} from "@/core/game/yunxi";
-import {readFileSync} from "node:fs";
+import {existsSync,readFileSync} from "node:fs";
 import * as THREE from "three";
 import {AnimationMixer,Line3,SkinnedMesh,Vector3} from "three";
 import {bodyTarget,bindStageContact} from "./action-targets";
 import {GLTFLoader} from "three/examples/jsm/loaders/GLTFLoader.js";
 
+// 公开版不带本地模型。放回动作清单后整组验证，缺片或损坏照常报错。
+describe.skipIf(!existsSync("public/dolls/actions/manifest.json"))("本地动作包",()=>{
 async function loadAction(name:string,folder="actions") {
   const bytes=readFileSync("public/dolls/"+folder+"/"+name+".glb");
   // 只读实际骨架和蒙皮。移除图片引用，保持原 GLB 二进制区偏移。
@@ -193,4 +195,5 @@ it("22 个主动作、5 个分支各有实际动画和骨架，同组分支也�
  expect(urls.size).toBe(27);
  expect(actionProjection("self_masturbation",manifest,"male_solo").url).toMatch(/male_solo\.glb$/);
  expect(actionProjection("hand_foot_edge",manifest,"footjob").url).not.toEqual(actionProjection("hand_foot_edge",manifest,"handjob").url);
+});
 });
