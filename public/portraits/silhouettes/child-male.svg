@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="少年古风剪影">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#2c3e40"/>
+      <stop offset="55%" stop-color="#182426"/>
+      <stop offset="100%" stop-color="#0d1416"/>
+    </radialGradient>
+    <linearGradient id="halo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f3d296" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#b88948" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#14181b"/>
+      <stop offset="100%" stop-color="#090c0e"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="206" r="158" fill="url(#halo)" stroke="#e6c27e" stroke-opacity="0.28" stroke-width="2"/>
+  <path d="M0 374 Q120 330 240 364 T512 342 V512 H0 Z" fill="#10181a" opacity="0.65"/>
+  <path d="M0 422 Q160 390 320 416 T512 398 V512 H0 Z" fill="#0b1113" opacity="0.82"/>
+  <!-- 总角少年发髻 + 圆润轮廓 + 短褐束肩 -->
+  <g fill="url(#ink)" stroke="#d9b26f" stroke-opacity="0.48" stroke-width="2.2" stroke-linejoin="round">
+    <ellipse cx="198" cy="146" rx="28" ry="26" transform="rotate(-18 198 146)"/>
+    <ellipse cx="314" cy="146" rx="28" ry="26" transform="rotate(18 314 146)"/>
+    <path d="M180 164 Q198 134 218 158 M294 158 Q314 134 332 164" fill="none" stroke="#e5c17d" stroke-opacity="0.6" stroke-width="3.5"/>
+    <path d="M192 228 Q190 156 256 154 Q322 156 320 228 Q319 278 294 300 Q276 314 256 314 Q236 314 218 300 Q193 278 192 228 Z"/>
+    <path d="M230 306 L230 342 L134 388 Q112 400 106 438 L98 512 L414 512 L406 438 Q400 400 378 388 L282 342 L282 306 Z"/>
+  </g>
+  <!-- 交领金线与发带 -->
+  <g fill="none" stroke="#e6c380" stroke-linecap="round">
+    <path d="M214 348 L272 418 M298 348 L252 402" stroke-width="2.8" stroke-opacity="0.48"/>
+    <path d="M190 164 Q168 188 158 214 M322 164 Q344 188 354 214" stroke-width="2.6" stroke-opacity="0.5"/>
+    <rect x="20" y="20" width="472" height="472" rx="18" stroke-opacity="0.22" stroke-width="1.5"/>
+  </g>
+</svg>

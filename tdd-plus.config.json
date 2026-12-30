@@ -1,0 +1,16 @@
+{
+  "name": "storyloom-ai · 钱囊/行商店铺/赠银 体验验收",
+  "test": {
+    "command": "npx vitest run src/core/game/v3570-economy-ux.test.ts src/core/game/economy-flow.test.ts src/core/game/economy.test.ts src/core/game/currency.test.ts src/core/game/shop-core.test.ts src/core/game/v3540-attack-ui.test.ts"
+  },
+  "visual": {
+    "url": "http://127.0.0.1:3001/gamesaga/cmxubl6za007zwwsl0qagej4r",
+    "steps": "tdd-plus.steps.json",
+    "check": [".ec-panel"],
+    "viewports": ["1440x900"],
+    "minContrast": 3
+  },
+  "report": {
+    "out": ".tdd-plus/economy"
+  }
+}

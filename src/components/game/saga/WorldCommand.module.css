@@ -1,0 +1,12 @@
+.dialog[open]{display:grid;gap:14px;width:min(390px,calc(100vw - 28px));max-height:88dvh;overflow:auto;box-sizing:border-box;margin:auto;padding:24px;border:1px solid #bea16d;border-radius:8px;background:#152622;color:#f4e6c8;box-shadow:0 16px 64px #0008;font:16px/1.65 "Microsoft YaHei",serif;overflow-wrap:anywhere}
+.dialog::backdrop{background:#040e11ac}
+.dialog header,.dialog section,.dialog footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.dialog header{justify-content:space-between;color:#ffdfa1;font-size:21px}
+.dialog small{font-size:13px;color:#e7d5ae}
+.dialog p{margin:0;color:#f5e9ce}
+.dialog p:empty{display:none}
+.dialog footer{justify-content:flex-end;margin-top:4px}
+.dialog[open] button{min-height:40px;padding:5px 18px;color:#ffe5b6;background:#2f4135;border:1px solid #baa073;font:inherit;cursor:pointer;border-radius:4px}
+.dialog[open] button:hover,.dialog[open] button:focus-visible{background:#435648;outline:2px solid #ecc47e;outline-offset:2px}
+.dialog[open] button:disabled{opacity:.65;cursor:default}
+

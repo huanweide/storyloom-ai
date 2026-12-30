@@ -1,0 +1,52 @@
+.modal{
+  box-sizing:border-box;color:#f6e4bd;background:#122423;
+  width:min(490px,calc(100vw - 28px));padding:0;max-height:calc(100dvh - 38px);
+  overflow:auto;margin:auto;border:1px solid #c59b5a;box-shadow:0 15px 65px #000b;
+  font:16px/1.55 "STKaiti","KaiTi","Microsoft YaHei",serif;white-space:normal;overflow-wrap:anywhere;
+}
+.modal .body,.modal .body *{box-sizing:border-box}
+.modal::backdrop{background:#040b0bbd}
+.head{display:flex;align-items:center;justify-content:space-between;background:#203532;padding:10px 15px;border-bottom:1px solid #877044}
+.head strong{font-size:21px;letter-spacing:4px}
+.body{border:0;padding:16px;display:grid;gap:12px;width:100%;min-inline-size:0;margin:0}
+.body h3,.body p{margin:0}
+.body small{font:normal 14px/1.4 "Microsoft YaHei",sans-serif;color:#d5b780}
+.actions{display:flex;gap:8px;flex-wrap:wrap;min-width:0}
+.actions:empty,.body [role="status"]:empty{display:none}
+.modal .actions button{min-height:38px;flex:0 0 auto}
+.talk,.form{background:#0c1918;padding:12px;display:grid;gap:8px;min-width:0}
+.talk{max-height:min(26dvh,205px);overflow:auto;overscroll-behavior:contain}
+.talk p{display:flex;gap:10px;align-items:baseline}
+.talk b{flex:none;max-width:36%;font-size:.9em}
+.talk p span{white-space:pre-wrap;max-height:none;overflow:visible;min-width:0}
+.talk p:nth-child(2){color:#e5bd70;margin-top:3px}
+.tag{display:inline-block;margin-right:6px;padding:0 6px;font:normal 12px/1.5 "Microsoft YaHei",sans-serif;color:#f2c97e;border:1px solid #9d7b46;background:#243530;border-radius:3px;vertical-align:1px}
+.hint{color:#d5b780;text-align:center}
+.modal .form input[type="text"],.modal .form input:not([type]){width:100%;min-width:0}
+.options,.people{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.options label{justify-content:center;border:1px solid #5c6550;padding:6px;cursor:pointer}
+.options label:has(:checked){background:#584628;border-color:#d5b780;color:#fff4d9}
+.options label:has(:disabled){opacity:.6;cursor:default}
+.modal .form .options input{height:16px;min-height:16px;width:16px;accent-color:#bd8650;margin:0}
+.result{display:grid;gap:10px;min-width:0}
+.result h3{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+.people article{background:#1c302c;border-top:2px solid #ac864c;padding:10px;min-width:0}
+.people h4{font-size:19px;margin:0;color:#f5d092}
+.people dl{margin:6px 0 0;font:14px/1.6 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+.people dl div{border-top:1px solid #d8b17a33;padding:4px 0}
+.people dt{color:#c9beaa;font-size:13px}
+.people dd{margin:0;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.people em{color:#efac90;font-style:normal}
+.people em[data-gain=true]{color:#9adaab}
+.result .union{font-size:15px;text-align:center}
+.result .family{justify-self:center;color:#f2c97e;background:transparent;border:1px solid #9d7b46;border-radius:4px;padding:4px 12px;font:normal 14px/1.5 "Microsoft YaHei",sans-serif;cursor:pointer}
+.result .family:hover,.result .family:focus-visible{background:#34463e;color:#fff4d9}
+.form label{display:flex;align-items:center;gap:10px;min-height:34px}
+.form label input[type="checkbox"]{width:18px;height:18px;accent-color:#bc5c3d}
+.form .actions{justify-content:flex-end}
+.modal .actions .confirm{color:#fff4d9;background:#8c3929}
+.modal .body input,.modal .body select{min-height:38px}
+.modal .body button:disabled{background-color:#263937;color:#dac7a6;opacity:.62}
+.modal button:focus-visible,.modal input:focus-visible,.modal select:focus-visible{outline:2px solid #f2c175;outline-offset:2px}
+@media(max-width:480px){.body{gap:9px;padding:12px}.modal .actions button{padding:7px 10px}.actions{gap:6px}}
+

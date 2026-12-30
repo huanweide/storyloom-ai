@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-29",
+  "note": "动态据点跨地区公共底图清单；wild-ferry 因 2026-12-29 生图额度耗尽（HTTP 429）暂标记 pending，待额度恢复后补图。",
+  "assets": [
+    {
+      "id": "imperial-street",
+      "file": "/weaver/world/imperial-street.webp",
+      "status": "ready",
+      "title": "帝都 · 东市坊街",
+      "settlementKinds": ["imperial_capital", "city", "port_town"],
+      "tags": ["exterior", "street", "dusk", "market", "capital"],
+      "scene": "宽阔青石长街向右延伸，重檐木构牌楼、朱漆青瓦、无字酒旗与暖金灯笼，远景暮霞薄雾中可见巍峨帝都城楼。",
+      "width": 1376,
+      "height": 768
+    },
+    {
+      "id": "sect-gate",
+      "file": "/weaver/world/sect-gate.webp",
+      "status": "ready",
+      "title": "宗门 · 山门石阶",
+      "settlementKinds": ["sect", "mountain_stronghold"],
+      "tags": ["exterior", "gate", "mountain", "snow", "sect"],
+      "scene": "古朴青石云纹牌坊屹立石阶顶端，阶旁古松盘曲、青铜三足香炉飘烟，云雾远处可见飞檐殿宇与雪岭群峰。",
+      "width": 1376,
+      "height": 768
+    },
+    {
+      "id": "valley-spring",
+      "file": "/weaver/world/valley-spring.webp",
+      "status": "ready",
+      "title": "秘境 · 山谷水潭（洗剑泉）",
+      "settlementKinds": ["secret", "wild", "sect_subarea"],
+      "tags": ["exterior", "spring", "water", "mist", "mountain", "secret"],
+      "scene": "青黑岩壁、苍松与薄雪苔石间掩映一汪碧绿温热石潭，水面暖雾袅袅，天然青石台与细溪相邻，一缕天光穿过林隙。",
+      "width": 1376,
+      "height": 768
+    },
+    {
+      "id": "wild-ferry",
+      "file": null,
+      "status": "pending",
+      "title": "荒野 · 江畔野渡",
+      "settlementKinds": ["ferry", "water_market", "wild"],
+      "tags": ["exterior", "river", "ferry", "boat", "mist"],
+      "scene": "待补绘：薄雾水岸古旧木栈桥与深木乌篷货船，暖黄风灯、封蜡货箱与浅滩芦苇。",
+      "width": null,
+      "height": null,
+      "pendingReason": "2026-12-29 image-generator HTTP 429 RESOURCE_EXHAUSTED（约 5 小时重置），未生成文件。"
+    }
+  ]
+}

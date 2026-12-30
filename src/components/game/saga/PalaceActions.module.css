@@ -1,0 +1,72 @@
+.desk{
+  --ink:#35221c; --seal:#883821; --gold:#cfad72; --paper:#fcf1d9; --jade:#173636;
+  position:fixed; inset:0; margin:auto; padding:0; color:var(--ink);
+  background-color:var(--paper); border:1px solid #b28a4f; border-radius:5px;
+  width:min(610px,calc(100vw - 28px)); max-width:none; max-height:calc(100dvh - 34px);
+  font:16px/1.65 "Microsoft YaHei",sans-serif; color-scheme:light; overflow:auto;
+  box-shadow:0 20px 80px #110c09ad,0 0 0 3px #241914; overscroll-behavior:contain;
+}
+.desk::backdrop{background:rgba(7,18,19,.63)}
+.frame{border:1px solid #b89760;margin:6px}
+.frame header,.frame footer,.to{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.frame header{padding:13px 21px;background:var(--jade);color:var(--paper);border-bottom:3px double var(--gold)}
+.frame header span{
+  border-radius:3px; border:1px solid #e5bd83; outline:1px solid #e5bd83;outline-offset:2px;
+  background-color:var(--seal);color:#fff0c7;padding:3px;font:700 21px/1 KaiTi,serif;
+}
+.frame h2,.frame h3{margin:0;font:700 24px/1.4 "STKaiti",KaiTi,serif;letter-spacing:.06em}
+.frame h3{font-size:20px}
+.frame small{font:14px/1.6 "Microsoft YaHei",sans-serif;color:#655138}
+.frame p,.frame pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.frame pre{font:19px/1.85 "STKaiti",KaiTi,serif;max-height:33dvh;overflow:auto;padding:12px 16px;background:#fff8e8;border-inline:2px solid #b99b6c}
+.body,.frame form{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:15px;border:none;margin:0;padding:0}
+.body{padding:clamp(14px,3vw,25px)}
+.frame button,.frame select,.frame textarea{
+  font:inherit;font-size:16px;min-height:42px;padding:6px 13px;color:var(--ink);border:1px solid #a08352;
+  border-radius:3px;background-color:#fff9ea;cursor:pointer;max-width:100%;box-sizing:border-box;
+}
+.frame button:focus-visible,.frame select:focus-visible,.frame textarea:focus-visible{outline:3px solid #28716d;outline-offset:2px}
+.frame button:hover:enabled{border-color:var(--seal);box-shadow:inset 0 0 0 1px var(--gold)}
+.frame button:disabled{opacity:.65;cursor:not-allowed}
+.frame button.primary{background-color:var(--seal);color:#fff8de;border-color:#782f21;margin-left:auto;padding-inline:21px}
+.frame header button{margin-left:auto;background-color:var(--jade);color:#ffeccc;font-size:14px;padding:5px 10px;border-color:#ab925d}
+.frame header button:focus-visible{outline-color:#ffeccc}
+.frame textarea{
+  display:block;width:100%;margin-top:8px;padding:10px 14px;line-height:1.9;resize:vertical;cursor:text;
+  background-image:repeating-linear-gradient(transparent,transparent calc(1.9em - 1px),#e8dabc calc(1.9em - 1px),#e8dabc 1.9em);
+  background-position:0 10px;
+}
+.frame textarea::placeholder{color:#79603b}
+.to{justify-content:space-between}
+.to select{margin-left:6px}
+.ways{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.ways button[aria-pressed=true]{background-color:var(--jade);color:#fff2cd;border-color:#173636;box-shadow:inset 0 -3px var(--gold)}
+.frame footer{border-top:1px solid #ceb78a;padding-top:13px}
+.frame .error{color:#8a2415;padding:0 20px 18px}
+@media(max-width:520px){
+  .frame header{padding:10px 12px}
+  .frame h2{font-size:20px}
+  .frame button,.frame button.primary{padding:7px 9px}
+  .ways button{padding-inline:0}
+  .frame footer,.to{gap:7px}
+  .body,.frame form{gap:11px}
+  .frame small{font-size:13px}
+}
+
+/* 城镇公共布局保留，宫门让开中轴，行动在一行内依次排开。 */
+.venue[data-venue="palace"] :global(.stage-seat){bottom:10%}
+.venue[data-venue="palace"] :global(.stage-actions)>button{flex:1 1 148px;min-width:0;background-color:#203e3b}
+.venue[data-venue="palace"] :global(.stage-actions)>button[data-op="gate-plan"]{
+  background:#803826 linear-gradient(140deg,#8a4129,#672a20);border-color:#dbaf6d;
+}
+.venue[data-venue="palace"] :global(.stage-actions)>button:has(+button[data-op="palaceSeal"]){
+  background:#203e3b;border-color:#9c895e;
+}
+.venue[data-venue="palace"] :global(.stage-actions)>button:focus-visible{outline:2px solid #ffe4a2;outline-offset:1px}
+@media(max-width:700px){
+  .venue[data-venue="palace"] :global(.stage-actors){justify-content:space-around}
+  .venue[data-venue="palace"] :global(.stage-seat){bottom:0}
+  .venue[data-venue="palace"] :global(.stage-actions)>button{flex-basis:134px}
+  .venue[data-venue="palace"] :global(.stage-desk){min-width:0}
+  .venue[data-venue="palace"] :global(.stage-tray[data-tab="现场"]){max-height:28dvh}
+}

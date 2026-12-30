@@ -1,0 +1,1193 @@
+/* ===== 巡守卫所 · 朱漆描金古风一屏（值房 / 悬赏墙 / 监牢 / 公堂）=====
+   公堂用专属 AI 真人公堂全景作底：法官居中、左右真人皂隶、堂下证人。
+   案卷收成底部三栏半透明朱金漆案，不遮堂上人脸；全部限定在 .fv[data-justice] 下。 */
+
+.fv[data-justice] .fv-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fv[data-justice] .js-root {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  container-type: inline-size;
+  color: #f2ead8;
+  font: 14px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fv[data-justice] .js-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 28%;
+  z-index: -3;
+  pointer-events: none;
+}
+
+.fv[data-justice] .js-bg-shade {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(8, 11, 14, .78) 0%, rgba(8, 11, 14, .22) 18%, rgba(8, 11, 14, .06) 42%, rgba(8, 11, 14, .36) 72%, rgba(8, 11, 14, .86) 100%);
+}
+
+.fv[data-justice] .js-root:not([data-area="court"]) .js-bg-shade {
+  background: linear-gradient(180deg, rgba(8, 11, 14, .82) 0%, rgba(9, 13, 16, .66) 45%, rgba(7, 10, 13, .88) 100%);
+}
+
+.fv[data-justice] .js-scene {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  color: inherit;
+}
+
+/* ---------- 顶部题名与状态 ---------- */
+.fv[data-justice] .js-head {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  padding: 10px clamp(14px, 2cqw, 28px) 6px;
+  max-width: 100%;
+  text-shadow: 0 2px 10px #000d;
+  pointer-events: auto;
+}
+
+.fv[data-justice] .js-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  letter-spacing: .2em;
+  color: #ecd6ab;
+  padding: 2px 11px 2px 4px;
+  border: 1px solid rgba(216, 176, 106, .42);
+  border-radius: 3px;
+  background: rgba(24, 16, 13, .82);
+  backdrop-filter: blur(4px);
+}
+
+.fv[data-justice] .js-kicker i {
+  font-style: normal;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 2px;
+  background: linear-gradient(145deg, #a92e23, #771910);
+  color: #fff2d8;
+  font: 600 14px/1 "STKaiti", "KaiTi", serif;
+  letter-spacing: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 168, .35);
+}
+
+.fv[data-justice] .js-head h1 {
+  margin: 5px 0 2px;
+  font: 700 clamp(24px, 2.8cqw, 36px)/1.15 "STKaiti", "KaiTi", serif;
+  letter-spacing: .22em;
+  color: #fbf1da;
+  text-shadow: 0 3px 16px #000e, 0 0 26px rgba(214, 155, 72, .25);
+}
+
+.fv[data-justice] .js-head > p {
+  margin: 0;
+  max-width: 44em;
+  font: 13px/1.55 "STKaiti", "KaiTi", serif;
+  color: #e5d6b8;
+  letter-spacing: .03em;
+}
+
+.fv[data-justice] .js-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 7px;
+  text-shadow: none;
+}
+
+.fv[data-justice] .js-wanted-pill {
+  padding: 3px 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(155, 203, 166, .45);
+  background: rgba(22, 48, 34, .85);
+  color: #d4f3dc;
+  font: 600 13px/1.4 "STKaiti", "KaiTi", serif;
+  letter-spacing: .12em;
+}
+
+.fv[data-justice] .js-wanted-pill[data-wanted="wanted"],
+.fv[data-justice] .js-wanted-pill[data-wanted="hunted"],
+.fv[data-justice] .js-wanted-pill[data-wanted="dead_or_alive"] {
+  border-color: rgba(236, 118, 96, .65);
+  background: rgba(110, 26, 18, .88);
+  color: #ffe1d2;
+}
+
+.fv[data-justice] .js-wanted-pill[data-wanted="noticed"] {
+  border-color: rgba(216, 176, 106, .55);
+  background: rgba(82, 58, 20, .85);
+  color: #f8e2b6;
+}
+
+.fv[data-justice] .js-stat-chip {
+  padding: 3px 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(216, 176, 106, .26);
+  background: rgba(18, 20, 22, .74);
+  color: #d9cbb0;
+  font-size: 12px;
+}
+
+.fv[data-justice] .js-stat-chip b {
+  color: #ffd98e;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fv[data-justice] .js-maskbtn {
+  margin-left: 2px;
+  padding: 3px 12px;
+  border: 1px solid rgba(216, 176, 106, .38);
+  border-radius: 3px;
+  background: rgba(30, 24, 20, .8);
+  color: #f0d7a7;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fv[data-justice] .js-maskbtn[aria-pressed="true"] {
+  background: linear-gradient(135deg, #9b2b20, #6d1a12);
+  border-color: #e3b567;
+  color: #fff3d9;
+}
+
+.fv[data-justice] .js-points {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 2px;
+  border-radius: 4px;
+  background: rgba(12, 14, 16, .68);
+  border: 1px solid rgba(216, 176, 106, .2);
+}
+
+.fv[data-justice] .js-point {
+  min-height: 28px;
+  padding: 3px 11px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: #d6c8ad;
+  font: 600 13px/1.3 "STKaiti", "KaiTi", serif;
+  letter-spacing: .08em;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+
+.fv[data-justice] .js-point:hover { color: #fff0ce; background: rgba(216, 176, 106, .14); }
+.fv[data-justice] .js-point[aria-pressed="true"] {
+  background: linear-gradient(135deg, #9e2c21, #741b12);
+  border-color: rgba(232, 188, 110, .6);
+  color: #fff2d6;
+}
+
+/* ---------- 中央区 ---------- */
+.fv[data-justice] .js-main {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px clamp(12px, 2cqw, 26px) 8px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #a8844d #17120e;
+}
+
+.fv[data-justice] .js-root[data-area="court"] .js-main {
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  padding-bottom: 8px;
+}
+
+/* ---------- 通用按钮与输入（朱金体系） ---------- */
+.fv[data-justice] .js-sub {
+  margin: 0 0 7px;
+  font: 700 14px/1.35 "STKaiti", "KaiTi", serif;
+  letter-spacing: .16em;
+  color: #f0cf8d;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fv[data-justice] .js-sub small { font: 400 11px/1.3 "Microsoft YaHei", sans-serif; color: #b7a688; letter-spacing: 0; }
+.fv[data-justice] .js-lead { margin: 8px 0 10px; font: 14.5px/1.65 "STKaiti", "KaiTi", serif; color: #e8dac0; }
+.fv[data-justice] .js-note { margin: 8px 0 0; font-size: 12.5px; color: #c6b697; }
+.fv[data-justice] .js-lastnote { margin: 6px 0 0; font-size: 12px; color: #d9c7a3; }
+
+.fv[data-justice] .js-act {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 13px;
+  text-align: left;
+  border: 1px solid rgba(216, 176, 106, .34);
+  border-radius: 4px;
+  background: linear-gradient(165deg, rgba(48, 38, 29, .92), rgba(27, 22, 19, .94));
+  box-shadow: inset 0 1px 0 rgba(255, 226, 168, .07);
+  color: #f5e8cd;
+  cursor: pointer;
+  font: 600 14.5px/1.35 "STKaiti", "KaiTi", serif;
+  letter-spacing: .06em;
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+
+.fv[data-justice] .js-act small { font: 400 11px/1.35 "Microsoft YaHei", sans-serif; color: #bfa987; letter-spacing: 0; }
+.fv[data-justice] .js-act:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgba(238, 196, 120, .8);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45), 0 0 14px rgba(216, 160, 70, .18);
+}
+.fv[data-justice] .js-act:disabled { opacity: .45; cursor: not-allowed; }
+
+.fv[data-justice] .js-act.js-key {
+  border-color: rgba(245, 198, 118, .78);
+  background: linear-gradient(135deg, #b63626 0%, #962419 52%, #7a1a12 100%);
+  color: #fff3da;
+  box-shadow: inset 0 1px 0 rgba(255, 216, 150, .3), 0 6px 18px rgba(120, 20, 12, .35);
+}
+.fv[data-justice] .js-act.js-key small { color: #f4d3a4; }
+.fv[data-justice] .js-act.js-key:hover:not(:disabled) {
+  background: linear-gradient(135deg, #cb4130 0%, #aa2b1e 60%, #8d2016 100%);
+  border-color: #ffe0a6;
+}
+
+.fv[data-justice] .js-btn-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.fv[data-justice] .js-btn-row .js-act { flex: 1; min-width: 110px; }
+
+.fv[data-justice] .js-input,
+.fv[data-justice] .js-textarea,
+.fv[data-justice] .js-case-pick {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid rgba(216, 176, 106, .34);
+  border-radius: 4px;
+  background: rgba(12, 11, 10, .8);
+  color: #f7ecd4;
+  font: 13px/1.5 "Microsoft YaHei", sans-serif;
+  outline: none;
+}
+.fv[data-justice] .js-textarea { resize: none; }
+.fv[data-justice] .js-input:focus,
+.fv[data-justice] .js-textarea:focus,
+.fv[data-justice] .js-case-pick:focus { border-color: #e5b969; box-shadow: 0 0 0 2px rgba(229, 185, 105, .16); }
+.fv[data-justice] .js-case-pick { width: auto; min-width: 160px; }
+
+.fv[data-justice] .js-mini-btn {
+  padding: 4px 10px;
+  border: 1px solid rgba(216, 176, 106, .42);
+  border-radius: 3px;
+  background: rgba(44, 34, 25, .9);
+  color: #f1d59c;
+  font: 600 12px/1.4 "STKaiti", "KaiTi", serif;
+  cursor: pointer;
+}
+.fv[data-justice] .js-mini-btn:hover { border-color: #ecc67d; background: rgba(86, 56, 30, .95); }
+.fv[data-justice] .js-mini-gold { background: #8f251b; color: #fff1d6; border-color: #e9b86c; }
+
+.fv[data-justice] .js-quote {
+  margin: 6px 0 0;
+  padding: 7px 10px;
+  border-left: 3px solid #c5392b;
+  border-radius: 0 4px 4px 0;
+  background: linear-gradient(90deg, rgba(144, 36, 24, .24), rgba(255, 236, 196, .05));
+  font: 13.5px/1.6 "STKaiti", "KaiTi", serif;
+  color: #f9e8c8;
+}
+
+.fv[data-justice] .js-seal {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 46px;
+  min-height: 32px;
+  padding: 2px 6px;
+  border: 2px solid rgba(255, 214, 160, .85);
+  outline: 1px solid #b33528;
+  outline-offset: -4px;
+  border-radius: 2px;
+  background: #a32b20;
+  color: #fff2dc;
+  font: 700 14px/1.2 "STKaiti", "KaiTi", serif;
+  letter-spacing: .1em;
+  transform: rotate(-6deg);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .4);
+}
+
+/* ---------- 公堂三栏案卷坞 ---------- */
+.fv[data-justice] .js-court-dock {
+  width: min(1160px, 100%);
+  max-height: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(222, 182, 110, .52);
+  border-top: 3px solid #a92e23;
+  border-radius: 6px;
+  background:
+    radial-gradient(120% 100% at 0% 0%, rgba(140, 38, 26, .16), transparent 55%),
+    linear-gradient(175deg, rgba(25, 20, 17, .92) 0%, rgba(16, 14, 13, .94) 100%);
+  backdrop-filter: blur(7px);
+  box-shadow: 0 -8px 42px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 224, 168, .12);
+  overflow: hidden;
+}
+
+.fv[data-justice] .js-dock-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid rgba(216, 176, 106, .22);
+  background: rgba(255, 220, 150, .03);
+}
+
+.fv[data-justice] .js-dock-title { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.fv[data-justice] .js-dock-title > b { font: 700 19px/1.2 "STKaiti", "KaiTi", serif; color: #ffe6b8; letter-spacing: .12em; }
+.fv[data-justice] .js-bar-caption { font-size: 12px; color: #cdbd9e; }
+
+.fv[data-justice] .js-tag-gold {
+  padding: 2px 8px;
+  border: 1px solid rgba(216, 176, 106, .5);
+  border-radius: 3px;
+  background: rgba(120, 78, 24, .35);
+  color: #ffd98e;
+  font-size: 11.5px;
+}
+
+.fv[data-justice] .js-dock-bar-actions { display: flex; align-items: center; gap: 7px; }
+
+.fv[data-justice] .js-dock-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.18fr 1fr .95fr;
+  overflow: hidden;
+}
+
+.fv[data-justice] .js-dock-grid > div {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 13px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #8f6e3c transparent;
+}
+.fv[data-justice] .js-dock-grid > div + div { border-left: 1px solid rgba(216, 176, 106, .18); }
+
+/* 证人席 */
+.fv[data-justice] .js-wit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.fv[data-justice] .js-wit-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(216, 176, 106, .3);
+  border-left: 3px solid #c8a05c;
+  border-radius: 4px;
+  background: linear-gradient(120deg, rgba(58, 44, 30, .62), rgba(30, 24, 20, .65));
+}
+.fv[data-justice] .js-avatar {
+  position: relative;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid #d6ad62;
+  background: radial-gradient(circle at 35% 30%, #8e2b20, #4a1610);
+  display: grid;
+  place-items: center;
+}
+.fv[data-justice] .js-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.fv[data-justice] .js-avatar i { font-style: normal; font: 700 19px/1 "STKaiti", "KaiTi", serif; color: #ffecc8; }
+.fv[data-justice] .js-wit-body { flex: 1; min-width: 0; }
+.fv[data-justice] .js-wit-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.fv[data-justice] .js-wit-head b { font: 700 15.5px/1.2 "STKaiti", "KaiTi", serif; color: #ffe7b6; }
+.fv[data-justice] .js-wit-head small { font-size: 11px; color: #bda988; }
+.fv[data-justice] .js-wit-head em {
+  margin-left: auto;
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(163, 43, 32, .85);
+  color: #ffe8c8;
+  font-size: 10.5px;
+}
+.fv[data-justice] .js-wit-body p { margin: 3px 0 0; font-size: 12px; line-height: 1.5; color: #e3d5b9; }
+.fv[data-justice] .js-empty-wit { margin: 4px 0; font: 14px/1.7 "STKaiti", "KaiTi", serif; color: #c9b892; }
+.fv[data-justice] .js-rule-tip { margin: 8px 0 0; font-size: 11px; line-height: 1.45; color: #a99879; }
+
+.fv[data-justice] .js-ev-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 7px; }
+.fv[data-justice] .js-ev-chip {
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(216, 176, 106, .32);
+  background: rgba(255, 220, 160, .07);
+  font-size: 11.5px;
+  color: #ecd6a8;
+}
+.fv[data-justice] .js-ev-chip[data-kind="witness"] { border-color: rgba(214, 96, 74, .55); background: rgba(150, 36, 24, .26); color: #ffd7c6; }
+
+.fv[data-justice] .js-verdict-col { display: flex; flex-direction: column; gap: 6px; }
+.fv[data-justice] .js-judge-btn {
+  align-items: center;
+  text-align: center;
+  padding: 10px 12px;
+  font-size: 21px;
+  letter-spacing: .28em;
+}
+.fv[data-justice] .js-judge-btn small { font-size: 11px; letter-spacing: .02em; }
+
+.fv[data-justice] .js-court-reopen {
+  margin: 0 auto 6px;
+  display: block;
+  padding: 8px 22px;
+  border: 1px solid rgba(232, 188, 110, .7);
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(130, 30, 20, .92), rgba(70, 18, 13, .92));
+  color: #ffecc8;
+  font: 600 15px/1.4 "STKaiti", "KaiTi", serif;
+  letter-spacing: .1em;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+
+/* ---------- 值房 · 悬赏墙 ---------- */
+.fv[data-justice] .js-sheet {
+  width: min(960px, 97%);
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #9c7a45 #17120e;
+  padding: 12px 18px 14px;
+  border: 1px solid rgba(216, 176, 106, .45);
+  border-radius: 6px;
+  background:
+    radial-gradient(110% 80% at 100% 0%, rgba(150, 40, 26, .16), transparent 55%),
+    linear-gradient(158deg, rgba(26, 22, 19, .95) 0%, rgba(17, 15, 14, .96) 100%);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7), inset 0 1px 0 rgba(255, 226, 168, .1);
+  color: #eee3cb;
+}
+
+.fv[data-justice] .js-wall-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid rgba(216, 176, 106, .24);
+  padding-bottom: 8px;
+}
+.fv[data-justice] .js-wall-tabs button {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid rgba(216, 176, 106, .25);
+  border-radius: 4px;
+  background: rgba(255, 226, 170, .04);
+  color: #d9c8a8;
+  font: 700 16px/1.3 "STKaiti", "KaiTi", serif;
+  letter-spacing: .1em;
+  cursor: pointer;
+}
+.fv[data-justice] .js-wall-tabs button small { font: 400 11.5px/1.2 "Microsoft YaHei", sans-serif; color: #ab9a7c; letter-spacing: 0; }
+.fv[data-justice] .js-wall-tabs button[aria-selected="true"] {
+  background: linear-gradient(135deg, #a52d22, #731b12);
+  border-color: #e8b968;
+  color: #fff3d8;
+}
+.fv[data-justice] .js-wall-tabs button[aria-selected="true"] small { color: #f6d7a4; }
+
+/* 宣纸缉拿告示 */
+.fv[data-justice] .js-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  gap: 12px;
+  margin: 10px 0 12px;
+}
+
+.fv[data-justice] .js-poster {
+  position: relative;
+  padding: 13px 14px 12px;
+  border-radius: 2px;
+  color: #2b1c12;
+  background:
+    radial-gradient(circle at 15% 10%, rgba(255, 255, 255, .5), transparent 45%),
+    linear-gradient(160deg, #f2e4c5 0%, #e7d3aa 70%, #dcc290 100%);
+  border: 1px solid #b8965c;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .42), inset 0 0 28px rgba(146, 102, 42, .18);
+}
+.fv[data-justice] .js-poster-top { display: flex; align-items: center; gap: 11px; }
+.fv[data-justice] .js-poster-stamp {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 3px double #b32419;
+  border-radius: 3px;
+  color: #b32419;
+  font: 700 16px/1.05 "STKaiti", "KaiTi", serif;
+  transform: rotate(-8deg);
+  opacity: .88;
+}
+.fv[data-justice] .js-poster h3 { margin: 0; font: 700 22px/1.2 "STKaiti", "KaiTi", serif; letter-spacing: .12em; color: #26170d; }
+.fv[data-justice] .js-poster-top small { font-size: 11.5px; color: #6f5335; }
+.fv[data-justice] .js-poster-bounty {
+  margin: 9px 0 3px;
+  padding: 5px 8px;
+  border-top: 1px solid rgba(110, 72, 32, .28);
+  border-bottom: 1px solid rgba(110, 72, 32, .28);
+  font: 600 14px/1.4 "STKaiti", "KaiTi", serif;
+  color: #5c3b1e;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.fv[data-justice] .js-poster-bounty b { font: 700 24px/1 "STKaiti", "KaiTi", serif; color: #b32419; }
+.fv[data-justice] .js-poster-meta { margin: 5px 0 8px; font-size: 11.5px; color: #5f472c; }
+.fv[data-justice] .js-poster-acts { display: grid; grid-template-columns: 1fr 1.2fr; gap: 6px; }
+.fv[data-justice] .js-poster .js-act {
+  padding: 6px 8px;
+  align-items: center;
+  text-align: center;
+  font-size: 13px;
+  border-color: rgba(92, 56, 24, .45);
+  background: rgba(255, 248, 230, .55);
+  color: #4a2d16;
+}
+.fv[data-justice] .js-poster .js-act:hover:not(:disabled) { background: rgba(255, 250, 236, .95); border-color: #8b3a24; box-shadow: none; }
+.fv[data-justice] .js-poster .js-act.js-key { background: linear-gradient(135deg, #b83324, #8b2015); color: #fff3dc; border-color: #9c261a; }
+
+.fv[data-justice] .js-report {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(216, 176, 106, .25);
+  border-radius: 5px;
+  background: rgba(255, 226, 170, .04);
+}
+.fv[data-justice] .js-crime-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 9px; }
+.fv[data-justice] .js-pill {
+  padding: 5px 12px;
+  border: 1px solid rgba(216, 176, 106, .34);
+  border-radius: 999px;
+  background: rgba(18, 15, 13, .7);
+  color: #e2d2b2;
+  font: 600 13px/1.4 "STKaiti", "KaiTi", serif;
+  letter-spacing: .06em;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+.fv[data-justice] .js-pill:hover { border-color: #e8be74; color: #fff0d0; }
+.fv[data-justice] .js-pill[aria-checked="true"] {
+  background: linear-gradient(135deg, #a92e23, #7c1d14);
+  border-color: #f0c573;
+  color: #fff5e0;
+  box-shadow: 0 0 12px rgba(196, 58, 38, .3);
+}
+.fv[data-justice] .js-report-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: stretch; }
+
+.fv[data-justice] .js-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  font-size: 12px;
+  color: #cbb997;
+}
+
+/* 悬红榜（真实揭榜任务） */
+.fv[data-justice] .js-bounty-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  gap: 10px;
+}
+.fv[data-justice] .js-bounty-card {
+  display: flex;
+  flex-direction: column;
+  padding: 11px 13px;
+  border: 1px solid rgba(216, 176, 106, .34);
+  border-top: 3px solid #b98d42;
+  border-radius: 5px;
+  background: linear-gradient(170deg, rgba(44, 34, 25, .86), rgba(24, 19, 16, .9));
+}
+.fv[data-justice] .js-bounty-card header { display: flex; align-items: center; gap: 7px; }
+.fv[data-justice] .js-bounty-kind {
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: #a32b20;
+  color: #ffedd0;
+  font: 700 11.5px/1.4 "STKaiti", "KaiTi", serif;
+}
+.fv[data-justice] .js-bounty-state { font-size: 11.5px; color: #c7b48f; }
+.fv[data-justice] .js-bounty-state.st-active, .fv[data-justice] .js-bounty-state.st-accepted { color: #ffd070; }
+.fv[data-justice] .js-bounty-state.st-done { color: #9fd9ae; }
+.fv[data-justice] .js-bounty-pay { margin-left: auto; font: 700 22px/1 "STKaiti", "KaiTi", serif; color: #ffd279; }
+.fv[data-justice] .js-bounty-pay small { font-size: 12px; color: #d5bd92; }
+.fv[data-justice] .js-bounty-card h4 { margin: 7px 0 3px; font: 700 17px/1.35 "STKaiti", "KaiTi", serif; color: #fbe8c2; }
+.fv[data-justice] .js-bounty-giver { margin: 0; font-size: 11.5px; color: #c6a874; }
+.fv[data-justice] .js-bounty-sum { margin: 6px 0; font-size: 12.5px; line-height: 1.55; color: #ddd0b6; }
+.fv[data-justice] .js-bounty-info { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 3px; font-size: 11px; color: #9e9076; }
+.fv[data-justice] .js-bounty-info li.known { color: #e7d4ad; }
+
+.fv[data-justice] .js-active-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 11px;
+  padding: 8px 12px;
+  border: 1px solid rgba(232, 185, 104, .5);
+  border-radius: 4px;
+  background: rgba(112, 74, 22, .24);
+  font-size: 12.5px;
+  color: #f7e4be;
+}
+.fv[data-justice] .js-active-banner > div { display: flex; gap: 6px; }
+
+.fv[data-justice] .js-nego {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(216, 176, 106, .3);
+  display: grid;
+  gap: 7px;
+}
+.fv[data-justice] .js-nego-msgs { display: grid; gap: 4px; max-height: 130px; overflow-y: auto; }
+.fv[data-justice] .js-nego-msgs p { margin: 0; padding: 4px 8px; border-radius: 4px; font-size: 12px; line-height: 1.5; background: rgba(255, 235, 195, .07); color: #eadcc0; }
+.fv[data-justice] .js-nego-msgs p.me { background: rgba(162, 43, 32, .28); color: #ffe6d4; }
+.fv[data-justice] .js-quick-asks { display: flex; gap: 6px; }
+.fv[data-justice] .js-quick-asks button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px solid rgba(216, 176, 106, .3);
+  border-radius: 3px;
+  background: rgba(255, 225, 165, .06);
+  color: #efd39b;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.fv[data-justice] .js-nego-input { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.fv[data-justice] .js-nego-input .js-act { padding: 6px 12px; align-items: center; }
+.fv[data-justice] .js-done-note { margin: auto 0 0; padding-top: 6px; font-size: 11.5px; color: #9fd9ae; }
+
+/* ---------- 监牢 ---------- */
+.fv[data-justice] .js-cell-sheet { width: min(760px, 96%); }
+.fv[data-justice] .js-cell-head { margin: 0 0 8px; font: 700 24px/1.3 "STKaiti", "KaiTi", serif; letter-spacing: .2em; color: #f5d99e; }
+.fv[data-justice] .js-cell-card {
+  margin-top: 9px;
+  padding: 12px 14px;
+  border: 1px solid rgba(216, 176, 106, .32);
+  border-radius: 5px;
+  background: rgba(255, 230, 180, .05);
+}
+.fv[data-justice] .js-cell-top { display: flex; align-items: center; justify-content: space-between; }
+.fv[data-justice] .js-cell-top b { font: 700 20px/1.2 "STKaiti", "KaiTi", serif; color: #ffe7b8; }
+.fv[data-justice] .js-cell-card p { margin: 6px 0 0; font-size: 13px; color: #d8c8aa; }
+.fv[data-justice] .js-days-bar { height: 5px; margin-top: 7px; border-radius: 99px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.fv[data-justice] .js-days-bar i { display: block; height: 100%; background: linear-gradient(90deg, #c5392b, #e2b365); }
+.fv[data-justice] .js-cell-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+
+/* ---------- 行囊与底部导航 ---------- */
+.fv[data-justice] .js-foot { flex: none; padding: 0 clamp(14px, 2cqw, 26px); max-height: 76px; overflow: hidden; }
+.fv[data-justice] .js-foot .tk-bar { margin: 0; padding: 4px 8px; background: rgba(16, 14, 12, .78); border-color: rgba(216, 176, 106, .3); }
+
+.fv[data-justice] .js-roomnav {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 5px clamp(14px, 2cqw, 26px) 8px;
+  justify-content: center;
+}
+.fv[data-justice] .js-roomnav button {
+  flex: 0 1 240px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 14px;
+  border: 1px solid rgba(216, 176, 106, .24);
+  border-radius: 4px;
+  background: rgba(14, 12, 11, .76);
+  backdrop-filter: blur(4px);
+  color: #dfd0b2;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+.fv[data-justice] .js-roomnav button b { font: 700 15px/1.3 "STKaiti", "KaiTi", serif; letter-spacing: .12em; }
+.fv[data-justice] .js-roomnav button small { font-size: 11px; color: #a99879; }
+.fv[data-justice] .js-roomnav button:hover { border-color: rgba(232, 188, 110, .6); }
+.fv[data-justice] .js-roomnav button[aria-current="page"] {
+  border-color: #e3b565;
+  background: linear-gradient(135deg, rgba(152, 40, 28, .92), rgba(96, 24, 16, .92));
+  color: #fff3da;
+}
+.fv[data-justice] .js-roomnav button[aria-current="page"] small { color: #f2d2a1; }
+
+@media (max-width: 1100px) {
+  .fv[data-justice] .js-dock-grid { grid-template-columns: 1fr 1fr; }
+  .fv[data-justice] .js-verdict-col { grid-column: span 2; flex-direction: row; flex-wrap: wrap; align-items: center; border-top: 1px solid rgba(216, 176, 106, .18); border-left: 0 !important; }
+  .fv[data-justice] .js-verdict-col .js-act { flex: 1; }
+  .fv[data-justice] .js-verdict-col .js-quote { flex: 2; margin: 0; }
+  .fv[data-justice] .js-head > p { display: none; }
+}
+
+@container (max-width: 760px) {
+  .fv[data-justice] .js-head > p { display: none; }
+  .fv[data-justice] .js-dock-grid { grid-template-columns: 1fr; overflow-y: auto; }
+  .fv[data-justice] .js-dock-grid > div { overflow: visible; }
+  .fv[data-justice] .js-verdict-col { grid-column: auto; flex-direction: column; }
+  .fv[data-justice] .js-cell-acts { grid-template-columns: 1fr; }
+  .fv[data-justice] .js-report-row { grid-template-columns: 1fr; }
+  .fv[data-justice] .js-roomnav button small { display: none; }
+}
+
+/* ==================== 职位与升迁表 / 堂上官席（墨金朱漆） ==================== */
+.fv[data-justice] .js-root[data-area="wall"] .js-main { align-items: flex-start; }
+.fv[data-justice] .js-root[data-area="wall"] .js-wall-sheet { align-self: flex-start; }
+
+/* 头像：有定妆照则显脸，无头像则用朱金姓氏官印章 */
+.of-avatar {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid #d6ad62;
+  background: radial-gradient(circle at 35% 30%, #9a2d22, #4b140e);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .35), inset 0 0 0 2px rgba(255, 226, 160, .12);
+}
+.of-avatar.sq { border-radius: 6px; }
+.of-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.of-avatar i {
+  font-style: normal;
+  font: 700 1.05em/1 "STKaiti", "KaiTi", serif;
+  color: #ffe8b8;
+  border: 1px solid rgba(255, 230, 175, .55);
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+/* 公堂案卷坞：堂上官席条 */
+.of-bench-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(216, 176, 106, .2);
+  background: linear-gradient(90deg, rgba(115, 30, 20, .26), rgba(20, 26, 30, .45) 45%, rgba(20, 26, 30, .3));
+}
+.of-judge-card { flex: none; width: 310px; max-width: 32%; }
+.of-judge-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(227, 181, 101, .48);
+  background: rgba(110, 28, 20, .28);
+  color: #ffe8bf;
+  text-align: left;
+  cursor: pointer;
+}
+.of-judge-btn:hover { background: rgba(140, 38, 26, .45); border-color: #f0c476; }
+.of-judge-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.of-judge-txt small { font-size: 11px; color: #f2c98b; letter-spacing: .08em; }
+.of-judge-txt b { font: 700 17px/1.2 "STKaiti", "KaiTi", serif; color: #fff1d2; }
+.of-judge-txt b em {
+  font-style: normal; font-size: 11px; font-weight: 600; margin-left: 5px;
+  padding: 1px 6px; border-radius: 3px; color: #ffd894;
+  background: rgba(173, 50, 32, .5); border: 1px solid rgba(240, 180, 100, .35);
+}
+.of-judge-txt i { font-style: normal; font-size: 10.5px; color: #cbb996; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.of-judge-empty { font-size: 12px; color: #c9b48e; }
+
+.of-seat-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.of-seat-chip {
+  display: flex; align-items: center; gap: 7px;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid rgba(196, 162, 104, .32);
+  border-radius: 20px;
+  background: rgba(15, 22, 26, .6);
+  color: #edd9b2;
+  cursor: pointer;
+}
+.of-seat-chip:hover { border-color: #e3b565; background: rgba(52, 38, 24, .75); }
+.of-seat-chip span { display: flex; flex-direction: column; line-height: 1.15; text-align: left; }
+.of-seat-chip small { font-size: 10px; color: #b9a580; }
+.of-seat-chip b { font-size: 12.5px; color: #f7e3bd; }
+.of-seat-vac {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: #3a2a1c; color: #c7ad80; font-size: 12px; flex: none;
+}
+.of-open-board-btn {
+  flex: none;
+  padding: 8px 13px;
+  border-radius: 5px;
+  border: 1px solid #e3b565;
+  background: linear-gradient(180deg, #8e2b20, #5c1a12);
+  color: #ffefd0;
+  font: 700 13px/1.2 "STKaiti", "KaiTi", serif;
+  letter-spacing: .06em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.of-open-board-btn:hover { background: linear-gradient(180deg, #a83528, #6d2118); }
+
+/* 职位与升迁表主体 */
+.fv[data-justice] .js-wall-office { width: min(1140px, 98%); }
+.of-board { color: #ecdcbc; padding: 4px 2px 12px; }
+.of-board-empty { padding: 40px; text-align: center; color: #d5bf98; }
+.of-board-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
+.of-board-title { margin: 0 0 5px; font: 700 20px/1.3 "STKaiti", "KaiTi", serif; color: #ffe5b3; letter-spacing: .05em; }
+.of-auto-seal {
+  display: inline-block; vertical-align: middle; margin-left: 8px;
+  font: 600 11px/1 "PingFang SC", sans-serif; color: #f6c684;
+  border: 1px solid rgba(227, 181, 101, .55); background: rgba(145, 43, 28, .4);
+  border-radius: 3px; padding: 4px 7px; letter-spacing: .06em;
+}
+.of-board-desc { margin: 0; font-size: 12.5px; line-height: 1.65; color: #cdbd9e; max-width: 980px; }
+.of-board-desc b { color: #f6d190; font-weight: 600; }
+.of-refresh-btn {
+  flex: none; padding: 7px 14px; border-radius: 5px; cursor: pointer;
+  border: 1px solid rgba(227, 181, 101, .55); background: rgba(30, 40, 44, .85); color: #f5d9a8; font-size: 12.5px;
+}
+.of-refresh-btn:hover:not([disabled]) { border-color: #f0c476; background: rgba(62, 45, 26, .9); }
+
+.of-matrix {
+  border: 1px solid rgba(212, 172, 104, .36);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(12, 18, 22, .86);
+}
+.of-mrow {
+  display: grid;
+  grid-template-columns: 178px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr);
+}
+.of-mhead {
+  background: linear-gradient(90deg, rgba(128, 34, 24, .85), rgba(64, 26, 18, .88));
+  border-bottom: 1px solid rgba(227, 181, 101, .38);
+}
+.of-mhead > div {
+  padding: 9px 12px; font: 700 14px/1.2 "STKaiti", "KaiTi", serif; color: #ffe7b8; letter-spacing: .08em;
+  border-right: 1px solid rgba(255, 220, 150, .12);
+}
+.of-mrow.of-mbody-row { border-top: 1px solid rgba(214, 176, 110, .14); align-items: stretch; }
+.of-chain-label {
+  padding: 11px 11px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--chain-color, #d98b4e) 14%, transparent), transparent);
+  border-left: 3px solid var(--chain-color, #d98b4e);
+  display: flex; flex-direction: column; justify-content: center; gap: 4px;
+}
+.of-chain-label b { font: 700 15px/1.25 "STKaiti", "KaiTi", serif; color: #f8e2b8; }
+.of-chain-label small { font-size: 11px; line-height: 1.4; color: #b8a789; }
+
+.of-cell { padding: 4px 7px; position: relative; display: flex; }
+.of-cell-arrow::before {
+  content: "›";
+  position: absolute; left: -6px; top: 50%; transform: translateY(-50%);
+  z-index: 3; color: #f0be6a; font-size: 20px; font-weight: 700;
+  background: #162024; border-radius: 50%; width: 15px; height: 24px; line-height: 21px; text-align: center;
+  border: 1px solid rgba(227, 181, 101, .5);
+}
+.of-post-card {
+  width: 100%; display: flex; align-items: center; gap: 9px; text-align: left;
+  padding: 7px 9px; border-radius: 6px;
+  border: 1px solid rgba(198, 164, 108, .28);
+  background: linear-gradient(135deg, rgba(38, 46, 50, .88), rgba(21, 28, 32, .92));
+  color: #f2dfbd; cursor: pointer;
+  transition: border-color .15s ease, transform .12s ease, background .15s ease;
+}
+.of-post-card:hover { border-color: #e3b565; background: linear-gradient(135deg, rgba(68, 44, 26, .9), rgba(32, 26, 22, .95)); transform: translateY(-1px); }
+.of-post-card.is-high {
+  border-color: rgba(227, 181, 101, .65);
+  background: linear-gradient(135deg, rgba(126, 35, 24, .55), rgba(30, 26, 24, .95));
+  box-shadow: inset 0 0 0 1px rgba(255, 216, 145, .08);
+}
+.of-post-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.of-post-txt small { font-size: 11px; color: #c5b28f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.of-post-txt small i {
+  font-style: normal; font-size: 10px; color: #f3c77e; margin-left: 3px;
+  border: 1px solid rgba(243, 199, 126, .3); border-radius: 2px; padding: 0 3px;
+}
+.of-post-txt b { font: 700 15.5px/1.2 "STKaiti", "KaiTi", serif; color: #ffebC4; }
+.of-post-card.is-high .of-post-txt b { font-size: 17px; color: #fff1d2; }
+.of-post-txt em { font-style: normal; font-size: 10.5px; color: #9db09f; }
+.of-post-vacant {
+  width: 100%; padding: 10px; border-radius: 6px; border: 1px dashed rgba(227, 181, 101, .38);
+  background: rgba(90, 26, 20, .18); color: #dfb892; display: flex; flex-direction: column; gap: 4px;
+}
+.of-post-vacant b { font-size: 13px; }
+.of-post-vacant small { font-size: 11px; color: #b99b7e; }
+
+.of-board-bottom { display: grid; grid-template-columns: 1fr 1.25fr; gap: 12px; margin-top: 12px; }
+.of-pool-box, .of-log-box {
+  border: 1px solid rgba(212, 172, 104, .3); border-radius: 8px; padding: 11px 13px;
+  background: rgba(14, 20, 24, .86);
+}
+.of-sub-h { margin: 0 0 6px; font: 700 15.5px/1.3 "STKaiti", "KaiTi", serif; color: #ffe3ae; }
+.of-sub-h small { font: 500 11px/1 sans-serif; color: #b9a47f; margin-left: 6px; }
+.of-mini-note { margin: 0 0 9px; font-size: 11.5px; color: #b9a98b; line-height: 1.5; }
+.of-applicant-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 7px; }
+.of-app-card {
+  display: flex; align-items: center; gap: 8px; text-align: left;
+  padding: 6px 8px; border-radius: 6px; cursor: pointer;
+  border: 1px solid rgba(196, 162, 104, .3); background: rgba(35, 42, 45, .75); color: #eedab6;
+}
+.of-app-card:hover { border-color: #e3b565; }
+.of-app-card span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.of-app-card b { font-size: 13.5px; color: #ffe9c4; }
+.of-app-card em { font-style: normal; font-size: 10px; color: #f0c479; margin-left: 4px; }
+.of-app-card small { font-size: 10.5px; color: #a99b80; }
+.of-fallen-row { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: #a8977c; }
+.of-fallen-row em {
+  font-style: normal; padding: 2px 6px; border-radius: 3px;
+  background: rgba(60, 44, 36, .6); border: 1px solid rgba(160, 130, 100, .25); color: #c5b094;
+}
+.of-log-list { list-style: none; margin: 0; padding: 0; max-height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; }
+.of-log-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.5; color: #d6c6a6; padding-bottom: 5px; border-bottom: 1px dashed rgba(210, 176, 112, .12); }
+.of-log-list li b { color: #e7c98f; font-weight: 600; margin-right: 4px; }
+.of-log-kind { flex: none; font-size: 10.5px; padding: 1px 5px; border-radius: 3px; margin-top: 1px; border: 1px solid rgba(227, 181, 101, .35); }
+.of-log-kind.k-promote { background: rgba(146, 42, 28, .55); color: #ffe2a8; }
+.of-log-kind.k-hire { background: rgba(38, 88, 68, .5); color: #bcefd2; }
+.of-log-kind.k-generate { background: rgba(72, 54, 130, .5); color: #dcd0ff; }
+.of-log-kind.k-fallen { background: rgba(50, 50, 52, .75); color: #c9c5bd; }
+.of-log-kind.k-apply { background: rgba(60, 78, 94, .55); color: #c5e3f5; }
+.of-muted { color: #a6967a; font-size: 12px; }
+
+/* 人物详情弹层 & 升迁表大弹窗（挂在 js-root 下，fixed 覆盖） */
+.of-modal-mask {
+  position: fixed; inset: 0; z-index: 1200;
+  background: rgba(5, 8, 10, .76); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+}
+.of-detail {
+  width: min(820px, 96vw); max-height: 88vh; overflow-y: auto;
+  border-radius: 10px; border: 1px solid rgba(227, 181, 101, .65); border-top: 4px solid #b22f22;
+  background: radial-gradient(120% 80% at 0% 0%, rgba(132, 38, 26, .22), transparent 60%), #131c20;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .65); color: #ebdcc0;
+}
+.of-detail-head { display: flex; align-items: center; gap: 16px; padding: 18px 22px 14px; border-bottom: 1px solid rgba(216, 176, 106, .25); }
+.of-detail-title { flex: 1; min-width: 0; }
+.of-kicker { font-size: 12px; color: #d9ab6e; letter-spacing: .08em; }
+.of-detail-title h2 { margin: 4px 0 8px; font: 700 26px/1.2 "STKaiti", "KaiTi", serif; color: #ffedc9; }
+.of-detail-title h2 small { font: 500 13px/1 sans-serif; color: #bda889; margin-left: 8px; }
+.of-tag-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.of-lean-tag { font-size: 12px; padding: 3px 9px; border-radius: 4px; background: rgba(158, 46, 30, .5); border: 1px solid rgba(240, 182, 102, .45); color: #ffd899; }
+.of-rank-tag { font-size: 12px; padding: 3px 9px; border-radius: 4px; background: rgba(35, 46, 50, .85); border: 1px solid rgba(190, 160, 110, .3); color: #d9c8a6; }
+.of-close-btn {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; cursor: pointer;
+  border: 1px solid rgba(227, 181, 101, .45); background: rgba(30, 38, 42, .9); color: #f2d5a2; font-size: 14px;
+}
+.of-close-btn:hover { background: #8e2b20; }
+.of-modal-corner { position: absolute; top: 16px; right: 18px; z-index: 5; }
+.of-detail-body { padding: 14px 22px 22px; display: flex; flex-direction: column; gap: 12px; }
+.of-sec h4 { margin: 0 0 5px; font: 700 14px/1.3 "STKaiti", "KaiTi", serif; color: #f2c987; letter-spacing: .06em; }
+.of-sec p { margin: 0; font-size: 13.5px; line-height: 1.72; color: #e2d2b2; }
+.of-bio { background: rgba(30, 38, 40, .55); border-left: 3px solid #b53525; padding: 10px 13px; border-radius: 0 6px 6px 0; }
+.of-sec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.of-sec-grid .of-sec { background: rgba(24, 32, 36, .5); border: 1px solid rgba(200, 166, 108, .16); border-radius: 6px; padding: 9px 12px; }
+.of-aspire { margin: 0; font-size: 12.5px; color: #bcd9c4; }
+.of-career-line { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.of-career-line li {
+  display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border-radius: 5px; background: rgba(125, 35, 24, .3); border: 1px solid rgba(227, 181, 101, .3);
+}
+.of-career-line li b { color: #ffe5b4; font-size: 13px; }
+.of-career-line li span { color: #cbb998; font-size: 11.5px; }
+.of-career-line li em { font-style: normal; color: #f0be6a; margin-left: 4px; }
+
+.of-board-modal {
+  position: relative; width: min(1180px, 97vw); max-height: 90vh; overflow-y: auto;
+  padding: 18px 22px; border-radius: 10px;
+  border: 1px solid rgba(227, 181, 101, .6); border-top: 4px solid #b22f22;
+  background: #11191d; box-shadow: 0 24px 90px rgba(0, 0, 0, .7);
+}
+
+@media (max-width: 1100px) {
+  .of-judge-card { width: 250px; max-width: 40%; }
+  .of-judge-txt i { display: none; }
+  .of-mrow { grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .of-chain-label small { display: none; }
+  .of-board-bottom { grid-template-columns: 1fr; }
+}
+
+/* 监牢沿用通道原景。左侧押簿与右侧探视记录保留在同一视野。 */
+.fv[data-justice] .js-root[data-area=cell] .js-bg-shade {
+  background:radial-gradient(ellipse at 78% 24%,#cd873228,transparent 40%),linear-gradient(110deg,#07141ec9,#0d171d80 58%,#040706a8);
+}
+.fv[data-justice] .js-cell-sheet{width:min(890px,98%);padding:clamp(12px,2.1cqw,25px);background:linear-gradient(114deg,#10232af5,#1a2325ec);border:1px solid #aa8d5f99;box-shadow:0 12px 45px #0007}
+.gaol-head,.gaol-head span,.gaol-options,.gaol-floor form,.watch-strip{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gaol-head{border-bottom:1px solid #a38c6055;padding-bottom:10px;margin-bottom:14px;color:#cbb994}
+.gaol-head h2{margin-right:auto!important}
+.gaol-head img{height:30px;width:30px;border-radius:50%;object-fit:cover}
+.gaol-floor{display:grid;grid-template-columns:minmax(164px,29%) 1fr;gap:18px;margin:0 0 15px}
+.gaol-floor nav{display:flex;flex-direction:column;max-height:300px;overflow:auto;gap:6px}
+.gaol-floor nav button{display:flex;align-items:center;text-align:left;gap:10px;padding:8px;color:#e6d6af;border:1px solid #ad956444;background:#08161a99}
+.gaol-floor nav button[aria-pressed=true]{background:#70442a75;border-color:#cea765}
+.gaol-floor nav img,.gaol-floor nav i{height:54px;width:46px;object-fit:cover;display:grid;place-items:center;font:26px KaiTi;background:#3e3933}
+.gaol-floor nav small,.gaol-note{display:block;color:#c1b598;font-size:12px;margin-top:4px}
+.gaol-floor article{min-width:0;overflow-wrap:anywhere}
+.gaol-floor h3{font:22px KaiTi;color:#ffd996;margin:0}
+.gaol-floor p{margin:7px 0;color:#e4dac6}
+.gaol-floor form input{min-width:120px;flex:1}
+.gaol-options{margin-top:10px}
+.gaol-result{color:#ffd597;padding:9px;border-left:3px solid #c5904c;animation:reveal-die .6s ease}
+.fv .watch-strip{flex:none;padding:5px 10px;background:#162a30;color:#dbc99e;gap:6px 12px;border-block:1px solid #a48d624d;font-size:13px;max-height:20vh;overflow:auto}
+.fv .watch-strip[data-alarm=true]{background:#4f241e;border-color:#cf885b;color:#ffe9be}
+.fv .watch-strip button,.fv .watch-strip input{background:#07181b85;color:#ffe4ab;padding:5px 10px;border:1px solid #ac96665e;border-radius:3px}
+.fv .watch-strip strong{color:#ffcf85}
+.fv .watch-strip meter{width:65px}
+.fv .watch-die{pointer-events:none;position:absolute;top:24%;left:50%;translate:-50% 0;z-index:45;max-width:90%;width:max-content;display:flex;align-items:center;gap:15px;color:#ffe6ae;background:#091819f7;box-shadow:0 12px 38px #0007;padding:14px 20px;border:1px solid #cbad72;animation:watch-exit 4s both}
+.watch-die b{display:grid;place-items:center;background:linear-gradient(135deg,#c88e47,#794329);clip-path:polygon(50% 0,95% 25%,95% 75%,50% 100%,5% 75%,5% 25%);height:56px;min-width:54px;font:bold 24px Georgia;color:#fff0cd;animation:turn-die .74s cubic-bezier(.2,.72,.38,1)}
+.watch-die span{animation:reveal-die .24s .63s both}
+@keyframes turn-die{0%{transform:translateX(-45px) rotate(-510deg) scale(.4)}70%{transform:rotate(23deg) scale(1.2)}}
+@keyframes reveal-die{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes watch-exit{0%,88%{opacity:1}100%{opacity:0}}
+@container (max-width:640px){.gaol-floor{grid-template-columns:1fr;gap:12px}.gaol-floor nav{flex-direction:row;max-width:100%}.gaol-floor nav button{flex:none;max-width:200px}.gaol-floor nav img,.gaol-floor nav i{width:35px;height:40px}}
+@media(prefers-reduced-motion:reduce){.fv .watch-die,.watch-die b,.watch-die span,.gaol-result{animation:none}}
+
+/* 主审居中，书吏与幕友分列后排。堂录、物证与发言共用同一张纸。 */
+.fv[data-justice] .js-root[data-area=court] .js-head {display:flex;align-items:center;gap:14px;padding-block:6px}
+.fv[data-justice] .js-root[data-area=court] .js-head :is(p,.js-kicker,.js-points,.js-stat-chip,.js-maskbtn){display:none}
+.fv[data-justice] .js-root[data-area=court] .js-head h1{font-size:23px;margin:0}
+.fv[data-justice] .js-root[data-area=court] .js-status{margin:0}
+.fv[data-justice] .js-root[data-area=court] .js-main{align-items:stretch;overflow:auto;padding-top:0}
+.court-scene{width:100%;min-height:425px;display:flex;flex-direction:column;align-items:center;gap:6px;--ink:#392418;--paper:#f2e4c4;--vermilion:#893920;font:15px/1.42 "KaiTi","STKaiti",serif}
+.court-scene button,.court-scene select{cursor:pointer;color:inherit;font:inherit;transition:background-color .18s,color .18s,box-shadow .18s}
+.court-scene button:disabled{cursor:default;opacity:.56}
+.court-index{align-self:flex-start;display:flex;max-width:100%;gap:6px;overflow:auto;scrollbar-width:thin}
+.court-index>* , .court-witness{padding:5px 12px;white-space:nowrap;color:#f7e6bd;background:#221910dd;border:1px solid #c39b63}
+.court-index select{min-width:140px;max-width:min(64cqw,430px);text-overflow:ellipsis}
+.court-floor{position:relative;width:min(100%,1120px);flex:1 1 auto;min-height:242px;container-type:size}
+.court-seat{position:absolute;display:grid;justify-items:center;align-content:end;translate:-50% -50%;background:none;border:none;padding:0;min-width:min(142px,28cqw);filter:drop-shadow(0 6px 7px #100800aa)}
+.court-seat[data-place=judge]{top:24%;left:50%}
+.court-seat[data-place=clerk]{top:32%;left:21%}
+.court-seat[data-place=advisor]{top:32%;left:79%}
+.court-seat[data-place=plaintiff]{top:76%;left:29%}
+.court-seat[data-place=defendant]{top:76%;left:71%}
+.court-seat[data-place=witness]{top:70%;left:50%}
+.court-seat span,.court-closeup{display:grid;place-items:center;overflow:hidden;position:relative;background:radial-gradient(ellipse at 35% 15%,#7a6640,#282112);border:2px solid #493320;outline:1px solid #ebcb8d}
+.court-seat span{width:clamp(53px,min(10cqw,24cqh),106px);aspect-ratio:1;transition:transform .2s}
+.court-seat span>* , .court-closeup>*:first-child{grid-area:1/1;width:100%;height:100%;object-fit:cover}
+.court-seat i,.court-closeup i{font:normal 32px/1.4 KaiTi,serif;color:#f3d8aa;display:grid;place-items:center}
+.court-seat b,.court-seat small{display:block;width:100%;line-height:1.3;text-align:center;text-shadow:none}
+.court-seat b{position:relative;margin-top:-2px;padding:2px 12px;max-width:26cqw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:clamp(15px,1.8cqw,20px);background:linear-gradient(90deg,transparent,#e7d1a7 12%,#fff5dc 50%,#e7d1a7 88%,transparent)}
+.court-seat small{color:#fff1cf;font:12px/1.45 "Microsoft YaHei",sans-serif;text-shadow:0 1px 3px #000;background:linear-gradient(90deg,transparent,#181009d9 15% 85%,transparent)}
+.court-seat:is(:hover,:focus-visible,[aria-pressed=true],[data-speaking=true]) span{outline:2px solid #ffd08a;box-shadow:0 0 20px #ffbe5688;transform:translateY(-3px)}
+.court-seat:is([aria-pressed=true],[data-speaking=true]) b{color:white;background:linear-gradient(90deg,transparent,#983c20 15% 85%,transparent)}
+.court-witness{position:absolute;bottom:0;left:50%;translate:-50% 0;font-size:12px!important;padding:1px 8px}
+.court-script{width:min(100%,1080px);display:flex;align-items:flex-end;justify-content:center;gap:12px}
+.court-paper{background:linear-gradient(100deg,#e4cca3,#fff7e1 28%,#f5e7ca 92%,#dec597);border:2px solid #5e4229;outline:1px solid #efd79d;box-shadow:0 4px 15px #12090090,inset 0 0 0 4px #91633430;width:100%;min-width:0;padding:10px clamp(12px,1.6cqw,21px);color:var(--ink);text-shadow:none}
+.court-voice{animation:court-arrive .24s ease-out}
+.court-voice strong{font-size:17px;color:#75351e}
+.court-voice small{float:right;color:#644728}
+.court-voice p{font-size:clamp(15px,1.5cqw,19px);margin:2px 0 6px;overflow:auto;max-height:3em;overflow-wrap:anywhere;scrollbar-width:thin}
+.court-closeup{flex:none;width:clamp(114px,15cqw,183px);aspect-ratio:1;animation:court-arrive .28s ease-out}
+.court-closeup b{position:absolute;bottom:0;width:100%;text-align:center;background:#271509e0;padding:4px 0;color:#fff2ca;border-top:1px solid #d3b57a}
+.court-tools,.court-paper form,.court-leaves{display:flex;align-items:center;gap:5px;overflow:auto;scrollbar-width:thin}
+.court-tools{border-top:1px solid #a7845366;padding-top:5px}
+.court-paper button{font-size:14px;flex:none;white-space:nowrap;border:1px solid #b69665;background:#eddfc1;color:#462e19;padding:4px 10px}
+.court-paper button:is(.court-red,[aria-pressed=true],:hover:not(:disabled)){background:#893920;color:#fff2ce;border-color:#78331c}
+.court-tools button.court-red:last-child{margin-left:auto}
+.court-paper form{margin-top:5px}
+.court-paper input{flex:1;min-width:0;border:0;border-bottom:1px solid #976c3d;background:#fff9ed96;color:#2d1f13;font:15px/1.5 "Microsoft YaHei",sans-serif;padding:4px 8px}
+.court-paper input::placeholder{color:#735e46}
+.court-leaves{max-height:116px;flex-direction:column;align-items:stretch}
+.court-leaves button{text-align:left;white-space:normal}
+.cry-recipient{display:inline-flex;align-items:center;gap:8px}
+.cry-recipient img{width:42px;height:42px;object-fit:cover;border:1px solid #dbb473}
+@keyframes court-arrive{from{transform:translateX(11px);opacity:.3}}
+@container (max-width:700px){
+ .court-seat[data-place=clerk],.court-seat[data-place=plaintiff]{left:16%}
+ .court-seat[data-place=advisor],.court-seat[data-place=defendant]{left:84%}
+ .court-seat[data-place=witness]{top:70%}
+ .court-closeup{display:none}
+ .court-seat small{font-size:11px}
+ .court-tools{flex-wrap:wrap}
+ .court-paper button{padding:4px 6px}
+ .court-voice strong{font-size:15px}
+ .court-voice small{font-size:11px}
+ .court-witness{bottom:-5px}
+}
+@media(prefers-reduced-motion:reduce){.court-voice,.court-closeup{animation:none}.court-seat span{transition:none}}
+/* 案桌窄轨常驻，横向滚动不挤走庭审发言区。 */
+.fv[data-justice] .js-errands {
+  flex: none; display: flex; align-items: stretch; gap: 7px; overflow-x: auto;
+  padding: 5px clamp(12px, 2cqw, 26px); scrollbar-width: thin;
+  background: linear-gradient(90deg, #211c16eb, #281f168a 75%, transparent);
+}
+.fv[data-justice] .js-errands > span {
+  writing-mode: vertical-rl; align-self: center; font: 700 13px/1.2 KaiTi, serif;
+  color: #ffdf9e; letter-spacing: .15em; border-left: 2px solid #ba5e37; padding-left: 4px;
+}
+.fv[data-justice] .js-errands button {
+  flex: none; display: grid; text-align: left; gap: 2px; padding: 5px 12px;
+  border: 1px solid #ae8957; background: #f3e3be; color: #392518; cursor: pointer;
+  font: 14px/1.25 "STKaiti","KaiTi",serif; min-height: 44px;
+}
+.fv[data-justice] .js-errands button.js-next {background:#1e322f; color:#fbe2af}
+.fv[data-justice] .js-errands button:hover:not(:disabled),
+.fv[data-justice] .js-errands button:focus-visible {outline:2px solid #ffd283;outline-offset:1px;filter:brightness(1.08)}
+.fv[data-justice] .js-errands button:disabled {opacity:.6;cursor:default}
+.fv[data-justice] .js-errands small {font:12px/1.25 system-ui}
+.fv[data-justice] .js-receipt {
+  flex:none; max-height:4.6em;overflow:auto; padding:5px clamp(12px, 2cqw, 26px); background:#112d28f2;
+  border-top:1px solid #b79662; color:#fff1ce; font:14px/1.45 system-ui;
+}
+.fv[data-justice] .js-receipt[data-bad=true] { background:#5c261bf2 }
+
+.fv[data-justice] .js-extra-pane { display: grid; gap: 12px; }
+.fv[data-justice] .js-extra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.fv[data-justice] .js-extra-card {
+  display: grid; gap: 8px; padding: 12px; border: 1px solid #b7966280; background: #1c1914e6; color: #f6e7c6;
+}
+.fv[data-justice] .js-extra-card h3 { margin: 0; font-size: 16px; color: #ffd992; }
+.fv[data-justice] .js-form-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.fv[data-justice] .js-form-row :is(input, select) {
+  flex: 1 1 120px; min-height: 36px; padding: 4px 8px; border: 1px solid #9f7d4d; background: #111616; color: #f7e9cd;
+}
+.fv[data-justice] .js-check-line { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #e8d2a6; }
+.fv[data-justice] .js-rep-list { display: grid; gap: 8px; max-height: 280px; overflow-y: auto; }
+.fv[data-justice] .js-rep-item { display: grid; gap: 3px; padding: 8px 10px; border-left: 3px solid #d29b53; background: #192221e8; color: #f4e4c1; font-size: 13px; }
+.fv[data-justice] .js-log-line { display: block; margin: 2px 0; color: #e2cfa4; font-size: 12px; }
+

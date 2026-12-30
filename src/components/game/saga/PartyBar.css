@@ -1,0 +1,46 @@
+/* 一屏队伍总览：暖金夜雨调，与 CityCompany 同侧栏 */
+.pb-bar {
+  margin: 0 0 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid #dcb07745;
+  border-radius: 10px;
+  background: linear-gradient(152deg, #1f1719f2, #161319f0);
+  color: #f4e6cc;
+}
+.pb-bar legend {
+  padding: 0 6px;
+  font: 600 14px/1.4 "STKaiti", "KaiTi", serif;
+  letter-spacing: .12em;
+  color: #f2ce94;
+}
+.pb-bar legend small { font: 11.5px/1.4 "Microsoft YaHei", sans-serif; color: #c9b393; letter-spacing: 0; }
+.pb-list { display: grid; gap: 5px; }
+.pb-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid #dcb0772e;
+  border-radius: 8px;
+  background: #ffffff08;
+}
+.pb-face { flex: none; padding: 0; border: 1px solid #e6bd86a6; border-radius: 50%; overflow: hidden; background: #2a1d1a; cursor: pointer; }
+.pb-who { flex: 1; min-width: 0; display: grid; }
+.pb-who b { font: 600 15px/1.35 "STKaiti", "KaiTi", serif; color: #ffe2ac; }
+.pb-who small { font: 11px/1.35 "Microsoft YaHei", sans-serif; color: #c3b092; }
+.pb-act {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid #dcb07755;
+  border-radius: 999px;
+  background: #ffffff0a;
+  color: #e7c893;
+  font: 12px/1.4 "Microsoft YaHei", sans-serif;
+  cursor: pointer;
+}
+.pb-act:hover { border-color: #f0c78a; color: #ffe2ad; }
+.pb-act.pb-key { border-color: #e2b270aa; background: linear-gradient(125deg, #f2cd93, #d8a469); color: #2f1c14; font-weight: 600; }
+.pb-empty { margin: 2px 0; font-size: 12.5px; color: #b6a388; }
+.pb-buffs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pb-buffs span { padding: 2px 8px; border: 1px solid #8dc9ab66; border-radius: 999px; background: #1b3429; color: #c7f0d8; font-size: 11.5px; }
+.pb-sub { margin: 8px 0 4px; font: 600 12.5px/1.4 "STKaiti", "KaiTi", serif; letter-spacing: .18em; color: #dfbf8e; }

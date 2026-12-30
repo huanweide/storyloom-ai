@@ -1,0 +1,635 @@
+/* 城镇沙盒 RPG 主界面样式（GalGame 沉浸全画幅 + 侧栏自动收缩） */
+.ts-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1820;
+  display: grid;
+  grid-template-rows: 42px 1fr;
+  grid-template-columns: 1fr;
+  grid-template-areas: "top" "stage";
+  background: #120e0b;
+  color: #f3e7d3;
+  font-family: Georgia, "Songti SC", "Microsoft YaHei", serif;
+  overflow: hidden;
+}
+
+.ts-overlay * { box-sizing: border-box; }
+
+/* 顶部羊皮纸金铆钉状态栏（高特异性防止全局 CSS 压暗；附实色 background-color 兜底） */
+.ts-overlay .ts-top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 18px;
+  background-color: #e2cda8 !important;
+  background-image: linear-gradient(180deg, #efe0c2 0%, #d4bd97 100%) !important;
+  color: #2b1e14 !important;
+  border-bottom: 2px solid #2b211a;
+  font-size: 14.5px;
+  font-weight: 600;
+  z-index: 6;
+}
+.ts-overlay .ts-top span { color: #2b1e14; }
+.ts-top-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+.ts-overlay .ts-top .ts-top-sep { color: #634b30; }
+.ts-top-place { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ts-overlay .ts-top .ts-journey-pill {
+  padding: 1px 8px;
+  background: #6c2d22;
+  color: #ffe9d6;
+  font-size: 11px;
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.ts-close {
+  padding: 5px 14px;
+  background: #3a271b;
+  border: 1px solid #7a5c3c;
+  color: #f6e4c4;
+  font-size: 13.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ts-close:hover { background: #6b2d22; }
+
+/* 主舞台：全屏开源实拍背景 + 暗角遮罩 */
+.ts-stage {
+  grid-area: stage;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #14100d;
+}
+.ts-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: 0;
+  filter: brightness(0.76) contrast(1.04) saturate(0.92);
+}
+.ts-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(14, 10, 8, 0.78) 0%, rgba(14, 10, 8, 0.25) 38%, rgba(14, 10, 8, 0.18) 76%, rgba(14, 10, 8, 0.68) 100%),
+    linear-gradient(180deg, rgba(12, 9, 7, 0.45) 0%, rgba(12, 9, 7, 0.06) 44%, rgba(10, 7, 6, 0.88) 100%);
+}
+
+/* 顶部快捷图标带 */
+.ts-strip {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  width: fit-content;
+  background: linear-gradient(180deg, rgba(24, 17, 12, 0.86), rgba(24, 17, 12, 0.25));
+  border-bottom: 1px solid rgba(196, 154, 96, 0.36);
+}
+.ts-slot {
+  width: 54px;
+  height: 54px;
+  border: 1.5px solid #9e7848;
+  background: rgba(34, 25, 18, 0.9);
+  color: #f0d7ae;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.55);
+}
+.ts-slot.is-dim { border-color: #6b544c; color: #ccb2a8; background: rgba(24, 17, 16, 0.9); }
+.ts-slot:hover { border-color: #f4ca83; background: rgba(92, 42, 28, 0.9); }
+.ts-slot b { font-size: 16.5px; line-height: 1; }
+.ts-slot small { font-size: 11px; color: #c4a57c; margin-top: 3px; }
+.ts-slot-div { width: 1px; height: 30px; background: rgba(196, 154, 96, 0.4); margin: 0 3px; }
+
+/* 中区：顶部紧凑动作条 + 右侧前往切换栏，右侧留出 44px 给收缩竖签把手彻底零遮挡 */
+.ts-mid {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 44px 4px 14px;
+  gap: 12px;
+}
+.ts-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+.ts-act-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  text-align: left;
+  background: rgba(18, 13, 10, 0.78);
+  border: 1px solid #a07a49;
+  color: #f5e2c4;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  transition: transform 0.14s, background 0.14s, border-color 0.14s;
+}
+.ts-act-btn:hover { background: rgba(102, 42, 28, 0.88); border-color: #f3c984; transform: translateY(-1px); }
+.ts-act-btn small { display: none; }
+.ts-act-ico {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #c5975e;
+  background: rgba(54, 36, 24, 0.92);
+  color: #f6d79f;
+  font-size: 13px;
+}
+
+.ts-travel-wrap { display: flex; gap: 6px; align-items: center; flex: none; }
+.ts-mini-col { display: flex; flex-direction: row; gap: 6px; }
+.ts-mini-box {
+  width: auto;
+  height: auto;
+  padding: 6px 10px;
+  border: 1px solid #8f7b64;
+  background: rgba(20, 16, 13, 0.82);
+  color: #dfd0bc;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ts-mini-box b { font-size: 14px; color: #ecc58c; }
+.ts-mini-box:hover { border-color: #f2c77d; }
+.ts-mini-box.is-bars {
+  border-color: #6d7780;
+  background: repeating-linear-gradient(90deg, rgba(20, 18, 17, 0.9) 0 14px, rgba(72, 78, 84, 0.65) 14px 16px);
+}
+
+.ts-travel {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding: 4px 6px;
+  background-color: #cbb189;
+  background-image: linear-gradient(180deg, #ddc499 0%, #b79260 100%);
+  border: 1.5px solid #2b211a;
+}
+.ts-travel-h { font-size: 11px; font-weight: 700; color: #2d1f14; margin-right: 2px; }
+.ts-tbtn {
+  width: 28px;
+  height: 26px;
+  border: 1px solid #3c2b1e;
+  background: #1d1713;
+  color: #ead5b5;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ts-tbtn:hover { background: #643025; color: #fff; }
+.ts-tbtn.is-on { background: #9c3829; border-color: #ffdfb3; color: #fff; }
+
+/* 底部就地对话与封装推演条 */
+.ts-dialogue {
+  position: relative;
+  z-index: 4;
+  margin: 0 14px 12px;
+  padding: 11px 14px;
+  background-color: #14100d;
+  border: 1.5px solid #9f7948;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.58);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ts-dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+  color: #d8bb8e;
+}
+.ts-dlg-head b { color: #f6e2be; }
+.ts-coherence {
+  padding: 6px 10px;
+  background: rgba(124, 52, 36, 0.3);
+  border-left: 3px solid #d16852;
+  color: #f7c7ba;
+  font-size: 13px;
+}
+.ts-dlg-body {
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: #f2e8d9;
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+.ts-dlg-form { display: flex; gap: 10px; }
+.ts-dlg-form input {
+  flex: 1;
+  padding: 10px 13px;
+  background: #0d0a08;
+  border: 1px solid #6e5539;
+  color: #f8efdf;
+  font-size: 14.5px;
+  outline: none;
+}
+.ts-dlg-form input:focus { border-color: #eab56d; }
+.ts-dlg-form button {
+  padding: 10px 18px;
+  background: #8f3527;
+  border: 1px solid #d67663;
+  color: #fff4ee;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ts-dlg-form button:disabled { background: #4a2a23; border-color: #8c5c4e; color: #e9d6be; cursor: not-allowed; }
+.ts-dlg-form button:hover:not(:disabled) { background: #ad4130; }
+.ts-cap-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #a9dec8;
+}
+
+/* 最右侧真角色卡肖像栏：外层 dock 不裁切把手，默认整栏收在右侧边缘，靠近/点击才滑出 */
+.ts-right-dock {
+  position: fixed;
+  top: 42px;
+  right: 0;
+  bottom: 0;
+  width: 276px;
+  z-index: 12;
+  transform: translateX(100%);
+  transition: transform 0.22s ease;
+}
+.ts-right-dock:hover,
+.ts-right-dock:focus-within,
+.ts-right-dock.is-pinned {
+  transform: translateX(0);
+}
+.ts-right {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  background-color: #d8c09a;
+  background-image: linear-gradient(180deg, #e7d5b4 0%, #c8ac82 100%);
+  border-left: 2px solid #2b211a;
+  color: #2a1e14;
+  overflow-y: auto;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.5);
+}
+.ts-right-handle {
+  position: absolute;
+  top: 18px;
+  left: -30px;
+  width: 30px;
+  padding: 14px 4px;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.2em;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  color: #f6e0ba;
+  background: rgba(24, 17, 12, 0.9);
+  border: 1px solid #b58d58;
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  box-shadow: -4px 4px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.ts-right-dock:hover .ts-right-handle,
+.ts-right-dock.is-pinned .ts-right-handle {
+  background: rgba(110, 42, 30, 0.92);
+}
+.ts-pin-btn {
+  align-self: flex-end;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  border: 1px solid #7d6140;
+  background: rgba(42, 30, 20, 0.88);
+  color: #f5e2c4;
+  cursor: pointer;
+  border-radius: 3px;
+}
+.ts-pin-btn:hover { background: #6b2d22; }
+.ts-card {
+  border: 2px solid #4a3522;
+  background: #f5ebd7;
+  padding: 5px;
+  position: relative;
+}
+.ts-card.is-pc { background: #221a14; color: #f5e6cf; }
+.ts-card-top { display: flex; gap: 5px; }
+.ts-avatar {
+  flex: 1;
+  aspect-ratio: 1 / 1;
+  max-height: 196px;
+  position: relative;
+  border: 1px solid #6b5338;
+  background-color: #2d2017;
+  background-image: radial-gradient(circle at 50% 35%, #5c422f, #221812);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: #f3d5a8;
+  font-size: 32px;
+  font-weight: 700;
+}
+.ts-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 16%;
+}
+.ts-grade {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  padding: 1px 6px;
+  background: rgba(46, 30, 18, 0.9);
+  border: 1px solid #b58d58;
+  color: #f8d499;
+  font-size: 10px;
+  font-weight: 700;
+}
+.ts-axes-col { display: flex; flex-direction: column; gap: 4px; width: 60px; flex: none; }
+.ts-ax {
+  height: 25px;
+  font-size: 10.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 0 4px;
+  color: #fff;
+  border: 1px solid #3a2a1c;
+}
+.ts-ax em { font-style: normal; font-size: 10px; font-weight: 700; opacity: 0.94; white-space: nowrap; }
+.ts-ax b { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
+.ts-ax-src { margin-top: 4px; font-size: 10px; line-height: 1.35; text-align: center; color: #6b5338; }
+.ts-ax.aff { background: #a8544c; }
+.ts-ax.tru { background: #2d6f57; }
+.ts-ax.des { background: #964b70; }
+.ts-ax.fea { background: #4a3f68; }
+.ts-ax.mem { background: #4b555c; }
+.ts-card-meta { text-align: center; font-size: 12.5px; line-height: 1.45; margin-top: 6px; }
+.ts-card-meta strong { display: block; font-size: 15px; }
+.ts-card-meta small { display: block; font-size: 12px; opacity: 0.85; }
+
+.ts-self-brief { margin-top: 7px; padding-top: 7px; border-top: 1px dashed rgba(214, 185, 140, 0.35); display: flex; flex-direction: column; gap: 4px; }
+.ts-self-chips { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.ts-self-chip { font-size: 11.5px; padding: 2px 7px; background: #7c2c24; color: #fff2ea; border: 1px solid #b58d58; }
+.ts-self-chip.is-ok { background: #2e4439; }
+.ts-self-line { font-size: 11.5px; color: #e6d8c3; text-align: center; }
+.ts-self-line.is-buff { color: #9fe2c2; }
+.ts-self-line.is-dim { color: #bfa98b; }
+.ts-self-hint { font-size: 11px; color: #b79f80; text-align: center; margin-top: 1px; }
+
+.ts-roster { display: flex; flex-direction: column; gap: 6px; }
+.ts-roster-h { font-size: 12px; font-weight: 700; color: #543e29; letter-spacing: 0.08em; }
+.ts-roster-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  background-color: #f4e6cc;
+  border: 1px solid #8a6e4d;
+  color: #2c1f14;
+  text-align: left;
+  cursor: pointer;
+  font-size: 13.5px;
+}
+.ts-roster-btn:hover { background: #fff7e6; }
+.ts-roster-btn.is-on { background: #4a2d21; color: #fae8ca; border-color: #9c3829; }
+.ts-roster-btn.is-away { opacity: 0.85; }
+.ts-away-wrap { margin-top: 6px; border-top: 1px dashed rgba(84, 62, 41, 0.35); padding-top: 6px; }
+.ts-away-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(66, 48, 32, 0.14); border: 1px solid #8a6e4d; color: #3c2a1a; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ts-away-list { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; }
+.ts-mini-av {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  position: relative;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #402e20;
+  color: #f3d7aa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ts-mini-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+/* 胶囊记忆抽屉弹窗 */
+.ts-caps-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1870;
+  background: rgba(10, 8, 6, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.ts-caps-box {
+  width: min(640px, 94vw);
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  background: #1b1612;
+  border: 1.5px solid #9e7949;
+  color: #f1e5d3;
+  overflow: hidden;
+}
+.ts-caps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(158, 121, 73, 0.3);
+  font-weight: 700;
+}
+.ts-caps-list { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.ts-cap-item {
+  padding: 9px 11px;
+  background: #241d17;
+  border-left: 3px solid #6fb098;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.ts-cap-item small { display: block; margin-top: 3px; font-size: 10.5px; color: #9fc7b5; }
+
+.ts-sub-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1840;
+}
+
+/* 沙盒/暗牢/商铺打开时隐藏全局声音悬浮球，防止遮挡底部对话胶囊 */
+body.ts-panel-open .nv-gbar-dock,
+body.ts-panel-open .nv-gbar-orb,
+body.tm-panel-open .nv-gbar-dock,
+body.tm-panel-open .nv-gbar-orb,
+body.dg-panel-open .nv-gbar-dock,
+body.dg-panel-open .nv-gbar-orb {
+  display: none !important;
+}
+
+/* ── 任务告示栏：城镇内统一暗金皮（只作用于城镇弹层里的 .ts-tasks-sheet；正文侧任务区保持原样） ── */
+.ts-tasks-layer {
+  background: rgba(10, 8, 6, 0.74);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.ts-tasks-sheet {
+  width: min(1080px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: #1b1612;
+  border: 1.5px solid #9e7949;
+  color: #f1e5d3;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.ts-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid rgba(158, 121, 73, 0.32);
+  font-weight: 700;
+  font-size: 15px;
+  color: #f4e3c5;
+}
+.ts-tasks-h { display: inline-flex; align-items: center; gap: 9px; letter-spacing: 0.04em; }
+.ts-tasks-h i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f3cf8e;
+  background: rgba(122, 64, 36, 0.42);
+  border: 1px solid #9e7949;
+}
+.ts-tasks-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px 20px; }
+
+.ts-tasks-sheet .tk-root { color: #eadbc3; }
+.ts-tasks-sheet .tk-kicker { color: #d3a45f; }
+.ts-tasks-sheet .tk-title { color: #f7e8ca; }
+.ts-tasks-sheet .tk-refresh { border: 1px solid #7a5e3b; background: #2a2017; color: #f0dcb8; }
+.ts-tasks-sheet .tk-refresh:hover:not(:disabled) { background: #3a2b1c; border-color: #b78f58; }
+.ts-tasks-sheet .tk-purse { background: #211a14; border-color: rgba(158, 121, 73, 0.38); color: #c8b393; }
+.ts-tasks-sheet .tk-purse b { color: #f4c98a; }
+.ts-tasks-sheet .tk-purse span { color: #a89478; }
+.ts-tasks-sheet .tk-dim { color: #b29d80; }
+.ts-tasks-sheet .tk-err { background: rgba(140, 52, 40, 0.28); border-color: rgba(210, 120, 98, 0.5); color: #ffc8b8; }
+.ts-tasks-sheet .tk-notice { background: rgba(70, 104, 74, 0.22); border-color: rgba(124, 164, 114, 0.42); color: #cfe6c4; }
+.ts-tasks-sheet .tk-sec h4 { color: #d9ab68; }
+.ts-tasks-sheet .tk-sec h4::after { background: rgba(158, 121, 73, 0.32); }
+.ts-tasks-sheet .tk-offer,
+.ts-tasks-sheet .tk-task { background: #241d17; border-color: rgba(158, 121, 73, 0.32); }
+.ts-tasks-sheet .tk-offer.is-bounty { border-left: 3px solid #c06a4e; }
+.ts-tasks-sheet .tk-offer.is-open { box-shadow: 0 0 0 2px rgba(214, 170, 110, 0.35); }
+.ts-tasks-sheet .tk-offer-head b { color: #f7e8ca; }
+.ts-tasks-sheet .tk-kind.is-work { color: #bfe0b4; background: rgba(74, 120, 80, 0.24); border-color: rgba(122, 168, 120, 0.45); }
+.ts-tasks-sheet .tk-kind.is-bounty { color: #f4c3b0; background: rgba(150, 60, 46, 0.25); border-color: rgba(217, 130, 105, 0.45); }
+.ts-tasks-sheet .tk-pay { color: #f3bd8b; }
+.ts-tasks-sheet .tk-meta,
+.ts-tasks-sheet .tk-loc { color: #a89478; }
+.ts-tasks-sheet .tk-sum { color: #d8c6ac; }
+.ts-tasks-sheet .tk-flag { color: #e0b26e; }
+.ts-tasks-sheet .tk-detail { color: #c4b196; }
+.ts-tasks-sheet .tk-go { border: 1px solid #7a5e3b; background: #2a2017; color: #f1ddbe; }
+.ts-tasks-sheet .tk-go:hover:not(:disabled) { background: #3a2b1c; border-color: #b78f58; }
+.ts-tasks-sheet .tk-start,
+.ts-tasks-sheet .tk-accept { background: #8a3a26; border-color: #b05a3c; color: #fff3e2; }
+.ts-tasks-sheet .tk-start:hover:not(:disabled),
+.ts-tasks-sheet .tk-accept:hover:not(:disabled) { background: #a0452e; border-color: #d07a55; }
+.ts-tasks-sheet .tk-say { border: 1px solid #8a6a48; background: #2a2017; color: #f0d7a8; }
+.ts-tasks-sheet .tk-say:hover:not(:disabled) { background: #3a2b1f; border-color: #c99a5d; }
+.ts-tasks-sheet .tk-back { color: #b29d80; }
+.ts-tasks-sheet .tk-back:hover { color: #f0d7a8; }
+.ts-tasks-sheet .tk-nego { background: #201914; border-color: rgba(158, 121, 73, 0.36); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+.ts-tasks-sheet .tk-nego-head b { color: #f5e3c2; }
+.ts-tasks-sheet .tk-nego-head small { color: #b29d80; }
+.ts-tasks-sheet .tk-quote { border-left: 1px solid rgba(158, 121, 73, 0.36); }
+.ts-tasks-sheet .tk-quote span { color: #b29d80; }
+.ts-tasks-sheet .tk-quote b { color: #f3bd8b; }
+.ts-tasks-sheet .tk-who { color: #a8906c; }
+.ts-tasks-sheet .tk-msg.is-contact p { background: #2b231c; border-color: #4d3d2c; color: #ecdfc9; }
+.ts-tasks-sheet .tk-msg.is-player p { background: #7a3b25; border-color: #9c5638; color: #fff3e2; }
+.ts-tasks-sheet .tk-thinking { color: #b29d80; }
+.ts-tasks-sheet .tk-known { background: #1d1713; border-color: rgba(158, 121, 73, 0.45); color: #e6d6bd; }
+.ts-tasks-sheet .tk-known-h { color: #d9ab68; }
+.ts-tasks-sheet .tk-known li { color: #d6c4a9; }
+.ts-tasks-sheet .tk-known b { color: #f3d9a8; }
+.ts-tasks-sheet .tk-askhints { color: #b29d80; }
+.ts-tasks-sheet .tk-asks button { border: 1px solid #6b5437; background: #241d17; color: #e6d3b3; }
+.ts-tasks-sheet .tk-asks button:hover { background: #3a2b1f; border-color: #a98655; }
+.ts-tasks-sheet .tk-input { color: #f1e5d3; background: #120e0b; border-color: #5a4630; }
+.ts-tasks-sheet .tk-input::placeholder { color: #9c8a75; }
+.ts-tasks-sheet .tk-input:focus { border-color: #c69a5b; box-shadow: 0 0 0 2px rgba(198, 154, 91, 0.22); }
+.ts-tasks-sheet .tk-history li { background: #241d17; border-color: rgba(158, 121, 73, 0.28); color: #eadbc3; }
+.ts-tasks-sheet .tk-history em { color: #b29d80; }
+.ts-tasks-sheet .tk-who-btn:hover { color: #f0c98d; }
+.ts-tasks-sheet .tk-who-btn:focus-visible { outline: 2px solid #d9a25e; outline-offset: 1px; }
+.ts-tasks-sheet .rc-index { background: #2b2218; border-color: #6b5336; color: #f0d9b2; }
+.ts-tasks-sheet .rc-index:hover { background: #3a2c1d; border-color: #b78f58; }
+.ts-tasks-sheet .rc-index-txt b { color: #f6e1bb; }
+.ts-tasks-sheet .rc-index-txt small { color: #b49c7d; }
+.ts-tasks-sheet .rc-index-tag { background: #3d2c1d; border-color: #6b5336; color: #e6c48f; }
+.ts-tasks-sheet .rc-index:hover .rc-index-tag { background: #8a3a24; border-color: #b05a3c; color: #ffe8c2; }
+.ts-tasks-sheet .rc-index:focus-visible { outline: 2px solid #d9a25e; outline-offset: 1px; }

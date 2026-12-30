@@ -1,0 +1,37 @@
+import {it,expect} from "vitest";
+import {parseGameOutput} from "./game-prompts";
+import {emptyFamily,recordNpcFamilies,resolveConceptions,advanceFamilyTime,normalizeFamily,knownParents,registerNpcChildren,isNpcOnlyScene} from "./family-life";
+const sheets:any={陆瑶:{age:28,gender:"女"},赵辰:{age:32,gender:"男"},温清:{age:27,gender:"男"},阿音:{age:16,gender:"男"}};
+const run=(text:string)=>recordNpcFamilies(emptyFamily(),parseGameOutput("殿里灯暗了。\n"+text).familyMarks,sheets,"云舟",5,10);
+it("NPC 独立受孕，不虚构玩家参与，拒绝和未成年、来历不明均无效",()=>{
+ const ledger=run("FAMILY|npc|completed|陆瑶|赵辰\nFAMILY|npc|blocked|陆瑶|温清\nFAMILY|npc|completed|陆瑶|阿音\nFAMILY|npc|completed|陆瑶|路人");
+ const marks=parseGameOutput("FAMILY|npc|completed|陆瑶|赵辰").familyMarks;
+ expect(isNpcOnlyScene(marks,["陆瑶","赵辰"],true)).toBe(true);
+ expect(isNpcOnlyScene(marks,["陆瑶"],false)).toBe(true);
+ expect(isNpcOnlyScene(marks,["苏婉"],true)).toBe(false);
+ expect(ledger.attempts.map(a=>a.parents)).toEqual([["陆瑶","赵辰"]]);
+});
+it("先落空的候选也在同一窗口，未知生父不得随取名、遗传、出生变成已知",()=>{
+ const ledger=run("FAMILY|npc|completed|陆瑶|赵辰\nFAMILY|npc|completed|陆瑶|温清");
+ ledger.settings.conceptionChance=.5;
+ let i=0;
+ const p=resolveConceptions(ledger,{day:15,round:100,chapter:1,random:()=>i++===0?.9:0});
+ expect(p.family.attempts.map(a=>a.status)).toEqual(["uncertain","uncertain"]);
+ expect(p.conceived[0].fatherKnown).toBe(false);
+ expect(p.conceived[0].parents).toEqual(["陆瑶","生父未明"]);
+ expect(p.conceived[0].id).not.toMatch(/赵辰|温清/);
+ expect(knownParents(p.conceived[0])).toEqual(["陆瑶"]);
+ const out=advanceFamilyTime({ledger:normalizeFamily(JSON.parse(JSON.stringify(p.family))),day:500,round:101,chapter:2});
+ expect(out.births).toHaveLength(1);
+ expect(knownParents(out.births[0])).toEqual(["陆瑶"]);
+ expect(out.births[0].fatherKnown).toBe(false);
+ const names=parseGameOutput("陆瑶给孩子起名陆宁。\nFAMILY|name|陆瑶|陆宁").familyMarks;
+ const now=registerNpcChildren(out.family,names,sheets,"云舟");
+ expect(now.family.children[0].name).toBe("陆宁");
+ expect(now.sheets.陆宁.family.parents).toEqual(["陆瑶"]);
+ expect(now.sheets.陆瑶.relations[0].name).toBe("陆宁");
+ expect(now.sheets.温清.relations).toBeUndefined();
+ expect(now.sheets.生父未明).toBeUndefined();
+ expect(registerNpcChildren(now.family,names,now.sheets,"云舟").changed).toBe(false);
+ expect(registerNpcChildren(out.family,names,sheets,"陆瑶").changed).toBe(false);
+});

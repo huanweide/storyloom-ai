@@ -1,0 +1,31 @@
+.tk-bar {
+  margin: 0 0 8px;
+  padding: 8px 10px 10px;
+  border: 1px solid #dcb07745;
+  border-radius: 10px;
+  background: linear-gradient(152deg, #1f1719f2, #161319f0);
+  color: #f4e6cc;
+}
+.tk-bar legend {
+  padding: 0 6px;
+  font: 600 14px/1.4 "STKaiti", "KaiTi", serif;
+  letter-spacing: .12em;
+  color: #f2ce94;
+}
+.tk-bar legend small { font: 11.5px/1.4 "Microsoft YaHei", sans-serif; color: #c9b393; letter-spacing: 0; }
+.tk-list { display: grid; gap: 4px; }
+.tk-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 8px;
+  padding: 4px 7px;
+  border: 1px solid #dcb0772e;
+  border-radius: 7px;
+  background: #ffffff08;
+}
+.tk-name { font: 600 14.5px/1.4 "STKaiti", "KaiTi", serif; color: #ffe2ac; }
+.tk-name em { font: 11.5px/1 "Microsoft YaHei", sans-serif; color: #c3b092; font-style: normal; margin-left: 4px; }
+.tk-tag { font: 11px/1.5 "Microsoft YaHei", sans-serif; color: #dfbf8e; padding: 0 6px; border: 1px solid #dcb07744; border-radius: 999px; }
+.tk-item small { grid-column: 1 / -1; font-size: 11.5px; color: #b6a388; }
+.tk-warn { margin: 6px 0 0; font-size: 11.5px; color: #ffb9a2; }
+.tk-bonus { margin: 4px 0 0; font-size: 11.5px; color: #a9d8c4; }

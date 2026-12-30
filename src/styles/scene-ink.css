@@ -1,0 +1,99 @@
+/* 原景不染色。仅给文字描边、投影，控件各自托底。 */
+.scene-ink {
+  --ink: #fff6de;
+  --brass: #e2c18b;
+  --shadow: 0 1px 2px #080905, 0 0 4px #090703, 0 1px 9px #050806;
+  --pad: clamp(16px,3.4vw,66px);
+  display:flex; flex-direction:column; position:relative; isolation:isolate;
+  width:100%; min-height:0; flex:1; color:var(--ink); overflow:hidden;
+  font:16px/1.55 "Microsoft YaHei",sans-serif; text-shadow:var(--shadow);
+}
+.scene-ink [hidden] {display:none!important}
+.scene-ink * {box-sizing:border-box}
+.scene-full {position:fixed; inset:0; z-index:2147483000; background:#152224; padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); --pad:clamp(24px,6vw,138px)}
+.dice-stage[data-layer="scene-dice"] { z-index: 2147483100; }
+.scene-dice-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-style: normal;
+  background: rgba(155, 58, 44, 0.28);
+  border: 1px solid rgba(235, 198, 128, 0.55);
+  color: #ffe8b8;
+  margin-inline-start: 8px;
+}
+.scene-full .scene-original {position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; z-index:-1}
+.scene-cap,.scene-location,.scene-tools,.scene-cast {display:flex;gap:10px;align-items:center}
+.scene-cap {padding:14px var(--pad);justify-content:space-between;flex:none}
+.scene-full .scene-cap {padding-block:clamp(14px,3vh,42px)}
+.scene-location {flex-wrap:wrap; gap:4px 16px;line-height:1.35}
+.scene-location strong {font:700 clamp(19px,1.7vw,28px)/1.4 "Noto Serif SC","SimSun",serif;letter-spacing:.1em}
+.scene-location strong:before {content:"";display:inline-block;width:4px;height:.94em;margin-right:12px;vertical-align:-.06em;background:#f4c78a;box-shadow:0 1px 4px #271f17}
+.scene-location span,.scene-intro span {font-size:15px;font-weight:600;color:#fff1ce}
+.scene-tools {gap:6px;flex:none}
+.scene-tools button,.scene-listen,.scene-ink [data-testid="scene-play-people"] button {
+  background:#101e20dc; color:#ffeac4; border:1px solid #d9be8f9e; border-radius:6px;
+  padding:7px 13px; min-height:38px; font:500 15px/1.4 "Microsoft YaHei",sans-serif; cursor:pointer
+}
+.scene-ink button:disabled {opacity:.55;cursor:default}
+.scene-ink button:enabled:hover,.scene-ink button[aria-pressed=true] {border-color:#ffdb92!important;background-color:#493627f2!important;color:white!important}
+.scene-ink :focus-visible {outline:2px solid #ffd496;outline-offset:-2px}
+.scene-scroll {
+  flex:1; min-height:0; padding:10px var(--pad); overflow:auto; overscroll-behavior:contain;
+  scrollbar-width:thin; scrollbar-color:#e3c59880 transparent;
+  display:flex; flex-direction:column;
+}
+.scene-page {flex:none;width:100%;max-width:45em;align-self:center;margin-block:auto 0;font-size:var(--ink-size)}
+.scene-full .scene-page {max-width:42em}
+.scene-page article {border:0!important;padding:0!important;margin-bottom:.8em!important}
+.scene-page article>div {font-size:inherit!important}
+.scene-page article>div[style*="italic"] {font-size:.84em!important; font-style:normal!important; color:#ffdc9d!important;text-shadow:var(--shadow)!important}
+.scene-page article p,.scene-intro p {
+  font-family:"Noto Serif SC","Songti SC","STSong","SimSun",serif;
+  color:#fffaea!important;line-height:1.94!important;letter-spacing:.038em!important;font-weight:600;
+  text-shadow:var(--shadow)!important; -webkit-text-stroke:1.75px #130f0bdb;paint-order:stroke fill;
+  overflow-wrap:anywhere
+}
+.scene-intro {margin:0 0 1.2em; text-align:left}
+.scene-intro p {font-size:1.18em;margin:0 0 .15em}
+.scene-command {width:min(100%,calc(1030px + var(--pad) * 2));align-self:center; padding:6px var(--pad) clamp(12px,2.8vh,30px);
+  display:flex;flex-direction:column;gap:10px;flex:none}
+.scene-cast:empty {display:none}
+.scene-cast {overflow:auto;scrollbar-width:thin;white-space:nowrap}
+.scene-cast [data-testid="scene-play-people"]{flex-wrap:nowrap!important}
+.scene-cast button {flex-shrink:0}
+.scene-ink [data-testid="scene-play-options"] {
+  display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:8px!important;
+  max-height:21dvh;overflow:auto;scrollbar-width:thin
+}
+.scene-ink [data-testid="scene-play-options"] button {
+  min-width:0!important; font:500 16px/1.55 "Microsoft YaHei",sans-serif!important; color:#fff2d7!important;
+  background:#102021e6!important; border:1px solid #c7ab7d91!important; border-radius:6px!important;
+  padding:10px 14px!important; text-align:left; box-shadow:inset 2px 0 #d0aa71; overflow-wrap:anywhere
+}
+.scene-ink form input {font:16px/1.5 "Microsoft YaHei",sans-serif!important; color:#fff6e3!important;background:#111e1fed!important;border-radius:6px!important;border:1px solid #cdb388b0!important}
+.scene-ink form input::placeholder {color:#d8cfbd;opacity:1}
+.scene-ink form button {min-width:86px;font-size:16px!important;border-radius:6px!important;background:#934432!important;color:#fff4dd!important;border:1px solid #e1a571!important}
+.scene-ink form button:disabled {opacity:1;background:#50352df0!important;color:#d7bbab!important}
+.scene-alert {color:#ffded3;background:#531d18e8;padding:7px 12px;border-radius:6px}
+@media(max-width:760px),(max-height:540px){
+  .scene-ink {--pad:14px}
+  .scene-cap,.scene-full .scene-cap {padding-block:10px;flex-wrap:wrap;gap:8px}
+  .scene-location {gap:3px 8px}
+  .scene-location strong {font-size:18px}
+  .scene-location span {font-size:13px}
+  .scene-tools button,.scene-listen {font-size:14px;padding:6px 10px}
+  .scene-command {gap:6px;padding-bottom:10px}
+  .scene-ink [data-testid="scene-play-options"] {grid-template-columns:repeat(2,minmax(0,1fr));max-height:19dvh}
+  .scene-ink [data-testid="scene-play-options"] button {font-size:14px!important;padding:7px 10px!important}
+  .scene-ink:not(.scene-full) .scene-page {font-size:18px}
+  .scene-cast {max-height:48px}
+}
+@media(max-height:500px) {
+  .scene-full .scene-cap {padding-block:5px}
+  .scene-command {gap:4px;padding-block:0 4px}
+  .scene-ink [data-testid="scene-play-options"] {max-height:14dvh}
+}

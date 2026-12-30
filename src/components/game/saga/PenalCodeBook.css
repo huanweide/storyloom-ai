@@ -1,0 +1,303 @@
+/* 《罪名书》古籍书卷弹窗（Portal 到 body，不加 .fv 前缀） */
+.pcode-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 9, 12, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.pcode-modal {
+  width: min(980px, 95vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid #d4b072;
+  border-top: 4px solid #8f281d;
+  background: linear-gradient(160deg, #f6ebd1 0%, #ede0c0 55%, #e3d1a9 100%);
+  color: #342214;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.78), inset 0 0 0 5px rgba(136, 94, 48, 0.14);
+  font-family: "STKaiti", "KaiTi", "PingFang SC", serif;
+  overflow: hidden;
+}
+
+.pcode-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 20px;
+  border-bottom: 1px solid rgba(118, 82, 42, 0.34);
+  background: linear-gradient(90deg, rgba(132, 34, 23, 0.14), rgba(255, 248, 228, 0.45));
+}
+
+.pcode-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pcode-title h2 {
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: 0.16em;
+  color: #5c1911;
+}
+
+.pcode-count {
+  font-size: 13px;
+  color: #7a5834;
+}
+
+.pcode-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pcode-search {
+  width: 210px;
+  padding: 6px 10px;
+  border: 1px solid #9f7948;
+  border-radius: 4px;
+  background: #fffaf0;
+  color: #342214;
+  font: 14px/1.3 "Microsoft YaHei", sans-serif;
+}
+
+.pcode-search::placeholder {
+  color: #9a8060;
+}
+
+.pcode-close {
+  padding: 6px 14px;
+  border: 1px solid #7d251b;
+  border-radius: 4px;
+  background: #8f281d;
+  color: #fff3d6;
+  font: 600 14px/1.2 "STKaiti", "KaiTi", serif;
+  cursor: pointer;
+}
+
+.pcode-close:hover {
+  background: #a83326;
+}
+
+.pcode-vols {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 20px;
+  border-bottom: 1px solid rgba(118, 82, 42, 0.2);
+  background: rgba(255, 249, 233, 0.4);
+}
+
+.pcode-vol-btn {
+  padding: 5px 12px;
+  border: 1px solid #b5915b;
+  border-radius: 3px;
+  background: #f8efd9;
+  color: #53361d;
+  font: 600 13.5px/1.3 "STKaiti", "KaiTi", serif;
+  cursor: pointer;
+}
+
+.pcode-vol-btn[aria-pressed="true"],
+.pcode-vol-btn:hover {
+  background: #7c2419;
+  border-color: #7c2419;
+  color: #fff3d8;
+}
+
+.pcode-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+  gap: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #9a7441 transparent;
+}
+
+.pcode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(126, 90, 48, 0.34);
+  background: rgba(255, 250, 236, 0.88);
+  box-shadow: 0 2px 6px rgba(64, 42, 18, 0.08);
+}
+
+.pcode-card.is-current {
+  border: 2px solid #9e271a;
+  background: #fff5e0;
+  box-shadow: 0 0 0 2px rgba(212, 160, 82, 0.35);
+}
+
+.pcode-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pcode-card-top b {
+  font-size: 17px;
+  color: #4f1810;
+}
+
+.pcode-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pcode-tag {
+  padding: 1px 6px;
+  border-radius: 2px;
+  font: 600 11px/1.3 "Microsoft YaHei", sans-serif;
+  border: 1px solid transparent;
+}
+
+.pcode-tag.is-capital {
+  background: #8f2318;
+  color: #ffebd0;
+}
+
+.pcode-tag.is-vague {
+  background: #5c3a6e;
+  color: #f6e7ff;
+}
+
+.pcode-tag.is-now {
+  background: #c88a2e;
+  color: #2b1808;
+}
+
+.pcode-clause {
+  margin: 0;
+  font: 13.5px/1.55 "Microsoft YaHei", "PingFang SC", sans-serif;
+  color: #3f2b19;
+}
+
+.pcode-foot {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px dashed rgba(132, 96, 52, 0.24);
+  font: 12px/1.3 "Microsoft YaHei", sans-serif;
+  color: #6f4c2b;
+}
+
+.pcode-empty {
+  grid-column: 1 / -1;
+  padding: 40px 10px;
+  text-align: center;
+  font-size: 16px;
+  color: #7c5c39;
+}
+
+/* 公堂包 2 极简印章条与弹窗复用 */
+.court-p2-strip {
+  align-self: flex-start;
+  width: auto;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 3px 10px;
+  background: rgba(24, 17, 11, 0.8);
+  border: 1px solid rgba(208, 168, 102, 0.45);
+  color: #f4e2bc;
+  font: 12.5px/1.3 "STKaiti", "KaiTi", serif;
+}
+
+.court-audit-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.court-audit-chip {
+  padding: 1px 7px;
+  border-radius: 2px;
+  border: 1px solid rgba(196, 160, 100, 0.35);
+  background: rgba(42, 31, 20, 0.8);
+  color: #cbb58d;
+  font-size: 12px;
+}
+
+.court-audit-chip.done {
+  border-color: #d8a958;
+  background: rgba(122, 62, 26, 0.7);
+  color: #ffefc8;
+}
+
+.court-p2-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.court-stamp-tag {
+  padding: 1px 7px;
+  border-radius: 2px;
+  font: 600 11.5px/1.35 "Microsoft YaHei", sans-serif;
+  background: #8d261a;
+  color: #ffe9c8;
+  border: 1px solid #e5b86a;
+}
+
+.court-stamp-tag.is-session {
+  background: #23553e;
+  border-color: #7cc9a0;
+  color: #e4fff0;
+}
+
+.court-stamp-tag.is-doubt {
+  background: #2d4c66;
+  border-color: #8ab8dd;
+  color: #e6f4ff;
+}
+
+.court-stamp-tag.is-bias {
+  background: #6c1e42;
+  border-color: #e096b8;
+  color: #ffe6f1;
+}
+
+.court-inf-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.court-inf-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.court-inf-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: #edd29d;
+}
