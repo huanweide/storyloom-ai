@@ -3,6 +3,7 @@
 import type { CardLoadout } from "@/core/game/card-loadout";
 import { effectText } from "@/core/game/character-dossier";
 import type { UnifiedInventoryItem } from "@/core/game/unified-inventory";
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { EquipmentSlots } from "./EquipmentSlots";
 import { useWorkshopWardrobe } from "./useWorkshopWardrobe";
 import styles from "./CharacterDossier.module.css";
@@ -122,7 +123,7 @@ export function CraftRecord({ item, sessionId }: {
     <section className={styles.record} aria-label="工坊履历">
       <header>
         <div>
-          <strong>{c.maker} 制</strong>　{c.city} · 第 {c.day} 日
+          <strong>{c.maker} 制</strong>　{c.city} · {formatCalendarDay(c.day)}
         </div>
         {sessionId && (
           <button type="button" disabled={busy || !available || (damaged && !item.worn)}

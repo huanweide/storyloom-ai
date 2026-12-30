@@ -15,6 +15,7 @@ import {
   CRIME_DEFS, CRIME_KINDS, EVIDENCE_LABEL, VERDICT_LABEL,
   type CrimeKind, type JusticeCase, type JusticeState,
 } from "@/core/game/justice";
+import { formatCalendarDay, formatDurationDays } from "@/core/game/world-clock";
 import { TownKitPanel } from "./TownKitPanel";
 import {
   OfficeBoard, OfficialDetailModal,
@@ -613,7 +614,7 @@ export function JusticeStage(p: JusticeStageProps) {
           {area === "cell" && (
             <section className="js-sheet js-cell-sheet">
               <header className="gaol-head"><h2 className="js-cell-head">铁栅监牢</h2>
-              <span>第 {prison?.day} 日 · 当值</span>
+              <span>{formatCalendarDay(prison?.day || 1)} · 当值</span>
               {prison?.watchers.map(w=><span key={w.name}>{w.avatar&&<img src={w.avatar} alt=""/>}{w.name} · {years(w.age)}</span>)}</header>
               {!!prison?.imperialCount&&<button className="js-mini-btn" disabled={locked||held||!p.enter} onClick={()=>p.enter?.("palace")}>
                 命案重犯已押往诏狱 · {prison.imperialCount} 人，去皇城领探视牒
@@ -624,7 +625,7 @@ export function JusticeStage(p: JusticeStageProps) {
                 </button>)}</nav>
                 {guest&&<article key={guest.id}>
                   <h3>{held?"隔栏交谈":"探监"} · {guest.name} · {years(guest.age)}</h3>
-                  <p>{guest.charge} · 第 {guest.until} 日出监</p>
+                  <p>{guest.charge} · {formatCalendarDay(guest.until)}出监</p>
                   <div aria-live="polite">{guest.visits.slice(-3).map((line,i)=><p key={i}>{line}</p>)}</div>
                   {guest.heard!==prison.day?<form onSubmit={e=>{e.preventDefault();if(question.trim())void act("prison_talk",{trialId:guest.id,text:question})}}>
                     <input className="js-input" maxLength={120} value={question} placeholder="问问那天谁在场，或说几句家常…" onChange={e=>ask(e.target.value)}/>
@@ -651,7 +652,7 @@ export function JusticeStage(p: JusticeStageProps) {
                       <span className="js-seal">{statusText(it.status)}</span>
                     </div>
                     {!it.verdict ? <p>在押候审 · 等候提审或递交申诉</p> : it.verdict==="death" ? <p>重判待复核</p> : <>
-                    <p>刑期 {it.daysServed} / {it.sentenceDays} 日 · 余 {it.daysLeft} 日 · 罚金 {it.fine} {currency}</p>
+                    <p>刑期 {it.daysServed} / {it.sentenceDays} 日 · 余 {formatDurationDays(it.daysLeft)} · 罚金 {it.fine} {currency}</p>
                     <div className="js-days-bar"><i style={{ width: `${it.sentenceDays ? Math.min(100, (it.daysServed / it.sentenceDays) * 100) : 0}%` }} /></div>
                     </>}
                     {it.verdictNote && <p className="js-quote">{it.verdictNote}</p>}

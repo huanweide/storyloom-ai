@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { CaveDwellingPanel } from "./CaveDwellingPanel";
 import { RainDesk } from "./RainDesk";
 
@@ -279,7 +280,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
         ))}
         <button type="button" className="pb-tab" onClick={() => setGrudgeOpen(true)}>恩怨簿</button>
         <button type="button" className="pb-tab" onClick={() => setCaveOpen(true)}>洞府</button>
-        <span className="pb-meta">第 {round} 拍 · 第 {day} 日</span>
+        <span className="pb-meta">第 {round} 拍 · {formatCalendarDay(day)}</span>
       </div>
       {err ? <div className="pb-err" role="alert">{err}</div> : null}
 
@@ -304,7 +305,7 @@ export function PlaybookPanel({ sessionId, disabled, onChanged }: { sessionId: s
                   <div className="pb-card-top">
                     <b>{w.text}</b>
                     <span className={`pb-chip${overdue ? " is-bad" : ""}`}>{w.status === "done" ? "已了结" : w.status === "paused" ? "暂歇" : overdue ? "已过期" : "进行中"}</span>
-                    {w.dueDay ? <span className="pb-sub">期限 第{w.dueDay}日</span> : null}
+                    {w.dueDay ? <span className="pb-sub">期限 {formatCalendarDay(w.dueDay)}</span> : null}
                     <button className="pb-x" aria-label={`删除心愿 ${w.text}`} disabled={disabled || busy} onClick={async () => { const j = await post("/api/game/world/wish", { action: "remove", wishId: w.id }); if (j) { await loadWish(); onChanged?.(); } }}>删</button>
                   </div>
                   <div className="pb-bar"><i style={{ width: `${pct}%` }} /></div>
