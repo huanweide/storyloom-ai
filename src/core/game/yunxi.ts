@@ -12,7 +12,7 @@ export type Sheet3D = {
   name?:string; characterId?:string; id?:string; streetId?:string; family?:{childId?:string};
   age?:number|string|null; gender?:string; sex?:string; dead?:boolean; minor?:boolean;
   isMinor?:boolean; consent?:boolean; fainted?:boolean; canStage?:boolean;
-  appearance?:string|{hair?:string;hairColor?:string}; hairColor?:string; hair?:string;
+  appearance?:string|{hair?:string;hairColor?:string}; hairColor?:string; hair?:string; rainHair?:string;
   appearance3D?:{id?:string;recipeId?:string;hairColor?:string}; recipeId?:string;
   attire?:{worn?:Record<string,Piece>; sockLayers?:Piece[]; actualItems?:Piece[]};
   actualItems?:Piece[]; revealed?:{inventory?:{name:string}[]};
@@ -47,7 +47,7 @@ export function castFor(name:string, gender:Sex3D, sheet:Sheet3D={}) {
   const recipe=choices[index];
   const a=sheet.appearance;
   const hair=hairTone(sheet.hairColor)??(typeof a==="object" ? hairTone(a?.hairColor)??hairTone(a?.hair) : hairTone(a,true))
-    ??hairTone(sheet.hair)??hairTone(prior?.hairColor)??recipe.look.hairColor;
+    ??hairTone(sheet.hair)??hairTone(sheet.rainHair)??hairTone(prior?.hairColor)??recipe.look.hairColor;
   const look:Record<string,string|number>&{hairColor:string;skin:string}={...recipe.look,hairColor:hair};
   return {id,recipeId:recipe.id,gender,index,hair,look};
 }
@@ -55,7 +55,7 @@ export type Cast3D=ReturnType<typeof castFor>;
 export function assignCast(name:string,sheet:Sheet3D,source?:Sheet3D){
   const gender=sexOf(sheet)??(source&&sexOf(source));
   if(!gender)return sheet.appearance3D;
-  const info=castFor(name,gender,{...sheet,hair:sheet.hair??source?.hair,
+  const info=castFor(name,gender,{...sheet,hair:sheet.hair??source?.hair,hairColor:sheet.hairColor??source?.hairColor,
     appearance:sheet.appearance||source?.appearance});
   return {...sheet.appearance3D,id:info.id,recipeId:info.recipeId,hairColor:info.hair};
 }

@@ -1,32 +1,19 @@
+import {bindPerformers,type Performer} from "./stage-rig";
 import {bindStageContact} from "./action-targets";
 import type {ActionPhase,actionProjection} from "@/core/game/action-model-registry";
 import type {LightingPresetOption,FabricPaletteOption} from "@/core/game/room-skin-kit";
 import type {StageCameraAngle} from "./ActionStage3D";
-import type {Mesh,Object3D,Texture} from "three";
+import type {Mesh} from "three";
+import {releaseSleepTree as free} from "./sleep-bed";
 
 export interface Projection {
   change:(phase:ActionPhase, angle:StageCameraAngle, paused:boolean)=>void;
   dispose:()=>void;
 }
 
-function free(root:Object3D){
-  const textures=new Set<Texture>();
-  root.traverse(node=>{
-    const mesh=node as Mesh;
-    if(!mesh.isMesh)return;
-    mesh.geometry.dispose();
-    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
-      for(const value of Object.values(material))if(value?.isTexture)textures.add(value);
-      material.dispose();
-    }
-    if("skeleton" in mesh)(mesh as import("three").SkinnedMesh).skeleton.dispose();
-  });
-  for(const texture of textures)texture.dispose();
-}
-
 // 机位和节拍只改已载入的演出。切场先解绑，迟到的旧模型不会覆盖新场。
 export function mountPerformance(host:HTMLElement,spec:ReturnType<typeof actionProjection>,light:LightingPresetOption,fabric:FabricPaletteOption,
-  ready:()=>void,failed:()=>void):Projection {
+  ready:()=>void,failed:()=>void,actors?:Performer[]):Projection {
   let active=true;
   let phase:ActionPhase="slow",angle:StageCameraAngle="front",paused=false;
   let refresh=()=>{},release=()=>{};
@@ -46,11 +33,17 @@ export function mountPerformance(host:HTMLElement,spec:ReturnType<typeof actionP
     const tracks=Object.values(spec.clips).map(name=>T.AnimationClip.findByName(gltf.animations,name));
     if(tracks.some(clip=>!clip?.tracks.length))throw Error("缺少动作分段");
     const stage=root.getObjectByName("Pose");
-    const updateContact=bindStageContact(T,stage);
+    const mixer=new T.AnimationMixer(root);
+    // 先绑定原动作轨道，避免新装入的同名骨骼抢走动画。
+    for(const track of tracks)if(track)mixer.clipAction(track);
+    const players=actors&&stage?await bindPerformers(T,new GLTFLoader(),stage,actors,controller.signal):undefined;
+    if(!active)return;
+    const updateContact=bindStageContact(T,stage,players?.body);
     const framing=stage?.userData.camera??[0,.82,0,0,.45,3.12];
     const scene=new T.Scene(),camera=new T.PerspectiveCamera(34,1,.026,40);
     const renderer=new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:"high-performance"});
     const canvas=renderer.domElement;
+    if(players)canvas.dataset.actors=JSON.stringify(players.cast);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.5));
     host.replaceChildren(canvas);
     const controls=new OrbitControls(camera,canvas);
@@ -82,7 +75,6 @@ export function mountPerformance(host:HTMLElement,spec:ReturnType<typeof actionP
       }
       cushion(.31,.065,1.52,.975,.012,0,fabric.quilt);
     }
-    const mixer=new T.AnimationMixer(root);
     const clock=new T.Timer();
     let current="",view="",frame=0,paint=true;
     const resize=()=>{
@@ -138,6 +130,7 @@ export function mountPerformance(host:HTMLElement,spec:ReturnType<typeof actionP
         paint=true;
       }
       if(paint){
+        players?.update();
         updateContact?.();
         renderer.render(scene,camera);
         canvas.dataset.time=mixer.time.toFixed(3);

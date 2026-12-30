@@ -227,7 +227,7 @@ export async function GET(_req: Request, { params }: Params) {
         });
     if (targetSession?.extensions) {
       const ext = parseExtensions(targetSession.extensions);
-      bedroomEvents=(ext.npcEvents??[]).filter(e=>e.action==='bedroom'&&e.knownBy.includes(viewer)).reverse();
+      bedroomEvents=(ext.npcEvents??[]).filter(e=>["bedroom","personal"].includes(e.action??"")&&e.knownBy.includes(viewer)).reverse();
       maskExt=ext;
       streetXp = ext.townVisit?.street.xp || {};
       knownAgreements = visiblePromises(viewer, ext.pacts, ext.promises);
@@ -258,7 +258,7 @@ export async function GET(_req: Request, { params }: Params) {
     const mergedCorruption = Math.max(ws.corruption, baseCorr);
     const displayMarks = hasRecordedRepute && (rep.marks || []).length > 0 ? (rep.marks || []) : hy.initialRepute.marks;
     const bedroomMemories=bedroomEvents.filter(e=>e.knownBy.includes(s.name)).slice(0,20)
-      .map(e=>({id:e.id,round:e.round,venue:'bedroom',summary:e.line}));
+      .map(e=>({id:e.id,round:e.round,venue:e.action||'bedroom',summary:e.line}));
     const townMemories = capsules
       .filter((c) => c.actor === s.name || c.target === s.name || (Array.isArray(c.knownBy) && c.knownBy.includes(s.name)))
       .slice(0, hy.memoryPolicy.capsuleKeep)
@@ -267,6 +267,7 @@ export async function GET(_req: Request, { params }: Params) {
     ordered[s.name] = {
       ...hy.sheet,
       appearance3D:assignCast(s.name,raw,sourceLooks.get(s.name)),
+      personalActs:raw.personalActs?{title:raw.personalActs.title,last:raw.personalActs.last,round:raw.personalActs.round}:undefined,
       isPlayer: !!viewer && viewer === s.name,
       knownAgreements: knownAgreements.get(s.name) ?? [],
       streetXp:streetXp[s.name]||0,

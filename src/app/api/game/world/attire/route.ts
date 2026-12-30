@@ -18,6 +18,9 @@
 import { markPoint } from "@/core/game/attire";
 import { insertionBlock } from "@/core/game/doll-equipment";
 import { NextResponse } from "next/server";
+import {personalAction,personalBlock,personalMoves,type PersonalMove} from "@/core/game/personal-action";
+import {sexOf} from "@/core/game/yunxi";
+import {visitView} from "@/core/game/town-visit";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
 import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
@@ -130,7 +133,10 @@ async function latestItems(sessionId: string): Promise<AnyRec[]> {
 }
 
 async function permissionFor(session: NonNullable<Awaited<ReturnType<typeof loadSession>>>, me: string, target: string, sheets: AnyRec, restrained: boolean) {
-  const ext = parseExtensions(session.extensions);
+  return permissionIn(parseExtensions(session.extensions),me,target,restrained);
+}
+
+function permissionIn(ext:GameExtensions,me:string,target:string,restrained:boolean){
   const isSelf = target === me;
   const link = findLink(ext.links, me, target);
   const rows = playerRelationships({ playerName: me, links: ext.links, events: ext.npcEvents });
@@ -201,6 +207,63 @@ function boundByRestraints(attire: AnyRec | undefined | null): boolean {
 }
 
 // v3.59.1：关系口径改由 resolveTies / RELATION_LABEL 统一给出（含护卫 / 挚友 / 主仆），不再在路由里另抄一份映射
+
+function personalScene(ext:GameExtensions,me:string,sheets:AnyRec,scene:{present?:unknown;place?:string},items:AnyRec[]){
+  const view=ext.townVisit ? visitView(ext,me,sheets,items as Parameters<typeof visitView>[3]) : null;
+  const place=view?.place || scene.place || "此地";
+  const people=view ? (view.entry.outside?[]:view.people) : Array.isArray(scene.present)?scene.present:[];
+  const present=people.filter((name:string)=>name!==me && typeof name==="string" && sheets[name]
+    && !sheets[name].dead && !sheets[name].fainted && !sheets[name].trainingState?.fainted
+    && !view?.sleeping.includes(name) && !view?.v.night.sedated?.includes(name));
+  const publicPlace=view ? !view.entry.privateDoor && !view.entry.outside &&
+    !["courtyard","manor"].includes(view.v.venue) && (!view.v.room || /大厅|大堂|前厅|街道|广场/.test(place))
+    : /街|市集|坊市|广场|大堂|集市|大路/.test(place);
+  return {present,place,publicPlace,asleep:view?.sleeping??[]};
+}
+
+function personalReason(scene:ReturnType<typeof personalScene>,me:string,target:string,actor:AnyRec,
+  move:PersonalMove,permission:string,willingness:string){
+  if(scene.asleep.includes(target))return target+"还没醒。";
+  const allowed=me===target||(!boundByRestraints(actor.attire)&&permission!=="look"&&
+    (move!=="self_masturbation"||permission==="full"&&willingness!=="resist"));
+  return personalBlock(actor,move,target===me||scene.present.includes(target),allowed);
+}
+
+async function playPersonal(sessionId:string,target:string,body:AnyRec){
+  const session=await loadSession(sessionId);
+  if(!session?.saga||session.saga.id!==body.sagaId)throw new StateWriteError("存档已切换",409);
+  const saga=session.saga;
+  const me=(saga.playAsName||"主角").trim();
+  const {scene}=await loadScene(sessionId);
+  const output:AnyRec={ok:true};
+  await stateWriter.updateSession(sessionId,ctx=>({
+    withSheets:{sagaId:saga.id,settle(sheets){
+      const card=sheets[target];
+      if(!Object.hasOwn(sheets,target)||!card)throw new StateWriteError("人物已离开",409);
+      const ext=ctx.ext as GameExtensions;
+      const here=personalScene(ext,me,sheets,scene,ctx.items);
+      const gender=sexOf(card);
+      const profile=hydrateNpcProfile(card);
+      const attire=card.attire?attireOfSheetGendered(card):profile.sheet.attire;
+      const {link,row,perm}=permissionIn(ext,me,target,false);
+      const ties=resolveTies({me,target,link:link as AnyRec|undefined,row:row as AnyRec|undefined,events:ext.npcEvents as never,targetSheet:card,
+        targetSnapshot:snapshotPeople(saga.sourceSnapshot)[target]||null,sagaRelations:saga.relations as AnyRec|null});
+      const will=willingnessOf({isSelf:me===target,restrained:boundByRestraints(attire),ties,ext,sheets,target,
+        occasion:occasionFromPresent(here.present,me,target)});
+      const reason=personalReason(here,me,target,{...card,attire},body.move,effectiveAttirePermission(perm,will),will.level);
+      if(reason||!gender)throw new StateWriteError(reason||"此刻不便。",409);
+      const repute=normalizeReputeBook(ext.repute);
+      repute.chars[target]??={name:target,...profile.initialRepute,dualPartners:[]};
+      const result=personalAction({...here,gender,round:ctx.round,player:me,name:target,id:body.requestId,
+        action:body.move,state:card.personalActs,events:ext.npcEvents,repute});
+      Object.assign(output,result.receipt,{duplicate:result.duplicate,title:result.state.title});
+      if(result.duplicate)return {};
+      sheets[target]={...card,personalActs:result.state};
+      return {saveSheets:true,patch:{npcEvents:result.events,repute:result.repute}};
+    }},
+  }));
+  return NextResponse.json(output);
+}
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -376,6 +439,7 @@ export async function GET(req: Request) {
   let sceneGet: { present?: unknown; place?: string } = {};
   try { sceneGet = (await loadScene(sessionId)).scene || {}; } catch { /* 退回人物卡位置 */ }
   const ctxPreGet = { me, sheets, ext: extGet as AnyRec, round: session.currentRound || 0, scenePresent: sceneGet.present, scenePlace: sceneGet.place };
+  const personal=personalScene(extGet,me,sheets,sceneGet,items);
   const preAttackGet = canExecuteWorldAction({ verb: "attack", target }, ctxPreGet);
   const preTrainGet = canExecuteWorldAction({ verb: "train", target }, ctxPreGet);
   const preAttireGet = canExecuteWorldAction({ verb: "attire", target }, ctxPreGet);
@@ -389,6 +453,11 @@ export async function GET(req: Request) {
       attire,
       arousal: deriveArousalSnapshot(targetSheet).value,
       context: attireContextLine(target, attire),
+    },
+    personal:{
+      place:personal.place, title:targetSheet.personalActs?.title, last:targetSheet.personalActs?.last,
+      blocks:Object.fromEntries(Object.keys(personalMoves).map(move=>[move,personalReason(
+        personal,me,target,{...targetSheet,attire},move as PersonalMove,effectivePermGet,willGet.level)])),
     },
     permission: perm,
     permissionLabel: ATTIRE_PERMISSION_LABEL[perm],
@@ -443,6 +512,17 @@ export async function POST(req: Request) {
   const restrained = body?.restrained === true;
   if (!sessionId || !target || !action) return NextResponse.json({ ok: false, error: "缺少 sessionId / with / action" }, { status: 400 });
 
+  if(action==="personal"){
+    if(typeof body.sagaId!=="string"||typeof body.move!=="string"||!Object.hasOwn(personalMoves,body.move)
+      ||typeof body.requestId!=="string"||!/^[\w-]{8,80}$/.test(body.requestId))
+      return NextResponse.json({error:"动作无效"},{status:400});
+    try{return await playPersonal(sessionId,target,body)}
+    catch(error){
+      if(error instanceof StateWriteError)return NextResponse.json({error:error.message},{status:error.status});
+      console.error("[衣柜动作]",error instanceof Error?error.name:"write");
+      return NextResponse.json({error:"写档失败，请重试。"},{status:500});
+    }
+  }
   const session = await loadSession(sessionId);
   if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
   const me = ((session.saga?.playAsName || "主角") as string).trim();

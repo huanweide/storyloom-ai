@@ -1069,7 +1069,7 @@ function DungeonDesk({townPlace,sessionId,meName,initialTarget,onClose}:DungeonP
               {notice && <div className="dg-result-line" role="status">{notice}</div>}
               {pending&&!draft&&<button type="button" className="dg-chip" disabled={!!busy} data-cancel-finish
                 onClick={()=>void callPost({act:"cancel_finish",ticket:pending.id},"结束互动")}>结束互动 · 取消待选</button>}
-              {draft&&draft.receiver!==cur?.name&&<div style={{height:310}}><Doll3D actorName={selfName} gender={selfGender} side="front" pose="stand" attire={previewLook(draft)}/></div>}
+              {draft&&draft.receiver!==cur?.name&&<div style={{height:310}}><Doll3D actorName={selfName} gender={selfGender} wardrobeBody={eligiblePair} side="front" pose="stand" attire={previewLook(draft)}/></div>}
               {draft?<WearDock draft={draft} set={setDraft} busy={!!busy} post={callPost}/>:pending&&receiving?.attire?
                 <FinishChoice key={pending.id} pending={pending} attire={receiving.attire} busy={!!busy||!agreed} post={callPost} open={()=>void callPost({act:"wardrobe"},"衣柜")}/>:cur && st ? (
                 <>
@@ -1991,7 +1991,10 @@ function DungeonDesk({townPlace,sessionId,meName,initialTarget,onClose}:DungeonP
               <div className="dg-figure">
                 {cur && stageMode === "theater" ? (
                   <ActionStage3D
-                    actionSlot={resolveActionForButton(stageAction || activeButton || "")?.slot || (isSelf ? "self_masturbation" : "wall_press")}
+                    actionSlot={resolveActionForButton(stageAction || activeButton || "")?.slot || (isSelf ? "shy_undress" : "wall_press")}
+                    allowImprisoned
+                    roles={[{name:cur.name,gender:curGender,age:cur.age,attire:cur.attire},
+                      ...(!isSelf&&selfChar?[{name:selfName,gender:selfGender,age:selfChar.age,attire:selfChar.attire}]:[])]}
                     soloGender={curGender}
                     playable={agreed && stageReady && !pending && !draft}
                     move={stageAction || activeButton || undefined}

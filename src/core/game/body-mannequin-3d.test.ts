@@ -16,7 +16,7 @@ describe("互动抽屉 3D 假人（挂载 Doll3D · 无红点 · 纯悬浮 · �
 
   it("直接挂载妆阁 / 暗牢同一尊 Doll3D，不再自建 Three.js 或加载旧女偶 v3/v2 资源", () => {
     expect(src).toContain('import { Doll3D } from "./Doll3D";');
-    expect(src).toContain("<Doll3D actorName={props.actorName} gender={gender} pose=\"stand\" side={side} attire={props.attire} showcase={false} hideControls />");
+    expect(src).toContain("<Doll3D actorName={props.actorName} wardrobeBody={props.wardrobeBody} gender={gender} pose=\"stand\" side={side} attire={props.attire} showcase={false} hideControls />");
     expect(src).not.toContain("new THREE.WebGLRenderer");
     expect(src).not.toContain("loadFemaleDoll(");
     expect(src).not.toContain("doll-assets");

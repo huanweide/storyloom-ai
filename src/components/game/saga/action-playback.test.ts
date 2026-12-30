@@ -1,13 +1,15 @@
-import {it,expect} from "vitest";
-import {ACTION_SLOTS, actionProjection} from "./action-model-registry";
+import {it,expect,vi} from "vitest";
+import {ACTION_SLOTS, actionProjection} from "@/core/game/action-model-registry";
+import {bindPerformers} from "./stage-rig";
+import {castFor} from "@/core/game/yunxi";
 import {readFileSync} from "node:fs";
 import * as THREE from "three";
 import {AnimationMixer,Line3,SkinnedMesh,Vector3} from "three";
-import {bodyTarget,bindStageContact} from "@/components/game/saga/action-targets";
+import {bodyTarget,bindStageContact} from "./action-targets";
 import {GLTFLoader} from "three/examples/jsm/loaders/GLTFLoader.js";
 
-async function loadAction(name:string) {
-  const bytes=readFileSync("public/dolls/actions/"+name+".glb");
+async function loadAction(name:string,folder="actions") {
+  const bytes=readFileSync("public/dolls/"+folder+"/"+name+".glb");
   // 只读实际骨架和蒙皮。移除图片引用，保持原 GLB 二进制区偏移。
   const end=20+bytes.readUInt32LE(12);
   const doc=JSON.parse(bytes.toString("utf8",20,end));
@@ -24,9 +26,19 @@ it.each(["missionary_bed","doggy_rear","cowgirl","wall_press","anal"])("%s 的�
   const stage=scene.getObjectByName("Pose")!;
   const rear=name==="anal";
   expect(stage.userData.contact).toBe(rear?"rear":"front");
-  const marker=bodyTarget(THREE,scene.getObjectByName("Body_(merged)") as SkinnedMesh,rear);
-  const sync=bindStageContact(THREE,stage)!;
   const mixer=new AnimationMixer(scene);
+  for(const clip of animations)mixer.clipAction(clip);
+  const loader=new GLTFLoader();
+  vi.spyOn(loader,"loadAsync").mockImplementation(url=>loadAction(url.split("/").at(-1)!.replace(".glb",""),"yunxi"));
+  const texture=vi.spyOn(THREE.TextureLoader.prototype,"loadAsync").mockResolvedValue(new THREE.Texture());
+  const players=await bindPerformers(THREE,loader,stage,[
+    {name:"甲",cast:castFor("甲","female"),attire:{off:{bottom:"裙"}}},
+    {name:"乙",cast:castFor("乙","male"),attire:{worn:{underwear:{name:"平角裤"}}}},
+  ],new AbortController().signal).finally(()=>texture.mockRestore());
+  expect(players.body?.visible).toBe(true);
+  expect(stage.getObjectByName("V44_Boxers")?.visible).toBe(true);
+  const marker=bodyTarget(THREE,players.body!,rear);
+  const sync=bindStageContact(THREE,stage,players.body)!;
   const tip=scene.getObjectByName("轴端")!;
   const line=new Line3(),target=new Vector3(),near=new Vector3();
   scene.position.y=.44;
@@ -36,6 +48,7 @@ it.each(["missionary_bed","doggy_rear","cowgirl","wall_press","anal"])("%s 的�
     const depths=[];
     for(let i=0;i<24;i++){
       mixer.setTime(clip.duration*i/24);
+      players.update();
       sync();
       marker(target);
       tip.parent!.getWorldPosition(line.start);

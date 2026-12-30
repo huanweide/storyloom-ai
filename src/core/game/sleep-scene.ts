@@ -28,6 +28,7 @@ export interface SleepActorSlot extends Partial<ReturnType<typeof sleepIdentity>
   role: string;
   pose: "bed_sleep" | "chair_sleep";
   hairColor?:string;
+  costume?:import("./pink-layers").DollAttireLike;
   modelSlot: SleepModelSlotKey;
   sleepDepth: "light" | "deep" | "sedated" | "awake";
   awake: boolean;

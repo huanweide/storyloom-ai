@@ -75,7 +75,7 @@ it("资源缺失后不挂空的 3D 框，关闭后还可重试",async()=>{
   expect(document.activeElement).toBe(ui.getByTestId("mirror-open"));
 });
 it("演示切入清席清理旧动作、回声和仪表；只卖艺跨房间和跨标签不继承私席动作",async()=>{
-  const {default:Page}=await import("@/app/action-studio/page");
+  const {default:Page}=await import("@/app/_action-studio/page");
   const ui=render(createElement(Page));
   const click=(selector:string)=>fireEvent.click(ui.container.querySelector(selector)!);
   const current=()=>ui.container.querySelector("[data-action-slot]")?.getAttribute("data-action-slot");

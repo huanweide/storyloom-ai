@@ -567,7 +567,8 @@ function SleepRoomView({
     const sheet=roster.sheets[a.name];
     if(!sheet)return a;
     const cast=tintedCast(roster.key,a.name,a.gender,sheet);
-    return {...a,characterId:cast.id,recipeId:cast.recipeId,hairColor:cast.hair};
+    return {...a,characterId:cast.id,recipeId:cast.recipeId,hairColor:cast.hair,
+      costume:!guard&&Number(a.age)>=18?sheet.attire:undefined};
   });
   const actorsKey=JSON.stringify(visibleActors);
   const id=(a:SleepActorSlot)=>JSON.stringify([a.characterId,a.name]);

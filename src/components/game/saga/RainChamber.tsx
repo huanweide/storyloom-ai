@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect } from "react";
 import { Doll3D, type PartnerState } from "./Doll3D";
+import {canRehearse} from "@/core/game/yunxi";
+import {useRoster3D} from "./YunxiCast";
 import { pairMotion } from "@/core/game/pair-runtime";
 import { resolveActionForButton } from "@/core/game/action-model-registry";
 import css from "./RainDesk.module.css";
@@ -37,6 +39,7 @@ export default function RainChamber({
   const pair = seat.mine !== seat.gender && motion !== "none";
   const swap = pair ? seat.gender === "male" : mine;
   const actor = swap ? self : seat.name;
+  const roster=useRoster3D();
   const gender = swap ? seat.mine : seat.gender,
     attire = swap ? seat.selfAttire : seat.attire;
   const interaction = agreed && !swap && !last ? seat.gesture : "";
@@ -144,7 +147,7 @@ export default function RainChamber({
         )}
       </div>
       <div className={css.chamber} aria-label="席间三维场景" data-private={agreed}>
-        <Doll3D actorName={actor}
+        <Doll3D actorName={actor} wardrobeBody={canRehearse(roster.sheets[actor])}
           key={actor + gender}
           gender={gender}
           portrait={near && !pair}

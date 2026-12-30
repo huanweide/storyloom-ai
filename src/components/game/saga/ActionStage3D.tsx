@@ -1,4 +1,10 @@
 "use client";
+import {tintedCast,useRoster3D} from "./YunxiCast";
+import {canParticipate} from "@/core/game/participant-policy";
+import {stageAvailable} from "@/core/game/duet-stage";
+import {sexOf,type Sheet3D} from "@/core/game/yunxi";
+import type {DollAttireLike} from "@/core/game/pink-layers";
+import type {Performer} from "./stage-rig";
 import {mountPerformance,type Projection} from "./action-projector";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -31,7 +37,11 @@ const CAMERA_LABEL: Record<StageCameraAngle, string> = {
   back: "背面",
 };
 
+export type StageRole={name:string;gender?:string;age?:number|string|null;attire?:DollAttireLike;hair?:string;minor?:boolean;isMinor?:boolean};
 type Props = {
+  roles?:StageRole[];
+  allowImprisoned?:boolean;
+  onReady?:(ready:boolean)=>void;
   actionSlot: ActionSlotKey;
   phase?: ActionPhase;
   skinId?: RoomSkinPresetId;
@@ -56,6 +66,9 @@ export function ActionStage3D({
   compact = false,
   showSkinPicker = false,
   actorNames,
+  roles,
+  allowImprisoned=false,
+  onReady,
   move,
   soloGender,
   playable=true,
@@ -64,6 +77,21 @@ export function ActionStage3D({
   onPhaseChange,
   onSkinChange,
 }: Props) {
+  const roster=useRoster3D();
+  const castKey=JSON.stringify(roles?.slice(0,getActionSlot(actionSlot).participants).map(role=>{
+    const name=role.name||roster.player;
+    const sheet=roster.sheets[name];
+    const actor:Sheet3D={...sheet,name,gender:role.gender||sheet?.gender,age:sheet?.age??role.age,
+      rainHair:sheet?.rainHair??role.hair,
+      minor:role.minor||sheet?.minor,isMinor:role.isMinor||sheet?.isMinor};
+    const gender=sexOf(actor);
+    if(!name||!gender||!canParticipate(actor,{strictAgeFormat:true,allowImprisoned})||!stageAvailable(actor))return null;
+    if(roster.key&&!roster.player&&!sheet)return null;
+    const attire=role.attire??sheet?.attire;
+    return {name,cast:tintedCast(roster.key,name,gender,actor),
+      attire:attire&&{worn:attire.worn,off:(attire as DollAttireLike).off,sockLayers:attire.sockLayers}};
+  }));
+  const performers=useMemo<Performer[]|undefined>(()=>castKey?JSON.parse(castKey):undefined,[castKey]);
   const [localPhase, setLocalPhase] = useState<ActionPhase>(phaseProp ?? "slow");
   const [room, setRoom] = useState<{slot:ActionSlotKey; id:RoomSkinPresetId}>();
   const [cameraAngle, setCameraAngle] = useState<StageCameraAngle>("front");
@@ -128,15 +156,17 @@ export function ActionStage3D({
   useEffect(()=>{
     const host=mountRef.current;
     setGlbReady(false);
+    onReady?.(false);
+    if(performers?.some(person=>!person))return;
     fail(false);
     if(!host||!spec.isCustom||!playable||!spec.url||/jsdom/i.test(navigator.userAgent))return;
-    const player=mountPerformance(host,spec,skin.lighting,skin.fabric,()=>setGlbReady(true),()=>fail(true));
+    const player=mountPerformance(host,spec,skin.lighting,skin.fabric,()=>{setGlbReady(true);onReady?.(true)},()=>fail(true),performers);
     engine.current=player;
     return ()=>{engine.current=null;player.dispose()};
-  },[spec,skin.lighting,skin.fabric,playable,attempt]);
+  },[spec,skin.lighting,skin.fabric,playable,attempt,performers,onReady]);
   useEffect(()=>{
     engine.current?.change(phase,cameraAngle,paused);
-  },[phase,cameraAngle,paused,spec,skin.lighting,skin.fabric,playable,attempt]);
+  },[phase,cameraAngle,paused,spec,skin.lighting,skin.fabric,playable,attempt,performers,onReady]);
 
   const setPhase = (next: ActionPhase) => {
     setLocalPhase(next);
@@ -171,7 +201,7 @@ export function ActionStage3D({
         <div className="as3-controls">
           {duetPair && <DuetStage {...duetPair} action={variant||undefined} slot={actionSlot} skinId={activeSkinId} phase={phase} />}
           {mirrorPair && <MirrorScene {...mirrorPair} skinId={activeSkinId} />}
-          {choices&&<select aria-label="动作分支" className="as3-select" value={Object.hasOwn(choices,variant)?variant:""}
+          {!roles&&choices&&<select aria-label="动作分支" className="as3-select" value={Object.hasOwn(choices,variant)?variant:""}
             onChange={e=>select({slot:actionSlot,move:e.target.value})}>
             <option value="">{defaultAction[actionSlot]??def.label}</option>
             {Object.keys(choices).map(k=><option key={k} value={k}>{branchLabel[k]??k}</option>)}
@@ -257,7 +287,7 @@ export function ActionStage3D({
               <span />
             </div>
 
-            <p className="as3-line">{def.phaseText[phase]}</p>
+            {!roles&&<p className="as3-line">{def.phaseText[phase]}</p>}
           </div>
         )}
 
@@ -282,7 +312,7 @@ export function ActionStage3D({
       </div>
 
       <footer className="as3-foot">
-        <span className="as3-foot-desc">{def.desc}</span>
+        {!roles&&<span className="as3-foot-desc">{def.desc}</span>}
         <span className="as3-foot-meta">
           {glbReady ? `${def.participants===2?"双人":"单人"} · ${ACTION_PHASE_LABEL[phase]}` : duetInfo?.exact
             ? `双人演出 · ${duetLabel}`

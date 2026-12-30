@@ -109,6 +109,7 @@ export interface SheetLike extends TownSheetFields {
    */
   experiences?: Array<{ chapter: number; round?: number; text: string; at?: string }>;
   /** 城镇 / 商铺 / 黑市 / 竞技场 / 暗牢客观互动记忆胶囊（只读附加） */
+  personalActs?:{title:string;last:string;round:number};
   townMemories?: Array<{ id: string; round: number; venue: string; summary: string; at?: string }>;
   /** 早期被按分级上限归档的胶囊摘要（v3.102.0：归档可见不丢失） */
   townArchive?: Array<{ fromRound: number; toRound: number; count: number; summary: string; updatedAt: string }>;
@@ -610,6 +611,10 @@ export function CharacterSheetView({
               const ledger = sheet.intimacyLedger;
               return (
                 <>
+                  {sheet.personalActs && <div className="zm-cs-row">
+                    <span className="zm-cs-k">近况</span>
+                    <span>{[sheet.personalActs.title,sheet.personalActs.last].filter(Boolean).join(" · ")}</span>
+                  </div>}
                   <div className="zm-cs-row">
                     <span className="zm-cs-k" style={{ flex: "0 0 46px", fontSize: 12 }}>声望</span>
                     <span className="zm-cs-bar" style={{ height: 6 }}>

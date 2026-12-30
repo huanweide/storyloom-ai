@@ -4,6 +4,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { sleepAppearance } from "@/core/game/sleep-appearance";
 import type {SleepActorSlot} from "@/core/game/sleep-scene";
 import {resolveSleepModelSpec,validSleepClip,type SleepModelManifest} from "@/core/game/sleep-model-registry";
+import {stageWear} from "./stage-rig";
 import {type Bed,type BedResponse,bedPlaces,closeSleepEyes,dressSleeper,poseSleeper,releaseSleepTree,trySleepModels} from "./sleep-bed";
 import {createQuilt,supportHead} from "./sleep-quilt";
 import {bindSleepPointer,sleepHit,type SleepPick} from "./sleep-picking";
@@ -47,7 +48,7 @@ export function mountSleepers(options:{
     const place=places[i];
     const spec=resolveSleepModelSpec(actor.modelSlot,manifest);
     const female=actor.gender==="female";
-    const custom=spec.isCustom&&!actor.awake&&(!guard||!female)&&/^\/dolls\/sleep\/[\w-]+\.glb$/.test(spec.url);
+    const custom=!actor.costume&&spec.isCustom&&!actor.awake&&(!guard||!female)&&/^\/dolls\/sleep\/[\w-]+\.glb$/.test(spec.url);
     const urls=[...(custom?[spec.url]:[]),sleepAppearance(actor).modelUrl,...(female?["/dolls/doll-female-v3.glb","/dolls/doll-female-opt.glb","/dolls/doll-female.glb"]:["/dolls/doll-male.glb"])];
     const loader=new GLTFLoader();
     let mixer:T.AnimationMixer|undefined;
@@ -64,8 +65,14 @@ export function mountSleepers(options:{
       try{
         signal.throwIfAborted();
         model.userData.sleeper=actor;
-        dressSleeper(model,actor);
-        if(url===sleepAppearance(actor).modelUrl)styleRig(T,model,sleepAppearance(actor));
+        const cast=sleepAppearance(actor);
+        if(url===cast.modelUrl&&actor.costume){
+          const skin=await new T.TextureLoader().loadAsync(female?"/dolls/yunxi/f-skin.png":"/dolls/doll-male-nude.png");
+          stageWear(T,model,{cast,name:actor.name,attire:actor.costume},skin);
+        }else{
+          dressSleeper(model,actor);
+          if(url===cast.modelUrl)styleRig(T,model,cast);
+        }
         if(custom&&url===spec.url){
           const clip=validSleepClip(model,gltf.animations,spec);
           const bone=model.getObjectByName(female?"J_Bip_C_Head":"Head");

@@ -4,7 +4,7 @@ import {RainDesk, type RainSection} from "./RainDesk";
 import { ActionStage3D } from "./ActionStage3D";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { getRestActivity, type RestActivityId } from "@/core/game/rest-activities";
-import type { ActionSlotKey } from "@/core/game/action-model-registry";
+import { getActionSlot,type ActionSlotKey } from "@/core/game/action-model-registry";
 import type { RoomSkinPresetId } from "@/core/game/room-skin-kit";
 
 /**
@@ -508,18 +508,25 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                       </div>
                       {showZone3D && (() => {
                         const overrideHere = zoneSlotOverride?.room === currentRoom ? zoneSlotOverride : null;
-                        const activeNames =
-                          overrideHere?.actor ||
-                          (view.people.length
-                            ? `${room?.name || "花厅"} · ${view.people.slice(0, 3).map((p) => p.name).join(" / ")}`
-                            : room?.name || "花厅");
+                        const selected=overrideHere?.actor?.split(" · ").at(-1);
+                        const guest=view.people.find(p=>p.name===selected)??view.people.find(p=>p.room===currentRoom);
+                        const player={name:view.me};
+                        const lead=selected==="你"||currentRoom==="yard"||!guest?player:guest;
+                        const partner=lead===guest?player:guest;
+                        const slot=overrideHere?.slot||cfg.slot;
+                        const roles=[{name:lead.name}];
+                        if(getActionSlot(slot).participants===2){
+                          if(!partner||partner.name===lead.name)return null;
+                          roles.push({name:partner.name});
+                        }
                         return (
                           <div className={styles.zone3dWrap}>
                             <ActionStage3D
-                              actionSlot={overrideHere?.slot || cfg.slot}
+                              actionSlot={slot}
                               phase={overrideHere?.phase || "slow"}
                               skinId={overrideHere?.skin || cfg.skin}
-                              actorNames={activeNames}
+                              roles={roles}
+                              actorNames={roles.map(role=>role.name).join(" · ")}
                               stageHeight={460}
                               showSkinPicker
                             />

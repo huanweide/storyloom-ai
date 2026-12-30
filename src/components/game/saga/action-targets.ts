@@ -10,10 +10,10 @@ export function bodyTarget(T:Three,body:Mesh,rear:boolean) {
   return followSurface(T,body,point);
 }
 
-export function bindStageContact(T:Three,stage?:Object3D) {
+export function bindStageContact(T:Three,stage?:Object3D,performer?:Mesh) {
   const site=stage?.userData.contact;
   if(!stage || (site!=="front" && site!=="rear")) return;
-  const body=stage.getObjectByName("Body_(merged)") as Mesh | undefined;
+  const body=performer??stage.getObjectByName("Body_(merged)") as Mesh | undefined;
   const tip=stage.getObjectByName("轴端");
   const pivot=tip?.parent;
   if(!body?.isMesh || !tip || !pivot) return;

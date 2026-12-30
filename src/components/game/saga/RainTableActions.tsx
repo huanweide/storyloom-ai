@@ -4,7 +4,7 @@ import { costs, services } from "@/core/game/rain-service";
 import { RainMusic } from "./RainMusic";
 import { tempos, type tempoOf } from "@/core/game/rain-beat";
 import { resolveActionForButton } from "@/core/game/action-model-registry";
-import { ActionStage3D } from "./ActionStage3D";
+import { ActionStage3D,type StageRole } from "./ActionStage3D";
 import { canParticipatePair } from "@/core/game/participant-policy";
 import { stageAvailable } from "@/core/game/duet-stage";
 import css from "./RainDesk.module.css";
@@ -31,14 +31,14 @@ const skillNames = [
 const acts = {
   brothel_qin:"抚琴", brothel_dance:"扇舞", brothel_tea:"奉茶", brothel_games:"投壶",
 };
-function TablePerformance({program}:{program:string}) {
+function TablePerformance({program,roles}:{program:string;roles:StageRole[]}) {
   const [slot, choose]=useState<keyof typeof acts>(program==="琴"?"brothel_qin":program==="舞"?"brothel_dance":"brothel_tea");
   return <div className={css.stageWrap}>
     <div className={css.salonRow} aria-label="席间节目">
       {(Object.keys(acts) as (keyof typeof acts)[]).map(key=>
         <button key={key} type="button" aria-pressed={slot===key} onClick={()=>choose(key)}>{acts[key]}</button>)}
     </div>
-    <ActionStage3D actionSlot={slot} stageHeight={390} compact/>
+    <ActionStage3D actionSlot={slot} roles={roles} actorNames={roles[0].name} stageHeight={390} compact/>
   </div>;
 }
 function TeaTable(props: Props) {
@@ -194,7 +194,7 @@ function TeaTable(props: Props) {
           </div>
         </div>
       )}
-      {panel === "看演出" && <TablePerformance program={s.program}/> }
+      {panel === "看演出" && <TablePerformance program={s.program} roles={s.host?[a,s]:[s,a]}/> }
       {panel === "看人物" && (
         <div className={css.stageWrap}>
           <Suspense fallback={<p>正在引座…</p>}>
@@ -340,6 +340,7 @@ function PrivateTable({ v, busy, button }: Props) {
           <div className={css.stageWrap}>
             <ActionStage3D
               actionSlot={slot}
+              roles={[{...s,name:s.name},{...a,name:a.name,gender:a.gender??s.mine,attire:s.selfAttire??a.attire}]}
               soloGender={s.gender}
               move={s.last || s.gesture}
               playable={stageReady && s.agreed===true && !s.refused && !s.declinedInvite}

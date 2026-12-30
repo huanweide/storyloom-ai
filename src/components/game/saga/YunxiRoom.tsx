@@ -18,7 +18,7 @@ export function CastPortrait({name,sheet}:{name:string;sheet:Sheet3D}){
     <button type="button" className={css.open} onClick={()=>{show(true);dialog.current?.showModal()}}>三维</button>
     <dialog className={css.portrait} aria-label={name+" · 三维"} ref={dialog} onClose={()=>show(false)}>
       <header><b>{name}</b>{!sexOf(sheet)&&<button type="button" onClick={()=>setPreview(preview==="female"?"male":"female")}>切换身形</button>}<button type="button" onClick={()=>dialog.current?.close()}>返回</button></header>
-      {shown&&<div className={css.model}><Doll3D actorName={name} actorSheet={sheet} gender={gender}
+      {shown&&<div className={css.model}><Doll3D actorName={name} actorSheet={sheet} gender={gender} wardrobeBody={canRehearse(sheet)}
         pose="stand" side="front" attire={attire} showcase={false} hideControls allowTouch={false}/></div>}
     </dialog>
   </>;

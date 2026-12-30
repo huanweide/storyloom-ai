@@ -4211,7 +4211,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           else applyNudeSkin(!next.hosiery);
         };
 
-        const boxers=maleBody && wardrobeBody ? bindBoxers(THREE,findNode(root,"doll.body")) : undefined;
+        const boxers=maleBody ? bindBoxers(THREE,findNode(root,"doll.body")) : undefined;
         const applyWear = () => {
           if (isPink) {
             // 粉色女偶不再用本组件的三档开关：衣层由妆阁 attire.worn 逐槽推导（见 pinkLayersFromAttire）

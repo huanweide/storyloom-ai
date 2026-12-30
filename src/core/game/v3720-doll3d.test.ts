@@ -129,7 +129,13 @@ describe("v3.72.0 / v3.79.0 · 布偶（CC0 3D 小人：动作可摆动 + 衣服
     expect(ui).not.toContain(">平面</button>");
     expect(ui).toContain(">肢体</button>");
     expect(ui).toContain(">布偶</button>");
-    const binding=ui.match(/<Doll3D [^\n]+/)?.[0]??"";
+    const models=ui.match(/<Doll3D\b[\s\S]*?\/>/g)??[];
+    const binding=models.find(node=>node.includes("onImpact="))??"";
+    const wardrobe=models.find(node=>node.includes("allowTouch={false}"))??"";
+    for(const prop of ["actorName={targetName}","attire={attire}","gender={gender}","wardrobeBody="]){
+      expect(wardrobe).toContain(prop);
+      expect(binding).toContain(prop);
+    }
     for(const prop of ["gender={gender}","pose={attire.pose}","side={side}","attire={attire}","viewKey={viewKey}","key={targetName}","restraints={attire.restraints || []}","insertables={attire.insertables || []}","arousal={targetArousal}","onImpact={handleDollImpact}","onWet="])expect(binding).toContain(prop);
     expect(ui).toContain('{dollMode ? "拖动转身" : "衣装示意"}');
     // 旧穿衣平面 SVG 不再出现（v3.76 斯瑞确认：要的就是那张旧图不穿衣服；改由无衣素体呈现）

@@ -90,7 +90,7 @@ it.each([[true,false,true,19,true,false],[false,true,true,22,true,false],[false,
  }
 });
 it("体验台只在雅间私席和地牢双人演出显示入口，切到清席卸载",async()=>{
- const {default:Page}=await import("@/app/action-studio/page");
+ const {default:Page}=await import("@/app/_action-studio/page");
  const ui=render(createElement(Page));
  const click=(s:string)=>fireEvent.click(ui.container.querySelector(s)!);
  expect(ui.getByTestId("duet-open")).toBeTruthy();

@@ -36,6 +36,8 @@ import { RelationDesk } from "./RelationDesk";
 import { AttireStatusBar } from "./AttireStatusBar";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
 import { ScenePlayBar } from "./ScenePlayBar";
+import fittingRoom from "./PersonalActions.module.css";
+import {PersonalActions,type PersonalView} from "./PersonalActions";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import type { RelationView } from "@/core/game/relation-state";
 import { sceneKindLabel } from "@/core/game/relation-scene";
@@ -197,6 +199,7 @@ export function AttirePanel({
   const roster=useRoster3D();
   const [data, setData] = useState<{
     attire: Attire;
+    personal?:PersonalView;
     permission?: "look" | "adjust" | "full";
     permissionLabel?: string;
     lookOnly?: boolean;
@@ -423,6 +426,7 @@ export function AttirePanel({
       }
       setData({
         attire: res.target?.attire || { worn: {}, off: {}, insertables: [] },
+        personal:res.personal,
         permission: res.permission,
         permissionLabel: res.permissionLabel,
         lookOnly: res.lookOnly,
@@ -1062,6 +1066,9 @@ export function AttirePanel({
         <span className="at-top-kicker">妆阁</span>
         <span className="di-title">衣装 · {targetName}{isSelf ? "（我）" : ""}</span>
         <div className="at-top-ops">
+          {data?.personal&&<PersonalActions key={targetName} sessionId={sessionId} sagaId={sagaId}
+            actor={{name:targetName,gender,attire}} view={data.personal} disabled={working||nearBlocked}
+            refresh={load} onAct={onAct} close={onClose}/>}
           <button type="button" className={`at-mode-btn${room === "wardrobe" ? " is-on" : ""}`} data-mode="wardrobe" onClick={() => setRoom((r) => (r === "wardrobe" ? "main" : "wardrobe"))}>
             {room === "wardrobe" ? "回妆阁" : "衣柜"}
           </button>
@@ -1082,7 +1089,12 @@ export function AttirePanel({
         <div className="at-main">
           <div className={`at-body${room === "wardrobe" ? " at-body-wardrobe" : ""}`}>
       {room === "wardrobe" && (
-        <div className="at-room custom-scrollbar" data-room="wardrobe">
+        <div className={fittingRoom.wardrobe} data-room="wardrobe">
+          <div className={fittingRoom.model} aria-label={targetName+"的实穿"}>
+            <Doll3D actorName={targetName} gender={gender} attire={attire} pose="stand" hideControls
+              wardrobeBody={canRehearse(roster.sheets[targetName])} allowTouch={false}/>
+          </div>
+          <div className="at-room custom-scrollbar">
           <div className="at-room-head">
             <h4 className="at-room-title">衣柜 · {targetName}的藏衣间</h4>
             {cloudButton}
@@ -1141,6 +1153,7 @@ export function AttirePanel({
               ))}
           </div>
           <button type="button" className="at-room-back" onClick={() => setRoom("main")}>‹ 回妆阁</button>
+          </div>
         </div>
       )}
       {room === "main" && (

@@ -10,6 +10,7 @@ it("项目外貌、游戏文字、旧配方和改名均按同一人物处理",()
   expect(castFor("乙","male",{appearance:"白衣，乌黑长发"}).hair).toBe("#24202c");
   expect(castFor("丁","male",{appearance:{hairColor:"#37aB91"}}).hair).toBe("#37ab91");
   expect(castFor("丙","male",card).recipeId).toMatch(/^male-/);
+  expect(castFor("白蘅","female",{rainHair:"#29283f"}).hair).toBe("#29283f");
   expect(castFor("甲","female")).toEqual(castFor("甲","female"));
 });
 it("只从当前房间已知成年人物确定同室反应，配偶优先",()=>{
