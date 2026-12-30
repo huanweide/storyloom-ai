@@ -34,7 +34,7 @@ export type AfterCommand = {
   text?:string; item?:string; amount?:number; loot?:string[]; essence?:boolean;
   discussion?:"invest"|"keep";
 };
-type Reply = {essence?:boolean; discuss?:boolean; choice?:string; agree?:boolean; line?:string; item?:string; stock?:boolean; decision?:string; pressured?:boolean};
+type Reply = {choice?:string; agree?:boolean; line?:string; item?:string; stock?:boolean; decision?:string; pressured?:boolean};
 export type AfterWriter = (prompt:string)=>Promise<Reply>;
 const current = (c:Context):Exchange|undefined => c.ext.battleMemory?.current;
 const fresh = ():Disposition => ({phase:"open",dialogue:[],done:[],revision:0});
@@ -156,19 +156,9 @@ function practiceTerms(p: Pair, invest: boolean) {
   };
 }
 
-// 意愿由角色给出，模型的结构化答复与本人台词自相矛盾时保持商议。
-function acceptsTerms(answer: Reply | undefined, invest: boolean) {
-  const line = clean(answer?.line,160);
-  if (!line || answer?.agree!==true) return false;
-  if (answer.essence!==invest || answer.discuss===true) return false;
-  if (/(?:不愿|不行|不想|不答应|不同意|不接受|免了|算了|先等等|改天再说|再想想|改主意|别碰)/.test(line)) return false;
-  if (/(?:^|[，。！？、])(?:我|恕我|在下|但我)?(?:拒绝|只能勉强)/.test(line)) return false;
-  return !invest || !/(?:不|别|莫|不要|不必|不许|不能|不可)(?:再|向我)?注入/.test(line);
-}
-
 export async function planAfter(c:Context,cmd:AfterCommand,writer?:AfterWriter):Promise<Reply> {
   const row=check(c,cmd);
-  if(!row)return {};
+  if(!row || (cmd.op==="dual" && !clean(cmd.text)))return {};
   const b=current(c)!;
   const p=participants(c,b,row.id);
   const goods=knownGoods(c,p.loser).map(i=>String(i.name));
@@ -189,21 +179,18 @@ export async function planAfter(c:Context,cmd:AfterCommand,writer?:AfterWriter):
   }
   if(!["talk","humiliate","demand","contract","dual"].includes(op))return response;
   const relation=normalizeRelationState(p.card.relationState);
-  const offer = op === "dual";
+  const practicing = op === "dual";
   const present = b.fighters.filter(f=>!f.out).map(f=>f.name);
   const memory = aftermathMemory(c,p.loser,p.winner,row.name,p.attacker.masked,present);
-  const proposal = offer ? {
-    ...practiceTerms(p,cmd.essence===true),
-  } : undefined;
   let instruction = "只说本人此刻会说的一句话。普通对话只交谈，要求物品时才考虑是否交付。";
   if (cmd.discussion) {
     instruction = "对方正在和你商议，按原话回答问题。若问这种方式，你就谈对本次精元方式的意愿或顾虑。对方改了条件，就谈新的条件。";
   }
-  if (offer) {
-    instruction = "按性格和经历直接说你是否愿意按本次方式双修。台词和决定必须一致。返回 line、agree、essence 三项。全部愿意才给 agree:true，essence 用布尔值表达你是否同意注入精元。仍有疑虑或想改条件用 discuss:true、agree:false。";
+  if (practicing) {
+    instruction = "行功方式已选定，结合性格、关系和记忆回应原话。只返回本人的一句 line。";
   }
   const target = {
-    ...memory, 身份:"当事人", 行动:op, 邀约:proposal,
+    ...memory, 身份:"当事人", 行动:op, 行功:practicing ? practiceTerms(p,cmd.essence===true) : undefined,
     商议:cmd.discussion ? practiceTerms(p,cmd.discussion==="invest") : undefined,
     索取:row.mine ? cmd.item||cmd.amount : undefined, 胜者决定:response.decision,
     任务:instruction,
@@ -211,11 +198,9 @@ export async function planAfter(c:Context,cmd:AfterCommand,writer?:AfterWriter):
   const answer=await ask(writer,prompt(target));
   response.stock=!!response.stock || !clean(answer?.line);
   response.line=clean(answer?.line,160);
+  if (practicing) return response;
   response.agree=answer?.agree===true;
-  if(offer){
-    response.agree = acceptsTerms(answer,cmd.essence===true);
-    response.discuss = answer?.discuss===true || (answer?.agree===true && !response.agree);
-  }else if(!answer){
+  if(!answer){
     response.agree=op==="demand" && relation.axes.fear>=50 ||
       op==="contract" && relation.axes.trust>=70;
   }
@@ -414,26 +399,17 @@ export function actAfter(c:Context,cmd:AfterCommand,reply:Reply):AfterResult {
     line=speaker+"放走了"+name+"。";
     state.phase="closed";
   } else if(op==="dual"){
-    const accepted=reply.agree===true && !!answer;
-    const option=cmd.essence?"注入精元":"不注入精元";
-    const proposal=(words || "愿意和我双修一周天吗？")+"（"+option+"）";
-    const response=answer || "我还没有答复。";
-    state.dialogue=[...state.dialogue,{text:proposal,reply:response}].slice(-20);
-    line=speaker+"：「"+proposal+"」"+name+"：「"+response+"」";
-    if(accepted){
-      const result=dual(c,p,key,cmd.essence===true);
-      state.practice=result.settled;
-      family=result.family;
-      line+=" "+result.summary;
-      state.phase="closed";
-      outcome="已结";
-    }else if(reply.discuss && answer){
-      outcome="商议";
-      line+=" 双方仍在商量。";
-    }else{
-      outcome=answer?"拒绝":"未答复";
-      line+=" "+name+(answer?"拒绝了这次邀约。":"尚未应允。");
+    const result=dual(c,p,key,cmd.essence===true);
+    if(words){
+      const option=cmd.essence?"注入精元":"不注入精元";
+      const text=words+"（"+option+"）";
+      state.dialogue=[...state.dialogue,{text,reply:answer}].slice(-20);
+      line=speaker+"：「"+text+"」"+(answer?name+"：「"+answer+"」":"")+" ";
     }
+    state.practice=result.settled;
+    family=result.family;
+    line+=result.summary;
+    state.phase="closed";
   } else if(reply.agree!==true){
     line=name+"拒绝了"+labels[op]+"。「"+(answer||"我不答应。")+"」";
     outcome="拒绝";
@@ -458,7 +434,6 @@ export function actAfter(c:Context,cmd:AfterCommand,reply:Reply):AfterResult {
   const participantsHere=b.fighters.filter(f=>!f.out).map(f=>who(c,f)).filter(Boolean);
   if(op==="kill" || op==="castrate")participantsHere.push(...(b.bystanders||[]).filter(n=>available(c.sheets[n])));
   const people=op==="talk"||op==="dual"?[p.winner,p.loser]:participantsHere;
-  const action=op==="dual" && !state.practice?"邀约":labels[op];
-  event(c,action,name,line,people,outcome);
+  event(c,labels[op],name,line,people,outcome);
   return {line,stock:!!reply.stock,op,...(family?{family}:{}),...(state.practice?{settlement:state.practice}:{})};
 }

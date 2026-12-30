@@ -62,15 +62,15 @@ it("只拾取已勾选的原物，局号不符不接受新战结果",async()=>{
  expect(JSON.parse(f.mock.calls[1][1].body).loot).toEqual(["ore"]);
  expect(screen.queryByRole("button",{name:"击杀"})).toBeNull();
 });
-it("同一场里可以先谈再选；邀约仅提交所选精元方式，回执读服务端两人的变化",async()=>{
+it("同一场里可以先谈再选，开始双修仅提交所选精元方式，回执读服务端两人的变化",async()=>{
   const person={...target,actions:["dual","talk","release"],practice:{spirit:27,cost:12,bonus:3,canInvest:true,familyEligible:true}};
   const f=open({...view,choices:[person]});
   fireEvent.click(await screen.findByRole("button",{name:"双修"}));
-  const propose=screen.getByRole("button",{name:"邀约"});
+  const propose=screen.getByRole("button",{name:"开始双修"});
   expect(propose).toBeDisabled();
-  expect(screen.getByText("先择定精元方式，即可邀约")).toBeVisible();
+  expect(screen.getByText("选择精元方式")).toBeVisible();
   fireEvent.click(screen.getByRole("radio",{name:/注入精元/}));
-  expect(screen.queryByText("先择定精元方式，即可邀约")).toBeNull();
+  expect(screen.queryByText("选择精元方式")).toBeNull();
   const field=screen.getByRole("textbox",{name:"战后说话"});
   fireEvent.change(field,{target:{value:"还记得桥上的事吗？"}});
   const dialogue=[{text:"（商议注入精元）还记得桥上的事吗？",reply:"那天我也在。"}];
@@ -88,7 +88,7 @@ it("同一场里可以先谈再选；邀约仅提交所选精元方式，回执�
     dialogue:[...dialogue,{text:"我愿意一起练。",reply:"这次我也愿意。"}]};
   f.mockResolvedValueOnce(Response.json({...view,choices:[],settlements:[settlement]}));
   fireEvent.change(field,{target:{value:"我愿意一起练。"}});
-  fireEvent.click(screen.getByRole("button",{name:"邀约"}));
+  fireEvent.click(screen.getByRole("button",{name:"开始双修"}));
   const result=await screen.findByRole("region",{name:"双修结算"});
   expect(result).toHaveTextContent("沈青");
   expect(result).toHaveTextContent("江白");
@@ -104,16 +104,16 @@ it("同一场里可以先谈再选；邀约仅提交所选精元方式，回执�
   const sent=JSON.parse(f.mock.calls[2][1].body);
   expect(sent).toMatchObject({op:"dual",token:"reply",essence:true,text:"我愿意一起练。"});
   expect(sent).not.toHaveProperty("agree");
-  expect(screen.queryByRole("button",{name:"邀约"})).toBeNull();
+  expect(screen.queryByRole("button",{name:"开始双修"})).toBeNull();
 });
-it("修炼不足仍可选择普通双修；未应允保留对话，不展示成功回执",async()=>{
+it("灵力不足仍可选择普通双修，旧服务只返回对话时不展示成功回执",async()=>{
   const person={...target,actions:["dual","talk"],practice:{spirit:3,cost:12,bonus:3,canInvest:false,familyEligible:false}};
   const f=open({...view,choices:[person]});
   fireEvent.click(await screen.findByRole("button",{name:"双修"}));
   expect(screen.getByRole("radio",{name:/注入精元/})).toBeDisabled();
   fireEvent.click(screen.getByRole("radio",{name:/不注入$/}));
   f.mockResolvedValueOnce(Response.json({...view,choices:[{...person,dialogue:[{text:"一起修炼？",reply:"今天不想练。"}]}]}));
-  fireEvent.click(screen.getByRole("button",{name:"邀约"}));
+  fireEvent.click(screen.getByRole("button",{name:"开始双修"}));
   expect(await screen.findByText("今天不想练。")).toBeVisible();
   expect(screen.queryByRole("region",{name:"双修结算"})).toBeNull();
   expect(JSON.parse(f.mock.calls[1][1].body).essence).toBe(false);

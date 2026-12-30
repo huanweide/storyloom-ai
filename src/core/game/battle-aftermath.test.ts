@@ -140,16 +140,14 @@ it("真实蒙面行刺获胜后保留同场证人、杀人案和匿名悬赏",()
   expect(JSON.stringify(record)).not.toContain("沈青");
   expect(street.ext.worldMarks.at(-1).target).toBe("蒙面刺客");
 });
-it("模型故障走本地对话，契约和双修无明确意愿不能结算",async()=>{
+it("模型故障走本地对话，契约仍需明确答复",async()=>{
   const c=win();
   const ask=command(c,"talk",{text:"还有话说吗？"});
   const reply=await planAfter(c,ask,async()=>{throw Error("offline")});
   expect(actAfter(c,ask,reply).stock).toBe(true);
-  for(const op of ["dual","contract"]){
-    const req=command(c,op);
-    const result=await planAfter(c,req,async()=>({line:"我不答应",agree:false}));
-    expect(actAfter(c,req,result).line).toContain("拒绝");
-  }
+  const req=command(c,"contract");
+  const result=await planAfter(c,req,async()=>({line:"我不答应",agree:false}));
+  expect(actAfter(c,req,result).line).toContain("拒绝");
   expect(c.sheets.江白.practice).toBeUndefined();
   expect(c.sheets.江白.serviceBond).toBeUndefined();
 });
@@ -292,14 +290,12 @@ it("奴隶契可拒，签下后隔轮召回，可再离队召回，不能隔空�
   c.sheets.江白.dead=true;
   expect(afterView(c).summons).toHaveLength(0);
 });
-it("双修按双方意愿，男男与女女各有记录，修为和经验只结一次",()=>{
+it("双修按选定方式结算，男男与女女各有记录，修为和经验只结一次",()=>{
   for(const gender of ["男","女"]){
     const c=win();
     c.sheets.沈青.gender=c.sheets.江白.gender=gender;
-    act(c,"dual",{},{agree:false});
-    expect(c.sheets.沈青.practice).toBeUndefined();
-    const req=command(c,"dual");
-    actAfter(c,req,{agree:true,line:"我愿意。"});
+    const req=command(c,"dual",{essence:false});
+    actAfter(c,req,{});
     reload(c);
     expect(c.ext.repute.chars.沈青.marks).toContain(gender==="男"?"龙阳之好":"磨镜之好");
     expect(c.sheets.沈青.practice.xp.dual).toBe(1);
@@ -318,7 +314,7 @@ it("离线续问不复读，也不编造去处或在场人",async()=>{
   expect(new Set(history.map(x=>x.reply)).size).toBe(3);
   expect(history[2].reply).toMatch(/问过|又问|说过/);
 });
-it("邀约先听本人答复，选精元后一次结清双方，重入可看上一次回执", async()=>{
+it("先交谈再选精元，一次结清双方，重入可看上一次回执", async()=>{
   const c=win();
   c.sheets.沈青.status={hp:86,spirit:34};
   c.sheets.江白.status={hp:62,spirit:20};
@@ -349,7 +345,7 @@ it("邀约先听本人答复，选精元后一次结清双方，重入可看上�
   expect(()=>actAfter(c,submit,{})).toThrow();
   expect(JSON.stringify(c)).toBe(unchanged);
 });
-it("灵力不足不扣资源，普通共修照常结算，商量或拒绝都不产生修炼收益",async()=>{
+it("灵力不足不扣资源，普通共修照常结算，商议只保留对话",async()=>{
   const c=win();
   c.sheets.沈青.status={spirit:3};
   expect(afterView(c).choices[0].practice?.canInvest).toBe(false);
@@ -360,7 +356,7 @@ it("灵力不足不扣资源，普通共修照常结算，商量或拒绝都不�
   expect(afterView(c).settlements[0].essenceCost).toBe(0);
   expect(c.sheets.沈青.status.spirit).toBe(11);
   const d=win();
-  const ask=command(d,"dual",{essence:true});
+  const ask=command(d,"talk",{discussion:"invest",text:"注入精元如何？"});
   const reply=await planAfter(d,ask,async()=>({line:"不愿意，还是另议。",agree:true,essence:true}));
   actAfter(d,ask,reply);
   expect(d.sheets.沈青.practice).toBeUndefined();
@@ -369,7 +365,7 @@ it("灵力不足不扣资源，普通共修照常结算，商量或拒绝都不�
   expect(d.ext.intimacy).toBeUndefined();
   expect(afterView(d).settlements).toEqual([]);
 });
-it("男女双方都可主动，只有本次明确约定且符合家事条件才落候选",()=>{
+it("男女双方都可主动，只有选择注入且符合家事条件才落候选",()=>{
   for(const genders of [["男","女"],["女","男"],["女","女"],["男","男"]]){
     for(const essence of [false,true]){
       const c=win();
@@ -386,7 +382,7 @@ it("男女双方都可主动，只有本次明确约定且符合家事条件才�
     }
   }
 });
-it("同一性格用本人小传、传音、旧约和已知事实。模型选意愿，分数和断线不代答",async()=>{
+it("同一性格用本人小传、传音、旧约和已知事实。模型提供台词，分数和断线不代答",async()=>{
   const c=win();
   Object.assign(c.sheets.江白,{personality:"重诺寡言",speech:"自称在下",core:{want:"赎回祖屋"},
     biography:[{text:"曾同沈青守桥。"}],relationState:{axes:{trust:99,affection:97},history:[{text:"一同守夜",at:"昨夜",kind:"chat",deltas:{}}]}});
@@ -398,19 +394,19 @@ it("同一性格用本人小传、传音、旧约和已知事实。模型选意�
   const req=command(c,"dual",{text:"可愿同练？"});
   let capture="";
   const result=await planAfter(c,req,async prompt=>{capture=prompt;return {line:"桥上那一回，我还记得。今日免了。",agree:false}});
-  expect(result.agree).toBe(false);
+  expect(result.line).toContain("桥上那一回");
   for(const word of ["重诺寡言","自称在下","赎回祖屋","曾同沈青守桥","带上笛子","三更会合","为你守住南门","送还家书","一同守夜"])
     expect(capture).toContain(word);
   for(const word of ["旁人账册","未见暗号","密信"])expect(capture).not.toContain(word);
   const lost=await planAfter(c,req,async()=>{throw Error("offline")});
-  expect(lost.agree).not.toBe(true);
+  expect(lost.stock).toBe(true);
   const invalid=await planAfter(c,req,async()=>({agree:true,line:""}));
-  expect(invalid.agree).not.toBe(true);
+  expect(invalid.stock).toBe(true);
   c.sheets.江白.relationState.axes.trust=2;
-  const agree=await planAfter(c,command(c,"dual"),async()=>({line:"我愿同练。",agree:true,essence:false}));
-  expect(agree.agree).toBe(true);
+  const answer=await planAfter(c,req,async()=>({line:"我愿同练。"}));
+  expect(answer.line).toBe("我愿同练。");
 });
-it("只有本人能提议，旧记忆版本失效，对白不再锁死双修入口但拒绝仍不结算",async()=>{
+it("旧记忆版本失效，角色的对白不替玩家改变双修结算",async()=>{
   const c=win();
   const stale=command(c,"dual");
   c.ext.npcEvents=[{id:"a",who:["江白"],knownBy:["江白"],weight:"notable",line:"老友送来口信",round:c.round}];
@@ -421,11 +417,13 @@ it("只有本人能提议，旧记忆版本失效，对白不再锁死双修入�
   const req=command(c,"dual",{essence:false,text:"还是按说好的吧。"});
   const reply=await planAfter(c,req,async()=>({line:"我不答应。",agree:false}));
   actAfter(c,req,reply);
-  expect(c.sheets.江白.practice).toBeUndefined();
-  expect(c.ext.npcEvents.some((e:any)=>e.action==="双修")).toBe(false);
-  delete c.sheets.沈青.age;
-  delete c.sheets.江白.age;
-  expect(afterView(c).choices[0].actions).toContain("dual");
+  expect(c.sheets.江白.practice.xp.dual).toBe(1);
+  expect(c.ext.npcEvents.some((e:any)=>e.action==="双修")).toBe(true);
+  expect(afterView(c).settlements[0].dialogue.at(-1)?.reply).toBe("我不答应。");
+  const legacy=win();
+  delete legacy.sheets.沈青.age;
+  delete legacy.sheets.江白.age;
+  expect(afterView(legacy).choices[0].actions).toContain("dual");
 });
 it("蒙面对话不用真名的私信和关系，角色自己的说话方式仍保留",async()=>{
   const {c,b,foe}=fight();
@@ -453,7 +451,7 @@ it("先商量精元方式，角色知道所指；一句答复不扣费，改选�
   });
   expect(JSON.parse(prompt).商议.方式).toContain("注入精元");
   expect(JSON.parse(prompt).商议.孕育).toContain("可能");
-  expect(JSON.parse(prompt).邀约).toBeUndefined();
+  expect(JSON.parse(prompt).行功).toBeUndefined();
   actAfter(c,talk,said);
   reload(c);
   expect(afterView(c).settlements).toHaveLength(0);
@@ -464,27 +462,31 @@ it("先商量精元方式，角色知道所指；一句答复不扣费，改选�
     return {line:"你的邀约我怎会拒绝？我愿意。",agree:true,essence:false};
   });
   expect(JSON.parse(prompt).前文[0][0]).toContain("商议注入精元");
-  expect(JSON.parse(prompt).邀约.方式).toContain("不注入");
+  expect(JSON.parse(prompt).行功.方式).toContain("不注入");
   actAfter(c,final,response);
   expect(afterView(c).settlements[0]).toMatchObject({essenceCost:0,pendingFamily:false});
   expect(view(c,c.ext.battleMemory.current).hasSettlement).toBe(true);
 });
-it("对方仅接受普通合修时，不能结算注入精元的邀约",async()=>{
+it("未附带对话时，选定精元方式即可直接结算",async()=>{
   const c=win();
   const action=command(c,"dual",{essence:true});
-  const response=await planAfter(c,action,async()=>({agree:true,essence:true,line:"我愿意双修，但不接受注入精元。"}));
+  let calls=0;
+  const response=await planAfter(c,action,async()=>{ calls++; return {line:"回应"}; });
+  expect(calls).toBe(0);
   actAfter(c,action,response);
-  expect(afterView(c).settlements).toHaveLength(0);
-  expect(c.ext.intimacy).toBeUndefined();
+  expect(afterView(c).settlements[0].essenceCost).toBe(12);
+  expect(c.ext.intimacy).toHaveLength(1);
 });
-it("仅同意双修、模式缺失或不一致时，需要继续谈，不会自行推定精元方式",async()=>{
+it("模型未返回精元方式或返回不同方式时，按玩家提交的方式结算",async()=>{
   for(const requested of [true,false]){
-    const c=win();
-    const offer=command(c,"dual",{essence:requested});
-    for(const reply of [{agree:true,line:"就按说好的。"}, {agree:true,essence:!requested,line:"我愿意。"}]){
-      const decision=await planAfter(c,offer,async()=>reply);
-      expect(decision.agree).toBe(false);
+    for(const reply of [{line:"知道了。"}, {agree:false,essence:!requested,line:"换一种吧。"}]){
+      const c=win();
+      const cmd=command(c,"dual",{essence:requested,text:"开始行功。"});
+      const response=await planAfter(c,cmd,async()=>reply);
+      actAfter(c,cmd,response);
+      const receipt=afterView(c).settlements[0];
+      expect(receipt.essenceCost).toBe(requested?12:0);
+      expect(receipt.dialogue.at(-1)?.reply).toBe(reply.line);
     }
-    expect(afterView(c).settlements).toEqual([]);
   }
 });

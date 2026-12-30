@@ -41,7 +41,7 @@ function Conversation({turns,name}:{turns:Receipt["dialogue"];name:string}) {
       const parsed=splitTag(turn.text);
       return <div key={i}>
         <p><b>你</b><span>{parsed.tag && <i className={css.tag}>{parsed.tag}</i>}{parsed.text}</span></p>
-        <p><b>{name}</b><span>{turn.reply}</span></p>
+        {turn.reply && <p><b>{name}</b><span>{turn.reply}</span></p>}
       </div>;
     })}
   </div>;
@@ -87,8 +87,8 @@ export function BattleAfter({sessionId,battleId}:Props) {
   const subject=contact??row;
   const talking=["talk","advise","humiliate","demand","dual","contract"].includes(op);
   const offer=op==="dual" ? row?.practice : undefined;
-  const canPropose=offer && (essence===false || (essence===true && offer.canInvest));
-  const ready=!!subject && !!op && (op!=="dual"||canPropose) && (op!=="take"||!!loot.length) &&
+  const canStart=offer && (essence===false || (essence===true && offer.canInvest));
+  const ready=!!subject && !!op && (op!=="dual"||canStart) && (op!=="take"||!!loot.length) &&
     (!["talk","demand","advise"].includes(op)||!!words.trim()||!!item);
   useEffect(()=>()=>{request.current?.abort();},[]);
   function reset(action="",person?:{id:string;name:string}){
@@ -135,7 +135,8 @@ export function BattleAfter({sessionId,battleId}:Props) {
         reset(commit && op==="talk" && same?"talk":"");
       }
       if (commit && (action==="talk" || action==="dual")) {
-        say(value.stock ? "暂未得到本人答复。" : action==="dual"&&!settled ? "邀约未定" : "");
+        if (action==="dual") say(settled ? "" : "结算待核对。");
+        else say(value.stock ? "暂未得到本人答复。" : "");
       } else {
         say(value.line||(!value.choices.length&&!value.settlements?.length?"此处已了结。":""));
       }
@@ -190,7 +191,7 @@ export function BattleAfter({sessionId,battleId}:Props) {
               ? "凝元耗 "+offer.cost+"（行功回灵），各增修为 "+offer.bonus
               : "凝元需 "+offer.cost}
               {essence && offer.familyEligible && " · 可能有孕"}</small>
-            {essence===undefined && <small className={css.hint}>先择定精元方式，即可邀约</small>}
+            {essence===undefined && <small className={css.hint}>选择精元方式</small>}
           </>}
           {op==="demand"&&row&&<select aria-label="索取物品" value={item} onChange={e=>select(e.target.value)}>
             <option value="">自拟条件</option>
@@ -206,7 +207,7 @@ export function BattleAfter({sessionId,battleId}:Props) {
             {offer ? <>
               <button type="submit" disabled={!words.trim()||busy}>说一句</button>
               <button type="button" className={css.confirm} disabled={!ready||busy}
-                onClick={()=>void sync(true)}>邀约</button>
+                onClick={()=>void sync(true)}>开始双修</button>
             </> : <button type="submit" className={css.confirm} disabled={!ready||busy}>确认</button>}
           </div>
         </form>}

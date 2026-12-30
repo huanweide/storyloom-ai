@@ -599,10 +599,20 @@
 .bf-voices + p {color:#d2bf9d;font-size:15px}
 
 .bf-piece .bf-conditions {
-  position:absolute;inset:6px 5px auto;pointer-events:none;
-  display:flex;flex-wrap:wrap;gap:3px;justify-content:center;z-index:2;
+  position: absolute;
+  /* 右侧留给先手、守势和阵营标记。 */
+  inset: 6px 31px auto 5px;
+  max-width: 80px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  z-index: 2;
 }
 .bf-piece .bf-conditions span {
-  background:#30233a;color:#f6e6bb;border:1px solid #bf9769;
-  padding:1px 4px;font:600 12px/1.45 "Microsoft YaHei",sans-serif;
+  background: #30233a;
+  color: #f6e6bb;
+  box-shadow: inset 0 0 0 1px #bf9769;
+  text-align: center;
+  white-space: nowrap;
+  font: 600 clamp(10px, min(1.8cqw, 2cqh), 12px)/1.5 "Microsoft YaHei", sans-serif;
 }
