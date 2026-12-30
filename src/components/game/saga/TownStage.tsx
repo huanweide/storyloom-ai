@@ -8,6 +8,9 @@ import {TownScenery} from "./TownScenery";
 import {TownStillLife} from "./TownStillLife";
 import {SleepRoomStage} from "./SleepRoomStage";
 import type {SleepSceneView} from "@/core/game/sleep-scene";
+import {isNightPeriod} from "@/core/game/world-clock";
+import {resolveSceneSchedule} from "@/core/game/npc-schedule";
+import {SceneCastRail, type SceneCastMember} from "./SceneCastRail";
 
 type View = ReturnType<typeof publicVisit>;
 type Card = {name:string; age?:number|null; role:string; title:string; bio:string; avatarUrl:string; gender:string; isSelf:boolean};
@@ -18,6 +21,7 @@ type Props = {
   enter:(venue:string,room?:string,zone?:string)=>void;
   talk:(name:string, draft?:string)=>void;
   onInteract?:(name:string)=>void;
+  onOpenChat?:(who?:string)=>void;
   selected:string; select:(name:string)=>void;
   draft:string; saveDraft:(text:string)=>void; submit:(text:string)=>void;
   actions:ReactNode; company:ReactNode; kit:ReactNode; journey:ReactNode; links:ReactNode;
@@ -61,7 +65,7 @@ export function stageSeats(people:Person[],type:string,still:boolean){
     return left;
   });
 }
-export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
+export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,onOpenChat,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
   const {v,site,entry}=x;
   const {venue,room,zone}=v;
   const residential=venue==="manor"||venue==="homes";
@@ -78,6 +82,23 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
     edit(next);saveDraft(next);inspect(true);
   };
 
+  const schedules=resolveSceneSchedule({
+    names: cast.map(p=>p.name),
+    scene: "town",
+    clock: x.clock,
+    onDutyNames: x.watch.patrol,
+    restingNames: x.sleeping,
+  });
+  const railCast: SceneCastMember[] = cast.map(p=>({
+    name: p.name,
+    role: p.role,
+    age: p.age,
+    gender: p.sheet?.gender,
+    src: p.src,
+    sleeping: p.sleeping,
+    schedule: schedules[p.name],
+    sheet: p.sheet as Record<string, unknown>,
+  }));
   const size=still?3:5;
   const pages=Math.max(1,Math.ceil(cast.length/size));
   const activeIndex=cast.findIndex(p=>p.name===name);
@@ -98,7 +119,7 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
       onClick={()=>x.zones.length?enter(venue,room,d.id):enter(venue,d.id)}>{d.name}{tab==="去处"&&<small>{d.hint}</small>}</button>)}
   </div>;
   return <div className={x.palace?"town-stage "+palaceStyles.venue:"town-stage"} data-venue={venue} data-site={site?.code||x.shopId||venue} data-wide={tab!=="现场"} data-private={residential} data-outside={entry.outside}>
-    {!x.palace&&<TownScenery code={site?.code||[venue,room].join("/")} dark={x.clock.period>=2} painted={!!site&&!still}/>}
+    {!x.palace&&<TownScenery code={site?.code||[venue,room].join("/")} dark={isNightPeriod(x.clock.period)} painted={!!site&&!still}/>}
     <header className="stage-head">
       <div>
         {room&&<button disabled={busy} onClick={()=>enter(!zone&&venue==="brothel"?"market":venue,zone?room:"")}>‹ {zone?x.doors.find(d=>d.id===room)?.name:"出门"}</button>}
@@ -129,45 +150,26 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
       </div>
       {pages>1&&<button className="stage-page" onClick={()=>{choose("");move((page+1)%pages)}}>在场 {cast.length} 人 · {page+1}/{pages} ›</button>}
       {!residential && (
-        railOpen ? (
-          <aside className="stage-cast-rail" aria-label="在场人物侧栏">
-            <div className="stage-rail-head">
-              <b>在场人物 · {cast.length}</b>
-              <button type="button" className="stage-rail-toggle" onClick={()=>setRailOpen(false)} aria-label="收起侧栏">收起 ›</button>
-            </div>
-            <div className="stage-rail-list">
-              {cast.length === 0 ? (
-                <p className="stage-rail-empty">此刻暂无人影</p>
-              ) : (
-                cast.map((p)=>(
-                  <article key={p.name} className="stage-rail-card" data-selected={p===person ? "1" : undefined}>
-                    <button type="button" className="stage-rail-person" disabled={busy} onClick={()=>choose(p===person?"":p.name)}>
-                      <span className="stage-rail-ava"><Portrait who={p}/></span>
-                      <span className="stage-rail-meta">
-                        <b>{p.name}</b>
-                        <small>{ageMark(p.age)} · {p.sleeping?"已睡":p.role}</small>
-                      </span>
-                    </button>
-                    <div className="stage-rail-btns">
-                      {!p.sleeping && <button type="button" disabled={busy} onClick={()=>talk(p.name)}>交谈</button>}
-                      <button type="button" className="is-primary" disabled={busy} onClick={()=>onInteract ? onInteract(p.name) : talk(p.name)}>交互</button>
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          </aside>
-        ) : (
-          <button type="button" className="stage-rail-tab" onClick={()=>setRailOpen(true)} aria-label="展开在场人物侧栏">
-            ‹ 在场 · {cast.length}
-          </button>
-        )
+        <SceneCastRail
+          cast={railCast}
+          selected={name}
+          onSelect={(n)=>choose(n)}
+          onTalk={(n)=>talk(n)}
+          onInteract={(n)=>onInteract ? onInteract(n) : talk(n)}
+          onCompliantAction={(n,a)=>talk(n, a.id==="pass_note" ? `我递了张便笺给${n}` : `我向${n}${a.label}`)}
+          onInterrupt={(n)=>talk(n, `我打断正在差事中的${n}`)}
+          onOpenChange={setRailOpen}
+          busy={busy}
+          defaultOpen={false}
+          label="在场"
+        />
       )}
     </div>
     <section className="stage-desk" aria-label="现场交互">
       <nav aria-label="场内切换">
         {(["现场",...(doors.length?["去处"]:[]),...(site?.links.length?["顺路"]:[]),"往来","行囊","行程"] as Slot[]).map(s=>
           <button key={s} aria-pressed={s===tab} onClick={()=>switchTo(s===tab?"现场":s)}>{s}{s==="顺路"?" "+site?.links.length:""}</button>)}
+        {onOpenChat&&<button type="button" data-testid="town-chat-btn" disabled={busy} onClick={()=>onOpenChat(person?.name)}>传音</button>}
         <button disabled={busy} data-testid="town-play" onClick={()=>talk("")}>自由推演</button>
       </nav>
       <div className="stage-paper">

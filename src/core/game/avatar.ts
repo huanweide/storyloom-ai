@@ -9,11 +9,16 @@
  * 档案里只记 avatarVersion（版本号），前端用它做缓存失效。
  */
 
+import { formatLookForImagePrompt } from "./appearance-profile";
+
 export interface PortraitSource {
   name: string;
   role?: string;
   title?: string;
   appearance?: string;
+  appearanceProfile?: Record<string, unknown>;
+  attire?: unknown;
+  attireProfile?: Record<string, unknown>;
   personality?: string;
   background?: string;
   abilities?: string[];
@@ -58,6 +63,8 @@ export function composePortraitPrompt(sheet: PortraitSource, synopsis?: string):
     block("来历背景", sheet.background, 70),
   ].filter(Boolean) as string[];
   five.unshift(`${sheet.name || "一位旅人"}`);
+  const structuredLook = formatLookForImagePrompt(sheet as unknown as Record<string, unknown>);
+  if (structuredLook) five.push(structuredLook);
   // 能力给出可视线索（剑修带剑、药师携药箱）——不整段抄，只取一项避免提示词臃肿
   const ability = (sheet.abilities || []).find((a) => (a || "").trim());
   if (ability) five.push(`随身线索：${ability.trim().slice(0, 28)}`);

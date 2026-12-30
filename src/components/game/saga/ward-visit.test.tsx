@@ -10,8 +10,8 @@ afterEach(() => {
 });
 it("重新打开仍取存档时辰，夜间显示全名按钮", async () => {
   const visit = {
-    ...visitView({clock:{day:4,period:3}},"我",{}),
-    clock: { day: 4, period: 3 },
+    ...visitView({clock:{day:4,period:5,clockVersion:2}},"我",{}),
+    clock: { day: 4, period: 5, clockVersion: 2 },
     time: "第四日 · 夜",
     place: "集市",
     doors: [],

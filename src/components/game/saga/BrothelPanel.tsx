@@ -1,4 +1,5 @@
 "use client";
+import { PERIOD_NAMES } from "@/core/game/world-clock";
 import {RainDesk, type RainSection} from "./RainDesk";
 import { ActionStage3D } from "./ActionStage3D";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
@@ -203,7 +204,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
             ? {
                 ...prev,
                 clock: j.clock || prev.clock,
-                periodName: j.clock ? ["晨", "午", "暮", "夜"][j.clock.period] : prev.periodName,
+                periodName: j.clock ? (PERIOD_NAMES[j.clock.period] || prev.periodName) : prev.periodName,
                 wallet: { ...prev.wallet, amount: typeof j.balance === "number" ? j.balance : prev.wallet.amount },
               }
             : prev,
@@ -432,7 +433,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
               <span>正在推门……</span>
             )}
           </div>
-          <RainDesk house sessionId={sessionId} onExit={onClose} onSync={v=>setView(prev=>prev?{...prev,clock:v.clock,periodName:["晨","午","暮","夜"][v.clock.period],wallet:{...prev.wallet,amount:v.balance}}:prev)}/>
+          <RainDesk house sessionId={sessionId} onExit={onClose} onSync={v=>setView(prev=>prev?{...prev,clock:v.clock,periodName:PERIOD_NAMES[v.clock.period]||prev.periodName,wallet:{...prev.wallet,amount:v.balance}}:prev)}/>
           <button type="button" className={styles.leaveBtn} onClick={() => void leave()} disabled={busy} data-action="leave-brothel">
             离楼 ✕
           </button>

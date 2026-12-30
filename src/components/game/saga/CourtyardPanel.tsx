@@ -11,6 +11,7 @@ import "@/styles/courtyard.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
+import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
 
 interface CyRoom {
   id: string; name: string; glyph: string; desc: string; capacity: number; residents: string[]; bonus: string;
@@ -619,6 +620,32 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
               </div>
             </footer>
           </>
+        )}
+        {view && (
+          <SceneCastRail
+            cast={[
+              ...(view.agent?.name ? [{
+                name: view.agent.name,
+                role: view.agent.role || "管事",
+                src: view.agent.avatarUrl || "",
+                sheet: { name: view.agent.name, role: view.agent.role, portrait: view.agent.avatarUrl },
+              }] : []),
+              ...(view.residentDetails || []).filter((r) => !r.dead).map((r): SceneCastMember => ({
+                name: r.name,
+                role: r.roomName || r.title || "同住",
+                src: r.avatarUrl || "",
+                sleeping: r.fainted,
+                sheet: { name: r.name, role: r.title, portrait: r.avatarUrl },
+              })),
+            ].filter((x, i, arr) => x.name && arr.findIndex((y) => y.name === x.name) === i)}
+            busy={!!busy}
+            defaultOpen={false}
+            avoidTopBar
+            label="院内"
+            emptyText="院里暂无人影"
+            onTalk={(n) => requestCharacterCard(n)}
+            onInteract={(n) => requestCharacterCard(n)}
+          />
         )}
       </div>
     </div>

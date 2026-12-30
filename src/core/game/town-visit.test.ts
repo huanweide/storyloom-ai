@@ -13,7 +13,7 @@ function fixture() {
   const courtyard = structuredClone(home);
   courtyard.rooms[1].residents = ["甲", "乙"];
   return {
-    clock: { day: 7, period: 3 },
+    clock: { day: 7, period: 5, clockVersion: 2 as const },
     courtyard,
     partyMembers: ["甲"],
     links: [{ a: "我", b: "乙", bond: "spouse" }],
@@ -33,7 +33,7 @@ describe("坊市同一个世界", () => {
     const saved = parseExtensions(mergeExtensions(ext, patch));
     const view = visitView(saved, "我", sheets);
     expect(view.place).toContain("东厢");
-    expect(view.clock).toEqual(ext.clock);
+    expect(view.clock).toEqual({ ...ext.clock, clockVersion: 2 });
     expect(view.people).toEqual(expect.arrayContaining(["甲", "乙"]));
     expect(eligibleResident("我", "我", sheets, ext)).toBeTruthy();
     expect(eligibleResident("乙", "我", sheets, ext)).toBeTruthy();
@@ -69,8 +69,13 @@ describe("坊市同一个世界", () => {
       ...visitAction(a, "我", sheets, { op: "dawn" }, 1).patch,
     };
     expect(visitView(b, "我", sheets).closed).toBe(false);
-    expect(b.clock).toEqual({ day: 8, period: 0 });
+    expect(b.clock).toEqual({ day: 8, period: 0, clockVersion: 2 });
     expect(visitState(b.townVisit).room).toBe("shop");
+  });
+  it("老 4 段存档读入 parseExtensions 平滑升为 6 段且不倒退", () => {
+    const legacy = parseExtensions({ clock: { day: 7, period: 3 } });
+    expect(legacy.clock).toEqual({ day: 7, period: 5, clockVersion: 2 });
+    expect(visitView(legacy, "我", sheets).time).toContain("夜");
   });
 });
 

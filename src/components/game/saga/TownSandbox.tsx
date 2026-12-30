@@ -1,6 +1,7 @@
 "use client";
 import {FieldVisitors} from "./FieldVisitors";
 import {ageMark} from "./role-age";
+import {isDeepNight, isNightPeriod} from "@/core/game/world-clock";
 
 /**
  * TownSandbox —— 城镇主界面（v3.104.0 · 可点性/延展性重做）
@@ -187,6 +188,7 @@ import { TidingsDesk } from "./TidingsDesk";
 export function TownSandbox({
   onEncounter,
   onInteract,
+  onOpenChat,
   sessionId,
   initialVenue,
   initialTarget,
@@ -197,13 +199,14 @@ export function TownSandbox({
   initialTarget?: string;
   onEncounter?: (loft:boolean)=>void;
   onInteract?: (name:string, presentNames?: string[])=>void;
+  onOpenChat?: (who?:string)=>void;
   onClose: () => void;
 }) {
   const [data, setData] = useState<TownData | null>(null);
   const visit = data?.visit;
   const v = visit?.v;
   const venue = (v?.venue || initialVenue || "market") as TownVenueId;
-  const light: WardLight = (visit?.clock.period ?? 0) >= 2 ? "night" : "day";
+  const light: WardLight = isNightPeriod(visit?.clock.period ?? 0) ? "night" : "day";
   const [pendingRoom, setPendingRoom] = useState("");
   const [dieLine,setDieLine]=useState<{key:number,text:string}|null>(null);
   const [bloom,setBloom]=useState("");
@@ -722,8 +725,8 @@ export function TownSandbox({
           <button disabled={blocked} onClick={()=>void perform("giveUp")}>随差役投案</button></>:<>
           {visit.watch.patrol.map(name=><button key={name} disabled={blocked} onClick={()=>void perform("watchAsk",{target:name})}>巡夜 · {name} · {watchYears(name)}</button>)}
           {visit.watch.wanderer&&<button disabled={blocked} onClick={()=>void perform("watchAsk",{target:visit.watch.wanderer})}>夜游 · {visit.watch.wanderer} · {watchYears(visit.watch.wanderer)} · 探听</button>}
-          {visit.watch.hasMask&&visit.clock.period===3&&<button disabled={blocked} onClick={()=>void perform("wearMask")}>{visit.watch.masked?"摘下":"戴上"}面具</button>}
-          {visit.clock.period===3&&<span>动静 <meter min={0} max={5} low={2} high={3} optimum={0} value={visit.watch.noise}/> {visit.watch.noise>=3?"惊街":visit.watch.noise?"有响动":"无声"}</span>}
+          {visit.watch.hasMask&&isDeepNight(visit.clock.period)&&<button disabled={blocked} onClick={()=>void perform("wearMask")}>{visit.watch.masked?"摘下":"戴上"}面具</button>}
+          {isDeepNight(visit.clock.period)&&<span>动静 <meter min={0} max={5} low={2} high={3} optimum={0} value={visit.watch.noise}/> {visit.watch.noise>=3?"惊街":visit.watch.noise?"有响动":"无声"}</span>}
           {!!visit.watch.flower.length&&<><input value={bloom} maxLength={60} placeholder="窗前留花笺…" onChange={e=>setBloom(e.target.value)}/>{visit.watch.flower.map(target=><button key={target} disabled={blocked||!bloom.trim()} onClick={()=>void perform("leaveBloom",{target,text:bloom})}>留笺邀约 · {target} · {watchYears(target)}</button>)}</>}
         </>}</div>}
       {!visit&&err&&<div role="alert" className="stage-load-error">{err} <button onClick={()=>void load()}>重新读取城镇</button></div>}
@@ -735,6 +738,7 @@ export function TownSandbox({
             draft={drafts.current.get(key)||""} saveDraft={text=>drafts.current.set(key,text)}
             submit={submitScene}
             onInteract={onInteract ? (name) => onInteract(name, visit.people) : undefined}
+            onOpenChat={onOpenChat}
             selected={selectedGuest} select={selectGuest} talk={(name,draft)=>{
               const current=drafts.current.get(key)?.trim()||"";
               setTalkTarget(name||null);setTargetName(name);setLiveStage("");
@@ -864,10 +868,10 @@ export function TownSandbox({
                       type="button"
                       className="sj-accent"
                       onClick={() =>
-                        void perform(visit.clock.period === 3 ? "dawn" : "night")
+                        void perform(isDeepNight(visit.clock.period) ? "dawn" : "night")
                       }
                     >
-                      {visit.clock.period === 3 ? "等到天亮" : "等到夜里"}
+                      {isDeepNight(visit.clock.period) ? "等到天亮" : "等到夜里"}
                     </button>
                     <button type="button" onClick={() => setCapsOpen(true)}>往事记录</button>
                   </div>

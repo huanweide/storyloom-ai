@@ -25,7 +25,7 @@ import { isGameStyleEmpty, normalizeGameStyle } from "./style-channels";
 import { readBook, type CommissionBook } from "./commission-book";
 import { readPacts, type PactBook } from "./pact-ledger";
 import { readPactNews, type PactNews } from "./pact-news";
-import { normalizeClock, type WorldClock } from "./world-clock";
+import { migrateLegacyClock, normalizeClock, type WorldClock } from "./world-clock";
 import { normalizeAssets, type PlaceAsset } from "./world-places";
 import { normalizePlaces, type PlaceState } from "./place-ledger";
 import { normalizeExploreMap, type ExploreMapState } from "./explore-map";
@@ -512,7 +512,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
 
   const out: GameExtensions = { causality, declaredFacts, goals };
   // 世界层四键：老存档没有就完全不带，保证 parseExtensions(null) === emptyExtensions()
-  if (Object.prototype.hasOwnProperty.call(obj, "clock")) out.clock = normalizeClock((obj as any).clock);
+  if (Object.prototype.hasOwnProperty.call(obj, "clock")) out.clock = migrateLegacyClock((obj as any).clock);
   if (Object.prototype.hasOwnProperty.call(obj, "places")) out.places = normalizePlaces((obj as any).places);
   if (Object.prototype.hasOwnProperty.call(obj, "exploreMap")) {
     const em = normalizeExploreMap((obj as any).exploreMap);
@@ -891,7 +891,7 @@ function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldCloc
     if (!/^\d{1,5}$/.test(k) || !v || typeof v !== "object" || Array.isArray(v)) continue;
     const o = v as Record<string, unknown>;
     out[k] = {
-      ...(o.clock !== undefined ? { clock: normalizeClock(o.clock) } : {}),
+      ...(o.clock !== undefined ? { clock: migrateLegacyClock(o.clock) } : {}),
       ...(o.places !== undefined ? { places: normalizePlaces(o.places) } : {}),
       ...(o.family !== undefined ? { family: o.family as FamilyLedger } : {}),
     };

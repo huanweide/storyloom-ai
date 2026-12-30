@@ -8,6 +8,7 @@ import type { DistrictView as PublicScene } from "@/core/game/field-district";
 import { divideSites } from "@/core/game/field-sites";
 import { EncounterScenery } from "./EncounterScenery";
 import { BarterDesk } from "./BarterDesk";
+import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
 import c from "./LivingScene.module.css";
 
 function portrait(a: PublicScene["actorList"][number]) {
@@ -533,6 +534,45 @@ export function LivingScene({
             )}
           </div>
         </div>
+      )}
+      {scene && (
+        <SceneCastRail
+          cast={scene.actorList.map((a): SceneCastMember => ({
+            name: a.name,
+            role: a.role,
+            age: typeof a.age === "number" ? a.age : null,
+            gender: a.gender,
+            src: portrait(a),
+            sheet: {
+              name: a.name,
+              gender: a.gender,
+              age: a.age,
+              role: a.role,
+              appearance: a.features ?? a.look,
+              portrait: portrait(a),
+            },
+          }))}
+          selected={actor?.name || ""}
+          busy={frozen}
+          defaultOpen={false}
+          avoidTopBar
+          label="在场"
+          onSelect={(n) => {
+            const hit = scene.actorList.find((a) => a.name === n);
+            if (hit) choose(hit.key);
+          }}
+          onTalk={(n) => {
+            const hit = scene.actorList.find((a) => a.name === n);
+            if (hit) {
+              choose(hit.key);
+              requestAnimationFrame(() => editor.current?.focus());
+            }
+          }}
+          onInteract={(n) => {
+            const hit = scene.actorList.find((a) => a.name === n);
+            if (hit) openCard(hit);
+          }}
+        />
       )}
     </section>
   );

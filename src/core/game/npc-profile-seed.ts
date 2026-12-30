@@ -9,6 +9,8 @@
  *   3. 绝不覆盖已有字段（幂等补缺，保护玩家手动改动与已发生剧情）。
  */
 import { defaultAttireFor, genderOfSheet, type AttireSlot, type AttireState, type AttireWorn } from "./attire";
+import { ensureStructuredAppearanceFields } from "./appearance-profile";
+import { applyFixedAppearanceBaseline } from "./npc-appearance-baseline";
 
 export type NpcTier = "core" | "regular";
 
@@ -314,7 +316,7 @@ export function hydrateNpcProfile<T extends Record<string, any>>(sheet: T): {
   const tier = classifyNpcTier(sheet);
   const memoryPolicy = memoryPolicyFor(tier);
   const caps = generateNpcCapabilities(sheet);
-  const next: Record<string, any> = { ...sheet };
+  let next: Record<string, any> = { ...sheet };
   let changed = false;
 
   // 若无明确 attire 记录，才按性别/身份/境界自主生成；
@@ -353,6 +355,19 @@ export function hydrateNpcProfile<T extends Record<string, any>>(sheet: T): {
   } else if (tier === "core" && next.memoryPolicy.tier !== "core") {
     // v3.92.0（P4）：路人多章复现升级为核心——策略必须跟着升级，否则还按 3 条胶囊、不写自述。
     next.memoryPolicy = memoryPolicy;
+    changed = true;
+  }
+  const npcName = typeof next.name === "string" ? next.name.trim() : "";
+  if (npcName) {
+    const withBase = applyFixedAppearanceBaseline(npcName, next);
+    if (withBase.appearance !== next.appearance || withBase.appearanceProfile !== next.appearanceProfile || withBase.attireProfile !== next.attireProfile) {
+      next = withBase;
+      changed = true;
+    }
+  }
+  const withLook = ensureStructuredAppearanceFields(next);
+  if (withLook.appearanceProfile !== next.appearanceProfile || withLook.attireProfile !== next.attireProfile) {
+    next = withLook;
     changed = true;
   }
   return { sheet: next as T, changed, initialRepute: caps.initialRepute, memoryPolicy };

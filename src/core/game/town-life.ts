@@ -33,7 +33,8 @@ export type ShopId = (typeof SHOP_IDS)[number];
 export type LifeBuildingId = ShopId | "arena";
 export const LIFE_BUILDING_IDS: ReadonlyArray<LifeBuildingId> = [...SHOP_IDS, "arena"];
 
-export const PERIOD_LABELS = ["晨", "午", "暮", "夜"] as const;
+import { PERIOD_NAMES, PERIODS_PER_DAY } from "./world-clock";
+export const PERIOD_LABELS = PERIOD_NAMES;
 
 export interface LifeZoneDef {
   id: string;
@@ -875,21 +876,21 @@ function mulberry32(seed: number): () => number {
 
 function normClock(input: unknown): LifeClock {
   const o = isObj(input) ? input : {};
-  return { day: Math.max(1, Math.round(asNum(o.day, 1))), period: ((Math.round(asNum(o.period, 0)) % 4) + 4) % 4 };
+  return { day: Math.max(1, Math.round(asNum(o.day, 1))), period: ((Math.round(asNum(o.period, 0)) % PERIODS_PER_DAY) + PERIODS_PER_DAY) % PERIODS_PER_DAY };
 }
 function clockTotal(c: LifeClock): number {
-  return (c.day - 1) * 4 + c.period;
+  return (c.day - 1) * PERIODS_PER_DAY + c.period;
 }
 function clockKey(c: LifeClock): string {
   return `${c.day}:${c.period}`;
 }
 function shiftClock(c: LifeClock, periods: number): LifeClock {
   const total = Math.max(0, clockTotal(c) + Math.round(periods));
-  return { day: Math.floor(total / 4) + 1, period: total % 4 };
+  return { day: Math.floor(total / PERIODS_PER_DAY) + 1, period: total % PERIODS_PER_DAY };
 }
 
 export function periodLabel(period: number): string {
-  return PERIOD_LABELS[((Math.round(Number(period) || 0) % 4) + 4) % 4];
+  return PERIOD_LABELS[((Math.round(Number(period) || 0) % PERIODS_PER_DAY) + PERIODS_PER_DAY) % PERIODS_PER_DAY];
 }
 
 function clampWageIndex(v: unknown): number {
@@ -1789,8 +1790,8 @@ export function settleTownLife(
 
   let periods = 0;
   for (let t = from + 1; t <= target; t += 1) {
-    const day = Math.floor(t / 4) + 1;
-    const period = t % 4;
+    const day = Math.floor(t / PERIODS_PER_DAY) + 1;
+    const period = t % PERIODS_PER_DAY;
     const cursorClock: LifeClock = { day, period };
     periods += 1;
     changed = true;

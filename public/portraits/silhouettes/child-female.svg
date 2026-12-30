@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="少女古风剪影">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#3b2f35"/>
+      <stop offset="55%" stop-color="#221b20"/>
+      <stop offset="100%" stop-color="#110d10"/>
+    </radialGradient>
+    <linearGradient id="halo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f6d5a1" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#c48a6b" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#171316"/>
+      <stop offset="100%" stop-color="#0b080a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="206" r="158" fill="url(#halo)" stroke="#e9c48d" stroke-opacity="0.28" stroke-width="2"/>
+  <path d="M0 378 Q130 336 256 368 T512 344 V512 H0 Z" fill="#171115" opacity="0.65"/>
+  <g fill="url(#ink)" stroke="#e5c086" stroke-opacity="0.5" stroke-width="2.2" stroke-linejoin="round">
+    <!-- 双丫髻与垂发 -->
+    <circle cx="176" cy="158" r="34"/>
+    <circle cx="336" cy="158" r="34"/>
+    <path d="M188 186 Q160 248 164 316 Q178 278 202 252 Z"/>
+    <path d="M324 186 Q352 248 348 316 Q334 278 310 252 Z"/>
+    <path d="M196 226 Q196 154 256 154 Q316 154 316 226 Q314 276 284 298 Q270 310 256 310 Q242 310 228 298 Q198 276 196 226 Z"/>
+    <path d="M234 304 L234 340 L144 390 Q120 406 114 446 L104 512 L408 512 L398 446 Q392 406 368 390 L278 340 L278 304 Z"/>
+  </g>
+  <g fill="none" stroke="#f0cd94" stroke-linecap="round">
+    <!-- 丝带与交领襦裙 -->
+    <path d="M168 186 Q142 222 146 270 M184 188 Q166 228 172 268" stroke-width="2.6" stroke-opacity="0.56"/>
+    <path d="M344 186 Q370 222 366 270 M328 188 Q346 228 340 268" stroke-width="2.6" stroke-opacity="0.56"/>
+    <path d="M218 346 Q256 378 294 346" stroke-width="2.6" stroke-opacity="0.52"/>
+    <path d="M198 416 Q256 434 314 416" stroke-width="2" stroke-opacity="0.38"/>
+    <rect x="20" y="20" width="472" height="472" rx="18" stroke-opacity="0.22" stroke-width="1.5"/>
+  </g>
+</svg>

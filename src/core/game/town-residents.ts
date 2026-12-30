@@ -1,5 +1,6 @@
 // 居民身份只建一次。日程由同一份存档的日期推导，打开侧栏不掷骰、不调模型。
 import { capable, contract, duty, ledger, settle, support } from "./adventure";
+import { PERIODS_PER_DAY } from "./world-clock";
 import { word } from "./power-panel";
 import { cityPortrait } from "./city-portraits";
 type Row = Record<string, any>;
@@ -241,7 +242,7 @@ export function streetCharm(s: Row) {
 }
 // 两组居民沿不同方向走动。一天内同行、迁居或被拘束均优先于原日程。
 export function streetSpot(s: Row, day: number, period: number) {
-  if (s.metAt === day * 4 + period) return 0;
+  if (s.metAt === day * PERIODS_PER_DAY + period) return 0;
   const n = s.streetSlot < 0 ? s.streetSeed % 10 : s.streetSlot;
   const direction = n < 5 ? 1 : -1;
   const offset = (s.townOffset ?? 0) + Math.floor(day / 5) * 2;
@@ -317,7 +318,7 @@ export function streetView(
     (!party.includes(state.job.lead) || !residents.some((s) => s.name === state.job?.lead))
   )
     state.job = null;
-  const now = day * 4 + period;
+  const now = day * PERIODS_PER_DAY + period;
   if (state.partners.some((n) => !residents.some((s) => s.name === n) || party.includes(n))) {
     state.partners = [];
     state.pairTicket = "";

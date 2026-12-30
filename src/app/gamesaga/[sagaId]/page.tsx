@@ -97,7 +97,7 @@ import { explainRoll } from "@/core/game/roll-explain";
 import { packVerb } from "@/core/game/pack-operation";
 import { applyFrontendItemChanges, isLocalPlayerItem } from "@/core/game/reconcile";
 import { shouldEnterCompare } from "@/lib/compare-mode";
-import { normalizeClock, type WorldClock } from "@/core/game/world-clock";
+import { PERIOD_NAMES, normalizeClock, type WorldClock } from "@/core/game/world-clock";
 import { WorldPushPanel } from "@/components/game/saga/WorldPushPanel";
 import { normalizePlaces, type PlaceState } from "@/core/game/place-ledger";
 import { isGenericName } from "@/core/game/character-admission";
@@ -5931,7 +5931,7 @@ useEffect(() => {
                 items={items}
                 places={[places.current || "", ...(places.known || [])].filter(Boolean)}
                 placeLabel={places.current || ""}
-        timeLabel={`第${clock.day}日·${["晨", "午", "暮", "夜"][clock.period] || "晨"}`}
+        timeLabel={`第${clock.day}日·${PERIOD_NAMES[clock.period] || PERIOD_NAMES[0]}`}
         disabled={status !== "playing"}
         onAct={(t, opts) => {
           if (opts?.commitOutfit) {
@@ -6126,7 +6126,7 @@ useEffect(() => {
             <button type="button" onClick={cancelTownDeparture} aria-label="关闭" style={{ border: 0, background: "transparent", color: "#7a5e3b", fontSize: 16, cursor: "pointer", padding: "2px 6px" }}>×</button>
           </div>
           <div style={{fontSize:14,lineHeight:1.6,color:"#624621"}}>
-            出发前 · 第{clock.day}日{["清晨","午间","黄昏","夜间"][clock.period]}。路上照常推演，以抵达时辰为准。
+            出发前 · 第{clock.day}日{PERIOD_NAMES[clock.period] || PERIOD_NAMES[0]}。路上照常推演，以抵达时辰为准。
             坊市内每三次短行动过一个时段，进门和换房不耗时。
           </div>
           <input
@@ -6250,6 +6250,7 @@ useEffect(() => {
         <TownSandbox
           onEncounter={(loft)=>{handleTownPanelClose();setFromLoft(loft);setVisiting(true)}}
           onInteract={(name, people)=>{setSocialWith(name);setTownPresent(Array.isArray(people)?people:[name]);setShowSocial(true)}}
+          onOpenChat={(who)=>{setChatWith(who);setShowChat(true)}}
           sessionId={sessionId}
           onClose={handleTownPanelClose}
         />

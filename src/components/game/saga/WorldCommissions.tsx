@@ -1,4 +1,5 @@
 "use client";
+import { PERIOD_NAMES } from "@/core/game/world-clock";
 import { useCallback, useEffect, useState } from "react";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
@@ -64,7 +65,7 @@ export function WorldCommissions({ sessionId, locked, hidden, onAct, onClose, on
   return <section className="wc-post" aria-label="人物委托">
     <header>
       <span className="wc-mark" aria-hidden="true"><Icon name="scroll" size={20} /></span>
-      <div><h4>人物来信 {view && <small>第 {view.day} 日 · {["晨", "午", "暮", "夜"][view.period]}</small>}</h4>
+      <div><h4>人物来信 {view && <small>第 {view.day} 日 · {PERIOD_NAMES[view.period] || PERIOD_NAMES[0]}</small>}</h4>
         <p>{nextBatch ? swappable ? "换信只替换未留的 " + swappable + " 张。已接和留帖不换，过期或事由消失仍会撤榜。" :
           full ? "榜位已满，先取消留帖或删除未接的来信。" : "已留和已接的信照旧，可继续听取。" :
           "点听取才请人递帖。只看榜、留帖或删除都不请求模型。"}</p>

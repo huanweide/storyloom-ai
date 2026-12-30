@@ -379,7 +379,7 @@ describe("world-graph: 从事实投影", () => {
       evidence: [{ name: "城南旧案", status: "collected" }, { name: "假药方", status: "whatever" as never }],
     });
     const p = projectWorldGraph(g);
-    expect(p.time).toBe("第2日·夜");
+    expect(p.time).toBe("第2日·下午");
     expect(p.playerLabel).toBe("沈青");
     expect(p.location).toEqual(["临江渡酒馆"]);
     expect(p.present).toContain("掌柜");
@@ -391,7 +391,7 @@ describe("world-graph: 从事实投影", () => {
     expect(p.relations.join("；")).toContain("掌柜·好感：25（打听旧案）");
     expect(p.evidence).toEqual(["城南旧案：已收集", "假药方：未知"]);
     expect(p.brief).toContain("【世界状态】");
-    expect(p.brief).toContain("时间：第2日·夜");
+    expect(p.brief).toContain("时间：第2日·下午");
     expect(p.brief).toContain("沈青 所在：临江渡酒馆");
     expect(p.brief).toContain("在场：掌柜");
     expect(p.brief).toContain("持有：半块玉佩、碎银（×12）");

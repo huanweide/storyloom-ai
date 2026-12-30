@@ -463,7 +463,7 @@ export interface WorldFacts {
   presentNames?: string[];
 }
 
-const PERIOD_NAMES = ["晨", "午", "暮", "夜"] as const;
+import { PERIOD_NAMES } from "./world-clock";
 const WORLD_EVENT_TAIL = 12;
 
 function truncateText(text: string, max: number): string {

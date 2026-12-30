@@ -12,6 +12,7 @@
 import { normalizeGender } from "./character-gender";
 import { parseAge } from "./family-life";
 import { cityPortrait } from "./city-portraits";
+import { silhouetteForCharacter } from "./appearance-profile";
 
 export type PortraitCategory = "ancient" | "fantasy" | "modern";
 
@@ -135,6 +136,19 @@ export function residentPortraitKey(name: string, sheet: PortraitSheet): string 
   const role = [sheet.role, sheet.title].filter(v => typeof v === "string").join(" ");
   const career = occupations.findIndex(pattern => pattern.test(role)) + 1;
   return `v1-${style}${stage}${career}-${(seed >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/** 查未开自动生图且无专属立绘时的 6 套古风剪影兜底路径 */
+export function silhouetteFallbackOf(sheet?: PortraitSheet | null): string {
+  return silhouetteForCharacter({
+    gender: sheet?.gender,
+    age: sheet?.family?.age ?? sheet?.ageYears ?? sheet?.age,
+  });
+}
+
+/** 优先专属固定/本地立绘；无则直接走 6 套年龄×性别古风剪影 */
+export function portraitOrSilhouette(name: string, sheet?: PortraitSheet | null): string {
+  return localPortraitOf(name, sheet) || silhouetteFallbackOf(sheet);
 }
 
 /** 调用方先查玩家上传或生成的人物卡立绘。占位图绝不回写档案。 */

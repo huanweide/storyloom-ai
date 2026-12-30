@@ -1,4 +1,5 @@
 "use client";
+import { PERIOD_NAMES } from "@/core/game/world-clock";
 import { useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { parseWorkshopIntent, type WorkshopView } from "@/core/game/workshop";
@@ -112,7 +113,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
     onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <header><div><small>{v?.city}　／　{forge?"青砚剑斋":"霓裳阁"}</small>
       <h2>{v?kind:"开坊"} <span>{v&&v.keeper+" · "+v.age+"岁"}</span></h2></div>
-      <div>{v&&<>第 {v.day} 日{["晨","午","暮","夜"][v.period]}　<b>{money(v.amount)}</b></>}
+      <div>{v&&<>第 {v.day} 日{PERIOD_NAMES[v.period] || PERIOD_NAMES[0]}　<b>{money(v.amount)}</b></>}
         <button disabled={busy} onClick={onClose} aria-label="退出工坊">×</button></div>
     </header>
     {v&&<nav>{modes.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{if(t!==tab){tell("");warn("")}choose(t);ask("");quote("")}}>{t}

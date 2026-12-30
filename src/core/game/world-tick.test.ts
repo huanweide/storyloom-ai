@@ -114,6 +114,6 @@ describe("后果三行 · 不凑、不编、不隐藏", () => {
   });
 
   it("worldNowText 给提示词用，不含黑话", () => {
-    expect(worldNowText(INITIAL_CLOCK, travelTo(EMPTY_PLACES, "鬼市", 1).next)).toContain("第一日 · 晨｜鬼市");
+    expect(worldNowText(INITIAL_CLOCK, travelTo(EMPTY_PLACES, "鬼市", 1).next)).toContain("第一日 · 凌晨｜鬼市");
   });
 });

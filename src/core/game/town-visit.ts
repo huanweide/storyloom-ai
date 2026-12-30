@@ -18,8 +18,10 @@ import {neighborLedger,neighborGifts,roomBook,roomCode,roomLinks,roomOffers,sett
 import {companionAct} from "./town-companion";
 import {
   advanceClock,
+  isDeepNight,
   normalizeClock,
   PERIOD_NAMES,
+  PERIODS_PER_DAY,
   type WorldClock,
 } from "./world-clock";
 import { normalizeCourtyardState } from "./courtyard";
@@ -194,7 +196,7 @@ export function visitState(input: unknown) {
     estate: normalizeManorEstate(o.estate),
     step: num(o.step) % 3,
     day: num(o.day),
-    period: num(o.period) % 4,
+    period: num(o.period) % PERIODS_PER_DAY,
     trail: lines(o.trail, 24),
     roomTurns: lines(o.roomTurns, 64),
     neighbors:neighborLedger(o.neighbors),
@@ -278,7 +280,7 @@ export function isShut(id: string, p: number) {
   )
     return p === 0;
   return (
-    p === 3 &&
+    isDeepNight(p) &&
     [
       "merchant-street",
       "shop",
@@ -375,7 +377,7 @@ export function visitTime(
     cost === 1 &&
     v.venue === "inn" &&
     innRooms.includes(v.room) &&
-    start.period === 3 &&
+    isDeepNight(start.period) &&
     ["inside", "invited"].includes(v.night.access)
   ) {
     v.inn.beat++;
@@ -521,7 +523,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
   const home = normalizeCourtyardState(ext.courtyard, sheets);
   const own = home.stage === "settled",
     inHome = venue === "courtyard",
-    night = clock.period === 3;
+    night = isDeepNight(clock.period);
   const building = listDistrictBuildings().find((x) => x.id === venue)!;
   const doors = (venue==="palace"?palaceDoors:doorsFor(venue)).map((d) => {
     const c = inHome ? home.rooms.find((x) => x.id === d.id) : null;
@@ -550,7 +552,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
     isShut(shop?.id || venue, clock.period) &&
     !(venue === "merchant-street" && !room);
   // 柜房（原钱庄）与酒楼同作息：白日营业，入夜落闩
-  const cofferShut = venue === "inn" && room === "coffer" && clock.period === 3;
+  const cofferShut = venue === "inn" && room === "coffer" && isDeepNight(clock.period);
   const closed = baseClosed || cofferShut;
   const rumorMill = normalizeRumorMill(ext.rumorMill);
   const rumorAlert = nightAlertBonusFromRumors(rumorMill);
@@ -1085,7 +1087,7 @@ export function advanceStreet(view: ReturnType<typeof visitView>, next: ReturnTy
   if (!ask || !street.locals.some(p=>p.name!==ask.name&&!p.joined)) return;
   const apart=streetAct(street,"streetPass",ask.name,me,party,sheets);
   // 从换班后起算，留出一个时段能在目的地遇到他们。
-  if(apart.state.partners.length)apart.state.due=next.clock.day*4+next.clock.period+1;
+  if(apart.state.partners.length)apart.state.due=next.clock.day*PERIODS_PER_DAY+next.clock.period+1;
   next.townVisit.street=apart.state;
 }
 
@@ -1171,7 +1173,7 @@ export function visitAction(
     if(n.attempts.length>=4)throw Error("今夜出手太多，沿街已有防备。");
     n.attempts.push(key);
     n.noise=Math.min(12,n.noise+(bad?die<=4?4:2:die>=17?0:1));
-    if(!guards.length||clock.period!==3||!bad&&n.noise<4)return;
+    if(!guards.length||!isDeepNight(clock.period)||!bad&&n.noise<4)return;
     const patrol=guards[(clock.day+key.length)%guards.length];
     if(n.noise>=3||law.bounty>0||die<=6){
       n.patrol=patrol;n.suspected=crime;
@@ -1202,7 +1204,7 @@ export function visitAction(
     if(op==="palaceVisit"&&body.food===true)pay(-3,"诏狱送饭");
     if(patch.justice)patch.worldMarks=buildWantedMarks(ext.worldMarks,patch.justice,me,round,econ.wallet.currency);
   }else if(op==="wearMask"){
-    if(!view.watch.hasMask||!view.entry.outside&&clock.period!==3)throw Error("身上没有面具或不在夜路上。");
+    if(!view.watch.hasMask||!view.entry.outside&&!isDeepNight(clock.period))throw Error("身上没有面具或不在夜路上。");
     law.masked=!law.masked;patch.justice=law;msg=law.masked?"戴上面具，旧案目击记录不变。":"收起面具。";
   }else if(["giveUp","showPapers","runWatch"].includes(op)){
     const n=v.night,guard=n.patrol;
@@ -1502,7 +1504,7 @@ export function visitAction(
     v.night.access = "";
   } else if (op === "sleepInn") {
     if (!view.entry.paid) throw Error("请先租房");
-    cost = (4 - clock.period) * 3 - v.step;
+    cost = (PERIODS_PER_DAY - clock.period) * 3 - v.step;
     msg = "在栖云酒馆歇到天明";
     v.room = "lobby";
     v.night.scene = null;
@@ -1540,7 +1542,7 @@ export function visitAction(
     cost =
       op === "wait"
         ? 3 - v.step
-        : ((op === "dawn" ? 4 : 3) - clock.period) * 3 - v.step;
+        : ((op === "dawn" ? PERIODS_PER_DAY : PERIODS_PER_DAY - 1) - clock.period) * 3 - v.step;
     if (cost <= 0) throw Error("已是夜间");
     msg = "等候至下一时段";
   } else {

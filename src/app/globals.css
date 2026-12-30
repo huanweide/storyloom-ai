@@ -6350,7 +6350,7 @@ select.zm-topctl { max-width: 220px; text-overflow: ellipsis; }
    左列会话 / 右列对话 / 头像 + 气泡。
    零圆角、零渐变、零多余阴影——与角色卡同一套规矩。 */
 .zc-mask {
-  position: fixed; inset: 0; z-index: 90;
+  position: fixed; inset: 0; z-index: 2100;
   display: flex; align-items: center; justify-content: center;
   background: rgba(20, 18, 15, 0.42);
 }

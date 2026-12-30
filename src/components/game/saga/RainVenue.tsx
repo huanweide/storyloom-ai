@@ -11,6 +11,7 @@ import "./WordbuddyQinglou.css";
 import "./RainCourt.css";
 import { UpperFloor } from "./RainTower";
 import type { TowerView } from "@/core/game/rain-tower";
+import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
 
 type Room = {
   art: string;
@@ -810,7 +811,29 @@ function RoomActivity({ p }: { p: Props }) {
 }
 type Panel = "记事" | "身份与契约";
 export function RainStage(p: Props) {
-  return <Court key={scene(p.room).id} {...p} />;
+  const railCast: SceneCastMember[] = (p.people || []).map((q) => ({
+    name: q.name,
+    role: q.activity || q.role,
+    age: q.card.age ?? null,
+    gender: (q.card as { gender?: string }).gender,
+    src: q.card.avatarUrl || "",
+    sheet: { name: q.name, role: q.role, age: q.card.age, gender: (q.card as { gender?: string }).gender, portrait: q.card.avatarUrl },
+  }));
+  return (
+    <>
+      <Court key={scene(p.room).id} {...p} />
+      <SceneCastRail
+        cast={railCast}
+        busy={p.locked}
+        defaultOpen={false}
+        avoidTopBar
+        label="楼中"
+        emptyText="此间暂无人影"
+        onTalk={(n) => p.talk?.(n)}
+        onInteract={(n) => p.draft?.(`我想与${n}搭话互动`)}
+      />
+    </>
+  );
 }
 function Court(p: Props) {
   const x = scene(p.room),

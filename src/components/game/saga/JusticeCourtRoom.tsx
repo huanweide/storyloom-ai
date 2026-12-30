@@ -14,6 +14,9 @@ import {
   COURT_PHASE_FLOW, PHASE_LABEL, CRY_GROUNDS,
   type LitigationViewData,
 } from "@/core/game/justice-trial";
+import { INITIAL_CLOCK, type WorldClock } from "@/core/game/world-clock";
+import { resolveSceneSchedule } from "@/core/game/npc-schedule";
+import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
 
 type ActFn = (action: string, payload?: Record<string, unknown>) => Promise<boolean | void> | boolean | void;
 
@@ -28,11 +31,12 @@ function Face({name,src}:{name:string;src?:string}){
   return src && failed!==src ? <img src={src} alt="" onError={()=>setFailed(src)}/> : <i>{name.slice(0,1)}</i>;
 }
 
-export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,bag={},own}:{
+export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,bag={},own,clock}:{
   cast:CourtCast;lit:LitigationViewData;locked:boolean;onAction:ActFn;
   onPick:(id:string)=>void;onIntake:()=>void;bag?: Record<string,number>;
   own:{id:string;label:string}[];
   onOpenCry:(detail:{label:string;trialId:string;caseId?:string})=>void;
+  clock?: WorldClock;
 }){
   const t=lit.trial;
   const [target,focus]=useState("");
@@ -89,6 +93,33 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
   }
   const note=selected?(chat?.text||[card?.title,selected.role==="witness"&&witness?.called?witness.testimony:"",selected.role==="plaintiff"?t?.plaintiff.demand:"",selected.role==="defendant"?t?.defendant.demand:""].filter(Boolean).join(" · ")||"正候在堂前。"):
     (closed&&!lineId?t?.verdictNote:"")||line?.text||t?.summary||"眼下无案。若有冤情，可到值房递状。";
+  const courtNames=[...seats,...gallery].map(s=>s.name).filter((n,i,a)=>n && a.indexOf(n)===i && n!==cast.me);
+  const courtSchedules=resolveSceneSchedule({
+    names: courtNames,
+    scene: "court",
+    clock: clock || INITIAL_CLOCK,
+    trial: t ? {
+      status: t.status,
+      judge: cast.judge,
+      advisor: cast.advisor,
+      clerk: cast.clerk,
+      plaintiff: t.plaintiff.name,
+      defendant: t.defendant.name,
+      witnesses: t.witnesses.map(w=>w.name),
+    } : null,
+  });
+  const courtRailCast: SceneCastMember[] = courtNames.map(n=>{
+    const s=[...seats,...gallery].find(x=>x.name===n);
+    const info=cast.people[n];
+    return {
+      name: n,
+      role: s?.label || info?.title || "在堂",
+      age: info?.age ?? null,
+      src: info?.avatar || "",
+      schedule: courtSchedules[n],
+      sheet: { name: n, role: s?.label || info?.title, age: info?.age, portrait: info?.avatar },
+    };
+  });
   return <section className="court-scene" aria-label="公堂">
     <header className="court-index">
       {t&&<select aria-label="选择堂审案卷" value={t.id} onChange={e=>onPick(e.target.value)}>
@@ -145,6 +176,44 @@ export function CourtScene({cast,lit,locked,onAction,onPick,onOpenCry,onIntake,b
       </div>
       {card&&<div key={who} className="court-closeup"><Face name={who} src={card.avatar}/><b>{speaker?.label||(who===cast.clerk?"书吏":"")}　{who}</b></div>}
     </div>
+    <SceneCastRail
+      cast={courtRailCast}
+      selected={target}
+      busy={locked}
+      defaultOpen={false}
+      avoidTopBar
+      label="在堂"
+      emptyText="堂上暂无人影"
+      onSelect={(n)=>{
+        const s=[...seats,...gallery].find(x=>x.name===n);
+        if (s) choose(s);
+      }}
+      onTalk={(n)=>{
+        const s=[...seats,...gallery].find(x=>x.name===n);
+        if (s) choose(s);
+      }}
+      onInteract={(n)=>{
+        const s=[...seats,...gallery].find(x=>x.name===n);
+        if (s) choose(s);
+      }}
+      onCompliantAction={(n,a)=>{
+        if (a.id === "listen" && t && active && t.playerRole === "none") {
+          void onAction("gallery_join", { trialId: t.id });
+          return;
+        }
+        const s=[...seats,...gallery].find(x=>x.name===n);
+        if (s) choose(s);
+        write(a.id === "pass_note" ? `请递话与${n}：` : `旁听插话：`);
+        setTimeout(()=>input.current?.focus(),0);
+      }}
+      onInterrupt={(n)=>{
+        const s=[...seats,...gallery].find(x=>x.name===n);
+        if (s) choose(s);
+        setMode("act");
+        write(`我当堂打断${n}，`);
+        setTimeout(()=>input.current?.focus(),0);
+      }}
+    />
   </section>
 }
 

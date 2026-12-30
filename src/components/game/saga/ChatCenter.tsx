@@ -158,6 +158,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   const [groupText, setGroupText] = useState("");
   const [pendingFrom, setPendingFrom] = useState<string[]>([]);
   const [openingInbound, setOpeningInbound] = useState<string | null>(null);
+  const [unreadCleared, setUnreadCleared] = useState<Record<string, boolean>>({});
   const [, setFlightTick] = useState(0);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -212,8 +213,12 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
       setActive(withName);
       const list = (d.detail || []) as Doc[];
       setDoc(list[0] || null);
-      const t = (d.sessions || []).find((s: Session) => s.title === withName);
-      if (t) void markRead(t.id);
+      const t = (d.sessions || []).find((s: Session) => s.title === withName || s.partner === withName);
+      if (t) {
+        setUnreadCleared((prev) => ({ ...prev, [t.id]: true }));
+        setSessions((prev) => prev.map((s) => (s.id === t.id ? { ...s, unread: 0 } : s)));
+        void markRead(t.id);
+      }
     } else {
       const first = (d.sessions || [])[0] as Session | undefined;
       if (!active && first) setActive(first.title);
@@ -232,6 +237,8 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   useEffect(() => {
     if (!open || !sessionId) return;
     let alive = true;
+    setMsg(null);
+    if (initialWith) setActive(initialWith);
     setBusy("load");
     (async () => {
       try {
@@ -339,7 +346,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
       text: t,
       by: "player",
     };
-    const isGroup = doc?.kind === "group";
+    const isGroup = isGroupActive;
     setDoc((prev) =>
       prev && prev.with === targetPeer
         ? { ...prev, messages: [...prev.messages, mine] }
@@ -369,49 +376,69 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
       let buf = "";
       let acc = "";
       let curFrom = "";
+      let terminal = false;
+      const handleEvent = async (line: string) => {
+        if (!line.startsWith("data:")) return;
+        let evt: any = null;
+        try {
+          evt = JSON.parse(line.slice(5).trim());
+        } catch {
+          return;
+        }
+        if (evt.type === "token") {
+          if (evt.from && evt.from !== curFrom) {
+            acc = "";
+            curFrom = evt.from;
+          }
+          acc += evt.content;
+          const fl = IN_FLIGHT.get(key);
+          if (fl) {
+            fl.streaming = acc;
+            fl.from = curFrom;
+            notifyFlight();
+          }
+        } else if (evt.type === "warn") {
+          if (activeRef.current === targetPeer) setMsg(evt.content || "这句没存上。");
+        } else if (evt.type === "error") {
+          terminal = true;
+          IN_FLIGHT.delete(key);
+          notifyFlight();
+          if (activeRef.current === targetPeer) setMsg(evt.error || evt.content || "传音未送达");
+          if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
+        } else if (evt.type === "letter") {
+          terminal = true;
+          IN_FLIGHT.delete(key);
+          notifyFlight();
+          if (activeRef.current === targetPeer) setMsg(evt.notice || "信已寄出，稍后送达。");
+          if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
+        } else if (evt.type === "silent") {
+          terminal = true;
+          IN_FLIGHT.delete(key);
+          notifyFlight();
+          if (activeRef.current === targetPeer) {
+            setMsg(`${evt.from || targetPeer}没有回复：${evt.reason || "他冷着脸不想理你"}`);
+          }
+          if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
+        } else if (evt.type === "done") {
+          terminal = true;
+          IN_FLIGHT.delete(key);
+          notifyFlight();
+          gameAudio.playSfx("chat");
+          if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
+        }
+      };
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
         const parts = buf.split("\n\n");
         buf = parts.pop() || "";
-        for (const p of parts) {
-          const line = p.trim();
-          if (!line.startsWith("data:")) continue;
-          let evt: any = null;
-          try {
-            evt = JSON.parse(line.slice(5).trim());
-          } catch {
-            continue;
-          }
-          if (evt.type === "token") {
-            if (evt.from && evt.from !== curFrom) {
-              acc = "";
-              curFrom = evt.from;
-            }
-            acc += evt.content;
-            const fl = IN_FLIGHT.get(key);
-            if (fl) {
-              fl.streaming = acc;
-              fl.from = curFrom;
-              notifyFlight();
-            }
-          } else if (evt.type === "warn") {
-            if (activeRef.current === targetPeer) setMsg(evt.content || "这句没存上。");
-          } else if (evt.type === "silent") {
-            IN_FLIGHT.delete(key);
-            notifyFlight();
-            if (activeRef.current === targetPeer) {
-              setMsg(`${evt.from || targetPeer}没有回复：${evt.reason || "他冷着脸不想理你"}`);
-            }
-            if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
-          } else if (evt.type === "done") {
-            IN_FLIGHT.delete(key);
-            notifyFlight();
-            gameAudio.playSfx("chat");
-            if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
-          }
-        }
+        for (const p of parts) await handleEvent(p.trim());
+      }
+      if (buf.trim()) await handleEvent(buf.trim());
+      if (!terminal) {
+        if (activeRef.current === targetPeer) setMsg("传音中途断开，请重试。");
+        if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
       }
     } catch {
       if (activeRef.current === targetPeer) setMsg("网断了，这句没回。");
@@ -596,8 +623,8 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                             : `${s.kind === "group" ? `群 · ${Math.max(1, s.members.length)} 人 · ` : ""}${s.waiting ? "正在说…" : s.lastText}`}
                       </span>
                     </span>
-                    {(s.unread > 0 || pendingFrom.includes(s.title)) && (
-                      <b className="zc-dot">{s.unread + (pendingFrom.includes(s.title) ? 1 : 0)}</b>
+                    {((!unreadCleared[s.id] && s.unread > 0) || pendingFrom.includes(s.title)) && (
+                      <b className="zc-dot">{(unreadCleared[s.id] ? 0 : s.unread) + (pendingFrom.includes(s.title) ? 1 : 0)}</b>
                     )}
                   </button>
                 ))}

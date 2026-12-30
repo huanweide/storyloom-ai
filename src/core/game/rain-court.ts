@@ -1,7 +1,7 @@
 import { attireOfSheetGendered } from "./attire";
 import { BROTHEL_PEOPLE, isBrothelBanned } from "./brothel";
 import { streetAlive } from "./town-residents";
-import { normalizeClock } from "./world-clock";
+import { PERIODS_PER_DAY, normalizeClock } from "./world-clock";
 import { appendEvent } from "./world-memory";
 import type { RainState } from "./rain-house";
 
@@ -51,7 +51,7 @@ export function courtStep(s: RainState, b: Record<string, string>) {
     return note(me + "在听雨楼镜前戴上了" + name + "。");
   }
   const clock = normalizeClock(ext.clock),
-    now = clock.day * 4 + clock.period;
+    now = clock.day * PERIODS_PER_DAY + clock.period;
   const letter = career.letter;
   const alive = (n: string) => n !== me && Object.hasOwn(sheets, n) && streetAlive(sheets[n]);
   if (b.op === "postLetter") {

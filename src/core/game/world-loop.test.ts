@@ -112,7 +112,7 @@ describe("连续五轮 · 世界会走，我动过的东西留得下", () => {
     // ── 整局核对 ──
     // 时间只会往前，五轮合计 1+2+1+1+2 = 7 段
     expect(clockIndex(clock) - clockIndex(INITIAL_CLOCK)).toBe(7);
-    expect(describeClock(clock)).toBe("第二日 · 夜");
+    expect(describeClock(clock)).toBe("第二日 · 上午");
     for (let i = 1; i < lines.length; i += 1) {
       expect(clockIndex(history[String(i + 1)].clock)).toBeGreaterThan(clockIndex(history[String(i)].clock));
     }

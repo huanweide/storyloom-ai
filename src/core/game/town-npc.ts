@@ -12,6 +12,7 @@
  */
 import { seedRelationState } from "./relation-state";
 import { generateNpcAttire, generateNpcCapabilities, memoryPolicyFor } from "./npc-profile-seed";
+import { applyFixedAppearanceBaseline } from "./npc-appearance-baseline";
 
 export interface TownNpcSeed {
   name: string;
@@ -180,10 +181,7 @@ export function ensureTownNpcSheet(
     townVenue: seed.townVenue,
   };
   const caps = generateNpcCapabilities(seedInput);
-  return {
-    sheets: {
-      ...sheets,
-      [name]: {
+  const card = applyFixedAppearanceBaseline(name, {
         name,
         ...(seed.age ? {age:seed.age} : {}),
         title: seed.title,
@@ -202,7 +200,11 @@ export function ensureTownNpcSheet(
         attire: generateNpcAttire(seedInput),
         createdAt: nowIso,
         updatedAt: nowIso,
-      },
+  });
+  return {
+    sheets: {
+      ...sheets,
+      [name]: card,
     },
     created: true,
   };

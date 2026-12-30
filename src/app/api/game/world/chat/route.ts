@@ -75,6 +75,10 @@ import {
 import { biographyToPromptText } from "@/core/game/biography";
 import { normalizeConsequenceState, type ConsequenceState } from "@/core/game/consequence-state";
 import { recordPromiseBreach } from "@/core/game/contract-ledger";
+import { formatLookForSelfPrompt } from "@/core/game/appearance-profile";
+import { applyFixedAppearanceBaseline } from "@/core/game/npc-appearance-baseline";
+import { buildNpcSchedulePrompt, queryNpcDetachState } from "@/core/game/npc-schedule";
+import { normalizeClock } from "@/core/game/world-clock";
 
 function stableSeed(s: string): number {
   let h = 0x811c9dc5;
@@ -407,12 +411,10 @@ export async function POST(req: NextRequest) {
   const relRaw = (session.saga?.relations && typeof session.saga.relations === "object")
     ? (session.saga.relations as Record<string, { level?: number; reason?: string }>)
     : {};
-  // 群聊挑最多 2 人回（被@优先，否则确定性轮转）；私聊只有对方一个人
+  // 群聊挑最多 2 人回（被@优先，否则确定性轮转）；只要在群里且非本人即可接话，不再被未互加 links 阻断
   const responders = isGroup
     ? pickGroupResponders({
-        candidates: (base.members || []).filter((n) => (links || []).some(
-          (l) => l.status === "accepted" && ((l.a === me && l.b === n) || (l.a === n && l.b === me))
-        )),
+        candidates: (base.members || []).filter((n) => n && n !== me),
         me, text, seed,
       })
     : [peer];
@@ -527,8 +529,36 @@ export async function POST(req: NextRequest) {
         return `${head}\n${board}\n（写着「已脱」「没穿」就是真没穿；若你身上衣不蔽体、或你正面对着衣不蔽体的对方——你的语气、神态与回话要按你的性子与关系如实带上这份感受，不能当作没这回事。）`;
       } catch { return ""; }
     })();
+    const speakerSheetRaw = applyFixedAppearanceBaseline(speaker, (sheets[speaker] || {}) as Record<string, any>);
+    const lookBlock = formatLookForSelfPrompt(speakerSheetRaw);
+    const schedulePrompt = (() => {
+      try {
+        const trialRaw = (ext as Record<string, any>).justice?.litigation?.trial;
+        const onDutyNames: string[] = [];
+        const watchPatrol = (ext as Record<string, any>).townVisit?.watch?.patrol;
+        if (Array.isArray(watchPatrol)) onDutyNames.push(...watchPatrol);
+        const detach = queryNpcDetachState({
+          name: speaker,
+          scene: place.includes("公堂") ? "court" : place.includes("听雨楼") ? "rain" : "town",
+          clock: normalizeClock(ext.clock),
+          trial: trialRaw && typeof trialRaw === "object" ? {
+            status: trialRaw.status,
+            judge: trialRaw.judge,
+            plaintiff: trialRaw.plaintiff?.name,
+            defendant: trialRaw.defendant?.name,
+            witnesses: Array.isArray(trialRaw.witnesses) ? trialRaw.witnesses.map((w: any) => w?.name).filter(Boolean) : [],
+          } : null,
+          onDutyNames,
+        });
+        return buildNpcSchedulePrompt(speaker, detach);
+      } catch {
+        return "";
+      }
+    })();
     const prompt = [
       `你在扮演「${speaker}」，正在跟${me}用${setting}的方式聊天。${others}`,
+      ...(lookBlock ? [`【你的容貌服饰与背景（必须保持一致）】\n${lookBlock}`] : []),
+      ...(schedulePrompt ? [schedulePrompt] : []),
       ...(attireBlock ? [attireBlock] : []),
       // v3.45.0 v2：自己(玩家主角)嘴里有口塞时，说话被降级——模型要把「我方来话」处理为闷响
       ...(selfGag !== "none"
@@ -646,7 +676,8 @@ export async function POST(req: NextRequest) {
           }
         } catch (err) {
           fallback = true;
-          void err;
+          const errMsg = err instanceof Error ? err.message : String(err || "");
+          if (errMsg) send({ type: "warn", content: "传音受阻，对方一时没能回全。" });
         }
         const tail = stripper.flush();
         if (tail && !tidingsTurn) send({ type: "token", content: tail, from: speaker });

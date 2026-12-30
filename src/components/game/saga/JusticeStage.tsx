@@ -313,7 +313,7 @@ export function JusticeStage(p: JusticeStageProps) {
 
         <main className="js-main">
           {isCourt && v?.litigation && v.courtroom && (
-            <CourtScene key={v.litigation.trial?.id||"idle"} cast={v.courtroom} lit={v.litigation}
+            <CourtScene key={v.litigation.trial?.id||"idle"} cast={v.courtroom} lit={v.litigation} clock={p.x?.clock}
               locked={locked} onAction={act} onPick={id=>{revision.current++;setFocusTrialId(id)}} onOpenCry={setCryTarget}
               own={(state?.cases||[]).filter(x=>!x.verdict&&["wanted","custody","trial"].includes(x.status)&&!v.litigation?.docket.some(d=>d.caseRef===x.id&&d.status==="hearing"))}
               onIntake={()=>{setWallTab("intake");goArea("wall")}} bag={p.bag} />
