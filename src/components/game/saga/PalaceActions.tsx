@@ -1,5 +1,6 @@
 "use client";
 
+import {formatCalendarDay} from "@/core/game/world-clock";
 import {useEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import type {publicVisit} from "@/core/game/night-story-server";
@@ -128,7 +129,7 @@ export function PalaceActions({x,busy,act,appeal,error,talk,currency="灵石"}:P
             {pass.lastPlan&&<pre>{pass.lastPlan}</pre>}<p>{pass.ruling.split(" · ").slice(2).join("　")}</p></>}
           {mode==="cells"&&<>{!target?<p>监簿上没有在押的命案重犯。</p>:<>
             <select aria-label="选取案卷" value={target.id} onChange={e=>{setAsk(e.target.value);editQuestion("")}}>{p.cells.map(c=><option key={c.id} value={c.id}>{c.name} · {c.charge}</option>)}</select>
-            <small>{target.review?"复审中":"刑至第"+target.until+"日"}{target.heard===x.clock.day?"　今日已问过话":""}{target.fed===x.clock.day?"　已送饭":""}</small>
+            <small>{target.review?"复审中":"刑至 "+formatCalendarDay(target.until)}{target.heard===x.clock.day?"　今日已问过话":""}{target.fed===x.clock.day?"　已送饭":""}</small>
             {target.visits.length>0&&<pre>{target.visits.slice(-3).join("\n")}</pre>}
             {canSpeak&&<>
               <label>与{target.name}隔栏说话<textarea aria-label="探监问话" rows={2} placeholder="亲口问他…" maxLength={90} value={question} onChange={e=>editQuestion(e.target.value)}/></label>

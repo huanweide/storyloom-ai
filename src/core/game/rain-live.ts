@@ -1,4 +1,4 @@
-import { advanceClock, normalizeClock, PERIOD_NAMES } from "./world-clock";
+import { advanceClock, formatCalendarClock, normalizeClock } from "./world-clock";
 import { floorCast, canAttend } from "./rain-presence";
 import { rainStep, rainView, money, remember, relationFor, type RainState } from "./rain-house";
 import { isBrothelBanned } from "./brothel";
@@ -225,7 +225,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
     materialize();
     const next = advanceClock(normalizeClock(ext.clock), 1);
     const due = isShut("brothel", next.period) ? advanceClock(next, 1) : next;
-    const label = "第" + due.day + "日 · " + PERIOD_NAMES[due.period];
+    const label = formatCalendarClock(due);
     actor.rainCareer = {
       ...p,
       appointment: { name, day: due.day, period: due.period, label, note: h.messages?.[name] },

@@ -9,6 +9,7 @@
  *   修仙/不同种族可由玩家在家庭面板调整。
  */
 
+import { formatCalendarDay } from "./world-clock";
 import type {
   FamilyAttempt,
   FamilyChild,
@@ -490,7 +491,7 @@ export function resolveConceptions(
         conceived.push(pregnancy);
         appendEvent(next.events, {
           id: `preg_${id}`, type: "pregnancy", day: input.day, chapter: input.chapter, round: input.round,
-          text: `${attempt.mother} 有孕，预计第 ${pregnancy.dueDay} 日生产${uncertain ? "（孩子的生父是谁，却一时说不清）" : ""}`,
+          text: `${attempt.mother} 有孕，预计 ${formatCalendarDay(pregnancy.dueDay)} 生产${uncertain ? "（孩子的生父是谁，却一时说不清）" : ""}`,
         }, id);
       }
       attempt.status = "conceived";

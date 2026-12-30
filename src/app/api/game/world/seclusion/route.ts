@@ -30,6 +30,7 @@ import { deriveFactionsFromSheets, normalizeMyFactions } from "@/core/game/world
 import { addFactionFacts, patchFactionLore, normalizeFactionLore } from "@/core/game/faction-lore";
 import { playerRelationships } from "@/core/game/bond-stage";
 import { completeText } from "@/core/llm/game-client";
+import { formatCalendarDay } from "@/core/game/world-clock";
 
 export const dynamic = "force-dynamic";
 
@@ -270,7 +271,7 @@ export async function POST(req: Request) {
     const snap: AnyRec = (session.saga as AnyRec | null)?.sourceSnapshot && typeof (session.saga as AnyRec).sourceSnapshot === "object" ? ((session.saga as AnyRec).sourceSnapshot as AnyRec) : {};
     const existingEvents = normalizeWorldEvents(ext.worldEvents);
     const recentMajor = existingEvents.filter((e) => e.importance === "major").slice(-8).map((e) => e.text);
-    const elapsedLabel = `${formatDuration(outcome.monthsElapsed)}（第 ${round} 拍 → 出关之日为故事第 ${outcome.newDay} 日）`;
+    const elapsedLabel = `${formatDuration(outcome.monthsElapsed)}（第 ${round} 拍 → 出关之日为${formatCalendarDay(outcome.newDay)}）`;
     let drafts: ReturnType<typeof parseChronicleAnswer> = [];
     try {
       const pr = buildChroniclePrompt({

@@ -192,7 +192,7 @@ describe("传记 · 给模型的话与清洗", () => {
     });
     expect(p).toContain("你是「墨渊」");
     expect(p).toContain("第 4–6 章");
-    expect(p).toContain("故事第 13–30 日");
+    expect(p).toContain("第 1 年 · 1 月 13 日–第 1 年 · 1 月 30 日");
     expect(p).toContain("玄天神宫神君；寡言务实");
     expect(p).toContain("第一人称");
     expect(p).toContain("80–180 字");

@@ -8,6 +8,23 @@
  *   平滑映射（0晨→1上午、1午→2中午、2暮→4傍晚、3夜→5夜），不崩不倒退。
  */
 
+/** 一年十二月、一月三十日、一年三百六十日（与 seclusion.ts 保持一致） */
+export const DAYS_PER_MONTH = 30;
+export const MONTHS_PER_YEAR = 12;
+export const DAYS_PER_YEAR = DAYS_PER_MONTH * MONTHS_PER_YEAR;
+export type SeasonName = "春" | "夏" | "秋" | "冬";
+
+export interface CalendarDate {
+  /** 第几年，从 1 开始 */
+  year: number;
+  /** 第几月，1..12 */
+  month: number;
+  /** 当月第几日，1..30 */
+  dayOfMonth: number;
+  /** 季节：1-3 春，4-6 夏，7-9 秋，10-12 冬 */
+  season: SeasonName;
+}
+
 /** 一天六段 */
 export const PERIOD_NAMES = ["凌晨", "上午", "中午", "下午", "傍晚", "夜"] as const;
 export const PERIODS_PER_DAY = PERIOD_NAMES.length;
@@ -288,7 +305,7 @@ export function extractNarrativeTimeShift(narrative: string): NarrativeTimeShift
 
 export function applyNarrativeTimeShift(previous: WorldClock, shift: NarrativeTimeShift): WorldClock {
   const prev = normalizeClock(previous);
-  const extraDays = shift.days + (shift.years || 0) * 360;
+  const extraDays = shift.days + (shift.years || 0) * DAYS_PER_YEAR;
   if (extraDays <= 0) return prev;
   return { ...prev, day: Math.max(prev.day, prev.day + extraDays), clockVersion: CLOCK_VERSION };
 }
@@ -301,10 +318,61 @@ export function resolveOpeningClock(narrative: string, previous: unknown): World
   return applyNarrativeTimeShift(base, shift);
 }
 
-/** 玩家读的那一行：第三日 · 傍晚 */
+/** 连续整日（day ≥ 1）换算为年份历法（1 年 = 12 月 × 30 日 = 360 日） */
+export function calendarOfDay(day: number): CalendarDate {
+  const safeDay = Number.isFinite(day) && day >= 1 ? Math.trunc(day) : 1;
+  const zero = safeDay - 1;
+  const year = Math.floor(zero / DAYS_PER_YEAR) + 1;
+  const dayOfYear = zero % DAYS_PER_YEAR;
+  const month = Math.floor(dayOfYear / DAYS_PER_MONTH) + 1;
+  const dayOfMonth = (dayOfYear % DAYS_PER_MONTH) + 1;
+  const season: SeasonName = month <= 3 ? "春" : month <= 6 ? "夏" : month <= 9 ? "秋" : "冬";
+  return { year, month, dayOfMonth, season };
+}
+
+/** 格式化故事日：默认「第 11 年 · 1 月 7 日」，compact 为「第11年1月7日」 */
+export function formatCalendarDay(
+  day: number,
+  opts?: { compact?: boolean; withSeason?: boolean },
+): string {
+  const cal = calendarOfDay(day);
+  if (opts?.compact) {
+    return `第${cal.year}年${cal.month}月${cal.dayOfMonth}日${opts.withSeason ? `·${cal.season}` : ""}`;
+  }
+  return `第 ${cal.year} 年 · ${cal.month} 月 ${cal.dayOfMonth} 日${opts?.withSeason ? ` · ${cal.season}` : ""}`;
+}
+
+/** 格式化世界时钟：默认「第 11 年 · 1 月 7 日 · 上午」 */
+export function formatCalendarClock(
+  clock: WorldClock,
+  opts?: { compact?: boolean; withSeason?: boolean },
+): string {
+  const p = normalizeClock(clock);
+  const datePart = formatCalendarDay(p.day, opts);
+  const periodPart = PERIOD_NAMES[p.period] || PERIOD_NAMES[0];
+  return opts?.compact ? `${datePart}·${periodPart}` : `${datePart} · ${periodPart}`;
+}
+
+/** 历时 / 剩余时长格式化：370 → 1年又10日、45 → 1个月又15日、12 → 12日 */
+export function formatDurationDays(days: number): string {
+  const d = Number.isFinite(days) && days > 0 ? Math.trunc(days) : 0;
+  if (d <= 0) return "0日";
+  const years = Math.floor(d / DAYS_PER_YEAR);
+  const rem = d % DAYS_PER_YEAR;
+  const months = Math.floor(rem / DAYS_PER_MONTH);
+  const restDays = rem % DAYS_PER_MONTH;
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years}年`);
+  if (months > 0) parts.push(`${months}个月`);
+  if (restDays > 0) parts.push(`${restDays}日`);
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return `${parts[0]}又${parts[1]}`;
+  return `${parts[0]}${parts[1]}又${parts[2]}`;
+}
+
+/** 玩家读的那一行：第 11 年 · 1 月 7 日 · 上午 */
 export function describeClock(c: WorldClock): string {
-  const p = normalizeClock(c);
-  return `第${cnNumber(p.day)}日 · ${PERIOD_NAMES[p.period]}`;
+  return formatCalendarClock(c);
 }
 
 /** 「时」行左半截：这一趟花了多久 */

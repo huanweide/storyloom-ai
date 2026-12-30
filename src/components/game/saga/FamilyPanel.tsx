@@ -22,6 +22,7 @@ import {
   STAGE_AGE_LABEL,
   STAGE_LABEL,
 } from "@/core/game/family-life";
+import { formatCalendarDay, formatDurationDays } from "@/core/game/world-clock";
 import { GEN_LABEL, GEN_ORDER, genOf, groupOf, type Gen } from "@/core/game/kin-tree";
 import { BOND_LABEL } from "@/core/game/world-social";
 import type { BondKind } from "@/core/game/world-contacts";
@@ -420,7 +421,7 @@ export function FamilyPanel({
         .reverse()
         .map((e) => ({
           id: e.id,
-          overline: e.year ? `第 ${e.year} 年` : `第 ${e.day} 日`,
+          overline: e.year ? `第 ${e.year} 年` : formatCalendarDay(e.day),
           title:
             e.title ||
             (e.type === "birth"
@@ -498,7 +499,7 @@ export function FamilyPanel({
           <p className="nv-family-eyebrow">家 事 面 板</p>
           <h3>血脉、姻缘、教养与里短</h3>
           <p className="nv-family-clock">
-            第 {clock.day} 日 · {data.chapter ? `第 ${data.chapter} 章` : "尚未开章"} · 血亲 {kinList.length} · 姻缘{" "}
+            {formatCalendarDay(clock.day)} · {data.chapter ? `第 ${data.chapter} 章` : "尚未开章"} · 血亲 {kinList.length} · 姻缘{" "}
             {intimateList.length} · 人情 {personalList.length} · 儿女 {children.length}
           </p>
         </div>
@@ -793,14 +794,14 @@ export function FamilyPanel({
                   <div className="nv-family-preg" key={p.id}>
                     <div className="nv-family-preg-top">
                       <b>{p.mother}</b>
-                      <span>{progress.remaining > 0 ? `还有 ${progress.remaining} 日` : "已到预产期"}</span>
+                      <span>{progress.remaining > 0 ? `还有 ${formatDurationDays(progress.remaining)}` : "已到预产期"}</span>
                     </div>
                     <p>
                       {p.fatherKnown === false
-                        ? `${p.mother} 与 ？？ · 第 ${p.conceivedDay} 日有孕${
+                        ? `${p.mother} 与 ？？ · ${formatCalendarDay(p.conceivedDay)} 有孕${
                             p.fatherCandidates && p.fatherCandidates.length > 0 ? `（生父存疑：可能是 ${p.fatherCandidates.join(" / ")}）` : "（生父是谁，说不清）"
                           }`
-                        : `${p.parents.join(" 与 ")} · 第 ${p.conceivedDay} 日有孕`}
+                        : `${p.parents.join(" 与 ")} · ${formatCalendarDay(p.conceivedDay)} 有孕`}
                     </p>
                     <div className="nv-family-bar">
                       <i style={{ width: `${progress.percent}%` }} />

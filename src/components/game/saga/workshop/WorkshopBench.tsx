@@ -1,5 +1,5 @@
 "use client";
-import { PERIOD_NAMES } from "@/core/game/world-clock";
+import { formatCalendarClock, formatCalendarDay } from "@/core/game/world-clock";
 import { useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { parseWorkshopIntent, type WorkshopView } from "@/core/game/workshop";
@@ -104,7 +104,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
       if(item)choose("随身实物");
       const price=cmd.op==="buy"?v.stock.find(s=>s.name===cmd.name)?.price:cmd.op==="order"?pattern.fee:cmd.op==="study"?6:cmd.op==="ready"?2*pattern.fee:cmd.op==="repair"?4:cmd.op==="refit"?7:0;
       const mats=cmd.op==="temper"?[forge?"泉水":"丝线"]:cmd.op==="reinforce"?[forge?"净布":"皮革"]:cmd.op==="refit"?[forge?"断刃":"净布"]:cmd.op==="order"||cmd.op==="make"?pattern.needs:[];
-      const duration=cmd.op==="order"?"第 "+(v.day+pattern.days)+" 日取":cmd.op==="make"?(pattern.days>1?2:1)+" 时段":["study","refit","temper","reinforce"].includes(cmd.op||"")?"1 时段":"";
+      const duration=cmd.op==="order"?formatCalendarDay(v.day+pattern.days)+" 取":cmd.op==="make"?(pattern.days>1?2:1)+" 时段":["study","refit","temper","reinforce"].includes(cmd.op||"")?"1 时段":"";
       quote([names[cmd.op!],pattern?.name||item?.name||cmd.name||v.orders.find(o=>o.id===cmd.id)?.name,...mats,price?money(price):"",duration].filter(Boolean).join(" · "));
       warn("");tell("");
     }catch(e){warn(e instanceof Error?e.message:"未辨明做法");quote("")}
@@ -113,7 +113,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
     onCancel={e=>{e.preventDefault();if(!busy)onClose()}}>
     <header><div><small>{v?.city}　／　{forge?"青砚剑斋":"霓裳阁"}</small>
       <h2>{v?kind:"开坊"} <span>{v&&v.keeper+" · "+v.age+"岁"}</span></h2></div>
-      <div>{v&&<>第 {v.day} 日{PERIOD_NAMES[v.period] || PERIOD_NAMES[0]}　<b>{money(v.amount)}</b></>}
+      <div>{v&&<>{formatCalendarClock(v)}　<b>{money(v.amount)}</b></>}
         <button disabled={busy} onClick={onClose} aria-label="退出工坊">×</button></div>
     </header>
     {v&&<nav>{modes.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{if(t!==tab){tell("");warn("")}choose(t);ask("");quote("")}}>{t}
@@ -135,7 +135,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
           <dt>代备材料</dt><dd>{offer.needs.join("、")||"无须另备"}</dd>
           {Number.isFinite(offer.labor)&&<><dt>价目</dt><dd>料钱 {money(offer.fee-offer.labor)}　工钱 {money(offer.labor)}</dd></>}
           <dt>穿戴效果</dt><dd>{stats(offer.atk?offer.atk+1:0,offer.def?offer.def+1:0)||"不增加攻防"}</dd>
-          <dt>交期</dt><dd>此刻交款，第 {v.day+offer.days} 日起回本店自动交付。</dd>
+          <dt>交期</dt><dd>此刻交款，{formatCalendarDay(v.day+offer.days)} 起回本店自动交付。</dd>
         </dl>
         <div className={styles.actions}>
           <button type="button" className={styles.primary} disabled={locked||!!paymentIssue}
@@ -176,7 +176,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
         </div>
         <div className={styles.row}>
           <button className={styles.primary} disabled={locked||!available||v.amount<r.fee} onClick={()=>act("order",{recipe:r.id})}>
-            委托{v.keeper} · {money(r.fee)}<small>第 {v.day+r.days} 日来取</small></button>
+            委托{v.keeper} · {money(r.fee)}<small>{formatCalendarDay(v.day+r.days)} 来取</small></button>
           {r.skill?<button disabled={locked||!available} onClick={()=>act("make",{recipe:r.id})}>亲手制作 · {r.days>1?2:1} 时段<small>{["","初学","熟练","精通"][r.skill]} · 越做越熟</small></button>:
             <button disabled={locked||v.amount<6} onClick={()=>act("study",{recipe:r.id})}>研讨图样 · {money(6)}<small>耗 1 时段，学会后可亲制</small></button>}
         </div>
@@ -188,7 +188,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
       {!v.orders.length&&<p>本铺暂无待交付的委托。可请师傅包办，或在图样中自备材料。</p>}
       {offer&&<button onClick={()=>choose("托师定制")}>{offer.name} · 查看待定报价</button>}
       {v.orders.map(o=><article className={styles.line} key={o.id}><div><h3>{o.name} <small>{stamp(o.id)}</small></h3>
-        <p>{o.maker}　收讫 {money(o.fee)}　{shift(o.used)}　·　第 {o.due} 日交付</p>
+        <p>{o.maker}　收讫 {money(o.fee)}　{shift(o.used)}　·　{formatCalendarDay(o.due)} 交付</p>
         {o.managed&&<small>包办 · 到期回本店自动交付，停工可退款。</small>}</div>
         {v.stopped?<button disabled={busy||v.period===3||!!restricted} onClick={()=>act("refund",{id:o.id})}>{o.managed?"退回工料费":"取回原料与工钱"}</button>:
         o.managed?<b>{o.due>v.day?"还需 "+(o.due-v.day)+" 日":"已到期，回店交付"}</b>:
@@ -228,7 +228,7 @@ export function WorkshopBench({sessionId,seed,busy:outsideBusy=false,restricted=
     {!!v?.trades?.length&&<details className={styles.trades}>
       <summary>铺中来往 · 近期成交 {v.trades.length} 笔</summary>
       <ol>{[...v.trades].reverse().map(t=><li key={t.id}>
-        <span>第 {t.day} 日</span><span>{t.buyer} 买下「{t.name}」</span><b>{t.price} {t.currency}</b>
+        <span>{formatCalendarDay(t.day)}</span><span>{t.buyer} 买下「{t.name}」</span><b>{t.price} {t.currency}</b>
       </li>)}</ol>
     </details>}
     {!v&&!err&&<p>正在核对铺中账目…</p>}

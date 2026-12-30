@@ -14,6 +14,7 @@
  *
  * 面板只做：走进、离开、换区、打工、自开/收线、闹事；买卖盘铺上台比斗仍是原面板的事，正文推演不在这里。
  */
+import { formatCalendarClock } from "@/core/game/world-clock";
 import {wardImage} from "./ward-art";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -356,7 +357,7 @@ export function TownLifePanel({
               <>
                 <span>第 {view.round} 轮</span>
                 <span className={styles.dot}>·</span>
-                <span>第 {view.clock.day} 日{view.periodName}</span>
+                <span>{formatCalendarClock(view.clock)}</span>
                 <span className={styles.dot}>·</span>
                 <span>钱囊 {view.wallet.amount.toLocaleString("zh-CN")} {cur}</span>
                 <span className={styles.dot}>·</span>

@@ -1,5 +1,5 @@
 "use client";
-import { PERIOD_NAMES } from "@/core/game/world-clock";
+import { formatCalendarClock, PERIOD_NAMES } from "@/core/game/world-clock";
 import {RainDesk, type RainSection} from "./RainDesk";
 import { ActionStage3D } from "./ActionStage3D";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
@@ -425,7 +425,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
               <>
                 <span>第 {view.round} 轮</span>
                 <span className={styles.dot}>·</span>
-                <span>第 {view.clock.day} 日 {view.periodName}</span>
+                <span>{formatCalendarClock(view.clock)}</span>
                 <span className={styles.dot}>·</span>
                 <span>钱囊 {view.wallet.amount.toLocaleString("zh-CN")} {view.wallet.currency}</span>
               </>

@@ -1,16 +1,23 @@
 import { describe, it, expect } from "vitest";
 import {
   CLOCK_VERSION,
+  DAYS_PER_MONTH,
+  DAYS_PER_YEAR,
   INITIAL_CLOCK,
+  MONTHS_PER_YEAR,
   PERIOD_NAMES,
   PERIODS_PER_DAY,
   advanceClock,
+  calendarOfDay,
   clockIndex,
   clockLine,
   cnNumber,
   describeClock,
   describeCost,
   extractNarrativeTimeShift,
+  formatCalendarClock,
+  formatCalendarDay,
+  formatDurationDays,
   applyNarrativeTimeShift,
   inferOpeningClock,
   isNightPeriod,
@@ -51,13 +58,13 @@ describe("六段时钟与老存档平滑兼容", () => {
       seen.push(describeClock(c));
     }
     expect(seen).toEqual([
-      "第一日 · 凌晨",
-      "第一日 · 上午",
-      "第一日 · 中午",
-      "第一日 · 下午",
-      "第一日 · 傍晚",
-      "第一日 · 夜",
-      "第二日 · 凌晨",
+      "第 1 年 · 1 月 1 日 · 凌晨",
+      "第 1 年 · 1 月 1 日 · 上午",
+      "第 1 年 · 1 月 1 日 · 中午",
+      "第 1 年 · 1 月 1 日 · 下午",
+      "第 1 年 · 1 月 1 日 · 傍晚",
+      "第 1 年 · 1 月 1 日 · 夜",
+      "第 1 年 · 1 月 2 日 · 凌晨",
     ]);
   });
 
@@ -89,14 +96,14 @@ describe("六段时钟与老存档平滑兼容", () => {
   it("单轮上限两天（12 段），不会一跳半年", () => {
     const c = advanceClock(INITIAL_CLOCK, 999);
     expect(clockIndex(c) - clockIndex(INITIAL_CLOCK)).toBe(12);
-    expect(describeClock(c)).toBe("第三日 · 凌晨");
+    expect(describeClock(c)).toBe("第 1 年 · 1 月 3 日 · 凌晨");
   });
 
   it("代价是数据不是规则：3 段＝半日，6 段＝一日", () => {
     expect(describeCost(3)).toBe("半日");
     expect(describeCost(6)).toBe("一日");
-    expect(describeClock(advanceClock(INITIAL_CLOCK, 3))).toBe("第一日 · 下午");
-    expect(describeClock(advanceClock(INITIAL_CLOCK, 6))).toBe("第二日 · 凌晨");
+    expect(describeClock(advanceClock(INITIAL_CLOCK, 3))).toBe("第 1 年 · 1 月 1 日 · 下午");
+    expect(describeClock(advanceClock(INITIAL_CLOCK, 6))).toBe("第 1 年 · 1 月 2 日 · 凌晨");
   });
 });
 
@@ -136,7 +143,7 @@ describe("容错与文案", () => {
     const line = clockLine(INITIAL_CLOCK, advanceClock(INITIAL_CLOCK, 3), 3);
     expect(line).toContain("时　");
     expect(line).toContain("半日");
-    expect(line).toContain("第一日 · 下午");
+    expect(line).toContain("第 1 年 · 1 月 1 日 · 下午");
     expect(clockLine(INITIAL_CLOCK, advanceClock(INITIAL_CLOCK, 6), 6)).toContain("日子往前翻了一页");
   });
 
@@ -179,5 +186,62 @@ describe("正文明确时间跳跃", () => {
     expect(applyNarrativeTimeShift({ day: 10, period: 2, clockVersion: 2 }, shift).day).toBe(1090);
     const vague = extractNarrativeTimeShift("数年过去，山门依旧。");
     expect(applyNarrativeTimeShift({ day: 10, period: 2, clockVersion: 2 }, vague).day).toBe(10);
+  });
+});
+
+describe("年份历法换算与格式化（1 年 = 12 月 × 30 日 = 360 日）", () => {
+  it("历法常量与 seclusion.ts 一致", () => {
+    expect(DAYS_PER_MONTH).toBe(30);
+    expect(MONTHS_PER_YEAR).toBe(12);
+    expect(DAYS_PER_YEAR).toBe(360);
+  });
+
+  it("关键边界日准确换算：1 / 30 / 31 / 360 / 361 / 3000 / 3607", () => {
+    expect(calendarOfDay(1)).toEqual({ year: 1, month: 1, dayOfMonth: 1, season: "春" });
+    expect(calendarOfDay(30)).toEqual({ year: 1, month: 1, dayOfMonth: 30, season: "春" });
+    expect(calendarOfDay(31)).toEqual({ year: 1, month: 2, dayOfMonth: 1, season: "春" });
+    expect(calendarOfDay(90)).toEqual({ year: 1, month: 3, dayOfMonth: 30, season: "春" });
+    expect(calendarOfDay(91)).toEqual({ year: 1, month: 4, dayOfMonth: 1, season: "夏" });
+    expect(calendarOfDay(181)).toEqual({ year: 1, month: 7, dayOfMonth: 1, season: "秋" });
+    expect(calendarOfDay(271)).toEqual({ year: 1, month: 10, dayOfMonth: 1, season: "冬" });
+    expect(calendarOfDay(360)).toEqual({ year: 1, month: 12, dayOfMonth: 30, season: "冬" });
+    expect(calendarOfDay(361)).toEqual({ year: 2, month: 1, dayOfMonth: 1, season: "春" });
+    // 2880 (8年) + 120 (4个月×30日) = 3000 → 第 9 年 4 月 30 日（夏）
+    expect(calendarOfDay(3000)).toEqual({ year: 9, month: 4, dayOfMonth: 30, season: "夏" });
+    // 3600 (10年) + 7 = 3607 → 第 11 年 1 月 7 日（春）
+    expect(calendarOfDay(3607)).toEqual({ year: 11, month: 1, dayOfMonth: 7, season: "春" });
+  });
+
+  it("非法 / 0 / 负数 / 小数容错到第 1 年 1 月 1 日", () => {
+    expect(calendarOfDay(0)).toEqual({ year: 1, month: 1, dayOfMonth: 1, season: "春" });
+    expect(calendarOfDay(-10)).toEqual({ year: 1, month: 1, dayOfMonth: 1, season: "春" });
+    expect(calendarOfDay(Number.NaN)).toEqual({ year: 1, month: 1, dayOfMonth: 1, season: "春" });
+    expect(calendarOfDay(Number.POSITIVE_INFINITY)).toEqual({ year: 1, month: 1, dayOfMonth: 1, season: "春" });
+    expect(calendarOfDay(3607.9)).toEqual({ year: 11, month: 1, dayOfMonth: 7, season: "春" });
+  });
+
+  it("formatCalendarDay / formatCalendarClock / describeClock 输出年份历法", () => {
+    expect(formatCalendarDay(3607)).toBe("第 11 年 · 1 月 7 日");
+    expect(formatCalendarDay(3607, { compact: true })).toBe("第11年1月7日");
+    expect(formatCalendarDay(3607, { withSeason: true })).toBe("第 11 年 · 1 月 7 日 · 春");
+    expect(formatCalendarDay(3607, { compact: true, withSeason: true })).toBe("第11年1月7日·春");
+    expect(formatCalendarClock({ day: 3607, period: 1, clockVersion: 2 })).toBe("第 11 年 · 1 月 7 日 · 上午");
+    expect(formatCalendarClock({ day: 3607, period: 1, clockVersion: 2 }, { compact: true })).toBe("第11年1月7日·上午");
+    expect(describeClock({ day: 3607, period: 1, clockVersion: 2 })).toBe("第 11 年 · 1 月 7 日 · 上午");
+    // 老存档 4 段（period=0 晨 → 上午）经 describeClock 自动升级且按年份展示
+    expect(describeClock({ day: 3607, period: 0, clockVersion: 1 })).toBe("第 11 年 · 1 月 7 日 · 上午");
+  });
+
+  it("formatDurationDays 正确转换历时与剩余时长", () => {
+    expect(formatDurationDays(0)).toBe("0日");
+    expect(formatDurationDays(-7)).toBe("0日");
+    expect(formatDurationDays(Number.NaN)).toBe("0日");
+    expect(formatDurationDays(12)).toBe("12日");
+    expect(formatDurationDays(30)).toBe("1个月");
+    expect(formatDurationDays(45)).toBe("1个月又15日");
+    expect(formatDurationDays(360)).toBe("1年");
+    expect(formatDurationDays(370)).toBe("1年又10日");
+    expect(formatDurationDays(390)).toBe("1年又1个月");
+    expect(formatDurationDays(395)).toBe("1年1个月又5日");
   });
 });

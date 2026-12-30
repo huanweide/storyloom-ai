@@ -9,6 +9,7 @@
 * 幕后那些系数与开关都不出现在这里：没有选年景的卡，
 * 没有「开市」「盘点」按钮，没有价梯表与指数。
 */
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { DistrictBuildingId } from "@/core/game/district";
@@ -119,7 +120,7 @@ export function MarketPanel({ sessionId, onGoTasks }: Props) {
         <>
           <p className="mk-purse">
             钱囊 <b>{view.wallet} {view.currency}</b>
-            <span>第 {view.day} 日</span>
+            <span>{formatCalendarDay(view.day)}</span>
           </p>
 
           <section className="mk-sec" aria-label="摊货">
