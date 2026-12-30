@@ -215,13 +215,14 @@ function parseEpisode(raw:string,me:string,toneInfo?:WorldToneInfo) {
   const extraPerson=data.people.find(p=>!involved.has(p.name));
   if (extraPerson) throw Error(`people中的新角色「${extraPerson.name}」必须同时写入cast`);
   if (new Set(data.people.map(p=>p.name)).size!==data.people.length) throw Error("people中不可有重复姓名");
-  for (const m of data.mentions) {
-    if (!involved.has(m.from)) throw Error(`mentions中的说话人from「${m.from}」必须在cast中`);
-    if (!data.line.includes(m.quote)) throw Error(`mentions中「${m.name}」的quote必须逐字抄自line正文`);
-    if (!m.quote.includes(m.name)) throw Error(`mentions中「${m.name}」的quote必须包含姓名「${m.name}」`);
-    if (m.skill && !m.quote.includes(m.skill)) throw Error(`mentions中「${m.name}」的quote未提及skill「${m.skill}」，请删掉skill字段或写入原话`);
-    if (m.item && !m.quote.includes(m.item)) throw Error(`mentions中「${m.name}」的quote未提及item「${m.item}」，请删掉item字段或写入原话`);
-  }
+  // 过滤掉缺名/缺原话的次要口述，避免因为引号截短几个字就废掉整轮精彩剧情（仍严格保证不登记未证实内容）
+  data.mentions = data.mentions.filter((m) =>
+    involved.has(m.from) &&
+    data.line.includes(m.quote) &&
+    m.quote.includes(m.name) &&
+    (!m.skill || m.quote.includes(m.skill)) &&
+    (!m.item || m.quote.includes(m.item)),
+  );
   for (const p of data.people) {
     if (FORBIDDEN_CANON_NAMES.has(p.name) || ARCHETYPE_LABELS.has(p.name)) {
       throw Error(`不可照抄原著人名或原型标签名「${p.name}」，请换一个2-3字真实原创姓名。`);

@@ -47,6 +47,7 @@ type Props = {
   activeName?: string;
   onSelectActor?: (name:string)=>void;
   onScenePick?: (pick:SleepPick)=>void;
+  lastCue?: { id: string; target: string; kind: string };
   busy?: boolean;
   compact?: boolean;
   skinId?: RoomSkinPresetId;

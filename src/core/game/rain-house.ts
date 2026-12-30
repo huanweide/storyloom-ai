@@ -34,7 +34,7 @@ import { normalizeTrainingGender } from "./training-gender";
 import { appendEvent } from "./world-memory";
 
 type Row = Record<string, any>;
-export type RainState = { session: string; me: string; round: number; sheets: Row; ext: Row; relations?: Row };
+export type RainState = { items?: import("./types").GameItem[]; session: string; me: string; round: number; sheets: Row; ext: Row; relations?: Row };
 const ranks = [...BROTHEL_TIERS, "掌事", "楼主"];
 const limits = [0, 12, 30, 60, 100, 165, 260];
 const menu: Record<string, string> = {
@@ -365,6 +365,8 @@ export function rainView(s: RainState) {
           ...seat,
           name: seat.name as string,
           pot: seat.pot as number[] | undefined,
+          inner: Boolean(seat.inner),
+          listedArt: Boolean(npc.artOnly),
           agreed: can,
           canStage: can && stageAvailable(actor) && stageAvailable(other),
           beat: can ? seat.beat : undefined,
