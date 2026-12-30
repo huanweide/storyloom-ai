@@ -18,6 +18,18 @@ describe("更新面板与版本事实一致", () => {
     expect(VERSIONS[0]?.sections.length).toBeGreaterThan(0);
   });
 
+  it("构建前核对中英文说明与下载入口", () => {
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    const english = readFileSync(join(root, "README_EN.md"), "utf8");
+    const site = readFileSync(join(root, "docs/site/index.html"), "utf8");
+    expect(readme.match(/当前版本：(v[\d.]+)/)?.[1]).toBe(LATEST_VERSION);
+    expect(english.match(/Current version: (v[\d.]+)/)?.[1]).toBe(LATEST_VERSION);
+    for (const page of [readme, english, site]) {
+      expect(page).toContain("/download/" + LATEST_VERSION + "/Storyloom-" + pkg.version + ".zip");
+      expect(page).toContain("Storyloom-" + pkg.version + "-setup.exe");
+    }
+  });
+
   it("首页摘要与面板最新条目都有实质内容", () => {
     expect(CHANGELOG_BRIEF.length).toBeGreaterThanOrEqual(3);
     for (const line of CHANGELOG_BRIEF) {

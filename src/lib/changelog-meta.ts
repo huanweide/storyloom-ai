@@ -32,7 +32,7 @@ export interface VersionEntry {
   }>;
 }
 
-export const LATEST_VERSION = "v3.128.1";
+export const LATEST_VERSION = "v3.128.2";
 
 export const CHANGELOG_BRIEF = [
   "在行动框里质问、转述或写下打算，原话直接进入正文。想选人下手，可以主动点开「暗中」。",

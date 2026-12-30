@@ -27,7 +27,7 @@ import type { VersionEntry } from "./changelog-meta";
 /** 完整版本历史（最新在前） */
 export const VERSIONS: VersionEntry[] = [
   {
-    "version": "v3.128.1",
+    "version": "v3.128.2",
     "date": "2026-12-30",
     "title": "自由输入与用量统计",
     "sections": [
