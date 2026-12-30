@@ -23,6 +23,7 @@ import {
 import {
   CourtScene, type CourtCast, years, CryJusticeModal, IntakePanel,
 } from "./JusticeCourtRoom";
+import { PenalCodeBook } from "./PenalCodeBook";
 import type { LitigationViewData } from "@/core/game/justice-trial";
 import "./JusticeStage.css";
 
@@ -37,7 +38,7 @@ type CustodyItem = {
 };
 
 type View = {
-  courtroom:CourtCast;
+  courtroom: CourtCast & { clock?: import("@/core/game/world-clock").WorldClock };
   prison: ReturnType<typeof import("@/core/game/justice-prison").prisonView>;
   wanted: string;
   wantedLabel: string;
@@ -137,6 +138,7 @@ export function JusticeStage(p: JusticeStageProps) {
   const [intakePreset, setIntakePreset] = useState<{ mode?: "report" | "appeal"; caseId?: string }>({});
   const [selectedOfficial, setSelectedOfficial] = useState<{ holder: CareerHolder; rankLabel?: string; postDuty?: string } | null>(null);
   const [focusCaseId, setFocusCaseId] = useState("");
+  const [bookOpen, setBookOpen] = useState(false);
   const [visiting,choose]=useState("");
   const [question,ask]=useState("");
   const [crime, setCrime] = useState<CrimeKind>("burglary");
@@ -308,12 +310,15 @@ export function JusticeStage(p: JusticeStageProps) {
             <button type="button" className="js-maskbtn" aria-pressed={!!v?.masked} onClick={() => void act("mask", { masked: !v?.masked })}>
               {v?.masked ? "摘下面具" : "戴上面具"}
             </button>
+            <button type="button" className="js-maskbtn" onClick={() => setBookOpen(true)} data-testid="btn-stage-penal-code">
+              罪名书
+            </button>
           </div>
         </header>
 
         <main className="js-main">
           {isCourt && v?.litigation && v.courtroom && (
-            <CourtScene key={v.litigation.trial?.id||"idle"} cast={v.courtroom} lit={v.litigation} clock={p.x?.clock}
+            <CourtScene key={v.litigation.trial?.id||"idle"} cast={v.courtroom} lit={v.litigation} clock={v.courtroom.clock || p.x?.clock}
               locked={locked} onAction={act} onPick={id=>{revision.current++;setFocusTrialId(id)}} onOpenCry={setCryTarget}
               own={(state?.cases||[]).filter(x=>!x.verdict&&["wanted","custody","trial"].includes(x.status)&&!v.litigation?.docket.some(d=>d.caseRef===x.id&&d.status==="hearing"))}
               onIntake={()=>{setWallTab("intake");goArea("wall")}} bag={p.bag} />
@@ -701,6 +706,7 @@ export function JusticeStage(p: JusticeStageProps) {
       </fieldset>
 
       <OfficialDetailModal selected={selectedOfficial} onClose={() => setSelectedOfficial(null)} />
+      <PenalCodeBook open={bookOpen} activeArticleId={v?.litigation?.trial?.articleId} onClose={() => setBookOpen(false)} />
       <CryJusticeModal
         target={cryTarget} cast={v?.courtroom}
         locked={locked}

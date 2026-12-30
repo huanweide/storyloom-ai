@@ -88,6 +88,12 @@ import {
   buildVerdictNarrativePrompt,
   buildIntakeClerkPrompt,
   buildCourtChatPrompt,
+  computeAuditChecklist,
+  evaluateTrialProgression,
+  evaluateJudgeBribe,
+  evaluateJudgeThreat,
+  exposeJudgeInfluence,
+  applyRaiseHandToLitigation,
   COURT_PHASE_FLOW,
   PHASE_LABEL,
   PHASE_RITE_HINT,
@@ -369,7 +375,7 @@ export async function GET(req: Request) {
       ok: true,
       day,
       view: {
-        courtroom:courtroom(saved,sheets,sagaId,me),
+        courtroom:{...courtroom(saved,sheets,sagaId,me),clock:normalizeClock(ext.clock)},
         prison:prisonView(saved,sheets,normalizeClock(ext.clock),n=>avatarUrlOf(sagaId,n,sheets[n])),
         ...justiceView(saved, round, {
           caseId: focusCaseId || undefined,
@@ -560,6 +566,7 @@ export async function POST(req: Request) {
         if(body.pace!=="flow"||repeated)advanceTo=null;
         else if(!advanceTo && (pressed||/请传|对质|陈述完毕|无异议/.test(playerInput)))advanceTo=nextCourtPhase(t0.phase);
         if(advanceTo && advanceTo!==nextCourtPhase(t0.phase))advanceTo=null;
+        speeches = speeches.slice(0, 2);
         defDelta=pressed&&!repeated?1:0;
         newEv=[];
         pre = { kind: "court_say", trialId: t0.id, playerInput, isAction: isAct, speeches, advanceTo, newEvidence: newEv, defenseDelta: defDelta, llmUsed: Boolean(r?.json && speeches.length) };
@@ -763,7 +770,7 @@ export async function POST(req: Request) {
           state: j,
           wallet: normalizeEconomy({ ...(ext.economy || {}), ...patch.economy }, snapshot).wallet.amount,
           view: {
-            courtroom:courtroom(j,sheetsFinal,sagaId,me),
+            courtroom:{...courtroom(j,sheetsFinal,sagaId,me),clock},
             prison:prisonView(j,sheetsFinal,clock,n=>avatarUrlOf(sagaId,n,sheetsFinal[n])),
             ...justiceView(j, round, {
               caseId: focusCaseId || undefined,
@@ -941,13 +948,36 @@ export async function POST(req: Request) {
         focusTrialForView = tid;
         result = { openedTrialId: tid, note: `升堂！「${preData.speeches?.[0]?.text || "公堂开审"}」`.slice(0, 120), llmUsed: Boolean(preData.llmUsed) };
       } else if (action === "court_say") {
+        const curSay = getLit(j).trials.find((t) => t.id === preData.trialId);
+        let turnSpeeches = (preData.speeches || []).slice(0, 2);
+        let redirected = false;
+        if (curSay) {
+          const checkSay = evaluateTrialProgression(curSay, {
+            playerInput: preData.playerInput,
+            judgeName: officeNow.judge?.name || "主审推官",
+          });
+          if (checkSay.action === "judge_redirect") {
+            redirected = true;
+            turnSpeeches = checkSay.speeches.slice(0, 2);
+          }
+        }
         const r = applyCourtTurn(getLit(j), preData.trialId, {
           round, playerName: me, playerInput: preData.playerInput, isAction: preData.isAction,
-          speeches: preData.speeches, advanceTo: preData.advanceTo, newEvidence: preData.newEvidence, defenseDelta: preData.defenseDelta,
+          speeches: turnSpeeches, advanceTo: redirected ? null : preData.advanceTo, newEvidence: preData.newEvidence, defenseDelta: preData.defenseDelta,
         });
+        if (redirected && r.litigation) {
+          r.litigation = {
+            ...r.litigation,
+            trials: r.litigation.trials.map((x) =>
+              x.id === preData.trialId
+                ? { ...x, judgeCorrectionCount: (x.judgeCorrectionCount || 0) + 1, stuckRounds: 0 }
+                : x,
+            ),
+          };
+        }
         j = { ...j, litigation: r.litigation };
         focusTrialForView = preData.trialId;
-        result = { note: r.note, llmUsed: Boolean(preData.llmUsed) };
+        result = { note: redirected ? "推官敲惊堂木纠偏，拉回正题。" : r.note, redirected, llmUsed: Boolean(preData.llmUsed) };
       } else if (action === "player_testify") {
         const tst = testifyAsPlayer(getLit(j), preData.trialId, { playerName: me, text: preData.text, stance: preData.stance, round });
         j = { ...j, litigation: tst.litigation };
@@ -1048,6 +1078,43 @@ export async function POST(req: Request) {
           return { result: { error: "堂程在你回话间隙已推进到新阶段，请看清当前堂程后重新推进。" } };
         }
         if (preData.kind === "court_advance_verdict") {
+          const auditCheck = evaluateTrialProgression(tLock, {
+            advancingToVerdict: true,
+            judgeName: officeNow.judge?.name || "主审推官",
+          });
+          if (auditCheck.action === "continue_inquiry") {
+            let litHeld = appendCourtSpeeches(getLit(j), preData.trialId, auditCheck.speeches.slice(0, 2), round);
+            litHeld = {
+              ...litHeld,
+              trials: litHeld.trials.map((x) => {
+                if (x.id !== preData.trialId) return x;
+                const pr = { ...(x.phaseRounds || {}) };
+                const nextCount = (pr[x.phase] || 0) + 1;
+                pr[x.phase] = nextCount;
+                return {
+                  ...x,
+                  phaseRounds: pr,
+                  judgeCorrectionCount: nextCount >= 4 ? (x.judgeCorrectionCount || 0) + 1 : x.judgeCorrectionCount,
+                  auditChecklist: computeAuditChecklist(x),
+                };
+              }),
+            };
+            j = { ...j, litigation: litHeld, lastNote: auditCheck.note };
+            focusTrialForView = preData.trialId;
+            result = { auditHeld: true, note: auditCheck.note };
+            return finish();
+          }
+          if (auditCheck.action === "acquitted_doubt") {
+            j = {
+              ...j,
+              litigation: {
+                ...getLit(j),
+                trials: getLit(j).trials.map((x) =>
+                  x.id === preData.trialId ? { ...x, doubtDismissed: true, auditChecklist: auditCheck.checklist } : x,
+                ),
+              },
+            };
+          }
           const adv = advancePhasePure(getLit(j), preData.trialId, round);
           j = { ...j, litigation: adv.litigation };
           const tNow = (j.litigation || emptyLitigation()).trials.find((t) => t.id === preData.trialId);
@@ -1056,20 +1123,36 @@ export async function POST(req: Request) {
           let verdictLabel = "";
           let verdictNote = "";
           let comp = 0;
+          let biased = false;
+          let doubtDismissed = Boolean(tNow.doubtDismissed);
           if (tNow.caseRef && j.cases.some((c) => c.id === tNow.caseRef)) {
             const judged = judgeCase(j, tNow.caseRef, {
               defenseScore: preData.defScore, counterEvidence: preData.counter, roll: preData.roll, round,
-            }, officeNow.judge ? { judgeName: officeNow.judge.name, leaning: officeNow.judge.leaning } : undefined);
+            }, officeNow.judge ? {
+              judgeName: officeNow.judge.name,
+              leaning: officeNow.judge.leaning,
+              influence: tNow.judgeInfluence,
+            } : { influence: tNow.judgeInfluence });
             j = judged.state;
             verdict = judged.verdict;
-            verdictLabel = VERDICT_LABEL[judged.verdict];
+            biased = Boolean(judged.biased);
+            verdictLabel = biased
+              ? `${VERDICT_LABEL[judged.verdict]}（偏判）`
+              : judged.verdict === "acquitted" && !tNow.evidence.some((e) => e.side === "plaintiff" && e.weight > 0)
+                ? "疑罪从无·当堂开释"
+                : VERDICT_LABEL[judged.verdict];
+            if (verdictLabel.includes("疑罪从无")) doubtDismissed = true;
             verdictNote = preData.llmNote ? `${preData.llmNote}（堂定刑责：${judged.note}）` : judged.note;
           } else {
             const out = computeDisputeOutcome(tNow);
             verdict = out.verdict;
             verdictLabel = out.label;
             comp = out.compensation;
-            verdictNote = preData.llmNote ? `${preData.llmNote}（堂定核断：${out.summaryNote}）` : out.summaryNote;
+            biased = Boolean(out.biased);
+            doubtDismissed = Boolean(out.doubtDismissed);
+            verdictNote = biased
+              ? out.summaryNote
+              : preData.llmNote ? `${preData.llmNote}（堂定核断：${out.summaryNote}）` : out.summaryNote;
             if (tNow.plaintiff.isPlayer) {
               if ((verdict === "guilty" || verdict === "reduced") && comp > 0) {
                 const realComp = applyWalletDelta(comp, "公堂胜诉赔偿");
@@ -1092,14 +1175,14 @@ export async function POST(req: Request) {
             }
           }
           j = { ...j, litigation: closeTrialWithVerdict(getLit(j), preData.trialId, {
-            round, verdict, verdictLabel, verdictNote, compensation: comp, extraSpeeches: preData.reactions || [],
+            round, verdict, verdictLabel, verdictNote, compensation: comp, biased, doubtDismissed, extraSpeeches: preData.reactions || [],
           }), lastNote: verdictLabel };
           const settled=getLit(j).trials.find(t=>t.id===tNow.id)!;
           commitSentence(j,settled,clock.day);
           if(confined(j,settled.defendant.name,clock.day))patch.partyMembers=(ext.partyMembers||[]).filter((n:string)=>n!==settled.defendant.name);
           const people = [tNow.plaintiff.name, tNow.defendant.name].filter((n) => n !== me);
           focusTrialForView = preData.trialId;
-          result = { verdict, verdictLabel, people, note: `${verdictLabel}！判词已宣。` };
+          result = { verdict, verdictLabel, biased, doubtDismissed, people, note: `${verdictLabel}！判词已宣。` };
         } else {
           const adv = advancePhasePure(getLit(j), preData.trialId, round);
           let litNext = adv.litigation;
@@ -1262,6 +1345,107 @@ export async function POST(req: Request) {
           }).state;
         }
         result = { okCampaign: pitched.ok, suspicion: pitched.suspicion, note: pitched.note, topic: pitched.topic || null, rumors: ticked };
+      } else if (action === "judge_bribe") {
+        const tid = str(body?.trialId, 40);
+        const target = getLit(j).trials.find((t) => t.id === tid);
+        if (!target || target.status === "closed") return { result: { error: "此案已结或不存在。" } };
+        const side: "plaintiff" | "defendant" = body?.side === "plaintiff" ? "plaintiff" : "defendant";
+        const amount = num(body?.amount);
+        if (amount <= 0) return { result: { error: "请输入打点金额。" } };
+        const econCur = normalizeEconomy(ext.economy, snapshot);
+        if (econCur.wallet.amount < amount) return { result: { error: `钱囊不足 ${amount} ${curName}。` } };
+        const judgeName = officeNow.judge?.name || "主审推官";
+        const judgeLeaning = officeNow.judge?.leaning || "evidence";
+        const inf = evaluateJudgeBribe({
+          judgeName,
+          leaning: judgeLeaning,
+          amount,
+          side,
+          actorName: me,
+          round,
+          day: clock.day,
+          detail: str(body?.detail, 200),
+        });
+        applyWalletDelta(-amount, `暗中贿赂${judgeName}`);
+        j = {
+          ...j,
+          litigation: {
+            ...getLit(j),
+            trials: getLit(j).trials.map((x) => (x.id === tid ? { ...x, judgeInfluence: inf } : x)),
+          },
+          lastNote: inf.biasNote || "",
+        };
+        focusTrialForView = tid;
+        result = { accepted: inf.accepted, traceRisk: inf.traceRisk, influence: inf, note: inf.biasNote || "已留痕迹。" };
+      } else if (action === "judge_threaten") {
+        const tid = str(body?.trialId, 40);
+        const target = getLit(j).trials.find((t) => t.id === tid);
+        if (!target || target.status === "closed") return { result: { error: "此案已结或不存在。" } };
+        const side: "plaintiff" | "defendant" = body?.side === "plaintiff" ? "plaintiff" : "defendant";
+        const detail = str(body?.detail, 200);
+        if (!detail) return { result: { error: "先写明威胁筹码。" } };
+        const judgeName = officeNow.judge?.name || "主审推官";
+        const judgeLeaning = officeNow.judge?.leaning || "evidence";
+        const inf = evaluateJudgeThreat({
+          judgeName,
+          leaning: judgeLeaning,
+          leverage: Number(body?.leverage) || 3,
+          detail,
+          side,
+          actorName: me,
+          round,
+          day: clock.day,
+        });
+        j = {
+          ...j,
+          litigation: {
+            ...getLit(j),
+            trials: getLit(j).trials.map((x) => (x.id === tid ? { ...x, judgeInfluence: inf } : x)),
+          },
+          lastNote: inf.biasNote || "",
+        };
+        focusTrialForView = tid;
+        result = { accepted: inf.accepted, traceRisk: inf.traceRisk, influence: inf, note: inf.biasNote || "已留痕迹。" };
+      } else if (action === "judge_expose") {
+        const tid = str(body?.trialId, 40);
+        const target = getLit(j).trials.find((t) => t.id === tid);
+        if (!target) return { result: { error: "案卷不存在。" } };
+        const exp = exposeJudgeInfluence(target, round);
+        if (!exp.exposed) return { result: { error: exp.note } };
+        j = {
+          ...j,
+          litigation: {
+            ...getLit(j),
+            trials: getLit(j).trials.map((x) => (x.id === tid ? exp.trial : x)),
+          },
+          lastNote: exp.note,
+        };
+        focusTrialForView = tid;
+        result = { exposed: true, note: exp.note };
+      } else if (action === "raise_hand") {
+        const tid = str(body?.trialId, 40);
+        const target = getLit(j).trials.find((t) => t.id === tid);
+        if (!target || target.status === "closed") return { result: { error: "此案已结或不存在。" } };
+        const statement = str(body?.statement || body?.text, 400);
+        if (!statement) return { result: { error: "先写清你要进言的话。" } };
+        const judgeName = officeNow.judge?.name || "主审推官";
+        const rh = applyRaiseHandToLitigation(getLit(j), tid, {
+          playerName: me,
+          statement,
+          evidenceText: str(body?.evidenceText, 160) || undefined,
+          judgeName,
+          round,
+        });
+        if (rh.result.penaltyFine > 0) applyWalletDelta(-rh.result.penaltyFine, "公堂反坐/扰堂罚金");
+        j = { ...j, litigation: rh.litigation, lastNote: rh.result.note };
+        focusTrialForView = tid;
+        result = {
+          outcome: rh.result.outcome,
+          articleId: rh.result.articleId,
+          penaltyFine: rh.result.penaltyFine,
+          ejected: rh.result.ejected,
+          note: rh.result.note,
+        };
       } else if (action === "rumor_spread") {
         const headline = str(body?.headline, 80);
         if (!headline) return { result: { error: "先写清你要散播的风声。" } };

@@ -14,6 +14,7 @@
  *      核准盖印后才立成正式对簿案卷、排入堂期，原被双方日后升堂对质。
  */
 import type { CrimeKind, Evidence, EvidenceKind, JusticeCase } from "./justice";
+import { articleForCrime, getArticleById, VERNACULAR_STREET_PROMPT_RULE } from "./penal-code";
 
 export type CourtPhase =
   | "open_court"
@@ -122,6 +123,31 @@ export interface TranscriptItem {
   text: string;
 }
 
+export interface TrialAuditChecklist {
+  originClear: boolean;
+  culpritConfirmed: boolean;
+  accompliceChecked: boolean;
+  testimonyTested: boolean;
+  evidenceClosed: boolean;
+}
+
+export interface JudgeInfluence {
+  kind: "bribe" | "threat";
+  side: "plaintiff" | "defendant";
+  actorName: string;
+  targetJudge: string;
+  amount?: number;
+  leverage?: number;
+  detail: string;
+  round: number;
+  day: number;
+  accepted: boolean;
+  /** 风险痕迹 0..100：越高越容易被检举反噬 */
+  traceRisk: number;
+  exposed?: boolean;
+  biasNote?: string;
+}
+
 export interface TrialCase {
   gallery?: string[];
   id: string;
@@ -147,6 +173,27 @@ export interface TrialCase {
   lastCryRound: number;
   /** 上次喊冤时堂录长度：用于判断两次喊冤之间是否发生了新的堂审争辩/举证/推进（不依赖主游戏 round 是否推进） */
   lastCrySeq?: number;
+  /** 当前引用《罪名书》条文 ID（高权重举手进言可改罪名/提格重审） */
+  articleId?: string;
+  /** 是否已提格重审 */
+  escalated?: boolean;
+  /** 结构化核案清单（防草草结案） */
+  auditChecklist?: TrialAuditChecklist;
+  /** 各阶段已进行的交锋轮数（软上限 4–5 轮防死循环） */
+  phaseRounds?: Partial<Record<CourtPhase, number>>;
+  /** 连续原地打转计数 */
+  stuckRounds?: number;
+  /** 惊堂木纠偏次数 */
+  judgeCorrectionCount?: number;
+  /** 是否以疑罪从无裁定 */
+  doubtDismissed?: boolean;
+  /** 本案法官受贿/受胁记录与偏判痕迹 */
+  judgeInfluence?: JudgeInfluence;
+  /** 本次宣判是否受偏判影响 */
+  biased?: boolean;
+  /** 旁听席举手警告次数与是否逐出公堂 */
+  galleryWarnCount?: number;
+  galleryEjected?: boolean;
   verdict?: string;
   verdictLabel?: string;
   verdictNote?: string;
@@ -307,6 +354,45 @@ export function normalizeLitigation(raw: unknown): LitigationState {
           cryCount: CLAMP(Number(t?.cryCount) || 0, 0, 99),
           lastCryRound: CLAMP(Number(t?.lastCryRound) || -99, -99, 999999),
           ...(Number.isFinite(Number(t?.lastCrySeq)) && t?.lastCrySeq !== undefined ? { lastCrySeq: Math.max(0, Number(t.lastCrySeq)) } : {}),
+          ...(t?.articleId && getArticleById(clean(t.articleId, 20)) ? { articleId: clean(t.articleId, 20) } : {}),
+          ...(t?.escalated ? { escalated: true } : {}),
+          ...(t?.auditChecklist && typeof t.auditChecklist === "object" ? {
+            auditChecklist: {
+              originClear: Boolean(t.auditChecklist.originClear),
+              culpritConfirmed: Boolean(t.auditChecklist.culpritConfirmed),
+              accompliceChecked: Boolean(t.auditChecklist.accompliceChecked),
+              testimonyTested: Boolean(t.auditChecklist.testimonyTested),
+              evidenceClosed: Boolean(t.auditChecklist.evidenceClosed),
+            },
+          } : {}),
+          ...(t?.phaseRounds && typeof t.phaseRounds === "object" ? {
+            phaseRounds: Object.fromEntries(
+              phases.filter((ph) => Number.isFinite(Number(t.phaseRounds[ph]))).map((ph) => [ph, CLAMP(Number(t.phaseRounds[ph]), 0, 99)]),
+            ) as Partial<Record<CourtPhase, number>>,
+          } : {}),
+          ...(Number.isFinite(Number(t?.stuckRounds)) ? { stuckRounds: CLAMP(Number(t.stuckRounds), 0, 99) } : {}),
+          ...(Number.isFinite(Number(t?.judgeCorrectionCount)) ? { judgeCorrectionCount: CLAMP(Number(t.judgeCorrectionCount), 0, 99) } : {}),
+          ...(t?.doubtDismissed ? { doubtDismissed: true } : {}),
+          ...(t?.judgeInfluence && typeof t.judgeInfluence === "object" && (t.judgeInfluence.kind === "bribe" || t.judgeInfluence.kind === "threat") ? {
+            judgeInfluence: {
+              kind: t.judgeInfluence.kind,
+              side: t.judgeInfluence.side === "defendant" ? "defendant" : "plaintiff",
+              actorName: clean(t.judgeInfluence.actorName, 24) || "幕后之人",
+              targetJudge: clean(t.judgeInfluence.targetJudge, 24) || "主审推官",
+              ...(Number.isFinite(Number(t.judgeInfluence.amount)) ? { amount: CLAMP(Number(t.judgeInfluence.amount), 0, 999999) } : {}),
+              ...(Number.isFinite(Number(t.judgeInfluence.leverage)) ? { leverage: CLAMP(Number(t.judgeInfluence.leverage), 0, 5) } : {}),
+              detail: clean(t.judgeInfluence.detail, 200),
+              round: CLAMP(Number(t.judgeInfluence.round) || 0, 0, 999999),
+              day: Math.max(1, CLAMP(Number(t.judgeInfluence.day) || 1, 1, 999999)),
+              accepted: Boolean(t.judgeInfluence.accepted),
+              traceRisk: CLAMP(Number(t.judgeInfluence.traceRisk) || 0, 0, 100),
+              ...(t.judgeInfluence.exposed ? { exposed: true } : {}),
+              ...(t.judgeInfluence.biasNote ? { biasNote: clean(t.judgeInfluence.biasNote, 200) } : {}),
+            } as JudgeInfluence,
+          } : {}),
+          ...(t?.biased ? { biased: true } : {}),
+          ...(Number.isFinite(Number(t?.galleryWarnCount)) ? { galleryWarnCount: CLAMP(Number(t.galleryWarnCount), 0, 20) } : {}),
+          ...(t?.galleryEjected ? { galleryEjected: true } : {}),
           ...(t?.verdict ? { verdict: clean(t.verdict, 24) } : {}),
           ...(t?.verdictLabel ? { verdictLabel: clean(t.verdictLabel, 24) } : {}),
           ...(t?.verdictNote ? { verdictNote: clean(t.verdictNote, 600) } : {}),
@@ -887,18 +973,24 @@ export function applyCourtTurn(
 
   const validSpeeches = (input.speeches || [])
     .filter((s) => s && clean(s.text, 300) && (s.role!=="spectator"||t.gallery?.includes(s.speaker)))
-    .slice(0, 5)
+    .slice(0, 2)
     .map((s) => ({
       speaker: clean(s.speaker, 24) || "堂上",
       role: s.role || "narrator",
       kind: (s.role === "narrator" || s.role === "stage" ? "stage" : "speech") as TranscriptItem["kind"],
       text: clean(s.text, 400),
     }));
+  const stalled = detectRepetitiveStall(t, playerText);
+  const pr = { ...(t.phaseRounds || {}) };
+  pr[t.phase] = (pr[t.phase] || 0) + 1;
+  t.phaseRounds = pr;
+  t.stuckRounds = stalled ? (t.stuckRounds || 0) + 1 : 0;
   if (targetPhase !== t.phase) {
     t.phase = targetPhase;
     pushTranscript(t, [{ speaker: "堂程", role: "stage", kind: "stage", text: `—— 堂程推进至【${PHASE_LABEL[targetPhase]}】：${PHASE_RITE_HINT[targetPhase]}` }], input.round);
   }
   pushTranscript(t, validSpeeches, input.round);
+  t.auditChecklist = computeAuditChecklist(t);
 
   // 发言只改变法官对辩词的评价，不能从模型回复凭空造出证物。重复陈词取最佳一次。
   const dDelta = t.playerRole === "defendant" ? CLAMP(Number(input.defenseDelta)||0,0,1) : 0;
@@ -1153,7 +1245,7 @@ function dedupEvidenceWeight(list: TrialEvidence[]): number {
 
 const MALICIOUS_PROOF_RE = /伪证|栽赃|诬陷实证|捏造|明知不实|买通作伪/;
 
-/** 非玩家刑案（告状 / NPC 官司）判词结果：同源去重 + 只有存在恶意构陷依据才判诬告反坐 */
+/** 非玩家刑案（告状 / NPC 官司）判词结果：同源去重 + 疑罪从无 + 受贿/威胁偏判 + 恶意构陷反坐 */
 export function computeDisputeOutcome(t: TrialCase): {
   verdict: "guilty" | "reduced" | "acquitted" | "false_accusation";
   label: string;
@@ -1162,6 +1254,9 @@ export function computeDisputeOutcome(t: TrialCase): {
   plaintiffWeight: number;
   defendantWeight: number;
   summaryNote: string;
+  biased?: boolean;
+  appealOpen?: boolean;
+  doubtDismissed?: boolean;
 } {
   const pEv = t.evidence.filter((e) => e.side === "plaintiff");
   const dEv = t.evidence.filter((e) => e.side === "defendant");
@@ -1174,38 +1269,63 @@ export function computeDisputeOutcome(t: TrialCase): {
     stalking: 72, missing: 0, rumor_panic: 36,
   } as Record<CrimeKind, number>)[t.crime] ?? 24;
   const fine = baseFine === 0 ? 0 : CLAMP(baseFine + pW * 4, 12, 600);
-  if ((pW <= 1 && dW >= 3) || pW === 0) {
+
+  let base: {
+    verdict: "guilty" | "reduced" | "acquitted" | "false_accusation";
+    label: string;
+    fineAmount: number;
+    compensation: number;
+    plaintiffWeight: number;
+    defendantWeight: number;
+    summaryNote: string;
+    doubtDismissed?: boolean;
+  };
+
+  if (t.doubtDismissed || (pW <= 1 && !hasMaliciousProof && (pW === 0 || (t.judgeCorrectionCount || 0) > 0 || (t.phaseRounds?.deliberation || 0) >= PHASE_SOFT_CAP))) {
+    base = {
+      verdict: "acquitted",
+      label: "疑罪从无·当堂开释",
+      fineAmount: 0,
+      compensation: 0,
+      plaintiffWeight: pW,
+      defendantWeight: dW,
+      doubtDismissed: true,
+      summaryNote: `原告方实据不足（去重分量 ${pW}），反复核查仍无铁证闭环；依「疑罪从无」驳回所控，被告${t.defendant.name}无罪开释。`,
+    };
+  } else if ((pW <= 1 && dW >= 3) || pW === 0) {
     const isFalse = pW <= 1 && hasMaliciousProof;
-    return {
+    base = {
       verdict: isFalse ? "false_accusation" : "acquitted",
-      label: isFalse ? "蓄意诬告·反坐驳回" : "证据不足·不坐诬告",
+      label: isFalse ? "蓄意诬告·反坐驳回" : "疑罪从无·不坐诬告",
       fineAmount: isFalse ? 24 : 0,
       compensation: 0,
       plaintiffWeight: pW,
       defendantWeight: dW,
+      doubtDismissed: !isFalse,
       summaryNote: isFalse
         ? `被告呈出恶意构陷/伪证依据，原告方有效证据仅 ${pW} 分量：判定蓄意诬告，驳回状词并反坐罚银 24。`
-        : `原告方举不出过硬凭据（去重后分量 ${pW}），然无恶意栽赃之实证，好心报事不作诬告：驳回所诉，被告${t.defendant.name}无罪无责。`,
+        : `原告方举不出过硬凭据（去重后分量 ${pW}），然无恶意栽赃之实证，好心报事不作诬告：依疑罪从无驳回所诉，被告${t.defendant.name}无罪无责。`,
     };
-  }
-  if (dW > pW + 3) {
-    return {
+  } else if (dW > pW + 3) {
+    base = {
       verdict: "acquitted", label: "查无实据·被告得直", fineAmount: 0, compensation: 0, plaintiffWeight: pW, defendantWeight: dW,
       summaryNote: `辩方凭据与堂上质证分量（${dW}）压过原告指控（${pW}），疑点未能坐实，判被告${t.defendant.name}无罪开释。`,
     };
-  }
-  if (dW >= pW - 2) {
+  } else if (dW >= pW - 2) {
     const comp = fine === 0 ? 0 : Math.max(6, Math.round(fine * 0.5));
-    return {
+    base = {
       verdict: "reduced", label: "事出有因·各让一步", fineAmount: fine === 0 ? 0 : Math.round(fine * 0.5), compensation: comp, plaintiffWeight: pW, defendantWeight: dW,
       summaryNote: `双方各有凭据（原告 ${pW}、被告 ${dW}），推官折中裁断：${t.defendant.name}担一半干系，赔补 ${comp} 灵石了结此案。`,
     };
+  } else {
+    const comp = fine === 0 ? 0 : CLAMP(fine, 10, 500);
+    base = {
+      verdict: "guilty", label: `罪成 / 理亏 · 责罚赔偿`, fineAmount: fine, compensation: comp, plaintiffWeight: pW, defendantWeight: dW,
+      summaryNote: `原告人证物证相合（去重分量 ${pW}），被告未能洗脱（${dW}）：判${t.defendant.name}罪责成立，赔偿原告损失并缴罚金合计约 ${comp} 灵石。`,
+    };
   }
-  const comp = fine === 0 ? 0 : CLAMP(fine, 10, 500);
-  return {
-    verdict: "guilty", label: `罪成 / 理亏 · 责罚赔偿`, fineAmount: fine, compensation: comp, plaintiffWeight: pW, defendantWeight: dW,
-    summaryNote: `原告人证物证相合（去重分量 ${pW}），被告未能洗脱（${dW}）：判${t.defendant.name}罪责成立，赔偿原告损失并缴罚金合计约 ${comp} 灵石。`,
-  };
+
+  return applyJudgeInfluenceToOutcome(base, t.judgeInfluence);
 }
 
 /** 向指定堂审追加书记旁白与各方发言（LLM 生成的回合内容经校验后走此入口入卷） */
@@ -1288,6 +1408,8 @@ export function closeTrialWithVerdict(
     verdictLabel: string;
     verdictNote: string;
     compensation: number;
+    biased?: boolean;
+    doubtDismissed?: boolean;
     extraSpeeches?: LlmCourtSpeech[];
   },
 ): LitigationState {
@@ -1303,6 +1425,8 @@ export function closeTrialWithVerdict(
         verdictLabel: input.verdictLabel,
         verdictNote: input.verdictNote,
         compensation: input.compensation,
+        ...(input.biased ? { biased: true } : {}),
+        ...(input.doubtDismissed ? { doubtDismissed: true } : {}),
       };
       pushTranscript(next, [
         { speaker: "宣判实录", role: "stage", kind: "stage", text: `【升堂宣判 · 画押归档】${input.verdictLabel}` },
@@ -1361,14 +1485,19 @@ export function litigationView(lit: LitigationState, day: number, focusTrialId?:
   });
   const openTrials = ordered.filter((t) => t.status !== "closed" || day - t.courtDay <= 1 || t.plaintiff.isPlayer || t.defendant.isPlayer);
   const focus = (focusTrialId && lit.trials.find((t) => t.id === focusTrialId)) || openTrials.find(t=>t.origin==="player_criminal"&&t.status==="hearing") || openTrials[0] || lit.trials[lit.trials.length - 1] || null;
-  const projTrial = (t: TrialCase) => ({
-    id: t.id, title: t.title, origin: t.origin, originLabel: ORIGIN_LABEL[t.origin] || "公堂案卷", crime: t.crime, crimeLabel: CRIME_NAME[t.crime],
-    plaintiff: t.plaintiff, defendant: t.defendant, status: t.status, phase: t.phase, phaseLabel: PHASE_LABEL[t.phase],
-    courtDay: t.courtDay, summary: t.summary, playerRole: t.playerRole, evidenceCount: t.evidence.length,
-    prosWeight: t.evidence.filter((e) => e.side === "plaintiff").reduce((s, e) => s + e.weight, 0),
-    defWeight: t.evidence.filter((e) => e.side === "defendant").reduce((s, e) => s + e.weight, 0),
-    verdict: t.verdict, verdictLabel: t.verdictLabel, verdictNote: t.verdictNote, caseRef: t.caseRef || "",
-  });
+  const projTrial = (t: TrialCase) => {
+    const art = (t.articleId && getArticleById(t.articleId)) || articleForCrime(t.crime);
+    return {
+      id: t.id, title: t.title, origin: t.origin, originLabel: ORIGIN_LABEL[t.origin] || "公堂案卷", crime: t.crime, crimeLabel: CRIME_NAME[t.crime],
+      articleId: art.id, articleName: art.name, escalated: Boolean(t.escalated),
+      plaintiff: t.plaintiff, defendant: t.defendant, status: t.status, phase: t.phase, phaseLabel: PHASE_LABEL[t.phase],
+      courtDay: t.courtDay, summary: t.summary, playerRole: t.playerRole, evidenceCount: t.evidence.length,
+      prosWeight: t.evidence.filter((e) => e.side === "plaintiff").reduce((s, e) => s + e.weight, 0),
+      defWeight: t.evidence.filter((e) => e.side === "defendant").reduce((s, e) => s + e.weight, 0),
+      verdict: t.verdict, verdictLabel: t.verdictLabel, verdictNote: t.verdictNote, caseRef: t.caseRef || "",
+      biased: Boolean(t.biased), doubtDismissed: Boolean(t.doubtDismissed),
+    };
+  };
   return {
     day,
     npcDirectory: opts?.npcDirectory || [],
@@ -1392,6 +1521,13 @@ export function litigationView(lit: LitigationState, day: number, focusTrialId?:
       compensation: focus.compensation || 0,
       caseRef: focus.caseRef || "",
       transcript: focus.transcript,
+      auditChecklist: computeAuditChecklist(focus),
+      phaseRounds: focus.phaseRounds || {},
+      stuckRounds: focus.stuckRounds || 0,
+      judgeCorrectionCount: focus.judgeCorrectionCount || 0,
+      judgeInfluence: focus.judgeInfluence || null,
+      galleryWarnCount: focus.galleryWarnCount || 0,
+      galleryEjected: Boolean(focus.galleryEjected),
     } : null,
     chatLog: lit.chatLog.slice(-20),
     reports: lit.reports || [],
@@ -1589,11 +1725,11 @@ export function buildCourtTurnPrompt(
     "你是古代公堂「自由堂审」主持人，一人分饰主审推官、刑名幕友、原告、被告、证人与堂下百姓。" +
     "要求：\n" +
     "1) 玩家可以任意发挥：可以说任何话、反问、喊冤、呈证、质疑证人，也可以做任何动作（跪下、递东西、指向某人、拍桌甚至失仪）。你要真实接住：讲理有力则官差动容、对手慌神；无凭空口狡辩则对手冷笑反驳；在旁听席胡乱喧哗，推官会敲惊堂木喝令肃静。\n" +
-    "2) 每个角色按自己的身份、性格、利益与口吻说话，不能千人一面。原告想赢官司，被告不想认罪（除非铁证压顶才会松动），证人只说他亲眼所见（也可能记错或被问得露出矛盾）。\n" +
+    "2) 每个角色按自己的身份、性格、利益与口吻说话，不能千人一面。原告想赢官司，被告不想认罪（除非铁证压顶才会松动），证人只说他亲眼所见（也可能记错或被问得露出矛盾）。明确允许原被告与证人当堂激烈交锋、互怼与人身攻击（急眼骂人、翻旧账、冷嘲热讽均可），由推官视情形敲惊堂木拉回。\n" +
     "3) 不得凭空变出违背案卷的惊天物证；若当堂追问、玩家动作或举证合情理地牵出新线索，可写进 newEvidence（每次最多 1 条，weight 1–3）。\n" +
     "4) 堂程有古礼：open_court升堂→plaintiff_statement原告陈词→defendant_plea被告答辩→witness_testimony人证传问→cross_examination当堂对质→deliberation退堂合议。当当前阶段说透了，或玩家明确要求推进/退堂/传证人/答辩，你可以把 advanceTo 设成下一堂程名（只进不退，别直接跳到 verdict）；还没说透就留空字符串。\n" +
-    "5) 输出严格 JSON 对象：{\"speeches\":[{\"speaker\":\"姓名\",\"role\":\"judge|advisor|plaintiff|defendant|witness|narrator|spectator\",\"text\":\"60字以内有戏的话或堂上动静\"}],\"advanceTo\":\"下一堂程英文键或空字符串\",\"newEvidence\":[{\"side\":\"plaintiff|defendant\",\"kind\":\"physical|paper|witness|confession\",\"text\":\"...\",\"weight\":2,\"witnessName\":\"若挂证人填在世真人名，否则留空\"}],\"defenseDelta\":0}。" +
-    "defenseDelta 是 0–3 整数：玩家这番言行若真戳中控方破绽、引出合理怀疑或呈出有效反证，给 1–3；纯胡闹或空喊给 0。speeches 给 2–4 条。";
+    "5) 秩序节拍：每次 speeches 只给 1–2 位最该接话的人依次开口，绝不刷屏。输出严格 JSON 对象：{\"speeches\":[{\"speaker\":\"姓名\",\"role\":\"judge|advisor|plaintiff|defendant|witness|narrator|spectator\",\"text\":\"60字以内有戏的话或堂上动静\"}],\"advanceTo\":\"下一堂程英文键或空字符串\",\"newEvidence\":[{\"side\":\"plaintiff|defendant\",\"kind\":\"physical|paper|witness|confession\",\"text\":\"...\",\"weight\":2,\"witnessName\":\"若挂证人填在世真人名，否则留空\"}],\"defenseDelta\":0}。" +
+    "defenseDelta 是 0–3 整数：玩家这番言行若真戳中控方破绽、引出合理怀疑或呈出有效反证，给 1–3；纯胡闹或空喊给 0。";
   const personaLine = (name: string, fallbackTitle: string) => {
     const p = ctx.partyPersonas[name] || {};
     return `${name}（${p.title || fallbackTitle}；性情：${(p.personality || "").slice(0, 60) || "常人"}；口吻：${(p.speech || "").slice(0, 50) || "寻常口语"}；来历：${(p.background || "").slice(0, 90) || "本地居民"}）`;
@@ -1678,9 +1814,11 @@ export function buildCourtChatPrompt(
   },
 ): { system: string; user: string } {
   const p = input.persona || {};
+  const isOfficial = /推官|主审|幕友|师爷|书吏|主簿|典吏/.test(input.targetRoleLabel || "");
   return {
     system:
       "【古代世界观铁律】故事发生在中国古代架空县城/卫所，严禁出现任何现代物品、现代词汇或制度（例如手机、电线杆、电灯、玻璃、塑料、人民币、警察、律师、摄像头等）；所有场景、器物、律法一律用古代名称。" +
+      (isOfficial ? "" : VERNACULAR_STREET_PROMPT_RULE) +
       `你扮演古代城镇里的「${input.targetName}」（身份：${p.title || input.targetRoleLabel}；性格：${(p.personality || "").slice(0, 80)}；说话口吻：${(p.speech || "").slice(0, 60)}；背景：${(p.background || "").slice(0, 120)}），正在卫所公堂/值房一带。` +
       "玩家可以随便找你聊：问这桩案子谁有理、打听堂审规矩怎么告状/作证/喊冤、探听当事人底细、拉家常攀关系。按你的性格和身份自然回答——" +
       "关系近就多说两句体己话，不熟就端着点或卖关子；普通老百姓知道的多是街面传闻（传闻可以带主观猜测但别冒充铁证），书吏懂官府流程规矩，当事人会替自己辩解或诉苦。" +
@@ -1689,5 +1827,532 @@ export function buildCourtChatPrompt(
       (input.trial ? `当前在议案件：《${input.trial.title}》（${PHASE_LABEL[input.trial.phase]}），原告 ${input.trial.plaintiff.name} 告被告 ${input.trial.defendant.name}「${CRIME_NAME[input.trial.crime]}」。摘要：${input.trial.summary}\n` : "玩家正在巡守卫所里与你说话。\n") +
       `近日你们说过的话：\n${input.chatHistory.slice(-6).map((m) => `${m.fromPlayer ? "玩家" : input.targetName}：${m.text}`).join("\n") || "（初次搭话）"}\n` +
       `玩家对你说：「${clean(input.message, 350)}」\n请以${input.targetName}的口吻回话：`,
+  };
+}
+
+// ============================================================================
+// 包 2 · 核案清单 / 防草草结案 / 纠偏 / 疑罪从无 / 受贿威胁偏判 / 秩序节拍 / 举手进言
+// ============================================================================
+
+/** 单阶段交锋软上限（4 轮触发惊堂木纠偏防死循环） */
+export const PHASE_SOFT_CAP = 4;
+/** 极难高额贿赂基础门槛（灵石） */
+export const BRIBE_MIN_THRESHOLD = 300;
+
+export const AUDIT_LABELS: ReadonlyArray<{ key: keyof TrialAuditChecklist; label: string }> = [
+  { key: "originClear", label: "起因" },
+  { key: "culpritConfirmed", label: "真凶" },
+  { key: "accompliceChecked", label: "同伙" },
+  { key: "testimonyTested", label: "证言" },
+  { key: "evidenceClosed", label: "闭环" },
+];
+
+/** 动态计算本案结构化核案清单 */
+export function computeAuditChecklist(t: TrialCase): TrialAuditChecklist {
+  const prev = t.auditChecklist;
+  const pW = dedupEvidenceWeight(t.evidence.filter((e) => e.side === "plaintiff"));
+  const hasStrongPhysical = t.evidence.some((e) => e.side === "plaintiff" && (e.kind === "physical" || e.kind === "paper" || e.kind === "confession") && e.weight >= 2);
+  const transcriptText = t.transcript.map((m) => m.text).join(" ");
+  const hasOrigin = Boolean(
+    prev?.originClear
+    || (t.plaintiff.statement && t.plaintiff.statement.length >= 8 && t.defendant.statement && t.defendant.statement.length >= 4)
+    || t.transcript.some((m) => m.phase === "plaintiff_statement" || m.phase === "defendant_plea"),
+  );
+  const witnessesCalled = t.witnesses.length === 0 || t.witnesses.some((w) => w.called);
+  const hasCross = t.phase === "deliberation" || t.phase === "verdict" || t.phase === "closed" || t.transcript.some((m) => m.phase === "cross_examination" && m.kind !== "stage");
+  const testimonyTested = Boolean(prev?.testimonyTested || (witnessesCalled && hasCross && (pW >= 2 || t.evidence.some((e) => e.side === "defendant"))));
+  const accompliceChecked = Boolean(
+    prev?.accompliceChecked
+    || /同伙|主谋|另有真凶|帮凶|共犯|一人所为/.test(transcriptText)
+    || (t.phase === "deliberation" && pW >= 4 && witnessesCalled),
+  );
+  const culpritConfirmed = Boolean(prev?.culpritConfirmed || (pW >= 4 && (hasStrongPhysical || witnessesCalled)));
+  const evidenceClosed = Boolean(prev?.evidenceClosed || (pW >= 4 && hasStrongPhysical && witnessesCalled) || (pW >= 4 && t.witnesses.some((w) => w.called)));
+
+  return {
+    originClear: hasOrigin,
+    culpritConfirmed,
+    accompliceChecked,
+    testimonyTested,
+    evidenceClosed,
+  };
+}
+
+export function isAuditChecklistReady(checklist: TrialAuditChecklist): boolean {
+  return checklist.originClear
+    && checklist.culpritConfirmed
+    && checklist.accompliceChecked
+    && checklist.testimonyTested
+    && checklist.evidenceClosed;
+}
+
+export function auditChecklistProgress(checklist: TrialAuditChecklist) {
+  const items = AUDIT_LABELS.map(({ key, label }) => ({ key, label, done: Boolean(checklist[key]) }));
+  return {
+    done: items.filter((i) => i.done).length,
+    total: items.length,
+    items,
+  };
+}
+
+const INSULT_RE = /狗贼|老匹夫|胡说|血口喷人|放屁|泼皮|贱人|无耻|瞎编|滚|蠢货|黑心/;
+
+/** 检测双方是否原地打转、互骂或重复无新证词 */
+export function detectRepetitiveStall(t: TrialCase, newInput?: string): boolean {
+  const recent = t.transcript.filter((m) => m.kind === "speech").slice(-4);
+  if (recent.length < 3) return false;
+  const texts = recent.map((m) => clean(m.text, 80));
+  if (newInput) texts.push(clean(newInput, 80));
+  const unique = new Set(texts);
+  if (unique.size <= texts.length - 2) return true;
+  const insultHits = recent.filter((m) => INSULT_RE.test(m.text)).length;
+  return insultHits >= 3 && (t.stuckRounds || 0) >= 1;
+}
+
+export interface TrialProgressionDecision {
+  action: "proceed" | "continue_inquiry" | "judge_redirect" | "acquitted_doubt";
+  checklist: TrialAuditChecklist;
+  speeches: LlmCourtSpeech[];
+  note: string;
+}
+
+/**
+ * 防草草结案 + 纠偏 + 疑罪从无 核心裁决器：
+ * - 若已有接受的法官偏判（受贿/受胁），允许按偏判直接推进；
+ * - 若本阶段轮数 >= PHASE_SOFT_CAP 或连续重复互骂，触发惊堂木纠偏拉回（防死循环）；
+ * - 若尝试宣判且核案清单未查透：
+ *   - 已达纠偏/合议上限且控方无硬证（权重 <= 1），判「疑罪从无」；
+ *   - 否则拦截草草结案，由推官引导追问 + 原被告激烈互怼（1–2 条）。
+ */
+export function evaluateTrialProgression(
+  t: TrialCase,
+  input?: { playerInput?: string; advancingToVerdict?: boolean; judgeName?: string },
+): TrialProgressionDecision {
+  const judgeName = input?.judgeName || "主审推官";
+  const checklist = computeAuditChecklist(t);
+  const pW = dedupEvidenceWeight(t.evidence.filter((e) => e.side === "plaintiff"));
+  const phaseCount = t.phaseRounds?.[t.phase] || 0;
+  const stalled = detectRepetitiveStall(t, input?.playerInput);
+  const hasBiasedJudge = Boolean(t.judgeInfluence?.accepted && !t.judgeInfluence.exposed);
+
+  if (hasBiasedJudge && input?.advancingToVerdict) {
+    return { action: "proceed", checklist, speeches: [], note: "推官心意已定，径直升堂宣判。" };
+  }
+
+  // 防死循环纠偏：非宣判尝试时达上限或反复互骂
+  if (!input?.advancingToVerdict && (phaseCount >= PHASE_SOFT_CAP || (stalled && phaseCount >= 2))) {
+    return {
+      action: "judge_redirect",
+      checklist,
+      speeches: [
+        { speaker: judgeName, role: "judge", text: "啪！惊堂木一拍——休要原地互骂！且收住火气，只答时辰、物证与有无同伙！" },
+      ],
+      note: "推官敲惊堂木纠偏，将堂审拉回正题。",
+    };
+  }
+
+  if (!input?.advancingToVerdict) {
+    return { action: "proceed", checklist, speeches: [], note: "可依堂程继续。" };
+  }
+
+  // 试图宣判：核案清单闭合 → 正常宣判
+  if (isAuditChecklistReady(checklist)) {
+    return { action: "proceed", checklist, speeches: [], note: "核案清单已闭合，准予宣判。" };
+  }
+
+  // 实在查不出实据且已达纠偏/合议上限 → 疑罪从无（绝不瞎编罪名）
+  const exhausted = (t.judgeCorrectionCount || 0) >= 1
+    || (t.phaseRounds?.deliberation || 0) >= PHASE_SOFT_CAP
+    || ((t.phaseRounds?.cross_examination || 0) >= PHASE_SOFT_CAP && (t.judgeCorrectionCount || 0) >= 1);
+  if (exhausted && pW <= 1) {
+    return {
+      action: "acquitted_doubt",
+      checklist,
+      speeches: [
+        { speaker: judgeName, role: "judge", text: "反复核查仍无实据闭环，本官依律不瞎编罪名，按「疑罪从无」裁定！" },
+      ],
+      note: "案情无铁证闭合，按疑罪从无裁定。",
+    };
+  }
+
+  // 若已达上限但证据分量 >= 2，放行宣判（防止无限卡死）
+  if (exhausted) {
+    return { action: "proceed", checklist, speeches: [], note: "已历多轮质询与纠偏，依现存证词合议宣判。" };
+  }
+
+  // 否则拦截草草结案：引导追问 + 允许原被告激烈互怼（最多 2 条）
+  const missing = AUDIT_LABELS.filter((a) => !checklist[a.key]).map((a) => a.label).slice(0, 2).join("、");
+  return {
+    action: "continue_inquiry",
+    checklist,
+    speeches: [
+      { speaker: judgeName, role: "judge", text: `尚有「${missing}」未曾查透，休得草率结案！原、被告当堂说清有无同伙与实据！` },
+      {
+        speaker: t.defendant.name,
+        role: "defendant",
+        text: `${t.plaintiff.name}你个血口喷人的东西，连半点硬证都拿不出来，也敢在这堂上装腔作势！`,
+      },
+    ],
+    note: `未查透「${missing}」，推官拦下草草结案并继续追问。`,
+  };
+}
+
+/** 极难高额贿赂判定：严禁硬编码法官绝对清白，留下风险痕迹 */
+export function evaluateJudgeBribe(input: {
+  judgeName: string;
+  leaning: string;
+  amount: number;
+  side: "plaintiff" | "defendant";
+  actorName: string;
+  round: number;
+  day: number;
+  detail?: string;
+}): JudgeInfluence {
+  const amt = Math.max(0, Math.round(Number(input.amount) || 0));
+  const threshold = input.leaning === "greedy" ? BRIBE_MIN_THRESHOLD
+    : input.leaning === "lenient" ? 500
+      : input.leaning === "evidence" ? 900
+        : 1200; // strict 极其难买通，并非绝对零可能
+  const accepted = amt >= threshold;
+  const traceRisk = accepted
+    ? CLAMP(35 + Math.round((amt / 200) * 8) + (input.leaning === "strict" ? 25 : input.leaning === "evidence" ? 20 : 5), 25, 95)
+    : CLAMP(40 + Math.round(amt / 40), 30, 85);
+  return {
+    kind: "bribe",
+    side: input.side,
+    actorName: clean(input.actorName, 24) || "匿名",
+    targetJudge: clean(input.judgeName, 24) || "主审推官",
+    amount: amt,
+    detail: clean(input.detail, 200) || `私下奉银 ${amt}`,
+    round: input.round,
+    day: Math.max(1, input.day),
+    accepted,
+    traceRisk,
+    biasNote: accepted
+      ? `${input.judgeName}收下重金，堂审权重已暗中偏向${input.side === "plaintiff" ? "原告" : "被告"}。`
+      : `${input.judgeName}冷脸拒贿，然银票来往已留隐患痕迹。`,
+  };
+}
+
+/** 事前威胁法官判定：按筹码强度与推官风骨判定是否屈服，均留风险痕迹 */
+export function evaluateJudgeThreat(input: {
+  judgeName: string;
+  leaning: string;
+  leverage: number;
+  detail: string;
+  side: "plaintiff" | "defendant";
+  actorName: string;
+  round: number;
+  day: number;
+}): JudgeInfluence {
+  const lev = CLAMP(Number(input.leverage) || 1, 1, 5);
+  const need = input.leaning === "strict" ? 5 : input.leaning === "evidence" ? 4 : 3;
+  const accepted = lev >= need && clean(input.detail, 200).length >= 4;
+  const traceRisk = accepted
+    ? CLAMP(45 + lev * 10, 40, 98)
+    : CLAMP(35 + lev * 8, 30, 90);
+  return {
+    kind: "threat",
+    side: input.side,
+    actorName: clean(input.actorName, 24) || "幕后",
+    targetJudge: clean(input.judgeName, 24) || "主审推官",
+    leverage: lev,
+    detail: clean(input.detail, 200),
+    round: input.round,
+    day: Math.max(1, input.day),
+    accepted,
+    traceRisk,
+    biasNote: accepted
+      ? `${input.judgeName}投鼠忌器，暗中曲法偏向${input.side === "plaintiff" ? "原告" : "被告"}。`
+      : `${input.judgeName}暂未屈服，然威胁把柄已入堂风痕迹。`,
+  };
+}
+
+/** 将已接受且未被揭穿的偏判真实作用到判决结果（仍保留喊冤复核口子） */
+export function applyJudgeInfluenceToOutcome<
+  T extends {
+    verdict: "guilty" | "reduced" | "acquitted" | "false_accusation";
+    label: string;
+    fineAmount: number;
+    compensation: number;
+    plaintiffWeight: number;
+    defendantWeight: number;
+    summaryNote: string;
+    doubtDismissed?: boolean;
+  },
+>(base: T, influence?: JudgeInfluence): T & { biased?: boolean; appealOpen?: boolean } {
+  if (!influence || !influence.accepted || influence.exposed) return base;
+  const tag = influence.kind === "bribe" ? "受贿偏判" : "受胁偏判";
+  if (influence.side === "defendant") {
+    return {
+      ...base,
+      verdict: "acquitted",
+      label: `开释（${tag}）`,
+      fineAmount: 0,
+      compensation: 0,
+      doubtDismissed: false,
+      biased: true,
+      appealOpen: true,
+      summaryNote: `${influence.targetJudge}${tag}：压下原告实据，硬断被告无罪开释（仍留喊冤复核之机）。`,
+    };
+  }
+  const forcedFine = Math.max(base.fineAmount || 48, 60);
+  return {
+    ...base,
+    verdict: "guilty",
+    label: `罪成（${tag}）`,
+    fineAmount: forcedFine,
+    compensation: forcedFine,
+    doubtDismissed: false,
+    biased: true,
+    appealOpen: true,
+    summaryNote: `${influence.targetJudge}${tag}：无据罗织，硬判被告罪责成立赔银 ${forcedFine} 灵石（仍留喊冤复核之机）。`,
+  };
+}
+
+/** 检举法官受贿/受胁黑幕：掀翻偏判、发回重审并留反噬记录 */
+export function exposeJudgeInfluence(t: TrialCase, round: number): { trial: TrialCase; exposed: boolean; note: string } {
+  if (!t.judgeInfluence || t.judgeInfluence.exposed) {
+    return { trial: t, exposed: false, note: "本案暂无可核实的受贿或受胁痕迹。" };
+  }
+  const inf: JudgeInfluence = { ...t.judgeInfluence, exposed: true };
+  const next: TrialCase = {
+    ...t,
+    status: "hearing",
+    phase: "cross_examination",
+    biased: false,
+    doubtDismissed: false,
+    verdict: undefined,
+    verdictLabel: undefined,
+    verdictNote: undefined,
+    judgeInfluence: inf,
+    transcript: [...t.transcript],
+  };
+  const note = `检举成立！${inf.targetJudge}${inf.kind === "bribe" ? "受贿" : "受胁"}痕迹败露，原判撤销、发回当堂重审复核！`;
+  pushTranscript(next, [
+    { speaker: "堂外风闻", role: "stage", kind: "verdict", text: note },
+  ], round);
+  return { trial: next, exposed: true, note };
+}
+
+/** 秩序发言节拍：每次推进只选 1–2 位最该接话的人依次开口，绝不刷屏 */
+export function pickNextSpeakers(
+  t: TrialCase,
+  ctx: { judgeName: string; advisorName?: string | null; clerkName?: string },
+): Array<{ speaker: string; role: TranscriptItem["role"] }> {
+  const out: Array<{ speaker: string; role: TranscriptItem["role"] }> = [];
+  if (t.phase === "open_court") {
+    out.push({ speaker: ctx.judgeName, role: "judge" });
+    if (ctx.clerkName) out.push({ speaker: ctx.clerkName, role: "clerk" });
+  } else if (t.phase === "plaintiff_statement") {
+    out.push({ speaker: t.plaintiff.name, role: "plaintiff" });
+    out.push({ speaker: ctx.judgeName, role: "judge" });
+  } else if (t.phase === "defendant_plea") {
+    out.push({ speaker: t.defendant.name, role: "defendant" });
+    out.push({ speaker: ctx.judgeName, role: "judge" });
+  } else if (t.phase === "witness_testimony") {
+    const nextWit = t.witnesses.find((w) => !w.called) || t.witnesses[0];
+    if (nextWit) out.push({ speaker: nextWit.name, role: "witness" });
+    out.push({ speaker: ctx.judgeName, role: "judge" });
+  } else if (t.phase === "deliberation") {
+    out.push({ speaker: ctx.judgeName, role: "judge" });
+    if (ctx.advisorName) out.push({ speaker: ctx.advisorName, role: "advisor" });
+  } else {
+    // cross_examination / 其他：原告与被告依次交锋，只选 2 人
+    out.push({ speaker: t.plaintiff.name, role: "plaintiff" });
+    out.push({ speaker: t.defendant.name, role: "defendant" });
+  }
+  return out.slice(0, 2);
+}
+
+export interface RaiseHandResult {
+  outcome: "escalate" | "hold_inquiry" | "warn" | "eject" | "counter_charge";
+  articleId?: string;
+  pauseTrial: boolean;
+  recordInTranscript: boolean;
+  penaltyFine: number;
+  ejected: boolean;
+  checklistPatch?: Partial<TrialAuditChecklist>;
+  speeches: LlmCourtSpeech[];
+  note: string;
+}
+
+const TREASON_RE = /谋逆|通敌|暗通外藩|反贼|私聚兵甲|大逆|废立|谋反/;
+const KEY_CLUE_RE = /伪证|同伙|另有真凶|主谋|时间矛盾|不在场|私印|密信|铜符|账册|血迹|物证|受贿|威胁|偏判|买通/;
+const JUNK_RE = /^(哈哈|嘻嘻|嘿嘿|吵吵|闹着玩|好玩|无聊|水字|路过|啦啦|哦哦)/;
+
+/** 旁听席玩家高权重举手进言评估 */
+export function evaluateRaiseHand(
+  t: TrialCase,
+  input: {
+    playerName: string;
+    statement: string;
+    evidenceText?: string;
+    judgeName: string;
+    warnCount?: number;
+  },
+): RaiseHandResult {
+  const s = clean(input.statement, 400);
+  const ev = clean(input.evidenceText, 160);
+  const warns = Number(input.warnCount ?? t.galleryWarnCount ?? 0);
+  const hasTreason = TREASON_RE.test(s);
+  const hasKeyClue = KEY_CLUE_RE.test(s);
+  const hasDetail = s.length >= 16 || ev.length >= 4;
+
+  // 1) 触及谋逆/重罪且逻辑充分或有凭据 → 当堂停下追问、改罪名/提格重审
+  if (hasTreason && (hasDetail || ev.length >= 4) && (ev.length >= 2 || hasKeyClue)) {
+    return {
+      outcome: "escalate",
+      articleId: "pc_101", // 谋逆罪
+      pauseTrial: true,
+      recordInTranscript: true,
+      penaltyFine: 0,
+      ejected: false,
+      checklistPatch: { accompliceChecked: true },
+      speeches: [
+        { speaker: input.judgeName, role: "judge", text: "啪！慢着！既涉「谋逆罪」，本案即刻停审记入堂录，改立重案提格押候复查！" },
+      ],
+      note: "举手点破谋逆要害：推官停审记档，改立《罪名书·谋逆罪》提格重审。",
+    };
+  }
+
+  // 2) 恶意诬告重罪却无凭无据 → 按律反坐
+  if (hasTreason && !ev && !hasKeyClue) {
+    return {
+      outcome: "counter_charge",
+      articleId: "pc_602", // 诬告反坐
+      pauseTrial: false,
+      recordInTranscript: true,
+      penaltyFine: 30,
+      ejected: false,
+      speeches: [
+        { speaker: input.judgeName, role: "judge", text: "无凭无据竟敢当堂指斥谋逆！依「诬告反坐」罚银三十灵石记档！" },
+      ],
+      note: "无据妄指重罪，依《罪名书·诬告反坐》罚银 30 灵石。",
+    };
+  }
+
+  // 3) 逻辑充分、触及要害矛盾 → 高权重停下追问、记入堂录与核案清单
+  if ((hasKeyClue && s.length >= 12) || ev.length >= 6) {
+    const patch: Partial<TrialAuditChecklist> = {};
+    if (/同伙|主谋|另有真凶/.test(s)) patch.accompliceChecked = true;
+    if (/伪证|时间矛盾|不在场/.test(s)) patch.testimonyTested = true;
+    if (ev.length >= 4) patch.evidenceClosed = false;
+    return {
+      outcome: "hold_inquiry",
+      pauseTrial: true,
+      recordInTranscript: true,
+      penaltyFine: 0,
+      ejected: false,
+      checklistPatch: patch,
+      speeches: [
+        { speaker: input.judgeName, role: "judge", text: "且慢！堂下这句进言戳中要害，书吏记入堂录，押后再查这一节！" },
+      ],
+      note: "进言切中要害，推官停审追问并记入堂录。",
+    };
+  }
+
+  // 4) 无据胡闹 → 初犯警告，再犯逐出公堂
+  if (JUNK_RE.test(s) || s.length < 10) {
+    if (warns >= 1) {
+      return {
+        outcome: "eject",
+        pauseTrial: false,
+        recordInTranscript: true,
+        penaltyFine: 10,
+        ejected: true,
+        speeches: [
+          { speaker: input.judgeName, role: "judge", text: "再三喧哗咆哮公堂！左右，将此人逐出堂外，罚银十灵石！" },
+        ],
+        note: "屡劝不听，已被惊堂木逐出公堂并罚银 10 灵石。",
+      };
+    }
+    return {
+      outcome: "warn",
+      pauseTrial: false,
+      recordInTranscript: true,
+      penaltyFine: 0,
+      ejected: false,
+      speeches: [
+        { speaker: input.judgeName, role: "judge", text: "啪！旁听席不得胡闹插话，再犯即刻逐出公堂！" },
+      ],
+      note: "无据插话，遭惊堂木警告一次。",
+    };
+  }
+
+  return {
+    outcome: "warn",
+    pauseTrial: false,
+    recordInTranscript: true,
+    penaltyFine: 0,
+    ejected: false,
+    speeches: [
+      { speaker: input.judgeName, role: "judge", text: "话虽听了，尚未切中实据。且退回旁听席肃静候听。" },
+    ],
+    note: "进言尚缺实据，推官暂令回席肃静。",
+  };
+}
+
+/** 将举手进言结果落入案卷状态 */
+export function applyRaiseHandToLitigation(
+  lit: LitigationState,
+  trialId: string,
+  input: {
+    playerName: string;
+    statement: string;
+    evidenceText?: string;
+    judgeName: string;
+    round: number;
+  },
+): { litigation: LitigationState; result: RaiseHandResult; trial?: TrialCase } {
+  const cur = lit.trials.find((x) => x.id === trialId);
+  if (!cur) {
+    const empty: RaiseHandResult = {
+      outcome: "warn", pauseTrial: false, recordInTranscript: false,
+      penaltyFine: 0, ejected: false, speeches: [], note: "案卷不存在。",
+    };
+    return { litigation: lit, result: empty };
+  }
+  const res = evaluateRaiseHand(cur, input);
+  const next: TrialCase = {
+    ...cur,
+    evidence: [...cur.evidence],
+    transcript: [...cur.transcript],
+    galleryWarnCount: (cur.galleryWarnCount || 0) + (res.outcome === "warn" ? 1 : 0),
+    galleryEjected: cur.galleryEjected || res.ejected,
+  };
+  if (res.outcome === "escalate") {
+    next.escalated = true;
+    next.articleId = res.articleId || "pc_101";
+    next.status = "hearing";
+    if (next.phase === "deliberation" || next.phase === "verdict") next.phase = "cross_examination";
+  }
+  if (input.evidenceText && res.pauseTrial) {
+    next.evidence.push({
+      kind: "physical",
+      text: clean(input.evidenceText, 160),
+      weight: 3,
+      side: "defendant",
+      source: "举手呈线索",
+    });
+  }
+  if (res.checklistPatch) {
+    next.auditChecklist = { ...computeAuditChecklist(next), ...res.checklistPatch };
+  }
+  if (res.recordInTranscript) {
+    pushTranscript(next, [
+      {
+        speaker: `${input.playerName}（举手进言）`,
+        role: "player",
+        kind: "cry",
+        text: `${clean(input.statement, 400)}${input.evidenceText ? `（呈：${clean(input.evidenceText, 100)}）` : ""}`,
+      },
+      ...res.speeches.slice(0, 2).map((s) => ({ speaker: s.speaker, role: s.role, kind: "speech" as const, text: s.text })),
+    ], input.round);
+  }
+  return {
+    litigation: { ...lit, trials: lit.trials.map((x) => (x.id === trialId ? next : x)) },
+    result: res,
+    trial: next,
   };
 }
