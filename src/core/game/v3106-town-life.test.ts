@@ -704,7 +704,7 @@ describe("v3.106.0 · 百业志（商店系统 + 斗兽场 M1）", () => {
     const board = buildTownLifeBoard(tb);
     expect(board).toContain("闹过事");
     expect(board).toContain("轰出门");
-    expect(board).toContain("冷脸期到第 2 日");
+    expect(board).toContain("冷脸期到第 1 年 · 1 月 2 日");
     expect(board).not.toContain("霓裳阁");
     expect(board).not.toContain("- 斗兽场：");
 

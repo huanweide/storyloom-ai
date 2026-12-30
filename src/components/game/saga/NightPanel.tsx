@@ -1,3 +1,4 @@
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import type { publicVisit } from "@/core/game/night-story-server";
@@ -156,7 +157,7 @@ function Deed({ x, act, busy, currency = "灵石", wallet }: Props) {
   if (!e.mine && !m.canBuy && !m.deed && m.status !== "vacant") return null;
   return <section className="nv-deed" aria-label="宅契">
     <div className="nv-title"><b>宅契</b><span>
-      {e.mine ? "归你所有" : m.deed ? "已过户" : m.canBuy ? "第 " + m.buyUntil + " 日截止" : "等待下一任宅主"}
+      {e.mine ? "归你所有" : m.deed ? "已过户" : m.canBuy && m.buyUntil != null ? formatCalendarDay(m.buyUntil) + " 截止" : "等待下一任宅主"}
     </span></div>
     {m.canBuy && (seal === "buy" ? <div className="nv-inline">
       <button type="button" disabled={busy || short} data-night="deedBuy"

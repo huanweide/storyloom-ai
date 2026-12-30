@@ -463,7 +463,7 @@ export interface WorldFacts {
   presentNames?: string[];
 }
 
-import { PERIOD_NAMES } from "./world-clock";
+import { formatCalendarClock, normalizeClock } from "./world-clock";
 const WORLD_EVENT_TAIL = 12;
 
 function truncateText(text: string, max: number): string {
@@ -689,12 +689,11 @@ export function buildWorldGraphFromFacts(facts: WorldFacts): WorldGraph {
 
   // 世界时钟
   if (facts.clock && typeof facts.clock.day === "number") {
-    const period = PERIOD_NAMES[Number(facts.clock.period) || 0] ?? PERIOD_NAMES[0];
     slots.push({
       id: "slot:clock",
       kind: "timer",
       label: "游戏内时间",
-      value: `第${facts.clock.day}日·${period}`,
+      value: formatCalendarClock(normalizeClock(facts.clock), { compact: true }),
       updatedEventId: eventId,
     });
   }

@@ -53,7 +53,7 @@ it("匠人新作展示本店公开巧思、所求与进度，过往作品不进�
   expect(progress).toHaveAttribute("value","3");
   expect(progress).toHaveAttribute("max","8");
   const works=screen.getByRole("region",{name:"往日新作"});
-  expect(works).toHaveTextContent(/第 4 日.*引缆钩.*雨中牵缆.*售出 2 件/);
+  expect(works).toHaveTextContent(/第 1 年 · 1 月 4 日.*引缆钩.*雨中牵缆.*售出 2 件/);
   expect(screen.queryByRole("textbox",{name:"按现成图样办理"})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"图样"}));
   expect(screen.queryByText(/引缆钩/)).not.toBeInTheDocument();
@@ -247,7 +247,7 @@ it("公开交易按最近在前折叠展示，币种和价格沿用成交记录"
   expect(panel).not.toHaveAttribute("open");
   fireEvent.click(heading);
   expect(panel).toHaveAttribute("open");
-  expect(panel).toHaveTextContent(/第 5 日.*小云.*弯刀.*17 文.*第 2 日.*阿宁.*佩剑.*10 银两/);
+  expect(panel).toHaveTextContent(/第 1 年 · 1 月 5 日.*小云.*弯刀.*17 文.*第 1 年 · 1 月 2 日.*阿宁.*佩剑.*10 银两/);
   fireEvent.click(screen.getByRole("button",{name:"图样"}));
   expect(screen.getByRole("button",{name:"问价与工序"})).toBeInTheDocument();
 });

@@ -5,7 +5,7 @@ import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
 import { applyDungeonAction } from "@/core/game/dungeon";
-import { isDeepNight, normalizeClock, PERIOD_NAMES } from "@/core/game/world-clock";
+import { formatCalendarClock, isDeepNight, normalizeClock } from "@/core/game/world-clock";
 import { normalizePlaces, registerPlace, cleanPlaceName } from "@/core/game/place-ledger";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
 import { appendEvent } from "@/core/game/world-memory";
@@ -29,7 +29,7 @@ type Input={
 };
 function timeLabel(ext:Row) {
   const clock=normalizeClock(ext.clock);
-  return "第"+clock.day+"日 · "+PERIOD_NAMES[clock.period];
+  return formatCalendarClock(clock);
 }
 function visibleRecord(rec:WorldRecord) {
   const {phase,place,turns,revision,seen}=rec;

@@ -1,3 +1,4 @@
+import { formatCalendarDay } from "@/core/game/world-clock";
 import type { publicVisit } from "@/core/game/night-story-server";
 import { roomName } from "@/core/game/inn-cast";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
@@ -207,7 +208,7 @@ export function InnMenu({
           {p.appointments.map((c) => (
             <p key={c.name}>
               {c.name}　
-              {c.day >= x.clock.day ? "第 " + c.day + " 日 · 大堂相见 " : ""}
+              {c.day >= x.clock.day ? formatCalendarDay(c.day) + " · 大堂相见 " : ""}
               {c.work === "help"
                 ? "待查验"
                 : c.work === "sample"

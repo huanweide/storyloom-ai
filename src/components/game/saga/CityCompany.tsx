@@ -1,4 +1,5 @@
 "use client";
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { ageMark } from "./role-age";
 import { Figure } from "@/components/game/NameGlyph";
 import type { publicVisit } from "@/core/game/night-story-server";
@@ -139,7 +140,7 @@ export function CityCompany({
           )}
           {p.nextStop && !p.joined && !p.room && (
             <p>
-              第{p.nextStop.day}日白天 · {p.nextStop.place}　
+              {formatCalendarDay(p.nextStop.day)}白天 · {p.nextStop.place}　
               {p.nextStop.purpose}
             </p>
           )}

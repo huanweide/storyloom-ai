@@ -8,6 +8,7 @@
  * v3.47.0：衣柜库（多款常服/礼服/劲装/寝衣/甲胄/兵刃）可换装；攒一批操作后点「结算」→ 一次 LLM 结算
  * （主角自己也有心声与身体反应：会害羞、会觉得不知廉耻……）。
  */
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { insertionBlock } from "@/core/game/doll-equipment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BODY_MODELS } from "./body-model-data";
@@ -968,7 +969,7 @@ export function AttirePanel({
     const c=item.craft;
     if (!c) return [];
     const wearing=worn[c.slot]?.itemId===c.id;
-    const note=[c.city,c.maker,"第"+c.day+"天",c.id].join(" · ");
+    const note=[c.city,c.maker,formatCalendarDay(c.day,{compact:true}),c.id].join(" · ");
     return [{id:c.id,name:item.name,slot:c.slot,slotLabel:SLOT_DEFS.find(s=>s.id===c.slot)?.label||c.slot,
       kind:"craft",kindLabel:c.maker,source:"craft",physical:item,owned:true,worn:wearing,everWorn:wearing,
       rarity:"craft",rarityLabel:"工坊",note,lore:note}];

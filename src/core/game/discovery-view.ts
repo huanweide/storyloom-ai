@@ -44,7 +44,7 @@ function classify(s: string): DiscoveryKind {
   if (/(物品|获得|失去|损坏|装备|拾得|拿到)/.test(s)) return "item";
   if (/(好感|关系|亲近|敌意|冷淡|翻脸)/.test(s)) return "relation";
   if (/(线索|伏笔|记下|线索册)/.test(s)) return "clue";
-  if (/(时辰|第.日|天亮|入夜|过了)/.test(s)) return "time";
+  if (/(时辰|第.日|第\s*\d+\s*年|天亮|入夜|过了)/.test(s)) return "time";
   return "event";
 }
 

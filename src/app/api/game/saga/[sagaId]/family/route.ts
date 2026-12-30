@@ -23,7 +23,7 @@ import {
   parentRelationFor,
   childRelationFor,
 } from "@/core/game/family-life";
-import { normalizeClock, type WorldClock } from "@/core/game/world-clock";
+import { formatCalendarDay, normalizeClock, type WorldClock } from "@/core/game/world-clock";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { looksLikePersonName } from "@/core/game/character-admission";
 import { familyAvatarName } from "@/core/game/family-avatar";
@@ -291,7 +291,7 @@ export async function PATCH(req: Request, { params }: Params) {
     });
     family.events.push({
       id: `preg_${id}`, type: "pregnancy", day, chapter, round,
-      text: `${mother} 有孕，预计第 ${day + family.settings.pregnancyDays} 日生产`,
+      text: `${mother} 有孕，预计 ${formatCalendarDay(day + family.settings.pregnancyDays)} 生产`,
     });
   } else if (action === "recordBirth") {
     const pregnancyId = String(body.pregnancyId || "");
@@ -305,7 +305,7 @@ export async function PATCH(req: Request, { params }: Params) {
       }
     }
     if (day < pregnancy.dueDay) {
-      return NextResponse.json({ error: `还没到预产期（第 ${pregnancy.dueDay} 日），不能提前生产；如剧情确有早产，请先调整孕期设置` }, { status: 409 });
+      return NextResponse.json({ error: `还没到预产期（${formatCalendarDay(pregnancy.dueDay)}），不能提前生产；如剧情确有早产，请先调整孕期设置` }, { status: 409 });
     }
     const requestedSex = body.sex === "男" || body.sex === "女" ? body.sex : null;
     const sexSeed = [...pregnancy.id].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0, 7);

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, CircleCheck, Feather, Landmark, MapPin, ScrollText, Send, Megaphone, Users } from "lucide-react";
 import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
@@ -104,7 +105,7 @@ function CityForm({desk,v}:{desk:Desk;v:PactView}){
   const issuer=payer?v.me:city.name, holder=payer?city.name:v.me;
   const goods=Array.from(new Set(payer?city.theirs:city.mine));
   const loan=kind==="loan";
-  const line=loan?issuer+"向"+holder+"借 "+amount+v.currency+"，第 "+until+" 日还清本金，不计利息。":
+  const line=loan?issuer+"向"+holder+"借 "+amount+v.currency+"，"+formatCalendarDay(until)+" 还清本金，不计利息。":
     issuer+"支付 "+amount+v.currency+"，向"+holder+"买入「"+(item||"待选物品")+"」一件，确认后钱货两清。";
   return <>
     {!old&&<div className="pc-mode">{(["task","loan","sale"] as const).map(k=>
@@ -123,7 +124,7 @@ function CityForm({desk,v}:{desk:Desk;v:PactView}){
             <option value="yes">{loan?"我借入":"我买入"}</option><option value="no">{loan?"我借出":"我卖出"}</option>
           </select></label>
           <label>{loan?"本金":"成交价"}（{v.currency}）<input required type="number" min={1} max={10000000} step={1} value={amount||""} onChange={e=>setAmount(Number(e.target.value))}/></label>
-          {loan?<label>还款日（今天第 {v.day} 日）<input type="number" required min={v.day+1} step={1} value={until||""} onChange={e=>setUntil(Number(e.target.value))}/></label>:
+          {loan?<label>还款日（今天 {formatCalendarDay(v.day)}）<input type="number" required min={v.day+1} step={1} value={until||""} onChange={e=>setUntil(Number(e.target.value))}/></label>:
             <label>交付一件<select required value={goods.includes(item)?item:""} onChange={e=>setItem(e.target.value)}>
               <option value="">{goods.length?"选择卖方持有的物品":"暂无可出售的实物"}</option>
               {goods.map(g=><option key={g} value={g}>{g}</option>)}
@@ -180,7 +181,7 @@ function Form({desk,v}:{desk:Desk;v:PactView}){
       <option value="hunt">人物悬赏</option>{Object.entries(goals).map(([k,x])=><option value={k} key={k}>{x}</option>)}</select></label>
       {!t.hunt&&<label>{t.kind==="visit"?"要见的人（可选）":t.kind==="deed"?"行动对象":"物品原名"}<input list={t.kind==="delivery"||t.kind==="collect"?"pc-goods":"pc-people"} required={t.kind!=="visit"} value={t.subject} maxLength={55} onChange={e=>change({subject:e.target.value})} placeholder={t.kind==="visit"?"留空则只核对到访":"写下原名"}/></label>}
       {t.kind==="delivery"&&<label>收件人<input required list="pc-people" maxLength={40} value={t.recipient||""} onChange={e=>change({recipient:e.target.value})}/></label>}
-      <label>期限（今天第 {v.day} 天）<input type="number" min={v.day} placeholder="不限期" value={t.until??""} onChange={e=>change({until:e.target.value?Number(e.target.value):null})}/></label>
+      <label>期限（今天 {formatCalendarDay(v.day)}）<input type="number" min={v.day} placeholder="不限期" value={t.until??""} onChange={e=>change({until:e.target.value?Number(e.target.value):null})}/></label>
     </div>
     {t.hunt&&<section className="pc-track">
       <strong>寻人帖　·　{aims[t.hunt.aim]}</strong>
@@ -241,7 +242,7 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
       <dt>去处</dt><dd>{targetText(t)}</dd>
       <dt>{loan?"还款":sale?"货物":"验收"}</dt><dd>{loan?t.issuer+"还给"+t.holder+"，不计利息":sale?t.holder+"交付「"+t.subject+"」一件":goals[t.kind]+"「"+t.subject+"」"+(t.returnProof?"，带回"+(j.origin||"原处")+"交差":"")}</dd>
       <dt>{loan?"本金":sale?"成交价":"报酬"}</dt><dd>{payText(t.reward,j.currency)} · {loan?(owed?"已放款，待归还":j.payment==="paid"?"本金已还":"确认后放款"):sale?(j.stage==="done"?"钱货两清":"确认后同时交割"):modes[t.mode]+(!draft?" · "+payment[j.payment]:"")}</dd>
-      <dt>期限</dt><dd>{t.until?"最迟第 "+t.until+" 天":"不限期"}{j.xp?"　行旅历练 +"+j.xp:""}</dd>
+      <dt>期限</dt><dd>{t.until?"最迟 "+formatCalendarDay(t.until):"不限期"}{j.xp?"　行旅历练 +"+j.xp:""}</dd>
       <dt>知情</dt><dd>{[...new Set([t.issuer,t.holder,...(t.witnesses||[])].filter(Boolean))].join("、")}{s==="open"?" · 公开榜文":""}</dd>
     </dl>
     {j.proof&&<p className="pc-proof"><CircleCheck/>{j.proof}</p>}
@@ -283,7 +284,7 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
     </fieldset>}
     <details><summary>看约定记录 · {j.log.length} 条</summary>
       {j.history?.map((prev,i)=><p key={i}>旧稿 · {prev.text}　{payText(prev.reward,j.currency)} · {modes[prev.mode]}</p>)}
-      {j.log.map((e,i)=><p key={i}>第 {e.day} 天　{e.line}<small>知情者　{e.knownBy.join("、")}</small></p>)}
+      {j.log.map((e,i)=><p key={i}>{formatCalendarDay(e.day)}　{e.line}<small>知情者　{e.knownBy.join("、")}</small></p>)}
       {!h?.incoming&&!draft&&v.present.length>0&&<div className="pc-row"><select value={to} aria-label="告诉在场的人" onChange={e=>setTo(e.target.value)}><option value="">选择听众</option>{v.present.map(x=><option key={x}>{x}</option>)}</select>
         <button disabled={!!desk.busy||!to} onClick={()=>job("tell",{to})}>转述近况</button></div>}
     </details>

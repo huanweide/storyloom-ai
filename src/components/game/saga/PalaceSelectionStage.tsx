@@ -1,4 +1,5 @@
 "use client";
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { publicVisit } from "@/core/game/night-story-server";
@@ -67,7 +68,7 @@ export function PalaceSelectionStage({ x, initialMode = "guard", busy, error, on
       ? `${sch.size} 进 ${sch.quota} · 已发榜`
       : sch.open
         ? `${sch.size} 进 ${sch.quota} · 开考中`
-        : `第 ${sch.nextDay} 日开选`;
+        : `${formatCalendarDay(sch.nextDay)} 开选`;
 
   const sleepers = isBarracks ? x.sleeping.slice(0, 4) : [];
   const guardOnWatch = isBarracks ? p.awake[0] || s.officer || "沈执衡" : "";
@@ -88,7 +89,7 @@ export function PalaceSelectionStage({ x, initialMode = "guard", busy, error, on
       : "值守 · 清醒"
     : selectedCandidate
       ? `${selectedCandidate.isPlayer ? "本人" : "同批候选"} · ${selectedCandidate.age}岁`
-      : `${examinerRole} · 第 ${x.clock.day} 日`;
+      : `${examinerRole} · ${formatCalendarDay(x.clock.day)}`;
 
   const voiceText = isBarracks
     ? selectedSleeper
@@ -104,7 +105,7 @@ export function PalaceSelectionStage({ x, initialMode = "guard", busy, error, on
           ? `本批 ${sel.candidates.length} 人已齐，择优录取 ${sel.quota} 人。请依次展露本事或作答。`
           : sch.open
             ? `${sch.venueName}已鸣鼓开选，点名凑齐同批 ${sch.size} 人后统一考核。`
-            : `今日未开选，下期将于第 ${sch.nextDay} 日白日开选。`;
+            : `今日未开选，下期将于 ${formatCalendarDay(sch.nextDay)} 白日开选。`;
 
   async function run(op: string, body: Record<string, unknown> = {}) {
     setFailed(false);

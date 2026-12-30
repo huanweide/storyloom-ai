@@ -269,7 +269,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
       'meName={saga?.playAsName || ""}',
       "items={items}",
       'placeLabel={places.current || ""}',
-      'timeLabel={`第${clock.day}日·${PERIOD_NAMES[clock.period] || PERIOD_NAMES[0]}`}',
+      "timeLabel={formatCalendarClock(clock, { compact: true })}",
       'disabled={status !== "playing"}',
       'onAct={(t) => { void act("custom", t); }}',
       // v3.43.0：互动页点「传音」先收起互动抽屉再开传音（两块不再叠着）

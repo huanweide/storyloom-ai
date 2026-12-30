@@ -1,5 +1,6 @@
 "use client";
 /** 栖云酒楼。座次、留约和柜上生意全取本轮回包，切换焦点不推进时辰。 */
+import { formatCalendarDay } from "@/core/game/world-clock";
 import { useEffect, useRef, useState } from "react";
 import type { publicVisit } from "@/core/game/night-story-server";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
@@ -480,7 +481,7 @@ export function InnStage(p: InnStageProps) {
               <p key={c.name} className="iv-line-item">
                 <b>{c.name} · {ageMark(ageOf(x, c))}</b>
                 <span>
-                  {c.day >= x.clock.day ? " 第 " + c.day + " 日 · 大堂相见" : ""}
+                  {c.day >= x.clock.day ? " " + formatCalendarDay(c.day) + " · 大堂相见" : ""}
                   {c.work === "help"
                     ? " · 待查验"
                     : c.work === "sample"

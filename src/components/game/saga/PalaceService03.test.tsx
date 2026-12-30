@@ -109,7 +109,7 @@ describe("03 · PalaceService 招聘与侍卫营界面", () => {
   it("pending 候验页明示到期日与不可逆后果，移除旧 bribe/swear，支持自由商谈免验（零银）", async () => {
     const { act } = mount({ role: "pending", day: 3, due: 5 });
     fireEvent.click(screen.getByRole("button", { name: /侍卫营|内侍监/ }));
-    expect(document.body.textContent).toContain("第 5 日");
+    expect(document.body.textContent).toContain("第 1 年 · 1 月 5 日");
     expect(document.body.textContent).toMatch(/阉人/);
     expect(screen.queryByRole("button", { name: /确认净身入籍/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /取回报名单/ })).toBeNull();

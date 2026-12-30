@@ -33,7 +33,7 @@ export type ShopId = (typeof SHOP_IDS)[number];
 export type LifeBuildingId = ShopId | "arena";
 export const LIFE_BUILDING_IDS: ReadonlyArray<LifeBuildingId> = [...SHOP_IDS, "arena"];
 
-import { PERIOD_NAMES, PERIODS_PER_DAY } from "./world-clock";
+import { formatCalendarClock, formatCalendarDay, PERIOD_NAMES, PERIODS_PER_DAY } from "./world-clock";
 export const PERIOD_LABELS = PERIOD_NAMES;
 
 export interface LifeZoneDef {
@@ -1231,7 +1231,7 @@ function withEvent<T extends { events: LifeEvent[] }>(life: T, e: LifeEvent, at:
 
 function banText(life: { bannedUntil: LifeClock | null }, clock?: Partial<LifeClock>): string | null {
   if (!life.bannedUntil || !clock) return null;
-  if (clockTotal(normClock(clock)) < clockTotal(life.bannedUntil)) return `第 ${life.bannedUntil.day} 日${periodLabel(life.bannedUntil.period)}`;
+  if (clockTotal(normClock(clock)) < clockTotal(life.bannedUntil)) return formatCalendarClock({ day: life.bannedUntil.day, period: life.bannedUntil.period });
   return null;
 }
 
@@ -1814,7 +1814,7 @@ export function settleTownLife(
       const mood = bustle >= 65 ? "客人挤得转不开身" : bustle >= 40 ? "三三两两有人在柜前站着" : "冷冷清清守着一柜货";
       l = {
         ...l,
-        events: addEvent(l.events, { at: nowTs, round, kind: "tick", text: `第 ${day} 日${periodLabel(period)} · ${def.name}${mood}，柜上进账 ${income}。` }),
+        events: addEvent(l.events, { at: nowTs, round, kind: "tick", text: `${formatCalendarClock({ day, period })} · ${def.name}${mood}，柜上进账 ${income}。` }),
       };
       shops[def.id] = l;
     }
@@ -1832,7 +1832,7 @@ export function settleTownLife(
             at: nowTs,
             round,
             kind: "tick",
-            text: `第 ${day} 日赛程贴上榜墙：${fresh.map((c) => `${periodLabel(c.period)} ${c.left} 对 ${c.right}`).join("；")}。`,
+            text: `${formatCalendarDay(day)}赛程贴上榜墙：${fresh.map((c) => `${periodLabel(c.period)} ${c.left} 对 ${c.right}`).join("；")}。`,
           }),
         };
       }
@@ -1851,7 +1851,7 @@ export function settleTownLife(
           at: nowTs,
           round,
           kind: "tick",
-          text: `第 ${day} 日${periodLabel(period)} · ${card.left} 对 ${card.right}：${winner} 收下这一场，彩头 ${card.stake} 归台下押对的人。`,
+          text: `${formatCalendarClock({ day, period })} · ${card.left} 对 ${card.right}：${winner} 收下这一场，彩头 ${card.stake} 归台下押对的人。`,
         });
         if (period >= 2) {
           const cut = Math.max(2, Math.round(card.stake * 0.1 * wi));
@@ -1926,7 +1926,7 @@ export function buildTownLifeBoard(raw: unknown, opts: { who?: string; maxPlots?
     }
     if (s.bannedUntil) {
       lines.push(
-        `- 闹过事：你在${def.name}大闹了一场，被${def.keeper}当场轰出门、口碑掉了；冷脸期到第 ${s.bannedUntil.day} 日${periodLabel(s.bannedUntil.period)}，那之前再上门也进不去门。`,
+        `- 闹过事：你在${def.name}大闹了一场，被${def.keeper}当场轰出门、口碑掉了；冷脸期到${formatCalendarClock({ day: s.bannedUntil.day, period: s.bannedUntil.period })}，那之前再上门也进不去门。`,
       );
     }
     const acts = s.plots.filter((p) => p.status === "open").slice(0, maxPlots);
@@ -1943,7 +1943,7 @@ export function buildTownLifeBoard(raw: unknown, opts: { who?: string; maxPlots?
     lines.push(`- 斗兽场：${parts.join("；")}。`);
     if (a.bannedUntil) {
       lines.push(
-        `- 闹过事：你在斗兽场大闹了一场，被${ARENA_DEF.keeper}当场轰出门、场子热度掉了；冷脸期到第 ${a.bannedUntil.day} 日${periodLabel(a.bannedUntil.period)}，那之前再上门也进不去。`,
+        `- 闹过事：你在斗兽场大闹了一场，被${ARENA_DEF.keeper}当场轰出门、场子热度掉了；冷脸期到${formatCalendarClock({ day: a.bannedUntil.day, period: a.bannedUntil.period })}，那之前再上门也进不去。`,
       );
     }
     for (const p of a.plots.filter((x) => x.status === "open").slice(0, maxPlots)) lines.push(...plotBoardLines(p));

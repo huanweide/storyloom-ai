@@ -1,4 +1,5 @@
 "use client";
+import {formatCalendarDay} from "@/core/game/world-clock";
 import {lazy,Suspense,useEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import type {publicVisit} from "@/core/game/night-story-server";
@@ -87,7 +88,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
   const postAvailable=!!pickedPost&&s.canPost&&room===pickedPost.room&&job.rank>=pickedPost.rank;
   const duePassed=!!(job.due&&x.clock.day>=job.due);
   const postBtnTitle=isGuard?"侍卫营":job.role?"内侍监":"侍卫营与内侍监";
-  const postBtnSub=isGuard?s.guardRankName+" · "+(s.canPost?"今日可当值":"查履历与差事"):job.role==="pending"?"候验 · 第 "+job.due+" 日到期":job.role==="applicant"?"继续验身":access.employed?s.designation+" · 查当值簿":"招录侍卫 / 报名内侍";
+  const postBtnSub=isGuard?s.guardRankName+" · "+(s.canPost?"今日可当值":"查履历与差事"):job.role==="pending"?"候验 · "+formatCalendarDay(job.due)+" 到期":job.role==="applicant"?"继续验身":access.employed?s.designation+" · 查当值簿":"招录侍卫 / 报名内侍";
   return <>
     {(!room||outer||garden)&&<button type="button" data-op="court-clothes" onClick={()=>open("clothes")}>
       尚衣局<small>{access.uniform?"已穿齐 · 换回常服":"假扮内侍或亲卫"}</small></button>}
@@ -109,7 +110,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
       <div className={css.frame}>
         <header className={css.top}>
           <span>{figures?"内务":"六宫"}</span><h2>{titles[page]}</h2>
-          <small>{figures?"第 "+x.clock.day+" 日　·　随身 "+budget:shiftRoom?.name+"　·　"+(night?"入夜":"日间")}</small>
+          <small>{figures?formatCalendarDay(x.clock.day)+"　·　随身 "+budget:shiftRoom?.name+"　·　"+(night?"入夜":"日间")}</small>
           <button type="button" onClick={close} disabled={pending} aria-label="收起值簿">合上　×</button>
         </header>
         <div className={css.openBook}>
@@ -201,7 +202,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
               </>:resting?<>
                 <h3>{job.role==="pending"?"候验到期提醒":"旧报名单待验"}</h3>
                 {job.role==="pending"?<div className={css.risk}>
-                  <strong>第 {job.due} 日验身到期（当前第 {x.clock.day} 日）</strong>
+                  <strong>{formatCalendarDay(job.due)} 验身到期（当前 {formatCalendarDay(x.clock.day)}）</strong>
                   <small>逾期未与掌事谈妥免验，将不可逆净身入籍：生命值减 10，名声加「阉人」。当前第 3 日到期为开发试定规则。</small>
                 </div>:<p>门闩落下，掌事停了笔。「旧花名册还挂着你的名。你想怎么办？」</p>}
                 {!s.clerk?<p>内侍监掌事今日不在。</p>:night?<p>今日的花名册已封，请明早再来。</p>:<>
@@ -237,7 +238,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
                 {track==="guard"?<>
                   <h3>{s.schedules.guard.label} · {s.schedules.guard.size} 进 {s.schedules.guard.quota}</h3>
                   <p>{s.schedules.guard.summary}</p>
-                  <small>{s.schedules.guard.open?"当前正值选拔期（"+s.schedules.guard.venueName+"）":"下次开放：第 "+s.schedules.guard.nextDay+" 日白日"}</small>
+                  <small>{s.schedules.guard.open?"当前正值选拔期（"+s.schedules.guard.venueName+"）":"下次开放："+formatCalendarDay(s.schedules.guard.nextDay)+" 白日"}</small>
                   {!s.officer?<p>当值将领今日不在。</p>:<>
                     {(!job.selection||job.selection.track!=="guard"||job.selection.day!==x.clock.day)&&<div className={css.actions}>
                       <button type="button" disabled={locked||!s.schedules.guard.open} data-op="palaceSelectBatch-guard"
@@ -269,7 +270,7 @@ export function PalaceService({x,busy,act,talk,error,currency}:Props){
                 </>:<>
                   <h3>{s.schedules.eunuch.label} · {s.schedules.eunuch.size} 进 {s.schedules.eunuch.quota}</h3>
                   <p>{s.schedules.eunuch.summary}</p>
-                  <small>{s.schedules.eunuch.open?"当前正值选拔期（"+s.schedules.eunuch.venueName+"）":"下次开放：第 "+s.schedules.eunuch.nextDay+" 日白日"}</small>
+                  <small>{s.schedules.eunuch.open?"当前正值选拔期（"+s.schedules.eunuch.venueName+"）":"下次开放："+formatCalendarDay(s.schedules.eunuch.nextDay)+" 白日"}</small>
                   <div className={css.risk}><strong>{s.alreadySworn?"你已是内侍身份，照实入籍不重复扣血。":"若到期未谈妥，将不可逆净身入籍：生命值减 10，名声加「阉人」。"}</strong></div>
                   {!s.clerk?<p>内侍监掌事今日不在。</p>:!s.canSwear?<p>当前身份不符合内侍报名条件。</p>:<>
                     {(!job.selection||job.selection.track!=="eunuch"||job.selection.day!==x.clock.day)&&<div className={css.actions}>

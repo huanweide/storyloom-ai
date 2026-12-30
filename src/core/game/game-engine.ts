@@ -63,7 +63,7 @@ import { injectNarrativeStyle, narrativeStyleFromConfig } from "./narrative-styl
 import { BASE_VERBS, inferVerb } from "./verbs";
 import { profileForDescribe } from "./action-family";
 // 世界层（2026-11-15）：真实时钟 / 地点账 / 后果三行。三件都是逻辑事，不含世界常识。
-import { advanceClock, applyNarrativeTimeShift, describeClock, extractNarrativeTimeShift, normalizeClock, resolveOpeningClock, type WorldClock } from "./world-clock";
+import { advanceClock, applyNarrativeTimeShift, describeClock, extractNarrativeTimeShift, formatCalendarDay, normalizeClock, resolveOpeningClock, type WorldClock } from "./world-clock";
 import {
   normalizePlaces, registerPlace, travelTo, detectTravelIntent, type PlaceState,
 } from "./place-ledger";
@@ -5138,7 +5138,7 @@ worldStateInjected?: boolean;
     if (conceptionResolved.conceived.length) {
       narrativeDiscoveries.push(...conceptionResolved.conceived.map((p) => ({
         kind: "event" as const,
-        text: `${p.mother} 有孕了，预计第 ${p.dueDay} 日生产${p.fatherKnown === false ? "——孩子的生父是谁，却一时说不清" : ""}`,
+        text: `${p.mother} 有孕了，预计 ${formatCalendarDay(p.dueDay)} 生产${p.fatherKnown === false ? "——孩子的生父是谁，却一时说不清" : ""}`,
       })));
     }
     const currentChapterIndex = ctx.sagaMeta?.chapterIndex ?? 0;

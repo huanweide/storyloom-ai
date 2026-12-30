@@ -1,4 +1,5 @@
 "use client";
+import { formatCalendarDay } from "@/core/game/world-clock";
 import {ageMark} from "./role-age";
 import { gameAudio } from "./game-audio";
 import { useState, useEffect, useRef } from "react";
@@ -297,7 +298,7 @@ export function RainDesk({
             </header>
             <div className={css.status} role="status">
               <span>
-                {busy ? "正在处理…" : message || "第 " + (v?.clock.day || 1) + " 天 · " + (v?.here || "城中")}
+                {busy ? "正在处理…" : message || formatCalendarDay(v?.clock.day || 1) + " · " + (v?.here || "城中")}
               </span>
               <b className={css.balance}>
                 {v?.balance} {unit}
@@ -441,7 +442,7 @@ export function RainDesk({
                           {v.receipt.gross - v.receipt.income} {unit}
                         </div>
                         <small>
-                          第 {v.receipt.day} 日　{v.receipt.turns} 轮 · 满意 {v.receipt.score} · 体力 −
+                          {formatCalendarDay(v.receipt.day)}　{v.receipt.turns} 轮 · 满意 {v.receipt.score} · 体力 −
                           {v.receipt.spent}
                         </small>
                       </article>
@@ -734,7 +735,7 @@ export function RainDesk({
                           {!!x.income &&
                             button(
                               "collect",
-                              "第 " + x.due + " 日收 " + x.income + " " + unit,
+                              formatCalendarDay(x.due) + "收 " + x.income + " " + unit,
                               { id: x.id },
                               v.clock.day < x.due,
                             )}

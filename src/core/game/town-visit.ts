@@ -18,9 +18,10 @@ import {neighborLedger,neighborGifts,roomBook,roomCode,roomLinks,roomOffers,sett
 import {companionAct} from "./town-companion";
 import {
   advanceClock,
+  formatCalendarClock,
+  formatCalendarDay,
   isDeepNight,
   normalizeClock,
-  PERIOD_NAMES,
   PERIODS_PER_DAY,
   type WorldClock,
 } from "./world-clock";
@@ -1054,10 +1055,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
     shopId: shop?.id,
     roomHint: palace?.hint || inside?.hint || door?.hint || building.blurb,
     time:
-      "第 " +
-      clock.day +
-      " 日 · " +
-      PERIOD_NAMES[clock.period] +
+      formatCalendarClock(clock) +
       " · " +
       (3 - v.step) +
       " 行动" +
@@ -1316,9 +1314,9 @@ export function visitAction(
           term +
           " 日；到期息 " +
           termInterest(amount, term) +
-          " 灵石，第 " +
-          opened.term.dueDay +
-          " 日转入活期。";
+          " 灵石，" +
+          formatCalendarDay(opened.term.dueDay) +
+          " 转入活期。";
       } else {
         if (amount < BANK_MIN_DEMAND)
           throw Error("活期最少存 " + BANK_MIN_DEMAND + " 灵石");
@@ -2073,13 +2071,10 @@ export function visitAction(
     msg = "已到" + visitView({ ...ext, ...next }, me, sheets,items).place;
   else {
     if (["dawn", "night", "wait"].includes(op))
-      msg = "等到第" + next.clock.day + "日" + PERIOD_NAMES[next.clock.period];
+      msg = "等到" + formatCalendarClock(next.clock);
     next.townVisit.trail = [
       ...v.trail,
-      "第" +
-        clock.day +
-        "日" +
-        PERIOD_NAMES[clock.period] +
+      formatCalendarClock(clock) +
         " · " +
         view.place +
         " · " +

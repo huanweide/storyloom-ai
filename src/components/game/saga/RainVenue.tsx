@@ -1,4 +1,5 @@
 "use client";
+import { formatCalendarDay } from "@/core/game/world-clock";
 import {ageMark} from "./role-age";
 import { gameAudio } from "./game-audio";
 import { RainLive, RainRooms, RainEdgeRail } from "./RainLive";
@@ -905,7 +906,7 @@ function Court(p: Props) {
         <div className="rv-scene rl-scene" data-room-scene="chamber">
           <main className="rl-main">
             <section className="rl-focus" role="status">
-              <div className="rl-kicker">第 {last.day} 日 · 雅间</div>
+              <div className="rl-kicker">{formatCalendarDay(last.day)} · 雅间</div>
               <h2>{last.name} · 席散</h2>
               <p>{last.summary}</p>
               <p>

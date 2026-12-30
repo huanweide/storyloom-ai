@@ -18,6 +18,8 @@
  * 全部是纯函数与提示词拼装，不碰数据库、不调模型（调用点在 writeChapterExperiences）。
  */
 
+import { formatCalendarDay } from "./world-clock";
+
 export type BiographyUnit = "chapters" | "months" | "words";
 
 export interface BiographySettings {
@@ -254,7 +256,7 @@ export function buildBiographyPrompt(input: {
   /** 低分量的零碎话数量（只做背景，不要求写） */
   lowValueCount?: number;
 }): string {
-  const dayRange = input.fromDay && input.toDay ? `（故事第 ${input.fromDay}–${input.toDay} 日）` : "";
+  const dayRange = input.fromDay && input.toDay ? `（${formatCalendarDay(input.fromDay)}–${formatCalendarDay(input.toDay)}）` : "";
   const spanLabel = input.fromChapter === input.toChapter
     ? `第 ${input.toChapter} 节/章${dayRange}`
     : `第 ${input.fromChapter}–${input.toChapter} 章${dayRange}`;

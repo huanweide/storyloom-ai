@@ -1,3 +1,4 @@
+import { formatCalendarDay } from "@/core/game/world-clock";
 import type { WorkshopView } from "@/core/game/workshop";
 import styles from "./bench.module.css";
 
@@ -60,7 +61,7 @@ export function ArtisanResearch({study,locked,ask,buy,stamp,amount,money}:Props)
     {!!works.length&&<section className={styles.collection} aria-label="往日新作">
       <h3>往日新作</h3>
       {[...works].reverse().map(work=><div key={work.id}>
-        <span>第 {work.day} 日</span>
+        <span>{formatCalendarDay(work.day)}</span>
         <div><b>{work.name}</b><small>{work.purpose}</small></div>
         <span>售出 {work.sold} 件</span>
       </div>)}

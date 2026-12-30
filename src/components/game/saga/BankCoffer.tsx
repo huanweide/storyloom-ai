@@ -7,6 +7,7 @@
  *  - 所有金额都由服务端重算；这里只管交互与预览。
  *  - 右栏「此处可做」照常显示（逐柜查封、查票根等）。
  */
+import { formatCalendarDay, formatDurationDays } from "@/core/game/world-clock";
 import { useEffect, useRef, useState } from "react";
 import type { publicVisit } from "@/core/game/night-story-server";
 
@@ -187,8 +188,8 @@ export function BankCoffer({ vault, wallet, time, busy, act }: Props) {
                             </span>
                             <span className="bk-term-when">
                               {t.matured
-                                ? "已到第 " + t.dueDay + " 日，本息 " + payout
-                                : "第 " + t.dueDay + " 日到期 · 余 " + t.daysLeft + " 日 · 到期息 " + t.interest}
+                                ? "已到 " + formatCalendarDay(t.dueDay) + "，本息 " + payout
+                                : formatCalendarDay(t.dueDay) + " 到期 · 余 " + formatDurationDays(t.daysLeft) + " · 到期息 " + t.interest}
                             </span>
                             {!asking && (
                               <button
@@ -380,9 +381,9 @@ export function BankCoffer({ vault, wallet, time, busy, act }: Props) {
                           ? term
                             ? "锁 " +
                               term +
-                              " 日，第 " +
-                              termDueDay +
-                              " 日到期，本息 " +
+                              " 日，" +
+                              formatCalendarDay(termDueDay) +
+                              " 到期，本息 " +
                               (n + termGain) +
                               " 灵石（息 +" +
                               termGain +

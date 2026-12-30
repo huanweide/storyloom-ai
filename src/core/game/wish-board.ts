@@ -13,6 +13,8 @@
  * 纯函数、零依赖、可单测。
  */
 
+import { formatCalendarDay } from "./world-clock";
+
 export type WishStatus = "active" | "done" | "paused";
 
 export interface WishMilestone {
@@ -202,7 +204,7 @@ export function buildWishBoardContext(wishes: Wish[] | undefined, opts?: { round
     const prog = wishProgress(w);
     const overdue = isOverdue(w, day);
     const late = !overdue && w.status === "active" && w.dueDay && day && day > w.dueDay - 3;
-    const due = w.dueDay ? `期限：故事第 ${w.dueDay} 日${overdue ? "（已过期仍未做成——写成变数或需另想办法，不必立刻失败）" : late ? "（快到了）" : ""}` : "无期限";
+    const due = w.dueDay ? `期限：${formatCalendarDay(w.dueDay)}${overdue ? "（已过期仍未做成——写成变数或需另想办法，不必立刻失败）" : late ? "（快到了）" : ""}` : "无期限";
     lines.push(`- ${w.status === "done" ? "✓ 已了结" : w.status === "paused" ? "（暂歇）" : "〔进行中〕"} ${w.text}｜进度 ${prog}%｜${due}${w.note ? `｜近况：${w.note}` : ""}`);
     for (const m of w.milestones) lines.push(`    ${m.done ? "✓" : "○"} ${m.text}${m.done ? "（已做到）" : ""}`);
   }

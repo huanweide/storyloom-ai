@@ -38,7 +38,7 @@ describe("集体选拔界面", () => {
   it("非选拔日显示下次开放时间并禁用报名按钮", () => {
     mount({ day: 2, period: 1 });
     fireEvent.click(screen.getByRole("button", { name: /侍卫营与内侍监/ }));
-    expect(screen.getByText(/下次开放：第 4 日白日/)).toBeTruthy();
+    expect(screen.getByText(/下次开放：第 1 年 · 1 月 4 日 白日/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "报名查看本批名单" })).toBeDisabled();
   });
 

@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { indexPactPins, journeyDeadline, type PactPin } from "@/core/game/pact-map";
-import { describeClock, type WorldClock } from "@/core/game/world-clock";
+import { describeClock, formatCalendarDay, type WorldClock } from "@/core/game/world-clock";
 import { resolveScene } from "@/core/game/scene-catalog";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 import type { JourneyState } from "@/core/game/scene-coherence";
@@ -812,7 +812,7 @@ export function SagaMapFull({
           {selectedPins.length > 0 && <div className="atlas-route-orders">{selectedPins.map(pin =>
             <button key={pin.id} onClick={() => showRoute(pin.name)}>
               {pin.title}{pin.name !== sel.name ? " · " + pin.name + " ›" : ""}
-              {pin.until != null && <small> 最迟第 {pin.until} 日</small>}
+              {pin.until != null && <small> 最迟 {formatCalendarDay(pin.until)}</small>}
             </button>
           )}</div>}
           {!!eta?.late.length && <strong>按此行程可能误期 · {eta.late.map(pin => pin.title).join("、")}</strong>}
