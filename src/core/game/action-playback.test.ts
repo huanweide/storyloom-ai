@@ -1,11 +1,13 @@
 import {it,expect} from "vitest";
 import {ACTION_SLOTS, actionProjection} from "./action-model-registry";
 import {readFileSync} from "node:fs";
+import * as THREE from "three";
 import {AnimationMixer,Line3,SkinnedMesh,Vector3} from "three";
+import {bodyTarget,bindStageContact} from "@/components/game/saga/action-targets";
 import {GLTFLoader} from "three/examples/jsm/loaders/GLTFLoader.js";
 
-it("乳交三段都穿过两侧胸部之间，轴端有往返行程",async()=>{
-  const bytes=readFileSync("public/dolls/actions/titjob.glb");
+async function loadAction(name:string) {
+  const bytes=readFileSync("public/dolls/actions/"+name+".glb");
   // 只读实际骨架和蒙皮。移除图片引用，保持原 GLB 二进制区偏移。
   const end=20+bytes.readUInt32LE(12);
   const doc=JSON.parse(bytes.toString("utf8",20,end));
@@ -14,7 +16,103 @@ it("乳交三段都穿过两侧胸部之间，轴端有往返行程",async()=>{
   doc.materials=doc.materials.map(({name}:{name:string})=>({name}));
   bytes.fill(32,20,end);
   bytes.write(JSON.stringify(doc),20);
-  const {scene,animations}=await new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"");
+  return new GLTFLoader().parseAsync(Uint8Array.from(bytes).buffer,"");
+}
+
+it.each(["missionary_bed","doggy_rear","cowgirl","wall_press","anal"])("%s 的三段动作持续穿过对应蒙皮落点",async name=>{
+  const {scene,animations}=await loadAction(name);
+  const stage=scene.getObjectByName("Pose")!;
+  const rear=name==="anal";
+  expect(stage.userData.contact).toBe(rear?"rear":"front");
+  const marker=bodyTarget(THREE,scene.getObjectByName("Body_(merged)") as SkinnedMesh,rear);
+  const sync=bindStageContact(THREE,stage)!;
+  const mixer=new AnimationMixer(scene);
+  const tip=scene.getObjectByName("轴端")!;
+  const line=new Line3(),target=new Vector3(),near=new Vector3();
+  scene.position.y=.44;
+  for(const clip of animations){
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    const depths=[];
+    for(let i=0;i<24;i++){
+      mixer.setTime(clip.duration*i/24);
+      sync();
+      marker(target);
+      tip.parent!.getWorldPosition(line.start);
+      tip.getWorldPosition(line.end);
+      line.closestPointToPoint(target,true,near);
+      expect(near.distanceTo(target),clip.name).toBeLessThan(.003);
+      depths.push(near.distanceTo(line.end));
+    }
+    expect(Math.min(...depths)).toBeGreaterThan(.015);
+    expect(Math.max(...depths)-Math.min(...depths)).toBeGreaterThan(.027);
+  }
+});
+
+it.each(["oral_deepthroat","deepthroat"])("%s 保留口型动画",async name=>{
+  const {scene,animations}=await loadAction(name);
+  const face=scene.getObjectByName("Face_(merged)_3") as SkinnedMesh;
+  expect(face.morphTargetDictionary).toMatchObject({Fcl_MTH_A:0,Fcl_MTH_O:1});
+  for(const clip of animations) {
+    expect(clip.tracks.some(track=>track.name===face.name+".morphTargetInfluences")).toBe(true);
+  }
+});
+
+it("足交的足底网格停在接触轴两侧",async()=>{
+  const {scene,animations}=await loadAction("hand_foot_edge");
+  const feet=scene.getObjectByName("JadeFeet") as SkinnedMesh;
+  const pos=feet.geometry.attributes.position;
+  const tip=scene.getObjectByName("轴端")!;
+  const mixer=new AnimationMixer(scene);
+  const axis=new Line3(),point=new Vector3(),near=new Vector3();
+  for(const clip of animations){
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    for(const phase of [0,.25,.5,.75]){
+      mixer.setTime(clip.duration*phase);
+      scene.updateMatrixWorld(true);
+      tip.parent!.getWorldPosition(axis.start);
+      tip.getWorldPosition(axis.end);
+      const gap=[Infinity,Infinity];
+      for(let i=0;i<pos.count;i++){
+        feet.getVertexPosition(i,point).applyMatrix4(feet.matrixWorld);
+        axis.closestPointToPoint(point,true,near);
+        const side=Number(pos.getX(i)>0);
+        gap[side]=Math.min(gap[side],point.distanceTo(near));
+      }
+      expect(Math.min(...gap)).toBeGreaterThan(.012);
+      expect(Math.max(...gap)).toBeLessThan(.021);
+    }
+  }
+});
+
+it.each(["brothel_tea","brothel_dance","brothel_qin","brothel_games","embrace_kiss","sleep_tease_wake"])("%s 腕部无反折",async name=>{
+  const {scene,animations}=await loadAction(name);
+  const mixer=new AnimationMixer(scene);
+  const pos=(key:string)=>scene.getObjectByName(key)!.getWorldPosition(new Vector3());
+  const wrists=["L","R"].flatMap(side=>{
+    const prefix="J_Bip_"+side+"_";
+    const chains=[[prefix+"LowerArm",prefix+"Hand",prefix+"Middle1"]];
+    const suffix="_"+side.toLowerCase();
+    if(scene.getObjectByName("hand"+suffix)) chains.push(["lowerarm"+suffix,"hand"+suffix,"middle_01"+suffix]);
+    return chains;
+  });
+  for(const clip of animations){
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    for(let i=0;i<24;i++){
+      mixer.setTime(clip.duration*i/24);
+      for(const chain of wrists){
+        const [elbow,wrist,finger]=chain.map(pos);
+        const angle=wrist.clone().sub(elbow).angleTo(finger.sub(wrist));
+        expect(THREE.MathUtils.radToDeg(angle),clip.name).toBeLessThan(70);
+      }
+    }
+  }
+});
+
+it("乳交三段都穿过两侧胸部之间，轴端有往返行程",async()=>{
+  const {scene,animations}=await loadAction("titjob");
   const body=scene.getObjectByName("Body_(merged)") as SkinnedMesh;
   const tip=scene.getObjectByName("轴端")!;
   const base=tip.parent!.parent!;

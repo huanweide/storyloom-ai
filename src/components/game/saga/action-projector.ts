@@ -1,3 +1,4 @@
+import {bindStageContact} from "./action-targets";
 import type {ActionPhase,actionProjection} from "@/core/game/action-model-registry";
 import type {LightingPresetOption,FabricPaletteOption} from "@/core/game/room-skin-kit";
 import type {StageCameraAngle} from "./ActionStage3D";
@@ -45,6 +46,7 @@ export function mountPerformance(host:HTMLElement,spec:ReturnType<typeof actionP
     const tracks=Object.values(spec.clips).map(name=>T.AnimationClip.findByName(gltf.animations,name));
     if(tracks.some(clip=>!clip?.tracks.length))throw Error("缺少动作分段");
     const stage=root.getObjectByName("Pose");
+    const updateContact=bindStageContact(T,stage);
     const framing=stage?.userData.camera??[0,.82,0,0,.45,3.12];
     const scene=new T.Scene(),camera=new T.PerspectiveCamera(34,1,.026,40);
     const renderer=new T.WebGLRenderer({alpha:true,antialias:true,powerPreference:"high-performance"});
@@ -136,6 +138,7 @@ export function mountPerformance(host:HTMLElement,spec:ReturnType<typeof actionP
         paint=true;
       }
       if(paint){
+        updateContact?.();
         renderer.render(scene,camera);
         canvas.dataset.time=mixer.time.toFixed(3);
         paint=false;
