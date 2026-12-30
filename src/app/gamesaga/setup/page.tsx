@@ -12,6 +12,10 @@
  */
 
 import "./setup.css";
+import { CastOffices } from "@/components/game/saga/CastOffices";
+import { itemsFromAnyBundle } from "@/core/transfer/world-setup-transfer";
+import { importRoleCard } from "@/core/game/cast-source";
+import type { Offices } from "@/core/game/cast-world";
 import { ExploreActions } from "@/components/explore/ExploreActions";
 import { SelfBuildModal } from "@/components/explore/SelfBuildModal";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -59,6 +63,7 @@ interface Stored {
   geoChain?: string;
   playAsName?: string;
   playAsCardId?: string;
+  offices?: Offices;
   messages?: ExploreMessage[];
   adopted?: AdoptedItem[];
   step?: ExploreStep;
@@ -80,6 +85,7 @@ function WorldSetupInner() {
    */
   const [geoChain, setGeoChain] = useState("");
   const [playAsName, setPlayAsName] = useState("");
+  const [offices,setOffices]=useState<Offices>({});
   const [playAsCardId, setPlayAsCardId] = useState("");
   const [currentStep, setCurrentStep] = useState<ExploreStep>("opening");
   const [messages, setMessages] = useState<ExploreMessage[]>([{ role: "agent", content: GREETING }]);
@@ -135,6 +141,7 @@ function WorldSetupInner() {
       if (typeof s.title === "string") setTitle(s.title);
       if (typeof s.geoChain === "string") setGeoChain(s.geoChain);
       if (typeof s.playAsName === "string") setPlayAsName(s.playAsName);
+      if (s.offices) setOffices(s.offices);
       if (typeof s.playAsCardId === "string") setPlayAsCardId(s.playAsCardId);
       if (Array.isArray(s.messages) && s.messages.length) {
         // 旧版本可能把 ADOPT 原文和引用骨架存进本地历史；恢复时统一清洗，卡片数据原样保留。
@@ -157,11 +164,11 @@ function WorldSetupInner() {
   useEffect(() => {
     const t = setTimeout(() => {
       try {
-        localStorage.setItem(STORE_KEY, JSON.stringify({ title, geoChain, playAsName, playAsCardId, messages: messages.slice(-60), adopted, step: currentStep, flow }));
+        localStorage.setItem(STORE_KEY, JSON.stringify({ title, geoChain, playAsName, playAsCardId, offices, messages: messages.slice(-60), adopted, step: currentStep, flow }));
       } catch { /* quota */ }
     }, 600);
     return () => clearTimeout(t);
-  }, [title, geoChain, playAsName, playAsCardId, messages, adopted, currentStep, flow]);
+  }, [title, geoChain, playAsName, playAsCardId, offices, messages, adopted, currentStep, flow]);
 
   const config = useMemo(() => ({
     ...DEFAULT_BUILD_CONFIG,
@@ -503,7 +510,7 @@ function WorldSetupInner() {
       const res = await fetch("/api/game/saga", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({...payload,offices}),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "创建世界失败");
@@ -534,6 +541,7 @@ function WorldSetupInner() {
     setGeoChain("");
     setMessages([{ role: "agent", content: GREETING }]);
     setAdopted([]);
+    setOffices({});
     setAdoptStatus({});
     setCurrentStep("opening");
     setFlow("step");
@@ -759,6 +767,39 @@ function WorldSetupInner() {
               {activePlayer && !playAsName.trim() && <p className="mt-1 line-clamp-3 break-words text-xs leading-relaxed">{activePlayer.content}</p>}
               {!characterCards.length && <button className="mt-2 text-left text-xs leading-relaxed text-[var(--nv-creative)]" onClick={() => handleStepChange("protagonist")}>和 AI 探讨人物，或新建人物卡后指定为我 →</button>}
             </div>
+            <label className="inline-block cursor-pointer rounded-lg border border-[var(--nv-border-2)] px-3 py-2 text-xs">
+              导入角色
+              <input className="sr-only" type="file" multiple accept=".md,.txt,.json" onChange={async e=>{
+                const files=Array.from(e.currentTarget.files||[]);
+                e.currentTarget.value="";
+                try {
+                  if (files.length===1 && /\.json$/i.test(files[0].name)) {
+                    const raw=JSON.parse(await files[0].text());
+                    const pack=itemsFromAnyBundle(raw);
+                    if(!pack?.items.length) throw Error("未读到人物与世界设定");
+                    const choose=pack.items.find(c=>c.kind==="character" && c.name===raw.config?.playAsName);
+                    const roster=new Set(pack.items.map(c=>c.name).filter(Boolean));
+                    const office=raw.config?.offices;
+                    setAdopted(prev=>[...prev.filter(c=>c.kind==="character"? !roster.has(c.name):!pack.items.some(a=>a.title===c.title)),...pack.items]);
+                    if(choose){setPlayAsCardId(choose.id);setPlayAsName("");}
+                    if(office) setOffices({emperor:roster.has(office.emperor)?office.emperor:"",owner:roster.has(office.owner)?office.owner:""});
+                    setTitle(pack.label);
+                    return;
+                  }
+                  const cards=await Promise.all(files.map(async file=>importRoleCard(await file.text())));
+                  setAdopted(prev=>{
+                    const next=[...prev];
+                    for (const card of cards) {
+                      const index=next.findIndex(x=>x.kind==="character" && x.name===card.name);
+                      if(index<0) next.push(card);
+                      else next[index]={...card,id:next[index].id};
+                    }
+                    return next;
+                  });
+                } catch(error) { toastError(error instanceof Error?error.message:"读卡失败"); }
+              }}/>
+            </label>
+            <CastOffices names={characterCards.filter(a=>a.step!=="golden_finger").map(a=>a.name||characterNameFrom(a.title,a.content)||"")} value={offices} onChange={setOffices}/>
             <button className="block text-xs text-[var(--nv-text-secondary)]" onClick={() => handleStepChange("map")}>地理据点 · {adopted.filter(a => a.step === "map").length} 张地图卡 · 去探讨 →</button>
             {(mapPreview || geoChain) && <p className="break-words rounded-lg bg-[var(--nv-surface-1)] px-3 py-2 text-xs leading-relaxed">{mapPreview || geoChain}</p>}
             {preview && <div className="space-y-2 rounded-xl bg-[var(--nv-creative)]/10 p-3 text-xs">

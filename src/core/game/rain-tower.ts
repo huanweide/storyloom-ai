@@ -347,7 +347,7 @@ export function towerStep(s: RainState, b: Row) {
         throw Error("楼主今日不在内室。");
       state.audience = b.id;
       if(state.hq) state.hq.rank=2;
-      return note("沈照微挑起珠帘，把雨纹印扣在你掌心。“门口风大，进来坐。”",[owner]);
+      return note(owner+"挑起珠帘，把雨纹印扣在你掌心。“门口风大，进来坐。”",[owner]);
     }
     throw Error("查不到相应的悬赏，或此事已经办过。");
   }

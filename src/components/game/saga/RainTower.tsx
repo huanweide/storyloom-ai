@@ -314,7 +314,7 @@ export function UpperFloor({
           <h1>{gate ? "登楼" : title}</h1>
           {current ? (
             <figure className="ro-focus">
-              <img src={current.image} alt={(current.label || current.name) + "立绘"} />
+              {current.image && <img src={current.image} alt={(current.label || current.name) + "立绘"} />}
               <figcaption><span>{current.role}</span>{current.name}</figcaption>
             </figure>
           ) : <p>{gate ? "一盏冷灯横过来，守卫拦住了去路。" : desc}</p>}

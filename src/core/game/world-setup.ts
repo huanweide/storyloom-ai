@@ -341,7 +341,7 @@ export function buildSagaPayload(
   const list = normalizeAdoptedSteps(Array.isArray(adopted) ? adopted : []);
   const world = pick(list, ["opening", "worldview", "core_conflict", "golden_finger"]);
   const story = pick(list, ["plot_thread", "free_talk"]);
-  const rules = pick(list, ["opening", "worldview", "factions", "power_system", "map", "plot_thread", "free_talk"]);
+  const rules = pick(list, ["opening", "worldview", "factions", "power_system", "map", "plot_thread", "golden_finger", "free_talk"]);
   // 不能直接取 protagonist 步骤第一张：AI 常把玩家与多个候选 NPC 一起输出，
   // 苏晚晴排在沈砚前面时，旧逻辑会把 NPC 写成“你”。手选 > 明确主角标记 > 第一张。
   const protagonist = preferredPlayerCard(list, opts.playAsCardId);

@@ -54,11 +54,12 @@
 - **城镇坊市 + 多轮对手戏（告别死板按钮）**：进入坊市可逛回春堂买卖讲价、和行商立约定（active / fulfilled / broken 统一收账）、上擂台或挑战副本；切磋、赠礼、拜师、结道侣先和 NPC 按人设真实过招搭话，再由过程与条件共同落定。
 
 <details>
-<summary><b>v3.127.0 · 衣柜里的日常与街上的见闻</b></summary>
+<summary><b>v3.128.0 · 世界许愿与随身金手指</b></summary>
 
-- **人物有自己的见闻。** 在集市抚琴，旁观者会记住这场演奏。回到私室，门外的人不会凭空多出一段记忆。
-- **穿戴和行装接上了。** 从互动页打开人物衣柜，能查看实穿、换装和取物。确认个人动作后，可以从这一刻续写。
-- **江湖会随年月变化。** 城镇传闻、商铺委托、装备耐久和战后对话会影响接下来的选择。
+- 在世界推演里许愿，可以写一段话，也可以附上角色卡。新人物和旧事会跟着推演节奏陆续登场。
+- 人物卡的关系页会显示你知道的金手指。宿主能私下传音，旁人要等本人介绍或亲眼见到显影。
+- 强者和自己创建的人物更容易在街巷、茶馆和渡口露面。远在异地的人也可能通过门人和旧物牵出奇遇。
+- 从探讨或小说开局时可安排皇帝和楼主。随身物品、秘籍、已会的功法与后来的奖励分别记入行囊和人物卡。
 
 [完整更新记录](CHANGELOG.md) · [本地素材说明](docs/LOCAL_ASSETS.md)
 
@@ -139,7 +140,7 @@
 
 **全程你的文字归你**：本地跑一个字节不出本机；云端部署时数据在你自己的 Turso 库里。
 
-**当前版本：v3.127.0** · Windows 安装版与免安装绿色版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
+**当前版本：v3.128.0** · Windows 安装版与免安装绿色版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
 
 ![游戏实拍 · 坊市与街巷](docs/site/screenshots/town.png)
 
@@ -265,8 +266,8 @@
 > Windows 用户可以选绿色版，解压整个文件夹后双击主程序。
 
 - **下载地址**：[GitHub Releases · 最新版](https://github.com/huanweide/storyloom-ai/releases/latest)
-- **[免安装绿色版 ZIP](https://github.com/huanweide/storyloom-ai/releases/download/v3.127.0/Storyloom-3.127.0.zip)** · 完整解压后运行，后续手动下载新版。
-- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.127.0/Storyloom-3.127.0-setup.exe)** · 支持自动更新。
+- **[免安装绿色版 ZIP](https://github.com/huanweide/storyloom-ai/releases/download/v3.128.0/Storyloom-3.128.0.zip)** · 完整解压后运行，后续手动下载新版。
+- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.128.0/Storyloom-3.128.0-setup.exe)** · 支持自动更新。
 - 两种发行包共用同一套游戏规则，3D 人物与换装素材由玩家在本机提供。[素材目录](docs/LOCAL_ASSETS.md)
 - **自动更新**：每次启动自动检查新版，后台下载，退出或重启时静默安装；设置页与托盘菜单都可手动触发。更新源是 GitHub Releases 上的 `latest.yml`。
 - **首次运行被 Windows SmartScreen 拦？** 这是正常的「未代码签名」提示，不是病毒，点「更多信息 → 仍要运行」即可。

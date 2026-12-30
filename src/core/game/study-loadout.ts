@@ -193,7 +193,16 @@ export function battleStats(card:Card, bag:Card[] = []) {
     qi+=e.qi;
     guard+=e.guard;
   }
-  return {hp,qi,armor,guard,passives,atkBonus:gear.atk,speedBonus:gear.speed};
+  const bonus = {hp:0,qi:0,guard:0,atk:0,speed:0};
+  for (const effect of Array.isArray(card.boonEffects) ? card.boonEffects : []) {
+    const stat = effect?.stat as keyof typeof bonus;
+    if (Object.hasOwn(bonus,stat) && Number.isFinite(effect.amount)) bonus[stat]+=effect.amount;
+  }
+  if (card.relicState?.effect==="困倦迟钝") bonus.speed-=8;
+  if (card.relicState?.effect==="短暂分神") bonus.speed-=2;
+  if (card.relicState?.effect==="身形隐去") bonus.speed+=6;
+  return {hp:hp+bonus.hp,qi:qi+bonus.qi,armor,guard:guard+bonus.guard,passives,
+    atkBonus:gear.atk+bonus.atk,speedBonus:gear.speed+bonus.speed};
 }
 export function previewArt(card:Card,bag:Card[],name:string) {
   const copy={...card,abilities:[name,...(Array.isArray(card.abilities)?card.abilities:[])],

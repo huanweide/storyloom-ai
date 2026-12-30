@@ -146,7 +146,7 @@ export function source(
 }
 export function officer(s: RainState, label: string) {
   const key = courtKey(s, label);
-  if (!courtView(s).some((c) => c.name === key)) throw Error(label + "不在内室。");
+  if (!courtView(s).some((c) => c.name === key)) throw Error(key + "不在内室。");
   return key;
 }
 export function officerIn(s: RainState, text: string) {
@@ -188,14 +188,14 @@ function promote(c: Context): Reply {
   const before = rankOf(state);
   const next = seals.findIndex((x) => text.includes(x));
   if (next !== before + 1 || next < 2 || office.debt || h.heat >= 5)
-    throw Error("沈照微合上印匣。“先把手上的旧事了结。”");
+    throw Error(host+"合上印匣。“先把手上的旧事了结。”");
   if (next === 2 && !h.resolved && !h.clean) throw Error("拿一件办妥的案子来。");
   if (next === 3 && (!office.mentor || !h.terms.length || relationFor(s, host).axes.trust < 0))
-    throw Error("沈照微把扇子递过来。“先同我过招，再拿一份议定的契书来。”");
+    throw Error(host+"侧过身。“先同我过招，再拿一份议定的契书来。”");
   if (next === 4 && (!h.holdings.length || !h.buildings.length || h.openLoops.some((x) => x.includes("旧部"))))
     throw Error("新堂未立，或旧部还没安顿妥。");
   h.rank = next;
-  return { line: "沈照微把" + seals[next] + "交到你手里。", seen: [host] };
+  return { line: host+"把" + seals[next] + "交到你手里。", seen: [host] };
 }
 export function council(c: Context): Reply {
   const { s, h, state, office, text, id } = c;
@@ -287,7 +287,7 @@ export function council(c: Context): Reply {
     h.rank = 1;
     h.heat += 2;
     link(h, "旧案待清，雨纹印被收回");
-    return { line: "护法横刀，沈照微抽走雨纹印。门外有人带着消息离开。", seen };
+    return { line: "护法横刀，"+courtKey(s,TOWER_OWNER)+"抽走雨纹印。门外有人带着消息离开。", seen };
   }
   if (/拉拢|私下问|揭短|逼宫|换支持|说服/.test(text)) {
     const member = officerIn(s, text);
@@ -348,7 +348,7 @@ export function council(c: Context): Reply {
     );
     bind(s, h, patron, decision);
     h.heat = Math.max(0, h.heat - 1);
-    return { line: "沈照微落印，" + patron + "接下「" + decision + "」。", seen };
+    return { line: courtKey(s,TOWER_OWNER)+"落印，" + patron + "接下「" + decision + "」。", seen };
   }
   return { line: "席间静了一会。裴砚记下你的话：“" + text + "”。", seen };
 }

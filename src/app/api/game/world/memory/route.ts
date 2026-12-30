@@ -23,6 +23,7 @@ import { biographyToPromptText, normalizeBiography } from "@/core/game/biography
 
 export const dynamic = "force-dynamic";
 
+import { linkedVoice } from "@/core/game/boon-presence";
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const sessionId = (url.searchParams.get("sessionId") || "").trim();
@@ -35,7 +36,7 @@ export async function GET(req: Request) {
     select: {
       id: true,
       extensions: true,
-      saga: { select: { characterSheets: true } },
+      saga: { select: { characterSheets: true, playAsName:true } },
     },
   });
   if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
@@ -49,6 +50,10 @@ export async function GET(req: Request) {
     ? (session.saga.characterSheets as Record<string, { memory?: string; biography?: unknown }>)
     : {};
   // v3.38.0 传记：按周期写成的一段段第一人称自述（时间顺序，最多 maxEntries 条）
+  const target=sheets[name] as Record<string,any>;
+  if(target?.companion && !linkedVoice(target,session.saga?.playAsName||"")) {
+    return NextResponse.json({ok:false,error:"未曾听闻此事。"},{status:403});
+  }
   const biography = normalizeBiography(sheets[name]?.biography);
   // v3.38.0 传音 · 个人短期记忆：他最近在传音里说过、听过的话（按分量记，谈长了才落成上面的经历）
   const shortTerm = recentChatMemory(ext.chatMemory, name, { limit: 14 }).map((it) => ({

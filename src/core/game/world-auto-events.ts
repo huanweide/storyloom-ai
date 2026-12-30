@@ -11,6 +11,7 @@
  *      并导出标准 Pack4AmbushHook 结构供包 4 群战消费。
  */
 
+import { linkEvent, influencePrompt, type CastContext, type Inspiration } from "./cast-trend";
 import { normalizeClock, type WorldClock } from "./world-clock";
 import { gameMonthOfClock } from "./seclusion-cultivation";
 import {
@@ -120,6 +121,7 @@ export interface WorldEventAftermath {
 }
 
 export interface WorldAutoEvent {
+  inspiration?: Inspiration;
   id: string;
   kind: WorldEventKind;
   title: string;
@@ -522,6 +524,7 @@ export function advanceWorldAutoEvents(
   rawState: WorldAutoState | undefined,
   input: {
     clock: unknown;
+    cast?: CastContext;
     existingPortraits?: Map<string, string>;
     factions?: readonly string[];
     region?: string;
@@ -719,6 +722,11 @@ export function advanceWorldAutoEvents(
     spawned.push(ev);
   }
 
+  const history=events.slice(0,events.length-spawned.length);
+  for(const event of spawned) {
+    linkEvent(event,input.cast,history);
+    history.push(event);
+  }
   return {
     state: {
       lastSimulatedMonth: month,
@@ -1136,6 +1144,7 @@ export async function advanceWorldAutoEventsWithModel(
     clock: unknown;
     title: string;
     toneInfo: WorldToneInfo;
+    cast?: CastContext;
     existingPortraits?: Map<string, string>;
     factions?: readonly string[];
     region?: string;
@@ -1165,11 +1174,13 @@ export async function advanceWorldAutoEventsWithModel(
     existingTitles: base.state.events.map((e) => e.title),
     clockDay: clock.day,
   });
-  const raw = await input.ask(prompt).catch(() => "");
+  const hint=input.cast?influencePrompt(input.cast,id,base.state.events):"";
+  const raw = await input.ask(prompt+hint).catch(() => "");
   const dynamic = raw
     ? parseWorldEventProposal(raw, { id, month, day: clock.day, region, factions, toneInfo: input.toneInfo, usedPortraits })
     : null;
   if (!dynamic) return advanceWorldAutoEvents(st, { ...input, tone: input.toneInfo.tone });
+  linkEvent(dynamic,input.cast,base.state.events);
   const events = [...base.state.events, dynamic].slice(-24);
-  return { state: { lastSimulatedMonth: month, serial, events }, spawned: [dynamic], settled: base.settled };
+  return { state: { lastSimulatedMonth: month, serial, events }, spawned: [...base.spawned,dynamic], settled: base.settled };
 }

@@ -98,6 +98,7 @@ export async function POST(req: Request) {
   const state = normalizeWorldAutoState(ext.worldAutoEvents);
 
   if (action === "advance_month") {
+    const cast={sheets,hero:playerName,seed:row.sagaId||sessionId,place:ext.places?.current,repute:ext.repute};
     const factions = (ext.factionLore || []).map((f) => f.name).filter(Boolean);
     const toneInfo = deriveWorldTone({
       title: row.saga?.title || "",
@@ -109,6 +110,7 @@ export async function POST(req: Request) {
           clock,
           title: row.saga?.title || "",
           toneInfo,
+          cast,
           existingPortraits: existingPortraitMap(sheets),
           factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
           region: ext.places?.current || "落石镇",
@@ -121,6 +123,7 @@ export async function POST(req: Request) {
         })
       : advanceWorldAutoEvents(state, {
           clock,
+          cast,
           existingPortraits: existingPortraitMap(sheets),
           factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
           region: ext.places?.current || "落石镇",

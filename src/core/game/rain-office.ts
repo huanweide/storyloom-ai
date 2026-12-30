@@ -245,7 +245,7 @@ export function appraise(s:RainState,state:Cabinet,order:Order) {
 }
 function specialInRoom(s:RainState, state:Cabinet, office:Office, key:string) {
   const name=courtView(s).find(x=>x.name===key)?.label;
-  if (name===TOWER_OWNER) office.mentor=true;
+  if (key===courtKey(s,TOWER_OWNER)) office.mentor=true;
   if (name==="林照雪") office.cover=true;
   if (name==="裴砚" || name==="燕拾") {
     office.orders=offers(s,office);

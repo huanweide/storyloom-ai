@@ -1,3 +1,5 @@
+import { knowsVoice } from "./companions";
+import { canStandHere } from "@/core/game/boon-presence";
 import {adjustHit, strikeTraits, tickTraits, traitSpeed, traitsOf} from "./combat-traits";
 import { defend, type GateDefense } from "./sect-defense";
 import { createHash, randomUUID } from "node:crypto";
@@ -69,7 +71,7 @@ const key = (...a: string[]) => createHash("sha256").update(JSON.stringify(a)).d
 const ref = (c: Context, n: string) => key(c.sagaId, c.me, n);
 const memory = (c: Context): BattleMemory => c.ext.battleMemory || {};
 const live = (s?: Dict) =>
-  !!s && !s.battleCaptive && !s.dead && !s.relationState?.dead && s.alive !== false && s.status !== "死亡";
+  !!s && (!s.companion || s.companion.embodied===true) && !s.battleCaptive && !s.dead && !s.relationState?.dead && s.alive !== false && s.status !== "死亡";
 const standing = (p: Fighter) => p.hp > 0 && !p.out;
 const where = (s: Dict) => s.location || s.place || s.currentPlace;
 const here = (c: Context) => String(c.ext.places?.current || where(c.sheets[c.me] || {}) || "");
@@ -158,7 +160,7 @@ function clean(c: Context, b: Exchange, s: string) {
 }
 function seat(c: Context, n: string, side: BattleSide, i: number, mask = false): Fighter {
   const s = c.sheets[n];
-  check(Object.hasOwn(c.sheets, n) && live(s), "此人不在可战之列");
+  check(Object.hasOwn(c.sheets, n) && live(s) && (n===c.me || canStandHere(s,here(c))), "此人不在可战之列");
   const masked =
     n !== c.me &&
     (mask || s.masked === true || !!memory(c).locked?.includes(ref(c, n))) &&
@@ -257,8 +259,8 @@ export function hiddenNames(sagaId: string, me: string, sheets: Record<string, D
     Object.keys(sheets).filter(
       (n) =>
         n !== me &&
-        !mem.seen?.includes(ref(c, n)) &&
-        (sheets[n]?.masked === true || mem.locked?.includes(ref(c, n)) || incoming.includes(n)),
+        (!knowsVoice(sheets[n],me) || !mem.seen?.includes(ref(c, n)) &&
+        (sheets[n]?.masked === true || mem.locked?.includes(ref(c, n)) || incoming.includes(n))),
     ),
   );
 }

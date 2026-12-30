@@ -1,3 +1,5 @@
+import { canWhisper, voicePrompt,knowsVoice } from "@/core/game/companions";
+import { canStandHere, companionVoice, linkedVoice } from "@/core/game/boon-presence";
 /**
  * /api/game/world/chat —— 实时聊天（一说话就回复，回复由模型现写）
  *
@@ -208,7 +210,11 @@ export async function POST(req: NextRequest) {
     return [...names];
   }
   const presentNames = peopleHere(sceneRes?.scene?.present || [], ext);
-  const coLocated = presentNames.includes(peer);
+  const spirit=(sheets[peer] as Record<string,any>)?.companion;
+  if(spirit && (!knowsVoice(sheets[peer],me) || !(canWhisper(sheets[peer],me) || spirit.shownTo?.includes(me) || (spirit.embodied && presentNames.includes(peer))))) {
+    return json({ok:false,error:"此刻无法直接传音。"},403);
+  }
+  const coLocated = presentNames.includes(peer) && canStandHere(sheets[peer],sceneRes?.scene?.place || "");
   const requestAcqEdges = mergeAcquaintanceEdges(
     normalizeAcquaintances(ext.acquaintances),
     deriveAcquaintanceEdges({
@@ -271,7 +277,7 @@ export async function POST(req: NextRequest) {
    * 否则远距离聊天会变成永远单向——玩家发十封，一封都不回。
    */
   let letterArrives = false;
-  if (!isGroup) {
+  if (!isGroup && !spirit) {
     // v3.38.0 传音认识论：只认「真见过、真来往」的人——名册上有名字、听人提起、他处列出，都不算相识。
     // 认识即可传音（不必先递帖/互加）；他回不回、理不理，由模型按他的性子与立场决定。
     if (!isAcquainted(requestAcqEdges, me, peer)) {
@@ -557,9 +563,13 @@ export async function POST(req: NextRequest) {
     })();
     const prompt = [
       `你在扮演「${speaker}」，正在跟${me}用${setting}的方式聊天。${others}`,
+      voicePrompt(sheets,speaker),
+      ...(spirit && !linkedVoice(sheets[speaker],me)?["对方只知道你与宿主的公开联系。不可泄露宿主私语，投影只可说话，不能触物。"]:[]),
+      ...(linkedVoice(sheets[speaker],me) ? [companionVoice(sheets[speaker],me),
+        "传音可以提醒、商议和回顾。奖励只在主线实际交付，勿在聊天中宣告到账。"] : []),
       ...(lookBlock ? [`【你的容貌服饰与背景（必须保持一致）】\n${lookBlock}`] : []),
       ...(schedulePrompt ? [schedulePrompt] : []),
-      ...(attireBlock ? [attireBlock] : []),
+      ...(attireBlock && !linkedVoice(sheets[speaker],me) ? [attireBlock] : []),
       // v3.45.0 v2：自己(玩家主角)嘴里有口塞时，说话被降级——模型要把「我方来话」处理为闷响
       ...(selfGag !== "none"
         ? [`【收到的传音异常】${selfName0}此刻嘴里被塞着东西——只能发出含混的呜咽，说不出整话。你收到的是闷响与手势，凭语气猜测意思；回复照常，但开头用半句描写察觉对方的异常（如「见你半晌挤不出一句整话」）。`]
@@ -691,7 +701,7 @@ export async function POST(req: NextRequest) {
         // 降级补齐（P1-1）：模型不吐尾巴时单独问一次判断。
         // 真机实测：写长人设的中小模型有一半概率把台词当全部任务，只在系统提示里要求不够。
         // 闸门：只在缺失时调、只问判断（160 token、温度 0.2）、一次往来最多 2 次。
-        if (!tidingsTurn && !deltaObj && !ac.signal.aborted && extraCalls < MAX_EXTRA_CALLS
+        if (!linkedVoice(sheets[speaker],me) && !tidingsTurn && !deltaObj && !ac.signal.aborted && extraCalls < MAX_EXTRA_CALLS
           && parsed.text.replace(/\s/g, "").length >= 6) {
           extraCalls += 1;
           try {

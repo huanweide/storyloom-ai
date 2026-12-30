@@ -52,6 +52,7 @@ function locationOf(sheet: Record<string, any> | undefined | null): string {
 }
 
 /** 同一个在场判断：自己必在；主场景名单优先；名单没有时再按人物卡登记位置排除「在别处」。 */
+import { canStandHere } from "./boon-presence";
 export function resolveTargetPresence(input: PresenceInput): PresenceResult {
   const me = String(input.me || "").trim();
   const target = String(input.target || "").trim();
@@ -62,6 +63,10 @@ export function resolveTargetPresence(input: PresenceInput): PresenceResult {
   if (target === me) return { present: true, known: true, isSelf: true, place: currentPlace, currentPlace, reason: "就在此处。" };
   if (!targetSheet) return { present: false, known: false, isSelf: false, place: "", currentPlace, reason: `眼前没有「${target}」这个人。` };
   const recorded = locationOf(targetSheet);
+  if (targetSheet.companion && !canStandHere(targetSheet,currentPlace)) {
+    return {present:false,known:true,isSelf:false,place:recorded,currentPlace,
+      reason:targetSheet.companion && !targetSheet.companion.embodied ? "只听得见传音，眼前并无实体。" : "此人不在此地。"};
+  }
   const list = Array.isArray(input.scenePresent)
     ? (input.scenePresent as unknown[]).map((x) => String(x || "").trim()).filter(Boolean)
     : [];

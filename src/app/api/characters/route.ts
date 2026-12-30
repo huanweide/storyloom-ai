@@ -17,7 +17,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "缺少 projectId" }, { status: 400 });
     }
     const list = await prisma.characterCard.findMany({
-      where: { projectId },
+      where: { projectId, ...(new URL(request.url).searchParams.get("approved")==="1" ? {reviewStatus:"approved"} : {}) },
       orderBy: { createdAt: "asc" },
       select: { id: true, name: true, tags: true, gender: true, age: true },
     });

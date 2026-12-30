@@ -138,6 +138,7 @@ export interface CharacterSheet {
 import {assignCast,type Sheet3D} from "@/core/game/yunxi";
 import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import {hiddenNames} from "@/core/game/battle-exchange";
+import { linkRows,spiritView } from "@/core/game/companions";
 export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
   const saga = await prisma.gameSaga.findUnique({
@@ -314,6 +315,11 @@ export async function GET(_req: Request, { params }: Params) {
 
   const locked=hiddenNames(sagaId,viewer,saved,maskExt);
   for(const name of locked){delete ordered[name];delete intimacyLedger[name]}
+  for(const [name,card] of Object.entries(ordered)){
+    const visible=spiritView(card,viewer);
+    const linked=linkRows(saved,name,viewer).filter(r=>!locked.has(r.name));
+    ordered[name]={...visible,...(linked.length?{linked}:{} )} as CharacterSheet;
+  }
   return NextResponse.json(observedJson({
     ok: true,
     playAsName: saga.playAsName,
@@ -513,6 +519,17 @@ const prev: Record<string, any> = originalSheet ? { ...originalSheet, name: next
 // 白名单只限制「这次前端能改哪些字段」；prev 里引擎写的其它字段（经历、旁白、小传、衣装等）必须原样留下，
 // 否则只改一个性别或只改一个头衔，就会把它们整批抹掉（v3.69.0 真机踩到：改性别丢了周伯的 witnessed）。
 const cleaned: any = buildCharacterSheetWrite(prev, next, nextName, allowed);
+    if(!existed) cleaned.authored=true;
+    if(nextName!==name){
+      for(const c of Object.values(all)){
+        const link=c?.companion;
+        if(!link)continue;
+        if(link.host===name)link.host=nextName;
+        for(const key of ["knownBy","channels","shownTo"]){
+          if(Array.isArray(link[key]))link[key]=link[key].map((n:string)=>n===name?nextName:n);
+        }
+      }
+    }
     const profile=assignCast(name,cleaned);
     if(profile)cleaned.appearance3D=profile;
     all[nextName] = cleaned;
@@ -534,8 +551,9 @@ const cleaned: any = buildCharacterSheetWrite(prev, next, nextName, allowed);
       ok: true,
       created: !existed,
       name: nextName,
-      sheet: observedJson(cleaned,locked),
-      sheets: observedJson(updated.characterSheets,locked),
+      sheet: observedJson(spiritView(cleaned,updated.playAsName||""),locked),
+      sheets: observedJson(Object.fromEntries(Object.entries(updated.characterSheets||{}).map(([n,c])=>
+        [n,spiritView(c as Record<string,any>,updated.playAsName||"")])),locked),
       playAsName: updated.playAsName,
     });
   } catch (e: any) {

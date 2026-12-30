@@ -79,10 +79,12 @@ export function commandView(s: RainState, state: Cabinet) {
     credit: h.supplies || 0,
     spies: h.spies.map((t) => ({ target: t.target, area: t.area, when: dateOf(t.due) })),
     cells: h.cells,
+    host:courtView(s).find(p=>p.role==="楼主")?.name,
     members: trusted
       ? courtView(s).map((p) => ({
           name: p.name,
           label: p.label,
+          skill: p.skill,
           role: p.role,
           image: p.image,
           action: p.action,
@@ -144,7 +146,7 @@ function proceed(c: Context, lower: boolean): Reply {
   }
   if (/^(私话|私会|双修|缔约)/.test(text)) return privateTalk(c);
   if (/^(审问|转为|招安|奖励|释放|放回|逼供|调教|给药|用刑|说服)/.test(text)) return question(c);
-  if (/^(善后|平息风声|嫁祸|假证|反杀|买通|销案|毁证|赖账|跑路|谈判|赔钱|请沈照微出面)/.test(text))
+  if (/^(善后|平息风声|嫁祸|假证|反杀|买通|销案|毁证|赖账|跑路|谈判|赔钱|请.{1,24}出面)/.test(text))
     return cleanup(c);
   if (/^(派燕拾|探信|布桩|派驻|安插|监听|递暗号)/.test(text)) return dispatchSpy(c);
   if (/^(留作|封作|抵账|换软肋|封入暗标)/.test(text)) return evidence(c);

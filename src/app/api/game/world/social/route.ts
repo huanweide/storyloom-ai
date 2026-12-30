@@ -21,6 +21,7 @@
  *         action=step        让 NPC 自己走一步（同一批函数，配额内）
  */
 
+import { knowsVoice } from "@/core/game/companions";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
@@ -224,7 +225,7 @@ async function loadSocialContext(sessionId: string) {
 
   return {
     session, ext, places, seed, round, player,
-    known: Array.from(names).filter((n) => n !== player && !isPlayerAlias(n)),
+    known: Array.from(names).filter((n) => knowsVoice(sheets[n] as Record<string,any>,player) && n !== player && !isPlayerAlias(n)),
     present,
     relMap,
     bonds,
@@ -355,6 +356,10 @@ export async function POST(req: NextRequest) {
     const round = C.round || 0;
     const action = body.action || "call";
     const target = String(body.with || "").trim();
+    const spirit = (C.sheets[target] as Record<string,any> | undefined)?.companion;
+    if (spirit && (!spirit.embodied || !C.present.includes(target)) && ["call","interact_turn","interact_settle"].includes(action)) {
+      return NextResponse.json({ok:false,error:"此刻只能传音。"}, {status:403});
+    }
 
     let links = C.links;
     let threads = repairDmPeers(normalizeThreads(C.ext.threads), me);

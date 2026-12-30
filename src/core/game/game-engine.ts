@@ -211,6 +211,15 @@ import { knownDestinations, personalPlaces, permitsTravel, spokenTravel } from "
 import { applyRelations, describeChange, type RelationChange, type RelationMap } from "./relation-ledger";
 import { publicWitnesses } from "./study-catalog";
 import { madnessEcho } from "./study-paths";
+import { beforeBoon, type BoonUndo } from "./boon-history";
+import { wishPrompt, fulfilWish } from "./world-wish";
+import { linkContext } from "./companions";
+import { castInstruction, verifiedCast, applyCastFacts } from "./cast-semantic";
+import { influencePrompt } from "./cast-trend";
+import { castRepute } from "./cast-world";
+import { planRelic, applyRelic, advanceRelics, reconcileRelic } from "./boon-inventory";
+import { boonContext, readBoons, settleBoons, coversGain } from "./boon";
+import { joinFaction as joinStartingFaction } from "./world-factions";
 import { planStudy, settleStudy, stockStudy, type StudyContext } from "./study";
 import {practiceTogether,resolvedSkills} from "./practice";
 import {adventureItems,recordAdventure} from "./adventure-items"
@@ -2664,7 +2673,18 @@ worldStateInjected?: boolean;
     place: extNow.places?.current || "", present: studyPresent,
     arts: extNow.cultivationState?.arts,
   };
+  narrativeAction += boonContext(studyContext.sheets,studyContext.me)+wishPrompt(extNow);
+  if(session.sagaId) narrativeAction+=influencePrompt({
+    sheets:studyContext.sheets,hero:studyContext.me,seed:session.sagaId,place:studyContext.place,
+    repute:extNow.repute,recent:ctx.previousTurns.at(-1)?.narrative?.slice(-360),
+  },session.id+"/"+studyContext.round,extNow.worldAutoEvents?.events);
   const studyWords = input.actionText || selectedOptionText || "";
+  if(studyPresent.length)narrativeAction+="\n此处在场："+studyPresent.slice(0,10).join("、")+"。依各自来意行事。";
+  narrativeAction+=linkContext(studyContext.sheets,studyContext.me,studyPresent,studyWords);
+  const relic = session.sagaId ? planRelic(ctx.items || [],studyContext.me,
+    input.worldOp?.kind==="use" ? "使用"+input.worldOp.item : studyWords,
+    input.target || "",studyPresent,studyContext.sheets,studyContext.place) : undefined;
+  if (relic) narrativeAction+=relic.prompt;
   let studyPlan = session.sagaId ? planStudy(studyContext, studyWords, input.target) : null;
   const studyMemory = pendingAtTurnStart.filter(e => ["study","reverse","sensual","craft"].includes(e.source || ""));
   const flare = studyContext.sheets[studyContext.me]?.study?.reverseState;
@@ -2908,6 +2928,7 @@ worldStateInjected?: boolean;
   let tailStartAt: number | null = null;
   const safeGate = createSafeStreamGate(guard);
   const streamFilter = createNarrativeStreamFilter();
+  let pendingRelic="";
   try {
     if (!client || !llmConfig) throw Error("本地修习");
     const stream = streamAdultNarrative(client, {
@@ -2936,12 +2957,16 @@ worldStateInjected?: boolean;
         if (firstTokenAt === null) firstTokenAt = Date.now();
         fullResponse += chunk.content;
         const filtered = streamFilter.push(chunk.content);
-        if (filtered.text) for (const ev of safeGate.pushToken(filtered.text)) yield ev;
+        if (relic) pendingRelic+=filtered.text||"";
+        else if (filtered.text) for (const ev of safeGate.pushToken(filtered.text)) yield ev;
         for (const m of filtered.marks) if(!(counter||tidingsTurn||barterTurn)||!m.startsWith("CI|")) for (const ev of safeGate.pushMark(m)) yield ev;
       }
     }
     const flushed = streamFilter.flush();
-    if (flushed.text) for (const ev of safeGate.pushToken(flushed.text)) yield ev;
+    if (relic) {
+      const vetted=reconcileRelic(pendingRelic+(flushed.text||""),relic);
+      for (const ev of safeGate.pushToken(vetted)) yield ev;
+    } else if (flushed.text) for (const ev of safeGate.pushToken(flushed.text)) yield ev;
     for (const m of flushed.marks) if(!(counter||tidingsTurn||barterTurn)||!m.startsWith("CI|")) for (const ev of safeGate.pushMark(m)) yield ev;
     for (const ev of safeGate.flush()) yield ev;
     // W10：尾账计时起点 = 流式正文结束之后（解析 → 判定 → 结算 → 落库 → 入队）
@@ -2979,6 +3004,9 @@ worldStateInjected?: boolean;
   const { cleanText: rawWithoutWorldPatch, patch: proposedPatch } = extractWorldPatch(sketch.text);
   const mainWorldPatch = tidingsTurn||barterTurn ? undefined : proposedPatch;
   const parsed = parseGameOutput(rawWithoutWorldPatch);
+  if(relic) parsed.narrative=reconcileRelic(parsed.narrative,relic);
+  const boonText = parsed.narrative;
+  const boonReceipt = readBoons(studyContext.sheets, studyContext.me, boonText);
   const fatalCheckText = parsed.narrative + (deathSettlementAllowed(parsed.attempt.outcome) ? "\nRESULT|fatal" : "");
   const denied=checkResult(guard,fatalCheckText,proposedPatch?.dead||[]);
   if(denied){yield {type:"error",error:denied+"，本轮未落账。"};return;}
@@ -4445,6 +4473,12 @@ worldStateInjected?: boolean;
   );
   const effectivePoisonOutcome =
     attempt.outcome === "undecided" && patchKilledTarget ? "fatal" : attempt.outcome;
+  storedItemChanges = storedItemChanges.filter(change => change.operation !== "gain" ||
+    !coversGain(boonReceipt,studyContext.me,change.name,change.owner));
+  if (relic?.use) {
+    storedItemChanges = storedItemChanges.filter(c=>c.name!==relic.name || !isPlayerOwnedItem({owner:c.owner} as GameItem,studyContext.me) || c.operation==="gain");
+  }
+  const boonGains: typeof storedItemChanges = [];
   const poisonSpend = consumePoisonItem(ctx.items, guard, effectivePoisonOutcome, storedItemChanges);
   let updatedItems = applyItemChanges(poisonSpend.items, storedItemChanges, newRound);
 
@@ -4808,6 +4842,29 @@ worldStateInjected?: boolean;
           });
         }
       }
+      const undo=(Object.values(sheets).some(c=>c?.companion) || boonReceipt.names.length || relic || sheets[studyContext.me]?.boonEffects?.length || Object.values(sheets).some(c=>c?.relicState))
+        ? beforeBoon(sheets,studyContext.me,boonReceipt.joined,relic?.other) : undefined;
+      advanceRelics(sheets);
+      const activated=applyRelic(relic,updatedItems,sheets,studyContext.me,attempt.outcome==="blocked"||attempt.outcome==="fatal",newRound,parsed.narrative);
+      if (activated && relic) {
+        consequences.you.push(activated.line);
+        if(activated.consumed) boonGains.push({operation:"consume",name:relic.name,owner:studyContext.me,quantity:1});
+      }
+      const awarded = settleBoons({sheets,hero:studyContext.me,items:updatedItems,receipt:boonReceipt,
+        day:nextClock.day,present:studyPresent,voices:mainWorldPatch?.voices,
+        round:newRound,session:session.id,text:boonText,blocked:attempt.outcome==="blocked" || attempt.outcome==="fatal"});
+      if (extMerged.worldWishes?.length) {
+        for(const card of Object.values(sheets)) if(card?.wishPriority>0) card.wishPriority--;
+        // 模型返回期间新提交的愿望，从收到它的下一轮正文开始排。
+        if((extNow as import("./session-extensions").GameExtensions).worldWishes?.some(w=>!w.done)) {
+          fulfilWish({ext:extMerged,sheets,hero:studyContext.me,round:newRound,session:session.id,narrative:parsed.narrative,items:updatedItems});
+        }
+      }
+      const history=extMerged.worldHistory?.[String(newRound)];
+      if (history && undo) history.boonUndo=undo();
+      for (const item of awarded || []) {
+        boonGains.push({operation:"gain",name:item.name,owner:item.owner,quantity:item.quantity,category:item.category});
+      }
       advanceFieldStories({ext:extMerged,sheets,items:updatedItems,me:ctx.playAsName||"主角",round:newRound});
       try {
         const toneInfo = deriveWorldTone({
@@ -4816,6 +4873,8 @@ worldStateInjected?: boolean;
         });
         const factions = (extMerged.factionLore || []).map((f) => f.name).filter(Boolean);
         const autoRes = advanceWorldAutoEvents(extMerged.worldAutoEvents, {
+          cast:{sheets,hero:studyContext.me,seed:sagaId,repute:extMerged.repute,
+            place:extMerged.places?.current,recent:parsed.narrative.slice(-360)},
           clock: nextClock,
           factions: factions.length ? factions : ["青岚宗", "黑风楼", "万宝阁"],
           region: extMerged.places?.current || "落石镇",
@@ -5562,7 +5621,7 @@ worldStateInjected?: boolean;
 
   if(session.sagaId){
     const id=session.sagaId,action=input.actionText||selectedOptionText||""
-    const event=studyPlan ? undefined : powerEvent(action,parsed.narrative,attempt.outcome,storedItemChanges.some(i=>i.operation==="gain"))
+    const event=studyPlan || boonReceipt.grants.length ? undefined : powerEvent(action,parsed.narrative,attempt.outcome,storedItemChanges.some(i=>i.operation==="gain"))
     const cards=(ctx._sagaSnap as any)?.characterSheets||{}
     const target=input.target||Object.keys(cards).find(n=>n!==playerName&&action.includes(n))
     const active=new Set(adventureNames)
@@ -6035,7 +6094,7 @@ narrative: parsed.narrative,
     options: finalOptions,
     newEntities,
     // 只回传真正入库的变动：杂物不进背包，前端也就不会弹"获得 树枝"
-    itemChanges: storedItemChanges.map((c) => ({
+    itemChanges: [...storedItemChanges,...boonGains].map((c) => ({
       operation: c.operation,
       name: c.name,
       quantity: c.quantity ?? 1,
@@ -6665,11 +6724,12 @@ export async function* processGameStart(
     : "";
 
   const openingDepth0 = splitGameWorldLoreByDepth(ctx.worldLore).depth0Block;
+  const sourcePrompt=openingMeSheet?.castIndexPending?castInstruction(characters,openingMeName):"";
   const finalUserPrompt = `${personaAnchor}${
     (input.concept || chapterOutline?.startsWith("【原作交接】"))
       ? `${userPrompt}${sagaRecap}${sagaWorldSeed}\n\n【构思参考】玩家已采用以下开场构思，请据此展开本章开场叙事，自然融入而非照抄原文：${chapterOutline?.startsWith("【原作交接】") ? chapterOutline+"\n玩家补充（优先）："+(input.concept||"无") : input.concept}`
       : `${userPrompt}${sagaRecap}${sagaWorldSeed}`
-  }${openingDepth0 ? `\n\n${openingDepth0}` : ""}`;
+  }${openingDepth0 ? `\n\n${openingDepth0}` : ""}${boonContext(openingSheets,openingMeName)}${linkContext(openingSheets,openingMeName,[],"")}${sourcePrompt}`;
 
   // 4. 调用 LLM（流式，逐 token 产出）
   /**
@@ -6819,12 +6879,19 @@ export async function* processGameStart(
   const openingTimeShift = extractNarrativeTimeShift(parsed.narrative);
   const openingClock = resolveOpeningClock(parsed.narrative, openingExtBefore.clock);
   const inheritedPlaces = personalPlaces(openingExtBefore, sagaFullRow?.sourceSnapshot);
+  const castFacts=sourcePrompt ? verifiedCast(openingWorldPatch?.cast,characters,openingMeName) : [];
+  let startedCast=openingSheets;
+  const openingReceipt = readBoons(openingSheets,openingMeName,parsed.narrative);
   const initialItems: any[] = [];
   for (const it of inheritedItems) {
     initialItems.push({ ...it, source: "上一章留存", acquiredRound: 0 });
   }
   for (const change of openingProposal.accepted.itemChanges) {
     if (change.operation === "gain") {
+      if (coversGain(openingReceipt,openingMeName,change.name,change.owner)) continue;
+      if (castFacts.some(f=>f.value===change.name && f.who===(!change.owner || change.owner==="主角"?openingMeName:change.owner))) continue;
+      if (openingMeSheet?.boonStart?.some((g: {name:string})=>g.name===change.name) &&
+          (!change.owner || change.owner==="主角" || change.owner===openingMeName)) continue;
       const dup = initialItems.findIndex(
         (x) => x.name === change.name && (x.owner || "主角") === (change.owner || "主角")
       );
@@ -6851,8 +6918,9 @@ export async function* processGameStart(
   // 用户中途停止：丢弃本轮，不提交空会话态
   if (signal?.aborted) return;
 
-  // 6. 保存第一轮状态
-  await prisma.gameState.create({
+  // 6. 开篇背包与随身灵识的领取记录同时提交。
+  let openingUndo:BoonUndo=[];
+  const saveFirst = () => prisma.gameState.create({
     data: {
       sessionId: session.id,
       round: 1,
@@ -6865,6 +6933,23 @@ export async function* processGameStart(
       wordCount,
     },
   });
+
+  if (isSaga && input.sagaId && (openingReceipt.names.length || openingMeSheet?.boonStart || openingMeSheet?.boonEffects?.length)) {
+    const sagaId=input.sagaId;
+    await stateWriter.exclusive("saga:"+sagaId,async()=>{
+      const current=await prisma.gameSaga.findUniqueOrThrow({where:{id:sagaId},select:{characterSheets:true}});
+      const sheets=(current.characterSheets || {}) as Record<string,any>;
+      applyCastFacts(sheets,openingMeName,castFacts,characters);
+      startedCast=sheets;
+      const undo=beforeBoon(sheets,openingMeName,openingReceipt.joined);
+      settleBoons({sheets,hero:openingMeName,items:initialItems,receipt:openingReceipt,round:1,
+        day:openingClock.day,voices:openingWorldPatch?.voices,
+        session:session.id,text:parsed.narrative,blocked:parsed.attempt.outcome==="blocked" || parsed.attempt.outcome==="fatal"});
+      openingUndo=undo();
+      if (signal?.aborted) throw new DOMException("取消开篇","AbortError");
+      await prisma.$transaction([prisma.gameSaga.update({where:{id:sagaId},data:{characterSheets:sheets}}),saveFirst()]);
+    });
+  } else await saveFirst();
 
   // 开场登记位置：模型给了 location 实体，就以**正文里最早出现的那个**为「此刻所在」。
   // 真机踩到：正文明写「三楼 302」，书口却显示「所在未详」——开场只登记了实体和物品，从没登记位置。
@@ -6989,6 +7074,10 @@ export async function* processGameStart(
       totalWords: wordCount,
       plotProgress: parsed.plotProgress > 0 ? parsed.plotProgress : 5,
       extensions: mergeExtensions(freshOpeningRow?.extensions ?? openingExtBefore, {
+        ...(Object.values(startedCast).some(c=>c.publicFame) ?
+          {repute:castRepute(startedCast,parseExtensions(freshOpeningRow?.extensions ?? openingExtBefore).repute)} : {}),
+        ...(openingMeSheet?.boonStart && startedCast[openingMeName]?.faction && !openingExtBefore.factions?.length
+          ? {factions:joinStartingFaction([],startedCast[openingMeName].faction,1).mine} : {}),
         // 只重置本章因果；目标、长期资产以及开篇 commitWorldOutcomePatch 刚写入的 shopRegistry/npcBiases/consequences 全部保留。
         causality: [],
         clock: openingClock,
@@ -6999,6 +7088,7 @@ export async function* processGameStart(
           "1": {
             clock: openingClock,
             places: openingPlaces,
+            ...(openingUndo.length?{boonUndo:openingUndo}:{}),
             ...(isSaga && openingFamily ? { family: openingFamily } : {}),
           },
         },
@@ -7011,7 +7101,7 @@ export async function* processGameStart(
         links: seedBondLinks({
           links: openingExtBefore.links || [],
           bonds: bondsFromSheets({
-            sheets: sagaSheetsSrc,
+            sheets: startedCast,
             playerName: sagaPlayAs?.playAsName || "",
           }),
           round: 1,
@@ -8644,7 +8734,7 @@ export async function ensureMissingAvatars(sagaId: string, max = 3): Promise<str
         : {};
     const missing = Object.entries(sheets)
       .filter(([name, s]) =>
-        !!s && typeof s === "object" && !(s as any).dead && !(s as any).avatarVersion && !(s as any).isTownNpc && !["town-resident","town-night"].includes((s as any).origin) && looksLikePersonName(name)
+        !!s && typeof s === "object" && !(s as any).companion && !(s as any).dead && !(s as any).avatarVersion && !(s as any).isTownNpc && !["town-resident","town-night"].includes((s as any).origin) && looksLikePersonName(name)
       )
       .map(([name]) => name)
       .slice(0, max);
@@ -8688,7 +8778,7 @@ export async function ensureSagaCards(
   for (const p of people) {
     if (sheets[p.name]) {
       // 已经有卡：只补空白
-      if(sheets[p.name].isTownNpc||["town-resident","town-night"].includes(sheets[p.name].origin))continue;
+      if(sheets[p.name].companion||sheets[p.name].isTownNpc||["town-resident","town-night"].includes(sheets[p.name].origin))continue;
       if (emptyFields(sheets[p.name] as any).length) needFill.push(p);
       continue;
     }

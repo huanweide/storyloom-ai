@@ -1,3 +1,4 @@
+import { canWhisper,knowsVoice } from "@/core/game/companions";
 /**
  * /api/game/world/thread —— 聊天系统（传音 / 群聊）的唯一入口
  *
@@ -162,7 +163,10 @@ async function loadSession(sessionId: string) {
       setup: (saga as { sourceSnapshot?: unknown } | null)?.sourceSnapshot,
     })
   );
-  const known = acquaintancesOf(acqEdges, player || "你");
+  const known = acquaintancesOf(acqEdges, player || "你").filter(n=>knowsVoice(sheets[n] as Record<string,any>,player));
+  for (const name of Object.keys(sheets)) {
+    if (!known.includes(name) && canWhisper(sheets[name] as Record<string,any>,player||"")) known.push(name);
+  }
   return { session, ext, places, known, present, player, relations, sheets };
 }
 

@@ -487,7 +487,7 @@ export function cleanup(c: Context): Reply {
   if (/出面/.test(text)) {
     requireRank(c.state);
     const host = officer(s, TOWER_OWNER);
-    if (!h.favor && !office.mentor) throw Error("沈照微合扇，没接这张帖。");
+    if (!h.favor && !office.mentor) throw Error(host+"没接这张帖。");
     if (h.favor) h.favor--;
     else office.mentor = false;
     trust(s, host, -1, "出面销案");

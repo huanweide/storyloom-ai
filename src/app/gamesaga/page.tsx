@@ -21,6 +21,7 @@
  */
 
 import { NovelImportLauncher } from "@/components/import/NovelImportLauncher";
+import { CastOffices } from "@/components/game/saga/CastOffices";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -165,6 +166,8 @@ function SagaGateInner() {
   const [projects, setProjects] = useState<ProjectLite[]>([]);
   const [deriving, setDeriving] = useState(false);
   const [pickedProject, setPickedProject] = useState("");
+  const [offices, setOffices] = useState({});
+  useEffect(()=>setOffices({}),[projectId,pickedProject]);
   const filteredSagas = sagaQuery.trim()
     ? (sagas || []).filter((s) => `${s.title} ${s.playAsName || ""}`.toLowerCase().includes(sagaQuery.trim().toLowerCase()))
     : (sagas || []);
@@ -204,7 +207,7 @@ function SagaGateInner() {
       const res = await fetch("/api/game/saga", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "derive", projectId: pid }),
+        body: JSON.stringify({ mode: "derive", projectId: pid, offices }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "派生失败");
@@ -316,6 +319,7 @@ function SagaGateInner() {
               <button onClick={() => setImportOpen(true)} className="rounded-lg border border-[var(--nv-creative)]/50 px-3 py-2 text-xs text-[var(--nv-creative)]">导入本地小说</button>
             </div>
             <p className="mt-1 text-xs text-[var(--nv-text-tertiary)]">章节成为前史，角色和世界书随游戏保留。游戏进度独立，原书不变。</p>
+            {(projectId || pickedProject) && <CastOffices projectId={projectId||pickedProject} value={offices} onChange={setOffices} />}
             {projectId ? (
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <span className="text-xs text-[var(--nv-text-secondary)]">

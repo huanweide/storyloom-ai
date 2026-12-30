@@ -497,6 +497,8 @@ export interface AttirePatch {
 }
 
 export interface WorldOutcomePatch {
+  cast?: unknown;
+  voices?: unknown;
   attire?: AttirePatch;
   /** v3.94：剧情里明确交给主角、主角得到的物品（如被取下的口球、赠予的外衣） */
   items?: WorldItemGrant[];

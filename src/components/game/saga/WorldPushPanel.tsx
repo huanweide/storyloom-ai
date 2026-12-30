@@ -16,6 +16,7 @@
  *  - /api/game/scene 的地图格子 → 「谁在此地」，与地图页同源。
  */
 
+import { WorldWish } from "./WorldWish";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   buildWorldPush, canContact, type RawTurn, type WorldGenre,
@@ -109,7 +110,7 @@ function Section({ title, hint, count, children }: {
   );
 }
 
-export function WorldPushPanel({ sessionId, turns, places, onPull, onClose }: Props) {
+export function WorldPushPanel({ sagaId, sessionId, turns, places, onPull, onClose }: Props) {
   const [pullText, setPullText] = useState("");
   const [peopleByPlace, setPeopleByPlace] = useState<Record<string, string[]>>({});
   /** 世界态：来自服务端（与引擎自动推演同一份），不是本地模拟 */
@@ -253,6 +254,7 @@ export function WorldPushPanel({ sessionId, turns, places, onPull, onClose }: Pr
             ))}
           </span>
         </div>
+        <WorldWish key={sessionId} sagaId={sagaId} sessionId={sessionId}/>
         <p className="mt-1.5 text-[10.5px] leading-4 text-[var(--nv-text-muted)]">
           这里是世界自己长出来的事——包括主角还不知道的。他走到当地或听人说起，才会知晓。
         </p>

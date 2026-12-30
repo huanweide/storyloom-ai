@@ -1,3 +1,7 @@
+import { knowsVoice } from "@/core/game/companions";
+import { pickVisitor } from "@/core/game/cast-trend";
+import { awayOnVisit,visitingCast } from "@/core/game/cast-world";
+import { canStandHere } from "@/core/game/boon-presence";
 /**
  * 服务端场景加载 —— 意图盘接口与行动判定共用同一份"处境"
  *
@@ -70,6 +74,7 @@ export async function loadScene(sessionId: string, opts: { focus?: string } = {}
       where: { id: sessionId },
       select: {
         id: true,
+        currentRound:true,
         projectId: true,
         extensions: true,
         saga: {
@@ -243,11 +248,21 @@ export async function loadScene(sessionId: string, opts: { focus?: string } = {}
         ? (saga.relations as Record<string, { level?: number; reason?: string }>)
         : {};
 
+    const location=scene.place || placeHint;
+    const visitors=visitingCast(sheets,ext.clock,location,saga?.playAsName||"");
+    const viewer=saga?.playAsName||"";
+    const visible=(name:string)=>knowsVoice(sheets[name],viewer);
+    scene.present=Array.from(new Set([...scene.present.filter(n=>visible(n) && canStandHere(sheets[n],location) &&
+      !(sheets[n] && awayOnVisit(sheets[n],ext.clock) && /御前殿|楼主内室/.test(location))), ...visitors]));
+    const extra=pickVisitor({sheets,hero:viewer,seed:sessionId,place:location,repute:ext.repute,
+      recent:[prev?.narrative,latest?.narrative].join(" ")},session.currentRound,scene.present);
+    if(extra) scene.present.push(extra);
+    scene.knownElsewhere=scene.knownElsewhere.filter(n=>visible(n) && !scene.present.includes(n));
     const presentSet = new Set(scene.present);
     const here = scene.place || "";
 
     const peopleFromSheets = Object.entries(sheets)
-      .filter(([name]) => !isGenericName(name))
+      .filter(([name]) => visible(name) && !isGenericName(name))
       .map(([name, sheet]) => {
         const recorded = typeof sheet?.status?.location === "string" ? sheet.status.location.trim() : "";
         return {
@@ -258,7 +273,7 @@ export async function loadScene(sessionId: string, opts: { focus?: string } = {}
       });
     const sheetNameSet = new Set(peopleFromSheets.map((p) => p.name));
     const peopleFromCards = cardNames
-      .filter((n) => !sheetNameSet.has(n) && !isGenericName(n))
+      .filter((n) => visible(n) && !sheetNameSet.has(n) && !isGenericName(n))
       .map((name) => ({ name, place: presentSet.has(name) ? here : "" }));
 
     const map = buildSagaMap({

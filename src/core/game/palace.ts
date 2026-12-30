@@ -134,9 +134,10 @@ function badge(ext:Row,items:readonly unknown[],me:string){
     items.some((x:any)=>x?.name===s.item&&x.owner===me&&x.quantity===1&&x.source===s.issuer+"所赠 · "+s.id));
 }
 function station(s:Row){return s.palaceStation||(isSovereign(s)?"throne":"")}
+import { awayOnVisit } from "./cast-world";
 function staffAt(room:string,sheets:Row,ext:Row,me:string,day:number){
   return Object.keys(sheets).filter(n=>n!==me&&!ext.deaths?.[n]&&onFeet(sheets[n])&&!ext.townVisit?.night?.sedated?.includes(n)&&!confined(ext.justice,n,day)&&
-    station(sheets[n])===(room||"gate")&&!ext.partyMembers?.includes(n)&&(!sheets[n].townVenue||sheets[n].townVenue==="palace"));
+    !awayOnVisit(sheets[n],ext.clock) && station(sheets[n])===(room||"gate")&&!ext.partyMembers?.includes(n)&&(!sheets[n].townVenue||sheets[n].townVenue==="palace"));
 }
 export function palaceView(v:Visit,ext:Row,me:string,sheets:Row,clock:Clock,items:readonly unknown[]=[]){
   const access=checkPalace(v,ext,me,sheets,items);

@@ -12,6 +12,8 @@
  * 游玩全程不回写小说；回流是显式的「导出到小说」动作（另行路由）。
  */
 
+import { prepareCast } from "@/core/game/cast-world";
+import { seedBoons } from "@/core/game/boon";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters, getApprovedLore } from "@/lib/approved-cards";
@@ -45,8 +47,10 @@ export async function POST(req: Request) {
         characters: characters.map((c: any) => ({
           name: c.name || "",
           role: c.role || "主角",
+          authored:true,
           currentStatus: "alive",
           background: c.background || "",
+          ...(Array.isArray(c.abilities) ? {abilities:c.abilities} : {}),
           // 关系要进快照（2026-11-27 真机）：丢了这条，"他和谁有仇"在建本那一刻就没了，
           // 有仇的人一辈子不会起心——世界安静得像没人。
           ...(Array.isArray(c.relations) && c.relations.length ? { relations: c.relations } : {}),
@@ -63,10 +67,13 @@ export async function POST(req: Request) {
         })),
         derivedAt: new Date().toISOString(),
       };
+      prepareCast(snapshot,String(body.playAsName||"").trim(),body.offices||{});
+      const starter = seedBoons(snapshot,String(body.playAsName||"").trim());
       const saga = await prisma.gameSaga.create({
         data: {
           title,
           projectId: null,
+          ...(Object.keys(starter).length ? {characterSheets:starter} : {}),
           sourceSnapshot: JSON.stringify(snapshot),
           // 探讨时若指定了主角名，直接作为扮演视角
           playAsName: (body.playAsName || "").trim() || null,
@@ -130,7 +137,7 @@ export async function POST(req: Request) {
 
     // 前传快照：书名/总纲/全部章节正文/角色卡/世界书（冻结为那一刻的世界线）
     const [characters, lore, materials] = await Promise.all([
-      getApprovedCharacters(prisma, projectId, { take: 50 }),
+      getApprovedCharacters(prisma, projectId, {}),
       getApprovedLore(prisma, projectId, { take: 50 }),
       // 世界素材池取全量（世界书 400 + 结构化表格 30 张），比快照的 50 条宽得多：
       // 快照只服务地名库和人物，真正影响每一轮怎么写的是这批卡
@@ -151,6 +158,7 @@ export async function POST(req: Request) {
       chapters: project.storyNodes.map((n) => ({ id: n.id, title: n.title, content: n.content || "" })),
       characters: characters.map((c: any) => ({
         name: c.name, role: c.role, currentStatus: c.currentStatus, background: c.background || "",
+        ...(Array.isArray(c.abilities) ? {abilities:c.abilities} : {}),
         // 同 explore：关系是"他为什么会动"的唯一动机来源，不能在快照里丢
         ...(Array.isArray(c.relations) && c.relations.length ? { relations: c.relations } : {}),
       })),
@@ -175,12 +183,15 @@ export async function POST(req: Request) {
       : characters.find((c: any) => c.role === "protagonist");
     const derivedPlayAsName = matchedProtagonist?.name || cfgProtagonist || null;
     const derivedPlayAsId = matchedProtagonist?.id || null;
+    prepareCast(snapshot,derivedPlayAsName||"",body.offices||{});
+    const starter = seedBoons(snapshot,derivedPlayAsName||"");
 
     const saga = await prisma.gameSaga.create({
       data: {
         projectId,
         title: (body.title || "").trim() || `游戏本 · ${project.name}`,
         ...(derivedPlayAsName ? { playAsName: derivedPlayAsName } : {}),
+        ...(Object.keys(starter).length ? {characterSheets:starter} : {}),
         ...(derivedPlayAsId ? { playAsCharacterId: derivedPlayAsId } : {}),
         sourceSnapshot: JSON.stringify(snapshot),
         // 整库继承：世界书条目 + 结构化表格行，建本那一刻全部变成这张世界卡池。

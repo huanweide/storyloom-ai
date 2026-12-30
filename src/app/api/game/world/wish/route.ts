@@ -7,6 +7,11 @@
  * 不会把引擎在别处改过的键（clock/plots/…）覆盖回去。
  */
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
+import { stateWriter } from "@/core/game/state-write";
+import { parseWorldWish, wishSystem } from "@/core/game/world-wish";
+import { wishAcknowledgment,type WorldWish } from "@/core/game/world-wish-data";
+import { completeText } from "@/core/llm/game-client";
 import { prisma } from "@/lib/prisma";
 import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import {
@@ -47,9 +52,38 @@ export async function POST(req: Request) {
   }
   const sessionId = String(body?.sessionId || "").trim();
   if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
-  const session = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { id: true, extensions: true, currentRound: true } });
+  const session = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: {
+    id: true, extensions: true, currentRound: true, sagaId:true,status:true,saga:{select:{playAsName:true}}
+  } });
   if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
   const ext = parseExtensions(session.extensions);
+  if (body?.action==="entrust") {
+    if (!session.sagaId || session.sagaId!==body.sagaId || !session.currentRound || session.status!=="active")
+      return NextResponse.json({ok:false,error:"请回到正在进行的章节。"}, {status:400});
+    const text=typeof body.text==="string"?body.text.trim():"";
+    const files:string[]=Array.isArray(body.files)?body.files.filter((s:unknown)=>typeof s==="string" && s.trim()):[];
+    if(!text && !files.length) return NextResponse.json({ok:false,error:"请先写下愿望。"}, {status:400});
+    if(files.length>24 || text.length+files.join("").length>80000)
+      return NextResponse.json({ok:false,error:"愿笺过长，请分开写。"}, {status:413});
+    const id=createHash("sha256").update(JSON.stringify([text,files])).digest("hex");
+    const ack=()=>NextResponse.json({ok:true,message:wishAcknowledgment});
+    if(ext.worldWishes?.some(w=>w.id===id)) return ack();
+    try{
+      const wish=await parseWorldWish(text,files,session.saga?.playAsName||"主角",id,
+        input=>completeText(wishSystem,input,{json:true,temperature:0.2,maxTokens:6000}));
+      const saved=await stateWriter.updateSession(sessionId,({ext:now})=>{
+        const pending:WorldWish[]=now.worldWishes||[];
+        if(pending.some(w=>w.id===id))return {result:true};
+        if(pending.filter(w=>!w.done).length>=24)return {result:false};
+        const recent=pending.filter(w=>w.done).slice(-10);
+        return {patch:{worldWishes:[...recent,...pending.filter(w=>!w.done),wish]},result:true};
+      });
+      if(!saved.result)return NextResponse.json({ok:false,error:"尚有太多未了的心愿。"}, {status:409});
+      return ack();
+    }catch{
+      return NextResponse.json({ok:false,error:"愿笺未收妥，请重试。"}, {status:422});
+    }
+  }
   const round = session.currentRound;
   const day = ext.clock?.day;
   let wishes = normalizeWishes(ext.wishes);

@@ -6,6 +6,7 @@ import { rainPost } from "./workshop-presence";
 import { workshopCity } from "./workshop-site";
 import { now } from "./rain-books";
 
+import { awayOnVisit } from "./cast-world";
 import { TOWER_OWNER } from "./rain-names";
 export {TOWER_OWNER};
 
@@ -66,6 +67,10 @@ const residents = [
 
 // 旧存档允许同名异人。只把专用身份匹配的卡当成本人，不改已有游医或自建角色。
 export function courtKey(s:RainState,name:string) {
+  if (name===TOWER_OWNER) {
+    const assigned=Object.keys(s.sheets).find(k=>s.sheets[k]?.office?.owner);
+    if (assigned) return assigned;
+  }
   const art=residents.find(x=>x.name===name)?.art;
   if(!art)return name;
   const found=Object.keys(s.sheets).find(k=>s.sheets[k]?.origin==="rain-inner" && s.sheets[k]?.rainIdentity===art);
@@ -78,11 +83,11 @@ export function courtKey(s:RainState,name:string) {
 export function present(s: RainState, name: string) {
   const p = s.sheets[name];
   const city = workshopCity(s.ext);
-  const local = p?.origin === "rain-inner"
+  const local = p?.office?.owner ? !p.status?.location || p.status.location==="听雨楼·楼主内室" : p?.origin === "rain-inner"
     ? p.city === city && p.status?.location === "听雨楼·楼主内室"
     : rainPost(s,name,city) || (p?.origin==="brothel-seed" && city==="落石镇" &&
         String(p.status?.location || "").startsWith("青楼·") && !p.city && !p.location && !p.place);
-  return name !== s.me && !!p && streetAlive(p) && !p.away && !p.absent && !p.missing && !p.unavailable &&
+  return name !== s.me && !!p && !awayOnVisit(p,s.ext.clock) && streetAlive(p) && !p.away && !p.absent && !p.missing && !p.unavailable &&
     !p.travelling && !p.imprisoned && !p.status?.imprisoned && !p.status?.dead && !p.status?.away &&
     !p.status?.missing && !p.trainingState?.fainted && !p.rainCareer?.seat &&
     local;
@@ -93,6 +98,11 @@ export function seatCourt(s: RainState) {
     const { role, art, want, skill, age, gender, appearance, personality, speech, background } = person;
     const name=courtKey(s,person.name);
     const old = s.sheets[name];
+    if (old?.office?.owner) {
+      old.rainIdentity=art;
+      old.rainArt=old.abilities?.[0]||"";
+      continue;
+    }
     if (old && old.origin !== "rain-inner") continue;
     const owner=person.name===TOWER_OWNER;
     const born = {
@@ -132,10 +142,12 @@ function formerPortrait(art:string) {
 export function courtView(s: RainState) {
   const spies=s.sheets[s.me]?.rainCareer?.tower?.hq?.spies as {agent:string;due:number}[]|undefined;
   return residents.map(p=>({...p,name:courtKey(s,p.name),label:p.name})).filter(p => present(s,p.name) && !spies?.some(t=>t.agent===p.name && t.due>now(s)) && s.sheets[p.name].rainIdentity === p.art).map(p => ({
-    name:p.name, label:p.label, role:p.role, art:p.art, action:p.action, skill:p.skill,
-    greeting:p.greeting, last:s.sheets[p.name].rainWords?.[s.me]?.line as string | undefined,
+    name:p.name, label:s.sheets[p.name]?.office?.owner?p.name:p.label, role:p.role, art:p.art,
+    action:s.sheets[p.name]?.office?.owner?"过招":p.action,
+    skill:s.sheets[p.name]?.office?.owner?s.sheets[p.name].rainArt:p.skill,
+    greeting:s.sheets[p.name]?.office?.owner?p.name+"望向你。":p.greeting, last:s.sheets[p.name].rainWords?.[s.me]?.line as string | undefined,
     acted:s.sheets[p.name].rainWords?.[s.me]?.used === now(s),
-    image:portrait(p.art),
+    image:s.sheets[p.name]?.office?.owner?String(s.sheets[p.name].portrait||""):portrait(p.art),
   }));
 }
 
@@ -160,6 +172,9 @@ export function speak(s: RainState, name: string, input: string, special: boolea
   if (special && person.name === TOWER_OWNER) {
     spend(s.sheets[s.me],3);
     line = "你才拔出半寸，扇骨已抵住腕脉。沈照微噗嗤一笑。“这局算我赢，糖兔归我。”";
+  }
+  if (card.office?.owner) {
+    line=special ? name+"在案前接了你一招。" : name+"听完"+(question?"「"+question+"」":"你的话")+"，把手里的事暂且搁下。";
   }
   if (special && person.name === "温芷") {
     spend(s.sheets[s.me],-18);

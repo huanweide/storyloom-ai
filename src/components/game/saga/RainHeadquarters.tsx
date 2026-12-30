@@ -47,7 +47,7 @@ export function CourtRail({
                 anchor.current?.scrollTo({ top: 0 });
               }}
             >
-              <img src={p.image} alt="" />
+              {p.image && <img src={p.image} alt="" />}
               <span>
                 {p.label}
                 <small>
@@ -151,7 +151,7 @@ function Prepare({ h, pick }: { h: HQ; pick: Pick }) {
             "闭眼回想她刚才那一步",
             "向林照雪请教断水刀",
             "向温芷请教医理",
-            "请沈照微喂招折扇截刃",
+            ...h.members.filter(m=>m.role==="楼主" && m.skill).map(m=>"请"+m.name+"喂招"+m.skill),
             "旁观林照雪偷学「断水刀」",
             "借阅九阳真经",
             ...h.training.books.map((x) => "逆练《" + x + "》"),
@@ -159,7 +159,7 @@ function Prepare({ h, pick }: { h: HQ; pick: Pick }) {
             "跳入寒潭调息",
             "请温芷求医",
             "服药调息",
-            "请沈照微压制焚身",
+            ...(h.host?["请"+h.host+"压制焚身"]:[]),
             "狂笑不止",
           ]}
         />
@@ -174,9 +174,7 @@ function Prepare({ h, pick }: { h: HQ; pick: Pick }) {
           rows={[
             "向林照雪请教步法",
             "向林照雪请教足技",
-            "向沈照微请教腰劲",
-            "向沈照微请教眼神",
-            "向沈照微请教勾引",
+            ...(h.host?["腰劲","眼神","勾引"].map(k=>"向"+h.host+"请教"+k):[]),
             "向温芷请教侍奉",
             "色诱燕拾",
             "双修 温芷",
@@ -280,7 +278,7 @@ function Prison({ h, pick }: { h: HQ; pick: Pick }) {
         <summary>副帖 · 善后</summary>
         <Words
           pick={pick}
-          rows={["谈判", "买通衙役", "毁证", "假证", "嫁祸对家", "反杀", "请沈照微出面", "平息风声", "赖账跑路"]}
+          rows={["谈判", "买通衙役", "毁证", "假证", "嫁祸对家", "反杀", ...(h.host?["请"+h.host+"出面"]:[]), "平息风声", "赖账跑路"]}
         />
       </details>
     </>
@@ -302,8 +300,8 @@ function Council({ h, pick, selected }: { h: HQ; pick: Pick; selected: string })
           {member.support ? " · 已署名" : ""}
         </summary>
         <p>{member.wanted}</p>
-        {member.label === "沈照微" && (
-          <Words pick={pick} rows={["请沈照微喂招折扇截刃", "请沈照微压制焚身", "私话 沈照微 糖兔"]} />
+        {member.role === "楼主" && (
+          <Words pick={pick} rows={[...(member.skill?["请"+member.name+"喂招"+member.skill]:[]), "请"+member.name+"压制焚身", "私话 "+member.name]} />
         )}
         {member.label === "温芷" && (
           <Words pick={pick} rows={["请温芷求医", "向温芷请教医理", "向温芷请教毒理"]} />

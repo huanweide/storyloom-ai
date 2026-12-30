@@ -1,3 +1,4 @@
+import { influencePrompt } from "@/core/game/cast-trend";
 import {
   ensureLives,
   advanceLives,
@@ -192,7 +193,9 @@ async function apply(body: Input, signal: AbortSignal) {
       factions:(c.ext.orders||[]).map(o=>o.name),
     });
     const prompt=lifePrompt(c,request,{title:saga.title,sourceSnapshot:saga.sourceSnapshot,
-      ledger:life.ledger,recent:row.states[0].narrative||""});
+      ledger:life.ledger,recent:row.states[0].narrative||""})+
+      influencePrompt({sheets:c.sheets,hero:c.me,seed:saga.id,repute:c.ext.repute,place,
+        recent:row.states[0].narrative?.slice(-360)},place+"/"+c.round,c.ext.worldAutoEvents?.events);
     signal.throwIfAborted();
     const episode=await generateEpisode(prompt,c.me,async input=>{
       signal.throwIfAborted();

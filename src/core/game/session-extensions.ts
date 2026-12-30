@@ -52,6 +52,7 @@ import { normalizeInteractScenes, type InteractScene } from "./world-interact";
 import { normalizeIntimacyRecords, type IntimacyRecord } from "./intimacy-memory";
 import { normalizeAcquaintances, type AcquaintanceEdge } from "./world-acquaintance";
 import { normalizeChatMemory, type ChatMemoryItem } from "./world-chat-memory";
+import { normalizeWorldWishes,type WorldWish } from "./world-wish-data";
 import { normalizeWishes, type Wish } from "./wish-board";
 import { normalizePlots, type NpcPlot } from "./world-plots";
 import { normalizeReputeBook, type ReputeBook } from "./reputation";
@@ -158,7 +159,7 @@ export interface GameExtensions {
    * 没有它的话，删掉 gameState 只能回滚正文与背包，时钟/地点却停在未来——
    * 玩家撤回一轮，书口还显示「第三日 · 暮」，就是记忆里挂账的那条假撤销。
    */
-  worldHistory?: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger }>;
+  worldHistory?: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger; boonUndo?: import("./boon-history").BoonUndo; wishUndo?: import("./world-wish-data").WishUndo }>;
   /**
    * 世界事件簿：推演出来、**已经成真**的世界事实（notable 及以上）。
    * 2026-11-17 用户定调：推演的不是预言。宗门被屠光了，玩家走到那儿，正文必须知道。
@@ -293,6 +294,7 @@ export interface GameExtensions {
   chatMemory?: ChatMemoryItem[];
   /** 心愿板（v3.39.0）：玩家立的愿、里程碑与期限 */
   wishes?: Wish[];
+  worldWishes?: WorldWish[];
   /** 暗中图谋账（v3.39.0）：NPC 背地里定下、会真的执行的事 */
   plots?: NpcPlot[];
   /** v3.44.0：声望（知名度）/ 堕落（女性淫乱值）/ 双修人物统计 */
@@ -618,6 +620,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const cm = normalizeChatMemory((obj as any).chatMemory);
     if (cm.length) out.chatMemory = cm;
   }
+  if (Array.isArray(obj.worldWishes)) out.worldWishes=normalizeWorldWishes(obj.worldWishes);
   if (Object.prototype.hasOwnProperty.call(obj, "wishes")) {
     const ws = normalizeWishes((obj as any).wishes);
     if (ws.length) out.wishes = ws;
@@ -906,9 +909,9 @@ function normalizeSim(raw: unknown): WorldSimState {
   return { tick: Math.max(0, toInt(o.tick, 0)), factions, consequences, relations };
 }
 
-function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger }> {
+function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger; boonUndo?: import("./boon-history").BoonUndo; wishUndo?: import("./world-wish-data").WishUndo }> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger }> = {};
+  const out: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger; boonUndo?: import("./boon-history").BoonUndo; wishUndo?: import("./world-wish-data").WishUndo }> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(-200)) {
     if (!/^\d{1,5}$/.test(k) || !v || typeof v !== "object" || Array.isArray(v)) continue;
     const o = v as Record<string, unknown>;
@@ -916,6 +919,8 @@ function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldCloc
       ...(o.clock !== undefined ? { clock: migrateLegacyClock(o.clock) } : {}),
       ...(o.places !== undefined ? { places: normalizePlaces(o.places) } : {}),
       ...(o.family !== undefined ? { family: o.family as FamilyLedger } : {}),
+      ...(o.wishUndo && typeof o.wishUndo==="object" ? {wishUndo:o.wishUndo as import("./world-wish-data").WishUndo} : {}),
+      ...(Array.isArray(o.boonUndo) ? {boonUndo:o.boonUndo} : {}),
     };
   }
   return out;
@@ -1015,6 +1020,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (Array.isArray(ext.chatMemory) && ext.chatMemory.length) {
     out.chatMemory = normalizeChatMemory(ext.chatMemory);
   }
+  if (ext.worldWishes?.length) out.worldWishes=normalizeWorldWishes(ext.worldWishes);
   if (Array.isArray(ext.wishes) && ext.wishes.length) {
     out.wishes = normalizeWishes(ext.wishes);
   }
@@ -1226,6 +1232,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.chatMemory?.length ? { chatMemory: normalizeChatMemory(ext.chatMemory) } : {}),
     // v3.39.0：心愿、气运、势力身份、未收网的图谋都跨章带着走
     // v3.41.1：因果账只认真事，v3.39 残留的手标覆盖（karmaSettled）不再跨章携带
+    ...(ext.worldWishes?.length ? {worldWishes:normalizeWorldWishes(ext.worldWishes),tickEveryRounds:ext.tickEveryRounds} : {}),
     ...(ext.wishes?.length ? { wishes: normalizeWishes(ext.wishes) } : {}),
     ...(ext.auraBuffs?.length ? { auraBuffs: normalizeAuraBuffs(ext.auraBuffs) } : {}),
     ...(ext.factions?.length ? { factions: normalizeMyFactions(ext.factions) } : {}),

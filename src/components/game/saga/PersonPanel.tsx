@@ -50,6 +50,7 @@ import {PracticePanel} from "./PracticePanel"
 import { StudyPanel } from "./StudyPanel"
 import {PortraitStudio} from "./PortraitStudio"
 import {onLedgerChanged,notifyLedgerChanged} from "@/core/game/ledger-bus"
+import type { LinkRow } from "@/core/game/companions";
 import type { CharacterSheet } from "./CharacterSheetPanel";
 import { BodyTouchPanel } from "./BodyTouchPanel";
 import { ItemEditor, type EditableItem } from "./ItemEditor";
@@ -243,6 +244,9 @@ export function PersonPanel({
   useEffect(()=>{setParty([]);showMuster(false)},[name,open]);
   const composingRef = useRef(false);
   const [sheet,setSheet]=useState<CharacterSheet|null>(null)
+  const voice = (sheet as (CharacterSheet & {companion?:{host:string;direct?:boolean;embodied:boolean;beside?:boolean;memory:string[];milestones:string[]}})|null)?.companion;
+  const voiceOnly = !!voice && (!voice.embodied || !voice.beside);
+  const connected=(sheet as (CharacterSheet & {linked?:LinkRow[]})|null)?.linked||[];
   const [redraw,setRedraw]=useState("")
   const [revision,setRevision]=useState(0)
   useEffect(()=>{setRedraw("");setSheet(null)},[open,name,sagaId,sessionId])
@@ -534,7 +538,7 @@ export function PersonPanel({
   // 自动生成：开关开着 + 这个人还没头像 + 本次打开没试过 → 生一张（只试一次，失败不反复烧钱）
   useEffect(() => {
     if (!open || !name || !autoAvatar || !self) return;
-    if (!sheet||sheet.name!==name||sheet.avatarVersion||avatarUrl) return;
+    if (!sheet||voice||sheet.name!==name||sheet.avatarVersion||avatarUrl) return;
     const key = `${sagaId}:${name}`;
     if (autoTried === key) return;
     setAutoTried(key);
@@ -775,7 +779,7 @@ export function PersonPanel({
         {/* ── 顶栏：页签横跨整张面板（鬼谷八荒人物界面第一屏就是一排页签） ── */}
         <div className="zp-topbar">
           <div className="zp-tabs" role="tablist">
-            {TABS.map((t) => (
+            {TABS.filter(t=>!voiceOnly || ["overview","detail","memory","talk","relations"].includes(t.key)).map((t) => (
               <button
                 key={t.key}
                 role="tab"
@@ -878,6 +882,10 @@ export function PersonPanel({
         <div className="zp-body">
           {/* 左栏：对这个人能做的一切，一列排开；动词永远全在（好感只改难度不删选项） */}
           <nav className="zp-rail" aria-label="对此人的动作">
+            {voiceOnly ? <>
+              <button className="zp-rail-btn" disabled={!onOpenChat || voice?.direct===false} onClick={()=>onOpenChat?.(name)}>传音</button>
+              <button className="zp-rail-btn" onClick={()=>setTab("memory")}>往事</button>
+            </> : <>
             {!self && (
               <>
                 <button className="zp-rail-talk" disabled={disabled} onClick={converse}>交谈</button>
@@ -998,6 +1006,7 @@ export function PersonPanel({
                 ))}
               </div>
             )}
+            </>}
           </nav>
 
           {/* 右栏：档案页（页签已提到面板顶栏；这里只留内容，独立滚动） */}
@@ -1178,6 +1187,17 @@ export function PersonPanel({
               {/* ── 关系：他的关系网 + 你定义的关系（鬼谷「定义关系」的等价物） ── */}
               {tab === "relations" && (
                 <div className="zp-sect">
+                  {connected.length>0 && <section className="zp-ident">
+                    <p className="zp-sect-h">金手指</p>
+                    {connected.map(link=><div className="zp-relsum-row" key={link.name}>
+                      <b className="zp-relsum-k">{link.name}</b>
+                      <span className="zp-relsum-t">{link.kind} · {link.phase}</span>
+                      {link.direct && onOpenChat
+                        ? <button type="button" className="zp-talk" onClick={()=>onOpenChat(link.name)}>传音</button>
+                        : <button type="button" className="zp-talk" onClick={()=>onAct("请"+link.host+"替我给"+link.name+"递句话，问对方愿不愿与我传音。","talk")}>请转话</button>}
+                    </div>)}
+                  </section>}
+                  {voice?.host && <div className="zp-relsum-row"><span className="zp-relsum-k">宿主</span><b>{voice.host}</b></div>}
                   {/* 他是谁（2026-11-26）：关系页先答"这人什么来路"，
                       也压住卡头下方那块空白——此前一眼看过去全是空的。 */}
                   {(sheet?.role || sheet?.title || sheet?.background) && (
@@ -1475,6 +1495,11 @@ export function PersonPanel({
                   看记忆不该花钱；长期记忆由模型惰性总结，改在人物卡编辑里。 */}
               {tab === "memory" && (
                 <div className="zp-sect">
+                  {voice && <>
+                    <p className="zp-sect-h">同历</p>
+                    {[...voice.milestones,...voice.memory].slice(-24).reverse().map((line,i)=>
+                      <p className="zp-thread-l" key={i}>{line}</p>)}
+                  </>}
                   {/* ── 他自己记下的（2026-11-30）─────────────────────────
                       章纲写"这一章发生了什么"，这里写"他记下了什么"。
                       日记体、一两句、小事不记——所以空着才是常态，不是坏了。 */}
@@ -1583,7 +1608,7 @@ export function PersonPanel({
               {/* ── 交互：与独立交互面板同一批动作（战斗/切磋/递帖/传音/销毁…） ──
                   2026-11-17 夜定调：玩家与 NPC 共用一套交互函数，
                   角色卡里的这一页就是那套函数在这张卡上的入口，不是另一套 UI。 */}
-              {tab === "talk" && (
+              {tab === "talk" && !voiceOnly && (
                 <div className="zp-sect">
                   <p className="zp-sect-h">动作<span>　玩家与 NPC 走的是同一批函数</span></p>
                   <SocialActions sessionId={sessionId || null} name={name} onOpenChat={onOpenChat} onAct={onAct} />
@@ -1613,7 +1638,8 @@ export function PersonPanel({
 
               {/* ── 身体（2026-12-19）：剪影点部位 → 触摸/击打/摧毁/自定义互动；
                   摧毁要先禁锢；部位名与语义、自定义互动都落在角色卡上。 ── */}
-              {tab === "body" && (
+              {tab==="talk" && voiceOnly && <button className="zp-talk" onClick={()=>voice?.direct===false?onAct("请"+voice.host+"替我向"+name+"转话。","talk"):onOpenChat?.(name)}>{voice?.direct===false?"请转话":"传音"}</button>}
+              {tab === "body" && !voiceOnly && (
                 <div className="zp-sect">
                   <p className="zp-sect-h">
                     身体<span>　点一下身上的部位，看{name}怎么反应</span>
@@ -1632,7 +1658,7 @@ export function PersonPanel({
         </div>
 
         {/* 本事页已有可编辑的行动栏，避免两处同时收取声明。 */}
-        {!(tab === "skills" && sheet && sessionId && !sheet.dead) && <>
+        {!voiceOnly && !(tab === "skills" && sheet && sessionId && !sheet.dead) && <>
         <div className="zp-write">
           <input
             className="zp-input"

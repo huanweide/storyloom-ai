@@ -6,6 +6,7 @@ import { getSessionSummary } from "@/core/game/game-engine";
 import { classifyError } from "@/lib/api-error";
 import { normalizeClock } from "@/core/game/world-clock";
 import { normalizePlaces } from "@/core/game/place-ledger";
+import { undoBoons } from "@/core/game/boon-history";
 import { mergeExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
 import { normalizeFamily } from "@/core/game/family-life";
@@ -153,12 +154,21 @@ export async function DELETE(req: NextRequest) {
     const fresh = await prisma.gameSession.findUnique({
       where: { id: sessionId }, select: { extensions: true },
     });
+    const wishes=Object.keys(hist).filter(k=>Number(k)>=round && hist[k]?.wishUndo)
+      .sort((a,b)=>Number(b)-Number(a)).map(k=>hist[k].wishUndo as import("@/core/game/world-wish-data").WishUndo);
     const rolledExt = mergeExtensions(fresh?.extensions ?? session.extensions, {
       clock,
       places,
       attempts: under(rawExt.attempts) as GameExtensions["attempts"],
       worldHistory: under(rawExt.worldHistory) as GameExtensions["worldHistory"],
     });
+    for(const prior of wishes) {
+      const wish=rolledExt.worldWishes?.find(w=>w.id===prior.id);
+      if(wish) Object.assign(wish,{cursor:prior.cursor,delay:prior.delay,last:prior.last,done:false});
+      if(prior.seed) rolledExt.causality=rolledExt.causality.filter(seed=>seed.id!==prior.seed);
+      if(prior.created && rolledExt.repute?.chars) delete rolledExt.repute.chars[prior.created];
+      if(prior.fact) for(const lore of rolledExt.factionLore||[]) lore.facts=lore.facts.filter(f=>f.text!==prior.fact);
+    }
     await prisma.gameSession.update({
       where: { id: sessionId },
       data: { currentRound, totalWords, plotProgress, extensions: rolledExt as any },
@@ -167,22 +177,28 @@ export async function DELETE(req: NextRequest) {
     // 家庭账随正文一起回退：恢复到目标轮次的 worldHistory 快照。
     // 旧快照没有 family 字段时不猜、不清，避免误删老存档的家庭记录。
     const familySnapshot = snap?.family ? normalizeFamily(snap.family) : null;
-    if (familySnapshot && session.sagaId) {
+    const reversed=Object.keys(hist).filter(k=>Number(k)>=round && Array.isArray(hist[k]?.boonUndo))
+      .sort((a,b)=>Number(b)-Number(a)).flatMap(k=>hist[k].boonUndo);
+    if ((familySnapshot || reversed.length || wishes.length) && session.sagaId) {
       const saga = await prisma.gameSaga.findUnique({
         where: { id: session.sagaId },
         select: { causality: true, characterSheets: true },
       });
       if (saga) {
         const ledger = readNarrative(saga.causality);
-        const envelope = writeEnvelope(saga.causality, envelopeSeeds(saga.causality), {
+        const envelope = familySnapshot ? writeEnvelope(saga.causality, envelopeSeeds(saga.causality), {
           ...ledger,
           family: familySnapshot,
-        });
+        }) : saga.causality;
         const sheets = saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets)
           ? { ...(saga.characterSheets as Record<string, any>) }
           : {};
         // 只把仍存在的孩子卡恢复到快照年龄/阶段；不删除撤回轮之后由玩家创建或编辑的人物。
-        for (const child of familySnapshot.children) {
+        undoBoons(sheets,reversed);
+        for(const prior of wishes) {
+          if(prior.created && sheets[prior.created]?.fromWish===prior.id) delete sheets[prior.created];
+        }
+        for (const child of familySnapshot?.children || []) {
           if (!child.name || !sheets[child.name]) continue;
           sheets[child.name] = {
             ...sheets[child.name],
