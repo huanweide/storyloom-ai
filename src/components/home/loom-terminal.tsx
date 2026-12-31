@@ -80,7 +80,7 @@ export function CountUp({
 }
 
 export interface LoomBook {
-  /** 书名（最近在写的这本） */
+  /** 书名（最近在写的这本 / 最近在玩的这个世界） */
   title: string;
   /** 章节/节点数 */
   chapters: number;
@@ -88,8 +88,17 @@ export interface LoomBook {
   lore: number;
   /** "3 分钟前" 这类相对时间 */
   updatedLabel: string;
-  /** 点整张卡去哪（继续写） */
+  /** 点整张卡去哪（继续写 / 继续玩） */
   href: string;
+  /**
+   * 内容种类（2026-12-31）：novel 小说 | game 游戏世界。
+   * 「最近」这张卡索引的是**最近动过的内容**，小说与游戏谁新显示谁——
+   * 只看小说是旧缺陷（用户令：查看了游戏模式也要能从这张卡快速进去）。
+   * 缺省 novel，老调用方零改动。
+   */
+  kind?: "novel" | "game";
+  /** game 模式：扮演者名（没落角色时 null） */
+  playAs?: string | null;
 }
 
 export function LoomTerminal({ book }: { book?: LoomBook }) {
@@ -124,6 +133,12 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
   const lore = book?.lore ?? 0;
   const updated = book?.updatedLabel ?? "刚刚";
   const href = book?.href ?? "/explore";
+  const isGame = (book?.kind ?? "novel") === "game";
+  const playAs = book?.playAs ?? null;
+
+  // 「最近」卡的措辞随内容种类走：小说叫「在写」，游戏世界叫「在玩」。
+  const pathLabel = book ? (isGame ? "最近在玩" : "最近在写") : "从一个念头开始";
+  const continueLabel = book ? (isGame ? "继续 →" : "继续写 →") : "开始探讨 →";
 
   return (
     <div className={`yb-float${hovering ? " is-hovering" : ""}`}>
@@ -131,22 +146,29 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
         ref={cardRef}
         href={href}
         className="yb-term"
-        aria-label={`${title}，${chapters} 章。点击打开作品`}
+        aria-label={`${title}，${chapters} 章。点击${isGame ? "回到这个世界" : "打开作品"}`}
       >
         <div className="yb-term-bar">
-          <span className="yb-term-path">{book ? "最近在写 · "+updated : "从一个念头开始"}</span>
+          <span className="yb-term-path">{pathLabel}{book ? " · " + updated : ""}</span>
           <span className="yb-term-tilt">作品手记</span>
         </div>
 
         <div className="yb-term-body">
           <p className="yb-book-title">{title}</p>
-          <p className="yb-book-meta">
-            <span><b><CountUp to={chapters} start /></b> 章</span>
-            <span><b><CountUp to={characters} start /></b> 位人物</span>
-            <span><b><CountUp to={lore} start /></b> 条世界设定</span>
-          </p>
+          {isGame ? (
+            <p className="yb-book-meta">
+              <span><b><CountUp to={chapters} start /></b> 章</span>
+              <span>{playAs ? <>扮演 <b>{playAs}</b></> : "还没落角色"}</span>
+            </p>
+          ) : (
+            <p className="yb-book-meta">
+              <span><b><CountUp to={chapters} start /></b> 章</span>
+              <span><b><CountUp to={characters} start /></b> 位人物</span>
+              <span><b><CountUp to={lore} start /></b> 条世界设定</span>
+            </p>
+          )}
           <div className="yb-term-foot">
-            <span className="yb-term-continue">{book ? "继续写 →" : "开始探讨 →"}</span>
+            <span className="yb-term-continue">{continueLabel}</span>
           </div>
         </div>
       </Link>

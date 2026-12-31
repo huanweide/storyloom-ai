@@ -435,21 +435,48 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
             {/* 单一 Hero：结构、动效、位置不随主题变化，主题只换令牌 */}
       <HomeHero games={sagaShelf.length} novels={projects.length}
         recent={
-          projects.length > 0
-            ? (() => {
-                const latest = [...projects].sort(
+          (() => {
+            // 「最近」卡（2026-12-31）：索引的是**最近动过的内容**，小说与游戏谁新显示谁。
+            // 旧版只从小说项目里取——玩着游戏世界的人回首页，这张卡还挂着一本几天前的小说，
+            // 游戏进度完全没入口（用户令：查看了游戏模式也要能从这张卡快速进去）。
+            // saga 数据走客户端 fetch，到达后按 updatedAt 重新裁决。
+            const novelLatest = projects.length > 0
+              ? [...projects].sort(
                   (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-                )[0];
-                return {
-                  title: latest.name,
-                  chapters: latest._count.storyNodes,
-                  characters: latest._count.characters,
-                  lore: latest._count.lorebookEntries,
-                  updatedLabel: mounted ? relativeFromNow(latest.updatedAt) : "刚刚",
-                  href: `/workspace/${latest.id}`,
-                };
-              })()
-            : undefined
+                )[0]
+              : undefined;
+            const sagaLatest = sagaShelf.length > 0
+              ? [...sagaShelf].sort(
+                  (a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime(),
+                )[0]
+              : undefined;
+            const novelBook = novelLatest
+              ? {
+                  title: novelLatest.name,
+                  chapters: novelLatest._count.storyNodes,
+                  characters: novelLatest._count.characters,
+                  lore: novelLatest._count.lorebookEntries,
+                  updatedLabel: mounted ? relativeFromNow(novelLatest.updatedAt) : "刚刚",
+                  href: `/workspace/${novelLatest.id}`,
+                }
+              : undefined;
+            const sagaBook = sagaLatest
+              ? {
+                  title: sagaLatest.title,
+                  chapters: sagaLatest.chapterCount || 0,
+                  characters: 0,
+                  lore: 0,
+                  updatedLabel: mounted && sagaLatest.updatedAt ? relativeFromNow(sagaLatest.updatedAt) : "刚刚",
+                  href: `/gamesaga/${sagaLatest.id}`,
+                  kind: "game" as const,
+                  playAs: sagaLatest.playAsName ?? null,
+                }
+              : undefined;
+            if (!novelBook) return sagaBook;
+            if (!sagaBook) return novelBook;
+            const sagaTime = sagaLatest?.updatedAt ? new Date(sagaLatest.updatedAt).getTime() : 0;
+            return sagaTime > new Date(novelLatest!.updatedAt).getTime() ? sagaBook : novelBook;
+          })()
         }
       />
 
