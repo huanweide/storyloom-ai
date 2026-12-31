@@ -26,6 +26,7 @@ import { stateWriter } from "@/core/game/state-write";
 import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { combatConstraint } from "@/core/game/combat";
+import { battleEntryFor, battleEntryBrief, applyAilmentTick, ailmentFromMove, battleDamageRule, type BattleAilment } from "@/core/game/battle-profile";
 import { buildPostBattleOptions } from "@/core/game/fallback-options";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { buildStyleBlocks, normalizeGameStyle } from "@/core/game/style-channels";
@@ -451,12 +452,21 @@ export async function POST(req: Request) {
       if (!left.length || !right.length) {
         return NextResponse.json({ error: "双方都要有至少一个有名字的参与者" }, { status: 400 });
       }
-      const startHp = Math.max(10, Math.min(100, Math.round(Number(body.hpPercent) || 60)));
+      const startHpPct = Math.max(10, Math.min(100, Math.round(Number(body.hpPercent) || 60)));
       const hp: Record<string, number> = {};
       const maxHp: Record<string, number> = {};
+      const ailments: Record<string, BattleAilment[]> = {};
+      const entryBriefs: string[] = [];
+      const sheetsNow = ((saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets))
+        ? saga.characterSheets : {}) as Sheet;
       for (const n of [...left, ...right]) {
-        hp[n] = startHp;
-        maxHp[n] = 100;
+        // 2026-12-31 用户令：进入战斗就是当前状态——境界梯度/装备/伤势全部进 maxHp，
+        // 不再人人 100（旧版 route 在这里硬编码 100，反杀随便发生）。
+        const entry = battleEntryFor(n, sheetsNow?.[n]);
+        maxHp[n] = entry.maxHp;
+        hp[n] = Math.max(1, Math.round(entry.maxHp * startHpPct / 100));
+        if (entry.ailments.length) ailments[n] = entry.ailments;
+        entryBriefs.push(battleEntryBrief(n, sheetsNow?.[n]));
       }
       const now = Date.now();
       // 正文里已经写出来的这一场，作为第一轮开场白接进来；不重新打一遍
@@ -472,6 +482,9 @@ export async function POST(req: Request) {
         right,
         hp,
         maxHp,
+        ...(Object.keys(ailments).length ? { ailments } : {}),
+        // 入场战力卡：境界梯度/穿着/状态给推演器看（①④），存档留痕便于回看
+        entryBriefs,
     rounds: opening ? [{ index: 1, opening:true, moves: [], narration: opening, events: [] }] : [],
     status: "active",
     venue: body.mode === "spar" ? "spar" : "street",
@@ -532,11 +545,34 @@ export async function POST(req: Request) {
       battle.status = "exited";
       battle.result = stopRound?.result || battle.result || String(body.result || "").trim() || "双方停手，未分胜负";
       battle.outcome = "draw";
-  battle.updatedAt = Date.now();
-  await saveBattle(sagaId, battle);
-  await syncBattleNarrative(battle).catch(() => 0);
-  await settleBattleFacts(battle).catch(() => {});
-  return NextResponse.json({ ok: true, battle, warned });
+      if (battle.formation) {
+        battle.formation = {
+          ...battle.formation,
+          result: battle.result,
+        };
+      }
+      battle.updatedAt = Date.now();
+      await saveBattle(sagaId, battle);
+      // 若战录对应某会话的擂台扩展状态，一并清除防止后续被残留 arena 锁死
+      if (battle.sessionId && (battle.id.startsWith("arena_") || battle.venue === "arena")) {
+        const sRow = await prisma.gameSession.findUnique({
+          where: { id: battle.sessionId },
+          select: { extensions: true },
+        }).catch(() => null);
+        if (sRow?.extensions && typeof sRow.extensions === "object" && !Array.isArray(sRow.extensions)) {
+          const ext = { ...(sRow.extensions as Record<string, any>) };
+          if (ext.arena) {
+            delete ext.arena;
+            await prisma.gameSession.update({
+              where: { id: battle.sessionId },
+              data: { extensions: ext as any },
+            }).catch(() => {});
+          }
+        }
+      }
+      await syncBattleNarrative(battle).catch(() => 0);
+      await settleBattleFacts(battle).catch(() => {});
+      return NextResponse.json({ ok: true, battle, warned });
     }
 
     if (action !== "turn") {
@@ -546,6 +582,9 @@ export async function POST(req: Request) {
     const battle = await getBattle(sagaId, String(body.battleId || ""));
     if (!battle) return NextResponse.json({ error: "战斗不存在" }, { status: 404 });
     if (battle.status !== "active") return NextResponse.json({ ok: true, battle });
+
+    // 每轮结算前：毒发/血流 tick（2026-12-31 用户令③a：状态变化要真的扣血）
+    const ailmentEvents = applyAilmentTick(battle);
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
@@ -593,6 +632,8 @@ ${sheetText}
 
 【境界裁决（必须遵守；不得写成以弱胜强的五五开）】
 ${battleRealmRules(battle, sheets) || "双方境界无法纳入同一体系，按角色档案与当前伤势合理推演，不凭空判定悬殊。"}
+${(battle.entryBriefs && battle.entryBriefs.length) ? `\n【战力卡（系统按角色卡算出的硬数值，体力上限以此为准）】\n${battle.entryBriefs.join("\n")}` : ""}
+${ailmentEvents.length ? `【轮首状态结算】${ailmentEvents.join("；")}` : ""}
 
 【本场性质】
 ${battle.mode === "spar"
@@ -612,7 +653,7 @@ ${battle.mode === "spar"
 【只输出这个 JSON】
 {
   "moves": [
-    { "actor": "角色名", "side": "left", "move": "招式/物品名", "moveType": "skill|item|weapon|other", "text": "动作描写", "damage": 0, "tier": "critical_success|success|partial|fail|critical_fail", "effect": "可选：吸血/越战越勇/领域等" }
+    { "actor": "角色名", "side": "left", "target": "被这一招针对的人名（可选）", "move": "招式/物品名", "moveType": "skill|item|weapon|other", "text": "动作描写", "damage": 0, "tier": "critical_success|success|partial|fail|critical_fail", "effect": "可选：吸血/越战越勇/中毒/领域等" }
   ],
   "narration": "本轮交锋正文（2-5段）",
   "events": ["意外或旁观者反应，可空"],
@@ -630,18 +671,37 @@ ${battle.mode === "spar"
       return NextResponse.json({ error: "战斗推演返回格式异常，请再试一轮" }, { status: 502 });
     }
 
+    const ailmentEventsOnHit: string[] = [];
     const moves: BattleMove[] = (Array.isArray(parsed.moves) ? parsed.moves : [])
       .map((m: any): BattleMove | null => {
         const actor = String(m?.actor || "").trim();
         const side: BattleSide = m?.side === "right" ? "right" : "left";
         if (!actor || ![...battle.left, ...battle.right].includes(actor)) return null;
-        const damage = Math.max(0, Math.min(35, Math.round(Number(m?.damage) || 0)));
+        const foes = side === "left" ? battle.right : battle.left;
+        const namedTarget = String(m?.target || "").trim();
+        const targetName = namedTarget && foes.includes(namedTarget)
+          ? namedTarget
+          : (foes.find((n) => (battle.hp[n] ?? 0) > 0) || foes[0] || actor);
+        // 境界档差硬闸（2026-12-31 用户令②）：模型给多少都先乘区再收上限——
+        // crush 弱打强 ×0.22/上限 6，强打弱 ×2.2/上限 80；判不出体系不约束。
+        const rule = battleDamageRule(realmOf(actor, sheets), realmOf(targetName, sheets));
+        const damageRaw = Math.max(0, Math.min(35, Math.round(Number(m?.damage) || 0)));
+        const damage = Math.min(rule.cap, Math.round(damageRaw * rule.mul));
+        if (rule.mul < 1 && damageRaw > 0) ailmentEventsOnHit.push(`${actor}对${targetName}这一手被境界压制（伤害 ${damageRaw}→${damage}）`);
+        // 本事/武器命中带 毒/蛊/瘴 → 目标挂 dot（①③：效果真实落地）
+        const ail = damage > 0 ? ailmentFromMove(String(m?.text || ""), String(m?.move || ""), battle.maxHp[targetName] ?? 100) : null;
+        if (ail) {
+          battle.ailments = battle.ailments || {};
+          (battle.ailments[targetName] = battle.ailments[targetName] || []).push(ail);
+          ailmentEventsOnHit.push(`${targetName}中了「${ail.label}」，此后每轮体力 -${ail.perRound}`);
+        }
         const validTiers = ["critical_success", "success", "partial", "fail", "critical_fail"];
         const tier = validTiers.includes(String(m?.tier))
           ? (m.tier as BattleMove["tier"])
           : damage >= 20 ? "critical_success" : damage >= 8 ? "success" : damage > 0 ? "partial" : "fail";
         return {
           actor,
+          target: targetName,
           side,
           move: String(m?.move || "出手").slice(0, 40),
           moveType: ["skill", "item", "weapon", "other"].includes(m?.moveType) ? m.moveType : "other",
@@ -665,8 +725,14 @@ ${battle.mode === "spar"
       if ([...battle.left, ...battle.right].includes(n.name)) continue;
       const side = n.side === "right" ? battle.right : battle.left;
       side.push(n.name);
-      battle.hp[n.name] = 60;
-      battle.maxHp[n.name] = 100;
+      // 突袭者也按角色卡入场（2026-12-31 状态兼容同样适用；无卡者回落基线 100）
+      const entry = battleEntryFor(n.name, sheets?.[n.name]);
+      battle.hp[n.name] = Math.max(1, Math.round(entry.maxHp * 0.6));
+      battle.maxHp[n.name] = entry.maxHp;
+      if (entry.ailments.length) {
+        battle.ailments = battle.ailments || {};
+        battle.ailments[n.name] = entry.ailments;
+      }
     }
 
     const hpPatch = parsed?.hp && typeof parsed.hp === "object" ? parsed.hp : {};
@@ -693,7 +759,11 @@ ${battle.mode === "spar"
       index: battle.rounds.length + 1,
       moves,
       narration: String(parsed.narration || "").slice(0, 2200),
-      events: (Array.isArray(parsed.events) ? parsed.events : []).map((e: any) => String(e).slice(0, 200)).filter(Boolean),
+      events: [
+        ...ailmentEvents,                 // 轮首：毒发/血流 tick
+        ...(Array.isArray(parsed.events) ? parsed.events : []).map((e: any) => String(e).slice(0, 200)).filter(Boolean),
+        ...ailmentEventsOnHit,            // 本招：境界压制/上毒
+      ],
     };
     battle.rounds.push(round);
 

@@ -180,14 +180,17 @@ function seat(c: Context, n: string, side: BattleSide, i: number, mask = false):
     (mask || s.masked === true || !!memory(c).locked?.includes(ref(c, n))) &&
     !memory(c).seen?.includes(ref(c, n));
   const stats = battleStats({...s,name:n}, n===c.me?c.items:c.items.filter(item=>item.owner===n));
+  // 带伤入场（2026-12-31 用户令③a）：重伤一折、带伤七折，与主链路同一判据
+  const entryFactor = injuryFactorOf(s);
+  const entryHp = Math.max(6, Math.round(stats.hp * entryFactor));
   return {
     id: "p" + i,
     ref: ref(c, n),
     name: masked ? "蒙面客·" + "甲乙丙丁戊己庚辛壬"[i] : n,
     masked,
     side,
-    hp: stats.hp,
-    max: stats.hp,
+    hp: entryHp,
+    max: entryHp,
     qi: stats.qi,
     maxQi: stats.qi,
   };
@@ -494,6 +497,7 @@ export function ledger(c: Context, b: Exchange): BattleRecord {
 }
 
 import { attireOfSheetGendered, removeSlot, type AttireSlot } from "./attire";
+import { injuryFactorOf } from "./battle-profile";
 function itemAction(c: Context, cmd: Dict, f: Fighter, target?: Fighter) {
   const name=who(c,f);
   const owns=(i:Dict)=>name===c.me?mine(c,i):i.owner===name;
@@ -1052,6 +1056,10 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       Math.max(5, A.attack - D.defense) +
       (A.master ? 18 : 0) +
       (a.side === "left" && b.venue === "arena" ? Number(c.ext.arena?.leftBonusDmg || 0) : 0);
+    // 境界档差硬闸（2026-12-31 用户令②）：crush 方 ×2.2，被 crush 方 ×0.22——
+    // beats() 的判定本来就在，这里把它真正落到伤害上（贵的那层不当裁判）。
+    if (crush) dmg = Math.round(dmg * 2.2);
+    else if (beats(D, A)) dmg = Math.max(1, Math.round(dmg * 0.22));
     {
       const w = c.items.find(
         (i) => (a===me?mine(c,i):i.owner===who(c,a)) && !i.residentId && !i.hidden && i.equipped && i.quantity > 0 && weapon(i),

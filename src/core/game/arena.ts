@@ -13,6 +13,7 @@
  */
 import { activeMoves, battleStats } from "./study-loadout";
 import { reversedMaster, lessonsOf } from "./study-catalog";
+import { battleDamageRule, injuryFactorOf } from "./battle-profile";
 import type { BattleMove, BattleRound } from "./battle-types";
 
 export type ArenaRules = "spar" | "blood";
@@ -270,7 +271,8 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     attack: Math.round(10 + power * 0.42) + (supreme ? 42 : 0) + Math.min(14, vitals.atkBonus),
     defense: Math.round(2 + power * 0.13) + vitals.guard,
     speed: Math.round(8 + power * 0.18) + Math.min(8, vitals.speedBonus),
-    maxHp: vitals.hp,
+    // 带伤入场：伤势折损与主链路同一判据（2026-12-31 状态兼容）
+    maxHp: Math.max(12, Math.round(vitals.hp * injuryFactorOf(s))),
     power,
     arenaRank,
     avatarUrl: opts.avatarUrl || "",
@@ -608,7 +610,10 @@ export function resolveArenaRound(
       damage = Math.max(tier === "critical_fail" ? 1 : 1, Math.round(Math.max(1, raw) * variance));
       if (defenderGuarding) damage = Math.max(1, Math.round(damage * 0.32));
       if (tier === "critical_success") damage += 3;
-      damage = clamp(damage, 0, 48);
+      // 境界档差硬闸（2026-12-31 用户令②）：与主链路 /api/game/battle 同一套乘区——
+      // crush 弱打强 ×0.22/上限 6，强打弱 ×2.2/上限 80；认不出的境界原样放行。
+      const dmgRule = battleDamageRule(attacker.realm, defender.realm);
+      damage = Math.max(tier === "critical_fail" ? 1 : 1, Math.min(dmgRule.cap, Math.round(damage * dmgRule.mul)));
     }
   }
 

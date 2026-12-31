@@ -6,6 +6,8 @@
  * 记录按游戏本存到 data/battles/<sagaId>.json，跨章保留，不占正文。
  */
 
+import type { BattleAilment } from "./battle-profile";
+
 export type BattleSide = "left" | "right";
 
 /**
@@ -108,6 +110,13 @@ export interface BattleRecord {
   /** 当前体力（0-100），key = 角色名 */
   hp: Record<string, number>;
   maxHp: Record<string, number>;
+  /**
+   * 入场与战斗中持续状态（2026-12-31 用户令）：key = 角色名。
+   * 毒/流血每轮结算前 tick 扣血，战录 events 记「发作」。旧记录没有该字段=无状态。
+   */
+  ailments?: Record<string, BattleAilment[]>;
+  /** 入场战力卡（境界/穿着/状态快照，入场时生成，推演器与回看共用） */
+  entryBriefs?: string[];
   rounds: BattleRound[];
   status: "active" | "finished" | "exited";
   result?: string;

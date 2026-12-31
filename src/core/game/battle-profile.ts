@@ -1,0 +1,196 @@
+/**
+ * battle-profile.ts —— 主链路战斗的入场战力与数值硬闸（2026-12-31 用户令）
+ *
+ * 四件事，全部对着 route.ts 的实锚点：
+ *   ① 本事/武器效果真实体现 —— gearBonuses/effectOf 的数值进入场档案，prompt 带战力卡；
+ *      兵刃/本事的加成不再只是名字出现在战录里，而是真的改 maxHp / 伤害上限。
+ *   ② 气血分级无反杀 —— maxHp 按境界梯度（battleStats → realmVitalsBonus：
+ *      神君 +120 / 合体 +80 / 金丹 +48 / 筑基 +24 / 炼气 +0）；
+ *      伤害乘区走 combat.ts 的 crush/edge/even 档差——**贵的那层不当裁判**：
+ *      模型给多少 damage 都先乘档差再收上限，境界压制是数值闸不是文字请求。
+ *   ③ 状态变化 —— 重伤入场血量一折（×0.1）、带伤 ×0.7；中毒 = 每轮 dot，
+ *      每轮结算前扣血并在战录 events 记「毒发」；战斗中命中带 毒/蛊/瘴 的招也会挂 dot。
+ *   ④ 装备兼容 —— 未装备（equipped=false）/损坏（damaged）/耐久归零的装备一律不生效
+ *      （gearBonuses 已实现过滤，此处统一入口）；入场穿着与数值写进战力卡给推演器。
+ *
+ * 纪律（沿 combat.ts）：境界名是作者起的名，**判不出体系就不约束**（mul=1 原样放行），
+ * 宁可自由演，也不拿一张错误的表锁死叙事。
+ */
+import { battleStats, gearBonuses } from "./study-loadout";
+import { combatConstraint, parseRealm } from "./combat";
+
+/** 入场持续状态：挂进 BattleRecord.ailments，每轮结算前 tick */
+export interface BattleAilment {
+  kind: "poison" | "bleed" | "curse";
+  label: string;
+  /** 每轮扣的体力（入场时按 maxHp 比例折算成固定值） */
+  perRound: number;
+  source?: string;
+}
+
+type Sheet = Record<string, any>;
+
+/* ── 伤势折损（③a：重伤=一折）── */
+export function injuryFactorOf(sheet: Sheet | undefined | null): number {
+  const raw = [
+    String(sheet?.status?.injury || ""),
+    String(sheet?.injury || ""),
+    Array.isArray(sheet?.statusList) ? sheet.statusList.map(String).join("；") : "",
+  ].join("；");
+  if (!raw) return 1;
+  if (/重伤|濒死|命悬|奄奄|残血|气若游丝/.test(raw)) return 0.1;
+  if (/轻伤|擦伤|带伤|伤势|负伤|受伤|内伤|外伤|余伤/.test(raw)) return 0.7;
+  return 1;
+}
+
+/* ── 入场 maxHp：境界梯度 + 装备 + 伤势折损（②③）──
+   battleStats 的 hp = 100 + armor + gear.hp + realm.hp + supreme；
+   认不出的境界 realmVitalsBonus 给 0 → 回 100 基线，所有世界观不崩。 */
+export function battleMaxHp(sheet: Sheet | undefined | null, bag: unknown[] = []): number {
+  const base = battleStats(sheet || {}, bag as any).hp;
+  const hp = Math.round(base * injuryFactorOf(sheet));
+  return Math.max(12, hp);
+}
+
+/* ── 境界档差 → 伤害乘区与单次上限（②：反杀锁死）──
+   判据与 combatConstraint 同源（parseRealm），不另立表。
+   crush = 差两大境界（或同境界差五层）：弱打强 mul 0.22 / 上限 6——打不动；
+   强打弱 mul 2.2 / 上限 80——两三手带走。 */
+export interface BattleDamageRule {
+  /** 1 even / 1.45 edge 上风 / 0.55 edge 下风 / 2.2 crush 上风 / 0.22 crush 下风 */
+  mul: number;
+  /** 这一招的伤害上限（档差越大上限差越远） */
+  cap: number;
+  /** 命名档位（写进战力卡给推演器看） */
+  band: "crush" | "edge" | "even";
+  /** true = 我方被压制 */
+  suppressed: boolean;
+  /** false = 任一边境界认不出，不约束 */
+  bounded: boolean;
+}
+
+export function battleDamageRule(
+  mineRealm?: string | null,
+  theirsRealm?: string | null,
+): BattleDamageRule {
+  const c = combatConstraint({ mine: mineRealm || null, theirs: theirsRealm || null });
+  if (!c) return { mul: 1, cap: 35, band: "even", suppressed: false, bounded: false };
+  const a = parseRealm(mineRealm);
+  const b = parseRealm(theirsRealm);
+  const iLose = (a.rank ?? 0) < (b.rank ?? 0) || (a.rank === b.rank && a.level < b.level);
+  if (c.band === "crush") {
+    return iLose
+      ? { mul: 0.22, cap: 6, band: "crush", suppressed: true, bounded: true }
+      : { mul: 2.2, cap: 80, band: "crush", suppressed: false, bounded: true };
+  }
+  if (c.band === "edge") {
+    return iLose
+      ? { mul: 0.55, cap: 14, band: "edge", suppressed: true, bounded: true }
+      : { mul: 1.45, cap: 55, band: "edge", suppressed: false, bounded: true };
+  }
+  return { mul: 1, cap: 35, band: "even", suppressed: false, bounded: true };
+}
+
+/* ── 入场持续状态（③a：毒/蛊/瘴 = 每轮 dot）──
+   来源：角色卡 status / statusList 的文字（作者写的），不编造。 */
+export function ailmentsOf(sheet: Sheet | undefined | null, maxHp: number): BattleAilment[] {
+  const s = sheet || {};
+  const raw = [
+    String(s.status?.poison || ""),
+    String(s.poison || ""),
+    Array.isArray(s.statusList) ? s.statusList.map(String).join("；") : "",
+    String(s.status?.note || ""),
+  ].join("；");
+  const out: BattleAilment[] = [];
+  if (/中毒|毒发|身中|蛊|瘴|毒入/.test(raw)) {
+    out.push({
+      kind: "poison",
+      label: "毒缠身",
+      perRound: Math.max(1, Math.round(maxHp * 0.08)),
+      source: "入场状态",
+    });
+  }
+  if (/流血不止|血流|创口不敛/.test(raw)) {
+    out.push({
+      kind: "bleed",
+      label: "血流不止",
+      perRound: Math.max(1, Math.round(maxHp * 0.05)),
+      source: "入场状态",
+    });
+  }
+  return out;
+}
+
+/* ── 战斗中挂状态：命中带 毒/蛊/瘴 的招 → 目标每轮掉血（①本事效果真实体现）── */
+export function ailmentFromMove(moveText: string, moveName: string, targetMaxHp: number): BattleAilment | null {
+  if (!/毒|蛊|瘴/.test(`${moveText}${moveName}`)) return null;
+  return {
+    kind: "poison",
+    label: `${moveName.slice(0, 14)}之毒`,
+    perRound: Math.max(1, Math.round(targetMaxHp * 0.06)),
+    source: "战斗命中",
+  };
+}
+
+/* ── 每轮结算前 tick：毒发/血流扣血，战录 events 记账 ── */
+export function applyAilmentTick(
+  battle: { hp: Record<string, number>; maxHp: Record<string, number>; ailments?: Record<string, BattleAilment[]>; left: string[]; right: string[] },
+): string[] {
+  const events: string[] = [];
+  const book = battle.ailments || {};
+  for (const name of [...battle.left, ...battle.right]) {
+    const list = book[name];
+    if (!Array.isArray(list) || !list.length) continue;
+    if ((battle.hp[name] ?? 0) <= 0) continue;
+    const total = list.reduce((sum, a) => sum + Math.max(0, Math.round(Number(a.perRound) || 0)), 0);
+    if (total <= 0) continue;
+    const max = battle.maxHp[name] ?? 100;
+    const next = Math.max(1, (battle.hp[name] ?? max) - total);
+    battle.hp[name] = next;
+    const labels = list.map((a) => a.label).join("、");
+    events.push(`${name}旧伤发作（${labels}），体力 -${total}`);
+  }
+  return events;
+}
+
+/* ── 战力卡：进 prompt 的入场档案（①④：穿着与数值给推演器看）── */
+export function battleEntryBrief(
+  name: string,
+  sheet: Sheet | undefined | null,
+  bag: unknown[] = [],
+): string {
+  const s = sheet || {};
+  const vitals = battleStats(s, bag as any);
+  const gear = gearBonuses(s, bag as any);
+  const factor = injuryFactorOf(s);
+  const maxHp = battleMaxHp(s, bag);
+  const realm = String(s.realm || s.cultivation || s.level || "").trim() || "（未记境界）";
+  const tier = parseRealm(realm);
+  const wornNames = Array.isArray(s.items)
+    ? s.items
+        .filter((it: any) => it && typeof it === "object" && it.equipped !== false && !it.damaged)
+        .map((it: any) => String(it.name || "").trim())
+        .filter(Boolean)
+    : [];
+  const ailments = ailmentsOf(s, maxHp);
+  const bits: string[] = [
+    `境界：${realm}${tier.rank ? `（战力档位 ${tier.rank}${tier.level > 1 ? `·${tier.level}层` : ""}${tier.peak ? "·巅峰" : ""}）` : ""}`,
+    `体力上限：${maxHp}${factor < 1 ? `（带伤入场，折损后只剩 ${Math.round(factor * 100)}%）` : ""}`,
+    vitals.atkBonus ? `兵刃加成：+${vitals.atkBonus}` : "",
+    vitals.guard ? `护体：+${vitals.guard}` : "",
+    wornNames.length ? `身上穿着/拿着：${wornNames.slice(0, 8).join("、")}` : "",
+    ailments.length ? `入场状态：${ailments.map((a) => `${a.label}（每轮 -${a.perRound}）`).join("、")}` : "",
+  ].filter(Boolean);
+  return `《${name}》${bits.join("；")}`;
+}
+
+/* ── 一站式入场档案（start 接线用）── */
+export interface BattleEntry {
+  maxHp: number;
+  ailments: BattleAilment[];
+}
+
+export function battleEntryFor(name: string, sheet: Sheet | undefined | null, bag: unknown[] = []): BattleEntry {
+  const maxHp = battleMaxHp(sheet, bag);
+  return { maxHp, ailments: ailmentsOf(sheet, maxHp) };
+}
