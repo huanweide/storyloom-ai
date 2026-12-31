@@ -1,0 +1,49 @@
+/* 翅端 · 落点光效（2026-12-31 半实）
+   画布挂到 [data-game-theme] 根上：fixed 满屏、不接点击；层级压过顶栏(40)/书口(20)、
+   压不过抽屉(60)与书脊(65)——开抽屉时它自己待在底下，不挡人。 */
+.chiduan-fx {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 55;
+}
+
+/* 落到谁身上，谁就短促地「长一下」并冒出环光 */
+.chiduan-hit {
+  animation: chiduan-sink-hit 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes chiduan-sink-hit {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  22% {
+    transform: scale(1.075);
+    box-shadow:
+      0 0 0 2px var(--chiduan-glow, rgba(214, 150, 42, 0.9)),
+      0 0 22px 5px color-mix(in srgb, var(--chiduan-glow, #d6962a) 42%, transparent);
+  }
+  55% {
+    transform: scale(1.02);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--chiduan-glow, #d6962a) 55%, transparent),
+      0 0 10px 2px color-mix(in srgb, var(--chiduan-glow, #d6962a) 20%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chiduan-fx {
+    display: none;
+  }
+  .chiduan-hit {
+    animation: none;
+  }
+}
