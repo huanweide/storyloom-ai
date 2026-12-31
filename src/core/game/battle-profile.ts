@@ -18,7 +18,7 @@
  */
 import { battleStats, gearBonuses, effectOf } from "./study-loadout";
 import { combatConstraint, parseRealm } from "./combat";
-import { artTierOf } from "./artifact-tier";
+import { artTierOf, restRecovery } from "./artifact-tier";
 
 /** 入场持续状态：挂进 BattleRecord.ailments，每轮结算前 tick */
 export interface BattleAilment {
@@ -150,6 +150,37 @@ export function applyAilmentTick(
     battle.hp[name] = next;
     const labels = list.map((a) => a.label).join("、");
     events.push(`${name}旧伤发作（${labels}），体力 -${total}`);
+  }
+  return events;
+}
+
+/* ── 战后调息（2026-12-31 用户令：修炼休息增加效果）──
+   战斗收束时活着的人按境界与功法品级回一部分血——境界越高、功法越好，
+   调息恢复越多。倒下的人不回（死活是事实，不由调息改写）。 */
+export function applyPostBattleRecovery(
+  battle: {
+    hp: Record<string, number>; maxHp: Record<string, number>;
+    left: string[]; right: string[];
+    rounds?: Array<{ events?: string[] }>;
+  },
+  sheets: Record<string, any>,
+  realmOfFn: (name: string, sheets: Record<string, any>) => string,
+): string[] {
+  const events: string[] = [];
+  for (const n of [...battle.left, ...battle.right]) {
+    if ((battle.hp[n] ?? 0) <= 0) continue;
+    const sheet = sheets?.[n] || null;
+    const { rate, label } = restRecovery(realmOfFn(n, sheets), sheet);
+    const max = battle.maxHp[n] ?? 100;
+    const cur = battle.hp[n] ?? max;
+    const heal = Math.round((max - cur) * rate);
+    if (heal <= 0) continue;
+    battle.hp[n] = Math.min(max, cur + heal);
+    events.push(`${n}战后调息（${label}），体力 +${heal}`);
+  }
+  if (battle.rounds && battle.rounds.length && events.length) {
+    const last = battle.rounds[battle.rounds.length - 1];
+    last.events = [...(last.events || []), ...events];
   }
   return events;
 }

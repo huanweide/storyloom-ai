@@ -11,9 +11,10 @@
  *   6. 动态排行榜：每场按胜负、KO、击杀、连胜更新积分并重排；
  *   7. 归一化旧季存档里的 arena 结构（兼容 v3.91 只有 hp/odds/rounds 的记录）。
  */
-import { activeMoves, battleStats } from "./study-loadout";
+import { activeMoves, battleStats, effectOf } from "./study-loadout";
 import { reversedMaster, lessonsOf } from "./study-catalog";
 import { battleDamageRule, injuryFactorOf } from "./battle-profile";
+import { artTierOf } from "./artifact-tier";
 import type { BattleMove, BattleRound } from "./battle-types";
 
 export type ArenaRules = "spar" | "blood";
@@ -232,6 +233,13 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
   const weapons = strList(s.weapons, 4);
   const weapon = weapons[0] || "";
   const abilities = activeMoves(s);
+  // AI 出招偏好按功法品级排（2026-12-31 用户令：本事系统增强）——
+  // 高品功法排前面，aiChoose 的随机命中更常落在高品招上；玩家手选不受影响。
+  const abilitiesRanked = [...abilities].sort((a, b) => {
+    const ta = artTierOf(a, s, effectOf(a, s as any));
+    const tb = artTierOf(b, s, effectOf(b, s as any));
+    return tb.mult - ta.mult || tb.glow - ta.glow;
+  });
   const vitals = battleStats(s, opts.bag || []);
   const equip = equipmentOf(s);
   const bagEquipNames = (opts.bag || [])
@@ -265,7 +273,7 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     role: String(s.role || "").trim(),
     realm,
     weapon,
-    abilities,
+    abilities: abilitiesRanked,
     equipment: mergedEquip,
     persona: personaBrief(s),
     attack: Math.round(10 + power * 0.42) + (supreme ? 42 : 0) + Math.min(14, vitals.atkBonus),

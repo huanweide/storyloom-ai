@@ -1,3 +1,5 @@
+import { parseRealm } from "./combat";
+
 /**
  * artifact-tier.ts —— 功法/装备品级体系（2026-12-31 用户令）
  *
@@ -18,8 +20,7 @@
  * 特效纪律：glow 0-4 五级（无光/微光/光晕/炫光/夺目），传说级必带金光。
  */
 
-export interface ArtifactTier {
-  key: string;
+export interface ArtifactTier {  key: string;
   label: string;
   /** 展示色（UI 着色/战力卡标色用） */
   color: string;
@@ -134,4 +135,55 @@ export function gearTierOf(item: Record<string, any> | undefined | null): Artifa
 /** force 上限随品级放宽：凡品 18 不变（旧卡零回归），传说放到 42 */
 export function tierForceCap(tier: ArtifactTier): number {
   return 18 + tier.glow * 6;
+}
+
+/* ═══ 可玩度联动三件（2026-12-31 第二批：战场/修炼/调息）═══ */
+
+/** 修炼效率倍率：高品功法练得更快——金品功法修炼一日≈凡品两日。
+    推断/显式都走这张表（品级在谁的功法上就乘谁的）。 */
+export function practiceGainMul(tier: ArtifactTier): number {
+  const table: Record<string, number> = {
+    white: 1.0, green: 1.1, blue: 1.2, purple: 1.35,
+    darkpurple: 1.5, lightgold: 1.7, gold: 1.9, legend: 2.2,
+  };
+  return table[tier.key] ?? 1.0;
+}
+
+/** 战场伤害修正：切磋点到为止（×0.8）、地牢阴私刀刀见血（×1.15）、街头/擂台常态。
+    venue 来自 BattleRecord.venue（street | spar | arena | dungeon）。 */
+export function venueDamageMul(venue?: string | null): number {
+  if (venue === "spar") return 0.8;
+  if (venue === "dungeon") return 1.15;
+  return 1.0;
+}
+
+/** 战后调息恢复率：境界战力段位越高、随身边品级功法，调息回得越多。
+    基线 0.18（凡人）→ 0.5（高段位）；身边有珍品以上功法再 +10%~25%。
+    返回 {rate, label}——label 写进战录/回执，人话。 */
+export function restRecovery(
+  realm?: string | null,
+  sheet?: Record<string, any> | null,
+): { rate: number; label: string } {
+  const tier = parseRealm(realm);
+  const rank = tier.rank ?? 1;
+  let rate = 0.18 + Math.min(0.32, (rank - 1) * 0.05);
+  if (tier.peak && tier.rank) rate += 0.05;   // 巅峰标记只在境界可辨识时可信
+  // 功法品级加成：珍品以上取最高一档
+  const arts = sheet?.powerPanel?.arts;
+  if (Array.isArray(arts)) {
+    let best = 0;
+    for (const a of arts.slice(0, 14)) {
+      const name = String(a?.name || "").trim();
+      if (!name) continue;
+      const base = { force: 6 };
+      const t = artTierOf(name, sheet, base);
+      if (t.glow >= 2 && t.mult > best) best = t.mult;
+    }
+    if (best >= 2.6) rate += 0.25;
+    else if (best >= 1.85) rate += 0.15;
+    else if (best >= 1.3) rate += 0.1;
+  }
+  rate = Math.min(0.6, rate);
+  const label = rate >= 0.45 ? "内息绵长，调息大半恢复" : rate >= 0.3 ? "调息过后，恢复近半" : "略作调息，恢复两三成";
+  return { rate: Math.round(rate * 100) / 100, label };
 }

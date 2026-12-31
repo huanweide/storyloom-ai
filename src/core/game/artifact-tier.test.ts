@@ -11,6 +11,7 @@ import { describe, it, expect } from "vitest";
 import {
   ARTIFACT_TIERS, parseTier, inferArtTier, inferGearTier,
   artTierOf, gearTierOf, tierForceCap, TIER_CAP,
+  practiceGainMul, venueDamageMul, restRecovery,
 } from "./artifact-tier";
 import { effectOf, battleStats, gearBonuses } from "./study-loadout";
 
@@ -106,6 +107,35 @@ describe("③ 气血联动：境界之外的第二条血量来源", () => {
   it("被动功法品级抬气血：极品护体功法 hp 高于凡品同款", () => {
     const high = battleStats({ name: "丙", realm: "筑基", powerPanel: { arts: [{ name: "九阳真经" }] } });
     const low = battleStats({ name: "丙", realm: "筑基" });
-    expect(high.hp).toBeGreaterThan(low.hp);    // 36×1.85=67 血进来
+    expect(high.hp).toBeGreaterThan(low.hp);    // 36×1.55=67 血进来
+  });
+});
+
+describe("可玩度联动三件：修炼效率 / 战场修正 / 战后调息", () => {
+  it("修炼效率随品级递增：凡品一日一日，传说一日顶两日二", () => {
+    expect(practiceGainMul(ARTIFACT_TIERS[0])).toBe(1.0);
+    expect(practiceGainMul(ARTIFACT_TIERS[6])).toBe(1.9);
+    expect(practiceGainMul(ARTIFACT_TIERS[7])).toBe(2.2);
+  });
+  it("战场修正：切磋点到为止 ×0.8，地牢刀刀见血 ×1.15，街头/擂台常态", () => {
+    expect(venueDamageMul("spar")).toBe(0.8);
+    expect(venueDamageMul("dungeon")).toBe(1.15);
+    expect(venueDamageMul("street")).toBe(1.0);
+    expect(venueDamageMul("arena")).toBe(1.0);
+    expect(venueDamageMul(undefined)).toBe(1.0);
+  });
+  it("战后调息：境界越高回得越多；自造境界回落基线", () => {
+    const high = restRecovery("渡劫");
+    const low = restRecovery("练气");
+    expect(high.rate).toBeGreaterThan(low.rate);
+    expect(low.rate).toBeGreaterThanOrEqual(0.18);
+    expect(restRecovery("域界巅峰").rate).toBe(0.18);   // parseRealm 认不出 → rank 1 基线
+    expect(restRecovery("渡劫").label).toContain("调息");
+  });
+  it("功法品级加成调息：身边有金品功法，恢复率再抬一档", () => {
+    const withGold = restRecovery("练气", { powerPanel: { arts: [{ name: "轮回天宫", tier: "金品" }] } });
+    const bare = restRecovery("练气");
+    expect(withGold.rate).toBeGreaterThan(bare.rate);
+    expect(withGold.rate).toBeLessThanOrEqual(0.6);
   });
 });

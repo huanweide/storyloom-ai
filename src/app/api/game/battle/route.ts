@@ -26,7 +26,8 @@ import { stateWriter } from "@/core/game/state-write";
 import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { combatConstraint } from "@/core/game/combat";
-import { battleEntryFor, battleEntryBrief, applyAilmentTick, ailmentFromMove, battleDamageRule, type BattleAilment } from "@/core/game/battle-profile";
+import { battleEntryFor, battleEntryBrief, applyAilmentTick, ailmentFromMove, battleDamageRule, applyPostBattleRecovery, type BattleAilment } from "@/core/game/battle-profile";
+import { venueDamageMul } from "@/core/game/artifact-tier";
 import { buildPostBattleOptions } from "@/core/game/fallback-options";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { buildStyleBlocks, normalizeGameStyle } from "@/core/game/style-channels";
@@ -684,9 +685,13 @@ ${battle.mode === "spar"
           : (foes.find((n) => (battle.hp[n] ?? 0) > 0) || foes[0] || actor);
         // 境界档差硬闸（2026-12-31 用户令②）：模型给多少都先乘区再收上限——
         // crush 弱打强 ×0.22/上限 6，强打弱 ×2.2/上限 80；判不出体系不约束。
+        // 战场适配：切磋 ×0.8（点到为止）、地牢 ×1.15（刀刀见血）、街头/擂台常态。
         const rule = battleDamageRule(realmOf(actor, sheets), realmOf(targetName, sheets));
         const damageRaw = Math.max(0, Math.min(35, Math.round(Number(m?.damage) || 0)));
-        const damage = Math.min(rule.cap, Math.round(damageRaw * rule.mul));
+        const damage = Math.min(
+          rule.cap,
+          Math.max(0, Math.round(damageRaw * rule.mul * venueDamageMul(battle.venue))),
+        );
         if (rule.mul < 1 && damageRaw > 0) ailmentEventsOnHit.push(`${actor}对${targetName}这一手被境界压制（伤害 ${damageRaw}→${damage}）`);
         // 本事/武器命中带 毒/蛊/瘴 → 目标挂 dot（①③：效果真实落地）
         const ail = damage > 0 ? ailmentFromMove(String(m?.text || ""), String(m?.move || ""), battle.maxHp[targetName] ?? 100) : null;
@@ -801,6 +806,11 @@ ${battle.mode === "spar"
         ...(battle.rounds[battle.rounds.length - 1].events || []),
         "六轮切磋已过，双方收势停手",
       ];
+    }
+    // 战后调息（2026-12-31 用户令：修炼休息增加效果）——活着的人按境界与
+    // 功法品级回一部分血，战录 events 记「调息恢复」；倒下的人不回。
+    if (battle.status === "finished" && battle.mode === "spar") {
+      applyPostBattleRecovery(battle, sheets, realmOf);
     }
   battle.updatedAt = Date.now();
   await saveBattle(sagaId, battle);

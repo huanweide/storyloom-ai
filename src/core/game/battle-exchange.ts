@@ -498,6 +498,7 @@ export function ledger(c: Context, b: Exchange): BattleRecord {
 
 import { attireOfSheetGendered, removeSlot, type AttireSlot } from "./attire";
 import { injuryFactorOf } from "./battle-profile";
+import { gearTierOf } from "./artifact-tier";
 function itemAction(c: Context, cmd: Dict, f: Fighter, target?: Fighter) {
   const name=who(c,f);
   const owns=(i:Dict)=>name===c.me?mine(c,i):i.owner===name;
@@ -1067,9 +1068,11 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       if (w) {
         force = "借" + (a.masked?"兵刃":w.name) + "发力，";
         dmg += 4;
+        // 兵器品级（2026-12-31 用户令）：高品兵刃的单回合加成突破旧上限
+        const wtier = gearTierOf(w);
         const atkEff = Math.max(0, Math.min(14, Number(w.effect?.atk) || 0));
         if (w.craft?.slot==="held" && w.craft?.id?.includes("/愿/")) dmg += Math.min(7, atkEff);
-        else if (atkEff > 0 && (typeof w.durability !== "number" || w.durability > 0)) dmg += Math.min(10, Math.round(atkEff * 0.7));
+        else if (atkEff > 0 && (typeof w.durability !== "number" || w.durability > 0)) dmg += Math.min(Math.round(10 * wtier.mult), Math.round(atkEff * 0.7 * wtier.mult));
         if (typeof w.durability === "number" && w.durability > 0) {
           w.durability -= 1;
           c.inventoryChanged = true;

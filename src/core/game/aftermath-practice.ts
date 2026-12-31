@@ -1,5 +1,6 @@
 import { applyDualRound } from "./body-flow";
 import { adultCard, pointsOfCard, practiceTogether } from "./practice";
+import { artTierOf, practiceGainMul } from "./artifact-tier";
 import type { Context } from "./battle-exchange";
 
 type Card = Context["sheets"][string];
@@ -42,7 +43,21 @@ export function settlePractice(
   const before = cards.map(measure);
   if (invest && !practiceOffer(cards[0]).canInvest) throw Error("凝炼精元所需的灵力不足。");
   const cost = invest ? ESSENCE_SPIRIT : 0;
-  const growth = practiceTogether(c.sheets, participants.map(p=>p.name), ["dual"], key, 5 + (invest ? ESSENCE_GAIN : 0));
+  // 修炼效率随功法品级（2026-12-31 用户令）：金品功法同修一日≈凡品两日——
+  // 取两位参与者手上最高品功法的倍率，功法越好练得越快。
+  const gainMul = Math.max(1, ...cards.map((card) => {
+    const arts = (card.powerPanel?.arts && Array.isArray(card.powerPanel.arts)) ? card.powerPanel.arts : [];
+    let best = 1;
+    for (const a of arts.slice(0, 14)) {
+      const name = String(a?.name || "").trim();
+      if (!name) continue;
+      const t = artTierOf(name, card, { force: 6 });
+      const m = practiceGainMul(t);
+      if (m > best) best = m;
+    }
+    return best;
+  }));
+  const growth = practiceTogether(c.sheets, participants.map(p=>p.name), ["dual"], key, Math.round((5 + (invest ? ESSENCE_GAIN : 0)) * gainMul));
   if (!growth) throw Error("这一周天已有记录。");
   const people = cards.map((card, i) => {
     const balance = before[i].spirit - (i === 0 ? cost : 0);
