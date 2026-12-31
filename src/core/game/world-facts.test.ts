@@ -62,9 +62,11 @@ describe("推演结果必须落库（不落库 = 世界没发生过）", () => {
 describe("信息差：只注入这个人该知道的", () => {
   const engine = read("core/game/game-engine.ts");
 
-  it("提示词注入前必须走 selectKnownEvents 过滤", () => {
+  it("提示词注入前必须走 selectKnownEvents 过滤，并经事实簿按知情口径渲染", () => {
     expect(engine).toContain("selectKnownEvents(");
-    expect(engine).toContain("renderWorldFacts(");
+    // 2026-12-31：一账统一后，旧事件簿经适配器进事实簿，再由事实簿渲染（口径仍是 亲历/此处所见/听说）
+    expect(engine).toContain("factsFromKnownEvents(");
+    expect(engine).toContain("renderLedgerForPrompt(");
   });
 
   it("服务端返回前端前也过滤——不然 UI 一渲染，全世界都知道了", () => {

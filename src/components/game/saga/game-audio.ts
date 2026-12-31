@@ -164,6 +164,24 @@ const SFX_FILES: Record<SfxKind, { file: string; gain: number }> = {
   seal: { file: "/audio/sfx/verdict-seal.wav", gain: 0.55 },
 };
 
+/**
+ * 翅端（2026-12-31）：发现事件「起飞一声短风 + 落地一种音色」。
+ * 素材：Kenney RPG Audio / Digital Audio（CC0 1.0，已转 44.1k 单声道 wav 落盘，见 public/audio/LICENSE-CC0.txt）。
+ * 一类一音：物品＝铜钱串响，人物＝街机式「叮」，世界书＝书页翻开，线索＝相位跃迁，……
+ * 用 HTMLAudio（不是合成器）：素材本身带颗粒感，比合成拨弦更像「游戏机里捡到东西」。
+ */
+const CHIDUAN_FLY: { file: string; gain: number } = { file: "/audio/sfx/chiduan-fly.wav", gain: 0.34 };
+const CHIDUAN_LAND: Record<string, { file: string; gain: number }> = {
+  item: { file: "/audio/sfx/chiduan-item.wav", gain: 0.62 },
+  character: { file: "/audio/sfx/chiduan-person.wav", gain: 0.5 },
+  title: { file: "/audio/sfx/chiduan-title.wav", gain: 0.48 },
+  relation: { file: "/audio/sfx/chiduan-relation.wav", gain: 0.48 },
+  clue: { file: "/audio/sfx/chiduan-clue.wav", gain: 0.5 },
+  world: { file: "/audio/sfx/chiduan-world.wav", gain: 0.7 },
+  time: { file: "/audio/sfx/chiduan-time.wav", gain: 0.46 },
+  event: { file: "/audio/sfx/chiduan-event.wav", gain: 0.5 },
+};
+
 export function resolveTrackId(raw: string | null | undefined): string {
   const key = (raw || "").trim();
   if (!key) return DEFAULT_TRACK;
@@ -625,7 +643,12 @@ class GameAudio {
 
   private warmSfx() {
     if (typeof window === "undefined") return;
-    const allPaths = [...DICE_SFX, ...Object.values(SFX_FILES).map((s) => s.file)];
+    const allPaths = [
+      ...DICE_SFX,
+      ...Object.values(SFX_FILES).map((s) => s.file),
+      CHIDUAN_FLY.file,
+      ...Object.values(CHIDUAN_LAND).map((s) => s.file),
+    ];
     for (const src of allPaths) {
       if (this.sfxEls.has(src)) continue;
       try {
@@ -637,6 +660,42 @@ class GameAudio {
         /* ignore */
       }
     }
+  }
+
+  /** 播一个一次性音效（克隆预热的音频节点，允许连响） */
+  private playOneShot(spec: { file: string; gain: number }, rate = 1) {
+    if (typeof window === "undefined" || this.sfxMuted || this.sfxVolume <= 0) return;
+    this.warmSfx();
+    try {
+      const base = this.sfxEls.get(spec.file);
+      const el = base ? (base.cloneNode(true) as HTMLAudioElement) : new Audio(spec.file);
+      el.loop = false;
+      el.volume = Math.max(0.02, Math.min(0.7, this.sfxVolume * spec.gain));
+      if (rate && Math.abs(rate - 1) > 0.01) el.playbackRate = Math.max(0.8, Math.min(1.25, rate));
+      void el.play().catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** 翅端起飞：一声短促上挑的风（每类发现可给不同速率，同一道光也听听出轻重） */
+  chiduanFly(rate = 1) {
+    if (this.sfxMuted || this.sfxVolume <= 0) return;
+    const now = Date.now();
+    if (now - (this.lastSfxAt.chiduanFly || 0) < 110) return;
+    this.lastSfxAt.chiduanFly = now;
+    this.playOneShot(CHIDUAN_FLY, rate);
+  }
+
+  /** 翅端落地：按发现类别给一种音色（物品铜钱 / 人物叮 / 世界书翻页 / 线索相位跃迁…） */
+  chiduanLand(kind: string) {
+    if (this.sfxMuted || this.sfxVolume <= 0) return;
+    const spec = CHIDUAN_LAND[kind] || CHIDUAN_LAND.event;
+    const now = Date.now();
+    const gate = `land:${kind}`;
+    if (now - (this.lastSfxAt[gate] || 0) < 90) return;
+    this.lastSfxAt[gate] = now;
+    this.playOneShot(spec);
   }
 
   playSfx(kind: SfxKind) {

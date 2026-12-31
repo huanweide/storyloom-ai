@@ -53,6 +53,8 @@ export interface TurnReceipt {
 
 export interface ReceiptInput {
   round: number;
+  /** 主角名；传入后仅计入归属主角的物品变动（他人产出/NPC 互换不混入主角得失）。 */
+  playerName?: string;
   beat?: string;
   outcome?: string;
   outcomeLabel?: string;
@@ -60,11 +62,18 @@ export interface ReceiptInput {
   outcomeHint?: string;
   outcomeNext?: string;
   relationUpdates?: Array<{ name?: string; changed?: Record<string, number>; note?: string }>;
-  itemDeltas?: Array<{ operation?: string; name?: string; quantity?: number }>;
+  itemDeltas?: Array<{ operation?: string; name?: string; quantity?: number; owner?: string; fromOwner?: string }>;
   titles?: Array<{ name?: string } | string>;
   clocks?: ReceiptClockTick[];
   timeLine?: string;
 }
+
+const isPlayerOwnerToken = (raw: string, playerName: string): boolean => {
+  const o = raw.trim();
+  if (!o) return true;
+  if (o === "player" || o === "主角") return true;
+  return !!playerName && o === playerName;
+};
 
 const cap = (s: unknown, n: number): string => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -98,10 +107,27 @@ export function buildTurnReceipt(input: ReceiptInput): TurnReceipt | null {
     r.people.push({ name, words, ...(note ? { note } : {}) });
   }
 
+  const playerName = cap(input.playerName, 40);
+  const outcomeBlocked = String(input.outcome || "") === "blocked";
   for (const it of input.itemDeltas || []) {
     const name = cap(it?.name, 30);
     if (!name) continue;
-    const op = String(it?.operation || "gain");
+    let op = String(it?.operation || "gain");
+    if (outcomeBlocked && (op === "gain" || op === "add" || op === "acquire" || op === "transfer")) {
+      continue;
+    }
+    if (playerName && it?.owner != null && String(it.owner).trim() !== "") {
+      const toPlayer = isPlayerOwnerToken(String(it.owner), playerName);
+      if (!toPlayer) {
+        // 他人之间的获得/消耗/流转（如后台 NPC 线产物）绝不混入主角得失；
+        // 唯独 transfer 且 fromOwner 是主角时，记为主角失去。
+        if (op === "transfer" && it?.fromOwner && isPlayerOwnerToken(String(it.fromOwner), playerName)) {
+          op = "lose";
+        } else {
+          continue;
+        }
+      }
+    }
     const qty = Math.max(1, Math.trunc(Number(it?.quantity) || 1));
     r.items.push({ op, name, qty });
   }

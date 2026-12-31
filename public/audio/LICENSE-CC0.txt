@@ -9,3 +9,25 @@ All audio files in this directory are CC0 1.0 Universal (Public Domain):
    - Source: `Calinou/kenney-ui-audio` (Kenney UI Audio, CC0 1.0 Universal)
    - `dice-throw-1.wav`, `dice-throw-2.wav`
    - Source: Kenney Casino Audio (CC0 1.0 Universal)
+
+3. 翅端发现音效 (`public/audio/sfx/chiduan-*.wav`, 2026-12-31):
+   - `chiduan-item.wav` ← Kenney RPG Audio `handle_coins` (CC0 1.0)
+   - `chiduan-person.wav` ← Kenney Digital Audio `pep_sound_1` (CC0 1.0)
+   - `chiduan-title.wav` ← Kenney Digital Audio `pep_sound_2` (CC0 1.0)
+   - `chiduan-relation.wav` ← Kenney Digital Audio `two_tone_1` (CC0 1.0)
+   - `chiduan-clue.wav` ← Kenney Digital Audio `phase_jump_1` (CC0 1.0)
+   - `chiduan-world.wav` ← Kenney RPG Audio `book_open` (CC0 1.0)
+   - `chiduan-time.wav` ← Kenney Digital Audio `three_tone_1` (CC0 1.0)
+   - `chiduan-event.wav` ← Kenney Digital Audio `low_down` (CC0 1.0)
+   - `chiduan-fly.wav` ← Kenney Digital Audio `phaser_up_1` (CC0 1.0)
+   - Source: GitHub mirrors `Boyquotes/kenney-rpg-audio-for-godot` / `Boyquotes/kenney-digital-audio-for-godot`
+     (Kenney packs: RPG Audio / Digital Audio, CC0 1.0 Universal), converted ogg→wav 44.1kHz mono + loudness trimmed.
+
+4. 翅端音效 v2 替换（2026-12-31）：按斯瑞选定 D14 C1 C2 B4 A5 重录同名 wav
+   - `chiduan-item.wav`     ← Kenney Casino Audio `chips-handle-1`       (A5, CC0 1.0)
+   - `chiduan-person.wav`   ← Kenney Digital Audio `powerUp8`            (B4, CC0 1.0)
+   - `chiduan-title.wav`    ← Kenney Music Jingles / Steel `jingles_STEEL05` (D14, CC0 1.0)
+   - `chiduan-clue.wav`     ← Kenney Interface Sounds `confirmation_001` (C1, CC0 1.0)
+   - `chiduan-relation.wav` ← Kenney Interface Sounds `confirmation_002` (C2, CC0 1.0)
+   - 未换：world / time / event / fly（同 v1 来源）
+   - Source: GitHub `OmniTender-Systems/game-audio-assets`（vendor/kenney 各包）

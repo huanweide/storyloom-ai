@@ -22,13 +22,16 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  chiduanCueKey,
   chiduanPreset,
   chiduanSinkSelector,
   chiduanStamp,
+  CHIDUAN_DEDUPE_MS,
   type ChiduanCue,
   type ChiduanPattern,
   type ChiduanPreset,
 } from "@/core/game/chiduan";
+import { gameAudio } from "./game-audio";
 import "./chiduan.css";
 
 export interface ChiduanFxHandle {
@@ -79,7 +82,7 @@ interface Fx {
   arrived: boolean;
 }
 
-const LEAD = 90;
+const LEAD = 80;
 const ARRIVE = 820;
 const MAX_MOTES = 260;
 const MAX_EFFECTS = 5;
@@ -87,7 +90,8 @@ const MAX_EFFECTS = 5;
 /* ── 小工具 ────────────────────────────────────────────────────────── */
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const easeInOutCubic = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+/** 起飞曲线：先快后稳，约占一半航程就贴到目标（不和终点磨叽），后段只是停在落点上 */
+const easeFly = (p: number) => 1 - Math.pow(1 - clamp(p, 0, 1), 4);
 const easeOutCubic = (p: number) => 1 - Math.pow(1 - p, 3);
 
 function bezier(c: Curve, t: number): Point {
@@ -538,8 +542,8 @@ function drawStamp(ctx: CanvasRenderingContext2D, fx: Fx, alpha: number, slide: 
 
 /* ── 组件 ─────────────────────────────────────────────────────────── */
 
-const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(function ChiduanFxInner(
-  _props,
+const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string; enabled?: boolean }>(function ChiduanFxInner(
+  { enabled = true },
   ref,
 ) {
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -551,6 +555,8 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
   const seqRef = useRef(0);
   const nextStartRef = useRef(0);
   const timersRef = useRef<number[]>([]);
+  /** 去重：同一条发现（名字相同）在窗口内只演一次，流里的即时提示与结算的兜底不各放一炮 */
+  const seenRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     // 浮层挂到主题根（保住 paper 主题的层叠与样式作用域），拿不到再退回 body
@@ -624,7 +630,7 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
       }
       if (t < fx.travel) {
         const p = t / fx.travel;
-        const head = easeInOutCubic(p);
+        const head = easeFly(p);
         emitDust(fx, head, dt);
         drawRibbon(ctx, fx, head, 1);
         drawHead(ctx, fx, head, now);
@@ -636,6 +642,7 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
         fx.arrived = true;
         spawnBurst(fx);
         pulseSink(fx.sinkEl, fx.preset);
+        gameAudio.chiduanLand(fx.preset.kind);
       }
       // 尾迹在落点散开
       drawRibbon(ctx, fx, 1, Math.max(0, 1 - a * 2.2));
@@ -712,7 +719,8 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
         ? { x: sinkRect.left + sinkRect.width / 2, y: sinkRect.top + sinkRect.height / 2 }
         : { x: window.innerWidth - 42, y: window.innerHeight * 0.5 };
       const length = Math.hypot(to.x - from.x, to.y - from.y);
-      const travel = clamp(480 + length * 0.22, 500, 820);
+      // 短促起飞：不靠时长拖出「飞」的错觉，靠 easeFly 在头半程就贴目标
+      const travel = clamp(290 + length * 0.15, 300, 540);
       const now = performance.now();
       const start = Math.max(now + 36, nextStartRef.current + 130);
       nextStartRef.current = start;
@@ -733,6 +741,9 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
         emit: 0,
         arrived: false,
       };
+      // 起飞音在排期时就响（不放进首帧 rAF：那帧万一已越过航程，会只剩落地声）
+      const flyRate = preset.kind === "event" ? 0.94 : preset.kind === "world" ? 0.98 : 1.04;
+      gameAudio.chiduanFly(flyRate);
       const list = effectsRef.current;
       if (list.length >= MAX_EFFECTS) list.shift();
       list.push(fx);
@@ -743,7 +754,18 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
 
   const fire = useCallback(
     (cue: ChiduanCue) => {
-      if (typeof window === "undefined") return;
+      if (typeof window === "undefined" || !enabled) return;
+      // 同一条发现只演一遍（流里 NE|/CI| 与 done.discoveries 会各报一次）
+      const key = chiduanCueKey(cue);
+      if (key) {
+        const now = performance.now();
+        const seen = seenRef.current;
+        for (const [k, t] of seen) {
+          if (now - t > CHIDUAN_DEDUPE_MS) seen.delete(k);
+        }
+        if (seen.has(key)) return;
+        seen.set(key, now);
+      }
       const preset = chiduanPreset(cue);
       const sinkKey = cue.sink || preset.sink;
       const sinkEl = document.querySelector<HTMLElement>(chiduanSinkSelector(sinkKey));
@@ -751,8 +773,9 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (reduced) {
-        // 少动：不飞光，只让落点自己亮一下
+        // 少动：不飞光，只让落点自己亮一下，落地音保留
         pulseSink(sinkEl, preset);
+        gameAudio.chiduanLand(preset.kind);
         return;
       }
       const immediate = findAnchorPoint(cue.name || "");
@@ -778,7 +801,7 @@ const ChiduanFxInner = forwardRef<ChiduanFxHandle, { className?: string }>(funct
       const t0 = window.setTimeout(tryFind, 70);
       timersRef.current.push(t0);
     },
-    [makeEffect, pulseSink],
+    [enabled, makeEffect, pulseSink],
   );
 
   useImperativeHandle(ref, () => ({ fire }), [fire]);

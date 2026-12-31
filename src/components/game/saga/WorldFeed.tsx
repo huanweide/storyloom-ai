@@ -21,6 +21,14 @@
  *   · 内层标题栏用 <div>，绝不用 <header>（会被全站深色 header 规则染黑）
  */
 import { useEffect, useMemo, useState } from "react";
+import { Icon } from "@/components/ui/icons";
+import {
+  DEFAULT_OFFSCREEN_CONFIG,
+  normalizeOffscreenConfig,
+  type OffscreenConfig,
+  type OffscreenFocus,
+  type OffscreenScene,
+} from "@/core/game/offscreen-scene";
 
 export interface FeedItem {
   id: string;
@@ -55,6 +63,8 @@ interface Props {
   hidden?: boolean;
   /** v3.86.0：嵌入传音抽屉内部（不再外显成右侧浮栏/胶囊）；此时占满父容器、常开、不读写折叠偏好 */
   embedded?: boolean;
+  /** 幕后折子数量变动时通知外层 Tab 显示数字徽标 */
+  onSceneCountChange?: (count: number) => void;
 }
 
 const OPEN_KEY = "novel-smith:world-feed-open";
@@ -170,10 +180,19 @@ function Transcript({ item }: { item: FeedItem }) {
   );
 }
 
-export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded }: Props) {
+export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded, onSceneCountChange }: Props) {
   const [open, setOpen] = useState(true);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [contacts, setContacts] = useState<ContactCard[]>([]);
+  const [scenes, setScenes] = useState<OffscreenScene[]>([]);
+  const [config, setConfig] = useState<OffscreenConfig>({ ...DEFAULT_OFFSCREEN_CONFIG });
+  const [showSettings, setShowSettings] = useState(false);
+  const [manualFocus, setManualFocus] = useState<"self" | "world">("self");
+  const [manualHint, setManualHint] = useState("");
+  const [continuingId, setContinuingId] = useState<string | null>(null);
+  const [expandedSceneId, setExpandedSceneId] = useState<string | null>(null);
+  const [peeking, setPeeking] = useState(false);
+  const [peekError, setPeekError] = useState("");
   const [state, setState] = useState<"idle" | "loading" | "ok" | "failed">("idle");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [activeContact, setActiveContact] = useState<string | null>(null);
@@ -212,15 +231,22 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
     const load = async () => {
       try {
         const res = await fetch(url, { cache: "no-store" });
-        const json = (await res.json()) as { ok?: boolean; items?: unknown; contacts?: unknown };
+        const json = (await res.json()) as { ok?: boolean; items?: unknown; contacts?: unknown; scenes?: unknown; config?: unknown };
         if (!alive) return;
         if (json && json.ok && Array.isArray(json.items)) {
           setItems(toItems(json.items));
           setContacts(toContacts(json.contacts));
+          const sc = Array.isArray(json.scenes) ? (json.scenes as OffscreenScene[]) : [];
+          setScenes(sc);
+          onSceneCountChange?.(sc.length);
+          if (json.config) setConfig(normalizeOffscreenConfig(json.config));
+          setExpandedSceneId((cur) => cur && sc.some((s) => s.id === cur) ? cur : (sc[0]?.id ?? null));
           setState("ok");
         } else {
           setItems([]);
           setContacts([]);
+          setScenes([]);
+          onSceneCountChange?.(0);
           setState("failed");
         }
       } catch {
@@ -266,10 +292,297 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
 
   const toggle = (key: string) => setExpanded((cur) => (cur === key ? null : key));
 
+  const saveConfig = async (patch: Partial<OffscreenConfig>) => {
+    if (!sagaId || !sessionId) return;
+    const optimistic = normalizeOffscreenConfig({ ...config, ...patch });
+    setConfig(optimistic);
+    try {
+      const res = await fetch("/api/game/world/feed", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sagaId, sessionId, config: patch }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; config?: unknown };
+      if (res.ok && json.ok && json.config) setConfig(normalizeOffscreenConfig(json.config));
+    } catch {
+      // 静默回退留给下次刷新
+    }
+  };
+
+  const peekNextScene = async (opts?: { continueSceneId?: string }) => {
+    if (!sagaId || !sessionId || peeking || continuingId) return;
+    const isContinue = !!opts?.continueSceneId;
+    if (isContinue) setContinuingId(opts!.continueSceneId!);
+    else setPeeking(true);
+    setPeekError("");
+    try {
+      const res = await fetch("/api/game/world/feed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sagaId,
+          sessionId,
+          focus: manualFocus,
+          ...(manualHint.trim() ? { hint: manualHint.trim() } : {}),
+          ...(isContinue ? { continueSceneId: opts!.continueSceneId } : {}),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        scene?: OffscreenScene;
+        scenes?: OffscreenScene[];
+      };
+      if (!res.ok || !json.ok || !json.scene) {
+        setPeekError(json.error || "此刻四下无声");
+        return;
+      }
+      const nextList = Array.isArray(json.scenes) ? json.scenes : [json.scene, ...scenes];
+      setScenes(nextList);
+      onSceneCountChange?.(nextList.length);
+      setExpandedSceneId(json.scene.id);
+      if (!isContinue) setManualHint("");
+      setState("ok");
+    } catch {
+      setPeekError("没能窥到动静，请稍后再试");
+    } finally {
+      if (isContinue) setContinuingId(null);
+      else setPeeking(false);
+    }
+  };
+
   const isOpen = embedded || open;
   const rootClass = ["wf-rail", isOpen ? "is-open" : "is-closed", embedded ? "wf-embedded" : "", className || ""].filter(Boolean).join(" ");
   // 别的大抽屉开着时整栏让位（钩子都已在上面调过）
   if (hidden && !embedded) return null;
+
+  if (embedded) {
+    const freqLabel = !config.enabled
+      ? "自动关"
+      : config.everyRounds <= 0
+        ? "仅大事"
+        : `每${config.everyRounds}轮`;
+    const focusLabel = (f?: OffscreenFocus) =>
+      f === "self" ? "涉己" : f === "world" ? "江湖" : "智能";
+
+    return (
+      <div className={rootClass} data-open="1" data-embedded="1" data-testid="backstage-panel">
+        <style>{WF_CSS}</style>
+        <div className="wf-panel" role="region" aria-label="幕后">
+          <div className="wf-head">
+            <div className="wf-head-main">
+              <span className="wf-seal" aria-hidden>
+                <Icon name="ear" size={18} />
+              </span>
+              <div className="wf-head-text">
+                <div className="wf-title">幕后</div>
+                <div className="wf-sub">{scenes.length > 0 ? `${scenes.length} 幕 · ${freqLabel}` : freqLabel}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`wf-cfg-btn${showSettings ? " is-on" : ""}`}
+              onClick={() => setShowSettings((v) => !v)}
+              data-testid="backstage-settings-btn"
+              aria-expanded={showSettings}
+              title="频率与开关"
+            >
+              <Icon name="sliders" size={13} />
+              <span>{freqLabel}</span>
+            </button>
+          </div>
+
+          {showSettings && (
+            <div className="wf-cfg-bar" data-testid="backstage-settings-bar">
+              <button
+                type="button"
+                className={`wf-chip-toggle${config.enabled ? " is-on" : ""}`}
+                onClick={() => void saveConfig({ enabled: !config.enabled })}
+                data-testid="backstage-auto-toggle"
+              >
+                {config.enabled ? "自动开" : "自动关"}
+              </button>
+              <span className="wf-cfg-sep" aria-hidden />
+              {[1, 2, 3, 0].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  disabled={!config.enabled}
+                  className={`wf-chip-toggle${config.everyRounds === n ? " is-on" : ""}`}
+                  onClick={() => void saveConfig({ everyRounds: n })}
+                  data-testid={`backstage-freq-${n}`}
+                >
+                  {n === 0 ? "仅大事" : `每${n}轮`}
+                </button>
+              ))}
+              <span className="wf-cfg-sep" aria-hidden />
+              {(["auto", "self", "world"] as OffscreenFocus[]).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  disabled={!config.enabled}
+                  className={`wf-chip-toggle${config.autoFocus === f ? " is-on" : ""}`}
+                  onClick={() => void saveConfig({ autoFocus: f })}
+                >
+                  {focusLabel(f)}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="wf-guide-bar">
+            <div className="wf-focus-switch" role="group" aria-label="窥听倾向">
+              <button
+                type="button"
+                className={`wf-focus-btn${manualFocus === "self" ? " is-on" : ""}`}
+                onClick={() => setManualFocus("self")}
+                data-testid="backstage-focus-self"
+              >
+                涉己
+              </button>
+              <button
+                type="button"
+                className={`wf-focus-btn${manualFocus === "world" ? " is-on" : ""}`}
+                onClick={() => setManualFocus("world")}
+                data-testid="backstage-focus-world"
+              >
+                江湖
+              </button>
+            </div>
+            <input
+              type="text"
+              className="wf-hint-input"
+              value={manualHint}
+              maxLength={120}
+              onChange={(e) => setManualHint(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !peeking && !continuingId) void peekNextScene();
+              }}
+              placeholder={manualFocus === "self" ? "引子提示词（可留空，如：五绝议论我揍了徐凤年）" : "引子提示词（可留空，如：西毒与东邪争古窑暗仓）"}
+              data-testid="backstage-hint-input"
+            />
+            <button
+              type="button"
+              className="wf-peek-btn is-primary"
+              onClick={() => void peekNextScene()}
+              disabled={peeking || !!continuingId || !sessionId}
+              data-testid="backstage-peek-btn"
+            >
+              <Icon name={peeking ? "loader" : "ear"} size={13} className={peeking ? "animate-spin" : ""} />
+              <span>{peeking ? "倾听中…" : "再窥一幕"}</span>
+            </button>
+          </div>
+
+          <div className="wf-body custom-scrollbar">
+            {peekError && (
+              <div className="wf-peek-err" role="status">{peekError}</div>
+            )}
+            {scenes.length === 0 ? (
+              <div className="wf-backstage-empty" data-testid="backstage-empty">
+                <div className="wf-backstage-ear" aria-hidden>
+                  <Icon name="ear" size={26} />
+                </div>
+                <p>此刻四下无声。</p>
+                <button
+                  type="button"
+                  className="wf-peek-btn is-primary"
+                  onClick={() => void peekNextScene()}
+                  disabled={peeking || !sessionId}
+                >
+                  {peeking ? "倾听中…" : "侧耳一听"}
+                </button>
+              </div>
+            ) : (
+              <div className="wf-scene-list" data-testid="backstage-scene-list">
+                {scenes.map((sc, idx) => {
+                  const isExp = expandedSceneId === sc.id;
+                  const seqNo = sc.seq || (scenes.length - idx);
+                  const isCont = continuingId === sc.id;
+                  return (
+                    <article
+                      key={sc.id}
+                      className={`wf-scene-card${isExp ? " is-open" : ""}`}
+                      data-scene-id={sc.id}
+                      data-scene-seq={seqNo}
+                    >
+                      <button
+                        type="button"
+                        className="wf-scene-head"
+                        aria-expanded={isExp}
+                        onClick={() => setExpandedSceneId((cur) => (cur === sc.id ? null : sc.id))}
+                      >
+                        <div className="wf-scene-top">
+                          <span className="wf-scene-seq">{seqNo}</span>
+                          <span className="wf-scene-medium">{sc.medium}</span>
+                          {sc.focus && sc.focus !== "auto" && (
+                            <span className={`wf-scene-focus wf-focus-${sc.focus}`}>
+                              {focusLabel(sc.focus)}
+                            </span>
+                          )}
+                          <span className="wf-scene-title">{sc.title}</span>
+                          <span className="wf-scene-round">第 {sc.round} 轮</span>
+                        </div>
+                        <div className="wf-scene-meta">
+                          <span>{sc.cast.join(" · ")}</span>
+                          {sc.place && <span>· {sc.place}</span>}
+                        </div>
+                        {sc.hook && <div className="wf-scene-hook">风声：{sc.hook}</div>}
+                        {!isExp && <div className="wf-scene-outcome-mini">落定 · {sc.outcome}</div>}
+                      </button>
+                      {isExp && (
+                        <div className="wf-scene-body">
+                          {sc.hint && (
+                            <div className="wf-scene-hint-tag">引子：{sc.hint}</div>
+                          )}
+                          {sc.body ? (
+                            <div className="wf-prose" data-testid={`scene-prose-${seqNo}`}>
+                              {sc.body.split(/\n+/).filter(Boolean).map((para, pi) => (
+                                <p key={pi}>{para}</p>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="wf-scene-turns">
+                              {sc.turns.map((t, ti) => (
+                                <div className="wf-scene-turn" key={ti}>
+                                  <span className="wf-avatar" aria-hidden>{firstChar(t.speaker)}</span>
+                                  <div className="wf-scene-turn-main">
+                                    <div className="wf-scene-speaker">
+                                      <b>{t.speaker}</b>
+                                      {t.action && <span className="wf-scene-action">{t.action}</span>}
+                                    </div>
+                                    <p className="wf-scene-line">{t.line}</p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div className="wf-scene-foot">
+                            <div className="wf-scene-outcome">
+                              <span className="wf-scene-outcome-tag">落定</span>
+                              <span>{sc.outcome}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="wf-continue-btn"
+                              disabled={peeking || !!continuingId}
+                              onClick={() => void peekNextScene({ continueSceneId: sc.id })}
+                              data-testid="backstage-continue-btn"
+                            >
+                              {isCont ? "续写中…" : "接着听"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={rootClass} data-open={isOpen ? "1" : "0"} data-embedded={embedded ? "1" : undefined}>
@@ -629,4 +942,58 @@ const WF_CSS = `
   .wf-rail.wf-embedded .wf-contact{width:100%}
   .wf-rail.wf-embedded .wf-body{padding:10px 14px 20px}
 }
+/* ── 幕后暗线剧场（.wf-scene-*）── */
+.wf-peek-btn{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:6px 13px;border:1px solid rgba(155,58,44,.34);border-radius:999px;background-color:#FBF6EA;color:#9B3A2C;font:inherit;font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
+.wf-peek-btn:hover:not(:disabled){background-color:#9B3A2C;color:#FBF6EA;border-color:#9B3A2C}
+.wf-peek-btn:disabled{opacity:.55;cursor:wait}
+.wf-peek-btn.is-primary{background-color:#9B3A2C;color:#FBF6EA;border-color:#9B3A2C;padding:8px 18px}
+.wf-peek-btn.is-primary:hover:not(:disabled){background-color:#7E2D22}
+.wf-peek-err{margin-bottom:10px;padding:8px 12px;border:1px solid rgba(155,58,44,.28);border-radius:8px;background-color:#F6E6E2;color:#7E2D22;font-size:12.5px}
+.wf-backstage-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:56px 20px;text-align:center;color:#7c6b56;font-size:14px}
+.wf-backstage-ear{display:inline-flex;width:54px;height:54px;align-items:center;justify-content:center;border-radius:50%;border:1px dashed rgba(155,58,44,.36);color:#9B3A2C;background-color:rgba(155,58,44,.05)}
+.wf-scene-list{display:flex;flex-direction:column;gap:12px}
+.wf-scene-card{border:1px solid rgba(120,96,64,.22);border-radius:12px;background-color:#F6EEDC;overflow:hidden;animation:wf-item-in .26s ease both}
+.wf-scene-card.is-open{border-color:rgba(155,58,44,.42);background-color:#FDF9EF;box-shadow:0 8px 24px -16px rgba(60,44,24,.38)}
+.wf-scene-head{display:block;width:100%;padding:13px 16px;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.wf-scene-head:hover{background-color:rgba(155,58,44,.04)}
+.wf-scene-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wf-scene-medium{flex:0 0 auto;padding:1px 8px;border:1px solid rgba(155,58,44,.36);border-radius:999px;background-color:rgba(155,58,44,.08);color:#9B3A2C;font-size:11px;font-weight:700;letter-spacing:.08em}
+.wf-scene-title{font-size:15.5px;font-weight:700;color:#2b241c;letter-spacing:.02em}
+.wf-scene-round{margin-left:auto;font-size:11.5px;color:#7c6b56}
+.wf-scene-meta{margin-top:5px;font-size:12px;color:#5f5343;display:flex;flex-wrap:wrap;gap:4px}
+.wf-scene-hook{margin-top:5px;font-size:12px;color:#8A5A1F;background-color:rgba(138,90,31,.07);display:inline-block;padding:1px 8px;border-radius:6px}
+.wf-scene-outcome-mini{margin-top:7px;font-size:12.5px;color:#4a3f32;line-height:1.6}
+.wf-scene-body{border-top:1px dashed rgba(155,58,44,.22);padding:14px 16px 16px;display:flex;flex-direction:column;gap:14px}
+.wf-scene-turns{display:flex;flex-direction:column;gap:12px}
+.wf-scene-turn{display:flex;align-items:flex-start;gap:10px}
+.wf-scene-turn-main{flex:1 1 auto;min-width:0}
+.wf-scene-speaker{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:3px}
+.wf-scene-speaker b{font-size:13px;font-weight:700;color:#9B3A2C}
+.wf-scene-action{font-size:11.5px;font-style:italic;color:#7c6b56}
+.wf-scene-line{margin:0;padding:8px 12px;border:1px solid rgba(120,96,64,.16);border-radius:10px;background-color:#F2E8D2;font-size:13.5px;line-height:1.75;color:#2b241c;white-space:pre-wrap;word-break:break-word}
+.wf-scene-outcome{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px;padding:10px 12px;border-left:3px solid #9B3A2C;background-color:rgba(155,58,44,.06);border-radius:0 8px 8px 0;font-size:13px;line-height:1.65;color:#2b241c}
+.wf-scene-outcome-tag{flex:0 0 auto;font-size:11px;font-weight:700;letter-spacing:.12em;color:#9B3A2C}
+.wf-cfg-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border:1px solid rgba(120,84,44,.28);border-radius:999px;background-color:#FBF6EA;color:#5f5343;font:inherit;font-size:11.5px;cursor:pointer;transition:all .15s}
+.wf-cfg-btn:hover,.wf-cfg-btn.is-on{border-color:#9B3A2C;color:#9B3A2C;background-color:rgba(155,58,44,.06)}
+.wf-cfg-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 20px;border-bottom:1px solid rgba(155,58,44,.14);background-color:#F5ECDA}
+.wf-cfg-sep{width:1px;height:14px;background-color:rgba(120,84,44,.24);margin:0 2px}
+.wf-chip-toggle{padding:3px 9px;border:1px solid rgba(120,84,44,.24);border-radius:999px;background-color:#FBF6EA;color:#5f5343;font:inherit;font-size:11.5px;cursor:pointer;transition:all .15s}
+.wf-chip-toggle.is-on{background-color:#9B3A2C;border-color:#9B3A2C;color:#FBF6EA}
+.wf-chip-toggle:disabled{opacity:.4;cursor:not-allowed}
+.wf-guide-bar{display:flex;align-items:center;gap:8px;padding:10px 20px;border-bottom:1px solid rgba(155,58,44,.16);background-color:#FBF6EA;flex-wrap:wrap}
+.wf-focus-switch{display:inline-flex;flex:0 0 auto;border:1px solid rgba(155,58,44,.3);border-radius:999px;overflow:hidden;background-color:#F5ECDA}
+.wf-focus-btn{padding:4px 11px;border:0;background:transparent;color:#5f5343;font:inherit;font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
+.wf-focus-btn.is-on{background-color:#9B3A2C;color:#FBF6EA}
+.wf-hint-input{flex:1 1 200px;min-width:160px;height:32px;padding:0 11px;border:1px solid rgba(120,84,44,.28);border-radius:8px;background-color:#FDF9EF;color:#2b241c;font:inherit;font-size:12.5px;outline:none}
+.wf-hint-input:focus{border-color:#9B3A2C}
+.wf-scene-seq{display:inline-flex;flex:0 0 auto;min-width:20px;height:20px;padding:0 5px;align-items:center;justify-content:center;border-radius:6px;background-color:#2b241c;color:#FBF6EA;font-size:11px;font-weight:700;line-height:1}
+.wf-scene-focus{flex:0 0 auto;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;border:1px solid rgba(62,90,75,.34);color:#3E5A4B;background-color:rgba(62,90,75,.07)}
+.wf-scene-focus.wf-focus-self{border-color:rgba(138,90,31,.38);color:#8A5A1F;background-color:rgba(138,90,31,.08)}
+.wf-scene-hint-tag{font-size:11.5px;color:#7c6b56;padding:4px 9px;border-radius:6px;background-color:rgba(120,84,44,.07);align-self:flex-start}
+.wf-prose{display:flex;flex-direction:column;gap:10px;padding:2px 4px;font-size:14.5px;line-height:1.88;color:#2b241c;letter-spacing:.01em}
+.wf-prose p{margin:0;text-indent:2em;white-space:pre-wrap;word-break:break-word}
+.wf-scene-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.wf-continue-btn{flex:0 0 auto;padding:6px 13px;border:1px solid rgba(155,58,44,.38);border-radius:999px;background-color:#FBF6EA;color:#9B3A2C;font:inherit;font-size:12px;font-weight:700;cursor:pointer;transition:all .15s}
+.wf-continue-btn:hover:not(:disabled){background-color:#9B3A2C;color:#FBF6EA}
+.wf-continue-btn:disabled{opacity:.5;cursor:wait}
 `;

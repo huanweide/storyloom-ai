@@ -15,7 +15,7 @@ import { decideRevenge } from "./pact-dialogue";
 const short=z.string().trim().max(80);
 const citySchema=z.object({name:short.min(1), revision:z.number().int().nonnegative().safe()});
 export const requestSchema=z.object({
-  city:citySchema.optional(),automatic:z.boolean().optional(),
+  city:citySchema.optional(),automatic:z.boolean().optional(),publish:z.boolean().optional(),
   sessionId:short.min(1),id:short.optional(),version:z.number().int().positive().optional(),
   action:z.enum(["interpret","draft","revise","respond","agree","post","pickup","perform","deliver","pay","breach","withdraw","tell","tick","expire","inspect","lead","join"]),
   terms:z.unknown().optional(),text:z.string().trim().max(800).optional(),to:short.optional(),
@@ -130,6 +130,35 @@ function safeTerms(w:Scene,b:PactRequest){
       if(!t.name||t.name.length>80)return invalid("请核对交易地点。");
     }
   }
+  if(t?.freeform){
+    if(t.exchange||t.hunt)return invalid("自由约定请独立提交，不与交易或人物悬赏混用。");
+    if(!t.issuer||typeof t.holder!=="string"||typeof t.text!=="string"||!t.text.trim())
+      return invalid("请填写约定或悬赏的内容。");
+    if(t.issuer!==w.me&&t.holder!==w.me)return invalid("只能以自己的身份立约。");
+    const n=t.issuer===w.me?t.holder:t.issuer;
+    if(n&&!contacts(w).includes(n))return invalid("还没有见到这位人物或接通联系。");
+    if(t.witnesses&&(!Array.isArray(t.witnesses)||t.witnesses.some(x=>!observers(w).includes(x))))
+      return invalid("见证人必须在场。");
+    const text=t.text.trim().slice(0,800);
+    return {
+      freeform:true,
+      ...(t.onsite?{onsite:true as const}:{}),
+      issuer:t.issuer,
+      holder:t.holder,
+      title:(t.title||text.replace(/\s+/g," ").slice(0,22)).trim()||"自由约定",
+      text,
+      name:"",
+      parent:"",
+      subject:"",
+      recipient:"",
+      returnProof:false,
+      until:null,
+      kind:"deed" as const,
+      mode:"credit" as const,
+      reward:{kind:"promise" as const,text:"依原话约定"},
+      ...(t.witnesses?.length?{witnesses:t.witnesses}:{}),
+    } satisfies PactTerms;
+  }
   if(!t||!t.issuer||typeof t.holder!=="string"||typeof t.name!=="string"||typeof t.parent!=="string"||
       (!t.exchange&&(!cleanPlaceName(t.name)||cleanPlaceName(t.name)!==t.name||t.name===t.parent||t.parent&&cleanPlaceName(t.parent)!==t.parent)))
     return invalid("请写清实际地点，上级区域与终点要分开。");
@@ -174,6 +203,17 @@ function npcStep(w:Scene,j:Pact,a:PactReply){
   if(j.trail?.joined&&!w.ext.partyMembers?.includes(n))return invalid("接榜人已离队，需要重新会合。");
   if(j.trail?.joined&&w.ext.journey)return invalid("请先处理途中的事情。");
   if(j.trail?.joined&&w.ext.places?.current)moveHunter(w,n,w.ext.places.current);
+  if(t.freeform){
+    try{
+      const updated=act(w,j,"perform",n);
+      a.say=updated.log.at(-1)?.line||"已按自由约定回应";
+      return updated;
+    }catch(e){
+      if(!(e instanceof BoardError))throw e;
+      a.say=e.message;
+      return j;
+    }
+  }
   const pin=pactPin(j,n);
   if(!pin)return invalid("尚无可前往的地点。");
   if(j.trail?.joined&&at(w,n)!==pin.name&&!j.trail.result){a.say="跟随你同行，等到线索地点再核实。";return j}
@@ -325,12 +365,15 @@ export function applyPact(w:Scene,b:PactRequest,plan:ReplyPlan){
     if(w.ext.journey&&["perform","pickup","deliver"].includes(action))return invalid("仍在路上，请先抵达。");
     j=pactAction(w,{action,id:b.id,version:b.version,requestId:b.requestId,actor:w.me,reason:b.reason,
       to:b.to,terms:t,pending:true,event:old?news(w).evidence[old.id]:undefined});
+    if(action==="draft"&&b.publish&&!j.terms.holder){
+      j=pactAction(w,{action:"post",id:j.id,version:j.version,actor:w.me});
+    }
   }
   if(action==="draft"||action==="revise")bindTrail(w,j);
   if(j.terms.hunt?.together&&activeHunt(j)&&j.stage!=="broken"&&!j.trail?.joined&&
     (w.ext.partyMembers?.includes(j.terms.holder)||((w.ext.partyMembers?.length||0)<4&&cardPlace(w.sheets[j.terms.holder])===w.ext.places?.current&&!w.ext.journey)))joinHunt(w,j);
   if(j.trail?.joined&&!["active","proved"].includes(j.stage))leaveHunt(w,j);
-  if(["active","proved"].includes(currentStep(j))){
+  if(!j.terms.freeform&&["active","proved"].includes(currentStep(j))){
     const t=j.terms;
     const goals=[{id:j.id,title:t.title,name:t.name,parent:t.parent},...pins(w)];
     w.ext.places=registerPactPlaces(w.ext.places,goals);

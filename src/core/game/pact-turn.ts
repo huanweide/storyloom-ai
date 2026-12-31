@@ -1,5 +1,5 @@
 import { parseMoneyReceipt } from "./currency";
-import type { PactBook } from "./pact-ledger";
+import { publicBountyContext, type PactBook } from "./pact-ledger";
 import { currentStep, modes, payText } from "./pact-news";
 
 // 回合推演能写路遇、买卖和战利品。原约的专属物与报酬只经约定簿交割。
@@ -7,10 +7,15 @@ export function pactTurn(book:PactBook|undefined, me:string, destination:string,
   const jobs=(book?.jobs||[]).filter(j =>
     (j.terms.holder===me||j.terms.issuer===me) &&
     (["active","proved","due"].includes(currentStep(j)) || j.settledRound===round));
+  const strictJobs=jobs.filter(j=>!j.terms.freeform);
   const locked=new Set<string>();
   const notes:string[]=[];
   for (const j of jobs) {
     const t=j.terms;
+    if(t.freeform){
+      notes.push(t.title+"（自由约定："+t.text.slice(0,80)+"）");
+      continue;
+    }
     if(t.kind==="delivery" || (t.kind==="collect"&&j.cargo))locked.add(t.subject);
     if(t.reward.kind==="item")locked.add(t.reward.item);
     if(j.proof || t.returnProof){
@@ -22,17 +27,19 @@ export function pactTurn(book:PactBook|undefined, me:string, destination:string,
       :j.picked?"托付物已领取，尚未签收":"等待履约";
     notes.push(t.title+" 第"+j.version+"版，"+modes[t.mode]+" "+payText(t.reward,j.currency)+"，"+where);
   }
-  const note=notes.length?"\n【约定簿 · 以此为准】"+notes.slice(-8).join("。")+
-    "。本轮不能代办签收、交差或给付，不可编造已结账的对话。不要在 IC、MONEY 中写这些移交、凭证、赏钱。"+
-    (destination?"这一步只写旅程与抵达，停在交涉之前。":""):"";
+  const pubNote=publicBountyContext(book);
+  const privNote=notes.length?"\n【约定簿 · 以此为准】"+notes.slice(-8).join("。")+
+    (strictJobs.length?"。本轮不能代办签收、交差或给付，不可编造已结账的对话。不要在 IC、MONEY 中写这些移交、凭证、赏钱。":"。")+
+    (destination&&strictJobs.length?"这一步只写旅程与抵达，停在交涉之前。":""):"";
+  const note=privNote+(pubNote?"\n"+pubNote:"");
   function allows(c:{name:string;operation:string}) {
     return !locked.has(c.name.trim())||c.operation==="unequip";
   }
   function money(raw:string|null|undefined){
-    if(!raw||!jobs.length)return raw;
+    if(!raw||!strictJobs.length)return raw;
     const changes=parseMoneyReceipt(raw.trim().startsWith("{")?"MONEY|"+raw.trim().replace(/[\r\n]/g," "):raw);
     if(!changes)return null;
-    const keep=changes.filter(c=>!jobs.some(j=>{
+    const keep=changes.filter(c=>!strictJobs.some(j=>{
       const t=j.terms;
       if(t.reward.kind!=="money" || (t.holder===me?c.delta<=0:c.delta>=0))return false;
       const reason=c.reason||"";

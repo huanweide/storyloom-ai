@@ -70,3 +70,15 @@
  .pc-work dl{gap:6px 10px}.pc-form,.pc-sheet{padding:16px}.pc-work input,.pc-work select{padding-inline:4px}
 }
 @media(prefers-reduced-motion:reduce){:is(.pc-work,.pc-bar) button{transition:none}}
+
+.pc-board-posts{margin-top:8px;display:grid;gap:8px}
+.pc-board-posts-h{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--pc-ink)}
+.pc-board-posts-h b{font:700 15px/1.4 "Microsoft YaHei",sans-serif}
+.pc-post-card{border:1px solid var(--pc-rule);border-left:4px solid var(--pc-verm);background:var(--pc-paper);padding:10px 14px;border-radius:4px}
+.pc-post-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.pc-post-head strong{font-size:16px;color:var(--pc-ink)}
+.pc-post-head span{font:12.5px/1.4 "Microsoft YaHei",sans-serif;color:var(--pc-verm)}
+.pc-post-text{margin:6px 0 0;font-size:15px;line-height:1.65;color:#2f2a22;white-space:pre-wrap}
+.pc-post-reply{margin:6px 0 0;padding:6px 10px;border-left:2px solid var(--pc-ink);background:#eff3e8;font-size:13.5px;color:var(--pc-ink)}
+.pc-post-card .pc-row{margin-top:10px}
+.pc-post-card .pc-row button{min-height:34px;padding:4px 11px;font-size:13.5px}

@@ -305,7 +305,7 @@ describe("WorldFeed · 传音 · 世界动静", () => {
     expect(cssPart).not.toContain("--nv-surface-");
     expect(cssPart).not.toContain("backdrop-filter");
     // 组件导出名与 props 名保持给页面接线的约定
-    expect(src).toContain("export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded }: Props)");
+    expect(src).toContain("export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded");
     expect(src).toContain("embedded?: boolean");
     expect(src).toContain("setFullContact(active.name)");
     expect(src).toContain('className="wf-full"');

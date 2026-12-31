@@ -108,6 +108,15 @@ export function chiduanSinkFor(kind: ChiduanKind): ChiduanSink {
   return (KIND_BASE[kind] || KIND_BASE.event).sink;
 }
 
+/** 同一件事的去重窗（2026-12-31）：流里 CI|/NE| 与 done.discoveries 会各报一次，
+ *  同一条发现只该放一道光、响一次声——「自动做完一遍就行了，没有必要重复」。 */
+export const CHIDUAN_DEDUPE_MS = 20000;
+
+/** 去重键：按「东西的名字」归一（同一次获得从流和结算两条路来，名字一样） */
+export function chiduanCueKey(cue: Pick<ChiduanCue, "name" | "text">): string {
+  return (cue.name || cue.text || "").trim().toLowerCase();
+}
+
 /** 落点在 DOM 里的选择器（入口是页面已有按钮，不新造面板） */
 export function chiduanSinkSelector(sink: ChiduanSink): string {
   return `[data-chiduan-sink="${sink}"]`;

@@ -19,6 +19,7 @@ import {readOrders} from "./orders";
 import {normalizeOrderPrep} from "./order-guard";
 import type { CausalitySeed, CausalityType, DeclaredFact, PlayerGoal } from "./types";
 import type { TurnReceipt } from "./turn-receipt";
+import { normalizeOffscreenConfig, normalizeOffscreenScenes, type OffscreenConfig, type OffscreenScene } from "./offscreen-scene";
 import type { FamilyLedger } from "./narrative/types";
 import { CAUSALITY_TYPES } from "./causality-ledger";
 import { isGameStyleEmpty, normalizeGameStyle } from "./style-channels";
@@ -28,6 +29,8 @@ import { readPactNews, type PactNews } from "./pact-news";
 import { migrateLegacyClock, normalizeClock, type WorldClock } from "./world-clock";
 import { normalizeAssets, type PlaceAsset } from "./world-places";
 import { normalizePlaces, type PlaceState } from "./place-ledger";
+import { normalizeFacts, type WorldFact } from "./world-facts";
+import { readArcs, type WorldArc } from "./world-arcs";
 import { normalizeExploreMap, type ExploreMapState } from "./explore-map";
 import { normalizeWorldEvents, type WorldEvent } from "./world-events";
 import { EMPTY_SIM, type WorldSimState } from "./world-sim";
@@ -142,6 +145,10 @@ export interface GameExtensions {
   goals: PlayerGoal[];
   /** v3.80.0 跑团桌面：每回合的戏外回执（按轮次字典，判定/关系 Δ/物品/时钟），零迁移、刷新可回装 */
   turnReceipts?: Record<string, TurnReceipt>;
+  /** 幕后暗线剧场：读者可见、主角默认不知情的完整幕后戏（5–8 轮对话 + 拍板结论） */
+  offscreenScenes?: OffscreenScene[];
+  /** 幕后暗线配置：自动开关、触发频率、默认倾向与常驻引导词 */
+  offscreenConfig?: OffscreenConfig;
   /** P0 无上限模式：上次后台阶段总结时的字数水位（防重复触发） */
   lastRollingSummaryWords?: number;
   /** 真实世界时钟（第几日 · 晨/午/暮/夜） */
@@ -373,6 +380,10 @@ export interface GameExtensions {
   /** 听雨楼（v3.105.0 · M1）：进出、分区与名册/项目/班表/账本；老存档未写过时不生成 */
   fieldStories?: FieldStories;
   worldIntel?: Intel[];
+  /** 世界事实簿（2026-12-31）：一账，谁在何时知道什么 */
+  worldFacts?: WorldFact[];
+  /** 故事弧（2026-12-31）：长期事件 / 长期资源渠道 / 随机事件 */
+  worldArcs?: WorldArc[];
   /** 只留在服务端，客户端从在场人物中取实际听见的词句。 */
   tidings?: Network;
   orders?: import("./orders").Order[];
@@ -567,6 +578,13 @@ export function parseExtensions(raw: unknown): GameExtensions {
       if (Object.keys(receipts).length) out.turnReceipts = receipts;
     }
   }
+  if (Object.prototype.hasOwnProperty.call(obj, "offscreenScenes")) {
+    const osc = normalizeOffscreenScenes((obj as any).offscreenScenes);
+    if (osc.length) out.offscreenScenes = osc;
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "offscreenConfig")) {
+    out.offscreenConfig = normalizeOffscreenConfig((obj as any).offscreenConfig);
+  }
   if (Array.isArray((obj as any).intimacy)) {
     const recs = normalizeIntimacyRecords((obj as any).intimacy);
     if (recs.length) out.intimacy = recs;
@@ -721,6 +739,8 @@ export function parseExtensions(raw: unknown): GameExtensions {
     if (cy.stage === "settled" || (cy.log && cy.log.length > 0)) out.courtyard = cy;
   }
   if (Array.isArray(obj.worldIntel)) out.worldIntel=readIntel(obj.worldIntel);
+  if (Array.isArray(obj.worldFacts)) out.worldFacts = normalizeFacts(obj.worldFacts);
+  if (Array.isArray(obj.worldArcs)) out.worldArcs = readArcs(obj.worldArcs);
   const orders=readOrders(obj.orders);
   if(orders.length)out.orders=orders;
   const orderPrep=normalizeOrderPrep(obj.orderPrep);
@@ -1002,6 +1022,13 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
     }
     if (Object.keys(receipts).length) out.turnReceipts = receipts;
   }
+  if (Array.isArray(ext.offscreenScenes) && ext.offscreenScenes.length) {
+    const osc = normalizeOffscreenScenes(ext.offscreenScenes);
+    if (osc.length) out.offscreenScenes = osc;
+  }
+  if (ext.offscreenConfig) {
+    out.offscreenConfig = normalizeOffscreenConfig(ext.offscreenConfig);
+  }
   if (Array.isArray(ext.intimacy) && ext.intimacy.length) out.intimacy = normalizeIntimacyRecords(ext.intimacy);
   if (ext.worldHistory) out.worldHistory = normalizeWorldHistory(ext.worldHistory);
   if (ext.worldEvents) out.worldEvents = normalizeWorldEvents(ext.worldEvents);
@@ -1063,6 +1090,8 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   }
   if (ext.courtyard) out.courtyard = normalizeCourtyardState(ext.courtyard);
   if (ext.worldIntel) out.worldIntel=readIntel(ext.worldIntel);
+  if (ext.worldFacts?.length) out.worldFacts = normalizeFacts(ext.worldFacts);
+  if (ext.worldArcs?.length) out.worldArcs = readArcs(ext.worldArcs);
   if(ext.orders?.length)out.orders=readOrders(ext.orders);
   const cleanOrderPrep=normalizeOrderPrep(ext.orderPrep);
   if(cleanOrderPrep)out.orderPrep=cleanOrderPrep;
@@ -1246,6 +1275,8 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     worldEvents: keepWorldEvents(ext.worldEvents, 60),
     // 亲密记忆是「这两个人之间发生过的事」，换章也得带着走（角色不会睡一觉就忘了）
     ...(ext.intimacy?.length ? { intimacy: tail(ext.intimacy, 40) } : {}),
+    ...(ext.offscreenScenes?.length ? { offscreenScenes: tail(ext.offscreenScenes, 15) } : {}),
+    ...(ext.offscreenConfig ? { offscreenConfig: normalizeOffscreenConfig(ext.offscreenConfig) } : {}),
     ...(ext.itemRumors?.length ? { itemRumors: tail(ext.itemRumors, 8) } : {}),
     /**
      * 时钟与地点是世界事实，不是“本章局势”（2026-12-06 QA-20）。
@@ -1273,6 +1304,8 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.economy ? { economy: normalizeEconomy(ext.economy) } : {}),
     // 听雨楼是城镇里的固定屋宇：名册、账本与分区跟着人换章走（老档没写过就不生成）
     ...(ext.worldIntel ? {worldIntel:readIntel(ext.worldIntel)} : {}),
+    ...(ext.worldFacts?.length ? {worldFacts:normalizeFacts(ext.worldFacts)} : {}),
+    ...(ext.worldArcs?.length ? {worldArcs:readArcs(ext.worldArcs)} : {}),
     ...(ext.orders?.length?{orders:readOrders(ext.orders)}:{}),
     // orderPrep 绑定本章 round 与临时地点快照，跨章换新 session（round 从 1 重算）不继承，防止轮次错位与旧准备跨章生效。
     ...(ext.rainAuction ? {rainAuction:normalizeRainAuction(ext.rainAuction)} : {}),

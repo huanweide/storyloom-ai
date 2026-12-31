@@ -102,8 +102,8 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
 
   it("⑩ 进本自动接着玩（有进度的章），且 ?fresh=1 优先", () => {
     expect(page).toContain("const autoResumedRef = useRef(false)");
-    // 2026-12-26：v3.107 起，自动分节后的新节（0 轮但有 sessionId）同样算「有进度的章」
-    expect(page).toContain('!!c.sessionId && c.status !== "archived"');
+    // 2026-12-31：统一由 pickLatestResumableChapter 优先进入 index 最大的未归档活跃节
+    expect(page).toContain("pickLatestResumableChapter(saga.chapters)");
     expect(page).toContain("void resumeChapter(resumable)");
     expect(page).toContain('window.location.search).get("fresh") === "1"');
   });
@@ -153,18 +153,13 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(page).toContain("title=\"点击给这个世界改名\"");
   });
 
-  it("⑯ 语/交 按钮有视觉区分与用法说明", () => {
-    expect(page).toContain("zm-edge-btn-voice");
+  it("⑯ 互动按钮保留视觉区分与用法说明，语气已收纳进「行装」页签", () => {
+    expect(page).toContain('{ key: "voice", label: "语气", icon: "sliders" }');
+    expect(page).not.toContain("zm-edge-btn-voice");
     expect(page).toContain("zm-edge-btn-social");
-    expect(page).toContain("语气 · 提示词中心");
-    // 2026-11-26：入口从「交互/社会关系」改叫「走动」——它装的是 13 个动作，
-    // 不是一张关系表；NPC 也会自己动，不是只等玩家点。
     expect(page).toContain("<small>互动</small>");
-    // 2026-11-29 文案规范（用户：「不能使用口语化前端」）：这句改成书面，
-    // 但守的还是同一件事——NPC 有自主行动，不是站在原地等指令。
     expect(page).toContain("NPC 依自身动机行动，并非原地等待指令");
     const css = read("src/app/globals.css");
-    expect(css).toContain(".zm-edge-btn-voice {");
     expect(css).toContain(".zm-edge-btn-social {");
   });
 
@@ -256,6 +251,28 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(page).toContain("（又名${g.aliases.slice(0, 3).join(\"/\")}）");
   });
 
+  it("㉕ 翅端二次打磨：一处发现只演一遍、起飞落地带音效、简易设置能关音效与光效", () => {
+    // 同轮同名去重：流里 NE|/CI| 与 done.discoveries 不各放一炮
+    expect(page).toContain("chiduanSeenRef");
+    expect(page).toContain("if (chiduanSeenRef.current.has(dedupeKey)) return;");
+    // 起飞 / 落地音由光效层带，跟音效总开关走（关掉翅端退回 discoverChime）
+    const fx = read("src/components/game/saga/ChiduanFx.tsx");
+    expect(fx).toContain("gameAudio.chiduanFly(");
+    expect(fx).toContain("gameAudio.chiduanLand(");
+    expect(fx).toContain("easeFly");
+    const audio = read("src/components/game/saga/game-audio.ts");
+    expect(audio).toContain("chiduanFly(");
+    expect(audio).toContain("chiduanLand(");
+    expect(audio).toContain("chiduan-item.wav");
+    // 简易设置：音效开关 + 音乐开关 + 翅端光效开关都在游戏页顶栏
+    expect(page).toContain('data-quick-settings="1"');
+    expect(page).toContain("gameAudio.setSfxMuted(");
+    expect(page).toContain("gameAudio.setBgmMuted(");
+    expect(page).toContain('data-chiduan-toggle="1"');
+    expect(page).toContain('"nf-chiduan-fx"');
+    expect(page).toContain("<ChiduanFx ref={chiduanRef} enabled={chiduanOn} />");
+  });
+
   it("㉖ 新卡不再是白板：落卡后按正文自动做初步档案（串行/每卡一次/队列上限）", () => {
     expect(page).toContain("presetQueueRef");
     expect(page).toContain("presetSettledRef");
@@ -333,15 +350,15 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(page).toContain("生成完成兜底落卡");
   });
 
-  it("㉓ 书口五键（笺/语/交/世/≡）统一两行视觉，不再有单字弱化按钮", () => {
-    for (const cls of ["zm-edge-btn-chat", "zm-edge-btn-voice", "zm-edge-btn-social", "zm-edge-btn-world", "zm-edge-btn-menu"]) {
+  it("㉓ 书口四键（传音/互动/世情/行装）统一两行视觉，语气已收纳进「行装」", () => {
+    for (const cls of ["zm-edge-btn-chat", "zm-edge-btn-social", "zm-edge-btn-world", "zm-edge-btn-menu"]) {
       expect(page).toContain(cls);
       const css = read("src/app/globals.css");
       expect(css).toContain(`.${cls} {`);
     }
-    // 2026-12-05：书口去掉装饰单字，五个入口直接写清楚（传音/语气/互动/世情/行装）
     expect(page).toContain("<small>传音</small>");
     expect(page).toContain("<small>世情</small>");
     expect(page).toContain("<small>行装</small>");
+    expect(page).toContain('{ key: "voice", label: "语气", icon: "sliders" }');
   });
 });

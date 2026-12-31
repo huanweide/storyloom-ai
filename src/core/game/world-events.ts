@@ -411,7 +411,7 @@ export function renderWorldFacts(known: KnownEvent[]): string {
 }
 
 /** 把 effect 路径翻成人话。翻不出来的返回空串（宁可不写，也不吐一条 "place.x.y：…" 给模型看）。 */
-function effectLabel(path: string): string {
+export function effectLabel(path: string): string {
   const seg = String(path || "").split(".");
   if (seg.length < 3) return "";
   const [kind, name] = seg;
@@ -431,7 +431,7 @@ function effectLabel(path: string): string {
   return "";
 }
 
-function stringifyValue(v: unknown): string {
+export function stringifyValue(v: unknown): string {
   if (typeof v === "string") return v;
   if (typeof v === "number" || typeof v === "boolean") return String(v);
   try {

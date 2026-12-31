@@ -44,6 +44,14 @@ export interface MapNodeDto extends MapNodeLite {
   isContainer?: boolean;
   travelable?: boolean;
   distance?: { steps: number; far: boolean; phrase: string; legs?: number; via?: string[]; entry?: string };
+  /** 三态（2026-12-31）：visited＝亲历；seen＝远远见过没踏进；heard＝只是听说 */
+  presence?: "visited" | "seen" | "heard";
+  /** 此地出过什么（玩家亲手拿到的记录） */
+  finds?: string[];
+  /** 玩家给它起的名（空＝没有） */
+  alias?: string;
+  /** 来源标记：field＝游历走到的 */
+  source?: string;
 }
 
 interface MapData {
@@ -118,6 +126,9 @@ export function SagaMapFull({
   const [msg, setMsg] = useState("");
   const [pages, setPages] = useState<Record<string, number>>({});
   const [stageSize, setStageSize] = useState({ w: 1600, h: 800 });
+  // 新长出来的块（一次性视觉态，2026-12-31）：对比上一次的节点名，差出来的那一批做入场
+  const knownNamesRef = useRef<Set<string> | null>(null);
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fitElRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -157,6 +168,17 @@ export function SagaMapFull({
         setLoadErr(String(d?.error || `地图加载失败（${r.status}）`));
         return;
       }
+      const freshNodes: string[] = [];
+      {
+        const names = Object.keys(d.nodes || {});
+        const prev = knownNamesRef.current;
+        if (prev) for (const n of names) if (!prev.has(n)) freshNodes.push(n);
+        knownNamesRef.current = new Set(names);
+      }
+      if (freshNodes.length) {
+        setFresh(new Set(freshNodes));
+        window.setTimeout(() => setFresh(new Set()), 900);
+      }
       setData({
         world: d.world || "",
         current: d.current || "",
@@ -181,6 +203,8 @@ export function SagaMapFull({
     setData(null);
     setPins([]);
     setFailedImages(new Set());
+    knownNamesRef.current = null;
+    setFresh(new Set());
     setFocusId("");
     setSelId(null);
     setHint("");
@@ -696,6 +720,8 @@ export function SagaMapFull({
                     data-depth={t.depth}
                     data-node-name={t.name}
                     data-marked={!!marked?.length}
+                    data-presence={node.presence || "heard"}
+                    data-fresh={fresh.has(t.name) ? "1" : undefined}
                     aria-pressed={selected}
                     style={{
                       left: t.x,
@@ -726,7 +752,17 @@ export function SagaMapFull({
                     <span className="nvmap-meta" style={{ position: "absolute", left: 10, top: 8 }}>
                       {marked?.length ? <span className="atlas-seal">约 {marked.length}</span> : node.tierLabel}
                       {node.visits > 0 && !here ? " · 熟路" : ""}
+                      {node.presence === "seen" ? " · 见过" : ""}
                     </span>
+                    {!!node.finds?.length && (
+                      <span
+                        className="nvmap-find"
+                        title={`此地出过：${node.finds.join("、")}`}
+                        aria-label={`此地出过：${node.finds.join("、")}`}
+                      >
+                        ●
+                      </span>
+                    )}
                     {here && <span className="nvmap-here">所在</span>}
                     {t.childCount > 0 && (
                       <span
@@ -785,7 +821,7 @@ export function SagaMapFull({
                         ))}
                       </span>
                     )}
-                    <span className="nvmap-name">{t.name}</span>
+                    <span className="nvmap-name">{node.alias || t.name}</span>
                     {(node.brief || node.note) && !t.kids?.length && (
                       <span className="nvmap-note">{node.brief || node.note}</span>
                     )}

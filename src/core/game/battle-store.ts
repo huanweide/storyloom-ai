@@ -144,3 +144,48 @@ export async function getBattle(sagaId: string, battleId: string): Promise<Battl
   if (!old) return null;
   return { ...old, sagaId, hp: {}, maxHp: {}, rounds: [], updatedAt: old.archivedAt } as BattleRecord;
 }
+
+/**
+ * 回退时彻底清除某会话自 fromRound 起产生的所有战录（活跃窗口 + 归档文件）。
+ * 只删本会话（或无 sessionId 的旧战录）且 triggerRound >= fromRound 的条目；返回被删 battleId。
+ */
+export async function purgeBattlesFromRound(
+  sagaId: string,
+  sessionId: string,
+  fromRound: number,
+): Promise<string[]> {
+  if (!sagaId || !sessionId) return [];
+  const shouldPurge = (b: { sessionId?: string; triggerRound?: number }): boolean => {
+    const sameSession = b.sessionId === sessionId || !b.sessionId;
+    return sameSession && (b.triggerRound ?? 0) >= fromRound;
+  };
+  const removed = new Set<string>();
+
+  const list = await readBattles(sagaId);
+  const kept = list.filter((b) => {
+    if (shouldPurge(b)) {
+      removed.add(b.id);
+      return false;
+    }
+    return true;
+  });
+  if (kept.length !== list.length) {
+    await mkdir(battlesDir(), { recursive: true });
+    await writeFile(fileOf(sagaId), JSON.stringify(kept, null, 2), "utf8");
+  }
+
+  const archived = await readBattleArchive(sagaId);
+  const keptArchived = archived.filter((b) => {
+    if (shouldPurge(b)) {
+      removed.add(b.id);
+      return false;
+    }
+    return true;
+  });
+  if (keptArchived.length !== archived.length) {
+    await mkdir(battlesDir(), { recursive: true });
+    await writeFile(archiveFileOf(sagaId), JSON.stringify(keptArchived, null, 2), "utf8");
+  }
+
+  return Array.from(removed);
+}

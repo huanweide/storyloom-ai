@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldSendOnKey } from "@/core/game/action-input";
 import { NameGlyph } from "@/components/game/NameGlyph";
+import { Icon } from "@/components/ui/icons";
 import { gameAudio } from "./game-audio";
 import { WorldFeed } from "./WorldFeed";
 
@@ -133,7 +134,19 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   const [active, setActive] = useState<string>(initialWith || "");
   // v3.86.0：「世界动静」不再外显在页面右侧，而是传音抽屉内部的一个页签（默认仍打开会话列表）
   const [view, setView] = useState<"chat" | "feed">("chat");
+  const [backstageCount, setBackstageCount] = useState<number>(0);
   useEffect(() => { if (open) setView("chat"); }, [open]);
+  useEffect(() => {
+    if (!open || !sagaId || !sessionId) return;
+    let alive = true;
+    fetch(`/api/game/world/feed?sagaId=${encodeURIComponent(sagaId)}&sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (alive && d?.ok && Array.isArray(d.scenes)) setBackstageCount(d.scenes.length);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [open, sagaId, sessionId, refreshKey]);
   const [known, setKnown] = useState<string[]>([]);
   const [incoming, setIncoming] = useState<Array<{ id: string; from: string; round: number; ticket: string }>>([]);
   const [contacts, setContacts] = useState<string[]>([]);
@@ -518,10 +531,34 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                 type="button"
                 role="tab"
                 aria-selected={view === "feed"}
+                aria-label="幕后"
                 className={`zc-mode${view === "feed" ? " on" : ""}`}
                 onClick={() => setView("feed")}
+                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
               >
-                世界动静
+                <Icon name="ear" size={13} />
+                <span>幕后</span>
+                {backstageCount > 0 && (
+                  <span
+                    data-testid="backstage-tab-count"
+                    style={{
+                      display: "inline-flex",
+                      minWidth: 16,
+                      height: 16,
+                      padding: "0 4px",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: 999,
+                      fontSize: 10,
+                      fontWeight: 700,
+                      lineHeight: 1,
+                      background: view === "feed" ? "rgba(255,255,255,0.22)" : "rgba(155,58,44,0.14)",
+                      color: view === "feed" ? "#fff" : "#9B3A2C",
+                    }}
+                  >
+                    {backstageCount}
+                  </span>
+                )}
               </button>
             </div>
             {view === "chat" && (
@@ -585,12 +622,13 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
 
         <div className="zc-body">
           {view === "feed" ? (
-            <div className="zc-feedwrap" role="tabpanel" aria-label="世界动静">
+            <div className="zc-feedwrap" role="tabpanel" aria-label="幕后">
               <WorldFeed
                 embedded
                 sagaId={sagaId}
                 sessionId={sessionId}
                 refreshKey={refreshKey}
+                onSceneCountChange={setBackstageCount}
                 onOpenChat={(name) => { setView("chat"); setActive(name); setMsg(null); }}
               />
             </div>

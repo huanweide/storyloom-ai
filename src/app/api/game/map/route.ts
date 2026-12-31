@@ -21,7 +21,7 @@ import { buildPlaceTree, type PlaceTree } from "@/core/game/place-tree";
 import { TIER_LABEL } from "@/core/game/place-grammar";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
 import { placeImageEnabled } from "@/core/game/avatar-service";
-import { cleanPlaceName, normalizePlaces } from "@/core/game/place-ledger";
+import { cleanPlaceName, normalizePlaces, setPlaceAlias } from "@/core/game/place-ledger";
 import { knownDestinations } from "@/core/game/travel-knowledge";
 import { parseGeoChain } from "@/core/game/geo-chain";
 import { estimateTravel, isContainerOnlyNode } from "@/core/game/travel";
@@ -53,6 +53,14 @@ export interface MapNodeDto {
   travelable: boolean;
   /** 从当前位置出发的语义路程（纯树距，无坐标） */
   distance?: { steps: number; far: boolean; phrase: string; legs: number; via?: string[]; entry?: string };
+  /** 三态（2026-12-31）：visited＝亲历；seen＝远远见过没踏进；heard＝只是听说 */
+  presence: "visited" | "seen" | "heard";
+  /** 此地出过什么（玩家亲手拿到的记录，不预设物产表） */
+  finds: string[];
+  /** 玩家给它起的名（空＝没有） */
+  alias: string;
+  /** 来源标记：field＝游历走到的 */
+  source: string;
 }
 
 function extractRawPlaceNames(raw: unknown): string[] {
@@ -348,6 +356,15 @@ export async function GET(req: NextRequest) {
         visits: Number(places.visits?.[name] || 0),
         isContainer,
         travelable,
+        presence:
+          Number(places.visits?.[name] || 0) > 0
+            ? "visited"
+            : places.seen?.[name]
+              ? "seen"
+              : "heard",
+        finds: (places.finds?.[name] || []).map((f) => f.name),
+        alias: places.aliases?.[name] || "",
+        source: places.sources?.[name] || "",
         ...(dist ? { distance: {
           steps: dist.steps, far: dist.far, phrase: dist.phrase, legs: requiredJourneyLegs(dist),
           via: dist.via, entry: dist.entry,
@@ -389,8 +406,22 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => null);
     const sessionId = String(body?.sessionId || "").trim();
-    const action = String(body?.action || "").trim();
+    let action = String(body?.action || "").trim();
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
+    if (action === "claim") {
+      // 2026-12-31：玩家自己给这处地方起名（手书）。键仍是原名，地图显示别名。
+      const name = cleanPlaceName(body?.name);
+      const alias = cleanPlaceName(body?.alias, 12);
+      if (!name || !alias) return NextResponse.json({ ok: false, error: "地名或别名不完整" }, { status: 400 });
+      if (name === alias) return NextResponse.json({ ok: false, error: "别名和原名相同" }, { status: 400 });
+      const fresh = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true } });
+      const freshExt = parseExtensions(fresh?.extensions ?? null);
+      const freshPlaces = normalizePlaces(freshExt.places);
+      const mergedPlaces = setPlaceAlias(freshPlaces, name, alias);
+      const mergedExt = mergeExtensions(fresh?.extensions ?? null, { places: mergedPlaces });
+      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergedExt as any } });
+      return NextResponse.json({ ok: true, name, alias, map: mergedPlaces });
+    }
     if (action !== "enrich") return NextResponse.json({ ok: false, error: "不认识的动作" }, { status: 400 });
 
     const bundle = await loadMapBundle(sessionId);

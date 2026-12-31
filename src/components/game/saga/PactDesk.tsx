@@ -60,7 +60,12 @@ export function usePacts(session:string|null,round:number,playing:boolean,city?:
       if(!res.ok||!a.ok)throw new Error(a.error||"没有收到回信");
       setView(a.view);
       if(a.message)setNotice(a.message);
-      if(a.id&&b.action!=="tick"){setPicked(a.id);setMenu("journal");setEditing(undefined)}
+      if(a.id&&b.action!=="tick"){
+        setPicked(a.id);
+        if(b.action==="draft"&&b.publish)setMenu("board");
+        else setMenu("journal");
+        setEditing(undefined);
+      }
       if(b.action!=="interpret")notifyLedgerChanged("world");
       return a;
     }catch(e){
@@ -142,6 +147,8 @@ function CityForm({desk,v}:{desk:Desk;v:PactView}){
 function Form({desk,v}:{desk:Desk;v:PactView}){
   const {editing,seed}=desk;
   const pub=desk.menu==="public";
+  const [freeform,setFreeform]=useState<boolean>(()=>!!editing?.terms.freeform);
+  const [freeTarget,setFreeTarget]=useState<string>(()=>editing?other(editing,v.me):(v.contacts[0]||""));
   const [t,set]=useState<PactTerms>(()=>editing?.terms||{issuer:pub?v.me:v.contacts[0]||"",holder:pub?"":v.me,
     name:"",parent:"",title:"",text:seed,kind:"visit",subject:"",recipient:"",reward:{kind:"money",amount:10},
     returnProof:false,mode:"escrow",until:null,witnesses:[]});
@@ -155,13 +162,46 @@ function Form({desk,v}:{desk:Desk;v:PactView}){
       change({name,title,parent:parent||"",kind,subject,recipient,returnProof,until,mode,reward:{kind:"money",amount},hunt})}
   }
   const nameList=(id:string,names:string[])=><datalist id={id}>{names.map(k=><option key={k} value={k}/>)}</datalist>;
+  const target=pub?"":(freeTarget||v.contacts[0]||"");
   return <form className="pc-form" onSubmit={e=>{
     e.preventDefault();
-    const terms={...t,hunt:t.hunt?{...t.hunt,together:byMe&&t.hunt.together}:undefined,name:t.name.trim(),parent:t.parent.trim(),title:t.title.trim()||t.text.slice(0,22),subject:t.subject.trim()||t.name.trim(),recipient:t.kind==="delivery"?t.recipient?.trim():""};
+    if(freeform){
+      const text=t.text.trim();
+      const title=text.replace(/\s+/g," ").slice(0,22)||"自由约定";
+      const terms:PactTerms={
+        freeform:true,
+        issuer:editing?editing.terms.issuer:v.me,
+        holder:pub?"":(editing?editing.terms.holder:target),
+        title,text,name:"",parent:"",subject:"",recipient:"",
+        kind:"deed",mode:"credit",returnProof:false,until:null,
+        reward:{kind:"promise",text:"依原话约定"},
+      };
+      void desk.post({
+        action:editing?"revise":"draft",
+        terms,
+        id:editing?.id,
+        version:editing?.version,
+        ...(pub&&!editing?{publish:true}:{}),
+      });
+      return;
+    }
+    const terms={...t,freeform:undefined,hunt:t.hunt?{...t.hunt,together:byMe&&t.hunt.together}:undefined,name:t.name.trim(),parent:t.parent.trim(),title:t.title.trim()||t.text.slice(0,22),subject:t.subject.trim()||t.name.trim(),recipient:t.kind==="delivery"?t.recipient?.trim():""};
     void desk.post({action:editing?"revise":"draft",terms,id:editing?.id,version:editing?.version});
   }}>
-    <header><h3>{editing?"另拟一版":pub?"写一张悬赏":"把话说定"}</h3><span>草案 · 还未生效</span></header>
+    <header><h3>{editing?"另拟一版":pub?"写一张悬赏":"把话说定"}</h3><span>{freeform?"自由模式 · 无需填表":"草案 · 还未生效"}</span></header>
+    <div className="pc-mode" role="group" aria-label="填写模式">
+      <button type="button" disabled={!!desk.busy} aria-pressed={!freeform} onClick={()=>setFreeform(false)}>详细模式</button>
+      <button type="button" disabled={!!desk.busy} aria-pressed={freeform} onClick={()=>setFreeform(true)}>自由模式</button>
+    </div>
     <fieldset disabled={!!desk.busy}>
+    {freeform ? <>
+      {!pub && <label>和谁约定<select required value={target} disabled={!!editing} onChange={e=>setFreeTarget(e.target.value)}>
+        <option value="">先见面或接通传音</option>{v.contacts.map(k=><option key={k} value={k}>{k}{v.present.includes(k)?" · 在场":""}</option>)}
+      </select></label>}
+      <label>{pub?"悬赏什么事":"约定什么"}<textarea required rows={4} value={t.text} maxLength={800} placeholder={pub?"直接写清楚你要悬赏什么事，贴上榜后 NPC 可以看见并来问你。":"直接写清楚你们约定什么，发给对方后即可在约定簿里跟进。"} onChange={e=>change({text:e.target.value})}/></label>
+      <div className="pc-row"><button type="submit" className="pc-ink"><ScrollText/>{pub?(editing?"更新悬赏":"贴上悬赏榜"):(editing?"保存修改":"发出约定")}</button>
+      <button type="button" onClick={()=>desk.start(pub?"board":"journal")}>{pub?"返回悬赏榜":"返回约定簿"}</button></div>
+    </> : <>
     {!pub&&<div className="pc-pair">
       <label>和谁商议<select required value={n} disabled={!!editing} onChange={e=>change(byMe?{holder:e.target.value}:{issuer:e.target.value})}>
         <option value="">先见面或接通传音</option>{v.contacts.map(k=><option key={k} value={k}>{k}{v.present.includes(k)?" · 在场":""}</option>)}
@@ -211,6 +251,7 @@ function Form({desk,v}:{desk:Desk;v:PactView}){
     {v.present.some(x=>x!==n)&&<details><summary>在场见证 · {t.witnesses?.length||0}</summary><div className="pc-row">{v.present.filter(x=>x!==n).map(x=><button key={x} type="button" aria-pressed={t.witnesses?.includes(x)} onClick={()=>change({witnesses:t.witnesses?.includes(x)?t.witnesses.filter(y=>y!==x):[...t.witnesses||[],x]})}>{x}</button>)}</div></details>}
     <div className="pc-row"><button type="submit" className="pc-ink"><ScrollText/>{editing?"提交新版本":"写成草案"}</button>
     <button type="button" onClick={()=>desk.start("journal")}>返回约定簿</button></div>
+    </>}
     </fieldset>
   </form>
 }
@@ -239,17 +280,21 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
       <strong className="pc-seal">{loan&&owed?"待归还":stages[j.stage]}</strong></header>
     <p className="pc-prose">{j.version>1&&<small>商议原话　·　给付按下方第 {j.version} 版条款<br/></small>}{t.text}</p>
     <dl>
-      <dt>去处</dt><dd>{targetText(t)}</dd>
-      <dt>{loan?"还款":sale?"货物":"验收"}</dt><dd>{loan?t.issuer+"还给"+t.holder+"，不计利息":sale?t.holder+"交付「"+t.subject+"」一件":goals[t.kind]+"「"+t.subject+"」"+(t.returnProof?"，带回"+(j.origin||"原处")+"交差":"")}</dd>
-      <dt>{loan?"本金":sale?"成交价":"报酬"}</dt><dd>{payText(t.reward,j.currency)} · {loan?(owed?"已放款，待归还":j.payment==="paid"?"本金已还":"确认后放款"):sale?(j.stage==="done"?"钱货两清":"确认后同时交割"):modes[t.mode]+(!draft?" · "+payment[j.payment]:"")}</dd>
-      <dt>期限</dt><dd>{t.until?"最迟 "+formatCalendarDay(t.until):"不限期"}{j.xp?"　行旅历练 +"+j.xp:""}</dd>
+      {t.freeform?<>
+        <dt>类型</dt><dd>自由约定</dd>
+      </>:<>
+        <dt>去处</dt><dd>{targetText(t)}</dd>
+        <dt>{loan?"还款":sale?"货物":"验收"}</dt><dd>{loan?t.issuer+"还给"+t.holder+"，不计利息":sale?t.holder+"交付「"+t.subject+"」一件":goals[t.kind]+"「"+t.subject+"」"+(t.returnProof?"，带回"+(j.origin||"原处")+"交差":"")}</dd>
+        <dt>{loan?"本金":sale?"成交价":"报酬"}</dt><dd>{payText(t.reward,j.currency)} · {loan?(owed?"已放款，待归还":j.payment==="paid"?"本金已还":"确认后放款"):sale?(j.stage==="done"?"钱货两清":"确认后同时交割"):modes[t.mode]+(!draft?" · "+payment[j.payment]:"")}</dd>
+        <dt>期限</dt><dd>{t.until?"最迟 "+formatCalendarDay(t.until):"不限期"}{j.xp?"　行旅历练 +"+j.xp:""}</dd>
+      </>}
       <dt>知情</dt><dd>{[...new Set([t.issuer,t.holder,...(t.witnesses||[])].filter(Boolean))].join("、")}{s==="open"?" · 公开榜文":""}</dd>
     </dl>
     {j.proof&&<p className="pc-proof"><CircleCheck/>{j.proof}</p>}
     {j.log.length>0&&<div className="pc-reply"><b>最近动静</b><p>{j.log.at(-1)?.line}</p></div>}
-    {s==="draft"&&!publicDraft&&<p>{mustMeet?"请回到"+n+"面前继续商议。":someone?n+"已同意第 "+j.version+" 版。"+(loan?"确认后，"+t.holder+"借出本金给"+t.issuer+"。":sale?"确认后钱货同时交割。":"确认后按"+modes[t.mode]+"给付 "+payText(t.reward,j.currency)+"，条款封存。"):"先听听"+n+"的意见。改动条款后，双方都要重新同意。"}</p>}
+    {s==="draft"&&!publicDraft&&<p>{mustMeet?"请回到"+n+"面前继续商议。":t.freeform?(someone?n+"已同意第 "+j.version+" 版。确认后双方照原话立约。":"先听听"+n+"的意见。改动条款后，双方都要重新同意。"):someone?n+"已同意第 "+j.version+" 版。"+(loan?"确认后，"+t.holder+"借出本金给"+t.issuer+"。":sale?"确认后钱货同时交割。":"确认后按"+modes[t.mode]+"给付 "+payText(t.reward,j.currency)+"，条款封存。"):"先听听"+n+"的意见。改动条款后，双方都要重新同意。"}</p>}
     {s==="open"&&<p>随时辰和行程传开。询价不占名额，也可能无人接榜。</p>}
-    {assigned&&mine&&<p>{moving?"还在路上。先处理途中事件。":wrong?"下一站 · "+at:"人在"+v.place+"，可以核对现场条件。"}</p>}
+    {assigned&&mine&&<p>{t.freeform?"办妥后可点「标记办成」。":moving?"还在路上。先处理途中事件。":wrong?"下一站 · "+at:"人在"+v.place+"，可以核对现场条件。"}</p>}
     {assigned&&!mine&&!h?.incoming&&<p>等{n}回信。{t.returnProof||needPickup?"请在"+j.origin+"交接。":""}</p>}
     {h&&t.hunt&&<fieldset className="pc-track" disabled={!!desk.busy}>
       <strong>{h.incoming?"有人悬赏你":aims[t.hunt.aim]+" · "+t.subject}</strong>
@@ -275,8 +320,8 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
         someone?<button className="pc-ink" onClick={()=>job("agree")}><CircleCheck/>确认这版</button>:<button className="pc-ink" onClick={()=>job("respond")}><Send/>请{n}答复</button>)}
       {draft&&!mustMeet&&<button onClick={()=>desk.start(publicDraft?"public":"draft","",j)}>修改草案</button>}
       {draft&&<button onClick={()=>job("withdraw")}>{s==="open"?"撤榜":"撤回"}</button>}
-      {assigned&&mine&&(!h||h.result||s==="proved")&&<>{!v.city&&<button onClick={onMap}><MapPin/>地图</button>}
-        <button className="pc-ink" disabled={moving||wrong} onClick={()=>job(s==="proved"?"deliver":needPickup?"pickup":"perform")}>{s==="proved"?"带凭据交差":needPickup?"领取托付物":t.kind==="delivery"?"交给收件人":t.kind==="collect"?"交验实物":"核验行动"}</button></>}
+      {assigned&&mine&&(!h||h.result||s==="proved")&&<>{!t.freeform&&!v.city&&<button onClick={onMap}><MapPin/>地图</button>}
+        <button className="pc-ink" disabled={!t.freeform&&(moving||wrong)} onClick={()=>job(s==="proved"?"deliver":needPickup?"pickup":"perform")}>{t.freeform?"标记办成":s==="proved"?"带凭据交差":needPickup?"领取托付物":t.kind==="delivery"?"交给收件人":t.kind==="collect"?"交验实物":"核验行动"}</button></>}
       {owed&&!mine&&<button className="pc-ink" onClick={()=>job("pay")}>{loan?"归还本金":"如约给付"}</button>}
       {canBreak&&<button className="pc-red" onClick={()=>setConfirm(x=>!x)}>毁约</button>}
       {confirm&&<div className="pc-alert">原约和责任人会保留下来。{j.payment==="paid"?"先付的钱不自动退。":j.payment==="held"?(mine?"押赏会退给委托人。":"押赏继续保管，对方履约仍可领。"):"欠款不会抹去。"}
@@ -291,9 +336,10 @@ function Detail({desk,v,j,onMap,onScene}:{desk:Desk;v:PactView;j:Pact;onMap:()=>
   </article>;
 }
 
-export function PactWorkspace({desk,onMap,onScene,children}:{desk:Desk;onMap:()=>void;onScene?:OnScene;children:ReactNode}){
+export function PactWorkspace({desk,onMap,onScene,onChat,children}:{desk:Desk;onMap:()=>void;onScene?:OnScene;onChat?:(name:string)=>void;children:ReactNode}){
   const v=desk.view, menu=desk.menu;
   const selected=v?.jobs.find(j=>j.id===desk.picked)||v?.jobs[0];
+  const myBounties=(v?.jobs||[]).filter(j=>j.terms.issuer===v?.me&&(j.stage==="open"||(j.stage==="active"&&(!j.terms.exchange))));
   return <>
     <div className="pc-work">
       <div className="pc-nav" style={desk.contact?{gridTemplateColumns:"1fr 1fr"}:undefined}>
@@ -302,6 +348,32 @@ export function PactWorkspace({desk,onMap,onScene,children}:{desk:Desk;onMap:()=
         <button aria-pressed={menu==="draft"} onClick={()=>desk.start("draft")}><Users/>提出约定</button>
         {!desk.contact&&<button aria-pressed={menu==="public"} onClick={()=>desk.start("public")}><Megaphone/>我发悬赏</button>}
       </div>
+      {menu==="board"&&!desk.contact&&myBounties.length>0&&v&&(
+        <section className="pc-board-posts" data-testid="my-posted-bounties" aria-label="我贴的悬赏">
+          <div className="pc-board-posts-h">
+            <b>我贴的悬赏 · {myBounties.length}</b>
+            <button type="button" onClick={()=>desk.start("public")}>+ 发悬赏</button>
+          </div>
+          {myBounties.map(j=>{
+            const lastNpc=[...j.log].reverse().find(l=>l.actor&&l.actor!==v.me&&l.actor!=="榜房");
+            const talkTo=j.terms.holder||lastNpc?.actor||"";
+            return <article key={j.id} className="pc-post-card">
+              <div className="pc-post-head">
+                <strong>{j.terms.title}</strong>
+                <span>{j.stage==="open"?"挂榜中 · NPC 可读":j.terms.holder?`已被 ${j.terms.holder} 揭榜`:stages[j.stage]}</span>
+              </div>
+              <p className="pc-post-text">{j.terms.text}</p>
+              {lastNpc&&<p className="pc-post-reply">近期回帖：{lastNpc.line}</p>}
+              <div className="pc-row">
+                {j.stage==="open"&&<button type="button" className="pc-ink" disabled={!!desk.busy} onClick={()=>void desk.post({action:"tick"})}>{desk.busy==="tick"?"等回音…":"看看谁来问榜"}</button>}
+                {talkTo&&onChat&&<button type="button" onClick={()=>onChat(talkTo)}>给{talkTo}传音</button>}
+                <button type="button" onClick={()=>{desk.setPicked(j.id);desk.start("journal")}}>详情</button>
+                {j.stage==="open"&&<button type="button" className="pc-red" disabled={!!desk.busy} onClick={()=>void desk.post({action:"withdraw",id:j.id,version:j.version})}>撤榜</button>}
+              </div>
+            </article>;
+          })}
+        </section>
+      )}
       {menu!=="board"&&<>
         {desk.error&&<div role="alert" className="pc-alert">{desk.error} <button onClick={()=>void desk.refresh()}>重读</button></div>}
         {desk.busy&&<div role="status" className="pc-status">{["respond","tick","interpret"].includes(desk.busy)?"正在等回信，条款和钱物尚未变动…":"正在入册…"}</div>}
@@ -311,7 +383,7 @@ export function PactWorkspace({desk,onMap,onScene,children}:{desk:Desk;onMap:()=
           {v.needsTick&&<button disabled={!!desk.busy} onClick={()=>void desk.post({action:"tick"})}>听听新动静 · 推演</button>}
           {selected?<div className="pc-spread">
             <div className="pc-index">{v.jobs.map(j=><button key={j.id} aria-pressed={selected.id===j.id} onClick={()=>desk.setPicked(j.id)}>
-              <span>{j.terms.title}</span><small>{stages[j.stage]} · {j.terms.name}</small><ChevronDown/></button>)}</div>
+              <span>{j.terms.title}</span><small>{stages[j.stage]} · {j.terms.freeform?"自由":j.terms.name}</small><ChevronDown/></button>)}</div>
             <Detail key={selected.id+selected.version+selected.stage} desk={desk} v={v} j={selected} onMap={onMap} onScene={onScene}/>
           </div>:<div className="pc-empty"><Feather/><h3>尚无约定</h3><p>把刚才说好的事写下来，问问对方愿不愿意。</p><button className="pc-ink" onClick={()=>desk.start("draft")}>提出约定</button></div>}
         </>}

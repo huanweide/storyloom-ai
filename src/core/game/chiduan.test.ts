@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  chiduanCueKey,
   chiduanHash,
   chiduanPreset,
   chiduanSinkFor,
   chiduanSinkSelector,
   chiduanStamp,
+  CHIDUAN_DEDUPE_MS,
   CHIDUAN_SINK_LABEL,
   type ChiduanKind,
 } from "./chiduan";
@@ -65,5 +67,15 @@ describe("翅端 · 纯模型", () => {
     expect(chiduanHash("翅端")).toBe(chiduanHash("翅端"));
     expect(chiduanHash("翅端")).toBeGreaterThanOrEqual(0);
     expect(chiduanHash("翅端")).toBeLessThanOrEqual(0xffffffff);
+  });
+
+  it("同一条发现只演一次：去重键按名字归一，不吃前后空白与大小写", () => {
+    expect(chiduanCueKey({ name: " 灰褐棉衫 " })).toBe("灰褐棉衫");
+    expect(chiduanCueKey({ name: "", text: "Cotton" })).toBe("cotton");
+    // 流里 cue.name 与结算里拆出来的 text 是同一个名字 → 同一个键
+    expect(chiduanCueKey({ name: "灰褐棉衫", text: "灰褐棉衫" })).toBe(
+      chiduanCueKey({ name: "", text: "灰褐棉衫" }),
+    );
+    expect(CHIDUAN_DEDUPE_MS).toBeGreaterThanOrEqual(10000);
   });
 });

@@ -26,6 +26,7 @@ import type { GameExtensions } from "./session-extensions";
 import type { GameItem } from "./types";
 import { normalizeEconomy } from "./economy";
 import { readCurrencyAmount, syncWalletToCurrencyItem } from "./unified-inventory";
+import { recordFind } from "./place-ledger";
 
 const text = (n = 80) =>
   z
@@ -242,6 +243,10 @@ function transfer(s: Field, c: Context, j: number, owner: string, at: number) {
   o.at = at;
   o.price = 0;
   o.hidden = false;
+  // 2026-12-31：玩家亲手在这块地上拿到的东西，才写进「此地出过什么」（不预设物产表）
+  if (owner === c.me && at >= 0 && at <= 2 && s.w.places[at]) {
+    c.ext.places = recordFind(c.ext.places, s.w.places[at].name, t.name, c.round);
+  }
   const i = s.actors.findIndex((actor, k) => identity(s, k) === owner && actor.at === at);
   if (i >= 0 && owner !== c.me && at >= 0 && (at < 2 || s.discovered) &&
     item.quantity === 1 && item.name === t.name && c.items.filter(x => x.sceneKey === key(s, j)).length === 1) {

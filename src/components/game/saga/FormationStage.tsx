@@ -323,6 +323,29 @@ export function FormationStage({
       lock(false);
     }
   };
+  const forceStop = async () => {
+    if (flight.current) return;
+    flight.current = true;
+    lock(true);
+    fail("");
+    try {
+      const res = await fetch("/api/game/battle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stop", sagaId, battleId: f.id }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw Error(j.error || "未能罢手");
+      if (j.battle?.formation) set(j.battle.formation);
+      else set((prev) => ({ ...prev, result: j.battle?.result || "双方罢手，未分胜负" }));
+      onChange?.(j.battle);
+    } catch (e) {
+      fail(e instanceof Error ? e.message : "未能罢手");
+    } finally {
+      flight.current = false;
+      lock(false);
+    }
+  };
   useEffect(() => {
     show(true);
     if (!initial.result && (!arena || !initial.bag.length)) void send({ kind: "read" });
@@ -395,7 +418,19 @@ export function FormationStage({
         {error && retry.current && <button disabled={busy} onClick={()=>retry.current&&void send(retry.current)}>重试</button>}
         <button className="bf-fx-btn" aria-pressed={fx} onClick={toggleFx}>{fx ? "特效开" : "特效关"}</button>
         <button onClick={() => mute(!sound)}>{sound ? "静音" : "开声"}</button>
-        {active&&turn&&f.venue==="spar"&&!f.revision&&f.fighters.length===2&&<button disabled={busy} onClick={()=>void send({kind:"stop"})}>停手</button>}
+        {active && !f.revision && (
+          turn && f.venue === "spar" && f.fighters.length === 2 ? (
+            <button disabled={busy} onClick={() => void send({ kind: "stop" })}>停手</button>
+          ) : (
+            <button
+              disabled={busy}
+              data-testid="formation-force-stop"
+              onClick={() => void forceStop()}
+            >
+              罢手
+            </button>
+          )
+        )}
         {active && !arena && (
           <button disabled={disabled||(!f.offer&&f.spent.say)} onClick={() => void send(f.offer?{kind:"agree"}:{ kind: "say",text:"且慢，咱们罢手谈谈。",target:target?.id })}>
             {f.offer?"同意罢手":"求和"}

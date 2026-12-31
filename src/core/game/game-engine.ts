@@ -76,9 +76,16 @@ import { buildConsequenceLines } from "./world-tick";
 // 世界事件簿（2026-11-17）：推演出来的不是预言，是既成事实——玩家到了那儿，正文必须知道。
 // 信息差在这里算：谁知道、知道多少，不是所有人共享。
 import {
-  appendEvents, buildAssetIndex, normalizeWorldEvents, planWorldTick, renderWorldFacts, selectKnownEvents,
+  appendEvents, buildAssetIndex, normalizeWorldEvents, planWorldTick, selectKnownEvents,
   EMPTY_ASSETS, type WorldEvent,
 } from "./world-events";
+// 世界事实簿（2026-12-31）：一账统一；旧事件簿经适配器接入，故事弧的事实也落这一本
+import { appendFacts, normalizeFacts, renderLedgerForPrompt } from "./world-facts";
+import { factsFromKnownEvents } from "./world-facts-adapters";
+import { readArcs } from "./world-arcs";
+import { collideWants } from "./world-wants";
+import { renderArcsBoard, renderFateBoard } from "./world-arcs-prompt";
+import { advanceWorldArcs } from "./world-arcs-turn";
 // 「与此同时」（2026-11-27）：把每拍世界自己长出来的事挑一条给玩家看见，
 // 否则即时演算只发生在后台——事件簿里有，正文里没有，玩家感觉世界是静止的。
 import { describeWorldBeat } from "./world-beat";
@@ -101,6 +108,13 @@ import {
   type NpcDramaCastMember,
   type NpcDramaLine,
 } from "./world-npc-drama";
+import {
+  normalizeOffscreenConfig,
+  normalizeOffscreenScenes,
+  shouldTriggerOffscreenScene,
+  type OffscreenScene,
+} from "./offscreen-scene";
+import { generateOffscreenSceneForSession } from "./offscreen-scene-server";
 // v3.36.0：玩家的交易报价要落进世界动静的「交易」一栏（只是报价，未成交）
 import { buildTradeLogEntries } from "./social-intent";
 import { expireOffers, matchFulfilledOffers } from "./world-offer";
@@ -1934,24 +1948,37 @@ worldStateInjected?: boolean;
    *  - 其余 → 一个字都不给。信息差是真的，不是给玩家全知的装饰。
    */
   {
-    const viewerName = (ctx.playAsName || "").trim();
+    const viewerName = (ctx.playAsName || "").trim() || "玩家";
     const discoveredEvents = normalizeWorldEvents(extNow.worldEvents);
-    if (discoveredEvents.length > 0) {
-      const acquaintances = Array.from(new Set([
-        ...ctx.characters.map((c) => c.name),
-        ...ctx.entities.filter((e) => e.type === "character").map((e) => e.name),
-      ].filter((n): n is string => !!n && n !== viewerName)));
-      ctx.worldFacts = renderWorldFacts(selectKnownEvents(
-        discoveredEvents,
-        { name: viewerName, place: ctx.worldNow.place || "", acquaintances },
-        {
-          atRound: session.currentRound,
-          maxItems: 8,
-          budgetChars: 700,
-          // 「认识的人在事发地」是传闻渠道：knownBy 里得有玩家认识的人，才算他可能听说
-          witnessPlaces: discoveredEvents.map((e) => e.place).filter(Boolean),
-        }
-      ));
+    const acquaintances = Array.from(new Set([
+      ...ctx.characters.map((c) => c.name),
+      ...ctx.entities.filter((e) => e.type === "character").map((e) => e.name),
+    ].filter((n): n is string => !!n && n !== viewerName)));
+    const legacyKnown = discoveredEvents.length > 0 ? selectKnownEvents(
+      discoveredEvents,
+      { name: viewerName, place: ctx.worldNow.place || "", acquaintances },
+      {
+        atRound: session.currentRound,
+        maxItems: 8,
+        budgetChars: 700,
+        // 「认识的人在事发地」是传闻渠道：knownBy 里得有玩家认识的人，才算他可能听说
+        witnessPlaces: discoveredEvents.map((e) => e.place).filter(Boolean),
+      }
+    ) : [];
+    // 一账统一（2026-12-31）：旧事件簿经适配器摊成事实，与事实簿里已有的事合并（同 id 去重）；
+    // 渲染仍是 亲历 / 此处所见 / 听说 三种口径，玩家不知情的一个字都不出现。
+    const ledger = appendFacts(
+      normalizeFacts((extNow as any).worldFacts),
+      factsFromKnownEvents(legacyKnown, { round: session.currentRound, player: viewerName }),
+    );
+    const ledgerBlock = renderLedgerForPrompt(ledger, viewerName);
+    ctx.worldFacts = ledgerBlock ? `### 世界事实簿（历史记下的既成事实；按知情口径标注）\n${ledgerBlock}` : "";
+
+    // 故事弧（2026-12-31）：天下正在走的事（世界背景） + 天机（隐藏随机事件，只提醒推演者）
+    const arcs = readArcs((extNow as any).worldArcs);
+    if (arcs.length) {
+      const clashes = collideWants(arcs);
+      ctx.fateBoard = [renderArcsBoard(arcs, clashes), renderFateBoard(arcs, clashes)].filter(Boolean).join("\n\n");
     }
   }
 
@@ -3795,6 +3822,53 @@ worldStateInjected?: boolean;
       return [];
     }
   })();
+
+  // 幕后暗线小说：按用户配置的开关、频率、倾向与大事双触发，独立并行生成完整暗线小说（不阻塞正文）
+  const offscreenConfig = normalizeOffscreenConfig(rawExt.offscreenConfig);
+  const existingOffscreenScenes = normalizeOffscreenScenes(rawExt.offscreenScenes);
+  const lastOffscreenRound = existingOffscreenScenes.reduce((m, s) => Math.max(m, s.round || 0), 0);
+  const nextOffscreenSeq = existingOffscreenScenes.reduce((m, s) => Math.max(m, s.seq || 0), 0) + 1;
+  const hasNewRumor =
+    Array.isArray(rawExt.itemRumors) && rawExt.itemRumors.length > 0 ||
+    Array.isArray(rawExt.worldAutoEvents?.events) && rawExt.worldAutoEvents.events.some((e: any) => e?.status === "active" && e?.createdRound === newRound);
+  const shouldRunOffscreen = !offlineStudy && shouldTriggerOffscreenScene({
+    round: newRound,
+    lastSceneRound: lastOffscreenRound,
+    narrative: String(parsed.narrative || ""),
+    attemptOutcome: attempt.outcome,
+    hasNewWorldRumor: hasNewRumor,
+    hasMajorEvent: Array.isArray(tick.events) && tick.events.some((e) => e.importance === "major" && e.round === newRound),
+    config: offscreenConfig,
+  });
+  const offscreenScenePromise: Promise<OffscreenScene | null> = shouldRunOffscreen
+    ? (async () => {
+        try {
+          if (!session.sagaId) return null;
+          const rawSheets: Record<string, any> =
+            sagaRowEarly?.characterSheets && typeof sagaRowEarly.characterSheets === "object"
+              ? (sagaRowEarly.characterSheets as Record<string, any>)
+              : {};
+          return await generateOffscreenSceneForSession({
+            sagaId: session.sagaId,
+            sessionId: session.id,
+            round: newRound,
+            narrative: String(parsed.narrative || ""),
+            place: nextPlaces.current || "",
+            timeLabel: describeClock(normalizeClock(nextClock)),
+            ext: rawExt,
+            sheets: rawSheets,
+            relations: (ctx as any)?.relations || undefined,
+            playerName,
+            llmConfig,
+            focus: offscreenConfig.autoFocus,
+            hint: offscreenConfig.autoHint,
+            seq: nextOffscreenSeq,
+          });
+        } catch {
+          return null;
+        }
+      })()
+    : Promise.resolve(null);
   if (session.sagaId) {
     const sagaRow = sagaRowEarly;
     /* 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子；关掉 = 只有自己开了 live 的人动 */
@@ -4309,6 +4383,10 @@ worldStateInjected?: boolean;
   // v3.36.0 世界动静：等这一拍 NPC 自己写的传音回来（与语义抽取并行发出，通常早已完成），并入 threads。
   // 写进去的线程是 open 状态，不会再触发 advanceThreads 的模板回话。
   const npcDramaLines = await npcDramaPromise;
+  const offscreenScene = await offscreenScenePromise;
+  const offscreenScenesForWrite = offscreenScene
+    ? normalizeOffscreenScenes([...existingOffscreenScenes, offscreenScene])
+    : existingOffscreenScenes;
   const threadsForWrite = npcDramaLines.length
     ? mergeNpcDramaIntoThreads({
         threads: social.threads,
@@ -4339,6 +4417,17 @@ worldStateInjected?: boolean;
         round: newRound,
       });
     }
+  }
+  // 幕后戏若拍板了新阴谋/行动计划，同步落入暗谋账（不写进主角记忆）
+  if (offscreenScene?.plot) {
+    plotsForWrite = upsertPlot(plotsForWrite, {
+      owner: offscreenScene.plot.owner,
+      target: offscreenScene.plot.target,
+      goal: offscreenScene.plot.goal,
+      allies: offscreenScene.plot.allies,
+      note: offscreenScene.outcome,
+      round: newRound,
+    });
   }
   let auraForWrite = tickAuraBuffs(rawExt.auraBuffs, newRound);
   for (const line of npcDramaLines) {
@@ -4407,13 +4496,32 @@ worldStateInjected?: boolean;
     })
   );
 
+  // 故事弧推一拍（2026-12-31）：「游戏推着我走」——回合收尾天下自己往前走一步；
+  // 玩家走到弧里写的地方就算入局；每三轮回起一条新的随机事件（隐藏，只提醒推演者）。
+  const arcTurn = advanceWorldArcs({
+    arcs: (extNext as any).worldArcs,
+    facts: (extNext as any).worldFacts,
+    places: nextPlaces,
+    sessionId: session.id,
+    round: newRound,
+    ...(typeof nextClock.day === "number" ? { day: nextClock.day } : {}),
+    player: ctx.playAsName || "玩家",
+    people: [...ctx.characters.map((c) => c.name), ctx.playAsName || ""].filter(Boolean),
+    spawnSpark: newRound % 3 === 0,
+    spawnCave: newRound % 5 === 0,
+    currentPlace: nextPlaces.current,
+  });
+
   const extForWrite = serializeExtensions({
     ...extNext,
     clock: nextClock,
-    places: nextPlaces,
+    places: arcTurn.places,
     journey: nextJourney ?? undefined,
     worldLog: worldLogWithSocial,
     worldHistory,
+    // 故事弧与事实簿（2026-12-31）：这两本在回合收尾时一起往前走，下一轮提示词读的就是它们
+    worldArcs: arcTurn.arcs,
+    worldFacts: arcTurn.facts,
     // 推演结果落库：不落的话，下一轮提示词里就没有"这世界发生过什么"，
     // 玩家走进废墟，模型还在写香火鼎盛。
     sim: { ...tick.sim, relations: socialRelations },
@@ -4444,6 +4552,7 @@ worldStateInjected?: boolean;
     acquaintances: acquaintancesForWrite,
     chatMemory: chatMemoryStep.memory,
     plots: plotsForWrite,
+    ...(offscreenScenesForWrite.length ? { offscreenScenes: offscreenScenesForWrite } : {}),
     auraBuffs: auraForWrite,
     repute: reputeFinal.book,
     economy: economyStep.economy,
@@ -5892,16 +6001,28 @@ if (consequenceNotices.length) {
 // 只读本回合已经落定的结果；空回执不写。写回时重读最新 extensions 再合并，避免盖掉别的写者。
 let turnReceipt: ReturnType<typeof buildTurnReceipt> = null;
 try {
+  const playerNameForReceipt = ctx.playAsName || "";
+  const allTurnItemDeltas = [...storedItemChanges, ...boonGains];
+  const playerItemDeltas = allTurnItemDeltas.filter((c) => {
+    const toMe = !c.owner || isPlayerOwnedItem({ owner: c.owner } as GameItem, playerNameForReceipt);
+    if (toMe) return true;
+    const fromOwner = (c as { fromOwner?: string }).fromOwner;
+    return c.operation === "transfer" && !!fromOwner && isPlayerOwnedItem({ owner: fromOwner } as GameItem, playerNameForReceipt);
+  });
+  const receiptHint = attempt.outcome === "undecided" && playerItemDeltas.length > 0
+    ? "物品已随正文落账，事情仍在走，下一轮接着来。"
+    : attemptHint(attempt.outcome);
   turnReceipt = buildTurnReceipt({
     round: newRound,
+    playerName: playerNameForReceipt,
     beat: parsed.beat,
     outcome: attempt.outcome,
     outcomeLabel: attemptLabel(attempt.outcome),
     outcomeNote: attempt.note,
-    outcomeHint: attemptHint(attempt.outcome),
+    outcomeHint: receiptHint,
     outcomeNext: attemptNextStep(attempt.outcome),
     relationUpdates,
-    itemDeltas: storedItemChanges,
+    itemDeltas: playerItemDeltas,
     titles: lootGate.titles,
     clocks: pressureTicks,
     timeLine: consequences.time,
@@ -6125,8 +6246,8 @@ narrative: parsed.narrative,
   relationUpdates,
   relationBoardInjected: !!ctx.relationBoard,
     discoveries: [
-      ...lootGate.keep
-        .filter((c) => c.operation === "gain")
+      ...storedItemChanges
+        .filter((c) => c.operation === "gain" && (!c.owner || isPlayerOwnedItem({ owner: c.owner } as GameItem, ctx.playAsName || "")))
         .map((c) => ({ kind: "item" as const, text: lootNotice(c, "item") })),
       ...lootGate.titles.map((c) => ({ kind: "title" as const, text: lootNotice(c, "title") })),
     ...relationChanges.map((c) => ({ kind: "relation" as const, text: describeChange(c) })),

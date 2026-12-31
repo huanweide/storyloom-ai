@@ -136,3 +136,152 @@ body:has(nextjs-portal) .game-root .saga-layout .zm-spine {padding-bottom:54px}
 @media(pointer:coarse) {
   .game-root .saga-layout .zm-edge .zm-edge-btn,.game-root .zm-spine .zm-spine-tools button {min-height:40px}
 }
+
+/* 左侧书脊与目录强化：提高对比度与可读性，让目录真正像目录。 */
+.game-root .zm-spine .zm-spine-tools button {
+  background: rgba(244, 229, 198, 0.08);
+  border: 1px solid rgba(244, 229, 198, 0.42);
+  color: #FAF2E1;
+  font-weight: 500;
+}
+.game-root .zm-spine .zm-spine-tools button:hover {
+  background: rgba(244, 229, 198, 0.2);
+  border-color: rgba(255, 244, 220, 0.78);
+  color: #FFFDF7;
+}
+.game-root .zm-spine .zm-spine-tools button.on {
+  background: #9B3A2C;
+  border-color: #E7C98F;
+  color: #FFF9EE;
+  box-shadow: 0 0 0 1px rgba(231, 201, 143, 0.35);
+}
+.game-root .zm-spine .zm-spine-tools .zm-spine-toc-btn {
+  height: 36px;
+  background: rgba(231, 201, 143, 0.18);
+  border-color: rgba(231, 201, 143, 0.72);
+  color: #FFF6E0;
+  font-weight: 700;
+}
+.game-root .zm-toc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid #d7c7a8;
+  background: #f6eedf;
+  flex-shrink: 0;
+}
+.game-root .zm-toc-head b {
+  font-family: var(--zm-kai, serif);
+  font-size: 14px;
+  letter-spacing: 0.2em;
+  color: #214c43;
+}
+.game-root .zm-toc-head span {
+  font-family: var(--zm-mono, monospace);
+  font-size: 11px;
+  color: #69573f;
+}
+.game-root .zm-chaps {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-bottom: 1px solid #d7c7a8;
+}
+.game-root .zm-chap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #e0d2b6;
+  border-left: 3px solid #c9b794;
+  border-radius: 5px;
+  background: #fffcf5;
+  opacity: 1;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.game-root .zm-chap:hover {
+  border-color: #bca57b;
+  border-left-color: #214c43;
+  background: #f5f0e4;
+}
+.game-root .zm-chap.done {
+  opacity: 1;
+  background: #f9f4ea;
+  border-left-color: #a8997c;
+}
+.game-root .zm-chap.on {
+  border-color: #c98f82;
+  border-left: 3px solid #9b3a2c;
+  background: #fdf0ea;
+}
+.game-root .zm-chap-row {
+  padding: 9px 4px 9px 8px;
+  align-items: center;
+  gap: 8px;
+}
+.game-root .zm-chap-no {
+  flex: 0 0 auto;
+  min-width: 24px;
+  padding: 1px 5px;
+  text-align: center;
+  border-radius: 3px;
+  background: #ece3d2;
+  color: #4f4230;
+  font-size: 11px;
+  font-weight: 600;
+}
+.game-root .zm-chap.on .zm-chap-no {
+  background: #9b3a2c;
+  color: #fff7ea;
+}
+.game-root .zm-chap-t {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #24211b;
+}
+.game-root .zm-chap.on .zm-chap-t {
+  font-weight: 700;
+  color: #8f2d1f;
+}
+.game-root .zm-chap-m {
+  font-size: 10.5px;
+  color: #6a5a44;
+  white-space: nowrap;
+}
+.game-root .zm-chap.on .zm-chap-m {
+  color: #9b3a2c;
+  font-weight: 600;
+}
+.game-root .zm-chap-ops {
+  opacity: 0.55;
+}
+.game-root .zm-chap:hover .zm-chap-ops,
+.game-root .zm-chap:focus-within .zm-chap-ops {
+  opacity: 1;
+}
+
+/* 「此身」主角头像/卡片整体可点，与下方「此地人物」一致。 */
+.game-root .zm-side-me-btn {
+  width: 100%;
+  padding: 6px;
+  margin: -6px -6px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.16s, border-color 0.16s;
+}
+.game-root .zm-side-me-btn:hover {
+  background: rgba(255, 252, 244, 0.9);
+  border-color: #cdbb98;
+}
+.game-root .zm-side-me-btn:hover .zm-side-me-ava {
+  transform: scale(1.04);
+}
+.game-root .zm-side-me-btn .zm-side-me-ava {
+  transition: transform 0.16s;
+}

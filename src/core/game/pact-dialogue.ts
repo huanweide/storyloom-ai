@@ -94,7 +94,7 @@ export async function decide(w:Scene,t:PactTerms,step:"respond"|"public"|"route"
   }[step];
   const here=w.cityAt?.place||w.ext.places?.current;
   const price=payText(t.reward,w.currency);
-  const dealTerms=t.exchange==="loan"?t.holder+"出借"+price+"给"+t.issuer+"，第"+t.until+"日原额归还":
+  const dealTerms=t.freeform?"自由约定（按原话自行商议）":t.exchange==="loan"?t.holder+"出借"+price+"给"+t.issuer+"，第"+t.until+"日原额归还":
     t.exchange==="sale"?t.issuer+"向"+t.holder+"支付"+price+"，同时收下「"+t.subject+"」一件":
     t.issuer+"给"+(t.holder||"揭榜人")+price+"，"+modes[t.mode];
   const payer=t.exchange==="loan"&&step==="respond"?t.holder:t.issuer;
@@ -108,7 +108,8 @@ export async function decide(w:Scene,t:PactTerms,step:"respond"|"public"|"route"
   const deal=t.exchange==="loan"?"无息借款。holder 先借出本金给 issuer，issuer 到期还给 holder。":t.exchange==="sale"?"当面现货交易。holder 卖出 subject 一件，issuer 付钱。":"";
   const pursuit=t.hunt?"这是人物悬赏。目标和发榜人绝对不能自己揭榜。角色卡模式以原人物为准，口述可能有诈，不得补造目标。自行权衡与目标及委托人的交情、风险和价码，可质疑或反悔。同行的条件包括跟随委托人。目标若是主角，不能用主角的亲友冒名接单。aim=find寻找、fight击败、kill追杀。":""; 
   const fresh=step==="public"?"同一人已表过态就别原样再来。可以换陌生人过问、提出疑点，也可无人回应。":"";
-  const a=await ask(instructions+"\n"+spec+deal+pursuit+fresh,{...data,...(t.hunt?{目标线索:j?.trail?.description,已核实地点:j?.trail?.identified,接单人所在地:cardPlace(w.sheets[t.holder]),追索地点:j?.trail?.lead,请求协助:j?.trail?.began!==undefined}: {})},reply);
+  const freeNote=t.freeform?"这是自由模式约定/悬赏：只依据原话本身表态，不要求固定地点、物品、酬劳或担保字段，也不要以缺字段为由追问格式。":"";
+  const a=await ask(instructions+"\n"+spec+deal+pursuit+fresh+freeNote,{...data,...(t.freeform?{自由模式:true}:{}),...(t.hunt?{目标线索:j?.trail?.description,已核实地点:j?.trail?.identified,接单人所在地:cardPlace(w.sheets[t.holder]),追索地点:j?.trail?.lead,请求协助:j?.trail?.began!==undefined}: {})},reply);
   const allowed={respond:["agree","reject","ask","counter","mock"],public:["take","ask","mock","pass"],route:["walk","wait","breach"],settle:["pay","wait","breach"]};
   if(!allowed[step].includes(a.decision))throw new BoardError("这封回信答非所问，保留原约。");
   if(a.decision==="agree"||a.decision==="take"){
@@ -116,7 +117,7 @@ export async function decide(w:Scene,t:PactTerms,step:"respond"|"public"|"route"
       a.decision="ask";
       a.say="条件还得再谈。"+a.say.slice(0,130);
     } else {
-      a.say+="（同意原约 · "+(t.exchange?dealTerms:modes[t.mode]+" · "+payText(t.reward,w.currency))+"）";
+      a.say+="（同意原约 · "+(t.freeform?"自由约定":t.exchange?dealTerms:modes[t.mode]+" · "+payText(t.reward,w.currency))+"）";
     }
   }
   return a;
@@ -132,6 +133,7 @@ export async function decideRevenge(w:Scene){
 }
 
 export function conflictingReply(t:PactTerms,a:PactReply){
+  if(t.freeform)return false;
   if(a.mode&&a.mode!==t.mode||a.amount&&(t.reward.kind!=="money"||a.amount!==t.reward.amount))return true;
   if(/余款|分期|分两次|定金|首款|首付|先付一半|另加|再加|才肯|不同意|不答应|不接受|拒绝/.test(a.say))return true;
   if(t.mode!=="advance"&&/预付|先付|先给|先拿|提前付/.test(a.say))return true;

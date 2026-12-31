@@ -13,16 +13,26 @@ export function collectFieldPlaces(book: Book, c: Context) {
   const places = personalPlaces(c.ext, c.snapshot);
   const regions = { ...places.fieldRegions };
   const parents = { ...places.parents };
+  // 2026-12-31：游历里走到的地点，回地图时不只是一个名字——
+  // 来源（field）、三态里的「见过」（seen）、第一眼的那句画面（states）一起落账。
+  const sources = { ...places.sources };
+  const seen = { ...places.seen };
+  const states = { ...places.states };
+  const stamp = c.round > 0 ? c.round : 1;
   for (const area of book.areas) {
     for (const field of area.fields) {
       for (const [i, p] of field.w.places.entries()) {
         if (!knowsFieldSite(field, i)) continue;
         regions[p.name] = area.key;
         if (area.key !== p.name && !parents[p.name]) parents[p.name] = area.key;
+        if (!sources[p.name]) sources[p.name] = "field";
+        if (!seen[p.name]) seen[p.name] = stamp;
+        const intro = String(p.intro || "").trim().slice(0, 120);
+        if (!states[p.name] && intro) states[p.name] = { brief: intro, round: stamp };
       }
     }
   }
-  c.ext.places = { ...places, fieldRegions: regions, parents };
+  c.ext.places = { ...places, fieldRegions: regions, parents, sources, seen, states };
 }
 
 export function setFieldLocation(c: Context, name: string) {

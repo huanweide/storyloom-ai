@@ -28,12 +28,14 @@ export function namesOriginal(text:string,name:string,known:string[]){
   return !!name&&text.includes(name)&&!known.some(n=>n!==name&&n.includes(name)&&text.includes(n));
 }
 export function targetText(t:PactTerms){
+  if(t.freeform)return "自由约定";
   return [t.parent,t.name].filter(Boolean).join(" › ")+(t.recipient?" · "+t.recipient:"");
 }
 export function currentStep(j:Pact) {
   return j.stage==="broken"&&j.payment==="held"&&j.breacher===j.terms.issuer ? j.proof?"proved":"active" : j.stage;
 }
 export function pactPin(j:Pact,me:string) {
+  if(j.terms.freeform||!j.terms.name)return null;
   const team=j.terms.issuer===me&&j.trail?.joined;
   if ((!team&&j.terms.holder!==me) || !["active","proved"].includes(currentStep(j))) return null;
   const back=currentStep(j)==="proved", pickup=j.terms.kind==="delivery"&&!j.picked;
@@ -49,7 +51,7 @@ export function recordPactDeeds(jobs:Pact[],raw:PactNews|undefined,me:string,pla
   if(!["gained","costly"].includes(outcome))return next;
   for(const j of jobs) {
     const t=j.terms;
-    if(t.hunt||t.holder!==me||currentStep(j)!=="active"||t.kind!=="deed"||place!==t.name||!action.includes(t.subject))continue;
+    if(t.freeform||t.hunt||t.holder!==me||currentStep(j)!=="active"||t.kind!=="deed"||place!==t.name||!action.includes(t.subject))continue;
     const line=text.split(/[。！？\n]/).find(s=>s.includes(t.subject)&&!/没有|并未|未能|没能|尚未|没死|险些|打算|想要|似乎|据说|传闻|若是|听说/.test(s));
     const verb=t.text.match(/救出|击败|击退|夺回|护送|修好|修复|捉住|捕获|找到|带回|拦下|摧毁|击杀|暗杀|刺杀|杀死/)?.[0];
     if(!line||!verb||!action.includes(verb))continue;

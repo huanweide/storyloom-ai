@@ -9,6 +9,7 @@ import { divideSites } from "@/core/game/field-sites";
 import { EncounterScenery } from "./EncounterScenery";
 import { BarterDesk } from "./BarterDesk";
 import { SceneCastRail, type SceneCastMember } from "./SceneCastRail";
+import WorldArcsPanel from "./WorldArcsPanel";
 import type { GuardianApproach, WorldAutoEvent } from "@/core/game/world-auto-events";
 import c from "./LivingScene.module.css";
 
@@ -137,8 +138,8 @@ export function LivingScene({
   useEffect(() => onLedgerChanged(() => {
     if (!busy.current) void run("read");
   }));
-  const [menu, setMenu] = useState<"sites" | "actions" | "history" | "intel" | null>(null);
-  const openers = useRef<Partial<Record<"sites" | "actions" | "history" | "intel", HTMLButtonElement>>>({});
+  const [menu, setMenu] = useState<"sites" | "actions" | "history" | "intel" | "arcs" | null>(null);
+  const openers = useRef<Partial<Record<"sites" | "actions" | "history" | "intel" | "arcs", HTMLButtonElement>>>({});
   const child = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLInputElement>(null);
   const actGuardian = async (eventId: string, approach: GuardianApproach) => {
@@ -314,6 +315,19 @@ export function LivingScene({
                 {pending === "wait" ? "稍候" : "等待"}
               </button>
             </div>
+          )}
+          {!!sessionId && (
+            <button
+              className={c.intel}
+              aria-label="天下事"
+              aria-haspopup="dialog"
+              type="button"
+              disabled={frozen}
+              onClick={() => setMenu("arcs")}
+              data-world-arcs-open="1"
+            >
+              天下事
+            </button>
           )}
           {!!field?.intel.length && (
             <button
@@ -636,6 +650,27 @@ export function LivingScene({
           </div>
         )}
       </div>
+      {menu === "arcs" && !scene && (
+        <div className={c.veil} onClick={dismiss}>
+          <div
+            className={c.paper}
+            role="dialog"
+            aria-modal="true"
+            aria-label="天下事"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={c.heading}>
+              <h2>天下事</h2>
+              <button aria-label="关闭" onClick={dismiss}>
+                ×
+              </button>
+            </div>
+            <div className={c.history} data-world-arcs-body="1">
+              <WorldArcsPanel sessionId={sessionId} />
+            </div>
+          </div>
+        </div>
+      )}
       {scene && menu && (
         <div className={c.veil} onClick={dismiss}>
           <div
@@ -644,13 +679,15 @@ export function LivingScene({
             role="dialog"
             aria-modal="true"
             aria-label={
-              menu === "intel"
-                ? "情报簿"
-                : menu === "sites"
-                  ? "地区去向"
-                  : menu === "history"
-                    ? "交谈记录"
-                    : "现场行动"
+              menu === "arcs"
+                ? "天下事"
+                : menu === "intel"
+                  ? "情报簿"
+                  : menu === "sites"
+                    ? "地区去向"
+                    : menu === "history"
+                      ? "交谈记录"
+                      : "现场行动"
             }
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
@@ -668,12 +705,16 @@ export function LivingScene({
             }}
           >
             <div className={c.heading}>
-              <h2>{menu === "intel" ? "情报簿" : menu === "sites" ? scene.region : scene.location.name}</h2>
+              <h2>{menu === "arcs" ? "天下事" : menu === "intel" ? "情报簿" : menu === "sites" ? scene.region : scene.location.name}</h2>
               <button aria-label="关闭" onClick={dismiss}>
                 ×
               </button>
             </div>
-            {menu === "intel" ? (
+            {menu === "arcs" ? (
+              <div className={c.history} data-world-arcs-body="1">
+                <WorldArcsPanel sessionId={sessionId} />
+              </div>
+            ) : menu === "intel" ? (
               <div className={c.history}>
                 {field?.intel.map((x, i) => (
                   <p key={i}>

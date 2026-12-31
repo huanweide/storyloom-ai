@@ -55,8 +55,40 @@ export interface PlaceState {
    * 与物品「按 cardId」的差异在：地点由玩家/正文随口起名，没有稳定 id 可用）。
    */
   avatars?: Record<string, number>;
+  /**
+   * 这处地方是哪来的（2026-12-31）：field＝游历里走到的，lore＝世界书作者设定。
+   * 只做来源标记，不改归属；缺省当作正文/听闻。
+   */
+  sources?: Record<string, string>;
+  /**
+   * 第一次「远远看见 / 踏入」的轮次（2026-12-31）。
+   * 只用来分三态：visits>0＝亲历；seen 有值＝见过没进；都没有＝只是听说。
+   */
+  seen?: Record<string, number>;
+  /**
+   * 此地出过什么（2026-12-31）：**不是预设物产表**，是玩家亲手拿到之后的记录。
+   * 地点 → [{ name, round }]（同一地点最多留 12 条）。
+   */
+  finds?: Record<string, Array<{ name: string; round: number }>>;
+  /** 玩家给它起的名（2026-12-31）：原名 → 别名。键仍是原名，地图显示用别名 */
+  aliases?: Record<string, string>;
+  /**
+   * 这处地方的内部层级（2026-12-31）：地点 → 层级入口（外城 / 内城 / 里城，或洞口 / 石室）。
+   * 由事件弧按需种子；玩家走到才展开；不预设全量世界。
+   */
+  sites?: Record<string, SiteEntry[]>;
   /** 最后一次移动的轮次，给「隔几轮回去还认得」做证据 */
   lastRound?: number;
+}
+
+/** 地点的一层内部结构（2026-12-31） */
+export interface SiteEntry {
+  name: string;
+  tier: "outer" | "inner" | "core";
+  intro?: string;
+  /** 进这一层的条件（空＝直接可进） */
+  gate?: string;
+  purpose?: string;
 }
 
 /** 一处地方此刻的样子。由语义层写入，注入下一轮提示词。 */
@@ -189,6 +221,70 @@ export function normalizePlaces(raw: unknown): PlaceState {
     }
   }
 
+  // 来源 / 三态 / 拾得记录 / 别名（2026-12-31）：脏值逐条丢，不留半条
+  const sources: Record<string, string> = {};
+  if (o.sources && typeof o.sources === "object" && !Array.isArray(o.sources)) {
+    for (const [k, v] of Object.entries(o.sources as Record<string, unknown>)) {
+      const name = cleanPlaceName(k);
+      const src = typeof v === "string" ? v.trim().slice(0, 12) : "";
+      if (name && src) sources[name] = src;
+    }
+  }
+  const seen: Record<string, number> = {};
+  if (o.seen && typeof o.seen === "object" && !Array.isArray(o.seen)) {
+    for (const [k, v] of Object.entries(o.seen as Record<string, unknown>)) {
+      const name = cleanPlaceName(k);
+      const n = Number(v);
+      if (name && Number.isFinite(n) && n > 0) seen[name] = Math.trunc(n);
+    }
+  }
+  const finds: Record<string, Array<{ name: string; round: number }>> = {};
+  if (o.finds && typeof o.finds === "object" && !Array.isArray(o.finds)) {
+    for (const [k, v] of Object.entries(o.finds as Record<string, unknown>)) {
+      const name = cleanPlaceName(k);
+      if (!name || !Array.isArray(v)) continue;
+      const list: Array<{ name: string; round: number }> = [];
+      const got = new Set<string>();
+      for (const it of v) {
+        const rec = it && typeof it === "object" ? (it as Record<string, unknown>) : null;
+        const nm = String(rec?.name || "").trim().slice(0, 24);
+        if (!nm || got.has(nm)) continue;
+        got.add(nm);
+        const rd = Number(rec?.round);
+        list.push({ name: nm, round: Number.isFinite(rd) && rd > 0 ? Math.trunc(rd) : 0 });
+      }
+      if (list.length) finds[name] = list.slice(-12);
+    }
+  }
+  const aliases: Record<string, string> = {};
+  if (o.aliases && typeof o.aliases === "object" && !Array.isArray(o.aliases)) {
+    for (const [k, v] of Object.entries(o.aliases as Record<string, unknown>)) {
+      const name = cleanPlaceName(k);
+      const alias = cleanPlaceName(v, 12);
+      if (name && alias && alias !== name) aliases[name] = alias;
+    }
+  }
+  // 内部层级（2026-12-31）：脏值逐条丢；每处最多留 6 层
+  const sites: Record<string, SiteEntry[]> = {};
+  if (o.sites && typeof o.sites === "object" && !Array.isArray(o.sites)) {
+    for (const [k, v] of Object.entries(o.sites as Record<string, unknown>)) {
+      const name = cleanPlaceName(k);
+      if (!name || !Array.isArray(v)) continue;
+      const list: SiteEntry[] = [];
+      for (const it of v) {
+        const rec = it && typeof it === "object" ? (it as Record<string, unknown>) : null;
+        const nm = String(rec?.name || "").trim().slice(0, 20);
+        if (!nm) continue;
+        const tier = rec?.tier === "inner" || rec?.tier === "core" ? rec.tier : "outer";
+        const intro = typeof rec?.intro === "string" ? rec.intro.trim().slice(0, 100) : "";
+        const gate = typeof rec?.gate === "string" ? rec.gate.trim().slice(0, 48) : "";
+        const purpose = typeof rec?.purpose === "string" ? rec.purpose.trim().slice(0, 64) : "";
+        list.push({ name: nm, tier, ...(intro ? { intro } : {}), ...(gate ? { gate } : {}), ...(purpose ? { purpose } : {}) });
+      }
+      if (list.length) sites[name] = list.slice(0, 6);
+    }
+  }
+
   return {
     current,
     // 当前所在地必须在「可去」清单里，否则地图会把玩家画到格子里却不给格子
@@ -198,10 +294,66 @@ export function normalizePlaces(raw: unknown): PlaceState {
     ...(landmarks.length ? { landmarks } : {}),
     visits,
     parents,
+    ...(Object.keys(sources).length ? { sources } : {}),
+    ...(Object.keys(seen).length ? { seen } : {}),
+    ...(Object.keys(finds).length ? { finds } : {}),
+    ...(Object.keys(aliases).length ? { aliases } : {}),
+    ...(Object.keys(sites).length ? { sites } : {}),
     ...(Object.keys(cappedStates).length ? { states: cappedStates } : {}),
     ...(Object.keys(avatars).length ? { avatars } : {}),
     ...(Number.isFinite(lastRound) && lastRound > 0 ? { lastRound: Math.trunc(lastRound) } : {}),
   };
+}
+
+/**
+ * 记一笔「此地出过这件东西」（2026-12-31）。
+ * 不预置物产表：拿到才写；同一地点同名去重；每地最多留 12 条。
+ */
+export function recordFind(prev: PlaceState | undefined, place: string, name: string, round: number): PlaceState {
+  const p = normalizePlaces(prev);
+  const site = cleanPlaceName(place);
+  const item = String(name || "").trim().slice(0, 24);
+  if (!site || !item) return p;
+  const cur = p.finds?.[site] || [];
+  if (cur.some((f) => f.name === item)) return p;
+  const next = [...cur, { name: item, round: Number.isFinite(round) && round > 0 ? Math.trunc(round) : 0 }].slice(-12);
+  return { ...p, finds: { ...(p.finds || {}), [site]: next } };
+}
+
+/** 玩家给它起的名（2026-12-31）：空别名/同名一律忽略 */
+export function setPlaceAlias(prev: PlaceState, name: string, alias: string): PlaceState {
+  const p = normalizePlaces(prev);
+  const site = cleanPlaceName(name);
+  const next = cleanPlaceName(alias, 12);
+  if (!site || !next || next === site) return p;
+  return { ...p, aliases: { ...(p.aliases || {}), [site]: next } };
+}
+
+/**
+ * 给一处地点补内部层级（2026-12-31）：按层名合并，已有不改。
+ * 同时把该地并进 known（听到/看到），但**不**改 current、不写 visits——去没去过仍由走到的路径决定。
+ */
+export function addPlaceSites(prev: PlaceState, place: string, entries: SiteEntry[]): PlaceState {
+  const p = normalizePlaces(prev);
+  const site = cleanPlaceName(place);
+  if (!site || !Array.isArray(entries) || entries.length === 0) return p;
+  const cur = p.sites?.[site] || [];
+  const have = new Set(cur.map((s) => s.name));
+  const merged = [...cur];
+  for (const e of entries) {
+    const nm = String(e?.name || "").trim().slice(0, 20);
+    if (!nm || have.has(nm)) continue;
+    have.add(nm);
+    merged.push({
+      name: nm,
+      tier: e.tier === "inner" || e.tier === "core" ? e.tier : "outer",
+      ...(e.intro ? { intro: String(e.intro).slice(0, 100) } : {}),
+      ...(e.gate ? { gate: String(e.gate).slice(0, 48) } : {}),
+      ...(e.purpose ? { purpose: String(e.purpose).slice(0, 64) } : {}),
+    });
+  }
+  const known = p.known.includes(site) ? p.known : [site, ...p.known].slice(0, MAX_KNOWN_PLACES);
+  return { ...p, known, sites: { ...(p.sites || {}), [site]: merged.slice(0, 6) } };
 }
 
 /**

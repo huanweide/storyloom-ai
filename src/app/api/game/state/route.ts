@@ -13,6 +13,8 @@ import { mergeExtensions, type GameExtensions } from "@/core/game/session-extens
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
 import { normalizeFamily } from "@/core/game/family-life";
 import { loadPreviousSectionsContext, RECENT_SECTION_CONTEXT_LIMIT } from "@/core/game/section-context";
+import { purgeBattlesFromRound } from "@/core/game/battle-store";
+import { stripBattleNarratives } from "@/core/game/battle-narrative";
 
 async function visibleSummary(sessionId:string,payload:unknown){
   const row=await prisma.gameSession.findUnique({where:{id:sessionId},select:{
@@ -95,6 +97,7 @@ export async function DELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const sessionId = searchParams.get("sessionId");
   const roundStr = searchParams.get("round");
+  const mode = searchParams.get("mode");
   if (!sessionId || !roundStr) {
     return NextResponse.json({ ok: false, error: "缺少 sessionId 或 round" }, { status: 400 });
   }
@@ -107,6 +110,87 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "round 必须为正整数" }, { status: 400 });
   }
   try {
+    // 分支 A：仅撤销第 round 轮及之后的战斗（如第 1 轮开战后一键撤销，使战斗彻底消失、正文还原干净）
+    if (mode === "battle") {
+      const restored = await stateWriter.exclusive("session:" + sessionId, () =>
+        prisma.$transaction(async tx => {
+          const session = await tx.gameSession.findUnique({ where: { id: sessionId } });
+          if (!session) {
+            return {
+              ok: true,
+              rolledBackTo: 0,
+              purgedBattleIds: [] as string[],
+              summary: { currentRound: 0, totalWords: 0, plotProgress: 0, items: [], entities: [], narrative: "", options: [] },
+            };
+          }
+          const purgedBattleIds = session.sagaId
+            ? await purgeBattlesFromRound(session.sagaId, sessionId, round)
+            : [];
+          const states = await tx.gameState.findMany({
+            where: { sessionId, round: { gte: round } },
+            orderBy: { round: "asc" },
+          });
+          const rawExt = (session.extensions && typeof session.extensions === "object" && !Array.isArray(session.extensions))
+            ? ({ ...(session.extensions as Record<string, any>) })
+            : {};
+          const hist = (rawExt.worldHistory && typeof rawExt.worldHistory === "object" && !Array.isArray(rawExt.worldHistory))
+            ? (rawExt.worldHistory as Record<string, any>)
+            : {};
+          for (const st of states) {
+            const cleanedNarrative = stripBattleNarratives(st.narrative || "", purgedBattleIds.length ? purgedBattleIds : undefined);
+            const curOpts = Array.isArray(st.options) ? st.options : [];
+            const looksPostBattle = curOpts.some((o: any) => /按住伤势|护住随身物品|暂不逞强|记住对方的招式/.test(String(o?.text || "")));
+            const restoredOpts = hist[String(st.round)]?.optionsBeforeBattle ?? (looksPostBattle ? [] : curOpts);
+            await tx.gameState.update({
+              where: { id: st.id },
+              data: {
+                narrative: cleanedNarrative,
+                wordCount: cleanedNarrative.length,
+                options: restoredOpts as any,
+              },
+            });
+          }
+          const remaining = await tx.gameState.findMany({
+            where: { sessionId },
+            orderBy: { round: "asc" },
+          });
+          const last = remaining.length ? remaining[remaining.length - 1] : null;
+          const totalWords = remaining.reduce((s, r) => s + (r.wordCount || 0), 0);
+          delete rawExt.arena;
+          if (rawExt.battleMemory && typeof rawExt.battleMemory === "object") {
+            const bm = { ...(rawExt.battleMemory as Record<string, any>) };
+            bm.locked = [];
+            if (Array.isArray(bm.battles) && purgedBattleIds.length) {
+              const drop = new Set(purgedBattleIds);
+              bm.battles = bm.battles.filter((b: any) => !drop.has(String(b?.id || "")));
+            }
+            if (Array.isArray(bm.facts)) {
+              bm.facts = bm.facts.filter((f: any) => typeof f?.round !== "number" || f.round < round);
+            }
+            rawExt.battleMemory = bm;
+          }
+          await tx.gameSession.update({
+            where: { id: sessionId },
+            data: { totalWords, extensions: rawExt as any },
+          });
+          const summary = {
+            currentRound: last ? last.round : 0,
+            totalWords,
+            plotProgress: last ? last.plotProgress : 0,
+            clock: normalizeClock(rawExt.clock),
+            places: normalizePlaces(rawExt.places),
+            items: (last?.items as unknown as any[]) || [],
+            entities: (last?.entities as unknown as any[]) || [],
+            narrative: remaining.map((r) => r.narrative).filter(Boolean).join("\n\n"),
+            options: (last?.options as unknown as any[]) || [],
+          };
+          return { ok: true, rolledBackTo: summary.currentRound, purgedBattleIds, summary };
+        })
+      );
+      restored.summary.items = await playerItems(sessionId, restored.summary.items);
+      return await visibleSummary(sessionId, restored);
+    }
+
     // 先锁会话再开事务，删除轮次、账本回退和人物撤销一次提交。
     const restored = await stateWriter.exclusive("session:" + sessionId, () =>
       prisma.$transaction(async tx => {
@@ -115,9 +199,13 @@ export async function DELETE(req: NextRequest) {
           return {
             ok: true,
             rolledBackTo: 0,
+            purgedBattleIds: [] as string[],
             summary: { currentRound: 0, totalWords: 0, plotProgress: 0, items: [], entities: [], narrative: "", options: [] },
           };
         }
+        const purgedBattleIds = session.sagaId
+          ? await purgeBattlesFromRound(session.sagaId, sessionId, round)
+          : [];
         // 删除该轮及之后所有 gameState
         await tx.gameState.deleteMany({ where: { sessionId, round: { gte: round } } });
         // 回滚 session 到 N-1 状态：从剩余 rounds 重算累计
@@ -159,8 +247,33 @@ export async function DELETE(req: NextRequest) {
           clock,
           places,
           attempts: under(rawExt.attempts) as GameExtensions["attempts"],
+          turnReceipts: under(rawExt.turnReceipts) as GameExtensions["turnReceipts"],
           worldHistory: under(rawExt.worldHistory) as GameExtensions["worldHistory"],
         });
+        delete (rolledExt as Record<string, any>).arena;
+        if (snap?.battleMemory) {
+          (rolledExt as Record<string, any>).battleMemory = snap.battleMemory;
+        } else if ((rolledExt as Record<string, any>).battleMemory && typeof (rolledExt as Record<string, any>).battleMemory === "object") {
+          const bm = { ...((rolledExt as Record<string, any>).battleMemory as Record<string, any>) };
+          bm.locked = [];
+          if (Array.isArray(bm.battles) && purgedBattleIds.length) {
+            const drop = new Set(purgedBattleIds);
+            bm.battles = bm.battles.filter((b: any) => !drop.has(String(b?.id || "")));
+          }
+          if (Array.isArray(bm.facts)) {
+            bm.facts = bm.facts.filter((f: any) => typeof f?.round !== "number" || f.round < round);
+          }
+          (rolledExt as Record<string, any>).battleMemory = bm;
+        }
+        if (Array.isArray(rolledExt.worldEvents)) {
+          rolledExt.worldEvents = rolledExt.worldEvents.filter((ev: any) => typeof ev?.round !== "number" || ev.round < round);
+        }
+        if (Array.isArray(rolledExt.worldLog)) {
+          rolledExt.worldLog = rolledExt.worldLog.filter((ev: any) => typeof ev?.round !== "number" || ev.round < round);
+        }
+        if (Array.isArray(rolledExt.offscreenScenes)) {
+          rolledExt.offscreenScenes = rolledExt.offscreenScenes.filter((sc: any) => typeof sc?.round !== "number" || sc.round < round);
+        }
         const discarded = Object.keys(hist).filter(key => Number(key) >= round)
           .sort((a,b) => Number(a)-Number(b)).map(key => hist[key]);
         const checkpoint = discarded.find(entry => entry?.economyBefore !== undefined);
@@ -180,7 +293,9 @@ export async function DELETE(req: NextRequest) {
           if (entry?.talksBefore) rolledExt.faceTalk = entry.talksBefore;
         }
         const undoneEvents = new Set(discarded.flatMap(entry => entry?.tradeEvents || []));
-        if (rolledExt.npcEvents) rolledExt.npcEvents = rolledExt.npcEvents.filter(ev => !undoneEvents.has(ev.id));
+        if (rolledExt.npcEvents) {
+          rolledExt.npcEvents = rolledExt.npcEvents.filter(ev => !undoneEvents.has(ev.id) && (typeof (ev as any)?.round !== "number" || (ev as any).round < round));
+        }
         if (rolledExt.tradeReceipts && round <= session.currentRound) {
           rolledExt.tradeReceipts = rolledExt.tradeReceipts.filter(entry => entry.round !== undefined && entry.round < round);
         }
@@ -236,7 +351,9 @@ export async function DELETE(req: NextRequest) {
           if (entry?.talksBefore) rolledExt.faceTalk = entry.talksBefore;
         }
         const undoneEvents = new Set(discarded.flatMap(entry => entry?.tradeEvents || []));
-        if (rolledExt.npcEvents) rolledExt.npcEvents = rolledExt.npcEvents.filter(ev => !undoneEvents.has(ev.id));
+        if (rolledExt.npcEvents) {
+          rolledExt.npcEvents = rolledExt.npcEvents.filter(ev => !undoneEvents.has(ev.id) && (typeof (ev as any)?.round !== "number" || (ev as any).round < round));
+        }
         if (rolledExt.tradeReceipts && round <= session.currentRound) {
           rolledExt.tradeReceipts = rolledExt.tradeReceipts.filter(entry => entry.round !== undefined && entry.round < round);
         }
@@ -269,7 +386,7 @@ export async function DELETE(req: NextRequest) {
           narrative: remaining.map((r) => r.narrative).filter(Boolean).join("\n\n"),
           options: (last?.options as unknown as any[]) || [],
         };
-        return {ok:true,rolledBackTo:currentRound,summary};
+        return {ok:true,rolledBackTo:currentRound,purgedBattleIds,summary};
       })
     );
     restored.summary.items = await playerItems(sessionId, restored.summary.items);

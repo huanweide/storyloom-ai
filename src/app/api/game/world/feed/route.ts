@@ -26,11 +26,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
-import { parseExtensions } from "@/core/game/session-extensions";
+import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
 import { isPlayerAlias, BOND_LABEL } from "@/core/game/world-social";
 import { isGenericName } from "@/core/game/character-admission";
 // v3.36.0：滤掉旧「函数推演」留下的打听/递帖模板句与散列世界事件（新动静由 world-npc-drama 现写）
 import { isLegacyNoise, isLegacyThreadTopic, isLegacyWorldTickEvent } from "@/core/game/world-feed-filter";
+import {
+  normalizeOffscreenConfig,
+  normalizeOffscreenScenes,
+  type OffscreenConfig,
+  type OffscreenFocus,
+  type OffscreenScene,
+} from "@/core/game/offscreen-scene";
+import { generateOffscreenSceneForSession } from "@/core/game/offscreen-scene-server";
+import { getEffectiveConfig } from "@/core/llm/game-client";
+import { stateWriter } from "@/core/game/state-write";
+import { upsertPlot } from "@/core/game/world-plots";
+import { describeClock, normalizeClock } from "@/core/game/world-clock";
+import { normalizePlaces } from "@/core/game/place-ledger";
 
 export const dynamic = "force-dynamic";
 
@@ -230,9 +243,21 @@ export async function GET(req: NextRequest) {
       note(target, round);
     }
 
-    // ── ③ npcEvents：经历流（rumor 里是 NPC 托人带话） ──────────────────
+    // ── ③ npcEvents：清洗掉 reaction / autonomy / panel / minor 噪声，修复 JSON 泄露 ──
+    const npcSeen = new Set<string>();
     for (const e of ext.npcEvents ?? []) {
-      const line = clip(e.line, 300);
+      const kindRaw = String(e.kind || "");
+      if (kindRaw === "reaction" || kindRaw === "autonomy" || kindRaw === "panel") continue;
+      if ((e as AnyRec).weight === "minor") continue;
+      let line = clip(e.line, 300);
+      if (line.startsWith("{") && line.includes('"line"')) {
+        try {
+          const parsedLine = JSON.parse(line);
+          if (parsedLine && typeof parsedLine.line === "string") line = clip(parsedLine.line, 300);
+        } catch {
+          // 保持原样
+        }
+      }
       if (!line) continue;
       if (isLegacyNoise(line)) continue;
       const round = roundOf(e.round);
@@ -257,6 +282,10 @@ export async function GET(req: NextRequest) {
       } else {
         kind = "event";
       }
+
+      const dedupeKey = `${round}|${from}|${preview}`;
+      if (npcSeen.has(dedupeKey)) continue;
+      npcSeen.add(dedupeKey);
 
       push({
         id: `npc:${clip(e.id, 40) || `${round}-${from}-${preview.slice(0, 12)}`}`,
@@ -497,7 +526,187 @@ export async function GET(req: NextRequest) {
         return a.name.localeCompare(b.name, "zh-Hans-CN");
       });
 
-    return NextResponse.json({ ok: true, items, contacts });
+    const scenes: OffscreenScene[] = normalizeOffscreenScenes(ext.offscreenScenes)
+      .slice()
+      .sort((a, b) => ((b.seq || 0) - (a.seq || 0)) || (b.round - a.round) || (b.createdAt - a.createdAt));
+    const config: OffscreenConfig = normalizeOffscreenConfig(ext.offscreenConfig);
+
+    return NextResponse.json({ ok: true, items, contacts, scenes, config });
+  } catch (e) {
+    const { error, status } = classifyError(e);
+    return NextResponse.json({ ok: false, error }, { status: status || 500 });
+  }
+}
+
+/**
+ * POST /api/game/world/feed —— 手动「再窥一幕」/「接着听」（续写同一幕）
+ * 入参：{ sagaId, sessionId, focus?: "auto"|"self"|"world", hint?: string, continueSceneId?: string }
+ * 不修改 GameState、不写进主角记忆；若幕后拍板了暗谋，同步落账 extensions.plots。
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => null);
+    const sagaId = String(body?.sagaId || "").trim();
+    const sessionId = String(body?.sessionId || "").trim();
+    const focusRaw = String(body?.focus || "auto").trim();
+    const focus: OffscreenFocus = focusRaw === "self" || focusRaw === "world" ? focusRaw : "auto";
+    const hint = clip(body?.hint, 160);
+    const continueSceneId = String(body?.continueSceneId || "").trim();
+    if (!sagaId || !sessionId) {
+      return NextResponse.json({ ok: false, error: "缺少 sagaId 或 sessionId" }, { status: 400 });
+    }
+
+    const session = await prisma.gameSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        sagaId: true,
+        currentRound: true,
+        extensions: true,
+        saga: { select: { id: true, playAsName: true, characterSheets: true, relations: true } },
+      },
+    });
+    if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
+    if (session.sagaId && session.sagaId !== sagaId) {
+      return NextResponse.json({ ok: false, error: "这个会话不属于该游戏本" }, { status: 400 });
+    }
+
+    const saga = session.saga ?? await prisma.gameSaga.findUnique({
+      where: { id: sagaId },
+      select: { id: true, playAsName: true, characterSheets: true, relations: true },
+    });
+    if (!saga) return NextResponse.json({ ok: false, error: "找不到该游戏本" }, { status: 404 });
+
+    const latestStates = await prisma.gameState.findMany({
+      where: { sessionId },
+      orderBy: { round: "desc" },
+      take: 2,
+      select: { round: true, narrative: true },
+    });
+    const recentNarrative = latestStates.slice().reverse().map((s) => s.narrative).filter(Boolean).join("\n\n");
+    const ext = parseExtensions(session.extensions);
+    const existingScenes = normalizeOffscreenScenes(ext.offscreenScenes);
+    const continueFrom = continueSceneId
+      ? existingScenes.find((s) => s.id === continueSceneId)
+      : undefined;
+    if (continueSceneId && !continueFrom) {
+      return NextResponse.json({ ok: false, error: "没找到要续写的那一幕" }, { status: 404 });
+    }
+    const nextSeq = existingScenes.reduce((m, s) => Math.max(m, s.seq || 0), 0) + 1;
+
+    const sheets = saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets)
+      ? (saga.characterSheets as Record<string, AnyRec>)
+      : {};
+    const relations = saga.relations && typeof saga.relations === "object" && !Array.isArray(saga.relations)
+      ? (saga.relations as Record<string, { level?: number; reason?: string }>)
+      : undefined;
+    const round = Math.max(1, session.currentRound || latestStates[0]?.round || 1);
+    const llmConfig = await getEffectiveConfig();
+
+    const scene = await generateOffscreenSceneForSession({
+      sagaId,
+      sessionId,
+      round,
+      narrative: recentNarrative,
+      place: normalizePlaces(ext.places).current || "",
+      timeLabel: describeClock(normalizeClock(ext.clock)),
+      ext,
+      sheets,
+      relations,
+      playerName: clip(saga.playAsName, 24),
+      llmConfig,
+      focus: continueFrom?.focus || focus,
+      hint: hint || continueFrom?.hint,
+      continueFrom,
+      seq: continueFrom?.seq ?? nextSeq,
+    });
+
+    if (!scene) {
+      return NextResponse.json({ ok: false, error: "此刻风平浪静，没能窥到合适的幕后戏，请稍后再试" }, { status: 422 });
+    }
+
+    const updatedScenes = await stateWriter.exclusive("session:" + sessionId, async () => {
+      const latest = await prisma.gameSession.findUnique({
+        where: { id: sessionId },
+        select: { extensions: true },
+      });
+      const latestExt = parseExtensions(latest?.extensions);
+      const baseScenes = normalizeOffscreenScenes(latestExt.offscreenScenes);
+      let nextScenes: OffscreenScene[];
+      if (continueFrom) {
+        const idx = baseScenes.findIndex((s) => s.id === continueFrom.id);
+        nextScenes = idx >= 0
+          ? baseScenes.map((s, i) => (i === idx ? scene : s))
+          : normalizeOffscreenScenes([...baseScenes, scene]);
+      } else {
+        const seqNow = baseScenes.reduce((m, s) => Math.max(m, s.seq || 0), 0) + 1;
+        nextScenes = normalizeOffscreenScenes([...baseScenes, { ...scene, seq: scene.seq || seqNow }]);
+      }
+      const patch: Record<string, unknown> = { offscreenScenes: nextScenes };
+      if (scene.plot) {
+        patch.plots = upsertPlot(latestExt.plots, {
+          owner: scene.plot.owner,
+          target: scene.plot.target,
+          goal: scene.plot.goal,
+          allies: scene.plot.allies,
+          note: scene.outcome,
+          round,
+        });
+      }
+      const merged = mergeExtensions(latest?.extensions, patch as any);
+      await prisma.gameSession.update({
+        where: { id: sessionId },
+        data: { extensions: merged as any },
+      });
+      return nextScenes
+        .slice()
+        .sort((a, b) => ((b.seq || 0) - (a.seq || 0)) || (b.round - a.round) || (b.createdAt - a.createdAt));
+    });
+
+    const config = normalizeOffscreenConfig(ext.offscreenConfig);
+    return NextResponse.json({ ok: true, scene, scenes: updatedScenes, config });
+  } catch (e) {
+    const { error, status } = classifyError(e);
+    return NextResponse.json({ ok: false, error }, { status: status || 500 });
+  }
+}
+
+/**
+ * PATCH /api/game/world/feed —— 保存幕后自动开关、频率、倾向与常驻引导词
+ */
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json().catch(() => null);
+    const sagaId = String(body?.sagaId || "").trim();
+    const sessionId = String(body?.sessionId || "").trim();
+    const incoming = body?.config && typeof body.config === "object" ? body.config : null;
+    if (!sagaId || !sessionId || !incoming) {
+      return NextResponse.json({ ok: false, error: "缺少 sagaId / sessionId / config" }, { status: 400 });
+    }
+
+    const savedConfig = await stateWriter.exclusive("session:" + sessionId, async () => {
+      const latest = await prisma.gameSession.findUnique({
+        where: { id: sessionId },
+        select: { extensions: true, sagaId: true },
+      });
+      if (!latest) throw Object.assign(new Error("找不到这个会话"), { status: 404 });
+      if (latest.sagaId && latest.sagaId !== sagaId) {
+        throw Object.assign(new Error("这个会话不属于该游戏本"), { status: 400 });
+      }
+      const latestExt = parseExtensions(latest.extensions);
+      const nextCfg = normalizeOffscreenConfig({
+        ...normalizeOffscreenConfig(latestExt.offscreenConfig),
+        ...incoming,
+      });
+      const merged = mergeExtensions(latest.extensions, { offscreenConfig: nextCfg } as any);
+      await prisma.gameSession.update({
+        where: { id: sessionId },
+        data: { extensions: merged as any },
+      });
+      return nextCfg;
+    });
+
+    return NextResponse.json({ ok: true, config: savedConfig });
   } catch (e) {
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status: status || 500 });

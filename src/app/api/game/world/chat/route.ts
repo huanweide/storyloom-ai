@@ -38,6 +38,7 @@ import { parseExtensions, type GameExtensions } from "@/core/game/session-extens
 import { normalizeThreads, repairDmPeers, openThread, pushOutgoing, appendNpcReply, advanceThreads, speakingAvailability, type RemoteThread } from "@/core/game/world-inbox";
 import { pickGroupResponders, groupMemosByNpc, memoFromDelta, mergeMemos, type ChatMemo } from "@/core/game/world-chat";
 import { appendEvent, buildMemoryBlock } from "@/core/game/world-memory";
+import { pactContext } from "@/core/game/pact-ledger";
 import { applyNpcMessages } from "@/core/game/world-relay";
 import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { expireOffers, normalizeOffers, offersWith, type PendingOffer } from "@/core/game/world-offer";
@@ -489,6 +490,7 @@ export async function POST(req: NextRequest) {
     const rawPromiseBlock = renderPromisesForPrompt({
       promises: promiseList, speaker, viewer: me, round, limit: 3,
     });
+    const pactBlock = pactContext(ext.pacts, speaker).slice(-600);
     const promiseBlock = rawPromiseBlock
       ? `${rawPromiseBlock}\n（提示：以上只是你们之前聊过或应下的事，并非必须照办的死命令——请结合眼下局势与你的人设语感，自行决定还提不提、照不照办、改口还是干脆觉得早没必要提；若明确取消或改口，可用 resolve_promise 更新。）`
       : "";
@@ -590,6 +592,7 @@ export async function POST(req: NextRequest) {
         : []),
       ...(factsBlock ? [`你知道这些事（可以引用，不必全说）：\n${factsBlock}`] : []),
       ...(promiseBlock ? [promiseBlock] : []),
+      ...(pactBlock ? [pactBlock] : []),
       ...(heardBlock ? [heardBlock] : []),
       ...(memoBlock ? [memoBlock] : []),
       ...(shortMemoryBlock ? [shortMemoryBlock] : []),

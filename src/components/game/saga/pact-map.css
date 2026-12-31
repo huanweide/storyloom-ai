@@ -137,3 +137,25 @@
   .pact-atlas .atlas-world .nvmap-kid { font-size: 14px; }
 }
 
+
+/* 三态（2026-12-31）：亲历实线；远远见过点线；只是听说虚线 */
+.pact-atlas .nvmap-tile[data-presence="heard"] { border-style: dashed; }
+.pact-atlas .nvmap-tile[data-presence="seen"] { border-style: dotted; }
+/* 新长出来的一块：一次性入场（900ms 后褪去） */
+.pact-atlas .nvmap-tile[data-fresh="1"] { animation: nvmap-fresh .62s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes nvmap-fresh {
+  0% { opacity: 0; transform: scale(.86); }
+  60% { opacity: 1; transform: scale(1.03); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pact-atlas .nvmap-tile[data-fresh="1"] { animation: none; }
+}
+/* 此地出过什么：右下角一枚点（玩家亲手拿到过） */
+.pact-atlas .nvmap-find {
+  position: absolute; right: 9px; bottom: 7px;
+  font-size: 12px; line-height: 1; color: #8c5a1e;
+  text-shadow: 0 0 3px #fff8e8;
+  pointer-events: none;
+}
+.pact-atlas .nvmap-tile.has-img .nvmap-find { color: #ffe6a8; text-shadow: 0 0 4px #1f1b15; }

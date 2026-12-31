@@ -14,18 +14,23 @@ import { visitState } from "./town-visit";
 const word = z.string().trim().min(1).max(80);
 const number = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const termsSchema = z.object({
+  freeform: z.boolean().optional(),
   hunt: z.object({
     source:z.enum(["card","rumor"]), aim:z.enum(["find","fight","kill"]), together:z.boolean()
   }).optional(),
   onsite: z.literal(true).optional(), exchange: z.enum(["loan","sale"]).optional(),
   issuer: word, holder: z.string().trim().max(80),
   title: word, text: z.string().trim().min(1).max(800),
-  name: word, parent: z.string().trim().max(80),
+  name: z.string().trim().max(80), parent: z.string().trim().max(80),
   reward: rewardSchema, mode: z.enum(["advance", "escrow", "credit"]),
-  kind: z.enum(["delivery", "collect", "visit", "deed"]), subject: word,
+  kind: z.enum(["delivery", "collect", "visit", "deed"]), subject: z.string().trim().max(80),
   recipient: z.string().trim().max(80).optional(), returnProof: z.boolean().optional(),
   until: number.nullable().optional(), witnesses: z.array(word).max(12).optional(),
   faction: z.string().trim().max(40).optional(),
+}).superRefine((t, ctx) => {
+  if (t.freeform) return;
+  if (!t.name.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "name required", path: ["name"] });
+  if (!t.subject.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "subject required", path: ["subject"] });
 });
 export type PactTerms = z.infer<typeof termsSchema>;
 const logSchema = z.object({
@@ -108,9 +113,25 @@ function together(w: World, who: string, other: string) {
   return !!here && !!other && exists(w, other) && location(w, other) === here;
 }
 
+/** 任务栏公开悬赏（stage === "open"）：在场与过路人物均可看到，可主动向发榜人打听、询价或揭榜。 */
+export function publicBountyContext(book: PactBook | undefined): string {
+  const open = (book?.jobs || []).filter((j) => j.stage === "open");
+  if (!open.length) return "";
+  const lines = open.slice(-8).map((j) => {
+    const t = j.terms;
+    const extra = t.freeform
+      ? ""
+      : `（${[targetText(t), payText(t.reward, j.currency), modes[t.mode]].filter(Boolean).join(" · ")}）`;
+    const last = j.log.filter((l) => !["draft", "revise", "post"].includes(l.action)).at(-1)?.line;
+    return `- [发榜人：${t.issuer}] 「${t.title}」：${t.text}${extra}${last ? `。近期回帖：${last}` : ""}`;
+  });
+  return `【任务栏公开悬赏（在场与过路人物均可看到，可主动向发榜人打听、询价、谈条件或揭榜）】\n${lines.join("\n")}`;
+}
+
 export function pactContext(book: PactBook | undefined, who: string): string {
   if (!book || !who) return "";
   const lines = book.jobs.flatMap(j => {
+    if (j.stage === "open") return [];
     const logs = j.log.filter(l => l.knownBy.includes(who));
     if (!logs.length) return [];
     const latest = logs.slice(-3).map(l => l.line).join("。");
@@ -125,6 +146,9 @@ export function pactContext(book: PactBook | undefined, who: string): string {
         (t.exchange==="loan"?"本金已还":"钱货两清"):"未交割";
       return [latest+"。以第"+j.version+"版为准，"+detail+"。"+stages[j.stage]+"，"+state+"。"];
     }
+    if(t.freeform){
+      return ["「" + t.title + "」：" + t.text + "。近况：" + latest + "。" + stages[j.stage] + "。"];
+    }
     const goal = t.kind === "deed" ? t.text : goals[t.kind] + "「" + t.subject + "」";
     const price = "第" + j.version + "版 · " + payText(t.reward,j.currency) + " · " + modes[t.mode];
     const proof = t.returnProof ? "，须回" + j.origin + "交差" : "";
@@ -132,7 +156,9 @@ export function pactContext(book: PactBook | undefined, who: string): string {
     return ["「" + t.title + "」" + targetText(t) + "，" + goal + proof + "。近况：" + latest
       + "。报酬按" + price + "，" + stages[j.stage] + "。"];
   });
-  return lines.length ? "【此人知晓的约定与见闻，履约和给付必须经任务栏核验】\n" + lines.slice(-10).join("\n") : "";
+  const priv = lines.length ? "【此人知晓的约定与见闻，履约和给付必须经任务栏核验】\n" + lines.slice(-10).join("\n") : "";
+  const pub = publicBountyContext(book);
+  return [priv, pub].filter(Boolean).join("\n");
 }
 
 
@@ -280,6 +306,8 @@ function validate(w: World, terms?: PactTerms): PactTerms {
       fail("卖方已无此物，或物品不可交易。");
     t.title=t.exchange==="loan"?"借款 · "+t.reward.amount+w.currency:"买卖 · "+t.subject;
   }
+  if (t.freeform && (t.exchange || t.hunt || t.kind === "delivery"))
+    fail("自由约定不能混用交易、追索或送件校验。");
   if (t.kind === "delivery" && (!t.recipient || t.recipient === t.holder || !exists(w, t.recipient)))
     fail("送件须指定真实的收件人。");
   if (t.witnesses) {
@@ -325,6 +353,13 @@ function seal(w: World, j: Pact, cmd: PactCommand) {
     j.settledRound=w.round;
     return log(w,j,cmd,t.issuer+"付给"+t.holder+sum+"，已收下「"+t.subject+"」一件。",audience,"promise_kept");
   }
+  if (t.freeform) {
+    j.stage = "active";
+    j.sealedRound = w.round;
+    j.payment = "none";
+    const audience = [...parties(j), ...witnessHere(w, j, w.me)];
+    return log(w, j, cmd, t.issuer + "与" + t.holder + "立下自由约定「" + t.title + "」第" + j.version + "版。", audience, "promise");
+  }
   if ((t.returnProof || t.kind === "delivery" || t.kind === "collect") && !j.origin) fail("先问清委托人的交接地点。");
   if (t.mode !== "credit") {
     reserve(w, j);
@@ -368,6 +403,14 @@ function receiptSource(j: Pact) { return "原约回执 · " + j.id + " · " + j.
 function finish(w: LedgerWorld, j: Pact, cmd: PactCommand, fact: string) {
   const { holder, title, mode } = j.terms;
   if (j.settledRound != null) fail("这份约定已有履约记录。");
+  if (j.terms.freeform) {
+    j.settledRound = w.round;
+    j.stage = "done";
+    j.payment = "none";
+    const line = fact + "。「" + title + "」已完成。";
+    trust(w, j, 3, "如约办成「" + title + "」");
+    return log(w, j, cmd, line, [...parties(j), ...witnessHere(w, j, holder)], "promise_kept");
+  }
   if (mode === "escrow") release(w, j);
   else if (mode === "credit") j.payment = "owed";
   else if (j.payment !== "paid") fail("未查到先付的转账记录。");
@@ -386,6 +429,9 @@ function finish(w: LedgerWorld, j: Pact, cmd: PactCommand, fact: string) {
 function perform(w: LedgerWorld, j: Pact, cmd: PactCommand) {
   const t = j.terms;
   const { name, subject, kind, issuer, holder, recipient } = t;
+  if (t.freeform) {
+    return finish(w, j, cmd, holder + "已按自由约定标记完成「" + t.title + "」");
+  }
   if (!t.hunt && location(w, holder) !== name) fail("还未抵达「" + name + "」。");
   let fact: string;
   const observers = [holder, ...witnessHere(w, j, holder)];

@@ -39,6 +39,21 @@ export function mergeBattleNarrative(
   return { narrative: next, addedChars: Math.max(0, next.length - prevLen) };
 }
 
+/** 剥离正文中追加的战录块；不传 battleIds 则剥离全部 【战录·...】。 */
+export function stripBattleNarratives(narrative: string, battleIds?: string[]): string {
+  const base = String(narrative || "");
+  if (!base) return "";
+  if (battleIds && battleIds.length > 0) {
+    let out = base;
+    for (const id of battleIds) {
+      if (!id) continue;
+      out = out.replace(new RegExp(`\\n*【战录·${escapeRegExp(id)}】[\\s\\S]*?(?=\\n*【战录·|$)`, "g"), "");
+    }
+    return out.trim();
+  }
+  return base.replace(/\n*【战录·[^】]+】[\s\S]*?(?=\n*【战录·|$)/g, "").trim();
+}
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

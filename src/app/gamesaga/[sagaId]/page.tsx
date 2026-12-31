@@ -74,8 +74,12 @@ import { SocialPanel } from "@/components/game/saga/SocialPanel";
 import { VoicePromptPanel } from "@/components/game/saga/VoicePromptPanel";
 import { GameStylePanel } from "@/components/game/saga/GameStylePanel";
 import { StoryWorkbench } from "@/components/game/saga/StoryWorkbench";
-import { CausalityDrawerPanel } from "@/components/game/saga/CausalityDrawerPanel";
 import { WorldWorkbench } from "@/components/game/saga/WorldWorkbench";
+import {
+  isNearBottom,
+  pickLatestResumableChapter,
+  resolveScrollTargetOnChapterOpen,
+} from "@/core/game/scroll-latch";
 import type { WorldCategory } from "@/lib/world-category-classifier";
 import { resolveClickTarget } from "@/core/game/card-target";
 import { parseDiscovery, type DiscoveryKind } from "@/core/game/discovery-view";
@@ -274,11 +278,9 @@ interface DiceState {
   } | null;
 }
 
-/** 抽屉标题：每个书脊入口只回答一件事，目录不再混入事件、伏笔或世界。 */
+/** 抽屉标题：左栏只留目录与自在，伏笔统一归入「线」工作台，去掉无真实语义的「事」。 */
 const DRAWER_TITLES = {
   toc: "章 目",
-  plot: "事 件",
-  causality: "伏 笔",
   freedom: "自 在",
 } as const;
 type LeftTab = keyof typeof DRAWER_TITLES;
@@ -288,6 +290,7 @@ const RIGHT_TABS = [
   // 「本局」而不是「世界」：设定本身在书脊「世」里改，这里只回答"这一局在讲什么"
   { key: "world", label: "本局", icon: "globe" },
   { key: "map", label: "地图", icon: "map" },
+  { key: "voice", label: "语气", icon: "sliders" },
 ] as const;
 /**
  * 阅读设置（第 23 项）：字号 / 行距各三档。
@@ -563,10 +566,11 @@ function SagaDetailInner() {
   /** 超字数提示：同一章只提醒一次，给玩家「为什么马上要收尾」的迹象 */
   const endHintRef = useRef<string | null>(null);
   const prevModalOpenRef = useRef(false);
-  // ── 战斗 / 切磋模块（2026-12-05）：独立于正文流，结束后以卡片接在正文最后 ──
+  // ── 战斗 / 切磋模块（2026-12-05）：独立于正文流，轮次旁极简封装入口 + 浮层战阵工作台 ──
   const [battles, setBattles] = useState<BattleRecord[]>([]);
   const [battleBookOpen, setBattleBookOpen] = useState(false);
   const [activeBattle, setActiveBattle] = useState<BattleRecord | null>(null);
+  const [roundBattlesPopup, setRoundBattlesPopup] = useState<number | null>(null);
   const activeBattleRef = useRef<BattleRecord | null>(null);
   useEffect(() => { activeBattleRef.current = activeBattle; }, [activeBattle]);
   const loadBattles = useCallback(async () => {
@@ -574,13 +578,18 @@ function SagaDetailInner() {
       const r = await fetch(`/api/game/battle?sagaId=${encodeURIComponent(sagaId)}`);
       const d = await r.json().catch(() => ({}));
       if (Array.isArray(d.battles)) {
-        // 最新在前：「战录」打开最近一场，正文末尾的卡片也是新战斗靠前
-        const rows = (d.battles as BattleRecord[]).slice().sort((a, b) => String(b.createdAt || "") .localeCompare(String(a.createdAt || "")));
+        // 最新在前：「战录」打开最近一场
+        const rows = (d.battles as BattleRecord[]).slice().sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
         setBattles(rows);
       }
     } catch { /* 战斗记录读不到不影响正文 */ }
   }, [sagaId]);
   useEffect(() => { void loadBattles(); }, [loadBattles]);
+  const currentSessionId = sessionId || activeChapter?.sessionId || null;
+  const sessionBattles = useMemo(
+    () => battles.filter((b) => !currentSessionId || !b.sessionId || b.sessionId === currentSessionId),
+    [battles, currentSessionId],
+  );
   const requestingBattle=useRef(false);
   const fieldBattle=useRef<string|null>(null);
   function closeBattle(id:string) {
@@ -679,7 +688,7 @@ function SagaDetailInner() {
   engagementSession.current = sessionId;
   const engageNearby = async (target: string, kind: "spar" | "attack" | "continue", words: string, others?: string[]) => {
     if (!sessionId || status !== "playing" || pendingActionRef.current || requestingBattle.current) return "此刻无法交手。";
-    if (battles.some(b => b.status === "active")) return "已有交锋，先回战阵。";
+    if (sessionBattles.some(b => b.status === "active")) return "已有交锋，先回战阵。";
     requestingBattle.current = true;
     try {
       const res = await fetch("/api/game/battle", {
@@ -729,8 +738,10 @@ function SagaDetailInner() {
   const composingRef = useRef(false);
   /** 正文滚动容器：生成时不打扰，生成完只跳到新内容的开头 */
   const narrativeRef = useRef<HTMLDivElement | null>(null);
-  /** v3.94：主阅读滚动容器（<main>）——顶栏「直达底部」与全局自动滚底开关共用。 */
+  /** v3.94：主阅读滚动容器（<main>）——智能粘底锁与顶栏「直达底部」共用。 */
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
+  const programmaticScrollUntilRef = useRef(0);
   const [autoScrollBottom, setAutoScrollBottom] = useState(true);
   useEffect(() => {
     try {
@@ -744,7 +755,11 @@ function SagaDetailInner() {
       try { localStorage.setItem("storyloom_auto_scroll", next ? "1" : "0"); } catch { /* ignore */ }
       if (next) {
         const el = mainScrollRef.current;
-        if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        if (el) {
+          pinnedToBottomRef.current = true;
+          programmaticScrollUntilRef.current = Date.now() + 300;
+          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        }
       }
       return next;
     });
@@ -752,8 +767,29 @@ function SagaDetailInner() {
   const jumpToLatest = useCallback((instant = false) => {
     const el = mainScrollRef.current;
     if (!el) return;
+    pinnedToBottomRef.current = true;
+    programmaticScrollUntilRef.current = Date.now() + 300;
     const reduce = instant || (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
     el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+  }, []);
+  const scrollMainToTop = useCallback(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    pinnedToBottomRef.current = false;
+    programmaticScrollUntilRef.current = Date.now() + 300;
+    el.scrollTo({ top: 0, behavior: "auto" });
+  }, []);
+  const handleMainWheel = useCallback((e: React.WheelEvent<HTMLElement>) => {
+    if (e.deltaY < 0) pinnedToBottomRef.current = false;
+  }, []);
+  const handleMainScroll = useCallback((e: React.UIEvent<HTMLElement>) => {
+    if (Date.now() < programmaticScrollUntilRef.current) return;
+    const el = e.currentTarget;
+    pinnedToBottomRef.current = isNearBottom({
+      scrollTop: el.scrollTop,
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    });
   }, []);
   /** 位置跳转（隐藏式）：章节轮次一多就找不到刚看的那段 */
   const [showIndex, setShowIndex] = useState(false);
@@ -1023,18 +1059,19 @@ function SagaDetailInner() {
   const [entities, setEntities] = useState<GEntity[]>([]);
   const [items, setItems] = useState<GItem[]>([]);
   const [turns, setTurns] = useState<TurnRec[]>([]);
-  // 所有生成上下文（流式吐字 / 开始生成 / 预览出现 / 新轮落定 / 选项出现）默认自动滚到最底部
+  // 智能粘底锁：仅在用户本来贴底且正在生成/流式吐字时才跟随底部；一旦上滑立刻解锁不拽回
   useEffect(() => {
-    if (!autoScrollBottom) return;
-    if (status === "generating" || streamed || turnPreview || turns.length > 0) {
+    if (!autoScrollBottom || !pinnedToBottomRef.current) return;
+    if (status === "generating" || Boolean(streamed)) {
       const id = window.requestAnimationFrame(() => {
         const el = mainScrollRef.current;
-        if (!el) return;
-        el.scrollTo({ top: el.scrollHeight, behavior: status === "generating" || streamed ? "auto" : "smooth" });
+        if (!el || !pinnedToBottomRef.current) return;
+        programmaticScrollUntilRef.current = Date.now() + 180;
+        el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
       });
       return () => window.cancelAnimationFrame(id);
     }
-  }, [autoScrollBottom, status, streamed, turnPreview, turns.length, narrative, options.length]);
+  }, [autoScrollBottom, status, streamed]);
   // v3.86.0：外侧「此身」栏——任何世界账本广播（换装/束缚/攻击/互动/回合推进）后重读主角人物卡；切回页面也会由 round/turns 触发
   useEffect(() => {
     const off = onLedgerChanged((d) => {
@@ -1117,7 +1154,7 @@ function SagaDetailInner() {
   const [places, setPlaces] = useState<PlaceState>({ current: "", known: [], visits: {} });
   const [mapOpen, setMapOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("toc");
-  const [rightTab, setRightTab] = useState<"text" | "backpack" | "world" | "map">("text");
+  const [rightTab, setRightTab] = useState<"text" | "backpack" | "world" | "map" | "voice">("text");
 
   /**
    * 城里的动静（2026-11-27）。
@@ -1169,6 +1206,16 @@ function SagaDetailInner() {
   const [discoveries, setDiscoveries] = useState<Array<{ id: number; label: string; kind?: DiscoveryKind }>>([]);
   /** 翅端（2026-12-31 半实）：发现不再在书眉弹浮体，改从正文锚点起一道光飞进落点 */
   const chiduanRef = useRef<ChiduanFxHandle>(null);
+  /** 翅端开关（简易设置，记本机）与同轮去重（流里的 NE|/CI| 与 done.discoveries 会各报一次） */
+  const chiduanOnRef = useRef(true);
+  const [chiduanOn, setChiduanOn] = useState(true);
+  const chiduanSeenRef = useRef<Set<string>>(new Set());
+  /** 简易设置（2026-12-31）：声音与翅端开关收在游戏页顶栏，不用跳设置页 */
+  const [showQuickSettings, setShowQuickSettings] = useState(false);
+  const [quickBgmOn, setQuickBgmOn] = useState(true);
+  const [quickSfxOn, setQuickSfxOn] = useState(true);
+  const [quickBgmVol, setQuickBgmVol] = useState(0.32);
+  const [quickSfxVol, setQuickSfxVol] = useState(0.38);
   const [newItemKeys, setNewItemKeys] = useState<Set<string>>(new Set());
   const newItemKeysRef = useRef<Set<string>>(new Set());
   // 及时演算扫描缓冲：token 流按行解析 NE|/CI| 标记（不完整行留在缓冲）
@@ -1301,6 +1348,36 @@ useEffect(() => {
     }
     prevModalOpenRef.current = anyModal;
   }, [showChat, showSocial, familyOpen, marketOpen, tasksOpen]);
+  // 简易设置：音频状态跟引擎走（别的入口改了静音/音量这里同步）；翅端开关记本机
+  useEffect(() => {
+    const sync = () => {
+      setQuickBgmOn(!gameAudio.getBgmMuted());
+      setQuickSfxOn(!gameAudio.getSfxMuted());
+      setQuickBgmVol(gameAudio.getBgmVolume());
+      setQuickSfxVol(gameAudio.getSfxVolume());
+    };
+    sync();
+    const unsub = gameAudio.subscribe(sync);
+    try {
+      const on = localStorage.getItem("nf-chiduan-fx") !== "0";
+      chiduanOnRef.current = on;
+      setChiduanOn(on);
+    } catch {
+      /* 隐私模式：默认开 */
+    }
+    return () => {
+      unsub();
+    };
+  }, []);
+  const toggleChiduanFx = useCallback((next: boolean) => {
+    chiduanOnRef.current = next;
+    setChiduanOn(next);
+    try {
+      localStorage.setItem("nf-chiduan-fx", next ? "1" : "0");
+    } catch {
+      /* 记不住就这次生效 */
+    }
+  }, []);
 
   /**
    * 视觉验收用：?demo=dice 直接摆一张落定的检定卡。
@@ -1338,23 +1415,31 @@ useEffect(() => {
     kind?: DiscoveryKind,
     cue?: { name?: string; text?: string; kind?: ChiduanKind; sink?: ChiduanSink },
   ) => {
-    // 发现类轻音效：限频在音频引擎里做（1.5 秒内只响一次），不吵
-    if (kind) gameAudio.discoverChime(kind === "item" ? "item" : kind === "relation" ? "person" : "insight");
-    const id = ++discoveryIdRef.current;
-    setDiscoveries((prev) => [...prev, { id, label, kind }].slice(-6));
-    // 留 4 秒：读屏播报与回看用；画面上的反馈改由翅端的光承担
-    setTimeout(() => setDiscoveries((prev) => prev.filter((d) => d.id !== id)), 4000);
-    // 翅端（2026-12-31）：同一条发现化成一道光，从正文里的词飞进落点
     const dv = parseDiscovery(label, kind ? { kind } : undefined);
     const cname = (cue?.name || dv.text || "").trim();
-    if (cname) {
+    // 自动做完一遍就够（2026-12-31）：同一条发现，流里的 NE|/CI| 与结算的 done.discoveries
+    // 会各报一次——同一轮里同一个名字只演一次，不重复飞光、不重复响。
+    const dedupeKey = cname.toLowerCase();
+    if (dedupeKey) {
+      if (chiduanSeenRef.current.has(dedupeKey)) return;
+      chiduanSeenRef.current.add(dedupeKey);
+    }
+    if (chiduanOnRef.current && cname) {
+      // 翅端：从正文里的词起一道光飞进落点；起飞/落地两段音由光效层自己带（同属音效开关）
       chiduanRef.current?.fire({
         kind: cue?.kind || (kind as ChiduanKind) || dv.kind,
         name: cname,
         text: cue?.text || dv.text || cname,
         sink: cue?.sink,
       });
+    } else if (kind) {
+      // 关掉翅端、或没有名字可锚：退回原来的发现轻音
+      gameAudio.discoverChime(kind === "item" ? "item" : kind === "relation" ? "person" : "insight");
     }
+    const id = ++discoveryIdRef.current;
+    setDiscoveries((prev) => [...prev, { id, label, kind }].slice(-6));
+    // 留 4 秒：读屏播报与回看用；画面上的反馈改由翅端的光承担
+    setTimeout(() => setDiscoveries((prev) => prev.filter((d) => d.id !== id)), 4000);
   }, []);
 
   // 新物品高亮 + 音效 + 自动切到背包页
@@ -1468,7 +1553,7 @@ useEffect(() => {
         fireDiscovery(kind === "character" ? `角色卡·${name}` : `发现${type}·${name}`, kind === "character" ? "world" : undefined, {
           name,
           text: name,
-          // 人 → 人物（书脊「人」）；势力/地点 → 世界书（书脊「世」）
+          // 人 → 人物（书脊「我」）；势力/地点 → 世界书（书脊「世」）
           kind: kind === "character" ? "character" : "world",
         });
         // 语义检测到的实体立刻进 entities：正文里这个人当场就能点开角色卡，
@@ -1598,6 +1683,7 @@ useEffect(() => {
     setPlotProgress(0);
     markBufRef.current = "";
     firedMarksRef.current = new Set();
+    chiduanSeenRef.current = new Set();
     // 新的一程：本程好感账清零（start 会重置会话，旧增量不属于这一章）
     relationDeltasRef.current = new Map();
     const controller = new AbortController();
@@ -1715,7 +1801,7 @@ useEffect(() => {
     // 掷骰请求与动画期间 status 仍是 playing；pending 占位是同步设置的第二道锁，
     // 防止重复回车/连点把原行动覆盖掉。
     if (!sessionId || status !== "playing" || pendingActionRef.current || requestingBattle.current) return false;
-    const liveBattle = battles.find((b) => b.status === "active");
+    const liveBattle = sessionBattles.find((b) => b.status === "active");
     if (liveBattle) {
       toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
       return false;
@@ -1766,7 +1852,7 @@ useEffect(() => {
     const sent = v.text;
     const po = pendingOptionRef.current;
     const asOption = !!po && po.text === sent;
-    if(!asOption && status==="playing" && !pendingActionRef.current && !battles.some(b=>b.status==="active")){
+    if(!asOption && status==="playing" && !pendingActionRef.current && !sessionBattles.some(b=>b.status==="active")){
       const handled=worldCommand.run(sent,saga?.playAsName||"主角",deskPresent,focusNpc||undefined);
       if(handled){
         void handled.then(ok=>{if(ok)setCustomInput(old=>old.trim()===sent?"":old)});
@@ -2114,7 +2200,7 @@ useEffect(() => {
      * 战斗闸门（2026-12-05 用户令）：战斗是本程上下文的一部分，
      * 没收束（打完/停手并留下收手正文）就不许继续推正文——否则上下文会忘记战斗过程。
      */
-    const liveBattle = battles.find((b) => b.status === "active");
+    const liveBattle = sessionBattles.find((b) => b.status === "active");
     if (liveBattle) {
       // 只拦「已确认进入、但还没收束」的战斗；不把人强拽进界面
       toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
@@ -2125,6 +2211,7 @@ useEffect(() => {
   setStatus("generating");
   setStreamed("");
   setWorldNote(null);
+  chiduanSeenRef.current = new Set();
     // 选择先行：玩家按下行动的这一刻就把"你的选择"钉在正文里，
     // 后面的流式正文挂在它下面——视口结构从一开始就定好，不再二次重排。
     setPendingTurn({ round: round + 1, playerAction: actionText });
@@ -2279,16 +2366,14 @@ useEffect(() => {
           }
           return [...prev, appendedTurn];
         });
-        // 生成完毕：这一轮的开头如果在视野里（玩家正跟着流式读），就**不动**——
-        // 生成途中一直在跟随底部，正文落地时玩家已经读到那儿了，再跳一次就是「瞬移」；
-        // 只有这一轮整段都不在视野（玩家中途翻走了）才把开头带回眼前，而且是平滑的。
+        // 仅在开启跟随且用户仍贴底时自动跟进新落地的一轮；已上滑回看则保持原位不拽回
         setTimeout(() => {
-          const el = document.getElementById(`turn-${newRound}`);
+          if (!autoScrollBottom || !pinnedToBottomRef.current) return;
+          const el = mainScrollRef.current;
           if (!el) return;
-          const r = el.getBoundingClientRect();
-          const inView = r.top < window.innerHeight && r.bottom > 0;
-          if (!inView) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 80);
+          programmaticScrollUntilRef.current = Date.now() + 260;
+          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        }, 80);
     gameAudio.playSfx("story");
     // 回执落定的一声轻响：按档位不同音色（得手/有代价/受阻/丧命/未定），很小声不压 BGM。
   gameAudio.attemptReveal(String(done.attemptOutcome || "undecided"));
@@ -2463,28 +2548,46 @@ useEffect(() => {
     void load();
   };
 
-  // ── 回退上一轮（后悔药）：删本轮 gameState 并回滚会话，用后端权威摘要整体覆盖 ──
+  const hasCurrentRoundBattle = useMemo(() => {
+    if (round < 1) return false;
+    const latestTurn = turns[turns.length - 1];
+    return (
+      sessionBattles.some((b) => (b.triggerRound ?? round) >= round) ||
+      /【战录·/.test(latestTurn?.narrative || "")
+    );
+  }, [sessionBattles, round, turns]);
+  const canUndo = status === "playing" && !endingChapter && (round > 1 || hasCurrentRoundBattle);
+
+  // ── 撤回 / 回退（支持整轮回退，也支持第 1 轮仅撤销本轮战斗，使战斗彻底消失、一切重置）──
   const rollbackLastRound = async () => {
-    if (!sessionId || round <= 1 || status !== "playing") return;
+    if (!sessionId || status !== "playing" || (round <= 1 && !hasCurrentRoundBattle)) return;
+    const battleOnly = round <= 1 && hasCurrentRoundBattle;
     if (
       !(await confirmDialog({
-        title: `撤回第 ${round} 轮？`,
-        description: "该轮叙事、物品与实体变动将一并删除，回退后可换一个行动重来。",
-        confirmText: "撤回本轮",
-        cancelText: "保留",
+        title: battleOnly ? "撤回本轮战斗？" : `撤回第 ${round} 轮？`,
+        description: battleOnly
+          ? "将重置本轮内容与战斗。"
+          : "该轮叙事、战斗、物品与实体变动将一并重置。",
+        confirmText: "撤回",
+        cancelText: "取消",
         danger: true,
       }))
     )
       return;
     setStatus("generating");
     try {
-      const res = await fetch(`/api/game/state?sessionId=${encodeURIComponent(sessionId)}&round=${round}`, { method: "DELETE" });
+      const url = battleOnly
+        ? `/api/game/state?sessionId=${encodeURIComponent(sessionId)}&round=${round}&mode=battle`
+        : `/api/game/state?sessionId=${encodeURIComponent(sessionId)}&round=${round}`;
+      const res = await fetch(url, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "回退失败");
       const sm = data.summary;
+      setActiveBattle(null);
+      setRoundBattlesPopup(null);
       setRound(sm.currentRound || 0);
       setTotalWords(sm.totalWords || 0);
-            if (typeof sm.maxWords === "number" && sm.maxWords > 0) setWordTarget(clampChapterWords(sm.maxWords));
+      if (typeof sm.maxWords === "number" && sm.maxWords > 0) setWordTarget(clampChapterWords(sm.maxWords));
       setActiveChapter((prev) => prev ? {
         ...prev,
         sessionRound: sm.currentRound || 0,
@@ -2498,9 +2601,18 @@ useEffect(() => {
       setEntities((sm.entities || []) as GEntity[]);
       setNarrative(sm.narrative || "");
       setOptions((sm.options || []) as GameOption[]);
-      setTurns((prev) => prev.filter((t) => t.round <= (sm.currentRound || 0)));
+      if (battleOnly) {
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.round === round ? { ...t, narrative: sm.narrative || t.narrative } : t,
+          ),
+        );
+      } else {
+        setTurns((prev) => prev.filter((t) => t.round <= (sm.currentRound || 0)));
+      }
       setStreamed("");
-      toastSuccess(`已回退到第 ${sm.currentRound} 轮，换一个行动重来`);
+      await loadBattles();
+      toastSuccess(battleOnly ? "已撤回本轮战斗" : `已回退到第 ${sm.currentRound} 轮`);
       setStatus("playing");
     } catch (e: any) {
       toastError(e.message || "回退失败");
@@ -2673,7 +2785,7 @@ useEffect(() => {
   const [showGive, setShowGive] = useState(false); // 赠予：展开主角物品选择
   const interactWith = (name: string, actionType: string, text: string, extra?: Record<string, unknown>) => {
     if(actionType==="custom" && !extra && !/赎回.*〔wf:study:/.test(text) && status==="playing" && !pendingActionRef.current &&
-       !battles.some(b=>b.status==="active") && worldCommand.run(text,saga?.playAsName||"主角",[name,...deskPresent],name))return;
+       !sessionBattles.some(b=>b.status==="active") && worldCommand.run(text,saga?.playAsName||"主角",[name,...deskPresent],name))return;
     setInteractChar(null);
     setShowGive(false);
     // target 显式带上：引擎结算好感时用它，不从正文里猜人名
@@ -2766,6 +2878,12 @@ useEffect(() => {
        * 界面允许、后端拒绝，是最难解释的一种不一致。
        */
       setStatus(chapter.status === "archived" ? "idle" : "playing");
+      // 归档历史节从开头读；活跃节默认落到最新末尾
+      const target = resolveScrollTargetOnChapterOpen(chapter.status);
+      window.requestAnimationFrame(() => {
+        if (target === "top") scrollMainToTop();
+        else jumpToLatest(true);
+      });
     } catch (e: any) {
       toastError(e.message || "恢复进度失败");
       setStatus("idle");
@@ -2781,13 +2899,8 @@ useEffect(() => {
     let fresh = false;
     try { fresh = new URLSearchParams(window.location.search).get("fresh") === "1"; } catch { /* ignore */ }
     if (fresh) return; // 开新章路径自己处理
-    // 按"最后玩的时间"选，不按轮次多寡（2026-11-27）：
-    // 第 2 章玩了 6 轮、第 3 章刚开 1 轮时，玩家最后玩的是第 3 章 —— 按轮次排会把他送回第 2 章。
-    const at = (c: SagaChapter) => Date.parse(c.sessionUpdatedAt || "") || 0;
-    const resumable = [...saga.chapters]
-      // v3.107：自动分节后的新节 sessionRound=0 但有 sessionId，仍是「接着上次」的活跃局
-      .filter((c) => !!c.sessionId && c.status !== "archived")
-      .sort((a, b) => at(b) - at(a))[0];
+    // 优先进入 index 最大的活跃节（自动分节后直接落到最新一节，如第 5 节）
+    const resumable = pickLatestResumableChapter(saga.chapters);
     if (!resumable) return;
     autoResumedRef.current = true;
     void resumeChapter(resumable);
@@ -2926,20 +3039,18 @@ useEffect(() => {
     await openNextChapter(current);
   };
 
-  // ── 结束本章：AI 自动写收尾（2-3 段，按当前视角口径）→ 归档本章（想停下来时用）──
+  // ── 换幕：主动写转场收尾（2-3 段，按当前视角口径）→ 归档本节并可接新节（平时自动无感分节，无需手动点）──
   const endChapter = async (auto = false) => {
     if (!sessionId) return;
-    // 换掉原生 confirm（2026-11-27）：全站其余破坏性动作都走同一套纸本弹窗，
-    // 这里弹系统框会突然变成操作系统语言，也挡不住误点「继续下一章」。
     // auto=true：字数到线自动收尾，不再多问一次。
     if (
       !auto &&
       !(await confirmDialog({
-        title: "结束本章？",
+        title: "换幕并开启新节？",
         description:
-          "AI 会先为这一章写 2-3 段收尾（自然落幕），然后归档。归档后仍可在左侧回看正文，也能继续本章或开新章。",
-        confirmText: "结束本章",
-        cancelText: "再写一会儿",
+          "AI 会先为当前这段写 2-3 段转场收尾并归档，省去中间过渡话术；平时满字会自动无感分节，无需手动点。",
+        confirmText: "换幕",
+        cancelText: "继续写",
       }))
     )
       return;
@@ -3258,7 +3369,6 @@ useEffect(() => {
       });
       if (!res.ok) throw new Error("切换失败");
       const label = mode === "god" ? "上帝镜头：全知群像，镜头自由；规则照旧" : mode === "third" ? "小说：镜头跟随，不合剧情时转成波折" : "沉浸：受距离与条件约束，成败真算";
-      if (mode === "god") setLeftTab("plot"); // 暗线账本在「情节」页，切过去就能看见
       toastSuccess(label);
       load();
     } catch (e: any) {
@@ -3605,7 +3715,7 @@ useEffect(() => {
       className={`game-root relative flex h-screen flex-col overflow-hidden bg-[var(--nv-void)] text-[var(--nv-text-secondary)] font-sans${zen ? " nv-zen" : ""}`}
     >
       {/* 翅端 · 落点光效层（2026-12-31 半实）：外置 canvas，挂到主题根，不挡点击 */}
-      <ChiduanFx ref={chiduanRef} />
+      <ChiduanFx ref={chiduanRef} enabled={chiduanOn} />
       {/* 阅读设置与专注模式的全部样式改动都收在这里（不改 globals.css）：
           - 正文只吃两个 CSS 变量，默认值兜底；
           - 专注时只收起书脊与书口两栏，正文与输入列不动。 */}
@@ -3767,9 +3877,9 @@ useEffect(() => {
             className={`zm-topctl${autoScrollBottom ? " ring-1 ring-[#9b3a2c]/60" : ""}`}
             aria-pressed={autoScrollBottom}
             data-testid="auto-scroll-toggle"
-            title="开启后，所有正文生成/流式输出时自动滚动到最底部"
+            title="开启后，仅在贴近底部时跟随新输出；上滑回看会自动解锁不拽回"
           >
-            {autoScrollBottom ? "自动滚底 · 开" : "自动滚底 · 关"}
+            {autoScrollBottom ? "跟随输出 · 开" : "跟随输出 · 关"}
           </button>
           <button onClick={() => setShowTutorial(true)} className="zm-topctl" title="怎么玩：模式区别 / 背包世界 / 发现提示">
             <Icon name="lightbulb" size={12} /> 指引
@@ -3954,37 +4064,30 @@ useEffect(() => {
           <div className="zm-spine-tools" role="navigation" aria-label="游戏本快捷入口">
             <button
               type="button"
-              className={showLeftDrawer && leftTab === "plot" ? "on" : ""}
-              onClick={() => selectLeftTab("plot")}
-              title="事 · 本轮进度 / 暗线 / 行动记录"
+              className={`zm-spine-toc-btn${showLeftDrawer && leftTab === "toc" ? " on" : ""}`}
+              onClick={() => selectLeftTab("toc")}
+              title="目 · 目录（切换或回看各节）"
               data-chiduan-sink="plot"
             >
-              事
+              目
             </button>
             <button
               type="button"
               className={sheetOpen ? "on" : ""}
               onClick={() => { setShowLeftDrawer(false); setSheetName(saga.playAsName || null); setSheetOpen(true); }}
-              title="人 · 角色卡 / 人物志 / 背包"
+              title="我 · 角色卡 / 人物名录 / 背包"
               data-chiduan-sink="person"
             >
-              人
-            </button>
-            <button
-              type="button"
-              className={showLeftDrawer && leftTab === "causality" ? "on" : ""}
-              onClick={() => selectLeftTab("causality")}
-              title="伏 · 因果与伏笔：记录 / 了结 / 生成故事线"
-              data-chiduan-sink="foreshadow"
-            >
-              伏
+              我
             </button>
             <button
               type="button"
               className={storyOpen ? "on" : ""}
               onClick={() => { setShowLeftDrawer(false); setStoryTab("elements"); setStoryOpen(true); }}
-              title="线 · 故事线工作台：总纲 / 时间轴 / 线索"
+              title="线 · 故事线 / 伏笔 / 世界线工作台"
+              data-chiduan-sink="foreshadow"
             >
+              线
               线
             </button>
             <button
@@ -3997,13 +4100,6 @@ useEffect(() => {
               世
             </button>
           </div>
-          <button
-            className={`zm-spine-btn${showLeftDrawer && leftTab === "toc" ? " on" : ""}`}
-            onClick={() => selectLeftTab("toc")}
-            title="目 · 只看章节目录"
-          >
-            目
-          </button>
           <button
             type="button"
             className={`zm-seal${showLeftDrawer && leftTab === "freedom" ? " on" : ""}`}
@@ -4027,150 +4123,75 @@ useEffect(() => {
                 <button onClick={() => setShowLeftDrawer(false)} className="text-sm text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-text-primary)]" aria-label="关闭侧栏">✕</button>
               </div>
           {leftTab === "toc" && (
-          <>
-          {/* 章节目录（2026-11-29 重做）：从"每章一张卡片 + 一颗全宽按钮"压成一行一章。
-              旧版一章要 78px，三章就吃掉抽屉三分之一，下面世界素材只剩两行能看
-              ——用户说的「显示不全」，一半是这里挤出来的。
-              现在一行约 26px：章号 / 章名 / 状态；点行就进去（归档章是只读回看）。 */}
-          <div className="zm-chaps" style={{ maxHeight: "31%" }}>
-            {saga.chapters.map((c) => {
-              const isActive = activeChapter?.id === c.id;
-              const archived = c.status === "archived";
-              // v3.107：自动分节后的新节已有会话（第 0 轮待续写）也算已开局——点行是接着写，不是重新开场
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="zm-toc-head">
+              <b>目录</b>
+              <span>共 {saga.chapters.length} 节</span>
+            </div>
+            <div className="zm-chaps custom-scrollbar">
+              {saga.chapters.map((c) => {
+                const isActive = activeChapter?.id === c.id;
+                const archived = c.status === "archived";
                 const started = !!c.sessionId;
-              return (
-                <div key={c.id} className={`zm-chap${isActive ? " on" : ""}${archived ? " done" : ""}`}>
-                  <button
-                    className="zm-chap-row"
-                    disabled={status === "generating"}
-                    onClick={() => {
-                      if (isActive) return;
-                      if (started || archived) resumeChapter(c);
-                      else startChapter(c);
-                    }}
-                    title={archived ? `回看第 ${c.index} 章（只读）` : started ? `回第 ${c.index} 章，接着上次` : `进第 ${c.index} 章（出发前）`}
-                  >
-                    <span className="zm-chap-no">{c.index}</span>
-                    <span className="zm-chap-t">{c.title}</span>
-                    <span className="zm-chap-m">
-                      {archived ? "已收束" : started ? (c.sessionRound > 0 ? `第 ${c.sessionRound} 轮` : "待续写") : "未开始"}
+                const words = (c.sessionRound > 0 ? (c as any).sessionWords : c.wordCount) || 0;
+                return (
+                  <div key={c.id} className={`zm-chap${isActive ? " on" : ""}${archived ? " done" : ""}`}>
+                    <button
+                      className="zm-chap-row"
+                      disabled={status === "generating"}
+                      onClick={() => {
+                        if (isActive) return;
+                        if (started || archived) resumeChapter(c);
+                        else startChapter(c);
+                      }}
+                      title={archived ? `回看第 ${c.index} 节（只读）` : started ? `进入第 ${c.index} 节` : `开启第 ${c.index} 节`}
+                    >
+                      <span className="zm-chap-no">{String(c.index).padStart(2, "0")}</span>
+                      <span className="zm-chap-t">{c.title}</span>
+                      <span className="zm-chap-m">
+                        {isActive && !archived ? "当前" : archived ? (words > 0 ? `${words} 字` : "已归档") : started ? "待续写" : "未开"}
+                      </span>
+                    </button>
+                    <span className="zm-chap-ops">
+                      {started && !archived && (
+                        <button
+                          onClick={() => { if (confirm(`重开第 ${c.index} 节？本节已有 ${c.sessionRound} 轮进度将被清空`)) startChapter(c); }}
+                          title="清空本节进度，从头重来"
+                        >
+                          <Icon name="history" size={10} />
+                        </button>
+                      )}
+                      <button onClick={() => renameChapter(c)} title="改名"><Icon name="pencil" size={10} /></button>
+                      <button onClick={() => deleteChapter(c)} title="删除"><Icon name="trash" size={10} /></button>
                     </span>
-                  </button>
-                  <span className="zm-chap-ops">
-                    {started && !archived && (
-                      <button
-                        onClick={() => { if (confirm(`重开第 ${c.index} 章？本章已有 ${c.sessionRound} 轮进度将被清空（建议先接着玩）`)) startChapter(c); }}
-                        title="清空本章进度，从开场重来（不可撤回）"
-                      >
-                        <Icon name="history" size={10} />
-                      </button>
-                    )}
-                    <button onClick={() => renameChapter(c)} title="改名"><Icon name="pencil" size={10} /></button>
-                    <button onClick={() => deleteChapter(c)} title="删除"><Icon name="trash" size={10} /></button>
-                  </span>
-                </div>
-              );
-            })}
+                  </div>
+                );
+              })}
+            </div>
+            {/* 章名风格：收尾或后台分节命名味道 */}
+            <div className="zm-chapset">
+              <span className="zm-chapset-k">节名</span>
+              {(["classic", "plain", "suspense", "off"] as const).map((st) => (
+                <button
+                  key={st}
+                  className={(saga.worldSettings?.chapterTitleStyle || "classic") === st ? "on" : ""}
+                  disabled={titleStyleBusy}
+                  onClick={() => void setTitleStyle(st)}
+                  title={
+                    st === "classic" ? "旧小说回目的味道：雪夜叩门、灯下无书"
+                      : st === "plain" ? "白描：直接写这一节发生的那件事"
+                        : st === "suspense" ? "悬念：点出那个没说破的东西"
+                          : "不起名，仍叫「第 N 节」"
+                  }
+                >
+                  {{ classic: "古典", plain: "白描", suspense: "悬念", off: "不起" }[st]}
+                </button>
+              ))}
+            </div>
           </div>
-          {/* 章名风格（2026-11-29）：收尾时模型顺带给三个候选，这里定它往哪个味道走。
-              「不起」= 仍叫「第 N 章」；玩家自己改过的名字不会被覆盖。 */}
-          <div className="zm-chapset">
-            <span className="zm-chapset-k">章名</span>
-            {(["classic", "plain", "suspense", "off"] as const).map((st) => (
-              <button
-                key={st}
-                className={(saga.worldSettings?.chapterTitleStyle || "classic") === st ? "on" : ""}
-                disabled={titleStyleBusy}
-                onClick={() => void setTitleStyle(st)}
-                title={
-                  st === "classic" ? "旧小说回目的味道：雪夜叩门、灯下无书"
-                    : st === "plain" ? "白描：直接写这一章发生的那件事"
-                      : st === "suspense" ? "悬念：点出那个没说破的东西"
-                        : "不起名，仍叫「第 N 章」"
-                }
-              >
-                {{ classic: "古典", plain: "白描", suspense: "悬念", off: "不起" }[st]}
-              </button>
-            ))}
-          </div>
-          </>
           )}
+          {leftTab === "freedom" && (
           <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-3 text-xs">
-            {/* 目录页只放章目与卷末小账——情节、人物、因果、故事、自由各走各的面板 */}
-            {leftTab === "toc" && (
-              <div className="zm-toc-end">
-                <span>卷 一</span>
-                <span>共 {saga.chapters.length} 章</span>
-                <span>
-                  {activeChapter
-                    ? `${(activeChapter.sessionRound > 0 ? (activeChapter as any).sessionWords : activeChapter.wordCount) || 0} 字`
-                    : "未开局"}
-                </span>
-              </div>
-            )}
-            {leftTab === "plot" && (
-              <div>
-                {/* 上帝/GM：暗线账本（全知特权的可视证据）——放在默认的情节页，进来就能看见 */}
-                {saga.narrativeMode === "god" && (
-                  <div className="mb-3 rounded-xl border border-[var(--nv-creative)]/25 bg-[var(--nv-creative-soft)]/40 p-2">
-                    <p className="mb-1 flex items-center gap-1.5 font-medium text-[var(--nv-text-primary)]">
-                      <Icon name="eye" size={12} className="text-[var(--nv-creative)]" /> 暗线账本
-                      <span className="rounded-full bg-[var(--nv-creative-soft)] px-1.5 text-[9px] text-[var(--nv-creative)]">全知镜头可见</span>
-                    </p>
-                    {saga.secretLedger.length === 0 && (
-                      <p className="italic text-[var(--nv-text-muted)]">还没有埋设中的暗线——AI 藏起来的伪装与真相会记在这里</p>
-                    )}
-                    {saga.secretLedger.map((s, i) => (
-                      <div key={`${s.name}-${i}`} className="mt-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/60 px-2 py-1.5">
-                        <p className="text-[var(--nv-text-primary)]">{s.name}{s.owner ? ` · ${s.owner}` : ""}</p>
-                        <p className="mt-0.5 text-[var(--nv-text-tertiary)]">真相：{s.truth}</p>
-                        <p className="mt-0.5 text-[9px] text-[var(--nv-text-muted)]">第 {s.round} 轮埋设</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="zm-toc-progress">
-                  <div className="zm-toc-progress-h">
-                    <span>情节进度</span>
-                    <b>{plotProgress}%</b>
-                  </div>
-                  <div className="zm-toc-progress-bar">
-                    <i style={{ width: `${plotProgress}%` }} />
-                  </div>
-                </div>
-                <p className="nv-sect-h mt-3">本章行动记录<span>{turns.filter((t) => !t.contextOnly).length} 轮</span></p>
-                {turns.length === 0 && <p className="mt-2 italic text-[var(--nv-text-muted)]">你做过的事会按轮次列在这里；点一条可跳回正文。</p>}
-                {turns.map((t) => (
-                  <button
-                    key={t.round}
-                    onClick={() => document.getElementById(`turn-${t.round}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                    title="点击跳到这一轮的正文"
-                    className="mt-2 block w-full rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)] px-2 py-1.5 text-left transition-colors hover:border-[var(--nv-creative-soft)]"
-                  >
-                    <p className="text-[var(--nv-creative)]">{t.contextOnly ? (t.sectionTitle || "上文") : `第${t.round}轮`}</p>
-                    <p className="mt-0.5 line-clamp-2 text-[var(--nv-text-tertiary)]">{t.playerAction}</p>
-                  </button>
-                ))}
-              </div>
-            )}
-            {/* 人物不再复制一份名单在目录里：书脊「人」直达完整角色卡。 */}
-            {/* 伏笔在这里直接可记、可销、可生成线；完整归线与时间轴在「线」工作台。 */}
-            {leftTab === "causality" && (
-              <CausalityDrawerPanel
-                sagaId={sagaId}
-                refreshKey={round}
-                busyDisabled={status !== "playing"}
-                onChanged={() => void load()}
-                onPursue={(item) => {
-                  setShowLeftDrawer(false);
-                  void act("custom", `我想顺着「${item.subject}」这条线索继续查：${item.description}`);
-                }}
-                onOpenFullWorkbench={() => { setShowLeftDrawer(false); setStoryTab("causal"); setStoryOpen(true); }}
-              />
-            )}
-            {/* 世界不在这里复制摘要：书脊「世」直接打开可编辑的世界工作台。 */}
-            {/* 自在：此处 / 即时行动牌 / 自由输入 */}
-            {leftTab === "freedom" && (
               <div className="space-y-4">
                 <FreedomSection
                   sessionId={sessionId}
@@ -4198,8 +4219,8 @@ useEffect(() => {
                   onAct={(text) => { setShowLeftDrawer(false); return act("custom", text); }}
                 />
               </div>
-            )}
           </div>
+          )}
             </div>
           </FloatingLayer>
         )}
@@ -4207,6 +4228,8 @@ useEffect(() => {
         {/* 中栏：版心 */}
         <main
           ref={mainScrollRef}
+          onScroll={handleMainScroll}
+          onWheel={handleMainWheel}
           className="zm-col custom-scrollbar nv-saga-body flex min-w-0 flex-1 flex-col overflow-y-auto px-3"
           style={{
             "--nv-prose-size": `${readingPx}px`,
@@ -4549,6 +4572,96 @@ useEffect(() => {
                       </div>
                     )}
                   </div>
+                  {/* 简易设置（2026-12-31）：从设置页搬来游戏模式用得上的那几项——
+                      音效/音乐开关与音量、翅端光效开关。完整设置仍走 /settings。 */}
+                  <div className="relative" data-quick-settings="1">
+                    <Button
+                      onClick={() => setShowQuickSettings((v) => !v)}
+                      className={`btn-ghost h-8 rounded-lg px-3.5 text-[13px] inline-flex items-center gap-1.5${showQuickSettings ? " text-[var(--nv-creative)]" : ""}`}
+                      title="简易设置：交互音效 / 背景音乐 / 翅端光效"
+                      aria-expanded={showQuickSettings}
+                    >
+                      <Icon name="settings" size={13} className="shrink-0" />
+                      设置
+                    </Button>
+                    {showQuickSettings && (
+                      <div
+                        className="absolute right-0 top-9 z-30 w-64 border border-[var(--nv-border-3)] bg-[var(--nv-abyss)] p-3"
+                        role="dialog"
+                        aria-label="简易设置"
+                      >
+                        <p className="mb-2 text-[10px] tracking-[0.24em] text-[var(--nv-text-tertiary)]">简 易 设 置</p>
+                        <div className="zm-audio-row">
+                          <div className="zm-audio-row-h">
+                            <span>交互音效（SFX）</span>
+                            <button
+                              type="button"
+                              className={`zm-audio-mute${quickSfxOn ? " on" : ""}`}
+                              onClick={() => gameAudio.setSfxMuted(quickSfxOn)}
+                              data-quick-sfx-toggle="1"
+                            >
+                              {quickSfxOn ? "开启" : "已静音"}
+                            </button>
+                          </div>
+                          <div className="nv-gbar-slider-row">
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={Math.round(quickSfxVol * 100)}
+                              onChange={(e) => gameAudio.setSfxVolume(Number(e.target.value) / 100)}
+                              aria-label="交互音效音量"
+                            />
+                            <span>{Math.round(quickSfxVol * 100)}%</span>
+                          </div>
+                        </div>
+                        <div className="zm-audio-row mt-2.5">
+                          <div className="zm-audio-row-h">
+                            <span>背景音乐（BGM）</span>
+                            <button
+                              type="button"
+                              className={`zm-audio-mute${quickBgmOn ? " on" : ""}`}
+                              onClick={() => gameAudio.setBgmMuted(quickBgmOn)}
+                              data-quick-bgm-toggle="1"
+                            >
+                              {quickBgmOn ? "开启" : "已静音"}
+                            </button>
+                          </div>
+                          <div className="nv-gbar-slider-row">
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={Math.round(quickBgmVol * 100)}
+                              onChange={(e) => gameAudio.setBgmVolume(Number(e.target.value) / 100)}
+                              aria-label="背景音乐音量"
+                            />
+                            <span>{Math.round(quickBgmVol * 100)}%</span>
+                          </div>
+                        </div>
+                        <div className="zm-audio-row mt-2.5">
+                          <div className="zm-audio-row-h">
+                            <span>翅端光效</span>
+                            <button
+                              type="button"
+                              className={`zm-audio-mute${chiduanOn ? " on" : ""}`}
+                              onClick={() => toggleChiduanFx(!chiduanOn)}
+                              data-chiduan-toggle="1"
+                            >
+                              {chiduanOn ? "开启" : "已关闭"}
+                            </button>
+                          </div>
+                          <p className="text-[9px] leading-4 text-[var(--nv-text-muted)]">
+                            发现与获得时，从正文飞一道光进对应入口；不挡字、不抢点击。
+                          </p>
+                        </div>
+                        <div className="mt-2 flex items-center justify-between text-[9px] text-[var(--nv-text-muted)]">
+                          <span>只作用于游戏内 · 记在本机</span>
+                          <a href="/settings" className="hover:text-[var(--nv-text-primary)]">更多设置 →</a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                   {rollInfo && (
                     <span className="flex min-w-0 items-center gap-1.5">
                       <button
@@ -4617,9 +4730,9 @@ useEffect(() => {
                         <>
                           <Button
                             onClick={rollbackLastRound}
-                            disabled={round <= 1 || endingChapter}
+                            disabled={!canUndo}
                             className="btn-ghost h-8 rounded-lg px-3.5 text-[13px]"
-                            title="撤回本轮：删除该轮叙事与物品变动，换一个行动重来（第 1 轮不可回退）"
+                            title="撤回本轮：重置该轮叙事与战斗"
                           >
                             回退一轮
                           </Button>
@@ -4635,10 +4748,10 @@ useEffect(() => {
                             onClick={() => void endChapter()}
                             disabled={endingChapter}
                             className="btn-primary flex h-8 items-center gap-1 rounded-lg px-3.5 text-[13px] disabled:cursor-wait"
-                            title="结束本章：AI 自动为这一章写 2-3 段收尾，然后归档（不丢正文）"
+                            title="换幕：主动写一段转场收尾并开启新节；平时满字会自动无感分节，无需手动点"
                           >
                             <Icon name={endingChapter ? "loader" : "pencil"} size={11} />
-                            {endingChapter ? "正在写收尾…" : "结束本章"}
+                            {endingChapter ? "正在换幕…" : "换幕"}
                           </Button>
                         </>
                       )}
@@ -4683,23 +4796,6 @@ useEffect(() => {
                     {activeChapter.digest}
                   </p>
                 </details>
-              )}
-              {/* 到收束点：提示放在这里，但不擅自花一次模型调用——
-                  收尾要写正文，得你点头。 */}
-              {status === "playing" && plotProgress >= 100 && activeChapter?.status !== "archived" && (
-                <div className="mx-[26px] mb-2 flex shrink-0 items-center gap-2 border border-[var(--nv-creative)]/30 bg-[var(--nv-creative)]/[0.07] px-3 py-1.5 text-[11px]">
-                  <Icon name="bookmarked" size={12} className="shrink-0 text-[var(--nv-creative)]" />
-                  <span className="min-w-0 flex-1 text-[var(--nv-text-secondary)]">
-                    本章已到收束点（进度 100%）。点「结束本章」写收尾并归档，收尾能回看。
-                  </span>
-                  <button
-                    onClick={() => void endChapter()}
-                    disabled={endingChapter}
-                    className="shrink-0 rounded-md bg-[var(--nv-creative)]/15 px-2 py-1 text-[10px] text-[var(--nv-creative)] transition-colors hover:bg-[var(--nv-creative)]/25 disabled:opacity-60"
-                  >
-                    {endingChapter ? "正在收尾…" : "收尾"}
-                  </button>
-                </div>
               )}
               {/* W11（2026-12-19）：世界状态三区（此刻 / 此时在场 / 手边的东西）——读每回合结算后落库的世界图投影。
                   默认收起只占一行；还没结算过（404）时整块不显示。 */}
@@ -4779,9 +4875,9 @@ useEffect(() => {
         source={t.attemptSource}
         animate={t.round === turns[turns.length - 1]?.round}
       />
-      {t.turnReceipt && (
-        <TurnReceiptCard receipt={t.turnReceipt} animate={t.round === turns[turns.length - 1]?.round} />
-      )}
+                            {t.turnReceipt && (
+                              <TurnReceiptCard receipt={t.turnReceipt} animate={t.round === turns[turns.length - 1]?.round} />
+                            )}
       {/* 与此同时：世界自己在动的那一拍。
                                 它是内容不是结算单，所以留在正文侧——楷体 + 一道界栏与正文分开，
                                 读起来像旁白，不像系统提示。每轮最多一条，没有就不占位。 */}
@@ -4822,34 +4918,67 @@ useEffect(() => {
                             )}
                           </>
                         )}
-                        {/* 战斗卡只跟着触发它的这一段正文，不再全堆到章末（2026-12-05 用户令） */}
-                        {battles.filter((b) => b.triggerRound === t.round).map((b) => (
-                          <div key={b.id} className="mt-2.5 scroll-mt-24" data-battle-id={b.id} data-battle-stage={activeBattle?.id === b.id ? "inline" : undefined}>
-                            {activeBattle?.id === b.id ? (
-                              <BattleStage
-                                inline
-                                sagaId={sagaId}
-                                battle={b}
-                                onClose={() => closeBattle(b.id)}
-                                onFinished={() => {
-                                  void loadBattles();
-                                  if (sessionId && activeChapter) void resumeChapter(activeChapter);
-                                }}
-                              />
-                            ) : (
+                        {/* 轮次旁极简封装战录入口：绝不在正文底部平铺堆叠 */}
+                        {(() => {
+                          const rbs = sessionBattles.filter((b) => b.triggerRound === t.round);
+                          if (rbs.length === 0) return null;
+                          const hasActive = rbs.some((b) => b.status === "active");
+                          const single = rbs.length === 1 ? rbs[0] : null;
+                          return (
+                            <div className="relative mt-2 flex justify-end" data-battle-chip-round={t.round}>
                               <button
-                                onClick={() => setActiveBattle(b)}
-                                className="flex w-full items-center gap-2 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] px-3 py-2 text-left text-[11px] text-[var(--nv-text-secondary)] transition-colors hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
+                                type="button"
+                                onClick={() => {
+                                  if (single) {
+                                    setActiveBattle(single);
+                                  } else {
+                                    setRoundBattlesPopup((cur) => (cur === t.round ? null : t.round));
+                                  }
+                                }}
+                                data-testid={`round-battle-chip-${t.round}`}
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/90 px-2.5 py-1 text-[11px] text-[var(--nv-text-secondary)] shadow-sm transition-colors hover:border-[var(--nv-border-3)] hover:text-[var(--nv-text-primary)]"
+                                title={single ? single.title : `${rbs.length} 场交锋`}
                               >
-                <Icon name="zap" size={11} className="text-[var(--nv-gold)]" />
-                <span className="truncate">{battleVenueLabel(b)} · {b.title}</span>
-                <span className="ml-auto shrink-0 text-[10px] text-[var(--nv-text-tertiary)]">
-                  {b.status === "active" ? "进行中" : b.result || "已结束"}
-                </span>
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${hasActive ? "bg-amber-500" : "bg-[var(--nv-text-muted)]/60"}`}
+                                  aria-hidden="true"
+                                />
+                                <Icon name="zap" size={11} className="shrink-0 text-[var(--nv-gold)]" />
+                                <span className="truncate">
+                                  {single
+                                    ? `${single.title}`
+                                    : `${hasActive ? "交锋中" : "交锋"} · ${rbs.length} 场`}
+                                </span>
                               </button>
-                            )}
-                          </div>
-                        ))}
+                              {!single && roundBattlesPopup === t.round && (
+                                <div
+                                  className="absolute right-0 top-full z-30 mt-1.5 w-64 rounded-lg border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-1.5 shadow-lg"
+                                  data-testid={`round-battle-popover-${t.round}`}
+                                >
+                                  {rbs.map((b) => (
+                                    <button
+                                      key={b.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setRoundBattlesPopup(null);
+                                        setActiveBattle(b);
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[11px] text-[var(--nv-text-secondary)] transition-colors hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)]"
+                                    >
+                                      <span
+                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${b.status === "active" ? "bg-amber-500" : "bg-[var(--nv-text-muted)]/50"}`}
+                                      />
+                                      <span className="truncate">{battleVenueLabel(b)} · {b.title}</span>
+                                      <span className="ml-auto shrink-0 text-[10px] text-[var(--nv-text-tertiary)]">
+                                        {b.status === "active" ? "进行中" : b.result || "已结束"}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ))}
                     {/* 流式输出接在列表末尾，而不是替换整个列表——
@@ -4933,20 +5062,47 @@ useEffect(() => {
                 ) : null}
               </div>
 
-              {/* 旧记录/跨章战录：触发轮次不属于当前章时，也在末尾提供可回看舞台。
-                  否则在第 2 章点第 1 章的「战录」，状态变了却没有任何可见内容。 */}
-              {activeBattle && !turns.some((t) => t.round === activeBattle.triggerRound) && (
-                <div className="mt-3 scroll-mt-24" data-battle-id={activeBattle.id} data-battle-stage="inline">
-                  <BattleStage
-                    inline
-                    sagaId={sagaId}
-                    battle={activeBattle}
-                    onClose={() => closeBattle(activeBattle.id)}
-                    onFinished={() => {
-                      void loadBattles();
-                      if (sessionId && activeChapter) void resumeChapter(activeChapter);
-                    }}
-                  />
+              {/* 独立封装的战阵浮层：战斗不在正文底部堆积 */}
+              {activeBattle && (
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 backdrop-blur-[2px] md:p-6"
+                  data-battle-id={activeBattle.id}
+                  data-battle-stage="overlay"
+                >
+                  <div className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] shadow-2xl">
+                    {sessionBattles.filter((b) => b.triggerRound === activeBattle.triggerRound).length > 1 && (
+                      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/60 px-3 py-1.5">
+                        {sessionBattles
+                          .filter((b) => b.triggerRound === activeBattle.triggerRound)
+                          .map((b) => (
+                            <button
+                              key={b.id}
+                              type="button"
+                              onClick={() => setActiveBattle(b)}
+                              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] transition-colors ${
+                                b.id === activeBattle.id
+                                  ? "bg-[var(--nv-creative)]/20 text-[var(--nv-creative)]"
+                                  : "text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)]"
+                              }`}
+                            >
+                              {b.title}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                      <BattleStage
+                        sagaId={sagaId}
+                        battle={activeBattle}
+                        onClose={() => closeBattle(activeBattle.id)}
+                        onFinished={(updated) => {
+                          if (updated) setActiveBattle(updated);
+                          void loadBattles();
+                          if (sessionId && activeChapter) void resumeChapter(activeChapter);
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -5005,6 +5161,27 @@ useEffect(() => {
                                     {/* 快捷条：上帝视角=导演编排（点击填入半成品，补完再发），其余=角色行动（点了即发） */}
                   <PactBar desk={pactDesk} onOpen={openPacts} text={customInput}/>
                   <div className="saga-compose flex items-end gap-2">
+                    <button
+                      type="button"
+                      onClick={rollbackLastRound}
+                      disabled={!canUndo}
+                      aria-label="撤回"
+                      title="撤回"
+                      data-testid="compose-undo-btn"
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        boxShadow: "none",
+                        padding: 0,
+                        width: 26,
+                        height: 26,
+                        minWidth: 26,
+                        color: "var(--nv-text-tertiary)",
+                      }}
+                      className="mb-0.5 inline-flex shrink-0 items-center justify-center rounded-md transition-colors hover:bg-[var(--nv-surface-2)] hover:text-[var(--nv-text-primary)] disabled:pointer-events-none disabled:opacity-30"
+                    >
+                      <Icon name="undo" size={14} />
+                    </button>
                     {/* 行动框（2026-11-28）：input → textarea。
                         两件事：① 组合态的 Enter 不再是发送（打「（」不会把半个括号发出去）；
                         ② 能写两行——行动描述本来就常常要带一句括号里的语气/动作。
@@ -5139,7 +5316,12 @@ useEffect(() => {
               为了比较突出」）。所以第一件事是**把我是谁写死**：名字 + 一枚「你」的朱印。
               名字为空时不留「主角」这种占位串——那正是他自己能在列表里遇到自己的根源。 */}
           <p className="zm-side-h">此身</p>
-          <div className="zm-side-me">
+          <button
+            type="button"
+            className="zm-side-me zm-side-me-btn"
+            onClick={() => { setSheetName(saga.playAsName || null); setSheetOpen(true); }}
+            title={`打开 ${saga.playAsName || "自己"} 的角色卡`}
+          >
             <span className="zm-side-me-ava">
               <Figure
                 src={saga.playAsName ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(saga.playAsName)}` : undefined}
@@ -5149,7 +5331,7 @@ useEffect(() => {
                 imgClassName="h-full w-full object-cover object-top"
               />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 text-left">
               <p className="zm-side-name">
                 {saga.playAsName || "（无名）"}
                 <span className="zm-side-you" title="当前角色">你</span>
@@ -5159,13 +5341,10 @@ useEffect(() => {
                 {round > 0 ? `　·　第 ${round} 轮` : ""}
               </p>
             </div>
-          </div>
+          </button>
 
-          <div className="zm-side-bar">
-            <i style={{ width: `${Math.max(0, Math.min(100, plotProgress))}%` }} />
-          </div>
           <p className="zm-side-note">
-            情节 {plotProgress}%　·　本章{" "}
+            本节{" "}
             {activeChapter
               ? `${(activeChapter.sessionRound > 0 ? (activeChapter as any).sessionWords : activeChapter.wordCount) || 0} 字`
               : "未开局"}
@@ -5328,9 +5507,9 @@ useEffect(() => {
               <button
                 onClick={() => void endChapter()}
                 disabled={endingChapter}
-                title="结束本章：AI 自动为这一章写 2-3 段收尾，然后归档。收尾看完本章就不能再写"
+                title="换幕：主动写一段转场收尾并开启新节；平时满字会自动无感分节，无需手动点"
               >
-                {endingChapter ? "写收尾…" : "结束本章"}
+                {endingChapter ? "换幕中…" : "换幕"}
               </button>
             ) : activeChapter?.status === "archived" ? (
               <button
@@ -5383,7 +5562,8 @@ useEffect(() => {
             onOpenBattle={(id) => {
               const target =
                 (id ? battles.find((b) => b.id === id) : null) ||
-                battles.find((b) => b.status === "active") ||
+                sessionBattles.find((b) => b.status === "active") ||
+                sessionBattles[0] ||
                 battles[0];
               if (!target) {
                 toastInfo("还没有战斗记录。");
@@ -5391,13 +5571,8 @@ useEffect(() => {
               }
               setShowRightDrawer(false);
               setShowPushDrawer(false);
+              setRoundBattlesPopup(null);
               setActiveBattle(target);
-              window.setTimeout(() => {
-                const el =
-                  document.querySelector(`[data-battle-id="${CSS.escape(target.id)}"]`) ||
-                  document.querySelector("[data-battle-stage]");
-                el?.scrollIntoView({ behavior: "smooth", block: "center" });
-              }, 160);
             }}
             onOpenCardMemory={(name) => {
               setShowRightDrawer(false);
@@ -5429,7 +5604,6 @@ useEffect(() => {
               {places.current || "所在未详"}
             </span>
           </div>
-          <div className="zm-edge-track"><i style={{ height: `${Math.max(3, Math.min(100, plotProgress))}%` }} /></div>
           <div className="zm-edge-pg">{cnNum(Math.max(1, round))}</div>
           <div className="zm-edge-group zm-edge-group-private" aria-label="任务、坊市、纪事与织梦人">
             <button
@@ -5492,14 +5666,6 @@ useEffect(() => {
             )}
           </button>
           <button
-            className="zm-edge-btn zm-edge-btn-voice"
-            aria-expanded={showVoice}
-            onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowSocial(false); setMarketOpen(false); setShowVoice(true); }}
-            title="语气 · 提示词中心：给所有对话与正文定调子（默认＝本世界的规则+那个人的人设）。改完全站生效。"
-          >
-            <Icon name="sliders" size={17} /><small>语气</small>
-          </button>
-          <button
             className="zm-edge-btn zm-edge-btn-social"
             aria-expanded={showSocial}
             onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setShowChat(false); setShowVoice(false); setFamilyOpen(false); setMarketOpen(false); setAssistantOpen(false); setSocialWith(undefined); setShowSocial(true); setShowSocialLegacy(false); }}
@@ -5517,7 +5683,7 @@ useEffect(() => {
             className="zm-edge-btn zm-edge-btn-menu"
             aria-expanded={showRightDrawer}
             onClick={() => { setTasksOpen(false); setShowPushDrawer(false); setMarketOpen(false); setShowRightDrawer(true); }}
-            title="背包 · 世界设定 · 地图 · 正文：这一局攒下的东西都在这里。"
+            title="行装：正文 · 背包 · 本局 · 地图 · 语气"
             data-chiduan-sink="bag"
           ><Icon name="backpack" size={17} /><small>行装</small></button>
         </aside>
@@ -5544,7 +5710,7 @@ useEffect(() => {
             <div className="zm-mask" onClick={() => { setShowRightDrawer(false); notifyLedgerChanged("pack"); }} />
             <div className="zm-drawer right">
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--nv-border-2)] px-4 py-2.5">
-                <span className="text-[11px] tracking-[0.3em] text-[var(--nv-text-tertiary)]">背 包 · 世 界</span>
+                <span className="text-[11px] tracking-[0.3em] text-[var(--nv-text-tertiary)]">行 装 · 设 置</span>
                 <button onClick={() => { setShowRightDrawer(false); notifyLedgerChanged("pack"); }} className="text-sm text-[var(--nv-text-tertiary)] transition-colors hover:text-[var(--nv-text-primary)]">✕</button>
               </div>
           <div className="flex shrink-0 border-b border-[var(--nv-border-2)]">
@@ -5772,6 +5938,15 @@ useEffect(() => {
                   </div>
                 )}
               </div>
+            )}
+            {rightTab === "voice" && (
+              <VoicePromptPanel
+                open
+                embedded
+                sessionId={sessionId ?? ""}
+                sagaId={sagaId}
+                onClose={() => setShowRightDrawer(false)}
+              />
             )}
           </div>
             </div>
@@ -6044,7 +6219,7 @@ useEffect(() => {
         timeLabel={formatCalendarClock(clock, { compact: true })}
         disabled={status !== "playing"}
         onAct={(t, opts) => {
-          if(opts?.target && !opts.commitOutfit && status==="playing" && !pendingActionRef.current && !battles.some(b=>b.status==="active")){
+          if(opts?.target && !opts.commitOutfit && status==="playing" && !pendingActionRef.current && !sessionBattles.some(b=>b.status==="active")){
             const command=worldCommand.run(t,saga?.playAsName||"主角",
               [...new Set([opts.target,...(marketOpen?townPresent:deskPresent)])],opts.target);
             if(command)return command;
@@ -6070,7 +6245,7 @@ useEffect(() => {
               toastInfo(status === "generating" ? "上一轮还在生成中，稍候再确认换装推演" : "当前暂时无法开始推演，请稍后再试");
               return false;
             }
-            const liveBattle = battles.find((b) => b.status === "active");
+            const liveBattle = sessionBattles.find((b) => b.status === "active");
             if (liveBattle) {
               toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再进行换装推演`);
               return false;
@@ -6402,7 +6577,7 @@ useEffect(() => {
           <button className="nv-wb-x" onClick={closeTaskDesk} aria-label="关闭任务区" title="关闭"><Icon name="x" size={15} /></button>
         </div>
         <div className="tk-scroll custom-scrollbar min-h-0 flex-1 overflow-y-auto">
-          <PactWorkspace desk={pactDesk} onMap={()=>{closeTaskDesk();setMapOpen(true)}} onScene={(name,line)=>{
+          <PactWorkspace desk={pactDesk} onMap={()=>{closeTaskDesk();setMapOpen(true)}} onChat={(name)=>{closeTaskDesk();setChatWith(name);setShowChat(true)}} onScene={(name,line)=>{
             closeTaskDesk();fillIntoAction(line);huntActionRef.current={name,session:sessionId};
           }}>
           <TaskPanel
@@ -6481,8 +6656,8 @@ useEffect(() => {
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">
                 <p className="text-xs font-medium text-[var(--nv-text-primary)]">面板速览</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：「目」只管章节；「事」看进度与行动记录；「人」打开角色卡；「伏」记伏笔；「线」打开故事线；「世」改世界设定。左下角「在此」统一打开处境、行动牌、自由目标与家室；右侧「织梦人」是唯一的管家入口，再点一次可关闭。</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：上方 <b>任务</b> 打开悬赏榜，先洽谈再接单。<b>坊市</b> 可前往城镇，<b>纪事</b> 查看家事与心事，<b>织梦人</b> 打开助手。<b>传音</b> 找相识的人说话，<b>语气</b> 调整对话与正文，<b>互动</b> 打开人物互动。<b>世情</b> 查看世界推演，<b>行装</b> 管理物品与设定。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：「目」管理与回看各节目录；「我」打开角色卡与人物名录；「线」打开故事线与伏笔工作台；「世」改世界设定。左下角「在此」打开处境、行动牌、自由目标与家室。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：上方 <b>任务</b> 打开悬赏榜，<b>坊市</b> 可前往城镇，<b>纪事</b> 查看家事与心事，<b>织梦人</b> 打开助手。<b>传音</b> 找相识的人说话，<b>互动</b> 打开人物互动，<b>世情</b> 查看世界推演，<b>行装</b> 收纳正文、背包、本局、地图与语气。</p>
                 <p className="text-xs">正文里带下划线的词都能点：<span className="text-[#9B3A2C]">朱红实线=人</span>、<span className="text-[#35506B]">黛蓝虚线=地点</span>、<span className="text-[#7F6126]">赭色点线=物品</span>、<span className="text-[#2F5D50]">墨绿波浪=势力</span>、灰=设定。</p>
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">

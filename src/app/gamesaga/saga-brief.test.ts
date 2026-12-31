@@ -63,20 +63,16 @@ describe("游戏本 · 进入时落到哪", () => {
 describe("游戏本 · 破坏性动作都先问一句", () => {
   const page = read("src/app/gamesaga/[sagaId]/page.tsx");
 
-  it("结束本章用纸本弹窗，不用原生 confirm", () => {
-    expect(page).toContain('title: "结束本章？"');
+  it("换幕用纸本弹窗，不用原生 confirm", () => {
+    expect(page).toContain('title: "换幕并开启新节？"');
     expect(page).not.toContain('confirm("结束本章？');
+    expect(page).not.toContain('confirm("换幕并开启新节？');
   });
 
-  /**
-   * 2026-11-28：一次做两件不可逆事的那条路（收尾 + 立刻开新章）被用户砍掉了——
-   * 他要「看完收尾自己去第二章」。所以确认框只剩一处：**结束本章**（写收尾 + 归档）。
-   * 断言跟着改成"这一处必须问"，并钉死旧路径不许回来。
-   */
-  it("结束本章（写收尾+归档）必须先确认，且不再自动跳下一章", () => {
+  it("换幕（写转场收尾+归档）必须先确认，且不再自动跳下一章", () => {
     const fn = page.slice(page.indexOf("const endChapter = async"));
     expect(fn.slice(0, 900)).toContain("await confirmDialog({");
-    expect(fn.slice(0, 900)).toContain('title: "结束本章？"');
+    expect(fn.slice(0, 900)).toContain('title: "换幕并开启新节？"');
     expect(page).not.toContain("const continueNextChapter");
   });
 

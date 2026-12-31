@@ -80,7 +80,7 @@ describe("归档章能回看，且是只读", () => {
     // 旧断言钉的是那颗按钮；这一版把章节目录压成一行一章，归档章靠整行点击回看，
     // 所以钉的东西换成"点行真的进回看 + 标题写明只读"。
     expect(page).toContain("if (started || archived) resumeChapter(c);");
-    expect(page).toContain("回看第 ${c.index} 章（只读）");
+    expect(page).toContain("回看第 ${c.index} 节（只读）");
   });
 
   it("回看进来是 idle（行动框不渲染），不是 playing", () => {
@@ -92,7 +92,7 @@ describe("归档章能回看，且是只读", () => {
     expect(m?.index).toBeGreaterThan(-1);
     const block = page.slice(m!.index, m!.index + 1800);
     expect(block).toContain("回退一轮");
-    expect(block).toContain("结束本章");
+    expect(block).toContain("换幕");
   });
 
   it("回看态给一条去下一章的路（不然只能自己找目录）", () => {
