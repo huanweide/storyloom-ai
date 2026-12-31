@@ -1,52 +1,191 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   天下事 · 说书卷轴皮肤（2027-01-01 用户令「贴合 css 武侠风格，画一个天下说书感」）
+
+   全部取项目纸本朱墨变量 --zm-*，与 gamesaga 的宣纸风同源。
+   用 :has(> [data-world-arcs-body="1"]) 精准命中「天下事」弹窗壳，
+   不碰 LivingScene.module.css（情报簿/地区去向等仍保留各自的暗色弹窗）。
+   类名一律保留，业务逻辑与守卫测试零改动。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── 一、弹窗外壳：铺开的宣纸卷轴 + 匾额「天下事」+ 朱印 ── */
+[role="dialog"]:has(> [data-world-arcs-body="1"]) {
+  width: min(580px, 100%);
+  padding: 0 0 18px;
+  border: 1px solid var(--zm-zhu, #9B3A2C);
+  border-radius: 2px;
+  color: var(--zm-ink, #211E19);
+  font-family: var(--zm-song, serif);
+  background:
+    /* 纸纤维横纹 */
+    repeating-linear-gradient(0deg, rgba(126, 104, 72, 0.025) 0 1px, transparent 1px 4px),
+    /* 淡墨远山晕染（说书的画意） */
+    radial-gradient(120% 60% at 88% 8%, rgba(31, 56, 51, 0.08), transparent 62%),
+    radial-gradient(90% 50% at 8% 96%, rgba(155, 58, 44, 0.07), transparent 60%),
+    var(--zm-paper, #EFE6D3);
+  box-shadow:
+    0 26px 90px rgba(4, 16, 28, 0.55),
+    inset 0 0 0 5px var(--zm-paper, #EFE6D3),
+    inset 0 0 0 6px rgba(126, 104, 72, 0.38),
+    /* 左右卷轴轴头压边 */
+    inset 10px 0 0 -6px rgba(107, 79, 52, 0.22),
+    inset -10px 0 0 -6px rgba(107, 79, 52, 0.22);
+  position: relative;
+}
+/* 上下两根卷轴木边 */
+[role="dialog"]:has(> [data-world-arcs-body="1"])::before,
+[role="dialog"]:has(> [data-world-arcs-body="1"])::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 7px;
+  background: linear-gradient(180deg, #6b4f34, #4d3823 55%, #7a5c3d);
+  border-top: 1px solid rgba(247, 238, 221, 0.35);
+  border-bottom: 1px solid rgba(31, 27, 21, 0.45);
+}
+[role="dialog"]:has(> [data-world-arcs-body="1"])::before { top: -1px; }
+[role="dialog"]:has(> [data-world-arcs-body="1"])::after { bottom: -1px; }
+
+/* 匾额标题栏 */
+[role="dialog"]:has(> [data-world-arcs-body="1"]) > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 22px 12px;
+  border-bottom: 1px solid rgba(126, 104, 72, 0.34);
+  position: relative;
+}
+/* 匾额下的朱砂压线 */
+[role="dialog"]:has(> [data-world-arcs-body="1"]) > div:first-child::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  bottom: -3px;
+  width: 76px;
+  height: 2px;
+  background: var(--zm-zhu, #9B3A2C);
+}
+[role="dialog"]:has(> [data-world-arcs-body="1"]) .heading h2,
+[role="dialog"]:has(> [data-world-arcs-body="1"]) > div:first-child h2 {
+  font-family: var(--zm-kai, serif);
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: var(--zm-ink, #211E19);
+  text-shadow: 0 1px 0 rgba(247, 238, 221, 0.8);
+}
+/* 「说书」朱文方印 */
+[role="dialog"]:has(> [data-world-arcs-body="1"]) > div:first-child h2::after {
+  content: "说书";
+  display: inline-block;
+  vertical-align: 4px;
+  margin-left: 10px;
+  padding: 1px 4px 2px;
+  font-family: var(--zm-kai, serif);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1.15;
+  color: #fdf3dd;
+  background: var(--zm-zhu, #9B3A2C);
+  border: 1px solid var(--zm-zhu, #9B3A2C);
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px rgba(253, 243, 221, 0.55);
+}
+/* 关闭：朱框小方印 × */
+[role="dialog"]:has(> [data-world-arcs-body="1"]) > div:first-child > button {
+  margin-left: auto;
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  font-family: var(--zm-song, serif);
+  font-size: 20px;
+  line-height: 1;
+  color: var(--zm-zhu, #9B3A2C);
+  border: 1px solid rgba(155, 58, 44, 0.5);
+  border-radius: 1px;
+  background: rgba(253, 243, 221, 0.55);
+  transition: background 0.15s, color 0.15s;
+}
+[role="dialog"]:has(> [data-world-arcs-body="1"]) > div:first-child > button:hover {
+  background: var(--zm-zhu, #9B3A2C);
+  color: #fdf3dd;
+}
+[role="dialog"]:has(> [data-world-arcs-body="1"]) [data-world-arcs-body="1"] {
+  max-height: calc(82dvh - 76px);
+  padding: 12px 20px 2px;
+  color: var(--zm-ink, #211E19);
+  font-family: var(--zm-song, serif);
+}
+
+/* ── 二、面板根与场次条 ── */
 .wa-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 4px 2px 10px;
-  color: #e9dfc8;
+  gap: 13px;
+  padding: 2px 0 8px;
+  color: var(--zm-ink, #211E19);
+  font-family: var(--zm-song, "Noto Serif SC", serif);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.7;
 }
 .wa-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 9px;
+  border-bottom: 1px dashed rgba(126, 104, 72, 0.4);
 }
 .wa-round {
-  font-size: 12px;
-  color: #cdbd9c;
-  letter-spacing: 0.04em;
+  font-family: var(--zm-kai, serif);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: var(--zm-zhu, #9B3A2C);
 }
 .wa-btn {
   appearance: none;
-  border: 1px solid rgba(214, 190, 140, 0.65);
-  background: #f3ead6;
-  color: #3b3327;
-  border-radius: 6px;
-  padding: 4px 12px;
+  font-family: var(--zm-kai, serif);
+  letter-spacing: 0.06em;
+  border: 1px solid rgba(155, 58, 44, 0.65);
+  background: rgba(253, 243, 221, 0.7);
+  color: var(--zm-zhu, #9B3A2C);
+  border-radius: 2px;
+  padding: 3px 12px;
+  min-height: 30px;
   font-size: 12px;
   cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
 .wa-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: default;
 }
 .wa-btn:hover:not(:disabled) {
-  border-color: #9b3a2c;
-  color: #9b3a2c;
+  background: var(--zm-zhu, #9B3A2C);
+  color: #fdf3dd;
 }
+
+/* ── 三、说书折子：一条弧一张线装书页 ── */
 .wa-card {
-  border: 1px solid rgba(126, 104, 72, 0.32);
-  border-radius: 8px;
-  padding: 10px 12px;
-  background: rgba(251, 245, 232, 0.72);
-  color: #2f2618;
-  box-shadow: 0 1px 0 rgba(126, 104, 72, 0.08);
+  border: 1px solid rgba(126, 104, 72, 0.34);
+  border-left: 3px solid var(--zm-zhu, #9B3A2C);
+  border-radius: 2px;
+  padding: 11px 14px 12px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 27px, rgba(155, 58, 44, 0.035) 27px 28px),
+    color-mix(in srgb, var(--zm-paper, #EFE6D3) 72%, #fffdf7);
+  color: var(--zm-ink, #211E19);
+  box-shadow: 0 1px 0 rgba(126, 104, 72, 0.12);
 }
 .wa-card.wa-spark {
   border-style: dashed;
-  background: rgba(248, 240, 226, 0.6);
+  border-left-style: solid;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 27px, rgba(31, 56, 51, 0.04) 27px 28px),
+    color-mix(in srgb, var(--zm-paper, #EFE6D3) 84%, #fffdf7);
 }
 .wa-card-head {
   display: flex;
@@ -55,55 +194,73 @@
   flex-wrap: wrap;
 }
 .wa-kind {
+  font-family: var(--zm-kai, serif);
   font-size: 11px;
-  letter-spacing: 0.06em;
-  padding: 1px 8px;
-  border-radius: 999px;
+  letter-spacing: 0.08em;
+  padding: 0 7px;
+  border-radius: 1px;
   border: 1px solid currentColor;
 }
-.wa-kind-long {
-  color: #8a5a12;
-}
-.wa-kind-channel {
-  color: #2f6b57;
-}
-.wa-kind-spark {
-  color: #7b3c8c;
-}
+.wa-kind-long { color: #8a5a12; }
+.wa-kind-channel { color: var(--zm-green, #1F3833); }
+.wa-kind-spark { color: #7b3c8c; }
 .wa-stage {
+  font-family: var(--zm-kai, serif);
   font-size: 11px;
-  color: #6f6250;
+  color: var(--zm-gray, #6E6049);
+  letter-spacing: 0.04em;
 }
 .wa-hidden {
   margin-left: auto;
+  font-family: var(--zm-kai, serif);
   font-size: 11px;
-  color: #9b3a2c;
+  color: var(--zm-zhu, #9B3A2C);
   border-left: 2px solid #b98a3a;
   padding-left: 6px;
 }
 .wa-title {
-  margin: 6px 0 2px;
-  font-size: 16px;
-  letter-spacing: 0.03em;
+  margin: 7px 0 2px;
+  font-family: var(--zm-kai, serif);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--zm-ink, #211E19);
 }
 .wa-place {
   margin: 0;
+  font-family: var(--zm-kai, serif);
   font-size: 12px;
-  color: #7a6a4f;
+  color: var(--zm-gray, #6E6049);
 }
 .wa-premise {
-  margin: 6px 0 8px;
+  margin: 7px 0 8px;
   font-size: 13px;
+  color: #3b3224;
 }
 .wa-block {
-  margin: 6px 0;
+  margin: 8px 0;
 }
+/* 朱批小标 */
 .wa-label {
   display: block;
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  color: #8a7a60;
-  margin-bottom: 2px;
+  font-family: var(--zm-kai, serif);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--zm-zhu, #9B3A2C);
+  margin-bottom: 3px;
+  padding-left: 9px;
+  position: relative;
+}
+.wa-label::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.42em;
+  width: 4px;
+  height: 4px;
+  background: var(--zm-zhu, #9B3A2C);
+  transform: rotate(45deg);
 }
 .wa-stakes {
   margin: 0;
@@ -121,7 +278,7 @@
 .wa-actors li,
 .wa-agenda li {
   position: relative;
-  margin: 2px 0;
+  margin: 3px 0;
   font-size: 12.5px;
 }
 .wa-sites li::before,
@@ -134,8 +291,11 @@
 }
 .wa-sites b,
 .wa-actors b {
+  font-family: var(--zm-kai, serif);
   font-weight: 600;
+  font-size: 13px;
   margin-right: 6px;
+  color: var(--zm-ink, #211E19);
 }
 .wa-site-purpose {
   color: #5a4a36;
@@ -145,11 +305,12 @@
   display: block;
   font-style: normal;
   font-size: 11.5px;
-  color: #9b3a2c;
+  color: var(--zm-zhu, #9B3A2C);
 }
 .wa-role {
+  font-family: var(--zm-kai, serif);
   font-size: 11.5px;
-  color: #7a6a4f;
+  color: var(--zm-gray, #6E6049);
   margin-right: 6px;
 }
 .wa-want {
@@ -170,7 +331,7 @@
 .wa-clashes li {
   position: relative;
   margin: 3px 0;
-  padding-left: 12px;
+  padding-left: 14px;
   font-size: 12.5px;
   color: #7b3c2c;
 }
@@ -185,13 +346,14 @@
   margin-left: auto;
   margin-right: 8px;
   font-size: 11.5px;
-  color: #9fd3bd;
+  color: var(--zm-green, #1F3833);
 }
 .wa-count {
   margin-left: auto;
-  font-size: 11.5px;
-  color: #cdbd9c;
-  letter-spacing: 0.02em;
+  font-family: var(--zm-kai, serif);
+  font-size: 12px;
+  color: var(--zm-gray, #6E6049);
+  letter-spacing: 0.04em;
 }
 .wa-count + .wa-note {
   margin-left: 6px;
@@ -199,12 +361,12 @@
 .wa-inline-err {
   margin: 0;
   font-size: 12px;
-  color: #e0a08f;
+  color: var(--zm-zhu, #9B3A2C);
 }
 .wa-track {
   display: flex;
   gap: 4px;
-  margin: 8px 0 4px;
+  margin: 9px 0 4px;
   padding: 0;
   list-style: none;
 }
@@ -212,10 +374,11 @@
   flex: 1;
   position: relative;
   padding-top: 8px;
+  font-family: var(--zm-kai, serif);
   font-size: 10.5px;
   text-align: center;
   color: #9a8a70;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
 }
 .wa-track-step::before {
   content: "";
@@ -226,30 +389,18 @@
   height: 2px;
   background: rgba(126, 104, 72, 0.28);
 }
-.wa-track-step:first-child::before {
-  left: 20%;
-}
-.wa-track-step:last-child::before {
-  right: 20%;
-}
-.wa-track-on {
-  color: #3b3327;
-}
-.wa-track-on::before {
-  background: #b98a3a;
-}
-.wa-track-cur {
-  color: #9b3a2c;
-  font-weight: 600;
-}
-.wa-track-cur::before {
-  background: #9b3a2c;
-}
+.wa-track-step:first-child::before { left: 20%; }
+.wa-track-step:last-child::before { right: 20%; }
+.wa-track-on { color: #3b3327; }
+.wa-track-on::before { background: #b98a3a; }
+.wa-track-cur { color: var(--zm-zhu, #9B3A2C); font-weight: 600; }
+.wa-track-cur::before { background: var(--zm-zhu, #9B3A2C); }
 .wa-veil-note {
   margin: 8px 0 2px;
-  padding: 6px 8px;
+  padding: 6px 9px;
   border-left: 2px solid #b98a3a;
   background: rgba(185, 138, 58, 0.1);
+  font-family: var(--zm-kai, serif);
   font-size: 12px;
   color: #6f5a3c;
 }
@@ -258,33 +409,29 @@
 }
 .wa-details-sum {
   cursor: pointer;
-  font-size: 11.5px;
+  font-family: var(--zm-kai, serif);
+  font-size: 12px;
+  letter-spacing: 0.1em;
   color: #8a5a12;
-  letter-spacing: 0.04em;
   user-select: none;
   list-style: none;
+  padding: 2px 0;
 }
-.wa-details-sum::-webkit-details-marker {
-  display: none;
-}
-.wa-details-sum::before {
-  content: "▸ ";
-  color: #b09a72;
-}
-.wa-details[open] .wa-details-sum::before {
-  content: "▾ ";
-}
-.wa-details[open] > .wa-block:first-of-type {
-  margin-top: 6px;
-}
+.wa-details-sum::-webkit-details-marker { display: none; }
+.wa-details-sum::before { content: "▸ "; color: #b09a72; }
+.wa-details[open] .wa-details-sum::before { content: "▾ "; }
+.wa-details[open] > .wa-block:first-of-type { margin-top: 6px; }
 .wa-entered-tag {
+  font-family: var(--zm-kai, serif);
   font-size: 11.5px;
-  color: #9b3a2c;
-  border: 1px solid rgba(155, 58, 44, 0.4);
-  border-radius: 999px;
+  letter-spacing: 0.06em;
+  color: var(--zm-zhu, #9B3A2C);
+  border: 1px solid rgba(155, 58, 44, 0.45);
+  border-radius: 1px;
   padding: 2px 10px;
 }
 .wa-ended-tag {
+  font-family: var(--zm-kai, serif);
   font-size: 11.5px;
   color: #6f6250;
 }
@@ -296,22 +443,28 @@
 .wa-card-foot {
   display: flex;
   justify-content: flex-end;
-  margin-top: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(126, 104, 72, 0.28);
 }
 .wa-empty {
   margin: 0;
-  font-size: 13px;
-  color: #cdbd9c;
+  font-family: var(--zm-kai, serif);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--zm-gray, #6E6049);
 }
 .wa-facts {
-  border-top: 1px dashed rgba(214, 190, 140, 0.4);
-  padding-top: 8px;
+  border-top: 1px solid rgba(126, 104, 72, 0.34);
+  padding-top: 10px;
 }
 .wa-facts h4 {
   margin: 0 0 4px;
-  font-size: 12px;
+  font-family: var(--zm-kai, serif);
+  font-size: 12.5px;
   font-weight: 600;
-  color: #cdbd9c;
+  letter-spacing: 0.1em;
+  color: var(--zm-zhu, #9B3A2C);
 }
 .wa-facts ul {
   margin: 0;
@@ -320,20 +473,21 @@
 }
 .wa-facts li {
   font-size: 12px;
-  color: #e2d7bf;
-  margin: 2px 0;
+  color: #4a3d2b;
+  margin: 3px 0;
 }
 .wa-fact-k {
   display: inline-block;
+  font-family: var(--zm-kai, serif);
   font-size: 10.5px;
   color: #8a5a12;
   border: 1px solid rgba(138, 90, 18, 0.35);
-  border-radius: 3px;
+  border-radius: 1px;
   padding: 0 4px;
   margin-right: 6px;
 }
 
-/* ── 丰满化字段（2026-12-31）── */
+/* ── 四、丰满化字段 ── */
 .wa-identity {
   display: block;
   font-size: 11.5px;
@@ -343,7 +497,7 @@
 .wa-effect {
   display: block;
   font-size: 12px;
-  color: #2f6b57;
+  color: var(--zm-green, #1F3833);
   margin-top: 1px;
 }
 .wa-fit {
@@ -355,80 +509,85 @@
 .wa-storyline {
   margin: 0;
   font-size: 12.5px;
-  line-height: 1.65;
+  line-height: 1.75;
   color: #4a3d2b;
 }
 .wa-sequel {
   margin: 0;
   font-size: 12.5px;
-  line-height: 1.6;
-  color: #9b3a2c;
+  line-height: 1.7;
+  color: var(--zm-zhu, #9B3A2C);
 }
 
-/* ── 智展开：神人 / 记得你 / 世界自己会走（2026-12-31 二轮）── */
+/* ── 五、智展开：神人 / 记得你 / 世界自己会走 ── */
 .wa-peerless {
   display: inline-block;
   margin-left: 6px;
   padding: 0 5px;
   font-style: normal;
+  font-family: var(--zm-kai, serif);
   font-size: 10.5px;
+  letter-spacing: 0.08em;
   color: #fdf3dd;
-  background: #9b3a2c;
-  border-radius: 2px;
-  letter-spacing: .05em;
+  background: var(--zm-zhu, #9B3A2C);
+  border: 1px solid var(--zm-zhu, #9B3A2C);
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px rgba(253, 243, 221, 0.45);
 }
 .wa-remembers {
   display: block;
   font-size: 11.5px;
-  color: #9b3a2c;
+  color: var(--zm-zhu, #9B3A2C);
   margin-top: 1px;
 }
 .wa-live {
-  border-left: 3px solid #9b3a2c;
-  padding-left: 9px;
-  background: rgba(155, 58, 44, .05);
+  border-left: 2px solid var(--zm-zhu, #9B3A2C);
+  padding-left: 10px;
+  background: rgba(155, 58, 44, 0.05);
 }
 .wa-auto {
   margin: 3px 0;
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.7;
   color: #4a3d2b;
 }
-.wa-auto b { color: #7b3c2c; }
+.wa-auto b { color: #7b3c2c; font-family: var(--zm-kai, serif); }
 .wa-anchor {
   margin: 3px 0 0;
   font-size: 12.5px;
-  line-height: 1.6;
-  color: #2f6b57;
+  line-height: 1.7;
+  color: var(--zm-green, #1F3833);
 }
-.wa-anchor b { color: #1f5343; }
+.wa-anchor b { color: #1f5343; font-family: var(--zm-kai, serif); }
 
-/* ── 物品视觉卡 + 剧情考据载体（2026-12-31 三轮）── */
+/* ── 六、物品视觉卡：装裱小画框 + 朱印品质 + 剧情考据 ── */
 .wa-items {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 .wa-items > li {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  border: 1px solid #e4d6be;
-  border-radius: 4px;
-  background: #fcf9f2;
-  padding: 6px;
+  gap: 10px;
+  border: 1px solid rgba(126, 104, 72, 0.3);
+  border-radius: 2px;
+  background: rgba(255, 252, 244, 0.72);
+  padding: 7px 9px;
 }
 .wa-item-thumb {
   position: relative;
-  flex: 0 0 52px;
-  width: 52px;
-  height: 52px;
-  border: 1px solid #c9b497;
-  border-radius: 3px;
+  flex: 0 0 58px;
+  width: 58px;
+  height: 58px;
+  border: 1px solid #9a8567;
+  border-radius: 1px;
   background: #ede3d4;
+  /* 装裱双线 */
+  box-shadow: inset 0 0 0 2px #f6efe0, inset 0 0 0 3px rgba(126, 104, 72, 0.32);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -442,7 +601,7 @@
 }
 .wa-item-glyph {
   font-family: var(--zm-kai, serif);
-  font-size: 22px;
+  font-size: 25px;
   font-weight: 600;
   color: #7a6350;
 }
@@ -450,14 +609,18 @@
   position: absolute;
   inset: auto 0 0 0;
   border: 0;
-  background: rgba(155, 58, 44, .9);
+  border-top: 1px solid rgba(253, 243, 221, 0.45);
+  background: rgba(155, 58, 44, 0.92);
   color: #fff;
+  font-family: var(--zm-kai, serif);
   font-size: 10px;
-  line-height: 16px;
+  letter-spacing: 0.08em;
+  line-height: 17px;
   cursor: pointer;
   padding: 0;
+  min-height: 17px;
 }
-.wa-item-reveal:disabled { opacity: .6; cursor: default; }
+.wa-item-reveal:disabled { opacity: 0.6; cursor: default; }
 .wa-item-body {
   display: flex;
   flex-direction: column;
@@ -465,58 +628,91 @@
   min-width: 0;
   flex: 1;
 }
-.wa-item-body b { font-size: 13px; color: #2f2417; }
-.wa-lore-list { display: flex; flex-direction: column; gap: 5px; }
+.wa-item-body b {
+  font-family: var(--zm-kai, serif);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--zm-ink, #211E19);
+}
+/* 品质朱印：修掉在 flex-column 里被拉伸成满宽红条的问题 */
+.wa-item-tier {
+  align-self: flex-start;
+  display: inline-block;
+  margin: 2px 0 2px 0;
+  padding: 0 5px;
+  font-family: var(--zm-kai, serif);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  color: var(--tier-ink, var(--zm-zhu, #9B3A2C));
+  background: rgba(253, 243, 221, 0.85);
+  border: 1px solid var(--tier-ink, var(--zm-zhu, #9B3A2C));
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tier-ink, var(--zm-zhu, #9B3A2C)) 28%, transparent);
+  vertical-align: middle;
+}
+/* 品质印色（传统色，压在宣纸上不跳） */
+.wa-item-tier[data-tier="legend"],
+.wa-item-tier[data-tier="epic"],
+.wa-item-tier[data-tier="eternal"] { --tier-ink: #9B3A2C; }         /* 朱砂 · 传说以上 */
+.wa-item-tier[data-tier="gold"],
+.wa-item-tier[data-tier="lightgold"] { --tier-ink: #9a6b1f; }        /* 赭金 */
+.wa-item-tier[data-tier="purple"],
+.wa-item-tier[data-tier="darkpurple"] { --tier-ink: #6b4a7a; }       /* 黛紫 */
+.wa-item-tier[data-tier="blue"] { --tier-ink: #3a5b7a; }             /* 靛青 */
+.wa-item-tier[data-tier="green"] { --tier-ink: #3c6b4f; }            /* 竹青 */
+.wa-item-tier[data-tier="white"],
+.wa-item-tier[data-tier="common"] { --tier-ink: #6E6049; }           /* 石褐 */
+.wa-lore-list { display: flex; flex-direction: column; gap: 6px; }
 .wa-lore-item {
-  border: 1px solid #d9c8ad;
-  border-radius: 3px;
-  background: #fcf9f2;
+  border: 1px solid rgba(126, 104, 72, 0.34);
+  border-radius: 2px;
+  background: rgba(255, 252, 244, 0.72);
   overflow: hidden;
 }
 .wa-lore-btn {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 6px 8px;
+  padding: 7px 9px;
+  min-height: 34px;
   text-align: left;
   cursor: pointer;
+  font-family: var(--zm-kai, serif);
   font-size: 12.5px;
-  color: #2f2417;
+  letter-spacing: 0.04em;
+  color: var(--zm-ink, #211E19);
 }
-.wa-lore-btn:hover { background: #f6ecdc; }
+.wa-lore-btn:hover { background: rgba(185, 138, 58, 0.1); }
 .wa-lore-carrier {
   font-style: normal;
   font-size: 10.5px;
   color: #fdf3dd;
   background: #7b3c2c;
-  border-radius: 2px;
+  border-radius: 1px;
   padding: 1px 5px;
   flex: 0 0 auto;
 }
-.wa-lore-arrow { margin-left: auto; color: #9b3a2c; font-size: 11px; flex: 0 0 auto; }
-.wa-lore-body { padding: 6px 9px 8px; border-top: 1px dashed #e0cfb3; }
-.wa-lore-text { margin: 0; font-size: 12px; line-height: 1.65; color: #4a3d2b; }
+.wa-lore-arrow {
+  margin-left: auto;
+  color: var(--zm-zhu, #9B3A2C);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+.wa-lore-body { padding: 7px 10px 9px; border-top: 1px dashed rgba(126, 104, 72, 0.34); }
+.wa-lore-text { margin: 0; font-size: 12px; line-height: 1.75; color: #4a3d2b; }
 .wa-lore-refusal {
   margin: 0;
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.7;
   color: #8a2f22;
-  background: rgba(155, 58, 44, .06);
-  border-left: 3px solid #9b3a2c;
-  padding: 4px 8px;
+  background: rgba(155, 58, 44, 0.06);
+  border-left: 2px solid var(--zm-zhu, #9B3A2C);
+  padding: 4px 9px;
 }
-.wa-lore-refusal b { color: #7b2419; }
+.wa-lore-refusal b { color: #7b2419; font-family: var(--zm-kai, serif); }
 .wa-lore-src { display: block; margin-top: 3px; font-size: 11px; color: #8a7a63; }
-.wa-item-tier {
-  display: inline-block;
-  margin-left: 5px;
-  padding: 0 4px;
-  font-size: 10px;
-  color: #fdf3dd;
-  background: #9b3a2c;
-  border-radius: 2px;
-  vertical-align: middle;
-}

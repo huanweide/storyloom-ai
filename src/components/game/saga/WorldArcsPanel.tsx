@@ -2,8 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlayerFactView } from "@/core/game/world-facts";
-import { shouldAutoItemImage, type AutoItemImagePolicy } from "@/core/game/auto-item-image";
+import { AUTO_ITEM_IMAGE_TIER_OPTIONS, shouldAutoItemImage, type AutoItemImagePolicy } from "@/core/game/auto-item-image";
 import "./world-arcs-panel.css";
+
+/** 品质印章显示中文品级名（传说/金品…），更合说书卷轴；未知值原样显示。 */
+const TIER_LABEL = new Map(AUTO_ITEM_IMAGE_TIER_OPTIONS.map((t) => [t.key, t.label]));
+function tierLabelOf(raw?: string): string {
+  if (!raw) return "";
+  return TIER_LABEL.get(raw.toLowerCase()) || raw;
+}
 
 interface ArcProgressStep {
   key: string;
@@ -389,7 +396,7 @@ export default function WorldArcsPanel({
                           />
                           <div className="wa-item-body">
                             <b>{t.name}</b>
-                            {t.tier && <span className="wa-item-tier">{t.tier}</span>}
+                            {t.tier && <span className="wa-item-tier" data-tier={t.tier}>{tierLabelOf(t.tier)}</span>}
                             {t.holder && <span className="wa-role">在{t.holder}手里</span>}
                             {t.appearance && <span className="wa-effect">外表：{t.appearance}</span>}
                             <span className="wa-want">它要：{t.want}</span>
@@ -457,7 +464,7 @@ export default function WorldArcsPanel({
                           />
                           <div className="wa-item-body">
                             <b>{r.name}</b>
-                            {r.tier && <span className="wa-item-tier">{r.tier}</span>}
+                            {r.tier && <span className="wa-item-tier" data-tier={r.tier}>{tierLabelOf(r.tier)}</span>}
                             <span className="wa-role">{r.kind}</span>
                             {r.appearance && <span className="wa-effect">外表：{r.appearance}</span>}
                             <span className="wa-effect">得了能用：{r.effect}</span>
