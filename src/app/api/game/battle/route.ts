@@ -548,7 +548,12 @@ export async function POST(req: Request) {
       battle.outcome = "draw";
       // 停手收束也调息（第六批盲审 F5）：切磋点到为止，收手后活人按调息率回一部分——
       // 与 finished 分支同一判据；生死斗 stop 照旧不回（残酷语义保留）。
-      if (battle.mode === "spar") applyPostBattleRecovery(battle, sheets, realmOf);
+      if (battle.mode === "spar") {
+        const sagaRow = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true } }).catch(() => null);
+        const stopSheets = (sagaRow?.characterSheets && typeof sagaRow.characterSheets === "object" && !Array.isArray(sagaRow.characterSheets))
+          ? (sagaRow.characterSheets as Sheet) : {};
+        applyPostBattleRecovery(battle, stopSheets, realmOf);
+      }
       if (battle.formation) {
         battle.formation = {
           ...battle.formation,
