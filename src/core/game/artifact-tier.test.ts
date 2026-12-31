@@ -13,6 +13,7 @@ import {
   artTierOf, gearTierOf, tierForceCap, TIER_CAP,
   practiceGainMul, venueDamageMul, restRecovery,
   tierMultSmooth, evolveArt, artVariance, EVOLVE_NAME, artScoreOf,
+  applyEvolution, realmBalanceMul, fortuneEvolve, fortunePrompt,
 } from "./artifact-tier";
 import { effectOf, battleStats, gearBonuses } from "./study-loadout";
 
@@ -236,5 +237,59 @@ describe("熟练度平滑：xp 连续曲线取代阶梯", () => {
     };
     const eff = effectOf("断念拳", card);
     expect(eff.force).toBeGreaterThan(12);              // 12×品级 + 6
+  });
+});
+
+describe("升级系统正式化 + 数值动态平衡 + 大机缘（第四批）", () => {
+  it("applyEvolution 落账：arts/lessons/abilities 三处连名，熟练度不断链", () => {
+    const card = {
+      abilities: ["小李飞刀", "基础剑法"],
+      study: { lessons: [{ name: "小李飞刀", xp: 9, need: 4 }] },
+      powerPanel: { arts: [{ name: "小李飞刀", mastery: "登堂" }] as Array<Record<string, any>> },
+    };
+    const r = applyEvolution(card, "小李飞刀");
+    expect(r?.to).toBe("大李飞刀");
+    expect(card.powerPanel.arts[0].name).toBe("大李飞刀");
+    expect(card.powerPanel.arts[0].tier).toBeTruthy();
+    expect(card.study.lessons[0].name).toBe("大李飞刀");      // 熟练度连名带走
+    expect(card.study.lessons[0].xp).toBe(9);                 // xp 原样
+    expect(card.abilities).toContain("大李飞刀");             // 招式清单同步
+    expect(card.abilities).not.toContain("小李飞刀");
+  });
+  it("一阳指 → 十阳指（用户指定演变）", () => {
+    expect(EVOLVE_NAME["一阳指"]).toBe("十阳指");
+  });
+  it("数值动态平衡：低境界高品功法打折，匹配全额", () => {
+    const legend = ARTIFACT_TIERS[7];
+    expect(realmBalanceMul("炼气", legend)).toBeLessThan(0.8);   // 炼气驾驭传说 → 重折
+    expect(realmBalanceMul("炼气", legend)).toBeGreaterThanOrEqual(0.5);
+    expect(realmBalanceMul("渡劫", legend)).toBe(1);             // 高段位全额
+    expect(realmBalanceMul("域界巅峰", legend)).toBe(1);         // 自造境界不干预
+  });
+  it("动态平衡接 effectOf：炼气拿传说功法，force 被折扣压住", () => {
+    const card = {
+      realm: "炼气",
+      powerPanel: { arts: [{ name: "屠龙诀", tier: "传说" }] },
+    };
+    const eff = effectOf("屠龙诀", card);
+    const unconstrained = effectOf("屠龙诀", { ...card, realm: "渡劫" });
+    expect(eff.force).toBeLessThan(unconstrained.force);         // 低境界发挥不出
+  });
+  it("大机缘：跨档 + 全维馈赠，封顶保护", () => {
+    const card = { powerPanel: { arts: [{ name: "一阳指" }] } };
+    const f = fortuneEvolve("一阳指", card, 2);
+    expect(f?.to).toBe("十阳指");                                // 机缘也走演变表
+    expect(f?.bonus.hp).toBeGreaterThan(0);
+    expect(f?.bonus.qi).toBeGreaterThan(0);
+    expect(fortuneEvolve("一阳指", { powerPanel: { arts: [{ name: "一阳指", tier: "传说" }] } }, 3)).toBeNull();
+  });
+  it("机缘推演提示词：带现状/去向与玩家自定义插槽，纪律约束在文案里", () => {
+    const p = fortunePrompt("一阳指", "沈砚", 2, "雷劈古洞中悟得");
+    expect(p).toContain("沈砚");
+    expect(p).toContain("一阳指");
+    expect(p).toContain("雷劈古洞中悟得");
+    expect(p).toContain("不要写数值");
+    const p2 = fortunePrompt("断念拳", "阿飞", 1);
+    expect(p2).toContain("阿飞");
   });
 });

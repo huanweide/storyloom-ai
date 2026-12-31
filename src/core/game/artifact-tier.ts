@@ -20,10 +20,10 @@ export function tierMultSmooth(tier: ArtifactTier, score?: number | null): numbe
    纯函数：不改卡，返回 patch 让调用方落账——升不升、何时升由玩法层决定。 */
 export const EVOLVE_NAME: Record<string, string> = {
   "小李飞刀": "大李飞刀",
+  "一阳指": "十阳指",
   "回浪剑": "怒浪回澜剑",
   "飞花剑谱": "飞花乱影谱",
   "断念拳": "断念崩心拳",
-  "一阳指": "一阳玄指",
   "雨隙指": "雨隙贯虹指",
   "缺页掌": "缺页残卷掌",
   "飞镖": "燕回三绝镖",
@@ -291,4 +291,91 @@ export function restRecovery(
   rate = Math.min(0.6, rate);
   const label = rate >= 0.45 ? "内息绵长，调息大半恢复" : rate >= 0.3 ? "调息过后，恢复近半" : "略作调息，恢复两三成";
   return { rate: Math.round(rate * 100) / 100, label };
+}
+
+/* ═══ 升级系统正式化 + 数值动态平衡 + 大机缘（2026-12-31 第四批用户令）═══ */
+
+/** 升级落账：写回 arts[].tier/name，并同步 lessons[].name 与 abilities[]——
+    之前只返回 patch 的隐患就在这里：改名不连 lessons，熟练度就断链。
+    返回实际改了什么（回执层人话），没的可升返回 null。 */
+export function applyEvolution(
+  card: Record<string, any> | undefined | null,
+  name: string,
+): { renamed: boolean; from: string; to: string; tierTo: string } | null {
+  const evo = evolveArt(name, card);
+  if (!evo) return null;
+  const arts = card!.powerPanel.arts as Array<Record<string, any>>;
+  const hit = arts.find((a: any) => a && String(a?.name || "").trim() === name);
+  if (!hit) return null;
+  hit.tier = evo.patch.tier;
+  const renamed = evo.renamed && evo.to !== name;
+  hit.name = renamed ? evo.to : name;
+  // 熟练度连名：lessons 同步改名，xp/need 原样带走
+  if (Array.isArray(card!.study?.lessons)) {
+    for (const l of card!.study.lessons as Array<Record<string, any>>) {
+      if (l && String(l.name || "").trim() === name) l.name = hit.name;
+    }
+  }
+  // 招式清单同步（abilities 是 string[]，功法名也在里面）
+  if (Array.isArray(card!.abilities)) {
+    card!.abilities = (card!.abilities as string[]).map((x) => (String(x).trim() === name ? hit.name : x));
+  }
+  return { renamed, from: name, to: hit.name, tierTo: evo.tierTo };
+}
+
+/** 数值动态平衡：境界战力段位 vs 功法品级档差。
+    低境界拿高品功法 = 驾驭不了（发挥打折），档差越大折扣越狠（下限 ×0.5）；
+    匹配或低于自身境界档 = 全额发挥。防「白嫖传说功法一路平推」的数值闸。 */
+export function realmBalanceMul(realm?: string | null, tier?: ArtifactTier | null): number {
+  if (!tier) return 1;
+  const rank = parseRealm(realm).rank;
+  if (rank == null) return 1;                    // 境界体系认不出 → 不平衡（宁自由演）
+  const tierRank = ARTIFACT_TIERS.indexOf(tier) + 1;   // 1-8
+  const overflow = tierRank - rank * 1.5;
+  if (overflow <= 0) return 1;
+  return Math.max(0.5, Math.round((1 - overflow * 0.18) * 100) / 100);
+}
+
+/** 大机缘升级：与普通进化不同——可跨档（scale 1-3），且全维额外效果
+    （「一点点全部升级品质」+馈赠 hp/qi 落在 arts[].fortuneBonus）。
+    scale 由玩法层定：小机缘 1、大机缘 2、天大机缘 3。纯函数，落账由调用方执行。 */
+export function fortuneEvolve(
+  name: string,
+  card: Record<string, any> | undefined | null,
+  scale = 2,
+): { from: string; to: string; tierFrom: string; tierTo: string; bonus: { hp: number; qi: number } } | null {
+  const arts = card?.powerPanel?.arts;
+  if (!Array.isArray(arts)) return null;
+  const hit = arts.find((a: any) => a && String(a?.name || "").trim() === name);
+  if (!hit) return null;
+  const current = artTierOf(name, card, { force: 6 });
+  const idx = ARTIFACT_TIERS.indexOf(current);
+  const nextIdx = Math.min(ARTIFACT_TIERS.length - 1, idx + Math.max(1, Math.min(3, scale)));
+  if (nextIdx <= idx) return null;               // 已传说，封顶
+  const next = ARTIFACT_TIERS[nextIdx];
+  const to = EVOLVE_NAME[name] || name;          // 机缘也允许改名（表外不变）
+  const bonus = {
+    hp: Math.round(6 * next.mult),               // 机缘馈赠随目标档水涨船高
+    qi: Math.round(8 * next.mult),
+  };
+  return { from: name, to, tierFrom: current.label, tierTo: next.label, bonus };
+}
+
+/** 大机缘推演提示词：LLM 只写「机缘是怎么来的」故事，数值层由本系统定死
+    （判据纪律：模型不当裁判）。{customHint} 是玩家自己输入的推演插槽——
+    玩家可以提示「在雷劈古洞悟得」「吞了蛟血」等，NPC 同样走这个模板。 */
+export function fortunePrompt(
+  name: string,
+  holder: string,
+  scale = 2,
+  customHint?: string,
+): string {
+  const current = artTierOf(name, holder ? { powerPanel: { arts: [{ name }] } } : null, { force: 6 });
+  const idx = ARTIFACT_TIERS.indexOf(current);
+  const next = ARTIFACT_TIERS[Math.min(ARTIFACT_TIERS.length - 1, idx + Math.max(1, Math.min(3, scale)))];
+  return `【大机缘推演 · ${holder}的「${name}」】
+现状：${current.label}（${current.key}）→ 机缘后：${next.label}（${next.key}）。
+请写一段 2-3 段的机缘叙事：${holder}是在什么境遇下撞上这场机缘的（奇遇/险境/顿悟/前辈馈赠皆可），机缘如何淬炼了这门功法，进阶之后功法有了什么新的气象。
+${customHint ? `【机缘方向（作者指定）】${customHint}` : "【机缘方向】自拟，须贴合-holder-的性格与所在之地。".replace("-holder-", holder)}
+【纪律】只写故事与感受，不要写数值、不要写「品级」二字；进阶是一次性的，不要写成日常水准。`;
 }

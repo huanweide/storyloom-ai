@@ -1,5 +1,5 @@
 import { categoryOf, lessonsOf, reversedMaster, schools, type Card, type School } from "./study-catalog";
-import { artTierOf, gearTierOf, tierForceCap, tierMultSmooth, artScoreOf } from "./artifact-tier";
+import { artTierOf, gearTierOf, tierForceCap, tierMultSmooth, artScoreOf, realmBalanceMul } from "./artifact-tier";
 
 export const SLOT_COUNT = 5;
 export const RELEASE_GRACE = 120;
@@ -72,13 +72,16 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
   const score=artScoreOf(base.force, base.hp||0, base.qi||0, base.guard||0);
   const tier=artTierOf(name,card,base);
   const mult=tierMultSmooth(tier, score);
-  const cap=Math.round(18+(mult-1)*15);
+  // 数值动态平衡（2026-12-31 第四批用户令）：境界撑不起功法品级 → 发挥打折——
+  // 炼气拿传说功法只有一半威力，防「白嫖高品功法一路平推」；认不出的境界不干预。
+  const balance=realmBalanceMul(card.realm||card.cultivation||card.level, tier);
+  const cap=Math.round(18+(mult*balance-1)*15);
   const scaled={
     ...base,
-    force:Math.min(cap,Math.round(base.force*mult)),
-    hp:Math.round((base.hp||0)*mult),
-    qi:Math.round((base.qi||0)*mult),
-    guard:Math.round((base.guard||0)*mult),
+    force:Math.min(cap,Math.round(base.force*mult*balance)),
+    hp:Math.round((base.hp||0)*mult*balance),
+    qi:Math.round((base.qi||0)*mult*balance),
+    guard:Math.round((base.guard||0)*mult*balance),
   };
   if (base.passive) return scaled;
   const lesson=Array.isArray(card?.study?.lessons)

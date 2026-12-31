@@ -1,6 +1,6 @@
 import { applyDualRound } from "./body-flow";
 import { adultCard, pointsOfCard, practiceTogether } from "./practice";
-import { artTierOf, practiceGainMul } from "./artifact-tier";
+import { artTierOf, practiceGainMul, applyEvolution, evolveArt } from "./artifact-tier";
 import type { Context } from "./battle-exchange";
 
 type Card = Context["sheets"][string];
@@ -67,7 +67,27 @@ export function settlePractice(
       breakthrough: growth[i].growth.breakthrough,
     };
   });
-  return { round: c.round, essenceCost: cost, people };
+  // NPC 自我升级（2026-12-31 第四批用户令）：修炼收束时功法满级者自动进阶——
+  // NPC 当场落账（回执记进阶）；主角返回 offer 由玩家自己决定，不代做决定。
+  const evolutions: string[] = [];
+  const evolutionOffer: Array<{ who: string; art: string }> = [];
+  for (let i = 0; i < cards.length; i++) {
+    const card = cards[i];
+    const arts = (card.powerPanel?.arts && Array.isArray(card.powerPanel.arts)) ? card.powerPanel.arts : [];
+    for (const a of arts.slice(0, 14)) {
+      const artName = String(a?.name || "").trim();
+      if (!artName) continue;
+      const who = participants[i]?.alias || participants[i]?.name || "";
+      const isPlayer = who === c.me;
+      if (isPlayer) {
+        // 主角：纯函数探测（evolveArt 不落账），可升者进 offer 由玩家决定
+        if (evolveArt(artName, card)) evolutionOffer.push({ who, art: artName });
+      } else if (applyEvolution(card, artName)) {
+        evolutions.push(`${who}的功法进阶了（${artName}）`);
+      }
+    }
+  }
+  return { round: c.round, essenceCost: cost, people, ...(evolutions.length ? { evolutions } : {}), evolutionOffer };
 }
 
 export type PracticeReceipt = ReturnType<typeof settlePractice>;
