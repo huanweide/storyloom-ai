@@ -163,14 +163,15 @@ describe("平滑曲线：品级区间内连续插值，不再是跳档", () => {
   });
   it("显式标注（无评分）取档中值；平滑插值到融合专属档，永恒封顶", () => {
     expect(tierMultSmooth(ARTIFACT_TIERS[3], null)).toBe(1.55);
-    expect(tierMultSmooth(ARTIFACT_TIERS[7], 9999)).toBe(4.0);   // 传说上沿插向史诗
+    expect(tierMultSmooth(ARTIFACT_TIERS[7], 9999)).toBe(3.2);   // exclusive 档不作插值目标：传说区间内只在本档插（拷打修复 F2）
     expect(tierMultSmooth(ARTIFACT_TIERS[9], 9999)).toBe(5.0);   // 永恒=最后一档，封顶不再插
   });
 });
 
 describe("功法升级：炉火纯青后品级晋升（小李飞刀 → 大李飞刀）", () => {
-  it("满级（xp≥need+5）→ 品级+1 且名字演变", () => {
+  it("满级（xp≥need+5）+ 修为达标 → 品级+1 且名字演变（深度感悟门）", () => {
     const card = {
+      realm: "筑基",                                             // 修为达标（insightGate 条件②）
       study: { lessons: [{ name: "小李飞刀", xp: 9, need: 4 }] },   // 9 ≥ 4+5
       powerPanel: { arts: [{ name: "小李飞刀", mastery: "登堂" }] },
     };
@@ -194,13 +195,22 @@ describe("功法升级：炉火纯青后品级晋升（小李飞刀 → 大李�
     expect(e).not.toBeNull();
     expect(e!.renamed).toBe(false);                       // 表外名字只升档不改名
   });
-  it("传说晋升：传说 → 史诗（第六批起史诗/永恒是真实档，融合专属但仍可经晋升抵达）", () => {
+  it("普通晋升传说封顶：即便修为渡劫+满级，exclusive 档也不可经晋升抵达（拷打修复 F1）", () => {
     const card = {
+      realm: "渡劫",                                             // 修为段位撑得起史诗感悟
       study: { lessons: [{ name: "九阳真经", xp: 99, need: 4 }] },
       powerPanel: { arts: [{ name: "九阳真经", tier: "传说" }] },
     };
     const e = evolveArt("九阳真经", card);
-    expect(e?.tierTo).toBe("史诗");
+    expect(e).toBeNull();   // exclusive 门：普通晋升传说封顶，史诗只能靠融合（拷打修复 F1）
+  });
+  it("感悟门：纯满级但修为不足且无机缘 → null（第六批盲审 F4 接线）", () => {
+    const card = {
+      realm: "凡人",
+      study: { lessons: [{ name: "小李飞刀", xp: 99, need: 4 }] },
+      powerPanel: { arts: [{ name: "小李飞刀" }] },
+    };
+    expect(evolveArt("小李飞刀", card)).toBeNull();
   });
   it("永恒封顶：已是永恒 → null（体系天花板）", () => {
     const card = {
@@ -260,6 +270,7 @@ describe("熟练度平滑：xp 连续曲线取代阶梯", () => {
 describe("升级系统正式化 + 数值动态平衡 + 大机缘（第四批）", () => {
   it("applyEvolution 落账：arts/lessons/abilities 三处连名，熟练度不断链", () => {
     const card = {
+      realm: "筑基",
       abilities: ["小李飞刀", "基础剑法"],
       study: { lessons: [{ name: "小李飞刀", xp: 9, need: 4 }] },
       powerPanel: { arts: [{ name: "小李飞刀", mastery: "登堂" }] as Array<Record<string, any>> },
@@ -269,7 +280,7 @@ describe("升级系统正式化 + 数值动态平衡 + 大机缘（第四批）"
     expect(card.powerPanel.arts[0].name).toBe("大李飞刀");
     expect(card.powerPanel.arts[0].tier).toBeTruthy();
     expect(card.study.lessons[0].name).toBe("大李飞刀");      // 熟练度连名带走
-    expect(card.study.lessons[0].xp).toBe(9);                 // xp 原样
+    expect(card.study.lessons[0].xp).toBe(1);                 // 进阶后从头练（拷打修复 F2：防满级白升链）
     expect(card.abilities).toContain("大李飞刀");             // 招式清单同步
     expect(card.abilities).not.toContain("小李飞刀");
   });
@@ -317,8 +328,8 @@ describe("升级系统正式化 + 数值动态平衡 + 大机缘（第四批）"
 describe("NPC 自我构思 + 递进累加 + 描述战斗联动（第五批）", () => {
   it("特性抽签：降龙十八掌=刚猛（用户例），降龙/猛系累加最快", () => {
     const t = styleTraitsOf("降龙十八掌");
-    expect(t.key).toBe("enduring");    // 十八掌含「连环/十八掌」类词优先绵长
-    expect(t.momentumRate).toBeGreaterThanOrEqual(0.12);
+    expect(t.key).toBe("fierce");       // 降龙十八掌刚猛正面（用户语义+拷打修复 F4）
+    expect(t.momentumRate).toBe(0.15);
     const fierce = styleTraitsOf("崩山裂石拳");
     expect(fierce.key).toBe("fierce");
     expect(fierce.momentumRate).toBe(0.15);

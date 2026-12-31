@@ -546,6 +546,9 @@ export async function POST(req: Request) {
       battle.status = "exited";
       battle.result = stopRound?.result || battle.result || String(body.result || "").trim() || "双方停手，未分胜负";
       battle.outcome = "draw";
+      // 停手收束也调息（第六批盲审 F5）：切磋点到为止，收手后活人按调息率回一部分——
+      // 与 finished 分支同一判据；生死斗 stop 照旧不回（残酷语义保留）。
+      if (battle.mode === "spar") applyPostBattleRecovery(battle, sheets, realmOf);
       if (battle.formation) {
         battle.formation = {
           ...battle.formation,
@@ -688,7 +691,7 @@ ${battle.mode === "spar"
         // 战场适配：切磋 ×0.8（点到为止）、地牢 ×1.15（刀刀见血）、街头/擂台常态。
         // 功法效果不一定（第三批）：同一功法每一手浮动 0.75-1.30，超常/失手进战录。
         const rule = battleDamageRule(realmOf(actor, sheets), realmOf(targetName, sheets));
-        const av = artVariance(String(m?.move || ""), battle.rounds.length + 1);
+        const av = artVariance(String(m?.move || "") + actor, battle.rounds.length + 1);
         const damageRaw = Math.max(0, Math.min(35, Math.round(Number(m?.damage) || 0)));
         const damage = Math.min(
           rule.cap,

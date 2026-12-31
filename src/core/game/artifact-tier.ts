@@ -3,14 +3,16 @@ import { parseRealm } from "./combat";
 /* ═══ 平滑曲线（2026-12-31 第三批用户令）：品级不再是跳档，每一分都有意义 ═══ */
 
 /** 品级区间内线性插值：紫品下沿 1.55 → 逼近上沿时平滑趋向极品 1.85。
-    score 未知（显式标注）时取该档中值 mult——标「紫品」= 紫品中段实力。 */
+    score 未知（显式标注）时取该档中值 mult——标「紫品」= 紫品中段实力。
+    融合专属档（exclusive）是插值天花板：传说功法评分再高也只在本档内插，
+    不会平滑摸到史诗的 ×4.0（第六批盲审 F2）。 */
 export function tierMultSmooth(tier: ArtifactTier, score?: number | null): number {
   if (!Number.isFinite(score as number)) return tier.mult;
   const s = score as number;
   const pos = Math.max(0, Math.min(1, (s - tier.scoreMin) / Math.max(1, tier.scoreMax - tier.scoreMin)));
   const idx = ARTIFACT_TIERS.indexOf(tier);
   const next = ARTIFACT_TIERS[idx + 1];
-  if (!next) return tier.mult;                       // 传说封顶，区间内不再向上插
+  if (!next || next.exclusive) return tier.mult;      // 传说封顶：exclusive 档不作插值目标
   return Math.round((tier.mult + (next.mult - tier.mult) * pos) * 100) / 100;
 }
 
@@ -59,11 +61,23 @@ export function evolveArt(
     ? lessonXp >= lessonNeed + 5
     : /化境|炉火纯青/.test(String(hit.mastery || ""));
   if (!mastered) return null;
+  // 深度感悟门（第六批用户令三条件；盲审 F4 接线）：满级只是基础——
+  // 品阶晋升还需 修为达标 或 身怀机缘（实战胜场由调用方统计，这里只判可自动判的两条）。
+  // 化境/炉火纯青的离散老卡（无 lesson）豁免——兼容旧数据。
+  if (lessonXp != null) {
+    const gate = insightGate(name, card, {
+      realm: card?.realm || card?.cultivation || card?.level,
+      fortuneItems: Array.isArray(card?.statusList) ? card.statusList.map(String) : [],
+    });
+    if (!gate.ok) return null;
+  }
   const base = { force: 6 };
   const current = artTierOf(name, card, base);
   const idx = ARTIFACT_TIERS.indexOf(current);
   const next = ARTIFACT_TIERS[idx + 1];
-  if (!next) return null;                             // 已是传说——封顶，进化空间留给后续体系
+  // 普通晋升不进融合专属档（第六批盲审 F1）：史诗/永恒只有功法融合与天大机缘可达——
+  // 传说功法满级后停在传说，想再往上就去融合或等机缘。
+  if (!next || next.exclusive) return null;
   const to = EVOLVE_NAME[name] || name;
   return {
     from: name,
@@ -161,8 +175,9 @@ const BY_LABEL = new Map(ARTIFACT_TIERS.map((t) => [t.label, t]));
 /** 当前体系的品级天花板 = 传说（进化玩法做上去了再放） */
 export const TIER_CAP = "legend";
 
+/** 品级序号查档（兼容品名传入——第六批盲审 F3：tierOf("史诗") 曾回落凡品）。 */
 export function tierOf(key: string): ArtifactTier {
-  return BY_KEY.get(String(key || "").trim()) || ARTIFACT_TIERS[0];
+  return BY_KEY.get(String(key || "").trim()) || parseTier(key) || ARTIFACT_TIERS[0];
 }
 
 /* ── 作者标注 → 品级（宽容解析：品名/key/颜色词都认；超高品收到传说封顶）── */
@@ -250,11 +265,13 @@ export function tierForceCap(tier: ArtifactTier): number {
 /* ═══ 可玩度联动三件（2026-12-31 第二批：战场/修炼/调息）═══ */
 
 /** 修炼效率倍率：高品功法练得更快——金品功法修炼一日≈凡品两日。
-    推断/显式都走这张表（品级在谁的功法上就乘谁的）。 */
+    推断/显式都走这张表（品级在谁的功法上就乘谁的）；史诗/永恒融合专属档
+    也在此列（第六批盲审 F3：表缺档导致融合功法修炼效率回落 1.0）。 */
 export function practiceGainMul(tier: ArtifactTier): number {
   const table: Record<string, number> = {
     white: 1.0, green: 1.1, blue: 1.2, purple: 1.35,
     darkpurple: 1.5, lightgold: 1.7, gold: 1.9, legend: 2.2,
+    epic: 2.5, eternal: 2.8,
   };
   return table[tier.key] ?? 1.0;
 }
@@ -315,10 +332,14 @@ export function applyEvolution(
   hit.tier = evo.patch.tier;
   const renamed = evo.renamed && evo.to !== name;
   hit.name = renamed ? evo.to : name;
-  // 熟练度连名：lessons 同步改名，xp/need 原样带走
+  // 熟练度连名：lessons 同步改名，xp 重置为 1（进阶后从头练起——
+  // 否则满级标记不消费，每次收束都会再进一档，白升链；第六批盲审 F2）
   if (Array.isArray(card!.study?.lessons)) {
     for (const l of card!.study.lessons as Array<Record<string, any>>) {
-      if (l && String(l.name || "").trim() === name) l.name = hit.name;
+      if (l && String(l.name || "").trim() === name) {
+        l.name = hit.name;
+        if (Number.isSafeInteger(l.need) && (l.need as number) >= 2) l.xp = 1;   // need 不动，从头练
+      }
     }
   }
   // 招式清单同步（abilities 是 string[]，功法名也在里面）
@@ -466,10 +487,12 @@ export function fuseArts(
   if (!a || !b || artA === artB) return null;
   const ta = artTierOf(artA, card, { force: 6 });
   const tb = artTierOf(artB, card, { force: 6 });
-  // 品阶跳升：1+1>2 —— 取较高者 +2 档，可入史诗/永恒（exclusive 档）
+  // 品阶跳升：1+1>2 —— max(A,B)+2，且**保底史诗**（第六批盲审 F2）：
+  // 融合是「唯一的功法」的诞生时刻，两门未标注的普通功法融合也不该落极品——
+  // 屠龙一出谁与争锋，融合品阶至少入史诗，保底封顶永恒。
   const idxA = ARTIFACT_TIERS.indexOf(ta);
   const idxB = ARTIFACT_TIERS.indexOf(tb);
-  const toIdx = Math.min(ARTIFACT_TIERS.length - 1, Math.max(idxA, idxB) + 2);
+  const toIdx = Math.min(ARTIFACT_TIERS.length - 1, Math.max(Math.max(idxA, idxB) + 2, ARTIFACT_TIERS.length - 2));
   const to = ARTIFACT_TIERS[toIdx];
   const name = fusionName || FUSE_NAME[`${artA}+${artB}`] || FUSE_NAME[`${artB}+${artA}`] ||
     (String(artA).slice(0, 1) + String(artB).slice(-1) + "诀");
@@ -525,12 +548,15 @@ const TRAITS: Record<StyleTraits["key"], StyleTraits> = {
   plain:    { key: "plain",    label: "平实", desc: "朴实无华，稳扎稳打", momentumRate: 0.1,  accBonus: 0,  guardBonus: 0, poisonBias: false },
 };
 
-/** 从功法名+描述抽特性。优先级：护守 > 诡变 > 绵长 > 刚猛（护守词最特异）。 */
+/** 从功法名+描述抽特性。优先级：护守 > 诡变 > 刚猛 > 绵长 > 平实。
+    「降龙十八掌」按用户语义是刚猛正面（第六批盲审 F4）——绵长词里的
+    「十八掌/九式」是掌式数量不是节奏特征，已移出；护守词去掉单字「御」
+    （御剑是攻击系），保留御守/御敌。 */
 export function styleTraitsOf(artName: string, desc?: string): StyleTraits {
   const s = `${artName || ""} ${desc || ""}`;
-  if (/护|盾|罡|守|不坏|御|金刚|铁布衫|罩|钟罩/.test(s)) return TRAITS.guardian;
+  if (/护|盾|罡|守|不坏|金刚|铁布衫|罩|钟罩|御守|御敌/.test(s)) return TRAITS.guardian;
   if (/诡|影|暗|毒|蛊|偷|无影|蛇|蚀骨|幽/.test(s)) return TRAITS.tricky;
-  if (/绵|叠|浪|潮|回|连环|九式|十八掌|长拳连环/.test(s)) return TRAITS.enduring;
-  if (/刚|猛|降龙|亢龙|霸|重|崩|裂|烈阳|焚|雷霆|昊天|飞龙/.test(s)) return TRAITS.fierce;
+  if (/刚|猛|降龙|亢龙|霸|重|崩|裂|烈阳|焚|雷霆|昊天|飞龙|十八掌/.test(s)) return TRAITS.fierce;
+  if (/绵|叠|浪|潮|回|连环|九式|长拳连环/.test(s)) return TRAITS.enduring;
   return TRAITS.plain;
 }

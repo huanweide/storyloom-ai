@@ -31,13 +31,23 @@ export interface BattleAilment {
 
 type Sheet = Record<string, any>;
 
-/* ── 伤势折损（③a：重伤=一折）── */
+/* ── 伤势折损（③a：重伤=一折）──
+   先剥否定/痊愈子句再判——「并无负伤」「伤势已愈」不该触发折损（第六批盲审 F1）。 */
+function stripNegations(raw: string): string {
+  return raw
+    .replace(/[^。；;！!]*并无[^。；;！!]*[伤损][^。；;！!]*/g, "。")
+    .replace(/[^。；;！!]*(没有|不曾|未曾|并无|并无大碍)[^。；;！!]*[伤损毒蛊瘴][^。；;！!]*/g, "。")
+    .replace(/[^。；;！!]*伤势已愈[^。；;！!]*/g, "。")
+    .replace(/[^。；;！!]*已解[^。；;！!]*/g, "。")
+    .replace(/[^。；;！!]*痊愈[^。；;！!]*/g, "。");
+}
+
 export function injuryFactorOf(sheet: Sheet | undefined | null): number {
-  const raw = [
+  const raw = stripNegations([
     String(sheet?.status?.injury || ""),
     String(sheet?.injury || ""),
     Array.isArray(sheet?.statusList) ? sheet.statusList.map(String).join("；") : "",
-  ].join("；");
+  ].join("；"));
   if (!raw) return 1;
   if (/重伤|濒死|命悬|奄奄|残血|气若游丝/.test(raw)) return 0.1;
   if (/轻伤|擦伤|带伤|伤势|负伤|受伤|内伤|外伤|余伤/.test(raw)) return 0.7;
@@ -96,12 +106,12 @@ export function battleDamageRule(
    来源：角色卡 status / statusList 的文字（作者写的），不编造。 */
 export function ailmentsOf(sheet: Sheet | undefined | null, maxHp: number): BattleAilment[] {
   const s = sheet || {};
-  const raw = [
+  const raw = stripNegations([
     String(s.status?.poison || ""),
     String(s.poison || ""),
     Array.isArray(s.statusList) ? s.statusList.map(String).join("；") : "",
     String(s.status?.note || ""),
-  ].join("；");
+  ].join("；"));
   const out: BattleAilment[] = [];
   if (/中毒|毒发|身中|蛊|瘴|毒入/.test(raw)) {
     out.push({
@@ -122,9 +132,11 @@ export function ailmentsOf(sheet: Sheet | undefined | null, maxHp: number): Batt
   return out;
 }
 
-/* ── 战斗中挂状态：命中带 毒/蛊/瘴 的招 → 目标每轮掉血（①本事效果真实体现）── */
+/* ── 战斗中挂状态：命中带 毒/蛊/瘴 的招 → 目标每轮掉血（①本事效果真实体现）──
+   同样剥否定子句：「以毒攻毒，毒已解」不挂 dot（第六批盲审 F1）。 */
 export function ailmentFromMove(moveText: string, moveName: string, targetMaxHp: number): BattleAilment | null {
-  if (!/毒|蛊|瘴/.test(`${moveText}${moveName}`)) return null;
+  const s = stripNegations(`${moveText}${moveName}`);
+  if (!/毒|蛊|瘴/.test(s)) return null;
   return {
     kind: "poison",
     label: `${moveName.slice(0, 14)}之毒`,
@@ -149,7 +161,8 @@ export function applyAilmentTick(
     const next = Math.max(1, (battle.hp[name] ?? max) - total);
     battle.hp[name] = next;
     const labels = list.map((a) => a.label).join("、");
-    events.push(`${name}旧伤发作（${labels}），体力 -${total}`);
+    const verb = list.some((a) => a.kind === "poison") ? "毒发" : list.some((a) => a.kind === "bleed") ? "血流不止" : "旧伤发作";
+    events.push(`${name}${verb}（${labels}），体力 -${total}`);
   }
   return events;
 }

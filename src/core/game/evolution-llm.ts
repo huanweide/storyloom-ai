@@ -29,16 +29,19 @@ export function artMomentumMul(traits: StyleTraits, count: number): ArtMomentum 
   return { mul, traits };
 }
 
-/** 本场战斗里某功法已经用过的次数（扫 rounds 的 moves.move 名含匹配）。 */
+/** 本场战斗里某功法已经用过的次数（扫 rounds 的 moves.move 名含匹配）。
+    空名守卫（第六批盲审 F3）；子串匹配仅当功法名 ≥2 字（单字功法名会误伤近似招名）。 */
 export function countArtUses(
   rounds: Array<{ moves?: Array<{ move?: string; text?: string }> }>,
   artName: string,
 ): number {
+  const name = String(artName || "").trim();
+  if (!name) return 0;
   let n = 0;
   for (const r of rounds || []) {
     for (const m of r.moves || []) {
       const mv = String(m?.move || "");
-      if (mv && (mv === artName || mv.includes(artName))) n += 1;
+      if (mv && (mv === name || (name.length >= 2 && mv.includes(name)))) n += 1;
     }
   }
   return n;

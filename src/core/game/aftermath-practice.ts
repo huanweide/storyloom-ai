@@ -80,14 +80,21 @@ export function settlePractice(
     for (const a of arts.slice(0, 14)) {
       const artName = String(a?.name || "").trim();
       if (!artName) continue;
-      const who = participants[i]?.alias || participants[i]?.name || "";
-      const isPlayer = who === c.me;
+      // 蒙面/别名防护（第六批盲审 F1）：玩家判定必须用**真名**（participants.name），
+      // alias 是战阵展示名（蒙面客·甲），蒙面主角会被误判成 NPC 自动落账。
+      const realName = participants[i]?.name || "";
+      const who = participants[i]?.alias || realName;
+      const isPlayer = realName === c.me;
       if (isPlayer) {
         // 主角：纯函数探测（evolveArt 不落账），可升者进 offer 由玩家决定
         if (evolveArt(artName, card)) evolutionOffer.push({ who, art: artName, brief: evolutionBrief(artName, who, card) });
-      } else if (applyEvolution(card, artName)) {
-        evolutions.push(`${who}的功法进阶了（${artName}）`);
-        evolutionBriefs.push(evolutionBrief(artName, who, card));
+      } else {
+        // 构思提示词在落账**前**算——applyEvolution 会改功法名，落账后旧名查档失效
+        const brief = evolutionBrief(artName, who, card);
+        if (applyEvolution(card, artName)) {
+          evolutions.push(`${who}的功法进阶了（${artName}）`);
+          evolutionBriefs.push(brief);
+        }
       }
     }
   }

@@ -1061,8 +1061,10 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       (a.side === "left" && b.venue === "arena" ? Number(c.ext.arena?.leftBonusDmg || 0) : 0);
     // 境界档差硬闸（2026-12-31 用户令②）：crush 方 ×2.2，被 crush 方 ×0.22——
     // beats() 的判定本来就在，这里把它真正落到伤害上（贵的那层不当裁判）。
-    if (crush) dmg = Math.round(dmg * 2.2);
-    else if (beats(D, A)) dmg = Math.max(1, Math.round(dmg * 0.22));
+    // 单次上限对齐主链路口径（第六批盲审 F3）：强打弱封顶 90，被压制者至多 8——
+    // 「两三手带走」而不是「一刀秒」，留下搏命与逃走的空间。
+    if (crush) dmg = Math.min(90, Math.round(dmg * 2.2));
+    else if (beats(D, A)) dmg = Math.max(1, Math.min(8, Math.round(dmg * 0.22)));
     {
       const w = c.items.find(
         (i) => (a===me?mine(c,i):i.owner===who(c,a)) && !i.residentId && !i.hidden && i.equipped && i.quantity > 0 && weapon(i),
@@ -1100,10 +1102,13 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       }
       // 递进累加（2026-12-31 第四批用户令）：同一功法本场连用越打越猛——
       // 降龙十八掌一掌接一掌，劲力叠上去（刚猛系累加最快，封顶 ×1.5）。
+      // 特性抽签带 styleDesc（第五批盲审 F2：融合功法的描述必须参与联动，否则闭环断裂）。
       if (original && original!=="直拳") {
         const uses = countArtUses(b.rounds, original);
         if (uses > 0) {
-          const traits = styleTraitsOf(original);
+          const hitArt = (Array.isArray(sheet(c,a)?.powerPanel?.arts) ? sheet(c,a).powerPanel.arts : [])
+            .find((x: any) => x && String(x?.name || "").trim() === original);
+          const traits = styleTraitsOf(original, String(hitArt?.styleDesc || hitArt?.desc || ""));
           const mom = artMomentumMul(traits, uses);
           if (mom.mul > 1) {
             dmg = Math.max(1, Math.round(dmg * mom.mul));
