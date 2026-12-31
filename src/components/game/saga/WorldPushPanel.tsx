@@ -17,7 +17,6 @@
  */
 
 import { WorldWish } from "./WorldWish";
-import { WorldScroll } from "./WorldScroll";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   buildWorldPush, canContact, type RawTurn, type WorldGenre,
@@ -119,8 +118,6 @@ export function WorldPushPanel({ sagaId, sessionId, turns, places, onPull, onClo
   const [busy, setBusy] = useState(false);
   /** 种因：世界不会凭空长东西，先种一个因，两拍左右成真 */
   const [seedText, setSeedText] = useState("");
-  /** 大事记的两种看法（2026-12-31）：默认画卷（维度展开），台账（一列文字）保留可切回 */
-  const [ledgerMode, setLedgerMode] = useState(false);
 
   /**
    * 城里的动静（2026-11-27）：有人给你挂了赏格、立了规矩、记了账，但**没人告诉你**。
@@ -306,10 +303,8 @@ export function WorldPushPanel({ sagaId, sessionId, turns, places, onPull, onClo
         )}
       </div>
 
-      {/* 内容：大事记是主角区，其余次区。画卷 = 维度展开的投影（默认）；台账 = 原一列文字 */}
+      {/* 内容：大事记是主角区，其余次区 */}
       <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-2">
-        {ledgerMode ? (
-          <>
         {/* 大事记：作者窗。主角不知道的也在这——标「尚不知情」。
             已发生的事写进存档，正文必须与之相符；他抵达当地或经人告知，就翻成已知。 */}
         <Section
@@ -350,16 +345,6 @@ export function WorldPushPanel({ sagaId, sessionId, turns, places, onPull, onClo
             </p>
           )}
         </Section>
-          </>
-        ) : (
-          <WorldScroll
-            world={world}
-            turns={turns}
-            currentRound={turns.length > 0 ? turns[turns.length - 1].round : 0}
-            place={places.current || ""}
-            onOpenLedger={() => setLedgerMode(true)}
-          />
-        )}
 
         {/* 城里的动静：只在你脚下这块地方出现 */}
         {marks.length > 0 && (

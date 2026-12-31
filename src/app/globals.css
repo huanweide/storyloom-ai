@@ -3832,57 +3832,6 @@ main.zm-col .btn-primary:hover {
 }
 @keyframes zm-slide-in { from { transform: translateX(-16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .zm-drawer { animation: none; } }
-
-/* ─── 世界沙盘 · 江山卷（一期「墨晕」2026-12-31）──────────────────────
-   大事记的画卷视图：时间河 / 事件漩涡 / 雾罩 / 朱线因果。
-   颜色全走 --nv-* 令牌（结构不分支，主题只换令牌）；动画四件全部尊重
-   prefers-reduced-motion。纯投影层——判据见 WorldScroll.tsx 头注。 */
-.ws-wrap { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; }
-.ws-head { display: flex; align-items: baseline; gap: 10px; padding-top: 6px; }
-.ws-head-title { font-family: var(--nv-serif, serif); font-size: 14px; letter-spacing: 0.28em; color: var(--nv-text-primary); }
-.ws-head-meta { font-size: 11px; color: var(--nv-text-tertiary); }
-.ws-head-btn {
-  margin-left: auto; border: 1px solid var(--nv-border-2); padding: 1px 8px;
-  font-size: 11px; color: var(--nv-text-tertiary); background: none; cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-.ws-head-btn:hover { color: var(--nv-creative); border-color: var(--nv-creative); }
-.ws-canvas { width: 100%; height: auto; display: block; }
-.ws-pin { cursor: pointer; }
-.ws-pin:hover { opacity: 0.82; }
-.ws-here {
-  margin: 0; border-left: 2px solid var(--nv-creative); padding: 2px 0 2px 10px;
-  font-size: 11px; line-height: 1.6; color: var(--nv-text-secondary);
-}
-.ws-detail { border: 1px solid var(--nv-border-2); padding: 8px 10px; }
-.ws-detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 11px; color: var(--nv-text-tertiary); }
-.ws-detail-major { font-family: var(--nv-serif, serif); color: var(--nv-creative); letter-spacing: 0.12em; }
-.ws-detail-minor { font-family: var(--nv-serif, serif); color: var(--nv-text-muted); letter-spacing: 0.12em; }
-.ws-detail-close { margin-left: auto; background: none; border: 0; font-size: 11px; color: var(--nv-text-tertiary); cursor: pointer; }
-.ws-detail-close:hover { color: var(--nv-text-primary); }
-.ws-detail-text { margin: 6px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--nv-text-primary); }
-.ws-empty { padding: 18px 0 8px; }
-.ws-empty p { margin: 0; font-size: 12px; color: var(--nv-text-muted); }
-.ws-notice { margin: 0; font-size: 10.5px; line-height: 1.5; color: var(--nv-creative); opacity: 0.8; }
-/* 水面波纹：整组横移漂 */
-.ws-water { animation: ws-water-drift 5.2s ease-in-out infinite; }
-@keyframes ws-water-drift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(9px); } }
-/* 朱线：虚线段沿路径向下游流动 */
-.ws-flow { stroke-dasharray: 6 5; animation: ws-flow-run 2.4s linear infinite; }
-@keyframes ws-flow-run { to { stroke-dashoffset: -22; } }
-/* 雾：呼吸 */
-.ws-fog { animation: ws-fog-breathe 3.4s ease-in-out infinite; }
-@keyframes ws-fog-breathe { 0%, 100% { opacity: 0.4; } 50% { opacity: 0.68; } }
-/* 墨晕：新事件刚落河时扩散一圈（只跑一次） */
-.ws-ripple {
-  transform-origin: center; transform-box: fill-box;
-  animation: ws-ripple-grow 1.6s ease-out forwards;
-}
-@keyframes ws-ripple-grow { from { transform: scale(0.25); opacity: 0.9; } to { transform: scale(1.7); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .ws-water, .ws-flow, .ws-fog, .ws-ripple { animation: none; }
-}
-/* ─── 世界沙盘 · 江山卷（结束）──────────────────────────────────────── */
 .zm-mask {
   position: fixed; inset: 0; z-index: 55;
   background: rgba(33, 30, 25, 0.28);
