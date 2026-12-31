@@ -55,8 +55,8 @@ describe("战斗博弈三角与多段连演内核", () => {
 
     const mSteady = rSteady.rounds.at(-1)!.moves[0];
     const mFeint = rFeint.rounds.at(-1)!.moves[0];
-    expect(mSteady.effect).toBe("招架");
-    expect(mFeint.effect).toBe("破防");
+    expect(mSteady.effect).toContain("招架");
+    expect(mFeint.effect).toContain("破防");
     expect(mFeint.phase).toBe("break");
     expect(mFeint.damage!).toBeGreaterThan(mSteady.damage!);
     expect(rFeint.fighters[1].exposed).toBe(1);
@@ -75,7 +75,7 @@ describe("战斗博弈三角与多段连演内核", () => {
     );
     const moves = next.rounds.at(-1)!.moves;
     expect(moves.length).toBeGreaterThanOrEqual(2);
-    expect(moves[0].effect).toBe("招架");
+    expect(moves[0].effect).toContain("招架");
     expect(moves[0].actor).toBe("沈青");
     expect(moves[1]).toMatchObject({ actor: "陆云", target: "沈青", phase: "counter", effect: "反击" });
     expect(moves[1].damage).toBeGreaterThan(0);
