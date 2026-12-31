@@ -726,7 +726,9 @@ model AppSettings {
   // 开哪类，正文里那类东西一冒出来就按档案自动画（消耗额度，默认全关由玩家开）。
   // 角色 = autoAvatar（上面那把，2026-11-29 起默认开）；这里补 地图 / 物品 两把。
   autoPlaceImage  Boolean  @default(false)
-  autoItemImage   Boolean  @default(false)
+  autoItemImage   Boolean  @default(true)  // 物品卡达到品质阈值自动生图（2027-01-01 用户令，默认开）
+  // 物品卡自动生图品质阈值（2027-01-01）：取 ARTIFACT_TIERS 的 key，默认 legend（红色/传说以上）。
+  autoItemImageMinTier String @default("legend")
   // 衣装与新增衣服自动生图（2026-12-24，默认开）：新增自定义衣物或换装时默认自动绘图，可在设置页或妆阁随时关。
   autoOutfitImage Boolean  @default(true)
   updatedAt       DateTime @updatedAt

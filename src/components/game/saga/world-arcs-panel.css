@@ -510,3 +510,13 @@
 }
 .wa-lore-refusal b { color: #7b2419; }
 .wa-lore-src { display: block; margin-top: 3px; font-size: 11px; color: #8a7a63; }
+.wa-item-tier {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: #fdf3dd;
+  background: #9b3a2c;
+  border-radius: 2px;
+  vertical-align: middle;
+}

@@ -316,4 +316,53 @@ describe("天下事面板 · 体验与可读性", () => {
     // 显形成功后必须真的渲染出 <img>（err 复位，不再停在字形）
     await waitFor(() => expect(things.querySelector('[data-unified-item="九阴真经"] img')).toBeTruthy());
   });
+
+  it("物品卡自动生图：达品质阈值且作用+外表齐全的物品，图 404 后自动 POST 生图（无需点显形）；低品/缺外表不自动", async () => {
+    const arcs = baseArcs();
+    arcs[0].things = [
+      {
+        name: "玄铁重剑", want: "认持剑人", effect: "破护体真气",
+        appearance: "玄铁锻成、重逾数百斤的墨色巨剑", tier: "legend",
+        imageUrl: "/api/game/saga/saga-test/items/image?name=xuantie",
+        imageNote: "外表：玄铁锻成、重逾数百斤的墨色巨剑；作用：破护体真气",
+      },
+      {
+        name: "普通铁刀", want: "切物", effect: "切物",
+        appearance: "一柄普通铁刀", tier: "common",
+        imageUrl: "/api/game/saga/saga-test/items/image?name=iron",
+        imageNote: "外表：一柄普通铁刀；作用：切物",
+      },
+    ];
+    const calls: Array<{ url: string; method: string; body?: any }> = [];
+    const fn = vi.fn(async (url: any, init?: any) => {
+      const method = init?.method || "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url: String(url), method, body });
+      if (String(url).includes("/items/image") && method === "POST") {
+        return new Response(JSON.stringify({ ok: true, url: "/api/game/saga/saga-test/items/image?name=generated&t=1" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        ok: true, round: 3, sagaId: "saga-test",
+        autoItemImage: { enabled: true, minTier: "legend" },
+        arcs, facts,
+      }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fn as any);
+    const { container } = render(<WorldArcsPanel sessionId="sess-1" />);
+    await waitFor(() => expect(container.querySelectorAll(".wa-card").length).toBe(4));
+    const things = container.querySelector('[data-world-arcs-things]')!;
+    const hi = things.querySelector('[data-unified-item="玄铁重剑"] img')!;
+    const lo = things.querySelector('[data-unified-item="普通铁刀"] img')!;
+    // 两张图都 404（还没缓存）→ 高品应自动生图，低品不自动
+    fireEvent.error(hi);
+    fireEvent.error(lo);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.body?.name === "玄铁重剑")).toBe(true),
+    );
+    expect(calls.some((c) => c.method === "POST" && c.body?.name === "普通铁刀")).toBe(false);
+    // 生图说明带外表 + 作用
+    const post = calls.find((c) => c.method === "POST" && c.body?.name === "玄铁重剑")!;
+    expect(post.body?.note).toContain("外表：玄铁锻成");
+    expect(post.body?.note).toContain("作用：破护体真气");
+  });
 });

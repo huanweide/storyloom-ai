@@ -177,6 +177,9 @@ describe("故事弧 · 有意识的随机事件", () => {
       expect(view.actors.every((a) => (a.identity || "").length >= 6), `${arc.title} 有白板人`).toBe(true);
       expect(view.actors.every((a) => (a.remembersPlayer || "").length >= 6), `${arc.title} 有角色不记得玩家`).toBe(true);
       expect(view.actors.some((a) => a.peerless), `${arc.title} 无神人`).toBe(true);
+      // 物品有作用 + 外表 + 品质（物品卡自动生图有据）
+      expect(view.things.every((t) => (t.appearance || "").length >= 4), `${arc.title} 物品缺外表`).toBe(true);
+      expect(view.things.every((t) => !!t.tier), `${arc.title} 物品缺品质`).toBe(true);
       // 场景铺垫与展开口子
       expect((view.opening || "").length, `${arc.title} 缺 opening`).toBeGreaterThanOrEqual(6);
       expect((view.autoBeat || "").length, `${arc.title} 缺 autoBeat`).toBeGreaterThanOrEqual(6);

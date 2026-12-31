@@ -9,6 +9,10 @@ import { Switch } from "@/components/ui/switch";
 import { loadCustomBannedWords, saveCustomBannedWords, DEFAULT_BANNED_WORDS } from "@/lib/banned-words";
 import { gameAudio, MUSIC_CATEGORIES, MUSIC_SONGS, type BgmLoopMode } from "@/components/game/saga/game-audio";
 import { useShortcutHelp } from "@/components/ShortcutProvider";
+import {
+  AUTO_ITEM_IMAGE_TIER_OPTIONS,
+  DEFAULT_AUTO_ITEM_IMAGE_MIN_TIER,
+} from "@/core/game/auto-item-image";
 
 interface ProviderDef {
   key: string;
@@ -80,7 +84,8 @@ export default function SettingsPage() {
   const [placeImage, setPlaceImage] = useState(true);
   /** 自动生图按类开关（默认关）：正文里那类东西冒出来就按档案自动画 */
   const [autoPlaceImage, setAutoPlaceImage] = useState(false);
-  const [autoItemImage, setAutoItemImage] = useState(false);
+  const [autoItemImage, setAutoItemImage] = useState(true);
+  const [autoItemImageMinTier, setAutoItemImageMinTier] = useState(DEFAULT_AUTO_ITEM_IMAGE_MIN_TIER);
   const [autoOutfitImage, setAutoOutfitImage] = useState(true);
   /** 主题画廊当前项（客户端挂载后从 <html> class 读，SSR 阶段为 null 不渲染选中态） */
   const [currentTheme, setCurrentTheme] = useState<ThemeId | null>(null);
@@ -215,7 +220,8 @@ export default function SettingsPage() {
         setAutoAvatar(s.autoAvatar !== false);
         setPlaceImage(s.placeImage !== false);
         setAutoPlaceImage(s.autoPlaceImage === true);
-        setAutoItemImage(s.autoItemImage === true);
+        setAutoItemImage(s.autoItemImage !== false);
+        setAutoItemImageMinTier(s.autoItemImageMinTier || DEFAULT_AUTO_ITEM_IMAGE_MIN_TIER);
         setAutoOutfitImage(s.autoOutfitImage !== false);
         // 生图 Key 不回显（后端只给掩码）；已有就提示一句
         setImageApiKey("");
@@ -434,6 +440,7 @@ export default function SettingsPage() {
           placeImage,
           autoPlaceImage,
           autoItemImage,
+          autoItemImageMinTier,
           autoOutfitImage,
         }),
       });
@@ -1014,16 +1021,17 @@ export default function SettingsPage() {
           </section>
         ) : null}
 
-        {/* ── 生图设置（角色卡头像 AI 生成）：服务与文本 LLM 分开，Key 留空=跟随文本 Key ── */}
-        <section>
+        {/* ── 生图设置（独立分区，细分：服务 / 自动生图开关 / 物品卡品质阈值）── */}
+        <section data-settings="image">
           <SectionHeader icon="sparkles">
-            生图（角色卡头像 AI 生成）
+            生图设置
           </SectionHeader>
           <div className="p-4 rounded-2xl surface-elevated space-y-2.5">
             <p className="text-xs text-[var(--nv-text-tertiary)] leading-relaxed">
-              人物卡头像位的「AI 生成」走这套配置。生图服务和写作服务常不是同一家——Key 留空则跟随上面的文本 Key（同一家服务商时最省事）。
+              人物卡头像、地图、物品卡与衣装的 AI 生图都走这套配置。生图服务和写作服务常不是同一家——Key 留空则跟随上面的文本 Key（同一家服务商时最省事）。
               <span className="text-[var(--nv-text-muted)]"> 兼容 SiliconFlow（Kolors/Flux）与 OpenAI 风格的 /images/generations 接口。</span>
             </p>
+            <p className="text-[11px] font-semibold text-[var(--nv-text-secondary)] pt-1">一、生图服务</p>
             <div className="flex items-center gap-2.5">
               <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)]">Base URL</span>
               <input
@@ -1046,6 +1054,7 @@ export default function SettingsPage() {
                 className="input-glass flex-1 min-w-0 rounded-lg px-3 py-1.5 text-xs font-mono"
               />
             </div>
+            <p className="text-[11px] font-semibold text-[var(--nv-text-secondary)] pt-2">二、自动生图开关</p>
             <div className="flex items-center gap-2.5">
               <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)]">自动生成角色图</span>
               <label className="flex min-w-0 flex-1 items-start gap-2 text-xs">
@@ -1076,9 +1085,37 @@ export default function SettingsPage() {
               <label className="flex min-w-0 flex-1 items-start gap-2 text-xs">
                 <input type="checkbox" className="mt-[3px] shrink-0" checked={autoItemImage} onChange={(e) => setAutoItemImage(e.target.checked)} aria-label="自动给物品画图" />
                 <span className="text-[var(--nv-text-tertiary)] leading-relaxed">
-                  物品卡外貌被正文改写、关键物品到手时自动画一张（消耗额度）。
+                  物品卡达到下方品质阈值、且物品有「作用 + 外表」描述时，自动画一张（消耗额度）；低于阈值仍可点物品卡「显形」手动生成。
                 </span>
               </label>
+            </div>
+
+            <div className="pl-[120px] space-y-2" data-settings="item-image-tier">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs text-[var(--nv-text-secondary)] shrink-0">物品自动生图品质</span>
+                <select
+                  value={autoItemImageMinTier}
+                  onChange={(e) => setAutoItemImageMinTier(e.target.value)}
+                  disabled={!autoItemImage}
+                  aria-label="物品自动生图品质阈值"
+                  className="input-glass rounded-lg px-2.5 py-1 text-xs"
+                >
+                  {AUTO_ITEM_IMAGE_TIER_OPTIONS.map((t) => (
+                    <option key={t.key} value={t.key}>
+                      {t.label}（{t.key}）以上
+                    </option>
+                  ))}
+                </select>
+                <span
+                  className="inline-block w-3 h-3 rounded-full shrink-0"
+                  style={{ background: AUTO_ITEM_IMAGE_TIER_OPTIONS.find((t) => t.key === autoItemImageMinTier)?.color || "#9b3a2c" }}
+                  title="当前阈值的品级色"
+                />
+              </div>
+              <p className="text-[10px] text-[var(--nv-text-muted)] leading-relaxed">
+                默认「传说（红色 / legend）以上」自动生图，只给够分量的名器画图、省额度。想更早自动出图可把阈值调低（如金品、灵品），调高则更省。
+                物品必须有「作用」与「外表」两项描述才会自动生图，避免画出没有依据的图。
+              </p>
             </div>
             <div className="flex items-center gap-2.5">
               <span className="w-28 shrink-0 text-xs text-[var(--nv-text-secondary)]">自动 · 衣装</span>

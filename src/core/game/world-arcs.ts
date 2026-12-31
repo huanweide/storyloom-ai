@@ -77,6 +77,10 @@ export interface ArcThing {
   effect?: string;
   /** 谁配得上用它 / 能力对应哪个角色（名实相符、大众统一认知） */
   fits?: string;
+  /** 外表（2027-01-01）：形制/材质/色泽，供物品卡自动生图，与 effect「作用」缺一不可 */
+  appearance?: string;
+  /** 品质档位（2027-01-01，见 ARTIFACT_TIERS）：决定物品卡是否达到自动生图阈值 */
+  tier?: string;
 }
 
 /** 奖励（2026-12-31 丰满化）：功法/修炼资源/器物都必须有实际效果，不是空名 */
@@ -86,6 +90,10 @@ export interface ArcReward {
   kind: string;
   /** 拿到后到底有什么用 —— 必填 */
   effect: string;
+  /** 外表（2027-01-01）：形制/材质/色泽，供物品卡自动生图 */
+  appearance?: string;
+  /** 品质档位（2027-01-01）：决定物品卡是否达到自动生图阈值 */
+  tier?: string;
 }
 
 /** 多层嵌套地图（2026-12-31 丰满化）：site 之内还能再展开的层，如「洞中洞」「塔中塔」 */
@@ -333,6 +341,8 @@ export function arcRichness(arc: WorldArc): { ok: boolean; missing: string[] } {
   }
   for (const [i, t] of (arc.things || []).entries()) {
     if (!t.effect || t.effect.trim().length < 4) missing.push(`things[${i}].effect`);
+    // 作用 + 外表（2027-01-01）：物品卡自动生图要有可画的外表依据，不能只给作用
+    if (!t.appearance || t.appearance.trim().length < 4) missing.push(`things[${i}].appearance`);
   }
   const rewards = arc.rewardItems || [];
   if (!rewards.length && !arc.sequelHook) missing.push("rewards/sequelHook");
@@ -380,6 +390,18 @@ function enrichTemplateArc(arc: WorldArc): WorldArc {
       ? { peerless: true, identity: `${a.identity || ""}；行踪无定、不按常理，谁也拿捏不住`.trim().slice(0, 120) }
       : {}),
   }));
+  // 物品「作用 + 外表」确定性补齐（2027-01-01）：模板物品也要有可画的外表与品质档位，
+  // 让物品卡自动生图在降级路径同样有据可依；从名字与诉求派生，不另造剧情。
+  const things: ArcThing[] = arc.things.map((t) => ({
+    ...t,
+    appearance: t.appearance || `${t.name}：依${place}旧制打造的器物，形制端正、色泽沉稳，细处可见使用痕迹`,
+    tier: t.tier || (t.want.length >= 10 ? "purple" : "blue"),
+  }));
+  const rewardItems: ArcReward[] | undefined = arc.rewardItems?.map((r) => ({
+    ...r,
+    appearance: r.appearance || `${r.name}：按${place}规矩封存的${r.kind}，外观素净而纹样清晰`,
+    tier: r.tier || "purple",
+  }));
   const gate = actors.find((a) => a.stance === "guardian") || actors[0];
   const lore: ArcLore[] = [
     {
@@ -403,6 +425,8 @@ function enrichTemplateArc(arc: WorldArc): WorldArc {
   return {
     ...arc,
     actors,
+    things,
+    ...(rewardItems?.length ? { rewardItems } : {}),
     opening:
       arc.opening ||
       `${place}留着一处可插手的口子：玩家可趁局势未定递一句话、押一件凭信，也可袖手旁观；不去，自有人替他填这一格`,
@@ -853,6 +877,8 @@ export function normalizeArc(raw: unknown): WorldArc | null {
           ...(str(x.holder, 16) ? { holder: str(x.holder, 16) } : {}),
           ...(str(x.effect, 100) ? { effect: str(x.effect, 100) } : {}),
           ...(str(x.fits, 40) ? { fits: str(x.fits, 40) } : {}),
+          ...(str(x.appearance, 120) ? { appearance: str(x.appearance, 120) } : {}),
+          ...(str(x.tier, 24) ? { tier: str(x.tier, 24) } : {}),
         }))
         .filter((t) => t.name && t.want)
         .slice(0, 6)
@@ -871,7 +897,13 @@ export function normalizeArc(raw: unknown): WorldArc | null {
   const rewardItems: ArcReward[] = Array.isArray(o.rewardItems)
     ? o.rewardItems
         .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x))
-        .map((x) => ({ name: str(x.name, 30), kind: str(x.kind, 20), effect: str(x.effect, 100) }))
+        .map((x) => ({
+          name: str(x.name, 30),
+          kind: str(x.kind, 20),
+          effect: str(x.effect, 100),
+          ...(str(x.appearance, 120) ? { appearance: str(x.appearance, 120) } : {}),
+          ...(str(x.tier, 24) ? { tier: str(x.tier, 24) } : {}),
+        }))
         .filter((r) => r.name && r.effect)
         .slice(0, 6)
     : [];

@@ -82,6 +82,8 @@ function arcObj(over: Record<string, any> = {}) {
         at: "碑台",
         effect: "可验旧约印鉴，与另一半合拢能开启碑台下的碑底暗格，定三家生死",
         fits: "沈砚秋",
+        appearance: "断碑半截，青石质，断面刻着旧约残字",
+        tier: "legend",
       },
     ],
     stakes: "若无人收场，主事人将夺碑血洗坡口，旧约作废，两派死斗至门派存亡易主，上山者无一生还",
@@ -283,6 +285,7 @@ describe("world-arcs-llm", () => {
       arcObj({ spectacle: "" }),
       arcObj({ actors: base.actors.map((a: any) => ({ ...a, peerless: false })) }),
       arcObj({ actors: base.actors.map((a: any) => ({ ...a, remembersPlayer: "" })) }),
+      arcObj({ things: [{ ...base.things[0], appearance: "" }] }), // 物品缺外表（作用+外表缺一不可）
     ]) {
       completeText.mockResolvedValueOnce(JSON.stringify(bad));
       expect(await generateArc("long", ctx)).toBeNull();

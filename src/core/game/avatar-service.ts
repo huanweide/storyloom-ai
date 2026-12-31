@@ -17,6 +17,7 @@ import { writeFile, mkdir, unlink } from "fs/promises";
 import path from "path";
 import { avatarFileHash, composePortraitPrompt, PORTRAIT_SIZE } from "./avatar";
 import { composeItemPrompt } from "./item-cards";
+import { DEFAULT_AUTO_ITEM_IMAGE_MIN_TIER } from "./auto-item-image";
 import { readNarrative, writeEnvelope, envelopeSeeds } from "./narrative/ledger";
 import { parseExtensions, serializeExtensions } from "./session-extensions";
 import { tierHint, tierOf } from "./place-grammar";
@@ -413,10 +414,22 @@ export async function autoPlaceImageEnabled(): Promise<boolean> {
   return s?.autoPlaceImage === true;
 }
 
-/** 自动生图 · 物品类（默认关）。 */
+/** 自动生图 · 物品类（默认开，2027-01-01 用户令；品质阈值另见 autoItemImagePolicy）。 */
 export async function autoItemImageEnabled(): Promise<boolean> {
   const s = await prisma.appSettings.findUnique({ where: { id: "default" }, select: { autoItemImage: true } });
-  return s?.autoItemImage === true;
+  return s?.autoItemImage !== false;
+}
+
+/** 物品卡自动生图策略（开关 + 品质阈值），供路由下发面板与后端共用同一判据。 */
+export async function autoItemImagePolicy(): Promise<{ enabled: boolean; minTier: string }> {
+  const s = await prisma.appSettings.findUnique({
+    where: { id: "default" },
+    select: { autoItemImage: true, autoItemImageMinTier: true },
+  });
+  return {
+    enabled: s?.autoItemImage !== false,
+    minTier: s?.autoItemImageMinTier || DEFAULT_AUTO_ITEM_IMAGE_MIN_TIER,
+  };
 }
 
 /** 自动生图 · 衣装与新增衣服（默认开：判据同 autoAvatar 的 !== false）。 */

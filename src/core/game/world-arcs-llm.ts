@@ -85,9 +85,9 @@ export const RULES = [
   "7. actors[].identity（人物护照，≥20字，必填≥6字）：每人（含守关人）都要写清出身、门派、师承、为何在此、与谁有渊源，绝不能是「不知道自己为什么在这里」的白板人；守关人与剧情线要扣得上，有立场也有来历。",
   "8. actors[].peerless（周伯通式神人，可选但强烈鼓励至少一位）：标 true 表示此人不按常理、来去自如、不受 power 数值约束（power 可故意填得很低以示意根本不作数）、自带失控议程，谁也拿捏不住他，他的出场要打破在场所有人的算盘，不是玩家的跟班也不是可收买的打手。",
   "9. actors[].remembersPlayer（双向记忆，每人尽量都写）：他记不记得玩家、对玩家是什么态度——见过玩家某次举动、记着旧仇、托付过东西、或疑心玩家是对方的人。世界得记住玩家，而不是把玩家当透明人。",
-  "10. things（1-2 件）：物也有诉求 want（被认主/回旧主手里/补全/验明来历…），at 写所在、holder 写当前持有者；名字要有详细名号且名实相符，与大众统一认知对齐（「玄铁重剑」配重剑法、「九阴真经」配相应武功，不可给轻功名配重剑）。",
+  "10. things（1-2 件）：物也有诉求 want（被认主/回旧主手里/补全/验明来历…），at 写所在、holder 写当前持有者；名字要有详细名号且名实相符，与大众统一认知对齐（「玄铁重剑」配重剑法、「九阴真经」配相应武功，不可给轻功名配重剑）。每件物必须同时写清 appearance（外表：形制、材质、色泽、纹样，供物品卡自动生图，≥10字）与 tier（品质档位，取 white凡品|green良品|blue上品|purple珍品|darkpurple极品|lightgold灵品|gold金品|legend传说；名器重宝给 legend/gold，寻常器物给 blue/purple），作用与外表缺一不可。",
   "11. things[].effect（≥10字，必填≥4字）：写清这件物品实际能用、有什么效果（破防、疗伤、开门、克制某类武功…），可各件不同；things[].fits 写明能力对应哪个角色（填 actors 中的姓名），做到名实相符、人与物对得上。",
-  "12. rewards（1-3 个名字）与 rewardItems（1-3 条，逐条写 name/kind/effect）：功法、修炼资源、器物等奖励都必须有实际效果，kind 取「功法|修炼资源|器物|人脉|声望」，effect（≥10字，必填≥4字）写清拿到后到底有什么用，不许只给空名。",
+  "12. rewards（1-3 个名字）与 rewardItems（1-3 条，逐条写 name/kind/effect/appearance/tier）：功法、修炼资源、器物等奖励都必须有实际效果，kind 取「功法|修炼资源|器物|人脉|声望」，effect（≥10字，必填≥4字）写清拿到后到底有什么用，不许只给空名；appearance 写外表形制色泽、tier 取品质档位（同上），供物品卡自动生图。",
   "13. stakes（≥4字，且必须含真实激烈代价）：整件事「不管它会怎样」的血淋淋后果与辐射（死、命、血、杀、覆、灭、亡、夺、废、断、绝、败、屠、裂、战、劫、囚、存亡、易主…），禁「名分受损」「旧约重开」「落入下风」这类温吞说法；agenda（2-4 步，stage 取 seed/rumor/open/resolved）：若没人插手，世事自己会怎么走，每步一句短句。",
   "14. opening（≥6字，天然展开口子）：故事本身留的、玩家能插手的入口（空着的一行签押、一枚塞到手里的对牌、一条能递出去的线索）；玩家可以选择不去，不去就顺着别人发展。与 autoBeat 的区别：opening 是「玩家可以进的那个口」，autoBeat 是「玩家不进时世界自己走的那一步」，两者不许写成同一句。",
   "15. autoBeat（≥6字，世界自己走的那一步）：玩家按兵不动时，某个 NPC 已经先动手、局势自己往后果里滚的具体一步（不依赖按钮、不依赖玩家操作），要带出时间与血色，让故事自带方向的力。",
@@ -114,7 +114,7 @@ function contextBlock(ctx: ArcGenContext): string {
 }
 
 /** 单条弧的严格 JSON 骨架（覆盖全部新字段；内容全由 LLM 填，这里只定格式） */
-export const ARC_SHAPE = `{"kind":"long|channel|spark","theme":"tournament|dungeon|prodigy|relic|resurgence|anomaly","title":"","premise":"","place":"","storyLine":"","episode":0,"parentArcId":"","sequelHook":"","opening":"","autoBeat":"","spectacle":"","playerAnchor":"","sites":[{"name":"","tier":"outer","intro":"","gate":"","purpose":""}],"nests":[{"under":"","name":"","intro":"","purpose":"","gate":""}],"actors":[{"name":"","role":"","want":"","stance":"guardian","power":60,"identity":"","peerless":false,"remembersPlayer":""}],"things":[{"name":"","want":"","at":"","holder":"","effect":"","fits":""}],"stakes":"","agenda":[{"stage":"seed","text":""}],"rewards":[""],"rewardItems":[{"name":"","kind":"","effect":""}],"lore":[{"carrier":"碑文","title":"","text":"","source":"","refusal":""}]}`;
+export const ARC_SHAPE = `{"kind":"long|channel|spark","theme":"tournament|dungeon|prodigy|relic|resurgence|anomaly","title":"","premise":"","place":"","storyLine":"","episode":0,"parentArcId":"","sequelHook":"","opening":"","autoBeat":"","spectacle":"","playerAnchor":"","sites":[{"name":"","tier":"outer","intro":"","gate":"","purpose":""}],"nests":[{"under":"","name":"","intro":"","purpose":"","gate":""}],"actors":[{"name":"","role":"","want":"","stance":"guardian","power":60,"identity":"","peerless":false,"remembersPlayer":""}],"things":[{"name":"","want":"","at":"","holder":"","effect":"","fits":"","appearance":"","tier":""}],"stakes":"","agenda":[{"stage":"seed","text":""}],"rewards":[""],"rewardItems":[{"name":"","kind":"","effect":"","appearance":"","tier":""}],"lore":[{"carrier":"碑文","title":"","text":"","source":"","refusal":""}]}`;
 
 /** 底层天机的严格 JSON 骨架（只给推演者，不下发玩家） */
 const HEAVEN_SECRET_SHAPE = `{"title":"","truth":"","omens":[""],"inexorable":""}`;

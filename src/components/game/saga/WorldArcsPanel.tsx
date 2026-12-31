@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlayerFactView } from "@/core/game/world-facts";
+import { shouldAutoItemImage, type AutoItemImagePolicy } from "@/core/game/auto-item-image";
 import "./world-arcs-panel.css";
 
 interface ArcProgressStep {
@@ -22,7 +23,7 @@ interface ArcPayload {
   stakes: string;
   sites: Array<{ name: string; tier: string; tierLabel: string; intro?: string; gate?: string; purpose?: string }>;
   actors: Array<{ name: string; role: string; want: string; stance: string; stanceLabel: string; power?: number; knows?: string[]; identity?: string; peerless?: boolean; remembersPlayer?: string }>;
-  things?: Array<{ name: string; want: string; at?: string; holder?: string; effect?: string; fits?: string; imageUrl?: string }>;
+  things?: Array<{ name: string; want: string; at?: string; holder?: string; effect?: string; fits?: string; appearance?: string; tier?: string; imageUrl?: string; imageNote?: string }>;
   clashes?: Array<{ id: string; kind: string; text: string }>;
   agenda: Array<{ stage: string; text: string }>;
   rewards: string[];
@@ -34,7 +35,7 @@ interface ArcPayload {
   storyLine?: string;
   sequelHook?: string;
   episode?: number;
-  rewardItems?: Array<{ name: string; kind: string; effect: string; imageUrl?: string }>;
+  rewardItems?: Array<{ name: string; kind: string; effect: string; appearance?: string; tier?: string; imageUrl?: string; imageNote?: string }>;
   nests?: Array<{ under: string; name: string; intro: string; purpose: string; gate?: string }>;
   opening?: string;
   autoBeat?: string;
@@ -47,6 +48,7 @@ type Payload = {
   ok: boolean;
   round?: number;
   sagaId?: string;
+  autoItemImage?: AutoItemImagePolicy;
   arcs?: ArcPayload[];
   facts?: PlayerFactView[];
   enteredAt?: string;
@@ -55,7 +57,7 @@ type Payload = {
 
 const KIND_ORDER = ["long", "channel", "spark"];
 
-/** 物品缩略图：有图就渲染真图（可点放大），没图给字形 + 「显形」按需生图，不让物品停在纯文字 */
+/** 物品缩略图：有图渲染真图（可点放大）；无图时达品质阈值且作用+外表齐全则自动生图，否则留「显形」手动兜底 */
 function ArcItemThumb({
   name,
   imageUrl,
@@ -64,6 +66,11 @@ function ArcItemThumb({
   revealed,
   drawing,
   onReveal,
+  autoPolicy,
+  tier,
+  rarity,
+  effect,
+  appearance,
 }: {
   name: string;
   imageUrl?: string;
@@ -72,22 +79,39 @@ function ArcItemThumb({
   revealed?: string;
   drawing: boolean;
   onReveal: (name: string, note?: string) => void;
+  autoPolicy?: AutoItemImagePolicy;
+  tier?: string;
+  rarity?: string;
+  effect?: string;
+  appearance?: string;
 }) {
   const [err, setErr] = useState(false);
+  const autoTried = useRef(false);
   const url = revealed || imageUrl || "";
   // 显形成功拿到新 url 后复位 onError，让真图真正渲染出来（不是永远停在字形）
   useEffect(() => {
     setErr(false);
   }, [url]);
   const have = Boolean(url) && !err;
+  const auto =
+    Boolean(autoPolicy) &&
+    shouldAutoItemImage({ tier, rarity, effect, appearance }, autoPolicy!);
+  const handleError = () => {
+    setErr(true);
+    // 图片没缓存（404）且达到自动生图阈值：自动生图，不等玩家点「显形」；用 ref 防重复请求
+    if (auto && sagaId && !autoTried.current) {
+      autoTried.current = true;
+      onReveal(name, note);
+    }
+  };
   return (
-    <div className="wa-item-thumb" data-unified-item={name}>
+    <div className="wa-item-thumb" data-unified-item={name} data-auto-image={auto ? "1" : undefined}>
       {have ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={url}
           alt={name}
-          onError={() => setErr(true)}
+          onError={handleError}
           onClick={() => window.open(url, "_blank", "noopener")}
           title={`${name} · 点击看大图`}
         />
@@ -123,6 +147,7 @@ export default function WorldArcsPanel({
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [sagaId, setSagaId] = useState("");
+  const [autoPolicy, setAutoPolicy] = useState<AutoItemImagePolicy | undefined>(undefined);
   /** 已显形的物品图 URL（按物品名索引），点「显形」按需生成后填入 */
   const [shown, setShown] = useState<Record<string, string>>({});
   const [drawing, setDrawing] = useState("");
@@ -135,6 +160,7 @@ export default function WorldArcsPanel({
       setFacts(d.facts || []);
       setRound(d.round || 0);
       if (d.sagaId) setSagaId(d.sagaId);
+      if (d.autoItemImage) setAutoPolicy(d.autoItemImage);
       setError("");
       if (d.enteredAt) setNote(`已动身前往「${d.enteredAt}」`);
     } else {
@@ -351,15 +377,21 @@ export default function WorldArcsPanel({
                           <ArcItemThumb
                             name={t.name}
                             imageUrl={t.imageUrl}
-                            note={t.effect}
+                            note={t.imageNote || t.effect}
                             sagaId={sagaId}
                             revealed={shown[t.name]}
                             drawing={drawing === t.name}
                             onReveal={(n, note) => void reveal(n, note)}
+                            autoPolicy={autoPolicy}
+                            tier={t.tier}
+                            effect={t.effect}
+                            appearance={t.appearance}
                           />
                           <div className="wa-item-body">
                             <b>{t.name}</b>
+                            {t.tier && <span className="wa-item-tier">{t.tier}</span>}
                             {t.holder && <span className="wa-role">在{t.holder}手里</span>}
+                            {t.appearance && <span className="wa-effect">外表：{t.appearance}</span>}
                             <span className="wa-want">它要：{t.want}</span>
                             {t.effect && <span className="wa-effect">能用：{t.effect}</span>}
                             {t.fits && <span className="wa-fit">配：{t.fits}</span>}
@@ -413,15 +445,21 @@ export default function WorldArcsPanel({
                           <ArcItemThumb
                             name={r.name}
                             imageUrl={r.imageUrl}
-                            note={r.effect}
+                            note={r.imageNote || r.effect}
                             sagaId={sagaId}
                             revealed={shown[r.name]}
                             drawing={drawing === r.name}
                             onReveal={(n, note) => void reveal(n, note)}
+                            autoPolicy={autoPolicy}
+                            tier={r.tier}
+                            effect={r.effect}
+                            appearance={r.appearance}
                           />
                           <div className="wa-item-body">
                             <b>{r.name}</b>
+                            {r.tier && <span className="wa-item-tier">{r.tier}</span>}
                             <span className="wa-role">{r.kind}</span>
+                            {r.appearance && <span className="wa-effect">外表：{r.appearance}</span>}
                             <span className="wa-effect">得了能用：{r.effect}</span>
                           </div>
                         </li>

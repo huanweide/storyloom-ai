@@ -7,6 +7,7 @@ import { NextResponse } from "next/server";
 import { clearLLMCache } from "@/lib/llm";
 import { jsonError } from "@/lib/api-error";
 import { maskKey } from "@/lib/llm-config-mask";
+import { AUTO_ITEM_IMAGE_TIER_OPTIONS } from "@/core/game/auto-item-image";
 
 
 export async function GET() {
@@ -36,7 +37,8 @@ export async function GET() {
       placeImage: settings.placeImage !== false,
       // 自动生图按类开关（默认关）：开哪类，正文里那类东西冒出来就按档案自动画
       autoPlaceImage: settings.autoPlaceImage === true,
-      autoItemImage: settings.autoItemImage === true,
+      autoItemImage: settings.autoItemImage !== false,
+      autoItemImageMinTier: settings.autoItemImageMinTier || "legend",
       autoOutfitImage: settings.autoOutfitImage !== false,
       hasKey: !!settings.llmApiKey,
       hasImageKey: !!settings.imageApiKey || !!settings.llmApiKey,
@@ -50,7 +52,7 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
     const { llmProvider, llmApiKey, llmModel, llmBaseUrl, disableThinking, writerModel, reviewerModel, summarizeModel, streaming,
-      imageBaseUrl, imageApiKey, imageModel, autoAvatar, placeImage, autoPlaceImage, autoItemImage, autoOutfitImage } = body;
+      imageBaseUrl, imageApiKey, imageModel, autoAvatar, placeImage, autoPlaceImage, autoItemImage, autoItemImageMinTier, autoOutfitImage } = body;
 
     const data: Record<string, string | boolean> = {};
     if (typeof llmProvider === "string") data.llmProvider = llmProvider;
@@ -73,6 +75,10 @@ export async function PUT(request: Request) {
     if (typeof placeImage === "boolean") data.placeImage = placeImage;
     if (typeof autoPlaceImage === "boolean") data.autoPlaceImage = autoPlaceImage;
     if (typeof autoItemImage === "boolean") data.autoItemImage = autoItemImage;
+    // 物品自动生图品质阈值：只接受 ARTIFACT_TIERS 的合法 key，防止脏值误开全量生图
+    if (typeof autoItemImageMinTier === "string" && AUTO_ITEM_IMAGE_TIER_OPTIONS.some((t) => t.key === autoItemImageMinTier)) {
+      data.autoItemImageMinTier = autoItemImageMinTier;
+    }
     if (typeof autoOutfitImage === "boolean") data.autoOutfitImage = autoOutfitImage;
     // 预设 provider（非 custom/local）的 Base URL 由代码固定（PROVIDER_BASE_URLS），
     // 忽略前端可能误传的残留 baseUrl，避免污染后续生成请求（根因：残留 URL 致生成打到错误地址）。
