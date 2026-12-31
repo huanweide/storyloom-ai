@@ -42,6 +42,31 @@ describe("首页 Hero：一套结构，所有主题共用", () => {
     expect(link.getAttribute("aria-label")).toContain("鼠标移到哪边就往哪边倒");
   });
 
+  it("最近动过的是游戏世界时，终端切游戏措辞并进游戏本（2026-12-31 用户令）", () => {
+    render(
+      <HomeHero
+        recent={{
+          title: "雾锁长街",
+          chapters: 7,
+          characters: 0,
+          lore: 0,
+          updatedLabel: "1 小时前",
+          href: "/gamesaga/g1",
+          kind: "game",
+          playAs: "沈砚",
+        }}
+      />,
+    );
+    // 措辞随内容种类走：玩世界不叫「写」
+    expect(screen.getByText("雾锁长街")).toBeTruthy();
+    expect(screen.getByText(/最近在玩/)).toBeTruthy();
+    expect(screen.getByText(/扮演/)).toBeTruthy();
+    expect(screen.queryByText(/最近在写/)).toBeNull();
+    // 点整张卡直接进这局世界
+    const link = screen.getByRole("link", { name: /雾锁长街/ });
+    expect(link.getAttribute("href")).toBe("/gamesaga/g1");
+  });
+
   it("没有项目时退回示例，也还能点进创作", () => {
     render(<HomeHero />);
     const link = screen.getByRole("link", { name: /诡秘之主/ });

@@ -20,6 +20,7 @@ import { ImportDialog } from "@/components/workspace/ImportDialog";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { HomeHero } from "@/components/home/home-hero";
 import { LoomTerminal } from "@/components/home/loom-terminal";
+import type { LoomBook } from "@/components/home/loom-terminal";
 
 // ─── 类型 ────────────────────────────────────────────────────
 // ProjectSummary 统一从 @/lib/projects-service 导入（服务端取数与客户端共用同一份形状定义）。
@@ -374,6 +375,45 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
     errorPrefix: "删除失败",
   });
 
+  // 「最近」卡（2026-12-31）：索引的是**最近动过的内容**，小说与游戏谁新显示谁。
+  // 旧版只从小说项目里取——玩着游戏世界的人回首页，这张卡还挂着一本几天前的小说，
+  // 游戏进度完全没入口（用户令：查看了游戏模式也要能从这张卡快速进去）。
+  // SSR 首屏只有小说数据（saga 走客户端 fetch），saga 到达后按 updatedAt 重新裁决。
+  const recentBook = useMemo<LoomBook | undefined>(() => {
+    const novelLatest = (initialProjects ?? [])
+      .slice()
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
+    const novelBook: LoomBook | undefined = novelLatest
+      ? {
+          title: novelLatest.name,
+          chapters: novelLatest._count.storyNodes,
+          characters: novelLatest._count.characters,
+          lore: novelLatest._count.lorebookEntries,
+          updatedLabel: mounted ? relativeFromNow(novelLatest.updatedAt) : "刚刚",
+          href: `/workspace/${novelLatest.id}`,
+        }
+      : undefined;
+    const sagaLatest = sagaShelf
+      .slice()
+      .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime())[0];
+    const sagaBook: LoomBook | undefined = sagaLatest
+      ? {
+          title: sagaLatest.title,
+          chapters: sagaLatest.chapterCount || 0,
+          characters: 0,
+          lore: 0,
+          updatedLabel: mounted && sagaLatest.updatedAt ? relativeFromNow(sagaLatest.updatedAt) : "刚刚",
+          href: `/gamesaga/${sagaLatest.id}`,
+          kind: "game",
+          playAs: sagaLatest.playAsName ?? null,
+        }
+      : undefined;
+    if (!novelBook) return sagaBook;
+    if (!sagaBook) return novelBook;
+    const sagaTime = sagaLatest?.updatedAt ? new Date(sagaLatest.updatedAt).getTime() : 0;
+    return sagaTime > new Date(novelLatest!.updatedAt).getTime() ? sagaBook : novelBook;
+  }, [initialProjects, sagaShelf, mounted]);
+
   return (
     <div className="nf-home min-h-screen bg-transparent text-foreground">
       {/* 顶栏：悬浮下移（不贴死顶部，让系统提示条可见）+ 主操作 / 导航 / 系统三组 */}
@@ -453,25 +493,7 @@ export default function HomeDashboard({ initialProjects }: { initialProjects?: P
       </header>
 
             {/* 单一 Hero：结构、动效、位置不随主题变化，主题只换令牌 */}
-      <HomeHero
-        recent={
-          initialProjects && initialProjects.length > 0
-            ? (() => {
-                const latest = [...initialProjects].sort(
-                  (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-                )[0];
-                return {
-                  title: latest.name,
-                  chapters: latest._count.storyNodes,
-                  characters: latest._count.characters,
-                  lore: latest._count.lorebookEntries,
-                  updatedLabel: mounted ? relativeFromNow(latest.updatedAt) : "刚刚",
-                  href: `/workspace/${latest.id}`,
-                };
-              })()
-            : undefined
-        }
-      />
+      <HomeHero recent={recentBook} />
 
       {/* 模式选择已经并进 Hero 的两道门——同一页摆两处选模式，等于让人选两遍。 */}
 

@@ -78,7 +78,7 @@ export function CountUp({
 }
 
 export interface LoomBook {
-  /** 书名（最近在写的这本） */
+  /** 书名（最近在写的这本 / 最近在玩的这个世界） */
   title: string;
   /** 章节/节点数 */
   chapters: number;
@@ -86,8 +86,17 @@ export interface LoomBook {
   lore: number;
   /** "3 分钟前" 这类相对时间 */
   updatedLabel: string;
-  /** 点整张卡去哪（继续写） */
+  /** 点整张卡去哪（继续写 / 继续玩） */
   href: string;
+  /**
+   * 内容种类（2026-12-31）：novel 小说 | game 游戏世界。
+   * 「最近」这张卡索引的是**最近动过的内容**，小说与游戏谁新显示谁——
+   * 只看小说是旧缺陷（用户令：查看了游戏模式也要能从这张卡快速进去）。
+   * 缺省 novel，老调用方零改动。
+   */
+  kind?: "novel" | "game";
+  /** game 模式：扮演者名（没落角色时 null） */
+  playAs?: string | null;
 }
 
 export function LoomTerminal({ book }: { book?: LoomBook }) {
@@ -122,6 +131,13 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
   const lore = book?.lore ?? 99;
   const updated = book?.updatedLabel ?? "刚刚";
   const href = book?.href ?? "/explore";
+  const isGame = (book?.kind ?? "novel") === "game";
+  const playAs = book?.playAs ?? null;
+
+  // 「最近」卡的措辞随内容种类走：小说叫「在写」，游戏世界叫「在玩」。
+  // 这张卡的主语是「你最近动过的那份内容」，不是小说单方面。
+  const pathLabel = isGame ? "最近在玩" : "最近在写";
+  const continueLabel = isGame ? "继续 →" : "继续写 →";
 
   return (
     <div className={`yb-float${hovering ? " is-hovering" : ""}`}>
@@ -129,7 +145,7 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
         ref={cardRef}
         href={href}
         className="yb-term"
-        aria-label={`${title}，${chapters} 章。鼠标移到哪边就往哪边倒，点开继续写`}
+        aria-label={`${title}，${chapters} 章。鼠标移到哪边就往哪边倒，点开${isGame ? "继续玩" : "继续写"}`}
       >
         <div className="yb-dial" aria-hidden="true">
           <span className="yb-knob">
@@ -139,19 +155,27 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
 
         <div className="yb-term-bar">
           <i /><i /><i />
-          <span className="yb-term-path">最近在写 · {updated}</span>
+          <span className="yb-term-path">{pathLabel} · {updated}</span>
           <span className="yb-term-tilt">跟随鼠标</span>
         </div>
 
         <div className="yb-term-body">
           <p className="yb-book-title">{title}</p>
-          <p className="yb-book-meta">
-            <span><b>{chapters}</b> 章</span>
-            <span className="yb-dot-sep" aria-hidden="true">·</span>
-            <span><b>{characters}</b> 位人物</span>
-            <span className="yb-dot-sep" aria-hidden="true">·</span>
-            <span><b>{lore}</b> 条世界设定</span>
-          </p>
+          {isGame ? (
+            <p className="yb-book-meta">
+              <span><b>{chapters}</b> 章</span>
+              <span className="yb-dot-sep" aria-hidden="true">·</span>
+              <span>{playAs ? <>扮演 <b>{playAs}</b></> : "还没落角色"}</span>
+            </p>
+          ) : (
+            <p className="yb-book-meta">
+              <span><b>{chapters}</b> 章</span>
+              <span className="yb-dot-sep" aria-hidden="true">·</span>
+              <span><b>{characters}</b> 位人物</span>
+              <span className="yb-dot-sep" aria-hidden="true">·</span>
+              <span><b>{lore}</b> 条世界设定</span>
+            </p>
+          )}
 
           <div className="yb-chips">
             <span className="yb-chip" style={{ animationDelay: "160ms" }}>
@@ -172,8 +196,8 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
           </div>
 
           <div className="yb-term-foot">
-            <span>接着上次的断点，从这一章继续</span>
-            <span className="yb-term-continue">继续写 →</span>
+            <span>{isGame ? "接着上次的进度，回到这个世界" : "接着上次的断点，从这一章继续"}</span>
+            <span className="yb-term-continue">{continueLabel}</span>
           </div>
         </div>
       </Link>
@@ -181,7 +205,7 @@ export function LoomTerminal({ book }: { book?: LoomBook }) {
       <p className="yb-hint" aria-hidden="true">
         <span>悬浮到哪边就往哪边倒</span>
         <span className="yb-hint-sep">·</span>
-        <span>点开继续写</span>
+        <span>点开{isGame ? "继续玩" : "继续写"}</span>
       </p>
     </div>
   );
