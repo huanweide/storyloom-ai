@@ -217,15 +217,15 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(page).toMatch(/scanCardSettledRef\.current\.has\(key\)/);
   });
 
-  it("㉑ 语义检测只在后台：前台不摆统计面板，只留会消失的彩色浮体", () => {
+  it("㉑ 语义检测只在后台：前台不摆统计面板，发现改由翅端光效承担", () => {
     // 用户口径（2026-11-26）：「这个玩意是后台的，不放前台」
     expect(page).not.toContain('data-testid="semantic-audit"');
     expect(page).not.toContain('className="sa-panel"');
     expect(page).not.toContain("detectionSummary");
-    const css = read("src/app/globals.css");
     expect(css).not.toContain(".sa-panel {");
-    // 玩家能看见的只有浮体：一条一色、4 秒自散
-    expect(page).toContain('className="zm-float-stack"');
+    // 2026-12-31 翅端半实：发现不再在顶栏弹浮体，改成从正文锚点起光飞进落点
+    expect(page).toContain("chiduanRef.current?.fire");
+    expect(page).toContain("ChiduanFx");
     expect(page).toContain(", 4000);");
   });
 
@@ -237,16 +237,19 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     expect(narrativeTest).toContain('gainedItems: ["屠龙刀"]');
   });
 
-  it("㉔ 正文右侧信息流：一条一色、4秒自散、限流、骰盘打开时让位", () => {
-    // 4 秒后自己消失（用户："显示一会后可消失"）
+  it("㉔ 翅端：发现走光效落点（替掉顶栏浮体），播报仍 4 秒自散、限流 6 条", () => {
+    // 4 秒自散（读屏/回看），限流 6 条
     expect(page).toContain(", 4000);");
-    // 限流 6 条，不铺满正文
     expect(page).toContain(".slice(-6)");
-    // 骰盘打开时 info-flow 让位，不与投掷动画抢戏
-    expect(page).toContain('data-dice={dice ? "1" : "0"}');
-    const css = read("src/app/globals.css");
+    // 2026-12-31 翅端：可见反馈改为 canvas 光效 + 落点（顶栏不再渲染可见浮体）
+    expect(page).not.toContain('className="zm-float-stack"');
+    expect(page).toContain("data-chiduan-sink");
+    expect(page).toContain("ChiduanFx");
+    const wings = read("src/components/game/saga/chiduan.css");
+    expect(wings).toContain(".chiduan-fx");
+    expect(wings).toContain(".chiduan-hit");
+    // 老浮体样式留在 globals.css（回滚用，不删）
     expect(css).toContain('.zm-float-stack[data-dice="1"] { opacity: 0; pointer-events: none; }');
-    expect(css).toMatch(/\.zm-float-stack\s*\{[^}]*max-height:\s*44vh/);
     // 角色卡新定义实时可见（NE| + 补扫两条路径都发"角色卡·X"）
     expect(page).toContain("角色卡·${name}");
     expect(page).toContain("角色卡·${g.primary}${aliasNote}");

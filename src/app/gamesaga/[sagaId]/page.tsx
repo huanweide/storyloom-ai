@@ -63,6 +63,8 @@ import type { BattleRecord } from "@/core/game/battle-types";
 import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
 import { ChatCenter } from "@/components/game/saga/ChatCenter";
 import { AttemptReceipt } from "@/components/game/saga/AttemptReceipt";
+import { ChiduanFx, type ChiduanFxHandle } from "@/components/game/saga/ChiduanFx";
+import type { ChiduanKind, ChiduanSink } from "@/core/game/chiduan";
 import { WorldHudPanel } from "@/components/game/saga/WorldHudPanel";
 import { InteractionHub } from "@/components/game/saga/InteractionHub";
   import { isEditableTarget } from "@/core/game/option-hotkeys";
@@ -1165,6 +1167,8 @@ function SagaDetailInner() {
   // 发现提示（及时演算）+ 新物品高亮 + 粒子 + 音效
   const discoveryIdRef = useRef(0);
   const [discoveries, setDiscoveries] = useState<Array<{ id: number; label: string; kind?: DiscoveryKind }>>([]);
+  /** 翅端（2026-12-31 半实）：发现不再在书眉弹浮体，改从正文锚点起一道光飞进落点 */
+  const chiduanRef = useRef<ChiduanFxHandle>(null);
   const [newItemKeys, setNewItemKeys] = useState<Set<string>>(new Set());
   const newItemKeysRef = useRef<Set<string>>(new Set());
   // 及时演算扫描缓冲：token 流按行解析 NE|/CI| 标记（不完整行留在缓冲）
@@ -1329,18 +1333,28 @@ useEffect(() => {
    * 三类来源都走这里：NE| 新角色（角色卡）、CI| 物品、协同层伏笔/世界卡。
    * 限流 6 条——一次涌十来个会盖住正文；旧条先出，新条在后（不准挤掉正文焦点）。
    */
-  const fireDiscovery = useCallback((label: string, kind?: DiscoveryKind) => {
+  const fireDiscovery = useCallback((
+    label: string,
+    kind?: DiscoveryKind,
+    cue?: { name?: string; text?: string; kind?: ChiduanKind; sink?: ChiduanSink },
+  ) => {
     // 发现类轻音效：限频在音频引擎里做（1.5 秒内只响一次），不吵
     if (kind) gameAudio.discoverChime(kind === "item" ? "item" : kind === "relation" ? "person" : "insight");
     const id = ++discoveryIdRef.current;
     setDiscoveries((prev) => [...prev, { id, label, kind }].slice(-6));
-    // 显示一会后可消失：4 秒（略长于旧 3.2s，够读完一行，又不留残影）
+    // 留 4 秒：读屏播报与回看用；画面上的反馈改由翅端的光承担
     setTimeout(() => setDiscoveries((prev) => prev.filter((d) => d.id !== id)), 4000);
-  }, []);
-
-  // 点一下立即收起：发现提示不该是不可消散的强制世界态出口
-  const dismissDiscovery = useCallback(() => {
-    setDiscoveries([]);
+    // 翅端（2026-12-31）：同一条发现化成一道光，从正文里的词飞进落点
+    const dv = parseDiscovery(label, kind ? { kind } : undefined);
+    const cname = (cue?.name || dv.text || "").trim();
+    if (cname) {
+      chiduanRef.current?.fire({
+        kind: cue?.kind || (kind as ChiduanKind) || dv.kind,
+        name: cname,
+        text: cue?.text || dv.text || cname,
+        sink: cue?.sink,
+      });
+    }
   }, []);
 
   // 新物品高亮 + 音效 + 自动切到背包页
@@ -1451,7 +1465,12 @@ useEffect(() => {
           : type === "势力" || type === "faction" ? "faction" : type;
         // 角色 → 明确说"角色卡"（用户在意的"角色卡新定义实时落成"）；
         // 势力/地点仍按"发现X"提示，不冒充角色。
-        fireDiscovery(kind === "character" ? `角色卡·${name}` : `发现${type}·${name}`, kind === "character" ? "world" : undefined);
+        fireDiscovery(kind === "character" ? `角色卡·${name}` : `发现${type}·${name}`, kind === "character" ? "world" : undefined, {
+          name,
+          text: name,
+          // 人 → 人物（书脊「人」）；势力/地点 → 世界书（书脊「世」）
+          kind: kind === "character" ? "character" : "world",
+        });
         // 语义检测到的实体立刻进 entities：正文里这个人当场就能点开角色卡，
         // 不必等轮末落库（此前 NE| 只冒个浮体，entities 要到 done 才有——
         // 玩家看着正文里刚出现的人名却点不动，"语义点击功能去哪了"的根因之一）。
@@ -1475,7 +1494,7 @@ useEffect(() => {
         if (op === "获得") {
           // 物品与后端世界卡同源：引擎 done 时把 gain 物品登记为 item 类世界卡
           // （sync.ts registerCard category:"item"），这里即时反馈"已入册"不造假。
-          fireDiscovery(`获得物品·${name}（已入世界卡）`);
+          fireDiscovery(`获得物品·${name}（已入世界卡）`, undefined, { name, text: name, kind: "item" });
           const ownKey = `${name}|${parts[4] || parts[3] || "主角"}`;
           newItemKeysRef.current = new Set(newItemKeysRef.current).add(ownKey);
           setNewItemKeys(new Set(newItemKeysRef.current));
@@ -1485,13 +1504,13 @@ useEffect(() => {
           }, 2600);
           playItemChime();
         } else if (op === "转移") {
-          fireDiscovery(`${name} → ${parts[3] || "?"}`);
+          fireDiscovery(`${name} → ${parts[3] || "?"}`, undefined, { name, text: name, kind: "item" });
         } else if (op === "损坏") {
-          fireDiscovery(`${name} 损坏了`);
+          fireDiscovery(`${name} 损坏了`, undefined, { name, text: name, kind: "item" });
         } else if (op === "消耗" || op === "丢弃") {
-          fireDiscovery(`失去物品·${name}`);
+          fireDiscovery(`失去物品·${name}`, undefined, { name, text: name, kind: "item" });
         } else if (op === "装备") {
-          fireDiscovery(`装备·${name}`);
+          fireDiscovery(`装备·${name}`, undefined, { name, text: name, kind: "item" });
         }
       }
     }
@@ -3353,7 +3372,7 @@ useEffect(() => {
       // 右侧信息流同步显示"从正文收录成卡"——用户要的"被精准收集"要看得见
       if (!isGenericName(g.primary)) {
         const aliasNote = g.aliases.length ? `（又名${g.aliases.slice(0, 3).join("/")}）` : "（正文收录）";
-        fireDiscovery(`角色卡·${g.primary}${aliasNote}`, "world");
+        fireDiscovery(`角色卡·${g.primary}${aliasNote}`, "world", { name: g.primary, text: g.primary, kind: "character" });
       }
     }
     // scannedAddresses 用 turns 做稳定 key；scannedBrief 每次新函数，故意不进依赖
@@ -3382,6 +3401,44 @@ useEffect(() => {
     entities,
     items,
   });
+
+  // 视觉验收（半实）：?demo=chiduan 在正文落定后依次放几道光，看锚点 / 弧线 / 落点（不走模型）
+  const demoChiduanRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || demoChiduanRef.current) return;
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("demo") !== "chiduan" || !sessionId || status !== "playing") return;
+    demoChiduanRef.current = true;
+    // 半实：演示期开一个手动放光的钩子（只在 ?demo=chiduan 时挂），方便逐帧看
+    try {
+      (window as unknown as { __chiduanFire?: (c: { kind: ChiduanKind; name: string; text?: string }) => void })
+        .__chiduanFire = (c) => chiduanRef.current?.fire(c);
+    } catch {
+      /* 只是演示钩子 */
+    }
+    type DemoPick = { kind: ChiduanKind; name: string };
+    const picks: DemoPick[] = [];
+    const named = (q.get("names") || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+    if (named.length) {
+      const kinds: ChiduanKind[] = ["item", "character", "world", "clue", "world"];
+      named.forEach((n, i) => picks.push({ kind: kinds[i % kinds.length], name: n }));
+    } else {
+      // 没点名：从正文里真实可点的词里取（物→行装，人→人，势力/地点→世界书，其余→伏笔）
+      for (const [n, hk] of hotspotIndex) {
+        if (picks.length >= 4) break;
+        const kind: ChiduanKind = hk === "item" ? "item" : hk === "character" ? "character" : hk === "faction" || hk === "place" ? "world" : "clue";
+        picks.push({ kind, name: n });
+      }
+      const lore = saga?.loreEntries?.[0]?.title;
+      if (lore) picks.push({ kind: "world", name: lore });
+    }
+    if (q.get("manual") === "1") return; // 只看 __chiduanFire 手动放的光（逐帧取证用）
+    picks.forEach((p, i) => {
+      window.setTimeout(() => {
+        chiduanRef.current?.fire({ kind: p.kind, name: p.name, text: p.name });
+      }, 900 + i * 1150);
+    });
+  }, [sessionId, status, hotspotIndex, saga]);
 
   // 语义检测统计只作后台机制，不上屏（2026-11-26 用户："这个玩意是后台的，不放前台"）。
   // 玩家能看见的只有「一会儿就消失的彩色浮体」——那是世界的回执，不是系统的仪表盘。
@@ -3547,6 +3604,8 @@ useEffect(() => {
       data-game-theme="paper"
       className={`game-root relative flex h-screen flex-col overflow-hidden bg-[var(--nv-void)] text-[var(--nv-text-secondary)] font-sans${zen ? " nv-zen" : ""}`}
     >
+      {/* 翅端 · 落点光效层（2026-12-31 半实）：外置 canvas，挂到主题根，不挡点击 */}
+      <ChiduanFx ref={chiduanRef} />
       {/* 阅读设置与专注模式的全部样式改动都收在这里（不改 globals.css）：
           - 正文只吃两个 CSS 变量，默认值兜底；
           - 专注时只收起书脊与书口两栏，正文与输入列不动。 */}
@@ -3671,22 +3730,12 @@ useEffect(() => {
                 className="truncate text-[15px] font-semibold leading-tight tracking-wide text-[var(--nv-text-primary)] cursor-pointer hover:text-[var(--zm-zhu)]"
               >{saga.title}</h1>
             )}
-            {/* 收录反馈与元数据共用一行，不在人物和行动入口上盖浮层。 */}
+            {/* 翅端（2026-12-31 半实）：发现不再在书眉弹浮体，改由正文锚点起一道光飞进落点。
+                这里只留一条读屏播报（不占可见位置）。 */}
             {discoveries.length > 0 && !dice && (
-              <div className="zm-float-stack" data-dice={dice ? "1" : "0"} aria-live="polite">
-                {discoveries.slice(-1).map((d) => {
-                  const dv = parseDiscovery(d.label, d.kind ? { kind: d.kind } : undefined);
-                  return (
-                    <button key={d.id} type="button" className={`zm-float ${dv.kind}`} onClick={dismissDiscovery}
-                      title={discoveries.map((item) => item.label).join("\n")} aria-label={`收起提示，${discoveries.length}条新消息，${dv.text}`}>
-                      <span className="zm-float-cat">{dv.cat}</span>
-                      <span className="zm-float-text">{dv.text}</span>
-                      {discoveries.length > 1 && <strong>共 {discoveries.length} 条</strong>}
-                      <Icon name="x" size={11} />
-                    </button>
-                  );
-                })}
-              </div>
+              <span className="sr-only" role="status" aria-live="polite">
+                {discoveries.slice(-1).map((d) => parseDiscovery(d.label, d.kind ? { kind: d.kind } : undefined).text).join("")}
+              </span>
             )}
             <p className="truncate text-[11px] leading-tight text-[var(--nv-text-tertiary)]">
               {saga.sourceBookName ? `${saga.projectId ? "前传" : "世界书"}：《${saga.sourceBookName}》 · ` : ""}{saga.chapters.length} 章
@@ -3908,6 +3957,7 @@ useEffect(() => {
               className={showLeftDrawer && leftTab === "plot" ? "on" : ""}
               onClick={() => selectLeftTab("plot")}
               title="事 · 本轮进度 / 暗线 / 行动记录"
+              data-chiduan-sink="plot"
             >
               事
             </button>
@@ -3916,6 +3966,7 @@ useEffect(() => {
               className={sheetOpen ? "on" : ""}
               onClick={() => { setShowLeftDrawer(false); setSheetName(saga.playAsName || null); setSheetOpen(true); }}
               title="人 · 角色卡 / 人物志 / 背包"
+              data-chiduan-sink="person"
             >
               人
             </button>
@@ -3924,6 +3975,7 @@ useEffect(() => {
               className={showLeftDrawer && leftTab === "causality" ? "on" : ""}
               onClick={() => selectLeftTab("causality")}
               title="伏 · 因果与伏笔：记录 / 了结 / 生成故事线"
+              data-chiduan-sink="foreshadow"
             >
               伏
             </button>
@@ -3940,6 +3992,7 @@ useEffect(() => {
               className={worldOpen ? "on" : ""}
               onClick={() => { setShowLeftDrawer(false); setWorldFocus(null); setWorldFocusName(null); setWorldOpen(true); }}
               title="世 · 世界设定 / 世界卡工作台"
+              data-chiduan-sink="world"
             >
               世
             </button>
@@ -5465,6 +5518,7 @@ useEffect(() => {
             aria-expanded={showRightDrawer}
             onClick={() => { setTasksOpen(false); setShowPushDrawer(false); setMarketOpen(false); setShowRightDrawer(true); }}
             title="背包 · 世界设定 · 地图 · 正文：这一局攒下的东西都在这里。"
+            data-chiduan-sink="bag"
           ><Icon name="backpack" size={17} /><small>行装</small></button>
         </aside>
 
