@@ -19,10 +19,10 @@ import { styleTraitsOf, artMomentumMul, countArtUses, evolutionBrief } from "./e
 import { effectOf, battleStats, gearBonuses } from "./study-loadout";
 
 describe("品级表：8 档齐全，封顶传说", () => {
-  it("色彩足够多：8 档各有色值，色彩不重复", () => {
+  it("色彩足够多：十档各有色值，色彩不重复", () => {
     const colors = ARTIFACT_TIERS.map((t) => t.color);
-    expect(ARTIFACT_TIERS).toHaveLength(8);
-    expect(new Set(colors).size).toBe(8);
+    expect(ARTIFACT_TIERS).toHaveLength(10);
+    expect(new Set(colors).size).toBe(10);
   });
   it("数值梯度单调递增：mult 与 glow 都只升不降", () => {
     for (let i = 1; i < ARTIFACT_TIERS.length; i++) {
@@ -30,13 +30,20 @@ describe("品级表：8 档齐全，封顶传说", () => {
       expect(ARTIFACT_TIERS[i].glow).toBeGreaterThanOrEqual(ARTIFACT_TIERS[i - 1].glow);
     }
   });
-  it("封顶传说：TIER_CAP=legend；超高品词收到传说不丢失意图", () => {
-    expect(TIER_CAP).toBe("legend");
-    expect(parseTier("不朽级")?.key).toBe("legend");
-    expect(parseTier("史诗")?.key).toBe("legend");
-    expect(parseTier("永恒级")?.key).toBe("legend");
-    // 不存在 8 档之外的品级
+  it("十档齐全：8 常规 + 2 融合专属（史诗/永恒 exclusive）", () => {
+    expect(ARTIFACT_TIERS).toHaveLength(10);
+    const colors = ARTIFACT_TIERS.map((t) => t.color);
+    expect(new Set(colors).size).toBe(10);
+    // 融合专属档：exclusive 标记，常规推断不可达（capInferred 排除）
+    expect(ARTIFACT_TIERS.filter((t) => t.exclusive).map((t) => t.key)).toEqual(["epic", "eternal"]);
     expect(ARTIFACT_TIERS.some((t) => t.label === "不朽")).toBe(false);
+  });
+  it("封顶语义分层：常规=TIER_CAP legend；史诗/永恒显式标注命中自身；真超品收传说", () => {
+    expect(TIER_CAP).toBe("legend");
+    expect(parseTier("不朽级")?.key).toBe("legend");       // 不朽/圣灵/起源仍收传说
+    expect(parseTier("神话")?.key).toBe("legend");
+    expect(parseTier("史诗")?.key).toBe("epic");           // 第六批起史诗/永恒是真实档，显式标注命中自身
+    expect(parseTier("永恒级")?.key).toBe("eternal");
   });
 });
 
@@ -154,9 +161,10 @@ describe("平滑曲线：品级区间内连续插值，不再是跳档", () => {
     expect(mid).toBeGreaterThan(1.55);
     expect(mid).toBeLessThan(1.85);
   });
-  it("显式标注（无评分）取档中值；传说封顶不再向上插", () => {
+  it("显式标注（无评分）取档中值；平滑插值到融合专属档，永恒封顶", () => {
     expect(tierMultSmooth(ARTIFACT_TIERS[3], null)).toBe(1.55);
-    expect(tierMultSmooth(ARTIFACT_TIERS[7], 9999)).toBe(3.2);
+    expect(tierMultSmooth(ARTIFACT_TIERS[7], 9999)).toBe(4.0);   // 传说上沿插向史诗
+    expect(tierMultSmooth(ARTIFACT_TIERS[9], 9999)).toBe(5.0);   // 永恒=最后一档，封顶不再插
   });
 });
 
@@ -186,10 +194,18 @@ describe("功法升级：炉火纯青后品级晋升（小李飞刀 → 大李�
     expect(e).not.toBeNull();
     expect(e!.renamed).toBe(false);                       // 表外名字只升档不改名
   });
-  it("传说封顶：已是传说 → null（进化空间留给后续体系）", () => {
+  it("传说晋升：传说 → 史诗（第六批起史诗/永恒是真实档，融合专属但仍可经晋升抵达）", () => {
     const card = {
       study: { lessons: [{ name: "九阳真经", xp: 99, need: 4 }] },
       powerPanel: { arts: [{ name: "九阳真经", tier: "传说" }] },
+    };
+    const e = evolveArt("九阳真经", card);
+    expect(e?.tierTo).toBe("史诗");
+  });
+  it("永恒封顶：已是永恒 → null（体系天花板）", () => {
+    const card = {
+      study: { lessons: [{ name: "九阳真经", xp: 99, need: 4 }] },
+      powerPanel: { arts: [{ name: "九阳真经", tier: "永恒" }] },
     };
     expect(evolveArt("九阳真经", card)).toBeNull();
   });
@@ -276,13 +292,16 @@ describe("升级系统正式化 + 数值动态平衡 + 大机缘（第四批）"
     const unconstrained = effectOf("屠龙诀", { ...card, realm: "渡劫" });
     expect(eff.force).toBeLessThan(unconstrained.force);         // 低境界发挥不出
   });
-  it("大机缘：跨档 + 全维馈赠，封顶保护", () => {
+  it("大机缘：跨档 + 全维馈赠，传说机缘升史诗、永恒封顶", () => {
     const card = { powerPanel: { arts: [{ name: "一阳指" }] } };
     const f = fortuneEvolve("一阳指", card, 2);
     expect(f?.to).toBe("十阳指");                                // 机缘也走演变表
     expect(f?.bonus.hp).toBeGreaterThan(0);
     expect(f?.bonus.qi).toBeGreaterThan(0);
-    expect(fortuneEvolve("一阳指", { powerPanel: { arts: [{ name: "一阳指", tier: "传说" }] } }, 3)).toBeNull();
+    const fromLegend = fortuneEvolve("一阳指", { powerPanel: { arts: [{ name: "一阳指", tier: "传说" }] } }, 3);
+    expect(fromLegend?.tierTo).toBe("永恒");                     // 天大机缘跨三档：传说直达永恒（1+1>2 的品阶跳升）
+    expect(fromLegend?.tierTo).not.toBe("史诗");
+    expect(fortuneEvolve("一阳指", { powerPanel: { arts: [{ name: "一阳指", tier: "永恒" }] } }, 3)).toBeNull();
   });
   it("机缘推演提示词：带现状/去向与玩家自定义插槽，纪律约束在文案里", () => {
     const p = fortunePrompt("一阳指", "沈砚", 2, "雷劈古洞中悟得");
@@ -308,12 +327,12 @@ describe("NPC 自我构思 + 递进累加 + 描述战斗联动（第五批）", 
   });
   it("递进累加：连用越打越猛，封顶 ×1.5，首手不加成", () => {
     const fierce = styleTraitsOf("崩山裂石拳");
-    expect(artMomentumMul(fierce, 0)).toBe(1);            // 首手不加
-    expect(artMomentumMul(fierce, 1)).toBe(1.15);
-    expect(artMomentumMul(fierce, 2)).toBe(1.3);
-    expect(artMomentumMul(fierce, 99)).toBe(1.5);         // 封顶
+    expect(artMomentumMul(fierce, 0).mul).toBe(1);            // 首手不加
+    expect(artMomentumMul(fierce, 1).mul).toBe(1.15);
+    expect(artMomentumMul(fierce, 2).mul).toBe(1.3);
+    expect(artMomentumMul(fierce, 99).mul).toBe(1.5);         // 封顶
     const tricky = styleTraitsOf("无影毒针");
-    expect(artMomentumMul(tricky, 2)).toBeLessThan(artMomentumMul(fierce, 2));  // 诡变累加慢
+    expect(artMomentumMul(tricky, 2).mul).toBeLessThan(artMomentumMul(fierce, 2).mul);  // 诡变累加慢
   });
   it("本战使用计数：扫 rounds 的 moves.move 名", () => {
     const rounds = [

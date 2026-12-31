@@ -137,6 +137,8 @@ export interface ArtifactTier {  key: string;
   /** 出场特效等级：0 无光 / 1 微光 / 2 光晕 / 3 炫光 / 4 夺目（金光） */
   glow: 0 | 1 | 2 | 3 | 4;
   legendary?: boolean;
+  /** 融合专属档：常规推断/显式标注不可达，只有功法融合与天大机缘写入（2026-12-31 第六批） */
+  exclusive?: boolean;
 }
 
 export const ARTIFACT_TIERS: ArtifactTier[] = [
@@ -148,6 +150,9 @@ export const ARTIFACT_TIERS: ArtifactTier[] = [
   { key: "lightgold",  label: "灵品", color: "#e0c56a", scoreMin: 260,  scoreMax: 310,  mult: 2.2,  glow: 3 },
   { key: "gold",       label: "金品", color: "#d4a938", scoreMin: 310,  scoreMax: 400,  mult: 2.6,  glow: 3 },
   { key: "legend",     label: "传说", color: "#f2c437", scoreMin: 400,  scoreMax: 600,  mult: 3.2,  glow: 4, legendary: true },
+  // 融合专属档（2026-12-31 第六批用户令）：独一无二的功法突破传说——常规途径不可达
+  { key: "epic",       label: "史诗", color: "#e8a13c", scoreMin: 600,  scoreMax: 1000, mult: 4.0,  glow: 4, legendary: true, exclusive: true },
+  { key: "eternal",    label: "永恒", color: "#f6d578", scoreMin: 1000, scoreMax: 6000, mult: 5.0,  glow: 4, legendary: true, exclusive: true },
 ];
 
 const BY_KEY = new Map(ARTIFACT_TIERS.map((t) => [t.key, t]));
@@ -378,4 +383,154 @@ export function fortunePrompt(
 请写一段 2-3 段的机缘叙事：${holder}是在什么境遇下撞上这场机缘的（奇遇/险境/顿悟/前辈馈赠皆可），机缘如何淬炼了这门功法，进阶之后功法有了什么新的气象。
 ${customHint ? `【机缘方向（作者指定）】${customHint}` : "【机缘方向】自拟，须贴合-holder-的性格与所在之地。".replace("-holder-", holder)}
 【纪律】只写故事与感受，不要写数值、不要写「品级」二字；进阶是一次性的，不要写成日常水准。`;
+}
+
+/* ═══ 深度感悟晋阶 + 功法融合 + 世界播报（2026-12-31 第六批用户令）═══
+   用户语义：品阶升级不是简简单单升档——「毕竟是很难领悟的」。
+   三条件满足其一才准「深度感悟」；两门功法可融合出独一无二的功法（1+1>2），
+   品阶跳升可突破传说到史诗/永恒（融合专属档），出谶语，世界公开播报。 */
+
+/** 晋阶三条件门（满足其一即可深度感悟）：
+    ① 实战经验：battleWins ≥ 门槛（目标品阶越高门槛越高：紫 3 / 金 6 / 传说+ 10）
+    ② 修为达标：境界段位 rank × 2 ≥ 目标品阶序（金丹 rank6 撑得起金品 7？差一档可用+实战补）
+       —— 精确式：rank ≥ ceil(tierRank / 2)
+    ③ 奇遇在身：fortuneItems 含机缘标记（天材地宝/前辈传功/秘境感悟）
+    ctx 由调用方传（战录胜场统计 / 卡上机缘标记），本函数只判定。 */
+export interface InsightGateInput {
+  realm?: string | null;
+  battleWins?: number;
+  fortuneItems?: string[];
+}
+
+export function insightGate(
+  name: string,
+  card: Record<string, any> | undefined | null,
+  ctx: InsightGateInput,
+): { ok: boolean; via: "battle" | "realm" | "fortune" | null; reason: string } {
+  const tier = artTierOf(name, card, { force: 6 });
+  const tierRank = ARTIFACT_TIERS.indexOf(tier) + 1;
+  // ① 实战经验
+  const winNeed = Math.max(3, tierRank * 1.2);
+  if (Number.isFinite(ctx.battleWins) && (ctx.battleWins as number) >= winNeed) {
+    return { ok: true, via: "battle", reason: `实战 ${ctx.battleWins} 场，胜负里悟出了真意` };
+  }
+  // ② 修为达标
+  const rank = parseRealm(ctx.realm).rank;
+  if (rank != null && rank >= Math.ceil(tierRank / 2)) {
+    return { ok: true, via: "realm", reason: `修为已至对应的品阶层次（境界段位 ${rank}）` };
+  }
+  // ③ 奇遇在身
+  const fortunes = Array.isArray(ctx.fortuneItems) ? ctx.fortuneItems.map(String) : [];
+  if (fortunes.some((f) => /机缘|奇遇|传功|顿悟|秘境|天材地宝|造化/.test(f))) {
+    return { ok: true, via: "fortune", reason: `身怀机缘（${fortunes[0]}），厚积薄发` };
+  }
+  return { ok: false, via: null, reason: "实战、修为、机缘三缺其——还没到深度感悟的时候" };
+}
+
+/** 融合名表：用户例（降龙十八掌+六脉神剑 → 屠龙术）优先；缺省自动取 A 首字 + B 末字。 */
+const FUSE_NAME: Record<string, string> = {
+  "降龙十八掌+六脉神剑": "屠龙术",
+  "六脉神剑+降龙十八掌": "屠龙术",
+};
+
+/** 融合谶语表：独一无二的功法配一句谶语——世界播报与战录都用它。 */
+const FUSION_OMEN: Record<string, string> = {
+  "屠龙术": "屠龙一出，谁与争锋。",
+};
+
+/** 两门功法合二为一（1+1>2）：
+    条件：两门都已在卡上（powerPanel.arts）；品阶跳升 = max(A,B) + 2（可突破传说入史诗/永恒）；
+    特性融合：A 特性为主轴 + B 特性为辅（styleTraitsOf 抽签）——语义层出新效果。
+    旧功法退役：arts 里两条标记 retired=true（不删历史），新增融合条目。
+    fusionName 缺省走 FUSE_NAME 表 → 自动取名（A 首字 + B 末字）。 */
+export interface FusionResult {
+  name: string;
+  omen: string;
+  tierFrom: string;
+  tierTo: string;
+  styleKey: string;
+  /** 落账指引：两条旧功法退役、一条新功法入册 */
+  patch: { retire: string[]; art: { name: string; tier: string; styleDesc: string; fusedFrom: string[] } };
+}
+
+export function fuseArts(
+  card: Record<string, any> | undefined | null,
+  artA: string,
+  artB: string,
+  fusionName?: string,
+): FusionResult | null {
+  const arts = card?.powerPanel?.arts;
+  if (!Array.isArray(arts)) return null;
+  const a = arts.find((x: any) => x && String(x?.name || "").trim() === artA);
+  const b = arts.find((x: any) => x && String(x?.name || "").trim() === artB);
+  if (!a || !b || artA === artB) return null;
+  const ta = artTierOf(artA, card, { force: 6 });
+  const tb = artTierOf(artB, card, { force: 6 });
+  // 品阶跳升：1+1>2 —— 取较高者 +2 档，可入史诗/永恒（exclusive 档）
+  const idxA = ARTIFACT_TIERS.indexOf(ta);
+  const idxB = ARTIFACT_TIERS.indexOf(tb);
+  const toIdx = Math.min(ARTIFACT_TIERS.length - 1, Math.max(idxA, idxB) + 2);
+  const to = ARTIFACT_TIERS[toIdx];
+  const name = fusionName || FUSE_NAME[`${artA}+${artB}`] || FUSE_NAME[`${artB}+${artA}`] ||
+    (String(artA).slice(0, 1) + String(artB).slice(-1) + "诀");
+  // 特性融合：A 为主轴，B 为辅——语义层出「快速与刚猛合二为一」的新效果
+  const sa = styleTraitsOf(artA);
+  const sb = styleTraitsOf(artB);
+  const styleKey = sa.key === sb.key ? sa.key : `${sa.key}+${sb.key}`;
+  const styleDesc = `${sa.desc.replace(/，.*$/, "")}与${sb.label}合而为一，${to.label}气象`;
+  const omen = FUSION_OMEN[name] || `${name}现世，${to.label}气象，非同凡响。`;
+  return {
+    name,
+    omen,
+    tierFrom: `${ta.label}/${tb.label}`,
+    tierTo: to.label,
+    styleKey,
+    patch: {
+      retire: [artA, artB],
+      art: { name, tier: to.key, styleDesc, fusedFrom: [artA, artB] },
+    },
+  };
+}
+
+/** 融合的世界公开播报文本（exposure: public、knownBy 众人——调用方落 world-memory）。 */
+export function fusionBroadcast(holder: string, fusion: FusionResult): { text: string; exposure: "public"; knownBy: string[] } {
+  return {
+    text: `${holder}将${fusion.patch.retire[0]}与${fusion.patch.retire[1]}合二为一，创出独一无二的「${fusion.name}」——${fusion.omen}消息传开，天下侧目。`,
+    exposure: "public",
+    knownBy: ["众人"],
+  };
+}
+
+/* ═══ 特性抽签（核心层：fuseArts 与 evolution-llm 共用，防循环依赖）═══ */
+
+export interface StyleTraits {
+  key: "fierce" | "tricky" | "enduring" | "guardian" | "plain";
+  label: string;
+  desc: string;
+  /** 递进累加速率：每多用一次的增幅（0.08-0.15） */
+  momentumRate: number;
+  /** 命中修正（刚猛大开大合略降，诡变加成） */
+  accBonus: number;
+  /** 护体加成（护守系） */
+  guardBonus: number;
+  /** 命中带毒倾向（诡变系） */
+  poisonBias: boolean;
+}
+
+const TRAITS: Record<StyleTraits["key"], StyleTraits> = {
+  fierce:   { key: "fierce",   label: "刚猛", desc: "大开大合，正面碾压，越战越勇", momentumRate: 0.15, accBonus: -3, guardBonus: 0, poisonBias: false },
+  tricky:   { key: "tricky",   label: "诡变", desc: "诡峭难防，暗劲伤人，剑走偏锋", momentumRate: 0.08, accBonus: 4,  guardBonus: 0, poisonBias: true },
+  enduring: { key: "enduring", label: "绵长", desc: "后劲绵长，叠浪递进，一浪高过一浪", momentumRate: 0.12, accBonus: 0,  guardBonus: 1, poisonBias: false },
+  guardian: { key: "guardian", label: "护守", desc: "守中带攻，护体气机深厚", momentumRate: 0.08, accBonus: 0,  guardBonus: 3, poisonBias: false },
+  plain:    { key: "plain",    label: "平实", desc: "朴实无华，稳扎稳打", momentumRate: 0.1,  accBonus: 0,  guardBonus: 0, poisonBias: false },
+};
+
+/** 从功法名+描述抽特性。优先级：护守 > 诡变 > 绵长 > 刚猛（护守词最特异）。 */
+export function styleTraitsOf(artName: string, desc?: string): StyleTraits {
+  const s = `${artName || ""} ${desc || ""}`;
+  if (/护|盾|罡|守|不坏|御|金刚|铁布衫|罩|钟罩/.test(s)) return TRAITS.guardian;
+  if (/诡|影|暗|毒|蛊|偷|无影|蛇|蚀骨|幽/.test(s)) return TRAITS.tricky;
+  if (/绵|叠|浪|潮|回|连环|九式|十八掌|长拳连环/.test(s)) return TRAITS.enduring;
+  if (/刚|猛|降龙|亢龙|霸|重|崩|裂|烈阳|焚|雷霆|昊天|飞龙/.test(s)) return TRAITS.fierce;
+  return TRAITS.plain;
 }

@@ -1105,9 +1105,9 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
         if (uses > 0) {
           const traits = styleTraitsOf(original);
           const mom = artMomentumMul(traits, uses);
-          if (mom > 1) {
-            dmg = Math.max(1, Math.round(dmg * mom));
-            if (mom >= 1.3 && !innerVariance) innerVariance = "连招递进";
+          if (mom.mul > 1) {
+            dmg = Math.max(1, Math.round(dmg * mom.mul));
+            if (mom.mul >= 1.3 && !innerVariance) innerVariance = "连招递进";
           }
         }
       }
