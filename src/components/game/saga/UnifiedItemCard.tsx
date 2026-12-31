@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { UNIFIED_CATEGORY_LABEL, type UnifiedInventoryItem } from "@/core/game/unified-inventory";
+import { gearTierOf } from "@/core/game/artifact-tier";
 import type { LightboxPayload } from "./ImageLightbox";
 
 const RARITY_BORDER: Record<string, string> = {
@@ -38,9 +39,19 @@ export function UnifiedItemCard({
   compact?: boolean;
 }) {
   const [imgErr, setImgErr] = useState(false);
-  const borderColor = RARITY_BORDER[item.rarity] || RARITY_BORDER.common;
+  // 品级体系（2026-12-31 用户令）：八档色彩递进——显式 item.tier 优先，
+  // effect 评分推断兜底（推断封顶极品）；灵品/金品/传说带出场炫光。
+  const tier = gearTierOf(item as any);
+  const borderColor = tier.glow >= 1 ? tier.color : (RARITY_BORDER[item.rarity] || RARITY_BORDER.common);
+  const tierLabel = tier.glow >= 1 ? tier.label : "";
+  const glowShadow =
+    tier.glow === 1 ? "0 0 4px currentColor"
+    : tier.glow === 2 ? "0 0 6px currentColor, 0 0 14px currentColor"
+    : tier.glow === 3 ? "0 0 8px currentColor, 0 0 18px currentColor, inset 0 0 10px rgba(212,185,106,.25)"
+    : tier.glow === 4 ? "0 0 10px #f2c437, 0 0 26px #f2c437, inset 0 0 16px rgba(242,196,55,.35)"
+    : "none";
   const showImg = Boolean(item.imageUrl) && !imgErr;
-  const mark = item.craft ? "第 " + item.craft.id.replace(/^wf:/, "") + " 号" : item.rarityLabel + "品";
+  const mark = item.craft ? "第 " + item.craft.id.replace(/^wf:/, "") + " 号" : (tierLabel || item.rarityLabel + "品");
 
   const openPreview = (e: React.MouseEvent) => {
     // 工坊同名物靠角标区分。首次点图先选实物，再点已选中的图放大。
@@ -68,8 +79,12 @@ export function UnifiedItemCard({
       className={`group relative flex flex-col items-stretch overflow-hidden rounded-lg border bg-[#fbf7f0] text-left transition-all ${
         selected ? "ring-2 ring-[#9b3a2c]/60 shadow-sm" : "hover:bg-white hover:shadow-sm"
       } ${compact ? "p-1.5" : "p-2"}`}
-      style={{ borderColor }}
+      style={{
+        borderColor,
+        ...(tier.glow >= 3 ? { boxShadow: glowShadow } : {}),
+      }}
       data-unified-item={item.name}
+      data-tier={tier.key}
       data-category={item.category}
       title={`${item.name} ×${item.quantity}${item.description ? ` — ${item.description}` : ""}`}
     >
@@ -97,9 +112,9 @@ export function UnifiedItemCard({
         </span>
         <span
           className="absolute right-1 top-1 rounded px-1 text-[9.5px] font-semibold leading-[15px] text-white"
-          style={{ backgroundColor: borderColor }}
+          style={{ backgroundColor: tier.glow >= 1 ? tier.color : borderColor, textShadow: tier.glow >= 3 ? "0 0 5px rgba(255,240,180,.9)" : "none" }}
         >
-          {item.craft ? mark : item.rarityLabel}
+          {item.craft ? mark : (tierLabel || item.rarityLabel)}
         </span>
         {item.worn && (
           <span className="absolute bottom-0.5 left-1 rounded bg-[#9b3a2c]/90 px-1 text-[8.5px] leading-[13px] text-white">
