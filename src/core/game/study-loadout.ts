@@ -45,6 +45,10 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
   if (Object.hasOwn(namedEffects,name)) base=namedEffects[name];
   else if (/^逆练/.test(name)) base=active(14,"ember","逆劲裂阵，心火难平");
   else if (/心法|内功|内经|真经|吐纳|养气|护体|炼体/.test(name)) base=passive(16,24,2,"sun","强筋固本，真气充盈");
+  else if (/降龙|亢龙|见龙|飞龙|猛虎|烈阳|昊天|重锤|霸拳|焚/.test(name)) base=active(10,"sun","刚猛厚劲，势若奔雷");
+  else if (/打狗|绊字|封字|缠字|戳字|竹杖|灵箫|青竹|旋风/.test(name)) base=active(8,"wind","劲风盘卷，招随势走");
+  else if (/落英|桃花|飞花|绯|红袖|春风|樱/.test(name)) base=active(8,"petal","落瓣藏锋，余势绵延");
+  else if (/小李|飞刀|追风刺|暗器|毒针|袖箭|蛤蟆|灵蛇|毒|蚀骨|无影/.test(name)) base=active(8,"shadow","寒芒隐发，诡峭难防");
   else {
     const school=categoryOf(name);
     if (school==="shadow") base=active(5,"shadow","暗劲破绽");
@@ -53,7 +57,8 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
     else if (school==="sensual") base={...active(0,"petal","风月 · 化劲"),guard:1};
     else if (/步|轻功|身法|遁/.test(name)) base=active(0,"wind","闪身脱战");
     else if (/火|阳|焰|拳/.test(name)) base=active(8,"ember","蓄劲重击");
-    else if (/冰|霜|雪|寒/.test(name)) base=active(7,"frost","寒芒破空");
+    else if (/冰|霜|雪|寒|玄冰/.test(name)) base=active(7,"frost","寒芒破空");
+    else if (/剑诀|斩|无锋|青锋/.test(name)) base=active(7,"tide","锋芒连斩");
     else base=active(6,"tide","催动内力出招");
   }
   if (!card || base.passive || !Array.isArray(card.powerPanel?.arts)) return base;
@@ -216,9 +221,11 @@ export function previewArt(card:Card,bag:Card[],name:string) {
 export function canRelease(outsideMs:number,started:number,now:number) {
   return outsideMs>=0 && outsideMs<=RELEASE_GRACE && started===now;
 }
-export function impactOf(move:{effect?:string;damage?:number;move:string}) {
+export function impactOf(move:{effect?:string;damage?:number;move:string;phase?:string}) {
   if (/闪避|落空|未中/.test(move.effect||"")) return "evade";
-  if (/招架|格挡|防御/.test(move.effect||"")) return "guard";
+  if (/破防/.test(move.effect||"") || move.phase==="break") return "hit";
+  if (/反击|对轰|追击|反震/.test(move.effect||"") && (move.damage||0)>0) return "hit";
+  if (/招架|格挡|防御|护住|挡刀/.test(move.effect||"")) return "guard";
   return (move.damage||0)>0?"hit":"quiet";
 }
 
@@ -241,11 +248,11 @@ export function visualFor(art: string, contact: ReturnType<typeof impactOf>, hin
   if (contact === "guard") return "guard";
   if (contact === "evade") return "light";
   const name = shortArt(art);
-  if (/一阳指|雨隙指|六脉神剑|指劲|剑气|气箭|隔空|远射|远攻|弓箭|掌风/.test(name)) return "ranged";
-  if (/暗器|暗镖|飞镖|飞刀|飞针|银针|毒针|袖箭|袖弩|暴雨梨花|透骨钉|流星镖/.test(name)) return "hidden";
+  if (/一阳指|雨隙指|六脉神剑|指劲|剑气|气箭|隔空|远射|远攻|弓箭|掌风|弹指|降龙|亢龙|箫音|气劲/.test(name)) return "ranged";
+  if (/小李|暗器|暗镖|飞镖|飞刀|飞针|银针|毒针|袖箭|袖弩|追风刺|暴雨梨花|透骨钉|流星镖/.test(name)) return "hidden";
   if (/轻功|身法|步法|凌波|踏雪|无相步|水上漂|飞檐|遁法|步$/.test(name)) return "light";
   if (/挡|盾|铁布衫|金钟罩|护体|护身|防御|卸力|招架/.test(name)) return "guard";
-  if (/回浪剑|飞花剑谱|逆练九阳|缺页掌|断念拳|直拳/.test(name)) return "attack";
+  if (/回浪剑|飞花剑谱|逆练九阳|缺页掌|断念拳|直拳|打狗|绊字|封字|缠字|戳字|竹杖|灵蛇杖|直刺/.test(name)) return "attack";
   const model = readVisual(hint);
   if (model) return model;
   if (/剑|拳|刀|斩|掌|枪|锤|爪|棍|踢|肘|鞭/.test(name)) return "attack";

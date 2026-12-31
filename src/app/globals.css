@@ -1766,7 +1766,9 @@
    ═══════════════════════════════════════════ */
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  :not(.bf-stage[data-fx="on"]):not(.bf-stage[data-fx="on"] *):not(.ar-shell[data-fx="on"]):not(.ar-shell[data-fx="on"] *):not(.battle-stage[data-fx="on"]):not(.battle-stage[data-fx="on"] *),
+  :not(.bf-stage[data-fx="on"]):not(.bf-stage[data-fx="on"] *):not(.ar-shell[data-fx="on"]):not(.ar-shell[data-fx="on"] *):not(.battle-stage[data-fx="on"]):not(.battle-stage[data-fx="on"] *)::before,
+  :not(.bf-stage[data-fx="on"]):not(.bf-stage[data-fx="on"] *):not(.ar-shell[data-fx="on"]):not(.ar-shell[data-fx="on"] *):not(.battle-stage[data-fx="on"]):not(.battle-stage[data-fx="on"] *)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

@@ -279,7 +279,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
   if(view?.field)return <FormationStage initial={view.field} sagaId={view.sagaId}
     backdrop={backdrop||wardImage("arena",light)} onChange={()=>{notifyLedgerChanged("arena");void load()}} onClose={onClose}/>;
   return (
-    <div className="ar-shell" role="dialog" aria-modal="true" aria-label="地下竞技场">
+    <div className="ar-shell" data-fx="on" role="dialog" aria-modal="true" aria-label="地下竞技场">
       <header className="ar-top">
         <span>
           地下竞技场

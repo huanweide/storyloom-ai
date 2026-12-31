@@ -21,6 +21,7 @@ import { stateWriter } from "@/core/game/state-write";
 import { applyMoneyChanges, normalizeEconomy } from "@/core/game/economy";
 import { appendEvent } from "@/core/game/world-memory";
 import { saveBattle } from "@/core/game/battle-store";
+import { syncBattleNarrative } from "@/core/game/battle-narrative-sync";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { BATTLE_PUBLIC, stampBattleExposure } from "@/core/game/battle-ledger";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
@@ -467,6 +468,7 @@ export async function POST(req: Request) {
             },
           };
           try { await saveBattle(sagaId, rec); } catch { /* 忽略战录落盘失败 */ }
+          await syncBattleNarrative(rec).catch(() => 0);
 
           const summary = distillCapsuleLine({
             venue: "arena",

@@ -1,12 +1,12 @@
 .bf-stage main:has(.art-impact) {isolation:isolate;z-index:1}
-.bf-stage main:has(.art-impact) .bf-center {animation:art-caption 1040ms both}
+.bf-stage main:has(.art-impact) .bf-center {animation:art-caption var(--dur,1280ms) both}
 .bf-stage main:has(.art-impact) .bf-face {animation:none}
-.bf-stage main:has(.art-impact) .bf-face em {animation-delay:320ms;animation-fill-mode:both}
-.bf-stage main:has(.art-impact) .bf-piece u {transition-delay:325ms}
+.bf-stage main:has(.art-impact) .bf-face em {animation-delay:calc(var(--dur,1280ms) * .43);animation-fill-mode:both}
+.bf-stage main:has(.art-impact) .bf-piece u {transition-delay:0ms}
 .art-impact {
-  --glow:#60dfef;--flare:#298cca;
+  --glow:#60dfef;--flare:#298cca;--dur:1280ms;
   position:absolute;inset:0;z-index:5;pointer-events:none;
-  color:var(--glow);animation:art-life 1040ms both;
+  color:var(--glow);animation:art-life var(--dur,1280ms) both;
 }
 .art-impact[data-tone=petal] {--glow:#ffaabc;--flare:#b8275e}
 .art-impact[data-tone=sun] {--glow:#ffd873;--flare:#ff5c12}
@@ -16,32 +16,45 @@
 .art-impact[data-tone=wind] {--glow:#93f4c4;--flare:#27ac96}
 .art-impact[data-tone=ink] {--glow:#ffeabe;--flare:#73503d}
 .art-impact[data-contact=guard] {--glow:#ffe2a3;--flare:#b78432}
+.art-impact[data-phase=counter] {--glow:#ff9e75;--flare:#e03c23}
+.art-impact[data-phase=break] {--glow:#ffd678;--flare:#ff4818}
+.art-impact[data-phase=combo] {--glow:#8cf5e8;--flare:#18a7b8}
+.art-impact[data-phase=protect] {--glow:#ffe79e;--flare:#d69028}
+.art-impact[data-phase=recoil] {--glow:#e2b3ff;--flare:#8e3ee0}
 .art-focus {position:absolute;inset:-18%;background:radial-gradient(ellipse,transparent 20%,#050c0d80 72%,transparent);opacity:.78}
 .art-path {position:absolute;left:var(--sx);top:var(--sy);width:var(--path);height:150px;transform:translateY(-50%) rotate(var(--angle));transform-origin:0 50%}
-.art-path svg {width:100%;height:100%;filter:drop-shadow(0 0 5px var(--glow)) drop-shadow(0 0 17px var(--flare));animation:art-draw 1040ms both}
+.art-path svg {width:100%;height:100%;filter:drop-shadow(0 0 5px var(--glow)) drop-shadow(0 0 17px var(--flare));animation:art-draw var(--dur,920ms) both}
 .art-impact[data-tone=frost] .art-path {height:55px}
 .art-impact[data-tone=ember] .art-path,.art-impact[data-tone=sun] .art-path {height:210px}
 .art-burst {position:absolute;left:var(--tx);top:var(--ty);width:0;height:0}
 .art-ring,.art-ring:before,.art-ring:after {position:absolute;content:"";inset:0;width:195px;aspect-ratio:1;border:3px solid currentColor;border-radius:50%}
-.art-ring {transform:translate(-50%,-50%);animation:art-ring 1040ms both;box-shadow:0 0 25px var(--flare),inset 0 0 26px var(--flare);background:radial-gradient(closest-side,#fffde0b3,transparent 78%)}
+.art-ring {transform:translate(-50%,-50%);animation:art-ring var(--dur,920ms) both;box-shadow:0 0 25px var(--flare),inset 0 0 26px var(--flare);background:radial-gradient(closest-side,#fffde0b3,transparent 78%)}
 .art-ring:before {border-width:1px;transform:scale(1.14);border-style:dashed}
 .art-ring:after {transform:scale(.86);border-width:1px}
 .art-ring.inner {animation-delay:55ms;rotate:12deg;border-width:1px;opacity:.7}
-.art-burst i {position:absolute;width:var(--trail);height:2px;transform-origin:0 50%;animation:art-sparks 1040ms both;
+.art-burst i {position:absolute;width:var(--trail);height:2px;transform-origin:0 50%;animation:art-sparks var(--dur,920ms) both;
  background:linear-gradient(90deg,transparent,currentColor,#ffffdd);box-shadow:0 0 9px var(--glow)}
 .art-impact[data-tone=petal] i {height:var(--size);width:17px;border-radius:95% 15% 75% 10%;background:linear-gradient(45deg,var(--flare),#fff5e9)}
 .art-impact[data-tone=sun] i:nth-child(odd) {height:5px}
 .art-impact[data-contact=guard] .art-ring {border-width:8px;border-radius:52% 52% 68% 68%;background:#e4b05244}
 .art-impact[data-visual=guard] {--glow:#ffdd85;--flare:#dc8a27}
 .art-impact[data-visual=guard] .art-path {opacity:.25}
-.art-shield,.art-gust {
+.art-shield,.art-gust,.art-cross,.art-shatter {
   position:absolute;left:0;top:0;width:184px;height:202px;
-  filter:drop-shadow(0 0 10px var(--flare));animation:art-shield 1040ms both
+  filter:drop-shadow(0 0 10px var(--flare));animation:art-shield var(--dur,920ms) both
 }
+.art-cross {animation-name:art-cross;width:210px;height:210px}
+.art-shatter {animation:none;width:210px;height:220px;transform:translate(-50%,-50%)}
+.art-shatter .shard-l {transform-origin:80px 110px;animation:art-shard-l var(--dur,920ms) both}
+.art-shatter .shard-r {transform-origin:120px 110px;animation:art-shard-r var(--dur,920ms) both}
+.art-impact[data-phase=break] .art-ring {border-width:6px;box-shadow:0 0 36px var(--flare),inset 0 0 30px #fff2cd}
+.art-impact[data-phase=counter] .art-path {height:175px}
+.art-impact[data-phase=combo] .art-ring {width:165px;border-style:double}
+.art-impact[data-phase=recoil] .art-ring {width:215px;border-style:dashed;border-width:4px}
 .art-impact[data-visual=light] {--glow:#9effdf;--flare:#169f96}
 .art-impact[data-visual=light] .art-ring,.art-impact[data-visual=light] .art-burst i {display:none}
 .art-gust b {position:absolute;width:155%;height:40%;top:23%;left:-25%;border:solid currentColor;
-  border-width:0 1px 5px 0;border-radius:50%;rotate:-18deg;animation:art-wind 1040ms both}
+  border-width:0 1px 5px 0;border-radius:50%;rotate:-18deg;animation:art-wind var(--dur,920ms) both}
 .art-gust b:nth-child(2) {top:6%;left:-46%;animation-delay:60ms}
 .art-gust b:nth-child(3) {top:43%;left:-35%;animation-delay:100ms}
 .art-impact[data-visual=ranged] .art-path {height:122px}
@@ -50,19 +63,37 @@
 .art-impact[data-visual=hidden] .art-path svg {animation-name:art-volley}
 .art-impact[data-visual=hidden] .art-ring {width:122px;border-style:dotted}
 @keyframes art-shield {
-  0%,10% {opacity:0;transform:translate(-50%,-50%) scale(.35)}
-  29%,49% {opacity:1;transform:translate(-50%,-50%) scale(1)}
-  88%,100% {opacity:0;transform:translate(-50%,-50%) scale(1.2)}
+  0%,16% {opacity:0;transform:translate(-50%,-50%) scale(.38)}
+  44%,57% {opacity:1;transform:translate(-50%,-50%) scale(1.04);filter:brightness(1.35)}
+  90%,100% {opacity:0;transform:translate(-50%,-50%) scale(1.24)}
+}
+@keyframes art-cross {
+  0%,18% {opacity:0;transform:translate(-50%,-50%) scale(.32) rotate(-25deg)}
+  44%,57% {opacity:1;transform:translate(-50%,-50%) scale(1.1) rotate(0deg);filter:brightness(1.4)}
+  90%,100% {opacity:0;transform:translate(-50%,-50%) scale(1.38) rotate(10deg)}
+}
+@keyframes art-shard-l {
+  0%,32% {opacity:0;transform:translate(0,0) rotate(0deg) scale(.85)}
+  44%,57% {opacity:1;transform:translate(-3px,-1px) rotate(-4deg) scale(1.02);filter:brightness(1.5)}
+  74% {opacity:.92;transform:translate(-38px,-16px) rotate(-28deg) scale(.92)}
+  100% {opacity:0;transform:translate(-66px,30px) rotate(-48deg) scale(.62)}
+}
+@keyframes art-shard-r {
+  0%,32% {opacity:0;transform:translate(0,0) rotate(0deg) scale(.85)}
+  44%,57% {opacity:1;transform:translate(3px,-1px) rotate(4deg) scale(1.02);filter:brightness(1.5)}
+  74% {opacity:.92;transform:translate(38px,12px) rotate(28deg) scale(.92)}
+  100% {opacity:0;transform:translate(66px,36px) rotate(48deg) scale(.62)}
 }
 @keyframes art-wind {
-  0%,10% {transform:translateX(-42%) scaleX(.2);opacity:0}
-  32%,42% {transform:translateX(0) scaleX(1);opacity:1}
-  78%,100% {transform:translateX(36%) scaleX(.6);opacity:0}
+  0%,14% {transform:translateX(-46%) scaleX(.18);opacity:0}
+  44%,57% {transform:translateX(0) scaleX(1);opacity:1}
+  84%,100% {transform:translateX(38%) scaleX(.6);opacity:0}
 }
 @keyframes art-volley {
-  0%,12% {transform:scaleX(.06);transform-origin:left;opacity:0}
-  31%,44% {transform:scaleX(1);transform-origin:left;opacity:1}
-  66%,100% {transform:scaleX(1);transform-origin:left;opacity:0}
+  0%,14% {transform:scaleX(.05);transform-origin:left;opacity:0}
+  44% {transform:scaleX(1);transform-origin:left;opacity:1}
+  57% {transform:scaleX(1);transform-origin:left;opacity:1;filter:brightness(1.5)}
+  82%,100% {transform:scaleX(1);transform-origin:left;opacity:0}
 }
 .art-impact[data-contact=evade] .art-path {opacity:.4}
 .art-title {position:absolute;left:var(--caption-x);top:var(--caption-y);transform:translate(-50%,-50%);display:flex;align-items:center;
@@ -74,18 +105,24 @@
 .bf-stage .bf-piece[data-aura=true] .bf-face:after {content:"";position:absolute;inset:1px;border:1px solid #eab764;
  box-shadow:inset 0 0 22px #eb7e26aa,0 0 24px #ffc35873;pointer-events:none}
 .bf-stage .bf-move-hint {margin:6px 0;color:#d8c28f;font-size:14px;line-height:1.4}
-@keyframes art-life {0%,100%{opacity:0} 12%,76%{opacity:1}}
-@keyframes art-caption {0%,100%{opacity:1} 12%,79%{opacity:0}}
-@keyframes art-draw {0%,12%{clip-path:inset(0 100% 0 0)} 31%,44%{clip-path:inset(0)} 74%,100%{clip-path:inset(0 0 0 100%)}}
+@keyframes art-life {0%,100%{opacity:0} 10%,84%{opacity:1}}
+@keyframes art-caption {0%,100%{opacity:1} 10%,85%{opacity:0}}
+@keyframes art-draw {
+  0%,14%{clip-path:inset(0 100% 0 0);opacity:0}
+  44%{clip-path:inset(0);opacity:1}
+  57%{clip-path:inset(0);opacity:1;filter:brightness(1.45)}
+  84%,100%{clip-path:inset(0 0 0 100%);opacity:0}
+}
 @keyframes art-ring {
-  0%,27%{transform:translate(-50%,-50%) scale(.12);opacity:0}
-  33%,44%{transform:translate(-50%,-50%) scale(.83);opacity:1}
-  83%,100%{transform:translate(-50%,-50%) scale(1.6);opacity:0}
+  0%,42%{transform:translate(-50%,-50%) scale(.15);opacity:0}
+  46%,56%{transform:translate(-50%,-50%) scale(.92);opacity:1}
+  92%,100%{transform:translate(-50%,-50%) scale(1.78);opacity:0}
 }
 @keyframes art-sparks {
-  0%,27%{transform:rotate(var(--a)) translateX(0) scale(.1);opacity:0}
-  34%,44%{transform:rotate(var(--a)) translateX(calc(var(--r)*.65));opacity:1}
-  90%,100%{transform:rotate(var(--a)) translateX(calc(var(--r)*1.45)) scale(.3);opacity:0}
+  0%,43%{transform:rotate(var(--a)) translateX(0) scale(.1);opacity:0}
+  47%,56%{transform:rotate(var(--a)) translateX(calc(var(--r)*.48));opacity:1}
+  94%,100%{transform:rotate(var(--a)) translateX(calc(var(--r)*1.55)) scale(.25);opacity:0}
 }
 @media (max-width:760px){.art-title{font-size:16px;padding:5px 10px;gap:5px;left:50%}.bf-stage .bf-vitals{font-size:10px;gap:4px}}
-@media(prefers-reduced-motion:reduce){.art-impact{display:none}.bf-stage main:has(.art-impact) .bf-center{opacity:1}}
+.bf-stage[data-fx="off"] .art-impact{display:none}
+.bf-stage[data-fx="off"] main:has(.art-impact) .bf-center{opacity:1}

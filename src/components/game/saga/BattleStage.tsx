@@ -295,6 +295,7 @@ function ClassicStage({
   return (
     <div
       className={`battle-stage${inline ? " battle-inline" : ""}`}
+      data-fx="on"
       role={inline ? "region" : "dialog"}
       aria-modal={inline ? undefined : true}
       aria-label="战斗或切磋"

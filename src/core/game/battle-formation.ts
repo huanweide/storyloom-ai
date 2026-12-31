@@ -1,5 +1,11 @@
 import type { BattleRound, BattleSide } from "./battle-types";
 import type { UnifiedInventoryItem } from "./unified-inventory";
+export type BattleStance = "feint" | "steady" | "heavy";
+export const stances: Record<BattleStance, { label: string; cue: string }> = {
+  feint: { label: "虚招", cue: "虚实难测" },
+  steady: { label: "稳打", cue: "直逼中门" },
+  heavy: { label: "重击", cue: "来势沉猛" },
+};
 export const reactions = {
   pass: "什么都不干",
   run: "逃跑",
@@ -30,6 +36,10 @@ export type Seat = {
   out?: boolean;
   guard?: boolean;
   probes?: number;
+  /** 战势/连势层数（0-3） */
+  momentum?: number;
+  /** 破绽状态（0 或 1），下一击吃重手 */
+  exposed?: number;
 };
 export type FieldView = {
   gate?: boolean;
@@ -47,7 +57,15 @@ export type FieldView = {
   fighters: (Seat & { portrait: string })[];
   queue: string[];
   me?: string;
-  pending?: { actor: string; target: string; move: string; original?:string; intent?:string; fx?:string };
+  pending?: {
+    actor: string;
+    target: string;
+    move: string;
+    original?: string;
+    intent?: string;
+    fx?: string;
+    stance?: BattleStance;
+  };
   offer?:string;
   dialogue?:{id:string;name:string;words:string}[];
   spent: { say?: boolean; bag?: boolean };

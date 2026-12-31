@@ -808,6 +808,54 @@ class GameAudio {
     osc.stop(t + 0.3 + power * 0.15);
   }
 
+  battleSfx(kind: "hit" | "heavy" | "guard" | "evade" | "counter" | "break" | "combo" | "recoil") {
+    if (this.sfxMuted) return;
+    const ctx = this.ensureCtx();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    if (kind === "heavy") {
+      this.clash(1);
+      return;
+    }
+    if (kind === "hit") {
+      this.clash(0.65);
+      return;
+    }
+    if (kind === "guard") {
+      this.blade(t, 1950, 0.14, 0.16);
+      this.blade(t + 0.02, 2860, 0.11, 0.12);
+      this.noise(t, 0.05, 3200, 0.1);
+      return;
+    }
+    if (kind === "evade") {
+      this.noise(t, 0.14, 1500, 0.12);
+      this.noise(t + 0.04, 0.1, 2800, 0.08);
+      return;
+    }
+    if (kind === "break") {
+      this.clash(0.95);
+      this.blade(t + 0.015, 2900, 0.1, 0.18);
+      this.blade(t + 0.06, 860, 0.22, 0.2);
+      this.wood(t + 0.03, 210, 0.18, 0.22);
+      return;
+    }
+    if (kind === "counter") {
+      this.blade(t, 1800, 0.07, 0.14);
+      this.noise(t + 0.055, 0.08, 2000, 0.2);
+      this.blade(t + 0.065, 2400, 0.14, 0.18);
+      this.wood(t + 0.06, 175, 0.12, 0.14);
+      return;
+    }
+    if (kind === "combo") {
+      this.noise(t, 0.07, 2500, 0.18);
+      this.blade(t, 2100, 0.1, 0.14);
+      this.blade(t + 0.09, 2550, 0.08, 0.12);
+      return;
+    }
+    this.gong(t, 0.22, 0.18, true);
+    this.noise(t, 0.09, 1200, 0.14);
+  }
+
   async testSound(): Promise<{ ok: boolean; reason?: string }> {
     this.ensureCtx();
     this.warmSfx();

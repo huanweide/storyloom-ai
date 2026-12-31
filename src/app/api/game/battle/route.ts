@@ -298,54 +298,7 @@ async function settleBattleFacts(battle: BattleRecord): Promise<void> {
   });
 }
 
-/**
- * 只跳过已写在正文里的开场。直接切磋从第一拍开始写回。
- * 这样章末导出、digest、刷新恢复与正文复制都能读到战斗结局。
- */
-async function syncBattleNarrative(battle: BattleRecord): Promise<number> {
-  if (!battle.triggerRound) return 0;
-  const state = await prisma.gameState.findFirst({
-    where: battle.sessionId
-      ? { sessionId: battle.sessionId, round: battle.triggerRound }
-      : { session: { sagaId: battle.sagaId }, round: battle.triggerRound },
-    orderBy: { createdAt: "desc" },
-  }).catch(() => null);
-  if (!state) return 0;
-  const transcript = battleTranscript(battle.rounds,state.narrative||"");
-  if (!transcript) return 0;
-  const merged = mergeBattleNarrative(state.narrative || "", battle.id, transcript);
-  const settled = battle.status !== "active";
-  // 战斗结束后，开战前的选项（“抢先出手/接他三招”）已经作废。
-  // 用包含战录结局的正文重建一组战后选项，避免下一轮沿错误分支行动。
-  const nextOptions = settled
-    ? buildPostBattleOptions({
-        left: battle.left,
-        right: battle.right,
-        outcome: battle.outcome || "draw",
-      })
-    : null;
-  if (merged.narrative === (state.narrative || "") && !nextOptions) return 0;
-  await prisma.gameState.update({
-    where: { id: state.id },
-    data: {
-      ...(merged.narrative !== (state.narrative || "")
-        ? { narrative: merged.narrative, wordCount: merged.narrative.length }
-        : {}),
-      ...(nextOptions ? { options: nextOptions } : {}),
-    },
-  });
-  const session = await prisma.gameSession.findFirst({
-    where: { id: state.sessionId },
-    select: { totalWords: true },
-  });
-  if (session && merged.addedChars > 0) {
-    await prisma.gameSession.update({
-      where: { id: state.sessionId },
-      data: { totalWords: Math.max(0, (session.totalWords || 0) + merged.addedChars) },
-    });
-  }
-  return merged.addedChars;
-}
+import { syncBattleNarrative } from "@/core/game/battle-narrative-sync";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);

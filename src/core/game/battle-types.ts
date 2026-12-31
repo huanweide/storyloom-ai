@@ -49,6 +49,12 @@ export interface BattleMove {
   tier?: "critical_success" | "success" | "partial" | "fail" | "critical_fail";
   /** 自身状态变化：吸血 / 越战越勇 / 领域等 */
   effect?: string;
+  /** 连续交锋演出阶段：主攻 / 反击 / 追击 / 挡刀 / 反震 / 破防 */
+  phase?: "strike" | "counter" | "combo" | "protect" | "recoil" | "break";
+  /** 本招架势：虚招 / 稳打 / 重击 */
+  stance?: "feint" | "steady" | "heavy";
+  /** 挡刀时被护住的同伴名 */
+  ally?: string;
   /** 结构化变化（调教：轴、潮值、痕迹；擂台/战斗可留空），键值自由，只作记录 */
   effects?: Record<string, unknown>;
 }
