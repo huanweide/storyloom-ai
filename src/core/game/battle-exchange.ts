@@ -499,6 +499,7 @@ export function ledger(c: Context, b: Exchange): BattleRecord {
 import { attireOfSheetGendered, removeSlot, type AttireSlot } from "./attire";
 import { injuryFactorOf } from "./battle-profile";
 import { gearTierOf, artVariance } from "./artifact-tier";
+import { styleTraitsOf, artMomentumMul, countArtUses } from "./evolution-llm";
 function itemAction(c: Context, cmd: Dict, f: Fighter, target?: Fighter) {
   const name=who(c,f);
   const owns=(i:Dict)=>name===c.me?mine(c,i):i.owner===name;
@@ -1096,6 +1097,19 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
         const av = artVariance(original, b.rounds.length + 1);
         dmg = Math.max(1, Math.round(dmg * av.mul));
         if (av.mood !== "平平无奇") innerVariance = av.mood;
+      }
+      // 递进累加（2026-12-31 第四批用户令）：同一功法本场连用越打越猛——
+      // 降龙十八掌一掌接一掌，劲力叠上去（刚猛系累加最快，封顶 ×1.5）。
+      if (original && original!=="直拳") {
+        const uses = countArtUses(b.rounds, original);
+        if (uses > 0) {
+          const traits = styleTraitsOf(original);
+          const mom = artMomentumMul(traits, uses);
+          if (mom > 1) {
+            dmg = Math.max(1, Math.round(dmg * mom));
+            if (mom >= 1.3 && !innerVariance) innerVariance = "连招递进";
+          }
+        }
       }
       varianceMood = innerVariance;
       const art = !a.masked && original && lessonsOf(sheet(c,a)).find(l=>l.xp>=l.need && original.includes(l.name));

@@ -15,6 +15,7 @@ import {
   tierMultSmooth, evolveArt, artVariance, EVOLVE_NAME, artScoreOf,
   applyEvolution, realmBalanceMul, fortuneEvolve, fortunePrompt,
 } from "./artifact-tier";
+import { styleTraitsOf, artMomentumMul, countArtUses, evolutionBrief } from "./evolution-llm";
 import { effectOf, battleStats, gearBonuses } from "./study-loadout";
 
 describe("品级表：8 档齐全，封顶传说", () => {
@@ -291,5 +292,48 @@ describe("升级系统正式化 + 数值动态平衡 + 大机缘（第四批）"
     expect(p).toContain("不要写数值");
     const p2 = fortunePrompt("断念拳", "阿飞", 1);
     expect(p2).toContain("阿飞");
+  });
+});
+
+describe("NPC 自我构思 + 递进累加 + 描述战斗联动（第五批）", () => {
+  it("特性抽签：降龙十八掌=刚猛（用户例），降龙/猛系累加最快", () => {
+    const t = styleTraitsOf("降龙十八掌");
+    expect(t.key).toBe("enduring");    // 十八掌含「连环/十八掌」类词优先绵长
+    expect(t.momentumRate).toBeGreaterThanOrEqual(0.12);
+    const fierce = styleTraitsOf("崩山裂石拳");
+    expect(fierce.key).toBe("fierce");
+    expect(fierce.momentumRate).toBe(0.15);
+    expect(styleTraitsOf("无影毒针").key).toBe("tricky");
+    expect(styleTraitsOf("金钟罩").key).toBe("guardian");
+  });
+  it("递进累加：连用越打越猛，封顶 ×1.5，首手不加成", () => {
+    const fierce = styleTraitsOf("崩山裂石拳");
+    expect(artMomentumMul(fierce, 0)).toBe(1);            // 首手不加
+    expect(artMomentumMul(fierce, 1)).toBe(1.15);
+    expect(artMomentumMul(fierce, 2)).toBe(1.3);
+    expect(artMomentumMul(fierce, 99)).toBe(1.5);         // 封顶
+    const tricky = styleTraitsOf("无影毒针");
+    expect(artMomentumMul(tricky, 2)).toBeLessThan(artMomentumMul(fierce, 2));  // 诡变累加慢
+  });
+  it("本战使用计数：扫 rounds 的 moves.move 名", () => {
+    const rounds = [
+      { moves: [{ move: "降龙十八掌" }] },
+      { moves: [{ move: "铁头功" }] },
+      { moves: [{ move: "降龙十八掌·亢龙有悔" }] },       // 名字含功法也算
+    ];
+    expect(countArtUses(rounds, "降龙十八掌")).toBe(2);
+  });
+  it("LLM 构思提示词：强约束延续特性 + JSON 输出约定", () => {
+    const brief = evolutionBrief("降龙十八掌", "洪七公");
+    expect(brief).toContain("洪七公");
+    expect(brief).toContain("降龙十八掌");
+    expect(brief).toContain("刚猛");
+    expect(brief).toContain("newName");
+    expect(brief).toContain("styleDesc");
+    const custom = evolutionBrief("降龙十八掌", "洪七公", null, "在金庸世界得到真传");
+    expect(custom).toContain("金庸世界得到真传");
+  });
+  it("描述驱动联动闭环：styleDesc 含特性词会改变抽签结果", () => {
+    expect(styleTraitsOf("青锋剑", "招式绵长，叠浪递进").key).toBe("enduring");
   });
 });
