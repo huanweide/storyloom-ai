@@ -16,8 +16,9 @@
  * 纪律（沿 combat.ts）：境界名是作者起的名，**判不出体系就不约束**（mul=1 原样放行），
  * 宁可自由演，也不拿一张错误的表锁死叙事。
  */
-import { battleStats, gearBonuses } from "./study-loadout";
+import { battleStats, gearBonuses, effectOf } from "./study-loadout";
 import { combatConstraint, parseRealm } from "./combat";
+import { artTierOf } from "./artifact-tier";
 
 /** 入场持续状态：挂进 BattleRecord.ailments，每轮结算前 tick */
 export interface BattleAilment {
@@ -153,6 +154,21 @@ export function applyAilmentTick(
   return events;
 }
 
+/* ── 功法品级行：珍品及以上才上战力卡（推演器看到金品绝学才按排面写打戏）── */
+function artTierLines(sheet: Sheet | undefined | null): string {
+  const arts = sheet?.powerPanel?.arts;
+  if (!Array.isArray(arts)) return "";
+  const parts: string[] = [];
+  for (const a of arts.slice(0, 14)) {
+    const name = String(a?.name || "").trim();
+    if (!name) continue;
+    const base = effectOf(name, sheet as any);
+    const t = artTierOf(name, sheet, base);
+    if (t.glow >= 2) parts.push(`${t.label}·${name}`);
+  }
+  return parts.length ? `功法品级：${parts.join("、")}` : "";
+}
+
 /* ── 战力卡：进 prompt 的入场档案（①④：穿着与数值给推演器看）── */
 export function battleEntryBrief(
   name: string,
@@ -180,6 +196,7 @@ export function battleEntryBrief(
     vitals.guard ? `护体：+${vitals.guard}` : "",
     wornNames.length ? `身上穿着/拿着：${wornNames.slice(0, 8).join("、")}` : "",
     ailments.length ? `入场状态：${ailments.map((a) => `${a.label}（每轮 -${a.perRound}）`).join("、")}` : "",
+    artTierLines(s),
   ].filter(Boolean);
   return `《${name}》${bits.join("；")}`;
 }

@@ -1,4 +1,5 @@
 import { categoryOf, lessonsOf, reversedMaster, schools, type Card, type School } from "./study-catalog";
+import { artTierOf, gearTierOf, tierForceCap } from "./artifact-tier";
 
 export const SLOT_COUNT = 5;
 export const RELEASE_GRACE = 120;
@@ -61,13 +62,24 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
     else if (/剑诀|斩|无锋|青锋/.test(name)) base=active(7,"tide","锋芒连斩");
     else base=active(6,"tide","催动内力出招");
   }
-  if (!card || base.passive || !Array.isArray(card.powerPanel?.arts)) return base;
+  if (!card || !Array.isArray(card.powerPanel?.arts)) return base;
   const hit=card.powerPanel.arts.find((a:any)=>a&&shortArt(String(a.name||""))===name);
-  if (!hit) return base;
-  const m=String(hit.mastery||"");
+  const m=hit?String(hit.mastery||""):"";
+  // 品级体系（2026-12-31 用户令）：功法品级放大 force/hp/qi/guard——
+  // passive 也走品级（轮回天宫金品→血量按倍率抬升）；凡品（推断未达良品）原样返回零回归。
+  const tier=artTierOf(name,card,base);
+  const cap=tierForceCap(tier);
+  const scaled={
+    ...base,
+    force:Math.min(cap,Math.round(base.force*tier.mult)),
+    hp:Math.round((base.hp||0)*tier.mult),
+    qi:Math.round((base.qi||0)*tier.mult),
+    guard:Math.round((base.guard||0)*tier.mult),
+  };
+  if (base.passive) return scaled;
   const bonus=m==="化境"?6:m==="大成"||m==="炉火纯青"?4:m==="小成"||m==="登堂"?2:0;
-  if (!bonus) return base;
-  return {...base,force:Math.min(18,base.force+bonus)};
+  if (!bonus) return scaled;
+  return {...scaled,force:Math.min(cap,scaled.force+bonus)};
 }
 
 export function artRows(card:Card) {
@@ -149,6 +161,7 @@ function realmVitalsBonus(realmRaw:unknown) {
 export function gearBonuses(card:Card, bag:Card[] = []) {
   const worn=card.attire?.worn || {};
   let hp=0, qi=0, atk=0, def=0, speed=0;
+  let maxGlow=0;
   const seen=new Set<string>();
   function visit(item:Card, fromBag:boolean) {
     if (!item || item.damaged || item.equipped===false || item.quantity<=0 || item.craft?.durability<=0) return;
@@ -164,11 +177,17 @@ export function gearBonuses(card:Card, bag:Card[] = []) {
     const key=item.fieldItemId || item.craft?.id || `${slot||""}:${item.name||""}`;
     if (seen.has(key)) return;
     seen.add(key);
-    hp+=Math.max(0,Math.min(45,Math.trunc(Number(eff.hp)||0)));
-    qi+=Math.max(0,Math.min(30,Math.trunc(Number(eff.qi)||0)));
-    atk+=Math.max(0,Math.min(14,Math.trunc(Number(eff.atk)||0)));
-    def+=Math.max(0,Math.min(12,Math.trunc(Number(eff.def)||0)));
-    speed+=Math.max(0,Math.min(4,Math.trunc(Number(eff.speed)||0)));
+    // 品级体系（2026-12-31 用户令）：数值按品级倍率放大，单件上限随 glow 放宽——
+    // 未标注品级的旧物品推断为凡品（mult=1，上限不变），零回归。
+    const tier=gearTierOf(item);
+    if (tier.glow>maxGlow) maxGlow=tier.glow;
+    const up=(base:number)=>Math.round(base*(1+tier.glow*0.6));
+    const scaled=(v:number)=>Math.round(Math.max(0,Number(v)||0)*tier.mult);
+    hp+=Math.max(0,Math.min(up(45),scaled(eff.hp)));
+    qi+=Math.max(0,Math.min(up(30),scaled(eff.qi)));
+    atk+=Math.max(0,Math.min(up(14),scaled(eff.atk)));
+    def+=Math.max(0,Math.min(up(12),scaled(eff.def)));
+    speed+=Math.max(0,Math.min(up(4),scaled(eff.speed)));
   }
   for (const source of [card.equipment,card.gear,card.items]) {
     for (const i of Array.isArray(source)?source:source?[source]:[]) {
@@ -176,12 +195,15 @@ export function gearBonuses(card:Card, bag:Card[] = []) {
     }
   }
   for (const item of bag) visit(item,true);
+  const aggregateUp=(base:number)=>Math.round(base*(1+maxGlow*0.35));
   return {
-    hp:Math.min(80,hp),
-    qi:Math.min(50,qi),
-    atk:Math.min(16,atk),
-    def:Math.min(18,def),
-    speed:Math.min(8,speed),
+    hp:Math.min(aggregateUp(80),hp),
+    qi:Math.min(aggregateUp(50),qi),
+    atk:Math.min(aggregateUp(16),atk),
+    def:Math.min(aggregateUp(18),def),
+    speed:Math.min(aggregateUp(8),speed),
+    /** 本套装备里最高特效等级（出场炫光用） */
+    maxGlow,
   };
 }
 export function battleStats(card:Card, bag:Card[] = []) {
