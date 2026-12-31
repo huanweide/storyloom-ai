@@ -19,6 +19,7 @@ import { factsKnownBy, normalizeFacts, playerFacts } from "@/core/game/world-fac
 import { ARC_STANCE_LABEL, arcProgress, arcView, canEnterArc, readArcs, type WorldArc } from "@/core/game/world-arcs";
 import { advanceWorldArcsLLM, type ArcTurnResult } from "@/core/game/world-arcs-turn";
 import { worldContextFromSnapshot } from "@/core/game/world-arcs-llm";
+import { unifiedItemImageUrl } from "@/core/game/unified-inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ async function load(sessionId: string) {
     where: { id: sessionId },
     select: {
       id: true,
+      sagaId: true,
       currentRound: true,
       extensions: true,
       saga: { select: { playAsName: true, characterSheets: true, sourceSnapshot: true } },
@@ -88,7 +90,8 @@ async function runTurn(
   return { ...state, places };
 }
 
-function payload(state: ArcTurnResult, player: string, round: number) {
+function payload(state: ArcTurnResult, player: string, round: number, sagaId?: string | null) {
+  const sid = String(sagaId || "").trim();
   const arcs = state.arcs.map((arc: WorldArc) => {
     const view = arcView(arc);
     return {
@@ -105,11 +108,21 @@ function payload(state: ArcTurnResult, player: string, round: number) {
         stanceLabel: ARC_STANCE_LABEL[a.stance],
         knows: factsKnownBy(state.facts, a.name, { limit: 2 }).map((f) => f.text),
       })),
+      // 物品出图（2026-12-31 三轮）：接统一物品图接口，让「物在其中 / 可能的所得」渲染成真实物品卡
+      things: view.things.map((t) => ({
+        ...t,
+        imageUrl: sid ? unifiedItemImageUrl(sid, t.name, { category: "goods" }) : "",
+      })),
+      rewardItems: view.rewardItems?.map((r) => ({
+        ...r,
+        imageUrl: sid ? unifiedItemImageUrl(sid, r.name, { category: "goods" }) : "",
+      })),
     };
   });
   return {
     ok: true,
     round,
+    sagaId: sid,
     arcs,
     facts: playerFacts(state.facts, player).slice(0, 30),
   };
@@ -135,7 +148,7 @@ export async function GET(req: Request) {
   if (changed) {
     await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
   }
-  return NextResponse.json(payload(state, player, round));
+  return NextResponse.json(payload(state, player, round, row.sagaId));
 }
 
 export async function POST(req: Request) {
@@ -177,7 +190,7 @@ export async function POST(req: Request) {
     });
     await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
     return NextResponse.json({
-      ...payload(state, player, round),
+      ...payload(state, player, round, row.sagaId),
       enteredAt: target.hidden ? undefined : target.place,
     });
   }
@@ -185,7 +198,7 @@ export async function POST(req: Request) {
   if (action === "advance") {
     const state = await runTurn(ext, { sessionId, round: round + 1, player, sheets, spawnSpark: true, spawnSequel: true, spawnHeavenSecret: true, sourceSnapshot: row.saga?.sourceSnapshot });
     await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
-    return NextResponse.json(payload(state, player, round + 1));
+    return NextResponse.json(payload(state, player, round + 1, row.sagaId));
   }
 
   return NextResponse.json({ ok: false, error: "不认识的动作" }, { status: 400 });

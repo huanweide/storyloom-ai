@@ -31,7 +31,7 @@ const steps = (current: string) =>
     current: current !== "ended" && s.key === current,
   }));
 
-function baseArcs() {
+function baseArcs(): any[] {
   return [
     {
       id: "arc_long",
@@ -145,7 +145,7 @@ function mockFetch(arcs = baseArcs()) {
     const method = init?.method || "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url: String(url), method, body });
-    const payload = { ok: true, round: 3, arcs, facts, ...(body?.action === "enter" ? { enteredAt: "嵩山" } : {}) };
+    const payload = { ok: true, round: 3, sagaId: "saga-test", arcs, facts, ...(body?.action === "enter" ? { enteredAt: "嵩山" } : {}) };
     return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
   });
   vi.stubGlobal("fetch", fn as any);
@@ -263,5 +263,57 @@ describe("天下事面板 · 体验与可读性", () => {
     const second = render(<WorldArcsPanel sessionId="sess-2" />);
     await waitFor(() => expect(second.container.querySelectorAll(".wa-card").length).toBe(4));
     expect(second.container.querySelector("[data-world-facts]")).toBeNull();
+  });
+
+  it("剧情考据载体：点开读碑/规矩榜看剧情，点开 NPC 拒答看「不配」硬反馈而不是没回音", async () => {
+    const arcs = baseArcs();
+    arcs[0].lore = [
+      { carrier: "规矩榜", title: "论剑旧例", text: "签生死状并押一件镇派之物为注", source: "贺守拙" },
+      { carrier: "口述", title: "守关人", text: "", source: "贺守拙", refusal: "你还不配问二十年前那一战" },
+    ];
+    mockFetch(arcs);
+    const { container } = render(<WorldArcsPanel sessionId="sess-1" />);
+    await waitFor(() => expect(container.querySelectorAll(".wa-card").length).toBe(4));
+    const lore = container.querySelector('[data-world-arcs-lore]')!;
+    expect(lore.textContent).toContain("自己去打听");
+    const btns = lore.querySelectorAll(".wa-lore-btn");
+    expect(btns).toHaveLength(2);
+    fireEvent.click(btns[0]);
+    expect(lore.textContent).toContain("押一件镇派之物为注");
+    fireEvent.click(btns[1]);
+    expect(lore.querySelector(".wa-lore-refusal")!.textContent).toContain("不配问");
+  });
+
+  it("物品渲染成视觉卡：有 imageUrl 出真图，无图给「显形」按钮并 POST 生图", async () => {
+    const arcs = baseArcs();
+    arcs[0].things = [
+      { name: "玄铁重剑", want: "认持剑人", effect: "破护体真气", imageUrl: "/api/game/saga/saga-test/items/image?name=%E7%8E%84%E9%93%81%E9%87%8D%E5%89%91" },
+      { name: "九阴真经", want: "补全下卷", effect: "疗伤续命" },
+    ];
+    const calls = mockFetch(arcs);
+    calls.push({ url: "", method: "" }); // 占位，真生在下方单独拦截
+    vi.unstubAllGlobals();
+    const fn = vi.fn(async (url: any, init?: any) => {
+      const method = init?.method || "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url: String(url), method, body });
+      if (String(url).includes("/items/image") && method === "POST") {
+        return new Response(JSON.stringify({ ok: true, url: "/api/game/saga/saga-test/items/image?name=jiuyin&t=1" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, round: 3, sagaId: "saga-test", arcs, facts }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fn as any);
+    const { container } = render(<WorldArcsPanel sessionId="sess-1" />);
+    await waitFor(() => expect(container.querySelectorAll(".wa-card").length).toBe(4));
+    const things = container.querySelector('[data-world-arcs-things]')!;
+    expect(things.querySelector('[data-unified-item="玄铁重剑"] img')).toBeTruthy();
+    const reveal = things.querySelector('[data-unified-item="九阴真经"] .wa-item-reveal')!;
+    expect(reveal).toBeTruthy();
+    fireEvent.click(reveal);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.url.includes("/items/image") && c.body?.name === "九阴真经")).toBe(true),
+    );
+    // 显形成功后必须真的渲染出 <img>（err 复位，不再停在字形）
+    await waitFor(() => expect(things.querySelector('[data-unified-item="九阴真经"] img')).toBeTruthy());
   });
 });

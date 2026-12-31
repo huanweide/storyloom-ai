@@ -100,6 +100,27 @@ describe("故事弧 → 提示词（天下事 / 天机）", () => {
     // 铁律仍在
     expect(board).not.toMatch(/结局是|一定会|必然/);
     expect(board).toContain("不要替玩家做选择");
+  });
+
+  it("剧情考据载体进正文口径：碑文/规矩榜照给玩家看，NPC 拒答须给明确反馈、不许装没听见", () => {
+    const rich: WorldArc = {
+      ...seedArcs(base).find((a) => a.kind === "long")!,
+      stage: "open",
+      lore: [
+        { carrier: "规矩榜", title: "论剑旧例", text: "签生死状并押一件镇派之物为注", source: "贺守拙" },
+        { carrier: "口述", title: "守关人", text: "", source: "贺守拙", refusal: "你还不配问二十年前那一战" },
+      ],
+    };
+    const board = renderArcsBoard([rich], []);
+    expect(board).toContain("可考据的剧情载体");
+    expect(board).toContain("别让他一脸懵逼");
+    expect(board).toContain("〔规矩榜·论剑旧例〕");
+    expect(board).toContain("押一件镇派之物为注");
+    expect(board).toContain("不愿解释");
+    expect(board).toContain("你还不配问二十年前那一战");
+    expect(board).toContain("不许装没听见");
+    // 拒答条目走「不愿解释」分支，不把空 text 当剧情塞进去
+    expect(board).toContain("〔口述·守关人〕玩家来问时，贺守拙不愿解释");
     expect(board).toContain("不要让他凭空知情");
   });
 

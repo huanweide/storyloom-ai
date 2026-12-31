@@ -6,6 +6,7 @@ import {
   appendArc,
   canEnterArc,
   enterArc,
+  makeCave,
   mergeArcFacts,
   nextArc,
   readArcs,
@@ -143,5 +144,48 @@ describe("故事弧 · 有意识的随机事件", () => {
     ]);
     expect(list).toHaveLength(1);
     expect(list[0].kind).toBe("long");
+  });
+
+  it("剧情考据载体（lore）：碑文/规矩榜与 NPC 拒答都归一并透出到玩家视图，缺 text 但有 refusal 的也留", () => {
+    const long = allArcs().find((a) => a.kind === "long")!;
+    const withLore = readArcs([
+      {
+        ...long,
+        lore: [
+          { carrier: "规矩榜", title: "论剑旧例", text: "签生死状并押一件镇派之物为注", source: "贺守拙" },
+          { carrier: "口述", title: "守关人", text: "", source: "贺守拙", refusal: "你还不配问这个" },
+          { carrier: "碑文", title: "空条目", text: "" },
+        ],
+      },
+    ])[0];
+    expect(withLore.lore).toHaveLength(2);
+    expect(withLore.lore![0].text).toContain("押一件镇派之物");
+    expect(withLore.lore![1].refusal).toContain("不配问");
+    const view = arcView(withLore);
+    expect(view.lore?.length).toBe(2);
+    expect(view.lore![1].refusal).toContain("不配问");
+  });
+
+  it("降级模板弧确定性补齐：LLM 不可用时每条弧也有剧情考据载体/NPC 拒答/角色护照/神人/展开口子", () => {
+    for (const arc of allArcs()) {
+      const view = arcView(arc);
+      // 剧情可了解途径 + NPC 拒答
+      expect(view.lore?.length, `${arc.title} 缺 lore`).toBeGreaterThanOrEqual(1);
+      expect(view.lore!.some((l) => (l.text || "").length >= 8), `${arc.title} 无可读正文`).toBe(true);
+      expect(view.lore!.some((l) => (l.refusal || "").length >= 6), `${arc.title} 无 NPC 拒答`).toBe(true);
+      // 角色卡护照 + 记得玩家 + 至少一位神人
+      expect(view.actors.every((a) => (a.identity || "").length >= 6), `${arc.title} 有白板人`).toBe(true);
+      expect(view.actors.every((a) => (a.remembersPlayer || "").length >= 6), `${arc.title} 有角色不记得玩家`).toBe(true);
+      expect(view.actors.some((a) => a.peerless), `${arc.title} 无神人`).toBe(true);
+      // 场景铺垫与展开口子
+      expect((view.opening || "").length, `${arc.title} 缺 opening`).toBeGreaterThanOrEqual(6);
+      expect((view.autoBeat || "").length, `${arc.title} 缺 autoBeat`).toBeGreaterThanOrEqual(6);
+      expect((view.spectacle || "").length, `${arc.title} 缺 spectacle`).toBeGreaterThanOrEqual(6);
+      expect((view.playerAnchor || "").length, `${arc.title} 缺 playerAnchor`).toBeGreaterThanOrEqual(6);
+    }
+    // makeCave 降级弧同样补齐
+    const cave = arcView(makeCave("seed-r3", 3));
+    expect(cave.lore?.some((l) => l.refusal)).toBe(true);
+    expect(cave.actors.some((a) => a.peerless)).toBe(true);
   });
 });

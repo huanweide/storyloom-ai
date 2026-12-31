@@ -93,7 +93,8 @@ export const RULES = [
   "15. autoBeat（≥6字，世界自己走的那一步）：玩家按兵不动时，某个 NPC 已经先动手、局势自己往后果里滚的具体一步（不依赖按钮、不依赖玩家操作），要带出时间与血色，让故事自带方向的力。",
   "16. spectacle（≥6字，观摩场面）：玩家亲历但不主导的史诗级场面——第一次见到五绝级人物或 peerless 神人出手、两大高手生死对决、山门一夜易主。玩家在场、被气势压住、连插手资格都没有，靠「看见」而非「操作」推进，绝不写成玩家并肩作战或指手画脚。",
   "17. playerAnchor（≥6字，玩家锚点）：玩家在此事里被世界「定住」的身份/因果——有人记仇、有人托付、名声落下、被卷进命里、成了人证或替罪羊。它与 actors[].remembersPlayer 相呼应，让世界记得玩家，却不为玩家停下。",
-  "18. 只写框架与延展，不写玩家抉择、不写倒计时和日期；人物不得提前知情无人知晓的 spark 异动或底层天机，只写「已经发生了」。隐藏天机（谁在幕后推动、五绝为何齐聚、天命走向）只给推演者，任何人物都不得知情、不得口吐真相，正文只许侧写无人知晓的端倪，不许点破。",
+  "18. lore（剧情考据载体，1-2 条，让玩家能自己去了解剧情，别让他一脸懵逼）：每条填 carrier（碑文|书卷|残页|规矩榜|壁刻|口述）、title（如「论剑碑」「华山规矩录」「守山人」）、text（玩家读/问后了解到的具体剧情，只写已知事实，≥12字，不泄天机）、source（可选，由谁守着/谁讲，可填 actors 中的姓名）；若这个载体是守口如瓶的 NPC，再填 refusal（他不愿解释时的明确拒答台词，如「你还不配问这个」「此事与你无关，滚」，让玩家得到一句硬反馈而不是没回音）。规矩榜里可写清这场事的赌注、出示的物品与灵活规矩（如生死状怎么签、赌什么、凭什么物品入场）。",
+  "19. 只写框架与延展，不写玩家抉择、不写倒计时和日期；人物不得提前知情无人知晓的 spark 异动或底层天机，只写「已经发生了」。隐藏天机（谁在幕后推动、五绝为何齐聚、天命走向）只给推演者，任何人物都不得知情、不得口吐真相，正文只许侧写无人知晓的端倪，不许点破。",
   "【如何避免白板 / 名实相符 / 有回响】人物先定出身师承再定诉求，诉求要能从护照里找到根；每件物先定大众认知里的功能再定名字，effect 写可用之效、fits 点名对应角色；sequelHook 必须带着本源里的旧物/旧人/旧约往下长，让玩家以后重回此地或他处都能再撞上同一条线。",
   "【大事件如何嵌入故事线】",
   MAJOR_EVENT_STORY_GUIDE,
@@ -113,7 +114,7 @@ function contextBlock(ctx: ArcGenContext): string {
 }
 
 /** 单条弧的严格 JSON 骨架（覆盖全部新字段；内容全由 LLM 填，这里只定格式） */
-export const ARC_SHAPE = `{"kind":"long|channel|spark","theme":"tournament|dungeon|prodigy|relic|resurgence|anomaly","title":"","premise":"","place":"","storyLine":"","episode":0,"parentArcId":"","sequelHook":"","opening":"","autoBeat":"","spectacle":"","playerAnchor":"","sites":[{"name":"","tier":"outer","intro":"","gate":"","purpose":""}],"nests":[{"under":"","name":"","intro":"","purpose":"","gate":""}],"actors":[{"name":"","role":"","want":"","stance":"guardian","power":60,"identity":"","peerless":false,"remembersPlayer":""}],"things":[{"name":"","want":"","at":"","holder":"","effect":"","fits":""}],"stakes":"","agenda":[{"stage":"seed","text":""}],"rewards":[""],"rewardItems":[{"name":"","kind":"","effect":""}]}`;
+export const ARC_SHAPE = `{"kind":"long|channel|spark","theme":"tournament|dungeon|prodigy|relic|resurgence|anomaly","title":"","premise":"","place":"","storyLine":"","episode":0,"parentArcId":"","sequelHook":"","opening":"","autoBeat":"","spectacle":"","playerAnchor":"","sites":[{"name":"","tier":"outer","intro":"","gate":"","purpose":""}],"nests":[{"under":"","name":"","intro":"","purpose":"","gate":""}],"actors":[{"name":"","role":"","want":"","stance":"guardian","power":60,"identity":"","peerless":false,"remembersPlayer":""}],"things":[{"name":"","want":"","at":"","holder":"","effect":"","fits":""}],"stakes":"","agenda":[{"stage":"seed","text":""}],"rewards":[""],"rewardItems":[{"name":"","kind":"","effect":""}],"lore":[{"carrier":"碑文","title":"","text":"","source":"","refusal":""}]}`;
 
 /** 底层天机的严格 JSON 骨架（只给推演者，不下发玩家） */
 const HEAVEN_SECRET_SHAPE = `{"title":"","truth":"","omens":[""],"inexorable":""}`;

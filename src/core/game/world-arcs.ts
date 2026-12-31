@@ -99,6 +99,24 @@ export interface ArcNest {
   gate?: string;
 }
 
+/**
+ * 剧情考据载体（2026-12-31 三轮）：让玩家「自己去了解剧情」的确定性入口。
+ * 书卷 / 碑文 / 规矩榜 / 守山人口述……玩家可读、可问，不再是提示词里的一句空口径。
+ * 即便 NPC 不愿解释，也必须有 refusal（「你不配问」这类明确反馈），杜绝玩家一脸懵逼。
+ */
+export interface ArcLore {
+  /** 载体形式：碑文 / 书卷 / 残页 / 规矩榜 / 壁刻 / 口述 */
+  carrier: string;
+  /** 载体名（如「论剑碑」「华山规矩录」「守山人」） */
+  title: string;
+  /** 玩家读/问后能了解到的剧情内容（只写已知事实，不泄天机） */
+  text: string;
+  /** 可选：由谁守着 / 谁讲（可指向某 actor 名） */
+  source?: string;
+  /** 可选：不愿解释时的拒答台词，让玩家得到明确反馈而非无回应 */
+  refusal?: string;
+}
+
 export interface WorldArc {
   id: string;
   kind: ArcKind;
@@ -146,6 +164,8 @@ export interface WorldArc {
   spectacle?: string;
   /** 玩家锚点：玩家在此事里被世界「定住」的身份/因果（有人记仇、有人托付、名声落下） */
   playerAnchor?: string;
+  /** 剧情考据载体：书卷/碑文/规矩榜/NPC 口述，供玩家自己去了解剧情（含拒答反馈） */
+  lore?: ArcLore[];
 }
 
 /** 底层天机（2026-12-31 智展开）：压在世界底下、牵动所有大事的一条暗线，只给推演者看端倪 */
@@ -320,18 +340,83 @@ export function arcRichness(arc: WorldArc): { ok: boolean; missing: string[] } {
     if (!r.effect || r.effect.trim().length < 4) missing.push(`rewardItems[${i}].effect`);
   }
   if (!arc.sequelHook || arc.sequelHook.trim().length < 6) missing.push("sequelHook");
-  // 智展开（2026-12-31 二轮）：故事本身要留展开的口子，且玩家不动时世界自己会长，不能等按钮
+  // 智展开（2026-12-31 二轮/三轮）：故事本身要留展开的口子、玩家不动时世界自己会长、
+  // 有可观摩的场面；角色得记住玩家、至少一位周伯通式神人、玩家被世界定住——皆为确定性门槛，
+  // 不靠提示词口径。LLM 漏填就丢弃，绝不拿模板顶替。
   if (!arc.opening || arc.opening.trim().length < 6) missing.push("opening");
   if (!arc.autoBeat || arc.autoBeat.trim().length < 6) missing.push("autoBeat");
-  // 有的放矢：角色得记住玩家 / 玩家被世界定住，至少留一头
-  if (!arc.playerAnchor && !arc.actors.some((a) => a.remembersPlayer && a.remembersPlayer.trim().length >= 4)) {
-    missing.push("remembersPlayer/playerAnchor");
+  if (!arc.spectacle || arc.spectacle.trim().length < 6) missing.push("spectacle");
+  if (!arc.actors.some((a) => a.remembersPlayer && a.remembersPlayer.trim().length >= 4)) {
+    missing.push("remembersPlayer");
   }
+  if (!arc.playerAnchor) missing.push("playerAnchor");
+  if (!arc.actors.some((a) => a.peerless === true)) missing.push("peerless");
   // 激烈度：赌注不能是「讨名分」这类温吞文斗，得有真实代价（生死/存亡/血/夺/覆灭/绝…）
   if (!/死|命|血|杀|覆|灭|亡|夺|废|断|绝|败|屠|裂|战|劫|囚|废掉|身败|存亡|易主|易帜|归谁|归属|生死/.test(arc.stakes)) {
     missing.push("stakes:intensity");
   }
+  // 剧情可了解途径（2026-12-31 三轮）：至少一条可读正文（碑文/书卷/规矩榜）供玩家了解剧情，
+  // 且至少一条 NPC「不配/拒绝」明确反馈，杜绝「玩家一脸懵逼」。
+  if (!arc.lore?.some((l) => (l.text || "").trim().length >= 8)) missing.push("lore:text");
+  if (!arc.lore?.some((l) => (l.refusal || "").trim().length >= 6)) missing.push("lore:refusal");
   return { ok: missing.length === 0, missing };
+}
+
+/**
+ * 降级模板确定性补齐（2026-12-31 三轮）：LLM 不可用而退回写死模板时，模板弧同样要带
+ * 角色护照/记得玩家/神人、展开口子/世界自走/观摩/玩家锚点、以及「自己去打听」的剧情考据
+ * 载体（含 NPC「不配」拒答）——不能让降级路径退化成「白板人 + 一脸懵逼」。
+ * 内容全部从弧自身已有字段派生，不另造具体剧情；只作用于模板函数，LLM 路径（toArc）
+ * 不调用它，缺字段仍由 arcRichness 拒收。
+ */
+function enrichTemplateArc(arc: WorldArc): WorldArc {
+  const place = arc.place;
+  const stakes = arc.stakes;
+  const actors: ArcActor[] = arc.actors.map((a, i) => ({
+    ...a,
+    identity: a.identity || `${place}${a.role}一脉出身，因「${stakes.slice(0, 24)}」与此处旧事缠在一起，故身在局中`,
+    remembersPlayer: a.remembersPlayer || `记得玩家曾在${place}现身，记着他的来路，却不为他改半分主意`,
+    ...(i === arc.actors.length - 1
+      ? { peerless: true, identity: `${a.identity || ""}；行踪无定、不按常理，谁也拿捏不住`.trim().slice(0, 120) }
+      : {}),
+  }));
+  const gate = actors.find((a) => a.stance === "guardian") || actors[0];
+  const lore: ArcLore[] = [
+    {
+      carrier: "规矩榜",
+      title: `${place}·旧例`,
+      text: `${arc.premise} 赌注：${stakes}`.slice(0, 240),
+      ...(gate ? { source: gate.name } : {}),
+    },
+    ...(gate
+      ? [
+          {
+            carrier: "口述",
+            title: gate.name,
+            text: "",
+            source: gate.name,
+            refusal: `「${place}这点门道，你还不够格问我；先掂量自己接不接得住，再来打听。」`,
+          },
+        ]
+      : []),
+  ];
+  return {
+    ...arc,
+    actors,
+    opening:
+      arc.opening ||
+      `${place}留着一处可插手的口子：玩家可趁局势未定递一句话、押一件凭信，也可袖手旁观；不去，自有人替他填这一格`,
+    autoBeat:
+      arc.autoBeat ||
+      `玩家按兵不动，${place}的事也会顺着各人诉求自己往「${stakes.slice(0, 26)}」走，不等任何人点头`,
+    spectacle:
+      arc.spectacle ||
+      `玩家在${place}旁观到一位来去无章法的高手出手，气势压得在场无人敢拦，只能看着，连插手的资格都没有`,
+    playerAnchor:
+      arc.playerAnchor ||
+      `玩家被卷进${place}这桩事里，有人记下他的来历、有人把他当人证，名声与因果一并落在身上`,
+    lore: arc.lore?.length ? arc.lore : lore,
+  };
 }
 
 /* ── 模板 ─────────────────────────────────────────────────── */
@@ -343,7 +428,7 @@ function makeTournament(seed: string, place: string, round: number): WorldArc {
   const host = personName(rng, used);
   const holder = personName(rng, used);
   const challenger = personName(rng, used);
-  return {
+  return enrichTemplateArc({
     id: arcHashId("long", place, round, seed),
     kind: "long",
     theme: "tournament",
@@ -377,7 +462,7 @@ function makeTournament(seed: string, place: string, round: number): WorldArc {
     ],
     rewards: ["天下第一的名头", "旧约（一张盖了历代魁首印的契纸）"],
     hidden: false,
-  };
+  });
 }
 
 function makeDungeon(seed: string, place: string, round: number): WorldArc {
@@ -386,7 +471,7 @@ function makeDungeon(seed: string, place: string, round: number): WorldArc {
   const warden = personName(rng, used);
   const steward = personName(rng, used);
   const lord = personName(rng, used);
-  return {
+  return enrichTemplateArc({
     id: arcHashId("channel", place, round, seed),
     kind: "channel",
     theme: "dungeon",
@@ -420,7 +505,7 @@ function makeDungeon(seed: string, place: string, round: number): WorldArc {
     ],
     rewards: ["外城旧料（可换钱或做料）", "内城凭证", "里城旧主的一件私藏"],
     hidden: false,
-  };
+  });
 }
 
 interface SparkSeed {
@@ -688,7 +773,7 @@ function makeSpark(seed: string, round: number, idx = 0, avoidTitles?: Set<strin
   }
   const used = new Set<string>();
   const place = pick(rng, ["城郊野地", "北山旧道", "古祠旁", "无名谷口"]);
-  return {
+  return enrichTemplateArc({
     id: arcHashId("spark", place, round, seed),
     kind: "spark",
     theme: chosen.theme,
@@ -706,7 +791,7 @@ function makeSpark(seed: string, round: number, idx = 0, avoidTitles?: Set<strin
     agenda: chosen.agenda.map((a) => ({ ...a })),
     rewards: [...chosen.rewards],
     hidden: true,
-  };
+  });
 }
 
 /* ── 归一 / 读 / 追加 ─────────────────────────────────────── */
@@ -803,6 +888,19 @@ export function normalizeArc(raw: unknown): WorldArc | null {
         .filter((n) => n.under && n.name && n.purpose)
         .slice(0, 6)
     : [];
+  const lore: ArcLore[] = Array.isArray(o.lore)
+    ? o.lore
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x))
+        .map((x) => ({
+          carrier: str(x.carrier, 16) || "碑文",
+          title: str(x.title, 30),
+          text: str(x.text, 240),
+          ...(str(x.source, 20) ? { source: str(x.source, 20) } : {}),
+          ...(str(x.refusal, 120) ? { refusal: str(x.refusal, 120) } : {}),
+        }))
+        .filter((l) => l.title && (l.text || l.refusal))
+        .slice(0, 4)
+    : [];
   return {
     id: str(o.id, 60) || arcHashId(kind, place, int(o.createdRound), title),
     kind,
@@ -834,6 +932,7 @@ export function normalizeArc(raw: unknown): WorldArc | null {
     ...(str(o.autoBeat, 160) ? { autoBeat: str(o.autoBeat, 160) } : {}),
     ...(str(o.spectacle, 160) ? { spectacle: str(o.spectacle, 160) } : {}),
     ...(str(o.playerAnchor, 160) ? { playerAnchor: str(o.playerAnchor, 160) } : {}),
+    ...(lore.length ? { lore } : {}),
   };
 }
 
@@ -904,7 +1003,7 @@ export function makeCave(seed: string, round: number, place?: string): WorldArc 
   const guardB = personName(sr, used);
   const peak = pick(sr, FIVE_PEAKS);
   const master = personName(sr, used);
-  return {
+  return enrichTemplateArc({
     id: arcHashId("long", mountain, round, `${seed}|cave`),
     kind: "long",
     theme: "dungeon",
@@ -938,7 +1037,7 @@ export function makeCave(seed: string, round: number, place?: string): WorldArc 
     ],
     rewards: ["洞中秘宝", "两位守关人的一句实话（洞的来历）"],
     hidden: false,
-  };
+  });
 }
 
 /** 当前还没有一条在走的洞穴弧时，才起一条。 */
@@ -1105,6 +1204,7 @@ export interface ArcView {
   autoBeat?: string;
   spectacle?: string;
   playerAnchor?: string;
+  lore?: ArcLore[];
 }
 
 /** 层名：长期资源渠道用「外城/内城/里城」，其余事件用「外围/内层/核心」。 */
@@ -1138,5 +1238,6 @@ export function arcView(arc: WorldArc): ArcView {
     ...(arc.autoBeat ? { autoBeat: arc.autoBeat } : {}),
     ...(arc.spectacle ? { spectacle: arc.spectacle } : {}),
     ...(arc.playerAnchor ? { playerAnchor: arc.playerAnchor } : {}),
+    ...(arc.lore?.length ? { lore: arc.lore } : {}),
   };
 }

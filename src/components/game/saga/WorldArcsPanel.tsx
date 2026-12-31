@@ -22,7 +22,7 @@ interface ArcPayload {
   stakes: string;
   sites: Array<{ name: string; tier: string; tierLabel: string; intro?: string; gate?: string; purpose?: string }>;
   actors: Array<{ name: string; role: string; want: string; stance: string; stanceLabel: string; power?: number; knows?: string[]; identity?: string; peerless?: boolean; remembersPlayer?: string }>;
-  things?: Array<{ name: string; want: string; at?: string; holder?: string; effect?: string; fits?: string }>;
+  things?: Array<{ name: string; want: string; at?: string; holder?: string; effect?: string; fits?: string; imageUrl?: string }>;
   clashes?: Array<{ id: string; kind: string; text: string }>;
   agenda: Array<{ stage: string; text: string }>;
   rewards: string[];
@@ -34,16 +34,19 @@ interface ArcPayload {
   storyLine?: string;
   sequelHook?: string;
   episode?: number;
-  rewardItems?: Array<{ name: string; kind: string; effect: string }>;
+  rewardItems?: Array<{ name: string; kind: string; effect: string; imageUrl?: string }>;
   nests?: Array<{ under: string; name: string; intro: string; purpose: string; gate?: string }>;
   opening?: string;
   autoBeat?: string;
   spectacle?: string;
   playerAnchor?: string;
+  /** 剧情考据载体（2026-12-31 三轮）：玩家自己去读碑/翻书/问人，含 NPC 拒答反馈 */
+  lore?: Array<{ carrier: string; title: string; text: string; source?: string; refusal?: string }>;
 }
 type Payload = {
   ok: boolean;
   round?: number;
+  sagaId?: string;
   arcs?: ArcPayload[];
   facts?: PlayerFactView[];
   enteredAt?: string;
@@ -51,6 +54,60 @@ type Payload = {
 };
 
 const KIND_ORDER = ["long", "channel", "spark"];
+
+/** 物品缩略图：有图就渲染真图（可点放大），没图给字形 + 「显形」按需生图，不让物品停在纯文字 */
+function ArcItemThumb({
+  name,
+  imageUrl,
+  note,
+  sagaId,
+  revealed,
+  drawing,
+  onReveal,
+}: {
+  name: string;
+  imageUrl?: string;
+  note?: string;
+  sagaId: string;
+  revealed?: string;
+  drawing: boolean;
+  onReveal: (name: string, note?: string) => void;
+}) {
+  const [err, setErr] = useState(false);
+  const url = revealed || imageUrl || "";
+  // 显形成功拿到新 url 后复位 onError，让真图真正渲染出来（不是永远停在字形）
+  useEffect(() => {
+    setErr(false);
+  }, [url]);
+  const have = Boolean(url) && !err;
+  return (
+    <div className="wa-item-thumb" data-unified-item={name}>
+      {have ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={url}
+          alt={name}
+          onError={() => setErr(true)}
+          onClick={() => window.open(url, "_blank", "noopener")}
+          title={`${name} · 点击看大图`}
+        />
+      ) : (
+        <span className="wa-item-glyph" aria-hidden="true">{name.slice(0, 1)}</span>
+      )}
+      {sagaId && !have && (
+        <button
+          type="button"
+          className="wa-item-reveal"
+          disabled={drawing}
+          onClick={() => onReveal(name, note)}
+          title={`为「${name}」生成物品图`}
+        >
+          {drawing ? "显形中…" : "显形"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 export default function WorldArcsPanel({
   sessionId,
@@ -65,12 +122,19 @@ export default function WorldArcsPanel({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [sagaId, setSagaId] = useState("");
+  /** 已显形的物品图 URL（按物品名索引），点「显形」按需生成后填入 */
+  const [shown, setShown] = useState<Record<string, string>>({});
+  const [drawing, setDrawing] = useState("");
+  /** 剧情考据载体的展开态（玩家点开读碑/翻书/问人，含拒答反馈） */
+  const [loreOpen, setLoreOpen] = useState<Record<string, boolean>>({});
 
   const apply = (d: Payload) => {
     if (d?.ok) {
       setArcs(d.arcs || []);
       setFacts(d.facts || []);
       setRound(d.round || 0);
+      if (d.sagaId) setSagaId(d.sagaId);
       setError("");
       if (d.enteredAt) setNote(`已动身前往「${d.enteredAt}」`);
     } else {
@@ -106,6 +170,29 @@ export default function WorldArcsPanel({
       setError("连接中断，这一步没推成");
     } finally {
       setBusy("");
+    }
+  };
+
+  const reveal = async (name: string, note?: string) => {
+    if (!sagaId || drawing) return;
+    setDrawing(name);
+    try {
+      const r = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/items/image`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, ...(note ? { note } : {}) }),
+      });
+      const d = (await r.json().catch(() => ({}))) as { ok?: boolean; url?: string; error?: string };
+      const url = d.url;
+      if (r.ok && d.ok && url) {
+        setShown((s) => ({ ...s, [name]: `${url}${url.includes("?") ? "&" : "?"}t=${Date.now()}` }));
+      } else {
+        setError(`「${name}」显形未成：${d.error || "生图暂不可用"}`);
+      }
+    } catch {
+      setError(`「${name}」显形未成：连接中断`);
+    } finally {
+      setDrawing("");
     }
   };
 
@@ -258,14 +345,25 @@ export default function WorldArcsPanel({
                 {arc.things && arc.things.length > 0 && (
                   <div className="wa-block" data-world-arcs-things="1">
                     <span className="wa-label">物在其中</span>
-                    <ul className="wa-sites">
+                    <ul className="wa-items">
                       {arc.things.map((t) => (
                         <li key={t.name}>
-                          <b>{t.name}</b>
-                          {t.holder && <span className="wa-role">在{t.holder}手里</span>}
-                          <span className="wa-want">它要：{t.want}</span>
-                          {t.effect && <span className="wa-effect">能用：{t.effect}</span>}
-                          {t.fits && <span className="wa-fit">配：{t.fits}</span>}
+                          <ArcItemThumb
+                            name={t.name}
+                            imageUrl={t.imageUrl}
+                            note={t.effect}
+                            sagaId={sagaId}
+                            revealed={shown[t.name]}
+                            drawing={drawing === t.name}
+                            onReveal={(n, note) => void reveal(n, note)}
+                          />
+                          <div className="wa-item-body">
+                            <b>{t.name}</b>
+                            {t.holder && <span className="wa-role">在{t.holder}手里</span>}
+                            <span className="wa-want">它要：{t.want}</span>
+                            {t.effect && <span className="wa-effect">能用：{t.effect}</span>}
+                            {t.fits && <span className="wa-fit">配：{t.fits}</span>}
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -309,12 +407,23 @@ export default function WorldArcsPanel({
                 {arc.rewardItems && arc.rewardItems.length > 0 ? (
                   <div className="wa-block">
                     <span className="wa-label">可能的所得</span>
-                    <ul className="wa-sites">
+                    <ul className="wa-items">
                       {arc.rewardItems.map((r) => (
                         <li key={r.name}>
-                          <b>{r.name}</b>
-                          <span className="wa-role">{r.kind}</span>
-                          <span className="wa-effect">得了能用：{r.effect}</span>
+                          <ArcItemThumb
+                            name={r.name}
+                            imageUrl={r.imageUrl}
+                            note={r.effect}
+                            sagaId={sagaId}
+                            revealed={shown[r.name]}
+                            drawing={drawing === r.name}
+                            onReveal={(n, note) => void reveal(n, note)}
+                          />
+                          <div className="wa-item-body">
+                            <b>{r.name}</b>
+                            <span className="wa-role">{r.kind}</span>
+                            <span className="wa-effect">得了能用：{r.effect}</span>
+                          </div>
                         </li>
                       ))}
                     </ul>
@@ -340,6 +449,44 @@ export default function WorldArcsPanel({
                     {arc.autoBeat && <p className="wa-auto"><b>你不去，它也会：</b>{arc.autoBeat}</p>}
                     {arc.spectacle && <p className="wa-auto"><b>可旁观：</b>{arc.spectacle}</p>}
                     {arc.playerAnchor && <p className="wa-anchor"><b>你已被卷进：</b>{arc.playerAnchor}</p>}
+                  </div>
+                )}
+
+                {arc.lore && arc.lore.length > 0 && (
+                  <div className="wa-block wa-lore" data-world-arcs-lore="1">
+                    <span className="wa-label">自己去打听</span>
+                    <div className="wa-lore-list">
+                      {arc.lore.map((l, i) => {
+                        const key = `${arc.id}-lore-${i}`;
+                        const open = !!loreOpen[key];
+                        return (
+                          <div key={key} className="wa-lore-item">
+                            <button
+                              type="button"
+                              className="wa-lore-btn"
+                              aria-expanded={open}
+                              onClick={() => setLoreOpen((s) => ({ ...s, [key]: !s[key] }))}
+                            >
+                              <em className="wa-lore-carrier">{l.carrier}</em>
+                              <span>{l.title}</span>
+                              <span className="wa-lore-arrow">{open ? "收起" : "去看"}</span>
+                            </button>
+                            {open && (
+                              <div className="wa-lore-body">
+                                {l.refusal ? (
+                                  <p className="wa-lore-refusal">
+                                    <b>{l.source || l.title}不愿解释：</b>{l.refusal}
+                                  </p>
+                                ) : (
+                                  <p className="wa-lore-text">{l.text}</p>
+                                )}
+                                {l.source && !l.refusal && <span className="wa-lore-src">—— {l.source}</span>}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </details>

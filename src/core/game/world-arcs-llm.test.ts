@@ -93,6 +93,10 @@ function arcObj(over: Record<string, any> = {}) {
     rewardItems: [
       { name: "旧约信物", kind: "器物", effect: "持之可凭旧约在碑亭验名、开启碑底暗格并号令守碑人" },
     ],
+    lore: [
+      { carrier: "规矩榜", title: "碑亭·旧约", text: "凡上山者须签生死状并押一件镇派之物为注，可加码至门派存亡", source: "陆听霜" },
+      { carrier: "口述", title: "守碑人", text: "", source: "陆听霜", refusal: "「你还不配问二十年前那一战」" },
+    ],
     ...over,
   };
 }
@@ -260,6 +264,25 @@ describe("world-arcs-llm", () => {
       arcObj({ opening: "" }),
       arcObj({ autoBeat: "太短" }),
       arcObj({ playerAnchor: "", actors: base.actors.map((a: any) => ({ ...a, remembersPlayer: "" })) }),
+    ]) {
+      completeText.mockResolvedValueOnce(JSON.stringify(bad));
+      expect(await generateArc("long", ctx)).toBeNull();
+    }
+  });
+
+  it("缺剧情考据载体 lore 的产出被 richness 直接拒（不让玩家一脸懵逼）", async () => {
+    completeText.mockResolvedValueOnce(JSON.stringify(arcObj({ lore: [] })));
+    expect(await generateArc("long", ctx)).toBeNull();
+  });
+
+  it("缺可读剧情或 NPC 拒答、缺 spectacle/peerless/remembersPlayer 的产出被 richness 直接拒", async () => {
+    const base = arcObj();
+    for (const bad of [
+      arcObj({ lore: [{ carrier: "规矩榜", title: "旧例", text: "可读的规矩正文足够长", source: "陆听霜" }] }), // 无拒答
+      arcObj({ lore: [{ carrier: "口述", title: "守碑人", text: "", source: "陆听霜", refusal: "「你还不配问」" }] }), // 无可读正文
+      arcObj({ spectacle: "" }),
+      arcObj({ actors: base.actors.map((a: any) => ({ ...a, peerless: false })) }),
+      arcObj({ actors: base.actors.map((a: any) => ({ ...a, remembersPlayer: "" })) }),
     ]) {
       completeText.mockResolvedValueOnce(JSON.stringify(bad));
       expect(await generateArc("long", ctx)).toBeNull();

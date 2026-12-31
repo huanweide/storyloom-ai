@@ -58,6 +58,18 @@ function arcSkeleton(arc: WorldArc, withSites: boolean, autoStep?: WorldAutoStep
     if (arc.playerAnchor) {
       lines.push(`  · 玩家已被此事定住：${arc.playerAnchor}`);
     }
+    if (arc.lore?.length) {
+      lines.push(
+        `  · 可考据的剧情载体（玩家去读碑/翻书/看规矩榜/问人时，照此给他看或听，别让他一脸懵逼）：`,
+      );
+      for (const l of arc.lore) {
+        if (l.refusal) {
+          lines.push(`    - 〔${l.carrier}·${l.title}〕玩家来问时，${l.source || "守着的人"}不愿解释，须给明确拒答：${l.refusal}（不许装没听见、不许含糊带过）`);
+        } else {
+          lines.push(`    - 〔${l.carrier}·${l.title}〕${l.text}`);
+        }
+      }
+    }
   }
   return lines;
 }
