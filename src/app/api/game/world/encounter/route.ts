@@ -18,6 +18,7 @@ import { advanceWorkshops } from "@/core/game/workshop-story";
 import { visitTime, visitView } from "@/core/game/town-visit";
 import { beginFieldLeg, collectFieldPlaces, returnToField, setFieldLocation } from "@/core/game/field-travel";
 import { knownDestinations } from "@/core/game/travel-knowledge";
+import { recordSiteVisit } from "@/core/game/place-ledger";
 import { observedEvent } from "@/core/game/battle-visibility";
 import { normalizeWorldAutoState, type WorldAutoEvent } from "@/core/game/world-auto-events";
 import {
@@ -241,9 +242,17 @@ async function apply(body: Input, signal: AbortSignal) {
     if (arrived) {
       a = returnToField(b, c, name);
       if (!a) {
-        const prompt = field.draft(name) + "\n所在地区：" + JSON.stringify(region(c)) +
+        // 2026-12-31 二轮：这处地方若在地图账里有内部层级，现场三处地点就照那三层长（山门/看台/擂台）
+        const sites = (c.ext.places?.sites?.[name] || []).map((s) => ({
+          name: s.name,
+          ...(s.intro ? { intro: s.intro } : {}),
+          ...(s.gate ? { gate: s.gate } : {}),
+          ...(s.purpose ? { purpose: s.purpose } : {}),
+          tier: s.tier,
+        }));
+        const prompt = field.draft(name, sites) + "\n所在地区：" + JSON.stringify(region(c)) +
           "。避免重名：" + JSON.stringify([c.me, ...used(b).slice(-48)]);
-        a = addField(b, c, await write(prompt, 3400), crypto.randomUUID(), name);
+        a = addField(b, c, await write(prompt, 3400), crypto.randomUUID(), name, sites);
       }
     }
   } else if (a && !waiting && !talking) {
@@ -307,7 +316,12 @@ async function apply(body: Input, signal: AbortSignal) {
       travel(a, c, op, body.target);
       if (/^s\d+p[012]$/.test(op)) {
         const active = a.fields[a.active];
-        setFieldLocation(c, active.w.places[Number(active.site.slice(1))].name);
+        const here = active.w.places[Number(active.site.slice(1))];
+        setFieldLocation(c, here.name);
+        // 走进内里某一层 → 记一笔「踏足过这一层」（地图上那一层会亮）
+        if (here.name !== active.w.title && c.ext.places) {
+          c.ext.places = recordSiteVisit(c.ext.places, active.w.title, here.name, c.round);
+        }
       }
     }
   }

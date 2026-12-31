@@ -52,6 +52,20 @@ export interface MapNodeDto extends MapNodeLite {
   alias?: string;
   /** 来源标记：field＝游历走到的 */
   source?: string;
+  /** 这一处的内部层级（外层→中层→深层）；没层级没有这个字段 */
+  sites?: MapSiteDto[];
+}
+
+/** 地点内部的一层（2026-12-31 二轮） */
+export interface MapSiteDto {
+  name: string;
+  tier: "outer" | "inner" | "core";
+  tierLabel: string;
+  intro: string;
+  gate: string;
+  purpose: string;
+  entered: boolean;
+  visits: number;
 }
 
 interface MapData {
@@ -94,6 +108,8 @@ interface Props {
   closeOnGoto?: boolean;
   /** 外部前往正在进行中时锁按钮 */
   gotoBusy?: boolean;
+  /** 点「进入此处」→ 已写进地点账，由父级打开现场（游历）落地 */
+  onEnterSite?: (place: string, site?: string) => void;
 }
 
 export function SagaMapFull({
@@ -108,6 +124,7 @@ export function SagaMapFull({
   showStandaloneLink = false,
   closeOnGoto = true,
   gotoBusy = false,
+  onEnterSite,
 }: Props) {
   const [data, setData] = useState<MapData | null>(null);
   const [pins, setPins] = useState<PactPin[]>([]);
@@ -122,6 +139,8 @@ export function SagaMapFull({
   const [selId, setSelId] = useState<string | null>(null);
   const [hint, setHint] = useState("");
   const [busy, setBusy] = useState(false);
+  const [entering, setEntering] = useState(false);
+  const [pickedSite, setPickedSite] = useState("");
   const [enrichBusy, setEnrichBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [pages, setPages] = useState<Record<string, number>>({});
@@ -207,6 +226,7 @@ export function SagaMapFull({
     setFresh(new Set());
     setFocusId("");
     setSelId(null);
+    setPickedSite("");
     setHint("");
     setPages({});
     setLodDepth(1);
@@ -248,6 +268,7 @@ export function SagaMapFull({
         const depth = name ? data?.nodes[name]?.depth ?? 0 : -1;
         setLodDepth(depth + 2);
         setSelId(null);
+        setPickedSite("");
         setHint("");
         return name;
       });
@@ -309,6 +330,7 @@ export function SagaMapFull({
   const select = useCallback(
     (name: string) => {
       setSelId(name);
+      setPickedSite("");
       setHint("");
       const el = worldRef.current;
       const tile = tiles.find((t) => t.name === name);
@@ -322,6 +344,7 @@ export function SagaMapFull({
 
   const clearSel = useCallback(() => {
     setSelId(null);
+    setPickedSite("");
     setHint("");
     const el = worldRef.current;
     if (!el || !data) return;
@@ -413,6 +436,34 @@ export function SagaMapFull({
       }
     },
     [sessionId, showToast]
+  );
+
+  /** 进入一处地方（2026-12-31 二轮）：写地点账（当前位置/到访/踏进哪一层）→ 交给父级开现场落地 */
+  const enterSite = useCallback(
+    async (place: string, site?: string) => {
+      if (!sessionId || entering) return;
+      setEntering(true);
+      try {
+        const r = await fetch("/api/game/map", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId, action: "enter", place, ...(site ? { site } : {}) }),
+        });
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d?.ok) {
+          showToast(d?.error || "这会儿进不去");
+          return;
+        }
+        showToast(`踏入「${place}」${site ? " · " + site : ""}`);
+        if (onEnterSite) onEnterSite(place, site);
+        else void load();
+      } catch (e: any) {
+        showToast(e?.message || "网络异常，没能进去");
+      } finally {
+        setEntering(false);
+      }
+    },
+    [sessionId, entering, showToast, onEnterSite, load]
   );
 
   if (!open) return null;
@@ -831,6 +882,55 @@ export function SagaMapFull({
             </div>
           </div>
         </div>
+
+        {/* ── 内部层梯（2026-12-31 二轮）：这一处里面几层、门槛是什么、哪层踏进过 ── */}
+        {sel && (sel.sites?.length || 0) > 0 && (() => {
+          const sites = sel.sites!;
+          const picked = sites.find((s) => s.name === pickedSite) || sites[0];
+          const walked = sites.filter((s) => s.entered).length;
+          return (
+            <div className="atlas-interior" data-atlas-interior="1">
+              <div className="atlas-interior-head">
+                <b>{sel.name} · 内里 {sites.length} 层</b>
+                <span>已踏足 {walked}/{sites.length}</span>
+              </div>
+              <div className="atlas-interior-ladder" role="tablist" aria-label={`${sel.name}内部层级`}>
+                {sites.map((s) => (
+                  <button
+                    key={s.name}
+                    type="button"
+                    role="tab"
+                    aria-selected={picked.name === s.name}
+                    data-entered={s.entered ? "1" : "0"}
+                    className={`atlas-interior-step${picked.name === s.name ? " picked" : ""}${s.entered ? " walked" : ""}`}
+                    onClick={() => setPickedSite(s.name)}
+                    title={s.intro || s.purpose || s.name}
+                  >
+                    <i>{s.tierLabel}</i>
+                    <b>{s.name}</b>
+                    <em>{s.entered ? `已踏入 · ${s.visits}` : s.gate ? "有门槛" : "未至"}</em>
+                  </button>
+                ))}
+              </div>
+              <div className="atlas-interior-detail">
+                <p>
+                  {picked.intro || picked.purpose || "这一层的具体样子，要亲自走一趟才知道。"}
+                  {picked.purpose ? <span>可做：{picked.purpose}</span> : null}
+                  {picked.gate ? <span>门槛：{picked.gate}</span> : null}
+                </p>
+                <button
+                  type="button"
+                  data-enter-site={picked.name}
+                  disabled={entering || busy || gotoBusy}
+                  onClick={() => void enterSite(sel.name, picked.name)}
+                  title="走进这一处，现场在游历里展开"
+                >
+                  {entering ? "进门中…" : `进入 · ${picked.name}`}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ── 底栏 ── */}
         {sel && <div className="atlas-route" aria-live="polite">

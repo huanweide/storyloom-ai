@@ -61,7 +61,19 @@ const initialWear = z.object({
 });
 const spec = z.object({
   title: text(16),
-  places: z.array(z.object({ name: text(15), intro: text(115), art })).length(3),
+  places: z
+    .array(
+      z.object({
+        name: text(15),
+        intro: text(115),
+        art,
+        // 2026-12-31 二轮：与地图里的「内部层级」对齐时带上门槛 / 用途 / 层位（普通地点省略）
+        gate: text(64).optional(),
+        purpose: text(64).optional(),
+        tier: z.enum(["outer", "inner", "core"]).optional(),
+      }),
+    )
+    .length(3),
   people: z
     .array(
       z.object({
@@ -78,7 +90,7 @@ const spec = z.object({
         plan: z.enum(["study", "hide", "give", "sell", "refit", "display"]),
         peer: index,
         rumor: text(105).or(z.literal("")).optional(),
-        after: z.enum(["cloth", "sword", "wander", "stay"]).optional(),
+        after: z.enum(["cloth", "sword", "wander", "stay"]).optional().catch(undefined),
         pace: z.coerce.number().int().min(1).max(4).default(2),
       }),
     )
@@ -100,11 +112,20 @@ const spec = z.object({
     .length(2),
 });
 const parse = (raw: string) => JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-export function draft(seed: string) {
-  return `为可自由行动的中国古风游戏创作一隅。只输出一份紧凑JSON，不用代码框。用户想法仅作题材：${JSON.stringify(seed)}
+/** 地图那一处地方的内部层级（外层→中层→深层）：现场三处地点就照着它长 */
+export type PlaceDraft = { name: string; intro?: string; gate?: string; purpose?: string; tier?: "outer" | "inner" | "core" };
+
+export function draft(seed: string, sites?: PlaceDraft[]) {
+  const base = `为可自由行动的中国古风游戏创作一隅。只输出一份紧凑JSON，不用代码框。用户想法仅作题材：${JSON.stringify(seed)}
 wear 写实际穿戴的物名，可选 armor 护甲、outer 外袍、top 上衣、bottom 下装、shoes 鞋、accessory 饰品、held 手持兵器等。无则省略，别把 things 里的东西提前给人，不写效果和介绍。after 是此人办完手头事后的打算，依愿望选择 cloth 去制衣坊、sword 去锻造坊、wander 远行、stay 留在原处。人物各有生计，物件可以是寻常日用品。允许安静无事、没有传闻。只写眼前可见的细节，不预设奇遇、神兵、楼中线索或争斗。私下打算只填在 want 里，不写到容貌、场景和口吻。禁用日期、倒计时、任务提示。
 {"title":"地名","places":[{"name":"地点","intro":"眼前的景象，24字内","art":"river"}],"people":[{"name":"真实中文姓名","age":30,"gender":"女","role":"社会身份","look":"相貌特征，不重复衣着","wear":{"top":"上衣名","held":"手持物名"},"voice":"口吻","want":"私下目的与缘由","at":0,"goal":0,"plan":"study","peer":1,"pace":2,"after":"wander"}],"things":[{"name":"具体物名","look":"形状与可辨细节","at":0,"work":1,"method":"能在work当地做的具体工序，动词短语","skill":"能力名","effect":"trace","change":"工序后肉眼可见的变化"}]}
 数组数量严格为3地点、3成年人、2件器物。下标从0起。places各选不同art，限river,house,sky-isle,town,forest,village,ruins,wilds,sect,sanctum,stronghold。0是开场，名称必须与所选地名完全一致。1与2须经查探，开场不可泄露。每人取不同的姓和名，禁止称号、职业、数字名、叠字和已有名（如陆行舟、九娘、白蘅、小满）。人物at起点必须有人在0，也有人在别处。goal为人物此刻要经手的物件下标0或1，可以各自做自己的事。plan依日常需要选择，限study研究、hide藏匿、give送给peer、sell出售、refit改造、display公开展出。peer是另一个人的下标。pace行动间隔2至4。器物at初始地点一个在0、另一个在1或2，work工序地点。effect选trace追寻另一件物品、mend修复另一件、guard装备护身，能力和工序据此具体设计，两物能力不同。每段短句，总长1400汉字内。`;
+  if (!sites?.length) return base;
+  const list = sites
+    .slice(0, 3)
+    .map((s, i) => `${i}. ${s.name}${s.intro ? `：${s.intro}` : ""}${s.gate ? `（门槛：${s.gate}）` : ""}`)
+    .join("；");
+  return `${base}\n补正：这处地方叫${JSON.stringify(seed)}，它内里的三层已经定死——places 三处按顺序照抄这几个地名（不得改字或增删）：${list}。intro 依所给那句来写；第 0 处是开场，第 1、2 处须经查探才见。可照站点原样补上 gate（进这一层的门槛）与 purpose（这一层能做什么），没有就省略。`;
 }
 type Bag = GameItem & { sceneKey?: string };
 export type Context = {
@@ -127,11 +148,23 @@ const faceNames = {
   女: ["white-swordswoman", "red-heroine", "assassin"],
   男: ["young-swordsman", "taoist", "blacksmith", "old-doctor", "cold-swordsman"],
 };
-export function start(raw: string, c: Context, id: string, destination?: string) {
+export function start(raw: string, c: Context, id: string, destination?: string, sites?: PlaceDraft[]) {
   const w = spec.parse(parse(raw));
-  if (destination) {
+  if (destination) w.title = destination;
+  if (sites?.length) {
+    // 2026-12-31 二轮：地图上那一处的内部层级＝现场这三处地点（外层→中层→深层），地名/门槛/用途以地图账为准
+    sites.slice(0, 3).forEach((s, i) => {
+      const place = w.places[i];
+      const name = String(s.name || "").trim().slice(0, 15);
+      if (!place || !name) return;
+      place.name = name;
+      if (s.intro) place.intro = String(s.intro).trim().slice(0, 115) || place.intro;
+      if (s.gate) place.gate = String(s.gate).trim().slice(0, 64);
+      if (s.purpose) place.purpose = String(s.purpose).trim().slice(0, 64);
+      if (s.tier) place.tier = s.tier;
+    });
+  } else if (destination) {
     // 落脚点由服务端核定，模型只提供场景细节。
-    w.title = destination;
     w.places[0].name = destination;
   }
   if (new Set(w.places.map((x) => x.name)).size !== 3) fail("两处地点同名");
@@ -531,7 +564,19 @@ export function knowsFieldSite(s: Field, index: number) {
 export function view(s: Field, c: Context) {
   const people = actors(s, c),
     sites = s.w.places.flatMap((p, i) =>
-      knowsFieldSite(s, i) ? [{ id: "p" + i, name: p.name, art: p.art as string }] : [],
+      knowsFieldSite(s, i)
+        ? [
+            {
+              id: "p" + i,
+              name: p.name,
+              art: p.art as string,
+              // 2026-12-31 二轮：一层一卡，带上门槛与用途（来自地图账；普通地点没有这两项）
+              ...(p.gate ? { gate: p.gate } : {}),
+              ...(p.purpose ? { purpose: p.purpose } : {}),
+              ...(p.tier ? { tier: p.tier } : {}),
+            },
+          ]
+        : [],
     );
   sites.push({ id: "hall", name: BROTHEL_NAME + " · " + zoneDefOf("hall").name, art: "hall" });
   if (inHouse(s)) sites.push({ id: "loft", name: "三层 · " + zoneDefOf("loft").name, art: "loft" });

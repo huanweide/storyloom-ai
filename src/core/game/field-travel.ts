@@ -21,10 +21,14 @@ export function collectFieldPlaces(book: Book, c: Context) {
   const stamp = c.round > 0 ? c.round : 1;
   for (const area of book.areas) {
     for (const field of area.fields) {
+      // 2026-12-31 二轮：现场的三处地点若正是一处地方的内部层级，归到那处地方名下（地图上「里面」见）
+      const host = field.w.title;
+      const hostSites = new Set((places.sites?.[host] || []).map((s) => s.name));
       for (const [i, p] of field.w.places.entries()) {
         if (!knowsFieldSite(field, i)) continue;
         regions[p.name] = area.key;
-        if (area.key !== p.name && !parents[p.name]) parents[p.name] = area.key;
+        const parent = hostSites.has(p.name) && host !== p.name ? host : area.key;
+        if (parent !== p.name && !parents[p.name]) parents[p.name] = parent;
         if (!sources[p.name]) sources[p.name] = "field";
         if (!seen[p.name]) seen[p.name] = stamp;
         const intro = String(p.intro || "").trim().slice(0, 120);
@@ -93,7 +97,12 @@ export function returnToField(book: Book, c: Context, name: string, advance = tr
   const area = local(book, c);
   if (!area) return;
   for (const [index, field] of area.fields.entries()) {
-    const site = field.w.places.findIndex(p => p.name === name);
+    let site = field.w.places.findIndex(p => p.name === name);
+    // 2026-12-31 二轮：从地图「进入」一处地方时，这处现场的三处地点就是它的内部三层，
+    // 现场标题才是那处地方的名字——按标题也要认得出「已经来过」，不能当成新地方重开一场。
+    if (site < 0 && field.w.title === name) {
+      site = /^p[012]$/.test(field.site) ? Number(field.site.slice(1)) : 0;
+    }
     if (site < 0) continue;
     if (!advance && area.active === index && field.site === "p" + site) return area;
     area.active = index;

@@ -20,6 +20,8 @@ import { ARC_STANCE_LABEL, arcProgress, arcView, canEnterArc, readArcs, type Wor
 import { advanceWorldArcsLLM, type ArcTurnResult } from "@/core/game/world-arcs-turn";
 import { worldContextFromSnapshot } from "@/core/game/world-arcs-llm";
 import { unifiedItemImageUrl } from "@/core/game/unified-inventory";
+import { autoItemImagePolicy } from "@/core/game/avatar-service";
+import { composeItemImageNote } from "@/core/game/auto-item-image";
 
 export const dynamic = "force-dynamic";
 
@@ -90,8 +92,9 @@ async function runTurn(
   return { ...state, places };
 }
 
-function payload(state: ArcTurnResult, player: string, round: number, sagaId?: string | null) {
+async function payload(state: ArcTurnResult, player: string, round: number, sagaId?: string | null) {
   const sid = String(sagaId || "").trim();
+  const autoPolicy = await autoItemImagePolicy().catch(() => ({ enabled: false, minTier: "legend" }));
   const arcs = state.arcs.map((arc: WorldArc) => {
     const view = arcView(arc);
     return {
@@ -108,14 +111,17 @@ function payload(state: ArcTurnResult, player: string, round: number, sagaId?: s
         stanceLabel: ARC_STANCE_LABEL[a.stance],
         knows: factsKnownBy(state.facts, a.name, { limit: 2 }).map((f) => f.text),
       })),
-      // 物品出图（2026-12-31 三轮）：接统一物品图接口，让「物在其中 / 可能的所得」渲染成真实物品卡
+      // 物品出图（2026-12-31 三轮 / 2027-01-01 自动生图）：接统一物品图接口，
+      // 并把「作用 + 外表」拼成生图说明，让自动/手动生图都名实相符
       things: view.things.map((t) => ({
         ...t,
         imageUrl: sid ? unifiedItemImageUrl(sid, t.name, { category: "goods" }) : "",
+        imageNote: composeItemImageNote(t),
       })),
       rewardItems: view.rewardItems?.map((r) => ({
         ...r,
         imageUrl: sid ? unifiedItemImageUrl(sid, r.name, { category: "goods" }) : "",
+        imageNote: composeItemImageNote(r),
       })),
     };
   });
@@ -123,6 +129,7 @@ function payload(state: ArcTurnResult, player: string, round: number, sagaId?: s
     ok: true,
     round,
     sagaId: sid,
+    autoItemImage: autoPolicy,
     arcs,
     facts: playerFacts(state.facts, player).slice(0, 30),
   };
@@ -148,7 +155,7 @@ export async function GET(req: Request) {
   if (changed) {
     await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
   }
-  return NextResponse.json(payload(state, player, round, row.sagaId));
+  return NextResponse.json(await payload(state, player, round, row.sagaId));
 }
 
 export async function POST(req: Request) {
@@ -190,7 +197,7 @@ export async function POST(req: Request) {
     });
     await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
     return NextResponse.json({
-      ...payload(state, player, round, row.sagaId),
+      ...(await payload(state, player, round, row.sagaId)),
       enteredAt: target.hidden ? undefined : target.place,
     });
   }
@@ -198,7 +205,7 @@ export async function POST(req: Request) {
   if (action === "advance") {
     const state = await runTurn(ext, { sessionId, round: round + 1, player, sheets, spawnSpark: true, spawnSequel: true, spawnHeavenSecret: true, sourceSnapshot: row.saga?.sourceSnapshot });
     await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
-    return NextResponse.json(payload(state, player, round + 1, row.sagaId));
+    return NextResponse.json(await payload(state, player, round + 1, row.sagaId));
   }
 
   return NextResponse.json({ ok: false, error: "不认识的动作" }, { status: 400 });

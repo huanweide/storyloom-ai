@@ -825,6 +825,8 @@ function SagaDetailInner() {
   const [marketOpen, setMarketOpen] = useState(false);
   const [visiting, setVisiting] = useState(false);
   const [fromLoft,setFromLoft]=useState(false);
+  /** 从地图「进入」某处（2026-12-31 二轮）：开游历现场后自动落到这处地方 */
+  const [enterTarget,setEnterTarget]=useState<{place:string;site?:string}|null>(null);
   const visited = useRef(false);
   useEffect(() => {
     if (sessionId && status === "playing" && !sessionEnded && !visited.current && new URLSearchParams(location.search).get("scene") === "1") {
@@ -6552,7 +6554,8 @@ useEffect(() => {
       )}
       {visiting && sessionId && (
         <LivingScene onBattle={(name,site)=>void startBattle(name,{site,mode:"battle",triggerRound:round,sessionId})} fromLoft={fromLoft} key={sessionId} sessionId={sessionId}
-          onClose={()=>{setFromLoft(false);setVisiting(false);notifyLedgerChanged("world");void load()}} />
+          enterTarget={enterTarget}
+          onClose={()=>{setFromLoft(false);setEnterTarget(null);setVisiting(false);notifyLedgerChanged("world");void load()}} />
       )}
       {marketOpen && sessionId && (
         <TownSandbox
@@ -6735,6 +6738,13 @@ el?.scrollIntoView({ behavior: "smooth", block: "center" });
             } else {
               void runAction("custom", text, undefined, undefined, { travelTo: name }, true);
             }
+          }}
+          onEnterSite={(place, site) => {
+            // 地点账已经写进（current/visits/层级），关地图 → 开游历现场，现场自动落进这处
+            setMapOpen(false);
+            setFromLoft(false);
+            setEnterTarget({ place, ...(site ? { site } : {}) });
+            setVisiting(true);
           }}
         />
       )}

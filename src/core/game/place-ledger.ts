@@ -77,6 +77,11 @@ export interface PlaceState {
    * 由事件弧按需种子；玩家走到才展开；不预设全量世界。
    */
   sites?: Record<string, SiteEntry[]>;
+  /**
+   * 每层踏进去过几回（2026-12-31 二轮）：地点 → 层名 → 次数。
+   * 只记「真的踏进过」的层：从地图「进入」或现场走到那一层；只是听说的不记。
+   */
+  siteVisits?: Record<string, Record<string, number>>;
   /** 最后一次移动的轮次，给「隔几轮回去还认得」做证据 */
   lastRound?: number;
 }
@@ -284,6 +289,24 @@ export function normalizePlaces(raw: unknown): PlaceState {
       if (list.length) sites[name] = list.slice(0, 6);
     }
   }
+  // 踏入层记录（2026-12-31 二轮）：只认该地确实有的层名；非正数/脏值丢掉
+  const siteVisits: Record<string, Record<string, number>> = {};
+  if (o.siteVisits && typeof o.siteVisits === "object" && !Array.isArray(o.siteVisits)) {
+    for (const [k, v] of Object.entries(o.siteVisits as Record<string, unknown>)) {
+      const name = cleanPlaceName(k);
+      if (!name || !v || typeof v !== "object" || Array.isArray(v)) continue;
+      const allowed = sites[name] ? new Set(sites[name].map((s) => s.name)) : null;
+      if (!allowed) continue;
+      const one: Record<string, number> = {};
+      for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+        const sname = String(sk || "").trim();
+        const n = Number(sv);
+        if (!sname || !allowed.has(sname) || !Number.isFinite(n) || n <= 0) continue;
+        one[sname] = Math.trunc(n);
+      }
+      if (Object.keys(one).length) siteVisits[name] = one;
+    }
+  }
 
   return {
     current,
@@ -299,6 +322,7 @@ export function normalizePlaces(raw: unknown): PlaceState {
     ...(Object.keys(finds).length ? { finds } : {}),
     ...(Object.keys(aliases).length ? { aliases } : {}),
     ...(Object.keys(sites).length ? { sites } : {}),
+    ...(Object.keys(siteVisits).length ? { siteVisits } : {}),
     ...(Object.keys(cappedStates).length ? { states: cappedStates } : {}),
     ...(Object.keys(avatars).length ? { avatars } : {}),
     ...(Number.isFinite(lastRound) && lastRound > 0 ? { lastRound: Math.trunc(lastRound) } : {}),
@@ -354,6 +378,47 @@ export function addPlaceSites(prev: PlaceState, place: string, entries: SiteEntr
   }
   const known = p.known.includes(site) ? p.known : [site, ...p.known].slice(0, MAX_KNOWN_PLACES);
   return { ...p, known, sites: { ...(p.sites || {}), [site]: merged.slice(0, 6) } };
+}
+
+/**
+ * 记一次「踏进了这一层」（2026-12-31 二轮）：只在该地确实有这一层时记；不在就原样退回。
+ * 走路走到某一层、或从地图直接进这一层，都走这里。
+ */
+export function recordSiteVisit(prev: PlaceState, place: string, site: string, round = 0): PlaceState {
+  const p = normalizePlaces(prev);
+  const name = cleanPlaceName(place);
+  const key = String(site || "").trim();
+  if (!name || !key) return p;
+  const list = p.sites?.[name];
+  if (!list || !list.some((s) => s.name === key)) return p;
+  const cur = p.siteVisits?.[name] || {};
+  const next = { ...p.siteVisits, [name]: { ...cur, [key]: (cur[key] || 0) + 1 } };
+  return {
+    ...p,
+    siteVisits: next,
+    ...(Number.isFinite(round) && round > 0 ? { lastRound: Math.trunc(round) } : {}),
+  };
+}
+
+/**
+ * 进入一处地方（2026-12-31 二轮）：从地图点「进入」或从别处走进来。
+ *   · 当前位置挪到这里；到访 +1；给了层名就顺带记这一刻踏进了哪一层；
+ *   · 不改别的账（不写 visits 之外的来源/见闻：那些由真的走到的路径写）。
+ */
+export function enterPlaceSite(prev: PlaceState, place: string, site?: string, round = 0): PlaceState {
+  let p = normalizePlaces(prev);
+  const name = cleanPlaceName(place);
+  if (!name) return p;
+  const known = p.known.includes(name) ? p.known : [name, ...p.known].slice(0, MAX_KNOWN_PLACES);
+  p = {
+    ...p,
+    current: name,
+    known,
+    visits: { ...p.visits, [name]: (p.visits[name] || 0) + 1 },
+    ...(Number.isFinite(round) && round > 0 ? { lastRound: Math.trunc(round) } : {}),
+  };
+  if (site) p = recordSiteVisit(p, name, site, round);
+  return p;
 }
 
 /**

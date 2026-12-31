@@ -2,7 +2,7 @@ import { waitingView } from "./field-wait";
 import { BROTHEL_NAME } from "./brothel";
 import { knownDestinations } from "./travel-knowledge";
 import { visitActors } from "./field-life";
-import { start, view, act, arrive, knowsFieldSite, tickAway, type Context, type Field } from "./field-story";
+import { start, view, act, arrive, knowsFieldSite, tickAway, type Context, type Field, type PlaceDraft } from "./field-story";
 import { workshopCity } from "./workshop-site";
 export { divideSites } from "./field-sites";
 type Area = { key: string; fields: Field[]; active: number; order: string[] };
@@ -11,8 +11,8 @@ export const region = (c: Context) => workshopCity(c.ext);
 export const local = (b: Book, c: Context) => b.areas.find((x) => x.key === region(c));
 const names = (s: Field) => [...s.w.people, ...s.w.things, ...s.w.places].map((x) => x.name);
 export const used = (b: Book) => b.areas.flatMap((a) => a.fields.flatMap(names));
-export function addField(b: Book, c: Context, raw: string, id: string, destination?: string) {
-  const s = start(raw, c, id, destination);
+export function addField(b: Book, c: Context, raw: string, id: string, destination?: string, sites?: PlaceDraft[]) {
+  const s = start(raw, c, id, destination, sites);
   const taken = new Set(used(b));
   if ([...s.w.places, ...s.w.things].some((x) => taken.has(x.name)))
     throw Error("已有同名人物、物品或地点，请换个去处。");
@@ -60,16 +60,28 @@ export function project(b: Book, c: Context) {
     v = view(f, c);
   const visible = visibleIds(a, c);
   const sites = [];
-  for (const id of new Set([...a.order, ...visible])) {
-    if (!visible.has(id)) continue;
+  // 2026-12-31 二轮：脚下这一场（当前现场）的地方排最前，同地区别处的排后面——
+  // 从地图走进来时，「本地」先看到的就是这一处的三层（外层/中层/深层），不被旧现场的层挤掉。
+  const ordered = [...new Set([...a.order, ...visible])].filter((id) => visible.has(id));
+  const herePrefix = "s" + a.active + "p";
+  ordered.sort((x, y) => Number(y.startsWith(herePrefix)) - Number(x.startsWith(herePrefix)));
+  for (const id of ordered) {
     if (id === "hall" || id === "loft") {
       const room = v.sites.find(x => x.id === id);
       if (room) sites.push(room);
       continue;
     }
     const [i, j] = id.slice(1).split("p").map(Number);
-    const { art, name } = a.fields[i].w.places[j];
-    sites.push({ id, name, art });
+    const { art, name, gate, purpose, tier } = a.fields[i].w.places[j];
+    // 2026-12-31 二轮：层级信息跟着站点走（这一层什么门槛、能做什么），现场面板要显示
+    sites.push({
+      id,
+      name,
+      art,
+      ...(gate ? { gate } : {}),
+      ...(purpose ? { purpose } : {}),
+      ...(tier ? { tier } : {}),
+    });
   }
   const notes = new Set(a.fields.flatMap((f) => f.notes));
   const intel = (c.ext.worldIntel || [])

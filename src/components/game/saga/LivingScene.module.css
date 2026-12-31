@@ -472,13 +472,21 @@
   font-size: 15px;
 }
 .row small {
+  /* 2026-12-31 二轮：层级/门槛这条小字可换行，占用剩余宽度；站名不再被挤成竖排 */
+  flex: 1 1 auto;
+  min-width: 0;
   margin-left: auto;
+  text-align: right;
+  line-height: 1.35;
   color: #d4b67e;
-  max-width: 54%;
   overflow-wrap: anywhere;
 }
 .row span {
-  overflow-wrap: anywhere;
+  flex: 0 0 auto;
+  max-width: 46%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .roadActions {
   display: flex;

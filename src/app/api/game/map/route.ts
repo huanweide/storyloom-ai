@@ -21,7 +21,8 @@ import { buildPlaceTree, type PlaceTree } from "@/core/game/place-tree";
 import { TIER_LABEL } from "@/core/game/place-grammar";
 import { acceptPlaceName } from "@/core/game/map-place-admission";
 import { placeImageEnabled } from "@/core/game/avatar-service";
-import { cleanPlaceName, normalizePlaces, setPlaceAlias } from "@/core/game/place-ledger";
+import { cleanPlaceName, enterPlaceSite, normalizePlaces, setPlaceAlias } from "@/core/game/place-ledger";
+import { buildInterior } from "@/core/game/site-interior";
 import { knownDestinations } from "@/core/game/travel-knowledge";
 import { parseGeoChain } from "@/core/game/geo-chain";
 import { estimateTravel, isContainerOnlyNode } from "@/core/game/travel";
@@ -61,6 +62,20 @@ export interface MapNodeDto {
   alias: string;
   /** 来源标记：field＝游历走到的 */
   source: string;
+  /** 这一处的内部层级（2026-12-31 二轮）：外层→中层→深层；没层级不出这个字段 */
+  sites?: MapSiteDto[];
+}
+
+/** 地点内部的一层：叫什么、什么层、门槛、可做、踏进过没有 */
+export interface MapSiteDto {
+  name: string;
+  tier: "outer" | "inner" | "core";
+  tierLabel: string;
+  intro: string;
+  gate: string;
+  purpose: string;
+  entered: boolean;
+  visits: number;
 }
 
 function extractRawPlaceNames(raw: unknown): string[] {
@@ -339,6 +354,7 @@ export async function GET(req: NextRequest) {
       const m = meta[name];
       const isContainer = isContainerOnlyNode(n.tier, n.children.length);
       const travelable = !isContainer;
+      const interior = buildInterior(name, places);
       const dist = current !== name && travelable
         ? estimateTravel(tree, current, name)
         : undefined;
@@ -365,6 +381,20 @@ export async function GET(req: NextRequest) {
         finds: (places.finds?.[name] || []).map((f) => f.name),
         alias: places.aliases?.[name] || "",
         source: places.sources?.[name] || "",
+        ...(interior
+          ? {
+              sites: interior.levels.map((l) => ({
+                name: l.name,
+                tier: l.tier,
+                tierLabel: l.tierLabel,
+                intro: l.intro,
+                gate: l.gate,
+                purpose: l.purpose,
+                entered: l.entered,
+                visits: l.visits,
+              })),
+            }
+          : {}),
         ...(dist ? { distance: {
           steps: dist.steps, far: dist.far, phrase: dist.phrase, legs: requiredJourneyLegs(dist),
           via: dist.via, entry: dist.entry,
@@ -408,6 +438,37 @@ export async function POST(req: NextRequest) {
     const sessionId = String(body?.sessionId || "").trim();
     let action = String(body?.action || "").trim();
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
+    if (action === "enter") {
+      // 2026-12-31 二轮：从地图「进入」一处地方（可带层名）。写当前位置 / 到访 / 踏入哪一层。
+      const place = cleanPlaceName(body?.place);
+      const site = typeof body?.site === "string" ? body.site.trim().slice(0, 20) : "";
+      if (!place) return NextResponse.json({ ok: false, error: "缺少地名" }, { status: 400 });
+      const fresh = await prisma.gameSession.findUnique({
+        where: { id: sessionId },
+        select: { extensions: true, currentRound: true },
+      });
+      if (!fresh) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
+      const freshExt = parseExtensions(fresh.extensions);
+      const freshPlaces = normalizePlaces(freshExt.places);
+      const sites = freshPlaces.sites?.[place] || [];
+      if (!sites.length && !freshPlaces.known.includes(place)) {
+        return NextResponse.json({ ok: false, error: "没有这处地方" }, { status: 404 });
+      }
+      if (site && !sites.some((s) => s.name === site)) {
+        return NextResponse.json({ ok: false, error: "这处地方没有这一层" }, { status: 400 });
+      }
+      const mergedPlaces = enterPlaceSite(freshPlaces, place, site || undefined, fresh.currentRound);
+      const mergedExt = mergeExtensions(fresh.extensions, { places: mergedPlaces });
+      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergedExt as any } });
+      return NextResponse.json({
+        ok: true,
+        place,
+        site: site || "",
+        current: mergedPlaces.current,
+        visits: Number(mergedPlaces.visits?.[place] || 0),
+        interior: buildInterior(place, mergedPlaces),
+      });
+    }
     if (action === "claim") {
       // 2026-12-31：玩家自己给这处地方起名（手书）。键仍是原名，地图显示别名。
       const name = cleanPlaceName(body?.name);

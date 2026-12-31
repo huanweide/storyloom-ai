@@ -42,13 +42,23 @@ function picture(art: string) {
       ? "/weaver/ward/night/guest.webp"
       : "/dungeon-scenes/" + art + ".webp";
 }
+/** 站点卡片上的那一行小字（2026-12-31 二轮）：层级 · 门槛 / 这一层能做什么 */
+function siteMeta(site: PublicScene["sites"][number]) {
+  const s = site as { tier?: string; gate?: string; purpose?: string };
+  const tier = s.tier === "outer" ? "外层" : s.tier === "inner" ? "中层" : s.tier === "core" ? "深层" : "";
+  const note = s.gate ? "门槛：" + s.gate : s.purpose || "";
+  return [tier, note].filter(Boolean).join(" · ");
+}
 export function LivingScene({
   sessionId,onBattle,
   fromLoft,
+  enterTarget,
   onClose,
 }: {
   onBattle?:(name:string,site:{id:string;rev:number})=>void;
   fromLoft?: boolean;
+  /** 从地图「进入」某处（2026-12-31 二轮）：首读后自动落进这处地方 */
+  enterTarget?: { place: string; site?: string } | null;
   sessionId: string;
   onClose: () => void;
 }) {
@@ -62,12 +72,20 @@ export function LivingScene({
   const [autoEvents, setAutoEvents] = useState<WorldAutoEvent[]>([]);
   const [tab, setTab] = useState<"main" | "near">("main");
   const context = useRef({ region: "", rev: 0 });
-  const lists = divideSites(scene?.sites ?? []);
+  // 2026-12-31 二轮：本地＝脚下这一处的层（s{当前场}p…）与花阁；同地区别处的层归「周边」，不和自己的三层混排
+  const ownField = /^s(\d+)p/.exec(scene?.site ?? "")?.[1] ?? "";
+  const ownSites = ownField
+    ? (scene?.sites ?? []).filter((x) => x.id.startsWith("s" + ownField + "p") || x.id === "hall" || x.id === "loft")
+    : [];
+  const lists = ownSites.length
+    ? { main: ownSites, near: (scene?.sites ?? []).filter((x) => !ownSites.includes(x)) }
+    : divideSites(scene?.sites ?? []);
   const localNames = new Set(scene?.sites.map(site => site.name));
-  const otherDestinations = unlocked.filter(d => !localNames.has(d.name));
+  const otherDestinations = unlocked.filter(d => !localNames.has(d.name) && d.name !== scene?.title);
   const [chosen, choose] = useState<string>();
   const [draft, setDraft] = useState("");
   const busy = useRef<AbortController | null>(null);
+  const autoEntered = useRef(false);
   const history = useRef<HTMLDivElement>(null);
   const actor = scene?.actorList.find((a) => a.key === chosen) ?? scene?.actorList[0];
   const field = scene;
@@ -78,6 +96,8 @@ export function LivingScene({
     busy.current = controller;
     setPending(op);
     setError("");
+    let ok = false;
+    let hasScene = false;
     try {
       const res = await fetch("/api/game/world/encounter", {
         method: "POST",
@@ -100,6 +120,7 @@ export function LivingScene({
       if (!res.ok) throw Error(data.error || "存档未响应");
       if (controller.signal.aborted) return;
       const next: PublicScene | null = data.scene;
+      hasScene = !!next;
       context.current = { region: next?.region ?? data.region, rev: next?.rev ?? data.rev };
       setScene(next);
       setRoad(data.journey ?? null);
@@ -117,6 +138,7 @@ export function LivingScene({
         if (op === "say") setDraft("");
       }
       if (op !== "read") notifyLedgerChanged("world");
+      ok = true;
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "连接中断，请重读此地。");
     } finally {
@@ -124,6 +146,12 @@ export function LivingScene({
         busy.current = null;
         setPending("");
       }
+    }
+    // 从地图「进入」某处：先读完账（拿到 region / rev），再自动走进那处地方。
+    // 还没有现场＝create（开一处）；已有现场＝add（从那处赶去这一处）。
+    if (op === "read" && ok && enterTarget?.place && !autoEntered.current) {
+      autoEntered.current = true;
+      void run(hasScene ? "add" : "create", enterTarget.place);
     }
   };
   useEffect(() => {
@@ -705,7 +733,7 @@ export function LivingScene({
             }}
           >
             <div className={c.heading}>
-              <h2>{menu === "arcs" ? "天下事" : menu === "intel" ? "情报簿" : menu === "sites" ? scene.region : scene.location.name}</h2>
+              <h2>{menu === "arcs" ? "天下事" : menu === "intel" ? "情报簿" : menu === "sites" ? scene.title : scene.location.name}</h2>
               <button aria-label="关闭" onClick={dismiss}>
                 ×
               </button>
@@ -755,6 +783,7 @@ export function LivingScene({
                       }
                     />
                     <span>{site.name}</span>
+                    {siteMeta(site) && <small data-site-meta="1">{siteMeta(site)}</small>}
                     <b aria-hidden="true">{site.id === scene.site ? "◆" : "›"}</b>
                   </button>
                 ))}
