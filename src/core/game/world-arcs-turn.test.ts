@@ -1,7 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EMPTY_PLACES } from "./place-ledger";
-import { advanceWorldArcs } from "./world-arcs-turn";
-import type { WorldArc } from "./world-arcs";
+import { advanceWorldArcs, advanceWorldArcsLLM, enteredArcBeat } from "./world-arcs-turn";
+import { seedArcs, type HeavenSecret, type WorldArc } from "./world-arcs";
+
+const mockGenerateArc = vi.fn();
+const mockGenerateSeedArcs = vi.fn();
+const mockGenerateHeavenSecret = vi.fn();
+vi.mock("./world-arcs-llm", () => ({
+  generateArc: (...a: any[]) => mockGenerateArc(...a),
+  generateSeedArcs: (...a: any[]) => mockGenerateSeedArcs(...a),
+  generateHeavenSecret: (...a: any[]) => mockGenerateHeavenSecret(...a),
+}));
 
 const baseInput = {
   arcs: undefined,
@@ -90,6 +99,26 @@ describe("故事弧推一拍（引擎与面板共用）", () => {
     expect(t2.arcs.filter((a) => a.title.endsWith("秘宝洞穴"))).toHaveLength(1);
   });
 
+  it("站在弧地的某一层里（山门/看台/擂台）也算走到那处地方＝入局", () => {
+    const t0 = firstTurn();
+    const t1 = advanceWorldArcs({ ...baseInput, arcs: t0.arcs, facts: t0.facts, places: t0.places, round: 4, day: 11 });
+    const long = t1.arcs.find((a) => a.kind === "long")!;
+    const siteName = long.sites[0].name;
+    // 玩家此刻登记在「山门」——不是弧写的地点名本身，而是这处的第一层
+    const inside = { ...t1.places, current: siteName };
+    const t2 = advanceWorldArcs({ ...baseInput, arcs: t1.arcs, facts: t1.facts, places: inside, round: 5, day: 12, currentPlace: siteName });
+    const after = t2.arcs.find((a) => a.id === long.id)!;
+    expect(after.stage).toBe("active");
+    expect(t2.entered).toContain(long.title);
+  });
+
+  it("入局回执：玩家走到的弧给一句话（最多一条），没入局就不说话", () => {
+    expect(enteredArcBeat(["嵩山·论剑"])).toEqual(["你已踏进「嵩山·论剑」的局里。"]);
+    expect(enteredArcBeat([])).toEqual([]);
+    expect(enteredArcBeat(["", "  "])).toEqual([]);
+    expect(enteredArcBeat(["甲", "乙"]).length).toBe(1);
+  });
+
   it("势力传播：同势力的人当轮就知道（faction 事实）", () => {
     const t0 = firstTurn();
     const t1 = advanceWorldArcs({ ...baseInput, arcs: t0.arcs, facts: t0.facts, places: t0.places, round: 4, day: 11 });
@@ -106,5 +135,115 @@ describe("故事弧推一拍（引擎与面板共用）", () => {
     const fac = withFaction.facts.find((f) => f.id === "wf_fac")!;
     expect(fac.knows.find((k) => k.name === "顾长庚")).toMatchObject({ via: "faction", confidence: "certain" });
     expect(fac.knows.some((k) => k.name === "阿青")).toBe(false);
+  });
+
+  it("heavenSecret 透出：纯函数原样带出入参，没有就不带，且自身不调 LLM", () => {
+    const secret: HeavenSecret = {
+      id: "hs-turn",
+      title: "旧约背后的定数",
+      truth: "幕后人借论剑把五绝聚齐，只为取出山腹中的那件东西",
+      omens: ["驿马无字", "灰衣人不饮茶"],
+      inexorable: "无论玩家怎么做，旧约终将归位",
+      round: 3,
+    };
+    const t0 = firstTurn();
+    expect(t0.heavenSecret).toBeUndefined();
+    const t1 = advanceWorldArcs({ ...baseInput, arcs: t0.arcs, facts: t0.facts, places: t0.places, round: 4, heavenSecret: secret });
+    expect(t1.heavenSecret).toBe(secret);
+    // 纯函数无状态：不传就不带；调用方把 t1.heavenSecret 传回即可一路保留
+    const t2 = advanceWorldArcs({ ...baseInput, arcs: t1.arcs, facts: t1.facts, places: t1.places, round: 5 });
+    expect(t2.heavenSecret).toBeUndefined();
+    const t3 = advanceWorldArcs({ ...baseInput, arcs: t2.arcs, facts: t2.facts, places: t2.places, round: 6, heavenSecret: t1.heavenSecret });
+    expect(t3.heavenSecret).toBe(secret);
+    expect(mockGenerateHeavenSecret).not.toHaveBeenCalled();
+  });
+
+  it("advanceWorldArcsLLM：spawnHeavenSecret 且尚无时生成天机并透出；失败不崩", async () => {
+    const t0 = firstTurn();
+    const secret: HeavenSecret = {
+      id: "hs-llm",
+      title: "论剑的真正由头",
+      truth: "有人在暗中催着五绝齐聚，借这一场把旧账一次算清",
+      omens: ["山门外多了无字驿马"],
+      inexorable: "玩家只能陪这段命运走到结尾",
+      round: 4,
+    };
+    mockGenerateHeavenSecret.mockReset().mockResolvedValueOnce(secret);
+    mockGenerateArc.mockReset();
+    const out = await advanceWorldArcsLLM({
+      ...baseInput,
+      arcs: t0.arcs,
+      facts: t0.facts,
+      places: t0.places,
+      round: 4,
+      spawnHeavenSecret: true,
+    });
+    expect(out.heavenSecret).toEqual(secret);
+    expect(mockGenerateHeavenSecret).toHaveBeenCalledTimes(1);
+
+    // 已有天机时不再重复生成
+    const again = await advanceWorldArcsLLM({
+      ...baseInput,
+      arcs: out.arcs,
+      facts: out.facts,
+      places: out.places,
+      round: 5,
+      heavenSecret: secret,
+      spawnHeavenSecret: true,
+    });
+    expect(again.heavenSecret).toEqual(secret);
+    expect(mockGenerateHeavenSecret).toHaveBeenCalledTimes(1);
+
+    // 生成失败不崩、不带天机
+    mockGenerateHeavenSecret.mockRejectedValueOnce(new Error("llm down"));
+    const failed = await advanceWorldArcsLLM({
+      ...baseInput,
+      arcs: t0.arcs,
+      facts: t0.facts,
+      places: t0.places,
+      round: 4,
+      spawnHeavenSecret: true,
+    });
+    expect(failed.heavenSecret).toBeUndefined();
+    expect(failed.arcs.length).toBeGreaterThan(0);
+  });
+
+  it("默认自动续接：不传 spawnSequel，advanceWorldArcsLLM 也沿 opening/sequelHook 往下长一条后续", async () => {
+    const t0 = firstTurn();
+    const root = t0.arcs.find((a) => a.kind === "long")!;
+    root.stage = "active";
+    root.sequelHook = "旧约重提，牵出擂台下的暗室";
+    root.opening = "生死牌还空着一行，玩家可递话也可不去";
+    const template = seedArcs({ sessionId: "sess-turn", round: 4 }).find((a) => a.kind === "spark")!;
+    const sequel: WorldArc = {
+      ...template,
+      id: "seq-auto-1",
+      title: "旧约重提·暗室",
+      place: root.place,
+      stage: "rumor",
+      createdRound: 4,
+      dueRound: 14,
+      hidden: false,
+      parentArcId: root.id,
+      episode: 1,
+    };
+    mockGenerateArc.mockReset().mockResolvedValueOnce(sequel);
+    mockGenerateHeavenSecret.mockReset();
+    const out = await advanceWorldArcsLLM({
+      ...baseInput,
+      arcs: t0.arcs,
+      facts: t0.facts,
+      places: t0.places,
+      round: 4,
+    });
+    const joined = out.arcs.find((a) => a.id === "seq-auto-1");
+    expect(joined).toBeTruthy();
+    expect(joined!.parentArcId).toBe(root.id);
+    expect(joined!.episode).toBe(1);
+    expect(joined!.storyLine?.startsWith("旧约重提，牵出擂台下的暗室")).toBe(true);
+    // 提示词里带着后续钩子与天然口子
+    const clue = String(mockGenerateArc.mock.calls[0]?.[1]?.synopsis || "");
+    expect(clue).toContain(root.sequelHook!);
+    expect(clue).toContain(root.opening!);
   });
 });

@@ -16,8 +16,9 @@ import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions
 import { normalizeClock } from "@/core/game/world-clock";
 import { normalizePlaces, travelTo } from "@/core/game/place-ledger";
 import { factsKnownBy, normalizeFacts, playerFacts } from "@/core/game/world-facts";
-import { ARC_STANCE_LABEL, arcView, readArcs, type WorldArc } from "@/core/game/world-arcs";
-import { advanceWorldArcs, type ArcTurnResult } from "@/core/game/world-arcs-turn";
+import { ARC_STANCE_LABEL, arcProgress, arcView, canEnterArc, readArcs, type WorldArc } from "@/core/game/world-arcs";
+import { advanceWorldArcsLLM, type ArcTurnResult } from "@/core/game/world-arcs-turn";
+import { worldContextFromSnapshot } from "@/core/game/world-arcs-llm";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ async function load(sessionId: string) {
       id: true,
       currentRound: true,
       extensions: true,
-      saga: { select: { playAsName: true, characterSheets: true } },
+      saga: { select: { playAsName: true, characterSheets: true, sourceSnapshot: true } },
     },
   });
 }
@@ -46,15 +47,15 @@ function sheetsOf(raw: unknown): Record<string, { faction?: string }> {
 
 type Ext = ReturnType<typeof parseExtensions>;
 
-async function persist(sessionId: string, rawExtensions: unknown, next: Pick<Ext, "worldArcs" | "worldFacts" | "places">) {
+async function persist(sessionId: string, rawExtensions: unknown, next: Pick<Ext, "worldArcs" | "worldFacts" | "places" | "heavenSecret">) {
   const merged = mergeExtensions(rawExtensions, next as Partial<Ext>);
   await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: merged as any } });
 }
 
-function runTurn(
+async function runTurn(
   ext: Ext,
-  input: { sessionId: string; round: number; player: string; sheets: Record<string, { faction?: string }>; spawnSpark?: boolean; enterId?: string; enterPlace?: string },
-): ArcTurnResult {
+  input: { sessionId: string; round: number; player: string; sheets: Record<string, { faction?: string }>; spawnSpark?: boolean; spawnSequel?: boolean; spawnHeavenSecret?: boolean; enterId?: string; enterPlace?: string; sourceSnapshot?: unknown },
+): Promise<ArcTurnResult> {
   const places0 = normalizePlaces(ext.places);
   const clock = normalizeClock(ext.clock) as unknown as { day?: number };
   const day = typeof clock.day === "number" && Number.isFinite(clock.day) ? clock.day : undefined;
@@ -62,7 +63,9 @@ function runTurn(
   for (const [name, sheet] of Object.entries(input.sheets)) {
     if (sheet && typeof sheet.faction === "string" && sheet.faction.trim()) factionOf[name] = sheet.faction.trim();
   }
-  const state = advanceWorldArcs({
+  const world = worldContextFromSnapshot(input.sourceSnapshot);
+  const people = [...Object.keys(input.sheets), input.player].filter(Boolean);
+  const state = await advanceWorldArcsLLM({
     arcs: ext.worldArcs,
     facts: ext.worldFacts,
     places: places0,
@@ -70,10 +73,14 @@ function runTurn(
     round: input.round,
     ...(day !== undefined ? { day } : {}),
     player: input.player,
-    people: [...Object.keys(input.sheets), input.player].filter(Boolean),
+    people,
     factionOf,
     ...(input.spawnSpark ? { spawnSpark: true } : {}),
+    ...(input.spawnSequel ? { spawnSequel: true } : {}),
+    ...(input.spawnHeavenSecret ? { spawnHeavenSecret: true } : {}),
+    ...(ext.heavenSecret ? { heavenSecret: ext.heavenSecret } : {}),
     ...(input.enterId ? { enterId: input.enterId } : {}),
+    ...(world.bookName || world.synopsis ? { context: { ...world, existingPeople: people } } : {}),
   });
   // 入局＝真的动身：把地点账的「此刻所在」挪过去，记一次到访
   const goTo = (input.enterPlace || "").trim();
@@ -86,6 +93,9 @@ function payload(state: ArcTurnResult, player: string, round: number) {
     const view = arcView(arc);
     return {
       ...view,
+      // 能不能入局由核心判（已出风声的可见弧才行）；UI 不再自己猜
+      canEnter: canEnterArc(arc),
+      progress: arcProgress(arc),
       clashes: state.clashes
         .filter((c) => c.arcId === arc.id)
         .map((c) => ({ id: c.id, kind: c.kind, text: c.text })),
@@ -115,14 +125,15 @@ export async function GET(req: Request) {
   const player = String(row.saga?.playAsName || "").trim() || "玩家";
   const sheets = sheetsOf(row.saga?.characterSheets);
   const round = Math.max(1, row.currentRound || 1);
-  const state = runTurn(ext, { sessionId, round, player, sheets });
+  const state = await runTurn(ext, { sessionId, round, player, sheets, spawnHeavenSecret: true, sourceSnapshot: row.saga?.sourceSnapshot });
 
   const changed =
     JSON.stringify(state.arcs) !== JSON.stringify(ext.worldArcs || []) ||
     JSON.stringify(state.facts) !== JSON.stringify(ext.worldFacts || []) ||
-    JSON.stringify(state.places) !== JSON.stringify(ext.places || {});
+    JSON.stringify(state.places) !== JSON.stringify(ext.places || {}) ||
+    JSON.stringify(state.heavenSecret || null) !== JSON.stringify(ext.heavenSecret || null);
   if (changed) {
-    await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places });
+    await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
   }
   return NextResponse.json(payload(state, player, round));
 }
@@ -144,16 +155,27 @@ export async function POST(req: Request) {
     const arcId = String(body?.arcId || "").trim();
     const target = readArcs(ext.worldArcs).find((a) => a.id === arcId);
     if (!target) return NextResponse.json({ ok: false, error: "没有这条线" }, { status: 404 });
-    // 隐藏的随机事件「无人知晓」：不替玩家把人挪过去，只把它标成已入局
-    const state = runTurn(ext, {
+    if (!canEnterArc(target)) {
+      const why = target.hidden
+        ? "此乃天机，无人知晓，无从入局"
+        : target.stage === "seed"
+          ? "风声未出，还去不得"
+          : target.stage === "active"
+            ? "已经在局中了"
+            : "此事已了结";
+      return NextResponse.json({ ok: false, error: why }, { status: 409 });
+    }
+    // 入局＝真的动身去那处地方（非隐藏弧；隐藏弧本就不能入局）
+    const state = await runTurn(ext, {
       sessionId,
       round,
       player,
       sheets,
       enterId: arcId,
       ...(target.hidden ? {} : { enterPlace: target.place }),
+      sourceSnapshot: row.saga?.sourceSnapshot,
     });
-    await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places });
+    await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
     return NextResponse.json({
       ...payload(state, player, round),
       enteredAt: target.hidden ? undefined : target.place,
@@ -161,8 +183,8 @@ export async function POST(req: Request) {
   }
 
   if (action === "advance") {
-    const state = runTurn(ext, { sessionId, round: round + 1, player, sheets, spawnSpark: true });
-    await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places });
+    const state = await runTurn(ext, { sessionId, round: round + 1, player, sheets, spawnSpark: true, spawnSequel: true, spawnHeavenSecret: true, sourceSnapshot: row.saga?.sourceSnapshot });
+    await persist(sessionId, row.extensions, { worldArcs: state.arcs, worldFacts: state.facts, places: state.places, heavenSecret: state.heavenSecret });
     return NextResponse.json(payload(state, player, round + 1));
   }
 

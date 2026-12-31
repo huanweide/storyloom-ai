@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   arcHasConsciousness,
+  arcProgress,
   arcView,
   appendArc,
+  canEnterArc,
   enterArc,
   mergeArcFacts,
   nextArc,
@@ -105,6 +107,32 @@ describe("故事弧 · 有意识的随机事件", () => {
     let acc: WorldArc[] = [];
     for (let i = 0; i < 20; i++) acc = appendArc(acc, nextArc(acc, base, i));
     expect(acc.length).toBeLessThanOrEqual(12);
+  });
+
+  it("阶段轨：四步（已起念→初闻风声→正当时→已入局），当前步唯一；了结/落幕后不再有当前步", () => {
+    const long = allArcs().find((a) => a.kind === "long")!;
+    const labels = (a: WorldArc) => arcProgress(a).map((s) => `${s.label}${s.reached ? "✓" : ""}${s.current ? "●" : ""}`);
+    expect(labels(long)).toEqual(["已起念✓●", "初闻风声", "正当时", "已入局"]);
+    const rumor = tickArcs([long], long.createdRound + 1)[0];
+    expect(arcProgress(rumor).map((s) => s.current)).toEqual([false, true, false, false]);
+    expect(arcProgress(rumor).filter((s) => s.reached)).toHaveLength(2);
+    const done = { ...long, stage: "resolved" as const };
+    expect(arcProgress(done).every((s) => s.reached)).toBe(true);
+    expect(arcProgress(done).some((s) => s.current)).toBe(false);
+  });
+
+  it("能不能入局：只有「已出风声」（初闻风声/正当时）的可见弧才给入局；种子/隐藏/已入局/已了结都不行", () => {
+    const long = allArcs().find((a) => a.kind === "long")!;
+    const spark = allArcs().find((a) => a.kind === "spark")!;
+    expect(canEnterArc(long)).toBe(false); // seed
+    const rumor = { ...long, stage: "rumor" as const };
+    expect(canEnterArc(rumor)).toBe(true);
+    expect(canEnterArc({ ...long, stage: "open" as const })).toBe(true);
+    expect(canEnterArc({ ...long, stage: "active" as const })).toBe(false);
+    expect(canEnterArc({ ...long, stage: "resolved" as const })).toBe(false);
+    expect(canEnterArc({ ...long, stage: "expired" as const })).toBe(false);
+    // 隐藏随机事件：无人知晓，无从入局
+    expect(canEnterArc({ ...spark, stage: "open" })).toBe(false);
   });
 
   it("脏存档归一：缺 title/place 的丢弃，其余尽量保字段", () => {

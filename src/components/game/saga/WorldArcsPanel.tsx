@@ -4,6 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { PlayerFactView } from "@/core/game/world-facts";
 import "./world-arcs-panel.css";
 
+interface ArcProgressStep {
+  key: string;
+  label: string;
+  reached?: boolean;
+  current?: boolean;
+}
 interface ArcPayload {
   id: string;
   kind: string;
@@ -15,12 +21,25 @@ interface ArcPayload {
   stageLabel: string;
   stakes: string;
   sites: Array<{ name: string; tier: string; tierLabel: string; intro?: string; gate?: string; purpose?: string }>;
-  actors: Array<{ name: string; role: string; want: string; stance: string; stanceLabel: string; power?: number; knows?: string[] }>;
-  things?: Array<{ name: string; want: string; at?: string; holder?: string }>;
+  actors: Array<{ name: string; role: string; want: string; stance: string; stanceLabel: string; power?: number; knows?: string[]; identity?: string; peerless?: boolean; remembersPlayer?: string }>;
+  things?: Array<{ name: string; want: string; at?: string; holder?: string; effect?: string; fits?: string }>;
   clashes?: Array<{ id: string; kind: string; text: string }>;
   agenda: Array<{ stage: string; text: string }>;
   rewards: string[];
   hidden: boolean;
+  /** 能不能入局：由核心判定（已出风声的可见弧才行） */
+  canEnter?: boolean;
+  progress?: ArcProgressStep[];
+  /* 丰满化字段（2026-12-31） */
+  storyLine?: string;
+  sequelHook?: string;
+  episode?: number;
+  rewardItems?: Array<{ name: string; kind: string; effect: string }>;
+  nests?: Array<{ under: string; name: string; intro: string; purpose: string; gate?: string }>;
+  opening?: string;
+  autoBeat?: string;
+  spectacle?: string;
+  playerAnchor?: string;
 }
 type Payload = {
   ok: boolean;
@@ -106,119 +125,248 @@ export default function WorldArcsPanel({
   }
 
   const ordered = [...arcs].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+  const liveCount = arcs.filter((a) => !a.hidden && a.stage !== "resolved" && a.stage !== "expired").length;
+  const enteredCount = arcs.filter((a) => a.stage === "active").length;
 
   return (
     <div className="wa-panel" data-world-arcs="1">
       <div className="wa-top">
         <span className="wa-round">第 {round} 轮</span>
+        <span className="wa-count" data-world-arcs-count="1">
+          在走 {liveCount} 条 · 已入局 {enteredCount} 条
+        </span>
         {note && (
           <span className="wa-note" data-world-arcs-note="1">
             {note}
           </span>
         )}
-        <button type="button" className="wa-btn" disabled={!!busy} onClick={() => void post("advance")} data-world-arcs-advance="1">
-          {busy === "advance" ? "推演中…" : "推演一步"}
+        <button
+          type="button"
+          className="wa-btn"
+          disabled={!!busy}
+          onClick={() => void post("advance")}
+          data-world-arcs-advance="1"
+          title="不必点，局势自会顺着剧情、传闻与人物往下走；点一下只是提前听下一回风声"
+        >
+          {busy === "advance" ? "正听着…" : "提前听一回"}
         </button>
       </div>
+      {error && arcs.length > 0 && <p className="wa-inline-err">{error}</p>}
 
       {ordered.map((arc) => (
-        <article key={arc.id} className={`wa-card wa-${arc.kind}`} data-arc-kind={arc.kind}>
+        <article key={arc.id} className={`wa-card wa-${arc.kind}`} data-arc-kind={arc.kind} data-arc-id={arc.id}>
           <div className="wa-card-head">
             <span className={`wa-kind wa-kind-${arc.kind}`}>{arc.kindLabel}</span>
             <span className="wa-stage">{arc.stageLabel}</span>
-            {arc.hidden && <span className="wa-hidden" title="此事无人知晓，只是已经发生">无人知晓 · 天机</span>}
+            {arc.hidden && (
+              <span className="wa-hidden" title="此事无人知晓，只是已经发生">
+                无人知晓 · 天机
+              </span>
+            )}
           </div>
           <h3 className="wa-title">{arc.title}</h3>
           <p className="wa-place">发生在「{arc.place}」</p>
           <p className="wa-premise">{arc.premise}</p>
 
-          <div className="wa-block">
-            <span className="wa-label">不动它会怎样</span>
-            <p className="wa-stakes">{arc.stakes}</p>
-          </div>
-
-          {arc.sites.length > 0 && (
-            <div className="wa-block">
-              <span className="wa-label">地方与去处</span>
-              <ul className="wa-sites">
-                {arc.sites.map((s) => (
-                  <li key={s.name}>
-                    <b>{s.tierLabel} · {s.name}</b>
-                    {s.purpose && <span className="wa-site-purpose">{s.purpose}</span>}
-                    {s.gate && <em className="wa-gate">门禁：{s.gate}</em>}
-                  </li>
-                ))}
-              </ul>
-            </div>
+          {!arc.hidden && arc.progress && arc.progress.length > 0 && (
+            <ol className="wa-track" aria-label="阶段">
+              {arc.progress.map((s) => (
+                <li
+                  key={s.key}
+                  className={`wa-track-step${s.reached ? " wa-track-on" : ""}${s.current ? " wa-track-cur" : ""}`}
+                  data-reached={s.reached ? "1" : undefined}
+                  data-current={s.current ? "1" : undefined}
+                  aria-current={s.current ? "step" : undefined}
+                >
+                  {s.label}
+                </li>
+              ))}
+            </ol>
           )}
 
-          {arc.actors.length > 0 && (
-            <div className="wa-block">
-              <span className="wa-label">人在其中</span>
-              <ul className="wa-actors">
-                {arc.actors.map((a) => (
-                  <li key={a.name}>
-                    <b>{a.name}</b>
-                    <span className="wa-role">{a.role} · {a.stanceLabel}</span>
-                    <span className="wa-want">想要：{a.want}</span>
-                    {a.knows && a.knows.length > 0 && (
-                      <span className="wa-knows">知晓：{a.knows.join("；")}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          {arc.hidden ? (
+            <p className="wa-veil-note">天机不可泄：此事无人知晓，只待它自己浮出水面。</p>
+          ) : (
+            <>
+              {arc.clashes && arc.clashes.length > 0 && (
+                <div className="wa-block" data-world-arcs-clashes="1">
+                  <span className="wa-label">迟早会撞上</span>
+                  <ul className="wa-clashes">
+                    {arc.clashes.map((c) => (
+                      <li key={c.id}>{c.text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-          {arc.things && arc.things.length > 0 && (
-            <div className="wa-block" data-world-arcs-things="1">
-              <span className="wa-label">物在其中</span>
-              <ul className="wa-sites">
-                {arc.things.map((t) => (
-                  <li key={t.name}>
-                    <b>{t.name}</b>
-                    {t.holder && <span className="wa-role">在{t.holder}手里</span>}
-                    <span className="wa-want">它要：{t.want}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+              <details className="wa-details" open={arc.stage === "active" ? true : undefined}>
+                <summary
+                  className="wa-details-sum"
+                  onClick={(e) => {
+                    // 自己翻转：不依赖浏览器 / jsdom 对 <details> 的默认行为
+                    e.preventDefault();
+                    const d = e.currentTarget.parentElement as HTMLDetailsElement | null;
+                    if (d) d.open = !d.open;
+                  }}
+                >
+                  细看：去处 · 人 · 物
+                </summary>
 
-          {arc.clashes && arc.clashes.length > 0 && (
-            <div className="wa-block" data-world-arcs-clashes="1">
-              <span className="wa-label">迟早会撞上</span>
-              <ul className="wa-clashes">
-                {arc.clashes.map((c) => (
-                  <li key={c.id}>{c.text}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+                <div className="wa-block">
+                  <span className="wa-label">不动它会怎样</span>
+                  <p className="wa-stakes">{arc.stakes}</p>
+                </div>
 
-          {arc.agenda.length > 0 && (
-            <div className="wa-block">
-              <span className="wa-label">它会怎么走</span>
-              <ul className="wa-agenda">
-                {arc.agenda.slice(0, 3).map((a, i) => (
-                  <li key={i}>{a.text}</li>
-                ))}
-              </ul>
-            </div>
-          )}
+                {arc.sites.length > 0 && (
+                  <div className="wa-block">
+                    <span className="wa-label">地方与去处</span>
+                    <ul className="wa-sites">
+                      {arc.sites.map((s) => (
+                        <li key={s.name}>
+                          <b>
+                            {s.tierLabel} · {s.name}
+                          </b>
+                          {s.purpose && <span className="wa-site-purpose">{s.purpose}</span>}
+                          {s.gate && <em className="wa-gate">门禁：{s.gate}</em>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
-          {arc.rewards.length > 0 && (
-            <div className="wa-block">
-              <span className="wa-label">可能的所得</span>
-              <p className="wa-rewards">{arc.rewards.join(" · ")}</p>
-            </div>
-          )}
+                {arc.actors.length > 0 && (
+                  <div className="wa-block">
+                    <span className="wa-label">人在其中</span>
+                    <ul className="wa-actors">
+                      {arc.actors.map((a) => (
+                        <li key={a.name}>
+                          <b>{a.name}</b>
+                          <span className="wa-role">
+                            {a.role} · {a.stanceLabel}
+                            {a.peerless && <em className="wa-peerless">神人</em>}
+                          </span>
+                          <span className="wa-want">想要：{a.want}</span>
+                          {a.identity && <span className="wa-identity">来历：{a.identity}</span>}
+                          {a.remembersPlayer && <span className="wa-remembers">记得你：{a.remembersPlayer}</span>}
+                          {a.knows && a.knows.length > 0 && <span className="wa-knows">知晓：{a.knows.join("；")}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
-          <div className="wa-card-foot">
-            <button type="button" className="wa-btn wa-enter" disabled={!!busy} onClick={() => void post("enter", arc.id)} data-world-arcs-enter={arc.id}>
-              {busy === arc.id ? "记下…" : "入局"}
-            </button>
-          </div>
+                {arc.things && arc.things.length > 0 && (
+                  <div className="wa-block" data-world-arcs-things="1">
+                    <span className="wa-label">物在其中</span>
+                    <ul className="wa-sites">
+                      {arc.things.map((t) => (
+                        <li key={t.name}>
+                          <b>{t.name}</b>
+                          {t.holder && <span className="wa-role">在{t.holder}手里</span>}
+                          <span className="wa-want">它要：{t.want}</span>
+                          {t.effect && <span className="wa-effect">能用：{t.effect}</span>}
+                          {t.fits && <span className="wa-fit">配：{t.fits}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {arc.agenda.length > 0 && (
+                  <div className="wa-block">
+                    <span className="wa-label">它会怎么走</span>
+                    <ul className="wa-agenda">
+                      {arc.agenda.slice(0, 3).map((a, i) => (
+                        <li key={i}>{a.text}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {arc.nests && arc.nests.length > 0 && (
+                  <div className="wa-block">
+                    <span className="wa-label">内里更深一层</span>
+                    <ul className="wa-sites">
+                      {arc.nests.map((n) => (
+                        <li key={n.name}>
+                          <b>{n.name}</b>
+                          <span className="wa-role">在「{n.under}」之下</span>
+                          <span className="wa-site-purpose">{n.purpose}</span>
+                          {n.gate && <em className="wa-gate">门禁：{n.gate}</em>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {arc.storyLine && (
+                  <div className="wa-block">
+                    <span className="wa-label">来龙去脉</span>
+                    <p className="wa-storyline">{arc.storyLine}</p>
+                  </div>
+                )}
+
+                {arc.rewardItems && arc.rewardItems.length > 0 ? (
+                  <div className="wa-block">
+                    <span className="wa-label">可能的所得</span>
+                    <ul className="wa-sites">
+                      {arc.rewardItems.map((r) => (
+                        <li key={r.name}>
+                          <b>{r.name}</b>
+                          <span className="wa-role">{r.kind}</span>
+                          <span className="wa-effect">得了能用：{r.effect}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : arc.rewards.length > 0 ? (
+                  <div className="wa-block">
+                    <span className="wa-label">可能的所得</span>
+                    <p className="wa-rewards">{arc.rewards.join(" · ")}</p>
+                  </div>
+                ) : null}
+
+                {arc.sequelHook && !arc.hidden && (
+                  <div className="wa-block">
+                    <span className="wa-label">此事未完</span>
+                    <p className="wa-sequel">{arc.sequelHook}</p>
+                  </div>
+                )}
+
+                {!arc.hidden && (arc.opening || arc.autoBeat || arc.spectacle || arc.playerAnchor) && (
+                  <div className="wa-block wa-live" data-world-arcs-opening="1">
+                    <span className="wa-label">此事自己会走</span>
+                    {arc.opening && <p className="wa-auto"><b>留了口子：</b>{arc.opening}</p>}
+                    {arc.autoBeat && <p className="wa-auto"><b>你不去，它也会：</b>{arc.autoBeat}</p>}
+                    {arc.spectacle && <p className="wa-auto"><b>可旁观：</b>{arc.spectacle}</p>}
+                    {arc.playerAnchor && <p className="wa-anchor"><b>你已被卷进：</b>{arc.playerAnchor}</p>}
+                  </div>
+                )}
+              </details>
+
+              <div className="wa-card-foot">
+                {arc.canEnter ? (
+                  <button
+                    type="button"
+                    className="wa-btn wa-enter"
+                    disabled={!!busy}
+                    onClick={() => void post("enter", arc.id)}
+                    data-world-arcs-enter={arc.id}
+                  >
+                    {busy === arc.id ? "记下…" : "入局"}
+                  </button>
+                ) : arc.stage === "seed" ? (
+                  <button type="button" className="wa-btn wa-enter" disabled title="还没人知道这桩事，去不得">
+                    风声未出
+                  </button>
+                ) : arc.stage === "active" ? (
+                  <span className="wa-entered-tag">已入局</span>
+                ) : (
+                  <span className="wa-ended-tag">{arc.stageLabel}</span>
+                )}
+              </div>
+            </>
+          )}
         </article>
       ))}
 

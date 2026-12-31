@@ -187,6 +187,107 @@
   font-size: 11.5px;
   color: #9fd3bd;
 }
+.wa-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: #cdbd9c;
+  letter-spacing: 0.02em;
+}
+.wa-count + .wa-note {
+  margin-left: 6px;
+}
+.wa-inline-err {
+  margin: 0;
+  font-size: 12px;
+  color: #e0a08f;
+}
+.wa-track {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.wa-track-step {
+  flex: 1;
+  position: relative;
+  padding-top: 8px;
+  font-size: 10.5px;
+  text-align: center;
+  color: #9a8a70;
+  letter-spacing: 0.02em;
+}
+.wa-track-step::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 2px;
+  background: rgba(126, 104, 72, 0.28);
+}
+.wa-track-step:first-child::before {
+  left: 20%;
+}
+.wa-track-step:last-child::before {
+  right: 20%;
+}
+.wa-track-on {
+  color: #3b3327;
+}
+.wa-track-on::before {
+  background: #b98a3a;
+}
+.wa-track-cur {
+  color: #9b3a2c;
+  font-weight: 600;
+}
+.wa-track-cur::before {
+  background: #9b3a2c;
+}
+.wa-veil-note {
+  margin: 8px 0 2px;
+  padding: 6px 8px;
+  border-left: 2px solid #b98a3a;
+  background: rgba(185, 138, 58, 0.1);
+  font-size: 12px;
+  color: #6f5a3c;
+}
+.wa-details {
+  margin: 6px 0 2px;
+}
+.wa-details-sum {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: #8a5a12;
+  letter-spacing: 0.04em;
+  user-select: none;
+  list-style: none;
+}
+.wa-details-sum::-webkit-details-marker {
+  display: none;
+}
+.wa-details-sum::before {
+  content: "▸ ";
+  color: #b09a72;
+}
+.wa-details[open] .wa-details-sum::before {
+  content: "▾ ";
+}
+.wa-details[open] > .wa-block:first-of-type {
+  margin-top: 6px;
+}
+.wa-entered-tag {
+  font-size: 11.5px;
+  color: #9b3a2c;
+  border: 1px solid rgba(155, 58, 44, 0.4);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.wa-ended-tag {
+  font-size: 11.5px;
+  color: #6f6250;
+}
 .wa-rewards {
   margin: 0;
   font-size: 12.5px;
@@ -231,3 +332,73 @@
   padding: 0 4px;
   margin-right: 6px;
 }
+
+/* ── 丰满化字段（2026-12-31）── */
+.wa-identity {
+  display: block;
+  font-size: 11.5px;
+  color: #6b5a43;
+  margin-top: 1px;
+}
+.wa-effect {
+  display: block;
+  font-size: 12px;
+  color: #2f6b57;
+  margin-top: 1px;
+}
+.wa-fit {
+  display: block;
+  font-size: 11px;
+  color: #8a6a3a;
+  margin-top: 1px;
+}
+.wa-storyline {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #4a3d2b;
+}
+.wa-sequel {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #9b3a2c;
+}
+
+/* ── 智展开：神人 / 记得你 / 世界自己会走（2026-12-31 二轮）── */
+.wa-peerless {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-style: normal;
+  font-size: 10.5px;
+  color: #fdf3dd;
+  background: #9b3a2c;
+  border-radius: 2px;
+  letter-spacing: .05em;
+}
+.wa-remembers {
+  display: block;
+  font-size: 11.5px;
+  color: #9b3a2c;
+  margin-top: 1px;
+}
+.wa-live {
+  border-left: 3px solid #9b3a2c;
+  padding-left: 9px;
+  background: rgba(155, 58, 44, .05);
+}
+.wa-auto {
+  margin: 3px 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #4a3d2b;
+}
+.wa-auto b { color: #7b3c2c; }
+.wa-anchor {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #2f6b57;
+}
+.wa-anchor b { color: #1f5343; }

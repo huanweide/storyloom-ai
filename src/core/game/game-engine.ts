@@ -84,8 +84,9 @@ import { appendFacts, normalizeFacts, renderLedgerForPrompt } from "./world-fact
 import { factsFromKnownEvents } from "./world-facts-adapters";
 import { readArcs } from "./world-arcs";
 import { collideWants } from "./world-wants";
-import { renderArcsBoard, renderFateBoard } from "./world-arcs-prompt";
-import { advanceWorldArcs } from "./world-arcs-turn";
+import { renderArcsBoard, renderFateBoard, renderHeavenSecret } from "./world-arcs-prompt";
+import { advanceWorldArcsLLM, enteredArcBeat } from "./world-arcs-turn";
+import { worldContextFromSnapshot } from "./world-arcs-llm";
 // 「与此同时」（2026-11-27）：把每拍世界自己长出来的事挑一条给玩家看见，
 // 否则即时演算只发生在后台——事件簿里有，正文里没有，玩家感觉世界是静止的。
 import { describeWorldBeat } from "./world-beat";
@@ -1978,7 +1979,16 @@ worldStateInjected?: boolean;
     const arcs = readArcs((extNow as any).worldArcs);
     if (arcs.length) {
       const clashes = collideWants(arcs);
-      ctx.fateBoard = [renderArcsBoard(arcs, clashes), renderFateBoard(arcs, clashes)].filter(Boolean).join("\n\n");
+      // 已踏足的层级（2026-12-31 二轮）：叙事认这条长账——去过的写成亲历，没去的不能写成去过
+      const visitedSites = normalizePlaces((extNow as any).places).siteVisits || {};
+      const secret = (extNow as any).heavenSecret;
+      ctx.fateBoard = [
+        renderArcsBoard(arcs, clashes, { visited: visitedSites }),
+        renderFateBoard(arcs, clashes),
+        renderHeavenSecret(secret),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
     }
   }
 
@@ -4498,7 +4508,9 @@ worldStateInjected?: boolean;
 
   // 故事弧推一拍（2026-12-31）：「游戏推着我走」——回合收尾天下自己往前走一步；
   // 玩家走到弧里写的地方就算入局；每三轮回起一条新的随机事件（隐藏，只提醒推演者）。
-  const arcTurn = advanceWorldArcs({
+  const arcWorld = worldContextFromSnapshot(sagaRowEarly?.sourceSnapshot);
+  const arcPeople = [...ctx.characters.map((c) => c.name), ctx.playAsName || ""].filter(Boolean);
+  const arcTurn = await advanceWorldArcsLLM({
     arcs: (extNext as any).worldArcs,
     facts: (extNext as any).worldFacts,
     places: nextPlaces,
@@ -4506,11 +4518,29 @@ worldStateInjected?: boolean;
     round: newRound,
     ...(typeof nextClock.day === "number" ? { day: nextClock.day } : {}),
     player: ctx.playAsName || "玩家",
-    people: [...ctx.characters.map((c) => c.name), ctx.playAsName || ""].filter(Boolean),
+    people: arcPeople,
     spawnSpark: newRound % 3 === 0,
     spawnCave: newRound % 5 === 0,
+    spawnSequel: true,
+    spawnHeavenSecret: newRound === 1,
+    ...((extNext as any).heavenSecret ? { heavenSecret: (extNext as any).heavenSecret } : {}),
     currentPlace: nextPlaces.current,
+    ...(arcWorld.bookName || arcWorld.synopsis
+      ? { context: { ...arcWorld, existingPeople: arcPeople } }
+      : {}),
   });
+
+  // 入局回执（2026-12-31）：「游戏推着我走」的可见回声——玩家这回合走进了某条弧的地方，
+  // 就在正文后补一句「你已踏进「X」的局里」（不进正文提示词，不打断阅读，最多一条）。
+  if (arcTurn.entered.length > 0) {
+    const beat = enteredArcBeat(arcTurn.entered).filter((l) => !worldBeat.includes(l));
+    if (beat.length) {
+      worldBeat.push(...beat);
+      consequences.world = [...consequences.world, ...beat];
+      attemptReceipt.worldLines = consequences.world;
+      attemptReceipt.worldBeat = worldBeat;
+    }
+  }
 
   const extForWrite = serializeExtensions({
     ...extNext,
@@ -4522,6 +4552,7 @@ worldStateInjected?: boolean;
     // 故事弧与事实簿（2026-12-31）：这两本在回合收尾时一起往前走，下一轮提示词读的就是它们
     worldArcs: arcTurn.arcs,
     worldFacts: arcTurn.facts,
+    ...(arcTurn.heavenSecret ? { heavenSecret: arcTurn.heavenSecret } : {}),
     // 推演结果落库：不落的话，下一轮提示词里就没有"这世界发生过什么"，
     // 玩家走进废墟，模型还在写香火鼎盛。
     sim: { ...tick.sim, relations: socialRelations },

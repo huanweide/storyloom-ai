@@ -30,7 +30,7 @@ import { migrateLegacyClock, normalizeClock, type WorldClock } from "./world-clo
 import { normalizeAssets, type PlaceAsset } from "./world-places";
 import { normalizePlaces, type PlaceState } from "./place-ledger";
 import { normalizeFacts, type WorldFact } from "./world-facts";
-import { readArcs, type WorldArc } from "./world-arcs";
+import { readArcs, normalizeHeavenSecret, type WorldArc, type HeavenSecret } from "./world-arcs";
 import { normalizeExploreMap, type ExploreMapState } from "./explore-map";
 import { normalizeWorldEvents, type WorldEvent } from "./world-events";
 import { EMPTY_SIM, type WorldSimState } from "./world-sim";
@@ -384,6 +384,8 @@ export interface GameExtensions {
   worldFacts?: WorldFact[];
   /** 故事弧（2026-12-31）：长期事件 / 长期资源渠道 / 随机事件 */
   worldArcs?: WorldArc[];
+  /** 底层天机（2026-12-31 智展开）：牵动所有大事的暗线，只给推演者，不下发玩家 */
+  heavenSecret?: HeavenSecret;
   /** 只留在服务端，客户端从在场人物中取实际听见的词句。 */
   tidings?: Network;
   orders?: import("./orders").Order[];
@@ -741,6 +743,7 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if (Array.isArray(obj.worldIntel)) out.worldIntel=readIntel(obj.worldIntel);
   if (Array.isArray(obj.worldFacts)) out.worldFacts = normalizeFacts(obj.worldFacts);
   if (Array.isArray(obj.worldArcs)) out.worldArcs = readArcs(obj.worldArcs);
+  { const hs = normalizeHeavenSecret(obj.heavenSecret); if (hs) out.heavenSecret = hs; }
   const orders=readOrders(obj.orders);
   if(orders.length)out.orders=orders;
   const orderPrep=normalizeOrderPrep(obj.orderPrep);
@@ -1092,6 +1095,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if (ext.worldIntel) out.worldIntel=readIntel(ext.worldIntel);
   if (ext.worldFacts?.length) out.worldFacts = normalizeFacts(ext.worldFacts);
   if (ext.worldArcs?.length) out.worldArcs = readArcs(ext.worldArcs);
+  if (ext.heavenSecret) out.heavenSecret = normalizeHeavenSecret(ext.heavenSecret) ?? undefined;
   if(ext.orders?.length)out.orders=readOrders(ext.orders);
   const cleanOrderPrep=normalizeOrderPrep(ext.orderPrep);
   if(cleanOrderPrep)out.orderPrep=cleanOrderPrep;
@@ -1306,6 +1310,7 @@ export function inheritCrossChapterMemory(raw: unknown): Partial<GameExtensions>
     ...(ext.worldIntel ? {worldIntel:readIntel(ext.worldIntel)} : {}),
     ...(ext.worldFacts?.length ? {worldFacts:normalizeFacts(ext.worldFacts)} : {}),
     ...(ext.worldArcs?.length ? {worldArcs:readArcs(ext.worldArcs)} : {}),
+    ...(ext.heavenSecret ? {heavenSecret:normalizeHeavenSecret(ext.heavenSecret) ?? undefined} : {}),
     ...(ext.orders?.length?{orders:readOrders(ext.orders)}:{}),
     // orderPrep 绑定本章 round 与临时地点快照，跨章换新 session（round 从 1 重算）不继承，防止轮次错位与旧准备跨章生效。
     ...(ext.rainAuction ? {rainAuction:normalizeRainAuction(ext.rainAuction)} : {}),

@@ -47,6 +47,12 @@ export interface ArcActor {
   want: string;
   stance: ArcStance;
   power: number;
+  /** 护照（2026-12-31 丰满化）：出身/门派/师承/为何在此，杜绝「白板人」 */
+  identity?: string;
+  /** 神人（2026-12-31 智展开）：周伯通式角色，不按常理、来去自如、不受 power 约束 */
+  peerless?: boolean;
+  /** 他记不记得玩家、对玩家是什么态度（双向记忆：角色得记住玩家） */
+  remembersPlayer?: string;
 }
 
 export interface ArcAgenda {
@@ -67,6 +73,30 @@ export interface ArcThing {
   at?: string;
   /** 现在在谁手里 */
   holder?: string;
+  /** 名实相符的可用效果（2026-12-31 丰满化）：这物品究竟能做什么、对谁生效 */
+  effect?: string;
+  /** 谁配得上用它 / 能力对应哪个角色（名实相符、大众统一认知） */
+  fits?: string;
+}
+
+/** 奖励（2026-12-31 丰满化）：功法/修炼资源/器物都必须有实际效果，不是空名 */
+export interface ArcReward {
+  name: string;
+  /** 功法 / 修炼资源 / 器物 / 人脉 / 声望… */
+  kind: string;
+  /** 拿到后到底有什么用 —— 必填 */
+  effect: string;
+}
+
+/** 多层嵌套地图（2026-12-31 丰满化）：site 之内还能再展开的层，如「洞中洞」「塔中塔」 */
+export interface ArcNest {
+  /** 挂在哪个 site 名之下 */
+  under: string;
+  name: string;
+  intro: string;
+  purpose: string;
+  /** 更深的门槛 */
+  gate?: string;
 }
 
 export interface WorldArc {
@@ -92,6 +122,44 @@ export interface WorldArc {
   /** 无人知晓：只提醒推演者，不进任何角色视野 */
   hidden: boolean;
   revRound?: number;
+
+  /* ── 延展与回响（2026-12-31 丰满化，全可选，旧档容错） ── */
+  /** 完整故事线：本源→来源→本次→后续→可收束的结局，给 LLM 一条清晰主线 */
+  storyLine?: string;
+  /** 这条弧由哪一条弧引出（本源/上一拍的后续），有来源就有回响 */
+  parentArcId?: string;
+  /** 后续钩子：玩家不理会时，下一拍会沿它长出的后续事件（可复用、有回响） */
+  sequelHook?: string;
+  /** 已延续到第几拍（0＝本源，1＝第一次后续…） */
+  episode?: number;
+  /** 结构化奖励（名字+类别+实际效果）；与 rewards 并列，有则展示效果 */
+  rewardItems?: ArcReward[];
+  /** 多层嵌套地图：site 之内还能再展开的层 */
+  nests?: ArcNest[];
+
+  /* ── 智展开（2026-12-31 二轮，全可选，旧档容错） ── */
+  /** 天然展开口子：故事本身留的、玩家能插手的入口；玩家可以选择不去，不去就顺着别人发展 */
+  opening?: string;
+  /** 玩家不动时，世界自己会走的那一步（不依赖按钮/玩家操作，故事自带方向的力） */
+  autoBeat?: string;
+  /** 观摩：玩家亲历但不主导的史诗级场面（第一次见到五绝级/神人、两大高手对决…） */
+  spectacle?: string;
+  /** 玩家锚点：玩家在此事里被世界「定住」的身份/因果（有人记仇、有人托付、名声落下） */
+  playerAnchor?: string;
+}
+
+/** 底层天机（2026-12-31 智展开）：压在世界底下、牵动所有大事的一条暗线，只给推演者看端倪 */
+export interface HeavenSecret {
+  id: string;
+  /** 天机标题（推演者内部称谓，不下发玩家） */
+  title: string;
+  /** 真正的幕后/本源：为何五绝齐聚、谁在推动、天命走向 */
+  truth: string;
+  /** 已经发生的、无人知晓的端倪（只许侧写，不许点破） */
+  omens: string[];
+  /** 天机不受玩家操作改写：玩家能做的只是陪某段命运走到结尾 */
+  inexorable: string;
+  round: number;
 }
 
 export const MAX_ARCS = 12;
@@ -116,6 +184,45 @@ export const ARC_TIER_LABEL: Record<ArcTier, string> = {
   inner: "内城",
   core: "里城",
 };
+
+/* ── 阶段轨 / 可入局（2026-12-31 体验）──────────────────────── */
+
+export type ArcStepKey = "seed" | "rumor" | "open" | "active";
+
+export interface ArcProgressStep {
+  key: ArcStepKey;
+  label: string;
+  reached: boolean;
+  current: boolean;
+}
+
+const PROGRESS_STEPS: Array<{ key: ArcStepKey; label: string }> = [
+  { key: "seed", label: ARC_STAGE_LABEL.seed },
+  { key: "rumor", label: ARC_STAGE_LABEL.rumor },
+  { key: "open", label: ARC_STAGE_LABEL.open },
+  { key: "active", label: ARC_STAGE_LABEL.active },
+];
+
+/** 一条弧走到哪了：四步轨（已起念→初闻风声→正当时→已入局）；了结/落幕后四步都算走过、无当前步。 */
+export function arcProgress(arc: WorldArc): ArcProgressStep[] {
+  const ended = arc.stage === "resolved" || arc.stage === "expired";
+  const idx = ended ? PROGRESS_STEPS.length - 1 : PROGRESS_STEPS.findIndex((s) => s.key === arc.stage);
+  return PROGRESS_STEPS.map((s, i) => ({
+    key: s.key,
+    label: s.label,
+    reached: ended ? true : i <= idx,
+    current: !ended && i === idx,
+  }));
+}
+
+/**
+ * 能不能「入局」：只有已出风声的可见弧（初闻风声 / 正当时）。
+ * 已起念＝还没人知道；隐藏随机事件＝无人知晓；已入局/已了结/已落幕＝不用再入。
+ */
+export function canEnterArc(arc: WorldArc): boolean {
+  if (arc.hidden) return false;
+  return arc.stage === "rumor" || arc.stage === "open";
+}
 
 export const ARC_STANCE_LABEL: Record<ArcStance, string> = {
   guardian: "守关",
@@ -190,6 +297,40 @@ export function arcHasConsciousness(arc: WorldArc): { ok: boolean; missing: stri
     if (!t.name.trim() || !t.want.trim() || t.want.trim().length < 3) missing.push(`things[${i}].want`);
   }
   if (!arc.agenda.length) missing.push("agenda");
+  return { ok: missing.length === 0, missing };
+}
+
+/**
+ * 丰满度检查（2026-12-31 用户令）：LLM 生成的弧必须过这一关才收。
+ * 要求：完整故事线、人物护照（为何在此）、物品可用效果、奖励实际效果、后续钩子、多层嵌套。
+ * 旧档/模板弧不强制走这里，只有 LLM 生成路径调用。
+ */
+export function arcRichness(arc: WorldArc): { ok: boolean; missing: string[] } {
+  const missing: string[] = [];
+  if (!arc.storyLine || arc.storyLine.trim().length < 12) missing.push("storyLine");
+  for (const [i, a] of arc.actors.entries()) {
+    if (!a.identity || a.identity.trim().length < 6) missing.push(`actors[${i}].identity`);
+  }
+  for (const [i, t] of (arc.things || []).entries()) {
+    if (!t.effect || t.effect.trim().length < 4) missing.push(`things[${i}].effect`);
+  }
+  const rewards = arc.rewardItems || [];
+  if (!rewards.length && !arc.sequelHook) missing.push("rewards/sequelHook");
+  for (const [i, r] of rewards.entries()) {
+    if (!r.effect || r.effect.trim().length < 4) missing.push(`rewardItems[${i}].effect`);
+  }
+  if (!arc.sequelHook || arc.sequelHook.trim().length < 6) missing.push("sequelHook");
+  // 智展开（2026-12-31 二轮）：故事本身要留展开的口子，且玩家不动时世界自己会长，不能等按钮
+  if (!arc.opening || arc.opening.trim().length < 6) missing.push("opening");
+  if (!arc.autoBeat || arc.autoBeat.trim().length < 6) missing.push("autoBeat");
+  // 有的放矢：角色得记住玩家 / 玩家被世界定住，至少留一头
+  if (!arc.playerAnchor && !arc.actors.some((a) => a.remembersPlayer && a.remembersPlayer.trim().length >= 4)) {
+    missing.push("remembersPlayer/playerAnchor");
+  }
+  // 激烈度：赌注不能是「讨名分」这类温吞文斗，得有真实代价（生死/存亡/血/夺/覆灭/绝…）
+  if (!/死|命|血|杀|覆|灭|亡|夺|废|断|绝|败|屠|裂|战|劫|囚|废掉|身败|存亡|易主|易帜|归谁|归属|生死/.test(arc.stakes)) {
+    missing.push("stakes:intensity");
+  }
   return { ok: missing.length === 0, missing };
 }
 
@@ -610,6 +751,9 @@ export function normalizeArc(raw: unknown): WorldArc | null {
           want: str(x.want, 70),
           stance: (STANCES as string[]).includes(String(x.stance)) ? (x.stance as ArcStance) : "wildcard",
           power: Math.max(1, Math.min(100, int(x.power) || 50)),
+          ...(str(x.identity, 120) ? { identity: str(x.identity, 120) } : {}),
+          ...(x.peerless === true ? { peerless: true } : {}),
+          ...(str(x.remembersPlayer, 100) ? { remembersPlayer: str(x.remembersPlayer, 100) } : {}),
         }))
         .filter((a) => a.name && a.want)
         .slice(0, 6)
@@ -622,6 +766,8 @@ export function normalizeArc(raw: unknown): WorldArc | null {
           want: str(x.want, 70),
           ...(str(x.at, 20) ? { at: str(x.at, 20) } : {}),
           ...(str(x.holder, 16) ? { holder: str(x.holder, 16) } : {}),
+          ...(str(x.effect, 100) ? { effect: str(x.effect, 100) } : {}),
+          ...(str(x.fits, 40) ? { fits: str(x.fits, 40) } : {}),
         }))
         .filter((t) => t.name && t.want)
         .slice(0, 6)
@@ -637,6 +783,26 @@ export function normalizeArc(raw: unknown): WorldArc | null {
         .slice(0, 8)
     : [];
   const rewards = Array.isArray(o.rewards) ? o.rewards.map((x) => str(x, 40)).filter(Boolean).slice(0, 6) : [];
+  const rewardItems: ArcReward[] = Array.isArray(o.rewardItems)
+    ? o.rewardItems
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x))
+        .map((x) => ({ name: str(x.name, 30), kind: str(x.kind, 20), effect: str(x.effect, 100) }))
+        .filter((r) => r.name && r.effect)
+        .slice(0, 6)
+    : [];
+  const nests: ArcNest[] = Array.isArray(o.nests)
+    ? o.nests
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x))
+        .map((x) => ({
+          under: str(x.under, 20),
+          name: str(x.name, 20),
+          intro: str(x.intro, 80),
+          purpose: str(x.purpose, 60),
+          ...(str(x.gate, 40) ? { gate: str(x.gate, 40) } : {}),
+        }))
+        .filter((n) => n.under && n.name && n.purpose)
+        .slice(0, 6)
+    : [];
   return {
     id: str(o.id, 60) || arcHashId(kind, place, int(o.createdRound), title),
     kind,
@@ -656,6 +822,36 @@ export function normalizeArc(raw: unknown): WorldArc | null {
     rewards,
     hidden: o.hidden === true,
     ...(int(o.revRound) ? { revRound: int(o.revRound) } : {}),
+    ...(str(o.storyLine, 400) ? { storyLine: str(o.storyLine, 400) } : {}),
+    ...(str(o.parentArcId, 60) ? { parentArcId: str(o.parentArcId, 60) } : {}),
+    ...(str(o.sequelHook, 160) ? { sequelHook: str(o.sequelHook, 160) } : {}),
+    ...(o.episode !== undefined && o.episode !== null && Number.isFinite(Number(o.episode))
+      ? { episode: Math.max(0, Math.min(99, Math.trunc(Number(o.episode)))) }
+      : {}),
+    ...(rewardItems.length ? { rewardItems } : {}),
+    ...(nests.length ? { nests } : {}),
+    ...(str(o.opening, 160) ? { opening: str(o.opening, 160) } : {}),
+    ...(str(o.autoBeat, 160) ? { autoBeat: str(o.autoBeat, 160) } : {}),
+    ...(str(o.spectacle, 160) ? { spectacle: str(o.spectacle, 160) } : {}),
+    ...(str(o.playerAnchor, 160) ? { playerAnchor: str(o.playerAnchor, 160) } : {}),
+  };
+}
+
+/** 底层天机归一（只给推演者，玩家视图永不出现）。 */
+export function normalizeHeavenSecret(raw: unknown): HeavenSecret | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const title = str(o.title, 60);
+  const truth = str(o.truth, 400);
+  if (!title || truth.length < 12) return null;
+  const omens = Array.isArray(o.omens) ? o.omens.map((x) => str(x, 120)).filter(Boolean).slice(0, 6) : [];
+  return {
+    id: str(o.id, 60) || arcHashId("long", title, int(o.round), "heaven-secret"),
+    title,
+    truth,
+    omens,
+    inexorable: str(o.inexorable, 200),
+    round: int(o.round),
   };
 }
 
@@ -900,6 +1096,15 @@ export interface ArcView {
   agenda: ArcAgenda[];
   rewards: string[];
   hidden: boolean;
+  storyLine?: string;
+  sequelHook?: string;
+  episode?: number;
+  rewardItems?: ArcReward[];
+  nests?: ArcNest[];
+  opening?: string;
+  autoBeat?: string;
+  spectacle?: string;
+  playerAnchor?: string;
 }
 
 /** 层名：长期资源渠道用「外城/内城/里城」，其余事件用「外围/内层/核心」。 */
@@ -924,5 +1129,14 @@ export function arcView(arc: WorldArc): ArcView {
     agenda: arc.agenda.filter((a) => a.stage === arc.stage || a.stage === "seed" || a.stage === "open"),
     rewards: arc.rewards,
     hidden: arc.hidden,
+    ...(arc.storyLine ? { storyLine: arc.storyLine } : {}),
+    ...(arc.sequelHook ? { sequelHook: arc.sequelHook } : {}),
+    ...(arc.episode !== undefined ? { episode: arc.episode } : {}),
+    ...(arc.rewardItems?.length ? { rewardItems: arc.rewardItems } : {}),
+    ...(arc.nests?.length ? { nests: arc.nests } : {}),
+    ...(arc.opening ? { opening: arc.opening } : {}),
+    ...(arc.autoBeat ? { autoBeat: arc.autoBeat } : {}),
+    ...(arc.spectacle ? { spectacle: arc.spectacle } : {}),
+    ...(arc.playerAnchor ? { playerAnchor: arc.playerAnchor } : {}),
   };
 }
