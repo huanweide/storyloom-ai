@@ -1,5 +1,110 @@
 import { parseRealm } from "./combat";
 
+/* ═══ 平滑曲线（2026-12-31 第三批用户令）：品级不再是跳档，每一分都有意义 ═══ */
+
+/** 品级区间内线性插值：紫品下沿 1.55 → 逼近上沿时平滑趋向极品 1.85。
+    score 未知（显式标注）时取该档中值 mult——标「紫品」= 紫品中段实力。 */
+export function tierMultSmooth(tier: ArtifactTier, score?: number | null): number {
+  if (!Number.isFinite(score as number)) return tier.mult;
+  const s = score as number;
+  const pos = Math.max(0, Math.min(1, (s - tier.scoreMin) / Math.max(1, tier.scoreMax - tier.scoreMin)));
+  const idx = ARTIFACT_TIERS.indexOf(tier);
+  const next = ARTIFACT_TIERS[idx + 1];
+  if (!next) return tier.mult;                       // 传说封顶，区间内不再向上插
+  return Math.round((tier.mult + (next.mult - tier.mult) * pos) * 100) / 100;
+}
+
+/* ═══ 功法升级（炉火纯青 → 品级晋升）═══
+   熟练度满级（xp ≥ need+5，即 stageOf 的「炉火纯青」）后功法可进阶：
+   品级 +1 档写回 arts[].tier；名字演变走表（小李飞刀 → 大李飞刀），表外名字不变只升档。
+   纯函数：不改卡，返回 patch 让调用方落账——升不升、何时升由玩法层决定。 */
+export const EVOLVE_NAME: Record<string, string> = {
+  "小李飞刀": "大李飞刀",
+  "回浪剑": "怒浪回澜剑",
+  "飞花剑谱": "飞花乱影谱",
+  "断念拳": "断念崩心拳",
+  "一阳指": "一阳玄指",
+  "雨隙指": "雨隙贯虹指",
+  "缺页掌": "缺页残卷掌",
+  "飞镖": "燕回三绝镖",
+};
+
+export interface ArtEvolution {
+  from: string;
+  to: string;
+  tierFrom: string;
+  tierTo: string;
+  /** true = 名字随品级演变（表内命中）；false = 只升档不改名 */
+  renamed: boolean;
+  /** 落账 patch：写回 powerPanel.arts[] 的对应条目 */
+  patch: { tier: string; name: string };
+}
+
+export function evolveArt(
+  name: string,
+  card: Record<string, any> | undefined | null,
+): ArtEvolution | null {
+  const arts = card?.powerPanel?.arts;
+  if (!Array.isArray(arts)) return null;
+  const hit = arts.find((a: any) => a && String(a?.name || "").trim() === name);
+  if (!hit) return null;
+  // 满级判定优先看 lesson 的 xp（连续），回落看 mastery 文案（离散）
+  const lesson = Array.isArray(card?.study?.lessons)
+    ? (card.study.lessons as Array<{ name?: string; xp?: number; need?: number }>).find(
+        (l) => l && String(l.name || "").trim() === name)
+    : undefined;
+  const lessonXp = lesson && Number.isSafeInteger(lesson.xp) ? (lesson.xp as number) : null;
+  const lessonNeed = lesson && Number.isSafeInteger(lesson.need) ? (lesson.need as number) : null;
+  const mastered = lessonXp != null && lessonNeed != null
+    ? lessonXp >= lessonNeed + 5
+    : /化境|炉火纯青/.test(String(hit.mastery || ""));
+  if (!mastered) return null;
+  const base = { force: 6 };
+  const current = artTierOf(name, card, base);
+  const idx = ARTIFACT_TIERS.indexOf(current);
+  const next = ARTIFACT_TIERS[idx + 1];
+  if (!next) return null;                             // 已是传说——封顶，进化空间留给后续体系
+  const to = EVOLVE_NAME[name] || name;
+  return {
+    from: name,
+    to,
+    tierFrom: current.label,
+    tierTo: next.label,
+    renamed: to !== name,
+    patch: { tier: next.key, name: to },
+  };
+}
+
+/* ═══ 效果不一定（同一功法，每一手都不同）═══
+   确定性浮动：hashSeed(功法名+回合种子) → mulberry32 → 0.75-1.30。
+   纯函数零随机源——同一局同一拍永远同一结果（可回放、可测试）。
+   三档人话：≥1.15 超常发挥 / ≤0.85 失手 / 其余平平。 */
+function hashStr(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export interface ArtVariance {
+  mul: number;
+  mood: "超常发挥" | "平平无奇" | "偶有失手";
+}
+
+export function artVariance(artName: string, roundSeed: number): ArtVariance {
+  const s = (hashStr(String(artName || "")) ^ (roundSeed + 0x9e3779b1)) >>> 0;
+  const v = Math.imul(s ^ (s >>> 15), s | 1) >>> 0;
+  // JS 的 ^ 返回有符号 int32——最高位为 1 时会变负数穿透下界，必须 >>> 0 归一
+  const r = ((v ^ (v >>> 14)) >>> 0) / 4294967296;
+  const mul = Math.round((0.75 + r * 0.55) * 100) / 100;
+  return {
+    mul,
+    mood: mul >= 1.15 ? "超常发挥" : mul <= 0.85 ? "偶有失手" : "平平无奇",
+  };
+}
+
 /**
  * artifact-tier.ts —— 功法/装备品级体系（2026-12-31 用户令）
  *

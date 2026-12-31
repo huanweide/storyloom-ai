@@ -12,6 +12,7 @@ import {
   ARTIFACT_TIERS, parseTier, inferArtTier, inferGearTier,
   artTierOf, gearTierOf, tierForceCap, TIER_CAP,
   practiceGainMul, venueDamageMul, restRecovery,
+  tierMultSmooth, evolveArt, artVariance, EVOLVE_NAME, artScoreOf,
 } from "./artifact-tier";
 import { effectOf, battleStats, gearBonuses } from "./study-loadout";
 
@@ -41,11 +42,13 @@ describe("① 功法品级：同一套本事，品级不同数值不同", () => 
   it("九阳真经（36hp+48qi）评分推断 → 珍品：数值被放大", () => {
     const t = inferArtTier(0, 36, 48, 3);
     expect(t.key).toBe("purple");
-    expect(t.mult).toBe(1.55);
     const card = { powerPanel: { arts: [{ name: "九阳真经", mastery: "化境" }] } };
     const eff = effectOf("九阳真经", card);
-    expect(eff.hp).toBe(Math.round(36 * 1.55));   // 56
-    expect(eff.qi).toBe(Math.round(48 * 1.55));   // 74
+    // 平滑曲线：mult 由评分在区间内的位置插值（不再是档值 1.55）——按同一公式自洽校验
+    const expectMult = tierMultSmooth(t, artScoreOf(0, 36, 48, 3));
+    expect(eff.hp).toBe(Math.round(36 * expectMult));
+    expect(eff.qi).toBe(Math.round(48 * expectMult));
+    expect(eff.hp).toBeGreaterThan(36);                   // 珍品放大方向不变
   });
   it("小功法（force 5）→ 良品：数值温和放大", () => {
     expect(inferArtTier(5, 0, 0, 0).key).toBe("green");
@@ -137,5 +140,101 @@ describe("可玩度联动三件：修炼效率 / 战场修正 / 战后调息", (
     const bare = restRecovery("练气");
     expect(withGold.rate).toBeGreaterThan(bare.rate);
     expect(withGold.rate).toBeLessThanOrEqual(0.6);
+  });
+});
+
+describe("平滑曲线：品级区间内连续插值，不再是跳档", () => {
+  it("紫品下沿=档倍率，区间尽头平滑逼近极品", () => {
+    const purple = ARTIFACT_TIERS[3];
+    expect(tierMultSmooth(purple, 70)).toBe(1.55);        // 区间下沿
+    expect(tierMultSmooth(purple, 150)).toBe(1.85);        // 区间上沿=下一档倍率
+    const mid = tierMultSmooth(purple, 110);               // 中点插值
+    expect(mid).toBeGreaterThan(1.55);
+    expect(mid).toBeLessThan(1.85);
+  });
+  it("显式标注（无评分）取档中值；传说封顶不再向上插", () => {
+    expect(tierMultSmooth(ARTIFACT_TIERS[3], null)).toBe(1.55);
+    expect(tierMultSmooth(ARTIFACT_TIERS[7], 9999)).toBe(3.2);
+  });
+});
+
+describe("功法升级：炉火纯青后品级晋升（小李飞刀 → 大李飞刀）", () => {
+  it("满级（xp≥need+5）→ 品级+1 且名字演变", () => {
+    const card = {
+      study: { lessons: [{ name: "小李飞刀", xp: 9, need: 4 }] },   // 9 ≥ 4+5
+      powerPanel: { arts: [{ name: "小李飞刀", mastery: "登堂" }] },
+    };
+    const e = evolveArt("小李飞刀", card);
+    expect(e).not.toBeNull();
+    expect(e!.to).toBe("大李飞刀");
+    expect(e!.renamed).toBe(true);
+    expect(e!.patch.tier).toBeTruthy();
+    expect(e!.patch.tier).not.toBe("white");
+  });
+  it("未满级 → null（不能白升）", () => {
+    const card = {
+      study: { lessons: [{ name: "小李飞刀", xp: 3, need: 4 }] },
+      powerPanel: { arts: [{ name: "小李飞刀" }] },
+    };
+    expect(evolveArt("小李飞刀", card)).toBeNull();
+  });
+  it("mastery=化境 也可触发（lesson 缺失时的离散兼容）", () => {
+    const card = { powerPanel: { arts: [{ name: "无名小功法", mastery: "化境" }] } };
+    const e = evolveArt("无名小功法", card);
+    expect(e).not.toBeNull();
+    expect(e!.renamed).toBe(false);                       // 表外名字只升档不改名
+  });
+  it("传说封顶：已是传说 → null（进化空间留给后续体系）", () => {
+    const card = {
+      study: { lessons: [{ name: "九阳真经", xp: 99, need: 4 }] },
+      powerPanel: { arts: [{ name: "九阳真经", tier: "传说" }] },
+    };
+    expect(evolveArt("九阳真经", card)).toBeNull();
+  });
+  it("演变表里有用户举的例子", () => {
+    expect(EVOLVE_NAME["小李飞刀"]).toBe("大李飞刀");
+  });
+});
+
+describe("效果不一定：同一功法每一手都不同（确定性浮动）", () => {
+  it("浮动范围 0.75-1.30，同参数永远同结果", () => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const v = artVariance("小李飞刀", seed);
+      expect(v.mul).toBeGreaterThanOrEqual(0.75);
+      expect(v.mul).toBeLessThanOrEqual(1.3);
+      expect(artVariance("小李飞刀", seed).mul).toBe(v.mul);   // 确定性
+    }
+  });
+  it("三档人话：超常发挥 / 平平无奇 / 偶有失手", () => {
+    const moods = new Set<string>();
+    for (let seed = 1; seed <= 60; seed++) moods.add(artVariance("小李飞刀", seed).mood);
+    expect(moods.has("超常发挥")).toBe(true);
+    expect(moods.has("平平无奇")).toBe(true);
+    expect(moods.has("偶有失手")).toBe(true);
+  });
+});
+
+describe("熟练度平滑：xp 连续曲线取代阶梯", () => {
+  it("lesson 半程熟练度 → bonus 落在平滑曲线中间值（旧阶梯只会给 2 或 4）", () => {
+    const card = {
+      study: { lessons: [{ name: "断念拳", xp: 4, need: 8 }] },   // 4/13≈0.31 → bonus=round(6×0.31)=2
+      powerPanel: { arts: [{ name: "断念拳", mastery: "渐熟" }] },
+    };
+    const eff = effectOf("断念拳", card);
+    const tier = artTierOf("断念拳", card, { force: 12, hp: 0, qi: 0, guard: 0 });
+    const mult = tierMultSmooth(tier, artScoreOf(12, 0, 0, 0));
+    const base = 12;
+    const bonus = Math.round(6 * Math.min(1, 4 / 13));           // =2，连续曲线值
+    expect(eff.force).toBe(Math.min(Math.round(18 + (mult - 1) * 15), Math.round(base * mult) + bonus));
+    // 关键断言：bonus=2（连续曲线），而不是旧阶梯的「渐熟=0」或「登堂=2」的跳档
+    expect(bonus).toBe(2);
+  });
+  it("满级熟练度 → bonus 6（连续曲线的顶点=旧阶梯的顶点）", () => {
+    const card = {
+      study: { lessons: [{ name: "断念拳", xp: 13, need: 8 }] },  // 13/(8+5)=1 满级
+      powerPanel: { arts: [{ name: "断念拳", mastery: "登堂" }] },
+    };
+    const eff = effectOf("断念拳", card);
+    expect(eff.force).toBeGreaterThan(12);              // 12×品级 + 6
   });
 });

@@ -1,5 +1,5 @@
 import { categoryOf, lessonsOf, reversedMaster, schools, type Card, type School } from "./study-catalog";
-import { artTierOf, gearTierOf, tierForceCap } from "./artifact-tier";
+import { artTierOf, gearTierOf, tierForceCap, tierMultSmooth, artScoreOf } from "./artifact-tier";
 
 export const SLOT_COUNT = 5;
 export const RELEASE_GRACE = 120;
@@ -65,19 +65,29 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
   if (!card || !Array.isArray(card.powerPanel?.arts)) return base;
   const hit=card.powerPanel.arts.find((a:any)=>a&&shortArt(String(a.name||""))===name);
   const m=hit?String(hit.mastery||""):"";
-  // 品级体系（2026-12-31 用户令）：功法品级放大 force/hp/qi/guard——
-  // passive 也走品级（轮回天宫金品→血量按倍率抬升）；凡品（推断未达良品）原样返回零回归。
+  // 平滑曲线（2026-12-31 第三批用户令）：
+  // ① 品级倍率在区间内连续插值（评分位置决定档内深浅），显式标注取档中值；
+  // ② 熟练度加成从阶梯（+2/+4/+6）变 xp 连续曲线——每一点熟练度都有意义；
+  //    lesson 缺失时回退 mastery 文案档位（离散兼容）。
+  const score=artScoreOf(base.force, base.hp||0, base.qi||0, base.guard||0);
   const tier=artTierOf(name,card,base);
-  const cap=tierForceCap(tier);
+  const mult=tierMultSmooth(tier, score);
+  const cap=Math.round(18+(mult-1)*15);
   const scaled={
     ...base,
-    force:Math.min(cap,Math.round(base.force*tier.mult)),
-    hp:Math.round((base.hp||0)*tier.mult),
-    qi:Math.round((base.qi||0)*tier.mult),
-    guard:Math.round((base.guard||0)*tier.mult),
+    force:Math.min(cap,Math.round(base.force*mult)),
+    hp:Math.round((base.hp||0)*mult),
+    qi:Math.round((base.qi||0)*mult),
+    guard:Math.round((base.guard||0)*mult),
   };
   if (base.passive) return scaled;
-  const bonus=m==="化境"?6:m==="大成"||m==="炉火纯青"?4:m==="小成"||m==="登堂"?2:0;
+  const lesson=Array.isArray(card?.study?.lessons)
+    ? (card.study.lessons as Array<{name?:string;xp?:number;need?:number}>).find(l=>l&&String(l.name||"").trim()===shortArt(name))
+    : undefined;
+  const masteryRatio = lesson && Number.isSafeInteger(lesson.need) && Number.isSafeInteger(lesson.xp) && (lesson.need as number)>0
+    ? Math.min(1,(lesson.xp as number)/((lesson.need as number)+5))
+    : (m==="化境"?1:m==="大成"||m==="炉火纯青"?0.7:m==="小成"||m==="登堂"?0.4:0);
+  const bonus=Math.round(6*masteryRatio);
   if (!bonus) return scaled;
   return {...scaled,force:Math.min(cap,scaled.force+bonus)};
 }

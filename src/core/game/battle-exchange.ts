@@ -498,7 +498,7 @@ export function ledger(c: Context, b: Exchange): BattleRecord {
 
 import { attireOfSheetGendered, removeSlot, type AttireSlot } from "./attire";
 import { injuryFactorOf } from "./battle-profile";
-import { gearTierOf } from "./artifact-tier";
+import { gearTierOf, artVariance } from "./artifact-tier";
 function itemAction(c: Context, cmd: Dict, f: Fighter, target?: Fighter) {
   const name=who(c,f);
   const owns=(i:Dict)=>name===c.me?mine(c,i):i.owner===name;
@@ -1053,6 +1053,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       effect = "受击";
     let mainPhase: BattleMove["phase"] = choice === "protect" ? "protect" : "strike";
     let counterMoveData: BattleMove | undefined;
+    let varianceMood = "";
     let dmg =
       Math.max(5, A.attack - D.defense) +
       (A.master ? 18 : 0) +
@@ -1088,6 +1089,15 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       } else {
         a.qi = Math.min(reserve,qi+6);
       }
+      // 功法效果不一定（2026-12-31 第三批用户令）：同一功法每一手都有浮动
+      //（确定性 by 回合种子，可回放）——超常发挥/偶有失手写进战录，不再一成不变。
+      let innerVariance = "";
+      if (original && original!=="直拳") {
+        const av = artVariance(original, b.rounds.length + 1);
+        dmg = Math.max(1, Math.round(dmg * av.mul));
+        if (av.mood !== "平平无奇") innerVariance = av.mood;
+      }
+      varianceMood = innerVariance;
       const art = !a.masked && original && lessonsOf(sheet(c,a)).find(l=>l.xp>=l.need && original.includes(l.name));
       if (art) {
         const attacker = who(c,a), defender = who(c,d);
@@ -1251,7 +1261,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       move,
       damage: dmg,
       text: clean(c, b, text),
-      effect,
+      effect: varianceMood ? [effect, varianceMood].filter(Boolean).join(" · ") : effect,
       phase: mainPhase,
       stance: atkStance,
       ...(allyName ? { ally: allyName } : {}),

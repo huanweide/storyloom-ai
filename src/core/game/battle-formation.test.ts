@@ -342,7 +342,7 @@ it("玩家不代挡时，遭袭同伴自行选择应对",async()=>{
   expect(JSON.parse(p).本人.称呼).toBe("韩七")
   return JSON.stringify({action:"block",words:"我来接。"})
  })
- expect(q.rounds.at(-1)?.moves[0].effect).toBe("招架")
+ expect(q.rounds.at(-1)?.moves[0].effect).toContain("招架")
  expect(q.dialogue?.at(-1)?.name).toBe("韩七")
 })
 it("作势抢攻不得用越权物品，假回答不会落档",async()=>{

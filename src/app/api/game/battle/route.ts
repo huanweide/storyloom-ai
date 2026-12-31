@@ -27,7 +27,7 @@ import { appendEvent, normalizeNpcEvents } from "@/core/game/world-memory";
 import { normalizeReputeBook, reputeOf } from "@/core/game/reputation";
 import { combatConstraint } from "@/core/game/combat";
 import { battleEntryFor, battleEntryBrief, applyAilmentTick, ailmentFromMove, battleDamageRule, applyPostBattleRecovery, type BattleAilment } from "@/core/game/battle-profile";
-import { venueDamageMul } from "@/core/game/artifact-tier";
+import { venueDamageMul, artVariance } from "@/core/game/artifact-tier";
 import { buildPostBattleOptions } from "@/core/game/fallback-options";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { buildStyleBlocks, normalizeGameStyle } from "@/core/game/style-channels";
@@ -686,13 +686,16 @@ ${battle.mode === "spar"
         // 境界档差硬闸（2026-12-31 用户令②）：模型给多少都先乘区再收上限——
         // crush 弱打强 ×0.22/上限 6，强打弱 ×2.2/上限 80；判不出体系不约束。
         // 战场适配：切磋 ×0.8（点到为止）、地牢 ×1.15（刀刀见血）、街头/擂台常态。
+        // 功法效果不一定（第三批）：同一功法每一手浮动 0.75-1.30，超常/失手进战录。
         const rule = battleDamageRule(realmOf(actor, sheets), realmOf(targetName, sheets));
+        const av = artVariance(String(m?.move || ""), battle.rounds.length + 1);
         const damageRaw = Math.max(0, Math.min(35, Math.round(Number(m?.damage) || 0)));
         const damage = Math.min(
           rule.cap,
-          Math.max(0, Math.round(damageRaw * rule.mul * venueDamageMul(battle.venue))),
+          Math.max(0, Math.round(damageRaw * rule.mul * venueDamageMul(battle.venue) * av.mul)),
         );
         if (rule.mul < 1 && damageRaw > 0) ailmentEventsOnHit.push(`${actor}对${targetName}这一手被境界压制（伤害 ${damageRaw}→${damage}）`);
+        if (av.mood !== "平平无奇" && damage > 0) ailmentEventsOnHit.push(`${actor}使出「${String(m?.move || "招式").slice(0, 14)}」——${av.mood}`);
         // 本事/武器命中带 毒/蛊/瘴 → 目标挂 dot（①③：效果真实落地）
         const ail = damage > 0 ? ailmentFromMove(String(m?.text || ""), String(m?.move || ""), battle.maxHp[targetName] ?? 100) : null;
         if (ail) {

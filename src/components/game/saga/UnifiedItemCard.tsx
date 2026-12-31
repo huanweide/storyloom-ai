@@ -44,11 +44,10 @@ export function UnifiedItemCard({
   const tier = gearTierOf(item as any);
   const borderColor = tier.glow >= 1 ? tier.color : (RARITY_BORDER[item.rarity] || RARITY_BORDER.common);
   const tierLabel = tier.glow >= 1 ? tier.label : "";
-  const glowShadow =
-    tier.glow === 1 ? "0 0 4px currentColor"
-    : tier.glow === 2 ? "0 0 6px currentColor, 0 0 14px currentColor"
-    : tier.glow === 3 ? "0 0 8px currentColor, 0 0 18px currentColor, inset 0 0 10px rgba(212,185,106,.25)"
-    : tier.glow === 4 ? "0 0 10px #f2c437, 0 0 26px #f2c437, inset 0 0 16px rgba(242,196,55,.35)"
+  // 光晕强度随品级倍率连续插值（平滑曲线：不是四档跳变，而是按 mult 渐亮）
+  const glowBlur = Math.round(4 + (tier.mult - 1) * 9);
+  const glowShadow = tier.glow >= 1
+    ? `0 0 ${glowBlur}px currentColor, 0 0 ${Math.round(glowBlur * 2.4)}px ${tier.glow >= 4 ? "#f2c437" : "currentColor"}${tier.glow >= 3 ? `, inset 0 0 ${Math.round(glowBlur * 1.6)}px rgba(212,185,106,.3)` : ""}`
     : "none";
   const showImg = Boolean(item.imageUrl) && !imgErr;
   const mark = item.craft ? "第 " + item.craft.id.replace(/^wf:/, "") + " 号" : (tierLabel || item.rarityLabel + "品");
