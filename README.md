@@ -140,7 +140,7 @@
 
 **全程你的文字归你**：本地跑一个字节不出本机；云端部署时数据在你自己的 Turso 库里。
 
-**当前版本：v3.128.2** · Windows 安装版与免安装绿色版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
+**当前版本：v3.129.0** · Windows 安装版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
 
 ![游戏实拍 · 坊市与街巷](docs/site/screenshots/town.png)
 
@@ -263,12 +263,11 @@
 
 ## 桌面版：下载即用（无需 Node / 不碰命令行）
 
-> Windows 用户可以选绿色版，解压整个文件夹后双击主程序。
+> Windows 用户下载安装程序，按提示完成安装。
 
 - **下载地址**：[GitHub Releases · 最新版](https://github.com/huanweide/storyloom-ai/releases/latest)
-- **[免安装绿色版 ZIP](https://github.com/huanweide/storyloom-ai/releases/download/v3.128.2/Storyloom-3.128.2.zip)** · 完整解压后运行，后续手动下载新版。
-- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.128.2/Storyloom-3.128.2-setup.exe)** · 支持自动更新。
-- 两种发行包共用同一套游戏规则，3D 人物与换装素材由玩家在本机提供。[素材目录](docs/LOCAL_ASSETS.md)
+- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.129.0/Storyloom-3.129.0-setup.exe)** · 支持自动更新。
+- 3D 人物与换装素材由玩家在本机提供。[素材目录](docs/LOCAL_ASSETS.md)
 - **自动更新**：每次启动自动检查新版，后台下载，退出或重启时静默安装；设置页与托盘菜单都可手动触发。更新源是 GitHub Releases 上的 `latest.yml`。
 - **首次运行被 Windows SmartScreen 拦？** 这是正常的「未代码签名」提示，不是病毒，点「更多信息 → 仍要运行」即可。
 - **双击没反应？** 多数是上一次没真正退出，进程还占着单实例锁：任务管理器结束所有 `说书人 Storyloom` 进程再双击；日志在 `%TEMP%\ns-app.log`；端口被占可用环境变量 `NS_PORT` 换端口。

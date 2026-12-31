@@ -1,3 +1,5 @@
+import { StateWriteError } from "@/core/game/state-write";
+import { saveWorldChange } from "@/core/game/world-write";
 import { canWhisper,knowsVoice } from "@/core/game/companions";
 /**
  * /api/game/world/thread —— 聊天系统（传音 / 群聊）的唯一入口
@@ -27,7 +29,7 @@ import { canWhisper,knowsVoice } from "@/core/game/companions";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
-import { parseExtensions, serializeExtensions, mergeExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { normalizePlaces } from "@/core/game/place-ledger";
 import { resolveSkin } from "@/core/game/world-simulation";
 import {
@@ -253,6 +255,7 @@ export async function GET(req: NextRequest) {
       ),
     });
   } catch (e) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status });
   }
@@ -299,12 +302,7 @@ export async function POST(req: NextRequest) {
       /** NPC 起的跨轮动作（要命/送礼…）：和玩家共用同一张 PendingAction 表 */
       actions?: PendingAction[];
     }) => {
-      // 写前重读：请求开始时那份 ext 在这段时间里可能已被正文推进改过。
-      // 只覆盖本次真的改了的键，其余（worldEvents/sim/attempts…）交给最新快照保住。
-      const fresh = await prisma.gameSession.findUnique({
-        where: { id: sessionId }, select: { extensions: true },
-      });
-      const merged = mergeExtensions(fresh?.extensions ?? ext, {
+      await saveWorldChange(loaded.session, {
         ...(next.threads ? { threads: next.threads } : {}),
         ...(next.links ? { links: next.links } : {}),
         ...(next.memos ? { chatMemos: next.memos } : {}),
@@ -317,7 +315,6 @@ export async function POST(req: NextRequest) {
         ...(next.worldMarks ? { worldMarks: next.worldMarks } : {}),
         ...(next.actions ? { actions: next.actions } : {}),
       });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: merged as any } });
     };
 
     const wrap = (t: RemoteThread) => ({ ...t, summary: describeThread(t, skin.privateLabel, skin.groupLabel) });
@@ -781,6 +778,7 @@ export async function POST(req: NextRequest) {
       held: plan.hold.length,
     });
   } catch (e) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status });
   }

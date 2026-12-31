@@ -25,9 +25,18 @@ describe("更新面板与版本事实一致", () => {
     expect(readme.match(/当前版本：(v[\d.]+)/)?.[1]).toBe(LATEST_VERSION);
     expect(english.match(/Current version: (v[\d.]+)/)?.[1]).toBe(LATEST_VERSION);
     for (const page of [readme, english, site]) {
-      expect(page).toContain("/download/" + LATEST_VERSION + "/Storyloom-" + pkg.version + ".zip");
-      expect(page).toContain("Storyloom-" + pkg.version + "-setup.exe");
+      expect(page).not.toContain("/download/" + LATEST_VERSION + "/Storyloom-" + pkg.version + ".zip");
+      expect(page).toContain("/download/" + LATEST_VERSION + "/Storyloom-" + pkg.version + "-setup.exe");
     }
+  });
+
+  it("Windows 只打安装版，保留自动更新清单和差分文件", () => {
+    const builder = readFileSync(join(root, "electron-builder.yml"), "utf8");
+    const release = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
+    expect(builder).toContain("target: [nsis]");
+    expect(release).not.toContain("release/Storyloom-*.zip");
+    expect(release).toContain("release/Storyloom-*-setup.exe.blockmap");
+    expect(release).toContain("release/latest.yml");
   });
 
   it("首页摘要与面板最新条目都有实质内容", () => {

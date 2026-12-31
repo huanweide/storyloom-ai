@@ -65,7 +65,7 @@ export function MoneyPanel({ sessionId, meName, onClose }: { sessionId: string; 
   async function postShop(body: Record<string, unknown>, label: string) {
     setBusy(label); setErr(""); setMsg("");
     try {
-      const r = await fetch("/api/game/world/shop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, ...body }) }).then((x) => x.json());
+      const r = await fetch("/api/game/world/shop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId, ...body, requestId: crypto.randomUUID() }) }).then((x) => x.json());
       if (!r?.ok) { setErr(r?.error || "没成功"); return; }
       setMsg(r.msg || "办好了");
       if (r.wallet) setWallet(r.wallet);

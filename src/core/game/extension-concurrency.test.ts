@@ -86,21 +86,32 @@ describe("mergeExtensions：写前重读 + 只覆盖本次字段", () => {
   });
 });
 
-describe("并发写入的静态闸门：七个写入点必须走 mergeExtensions", () => {
+describe("并发写入检查：会话先排队，扩展字段合并保存", () => {
   // 用 fs 读源码，防止有人绕过 mergeExtensions 又写回 {...ext, 改字段}
   const fs = require("fs") as typeof import("fs");
   const path = require("path") as typeof import("path");
   const root = path.resolve(__dirname, "../../..");
 
   const writers = [
-    "src/app/api/game/extensions/route.ts",
+    "src/core/game/state-write.ts",
     "src/app/api/game/state/route.ts",
     "src/app/api/game/world/chat/route.ts",
-    "src/app/api/game/world/social/route.ts",
-    "src/app/api/game/world/thread/route.ts",
-    "src/app/api/game/world/tick/route.ts",
     "src/core/game/game-engine.ts",
   ];
+
+  it("设置修改在会话队列里读取目标与事实", () => {
+    const route = fs.readFileSync(path.join(root, "src/app/api/game/extensions/route.ts"), "utf8");
+    expect(route).toContain("stateWriter.updateSession");
+    expect(route).not.toContain("prisma.gameSession.update");
+  });
+
+  for (const name of ["social", "thread", "tick", "events", "place", "face", "bond", "process", "relay-ask", "wish"]) {
+    it(name + " 使用会话队列，避免持有旧档直接覆盖", () => {
+      const src = fs.readFileSync(path.join(root, "src/app/api/game/world", name, "route.ts"), "utf8");
+      expect(src).toMatch(/saveWorldChange\(|stateWriter\.updateSession\(/);
+      expect(src).not.toContain("prisma.gameSession.update(");
+    });
+  }
 
   for (const rel of writers) {
     it(`${rel} 写扩展态前必须重读最新快照并用 mergeExtensions`, () => {

@@ -15,9 +15,11 @@
  */
 import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import { NextResponse } from "next/server";
+import { saveFilledCards } from "@/core/game/save-filled-cards";
 import { prisma } from "@/lib/prisma";
 import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
-import { normalizeGender } from "@/core/game/character-gender";
+import { dressCard, outfitField } from "@/core/game/npc-profile-seed";
+import { cardGender, normalizeGender } from "@/core/game/character-gender";
 
 type Params = { params: Promise<{ sagaId: string }> };
 
@@ -69,7 +71,8 @@ export async function POST(req: Request, { params }: Params) {
     if (!sheet.title || !sheet.title.trim()) empty.push("title");
     if (!sheet.age || !sheet.age.trim()) empty.push("age");
     // v3.69.0：角色卡上一直列着「性别」，后端补全清单以前漏了它——补全按钮永远补不掉这一项
-    if (!normalizeGender((sheet as any).gender)) empty.push("gender");
+    if (!cardGender(sheet)) empty.push("gender");
+    if (!(sheet as any).attire || (sheet as any).autoOutfit) empty.push("outfit");
     // 2026-11-27：势力与境界是"他站在世界哪一格"的两条硬信息，原来根本没有
     if (!(sheet as any).faction || !String((sheet as any).faction).trim()) empty.push("faction");
     if (!(sheet as any).realm || !String((sheet as any).realm).trim()) empty.push("realm");
@@ -120,7 +123,7 @@ export async function POST(req: Request, { params }: Params) {
     const filled = parseFilled(res.content || "", empty);
 
     // 合并写回（已填字段一律保留）
-    const merged: any = { ...sheet };
+    const merged: any = { ...sheet, gender: cardGender(sheet) };
     for (const k of ["role", "title", "age", "faction", "realm", "appearance", "personality", "background", "notes"]) {
       if (filled[k] != null && String(filled[k]).trim()) merged[k] = filled[k];
     }
@@ -146,18 +149,16 @@ export async function POST(req: Request, { params }: Params) {
     merged.name = name;
     merged.updatedAt = new Date().toISOString();
 
-    all[name] = merged;
-    const updated = await prisma.gameSaga.update({
-      where: { id: sagaId },
-      data: { characterSheets: all },
-      select: { characterSheets: true },
-    });
+    if (!merged.kitIssued && Array.isArray(filled.initialPack)) merged.initialPack = filled.initialPack;
+    const updated = await saveFilledCards(sagaId, body.sessionId, saga.playAsName || "", all,
+      { [name]: dressCard(merged, filled.outfit) });
+    if (!updated[name]) return NextResponse.json({error:"人物已更名或移出"}, {status:404});
 
     const filledKeys = Object.keys(filled);
     return NextResponse.json({
       ok: true,
       filled: filledKeys,
-      sheet: observedJson((updated.characterSheets as any)[name],locked),
+      sheet: observedJson(updated[name],locked),
       message: filledKeys.length ? `已补全 ${filledKeys.length} 项` : "模型未返回可写入内容",
     });
   } catch (e: any) {
@@ -179,6 +180,7 @@ function buildPrompt(
     role: "身份/职业（如：落魄书生、江湖游医、没落世家次子）",
     title: "头衔/称号（如：青云弟子、镇北将军、无名客）",
     age: "年龄（如：二十四岁、外表三十实则百岁）",
+    outfit: outfitField,
     gender: "性别（只写「男」「女」或「其他」；依据已有来历、经历与称呼，不确定写「未知」，不许凭名字读音猜）",
     faction: "势力/门派/阵营（他在哪一边；散人写「无门无派」；不超过 12 字）",
     realm: "境界/修为/官阶（按这个世界怎么衡量强弱来定；武侠写「后天／先天」，修仙写「炼气三层」，官场写「从六品」，没有就写「凡人」）",
@@ -235,6 +237,7 @@ function parseFilled(raw: string, empty: string[]): Record<string, any> {
     const obj = JSON.parse(m[0]);
     const out: Record<string, any> = {};
     for (const f of empty) if (obj[f] !== undefined) out[f] = obj[f];
+    if (empty.includes("outfit") && Array.isArray(obj.initialPack)) out.initialPack = obj.initialPack;
     return out;
   } catch {
     return {};

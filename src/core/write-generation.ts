@@ -146,8 +146,6 @@ export async function runWriteGeneration(
     Math.max(0, currentNodeIndex - keepChapters),
     currentNodeIndex,
   );
-  // 当前节点是否为最新章节（用于"跳过最近一章"的自动填表判断）
-  const isLatestChapter = currentNodeIndex === data.allNodes.length - 1;
 
   // ── 5.5 Codex 活注入：按相关性筛选「本章该注入哪些设定」（M1）──
   // 背景：filterByConfirmedCards 在用户未勾选时返回**全部**角色，长篇写到几十个角色后

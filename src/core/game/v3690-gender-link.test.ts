@@ -163,42 +163,14 @@ describe("v3.69.0 · 两个后端与前端接成一条线", () => {
     expect(src).toContain("...(custom ? { avatarPrompt: custom.slice(0, 300) } : {})");
   });
 
-  it("角色卡自己先显示性别、可一键改：打开缺性别的卡自动向后端核对一次，绘图结果也更新性别", () => {
-    const src = read(PANEL);
-    expect(src).toContain('from "@/core/game/character-gender-client"');
-    expect(src).toContain("ensureCharacterGender(sagaId, name)");
-    expect(src).toContain("if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }");
-    expect(src).toContain('if (f.key === "gender") return !normalizeGender(v)');
-    expect(src).toContain("const saveGender = async");
-    expect(src).toContain('role="group"');
-    expect(src).toContain('aria-label="角色卡性别（可改）"');
-    expect(src).toContain('data-testid="sheet-gender-quick"');
-    expect(src).toContain("genderProbingName === name ? \"核对中…\" : \"待确认\"");
-    expect(src).toContain("...(data.gender ? { gender: String(data.gender) } : {})");
-    expect(src).toContain("data.genderInferred");
-    expect(src).not.toContain("性别由玩家明确填写");
-    const view = read(VIEW);
-    expect(view).toContain('k="性别"');
-    expect(view).toContain("sheet.gender || \"待确认\"");
+  it("角色卡与互动只读同一份档案，移除二次核对和手动选择", () => {
+    expect(read(PANEL)).not.toMatch(/sheet-gender-quick|saveGender|ensureCharacterGender/);
+    expect(read(VIEW)).toContain('k="性别"');
+    expect(read(VIEW)).toContain("cardGender(sheet)");
+    expect(read(HUB)).not.toMatch(/ensureCharacterGender|confirmGender/);
   });
 
-  it("互动抽屉：进入缺性别的角色自动核对一次，成功后渲染对应假人并可再改；手动确认优先", () => {
-    const src = read(HUB);
-    expect(src).toContain('import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client"');
-    expect(src).toContain("ensureCharacterGender(sagaId, activeName)");
-    expect(src).toContain("if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }");
-    expect(src).toContain("if (!open || !activeName || gender) return");
-    expect(src).toContain("if (cur && normalizeBodyGender(cur.gender)) return prev");
-    expect(src).toContain("正在据角色档案核对性别");
-    expect(src).toContain("性别由角色卡档案设定，如需修改请前往角色卡");
-    expect(src).toContain("const confirmGender = async");
-  });
-
-  it("前端核对入口打到同一个后端路由", () => {
-    const client = read("src/core/game/character-gender-client.ts");
-    expect(client).toContain("/api/game/saga/${encodeURIComponent(sid)}/characters/gender");
-    expect(client).toContain('method: "POST"');
-    expect(client).toContain("body: JSON.stringify({ name: who })");
+  it("推断性别核对原文证据", () => {
     const infer = read("src/core/game/gender-infer.ts");
     expect(infer).toContain("completeText(system, user");
     // v3.70.0：摘句要过「真出自底稿原文」的校验，parse 带上原文

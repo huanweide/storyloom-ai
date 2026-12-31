@@ -21,6 +21,8 @@ import { MARKS_CONTEXT_RULES } from "./mark-context-rules";
 import { markDetails, marksContextLines } from "./mark-heal";
 
 import {memoryContext,type WearMemory,type WearPiece,pieceId} from "./wear-memory";
+import { cardGender } from "./character-gender";
+
 export type AttireSlot =
   | "armor"    // 甲胄（v3.47.0：最外层，可穿甲）
   | "outer"    // 外袍大氅
@@ -640,10 +642,9 @@ export type AttireGender = "male" | "female" | "unknown";
 
 export function genderOfSheet(sheet: unknown): AttireGender {
   const s = (sheet && typeof sheet === "object" && !Array.isArray(sheet) ? sheet : {}) as Record<string, unknown>;
-  const g = String(s.gender || s.sex || "").trim();
-  // v3.82：原正则 /^男|male$/ 会把 female 也当成 male（结尾含 male）；改为整串匹配。
-  if (/^(男|male|男[性人])$/i.test(g) || g === "m") return "male";
-  if (/^(女|female|女[性人])$/i.test(g) || g === "f") return "female";
+  const g = cardGender(s);
+  if (g === "男") return "male";
+  if (g === "女") return "female";
   return "unknown";
 }
 

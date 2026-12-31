@@ -8,12 +8,12 @@
  */
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { stateWriter } from "@/core/game/state-write";
+import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { parseWorldWish, wishSystem } from "@/core/game/world-wish";
 import { wishAcknowledgment,type WorldWish } from "@/core/game/world-wish-data";
 import { completeText } from "@/core/llm/game-client";
 import { prisma } from "@/lib/prisma";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import {
   WISH_MAX,
   addWish,
@@ -84,30 +84,37 @@ export async function POST(req: Request) {
       return NextResponse.json({ok:false,error:"愿笺未收妥，请重试。"}, {status:422});
     }
   }
-  const round = session.currentRound;
-  const day = ext.clock?.day;
-  let wishes = normalizeWishes(ext.wishes);
-  const action = String(body?.action || "");
+  try {
+    const {result} = await stateWriter.updateSession(sessionId, current => {
+      const round = current.round;
+      const ext = current.ext;
+      const day = ext.clock?.day;
+      let wishes = normalizeWishes(ext.wishes);
+      const action = String(body?.action || "");
 
-  if (action === "add") {
-    const res = addWish(wishes, { text: String(body?.text || ""), milestones: Array.isArray(body?.milestones) ? body.milestones : undefined, dueDay: Number(body?.dueDay) || undefined, round, day });
-    if (res.error) return NextResponse.json({ ok: false, error: res.error }, { status: 400 });
-    wishes = res.wishes;
-  } else if (action === "toggle") {
-    wishes = toggleMilestone(wishes, String(body?.wishId || ""), String(body?.milestoneId || ""), round);
-  } else if (action === "status") {
-    const st = String(body?.status || "") as WishStatus;
-    if (!["active", "done", "paused"].includes(st)) return NextResponse.json({ ok: false, error: "不认识的状态" }, { status: 400 });
-    wishes = setWishStatus(wishes, String(body?.wishId || ""), st, round);
-  } else if (action === "note") {
-    wishes = setWishNote(wishes, String(body?.wishId || ""), String(body?.note || ""), round);
-  } else if (action === "remove") {
-    wishes = removeWish(wishes, String(body?.wishId || ""));
-  } else {
-    return NextResponse.json({ ok: false, error: "不认识的动作" }, { status: 400 });
+      if (action === "add") {
+        const res = addWish(wishes, { text: String(body?.text || ""), milestones: Array.isArray(body?.milestones) ? body.milestones : undefined, dueDay: Number(body?.dueDay) || undefined, round, day });
+        if (res.error) throw new StateWriteError(res.error);
+        wishes = res.wishes;
+      } else if (action === "toggle") {
+        wishes = toggleMilestone(wishes, String(body?.wishId || ""), String(body?.milestoneId || ""), round);
+      } else if (action === "status") {
+        const st = String(body?.status || "") as WishStatus;
+        if (!["active", "done", "paused"].includes(st)) throw new StateWriteError("不认识的状态");
+        wishes = setWishStatus(wishes, String(body?.wishId || ""), st, round);
+      } else if (action === "note") {
+        wishes = setWishNote(wishes, String(body?.wishId || ""), String(body?.note || ""), round);
+      } else if (action === "remove") {
+        wishes = removeWish(wishes, String(body?.wishId || ""));
+      } else {
+        throw new StateWriteError("不认识的动作");
+      }
+
+      return {patch:{wishes}, result:{ok:true, wishes, round, day}};
+    });
+    return NextResponse.json(result);
+  } catch (error) {
+    if (error instanceof StateWriteError) return NextResponse.json({ok:false,error:error.message},{status:error.status});
+    throw error;
   }
-
-  const nextExt = mergeExtensions(session.extensions, { wishes });
-  await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-  return NextResponse.json({ ok: true, wishes: normalizeWishes(wishes), round, day });
 }

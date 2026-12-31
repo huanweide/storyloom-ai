@@ -220,11 +220,12 @@ it("离线拟招只接合法意图，伪造数值、空物与蒙面姓名不入�
         });
       },
     );
-    if(!valid) {await expect(proposal).rejects.toThrow();continue}
     const next=await proposal;
     expect(next.fighters[0].hp).toBe(100);
     expect(next.pending?.move).toBe("穿云掌");
-    expect(next.rounds.some(r=>r.narration.includes("试你一试"))).toBe(true);
+    expect(next.rounds.some(r=>r.narration.includes("试你一试"))).toBe(valid);
+    expect(JSON.stringify(next)).not.toContain("无中生有");
+    expect(!!next.stock).toBe(!valid);
   }
 });
 it("救命抢拍回来仍扣着说话和物品槽，保留一招", () => {
@@ -301,9 +302,13 @@ it("对手可受降或抢先守势，模型失败不得冒充推演",async()=>{
  expect(peace.result).toContain("罢手")
  const d=sample(), q=play(d,open(d),{kind:"defend"})
  const cmd={battleId:q.id,revision:q.revision,kind:"advance",infer:false}
- await expect(resolveExchange(d,q,cmd,async()=>{throw Error("offline")})).rejects.toThrow()
- expect(q.revision).toBe(1)
- const guard=await resolveExchange(d,q,cmd,async()=>JSON.stringify({action:"defend",words:"静待破绽。"}))
+ const fallback=await resolveExchange(d,q,cmd,async()=>{throw Error("offline")});
+ expect(fallback.stock).toBe(true);
+ expect(fallback.pending).toMatchObject({actor:"p1",target:"p0"});
+ expect(fallback.revision).toBe(2);
+ expect(q.revision).toBe(1);
+ const other=sample(), ready=play(other,open(other),{kind:"defend"});
+ const guard=await resolveExchange(other,ready,{...cmd,battleId:ready.id},async()=>JSON.stringify({action:"defend",words:"静待破绽。"}))
  expect(guard.fighters[1].guard).toBe(true)
  expect(guard.pending).toBeUndefined()
 })
@@ -342,9 +347,12 @@ it("玩家不代挡时，遭袭同伴自行选择应对",async()=>{
 })
 it("作势抢攻不得用越权物品，假回答不会落档",async()=>{
  const c=sample(),b=play(c,open(c),{kind:"defend"})
- await expect(resolveExchange(c,b,{kind:"advance",revision:1,battleId:b.id},async()=>JSON.stringify({action:"attack",target:"p0",move:"穿云掌",bag:{op:"eatAll",item:"金疮药"}}))).rejects.toThrow()
- expect(c.items[0].quantity).toBe(3)
- expect(c.ext.battleMemory.current.revision).toBe(1)
+ const next=await resolveExchange(c,b,{kind:"advance",revision:1,battleId:b.id},async()=>JSON.stringify({action:"attack",target:"p0",move:"穿云掌",bag:{op:"eatAll",item:"金疮药"}}));
+ expect(c.items[0].quantity).toBe(3);
+ expect(next.stock).toBe(true);
+ expect(next.pending).toMatchObject({actor:"p1",target:"p0"});
+ expect(c.ext.battleMemory.current.revision).toBe(2);
+ expect(JSON.stringify(next.rounds)).not.toContain("金疮药");
 })
 it("对手逐项选应对、调用身法和真招，玩家既不能指定代打也不能夹带第二句话", async () => {
   for(const action of ["pass","block","run","counter"]) {
@@ -403,4 +411,51 @@ it("同伴遭袭可各自防御或逃跑，不点保护不转移伤害",async()=
   if(choice==="run")expect(next.fighters[0].out).toBe(true);
   else expect(next.fighters[0].guard).toBe(true);
  }
+});
+
+it("选飞刀点人，自动取本人完好飞刀，失败回包只扣一次耐久", async () => {
+  const c=sample();
+  c.sheets.沈青.abilities.push("追风飞刀");
+  c.items.push(
+    {name:"废刀",owner:"沈青",quantity:1,durability:0},
+    {name:"陌刀",owner:"陆云",quantity:1,durability:5},
+    {name:"袖中飞刀",owner:"沈青",quantity:1,durability:4,category:"equipment",slot:"weapon"},
+  );
+  const b=open(c,3);
+  const cmd={kind:"attack",target:"p2",skill:"追风飞刀",battleId:b.id,revision:0};
+  const next=await resolveExchange(c,b,cmd,async()=>JSON.stringify({action:"counter",move:"未学过的招"}));
+  expect(next.rounds.at(-1)?.moves[0]).toMatchObject({target:"韩七",move:"追风飞刀"});
+  expect(next.stock).toBe(true);
+  expect(c.items[3]).toMatchObject({equipped:true,durability:3});
+  expect(c.items[2].durability).toBe(5);
+  await expect(resolveExchange(c,next,cmd,async()=>"{}")).rejects.toThrow();
+  expect(c.items[3].durability).toBe(3);
+});
+
+it("旧战局回包异常，保留喊话和已选招式，不替对手同意停战", async () => {
+  const c=sample(),b=open(c);
+  const said=await resolveExchange(c,b,{kind:"say",text:"不如停手？",target:"p1",battleId:b.id,revision:0},async()=>"不是 JSON");
+  expect(said.dialogue?.at(-1)?.words).toBe("不如停手？");
+  expect(said.result).toBeUndefined();
+  const next=await resolveExchange(c,said,{kind:"attack",target:"p1",skill:"穿云掌",battleId:b.id,revision:1},async()=>"{}");
+  expect(next.rounds.at(-1)?.moves[0].move).toBe("穿云掌");
+  expect(next.stock).toBe(true);
+});
+it("对手虚构随身物也不能截断合法攻击", async () => {
+  const c=sample(),b=open(c);
+  const next=await resolveExchange(c,b,{kind:"attack",skill:"穿云掌",target:"p1",battleId:b.id,revision:0},
+    async()=>JSON.stringify({action:"block",bag:{op:"eatAll",item:"金疮药"}}));
+  expect(next.rounds.at(-1)?.moves[0].actor).toBe("沈青");
+  expect(c.items[0].quantity).toBe(3);
+});
+it("点不到的目标不改变装备，锁定或异主兵器不可取用",async()=>{
+  const c=sample();
+  c.sheets.沈青.abilities.push("霜华剑诀");
+  c.items.push({name:"佩剑",owner:"沈青",quantity:1},{name:"青锋剑",owner:"陆云",quantity:1});
+  const b=open(c);
+  const cmd={kind:"attack",skill:"霜华剑诀",target:"p9",battleId:b.id,revision:0};
+  await expect(resolveExchange(c,b,cmd,async()=>"{}")).rejects.toThrow();
+  expect(c.items[1].equipped).toBeFalsy();
+  c.items[1].locked=true;
+  await expect(resolveExchange(c,b,{...cmd,target:"p1"},async()=>"{}")).rejects.toThrow();
 });

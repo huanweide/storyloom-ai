@@ -17,7 +17,8 @@
  */
 
 import type { GameItem } from "./types";
-import { normalizeGender } from "./character-gender";
+import { dressCard, outfitField } from "./npc-profile-seed";
+import { cardGender, normalizeGender } from "./character-gender";
 
 /** 一给人看的字段顺序（面板按这个排） */
 export const AUTOFILL_FIELD_ORDER = [
@@ -54,7 +55,7 @@ function isEmpty(v: unknown): boolean {
 export function emptyFields(sheet: SheetLike): string[] {
   const out: string[] = [];
   for (const k of AUTOFILL_FIELD_ORDER) {
-    if (isEmpty((sheet as any)[k])) out.push(k);
+    if (k === "gender" ? !cardGender(sheet) : isEmpty(sheet[k])) out.push(k);
   }
   // 背景太短也算空（一句话不算"来历"）
   if (!out.includes("background") && String(sheet.background || "").trim().length < 20) out.push("background");
@@ -63,6 +64,7 @@ export function emptyFields(sheet: SheetLike): string[] {
   if (!Array.isArray(sheet.moves) || sheet.moves.length === 0) out.push("moves");
   if (!Array.isArray(sheet.relations) || sheet.relations.length === 0) out.push("relations");
   if (isEmpty(sheet.notes)) out.push("notes");
+  if (out.length && (!sheet.attire || sheet.autoOutfit)) out.push("outfit");
   return out;
 }
 
@@ -70,6 +72,7 @@ const FIELD_DESC: Record<string, string> = {
   role: "身份/职业（如：落魄书生、江湖游医、没落世家次子）",
   title: "头衔/称号（如：青云弟子、镇北将军；没有就写「无」）",
   age: "年龄（如：二十四岁）",
+  outfit: outfitField,
   gender: "性别（只写「男」「女」或「其他」；只依据已有来历、经历与称呼，不确定写「未知」，不许凭名字读音猜）",
   faction: "势力/门派/阵营（他在哪一边；散人写「无门无派」；不超过 12 字）",
   realm: "境界/修为/官阶（按这个世界怎么衡量强弱来定；武侠「后天／先天」，修仙「炼气三层」，官场「从六品」，没有就写「凡人」）",
@@ -159,6 +162,7 @@ ${String(input.synopsis || "").slice(0, 500)}
 ${String(input.globalPrompt || "").slice(0, 800)}
 
 【每个人要给】
+${outfitField}
  role（身份/职业）、gender（性别：男/女/其他；只依据已有名字、称谓与描述，不确定写「未知」）、faction（势力/门派，散人写「无门无派」，≤12 字）、
 realm（这个世界的强弱刻度；没有就写「凡人」）、
 appearance（1-2 句）、personality（1 句）、
@@ -195,6 +199,7 @@ export function pickFilled(obj: Record<string, any> | null, empty: string[]): Re
   if (!obj || typeof obj !== "object") return {};
   const out: Record<string, any> = {};
   for (const f of empty) if (obj[f] !== undefined && obj[f] !== null && obj[f] !== "") out[f] = obj[f];
+  if (empty.includes("outfit") && Array.isArray(obj.initialPack)) out.initialPack = obj.initialPack;
   return out;
 }
 
@@ -213,7 +218,9 @@ export function mergeFilled(sheet: SheetLike, filled: Record<string, any>): Shee
     if (v) (next as any)[k] = v;
   }
   // 性别归一：只认 男/女/其他，且只补空白；旧值写法不规范也视为未确认
-  if (!normalizeGender((next as any).gender)) {
+  const knownGender = cardGender(sheet);
+  if (knownGender) next.gender = knownGender;
+  else {
     const g = normalizeGender((filled as any).gender);
     if (g) (next as any).gender = g;
   }
@@ -240,7 +247,8 @@ export function mergeFilled(sheet: SheetLike, filled: Record<string, any>): Shee
     }
   }
   if (typeof filled.notes === "string" && isEmpty(next.notes)) next.notes = filled.notes.trim();
-  return next;
+  if (!sheet.kitIssued && Array.isArray(filled.initialPack)) next.initialPack = filled.initialPack;
+  return dressCard(next, filled.outfit) as SheetLike;
 }
 
 /** 批量结果 → 按名字索引（名字不认识的丢掉，不猜） */

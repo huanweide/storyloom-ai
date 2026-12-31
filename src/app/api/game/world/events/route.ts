@@ -1,3 +1,4 @@
+import { saveWorldChange, worldFailure } from "@/core/game/world-write";
 /**
  * /api/game/world/events —— 世界月度离线自演 · 守关活角色卡 · 真实目击传播招祸（包 3）
  *
@@ -12,7 +13,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { normalizeClock } from "@/core/game/world-clock";
 import { noteIntel, readIntel } from "@/core/game/world-intelligence";
 import { normalizePartyMembers } from "@/core/game/town-gameplay";
@@ -33,7 +34,6 @@ import { completeText } from "@/core/llm/game-client";
 import { appendEvents, normalizeWorldEvents } from "@/core/game/world-events";
 import { noteRumor, normalizeRumors } from "@/core/game/world-rumor";
 import { deriveWorldTone, materializeTreasureItem } from "@/core/game/world-substance";
-import type { GameItem } from "@/core/game/types";
 
 export const dynamic = "force-dynamic";
 
@@ -83,6 +83,10 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  return perform(req).catch(worldFailure);
+}
+
+async function perform(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const sessionId = String(body.sessionId || "").trim();
   const action = String(body.action || "").trim();
@@ -137,11 +141,10 @@ export async function POST(req: Request) {
         ]);
       }
     }
-    const nextExt = mergeExtensions(row.extensions, {
+    await saveWorldChange(row, {
       worldAutoEvents: res.state,
       ...(res.settled.some((s) => s.knownByPlayer) ? { worldEvents: nextWorldEvents } : {}),
     });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
     return NextResponse.json({
       ok: true,
       spawnedCount: res.spawned.length,
@@ -178,14 +181,13 @@ export async function POST(req: Request) {
       round: row.currentRound || 1,
       credence: "mid",
     }).list;
-    const nextExt = mergeExtensions(row.extensions, {
+    await saveWorldChange(row, {
       worldAutoEvents: { ...state, events },
       places: { ...prevPlaces, known },
       worldIntel: nextIntel,
       worldEvents: nextWorldEvents,
       itemRumors: nextRumors,
     });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
     return NextResponse.json({ ok: true, event: observedEvent(nextEvent), unlockedPlace: target.place });
   }
 
@@ -202,31 +204,34 @@ export async function POST(req: Request) {
     });
     const events = state.events.map((e, i) => (i === idx ? res.event : e));
     const patch: Record<string, unknown> = { worldAutoEvents: { ...state, events } };
+    let guardian;
     if (res.event.guardian && row.sagaId && (res.recruitedName || res.outcome === "combat" || res.outcome === "passed")) {
       const g = res.event.guardian;
-      const { sheet: gSheet, item: gItem } = guardianToCharacterSheet(g, target.place, row.currentRound || 1);
-      if (!sheets[g.name]) {
-        const nextSheets = { ...sheets, [g.name]: gSheet };
-        await prisma.gameSaga.update({ where: { id: row.sagaId }, data: { characterSheets: nextSheets as any } });
-      }
-      if (gItem && row.states?.[0]) {
-        const curItems = Array.isArray(row.states[0].items) ? ([...(row.states[0].items as unknown[])] as GameItem[]) : [];
-        if (!curItems.some((it) => it?.fieldItemId === gItem.fieldItemId)) {
-          curItems.push(gItem);
-          await prisma.gameState.update({ where: { id: row.states[0].id }, data: { items: curItems as any } });
-        }
-      }
+      const { sheet, item } = guardianToCharacterSheet(g, target.place, row.currentRound || 1);
+      guardian = {
+        items: item ? [item] : [],
+        withSheets: {
+          sagaId: row.sagaId,
+          settle(latest: Record<string, unknown>) {
+            if (latest[g.name]) return {};
+            latest[g.name] = sheet;
+            return {saveSheets:true};
+          },
+        },
+      };
     }
     if (res.recruitedName) {
       const party = normalizePartyMembers(ext.partyMembers);
       if (!party.includes(res.recruitedName)) patch.partyMembers = [...party, res.recruitedName];
     }
-    const nextExt = mergeExtensions(row.extensions, patch);
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+    await saveWorldChange(row, patch, guardian);
     return NextResponse.json({ ok: res.ok, outcome: res.outcome, line: res.line, event: observedEvent(res.event), recruitedName: res.recruitedName });
   }
 
   if (action === "claim_treasure") {
+    if (target.status !== "active" || target.treasure.holder) {
+      return NextResponse.json({ok:false,error:"宝物已有归属。"}, {status:409});
+    }
     const witnesses = Array.isArray(body.witnesses)
       ? body.witnesses.map((x) => String(x || "").trim()).filter(Boolean)
       : [];
@@ -251,17 +256,8 @@ export async function POST(req: Request) {
         source: "world_auto:claim",
       }]);
     }
-    const nextExt = mergeExtensions(row.extensions, nextExtPatch);
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-    // 真实把宝物发进最新背包（按 fieldItemId 幂等，绝不重复刷宝）
-    if (row.states?.[0]) {
-      const curItems = Array.isArray(row.states[0].items) ? ([...(row.states[0].items as unknown[])] as GameItem[]) : [];
-      const treasureItem = materializeTreasureItem(claimed.treasure, playerName, row.currentRound || 1);
-      if (!curItems.some((it) => it?.fieldItemId === treasureItem.fieldItemId)) {
-        curItems.push(treasureItem);
-        await prisma.gameState.update({ where: { id: row.states[0].id }, data: { items: curItems as any } });
-      }
-    }
+    const item = materializeTreasureItem(claimed.treasure, playerName, row.currentRound || 1);
+    await saveWorldChange(row, nextExtPatch, {items:[item]});
     return NextResponse.json({ ok: true, event: observedEvent(claimed), witnesses: [] });
   }
 

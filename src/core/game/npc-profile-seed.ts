@@ -8,6 +8,7 @@
  *      多章反复出现后再升级固定建卡；
  *   3. 绝不覆盖已有字段（幂等补缺，保护玩家手动改动与已发生剧情）。
  */
+import { cardGender } from "./character-gender";
 import { defaultAttireFor, genderOfSheet, type AttireSlot, type AttireState, type AttireWorn } from "./attire";
 import { ensureStructuredAppearanceFields } from "./appearance-profile";
 import { applyFixedAppearanceBaseline } from "./npc-appearance-baseline";
@@ -306,6 +307,56 @@ export function generateNpcCapabilities(sheet: NpcSeedInput | null | undefined):
   };
 }
 
+const visibleSlots = ["outer","top","bottom","shoes","armor","accessory","held"] as const;
+type Card = Record<string, any>;
+
+export const outfitField = "outfit 为本人开局正在穿的衣装对象 {outer:外袍,top:上衣,bottom:下装,shoes:鞋履,armor:甲,accessory:配饰,held:手持}，值写简短品名。按身份和世界设计常服，兵甲仅用确实持有的，没穿的槽位省略。initialPack 写三至五件本人持有的日常物品名称数组，不含穿戴、金钱和未来奖励。";
+
+function gearName(value: unknown) {
+  return typeof value === "string" && /^[\p{L}\d· -]{1,26}$/u.test(value.trim()) &&
+    !/^(?:无|空|空手|未知|未详|没有|不详|无装备|无武器|未穿|未佩戴|无门无派|null|none)$/i.test(value.trim()) ? value.trim() : "";
+}
+
+function firstLook(card: Card) {
+  const text = [card.appearance, card.attireProfile?.style, card.background].filter(Boolean).join("。");
+  const robe = text.match(/(?:身穿|穿着|一袭|身披|^|[、，。；|\s])([\p{Script=Han}]{1,8}?(?:外袍|长袍|教皇袍|披风|斗篷|大氅|道袍|锦袍|袈裟))(?=[，。、；\s|的]|$)/u)?.[1];
+  const weapon = text.match(/(?:随身物品[：:]|手持|腰悬|兵器[：:])\s*[「《]?([\p{Script=Han}·]{1,12}(?:剑|刀|弓|杖|枪|棍|棒|锤|扇))(?=[，。、；\s|」》]|$)/u)?.[1];
+  return { outer: robe, held: weapon || gearName(card.weapons?.[0]) };
+}
+
+/** 旧功法落表曾附带空壳。只修复这种空壳，保留脱衣记录和实际发生的换装。 */
+export function dressCard(card: Card, design?: unknown, source?: Card): Card {
+  const gender = cardGender(card, source);
+  const next = gender && card.gender !== gender ? { ...card, gender } : card;
+  if (next.companion && !next.companion.embodied) return next;
+  const current = next.attire;
+  const untouched = next.autoOutfit && current && !Object.keys(current.off || {}).length &&
+    JSON.stringify(current.worn) === next.autoOutfit;
+  const placeholder = current && (next.castOrigin || next.castMember || next.authored || next.powerPanel) &&
+    Object.keys(current).every(k => ["worn","off","insertables"].includes(k)) &&
+    !Object.keys(current.worn || {}).length && !Object.keys(current.off || {}).length && !current.insertables?.length;
+  const requested = design ?? next.outfit;
+  if (current && !placeholder && !(untouched && requested)) return next;
+  if (/^(?:裸身|赤裸)|(?:此刻|目前|现在|开局|全身|浑身|身上)(?:正|仍|已|是|全身)?(?:赤裸|裸身|一丝不挂|未着寸缕|不着寸缕|没穿衣服)/.test(String(next.background || ""))) return next;
+  const currentLook = String(next.background || "").match(/(?:此刻|目前|现在|开局)([^。；\n]{1,75})/)?.[1] || "";
+  const attire = generateNpcAttire(next);
+  const wrapped = currentLook.match(/(?:裹着|披着|只穿着)([^，。；\s]{1,8}?(?:袍|斗篷|外衣|披风))/)?.[1];
+  if (wrapped) attire.worn = { outer: { slot: "outer", name: wrapped, state: "worn" } };
+  if (/赤脚|赤足|光脚/.test(currentLook)) delete attire.worn.shoes;
+  const hints: Card = firstLook(next);
+  const outfit = requested && typeof requested === "object" ? requested as Card : {};
+  for (const slot of visibleSlots) {
+    if (wrapped || (slot === "shoes" && /赤脚|赤足|光脚/.test(currentLook))) continue;
+    const name = gearName(outfit[slot]) || gearName(hints[slot]);
+    if (name) attire.worn[slot] = { slot, name, state: "worn" };
+  }
+  const result: Card = { ...next, attire };
+  delete result.outfit;
+  if (requested || wrapped) delete result.autoOutfit;
+  else result.autoOutfit = JSON.stringify(attire.worn);
+  return result;
+}
+
 /** 幂等补齐一张 NPC 角色卡缺失的衣服 / 装备 / 本事 / 记忆策略（不覆盖已有数据） */
 export function hydrateNpcProfile<T extends Record<string, any>>(sheet: T): {
   sheet: T & Record<string, any>;
@@ -316,28 +367,9 @@ export function hydrateNpcProfile<T extends Record<string, any>>(sheet: T): {
   const tier = classifyNpcTier(sheet);
   const memoryPolicy = memoryPolicyFor(tier);
   const caps = generateNpcCapabilities(sheet);
-  let next: Record<string, any> = { ...sheet };
-  let changed = false;
-
-  // 若无明确 attire 记录，才按性别/身份/境界自主生成；
-  // 已有 attire（即使 worn 为空——代表全裸且往往伴随 off/restraints/marks/insertables）绝不覆写。
-  const rawAtt = next.attire;
-  const hasExplicitAttire = Boolean(
-    rawAtt &&
-      typeof rawAtt === "object" &&
-      !Array.isArray(rawAtt) &&
-      (Object.prototype.hasOwnProperty.call(rawAtt, "worn") ||
-        Object.prototype.hasOwnProperty.call(rawAtt, "off") ||
-        (Array.isArray(rawAtt.restraints) && rawAtt.restraints.length > 0) ||
-        (Array.isArray(rawAtt.insertables) && rawAtt.insertables.length > 0) ||
-        (Array.isArray(rawAtt.marks) && rawAtt.marks.length > 0) ||
-        (Array.isArray(rawAtt.wounds) && rawAtt.wounds.length > 0) ||
-        (rawAtt.pose && rawAtt.pose !== "stand")),
-  );
-  if (!hasExplicitAttire) {
-    next.attire = generateNpcAttire(sheet);
-    changed = true;
-  }
+  const dressed = dressCard(sheet);
+  let next: Record<string, any> = { ...dressed };
+  let changed = dressed !== sheet;
   // 核心 NPC 缺兵刃/本事时按境界补齐（路人留空不乱编）
   if (tier === "core") {
     if ((!Array.isArray(next.weapons) || next.weapons.length === 0) && caps.weapons.length > 0) {

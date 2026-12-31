@@ -68,8 +68,9 @@ export function FormationStage({
     [sound, mute] = useState(true);
   const [picked, pick] = useState(""),
     [tab, open] = useState(0),
-    [skill, learn] = useState(""),
+    [selectedSkill, learn] = useState<string | null>(null),
     [alias, rename] = useState("");
+  const skill = selectedSkill ?? "";
   const [note, write] = useState(""),
     [text, say] = useState(""),
     [item, select] = useState(""),
@@ -96,6 +97,9 @@ export function FormationStage({
     turn = !!me && active && !!me.hp && !me.out && (actor === me || !!reply);
   const disabled = !turn || busy,
     slots = formationSlots(f.fighters.length, f.fighters);
+  // 空串是明确选择的徒手。刚进场和只看目标时都不出招。
+  const aiming = selectedSkill !== null && !disabled && !f.footwork?.includes(skill);
+  const canHit = (id: string) => aiming && (!reply || reply.actor === id) && foes.some(p => p.id === id);
   const last = f.rounds.at(-1),
     hit = contact?.move,
     chosen = f.bag.find((i) => i.name === item) || f.bag[0];
@@ -126,7 +130,7 @@ export function FormationStage({
       if (cmd.kind === "say" || cmd.kind === "unmask") say("");
       if (!["read", "rename", "say", "bag"].includes(cmd.kind)) {
         write("");
-        learn("");
+        learn(null);
         rename("");
         say("");
         const next:FieldView=j.field;
@@ -160,8 +164,17 @@ export function FormationStage({
     const id = setTimeout(() => ack(f.revision), 2300);
     return () => clearTimeout(id);
   }, [f.revision]);
+  const chooseTarget = (id: string) => {
+    if (!foes.some(p => p.id === id)) return;
+    pick(id);
+    if (!canHit(id)) return;
+    const move = { skill, note: note.trim() || undefined };
+    if (reply) void send({ kind: "respond", choice: "counter", ...move });
+    else void send({ kind: "attack", target:id, ...move });
+  };
   const quick = (kind: string) =>
-    void send({ kind, target: target?.id, note, skill: kind === "attack" || kind === "run" ? skill : "" });
+    void send({ kind, target: target?.id, note:note.trim() || undefined,
+      skill:kind === "attack" || (kind === "run" && f.footwork?.includes(skill)) ? skill : "" });
   const bag = (op: string, name = chosen?.name) => void send({ kind: "bag", ...(arena?{bagOp:op}:{op}), item: name });
   const background = backdrop || f.backdrop || scenery(f);
   const landscape =
@@ -216,7 +229,7 @@ export function FormationStage({
           {quickActions.map(([kind, label, icon]) => (
             <button
               key={kind}
-              disabled={disabled || !!reply}
+              disabled={disabled || !!reply || (kind === "attack" && !!f.footwork?.includes(skill))}
               onClick={() => quick(kind)}
             >
               <ActionIcon name={icon} />
@@ -235,10 +248,12 @@ export function FormationStage({
                 data-aura={p===me && (p.maxQi||0)>40}
                 data-acting={p === actor}
                 data-focus={p === target}
+                data-aim={canHit(p.id)}
+                title={canHit(p.id) ? (f.aliases[skill] || skill || "徒手") + " · " + p.name : undefined}
                 data-out={p.out || !p.hp}
                 key={p.id}
                 onClick={() => {
-                  if (foes.includes(p)) pick(p.id);
+                  if (foes.includes(p)) chooseTarget(p.id);
                   else if (!p.masked) requestCharacterCard(p.name);
                 }}
               >
@@ -302,7 +317,8 @@ export function FormationStage({
               ))
             ) : (
               <>
-                <h2>{f.result || (reply ? "应对拍" : actor?.name + " · 出招")}</h2>
+                <h2>{aiming ? (f.aliases[skill] || skill || "徒手") + (reply ? " · 点来敌对轰" : " · 选对手")
+                  : f.result || (reply ? "应对拍" : actor?.name + " · 出招")}</h2>
                 {lines.length>0&&<div className="bf-voices" aria-label="阵前对话" aria-live="polite">
                   {lines.map(line=><p key={line.id} data-self={line.id===me?.id}><b>{line.name}</b>「{line.words}」</p>)}
                 </div>}
@@ -345,7 +361,7 @@ export function FormationStage({
           </div>
           <div className="bf-tabs">
             {["本事", "行囊", "战录"].map((t, i) => (
-              <button aria-pressed={tab === i} key={t} onClick={() => open(i)}>
+              <button aria-pressed={tab === i} key={t} onClick={() => { learn(null); open(i); }}>
                 {t}
               </button>
             ))}
@@ -357,13 +373,15 @@ export function FormationStage({
                   {["", ...f.skills].map((s) => (
                     <button
                       key={s}
-                      aria-pressed={skill === s}
+                      aria-pressed={selectedSkill === s}
+                      disabled={disabled || !!f.blockedSkills?.[s]}
                       onClick={() => {
-                        learn(s);
+                        learn(selectedSkill === s ? null : s);
+                        fail("");
                         rename("");
                       }}
                     >
-                      {f.aliases[s] || s || "徒手"}
+                      {f.aliases[s] || s || "徒手"}{f.blockedSkills?.[s] && " · " + f.blockedSkills[s]}
                     </button>
                   ))}
                 </div>
@@ -440,6 +458,7 @@ export function FormationStage({
                 ownerName={me?.name}
                 readonly
                 onPickItem={(id) => {
+                  learn(null);
                   select(f.bag.find((i) => i.id === id)?.name || "");
                   open(1);
                 }}
@@ -449,7 +468,7 @@ export function FormationStage({
           <div className="bf-notes">
             <input
               aria-label="本事附言"
-              placeholder="本事附言 · 力从何出"
+              placeholder="附言（可选）"
               disabled={disabled}
               maxLength={100}
               value={note}
@@ -489,7 +508,7 @@ export function FormationStage({
             else if (p) requestCharacterCard(p.name);
           }}
           label="在场"
-          onSelect={(name) => pick(f.fighters.find((p) => p.name === name)?.id || "")}
+          onSelect={(name) => chooseTarget(f.fighters.find(p => p.name === name)?.id || "")}
         />
       </div>
       <footer>
@@ -502,12 +521,12 @@ export function FormationStage({
             {(Object.keys(reactions) as (keyof typeof reactions)[]).map((choice) => (
               <button
                 key={choice}
-                disabled={busy || (dest === me && choice === "protect")}
+                disabled={busy || (dest === me && choice === "protect") || (choice === "counter" && !!f.footwork?.includes(skill))}
                 {...grace(() =>
                   void send({
                     kind: "respond",
                     choice,
-                    skill: choice === "counter" || choice === "run" ? skill : "",
+                    skill: choice === "counter" || (choice === "run" && f.footwork?.includes(skill)) ? skill : "",
                     note,
                   })
                 )}

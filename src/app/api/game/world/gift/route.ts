@@ -8,18 +8,19 @@
  *     → 推回来不扣钱，只记一条 minor 的 talk 事件（被拒也留下痕迹）
  *     → 返回 { ok, accepted, amount, wallet, reaction:{npcSay,npcBody,mood,accepted,warmth}, warmthLine, msg }
  *
- * 钱囊在 extensions.economy.wallet（与 economy / shop 路由同一账本）；事件走 mergeExtensions 并发安全落库。
+ * 钱囊在 extensions.economy.wallet（与 economy / shop 路由同一账本）；收付与事件同笔保存。
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { currentEconomy, tradeRequest } from "@/core/game/trade-settlement";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { appendEvent } from "@/core/game/world-memory";
 import { findLink } from "@/core/game/world-contacts";
 import { playerRelationships } from "@/core/game/bond-stage";
 import { normalizeReputeBook, reputeLine, reputeOf } from "@/core/game/reputation";
 import { attireContextLine, attireOfSheetGendered, genderOfSheet } from "@/core/game/attire";
-import { applyMoneyChanges, formatMoney, normalizeEconomy, type EconomyState } from "@/core/game/economy";
+import { applyMoneyChanges, formatMoney } from "@/core/game/economy";
 import { normalizePromptOverrides } from "@/core/game/prompt-studio";
 import {
   buildGiftPrompt,
@@ -57,8 +58,9 @@ export async function POST(req: Request) {
       select: {
         id: true,
         currentRound: true,
+        states: { orderBy: {round:"desc"}, take:1, select:{items:true} },
         extensions: true,
-        saga: { select: { id: true, characterSheets: true, playAsName: true, sourceSnapshot: true } },
+        saga: { select: { id: true, updatedAt: true, characterSheets: true, playAsName: true, sourceSnapshot: true } },
       },
     });
     if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
@@ -69,7 +71,12 @@ export async function POST(req: Request) {
     if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
 
     const ext = parseExtensions(session.extensions);
-    const econ: EconomyState = normalizeEconomy((ext as any).economy, String(session.saga?.sourceSnapshot || ""));
+    const world = session.saga?.sourceSnapshot || "";
+    const items = session.states?.[0]?.items;
+    const econ = currentEconomy(ext.economy, Array.isArray(items) ? items as any[] : [], me, world);
+    const trade = tradeRequest("gift", body);
+    const saved = trade.replay(ext, econ);
+    if (saved) return saved;
     const amount = parseGiftAmount(body?.amount);
     if (!amount) return NextResponse.json({ ok: false, error: "数目得是正整数（至少 1）。" }, { status: 400 });
     const warn = giftAmountWarn(amount, econ.wallet.amount);
@@ -131,39 +138,36 @@ export async function POST(req: Request) {
 
     // 落账：收下了才扣钱 + 记一条 notable 的 gift 事件；被推回来不扣钱，留一条 minor 被拒记录
     const accepted = reaction.accepted;
-    let nextWallet = econ.wallet;
     const evLine = giftEventLine(me, target, amount, currency, accepted, note);
-    let nextEvents = ext.npcEvents;
-    if (accepted) {
-      const paid = applyMoneyChanges(econ.wallet, [{ who: "主角", delta: -amount, reason: `赠银 ${target}` }]);
-      if (paid.rejected.length) return NextResponse.json({ ok: false, error: paid.rejected[0].why }, { status: 400 });
-      nextWallet = paid.next;
-      nextEvents = appendEvent(ext.npcEvents, {
-        line: evLine, kind: "gift", who: [me, target], knownBy: [me, target], round, weight: "notable",
+    return await trade.settle((ctx, latest) => {
+      if (ctx.player !== me || ctx.round !== round || latest.wallet.currency !== currency) {
+        return NextResponse.json({ok:false,error:"人物或时辰已变，请重新核对。"}, {status:409});
+      }
+      let nextWallet = latest.wallet;
+      if (accepted) {
+        const paid = applyMoneyChanges(latest.wallet, [{who:"主角", delta:-amount, reason:`赠银 ${target}`}]);
+        if (paid.rejected.length) {
+          return NextResponse.json({ ok:false, error:paid.rejected[0].why }, {status:400});
+        }
+        nextWallet = paid.next;
+      }
+      const events = appendEvent(ctx.ext.npcEvents, {
+        line:evLine, who:[me, target], knownBy:[me, target], round,
+        ...(accepted ? { kind: "gift", weight: "notable" } : { kind: "talk", weight: "minor" }),
       });
-    } else {
-      nextEvents = appendEvent(ext.npcEvents, {
-        line: evLine, kind: "talk", who: [me, target], knownBy: [me, target], round, weight: "minor",
-      });
-    }
-    const nextEcon: EconomyState = { ...econ, wallet: nextWallet };
-    const nextExt = mergeExtensions(session.extensions, { economy: nextEcon, npcEvents: nextEvents });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
-
-    return NextResponse.json({
-      ok: true,
-      to: target,
-      amount,
-      currency,
-      tier: { id: tier.id, label: tier.label },
-      accepted,
-      reaction,
-    warmthLine: warmthLine(reaction.warmth, reaction.accepted),
-      wallet: nextWallet,
-      walletLine: formatMoney(nextWallet.amount, nextWallet.currency),
-      event: evLine,
-      msg: accepted ? `${target}收下了 ${amount} ${currency}（${tier.label}）。` : `${target}没收这 ${amount} ${currency}。`,
-    });
+      return {
+        economy: {...latest, wallet:nextWallet},
+        events,
+        gift: accepted ? {target, amount, sheet:targetSheet} : undefined,
+        reply: {
+          ok:true, to:target, amount, currency, tier:{id:tier.id, label:tier.label}, accepted, reaction,
+          warmthLine: warmthLine(reaction.warmth, reaction.accepted),
+          wallet:nextWallet, walletLine:formatMoney(nextWallet.amount, nextWallet.currency),
+          event:evLine,
+          msg: accepted ? `${target}收下了 ${amount} ${currency}（${tier.label}）。` : `${target}没收这 ${amount} ${currency}。`,
+        },
+      };
+    }, world, session.saga?.updatedAt);
   } catch (e: any) {
     console.error("[gift] error:", e?.message || e);
     return NextResponse.json({ ok: false, error: e?.message || "赠银失败" }, { status: 500 });

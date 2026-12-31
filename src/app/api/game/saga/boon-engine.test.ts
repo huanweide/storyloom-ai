@@ -131,7 +131,19 @@ describe("探讨与原作共用真实开局和主回合",()=>{
     expect((session.extensions as any).repute.chars.斛澄.fame).toBeGreaterThan(60);
     const state=session.states[0];
     expect(state.narrative).not.toContain("world_patch");
-    expect(state.items).toMatchObject([{name:"残钟",provenance:{use:"hide"}}]);
+    const inventory = state.items as Array<{owner?: string; name: string}>;
+    expect(inventory.filter(item=>item.owner !== "斛澄")).toMatchObject([{name:"残钟",provenance:{use:"hide"}}]);
+    expect(inventory.some(item=>item.owner === "斛澄")).toBe(true);
+    expect(sheets.斛澄.attire.worn.outer.name).toBeTruthy();
+    const { saveFilledCards } = await import("@/core/game/save-filled-cards");
+    const newCard = {name:"秦月",role:"茶商",gender:"女",outfit:{outer:"青纱长袍"},initialPack:["茶砖","茶匙","小瓷杯","银夹"]};
+    const save = () => saveFilledCards(sagaId,session.id,"闻霁",{}, {秦月:newCard});
+    await save();
+    await save();
+    const final = await prisma.gameState.findFirstOrThrow({where:{sessionId:session.id},orderBy:{round:"desc"}});
+    expect((final.items as any[]).filter(i=>i.owner==="秦月").map(i=>i.name)).toEqual(newCard.initialPack);
+    const latest = await prisma.gameSaga.findUniqueOrThrow({where:{id:sagaId}});
+    expect((latest.characterSheets as any).秦月.attire.worn.outer.name).toBe("青纱长袍");
   },45000);
   it("世界推演入口许愿落库，重复请求只收一份，下轮按原始人物模板生成",async()=>{
     const {saga}=await (await createSaga(post({mode:"explore",title:"远海",playAsName:"乔云",characters:[{name:"乔云",background:"摆渡人"}]}))).json();

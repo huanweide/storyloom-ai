@@ -497,7 +497,7 @@ export function materializeCharacterPower(card: Record<string, any>, input: Char
       };
     }
   }
-  card.attire = { ...prevAttire, worn };
+  if (card.attire || Object.keys(worn).length) card.attire = { ...prevAttire, worn };
 
   return card;
 }

@@ -40,8 +40,8 @@ function clean(v: unknown, max = 40): string {
  * 这一轮正文里，玩家看见了谁身上的什么隐藏物。
  *
  * 判据（三条同时成立）：
- *   ① 那件东西是**藏着的**（`hidden === true`）；
- *   ② 它的名字**完整出现在正文里**（≥2 字，避免"刀"这种泛称误认）；
+ *   ① 藏品沿用正文点名规则，普通物品需要同时提到持有人与持有事实；
+ *    ② 它的名字**完整出现在正文里**（≥2 字，避免"刀"这种泛称误认）；
  *   ③ 玩家还没有它（不在 `known` 里）。
  *
  * 返回的是**可以记进"你已知"的**，调用方负责写进 `revealed.inventory`。
@@ -61,7 +61,7 @@ export function unseenHiddenPicks(input: {
   const seen = new Set<string>();
 
   for (const it of input.items || []) {
-    if (!it || it.hidden !== true) continue;
+    if (!it) continue;
     const owner = clean(it.owner);
     const name = clean(it.name);
     if (!owner || !name || name.length < MIN_NAME) continue;
@@ -71,6 +71,15 @@ export function unseenHiddenPicks(input: {
     if ((input.known?.[owner] || []).includes(name)) continue;
     if (seen.has(`${owner}|${name}`)) continue;
     if (!text.includes(name)) continue;
+    // 普通随身物按人物认领，不能因为一人亮出手巾就揭开全城的口袋。
+    if (!it.hidden && !text.split(/[。！？\n]/).some(line => {
+      const actor = line.indexOf(owner);
+      const pos = line.indexOf(name, actor + owner.length);
+      if (actor < 0 || pos < 0 || pos - actor > 45) return false;
+      const mention = line.slice(actor + owner.length, pos);
+      return !/没有|并无|没带|不会|未曾|想买|想要|打算|假如|若有|借来|并未/.test(mention) &&
+        /拿|取|掏|抽出|展示|亮出|露出|带着|藏着|揣着|持有|怀里|袖中|身上|手中|包里|的/.test(mention);
+    })) continue;
     seen.add(`${owner}|${name}`);
     out.push({ owner, name });
   }

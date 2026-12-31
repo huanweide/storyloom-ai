@@ -189,7 +189,7 @@ export function MerchantPanel({
       const r = await fetch("/api/game/world/merchant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, action, shopId: sid }),
+        body: JSON.stringify({ sessionId, action, shopId: sid, requestId: crypto.randomUUID() }),
       });
       const j = (await r.json().catch(() => ({ ok: false, error: "掌柜没应声（返回格式不对）。" }))) as MerchantResp;
       if (!aliveRef.current) return;
@@ -216,7 +216,7 @@ export function MerchantPanel({
       const r = await fetch("/api/game/world/merchant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, action: "buy", shopId: sid, name: goodName, qty: 1 }),
+        body: JSON.stringify({ sessionId, requestId: crypto.randomUUID(), action: "buy", shopId: sid, name: goodName, qty: 1 }),
       });
       const j = (await r.json().catch(() => ({ ok: false, error: "掌柜没应声（返回格式不对）。" }))) as MerchantResp;
       if (!aliveRef.current) return;

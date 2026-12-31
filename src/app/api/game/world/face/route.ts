@@ -1,3 +1,5 @@
+import type { GameItem } from "@/core/game/types";
+import { saveWorldChange, worldFailure } from "@/core/game/world-write";
 /**
  * 当面交互 · 拉锯（v3.45.0 P1）
  *
@@ -12,7 +14,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
-import { mergeExtensions, parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
+import { parseExtensions, type GameExtensions } from "@/core/game/session-extensions";
 import { findLink, linkKey, setBond, type ContactLink } from "@/core/game/world-contacts";
 import { appendEvent } from "@/core/game/world-memory";
 import { playerRelationships } from "@/core/game/bond-stage";
@@ -168,6 +170,10 @@ export async function GET(req: Request) {
 const ITEM_TIERS: FaceItemTier[] = ["cheap", "ordinary", "precious", "rare"];
 
 export async function POST(req: Request) {
+  return perform(req).catch(worldFailure);
+}
+
+async function perform(req: Request) {
   const body = await req.json().catch(() => null);
   const sessionId = String(body?.sessionId || "").trim();
   const target = String(body?.with || body?.target || "").trim();
@@ -198,7 +204,7 @@ export async function POST(req: Request) {
       narrative: "这一场没谈出结果——你收了手。",
     };
     patch.faceTalk = upsertFaceTalk(talks, talk);
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(session.extensions, patch) as any } });
+    await saveWorldChange(session, patch);
     const fresh = await loadSession(sessionId);
     return NextResponse.json({ ok: true, settle: talk.settle, state: buildState(fresh || session, target) });
   }
@@ -307,6 +313,7 @@ export async function POST(req: Request) {
   let events = ext.npcEvents;
 
   let settle: FaceSettle | null = null;
+  const items: GameItem[] = [];
 
   if (agree) {
     const lines: string[] = [];
@@ -318,15 +325,10 @@ export async function POST(req: Request) {
     if (moveId === "ask" || moveId === "trade") {
       const itemsGot: Array<{ name: string; quantity: number }> = [];
       if (moveId === "ask" && ans.grants.length) {
-        const gs = await prisma.gameState.findFirst({ where: { sessionId }, orderBy: { round: "desc" }, select: { id: true, items: true } });
-        if (gs) {
-          const cur = Array.isArray(gs.items) ? [...(gs.items as AnyRec[])] : [];
-          for (const g of ans.grants) {
-            cur.push({ name: g.name, quantity: g.quantity, category: "other", source: `${target}当面所给`, acquiredRound: round });
-            itemsGot.push({ name: g.name, quantity: g.quantity });
-            lines.push(`得到：${g.name}×${g.quantity}`);
-          }
-          await prisma.gameState.update({ where: { id: gs.id }, data: { items: cur as any } });
+        for (const g of ans.grants) {
+          items.push({name:g.name, quantity:g.quantity, category:"other", source:`${target}当面所给`, acquiredRound:round, owner:me});
+          itemsGot.push({name:g.name, quantity:g.quantity});
+          lines.push(`得到：${g.name}×${g.quantity}`);
         }
       }
       if (!lines.length) lines.push(`${target}应下了。`);
@@ -470,7 +472,7 @@ export async function POST(req: Request) {
 
 
   patch.faceTalk = upsertFaceTalk(talks, talk);
-  await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(session.extensions, patch) as any } });
+  await saveWorldChange(session, patch, {items});
 
   const fresh = await loadSession(sessionId);
   const state = buildState(fresh || session, target);

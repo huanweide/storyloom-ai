@@ -60,7 +60,6 @@ import { isPlaceInsideTown } from "@/core/game/town-travel";
 import { stripProtocolBlocks } from "@/core/game/narrative-stream-filter";
 import { battleVenueLabel } from "@/core/game/battle-ledger";
 import type { BattleRecord } from "@/core/game/battle-types";
-import { detectAutoBattle } from "@/core/game/battle-auto";
 import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
 import { ChatCenter } from "@/components/game/saga/ChatCenter";
 import { AttemptReceipt } from "@/components/game/saga/AttemptReceipt";
@@ -567,7 +566,6 @@ function SagaDetailInner() {
   const [battleBookOpen, setBattleBookOpen] = useState(false);
   const [activeBattle, setActiveBattle] = useState<BattleRecord | null>(null);
   const activeBattleRef = useRef<BattleRecord | null>(null);
-  const autoBattleRoundsRef = useRef<Set<number>>(new Set());
   useEffect(() => { activeBattleRef.current = activeBattle; }, [activeBattle]);
   const loadBattles = useCallback(async () => {
     try {
@@ -674,66 +672,47 @@ function SagaDetailInner() {
       })();
     }
   }, [battles, saga?.playAsName, sagaId, loadBattles]);
-  /**
-   * 自动接战（2026-12-05 用户令）：正文里谁打起来，就把这一场接进战斗舞台。
-   * 优先玩家 vs 目标；玩家不在场时，取正文里同时出现的两个有名有姓的人。
-   * 正文已经写出的这一场作为第一轮开场白，不重新打一遍。
-   */
-  const maybeAutoBattle = async (done: any, roundNo: number, actionType: string, actionText: string, extra?: any) => {
-    if (activeBattleRef.current) return;
-    if (autoBattleRoundsRef.current.has(roundNo)) return;
-    const narrative = String(done?.narrative || "").trim();
-    if (!narrative) return;
-    const knownNames = [
-      ...Object.keys((saga?.relations as any) || {}),
-      ...(entities || []).map((e: any) => e?.name).filter(Boolean),
-      ...(done?.newEntities || []).map((e: any) => e?.name).filter(Boolean),
-    ];
-    const pair = detectAutoBattle({
-      narrative,
-      actionType,
-      actionText,
-      playAsName: saga?.playAsName || undefined,
-      target: extra?.target,
-      knownNames,
-    });
-    if (!pair) return;
-    autoBattleRoundsRef.current.add(roundNo);
-    // v3.111.0：玩家不在场（正文里是旁人对旁人动手）→ 不弹确认、不进战斗舞台、不等玩家点招：
-    // 直接交给后端瞬时判定胜负并收束战录（同一瞬间落进战录），正文照常往下推进。
-    const me = String(saga?.playAsName || "").trim();
-    const playerInBattle = !!me && (pair.left === me || pair.right === me);
-    if (!playerInBattle) {
-      const mode: "battle" | "spar" = /(切磋|比武|比试|过招|试招|拆招|点到为止)/.test(actionText) ? "spar" : "battle";
-      void startBattle(pair.right, {
-        leftName: pair.left,
-        openingNarrative: narrative,
-        triggerRound: roundNo,
-        sessionId: sessionId || undefined,
-        mode,
-        resolveNow: true,
+  // 从互动页明确接手当前场面。服务端重读在场名单与正文，玩家的原话不另走一轮推演。
+  const engagementSession = useRef(sessionId);
+  engagementSession.current = sessionId;
+  const engageNearby = async (target: string, kind: "spar" | "attack" | "continue", words: string, others?: string[]) => {
+    if (!sessionId || status !== "playing" || pendingActionRef.current || requestingBattle.current) return "此刻无法交手。";
+    if (battles.some(b => b.status === "active")) return "已有交锋，先回战阵。";
+    requestingBattle.current = true;
+    try {
+      const res = await fetch("/api/game/battle", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ action:"engage", sagaId, sessionId, triggerRound:round, with:target, kind, words, others }),
       });
-      return;
+      const data = await res.json();
+      if (engagementSession.current !== sessionId) return "";
+      if (!res.ok || !data.ok) return data.error || "交锋未成。";
+      if (data.declined) return data.line;
+      if (!data.battle) return "交锋未成。";
+      const battle = data.battle as BattleRecord;
+      setShowSocial(false);
+      setShowSocialLegacy(false);
+      setSocialWith(undefined);
+      setMarketOpen(false);
+      setInteractChar(null);
+      setBattles(list => [battle,...list.filter(row => row.id !== battle.id)]);
+      setActiveBattle(battle);
+      requestAnimationFrame(() => {
+        document.querySelector('[data-battle-stage="inline"]')?.scrollIntoView({ block:"center", behavior:"instant" });
+      });
+      return "";
+    } catch {
+      if (engagementSession.current === sessionId) void loadBattles();
+      return "交锋未确认，请查看战录。";
+    } finally {
+      requestingBattle.current = false;
     }
-    // 来袭与主动交手统一在服务端核对姓名后询问。
-    void startBattle(pair.right, {
-      leftName: pair.left,
-      openingNarrative: narrative,
-      triggerRound: roundNo,
-      sessionId: sessionId || undefined,
-      mode: /(切磋|比武|比试|过招|试招|拆招|点到为止)/.test(actionText) ? "spar" : "battle",
-    });
   };
 
-  /**
-   * 战录（2026-12-05 用户令）：不再从顶栏任意指定角色开打——
-   * 切磋入口在人物卡（有档案才打得起来），正文里打起来会自动接战，
-   * 顶栏只负责「回看已发生的战斗」。
-   */
   const openBattleBook = () => {
     // v3.92 战录升级：「战录」打开的是一本能翻的记录（街头/切磋/擂台/调教），不再只跳最近一场。
     if (battles.length === 0) {
-      toastInfo("还没有战录——正文里交手前会先询问；城镇暗处有擂台与暗牢，人物卡的 ⚔ 是切磋");
+      toastInfo("还没有战录。");
       return;
     }
     setBattleBookOpen(true);
@@ -1716,7 +1695,7 @@ useEffect(() => {
   ): Promise<boolean> => {
     // 掷骰请求与动画期间 status 仍是 playing；pending 占位是同步设置的第二道锁，
     // 防止重复回车/连点把原行动覆盖掉。
-    if (!sessionId || status !== "playing" || pendingActionRef.current) return false;
+    if (!sessionId || status !== "playing" || pendingActionRef.current || requestingBattle.current) return false;
     const liveBattle = battles.find((b) => b.status === "active");
     if (liveBattle) {
       toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再继续正文（可点上方「战录」回去）`);
@@ -2243,8 +2222,6 @@ useEffect(() => {
             if (d?.text) window.setTimeout(() => fireDiscovery(d.text as string, d.kind), i * 120);
           });
         }
-        // 正文里已经打起来了 → 先问玩家要不要进入战斗推演（不硬拉）
-        void maybeAutoBattle(done, newRound, actionType, actionText, extra);
         // 本轮若有孩子出生，打开非阻断提醒；名字仍由玩家回家室面板确认。
         void fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/family`, { cache: "no-store" })
           .then((r) => r.ok ? r.json() : null)
@@ -5356,7 +5333,7 @@ useEffect(() => {
                 battles.find((b) => b.status === "active") ||
                 battles[0];
               if (!target) {
-                toastInfo("还没有战斗记录——正文里真打起来会自动接入战斗舞台");
+                toastInfo("还没有战斗记录。");
                 return;
               }
               setShowRightDrawer(false);
@@ -6000,6 +5977,7 @@ useEffect(() => {
       {/* 互动抽屉（v3.31.0）：角色卡 → 互动页（身体 · 提示词 · 物品 → 推演意图）；挂在右侧，可边聊边用 */}
       {worldCommand.panel}
       <InteractionHub
+        onEngage={engageNearby}
         open={showSocial}
         sessionId={sessionId}
         sagaId={sagaId}
@@ -6099,7 +6077,7 @@ useEffect(() => {
         sessionId={sessionId}
         onOpenChat={(who) => { setInteractChar(null); setChatWith(who); setShowChat(true); }}
         companions={Array.from(new Set(entities.filter(e=>/人|角色|NPC|character/.test(e.type)).map(e=>e.name))).filter(n=>n!==interactChar&&n!==saga.playAsName)}
-        onSpar={(who,others) => { setInteractChar(null); void startBattle(who, { others,triggerRound: round, sessionId: sessionId || undefined }); }}
+        onSpar={(who,others) => { void engageNearby(who,"spar","",others).then(line => { if (line) toastInfo(line); }); }}
         onClose={() => { setInteractChar(null); notifyLedgerChanged("person"); }}
       />
 
@@ -6107,6 +6085,7 @@ useEffect(() => {
 
       {/* ── 角色卡 / 个人界面（我的角色 + 同伴） ── */}
       <CharacterSheetPanel
+        onOpenChat={who => { setChatWith(who); setShowChat(true); }}
         sagaId={sagaId}
         sessionId={sessionId}
         open={sheetOpen}

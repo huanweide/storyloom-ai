@@ -1,3 +1,5 @@
+import { StateWriteError } from "@/core/game/state-write";
+import { saveWorldChange } from "@/core/game/world-write";
 /**
  * /api/game/world/social —— 社会交互的唯一入口（玩家侧）
  *
@@ -25,7 +27,7 @@ import { knowsVoice } from "@/core/game/companions";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
-import { parseExtensions, serializeExtensions, mergeExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { normalizePlaces } from "@/core/game/place-ledger";
 import { resolveSkin } from "@/core/game/world-simulation";
 import { normalizeThreads, repairDmPeers } from "@/core/game/world-inbox";
@@ -99,20 +101,10 @@ function stableSeed(s: string): number {
  * 分两次 update 会在中途被另一次写（聊天、正文明细）插进来，后写的覆盖先写的。
  * status 做深合并——只改 location，别把 hp / 心情冲掉。
  */
-async function applyLiveToSheets(
-  sagaId: string,
+function applyLiveToSheets(
+  sheets: Record<string, any>,
   patch: Record<string, Record<string, unknown>>,
-  relBumps: Array<{ npc: string; level: number }>
-): Promise<void> {
-  if (!Object.keys(patch).length && !relBumps.length) return;
-  const saga = await prisma.gameSaga.findUnique({
-    where: { id: sagaId }, select: { characterSheets: true, relations: true },
-  });
-  if (!saga) return;
-  const sheets: Record<string, any> =
-    saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets)
-      ? { ...(saga.characterSheets as Record<string, any>) }
-      : {};
+) {
   for (const [name, p] of Object.entries(patch)) {
     const prev = sheets[name] || { name };
     sheets[name] = {
@@ -124,16 +116,17 @@ async function applyLiveToSheets(
       updatedAt: new Date().toISOString(),
     };
   }
-  const rels: Record<string, any> =
-    saga.relations && typeof saga.relations === "object" && !Array.isArray(saga.relations)
-      ? { ...(saga.relations as Record<string, any>) }
-      : {};
+}
+
+function updateRelations(raw: unknown, relBumps: Array<{npc:string;level:number}>) {
+  const rels = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? { ...(raw as Record<string, any>) } : {};
   for (const b of relBumps) {
     const prev = Number(rels[b.npc]?.level ?? 0);
     const next = Math.max(-100, Math.min(100, prev + b.level));
     rels[b.npc] = { ...(rels[b.npc] || {}), level: next };
   }
-  await prisma.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: sheets, relations: rels } });
+  return rels;
 }
 
 type Body = {
@@ -248,11 +241,7 @@ export async function GET(req: NextRequest) {
 
     // 亲缘第一次落库：GET 只读，不该写库——所以这里只在确实新建了才写
     if (ctx.seededCreated.length) {
-      const fresh = await prisma.gameSession.findUnique({
-        where: { id: sessionId }, select: { extensions: true },
-      });
-      const next = mergeExtensions(fresh?.extensions ?? ctx.ext, { links: ctx.links });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
+      await saveWorldChange(ctx.session, {links:ctx.links});
     }
 
     const me = ctx.player || "你";
@@ -338,6 +327,7 @@ export async function GET(req: NextRequest) {
       budget: normalizeBudget(ctx.ext.agentBudget),
     });
   } catch (e) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status });
   }
@@ -399,20 +389,28 @@ export async function POST(req: NextRequest) {
       relations = l.relations;
     };
 
+    const sheetUpdates: Record<string, Record<string, unknown>> = {};
+    const bumps: Array<{npc:string;level:number}> = [];
+    function sheetChange() {
+      if (!C.session.sagaId || (!Object.keys(sheetUpdates).length && !bumps.length)) return;
+      return {
+        sagaId:C.session.sagaId,
+        settle(sheets: Record<string, any>) {
+          applyLiveToSheets(sheets, sheetUpdates);
+          return {saveSheets:true};
+        },
+        updateRelations: bumps.length ? (raw: unknown) => updateRelations(raw, bumps) : undefined,
+      };
+    }
     const persist = async (extra?: {
       memo?: ChatMemo[];
       appendEv?: Array<Parameters<typeof appendEvent>[1]>;
     }) => {
-      // 写前重读：只覆盖本次交互改的键；memo 也要在**最新**快照上追加，不是请求开始那份。
-      const fresh = await prisma.gameSession.findUnique({
-        where: { id: sessionId }, select: { extensions: true },
-      });
-      const latest = fresh?.extensions ?? C.ext;
-      const latestParsed = parseExtensions(latest);
-      // 经历流同理：基于最新那份追加，别把并发的聊天/自由行动写的经历吞掉
+      const latestParsed = C.ext;
+      // 以请求原始记录计算变动，保存时只合并新增或改动的条目。
       let evs = latestParsed.npcEvents;
       for (const a of extra?.appendEv || []) evs = appendEvent(evs, a);
-      const next = mergeExtensions(latest, {
+      await saveWorldChange(C.session, {
         links,
         threads,
         actions,
@@ -423,8 +421,7 @@ export async function POST(req: NextRequest) {
         ...(placeAssets ? { placeAssets } : {}),
         ...(extra?.memo ? { chatMemos: [...((latestParsed.chatMemos) || []), ...extra.memo].slice(-60) } : {}),
         ...(evs ? { npcEvents: evs } : {}),
-      });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
+      }, {withSheets:sheetChange()});
     };
 
     // ── 调用一个交互函数 ─────────────────────────────────────────────────
@@ -898,7 +895,8 @@ export async function POST(req: NextRequest) {
           }
 
           if (C.session.sagaId) {
-            await applyLiveToSheets(C.session.sagaId, sheetPatch, relBumps);
+            Object.assign(sheetUpdates, sheetPatch);
+            bumps.push(...relBumps);
           }
         } catch {
           // 模型不可用：世界照旧往前走（确定性议程已经跑完了），不编一个"他做了什么"
@@ -982,7 +980,7 @@ export async function POST(req: NextRequest) {
             const text = cleanMemoryText(raw);
             if (text.length >= 12 && C.session.sagaId) {
               const notable = shouldSummarize({ events, name: target.n }).notable;
-              await applyLiveToSheets(C.session.sagaId, { [target.n]: { memory: text, memoryRound: notable } }, []);
+              sheetUpdates[target.n] = { ...sheetUpdates[target.n], memory:text, memoryRound:notable };
               memoryWritten = { npc: target.n, chars: text.length };
             }
           } catch {
@@ -1026,7 +1024,7 @@ export async function POST(req: NextRequest) {
     // ── LLM 推演互动：多轮对手戏 + 三轨收口落账 ──────────────────────────
     const applyInteractVerdict = async (scene: InteractScene, verdict: InteractVerdict) => {
       if (verdict.relationDelta !== 0 && C.session.sagaId) {
-        await applyLiveToSheets(C.session.sagaId, {}, [{ npc: target, level: verdict.relationDelta }]);
+        bumps.push({npc:target,level:verdict.relationDelta});
       }
       if (verdict.bondChange) {
         if (verdict.bondChange.action === "set") {
@@ -1079,13 +1077,7 @@ export async function POST(req: NextRequest) {
       ];
 
       const evText = `${me}与${target}就「${scene.topic}」交涉：${verdict.summary}`.slice(0, 120);
-      const fresh = await prisma.gameSession.findUnique({
-        where: { id: sessionId },
-        select: { extensions: true },
-      });
-      const latest = fresh?.extensions ?? C.ext;
-      const latestParsed = parseExtensions(latest);
-
+      const latestParsed = C.ext;
       const evs = appendEvent(latestParsed.npcEvents, {
         round,
         line: evText,
@@ -1136,7 +1128,7 @@ export async function POST(req: NextRequest) {
         settledScene,
       ].slice(-16);
 
-      const nextExt = mergeExtensions(latest, {
+      await saveWorldChange(C.session, {
         links,
         socialLog: log,
         chatMemos: [...(latestParsed.chatMemos || []), ...newMemos].slice(-60),
@@ -1144,8 +1136,7 @@ export async function POST(req: NextRequest) {
         promises: nextPromises,
         ...(nextOffers.length ? { offers: nextOffers } : {}),
         interactScenes: mergedScenes,
-      });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+      }, {withSheets:sheetChange()});
       return { settledScene, mergedScenes };
     };
 
@@ -1240,15 +1231,12 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const fresh = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true } });
-      const latest = fresh?.extensions ?? C.ext;
-      const latestParsed = parseExtensions(latest);
+      const latestParsed = C.ext;
       const mergedScenes = [
         ...normalizeInteractScenes(latestParsed.interactScenes).filter((s) => s.id !== updatedScene.id),
         updatedScene,
       ].slice(-16);
-      const nextExt = mergeExtensions(latest, { interactScenes: mergedScenes });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
+      await saveWorldChange(C.session, {interactScenes:mergedScenes});
 
       return NextResponse.json({
         ok: true,
@@ -1312,6 +1300,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: false, error: "没有这个动作" }, { status: 400 });
   } catch (e) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status });
   }

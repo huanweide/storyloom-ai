@@ -32,7 +32,7 @@ describe("item-visibility · 正文里点到才算看见", () => {
     expect(r).toEqual([]);
   });
 
-  it("明面上的东西不需要解锁（它本来就在卡上）", () => {
+  it("未指明持有人，不能写入某个人的已知行囊", () => {
     const r = unseenHiddenPicks({
       narrative: "他把短刀搁在砧上，刀身还冒着白汽。",
       items,
@@ -107,4 +107,10 @@ describe("item-visibility · 记进「你已知」", () => {
     expect(next["老陈"].length).toBe(20);
     expect(next["老陈"][19]).toBe("物品29");
   });
+});
+
+it("普通行李也能通过目击追加，不能把同名物件归给旁人", () => {
+  const items = ["甲方","乙方"].map(owner => ({name:"小布袋",owner}));
+  expect(unseenHiddenPicks({items, playerName:"江舟", narrative:"甲方取出小布袋。"})).toEqual([{owner:"甲方", name:"小布袋"}]);
+  expect(unseenHiddenPicks({items, playerName:"江舟", narrative:"甲方根本没有小布袋。"})).toEqual([]);
 });

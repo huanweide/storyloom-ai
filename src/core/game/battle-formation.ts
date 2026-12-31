@@ -52,6 +52,8 @@ export type FieldView = {
   dialogue?:{id:string;name:string;words:string}[];
   spent: { say?: boolean; bag?: boolean };
   skills: string[];
+  footwork?: string[];
+  blockedSkills?: Record<string, string>;
   aliases: Record<string, string>;
   bag: UnifiedInventoryItem[];
   ground: string[];

@@ -88,7 +88,7 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     expect(container.innerHTML).toBe("");
   });
 
-  it("角色卡列表：主角排第一（标我自己），在场/相识/认识都在；性别不明标「性别待确认」", async () => {
+  it("角色卡列表：主角排第一（标我自己），在场/相识/认识都在；性别不明标「未详」", async () => {
     const u = renderHub();
     await waitFor(() => expect(u.container.querySelectorAll(".ih-card").length).toBe(5));
     const cards = Array.from(u.container.querySelectorAll(".ih-card"));
@@ -106,28 +106,21 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     const badges = Array.from(u.container.querySelectorAll(".ih-gender")).map((n) => n.textContent);
     expect(badges[0]).toBe("女");
     expect(badges[1]).toBe("男");
-    expect(badges[2]).toBe("性别待确认");
+    expect(badges[2]).toBe("未详");
     // 每张卡都有进入互动页的入口
     for (const n of ["阮白", "墨渊", "青鸾", "厉无殇", "谢长歌"]) {
       expect(u.getByRole("button", { name: `进入互动页 ${n}` })).toBeTruthy();
     }
   });
 
-  it("性别不明：不显示任何身体素材；确认后出现对应模特与只读徽章（改动统一去角色卡）", async () => {
+  it("性别未详仍可自由输入，不调模型或要求玩家手选", async () => {
     const calls = installFetch();
     const u = renderHub();
     await openCard(u, "青鸾");
-    expect(u.container.querySelector(".ih-gate")).toBeTruthy();
     expect(u.queryByRole("img")).toBeNull();
-    expect(u.container.textContent).toContain("还没确认青鸾的性别");
-
-    fireEvent.click(u.getByRole("button", { name: "确认是女角色" }));
-    await waitFor(() => expect(u.getByRole("img").getAttribute("aria-label")).toContain("女性人体模特"));
-    const patch = calls.filter((c) => c.init?.method === "PATCH").pop();
-    expect(patch?.url).toContain("/api/game/saga/sg1/characters");
-    expect(JSON.parse(String(patch?.init?.body))).toEqual({ name: "青鸾", patch: { gender: "女" } });
-    expect(u.container.querySelector(".ih-gender-badge")?.textContent).toBe("女");
-    expect(u.container.querySelector(".ih-gender-badge")?.getAttribute("title")).toContain("编辑档案");
+    expect(u.container.querySelector(".ih-gate")).toBeNull();
+    expect(u.container.textContent).not.toMatch(/确认是[男女]角色|核对性别/);
+    expect(calls.some(c => c.url.includes("characters/gender") || c.init?.method === "PATCH")).toBe(false);
   });
 
   it("互动页顶部是「我自己」+ 此刻位置；返回能回角色卡列表", async () => {
@@ -322,10 +315,10 @@ describe("互动抽屉：接线（v3.31.0）", () => {
     );
   });
 
-  it("抽屉源码：名录取 social + 角色卡接口；性别确认 PATCH 写回；用 buildBodyIntent 合成", () => {
+  it("抽屉源码：名录取 social + 角色卡接口；性别只读；用 buildBodyIntent 合成", () => {
     expect(hub).toContain("/api/game/world/social?sessionId=");
     expect(hub).toContain("/characters`");
-    expect(hub).toContain('method: "PATCH"');
+    expect(hub).not.toContain("confirmGender");
     expect(hub).toContain("buildBodyIntent(");
     expect(hub).toContain("onOpenLegacy");
     expect(page).toContain("setShowSocialLegacy(false)");
@@ -350,4 +343,20 @@ describe("互动抽屉：接线（v3.31.0）", () => {
     expect(prompts).toContain("镜头不等于规则");
     expect(prompts).not.toContain("是你必须顺着演出的编排");
   });
+});
+
+it("在场才可约战、接战或直接攻击，约战保留原话",async()=>{
+  const onEngage = vi.fn(async () => "今日不打。");
+  const u=renderHub({onEngage});
+  await openCard(u,"墨渊");
+  fireEvent.change(u.getByLabelText("约战原话"),{target:{value:"过三招？"}});
+  fireEvent.click(u.getByRole("button",{name:"约战"}));
+  await waitFor(()=>expect(u.getByText("今日不打。")).toBeInTheDocument());
+  expect(onEngage).toHaveBeenCalledWith("墨渊","spar","过三招？");
+  expect(u.getByRole("button",{name:"直接攻击"})).toBeEnabled();
+  expect(u.getByRole("button",{name:"接战"})).toBeEnabled();
+  fireEvent.click(u.getByRole("button",{name:/返回/}));
+  await openCard(u,"厉无殇");
+  expect(u.queryByRole("button",{name:"直接攻击"})).toBeNull();
+  expect(u.queryByRole("button",{name:"约战"})).toBeNull();
 });

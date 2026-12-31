@@ -194,7 +194,9 @@ export function buildUnifiedInventory(input: {
     if (itemOwner !== owner) continue;
     const name = String(raw.name || "").trim();
     if (!name) continue;
-    const qty = Math.max(0, Math.round(Number(raw.quantity) || 0));
+    // 早期秘境只写 desc 和名称，已耗尽的物品仍按零份处理。
+    const legacyLoot = raw.category === "quest" && raw.quantity == null && "desc" in raw;
+    const qty = legacyLoot ? 1 : Math.max(0, Math.round(Number(raw.quantity) || 0));
     if (qty <= 0) continue;
 
     const craft = raw.craft?.id ? raw.craft : undefined;

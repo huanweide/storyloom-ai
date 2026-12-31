@@ -4,14 +4,26 @@ import { POST as arena } from "../world/arena/route";
 import { POST as events } from "../world/events/route";
 
 const db = vi.hoisted(() => ({
+  nearby: ["陆云","燕五"],
+  prompt: "",
+  answer: "accept",
+  recent: "沈青与陆云刚在渡口说起旧案。",
   raw: {} as any,
   items: [] as any[],
   rows: [] as any[],
   round: 2,
   saga: { id: "s", playAsName: "沈青", characterSheets: {} as any },
 }));
+vi.mock("@/lib/game-scene", () => ({loadScene: async () => ({scene:{place:"渡口",present:db.nearby}})}));
+vi.mock("@/core/game/capsule-memory", async importOriginal => ({
+  ...await importOriginal<typeof import("@/core/game/capsule-memory")>(), saveCapsule: vi.fn(),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    gameState: {
+      findMany: async () => [{round:db.round, narrative:db.recent}],
+      findFirst: async () => null,
+    },
     gameSaga: { findUnique: async () => structuredClone(db.saga) },
     gameSession: {
       findUnique: async () => ({
@@ -56,10 +68,26 @@ vi.mock("@/core/game/battle-store", () => ({
 vi.mock("@/core/llm/game-client", () => ({
   completeText: async (_:string,p:string) => {
     const data=JSON.parse(p);
+    if (data.阶段 === "应对" && db.answer === "decline") return JSON.stringify({action:"decline",words:"我不打。"});
+    if (data.阶段 === "应对" && db.answer === "run") {
+      db.prompt = p;
+      return JSON.stringify({ action:"run", words:"不陪你了！" });
+    }
+    if (data.阶段 === "约战") {
+      db.prompt = p;
+      if (db.answer === "nextRound") {
+        db.round++;
+        return JSON.stringify({decision:"accept",words:"来吧。"});
+      }
+      return JSON.stringify({decision:db.answer, words:db.answer === "accept" ? "旧案先搁下，来吧。" : "没心情。"});
+    }
     return JSON.stringify(data.阶段==="应对"?{action:"block",words:"且慢！"}:data.阶段==="回话"?{action:"reply",words:"我在听。"}:{action:"attack",move:data.本人.可用招式[0],target:data.对手[0].id,words:"接招！"});
   },
 }));
 beforeEach(() => {
+  db.nearby = ["陆云","燕五"];
+  db.answer = "accept";
+  db.prompt = "";
   db.saga.playAsName = "沈青";
   db.round = 2;
   db.raw = { places: { current: "渡口", known: ["渡口"] }, clock: { day: 6, period: 2, clockVersion: 2 } };
@@ -230,4 +258,77 @@ it("旧战录正文和关系键不能旁路身份锁",async()=>{
  const text=await (await list()).text();
  expect(text).not.toContain("燕五");
  expect(text).toContain("掌风凌厉");
+});
+
+const engage = (kind:string) => post({action:"engage",kind,with:"陆云",triggerRound:2,words:"再走三招？"});
+
+it("面对面约战读取最新正文，接受即入场，重复请求不能再开",async()=>{
+  const first=await (await engage("spar")).json();
+  expect(first.battle).toMatchObject({mode:"spar",status:"active"});
+  expect(db.prompt).toContain(db.recent);
+  expect(db.prompt).toContain("再走三招");
+  expect(JSON.stringify(first.field.rounds)).toContain("旧案先搁下");
+  expect((await engage("spar")).ok).toBe(false);
+  expect(db.raw.battleMemory.current.id).toBe(first.battle.id);
+});
+
+it("对方拒绝约战，双方记得对话，没有战斗",async()=>{
+  db.answer="decline";
+  const data=await (await engage("spar")).json();
+  expect(data).toMatchObject({ok:true,declined:true});
+  expect(db.raw.battleMemory?.current).toBeUndefined();
+  expect(db.raw.npcEvents.at(-1).line).toContain("没心情");
+  expect(db.rows).toHaveLength(0);
+});
+
+it.each(["attack","continue"])("%s 直接进入战斗，不能拒绝，逃跑后立刻有战忆", async kind=>{
+  db.answer="decline";
+  const {battle,field}=await (await engage(kind)).json();
+  expect(battle).toMatchObject({mode:"battle",status:"active"});
+  expect(db.prompt).toBe("");
+  expect(field.queue[0]).toBe(field.me);
+  const stop=await post({action:"exchange",kind:"stop",battleId:field.id,revision:field.revision});
+  expect(stop.ok).toBe(false);
+  db.answer = "run";
+  const hit = await post({action:"exchange",kind:"attack",target:"p1",battleId:field.id,revision:field.revision});
+  const result = await hit.json();
+  expect(result).toMatchObject({ok:true,battle:{status:"finished"}});
+  expect(db.prompt).toContain(db.recent);
+  expect(db.raw.npcEvents.some((e:any)=>e.knownBy.includes("陆云") && e.line.includes("脱战"))).toBe(true);
+  expect(db.raw.npcEvents.some((e:any)=>e.knownBy.includes("沈青") && e.line.includes("脱战"))).toBe(true);
+});
+
+it.each(["attack","continue","spar"])("不在附近或回合过期不能%s",async kind=>{
+  db.nearby=[];
+  expect((await engage(kind)).ok).toBe(false);
+  db.nearby=["陆云"];
+  db.round++;
+  expect((await engage(kind)).ok).toBe(false);
+  expect(db.prompt).toBe("");
+  expect(db.rows).toHaveLength(0);
+});
+
+it("已经出手后模型回绝不能取消行动，来招继续结算",async()=>{
+  db.answer = "decline";
+  const {field}=await (await engage("attack")).json();
+  const response=await post({action:"exchange",kind:"attack",target:"p1",battleId:field.id,revision:field.revision});
+  const result=await response.json();
+  expect(result.ok).toBe(true);
+  expect(result.field.revision).toBe(field.revision+1);
+  expect(result.field.rounds.at(-1).moves[0]).toMatchObject({actor:"沈青",target:"陆云"});
+});
+
+it("不接触无实体、离开现场和已经倒下的人",async()=>{
+  for(const patch of [{companion:{host:"沈青",embodied:false}}, {status:{location:"山外"}}, {dead:true}]) {
+    db.saga.characterSheets.陆云 = {name:"陆云",...patch};
+    expect((await engage("attack")).ok).toBe(false);
+    expect(db.rows).toHaveLength(0);
+  }
+});
+
+it("约战等答复期间场景推进，过期答复不启动旧战斗",async()=>{
+  db.answer = "nextRound";
+  expect((await engage("spar")).ok).toBe(false);
+  expect(db.rows).toHaveLength(0);
+  expect(db.raw.battleMemory?.current).toBeUndefined();
 });

@@ -1,7 +1,8 @@
+import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { appendEvent } from "@/core/game/world-memory";
 import {
   RELAY_ASK_MARKER,
@@ -90,16 +91,22 @@ export async function POST(req: Request) {
     } catch { /* 用保底话术，不吞这次托付 */ }
 
     const line = relayAskEventLine({ me, via, to, question, answer: reply.answer });
-    const nextEvents = appendEvent(ext.npcEvents || [], {
-      line,
-      kind: "talk",
-      who: [via, to],
-      knownBy: [via, to, me],
-      round,
-      weight: "notable",
+    await stateWriter.updateSession(sessionId, current => {
+      if (current.round !== session.currentRound) throw new StateWriteError("回合已变化，请重新查看。",409);
+      const usedNow = (current.ext.npcEvents || []).filter(
+        (e: {round:number;line:string}) => e.round === round && e.line.includes(RELAY_ASK_MARKER),
+      ).length;
+      if (usedNow >= RELAY_ASK_MAX_PER_ROUND) throw new StateWriteError("这一轮已经托人传音打听过了。", 429);
+      const npcEvents = appendEvent(current.ext.npcEvents, {
+        line,
+        kind: "talk",
+        who: [via, to],
+        knownBy: [via, to, me],
+        round,
+        weight: "notable",
+      });
+      return {patch:{npcEvents}};
     });
-    const nextExt = mergeExtensions(session.extensions, { npcEvents: nextEvents });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: nextExt as any } });
     return NextResponse.json({
       ok: true,
       via,
@@ -111,6 +118,7 @@ export async function POST(req: Request) {
       round,
     });
   } catch (e: any) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     return NextResponse.json({ ok: false, error: e?.message || "传音没递出去" }, { status: 500 });
   }
 }

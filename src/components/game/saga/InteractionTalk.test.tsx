@@ -99,7 +99,8 @@ describe("InteractionTalk · 接线（v3.32.0 口径）", () => {
   it("互动抽屉的个人页挂着说话：仅非自己；near 合并额外在场者，发言直达 onAct（→ 正文）", () => {
     const hub = read("src/components/game/saga/InteractionHub.tsx");
     expect(hub).toMatch(/!isSelf && \(\s*<MarketVerbPanel/);
-    expect(hub).toContain("near={present.includes(activeName) || extraPresent.includes(activeName)}");
+    expect(hub).toContain("const nearby = !loading && !!activeName && (present.includes(activeName) || extraPresent.includes(activeName))");
+    expect(hub).toContain("near={nearby}");
     expect(hub).toMatch(/onIntent=\{\(text\)\s*=>\s*onAct\(text,\s*\{\s*target:\s*activeName\s*\}\)\}/);
     const panel = read("src/components/game/saga/MarketVerbPanel.tsx");
     expect(panel).toContain("onIntent(full);");

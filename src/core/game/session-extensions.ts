@@ -109,6 +109,19 @@ import { normalizeRumorMill, type RumorMillState } from "./rumor-engine";
 function savedBag(input:unknown):Record<string,number>{
  return Object.fromEntries(Object.entries(input&&typeof input==="object"?input:{}).filter(([k,v])=>k.length<=100&&Number.isSafeInteger(v)&&Number(v)>0).slice(0,1000));
 }
+type RoundSnapshot = {
+  clock?: WorldClock;
+  places?: PlaceState;
+  family?: FamilyLedger;
+  boonUndo?: import("./boon-history").BoonUndo;
+  wishUndo?: import("./world-wish-data").WishUndo;
+  economyBefore?: EconomyState | null;
+  tradeEvents?: string[];
+  treasureBefore?: WorldAutoState;
+  assetsBefore?: PlaceAsset[];
+  talksBefore?: FaceInteraction[];
+};
+
 export interface GameExtensions {
   workshops?: import("./workshop").WorkshopBook;
   townVisit?: ReturnType<typeof visitState>;
@@ -159,7 +172,7 @@ export interface GameExtensions {
    * 没有它的话，删掉 gameState 只能回滚正文与背包，时钟/地点却停在未来——
    * 玩家撤回一轮，书口还显示「第三日 · 暮」，就是记忆里挂账的那条假撤销。
    */
-  worldHistory?: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger; boonUndo?: import("./boon-history").BoonUndo; wishUndo?: import("./world-wish-data").WishUndo }>;
+  worldHistory?: Record<string, RoundSnapshot>;
   /**
    * 世界事件簿：推演出来、**已经成真**的世界事实（notable 及以上）。
    * 2026-11-17 用户定调：推演的不是预言。宗门被屠光了，玩家走到那儿，正文必须知道。
@@ -317,6 +330,8 @@ export interface GameExtensions {
   faceTalk?: FaceInteraction[];
   /** 经济账（v3.49.0 P5）：单主货币钱包 + 物价系数 + 行商店铺账 */
   economy?: EconomyState;
+  /** 只保留最近的交易凭据，独立于跨章继承的经济账。 */
+  tradeReceipts?: Array<{ round?:number; id: string; signature: string; reply: Record<string, unknown> }>;
   /** 市道（v3.62.0）：开市年景、公开行情 H、暗处市面温度与财富锚点 */
   market?: MarketState;
   /** 通用交互（v3.62.0）：渐进阶段、交互次数、对每个人的信任、独处状态与世界事实 */
@@ -653,6 +668,11 @@ export function parseExtensions(raw: unknown): GameExtensions {
     const ft = normalizeFaceTalk((obj as any).faceTalk);
     if (ft.length) out.faceTalk = ft;
   }
+  if (Array.isArray(obj.tradeReceipts)) {
+    out.tradeReceipts = obj.tradeReceipts.filter(r =>
+      r && typeof r.id === "string" && typeof r.signature === "string" && isObj(r.reply)
+    ).slice(-64);
+  }
   if (obj.economy && typeof obj.economy === "object") {
     out.economy = normalizeEconomy(obj.economy);
   }
@@ -909,9 +929,9 @@ function normalizeSim(raw: unknown): WorldSimState {
   return { tick: Math.max(0, toInt(o.tick, 0)), factions, consequences, relations };
 }
 
-function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger; boonUndo?: import("./boon-history").BoonUndo; wishUndo?: import("./world-wish-data").WishUndo }> {
+function normalizeWorldHistory(raw: unknown): Record<string, RoundSnapshot> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, { clock?: WorldClock; places?: PlaceState; family?: FamilyLedger; boonUndo?: import("./boon-history").BoonUndo; wishUndo?: import("./world-wish-data").WishUndo }> = {};
+  const out: Record<string, RoundSnapshot> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(-200)) {
     if (!/^\d{1,5}$/.test(k) || !v || typeof v !== "object" || Array.isArray(v)) continue;
     const o = v as Record<string, unknown>;
@@ -919,6 +939,12 @@ function normalizeWorldHistory(raw: unknown): Record<string, { clock?: WorldCloc
       ...(o.clock !== undefined ? { clock: migrateLegacyClock(o.clock) } : {}),
       ...(o.places !== undefined ? { places: normalizePlaces(o.places) } : {}),
       ...(o.family !== undefined ? { family: o.family as FamilyLedger } : {}),
+      ...(o.economyBefore === null ? {economyBefore:null}
+        : isObj(o.economyBefore) ? {economyBefore:normalizeEconomy(o.economyBefore)} : {}),
+      ...(isObj(o.treasureBefore) ? {treasureBefore:normalizeWorldAutoState(o.treasureBefore)} : {}),
+      ...(Array.isArray(o.assetsBefore) ? {assetsBefore:normalizeAssets(o.assetsBefore)} : {}),
+      ...(Array.isArray(o.talksBefore) ? {talksBefore:normalizeFaceTalk(o.talksBefore)} : {}),
+      ...(Array.isArray(o.tradeEvents) ? {tradeEvents:o.tradeEvents.filter(id => typeof id === "string")} : {}),
       ...(o.wishUndo && typeof o.wishUndo==="object" ? {wishUndo:o.wishUndo as import("./world-wish-data").WishUndo} : {}),
       ...(Array.isArray(o.boonUndo) ? {boonUndo:o.boonUndo} : {}),
     };
@@ -1095,6 +1121,7 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
     const ft = normalizeFaceTalk(ext.faceTalk);
     if (ft.length) out.faceTalk = ft;
   }
+  if (ext.tradeReceipts?.length) out.tradeReceipts = ext.tradeReceipts.slice(-64);
   if (ext.economy && typeof ext.economy === "object") {
     out.economy = normalizeEconomy(ext.economy);
   }

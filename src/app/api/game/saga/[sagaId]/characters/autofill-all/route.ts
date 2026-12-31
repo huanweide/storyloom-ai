@@ -15,6 +15,7 @@
  */
 import {lockedFor,observerSessions} from "@/core/game/battle-observer";
 import { NextResponse } from "next/server";
+import { saveFilledCards } from "@/core/game/save-filled-cards";
 import { prisma } from "@/lib/prisma";
 import { getEffectiveConfig, createLLMClient } from "@/core/llm/game-client";
 import {
@@ -134,6 +135,7 @@ export async function POST(req: Request, { params }: Params) {
             const after = (merged as any)[f];
             return JSON.stringify(before) !== JSON.stringify(after);
           });
+          if (JSON.stringify(sheet.attire) !== JSON.stringify(merged.attire)) changed.push("attire");
           if (changed.length === 0) continue;
           (merged as any).name = name;
           (merged as any).updatedAt = new Date().toISOString();
@@ -148,17 +150,9 @@ export async function POST(req: Request, { params }: Params) {
     }
 
     if (filledOut.length > 0) {
-      // 写回前重读一次，只贴自己动过的名字（后台写卡会覆盖主流程的其他字段）
-      const latest = await prisma.gameSaga.findUnique({
-        where: { id: sagaId },
-        select: { characterSheets: true },
-      });
-      const current: Record<string, any> =
-        latest?.characterSheets && typeof latest.characterSheets === "object"
-          ? { ...(latest.characterSheets as Record<string, any>) }
-          : {};
-      for (const { name } of filledOut) current[name] = sheets[name];
-      await prisma.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: current } });
+      await saveFilledCards(sagaId, body.sessionId, saga.playAsName || "",
+        (saga.characterSheets || {}) as Record<string, any>,
+        Object.fromEntries(filledOut.map(({ name }) => [name, sheets[name]])));
     }
 
     const totalFields = filledOut.reduce((n, f) => n + f.fields.length, 0);

@@ -167,6 +167,16 @@
   outline-offset: 3px;
   box-shadow: 0 0 28px #f0ae4b9c;
 }
+.bf-stage .bf-piece[data-aim="true"] {
+  outline: 2px solid #f49962;
+  outline-offset: 3px;
+  box-shadow: 0 0 18px #d94d2480;
+  cursor: crosshair;
+}
+.bf-stage .bf-piece[data-aim="true"]:is(:hover, :focus-visible) {
+  outline-color: #ffe5a0;
+  box-shadow: 0 0 26px #ffb461a0;
+}
 .bf-stage .bf-piece[data-out="true"] {
   filter: grayscale(1);
   opacity: 0.45;

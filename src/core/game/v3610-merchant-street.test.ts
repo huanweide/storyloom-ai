@@ -374,8 +374,8 @@ describe("v3.61.0 行商街 · 账本、扣款与接线", () => {
     expect(route).toContain('weight: "notable"');
     expect(route).toContain("lastHaggleRound === ctx.round");
     expect(route).toContain("appendEvent(");
-    expect(route).toContain("mergeExtensions(");
-    expect(route).toContain("prisma.gameSession.update");
+    expect(route).toContain("trade.settle(");
+    expect(route).not.toContain("prisma.gameSession.update");
     expect(route).toContain("completeText(");
     expect(route).toContain("钱不够");
     expect(route).toContain("receipt: { name: good.name, qty, unit, total, currency: cur }");

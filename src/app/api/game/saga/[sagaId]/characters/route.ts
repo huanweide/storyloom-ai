@@ -28,7 +28,7 @@ import { corruptionTier, fameTier, normalizeReputeBook, reputeOf } from "@/core/
 import { deriveArousalSnapshot, normalizeWorldStats } from "@/core/game/world-status";
 import { CAPSULE_CAP_PER_SAGA, readCapsuleDoc } from "@/core/game/capsule-memory";
 import { hydrateNpcProfile } from "@/core/game/npc-profile-seed";
-import { stateWriter } from "@/core/game/state-write";
+import { editSaga, stateWriter } from "@/core/game/state-write";
 import { visiblePromises } from "@/core/game/visible-career";
 
 type Params = { params: Promise<{ sagaId: string }> };
@@ -135,6 +135,8 @@ export interface CharacterSheet {
   updatedAt?: string;
 }
 
+import { dressCard } from "@/core/game/npc-profile-seed";
+import { cardGender } from "@/core/game/character-gender";
 import {assignCast,type Sheet3D} from "@/core/game/yunxi";
 import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import {hiddenNames} from "@/core/game/battle-exchange";
@@ -246,8 +248,9 @@ export async function GET(_req: Request, { params }: Params) {
   const hydratedPatch: Record<string, any> = {};
   for (const s of dedupeRoster(sortRoster(Object.values(sheets).map((s) => s)))) {
     const raw = s as Record<string, any>;
-    const hy = hydrateNpcProfile(raw);
-    if (hy.changed && saved[s.name] && !s.isPlayer) {
+    const gender = cardGender(raw, sourceLooks.get(s.name));
+    const hy = hydrateNpcProfile(gender ? { ...raw, gender } : raw);
+    if ((hy.changed || (gender && gender !== raw.gender)) && saved[s.name]) {
       hydratedPatch[s.name] = hy.sheet;
     }
     const rep = reputeOf(reputeBook, s.name);
@@ -267,7 +270,7 @@ export async function GET(_req: Request, { params }: Params) {
     const townArchive = capsuleDoc._archive?.[s.name] || [];
     ordered[s.name] = {
       ...hy.sheet,
-      appearance3D:assignCast(s.name,raw,sourceLooks.get(s.name)),
+      appearance3D:assignCast(s.name,hy.sheet,sourceLooks.get(s.name)),
       personalActs:raw.personalActs?{title:raw.personalActs.title,last:raw.personalActs.last,round:raw.personalActs.round}:undefined,
       isPlayer: !!viewer && viewer === s.name,
       knownAgreements: knownAgreements.get(s.name) ?? [],
@@ -297,8 +300,15 @@ export async function GET(_req: Request, { params }: Params) {
         let any = false;
         for (const [k, v] of Object.entries(hydratedPatch)) {
           if (!next[k]) continue;
-          const hy = hydrateNpcProfile(next[k] as Record<string, any>);
-          if (hy.changed) {
+          const current = next[k] as Record<string, any>;
+          const gender = cardGender(current, sourceLooks.get(k));
+          if (k === viewer) {
+            const player = dressCard(current, undefined, sourceLooks.get(k));
+            if (player !== current) { next[k] = player; any = true; }
+            continue;
+          }
+          const hy = hydrateNpcProfile(gender ? { ...current, gender } : current);
+          if (hy.changed || (gender && gender !== current.gender)) {
             next[k] = hy.sheet;
             any = true;
           } else if (v && !next[k].memoryPolicy && (v as any).memoryPolicy) {
@@ -338,27 +348,29 @@ export async function DELETE(req: Request, { params }: Params) {
   try {
     const name = new URL(req.url).searchParams.get("name")?.trim() || "";
     if (!name) return NextResponse.json({ error: "缺少角色名" }, { status: 400 });
-    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId },include:{sessions:observerSessions} });
-    if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
-    if(lockedFor(sagaId,saga).has(name))return NextResponse.json({error:"此人身份未明"},{status:403});
-    if (saga.playAsName === name) {
-      return NextResponse.json({ error: "这是当前扮演的角色，先换人再移出" }, { status: 400 });
-    }
-    const all: Record<string, any> =
-      saga.characterSheets && typeof saga.characterSheets === "object"
-        ? { ...(saga.characterSheets as Record<string, any>) }
-        : {};
-    delete all[name];
-    let snapshot: any = {};
-    try { snapshot = JSON.parse(saga.sourceSnapshot || "{}"); } catch { /* ignore */ }
-    if (Array.isArray(snapshot.characters)) {
-      snapshot.characters = snapshot.characters.filter((c: any) => c?.name !== name);
-    }
-    await prisma.gameSaga.update({
-      where: { id: sagaId },
-      data: { characterSheets: all, sourceSnapshot: JSON.stringify(snapshot) },
+    return await editSaga(sagaId, async tx => {
+      const saga = await tx.gameSaga.findUnique({ where: { id: sagaId },include:{sessions:observerSessions} });
+      if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
+      if(lockedFor(sagaId,saga).has(name))return NextResponse.json({error:"此人身份未明"},{status:403});
+      if (saga.playAsName === name) {
+        return NextResponse.json({ error: "这是当前扮演的角色，先换人再移出" }, { status: 400 });
+      }
+      const all: Record<string, any> =
+        saga.characterSheets && typeof saga.characterSheets === "object"
+          ? { ...(saga.characterSheets as Record<string, any>) }
+          : {};
+      delete all[name];
+      let snapshot: any = {};
+      try { snapshot = JSON.parse(saga.sourceSnapshot || "{}"); } catch { /* ignore */ }
+      if (Array.isArray(snapshot.characters)) {
+        snapshot.characters = snapshot.characters.filter((c: any) => c?.name !== name);
+      }
+      await tx.gameSaga.update({
+        where: { id: sagaId },
+        data: { characterSheets: all, sourceSnapshot: JSON.stringify(snapshot) },
+      });
+      return NextResponse.json({ ok: true, name });
     });
-    return NextResponse.json({ ok: true, name });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "移出人物失败" }, { status: 500 });
   }
@@ -397,164 +409,174 @@ export async function PATCH(req: Request, { params }: Params) {
     const renameTo = typeof body.renameTo === "string" ? body.renameTo.trim() : "";
     const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
 
-    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true, playAsName: true, sourceSnapshot: true, causality: true,sessions:observerSessions } });
-    if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
+    return await editSaga(sagaId, async tx => {
+      const saga = await tx.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true, playAsName: true, sourceSnapshot: true, causality: true,sessions:observerSessions } });
+      if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
-    const locked=lockedFor(sagaId,saga);
-    if(locked.has(name)||locked.has(renameTo))return NextResponse.json({error:"此人身份未明"},{status:403});
-    const all: Record<string, any> =
-      saga.characterSheets && typeof saga.characterSheets === "object"
-        ? { ...(saga.characterSheets as Record<string, any>) }
-        : {};
+      const locked=lockedFor(sagaId,saga);
+      if(locked.has(name)||locked.has(renameTo))return NextResponse.json({error:"此人身份未明"},{status:403});
+      const all: Record<string, any> =
+        saga.characterSheets && typeof saga.characterSheets === "object"
+          ? { ...(saga.characterSheets as Record<string, any>) }
+          : {};
 
-    /**
-     * 改名必须三处一起搬（2026-12-05 真机：改完名录出现两个同名同人）：
-     *   ① characterSheets 的 key；
-     *   ② sourceSnapshot.characters（GET 的 playAsCandidates 从这来——只改 ① 会多出一个旧名壳）；
-     *   ③ 其他卡里的关系引用与 playAsName。
-     */
-    let snapshot: any = {};
-    try { snapshot = JSON.parse(saga.sourceSnapshot || "{}"); } catch { /* 坏数据按空处理 */ }
+      /**
+       * 改名必须三处一起搬（2026-12-05 真机：改完名录出现两个同名同人）：
+       *   ① characterSheets 的 key；
+       *   ② sourceSnapshot.characters（GET 的 playAsCandidates 从这来——只改 ① 会多出一个旧名壳）；
+       *   ③ 其他卡里的关系引用与 playAsName。
+       */
+      let snapshot: any = {};
+      try { snapshot = JSON.parse(saga.sourceSnapshot || "{}"); } catch { /* 坏数据按空处理 */ }
 
-const nextName = renameTo && renameTo !== name ? renameTo : name;
-// 改名会先删 all[name]；先把原档案留一份，后面的白名单合并才能保住引擎写的 witnessed/experiences/attire 等字段。
-const originalSheet: Record<string, any> | null =
-  all[name] && typeof all[name] === "object" ? { ...all[name] }
-    : all[nextName] && typeof all[nextName] === "object" ? { ...all[nextName] } : null;
-if (nextName !== name) {
-      // 概念词/应答词不允许变成人名（「规矩」「明白了」这类）
-      if (!looksLikePersonName(nextName)) {
-        return NextResponse.json({ error: "这个名字不像人物名，换一个吧" }, { status: 400 });
-      }
-      delete all[name];
-      // 其他角色卡里「关系：某某」的引用一起改，不能留下一个指向旧名的关系
-      for (const s of Object.values(all)) {
-        if (Array.isArray((s as any)?.relations)) {
-          (s as any).relations = (s as any).relations.map((r: any) =>
-            r?.name === name ? { ...r, name: nextName } : r,
+      const nextName = renameTo && renameTo !== name ? renameTo : name;
+      // 改名会先删 all[name]；先把原档案留一份，后面的白名单合并才能保住引擎写的 witnessed/experiences/attire 等字段。
+      const originalSheet: Record<string, any> | null =
+        all[name] && typeof all[name] === "object" ? { ...all[name] }
+          : all[nextName] && typeof all[nextName] === "object" ? { ...all[nextName] } : null;
+      if (nextName !== name) {
+        // 概念词/应答词不允许变成人名（「规矩」「明白了」这类）
+        if (!looksLikePersonName(nextName)) {
+          return NextResponse.json({ error: "这个名字不像人物名，换一个吧" }, { status: 400 });
+        }
+        if (Object.hasOwn(all, nextName) || snapshot.characters?.some?.((c: any) => c?.name === nextName)) {
+          return NextResponse.json({ error: "已有同名人物" }, { status: 409 });
+        }
+        delete all[name];
+        // 其他角色卡里「关系：某某」的引用一起改，不能留下一个指向旧名的关系
+        for (const s of Object.values(all)) {
+          if (Array.isArray((s as any)?.relations)) {
+            (s as any).relations = (s as any).relations.map((r: any) =>
+              r?.name === name ? { ...r, name: nextName } : r,
+            );
+          }
+        }
+        if (Array.isArray(snapshot.characters)) {
+          snapshot.characters = snapshot.characters.map((c: any) =>
+            c?.name === name ? { ...c, name: nextName } : c,
           );
         }
       }
-      if (Array.isArray(snapshot.characters)) {
-        snapshot.characters = snapshot.characters.map((c: any) =>
-          c?.name === name ? { ...c, name: nextName } : c,
-        );
-      }
-    }
 
-    // 这张卡此前存在吗？前端据此决定要不要立刻给它做「初步档案」（新卡才预设一次），
-    // 已经存在的卡不重复烧模型。
-const existed = !!originalSheet;
-const prev: Record<string, any> = originalSheet ? { ...originalSheet, name: nextName } : { name: nextName };
-    // 深合并 status / relations 之外的浅字段；abilities 整体替换（表单提交数组）
-    const next: any = { ...prev, ...patch, name: nextName };
-    // 孩子改名后同步家庭账；信封与角色卡在下面同一次 update 写入，避免两次写同一行互相覆盖。
-    let nextCausality: unknown;
-    if (nextName !== name) {
-      try {
-        const ledger = readNarrative(saga.causality);
-        const family = normalizeFamily(ledger.family);
-        let familyChanged = false;
-        if (next.family?.childId) {
-          const child = family.children.find((c) => c.id === next.family.childId);
-          if (child) {
-            child.name = nextName;
-            child.named = true;
-            familyChanged = true;
+      // 这张卡此前存在吗？前端据此决定要不要立刻给它做「初步档案」（新卡才预设一次），
+      // 已经存在的卡不重复烧模型。
+      const existed = !!originalSheet;
+      const prev: Record<string, any> = originalSheet ? { ...originalSheet, name: nextName } : { name: nextName };
+      // 深合并 status / relations 之外的浅字段；abilities 整体替换（表单提交数组）
+      const next: any = { ...prev, ...patch, name: nextName };
+      // 孩子改名后同步家庭账；信封与角色卡在下面同一次 update 写入，避免两次写同一行互相覆盖。
+      let nextCausality: unknown;
+      if (nextName !== name) {
+        try {
+          const ledger = readNarrative(saga.causality);
+          const family = normalizeFamily(ledger.family);
+          let familyChanged = false;
+          if (next.family?.childId) {
+            const child = family.children.find((c) => c.id === next.family.childId);
+            if (child) {
+              child.name = nextName;
+              child.named = true;
+              familyChanged = true;
+            }
           }
-        }
-        // 父母/道侣改名后，家庭账不能继续显示旧名；只改结构化姓名与亲属事件，
-        // 不重写玩家/AI 保存的整段章节摘要。
-        for (const child of family.children) {
-          if (child.mother === name) { child.mother = nextName; familyChanged = true; }
-          if (child.parents.includes(name)) {
-            child.parents = child.parents.map((p) => p === name ? nextName : p) as [string, string];
-            familyChanged = true;
+          // 父母/道侣改名后，家庭账不能继续显示旧名；只改结构化姓名与亲属事件，
+          // 不重写玩家/AI 保存的整段章节摘要。
+          for (const child of family.children) {
+            if (child.mother === name) { child.mother = nextName; familyChanged = true; }
+            if (child.parents.includes(name)) {
+              child.parents = child.parents.map((p) => p === name ? nextName : p) as [string, string];
+              familyChanged = true;
+            }
           }
-        }
-        for (const pregnancy of family.pregnancies) {
-          if (pregnancy.mother === name) { pregnancy.mother = nextName; familyChanged = true; }
-          if (pregnancy.parents.includes(name)) {
-            pregnancy.parents = pregnancy.parents.map((p) => p === name ? nextName : p) as [string, string];
-            familyChanged = true;
+          for (const pregnancy of family.pregnancies) {
+            if (pregnancy.mother === name) { pregnancy.mother = nextName; familyChanged = true; }
+            if (pregnancy.parents.includes(name)) {
+              pregnancy.parents = pregnancy.parents.map((p) => p === name ? nextName : p) as [string, string];
+              familyChanged = true;
+            }
           }
-        }
-        for (const attempt of family.attempts) {
-          if (attempt.mother === name) { attempt.mother = nextName; familyChanged = true; }
-          if (attempt.parents.includes(name)) {
-            attempt.parents = attempt.parents.map((p) => p === name ? nextName : p) as [string, string];
-            familyChanged = true;
+          for (const attempt of family.attempts) {
+            if (attempt.mother === name) { attempt.mother = nextName; familyChanged = true; }
+            if (attempt.parents.includes(name)) {
+              attempt.parents = attempt.parents.map((p) => p === name ? nextName : p) as [string, string];
+              familyChanged = true;
+            }
           }
-        }
-        if (familyChanged) {
-          nextCausality = writeEnvelope(saga.causality, envelopeSeeds(saga.causality), { ...ledger, family });
-        }
-      } catch {
-        // 家庭账损坏时不阻塞角色卡改名。
-      }
-    }
-    if (patch.status && typeof patch.status === "object") {
-      next.status = { ...(prev.status || {}), ...patch.status };
-    }
-    // 只允许白名单字段，避免前端误传覆盖内部字段
-    const allowed = ["role", "title", "age", "gender", "faction", "realm", "appearance", "personality", "speech", "background",
-      "abilities", "status", "relations", "notes", "isPlayer",
-      // 三行人格锚与长期记忆（2026-11-23）：决定"他是不是他本人"
-      "core", "memory", "memoryRound",
-      // 让他自己过日子（2026-11-23）：开关由玩家点，lastAct 由引擎写（玩家改也无害）
-      "live", "lastAct",
-      // 他手上的事（2026-11-27）：引擎每轮写；玩家写也无害（等于给他派活）
-      "pursuit",
-      // 他干成过的事（2026-11-27）：引擎写，卡上看得见
-      "deeds",
-      // 他这一世（2026-11-27）：引擎写，正文与章节名
-      "chapters",
-      "dead", "exitRound", "revealed", "avatarVersion", "marked", "relationNote", "aliases",
-      // 家庭关联由家庭账维护；普通编辑必须原样保留，否则头像会退化为普通角色名存储。
-      "family",
-      // 换视角时旧好感账归档到这张卡（2026-11-26）：{ [viewer]: RelationMap }
-      "viewRelations",
-      // 身体触摸面板（2026-12-19）：剪影部位模型、自定义互动、禁锢状态
-      "body", "bodyInteractions", "restrained"];
-// 白名单只限制「这次前端能改哪些字段」；prev 里引擎写的其它字段（经历、旁白、小传、衣装等）必须原样留下，
-// 否则只改一个性别或只改一个头衔，就会把它们整批抹掉（v3.69.0 真机踩到：改性别丢了周伯的 witnessed）。
-const cleaned: any = buildCharacterSheetWrite(prev, next, nextName, allowed);
-    if(!existed) cleaned.authored=true;
-    if(nextName!==name){
-      for(const c of Object.values(all)){
-        const link=c?.companion;
-        if(!link)continue;
-        if(link.host===name)link.host=nextName;
-        for(const key of ["knownBy","channels","shownTo"]){
-          if(Array.isArray(link[key]))link[key]=link[key].map((n:string)=>n===name?nextName:n);
+          if (familyChanged) {
+            nextCausality = writeEnvelope(saga.causality, envelopeSeeds(saga.causality), { ...ledger, family });
+          }
+        } catch {
+          // 家庭账损坏时不阻塞角色卡改名。
         }
       }
-    }
-    const profile=assignCast(name,cleaned);
-    if(profile)cleaned.appearance3D=profile;
-    all[nextName] = cleaned;
+      if (patch.status && typeof patch.status === "object") {
+        next.status = { ...(prev.status || {}), ...patch.status };
+      }
+      // 只允许白名单字段，避免前端误传覆盖内部字段
+      const allowed = ["role", "title", "age", "gender", "faction", "realm", "appearance", "personality", "speech", "background",
+        "abilities", "status", "relations", "notes", "isPlayer",
+        // 三行人格锚与长期记忆（2026-11-23）：决定"他是不是他本人"
+        "core", "memory", "memoryRound",
+        // 让他自己过日子（2026-11-23）：开关由玩家点，lastAct 由引擎写（玩家改也无害）
+        "live", "lastAct",
+        // 他手上的事（2026-11-27）：引擎每轮写；玩家写也无害（等于给他派活）
+        "pursuit",
+        // 他干成过的事（2026-11-27）：引擎写，卡上看得见
+        "deeds",
+        // 他这一世（2026-11-27）：引擎写，正文与章节名
+        "chapters",
+        "dead", "exitRound", "revealed", "avatarVersion", "marked", "relationNote", "aliases",
+        // 家庭关联由家庭账维护；普通编辑必须原样保留，否则头像会退化为普通角色名存储。
+        "family",
+        // 换视角时旧好感账归档到这张卡（2026-11-26）：{ [viewer]: RelationMap }
+        "viewRelations",
+        // 身体触摸面板（2026-12-19）：剪影部位模型、自定义互动、禁锢状态
+        "body", "bodyInteractions", "restrained"];
+      // 白名单只限制「这次前端能改哪些字段」；prev 里引擎写的其它字段（经历、旁白、小传、衣装等）必须原样留下，
+      // 否则只改一个性别或只改一个头衔，就会把它们整批抹掉（v3.69.0 真机踩到：改性别丢了周伯的 witnessed）。
+      const cleaned: any = dressCard(buildCharacterSheetWrite(prev, next, nextName, allowed));
+      if(!existed) cleaned.authored=true;
+      if(nextName!==name){
+        for(const c of Object.values(all)){
+          const link=c?.companion;
+          if(!link)continue;
+          if(link.host===name)link.host=nextName;
+          for(const key of ["knownBy","channels","shownTo"]){
+            if(Array.isArray(link[key]))link[key]=link[key].map((n:string)=>n===name?nextName:n);
+          }
+        }
+      }
+      const profile=assignCast(name,cleaned);
+      if(profile)cleaned.appearance3D=profile;
+      all[nextName] = cleaned;
 
-    const updated = await prisma.gameSaga.update({
-      where: { id: sagaId },
-      data: {
-        characterSheets: all,
-        // 改名时同步快照里的旧名，否则 GET 会从 snapshot 再补一个旧名回来
-        ...(nextName !== name ? { sourceSnapshot: JSON.stringify(snapshot) } : {}),
-        // 改名时若改的正是当前扮演者，扮演视角跟着搬——否则下一轮还在找旧名字
-        ...(nextName !== name && saga.playAsName === name ? { playAsName: nextName } : {}),
-        ...(nextCausality ? { causality: nextCausality as any } : {}),
-      },
-      select: { characterSheets: true, playAsName: true },
-    });
+      const updated = await tx.gameSaga.update({
+        where: { id: sagaId },
+        data: {
+          characterSheets: all,
+          // 改名时同步快照里的旧名，否则 GET 会从 snapshot 再补一个旧名回来
+          ...(nextName !== name ? { sourceSnapshot: JSON.stringify(snapshot) } : {}),
+          // 改名时若改的正是当前扮演者，扮演视角跟着搬——否则下一轮还在找旧名字
+          ...(nextName !== name && saga.playAsName === name ? { playAsName: nextName } : {}),
+          ...(nextCausality ? { causality: nextCausality as any } : {}),
+        },
+        select: { characterSheets: true, playAsName: true },
+      });
 
-    return NextResponse.json({
-      ok: true,
-      created: !existed,
-      name: nextName,
-      sheet: observedJson(spiritView(cleaned,updated.playAsName||""),locked),
-      sheets: observedJson(Object.fromEntries(Object.entries(updated.characterSheets||{}).map(([n,c])=>
-        [n,spiritView(c as Record<string,any>,updated.playAsName||"")])),locked),
-      playAsName: updated.playAsName,
+      const viewer = updated.playAsName || "";
+      const roster = (updated.characterSheets || {}) as Record<string, Record<string,any>>;
+      const visible = Object.fromEntries(Object.entries(roster).map(([key,card]) => {
+        const linked = linkRows(roster, key, viewer).filter(link => !locked.has(link.name));
+        return [key, { ...spiritView(card, viewer), ...(linked.length ? {linked} : {}) }];
+      }));
+      return NextResponse.json({
+        ok: true,
+        created: !existed,
+        name: nextName,
+        sheet: observedJson(visible[nextName], locked),
+        sheets: observedJson(visible, locked),
+        playAsName: updated.playAsName,
+      });
     });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "保存角色卡失败" }, { status: 500 });

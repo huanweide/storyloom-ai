@@ -30,6 +30,7 @@ import { buildPostBattleOptions } from "@/core/game/fallback-options";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { buildStyleBlocks, normalizeGameStyle } from "@/core/game/style-channels";
 
+import { engage } from "@/core/game/battle-engage";
 import {begin,invitation,ambush,resolveExchange,view,ledger,type Context} from "@/core/game/battle-exchange";
 export const maxDuration = 120;
 
@@ -277,6 +278,19 @@ async function settleBattleFacts(battle: BattleRecord): Promise<void> {
         seed: seedOf(battle.id),
       });
     }
+    // 事件在战斗接口返回前写入。只把各自经历过的招式和伤势交给本人。
+    for (const name of new Set([...battle.left, ...battle.right])) {
+      if (!sheets[name]) continue;
+      const moves = battle.rounds.flatMap(r => r.moves || []).filter(m => m.actor === name || m.target === name);
+      if (!moves.length) continue;
+      const hp = battle.hp[name], max = battle.maxHp?.[name];
+      const injury = max && hp < max ? (hp <= max / 4 ? "我负了重伤。" : "我受了伤。") : "";
+      const turns = moves.slice(-3).map(m => (m.text || m.move || "").slice(0,110)).join(" ");
+      evs = appendEvent(evs, {
+        kind:"fight", who:[name], knownBy:[name], round:facts[0].round, seed:seedOf(battle.id),
+        source:"world", action:"battleRecall", line:injury + turns + " " + (battle.result || "双方停手。"),
+      });
+    }
     return { patch: { npcEvents: evs }, result: null };
   }).catch((e: unknown) => {
     console.warn("[battle] settleBattleFacts updateSession failed:", e instanceof Error ? e.message : e);
@@ -363,15 +377,34 @@ export async function POST(req: Request) {
 
     const preview=action==="preview";
     const entering=preview||action==="start"&&body.resolveNow!==true;
-    if (action==="exchange" || entering) {
+    if (action==="exchange" || action==="engage" || entering) {
       const sessionId=String(body.sessionId||"");
       const meta=await prisma.gameSession.findUnique({where:{id:sessionId},select:{sagaId:true,status:true}});
       if(!meta||meta.sagaId!==sagaId||meta.status!=="active")return NextResponse.json({error:"会话不可用"},{status:403});
       try {
         return await stateWriter.exclusive("formation:"+sagaId,async()=>{
+          let refusal: {declined:true; line:string; unavailable?:boolean} | undefined;
           const {result}=await stateWriter.updateSession<{battle:BattleRecord;field:ReturnType<typeof view>;preview?:ReturnType<typeof invitation>}|null>(sessionId,async({ext,round,items,stateId})=>{
             const saga=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{playAsName:true,characterSheets:true}});
             const c:Context={sessionId,sagaId,ext,round,items,me:saga?.playAsName||"主角",sheets:(saga?.characterSheets||{}) as Sheet};
+            if (action === "engage") {
+              const response = await engage(c, body);
+              if ("declined" in response && response.unavailable) {
+                refusal = response;
+                return { result:null };
+              }
+              const npcEvents = appendEvent(normalizeNpcEvents(ext.npcEvents), {
+                kind:body.kind === "spar" ? "spar" : "fight", action:"engage", source:"panel",
+                who:[c.me, body.with], round, line:response.line, target:body.with,
+                outcome:"declined" in response ? "declined" : "started",
+              });
+              if ("declined" in response) {
+                refusal = response;
+                return { result:null, patch:{npcEvents} };
+              }
+              return { result:{battle:ledger(c,response.battle),field:view(c,response.battle)},
+                patch:{battleMemory:c.ext.battleMemory,npcEvents} };
+            }
             const prev=ext.battleMemory?.current;
             let entry=body;
             if(entering&&body.incomingOnly===true){
@@ -437,6 +470,7 @@ export async function POST(req: Request) {
                 sheets[name].attire=c.sheets[name].attire;return {saveSheets:true};
               }}}:{})};
           });
+          if (refusal) return NextResponse.json({ok:true, ...refusal});
           if(preview)return NextResponse.json({ok:true,preview:result?.preview??null});
           if(!result)throw Error("交锋未成");
           if(action==="start"||body.kind!=="read"){

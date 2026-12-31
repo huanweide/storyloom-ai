@@ -1,3 +1,5 @@
+import { StateWriteError } from "@/core/game/state-write";
+import { saveWorldChange } from "@/core/game/world-write";
 /**
  * /api/game/world/place —— 地点资产（P3，2026-11-23）
  *
@@ -9,12 +11,12 @@
  *   ② **探索不新增模型调用**：这里只改状态 + 给一句"发生了什么"，正文怎么写是正文的事；
  *   ③ **必须在场**：不在那儿就不能探、不能占（否则地图上随手点一下就能通关）。
  *
- * 写库一律 `mergeExtensions`（写前重读）：探索期间玩家可能在聊天，整份写回会把聊天吞掉。
+ * 探索进度、发现记录与实物一起提交。
  */
 
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { normalizePlaces, registerPlace } from "@/core/game/place-ledger";
 import { appendEvent } from "@/core/game/world-memory";
 import {
@@ -87,6 +89,7 @@ export async function GET(req: Request) {
       stages: EXPLORE_STAGES,
     });
   } catch (e: any) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     return NextResponse.json({ ok: false, error: e?.message || "读地点失败" }, { status: 500 });
   }
 }
@@ -186,42 +189,17 @@ export async function POST(req: Request) {
       }
     }
 
-    // 写库：写前重读，只覆盖这一层改的键
-    const fresh = await prisma.gameSession.findUnique({ where: { id: sessionId }, select: { extensions: true } });
-    const latest = fresh?.extensions ?? ctx.ext;
-    const latestParsed = parseExtensions(latest);
-    let evs = latestParsed.npcEvents;
+    let evs = ctx.ext.npcEvents;
     for (const e of events) evs = appendEvent(evs, e);
-    const next = mergeExtensions(latest, {
-      placeAssets: assets,
-      places,
-      ...(evs ? { npcEvents: evs } : {}),
+    const name = loot?.kind === "item" ? String(loot.name || "").trim() : "";
+    const carried = Boolean(name);
+    await saveWorldChange(ctx.session, {placeAssets: assets, places, npcEvents: evs}, {
+      items: name ? [{
+        name, quantity: 1, category: "quest", owner: ctx.me === "你" ? "主角" : ctx.me,
+        source: asset?.name || "探索所得", acquiredRound: round,
+        description: loot?.desc || `${asset?.name || ""}里找到的`,
+      }] : [],
     });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
-
-    // 探到的东西真的到手：写进当前轮的背包（拿不到东西的探索等于没探索）
-    let carried = false;
-    if (loot?.kind === "item") {
-      try {
-        const st = await prisma.gameState.findFirst({
-          where: { sessionId }, orderBy: { round: "desc" },
-          select: { id: true, items: true },
-        });
-        if (st) {
-          const items = Array.isArray(st.items) ? [...(st.items as any[])] : [];
-          const name = String(loot.name || "").trim();
-          if (name && !items.some((it) => it && it.name === name)) {
-            items.push({ name, category: "quest", owner: ctx.me, desc: loot.desc || `${asset?.name || ""}里找到的` });
-            await prisma.gameState.update({ where: { id: st.id }, data: { items: items as any } });
-            carried = true;
-          } else if (name) {
-            carried = true; // 已经有了，不重复占包
-          }
-        }
-      } catch {
-        // 背包写失败不回滚探索（否则玩家白走三段）——但要在返回里说清"没入包"
-      }
-    }
 
     return NextResponse.json({
       ok: true,
@@ -235,6 +213,7 @@ export async function POST(req: Request) {
       here: places.current,
     });
   } catch (e: any) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     return NextResponse.json({ ok: false, error: e?.message || "地点操作失败" }, { status: 500 });
   }
 }

@@ -92,3 +92,12 @@ it("旧存档的 SQLite 时间文本格式不同，同一时刻允许提交",asy
   expect(db.saga.causality).toEqual({day:3,after:true});
   expect(db.session.extensions).toMatchObject({partyMembers:["云"]});
 });
+
+it("单独写会话也校验版本，不能冲掉队列外的新回合",async()=>{
+  await expect(stateWriter.updateSession("s",()=>{
+    db.session.extensions={partyMembers:["雪"]};
+    db.session.updatedAt=new Date(42);
+    return {patch:{partyMembers:["月"]}};
+  })).rejects.toMatchObject({status:409});
+  expect(db.session.extensions).toEqual({partyMembers:["雪"]});
+});

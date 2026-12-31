@@ -38,6 +38,33 @@ export function normalizeGender(raw: unknown): ConfirmedGender | "" {
   return "";
 }
 
+/** 先读已写入的人物事实。剪影的默认造型不能作为性别证据。 */
+export function cardGender(card: Record<string, any>, source?: Record<string, any>): ConfirmedGender | "" {
+  for (const person of [card, source]) {
+    for (const raw of [person?.gender, person?.sex, person?.appearanceProfile?.gender, person?.appearance3D?.gender]) {
+      const gender = normalizeGender(raw);
+      if (gender) return gender;
+    }
+  }
+  for (const person of [card, source]) {
+    if (!person) continue;
+    const background = String(person.background || "").slice(0, 900);
+    const mark = background.match(/(?:^|\n)[\s*【-]*性别[】*：:\s]*(男|女|其他|male|female)/i);
+    if (mark) return normalizeGender(mark[1]);
+    // 只看人物本人的称谓、容貌段、表格的人物描述。背景里的亲友或敌人不作依据。
+    const appearance = background.match(/(?:^|\n)[\s*-]*(?:面貌|外貌|容貌|身形年龄)\*{0,2}[：:]([^\n]{1,125})/)?.[1]
+      || background.split("\n").find(line => line.startsWith("|"))?.split("|")[3]?.split(/[；。]/)[0]
+      || (background.length < 130 ? background.split(/[；。，]/)[0] : "");
+    for (const raw of [person.title, person.role, person.appearance, appearance]) {
+      const text = String(raw || "").split(/[；。\n]/)[0].slice(0, 95);
+      const female = /女子|女侠|侍女|熟妇|少女|女帝|公主|王妃|皇后|郡主|丫鬟|姑娘|女修|女将|御姐|女神|女童|妇人|女郎|仙子/.test(text);
+      const male = /男子|少年(?!女)|公子|世子|太子|皇子|王子|少爷|老汉|男修|男主|和尚|壮汉|男童|胡子|长髯|英俊|俊秀青年|男青年|男士/.test(text);
+      if (male !== female) return male ? "男" : "女";
+    }
+  }
+  return "";
+}
+
 export function normalizeGenderConfidence(raw: unknown): GenderConfidence {
   const s = String(raw ?? "").trim().toLowerCase();
   if (s === "high" || s === "高") return "high";

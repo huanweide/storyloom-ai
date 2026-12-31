@@ -44,7 +44,7 @@ export function visiblePack(all: CardItem[], name: string, player: string | null
     if (owns && item.hidden) concealed.add(item.name);
     return false;
   });
-  return { items, concealed };
+  return { items: self ? items : items.map(item => revealed.has(item.name) && item.hidden ? { ...item, hidden: false } : item), concealed };
 }
 
 export function cardBag(items: CardItem[], owner: string, attire: unknown, concealed?: ReadonlySet<string>, sagaId?: string) {

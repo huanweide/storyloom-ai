@@ -45,7 +45,6 @@ import { dossierMatch, visiblePack, type CardItem } from "@/core/game/character-
 import { ageMark } from "./role-age";
 import styles from "./CharacterDossier.module.css";
 import { normalizeGender } from "@/core/game/character-gender";
-import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
 import {PortraitStudio} from "./PortraitStudio";
 import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
@@ -63,7 +62,7 @@ export interface CharacterSheet extends TownSheetFields {
   role?: string;
   title?: string;
   age?: string | number;
-  /** 性别：优先读取已确认的值；未写时由后端依档案/立绘核对写回（高/中置信才落账），玩家随时可改。 */
+  /** 人物卡与互动共用写手填入的性别。 */
   gender?: string;
   appearance?: string;
   personality?: string;
@@ -146,6 +145,7 @@ export function sheetPortrait(sheet: CharacterSheet | null, mode: "avatar" | "fu
 type SheetItem = CardItem;
 
 interface Props {
+  onOpenChat?: (who: string) => void;
   sagaId: string;
   sessionId?: string | null;
   open: boolean;
@@ -199,7 +199,7 @@ export function CharacterSheetPanel(props: Props) {
 
 function SheetBody({
   sagaId, sessionId, open, initialName, isPlayerView, items, onClose, onUseItem,
-  protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard, fieldPack, askItem,
+  onOpenChat, protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard, fieldPack, askItem,
 }: Props & {fieldCard?: CharacterSheet; fieldPack?: CardLoadout; askItem?: (name: string) => void}) {
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
@@ -216,10 +216,6 @@ function SheetBody({
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<CharacterSheet | null>(null);
-  // v3.69.0：性别可直接在角色卡上确认/修改；缺失时后端依档案自动核对一次
-  const [genderSaving, setGenderSaving] = useState(false);
-  const [genderProbingName, setGenderProbingName] = useState<string | null>(null);
-  const genderTriedRef = useRef<Set<string>>(new Set());
   // 角色卡立绘模式：头像 / 全身（默认全身零裁切，记住用户偏好）
   const [failedFieldPortrait, setFailedFieldPortrait] = useState("");
   const [portraitMode, setPortraitMode] = useState<"avatar" | "fullbody">("fullbody");
@@ -344,39 +340,10 @@ function SheetBody({
     if (!open) {
       setEditing(false); setForm(null);
       setQ(""); setScope("all");
-      setGenderProbingName(null); genderTriedRef.current.clear();
     }
   }, [open]);
 
   const sheet: CharacterSheet | null = fieldCard ?? (name ? sheets[name] || { name } : null);
-
-  // 阅读角色卡不触发模型。玩家可以直接选性别，或明确点按模型核对。
-  const checkGender = () => {
-    if (!open || !name || editing) return;
-    const sh = sheets[name];
-    if (!sh || normalizeGender(sh.gender)) return;
-    const key = `${sagaId}:${name}`;
-    if (genderTriedRef.current.has(key)) return;
-    genderTriedRef.current.add(key);
-    setGenderProbingName(name);
-    void ensureCharacterGender(sagaId, name)
-      .then((data) => {
-        // v3.70.0：没问成（失败/回话读不懂/摘句对不上原文）不记成「问过了」，下次打开还能再问
-        if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }
-        if (!data.ok || !data.gender || !normalizeGender(data.gender)) return;
-        setSheets((prev) => {
-          const cur = prev[name];
-          if (cur && normalizeGender(cur.gender)) return prev; // 玩家/绘图已先写清，不回退
-          const fresh = data.sheet && typeof data.sheet === "object" ? (data.sheet as Partial<CharacterSheet>) : {};
-          return { ...prev, [name]: { ...(cur || { name }), ...fresh, name, gender: data.gender } };
-        });
-      })
-      .catch(() => { genderTriedRef.current.delete(key); /* 核对失败不算错：保留手动确认，下次还能再问 */ })
-      .finally(() => {
-        genderTriedRef.current.delete(key);
-        setGenderProbingName((cur) => (cur === name ? null : cur));
-      });
-  };
 
   /**
    * 个人背包：owner 匹配（空 owner 视为玩家）；货币单独归组。
@@ -447,33 +414,6 @@ function SheetBody({
       toastError(e.message || "保存失败");
     } finally {
       setSaving(false);
-    }
-  };
-
-  /** 角色卡上的性别一键确认/修改：与「编辑档案」走同一个 PATCH，后续正文/立绘/互动模特读同一份档案。 */
-  const saveGender = async (g: "女" | "男") => {
-    if (!name || genderSaving) return;
-    const curSh = sheets[name];
-    if (normalizeGender(curSh?.gender) === g) return;
-    const had = normalizeGender(curSh?.gender);
-    setGenderSaving(true);
-    try {
-      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, patch: { gender: g } }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "性别没改上");
-      setSheets((prev) => ({
-        ...prev,
-        [name]: { ...(prev[name] || { name }), ...(data.sheet || {}), name, gender: g },
-      }));
-      toastSubtle(had ? `已把${name}的性别改为${g}。` : `已确认${name}是${g}角色；人体模特随之切换，之后仍可修改。`);
-    } catch (e: any) {
-      toastError(e.message || "性别没改上");
-    } finally {
-      setGenderSaving(false);
     }
   };
 
@@ -565,7 +505,7 @@ function SheetBody({
       const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/autofill-all`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(playAsName ? { playAs: playAsName } : {}) }),
+        body: JSON.stringify({ sessionId, ...(playAsName ? { playAs: playAsName } : {}) }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "批量补全失败");
@@ -592,11 +532,12 @@ function SheetBody({
       const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/autofill`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, ...(hint?.trim() ? { hint: hint.trim() } : {}) }),
+        body: JSON.stringify({ sessionId, name, ...(hint?.trim() ? { hint: hint.trim() } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "补全失败");
       setSheets((prev) => ({ ...prev, [name]: data.sheet }));
+      onRosterChanged?.();
       toastSubtle(data.message || "按这个世界补齐了");
     } catch (e: any) {
       toastError(e.message || "补全失败");
@@ -761,11 +702,12 @@ function SheetBody({
         const fr = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters/autofill`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: newName, ...(prompt ? { prompt } : {}) }),
+          body: JSON.stringify({ sessionId, name: newName, ...(prompt ? { prompt } : {}) }),
         });
         const fd = await fr.json();
         if (fr.ok && fd.sheet) {
           setSheets((prev) => ({ ...prev, [newName]: fd.sheet }));
+          onRosterChanged?.();
           toastSubtle(fd.message || `已创建《${newName}》并按描述生成设定`);
         } else {
           toastSubtle(`已创建《${newName}》，设定未补全；可在角色卡使用「补全档案」`);
@@ -842,48 +784,6 @@ function SheetBody({
           {sheet?.dead && (
             <span className="shrink-0 rounded-full bg-[var(--nv-danger)]/12 px-2 py-0.5 text-[11.5px] text-[var(--nv-danger)]">
               已殁
-            </span>
-          )}
-          {!fieldCard && sheet && !editing && (
-            <span
-              role="group"
-              aria-label="角色卡性别（可改）"
-              data-testid="sheet-gender-quick"
-              title="点「女」或「男」直接确认/修改；互动人体模特与后续叙事读的都是这份档案"
-              className="ml-1 flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)]/70 p-0.5 text-[11.5px]"
-            >
-              <span className="px-1.5 text-[var(--nv-text-tertiary)]">性别</span>
-              {(["女", "男"] as const).map((g) => {
-                const on = normalizeGender(sheet.gender) === g;
-                return (
-                  <button
-                    key={g}
-                    type="button"
-                    aria-pressed={on}
-                    disabled={genderSaving}
-                    onClick={() => void saveGender(g)}
-                    className={`rounded-full px-2 py-0.5 font-medium transition-colors disabled:opacity-60 ${
-                      on
-                        ? "bg-[var(--nv-primary)] text-[var(--nv-on-primary,#fff)] shadow-sm"
-                        : "text-[var(--nv-text-secondary)] hover:bg-[var(--nv-surface-3)]"
-                    }`}
-                  >
-                    {g}
-                  </button>
-                );
-              })}
-              {!normalizeGender(sheet.gender) && (
-                <span className="px-1 text-[var(--nv-text-tertiary)]">
-                  {genderProbingName === name ? "核对中…" : "待确认"}
-                  <button type="button" className="ml-1 underline" disabled={!!genderProbingName || editing}
-                    title="仅在点击后调用模型，也可以直接选性别" onClick={checkGender}>
-                    AI 核对（耗额度）
-                  </button>
-                </span>
-              )}
-              {normalizeGender(sheet.gender) === "其他" && (
-                <span className="px-1 text-[var(--nv-text-tertiary)]">其他</span>
-              )}
             </span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -1361,6 +1261,7 @@ function SheetBody({
               <CharacterSheetView
                 sheet={sheet}
                 playerName={playAsName}
+                onOpenChat={onOpenChat ? who => { onClose(); onOpenChat(who); } : undefined}
                 concealed={concealed}
                 allLive={world.allLive}
                 grouped={grouped}
@@ -1497,13 +1398,6 @@ function EditForm({ form, setForm, saving, onSave, onCancel }: {
           <input value={form.title || ""} onChange={(e) => set({ title: e.target.value })} className={inputCls} placeholder="如：青云宗外门弟子" /></label>
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">年龄</span>
           <input value={form.age ?? ""} onChange={(e) => set({ age: e.target.value })} className={inputCls} placeholder="如：19" /></label>
-        <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">性别（双修与孕育判断用）</span>
-          <select value={form.gender || ""} onChange={(e) => set({ gender: e.target.value })} className={inputCls}>
-            <option value="">未填写</option>
-            <option value="男">男</option>
-            <option value="女">女</option>
-            <option value="其他">其他</option>
-          </select></label>
         {/* 势力与境界（2026-11-27）：他是哪一边的人、这个世界怎么量他的强弱 */}
         <label className="block"><span className="mb-0.5 block text-[11.5px] text-[var(--nv-text-tertiary)]">势力 / 门派</span>
           <input value={form.faction || ""} onChange={(e) => set({ faction: e.target.value })} className={inputCls} placeholder="如：漕帮 / 青云宗 / 无门无派" /></label>

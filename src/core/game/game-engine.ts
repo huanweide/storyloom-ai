@@ -212,6 +212,7 @@ import { knownDestinations, personalPlaces, permitsTravel, spokenTravel } from "
 import { applyRelations, describeChange, type RelationChange, type RelationMap } from "./relation-ledger";
 import { publicWitnesses } from "./study-catalog";
 import { madnessEcho } from "./study-paths";
+import { applyNpcGear, applyProfiles, cardBrief, issueKits, outfitContext, restartBag } from "./npc-outfit";
 import { beforeBoon, type BoonUndo } from "./boon-history";
 import { wishPrompt, fulfilWish } from "./world-wish";
 import { linkContext } from "./companions";
@@ -2682,6 +2683,10 @@ worldStateInjected?: boolean;
   const studyWords = input.actionText || selectedOptionText || "";
   if(studyPresent.length)narrativeAction+="\n此处在场："+studyPresent.slice(0,10).join("、")+"。依各自来意行事。";
   narrativeAction+=linkContext(studyContext.sheets,studyContext.me,studyPresent,studyWords);
+  if (session.sagaId) {
+    narrativeAction += cardBrief(studyContext.sheets, studyPresent);
+    narrativeAction += outfitContext(studyContext.sheets, studyPresent, ctx.items || []);
+  }
   const relic = session.sagaId ? planRelic(ctx.items || [],studyContext.me,
     input.worldOp?.kind==="use" ? "使用"+input.worldOp.item : studyWords,
     input.target || "",studyPresent,studyContext.sheets,studyContext.place) : undefined;
@@ -3828,7 +3833,7 @@ worldStateInjected?: boolean;
     }
 
     /**
-     * ② 这一轮正文里点到谁身上的**藏着的东西**，就算玩家看见了（2026-11-27 用户定）。
+     * ② 正文里明确看见的持有物写入目击记录。
      *
      * 「语义物品」：不是靠界面翻他的背包，是正文里写到的那件东西才算数。
      * 模型写在正文里，说明它已经检索到了；这里只负责把它记进"你已知"，
@@ -4695,6 +4700,10 @@ worldStateInjected?: boolean;
       }
     }
     extForWrite.economy=money
+    const snapshot = extForWrite.worldHistory?.[String(newRound)];
+    if (snapshot && JSON.stringify(money) !== JSON.stringify(freshTown.economy)) {
+      snapshot.economyBefore = freshTown.economy ?? null;
+    }
     const huntJobs=freshTown.pacts?.jobs.filter(activeHunt)||[];
     const huntCards=(sagaRowEarly?.characterSheets||{}) as Record<string,any>;
     const huntTarget=input.target&&namesOriginal(input.actionText||"",input.target,Object.keys(huntCards))?input.target:"";
@@ -4843,8 +4852,14 @@ worldStateInjected?: boolean;
           });
         }
       }
-      const undo=(Object.values(sheets).some(c=>c?.companion) || boonReceipt.names.length || relic || sheets[studyContext.me]?.boonEffects?.length || Object.values(sheets).some(c=>c?.relicState))
-        ? beforeBoon(sheets,studyContext.me,boonReceipt.joined,relic?.other) : undefined;
+      applyProfiles(sheets, mainWorldPatch?.profiles);
+      issueKits(sheets, updatedItems, studyContext.me, newRound);
+      const undo=(mainWorldPatch?.npcGear || Object.values(sheets).some(c=>c?.companion) || boonReceipt.names.length || relic || sheets[studyContext.me]?.boonEffects?.length || Object.values(sheets).some(c=>c?.relicState))
+        ? beforeBoon(sheets,studyContext.me,boonReceipt.joined,relic?.other,mainWorldPatch?.npcGear ? studyPresent : []) : undefined;
+      if (mainWorldPatch?.npcGear && attempt.outcome !== "blocked" && attempt.outcome !== "fatal") {
+        const worn = applyNpcGear({sheets, items:updatedItems, hero:studyContext.me, present:studyPresent, narrative:parsed.narrative, round:newRound}, mainWorldPatch.npcGear);
+        consequences.you.push(...worn);
+      }
       advanceRelics(sheets);
       const activated=applyRelic(relic,updatedItems,sheets,studyContext.me,attempt.outcome==="blocked"||attempt.outcome==="fatal",newRound,parsed.narrative);
       if (activated && relic) {
@@ -6572,6 +6587,8 @@ export async function* processGameStart(
       : {};
   const openingMeName = String(sagaPlayAs?.playAsName || "").trim();
   const openingMeSheet = openingMeName ? openingSheets[openingMeName] : undefined;
+  const restarted = restartBag(sagaFullRow?.sourceSnapshot, openingMeName, openingMeSheet, session.id, sagaChapterIndex);
+  if (openingMeSheet && restarted.length) openingMeSheet.boonStart = restarted;
   const openingAwareBlock = openingMeSheet
     ? buildSelfAwarenessContext(openingMeName, attireOfSheetGendered(openingMeSheet), openingMeSheet.worldStats, deriveArousalSnapshot(openingMeSheet), String(openingMeSheet.gender || ""))
     : "";
@@ -6730,7 +6747,7 @@ export async function* processGameStart(
     (input.concept || chapterOutline?.startsWith("【原作交接】"))
       ? `${userPrompt}${sagaRecap}${sagaWorldSeed}\n\n【构思参考】玩家已采用以下开场构思，请据此展开本章开场叙事，自然融入而非照抄原文：${chapterOutline?.startsWith("【原作交接】") ? chapterOutline+"\n玩家补充（优先）："+(input.concept||"无") : input.concept}`
       : `${userPrompt}${sagaRecap}${sagaWorldSeed}`
-  }${openingDepth0 ? `\n\n${openingDepth0}` : ""}${boonContext(openingSheets,openingMeName)}${linkContext(openingSheets,openingMeName,[],"")}${sourcePrompt}`;
+  }${openingDepth0 ? `\n\n${openingDepth0}` : ""}${boonContext(openingSheets,openingMeName)}${linkContext(openingSheets,openingMeName,[],"")}${sourcePrompt}${cardBrief(openingSheets, [openingMeName])}`;
 
   // 4. 调用 LLM（流式，逐 token 产出）
   /**
@@ -6935,17 +6952,20 @@ export async function* processGameStart(
     },
   });
 
-  if (isSaga && input.sagaId && (openingReceipt.names.length || openingMeSheet?.boonStart || openingMeSheet?.boonEffects?.length)) {
+  if (isSaga && input.sagaId && (Object.keys(openingSheets).length || openingReceipt.names.length || openingMeSheet?.boonStart || openingMeSheet?.boonEffects?.length)) {
     const sagaId=input.sagaId;
     await stateWriter.exclusive("saga:"+sagaId,async()=>{
       const current=await prisma.gameSaga.findUniqueOrThrow({where:{id:sagaId},select:{characterSheets:true}});
       const sheets=(current.characterSheets || {}) as Record<string,any>;
+      if (restarted.length && sheets[openingMeName] && !sheets[openingMeName].boonStart) sheets[openingMeName].boonStart = restarted;
       applyCastFacts(sheets,openingMeName,castFacts,characters);
+      applyProfiles(sheets, openingWorldPatch?.profiles);
       startedCast=sheets;
       const undo=beforeBoon(sheets,openingMeName,openingReceipt.joined);
       settleBoons({sheets,hero:openingMeName,items:initialItems,receipt:openingReceipt,round:1,
         day:openingClock.day,voices:openingWorldPatch?.voices,
         session:session.id,text:parsed.narrative,blocked:parsed.attempt.outcome==="blocked" || parsed.attempt.outcome==="fatal"});
+      issueKits(sheets, initialItems, openingMeName, 1);
       openingUndo=undo();
       if (signal?.aborted) throw new DOMException("取消开篇","AbortError");
       await prisma.$transaction([prisma.gameSaga.update({where:{id:sagaId},data:{characterSheets:sheets}}),saveFirst()]);

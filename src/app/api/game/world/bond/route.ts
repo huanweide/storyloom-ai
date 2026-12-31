@@ -1,3 +1,5 @@
+import type { GameItem } from "@/core/game/types";
+import { saveWorldChange, worldFailure } from "@/core/game/world-write";
 /**
  * 详细互动（v3.43.0）——角色卡升级版：双修 / 结缘 / 论道提升 / 索要 / 洞房大婚
  *
@@ -12,7 +14,7 @@
  */
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { mergeExtensions, parseExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import { findLink, linkKey, setBond, type ContactLink } from "@/core/game/world-contacts";
 import { appendEvent } from "@/core/game/world-memory";
 import { playerRelationships } from "@/core/game/bond-stage";
@@ -116,6 +118,10 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  return perform(req).catch(worldFailure);
+}
+
+async function perform(req: Request) {
   const body = await req.json().catch(() => null);
   const sessionId = String(body?.sessionId || "").trim();
   const target = String(body?.with || body?.target || "").trim();
@@ -224,22 +230,19 @@ export async function POST(req: Request) {
     }
   }
 
-  // ③ 索要所得 → 最新一轮的背包
-  let giftSaved = false;
+  const items: GameItem[] = [];
   if (s.gains.item) {
-    const gs = await prisma.gameState.findFirst({ where: { sessionId }, orderBy: { round: "desc" }, select: { id: true, items: true } });
-    if (gs) {
-      const items = Array.isArray(gs.items) ? [...(gs.items as AnyRec[])] : [];
-      items.push({ name: s.gains.item.name, quantity: s.gains.item.quantity, category: "other", source: `${target}所赠`, acquiredRound: round });
-      await prisma.gameState.update({ where: { id: gs.id }, data: { items: items as any } });
-      giftSaved = true;
-    }
+    items.push({
+      name:s.gains.item.name, quantity:s.gains.item.quantity, category:"other",
+      source:`${target}所赠`, acquiredRound:round, owner:me,
+    });
+    patch.npcEvents = appendEvent(events, {
+      line:`${target}赠给${me}「${s.gains.item.name}」。`, kind:"gift",
+      round, who:[me,target], knownBy:[me,target], weight:"notable",
+    });
   }
-
-
-  if (Object.keys(patch).length) {
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: mergeExtensions(session.extensions, patch) as any } });
-  }
+  await saveWorldChange(session, patch, {items});
+  const giftSaved = items.length > 0;
 
   const fresh = await loadSession(sessionId);
   const state = loadView(fresh || session, target);

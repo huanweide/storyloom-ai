@@ -1,3 +1,4 @@
+import { stateWriter, StateWriteError } from "@/core/game/state-write";
 /**
  * POST /api/game/world/process —— 展开一件已发生的事的全过程（2026-11-25）
  *
@@ -11,7 +12,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
-import { parseExtensions, mergeExtensions } from "@/core/game/session-extensions";
 import { appendEvent, kindOfSocialVerb } from "@/core/game/world-memory";
 import { buildExpandPrompt, parseExpandedProcess, summarizeOutcome, type ActionOutcome } from "@/core/game/action-process";
 import { completeText } from "@/core/llm/game-client";
@@ -42,10 +42,9 @@ export async function POST(req: Request) {
     if (!outcome) return NextResponse.json({ error: "缺少可复现的结果（actor/verb/result/round）" }, { status: 400 });
 
     const session = await prisma.gameSession.findUnique({
-      where: { id: sessionId }, select: { extensions: true, sagaId: true },
+      where: { id: sessionId }, select: { sagaId: true, currentRound: true },
     });
     if (!session) return NextResponse.json({ error: "游戏会话不存在" }, { status: 404 });
-    const ext = parseExtensions(session.extensions);
 
     // 上下文：在场者 + 相关人档案 + 世界观（都从 caller/已有数据取，不编）
     const briefs = Array.isArray(body.briefs)
@@ -85,17 +84,19 @@ export async function POST(req: Request) {
     const who = [outcome.actor, outcome.target].filter(Boolean);
     if (who.length) {
       const mapped = kindOfSocialVerb(outcome.verb);
-      const events = appendEvent(ext.npcEvents, {
-        line: expanded.text.slice(0, 160),
-        kind: mapped.kind,
-        who,
-        round: outcome.round,
-        weight: mapped.weight,
-        // 只有当事人与在场者知道——不把信息差抹平
-        knownBy: Array.from(new Set([...who, ...present])),
+      await stateWriter.updateSession(sessionId, current => {
+        if (current.round !== session.currentRound) throw new StateWriteError("回合已变化，请重新查看。",409);
+        const npcEvents = appendEvent(current.ext.npcEvents, {
+          line: expanded.text.slice(0, 160),
+          kind: mapped.kind,
+          who,
+          round: outcome.round,
+          weight: mapped.weight,
+          // 只有当事人与在场者知道——不把信息差抹平
+          knownBy: Array.from(new Set([...who, ...present])),
+        });
+        return {patch:{npcEvents}};
       });
-      const next = mergeExtensions(session.extensions, { npcEvents: events });
-      await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
     }
 
     return NextResponse.json({
@@ -107,6 +108,7 @@ export async function POST(req: Request) {
       stored: who.length > 0,
     });
   } catch (error: unknown) {
+    if (error instanceof StateWriteError) return NextResponse.json({ok:false,error:error.message},{status:error.status});
     const c = classifyError(error);
     return NextResponse.json({ error: c.error, hint: c.hint }, { status: c.status || 500 });
   }

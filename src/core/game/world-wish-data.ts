@@ -1,5 +1,5 @@
 import type {Grant} from "./boon-receipt";
-export type Person={name:string;role?:string;background:string;faction?:string;abilities?:string[];realm?:string;
+export type Person={name:string;gender?:string;outfit?:unknown;initialPack?:string[];role?:string;background:string;faction?:string;abilities?:string[];realm?:string;
   relationNote?:string;publicFame?:number;possessions?:Grant[]};
 export type WishUndo={id:string;cursor:number;delay:number;last?:string;created?:string;seed?:string;fact?:string};
 export type WorldWish={id:string;hook:string;people:Person[];cursor:number;delay:number;last?:string;done?:boolean};

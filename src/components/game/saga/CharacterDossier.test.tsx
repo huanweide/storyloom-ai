@@ -57,6 +57,8 @@ it("查看别人的关系和装备时不允许代替他换装",()=>{
   expect(screen.getAllByText("师父").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button",{name:/物品栏/}));
   expect(screen.queryByText("章铁匠 制")).not.toBeInTheDocument();
+  expect(screen.queryByText("寒泉剑")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:/概览/}));
   expect(screen.getByText("寒泉剑")).toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"卸下"})).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
@@ -123,13 +125,30 @@ it("他人装备按部位，行囊只露名字，概览和物品栏均不展示�
   );
   for (const op of ["概览", "物品栏"]) {
     fireEvent.click(screen.getByRole("button", { name: new RegExp(op) }));
-    const gear = screen.getByLabelText("此刻穿戴");
-    expect(gear).toHaveTextContent("寒泉剑");
-    expect(gear).toHaveTextContent("烟雨披风");
-    expect(screen.getByLabelText("随身行囊")).toHaveTextContent("铜匣");
-    expect(screen.getByLabelText("随身行囊")).not.toHaveTextContent("寒泉剑");
+    if (op === "概览") {
+      const gear = screen.getByLabelText("此刻穿戴");
+      expect(gear).toHaveTextContent("寒泉剑");
+      expect(gear).toHaveTextContent("烟雨披风");
+      expect(gear).toHaveTextContent("遮住的短衫");
+      expect(screen.queryByLabelText("随身行囊")).toBeNull();
+    } else {
+      expect(screen.queryByLabelText("此刻穿戴")).toBeNull();
+      expect(screen.getByLabelText("随身行囊")).toHaveTextContent("铜匣");
+      expect(screen.getByLabelText("随身行囊")).not.toHaveTextContent("寒泉剑");
+    }
     expect(container.innerHTML).not.toMatch(
-      /底有夹层|秘密商铺|暗袋|章铁匠|遮住的短衫|私衣|983|wf:2|攻击 [+]4|统一物品栏|工坊履历/,
+      /底有夹层|秘密商铺|暗袋|章铁匠|私衣|983|wf:2|攻击 [+]4|统一物品栏|工坊履历/,
     );
   }
+});
+
+it("名册卡展示已知金手指，宿主可以看档案和直接传音", () => {
+  const onPick = vi.fn(), onChat = vi.fn();
+  const host = { name: "江绣", linked: [{name: "流光", host: "江绣", kind: "器灵", phase: "心念相通", direct: true, owner: true}] };
+  render(<CharacterSheetView sheet={host} grouped={{}} playerName="江绣" onPickPerson={onPick} onOpenChat={onChat} />);
+  expect(screen.getByText("金手指")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "流光" }));
+  expect(onPick).toHaveBeenCalledWith("流光");
+  fireEvent.click(screen.getByRole("button", { name: "传音" }));
+  expect(onChat).toHaveBeenCalledWith("流光");
 });

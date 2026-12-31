@@ -30,17 +30,18 @@ type LedgerChange = (current:unknown) => unknown;
 type SheetSnapshot = SheetsCtx & {
   updatedAt: Date;
   causality?: unknown;
+  relations?: unknown;
 };
-type SheetCommit = SheetSnapshot & { sagaId: string; sessionUpdatedAt: Date };
+type SheetCommit = SheetSnapshot & { sagaId: string };
 type SessionChanges = { patch?: Record<string, unknown>; stateWrites?: Array<{id: string; items: unknown[]}> };
 export type StateStore = {
-  readSession(sessionId: string): Promise<{ raw: unknown; updatedAt: Date; round: number; stateId: string | null; stateItems: unknown[] } | null>;
-  commitSession(sessionId: string, nextRaw: unknown, stateWrites: Array<{ id: string; items: unknown[] }>, sheet?:SheetCommit): Promise<void>;
-  readSheets(sagaId: string, withLedger?: boolean): Promise<SheetSnapshot | null>;
-  commitSheets(sagaId: string, sheets: SheetsCtx["sheets"]): Promise<void>;
+  readSession(sessionId: string): Promise<{ raw: unknown; updatedAt: Date; player?: string; status?: string; sagaVersion?: Date; round: number; stateId: string | null; stateItems: unknown[] } | null>;
+  commitSession(sessionId: string, nextRaw: unknown, stateWrites: Array<{ id: string; items: unknown[] }>, sheet?:SheetCommit, version?: Date): Promise<void>;
+  readSheets(sagaId: string, withLedger?: boolean, withRelations?: boolean): Promise<SheetSnapshot | null>;
+  commitSheets(sagaId: string, sheets: SheetsCtx["sheets"], version: Date): Promise<void>;
 };
 
-export type SessionCtx = { ext: Record<string, any>; round: number; stateId: string | null; items: any[] };
+export type SessionCtx = { player?: string; status?: string; sagaVersion?: Date; ext: Record<string, any>; round: number; stateId: string | null; items: any[] };
 export type SessionMutateResult<T> = SessionChanges & {result?:T;
   // 钱物与穿戴同时变更时，在会话锁内重读角色卡，同一事务提交三份状态。
   withSheets?: {
@@ -48,6 +49,7 @@ export type SessionMutateResult<T> = SessionChanges & {result?:T;
     settle: (sheets: SheetsCtx["sheets"]) => SessionChanges & {saveSheets?: boolean};
     // 需要家事簿时同读同写，角色与家事共用同一份版本号。
     updateLedger?: LedgerChange;
+    updateRelations?: LedgerChange;
   };
 };
 export type SheetsCtx = { sheets: Record<string, any> };
@@ -58,7 +60,8 @@ const prismaStore: StateStore = {
     const row = await prisma.gameSession.findUnique({
       where: { id: sessionId },
       select: {
-        extensions: true, currentRound: true, updatedAt: true,
+        extensions: true, currentRound: true, updatedAt: true, status: true,
+        saga: { select: { playAsName: true, updatedAt: true } },
         states: { orderBy: { round: "desc" }, take: 1, select: { id: true, items: true } },
       },
     });
@@ -66,25 +69,29 @@ const prismaStore: StateStore = {
     const st = row.states[0];
     return {
       raw: row.extensions,
+      status: row.status,
+      sagaVersion: row.saga?.updatedAt,
+      player: row.saga?.playAsName?.trim() || "主角",
       updatedAt: row.updatedAt,
       round: row.currentRound,
       stateId: st?.id || null,
       stateItems: Array.isArray(st?.items) ? st.items : [],
     };
   },
-  async commitSession(sessionId, nextRaw, stateWrites, sheet) {
+  async commitSession(sessionId, nextRaw, stateWrites, sheet, version) {
     const writes = (tx: Prisma.TransactionClient, matchDate: boolean) => [
       ...stateWrites.map(w => tx.gameState.update({
         where: { id: w.id, sessionId }, data: { items: w.items as Prisma.InputJsonArray },
       })),
       tx.gameSession.update({
-        where: { id: sessionId, ...(sheet && {sagaId:sheet.sagaId}), ...(sheet && matchDate && {updatedAt:sheet.sessionUpdatedAt}) },
+        where: { id: sessionId, ...(sheet && {sagaId:sheet.sagaId}), ...(matchDate && {updatedAt:version}) },
         data: { extensions: nextRaw as Prisma.InputJsonValue },
       }),
       ...(sheet ? [tx.gameSaga.update({
         where: { id: sheet.sagaId, ...(matchDate && {updatedAt:sheet.updatedAt}) },
         data: {
           characterSheets: sheet.sheets,
+          ...(sheet.relations !== undefined && { relations: sheet.relations as Prisma.InputJsonValue }),
           ...(sheet.causality !== undefined && { causality: sheet.causality as Prisma.InputJsonValue }),
         },
       })] : []),
@@ -92,34 +99,40 @@ const prismaStore: StateStore = {
     try {
       await prisma.$transaction(writes(prisma, true));
     } catch (error) {
-      if (!sheet || (error as {code?:string})?.code !== "P2025") throw error;
+      if (!version || (error as {code?:string})?.code !== "P2025") throw error;
       // 老 SQLite 档的 CURRENT_TIMESTAMP 和 Prisma 的 ISO 文本可能是同一时刻。
       // 仅在首笔事务已回滚后，在同一事务中比对两个时间值，失效的选择不重放。
       await prisma.$transaction(async tx => {
         const fresh = await tx.gameSession.findUnique({
-          where: { id: sessionId, sagaId: sheet.sagaId },
+          where: { id: sessionId, sagaId: sheet?.sagaId },
           select: { updatedAt: true, saga: { select: { updatedAt: true } } },
         });
-        if (fresh?.updatedAt.getTime() !== sheet.sessionUpdatedAt.getTime() ||
-            fresh.saga?.updatedAt.getTime() !== sheet.updatedAt.getTime()) {
+        if (fresh?.updatedAt.getTime() !== version.getTime() ||
+            (sheet && fresh.saga?.updatedAt.getTime() !== sheet.updatedAt.getTime())) {
           throw new StateWriteError("当前回合或人物已有变化，请重看。", 409);
         }
         await Promise.all(writes(tx, false));
       });
     }
   },
-  async readSheets(sagaId, withLedger = false) {
+  async readSheets(sagaId, withLedger = false, withRelations = false) {
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { characterSheets: true, updatedAt: true, causality: withLedger },
+      select: { characterSheets: true, updatedAt: true, causality: withLedger, relations: withRelations },
     });
     if (!saga) return null;
     const raw = saga.characterSheets;
     const sheets = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-    return { sheets, updatedAt: saga.updatedAt, causality: saga.causality };
+    return { sheets, updatedAt: saga.updatedAt, causality: saga.causality, relations: saga.relations };
   },
-  async commitSheets(sagaId, sheets) {
-    await prisma.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: sheets } });
+  async commitSheets(sagaId, sheets, version) {
+    await prisma.$transaction(async tx => {
+      const current = await tx.gameSaga.findUnique({ where: { id: sagaId }, select: { updatedAt: true } });
+      if (current?.updatedAt.getTime() !== version.getTime()) {
+        throw new StateWriteError("人物已有变化，请重看。", 409);
+      }
+      await tx.gameSaga.update({ where: { id: sagaId }, data: { characterSheets: sheets } });
+    });
   },
 };
 
@@ -145,7 +158,10 @@ export function createStateWriter(store: StateStore) {
       const row = await store.readSession(sessionId);
       if (!row) throw new StateWriteError("找不到这个会话", 404);
       const ext = parseExtensions(row.raw);
-      const ctx: SessionCtx = { ext, round: row.round, stateId: row.stateId, items: Array.isArray(row.stateItems) ? row.stateItems : [] };
+      const ctx: SessionCtx = {
+        ext, player: row.player, status: row.status, sagaVersion: row.sagaVersion,
+        round: row.round, stateId: row.stateId, items: Array.isArray(row.stateItems) ? row.stateItems : [],
+      };
       const out = (await mutate(ctx)) || {};
       const commit=async(extra?:SessionChanges,sheet?:SheetCommit)=>{
         const patch={...out.patch,...extra?.patch};
@@ -153,14 +169,13 @@ export function createStateWriter(store: StateStore) {
         const writes=extra?.stateWrites??out.stateWrites??[];
         if (!keys.length && !writes.length && !sheet) return { ext, result: out.result as T };
         const nextRaw = keys.length ? mergeExtensions(row.raw, patch as Partial<GameExtensions>) : row.raw;
-        if(sheet)await store.commitSession(sessionId,nextRaw,writes,sheet);
-        else await store.commitSession(sessionId,nextRaw,writes);
+        await store.commitSession(sessionId, nextRaw, writes, sheet, row.updatedAt);
         return {ext:parseExtensions(nextRaw),result:out.result as T};
       };
       const joint=out.withSheets;
       if(!joint)return commit();
       return exclusive("saga:"+joint.sagaId,async()=>{
-        const snapshot = await store.readSheets(joint.sagaId, !!joint.updateLedger);
+        const snapshot = await store.readSheets(joint.sagaId, !!joint.updateLedger, !!joint.updateRelations);
         if (!snapshot) throw new StateWriteError("找不到这个游戏本", 404);
         const extra = joint.settle(snapshot.sheets);
         if (!extra.saveSheets) return commit(extra);
@@ -168,8 +183,8 @@ export function createStateWriter(store: StateStore) {
           sagaId: joint.sagaId,
           sheets: snapshot.sheets,
           updatedAt: snapshot.updatedAt,
-          sessionUpdatedAt: row.updatedAt,
           causality: joint.updateLedger?.(snapshot.causality),
+          relations: joint.updateRelations?.(snapshot.relations),
         });
       });
     });
@@ -181,12 +196,13 @@ export function createStateWriter(store: StateStore) {
   ): Promise<SheetsCtx & { result: T }> {
     if (!sagaId) throw new StateWriteError("缺少 sagaId", 400);
     return exclusive("saga:" + sagaId, async () => {
-      const latest = (await store.readSheets(sagaId))?.sheets;
-      if (!latest) throw new StateWriteError("找不到这个游戏本", 404);
+      const current = await store.readSheets(sagaId);
+      if (!current) throw new StateWriteError("找不到这个游戏本", 404);
+      const latest = current.sheets;
       const sheets = structuredClone(latest);
       const out = (await mutate({ sheets })) || {};
       if (out.sheets && typeof out.sheets === "object") {
-        await store.commitSheets(sagaId, out.sheets);
+        await store.commitSheets(sagaId, out.sheets, current.updatedAt);
         return { sheets: out.sheets, result: out.result as T };
       }
       return { sheets: latest, result: out.result as T };
@@ -197,3 +213,9 @@ export function createStateWriter(store: StateStore) {
 }
 
 export const stateWriter = createStateWriter(prismaStore);
+
+// 改名、删人需要同时更新人物表、世界快照、扮演者和家事簿。
+// 与学习、换装共用人物队列，事务内只执行本地读写。
+export function editSaga<T>(sagaId: string, edit: (tx: Prisma.TransactionClient) => Promise<T>) {
+  return stateWriter.exclusive("saga:" + sagaId, () => prisma.$transaction(edit));
+}

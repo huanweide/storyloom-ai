@@ -147,7 +147,7 @@ describe("v3.50.0 · 赠银 · 钱的回声", () => {
     const route = fs.readFileSync(path.join(process.cwd(), "src/app/api/game/world/gift/route.ts"), "utf8");
     for (const k of [
       "completeText", "buildGiftPrompt", "parseGiftReaction", "stockGiftReaction", "applyMoneyChanges",
-      'kind: "gift"', "weight: \"notable\"", "weight: \"minor\"", "mergeExtensions", "normalizeEconomy",
+      'kind: "gift"', "weight: \"notable\"", "weight: \"minor\"", "trade.settle", "currentEconomy",
       "playerRelationships", "attireOfSheetGendered", "attireContextLine", "reputeOf", "giftAmountWarn",
       "if (accepted)", "warmthLine",
     ]) expect(route).toContain(k);

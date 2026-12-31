@@ -11,7 +11,7 @@ import {ageMark} from "./role-age";
  *   · 互动最顶部是自己（主角排第一张卡）——可以对自己身体交互（自慰）。
  *   · 点身体后：快捷语义 / 输入提示词 / 使用物品 + 自定义语义 → 合成一段更完整的「推演意图」交给引擎。
  *   · 互动在对话右侧，可以同时进行（不遮住正文，聊天照常可点）。
- *   · 角色卡分清男女来分配素材；性别不明先不显示素材，确认后才能改。男角色被写成「小穴」→ 自动改指屁眼。
+ *   · 角色卡分清男女来分配素材；按角色档案显示素材。男角色被写成「小穴」→ 自动改指屁眼。
  *   · 推演实时带上此刻位置。
  */
 
@@ -54,7 +54,7 @@ import {
   normalizeBodyGender,
   type IntentGender,
 } from "@/core/game/body-intent";
-import { ensureCharacterGender, genderProbeRetryable } from "@/core/game/character-gender-client";
+import { cardGender } from "@/core/game/character-gender";
 
 export interface HubItem {
   name: string;
@@ -96,11 +96,45 @@ interface Props {
   disabled?: boolean;
   onAct: (text: string, opts?: { commitOutfit?: boolean; target?:string }) => void | boolean | Promise<boolean>;
   onOpenChat?: (name: string) => void;
+  onEngage?: (target: string, kind: "spar" | "attack" | "continue", words: string) => Promise<string>;
   /** 旧的「递帖 · 切磋」社交互动面板入口（保留） */
   onOpenLegacy?: () => void;
   /** 硬核暗牢入口（可选）：从梳妆阁直达暗牢调教空间 */
   onOpenDungeon?: (targetName?: string) => void;
   onClose: () => void;
+}
+
+function DuelActions({ name, engage, disabled }: {
+  name: string; engage: NonNullable<Props["onEngage"]>; disabled: boolean;
+}) {
+  const [words, setWords] = useState("");
+  const [reply, setReply] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function send(kind: "spar" | "attack" | "continue") {
+    if (busy || disabled) return;
+    setBusy(true);
+    setReply("");
+    try {
+      setReply(await engage(name, kind, words.trim()));
+    } catch {
+      setReply("交锋未成，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="ih-topbar">
+      <input value={words} onChange={e => setWords(e.target.value)} maxLength={160}
+        className="min-w-0 flex-1 border-b border-current bg-transparent px-2 py-1 text-sm"
+        style={{flexBasis:135}} aria-label="约战原话" placeholder="说句话…" disabled={busy || disabled} />
+      <div className="ih-topbar-actions">
+        <button type="button" className="ih-detail-btn" disabled={busy || disabled} onClick={() => void send("spar")}>约战</button>
+        <button type="button" className="ih-detail-btn" disabled={busy || disabled} onClick={() => void send("continue")}>接战</button>
+        <button type="button" className="ih-detail-btn ih-attack-btn" disabled={busy || disabled} onClick={() => void send("attack")}>直接攻击</button>
+      </div>
+      {(busy || reply) && <p role="status" className="w-full break-words text-sm">{busy ? "…" : reply}</p>}
+    </div>
+  );
 }
 
 const QUICK_TEXT_KEY = "novel-smith:body-quick-semantics:v1";
@@ -135,6 +169,7 @@ export function InteractionHub({
   timeLabel = "",
   disabled,
   onAct,
+  onEngage,
   onOpenChat,
   onOpenLegacy,
   onOpenDungeon,
@@ -170,12 +205,6 @@ export function InteractionHub({
   useEffect(() => { setDetailOpen(false); }, [activeName]);
   useEffect(() => { setAttireOpen(false); }, [activeName]);
   useEffect(() => { setAttackOpen(false); setAtkResult(null); }, [activeName]);
-  const [genderBusy, setGenderBusy] = useState(false);
-  const [genderErr, setGenderErr] = useState("");
-  /** v3.69.0：进入一张没写性别的卡时，后端依档案自动核对一次；低置信/未知才停在手动确认 */
-  const [genderProbing, setGenderProbing] = useState(false);
-  const genderTriedRef = useRef<Set<string>>(new Set());
-
   const [side, setSide] = useState<BodySide>("front");
   const [zone, setZone] = useState<string | null>(null);
   const [customId, setCustomId] = useState<string | null>(null);
@@ -222,6 +251,7 @@ export function InteractionHub({
             .catch(() => null),
         ]);
         if (!alive) return;
+        if (!sr?.ok) setPresent([]);
         if (sr?.ok) {
           setMe(String(sr.me || ""));
           setKnown(Array.isArray(sr.known) ? sr.known.filter((x: unknown) => typeof x === "string") : []);
@@ -310,14 +340,14 @@ export function InteractionHub({
       out.push({ name: n, isSelf, tag });
     };
     push(selfName, "我自己", true);
-    for (const n of present) push(n, "在场");
+    for (const n of [...present, ...extraPresent]) push(n, "在场");
     for (const n of friends) push(n, "相识");
     for (const n of known) push(n, "认识");
     return out;
-  }, [present, friends, known, selfName]);
+  }, [present, extraPresent, friends, known, selfName]);
 
   const genderOf = useCallback(
-    (name: string): IntentGender | null => normalizeBodyGender(sheets[name]?.gender),
+    (name: string): IntentGender | null => normalizeBodyGender(cardGender(sheets[name] || {})),
     [sheets],
   );
 
@@ -325,32 +355,7 @@ export function InteractionHub({
   const targetName = active?.name || "";
   const isSelf = !!active?.isSelf;
   const gender = activeName ? genderOf(activeName) : null;
-
-  // 打开一位尚未确认性别的角色：与角色卡同一套后端核对（POST .../characters/gender）。
-  // 高/中置信、有原文依据 男/女 才写回；手选仍可改；玩家先点了按钮的，自动结果绝不覆盖。
-  useEffect(() => {
-    if (!open || !activeName || gender) return;
-    if (!sheets[activeName]) return;
-    const key = `${sagaId}:${activeName}`;
-    if (genderTriedRef.current.has(key)) return;
-    genderTriedRef.current.add(key);
-    setGenderProbing(true);
-    void ensureCharacterGender(sagaId, activeName)
-      .then((data) => {
-        // v3.70.0：没问成不记成「问过了」，下次打开还能再问
-        if (genderProbeRetryable(data)) { genderTriedRef.current.delete(key); return; }
-        if (!data.ok || !data.gender) return;
-        const g = normalizeBodyGender(data.gender);
-        if (!g) return;
-        setSheets((prev) => {
-          const cur = prev[activeName];
-          if (cur && normalizeBodyGender(cur.gender)) return prev; // 手动确认/角色卡先写清了，不回退
-          return { ...prev, [activeName]: { ...(cur || { name: activeName }), ...(data.sheet || {}), name: activeName, gender: data.gender } };
-        });
-      })
-      .catch(() => { genderTriedRef.current.delete(key); /* 核对失败保留手选按钮，下次还能再问 */ })
-      .finally(() => setGenderProbing(false));
-  }, [open, activeName, gender, sheets, sagaId]);
+  const nearby = !loading && !!activeName && (present.includes(activeName) || extraPresent.includes(activeName));
 
   const model = gender ? BODY_MODELS[gender][side] : null;
   const pins = gender ? BODY_PINS[gender][side] : [];
@@ -400,39 +405,7 @@ export function InteractionHub({
     setDraftName("");
     setDraftText("");
     setEditorErr("");
-    setGenderErr("");
     setSent("");
-  };
-
-  const confirmGender = async (g: BodyGender) => {
-    const name = activeName;
-    if (!name) return;
-    setGenderBusy(true);
-    setGenderErr("");
-    const label = g === "male" ? "男" : "女";
-    try {
-      const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, patch: { gender: label } }),
-      });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.ok) {
-        setSheets((prev) => ({ ...prev, [name]: { ...(prev[name] || {}), ...(d.sheet || {}), name, gender: label } }));
-        setZone(null);
-        setCustomId(null);
-        setCustomText("");
-        setItemName("");
-        setSide("front");
-        setGenderErr("");
-      } else {
-        setGenderErr(d?.error || "没保存上，再试一次");
-      }
-    } catch {
-      setGenderErr("没保存上，再试一次");
-    } finally {
-      setGenderBusy(false);
-    }
   };
 
   const hasKeyOn = (key: string, g: BodyGender, s: BodySide): boolean =>
@@ -603,7 +576,7 @@ export function InteractionHub({
                     <div className="ih-card-main">
                       <div className="ih-card-top">
                         <b className="ih-card-name">{c.name}</b> <small>{ageMark(sheets[c.name]?.age)}</small>
-                        <span className={`ih-gender${g ? " is-known" : ""}`}>{bodyGenderLabel(g)}</span>
+                        <span className={`ih-gender${g ? " is-known" : ""}`}>{g ? bodyGenderLabel(g) : "未详"}</span>
                         <span className="ih-tag">{c.tag}</span>
                       </div>
                       <div className="ih-card-sub">
@@ -634,7 +607,7 @@ export function InteractionHub({
         {activeName && active && (
           <>
             <div className="ih-topbar">
-              <button type="button" className="ih-back" onClick={() => { setActiveName(null); setGenderErr(""); setSent(""); }}>
+              <button type="button" className="ih-back" onClick={() => { setActiveName(null); setSent(""); }}>
                 ‹ 返回
               </button>
               <div className="ih-who">
@@ -643,7 +616,7 @@ export function InteractionHub({
                 {gender && (
                   <span
                     className="ih-gender-badge"
-                    title="性别由角色卡档案设定，如需修改请前往角色卡「编辑档案」"
+                    title="角色档案"
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -660,7 +633,7 @@ export function InteractionHub({
                   </span>
                 )}
               </div>
-              <div className="ih-topbar-actions">
+              {(isSelf || nearby) && <div className="ih-topbar-actions">
                 {!isSelf && (
                   <button
                     type="button"
@@ -677,7 +650,7 @@ export function InteractionHub({
                 >
                   衣装
                 </button>
-                {!isSelf && (
+                {!isSelf && nearby && (
                   <button
                     type="button"
                     className="ih-detail-btn ih-attack-btn"
@@ -687,11 +660,15 @@ export function InteractionHub({
                       setAttackForceNonce((v) => v + 1);
                     }}
                   >
-                    攻击
+                    部位攻击
                   </button>
                 )}
-              </div>
+              </div>}
             </div>
+
+            {onEngage && sessionId && !isSelf && nearby && (
+              <DuelActions key={sessionId + activeName} name={activeName} engage={onEngage} disabled={!!disabled} />
+            )}
 
             {/* 三栏主互动台：交流 / 来往（交易·赠送·抚摸） / 恶意（攻击·人偶联动） */}
             {!isSelf && (
@@ -706,7 +683,7 @@ export function InteractionHub({
                 targetName={activeName}
                 sagaId={sagaId}
                 actorName={selfName}
-                near={present.includes(activeName) || extraPresent.includes(activeName)}
+                near={nearby}
                 items={splitBags(items, [selfName, meName || ""], activeName).mine.map((it) => it.name)}
                 bag={items}
                 places={places}
@@ -757,7 +734,7 @@ export function InteractionHub({
                     </div>
                     <button
                       type="button"
-                      disabled={atkBusy || !!disabled}
+                      disabled={!nearby || atkBusy || !!disabled}
                       onClick={async () => {
                         if (!sessionId || !activeName || atkBusy) return;
                         setAtkBusy(true);
@@ -795,24 +772,7 @@ export function InteractionHub({
               />
             )}
 
-            {genderErr && <p className="ih-err" role="alert">{genderErr}</p>}
-
-            {!gender && (
-              <div className="ih-gate">
-                <p className="ih-gate-title">还没确认{activeName}的性别</p>
-                <p className="ih-gate-sub">
-                  {genderProbing
-                    ? "正在据角色档案核对性别……核对不出来时，点下面任一按钮手动确认。"
-                    : "角色卡上还没写清性别——不知道就先不显示身体素材；确认之后就会出现对应的模特，之后还能再改。"}
-                </p>
-                <div className="ih-gate-btns">
-                  <button type="button" disabled={genderBusy} onClick={() => void confirmGender("female")}>确认是女角色</button>
-                  <button type="button" disabled={genderBusy} onClick={() => void confirmGender("male")}>确认是男角色</button>
-                </div>
-              </div>
-            )}
-
-            {gender && model && (
+            {(nearby || isSelf) && gender && model && (
               <>
                 <div className="ih-figrow">
                   <div className="ih-figcol">
@@ -1116,7 +1076,7 @@ export function InteractionHub({
           />
         )}
       </div>
-        {detailOpen && activeName && !isSelf && (
+        {detailOpen && nearby && activeName && !isSelf && (
           <DetailedInteraction
             sessionId={sessionId}
             sagaId={sagaId}
@@ -1124,7 +1084,7 @@ export function InteractionHub({
             onClose={() => setDetailOpen(false)}
           />
         )}
-        {attireOpen && activeName && createPortal(
+        {attireOpen && (nearby || isSelf) && activeName && createPortal(
           <div style={{position:"fixed",inset:0,zIndex:2000}}>
           <AttirePanel
             key={activeName}

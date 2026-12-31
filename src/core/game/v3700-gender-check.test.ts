@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { evidenceFromSource, parseGenderInference, acceptedGender, buildGenderEvidence } from "./character-gender";
 import { judgeCharacterGender, pickGenderBaseSheet } from "./gender-check";
-import { ensureCharacterGender, genderProbeRetryable, type EnsureGenderResult } from "./character-gender-client";
+
 
 const SHEET = { name: "青鸾", gender: "", background: "青鸾是青丘的女修，她惯用一柄青锋剑。" };
 const GOOD = JSON.stringify({ gender: "女", confidence: "high", evidence: "她惯用一柄青锋剑" });
@@ -96,38 +96,5 @@ describe("v3.70.0 候选4：judgeCharacterGender 一条判断", () => {
     expect(v.ok).toBe(false);
     expect(v.reason).toBe("no_sheet");
     expect(ask).not.toHaveBeenCalled();
-  });
-});
-
-describe("v3.70.0 候选4：客户端同一角色只问一次，失败不记死", () => {
-  it("两个入口同时问同一角色 → 只发一次请求，拿到同一份结果", async () => {
-    let release: (v: any) => void = () => {};
-    const fetchMock = vi.fn(() => new Promise((r) => { release = r; }));
-    vi.stubGlobal("fetch", fetchMock);
-    const p1 = ensureCharacterGender("saga-dedupe", "青鸾");
-    const p2 = ensureCharacterGender("saga-dedupe", "青鸾");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    release({ ok: true, json: async () => ({ ok: true, inferred: true, gender: "女", sheet: { name: "青鸾", gender: "女" } }) });
-    const [a, b] = await Promise.all([p1, p2]);
-    expect(a).toEqual(b);
-    expect(a.gender).toBe("女");
-  });
-  it("失败（retryable）后再问：重新发请求，不沿用残结果", async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: false, json: async () => null })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, inferred: true, gender: "女" }) });
-    vi.stubGlobal("fetch", fetchMock);
-    const first = await ensureCharacterGender("saga-retry", "青鸾");
-    expect(first.ok).toBe(false);
-    expect(genderProbeRetryable(first)).toBe(true);
-    const second = await ensureCharacterGender("saga-retry", "青鸾");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(second.gender).toBe("女");
-    expect(genderProbeRetryable(second)).toBe(false);
-  });
-  it("后端说 retryable=true → 客户端也认；正常结论不重问", () => {
-    expect(genderProbeRetryable({ ok: true, retryable: true } as EnsureGenderResult)).toBe(true);
-    expect(genderProbeRetryable({ ok: true, retryable: false } as EnsureGenderResult)).toBe(false);
-    expect(genderProbeRetryable({ ok: true, gender: "男" } as EnsureGenderResult)).toBe(false);
   });
 });

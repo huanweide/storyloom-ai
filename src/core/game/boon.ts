@@ -1,3 +1,4 @@
+import { dressCard } from "./npc-profile-seed";
 import { advanceLinks, publicBond, voiceKind } from "./companions";
 import { courtContext } from "./cast-world";
 import { createGrantItem } from "./boon-inventory";
@@ -133,7 +134,12 @@ export function seedBoons(snapshot:Setup,hero:string):Sheets {
       const host=label(String(c.background||""),"宿主|绑定者")||own?.[1]||hero;
       if (host===hero || characters.some(p=>p.name===host)) {
         bind(sheets,host,String(c.name),String(c.background||role),role);
-        if(sheets[c.name]?.companion && c.rewardRules) sheets[c.name].rewardRules=c.rewardRules;
+        if (sheets[c.name]?.companion && c.rewardRules) {
+          sheets[c.name].rewardRules = c.rewardRules;
+          if (sheets[c.name].companion.kind === "随身灵" && /系统/.test(c.background || "")) {
+            sheets[c.name].companion.kind = "系统";
+          }
+        }
         if(sheets[c.name]?.companion && c.personality) sheets[c.name].personality=c.personality;
       }
     }
@@ -173,6 +179,7 @@ export function seedBoons(snapshot:Setup,hero:string):Sheets {
     if (entry) entry.relations=[...(Array.isArray(entry.relations)?entry.relations:[]),...card.relations];
     else characters.push({name,role:card.role,background:card.background,relations:card.relations,currentStatus:"alive"});
   }
+  for (const [name, card] of Object.entries(sheets)) sheets[name] = dressCard(card);
   return sheets;
 }
 

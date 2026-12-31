@@ -178,7 +178,7 @@ describe("P1 · 一致性与 10x 性能优化", () => {
     expect(tasks).not.toContain("prisma.gameSaga.update(");
 
     const shop = read("src/app/api/game/world/shop/route.ts");
-    expect(shop).toContain("stateWriter.updateSession");
+    expect(shop).toContain('tradeRequest("shop", body).settle(');
     expect(shop).not.toContain("prisma.gameSession.update(");
 
     const town = read("src/app/api/game/world/town/route.ts");

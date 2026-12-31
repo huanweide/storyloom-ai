@@ -388,8 +388,8 @@ describe("v3.62.0 · v3.62 接线与存档往返", () => {
     const s = read("src/app/api/game/world/market/route.ts");
     expect(s).toContain("autoOpenMarket(bits.market, sessionId)");
     expect(s).toContain("tickMarket(market, {");
-    expect(s).toContain("marketStreetScene(market, {");
-    expect(s).toContain("mergeExtensions(session.extensions, { market })");
+    expect(s).toContain("marketStreetScene(current, {");
+    expect(s).toContain("stateWriter.updateSession(sessionId,");
     expect(s).toContain("wallet: econ.wallet.amount");
     expect(s).not.toContain("export async function POST");
     expect(s).not.toContain('action === "start"');

@@ -50,6 +50,8 @@ import {PracticePanel} from "./PracticePanel"
 import { StudyPanel } from "./StudyPanel"
 import {PortraitStudio} from "./PortraitStudio"
 import {onLedgerChanged,notifyLedgerChanged} from "@/core/game/ledger-bus"
+import { glimpseBag, publicItemName } from "@/core/game/card-loadout";
+import { wornNamesFromAttire } from "@/core/game/unified-inventory";
 import type { LinkRow } from "@/core/game/companions";
 import type { CharacterSheet } from "./CharacterSheetPanel";
 import { BodyTouchPanel } from "./BodyTouchPanel";
@@ -631,14 +633,17 @@ export function PersonPanel({
    */
   /** 物品修改器保存后先把新字段叠上去，不必等整页刷新 */
   const itemsView = items.map((i) => (itemOverlay[i.name] ? { ...i, ...itemOverlay[i.name] } : i));
-  const theirs = itemsView.filter((i) => {
+  const wornNames = wornNamesFromAttire(sheet?.attire);
+  const owned = itemsView.filter((i) => {
     if ((i.owner || "主角") !== (self ? "主角" : name)) return false;
     if (self) return true;
-    return !i.hidden || revealedNames.has(i.name);
+    return publicItemName(i.name) && !wornNames.has(i.name) && !("equipped" in i && i.equipped) &&
+      (!i.hidden || revealedNames.has(i.name));
   });
+  const theirs = self ? owned : glimpseBag(owned, sagaId || "", name, [...revealedNames]);
   const mine = itemsView.filter((i) => (i.owner || "主角") === "主角");
   const knownNames = new Set(theirs.map((i) => i.name));
-  const extraSeen = seenInv.filter((i) => i?.name && !knownNames.has(i.name));
+  const extraSeen = seenInv.filter((i) => i?.name && !knownNames.has(i.name) && !wornNames.has(i.name) && !itemsView.some(it => it.name === i.name));
   // 语义降级（2026-11-26）：点开还没建卡的角色不报错、不给空壳——
   // 只把引擎记下的那点印象摆出来（"路人·简介，尚未建立角色卡"）。
   // 够条件的角色会被 characters API 建成卡，sheet 不为 null，走正常档案路径。

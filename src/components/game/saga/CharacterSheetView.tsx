@@ -32,7 +32,8 @@ import {ageMark} from "./role-age";
 import { ShowPossession } from "./WorldCommissions";
 import { careerOf, CharacterLife } from "./CharacterLife";
 import { packVerb } from "@/core/game/pack-operation";
-import { normalizeGender } from "@/core/game/character-gender";
+import type { LinkRow } from "@/core/game/companions";
+import { cardGender } from "@/core/game/character-gender";
 import { useEffect, useMemo, useState } from "react";
 import {
   GEN_LABEL,
@@ -47,7 +48,7 @@ import {
 import { readSheetVitals } from "@/core/game/courtyard";
 import type { VisiblePromise } from "@/core/game/visible-career";
 import { cardBag, workshopDuty, type CardItem } from "@/core/game/character-dossier";
-import { observerLoadout, type CardLoadout } from "@/core/game/card-loadout";
+import { glimpseBag, observerLoadout, type CardLoadout } from "@/core/game/card-loadout";
 import { CraftRecord, EquippedList, SeenLoadout } from "./CharacterDossier";
 import { portraitOrSilhouette } from "@/core/game/portrait-library";
 import styles from "./CharacterDossier.module.css";
@@ -147,6 +148,9 @@ export interface SheetLike extends TownSheetFields {
   title?: string;
   age?: string | number;
   gender?: string;
+  linked?: LinkRow[];
+  companion?: { host: string; embodied: boolean; direct?: boolean; memory?: string[]; milestones?: string[] };
+  boonEffects?: Array<{ name: string; duration?: number }>;
   faction?: string;
   realm?: string;
   appearance?: string;
@@ -279,7 +283,7 @@ function RelRow({ label, children, muted }: { label: string; children: React.Rea
 
 export function CharacterSheetView({
   allLive = false, fieldOnly = false, loadout, askItem,
-  sheet, grouped, concealed, playerName, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
+  sheet, grouped, concealed, onOpenChat, playerName, sessionId, contextSessionId, onUseItem, onPickPerson, onToggleLive, liveSaving, focusTab, focusNonce, sagaId,
 }: {
   sheet: SheetLike | null;
   allLive?: boolean;
@@ -292,6 +296,7 @@ export function CharacterSheetView({
   sessionId?: string | null;
   contextSessionId?: string | null;
   onUseItem?: (name: string) => void;
+  onOpenChat?: (name: string) => void;
   onPickPerson?: (name: string) => void;
   onToggleLive?: (next: boolean) => void;
   liveSaving?: boolean;
@@ -331,7 +336,11 @@ export function CharacterSheetView({
   }
 
   const observer = fieldOnly || (playerName ? sheet.name !== playerName : !sessionId && !sheet.isPlayer);
-  const visible = observer ? loadout ?? observerLoadout(unifiedItemsAll, concealed) : null;
+  const pack = observer ? loadout ?? observerLoadout(unifiedItemsAll, concealed, !fieldOnly) : null;
+  const visible = pack && !fieldOnly ? {
+    gear: pack.gear,
+    bag: glimpseBag(pack.bag, sagaId || "", sheet.name, (sheet.revealed?.inventory || []).map(i => i.name)),
+  } : pack;
   const relCount = groups.kin.length + groups.close.length + groups.other.length;
   const relation = playerName && playerName !== sheet.name
     ? sheet.relations?.find(r => r.name === playerName)?.relation : "";
@@ -382,11 +391,14 @@ export function CharacterSheetView({
     sheet.avatarVersion && sagaId
       ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(sheet.name)}&v=${sheet.avatarVersion}`
       : "";
-  const centerPortraitUrl = avatarUrl || sheet.portrait || portraitOrSilhouette(sheet.name, sheet);
+  const centerPortraitUrl = avatarUrl || sheet.portrait || (cardGender(sheet) ? portraitOrSilhouette(sheet.name, sheet) : "");
+  const links = sheet.linked || [];
+  const voice = sheet.companion;
+  const effects = sheet.boonEffects || [];
   const TABS: Array<{ k: TabKey; label: string; n?: number }> = [
     { k: "attr", label: "概览" },
     { k: "skill", label: "本事" },
-    { k: "bag", label: "物品栏", n: visible ? visible.gear.length + visible.bag.length : unifiedItemsAll.length },
+    { k: "bag", label: "物品栏", n: visible ? visible.bag.length : unifiedItemsAll.length },
     { k: "social", label: "人际", n: relCount },
     { k: "life", label: "生涯" },
     { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length + memories.length },
@@ -411,7 +423,7 @@ export function CharacterSheetView({
 
       {/* ═══ 记忆：策略 + 坊市暗处胶囊 + 章末自述 ═══ */}
       {tab === "exp" && (() => {
-        const g = String(sheet.gender || "").trim();
+        const g = cardGender(sheet);
         const pronoun = /^(女|female|f)$/i.test(g) ? "她" : /^(男|male|m)$/i.test(g) ? "他" : "TA";
         const isRegular = sheet.memoryPolicy?.tier === "regular";
         const archiveList = sheet.townArchive || [];
@@ -529,9 +541,26 @@ export function CharacterSheetView({
       {/* ═══ 属性 ═══ */}
       {tab === "attr" && (
         <>
-          {visible ? (
+          {(links.length > 0 || voice || effects.length > 0) && (
+            <Frame title="金手指">
+              {links.map(link => (
+                <div key={link.name} className="flex flex-wrap items-center gap-3 py-1">
+                  <button type="button" className={styles.jump} onClick={() => onPickPerson?.(link.name)}>{link.name}</button>
+                  <span>{link.kind} · {link.phase}</span>
+                  {link.direct && onOpenChat && <button type="button" className={styles.jump} onClick={() => onOpenChat(link.name)}>传音</button>}
+                </div>
+              ))}
+              {voice && <>
+                <Row k="宿主" v={<button className={styles.jump} onClick={() => onPickPerson?.(voice.host)}>{voice.host}</button>} />
+                {onOpenChat && (voice.host === playerName || voice.direct) && <button type="button" className={styles.jump} onClick={() => onOpenChat(sheet.name)}>传音</button>}
+                {voice.memory?.length ? <Row k="近忆" v={voice.memory.at(-1)} /> : null}
+              </>}
+              {effects.map((buff, i) => <Row key={i} k="增益" v={buff.name + (buff.duration ? " · 余" + buff.duration + "轮" : " · 常驻")} />)}
+            </Frame>
+          )}
+          {voice && !voice.embodied ? null : visible ? (
             <SeenLoadout
-              pack={visible}
+              pack={fieldOnly ? visible : { gear: visible.gear, bag: [] }}
               askItem={askItem}
               ownerName={sheet.name}
               portraitUrl={centerPortraitUrl}
@@ -552,7 +581,7 @@ export function CharacterSheetView({
             <Frame title="名牒" sub={sheet.dead ? "已殁" : sheet.isPlayer ? "当前扮演" : undefined}>
               <Row k="身份" v={[...new Set([sheet.role, sheet.title].filter(Boolean))].join(" · ")} />
               <Row k="别名" v={cityNotes(sheet.aliases).join("、")} />
-              <Row k="性别" v={(town && normalizeGender(sheet.gender)) || sheet.gender || "待确认"} />
+              <Row k="性别" v={cardGender(sheet) || "未详"} />
               <Row k="年岁" v={ageMark(age)} />
               {fieldOnly && <Row k="外貌" v={sheet.appearance} />}
               <Row k="势力" v={sheet.faction} />
@@ -679,8 +708,8 @@ export function CharacterSheetView({
       {/* ═══ 本事 ═══ */}
       {tab === "skill" && <PracticePanel key={sheet.name} sheet={sheet} passive sessionId={contextSessionId||sessionId} sagaId={sagaId}/>}
 
-      {tab === "bag" && visible && (visible.gear.length || visible.bag.length
-        ? <SeenLoadout pack={visible} askItem={askItem} ownerName={sheet.name} portraitUrl={centerPortraitUrl} />
+      {tab === "bag" && visible && (visible.bag.length
+        ? <SeenLoadout hideSlots pack={visible} askItem={askItem} ownerName={sheet.name} portraitUrl={centerPortraitUrl} />
         : <p className="py-8 text-center text-sm">未见随身物</p>)}
       {tab === "bag" && !visible && (
         <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>

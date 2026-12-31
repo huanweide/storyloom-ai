@@ -48,7 +48,8 @@ describe("② 探索必须在场 + 写库走合并", () => {
   });
 
   it("写库前重读（聊天期间的经历不会被吞）", () => {
-    expect(route).toContain("mergeExtensions(latest");
+    expect(route).toContain("saveWorldChange(ctx.session");
+    expect(route).not.toContain("prisma.gameState.update");
     expect(route).toContain("findUnique");
   });
 

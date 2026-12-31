@@ -1,3 +1,5 @@
+import { StateWriteError } from "@/core/game/state-write";
+import { saveWorldChange } from "@/core/game/world-write";
 /**
  * POST /api/game/world/tick —— 世界推演的唯一入口（面板用的那条）
  *
@@ -24,7 +26,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { classifyError } from "@/lib/api-error";
-import { parseExtensions, serializeExtensions, mergeExtensions } from "@/core/game/session-extensions";
+import { parseExtensions } from "@/core/game/session-extensions";
 import {
   appendEvents, buildAssetIndex, normalizeWorldEvents, placeStatusFrom, planWorldTick,
   renderWorldFacts, selectKnownEvents, toWorldEvent, type AssetIndex, type WorldEvent,
@@ -169,35 +171,21 @@ export async function POST(req: NextRequest) {
       notice = "推演拍面已清空（已经发生过的事不会抹掉）。";
     }
 
-    // 写前重读：面板推演与正文/聊天可能同时落库，只覆盖本次推演的三个键。
-    const freshExt = await prisma.gameSession.findUnique({
-      where: { id: sessionId }, select: { extensions: true },
-    });
-    const next = mergeExtensions(freshExt?.extensions ?? ext, { sim, worldEvents: events, tickEveryRounds: every });
-    await prisma.gameSession.update({ where: { id: sessionId }, data: { extensions: next as any } });
-
-    // 世界动了，楼里人的线也跟着长：新成真、点到驻场名字的事记进他/她自己的线（叙事工作台可见）。
-    if (fresh.length && session.sagaId) {
-      try {
-        const sg = await prisma.gameSaga.findUnique({ where: { id: session.sagaId }, select: { causality: true } });
-        if (sg) {
-          const led = readNarrative(sg.causality);
+    const patch = action === "setEvery" ? {tickEveryRounds:every} : {sim, worldEvents:events};
+    await saveWorldChange(session, patch, {
+      withSheets: fresh.length && session.sagaId ? {
+        sagaId: session.sagaId,
+        settle: () => ({saveSheets:true}),
+        updateLedger: raw => {
           const grew = appendBrothelWorldEvents(
-            led,
-            fresh.map((e) => ({ id: e.id, text: e.text, place: e.place })),
-            { round: Math.max(1, Number(session.currentRound) || 1) },
+            readNarrative(raw),
+            fresh.map(e => ({id:e.id,text:e.text,place:e.place})),
+            {round:Math.max(1, round)},
           );
-          if (grew.appended > 0) {
-            await prisma.gameSaga.update({
-              where: { id: session.sagaId },
-              data: { causality: writeEnvelope(sg.causality, envelopeSeeds(sg.causality), grew.ledger) as any },
-            });
-          }
-        }
-      } catch (e) {
-        console.warn("[brothel tick lines]", e);
-      }
-    }
+          return grew.appended ? writeEnvelope(raw, envelopeSeeds(raw), grew.ledger) : undefined;
+        },
+      } : undefined,
+    });
 
     // 返回给前端的，只有**这个人该知道的**。不知道的事连字段都不给——
     // 否则前端只要渲染出来，就变成全世界共有信息了。
@@ -235,6 +223,7 @@ export async function POST(req: NextRequest) {
       pending: { intents: sim.factions.length, consequences: sim.consequences.length },
     });
   } catch (err) {
+    if (err instanceof StateWriteError) return NextResponse.json({ok:false,error:err.message},{status:err.status});
     const { error, status } = classifyError(err);
     return NextResponse.json({ ok: false, error }, { status });
   }
@@ -296,6 +285,7 @@ export async function GET(req: NextRequest) {
       pending: { intents: (ext.sim || EMPTY_SIM).factions.length, consequences: (ext.sim || EMPTY_SIM).consequences.length },
     });
   } catch (err) {
+    if (err instanceof StateWriteError) return NextResponse.json({ok:false,error:err.message},{status:err.status});
     const { error, status } = classifyError(err);
     return NextResponse.json({ ok: false, error }, { status });
   }

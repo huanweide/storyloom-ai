@@ -3,10 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { Prisma } from "@/generated/prisma/client";
 import { snapshotRevision } from "@/lib/versions";
-import { safeFillAfterWriting } from "@/core/babylore/loop";
 import { STATUS_COMPLETED, STATUS_CONFIRMED, STATUS_DRAFTING, STATUS_PENDING_CONFIRM } from "@/core/story-status";
-import { maybeAutoDeliver, triggerForeshadowDetect } from "@/core/confirm-guard";
-import { extractConsistencyFacts } from "@/core/consistency/extractFacts";
+import { confirmChapter } from "@/core/confirm-guard";
 import { revertBabyloreFill } from "@/core/babylore/fill";
 import { createSnapshot } from "@/lib/db-snapshot";
 import { renumberChapters, cascadeDeleteOrphans } from "@/lib/story-node-ops";
@@ -191,62 +189,11 @@ export async function PATCH(
         if (!node.content || node.content.trim().length < 50) {
           return NextResponse.json({ error: "正文为空或过短（少于50字），不可确认通过" }, { status: 422 });
         }
-        // 确认副作用：触发自动填表（回填结构化表格 / 记忆）—— 这是 confirm 的副作用，而非 write 的副作用
-        let fillMsg = "（无正文，跳过填表）";
-        if (node.content && node.content.length > 0) {
-          // IMP-002：用「node.order === 项目最大 order」判定最新章，使 skipLatestChapter 生效
-          let isLatestChapter = false;
-          try {
-            const agg = await prisma.storyNode.aggregate({
-              where: { projectId: node.projectId, deletedAt: null },
-              _max: { order: true },
-            });
-            isLatestChapter = node.order === (agg._max.order ?? node.order);
-          } catch {
-            /* 聚合失败则按非最新处理（保守：不跳过，仍可能填表） */
-          }
-          try {
-            const fillRes = await safeFillAfterWriting({
-              projectId: node.projectId,
-              content: node.content,
-              send: undefined,
-              nodeOrder: node.order,
-              isLatestChapter,
-              nodeId: node.id,
-              source: "manual",
-            });
-            // IMP-004：依据真实返回值决定文案，而非无条件声称「已执行」
-            if (fillRes.ok && fillRes.applied > 0) {
-              fillMsg = "自动填表已执行";
-            } else {
-              fillMsg = `未触发自动填表（${fillRes.error || "无事实可填"}）`;
-            }
-          } catch (e) {
-            fillMsg = `自动填表失败（不影响确认）: ${e instanceof Error ? e.message : "未知"}`;
-          }
-        }
-        // 幂等：条件更新（仅 pending_confirm 才终态），重复/并发点击不重复计数/追加（Max Loop 审查 P7）
-        const upd = await prisma.storyNode.updateMany({
-          where: { id, status: STATUS_PENDING_CONFIRM },
-          data: {
-            status: STATUS_CONFIRMED,
-            confirmedAt: now,
-            revisionCount: { increment: 1 },
-            reviewLogs: pushLog({ action: "confirm", fill: fillMsg }),
-          },
-        });
-        if (upd.count === 0) {
+        const result = await confirmChapter(node, "manual");
+        if (result === null) {
           return NextResponse.json({ error: "节点状态已变化，未重复确认" }, { status: 409 });
         }
-        // IMP-007 / R2-007 收口：确认通过后异步触发伏笔收束率检测。
-        // 用真实 request.url.origin（始终可达）+ 共享 helper（失败日志 + 轻量重试）。
-        void triggerForeshadowDetect({ projectId: node.projectId, origin: new URL(request.url).origin });
         const fresh = await prisma.storyNode.findUnique({ where: { id } });
-        // v1.1.0：手动确认刚定稿，尝试自动整本交付（fire-and-forget，红利不阻塞响应）
-        void maybeAutoDeliver(node.projectId).catch(() => {});
-        // v1.6.52：手动确认定稿后触发一致性事实基线抽取（fire-and-forget，不阻塞响应），
-        // 与伏笔检测同链路，使基线随手动定稿同步更新。
-        void extractConsistencyFacts(node.projectId).catch(() => {});
         return NextResponse.json(fresh);
       }
       case "reject": {

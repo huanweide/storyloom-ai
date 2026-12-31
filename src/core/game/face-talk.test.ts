@@ -168,7 +168,7 @@ describe("v3.45.0 P1 · 接线（FACE 路由 / 面板）", () => {
       "clampSoften",
       "applyDualRepute",
       "settleDetailedAction",
-      "mergeExtensions(session.extensions",
+      "saveWorldChange(session, patch, {items})",
       "faceTalk",
       "clampSoftenDelta",
     ]) {

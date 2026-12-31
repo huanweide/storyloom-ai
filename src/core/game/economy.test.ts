@@ -105,7 +105,7 @@ describe("v3.49.0 P5 · 经济层（钱包 / 物价 / 钱财回执）", () => {
 
   it("接线：经济接口与行商店铺接口都在", () => {
     const eco = read("app/api/game/world/economy/route.ts");
-    expect(eco).toContain("normalizeEconomy");
+    expect(eco).toContain("currentEconomy(");
     // v3.66.0 左转：钱囊只读——没有改系数/凭空加钱/重置的 POST
     expect(eco).toContain("export async function GET");
     expect(eco).not.toContain("export async function POST");
@@ -116,7 +116,8 @@ describe("v3.49.0 P5 · 经济层（钱包 / 物价 / 钱财回执）", () => {
     for (const fn of ["createShop", "buyIncoming", "setPrice", "putOnShelf", "takeOffShelf", "refundItem", "roundArrivals", "grantDiscount", "chapterIncoming"]) {
       expect(shop).toContain(fn);
     }
-    expect(shop).toContain("stateWriter.updateSession(sessionId, () => ({ patch: { economy: nextEcon }, result: null }))");
+    expect(shop).toContain('tradeRequest("shop", body).settle(');
+    expect(read("core/game/trade-settlement.ts")).toContain("stateWriter.updateSession");
   });
 });
 

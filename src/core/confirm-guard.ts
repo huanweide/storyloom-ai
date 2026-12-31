@@ -6,7 +6,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { safeFillAfterWriting } from "@/core/babylore/loop";
 import { analyzeQuality } from "@/core/quality/quality-analyzer";
 import { QUALITY_PASS_THRESHOLD } from "@/core/quality/quality-thresholds";
-import { CONFIRMABLE_STATUSES, STATUS_CONFIRMED } from "@/core/story-status";
+import { CONFIRMABLE_STATUSES, STATUS_CONFIRMED, STATUS_PENDING_CONFIRM } from "@/core/story-status";
 import { extractConsistencyFacts } from "@/core/consistency/extractFacts";
 import { detectPayoffs } from "@/core/foreshadowing";
 
@@ -95,44 +95,55 @@ export function evaluateConfirmEligibility(
   return { eligible: true, score, grade: gradeOf(score) };
 }
 
-/**
- * 对单个节点执行确认副作用：自动填表（safeFillAfterWriting）+ 状态置 confirmed。
- * 不校验状态，由调用方（端点 / 流水线）决定哪些节点进入。
- *
- * R2-007（修复 IMP-007 部分失效）：确认成功后 fire-and-forget 触发
- * POST /api/foreshadowing/detect，使伏笔面板随自动确认 / 批量确认同步更新。
- * 与 src/app/api/story/nodes/[id]/route.ts 的手动 confirm 路径保持一致。
- *
- * skipDetect：当调用方会在确认后再补一次 detect（如后处理管线在生成章摘要之后才触发，
- * 避免「确认早于摘要」导致 detect 漏看本章）时置 true，由调用方负责最终触发，避免重复触发。
- */
-export async function applyConfirm(node: {
+type ConfirmInput = {
   id: string;
   projectId: string;
   content: string | null;
   order: number;
   skipDetect?: boolean;
-  /** 可选 SSE 通知：填表结果（babylore_fill 事件）经此透传给前端，auto-confirm 填表不再静默 */
   notify?: (o: object) => void;
-}): Promise<string> {
+};
+
+// 旧调用方（自动确认、生成、游戏导出）沿用填表文案和通知约定。
+export async function applyConfirm(node: ConfirmInput): Promise<string> {
+  return (await confirmChapter(node, "auto-confirm")) ?? "节点已确认（幂等跳过，未触发填表/计数）";
+}
+
+/** 只有成功改变章节状态的请求能回填。批量入口自行汇总每本的后续检测。 */
+export async function confirmChapter(
+  node: ConfirmInput,
+  source: "manual" | "batch" | "auto-confirm",
+): Promise<string | null> {
   const now = new Date();
   const existing = await prisma.storyNode.findUnique({
-    where: { id: node.id, deletedAt: null },
-    select: { reviewLogs: true, status: true },
+    where: { id: node.id, projectId: node.projectId, deletedAt: null },
+    select: { reviewLogs: true, editVersion: true },
   });
-  const prevLogs: Prisma.JsonArray = Array.isArray(existing?.reviewLogs) ? existing.reviewLogs : [];
+  if (!existing) return null;
+  const logs: Prisma.JsonArray = Array.isArray(existing.reviewLogs) ? existing.reviewLogs : [];
+  const auto = source === "auto-confirm";
+  const entry = {
+    action: auto ? "auto-confirm" : "confirm",
+    ...(source === "batch" ? { batch: true } : {}),
+    at: now.toISOString(),
+    fill: node.content ? "待回填" : "（无正文，跳过填表）",
+  };
+  const claimedLogs = [...logs, entry];
+  const claimed = await prisma.storyNode.updateMany({
+    where: {
+      id: node.id, projectId: node.projectId, deletedAt: null,
+      status: auto ? { in: [...CONFIRMABLE_STATUSES] } : STATUS_PENDING_CONFIRM,
+      content: node.content, order: node.order, editVersion: existing.editVersion,
+    },
+    data: {
+      status: STATUS_CONFIRMED, confirmedAt: now,
+      revisionCount: { increment: 1 }, reviewLogs: claimedLogs,
+    },
+  });
+  if (!claimed.count) return null;
 
-  // L3-006：幂等前置——先判定是否真会发生状态跃迁（仍处待确认态），
-  // 仅当会跃迁时才执行填表等副作用；否则直接幂等跳过，避免重复/并发确认
-  // 在状态判定前就跑一遍 safeFillAfterWriting（多余副作用与潜在双触发）。
-  const willTransition =
-    existing != null && (existing.status == null || (CONFIRMABLE_STATUSES as readonly string[]).includes(existing.status));
-  if (!willTransition) {
-    return "节点已确认（幂等跳过，未触发填表/计数）";
-  }
-
-  let fillMsg = "（无正文，跳过填表）";
-  if (node.content && node.content.length > 0) {
+  let fillMsg = entry.fill;
+  if (node.content) {
     // IMP-002：用「node.order === 项目最大 order」判定是否最新章，使 skipLatestChapter 生效，
     // 不再硬编码 false 导致「跳过最近一章」永远不生效。与 confirm/batch 路径算法一致。
     let isLatestChapter = false;
@@ -153,7 +164,7 @@ export async function applyConfirm(node: {
         nodeOrder: node.order,
         isLatestChapter,
         nodeId: node.id,
-        source: "auto-confirm",
+        source,
       });
       // IMP-004：依据真实返回值决定文案，而非无条件声称「已执行」
       if (fillRes.ok && fillRes.applied > 0) {
@@ -164,37 +175,21 @@ export async function applyConfirm(node: {
     } catch (e) {
       fillMsg = `自动填表失败（不影响确认）: ${e instanceof Error ? e.message : "未知"}`;
     }
+    // 回填可能等待模型。仅替换本次写入的日志，期间重开、打回或追加的日志优先。
+    await prisma.storyNode.updateMany({
+      where: {
+        id: node.id, deletedAt: null, confirmedAt: now,
+        status: STATUS_CONFIRMED, reviewLogs: { equals: claimedLogs },
+      },
+      data: { reviewLogs: [...logs, { ...entry, fill: fillMsg }] },
+    });
   }
-
-  // 幂等守卫：仅当节点仍处待确认态（drafting/pending_confirm）才执行终态更新。
-  // 重复/并发请求第二次命中已 confirmed → count=0，不重复 increment revisionCount、不重复追加 reviewLogs。
-  const upd = await prisma.storyNode.updateMany({
-    where: { id: node.id, status: { in: [...CONFIRMABLE_STATUSES] } },
-    data: {
-      status: STATUS_CONFIRMED,
-      confirmedAt: now,
-      revisionCount: { increment: 1 },
-      reviewLogs: [
-        ...prevLogs,
-        { action: "auto-confirm", fill: fillMsg, at: now.toISOString() },
-      ],
-    },
-  });
-  if (upd.count === 0) return "节点已确认（幂等跳过，未重复计数）";
-  // v1.1.0：节点刚定稿，尝试自动整本交付（仅当项目开启 autoDeliverEnabled 且全书章节均已 confirmed）。
-  // fire-and-forget：交付是确认后的红利，失败静默（不阻塞确认响应），用户手动点也能兜底。
-  void maybeAutoDeliver(node.projectId).catch(() => {});
-
-  // R2-007：确认成功后异步触发伏笔收束率检测（fire-and-forget，不阻塞确认响应）。
-  // 与手动 confirm 路径（src/app/api/story/nodes/[id]/route.ts）保持一致。
-  // 时序盲点处理：detect 路由自身不 lazy 生成章摘要（见 src/core/foreshadowing.ts:detectPayoffs），
-  // 故「确认早于摘要」的调用方（后处理管线）需传 skipDetect=true 并在摘要落库后再触发，避免漏看本章。
-  // R2-007 收口：复用共享 helper（含失败日志 + 轻量重试），不再静默吞错。
-  if (!node.skipDetect) {
-    void triggerForeshadowDetect({ projectId: node.projectId });
-    // v1.6.52：确认定稿即触发一致性事实基线抽取（fire-and-forget，不阻塞确认响应），
-    // 使已注入提示词的基线首次真正非空。抽取读 chapterSummaries，确认时序保证本章已落库。
-    void extractConsistencyFacts(node.projectId).catch(() => {});
+  if (source !== "batch") {
+    void maybeAutoDeliver(node.projectId).catch(() => {});
+    if (!node.skipDetect) {
+      void triggerForeshadowDetect({ projectId: node.projectId });
+      void extractConsistencyFacts(node.projectId).catch(() => {});
+    }
   }
   return fillMsg;
 }

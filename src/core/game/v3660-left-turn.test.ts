@@ -111,8 +111,8 @@ describe("v3.66.0 · 左转：收回上帝之手，市道回到幕后", () => {
     expect(s).toContain("tickMarket(market, {");
     expect(s).toContain("day: bits.round");
     expect(s).toContain("events: []");
-    expect(s).toContain("marketStreetScene(market, {");
-    expect(s).toContain("mergeExtensions(session.extensions, { market })");
+    expect(s).toContain("marketStreetScene(current, {");
+    expect(s).toContain("stateWriter.updateSession(sessionId,");
     // 返回体只由 marketStreetScene 组装，不再自己拼 presetLabel/H/wageIndex 等
     expect(s).not.toContain("presetLabel");
     expect(s).not.toContain("wageIndex");
@@ -130,7 +130,8 @@ describe("v3.66.0 · 左转：收回上帝之手，市道回到幕后", () => {
     }
     // 2026-12-26：货币已物品化（unified-inventory），GET 回的是按最新背包迁移后的 walletView；只读契约不变
     expect(s).toContain("wallet: walletView");
-    expect(s).toContain("readCurrencyAmount(mig.items, me, curName)");
+    expect(s).toContain("currentEconomy(ext.economy, rawItems, me, worldText).wallet");
+    expect(read("src/core/game/trade-settlement.ts")).toContain("mirrorWalletFromItems(bag.items, player, currency)");
     expect(s).toContain("contacts");
   });
 

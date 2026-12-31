@@ -1,3 +1,4 @@
+import { hashUnit } from "./detailed-bond";
 import type { UnifiedInventoryItem } from "./unified-inventory";
 
 export const slotTitles = {
@@ -52,7 +53,16 @@ export function readCardLoadout(value: unknown): CardLoadout {
       : [],
   };
 }
-export function observerLoadout(rows: UnifiedInventoryItem[], concealed?: ReadonlySet<string>): CardLoadout {
+/** 以书和人物为种子。开关页面、调整排序或读档都不会重新抽取。 */
+export function glimpseBag<T extends { name: string }>(bag: T[], saga: string, owner: string, known: string[]): T[] {
+  const names = [...new Map(bag.map(item => [item.name, item])).values()];
+  const score = (item: T) => hashUnit([saga, owner, item.name].join("|"));
+  names.sort((a,b) => score(a) - score(b) || a.name.localeCompare(b.name));
+  const revealed = new Set(known);
+  return names.filter((item, index) => index < 3 || revealed.has(item.name));
+}
+
+export function observerLoadout(rows: UnifiedInventoryItem[], concealed?: ReadonlySet<string>, publicGear = false): CardLoadout {
   const result: CardLoadout = { gear: [], bag: [] };
   const layers = new Set(rows.filter((x) => x.worn).map((x) => x.slot));
   const ids = new Map<string, number>();
@@ -72,10 +82,10 @@ export function observerLoadout(rows: UnifiedInventoryItem[], concealed?: Readon
       continue;
     }
     if (!row.equipped || row.damaged) continue;
-    if (
+    if (!publicGear && (
       (slot === "outer" && layers.has("armor")) ||
       ((slot === "top" || slot === "bottom") && (layers.has("armor") || layers.has("outer")))
-    )
+    ))
       continue;
     result.gear.push({
       name,
