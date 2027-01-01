@@ -12,7 +12,7 @@ describe("v3.86.0 世界动静收进传音 · 外侧此身状态", () => {
         top: { slot: "top", name: "月白束袖上衣", state: "half" },
       },
       off: {},
-      insertables: [{ name: "玉塞", where: "rear", at: 1 }],
+      insertables: [{ name: "小珠", where: "rear", at: 1 }],
       pose: "spread",
       restraints: ["spreader", "rope"],
     };

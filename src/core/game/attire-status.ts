@@ -12,6 +12,7 @@ import {
   type MarkGrade,
 } from "./attire";
 import { markDetails } from "./mark-heal";
+import { isEroticTool } from "./erotic-tool";
 
 export type AttireStatusKind = "clothing" | "pose" | "restraint" | "insertable" | "mark" | "wound";
 
@@ -69,6 +70,8 @@ export function attireStatusChips(raw: unknown, opts?: { clothing?: boolean }): 
   }
   for (const [i, ins] of (a.insertables || []).entries()) {
     const it = ins as AttireInsertable;
+    // 情趣器具不直接挂状态栏标签：需前往黑市小概率刷出，此处隐去，正文/事实层照旧
+    if (isEroticTool(it.name)) continue;
     const where = (INSERT_WHERE_LABEL as Record<string, string>)[it.where] || String(it.where || "");
     push("insertable", `${i}:${it.where}:${it.name}`, `${where}${where ? " · " : ""}${it.name}`);
   }

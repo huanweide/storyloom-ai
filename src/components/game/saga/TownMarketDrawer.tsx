@@ -22,7 +22,7 @@ interface DynGood {
   useEffect?: { kind: string; label: string; value: number };
 }
 interface BagEntry { name: string; count: number; sellPrice: number; trend: "up" | "down" | "flat"; useLabel: string | null }
-interface PropGood { id: string; name: string; price: number; effectivePrice: number; heat: number; tag: string; note: string; owned: boolean; restraint?: string; wearSlot?: string }
+interface PropGood { id: string; name: string; price: number; effectivePrice: number; heat: number; tag: string; note: string; owned: boolean; restraint?: string; wearSlot?: string; rareDrop?: boolean }
 interface ForSaleSlave { name: string; title: string; role: string; bio: string; price: number; avatarUrl: string }
 interface SellablePrisoner { name: string; branded: boolean; sellPrice: number }
 interface ShopBuffView { id: string; shopkeeper: string; label: string; discountPct: number; freeNext?: boolean; remainingUses?: number; expiresRound?: number; note?: string }
@@ -49,6 +49,7 @@ interface MarketData {
   partyBuffs: Array<{ id: string; label: string; uses: number }>;
   blackGoods: PropGood[];
   eroticGoods: PropGood[];
+  eroticDrop: PropGood | null;
   forSaleSlaves: ForSaleSlave[];
   sellablePrisoners: SellablePrisoner[];
   shopBuffs: ShopBuffView[];
@@ -376,13 +377,18 @@ export function TownMarketDrawer({townPlace,
               </table>
             ) : tab === "erotic" || tab === "black" ? (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 11 }}>
-                {(tab === "erotic" ? data.eroticGoods : data.blackGoods).map((g) => {
+                {(tab === "erotic"
+                  ? data.eroticGoods
+                  : [...data.blackGoods, ...(data.eroticDrop ? [data.eroticDrop] : [])]).map((g) => {
                   const pay = g.effectivePrice;
                   const short = !g.owned && data.wallet.amount < pay;
-                  const op = tab === "erotic" ? "erotic_buy" : "black_buy";
+                  const op = g.rareDrop ? "black_buy" : tab === "erotic" ? "erotic_buy" : "black_buy";
                   return (
                     <div key={g.id} style={{ border: "1px solid #6b453c", backgroundColor: "#221714", padding: 12, display: "flex", flexDirection: "column", gap: 7 }}>
-                      <b style={{ color: "#f6dfbe", fontSize: 14.5 }}>{g.name}</b>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                        <b style={{ color: "#f6dfbe", fontSize: 14.5 }}>{g.name}</b>
+                        {g.rareDrop && <span style={{ fontSize: 11, color: "#f3c486", border: "1px solid #a87b46", padding: "1px 6px", whiteSpace: "nowrap" }}>本轮偶得</span>}
+                      </div>
                       <div style={{ fontSize: 13, color: "#d4bfa6", lineHeight: 1.5, flex: 1 }}>{g.note}</div>
                       <div style={{ fontSize: 13, color: "#f5cc8f" }}>
                         {pay < g.price ? (

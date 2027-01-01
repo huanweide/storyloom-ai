@@ -6,9 +6,9 @@ import { attireStatusChips, attireStatusSummary } from "./attire-status";
 describe("v3.85.0 右侧状态栏 · 此刻状态统一读世界 attire", () => {
   it("姿态 / 分腿器 / 绳索 / 塞入物 / 痕迹 / 伤 全部实时成条", () => {
     const chips = attireStatusChips({
-      worn: {}, off: {}, insertables: [
-        { name: "玉塞", where: "rear", at: 1 },
-        { name: "小珠", where: "front", at: 2 },
+      worn: {}, off: {},       insertables: [
+        { name: "小珠", where: "rear", at: 1 },
+        { name: "香囊", where: "front", at: 2 },
       ],
       pose: "spread",
       restraints: ["spreader", "rope", "gag"],
@@ -21,8 +21,8 @@ describe("v3.85.0 右侧状态栏 · 此刻状态统一读世界 attire", () => 
       "束缚·架着分腿器",
       "束缚·龟甲缚",
       "束缚·口里含着口球",
-      "体内·后穴 · 玉塞",
-      "体内·前穴 · 小珠",
+      "体内·后穴 · 小珠",
+      "体内·前穴 · 香囊",
       "痕迹·屁股掌印（轻）",
       "伤·砍下 · 右手",
     ]);

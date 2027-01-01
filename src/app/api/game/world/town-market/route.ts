@@ -48,6 +48,7 @@ import {
   normalizePartyBuffs,
   normalizePartyMembers,
 } from "@/core/game/town-gameplay";
+import { blackMarketEroticDrop, isEroticTool } from "@/core/game/erotic-tool";
 
 export const dynamic = "force-dynamic";
 
@@ -60,20 +61,17 @@ export const SHOP_GOODS = Object.freeze([
   { id: "bone_salve", name: "续骨膏", grade: "中品", buyPrice: 120, sellPrice: 48, unit: "盒", note: "接骨续筋，重伤必用" },
 ]);
 
+// 情趣插入器具（假阳具/肛塞/拉珠等）已收口到黑市小概率刷新池（见 erotic-tool.ts），
+// 不再作为幽阁/黑市常驻货架，必须前往黑市、碰运气刷出才可得。
 export const EROTIC_GOODS = Object.freeze([
   { id: "soft_gag", name: "软皮口球", price: 55, heat: 2, tag: "堵口道具", restraint: "gag", note: "戴上后无法清晰吐字，店内可试戴" },
   { id: "steel_spreader", name: "精钢分腿器", price: 140, heat: 3, tag: "步态限制", restraint: "spreader", note: "架上后双腿无法并拢，走动极别扭" },
-  { id: "jade_plug_erotic", name: "羊脂玉塞", price: 60, heat: 2, tag: "闺房器具", note: "妆阁「体内物」直用，行动间始终有感" },
-  { id: "obsidian_plug", name: "紫晶水滴肛塞", price: 68, heat: 2, tag: "后穴器具", note: "光滑锥形带底座，可在暗牢/妆阁塞入，3D 背面可见" },
-  { id: "anal_beads", name: "黑曜渐变拉珠", price: 75, heat: 2, tag: "多节器具", note: "共 5 节，可逐节塞入/拔出；涨性欲与痛感，堕落/开发越深痛感越低" },
   { id: "sheer_veil", name: "透明薄纱", price: 90, heat: 2, tag: "露出装束", wearSlot: "outer", note: "若隐若现，穿出门仍易引人窥视" },
   { id: "velvet_blindfold", name: "丝绒眼罩", price: 40, heat: 1, tag: "感官道具", restraint: "blindfold", note: "蒙住双眼，只余听觉与触觉" },
   { id: "red_leash", name: "绯红项圈牵绳", price: 110, heat: 3, tag: "从属道具", restraint: "collar", note: "戴上后外人一眼能看出从属意味" },
 ]);
 export const BLACK_GOODS = Object.freeze([
   { id: "whip_tool", name: "皮鞭", price: 150, heat: 3, tag: "暗牢前置", note: "解锁暗牢「重鞭（需皮鞭）」" },
-  { id: "jade_plug", name: "羊脂玉塞", price: 60, heat: 2, tag: "闺房器具", note: "买下后可在妆阁「体内物」直用" },
-  { id: "anal_beads_black", name: "黑曜渐变拉珠", price: 75, heat: 2, tag: "多节器具", note: "共 5 节，可逐节塞入/拔出；堕落/开发越深痛感越低" },
   { id: "red_rope", name: "朱红缚绳", price: 45, heat: 2, tag: "束缚器具", note: "暗牢束缚与妆阁通用" },
   { id: "iron_collar", name: "玄铁项圈", price: 85, heat: 3, tag: "持续器具", note: "佩戴持续压低自尊" },
   { id: "seal_talisman", name: "禁制符", price: 180, heat: 5, tag: "禁忌", note: "黑市专供，压制反抗" },
@@ -247,6 +245,11 @@ export async function GET(req: Request) {
       partyBuffs,
       blackGoods: BLACK_GOODS.map((g) => ({ ...g, owned: props.includes(g.name), ...priceFor(g.price, mgrOf("black")) })),
       eroticGoods: EROTIC_GOODS.map((g) => ({ ...g, owned: props.includes(g.name), ...priceFor(g.price, mgrOf("erotic")) })),
+      // 黑市本轮小概率刷出的情趣器具（需前往黑市碰运气；不常驻货架）
+      eroticDrop: (() => {
+        const d = blackMarketEroticDrop({ sessionId, round: roundNow });
+        return d ? { ...d, id: d.id, owned: props.includes(d.name), ...priceFor(d.price, mgrOf("black")), rareDrop: true } : null;
+      })(),
       forSaleSlaves,
       sellablePrisoners,
       ownedProps: props,
@@ -324,7 +327,7 @@ export async function POST(req: Request) {
 
       if (op === "erotic_buy" || op === "erotic_try") {
         const good = EROTIC_GOODS.find((g) => g.name === body.name || g.id === body.name);
-        if (!good) return { result: { ok: false, error: "幽阁货架没有这件器具" } };
+        if (!good) return { result: { ok: false, error: isEroticTool(body.name) ? "这类情趣器具不在幽阁常驻，需前往黑市碰运气刷新" : "幽阁货架没有这件器具" } };
         if (op === "erotic_try") {
           const patch: any = {};
           if ("restraint" in good && good.restraint) patch.addRestraint = [good.restraint];
@@ -353,8 +356,13 @@ export async function POST(req: Request) {
       }
 
       if (op === "black_buy") {
-        const good = BLACK_GOODS.find((g) => g.name === body.name || g.id === body.name);
-        if (!good) return { result: { ok: false, error: "黑市没有这件东西" } };
+        // 情趣器具只认本轮黑市小概率刷出的那一件，常驻货架不再供应
+        const drop = blackMarketEroticDrop({ sessionId, round });
+        const good = BLACK_GOODS.find((g) => g.name === body.name || g.id === body.name)
+          || (drop && (drop.name === body.name || drop.id === body.name) ? drop : null);
+        if (!good) {
+          return { result: { ok: false, error: isEroticTool(body.name) ? "黑市这轮没刷出这件器具，改日再来碰运气" : "黑市没有这件东西" } };
+        }
         if (props.includes(good.name)) return { result: { ok: false, error: `你已经买过「${good.name}」了` } };
         const curBuffs = normalizeShopBuffs(ext.shopBuffs);
         const pr = applyShopBuffsToPrice(good.price, curBuffs, "陆九爷", round);

@@ -1602,13 +1602,9 @@ export function AttirePanel({
                   <section className="at-insert">
                     <p className="ft-sec-h">体内与随身器具</p>
                     {insertionBlock(attire,"front")?.includes("下装") && <p className="at-note">下装与贴身下装都需半脱或脱下。口部、眼罩、项圈和取出操作不受影响。</p>}
+                    <p className="at-note">假阳具、肛塞、拉珠等情趣器具不再随手可得，须前往黑市、小概率刷新偶得后方可使用。</p>
                     <div className="mb-2 flex flex-wrap gap-1.5" aria-label="快捷佩戴或摘除器具">
                       {[
-                        { name: "假阳具", where: (gender === "male" ? "rear" : "front") as Insert["where"] },
-                        { name: "自慰棒", where: (gender === "male" ? "rear" : "front") as Insert["where"] },
-                        { name: "黑钻金属肛塞", where: "rear" as Insert["where"] },
-                        { name: "羊脂玉塞", where: "rear" as Insert["where"] },
-                        { name: "紫晶水滴肛塞", where: "rear" as Insert["where"] },
                         { name: "口球", where: "mouth" as Insert["where"] },
                         { name: "眼罩", where: "mouth" as Insert["where"], asRestraint: "blindfold" },
                         { name: "项圈", where: "mouth" as Insert["where"], asRestraint: "collar" },
