@@ -31,7 +31,7 @@
   <a href="README_EN.md">English</a>
 </p>
 
-<img src="docs/site/screenshots/workspace.png" alt="说书人 Storyloom 真机界面：小说工作台、章纲、正文与人物卡" width="100%">
+<img src="docs/site/screenshots/game-scene.png" alt="说书人 Storyloom 游戏本真机界面：城墙下的水墨沉浸现场，在场人物与行动交手" width="100%">
 
 <p>
   <a href="https://github.com/huanweide/storyloom-ai/stargazers"><img src="https://img.shields.io/badge/⭐_Star-让更多人看见它-1f2937?style=for-the-badge" alt="Star 这个项目"></a>
@@ -143,13 +143,13 @@
 
 **当前版本：v1.0.0 · 正式版** · Windows 安装版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
 
-![游戏实拍 · 天下事说书卷轴](docs/site/screenshots/world-arcs.png)
+![游戏实拍 · 城墙下：水墨沉浸现场，在场人物与行动交手](docs/site/screenshots/game-scene.png)
 
-![游戏实拍 · 物在其中：装裱画框与品质朱印](docs/site/screenshots/world-items.png)
+![游戏实拍 · 天下事说书卷轴：会自己长的江湖大事](docs/site/screenshots/world-arcs.png)
 
-![游戏实拍 · 坊市与街巷](docs/site/screenshots/town.png)
+![游戏实拍 · 自己去打听：规矩榜、碑文与 NPC「你不配问」拒答](docs/site/screenshots/game-lore.png)
 
-![游戏实拍 · 江湖人物与装备](docs/site/screenshots/character.png)
+![游戏实拍 · 物在其中：装裱画框与品质朱印，自动出图](docs/site/screenshots/world-items.png)
 
 ---
 
@@ -163,25 +163,39 @@
 
 ![首页 · 云笔星夜主题：可拧终端与六大核心能力](docs/site/screenshots/home.png)
 
-### 小说工作台 · 章纲、正文、审稿、人物在同一张桌
+### 小说工作台 · 章纲、正文、审稿、人物在同一张桌（写作模式唯一一图）
 
 左边设定与章纲，中间正文，右边审稿意见和人物卡；改稿按段落对比，不直接覆盖原稿：
 
 ![小说工作台 · 章纲、正文、审稿与人物](docs/site/screenshots/workspace.png)
 
-### 探讨模式 · 先聊明白，再收成卡
-
-不用先想好世界观。说一个画面、一句台词、一条规矩，AI 接着往下问；聊到能用了，给你几张能直接收下的卡。收卡不跳步，旧卡可迭代：
-
-![探讨模式 · 先聊明白，再收成卡](docs/site/screenshots/explore.png)
-
 ### 游戏本 · 写完这本书，走进去看看
 
-分区地图按「世界 › 域 › 州 › 城 › 处」组织；正文里人名就是热点，点开是人物卡；你说要做什么，世界按自己的规则回应：
+水墨场景铺开，在场人物与行动交手就在眼前；分区地图按「世界 › 域 › 州 › 城 › 处」组织，正文里人名就是热点，点开是人物卡；你说要做什么，世界按自己的规则回应：
 
+![现场 · 城墙下：水墨沉浸与在场人物](docs/site/screenshots/game-scene.png)
 
-传音是微信式的：会话、联络人、递名帖分列，陌生人先走结识推演，切人不中断；遇到要赌一把的关头，正中的「命运投掷」会替你掷 d100——骰环、落定、朱印、体力与精神的代价，一眼看清这一掷的输赢：
+![水墨分区地图 · 在场与探索](docs/site/screenshots/game-map.png)
 
+![战录一本账 · 交手、胜负与谁知情](docs/site/screenshots/game-battle.png)
+
+![人物卡 · 此身、头像与家系](docs/site/screenshots/game-person.png)
+
+![自己去打听 · 规矩榜、碑文与 NPC「你不配问」拒答](docs/site/screenshots/game-lore.png)
+
+天下事说书卷轴里，每条大事留着展开的口子、你不动它也会自己走，角色记得你、你被因果定住，还有不按常理的神人与藏在底下的天机：
+
+![天下事 · 会自己长的江湖大事](docs/site/screenshots/world-arcs.png)
+
+![物在其中 · 装裱画框与品质朱印](docs/site/screenshots/world-items.png)
+
+![地方与去处 · 层层往里展开的嵌套地图](docs/site/screenshots/map-interior.png)
+
+多个 Agent 也能在同一张协作台上分头推进一个世界，架构图谱、工位与产出一目了然：
+
+![Agent 协作 · 架构图谱](docs/site/screenshots/agent-atlas.png)
+
+![Agent 协作 · 工位与产出总览](docs/site/screenshots/agent-collab.png)
 
 ### 桌面版 · 双击就开
 

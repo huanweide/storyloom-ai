@@ -7,7 +7,7 @@
 <meta name="description" content="说书人 Storyloom 是一款本地优先的「活人江湖游戏本 × AI 长篇写作工坊」双模式开源引擎：写完长篇不崩人设，更能亲自走进书里当主角——三层记忆、微信传音、战录收账与多轮对手戏。">
 <meta property="og:title" content="说书人 Storyloom — 活人江湖游戏本 × AI 长篇写作工坊">
 <meta property="og:description" content="写完长篇不崩人设，更能直接走进书里当主角。">
-<meta property="og:image" content="screenshots/home.png">
+<meta property="og:image" content="screenshots/game-scene.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
   :root{
@@ -421,7 +421,7 @@
       <span class="hero-note">免费 · 开源 · 自带 Key</span>
     </div>
     <div class="hero-shot">
-      <img src="screenshots/home.png" alt="说书人 Storyloom 首页：先造一个世界，再决定写成书，还是走进去">
+      <img src="screenshots/game-scene.png" alt="说书人 Storyloom 游戏本：城墙下的水墨沉浸现场，在场人物与行动交手">
     </div>
   </div>
 </header>
@@ -507,10 +507,6 @@
           <div class="card"><div class="no">05</div><h3>游戏本与活人江湖</h3><p>走进自己的书：分区地图、人物卡、结识制传音、关系网裂变与多轮对手戏，后果由正文落笔。</p></div>
           <div class="card"><div class="no">06</div><h3>本地优先与离线氛围</h3><p>单一 SQLite 文件，无账号、无云、无遥测；CC0 古风配乐与交互音效可离线播放、独立静音。</p></div>
         </div>
-        <div class="shot-pair">
-          <figure><img src="screenshots/explore.png" alt="探讨模式：和 AI 聊设定，收下候选卡"><figcaption>探讨模式：聊到能落地，再收成卡。</figcaption></figure>
-          <figure><img src="screenshots/settings.png" alt="设置页：模型、Key 与本地数据"><figcaption>模型自带 Key，数据留在本机。</figcaption></figure>
-        </div>
       </section>
 
       <section class="doc reveal" id="continuity">
@@ -529,8 +525,8 @@
           <small>—— 全书互审要抓的就是这种漂移</small>
         </div>
         <figure>
-          <img src="screenshots/changelog.png" alt="更新面板：每个版本只写用户能看懂的变化">
-          <figcaption>每个版本更新都写清楚「你能感知到什么」，而不是一堆开发黑话。</figcaption>
+          <img src="screenshots/game-person.png" alt="人物卡：此身、头像与家系，角色记忆按章累积">
+          <figcaption>人物 · 此身、头像与家系，角色记忆按章累积，写到第几章就是第几章的样子。</figcaption>
         </figure>
       </section>
 
@@ -546,6 +542,14 @@
           <li><strong>规矩与此刻状态最高优先级</strong>：人物卡自定规矩钉在推演末尾，每句台词照做；正文写明换装或状态变化，右栏「此身」立刻同步对账。</li>
           <li><strong>城镇坊市 + 多轮对手戏</strong>：回春堂买卖讲价、行商立约定（履约/违约全入账）、上擂台或挑战副本；切磋、赠礼、拜师先过招搭话再判定。</li>
         </ul>
+        <figure>
+          <img src="screenshots/game-scene.png" alt="城墙下：水墨沉浸现场，在场人物与行动交手">
+          <figcaption>现场 · 城墙下，水墨沉浸，在场人物与行动交手就在眼前。</figcaption>
+        </figure>
+        <div class="shot-pair">
+          <figure><img src="screenshots/game-map.png" alt="水墨分区地图：在场与探索"><figcaption>水墨分区地图 · 神宫、坊市、回春堂，层层可走。</figcaption></figure>
+          <figure><img src="screenshots/game-battle.png" alt="战录一本账：交手、胜负与谁知情"><figcaption>战录一本账 · 谁胜谁负、谁在场知情，一律记清。</figcaption></figure>
+        </div>
 </section>
 
       <section class="doc reveal" id="world-arcs">
@@ -567,8 +571,12 @@
         </figure>
         <div class="shot-pair">
           <figure><img src="screenshots/world-items.png" alt="物在其中：装裱画框里的物品卡、中文品级朱印与外表作用"><figcaption>物在其中 · 装裱画框、中文品质朱印、外表与作用一眼看清。</figcaption></figure>
-          <figure><img src="screenshots/map-interior.png" alt="华山内里五层嵌套地图"><figcaption>地方与去处 · 山门到石匣暗格，层层往里展开。</figcaption></figure>
+          <figure><img src="screenshots/game-lore.png" alt="自己去打听：规矩榜、碑文与 NPC「你不配问」拒答"><figcaption>自己去打听 · 规矩榜与碑文可点开读，NPC 不愿解释会直说「你不配问」。</figcaption></figure>
         </div>
+        <figure>
+          <img src="screenshots/map-interior.png" alt="华山内里五层嵌套地图：山门到石匣暗格，层层往里">
+          <figcaption>地方与去处 · 山门到石匣暗格，层层往里展开，不是一张平面背景。</figcaption>
+        </figure>
       </section>
 
       <section class="doc reveal" id="living-world">
@@ -710,17 +718,18 @@ npm run dev:db</code></pre>
     <h2>每一张，都是真界面。</h2>
   </div>
     <div class="gallery-rail">
+    <figure><img src="screenshots/game-scene.png" alt="现场：城墙下的水墨沉浸场景"><figcaption>现场 · 城墙下，水墨沉浸与在场人物，行动交手就在眼前</figcaption></figure>
     <figure><img src="screenshots/world-arcs.png" alt="天下事：说书卷轴"><figcaption>天下事 · 会自己长的江湖大事，说书卷轴皮肤</figcaption></figure>
+    <figure><img src="screenshots/game-lore.png" alt="自己去打听：规矩榜、碑文与 NPC 拒答"><figcaption>自己去打听 · 规矩榜与碑文可读，NPC 不愿解释会直说「你不配问」</figcaption></figure>
     <figure><img src="screenshots/world-items.png" alt="物在其中：物品卡自动出图"><figcaption>物在其中 · 装裱画框、中文品质朱印与自动出图</figcaption></figure>
-    <figure><img src="screenshots/map-interior.png" alt="嵌套地图"><figcaption>地方与去处 · 层层往里展开的嵌套地图</figcaption></figure>
+    <figure><img src="screenshots/map-interior.png" alt="嵌套地图"><figcaption>地方与去处 · 山门到石匣暗格，层层往里展开</figcaption></figure>
+    <figure><img src="screenshots/game-map.png" alt="水墨分区地图：在场与探索"><figcaption>水墨分区地图 · 神宫、坊市、回春堂，层层可走</figcaption></figure>
+    <figure><img src="screenshots/game-battle.png" alt="战录一本账：交手、胜负与谁知情"><figcaption>战录一本账 · 谁胜谁负、谁在场知情，一律记清</figcaption></figure>
+    <figure><img src="screenshots/game-person.png" alt="人物卡：此身与家系"><figcaption>人物 · 此身、头像与家系，角色记忆按章累积</figcaption></figure>
     <figure><img src="screenshots/town.png" alt="江湖坊市"><figcaption>游戏本 · 走进街巷，查看在场人物</figcaption></figure>
     <figure><img src="screenshots/character.png" alt="角色卡与装备"><figcaption>人物 · 装备与近况</figcaption></figure>
-    <figure><img src="screenshots/home.png" alt="说书人 Storyloom 首页"><figcaption>首页 · 先造一个世界，再决定写成书，还是走进去</figcaption></figure>
-    <figure><img src="screenshots/workspace.png" alt="小说工作台"><figcaption>小说工作台 · 章纲、正文、审稿同屏</figcaption></figure>
-    <figure><img src="screenshots/explore.png" alt="探讨模式"><figcaption>探讨 · 先聊明白，再收成卡</figcaption></figure>
-    <figure><img src="screenshots/settings.png" alt="设置页：生图设置与品质阈值"><figcaption>设置 · 独立生图分区与物品品质阈值，数据留在本机</figcaption></figure>
-    <figure><img src="screenshots/desktop-scene.png" alt="桌面版窗口"><figcaption>桌面版 · Windows 窗口、桌面图标与更新提示</figcaption></figure>
-    <figure><img src="screenshots/changelog.png" alt="更新面板"><figcaption>更新面板 · 每次改动都写清楚</figcaption></figure>
+    <figure><img src="screenshots/agent-atlas.png" alt="Agent 协作：架构图谱"><figcaption>Agent 协作 · 架构图谱，多名 Agent 分头推进一个世界</figcaption></figure>
+    <figure><img src="screenshots/agent-collab.png" alt="Agent 协作：工位与产出"><figcaption>Agent 协作 · 工位、进度与产出总览</figcaption></figure>
   </div>
 </section>
 
