@@ -191,11 +191,17 @@
 
 ![地方与去处 · 层层往里展开的嵌套地图](docs/site/screenshots/map-interior.png)
 
-多个 Agent 也能在同一张协作台上分头推进一个世界，架构图谱、工位与产出一目了然：
+进游戏先从模式选择起步，一扇门入局，城镇、屋舍与街巷随去处一处处铺开：
 
-![Agent 协作 · 架构图谱](docs/site/screenshots/agent-atlas.png)
+![游戏模式 · 新建、导入、同人开局](docs/site/screenshots/game-mode-select.png)
 
-![Agent 协作 · 工位与产出总览](docs/site/screenshots/agent-collab.png)
+![城镇 · 北斗门山门，牌坊山势与在场弟子](docs/site/screenshots/town-gate.png)
+
+![城镇 · 议事堂内景，在场弟子与议案同屏](docs/site/screenshots/town-hall.png)
+
+![城镇 · 落雨轩街巷，灯影里挂着可问的话头](docs/site/screenshots/town-street.png)
+
+![回合 · 可往之处、在场人物与行囊同屏](docs/site/screenshots/game-turn.png)
 
 ### 桌面版 · 双击就开
 

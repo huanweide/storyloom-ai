@@ -27,8 +27,14 @@ const SAFE_SHOTS = new Set([
   'game-map.png',
   'game-battle.png',
   'game-person.png',
-  'agent-atlas.png',
-  'agent-collab.png',
+  'game-mode-select.png',
+  'game-home.png',
+  'town-gate.png',
+  'town-hall.png',
+  'town-room.png',
+  'town-street.png',
+  'game-turn.png',
+  'game-bag.png',
 ]);
 const ALLOWED_DOLLS = [/^public\/dolls\/CREDITS\.md$/, /^public\/dolls\/licenses\//];
 const problems = [];
