@@ -234,9 +234,14 @@ export interface SagaCreatePayload {
  * 但功法在世界书应归「功法体系」(technique) 而不是物品(item)——否则进游戏后
  * 功法不会出现在功法模块，品阶/招式也进不了本事栏。
  */
-const TECHNIQUE_RE = /(功法|心法|秘籍|招式|神通|剑法|刀法|拳法|掌法|指法|身法|阵法|炼体|口诀|真解|术法|心诀|炼气诀|秘术)/;
+const TECHNIQUE_TITLE_RE = /(功法|心法|神功|秘籍|剑意|剑法|刀法|拳法|掌法|指法|身法|阵法|炼体|口诀|真解|术法|心诀|秘术|秘诀|诀|经|典|谱|术|功)$/;
+const TECHNIQUE_MARK_RE = /(功法评级|功法[：:]|心法[：:]|秘籍[：:]|招式[：:]|功法名[：:])/;
 export function looksLikeTechniqueCard(title: string, content: string): boolean {
-  return TECHNIQUE_RE.test(`${title || ""}\n${content || ""}`);
+  // 功法看的是「它自己是什么」，不是正文里顺嘴提到的一句「需配刚猛剑法」：
+  // 只认标题以功法类词收尾，或正文里带明确功法字段（功法评级：/功法：）。
+  const t = (title || "").trim();
+  if (TECHNIQUE_TITLE_RE.test(t)) return true;
+  return TECHNIQUE_MARK_RE.test(content || "");
 }
 
 /** 泛称不算人名（与主角名提取同一份黑名单） */
@@ -476,15 +481,12 @@ export function buildSagaPayload(
       /* 世界卡只用 15 类分类（2026-12-05）：AI 给了合法 category 就用它；
          故事卡归历史背景；物品卡归物品列表；其余按旧口径让分类器自己认。 */
       const given = a.category && ALL_WORLD_CATEGORIES.includes(a.category as any) ? a.category : undefined;
-      const category =
-        given ||
-        (kind === "item"
-          ? looksLikeTechniqueCard(a.title, a.content)
-            ? "technique"
-            : "item"
-          : kind === "story"
-            ? "history"
-            : undefined);
+      const technique = looksLikeTechniqueCard(a.title, a.content);
+      let category = given;
+      // 功法卡优先归 technique（即便 AI 打了 category=item，或没给 category）——
+      // 否则功法会进物品堆，游戏里看不到功法模块。
+      if (technique && (!category || category === "item")) category = "technique";
+      if (!category) category = kind === "item" ? "item" : kind === "story" ? "history" : undefined;
       return {
         title: `${WORLD_SETUP_LABELS[a.step]} · ${a.title}`,
         content: a.content,

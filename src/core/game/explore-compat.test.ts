@@ -167,3 +167,33 @@ describe("⑤ 功法：探讨功法卡（kind=item 写的是功法）归世界�
     expect(p.lore.find((x) => x.title.includes("玄铁剑"))!.category).toBe("item");
   });
 });
+
+describe("⑥ 功法识别回归（盲审发现：装备描述里提一句剑法不能被误判成功法）", () => {
+  it("装备描述里出现「剑法」字样仍归 item", () => {
+    const swordCard = card({
+      step: "power_system",
+      title: "玄铁重剑",
+      content: "品阶：上品。需配刚猛剑法方能挥动，装备攻击+5。",
+      kind: "item",
+    });
+    const p = buildSagaPayload([swordCard], { title: "剑录" });
+    expect(p.lore.find((x) => x.title.includes("玄铁重剑"))!.category).toBe("item");
+  });
+
+  it("标题是功法名（九阳神功/太虚剑意）即使 kind=item 或 AI 打了 category=item 也归 technique", () => {
+    const p = buildSagaPayload(
+      [
+        card({ step: "power_system", title: "九阳神功", content: "内功心法，练成后寒暑不侵。", kind: "item" }),
+        card({ step: "power_system", title: "太虚剑意", content: "剑意通神。", kind: "item", category: "item" }),
+      ],
+      { title: "武功志" },
+    );
+    expect(p.lore.find((x) => x.title.includes("九阳神功"))!.category).toBe("technique");
+    expect(p.lore.find((x) => x.title.includes("太虚剑意"))!.category).toBe("technique");
+  });
+
+  it("世界卡若写的是功法（category 缺省）也归 technique（不再留空/进物品堆）", () => {
+    const p = buildSagaPayload([card({ step: "power_system", title: "青元剑诀", content: "剑诀心法。", kind: "world" })], { title: "剑诀" });
+    expect(p.lore.find((x) => x.title.includes("青元剑诀"))!.category).toBe("technique");
+  });
+});

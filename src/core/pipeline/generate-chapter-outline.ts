@@ -70,6 +70,12 @@ export interface ChapterOutlineResult {
 export interface ChapterOutlineStreamHooks {
   onToken?: (chunk: string) => void;
   signal?: AbortSignal;
+  /**
+   * 是否把章纲落库。默认 true（旧行为：生成即保存）。
+   * 流式起草传 false：章纲只是草稿，用户确认时由 PreGenConfirm 再 PUT 保存——
+   * 否则「取消 / 想重来」会悄悄覆盖已存在的旧章纲。
+   */
+  persist?: boolean;
 }
 
 /** 抽离层向调用方（route / batch-write）传达业务边界错误，避免直接抛裸 Error。 */
@@ -368,14 +374,16 @@ ${charBriefs}
     throw new OutlineError("empty", "模型返回空内容，请重试");
   }
 
-  // 写入数据库
-  await prisma.storyNode.update({
-    where: { id: nodeId },
-    data: {
-      outline: outlineText,
-      status: node.status === "outline_only" ? "outline_only" : node.status,
-    },
-  });
+  // 写入数据库（persist:false 的草稿流不落库，确认时再保存）
+  if (hooks?.persist !== false) {
+    await prisma.storyNode.update({
+      where: { id: nodeId },
+      data: {
+        outline: outlineText,
+        status: node.status === "outline_only" ? "outline_only" : node.status,
+      },
+    });
+  }
 
   return {
     outline: outlineText,

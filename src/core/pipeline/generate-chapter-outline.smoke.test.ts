@@ -128,3 +128,20 @@ describe("generateChapterOutline 冒烟（P1-8）", () => {
     expect(mocks.prisma.storyNode.update).toHaveBeenCalled();
   });
 });
+
+describe("persist 开关（盲审发现：取消草稿不该改写已存旧章纲）", () => {
+  it("hooks.persist=false（流式起草草稿）不写库", async () => {
+    mocks.loadOutlineData.mockResolvedValue(LOAD_OK);
+    mocks.completeText.mockResolvedValueOnce(JSON.stringify({ selected: ["林风"], reasoning: "主角必出" }));
+    mocks.createLLMClient.mockReturnValue({
+      chatStream: async function* () {
+        yield { type: "token", content: "【起】草稿章纲内容足够长。" };
+        yield { type: "done", content: "" };
+      },
+    });
+    mocks.prisma.storyNode.update.mockClear();
+    const r = await generateChapterOutline({ projectId: "p1", nodeId: "n1" }, { onToken: () => {}, persist: false });
+    expect(r.outline).toContain("草稿章纲");
+    expect(mocks.prisma.storyNode.update).not.toHaveBeenCalled();
+  });
+});

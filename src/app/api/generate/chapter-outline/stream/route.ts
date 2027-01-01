@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       try {
         const result = await generateChapterOutline(
           { projectId, nodeId, customPrompt, authorNote },
-          { onToken: (content) => send({ type: "token", content }), signal: request.signal },
+          { onToken: (content) => send({ type: "token", content }), signal: request.signal, persist: false },
         );
         send({ type: "done", ...result });
       } catch (e) {

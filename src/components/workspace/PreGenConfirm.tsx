@@ -334,7 +334,7 @@ export function PreGenConfirm({
               </label>
               <div className="flex items-center gap-2">
                 <button onClick={onCancel} className="px-4 py-1.5 text-xs rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]">取消</button>
-                <button onClick={handleConfirm} disabled={outlineBusy} className="btn-primary px-4 py-1.5 text-xs rounded-lg font-medium disabled:opacity-50">
+                <button onClick={handleConfirm} disabled={outlineBusy || (!!autoOutline && !outlineText.trim())} className="btn-primary px-4 py-1.5 text-xs rounded-lg font-medium disabled:opacity-50">
                   <Icon name="check" size={13} /> 确认章纲 · 写正文
                 </button>
               </div>
