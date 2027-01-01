@@ -133,13 +133,17 @@ export async function GET(_req: Request, { params }: Params) {
       : {};
 
   // 候选（用于「还没有档案时」的初始壳）：项目角色卡优先，其次前传快照
-  const candidates: Array<{ name: string; role: string; brief: string }> = [];
+  // realm：探讨角色卡带了「境界：X」就一路带到初始壳（2027-01-01 兼容）
+  const candidates: Array<{ name: string; role: string; brief: string; realm?: string }> = [];
   if (saga.projectId) {
     try {
       const chars = await getApprovedCharacters(prisma, saga.projectId, { take: 30 });
       for (const c of chars as any[]) {
         if (!c?.name) continue;
-        candidates.push({ name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120) });
+        candidates.push({
+          name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120),
+          ...(typeof c.realm === "string" && c.realm.trim() ? { realm: c.realm.trim() } : {}),
+        });
       }
     } catch { /* ignore */ }
   }
@@ -150,7 +154,10 @@ export async function GET(_req: Request, { params }: Params) {
       if (!c?.name || !looksLikePersonName(String(c.name))) continue;
       if (playerBg && c.name !== saga.playAsName && String(c.background || "").slice(0, 80) === playerBg) continue;
       if (!candidates.some((x) => x.name === c.name)) {
-        candidates.push({ name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120) });
+        candidates.push({
+          name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120),
+          ...(typeof c.realm === "string" && c.realm.trim() ? { realm: c.realm.trim() } : {}),
+        });
       }
     }
   }
@@ -167,7 +174,10 @@ export async function GET(_req: Request, { params }: Params) {
       minor.push({ name: c.name, reason: admissionReason(c.name, { hasBrief: !!(c.brief || "").trim() }) });
       continue;
     }
-    sheets[c.name] = { name: c.name, role: c.role || undefined, background: c.brief || undefined };
+    sheets[c.name] = {
+      name: c.name, role: c.role || undefined, background: c.brief || undefined,
+      ...(c.realm ? { realm: c.realm } : {}),
+    };
   }
   if (saga.playAsName) {
     if (!sheets[saga.playAsName]) sheets[saga.playAsName] = { name: saga.playAsName };

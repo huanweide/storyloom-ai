@@ -1858,7 +1858,9 @@ export default function WorkspacePage() {
           authorNote={authorNote}
           storylineId={writeFromStorylineId.current ?? undefined}
           autoConfirm={skipConfirm}
-          title={preGenMode === "write" ? "生成前确认——角色调度" : preGenMode === "refine" ? "微调前确认——角色调度" : preGenMode === "roll" ? "整章重掷前确认——角色调度" : preGenMode === "continue" ? "续写前确认——角色调度" : "大纲生成前确认——角色调度"}
+          autoOutline={preGenMode === "write"}
+          targetWordCount={targetWordCount}
+          title={preGenMode === "write" ? "开始写 · 先流式起草章纲" : preGenMode === "refine" ? "微调前确认——角色调度" : preGenMode === "roll" ? "整章重掷前确认——角色调度" : preGenMode === "continue" ? "续写前确认——角色调度" : "大纲生成前确认——角色调度"}
           onAuthorNoteChange={handleAuthorNoteChange}
           onConfirm={(cards, notes, newChars, finalAuthorNote, storylineId) => {
             // R2-004：单章 PreGen 确认后，把用户选定的角色卡 / 新角色请求持久化到 localStorage，

@@ -47,6 +47,8 @@ export async function POST(req: Request) {
           role: c.role || "主角",
           currentStatus: "alive",
           background: c.background || "",
+          // 境界（2027-01-01 兼容）：探讨角色卡带了 realm 就存进快照，开局角色才认得自己/他的境界
+          ...(typeof c.realm === "string" && c.realm.trim() ? { realm: c.realm.trim().slice(0, 40) } : {}),
           // 关系要进快照（2026-11-27 真机）：丢了这条，"他和谁有仇"在建本那一刻就没了，
           // 有仇的人一辈子不会起心——世界安静得像没人。
           ...(Array.isArray(c.relations) && c.relations.length ? { relations: c.relations } : {}),

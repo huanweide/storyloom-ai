@@ -32,6 +32,7 @@ import type { StoryNode } from "@/core/types";
 import { buildRecallBlock } from "@/core/babylore/loop";
 import { selectCodex, formatCodexAttentionBlock } from "@/core/pipeline/codex-selector";
 import { planChapterStoryline, applyChapterPlanToStorylines } from "@/core/pipeline/plan-chapter";
+import { planBeatSheet } from "@/core/pipeline/beat-sheet";
 import { applyRegexRules } from "@/core/post-process/regex";
 import { stripProtocolLeak } from "@/core/post-process/sanitize";
 import { STATUS_COMPLETED, STATUS_DRAFTING, STATUS_OUTLINE_ONLY } from "@/core/story-status";
@@ -268,6 +269,25 @@ export async function runWriteGeneration(
     }
   } catch (_) {
     // 规划失败不阻断正文生成（规划是锦上添花，非交付前置）
+  }
+
+  // ── 6.6b 起承转合节拍（2027-01-01 用户令「章纲 → 起承转合 → 扩写」）──
+  // 章纲只说要发生什么；先把它展开成 起/承/转/合 四拍节拍表，再让正文按节拍扩写。
+  // 与 planChapterStoryline 同一底线：失败不阻断正文生成。
+  if (data.currentNode.outline && String(data.currentNode.outline).trim()) {
+    try {
+      const beat = await planBeatSheet({
+        projectId,
+        outline: String(data.currentNode.outline),
+        authorNote: cleanAuthorNote,
+        prevTail: previousNodes.length
+          ? String(previousNodes[previousNodes.length - 1].content || "").slice(-200)
+          : undefined,
+      });
+      if (beat?.text) writingInstruction += "\n\n" + beat.text;
+    } catch (_) {
+      // 节拍表失败不阻断正文生成：按原大纲直接写
+    }
   }
 
   // ── 8. 调度器（支持项目级 LLM 覆盖）──

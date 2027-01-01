@@ -958,7 +958,7 @@ export function CenterPanel({
                 ) : (
                   <>
                     {!refineMode && (
-                      <Button size="sm" onClick={onWrite} className="btn-primary h-8 text-xs rounded-lg"><Icon name="pencil" size={11} /> 生成/重写</Button>
+                      <Button size="sm" onClick={onWrite} className="btn-primary h-8 text-xs rounded-lg" title="开始写：先流式起草章纲（起承转合/线A/线B/章末钩子），确认后再按章纲写正文"><Icon name="pencil" size={11} /> {currentWords === 0 ? "开始写" : "生成/重写"}</Button>
                     )}
                     {refineMode && (
                       <Button size="sm" onClick={onRefine} className="btn-ghost h-8 text-xs flex items-center gap-1 rounded-lg text-[var(--nv-accent)] border-[var(--nv-accent)]/40"><Icon name="wrench" size={11} /> 微调/润色</Button>
@@ -1052,7 +1052,7 @@ export function CenterPanel({
                 <Button size="sm" onClick={onStop} className="btn-danger h-7 text-xs rounded-lg shrink-0"><Icon name="stop" size={11} /> 停止</Button>
               ) : (
                 !refineMode && (
-                  <Button size="sm" onClick={onWrite} className="btn-primary h-7 text-xs rounded-lg shrink-0"><Icon name="pencil" size={11} /> 生成/重写</Button>
+                  <Button size="sm" onClick={onWrite} className="btn-primary h-7 text-xs rounded-lg shrink-0" title="开始写：先流式起草章纲，确认后再写正文"><Icon name="pencil" size={11} /> {currentWords === 0 ? "开始写" : "生成/重写"}</Button>
                 )
               )}
               {refineMode && (

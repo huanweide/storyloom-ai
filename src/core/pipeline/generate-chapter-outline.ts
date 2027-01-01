@@ -21,8 +21,9 @@ import {
   filterActiveStorylines,
 } from "@/core/pipeline/outline-context";
 import { formatDigest, formatStage } from "@/core/pipeline";
-import { completeText } from "@/core/llm/client";
+import { completeText, createLLMClient, getEffectiveConfig } from "@/core/llm/client";
 import { safeParseAIJson } from "@/lib/json-parser";
+import { buildOutlineHintChips, formatOutlineHintBlock, type OutlineHintChip } from "./outline-hints";
 
 /**
  * 从 LLM 原始输出中提取纯章纲文本。
@@ -50,6 +51,10 @@ export interface ChapterOutlineInput {
   prevOutlines?: string[];
 }
 
+export interface ChapterOutlineHintChips {
+  chips: OutlineHintChip[];
+}
+
 export interface ChapterOutlineResult {
   outline: string;
   nodeId: string;
@@ -57,6 +62,14 @@ export interface ChapterOutlineResult {
   selectedCharacters: { id: string; name: string; role: string }[];
   selectionReason: string;
   totalCharacters: number;
+  /** 与提示词同源的提示卡（起承转合 / 线A / 线B / 章末钩子），供前端多彩按钮展示 */
+  hints: OutlineHintChip[];
+}
+
+/** 流式回调：每吐一段章纲正文就调一次 onToken（PreGenConfirm 流式填写） */
+export interface ChapterOutlineStreamHooks {
+  onToken?: (chunk: string) => void;
+  signal?: AbortSignal;
 }
 
 /** 抽离层向调用方（route / batch-write）传达业务边界错误，避免直接抛裸 Error。 */
@@ -73,7 +86,10 @@ export class OutlineError extends Error {
   }
 }
 
-export async function generateChapterOutline(input: ChapterOutlineInput): Promise<ChapterOutlineResult> {
+export async function generateChapterOutline(
+  input: ChapterOutlineInput,
+  hooks?: ChapterOutlineStreamHooks,
+): Promise<ChapterOutlineResult> {
   const { projectId, nodeId, customPrompt, authorNote: explicitAuthorNote, prevOutlines } = input;
 
   // ═══════════════════════════════════════════════
@@ -94,8 +110,19 @@ export async function generateChapterOutline(input: ChapterOutlineInput): Promis
   // F1 修复（Round-7）：取回的故事线含任意 status 的 main 主线（含 abandoned/completed），
   // 必须先 filterActiveStorylines 过滤，再 formatStorylines，避免废弃/完结主线污染章纲 prompt。
   // 与写作主路径 orchestrator.ts:buildPromptContext 口径一致。
-  const storylineContext = formatStorylines(filterActiveStorylines(storylines)); // v0.46.57：章纲剧情感知
+  const activeStorylines = filterActiveStorylines(storylines);
+  const storylineContext = formatStorylines(activeStorylines); // v0.46.57：章纲剧情感知
   const lastHook = extractLastChapterHook(allNodes, nodeId); // 上章钩子
+
+  // 2027-01-01：章纲提示卡（起承转合 / 线A / 线B / 章末钩子）——
+  // 与前端多彩按钮同一份来源：主线标题当线A、副线标题当线B，没有就退回默认名。
+  const mainLine = activeStorylines.find((s: any) => s?.type === "main");
+  const subLine = activeStorylines.find((s: any) => s?.type !== "main");
+  const outlineHints = buildOutlineHintChips({
+    mainTitle: mainLine?.title,
+    subTitle: subLine?.title,
+  });
+  const outlineHintBlock = formatOutlineHintBlock(outlineHints);
 
   const authorDirectiveRaw = await prepareOutlineDirective(projectId, explicitAuthorNote || project.authorNote);
   const authorDirective = authorDirectiveRaw
@@ -241,13 +268,15 @@ ${characterList}
 6. 作者指令 > 章纲目标 > 前文惯性 > 角色关系——优先级链
 
 【章纲结构——每章 300-600 字】
-1. 本章核心冲突（一句话——谁和谁因为什么对立）
-2. 本章情感基调（从角色性格推导本章的情绪氛围）
-3. 场景序列（3-5个场景，每个场景标注：地点 / 出场角色 / 发生什么 / 角色的情感变化）
-4. 关键对话点子（至少一句体现角色性格的对话方向）
-5. 与前章的衔接钩子 + 为后章埋的伏笔
+${outlineHintBlock}
 
-输出纯文本。不用编号——但用自然段落把上面的结构讲清楚。`;
+【写作要求】
+- 先按【起】【承】【转】【合】四拍写清本章怎么走（比例 20% / 35% / 30% / 15%）；
+- 再用【线A】【线B】写清主线与副线各自推进到哪一步；
+- 最后用【章末钩子】写出结尾留给下一章的悬念或反转；
+- 每节写「发生什么」（具体动作 / 信息 / 结果），不写空话。
+
+输出纯文本，不用 Markdown 代码块，不用编号——用【小节标题】把上面的结构讲清楚。`;
 
   const outlinePrompt = `${authorDirective}
 【章纲目标——本章要写什么】
@@ -294,7 +323,33 @@ ${charBriefs}
 
   let outlineText = "";
   try {
-    outlineText = await completeText(outlineSystem, outlinePrompt, { maxTokens: 4096, temperature: 0.3, json: true });
+    if (hooks?.onToken) {
+      // 流式起草（2027-01-01）：章纲逐字吐给前端，不再整段生成完再回。
+      // 流式路径不传 json:true（逐 token 的 JSON 信封没法边出边读），
+      // 提示词已要求纯文本【起】【承】【转】【合】……
+      const config = await getEffectiveConfig();
+      const client = createLLMClient(config);
+      let acc = "";
+      for await (const chunk of client.chatStream({
+        messages: [
+          { role: "system", content: outlineSystem },
+          { role: "user", content: outlinePrompt },
+        ],
+        model: config.architectModel,
+        role: "chapter-outline",
+        temperature: 0.3,
+        maxTokens: 4096,
+        signal: hooks.signal,
+      })) {
+        if (chunk.type === "token" && chunk.content) {
+          acc += chunk.content;
+          hooks.onToken(chunk.content);
+        }
+      }
+      outlineText = acc;
+    } else {
+      outlineText = await completeText(outlineSystem, outlinePrompt, { maxTokens: 4096, temperature: 0.3, json: true });
+    }
   } catch (err) {
     // L2-003：章纲生成失败不向客户端回显原始 err.message
     // 但保留 cause 供路由层分类：配置类错误（Key 未配/非法）必须返回 400 CONFIG，
@@ -333,5 +388,6 @@ ${charBriefs}
     })),
     selectionReason: selectionReasoning,
     totalCharacters: characters.length,
+    hints: outlineHints,
   };
 }

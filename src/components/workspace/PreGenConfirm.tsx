@@ -4,6 +4,7 @@ import { describeHttpError } from "@/lib/stream-error";
 import { useState, useEffect, useRef } from "react";
 import { Icon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
+import { buildOutlineHintChips, type OutlineHintChip } from "@/core/pipeline/outline-hints";
 
 export interface ScheduledCard {
   id: string; name: string; role: string; score: number;
@@ -11,17 +12,29 @@ export interface ScheduledCard {
   appeared: boolean; background: string; isNew: boolean;
 }
 
+/** 提示卡配色（多彩按钮）：同一条 hint 的 tone → 视觉 class */
+const TONE_CLASS: Record<OutlineHintChip["tone"], string> = {
+  amber: "border-amber-400/60 bg-amber-400/15 text-amber-700 dark:text-amber-300 hover:bg-amber-400/25",
+  sky: "border-sky-400/60 bg-sky-400/15 text-sky-700 dark:text-sky-300 hover:bg-sky-400/25",
+  violet: "border-violet-400/60 bg-violet-400/15 text-violet-700 dark:text-violet-300 hover:bg-violet-400/25",
+  rose: "border-rose-400/60 bg-rose-400/15 text-rose-700 dark:text-rose-300 hover:bg-rose-400/25",
+};
+
 // v1.5.0 极简化「生成确认」：去掉复杂角色调度列表/备注/自建 UI，
-// 只留「人物（可选）」+ 作者指令 + 确认。onConfirm 签名不变以兼容父组件。
+// 只留「人物（可选）」+ 作者指令 + 章纲 + 确认。onConfirm 签名不变以兼容父组件。
 export function PreGenConfirm({
   projectId, nodeId, authorNote, title, onAuthorNoteChange, onConfirm, onCancel, presetCharacterIds,
-  storylineId, autoConfirm,
+  storylineId, autoConfirm, autoOutline, targetWordCount,
 }: {
   projectId: string; nodeId?: string; authorNote: string; title?: string;
   presetCharacterIds?: string[];
   storylineId?: string;
   /** 已勾选「本次会话直接生成」时由父组件传入，跳过弹窗直接生成（不再打断写手） */
   autoConfirm?: boolean;
+  /** 点击「开始写」进入本弹窗：自动先流式起草章纲（2027-01-01） */
+  autoOutline?: boolean;
+  /** 确认后写正文的目标字数（展示用） */
+  targetWordCount?: number;
   onAuthorNoteChange: (v: string) => void;
   onConfirm: (cards: string[], notes: Record<string, string>, newChars: string[], finalAuthorNote: string, storylineId?: string) => void;
   onCancel: () => void;
@@ -32,11 +45,14 @@ export function PreGenConfirm({
   const [error, setError] = useState("");
   const [localAuthorNote, setLocalAuthorNote] = useState(authorNote);
   const [skip, setSkip] = useState(false);
-  // v1.6.0：章纲确认循环——可选先生成章纲 → 编辑/修复 → 确认生成正文
+  // 章纲：自动流式起草 → 可改 / 可写修改建议再改 → 确认后写正文
   const [outlineText, setOutlineText] = useState("");
   const [outlineLoaded, setOutlineLoaded] = useState(false);
   const [outlineBusy, setOutlineBusy] = useState(false);
   const [outlineErr, setOutlineErr] = useState("");
+  const [outlineAdvice, setOutlineAdvice] = useState("");
+  const [hints, setHints] = useState<OutlineHintChip[]>(() => buildOutlineHintChips());
+  const outlineAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -60,30 +76,84 @@ export function PreGenConfirm({
     return () => ctrl.abort();
   }, []);
 
-  // v1.6.0：生成/修复章纲（写 node.outline，正文生成时自动作为本节大纲）
-  const runOutline = async () => {
+  /**
+   * 流式起草章纲（SSE）：
+   * POST /api/generate/chapter-outline/stream → data: {type:"token"|"done"|"error"}
+   * 字到就填进章纲框；结束后 hints（起承转合/线A/线B/章末钩子）更新按钮。
+   */
+  const runOutlineStream = async (advice?: string) => {
     if (!nodeId) return;
+    outlineAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    outlineAbortRef.current = ctrl;
     setOutlineBusy(true);
     setOutlineErr("");
+    setOutlineText("");
     try {
-      const res = await fetch("/api/generate/chapter-outline", {
+      const res = await fetch("/api/generate/chapter-outline/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, nodeId, authorNote: localAuthorNote || undefined }),
+        body: JSON.stringify({
+          projectId,
+          nodeId,
+          prompt: advice && advice.trim() ? advice.trim() : undefined,
+          authorNote: localAuthorNote || undefined,
+        }),
+        signal: ctrl.signal,
       });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok || typeof d.outline !== "string") {
-        setOutlineErr(d.error || "章纲生成失败，请重试");
+      if (!res.ok || !res.body) {
+        const d = await res.json().catch(() => ({}));
+        setOutlineErr((d as { error?: string }).error || "章纲生成失败，请重试");
         return;
       }
-      setOutlineText(d.outline);
-      setOutlineLoaded(true);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let acc = "";
+      let gotDone = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() || "";
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t.startsWith("data: ")) continue;
+          let ev: any;
+          try { ev = JSON.parse(t.slice(6)); } catch { continue; }
+          if (ev.type === "token" && typeof ev.content === "string") {
+            acc += ev.content;
+            setOutlineText(acc);
+          } else if (ev.type === "done") {
+            gotDone = true;
+            if (typeof ev.outline === "string") setOutlineText(ev.outline);
+            if (Array.isArray(ev.hints) && ev.hints.length) setHints(ev.hints);
+            setOutlineLoaded(true);
+          } else if (ev.type === "error") {
+            setOutlineErr(ev.error || "章纲生成失败，请重试");
+          }
+        }
+      }
+      if (!gotDone && !acc.trim()) setOutlineErr((prev) => prev || "章纲生成失败，请重试");
     } catch (e) {
+      if ((e as Error).name === "AbortError") return;
       setOutlineErr("章纲生成失败：" + (e instanceof Error ? e.message : "网络错误"));
     } finally {
       setOutlineBusy(false);
     }
   };
+
+  // 点击「开始写」→ 自动先流式起草章纲（不等用户先点按钮）
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!nodeId || autoConfirm || !autoOutline || autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    void runOutlineStream("");
+  }, [nodeId, autoConfirm, autoOutline]);
+
+  // 弹窗卸载时中止流式请求
+  useEffect(() => () => outlineAbortRef.current?.abort(), []);
 
   const handleConfirm = async () => {
     // 保存编辑后的章纲（若有），保证正文生成读到最新章纲
@@ -130,7 +200,7 @@ export function PreGenConfirm({
   }
 
   return (
-    <Modal open onClose={onCancel} bare panelClassName="w-full max-w-lg" labelledBy="pregen-confirm-title">
+    <Modal open onClose={onCancel} bare panelClassName="w-full max-w-2xl" labelledBy="pregen-confirm-title">
       <div className="p-5">
         <div className="flex items-center justify-between mb-4">
           <h2 id="pregen-confirm-title" className="flex items-center gap-2 text-lg font-semibold text-[var(--nv-text-primary)]">
@@ -169,45 +239,79 @@ export function PreGenConfirm({
                 onChange={(e) => { setLocalAuthorNote(e.target.value); onAuthorNoteChange(e.target.value); }}
                 placeholder="本章基调、特殊情节约束、写作要求..."
                 className="input-glass w-full rounded-lg px-3 py-2 text-xs resize-none"
-                rows={3}
+                rows={2}
               />
             </div>
             {nodeId && (
-              <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-2)]/50 p-3">
-                <div className="flex items-center justify-between mb-2">
-                  <label htmlFor="pregen-chapter-outline" className="flex items-center gap-1 text-xs text-[var(--nv-text-secondary)]">
-                    <Icon name="book" size={12} /> 章纲（可选步骤）
-                  </label>
-                  <div className="flex items-center gap-2">
-                    {outlineLoaded && !outlineBusy && (
-                      <button onClick={runOutline} disabled={outlineBusy}
-                        className="text-[10px] px-2 py-1 rounded border border-[var(--nv-border-2)] text-[var(--nv-text-tertiary)] hover:text-[var(--nv-text-primary)] disabled:opacity-50"
-                        title="按当前作者指令重新生成章纲（不满意就改指令再点这里）">
-                        <Icon name="refresh" size={10} className="inline-block mr-1" />修复章纲
-                      </button>
+              <div className="rounded-2xl border border-[var(--nv-primary)]/30 bg-gradient-to-br from-[var(--nv-primary-soft)] via-[var(--nv-surface-2)]/60 to-[var(--nv-surface-1)] p-3 shadow-sm">
+                <div className="flex items-center justify-between mb-2 gap-2">
+                  <label htmlFor="pregen-chapter-outline" className="flex items-center gap-1.5 text-sm font-medium text-[var(--nv-text-primary)]">
+                    <Icon name="book" size={14} className="text-[var(--nv-primary)]" /> 章纲 · 起承转合流式起草
+                    {outlineBusy && (
+                      <span className="ml-1 text-[10px] font-normal text-[var(--nv-primary)] flex items-center gap-1">
+                        <Icon name="loader" size={10} className="animate-spin" /> 流式填写中…
+                      </span>
                     )}
-                    <button onClick={runOutline} disabled={outlineBusy}
-                      className={`text-[10px] px-2 py-1 rounded border flex items-center gap-1 disabled:opacity-50 ${outlineLoaded ? "border-[var(--nv-border-2)] text-[var(--nv-text-tertiary)]" : "border-[var(--nv-primary)]/40 text-[var(--nv-primary)] bg-[var(--nv-primary-soft)]"}`}>
-                      <Icon name={outlineBusy ? "loader" : "sparkles"} size={10} className={outlineBusy ? "animate-spin" : ""} />
-                      {outlineBusy ? "生成中…" : outlineLoaded ? "重新生成" : "先生成章纲"}
+                    {outlineLoaded && !outlineBusy && (
+                      <span className="ml-1 text-[10px] font-normal text-[var(--nv-success)] flex items-center gap-1">
+                        <Icon name="check" size={10} /> 已起草，可改可确认
+                      </span>
+                    )}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => runOutlineStream(outlineAdvice)}
+                      disabled={outlineBusy}
+                      className="text-[11px] px-2.5 py-1 rounded-lg border border-[var(--nv-primary)]/40 bg-[var(--nv-surface-1)] text-[var(--nv-primary)] hover:bg-[var(--nv-primary)]/10 disabled:opacity-50 flex items-center gap-1"
+                      title="按当前作者指令与修改建议重新流式起草章纲">
+                      <Icon name={outlineBusy ? "loader" : "refresh"} size={10} className={outlineBusy ? "animate-spin" : ""} />
+                      {outlineBusy ? "起草中…" : outlineLoaded ? "再改一版" : "起草章纲"}
                     </button>
                   </div>
                 </div>
+                {/* 多彩提示按钮：起承转合 / 线A / 线B / 章末钩子（与提示词同源） */}
+                <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                  {hints.map((h) => (
+                    <button
+                      key={h.key}
+                      type="button"
+                      title={h.hint}
+                      onClick={() => setOutlineAdvice((v) => (v ? `${v}\n${h.hint}` : h.hint))}
+                      className={`text-[10px] px-2 py-0.5 rounded-full border transition-colors ${TONE_CLASS[h.tone] || TONE_CLASS.amber}`}
+                    >
+                      {h.label}
+                    </button>
+                  ))}
+                  <span className="text-[10px] text-[var(--nv-text-tertiary)] ml-1">点提示可写入修改建议</span>
+                </div>
                 {outlineErr && <p className="text-[10px] text-[var(--nv-danger)] mb-1">{outlineErr}</p>}
-                {outlineLoaded ? (
-                  <textarea
-                    id="pregen-chapter-outline"
-                    value={outlineText}
-                    onChange={(e) => setOutlineText(e.target.value)}
-                    rows={5}
-                    placeholder="本章章纲（先怎样、后怎样、最后怎样）…"
-                    className="input-glass w-full rounded-lg px-3 py-2 text-xs resize-y leading-relaxed"
+                <textarea
+                  id="pregen-chapter-outline"
+                  value={outlineText}
+                  onChange={(e) => { setOutlineText(e.target.value); setOutlineLoaded(true); }}
+                  rows={9}
+                  placeholder="章纲正在起草——会边生成边填进来…"
+                  className="input-glass w-full rounded-xl px-3 py-2.5 text-xs resize-y leading-relaxed font-[inherit]"
+                />
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    value={outlineAdvice}
+                    onChange={(e) => setOutlineAdvice(e.target.value)}
+                    placeholder="修改建议（例如：把冲突提前 / 章末钩子再狠一点）…"
+                    className="input-glass flex-1 min-w-0 rounded-lg px-3 py-1.5 text-xs"
+                    aria-label="章纲修改建议"
                   />
-                ) : (
-                  <p className="text-[10px] text-[var(--nv-text-tertiary)] leading-relaxed">
-                    点「先生成章纲」先规划本章（先怎样 → 后怎样 → 最后怎样），确认内容后再生成正文；不满意可直接在章纲框里改，或改作者指令后点「修复章纲」。不生成章纲也能直接确认生成正文。
-                  </p>
-                )}
+                  <button
+                    onClick={() => runOutlineStream(outlineAdvice)}
+                    disabled={outlineBusy || !outlineAdvice.trim()}
+                    className="text-[11px] px-3 py-1.5 rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)] disabled:opacity-40"
+                  >
+                    按建议再改
+                  </button>
+                </div>
+                <p className="text-[10px] text-[var(--nv-text-tertiary)] mt-1.5 leading-relaxed">
+                  起草完可直接在框里改字；不满意就写一句修改建议再起草。确认后按此章纲与目标字数（{targetWordCount ?? 3000} 字）写正文。
+                </p>
               </div>
             )}
             <div className="flex items-center justify-between pt-1">
@@ -230,7 +334,9 @@ export function PreGenConfirm({
               </label>
               <div className="flex items-center gap-2">
                 <button onClick={onCancel} className="px-4 py-1.5 text-xs rounded-lg border border-[var(--nv-border-2)] text-[var(--nv-text-secondary)] hover:text-[var(--nv-text-primary)]">取消</button>
-                <button onClick={handleConfirm} className="btn-primary px-4 py-1.5 text-xs rounded-lg font-medium"><Icon name="check" size={13} /> 确认生成</button>
+                <button onClick={handleConfirm} disabled={outlineBusy} className="btn-primary px-4 py-1.5 text-xs rounded-lg font-medium disabled:opacity-50">
+                  <Icon name="check" size={13} /> 确认章纲 · 写正文
+                </button>
               </div>
             </div>
           </div>

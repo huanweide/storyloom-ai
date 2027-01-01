@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   formatDigest: vi.fn(() => ""),
   formatStage: vi.fn(() => ""),
   completeText: vi.fn(),
+  createLLMClient: vi.fn(),
+  getEffectiveConfig: vi.fn(async () => ({ architectModel: "test-model", writerModel: "test-model" })),
   prisma: { storyNode: { update: vi.fn().mockResolvedValue({}) } },
 }));
 
@@ -29,7 +31,11 @@ vi.mock("@/core/pipeline/outline-context", () => ({
   filterActiveStorylines: mocks.filterActiveStorylines,
 }));
 vi.mock("@/core/pipeline", () => ({ formatDigest: mocks.formatDigest, formatStage: mocks.formatStage }));
-vi.mock("@/core/llm/client", () => ({ completeText: mocks.completeText }));
+vi.mock("@/core/llm/client", () => ({
+  completeText: mocks.completeText,
+  createLLMClient: mocks.createLLMClient,
+  getEffectiveConfig: mocks.getEffectiveConfig,
+}));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 
 import { generateChapterOutline, OutlineError, extractOutlineText } from "./generate-chapter-outline";
@@ -83,5 +89,42 @@ describe("generateChapterOutline 冒烟（P1-8）", () => {
     const noField = JSON.stringify({ selected: ["林风"], reasoning: "选角输出混入" });
     expect(extractOutlineText(noField)).toBe(noField);
     expect(extractOutlineText("")).toBe("");
+  });
+
+  it("章纲提示词含 起承转合/线A/线B/章末钩子 结构要求，返回 hints 与界面同源", async () => {
+    mocks.loadOutlineData.mockResolvedValue(LOAD_OK);
+    mocks.completeText
+      .mockResolvedValueOnce(JSON.stringify({ selected: ["林风"], reasoning: "主角必出" }))
+      .mockResolvedValueOnce("【起】林风夜闯禁地。\n【承】遭遇守护兽。\n【转】血脉觉醒。\n【合】获得传承。\n【章末钩子】石壁后传来脚步声。");
+    const r = await generateChapterOutline({ projectId: "p1", nodeId: "n1" });
+    expect(r.hints.map((h) => h.label)).toEqual(["起承转合", "线A", "线B", "章末钩子"]);
+    // 第二次 completeText 调用即章纲生成（第一次是选角）
+    const [sys] = mocks.completeText.mock.calls[1];
+    expect(sys).toContain("起承转合");
+    expect(sys).toContain("线A");
+    expect(sys).toContain("线B");
+    expect(sys).toContain("章末钩子");
+    expect(sys).toContain("【起】【承】【转】【合】");
+  });
+
+  it("流式起草（hooks.onToken）：逐段回调 onToken，最终 outline 为拼接文本", async () => {
+    mocks.loadOutlineData.mockResolvedValue(LOAD_OK);
+    mocks.completeText.mockResolvedValueOnce(JSON.stringify({ selected: ["林风"], reasoning: "主角必出" }));
+    mocks.createLLMClient.mockReturnValue({
+      chatStream: async function* () {
+        yield { type: "token", content: "【起】林风夜闯禁地。" };
+        yield { type: "token", content: "\n【章末钩子】脚步声逼近。" };
+        yield { type: "done", content: "" };
+      },
+    });
+    const seen: string[] = [];
+    const r = await generateChapterOutline(
+      { projectId: "p1", nodeId: "n1" },
+      { onToken: (c) => seen.push(c) },
+    );
+    expect(seen.join("")).toBe("【起】林风夜闯禁地。\n【章末钩子】脚步声逼近。");
+    expect(r.outline).toContain("【起】林风夜闯禁地。");
+    expect(r.outline).toContain("章末钩子");
+    expect(mocks.prisma.storyNode.update).toHaveBeenCalled();
   });
 });

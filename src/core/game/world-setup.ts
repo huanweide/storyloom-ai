@@ -203,7 +203,12 @@ export interface SagaCreatePayload {
   mode: "explore";
   title: string;
   synopsis: string;
-  characters: Array<{ name: string; role: string; background: string }>;
+  /**
+   * realm：探讨角色卡里写明的「境界/修为」（2027-01-01 兼容最近更新）——
+   * 角色卡带「境界：炼气三层」时原样带上，游戏本开局角色才认得境界；
+   * 没写就不造（不传），留给游戏本自己的填表补。
+   */
+  characters: Array<{ name: string; role: string; background: string; realm?: string }>;
   lore: Array<{ title: string; content: string; category?: string; keys?: string[] }>;
   /**
    * 前置地理骨架（2026-11-28）：一行一条链，最外层在前。
@@ -224,8 +229,30 @@ export interface SagaCreatePayload {
  * AI 在 <ADOPT kind="…"> 上打标；没打标的走启发式兜底（detectCardKind）。
  * ──────────────────────────────────────────────────────────── */
 
+/**
+ * 功法/心法类卡片识别（2027-01-01）：探讨里「兵器、法宝、功法、道具」都出 kind=item，
+ * 但功法在世界书应归「功法体系」(technique) 而不是物品(item)——否则进游戏后
+ * 功法不会出现在功法模块，品阶/招式也进不了本事栏。
+ */
+const TECHNIQUE_RE = /(功法|心法|秘籍|招式|神通|剑法|刀法|拳法|掌法|指法|身法|阵法|炼体|口诀|真解|术法|心诀|炼气诀|秘术)/;
+export function looksLikeTechniqueCard(title: string, content: string): boolean {
+  return TECHNIQUE_RE.test(`${title || ""}\n${content || ""}`);
+}
+
 /** 泛称不算人名（与主角名提取同一份黑名单） */
 const GENERIC_NAMES = /^(主角|主人公|玩家|我|你|某人|伙计|角色|人物|NPC|反派|配角|头领|领袖|BOSS)$/;
+
+/**
+ * 从探讨角色卡正文里提取「境界/修为」（2027-01-01 兼容最近更新）。
+ * 只认明确写了字段的卡：「境界：炼气三层」「修为: 后天巅峰」「实力：二品」。
+ * 没写就不造（返回 undefined）——不靠猜、不凭空补设定。
+ */
+export function realmFromText(text: string): string | undefined {
+  if (!text) return undefined;
+  const m = text.match(/(?:境界|修为|实力|官阶|阶位)\s*[：:]\s*([^\n，。；;、|]{1,24})/);
+  const v = m?.[1]?.trim();
+  return v || undefined;
+}
 
 /**
  * 从卡片标题/正文提取人名。
@@ -374,10 +401,13 @@ export function buildSagaPayload(
     characterCardIds.add(card.id);
     const roleLine = /^身份\s*[：:]?\s*(.+)$/m.exec(card.content || "")?.[1]?.trim();
     const titleRole = card.title.split(/[·:：\-—｜|]+/).map((s) => s.trim()).filter((s) => s && s !== name && !GENERIC_NAMES.test(s))[0];
+    // 境界（2027-01-01 兼容）：角色卡里写了「境界：X」就随卡带入游戏本；没写不造
+    const realm = realmFromText(`${card.title || ""}\n${card.content || ""}`);
     characters.push({
       name,
       role: isProtagonist ? "玩家扮演" : ((card.role || "").trim() || roleLine || titleRole || "人物"),
       background: card.content || "",
+      ...(realm ? { realm } : {}),
     });
   };
   // 扮演者必须排第一：部分开场/角色池逻辑会把首张角色卡当主视角候选。
@@ -446,7 +476,15 @@ export function buildSagaPayload(
       /* 世界卡只用 15 类分类（2026-12-05）：AI 给了合法 category 就用它；
          故事卡归历史背景；物品卡归物品列表；其余按旧口径让分类器自己认。 */
       const given = a.category && ALL_WORLD_CATEGORIES.includes(a.category as any) ? a.category : undefined;
-      const category = given || (kind === "item" ? "item" : kind === "story" ? "history" : undefined);
+      const category =
+        given ||
+        (kind === "item"
+          ? looksLikeTechniqueCard(a.title, a.content)
+            ? "technique"
+            : "item"
+          : kind === "story"
+            ? "history"
+            : undefined);
       return {
         title: `${WORLD_SETUP_LABELS[a.step]} · ${a.title}`,
         content: a.content,
