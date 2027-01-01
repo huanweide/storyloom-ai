@@ -250,6 +250,20 @@ function readAttr(attrs: string, attr: string): string {
   return bare ? bare[1].replace(/["“”]/g, "").trim() : "";
 }
 
+/** 读 abilities 属性（2027-01-01）：LLM 在人物卡开标签直接给的能力清单，按分隔符拆开即用 */
+function readAbilityAttr(attrs: string): string[] {
+  const raw = readAttr(attrs, "abilities");
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const piece of raw.split(/[、，,；;／/｜|]/)) {
+    const v = piece.trim().slice(0, 40);
+    if (!v || /^(?:无|没有|暂无|无能力|无金手指|不详)$/.test(v) || out.includes(v)) continue;
+    out.push(v);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 /** 读 kind 属性（2026-12-01）：character=人物（建本入角色表）/ item=武器物品 /
  *  story=故事事件 / world=缺省。模型常写成中文，中文别名一并收。 */
 function readKind(attrs: string): "character" | "item" | "world" | "story" | undefined {
@@ -328,6 +342,9 @@ export function parseAdoptCards(reply: string, step: ExploreStep): AdoptCard[] {
     const role = readAttr(attrs, "role");
     const category = readAttr(attrs, "category");
     const storyline = readAttr(attrs, "storyline");
+    // 人物本事（2027-01-01）：LLM 在开标签直接给 abilities="做饭特别好吃、百分百空手接白刃"，
+    // 这里只按分隔符拆开（结构化解析，不做语义提取）
+    const abilities = readAbilityAttr(attrs);
 
     cards.push({
       id: `card_${Date.now()}_${cards.length}_${Math.random().toString(36).slice(2, 7)}`,
@@ -339,6 +356,7 @@ export function parseAdoptCards(reply: string, step: ExploreStep): AdoptCard[] {
       ...(role ? { role: role.slice(0, 30) } : {}),
       ...(category ? { category: category.toLowerCase().slice(0, 30) } : {}),
       ...(storyline ? { storyline: storyline.slice(0, 40) } : {}),
+      ...(abilities.length ? { abilities } : {}),
     });
     // 用户点名 5 张就要给 5 张（2026-12-05）：上限从 6 放到 10，避免解析层先砍掉。
     if (cards.length >= 10) break;

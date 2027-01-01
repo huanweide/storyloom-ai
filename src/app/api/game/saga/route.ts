@@ -49,6 +49,11 @@ export async function POST(req: Request) {
           background: c.background || "",
           // 境界（2027-01-01 兼容）：探讨角色卡带了 realm 就存进快照，开局角色才认得自己/他的境界
           ...(typeof c.realm === "string" && c.realm.trim() ? { realm: c.realm.trim().slice(0, 40) } : {}),
+          // 能力/本事（2027-01-01 追加）：探讨角色卡里的「能力：X」随快照带进游戏本，
+          // 开局角色本事界面就能看见（做饭/强运/百分百空手接白刃都算），不必等补全
+          ...(Array.isArray(c.abilities) && c.abilities.length
+            ? { abilities: c.abilities.map((x: any) => String(x ?? "").trim()).filter(Boolean).slice(0, 12) }
+            : {}),
           // 关系要进快照（2026-11-27 真机）：丢了这条，"他和谁有仇"在建本那一刻就没了，
           // 有仇的人一辈子不会起心——世界安静得像没人。
           ...(Array.isArray(c.relations) && c.relations.length ? { relations: c.relations } : {}),

@@ -294,6 +294,8 @@ export interface AdoptCard {
   category?: string;
   /** 故事卡：这条故事属于哪条线（可空） */
   storyline?: string;
+  /** 人物卡的本事/能力/特长/天赋（LLM 提取后写进开标签 abilities="…"，2027-01-01 追加） */
+  abilities?: string[];
   /** 打磨卡：标出它要替换的已收设定 id；收下时替换原条而不是新增一条 */
   polishOf?: string;
 }
@@ -318,6 +320,8 @@ export interface AdoptedItem {
   category?: string;
   /** 触发词（解析引擎按原文提取）。世界书靠它「踩到词就翻出来」。 */
   keys?: string[];
+  /** 人物卡本事（LLM 给的 abilities 属性，建本时进角色表，2027-01-01 追加） */
+  abilities?: string[];
 }
 
 // ============================================================

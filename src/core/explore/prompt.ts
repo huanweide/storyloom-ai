@@ -32,7 +32,7 @@ const STEP_SKILLS: Record<ExploreStep, string> = {
 export const CARD_FORMAT_CONTRACT = [
   "每张卡单独占一行，严格写成：",
   '<ADOPT title="不超过20字的具体标题" kind="world|character|story|item">40-260字的具体设定：规则写清是什么、怎么运转、代价；人物写出身、欲望、当前麻烦；事例写清起因、经过、代价或后果。</ADOPT>',
-  '人物卡在开标签里追加 name="本名" role="称号/身份"，名字与称号分开写；世界卡追加 category="15 类英文键之一"。',
+  '人物卡在开标签里追加 name="本名" role="称号/身份" abilities="能力1、能力2"，名字与称号分开写；能力/特长/天赋都写进 abilities（生活类、被动的、防御的都算，如 做饭特别好吃、生生不息的强运、百分百空手接白刃；没有就写 abilities="无"）；世界卡追加 category="15 类英文键之一"。',
   "title 内不要再使用引号；kind 只能是 world、character、story、item 四者之一。",
   "禁止把卡片放进 Markdown 引用块、列表、代码块或表格；禁止在标签前后加 >、```、-、* 等符号。",
   "禁止把 kind= 单独写成一行，禁止只写标题不写正文，禁止输出未闭合的 ADOPT 标签。",

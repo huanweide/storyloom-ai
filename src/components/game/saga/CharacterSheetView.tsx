@@ -393,8 +393,12 @@ export function CharacterSheetView({
       )}
 
       {/* ═══ 本事 ═══ */}
-      {tab === "skill" && (
-        <Frame title="本事" sub={abilities.length ? `${abilities.length} 项 · 按加成分档 · 检定时真加成` : "还没有"}>
+      {tab === "skill" && (() => {
+        // 有加成数字的按数字分档；没数字的自由文本能力（做饭特别好吃/强运/百分百空手接白刃）
+        // 原样列出、不硬套「微」档——本事界面能看见、能玩就够了（2027-01-01 用户口径）。
+        const hasBonus = abilities.some((a) => /[+＋]\s*\d+/.test(a));
+        return (
+        <Frame title="本事" sub={abilities.length ? `${abilities.length} 项${hasBonus ? " · 带加成数字的按加成分档" : ""}` : "还没有"}>
           {abilities.length === 0 ? (
             <p className="py-6 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
               尚无能力记录。点击左侧「补全设定」。
@@ -403,13 +407,14 @@ export function CharacterSheetView({
             <div className="grid gap-1.5 sm:grid-cols-2">
               {abilities.map((a) => {
                 const g = gradeOf(a);
+                const withBonus = /[+＋]\s*\d+/.test(a);
                 const label = a.replace(/[（(][^）)]*[）)]/g, "").trim();
                 const note = (a.match(/[（(]([^）)]*)[）)]/) || [])[1] || "";
                 return (
                   <div
                     key={a}
                     className="flex items-stretch gap-2 border border-[rgba(120,98,66,0.28)] bg-white/30"
-                    style={{ borderLeft: `3px solid ${g.color}` }}
+                    style={{ borderLeft: `3px solid ${withBonus ? g.color : "#8A8578"}` }}
                   >
                     <div className="min-w-0 flex-1 py-1.5 pl-2">
                       <p className="truncate font-[var(--zm-kai,serif)] text-[13px] text-[var(--zm-ink,#1F1B15)]">{label}</p>
@@ -417,17 +422,20 @@ export function CharacterSheetView({
                         <p className="mt-0.5 truncate font-[var(--zm-kai,serif)] text-[11px] text-[var(--zm-gray,#8a8578)]">{note}</p>
                       )}
                     </div>
-                    <div className="flex shrink-0 flex-col items-center justify-center px-2" style={{ color: g.color }}>
-                      <span className="font-[var(--zm-kai,serif)] text-[14px] leading-none">{g.label}</span>
-                      <span className="mt-0.5 font-[var(--zm-mono,monospace)] text-[10.5px] leading-none opacity-80">{g.bonus}</span>
-                    </div>
+                    {withBonus && (
+                      <div className="flex shrink-0 flex-col items-center justify-center px-2" style={{ color: g.color }}>
+                        <span className="font-[var(--zm-kai,serif)] text-[14px] leading-none">{g.label}</span>
+                        <span className="mt-0.5 font-[var(--zm-mono,monospace)] text-[10.5px] leading-none opacity-80">{g.bonus}</span>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
         </Frame>
-      )}
+        );
+      })()}
 
       {/* ═══ 背包（格子）═══ */}
       {tab === "bag" && (

@@ -73,7 +73,7 @@ const FIELD_DESC: Record<string, string> = {
   appearance: "外貌（2-3句：身形、面貌特征、着装气质）",
   personality: "性格（1-2句：主导性格与内在矛盾）",
   background: "来历（3-4句：出身、当前境遇、短期目标；**写他这个人，不要抄正文**）",
-  abilities: "能力/技能（3-6项，逗号分隔）",
+  abilities: "本事/能力（3-6项，逗号分隔；战斗招式、防御、被动天赋、生活特长、运气都算——如：做饭特别好吃、百分百空手接白刃、生生不息的强运）",
   weapons: "兵刃/法宝（0-3件，逗号分隔；没有就写「空手」）",
   moves: "招式/功法（0-4招，逗号分隔；战斗时会按这些出招）",
   relations: "关系JSON数组：[{name, relation, kind:kin|close|other}]，2-5条",
@@ -159,7 +159,7 @@ role（身份/职业）、faction（势力/门派，散人写「无门无派」�
 realm（这个世界的强弱刻度；没有就写「凡人」）、
 appearance（1-2 句）、personality（1 句）、
 background（2-3 句，他的来历）、
-abilities（3-6 项能力）、weapons（0-3 件兵刃/法宝）、moves（0-4 招招式/功法，战斗时会按这些出招）、
+abilities（3-6 项本事：战斗、防御、被动天赋、生活特长、运气都算，不只是打架）、weapons（0-3 件兵刃/法宝）、moves（0-4 招招式/功法，战斗时会按这些出招）、
 relations（1-3 条，格式 {"name":"...","relation":"...","kind":"kin|close|other"}）
 
 【输出】只输出 JSON 数组，不要任何解释：

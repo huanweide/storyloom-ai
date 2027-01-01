@@ -119,7 +119,7 @@ const SKILL_KINDS: Array<{ key: string; label: string; test: RegExp }> = [
   { key: "martial", label: "武", test: /刀|剑|枪|棍|拳|掌|指|腿|弓|弩|暗器|鞭|锤|斧|钺|钩|叉/ },
   { key: "art", label: "术", test: /术|法|咒|符|阵|丹|炼|蛊|毒|医|巫/ },
   { key: "body", label: "体", test: /身法|轻功|步|体|气|功|心法|内息|筋骨|目力|耳力/ },
-  { key: "craft", label: "艺", test: /机关|锻|铸|烹|画|琴|棋|书|算|商|鉴|盗|锁/ },
+  { key: "craft", label: "艺", test: /机关|锻|铸|烹|厨|饭|菜|饪|画|琴|棋|书|算|商|鉴|盗|锁/ },
   { key: "other", label: "杂", test: /$^/ },
 ];
 

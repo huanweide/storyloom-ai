@@ -12,8 +12,11 @@
  */
 import { describe, it, expect } from "vitest";
 import type { AdoptedItem } from "@/core/explore/types";
-import { buildSagaPayload, realmFromText } from "./world-setup";
+import { buildSagaPayload, inferCardStep, realmFromText } from "./world-setup";
 import { looksLikePersonName } from "./character-admission";
+import { parseAdoptCards } from "@/core/explore/adopt";
+import { adoptedFromCard } from "@/core/explore/assets";
+import { combatConstraint } from "./combat";
 
 const card = (over: Partial<AdoptedItem> & Pick<AdoptedItem, "step" | "title" | "content">): AdoptedItem => ({
   id: `${over.step}-${over.title}-${Math.random().toString(36).slice(2, 6)}`,
@@ -195,5 +198,104 @@ describe("⑥ 功法识别回归（盲审发现：装备描述里提一句剑法
   it("世界卡若写的是功法（category 缺省）也归 technique（不再留空/进物品堆）", () => {
     const p = buildSagaPayload([card({ step: "power_system", title: "青元剑诀", content: "剑诀心法。", kind: "world" })], { title: "剑诀" });
     expect(p.lore.find((x) => x.title.includes("青元剑诀"))!.category).toBe("technique");
+  });
+});
+
+describe("⑦ 本事/能力：LLM 在人物卡上给的 abilities 原样进角色表（2027-01-01 用户令）", () => {
+  it("parseAdoptCards：读开标签的 abilities 属性（顿号拆分；无能力不造字段）", () => {
+    const cards = parseAdoptCards(
+      '<ADOPT title="厨神·阿亦" kind="character" name="阿亦" role="厨子" abilities="做饭特别好吃、百分百空手接白刃、生生不息的强运">二十三岁，街口小饭馆的厨子。出身平凡，却总能在要紧关头逢凶化吉。</ADOPT>\n' +
+      '<ADOPT title="路人·老周" kind="character" name="老周" role="更夫">五十岁，打更守夜，没什么本事，胆子也小，只求平安过日子。</ADOPT>',
+      "protagonist",
+    );
+    const a = cards.find((c) => c.name === "阿亦")!;
+    expect(a.abilities).toEqual(["做饭特别好吃", "百分百空手接白刃", "生生不息的强运"]);
+    expect(a.abilities).not.toContain("无");
+    expect(cards.find((c) => c.name === "老周")!.abilities).toBeUndefined();
+  });
+
+  it("buildSagaPayload：人物卡带 abilities → payload.characters 原样带；没带不造", () => {
+    const p = buildSagaPayload(
+      [
+        card({
+          step: "protagonist", title: "厨神·阿亦", name: "阿亦", role: "厨子", kind: "character",
+          content: "二十三岁，街口小饭馆的厨子。", abilities: ["做饭特别好吃", "百分百空手接白刃", "生生不息的强运"],
+        }),
+        card({ step: "factions", title: "更夫·老周", name: "老周", role: "更夫", kind: "character", content: "守夜人" }),
+      ],
+      { title: "市井" },
+    );
+    expect(p.characters.find((c) => c.name === "阿亦")!.abilities).toEqual(["做饭特别好吃", "百分百空手接白刃", "生生不息的强运"]);
+    expect(p.characters.find((c) => c.name === "老周")!.abilities).toBeUndefined();
+  });
+
+  it("adoptedFromCard 收卡时 abilities 跟着卡走（否则建本前就丢）", () => {
+    const [c] = parseAdoptCards(
+      '<ADOPT title="厨神·阿亦" kind="character" name="阿亦" role="厨子" abilities="做饭特别好吃、生生不息的强运">二十三岁，街口小饭馆的厨子。</ADOPT>',
+      "protagonist",
+    );
+    const item = adoptedFromCard(c);
+    expect(item.abilities).toEqual(["做饭特别好吃", "生生不息的强运"]);
+  });
+
+  it("主角步骤里混进来的物品/功法卡不丢：kind=item 归 power_system，进 lore 归位", () => {
+    const doodle = card({ step: "protagonist", title: "形意拳谱", content: "功法评级：黄阶。练成后出拳带整劲。", kind: "item" });
+    const armlet = card({ step: "protagonist", title: "精钢护腕", content: "装备评级：丙级。防御+1。", kind: "item" });
+    const p = buildSagaPayload(
+      [
+        card({ step: "protagonist", title: "选手·林越", name: "林越", role: "参赛者", kind: "character", content: "国运擂台新人。", abilities: ["百分百空手接白刃"] }),
+        doodle,
+        armlet,
+      ],
+      { title: "国运擂台" },
+    );
+    expect(inferCardStep(doodle)).toBe("power_system");
+    expect(p.lore.find((l) => l.title.includes("形意拳谱"))?.category).toBe("technique");
+    expect(p.lore.find((l) => l.title.includes("精钢护腕"))?.category).toBe("item");
+  });
+
+  it("不在建本侧用规则从正文猜能力：只有正文「能力：X」没有字段属性时不乱造", () => {
+    const p = buildSagaPayload(
+      [card({ step: "protagonist", title: "厨神·阿亦", name: "阿亦", role: "厨子", kind: "character", content: "二十三岁，能力：做饭特别好吃。" })],
+      { title: "市井" },
+    );
+    expect(p.characters[0].abilities).toBeUndefined();
+  });
+});
+
+describe("⑧ 多题材理论兼容：国运流 / 纯低武 / 现实都市", () => {
+  it("国运流（自编境界 内劲/外劲）：境界原样带入；认不出的不硬锁战斗结果", () => {
+    const p = buildSagaPayload(
+      [
+        card({ step: "protagonist", title: "选手·林越", name: "林越", role: "参赛者", kind: "character", content: "国运擂台新人，境界：内劲二重。", abilities: ["百分百空手接白刃"] }),
+        card({ step: "factions", title: "教官·陈崖", name: "陈崖", role: "教官", kind: "character", content: "退役武者，境界：外劲大成。" }),
+      ],
+      { title: "国运擂台" },
+    );
+    expect(p.characters.find((c) => c.name === "林越")!.realm).toBe("内劲二重");
+    expect(p.characters.find((c) => c.name === "陈崖")!.realm).toBe("外劲大成");
+    expect(p.characters.find((c) => c.name === "林越")!.abilities).toEqual(["百分百空手接白刃"]);
+    // 自编境界（认不出）→ combatConstraint 返回 null，一个字都不注入（不拿错表锁死叙事）
+    expect(combatConstraint({ mine: "内劲二重", theirs: "外劲大成" })).toBeNull();
+  });
+
+  it("纯低武（后天/先天/凡人）：通用词能分档，认不出就放开", () => {
+    expect(combatConstraint({ mine: "后天三重", theirs: "先天" })?.band).toBe("edge");
+    expect(combatConstraint({ mine: "凡人", theirs: "先天" })?.band).toBe("crush");
+    expect(combatConstraint({ mine: "练家子", theirs: "老师傅" })).toBeNull();
+  });
+
+  it("现实都市（大部分角色凡人/无境界）：没写境界不造字段，写了凡人原样带", () => {
+    const p = buildSagaPayload(
+      [
+        card({ step: "protagonist", title: "职员·周舟", name: "周舟", role: "上班族", kind: "character", content: "普通白领，境界：凡人。", abilities: ["做饭特别好吃"] }),
+        card({ step: "factions", title: "厨师长·范叔", name: "范叔", role: "厨师长", kind: "character", content: "后厨干了三十年，没写过境界。" }),
+      ],
+      { title: "都市烟火" },
+    );
+    expect(p.characters.find((c) => c.name === "周舟")!.realm).toBe("凡人");
+    expect(p.characters.find((c) => c.name === "周舟")!.abilities).toEqual(["做饭特别好吃"]);
+    expect(p.characters.find((c) => c.name === "范叔")!.realm).toBeUndefined();
+    expect(combatConstraint({ mine: "凡人", theirs: "凡人" })?.band).toBe("even");
   });
 });

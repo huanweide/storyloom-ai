@@ -209,6 +209,8 @@ export function adoptedFromCard(card: AdoptCard, timestamp = Date.now()): Adopte
     ...(card.name ? { name: card.name } : {}),
     ...(card.role ? { role: card.role } : {}),
     ...(card.category ? { category: card.category } : {}),
+    // 本事（2027-01-01）：LLM 给的人物能力要跟着卡收下、进游戏本角色表
+    ...(card.abilities?.length ? { abilities: card.abilities } : {}),
   };
 }
 

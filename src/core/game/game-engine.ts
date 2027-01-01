@@ -2407,6 +2407,10 @@ async function* runLockedTurn(
         ...(typeof c.background === "string" && c.background ? { background: c.background } : {}),
         // 境界（2027-01-01 兼容）：探讨角色卡带过来的「境界：X」不能被这里吃掉
         ...(typeof c.realm === "string" && c.realm ? { realm: c.realm } : {}),
+        // 本事（2027-01-01）：LLM 在探讨人物卡给的 abilities 属性，这天名单也不能吃
+        ...(Array.isArray(c.abilities) && c.abilities.length
+          ? { abilities: c.abilities.map((x: any) => String(x ?? "").trim()).filter(Boolean).slice(0, 12) }
+          : {}),
         // 关系也要带过来（真机踩到）：不然"他和谁有仇"这条动机在建本时就丢了，
         // 有仇的人一辈子不会起心，世界安静得像没人。
         ...(Array.isArray(c.relations) && c.relations.length ? { relations: c.relations } : {}),

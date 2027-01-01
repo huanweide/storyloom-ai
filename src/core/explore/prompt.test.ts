@@ -19,6 +19,13 @@ describe("探讨模式提示词：自由讨论 + 资产缺口 + 短格式契约"
     }
   });
 
+  it("人物卡格式契约要求 LLM 写 abilities 属性（生活/被动/防御都算本事）", () => {
+    expect(CARD_FORMAT_CONTRACT).toContain('abilities="');
+    expect(CARD_FORMAT_CONTRACT).toContain("做饭特别好吃");
+    expect(CARD_FORMAT_CONTRACT).toContain("生生不息的强运");
+    expect(CARD_FORMAT_CONTRACT).toContain("百分百空手接白刃");
+  });
+
   it("每轮必须出卡，但先理解用户话语、不强制按步骤", () => {
     const prompt = buildExploreSystemPrompt();
     expect(prompt).toContain("先理解作者这句话想解决什么");

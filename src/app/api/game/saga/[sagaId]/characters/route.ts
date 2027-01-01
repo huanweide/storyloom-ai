@@ -134,15 +134,20 @@ export async function GET(_req: Request, { params }: Params) {
 
   // 候选（用于「还没有档案时」的初始壳）：项目角色卡优先，其次前传快照
   // realm：探讨角色卡带了「境界：X」就一路带到初始壳（2027-01-01 兼容）
-  const candidates: Array<{ name: string; role: string; brief: string; realm?: string }> = [];
+  // abilities：探讨人物卡上 LLM 给的 abilities 属性（可空）
+  const candidates: Array<{ name: string; role: string; brief: string; realm?: string; abilities?: string[] }> = [];
+  const cleanAbilities = (v: unknown): string[] =>
+    Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 12) : [];
   if (saga.projectId) {
     try {
       const chars = await getApprovedCharacters(prisma, saga.projectId, { take: 30 });
       for (const c of chars as any[]) {
         if (!c?.name) continue;
+        const abilities = cleanAbilities(c.abilities);
         candidates.push({
           name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120),
           ...(typeof c.realm === "string" && c.realm.trim() ? { realm: c.realm.trim() } : {}),
+          ...(abilities.length ? { abilities } : {}),
         });
       }
     } catch { /* ignore */ }
@@ -154,9 +159,11 @@ export async function GET(_req: Request, { params }: Params) {
       if (!c?.name || !looksLikePersonName(String(c.name))) continue;
       if (playerBg && c.name !== saga.playAsName && String(c.background || "").slice(0, 80) === playerBg) continue;
       if (!candidates.some((x) => x.name === c.name)) {
+        const abilities = cleanAbilities(c.abilities);
         candidates.push({
           name: c.name, role: c.role || "", brief: (c.background || "").slice(0, 120),
           ...(typeof c.realm === "string" && c.realm.trim() ? { realm: c.realm.trim() } : {}),
+          ...(abilities.length ? { abilities } : {}),
         });
       }
     }
@@ -177,6 +184,7 @@ export async function GET(_req: Request, { params }: Params) {
     sheets[c.name] = {
       name: c.name, role: c.role || undefined, background: c.brief || undefined,
       ...(c.realm ? { realm: c.realm } : {}),
+      ...(c.abilities?.length ? { abilities: c.abilities } : {}),
     };
   }
   if (saga.playAsName) {

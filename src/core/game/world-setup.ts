@@ -207,8 +207,11 @@ export interface SagaCreatePayload {
    * realm：探讨角色卡里写明的「境界/修为」（2027-01-01 兼容最近更新）——
    * 角色卡带「境界：炼气三层」时原样带上，游戏本开局角色才认得境界；
    * 没写就不造（不传），留给游戏本自己的填表补。
+   * abilities：LLM 在探讨人物卡上直接给的 `abilities="…"` 属性（2027-01-01 追加）——
+   * 「做饭特别好吃」「生生不息的强运」「百分百空手接白刃」都算本事；
+   * 这里原样透传 LLM 的提取结果，不在建本侧用规则从正文猜。
    */
-  characters: Array<{ name: string; role: string; background: string; realm?: string }>;
+  characters: Array<{ name: string; role: string; background: string; realm?: string; abilities?: string[] }>;
   lore: Array<{ title: string; content: string; category?: string; keys?: string[] }>;
   /**
    * 前置地理骨架（2026-11-28）：一行一条链，最外层在前。
@@ -329,6 +332,10 @@ export function inferCardStep(card: {
     // 主角步骤里的候选都可供玩家选择；其他步骤的 NPC 不必全改成“你扮演谁”。
     return card.step === "protagonist" || isPlayerCharacterCard(card) ? "protagonist" : undefined;
   }
+  // 物品/功法卡（2027-01-01 真机）：探讨时在同一轮里混出的人物+物品卡，
+  // 全带着「你扮演谁」这个 step；不归到 power_system 的话，
+  // buildSagaPayload 的 lore 不收 protagonist 步骤 → 装备/功法卡直接消失。
+  if (kind === "item") return "power_system";
   if (kind === "story" || category === "history") return "plot_thread";
   if (category === "geography") return "map";
   if (category === "faction" || category === "public_system" || category === "character_relationship") return "factions";
@@ -408,11 +415,17 @@ export function buildSagaPayload(
     const titleRole = card.title.split(/[·:：\-—｜|]+/).map((s) => s.trim()).filter((s) => s && s !== name && !GENERIC_NAMES.test(s))[0];
     // 境界（2027-01-01 兼容）：角色卡里写了「境界：X」就随卡带入游戏本；没写不造
     const realm = realmFromText(`${card.title || ""}\n${card.content || ""}`);
+    // 能力/本事：只透传 LLM 在探讨卡上给的 abilities 属性（不在建本侧用规则从正文抽）
+    const abilities = (Array.isArray(card.abilities) ? card.abilities : [])
+      .map((x) => String(x ?? "").trim())
+      .filter(Boolean)
+      .slice(0, 12);
     characters.push({
       name,
       role: isProtagonist ? "玩家扮演" : ((card.role || "").trim() || roleLine || titleRole || "人物"),
       background: card.content || "",
       ...(realm ? { realm } : {}),
+      ...(abilities.length ? { abilities } : {}),
     });
   };
   // 扮演者必须排第一：部分开场/角色池逻辑会把首张角色卡当主视角候选。
