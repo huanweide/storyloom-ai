@@ -18,6 +18,7 @@ import { CharacterSheetPanel } from "@/components/game/saga/CharacterSheetPanel"
 import { GameAssistantPanel } from "@/components/game/saga/GameAssistantPanel";
 import { FreedomSection } from "@/components/game/saga/FreedomSection";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
+import { DeclaredFactsPanel } from "@/components/game/saga/DeclaredFactsPanel";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
@@ -3214,6 +3215,12 @@ function SagaDetailInner() {
                   round={round}
                   disabled={status !== "playing"}
                   onAct={(text) => { setShowLeftDrawer(false); void act("custom", text); }}
+                />
+                {/* 作者权：一句话立设定——不推进回合，下一轮起世界认它为既定事实 */}
+                <DeclaredFactsPanel
+                  sessionId={sessionId}
+                  round={round}
+                  disabled={status !== "playing"}
                 />
                 <FamilyPanel
                   sagaId={sagaId}

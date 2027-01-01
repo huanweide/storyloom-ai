@@ -5776,6 +5776,22 @@ select.zm-topctl { max-width: 220px; text-overflow: ellipsis; }
 .nv-freedom-goal-add button:disabled { opacity: 0.5; cursor: default; }
 .nv-freedom-error { margin-top: 6px; color: var(--zm-zhu); font-size: 11px; line-height: 1.6; }
 
+/* 「自」里的作者权面板：一句话立设定——与自由目标同族样式，独立类名免得改一处牵动另一处。 */
+.nv-declared { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--zm-rule); }
+.nv-declared-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.nv-declared-h > span { font-family: var(--zm-kai); font-size: 12px; letter-spacing: 0.16em; color: var(--zm-zhu); }
+.nv-declared-h em { font-style: normal; font-size: 10px; color: #7A6A50; }
+.nv-declared-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; }
+.nv-declared-item { display: flex; align-items: flex-start; gap: 5px; padding: 6px 7px; background: rgba(126, 104, 72, 0.07); }
+.nv-declared-text { flex: 1 1 auto; min-width: 0; font-size: 12px; line-height: 1.65; color: var(--nv-text-primary); overflow-wrap: anywhere; }
+.nv-declared-del { flex: 0 0 auto; border: 0; background: transparent; padding: 0 2px; color: #8B7C64; font-size: 14px; line-height: 20px; cursor: pointer; font-family: var(--zm-kai); }
+.nv-declared-del:disabled { opacity: 0.45; cursor: default; }
+.nv-declared-add { display: flex; gap: 6px; margin-top: 8px; }
+.nv-declared-add .nv-input { flex: 1 1 auto; min-width: 0; }
+.nv-declared-add button { flex: 0 0 auto; padding: 3px 10px; border: 0.5px solid var(--zm-zhu); background: rgba(155, 58, 44, 0.06); color: var(--zm-zhu); font-family: var(--zm-kai); font-size: 10.5px; cursor: pointer; }
+.nv-declared-add button:disabled { opacity: 0.5; cursor: default; }
+.nv-declared-error { margin-top: 6px; color: var(--zm-zhu); font-size: 11px; line-height: 1.6; }
+
 /* 家室人物册：纸本肖像、关系签与成长年轮。按钮收进卡内，不做密集工具条。 */
 .nv-family { --family-ink: #342E25; --family-muted: #82745E; --family-faint: #A79A84; --family-line: rgba(114, 91, 58, .19); --family-red: #8F3B2E; --family-green: #25483F; font-family: var(--zm-song); color: var(--family-ink); }
 .nv-family * { box-sizing: border-box; }
