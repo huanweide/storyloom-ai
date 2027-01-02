@@ -10,6 +10,8 @@ import { wardImage } from "./ward-art";
 import { EquipmentSlots } from "./EquipmentSlots";
 import { SceneCastRail } from "./SceneCastRail";
 import { ArtImpact, useReleaseGrace, type Contact } from "./ArtImpact";
+import { UltimateCutin } from "./UltimateCutin";
+import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
 import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
 import { BattleAfter } from "./BattleAfter";
@@ -50,6 +52,21 @@ function scenery(f: FieldView) {
 }
 type Cmd = { kind: string } & Record<string, string | undefined>;
 const stanceOrder: BattleStance[] = ["feint", "steady", "heavy"];
+/** 阵位坐标（与 formation.css 的 .bf-piece[data-slot] 对齐），用于把台词气泡贴到说话人旁边 */
+const SEAT_POS: Record<string, { x: number; y: number; below?: boolean }> = {
+  n: { x: 50, y: 16, below: true },
+  nw: { x: 39, y: 16, below: true },
+  ne: { x: 61, y: 16, below: true },
+  "n-left": { x: 39, y: 16, below: true },
+  "n-right": { x: 61, y: 16, below: true },
+  w1: { x: 13, y: 32 },
+  w2: { x: 13, y: 68 },
+  e1: { x: 87, y: 32 },
+  e2: { x: 87, y: 68 },
+  sw: { x: 39, y: 84 },
+  s: { x: 50, y: 84 },
+  se: { x: 61, y: 84 },
+};
 const USABLE_KIND_LABEL: Record<string, string> = {
   heal: "疗伤",
   qi: "回气",
@@ -133,6 +150,17 @@ export function FormationStage({
   } | null>(null);
   const trailTimersRef = useRef<number[]>([]);
   const contact = contactQueue[0] || null;
+  // 大招：先停两秒出 Cut-in（喊出来），再让命中演出落下去（2027-01-02）
+  const [ultArmed, setUltArmed] = useState(true);
+  useEffect(() => {
+    if (!contact || !contact.move.ultimate) {
+      setUltArmed(true);
+      return;
+    }
+    setUltArmed(false);
+    const t = window.setTimeout(() => setUltArmed(true), ULTIMATE_TIMING.pauseMs);
+    return () => window.clearTimeout(t);
+  }, [contact?.id]);
   const clearTrailTimers = () => {
     trailTimersRef.current.forEach((id) => window.clearTimeout(id));
     trailTimersRef.current = [];
@@ -169,7 +197,7 @@ export function FormationStage({
         }
         return rest;
       });
-    }, contact.duration + 50);
+    }, contact.duration + 50 + (contact.move.ultimate ? ULTIMATE_TIMING.pauseMs : 0));
     return () => window.clearTimeout(timer);
   },[contact]);
   const handleHit = () => {
@@ -462,6 +490,7 @@ export function FormationStage({
                 onClick={() => setStance(s)}
               >
                 {stances[s].label}
+                {s === "heavy" && (me?.momentum || 0) >= 3 ? " · 大招" : ""}
               </button>
             ))}
           </div>
@@ -556,13 +585,46 @@ export function FormationStage({
               </button>
             );
           })}
-          {contact && fx && (
+          {contact?.move.ultimate && (
+            <div className="bf-ult-stage">
+              <UltimateCutin
+                key={`ult-${contact.revision}-${contact.stepIndex}`}
+                plan={planUltimate({ move: contact.move, tone: effectOf(contact.art).tone })!}
+                portrait={f.fighters.find((p) => p.name === contact.move.actor)?.portrait}
+              />
+            </div>
+          )}
+          {contact && fx && ultArmed && (
             <ArtImpact
               key={`${contact.revision}-${contact.stepIndex}`}
               contact={contact}
               field={f}
               onHit={handleHit}
             />
+          )}
+          {/* 阵前对话贴到说话人旁边，中间那块只留推演正文（2027-01-02） */}
+          {lines.length > 0 && (
+            <div className="bf-bubbles" aria-label="阵前对话" aria-live="polite">
+              {lines.map((line) => {
+                const seat = f.fighters.find((p) => p.id === line.id);
+                const slot = seat ? slots[f.fighters.indexOf(seat)] : undefined;
+                const pos = slot ? SEAT_POS[slot] : undefined;
+                return (
+                  <p
+                    key={line.id}
+                    className="bf-bubble"
+                    data-self={line.id === me?.id}
+                    data-side={seat?.side}
+                    data-seat={slot}
+                    data-pos={pos?.below ? "below" : "above"}
+                    style={pos ? { left: `${pos.x}%`, top: `${pos.y}%` } : undefined}
+                  >
+                    <b>{line.name}</b>
+                    <span>「{line.words}」</span>
+                  </p>
+                );
+              })}
+            </div>
           )}
           <article className="bf-center">
             {pane ? (
@@ -576,9 +638,6 @@ export function FormationStage({
               <>
                 <h2>{aiming ? (f.aliases[skill] || skill || "徒手") + (reply ? " · 点来敌对轰" : " · 选对手")
                   : f.result || (reply ? "应对拍" : actor?.name + " · 出招")}</h2>
-                {lines.length>0&&<div className="bf-voices" aria-label="阵前对话" aria-live="polite">
-                  {lines.map(line=><p key={line.id} data-self={line.id===me?.id}><b>{line.name}</b>「{line.words}」</p>)}
-                </div>}
                 {!last?.narration.includes("道：「")&&<p aria-live="polite">{last?.narration || "风过衣袂，四下无声。"}</p>}
                 {last?.events?.map((e) => (
                   <p key={e}>{e}</p>

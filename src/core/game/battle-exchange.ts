@@ -31,6 +31,7 @@ import {
   type Seat,
 } from "./battle-formation";
 import type { BattleMove, BattleRecord, BattleSide } from "./battle-types";
+import { ULTIMATE_TIMING, declarationFor, ultimateReady } from "./battle-ultimate";
 
 type Dict = Record<string, any>;
 export type Context = {
@@ -1050,6 +1051,13 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
     const hadGuard = !!d.guard;
     const targetWasExposed = !!d.exposed;
     const momentumBefore = a.momentum || 0;
+    // 大招（2027-01-02）：势满三点、沉手重击打出，才配叫大招。
+    // 清空战势、不再接追击——一手里把攒下的势全押上。
+    const ultimate =
+      ultimateReady(momentumBefore) &&
+      atkStance === "heavy" &&
+      choice !== "block" &&
+      choice !== "protect";
     let line = "", force="",
       effect = "受击";
     let mainPhase: BattleMove["phase"] = choice === "protect" ? "protect" : "strike";
@@ -1142,6 +1150,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       }
     }
     dmg=adjustHit(dmg,a,attackTraits,guardTraits,d);
+    if (ultimate) dmg = Math.min(96, Math.max(dmg + 8, Math.round(dmg * ULTIMATE_TIMING.damageScale)));
     if (choice === "run") {
       if (!crush && (D.speed >= A.speed || footwork.test(defendingSkill))) {
         d.out = true;
@@ -1247,6 +1256,8 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       a.momentum = Math.min(3, momentumBefore + (atkStance === "steady" ? 1 : atkStance === "heavy" ? 1 : 0));
     }
     delete d.guard;
+    // 大招把攒下的三点战势一次押光（放在各处战势累加之后，免得又被加回来）。
+    if (ultimate) a.momentum = 0;
     dmg = Math.min(d.hp, dmg);
     d.hp -= dmg;
     const hpBeforeTraits = a.hp;
@@ -1258,7 +1269,10 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
     const atkScene = a === me ? "" : stripLeadName(tactic?.scene || "", a.name);
     const defScene = stripLeadName(reaction?.scene || "", d.name);
     const injuryNote = describeInjury(dmg, d.hp, d.max, effect, d.name);
+    // 大招要喊出来：宣言落在正文最前面，回看也带着这一句。
+    const ultLine = ultimate ? declarationFor(a.name, sheet(c, a)) : "";
     const text =
+      (ultimate ? `${a.name}厉声道：「${ultLine}！」` : "") +
       (atkScene ? atkScene + "，" : "") +
       a.name + force +
       "使出「" +
@@ -1283,6 +1297,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       effect: varianceMood ? [effect, varianceMood].filter(Boolean).join(" · ") : effect,
       phase: mainPhase,
       stance: atkStance,
+      ...(ultimate ? { ultimate: true, declaration: ultLine } : {}),
       ...(allyName ? { ally: allyName } : {}),
       effects: {
         ...(fx ? { fx } : {}),
@@ -1307,6 +1322,7 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
     }
     let comboLine = "";
     const canCombo =
+      !ultimate &&
       (effect === "受击" || effect === "破防") &&
       choice !== "counter" &&
       !counterMoveData &&

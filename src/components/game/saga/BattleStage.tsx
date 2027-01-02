@@ -20,6 +20,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icons";
 import { gameAudio } from "@/components/game/saga/game-audio";
+import { UltimateCutin } from "./UltimateCutin";
+import { planUltimate } from "@/core/game/battle-ultimate";
 import type { BattleMove, BattleRecord, BattleSide } from "@/core/game/battle-types";
 
 const SPARK_COLORS = ["#E4B863", "#D96C5F", "#6FB3D2", "#F1E2C2", "#9B7BD6"];
@@ -566,9 +568,17 @@ function ClassicStage({
             <p className="text-xs">双方已经站定。点「交锋一轮」，让这一场按小说的方式打起来。</p>
           </div>
         ) : (
-          battle.rounds.map((r, idx) => (
+          battle.rounds.map((r, idx) => {
+            const ult = r.moves.find((m) => m.ultimate);
+            const ultPlan = ult ? planUltimate({ move: ult }) : null;
+            const ultPortrait =
+              (ult && battle.formation?.fighters.find((p) => p.name === ult.actor)?.portrait) ||
+              (ult ? avatarUrl(sagaId, ult.actor, 0) : "");
+            return (
             <div key={r.index} className="battle-round">
               <div className="battle-round-label">第 {r.index} 轮{idx === battle.rounds.length - 1 ? " · 最新" : ""}</div>
+              {/* 大招在正文里等于一张 16:9 的大幅 Cut-in：停顿两秒、喊出宣言、再持续击打 */}
+              {ultPlan && <UltimateCutin plan={ultPlan} portrait={ultPortrait} keep />}
               <div className="battle-prose">
                 {r.narration.split(/\n+/).filter(Boolean).map((p, i) => <p key={i}>{p}</p>)}
               </div>
@@ -590,7 +600,8 @@ function ClassicStage({
                 </div>
               )}
             </div>
-          ))
+            );
+          })
         )}
       </div>
 

@@ -59,6 +59,10 @@ export interface BattleMove {
   ally?: string;
   /** 结构化变化（调教：轴、潮值、痕迹；擂台/战斗可留空），键值自由，只作记录 */
   effects?: Record<string, unknown>;
+  /** 大招（势满三点击出；2027-01-02）：正文里要停两秒、出大字与喊出的那句 */
+  ultimate?: boolean;
+  /** 大招喊出来的那句（可自定义，不一定是招式名） */
+  declaration?: string;
 }
 
 export interface BattleRound {

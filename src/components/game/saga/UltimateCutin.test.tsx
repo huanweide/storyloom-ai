@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render } from "@testing-library/react";
+import { UltimateCutin } from "./UltimateCutin";
+import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
+
+vi.mock("./game-audio", () => ({ gameAudio: { battleSfx: vi.fn(), setMode: vi.fn() } }));
+
+const plan = planUltimate({
+  move: { actor: "沈青", target: "陆云", move: "穿云掌", ultimate: true, declaration: "我有一剑可斩天下人" },
+  tone: "sun",
+})!;
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("大招 Cut-in（正文内嵌）", () => {
+  it("出 16:9 块：大字是招式名，下面带喊出来的那句；静态帧不跑动画也照出", () => {
+    const { container } = render(<UltimateCutin plan={plan} portrait="/portrait.webp" fx={false} />);
+    const fig = container.querySelector(".bf-ult")!;
+    expect(fig).toBeTruthy();
+    expect(fig.getAttribute("data-tone")).toBe("sun");
+    expect(fig.getAttribute("data-still")).toBe("true");
+    expect(container.querySelector(".bf-ult-glyphs")?.textContent).toBe("穿云掌");
+    expect(container.querySelector(".bf-ult-cap")?.textContent).toContain("我有一剑可斩天下人");
+    expect(container.querySelector(".bf-ult-figure img")?.getAttribute("src")).toBe("/portrait.webp");
+  });
+
+  it("先停顿两秒（起势），再持续击打五拍，最后收尾回调一次", () => {
+    vi.useFakeTimers();
+    const onDone = vi.fn();
+    const { container } = render(<UltimateCutin plan={plan} onDone={onDone} fx />);
+    const fig = () => container.querySelector(".bf-ult")!;
+    expect(fig().getAttribute("data-phase")).toBe("pause");
+    expect(fig().getAttribute("data-beat")).toBe("0");
+    act(() => {
+      vi.advanceTimersByTime(ULTIMATE_TIMING.pauseMs - 50);
+    });
+    expect(fig().getAttribute("data-phase")).toBe("pause");
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(fig().getAttribute("data-phase")).toBe("sustain");
+    expect(fig().getAttribute("data-beat")).toBe("0");
+    act(() => {
+      vi.advanceTimersByTime(ULTIMATE_TIMING.stepMs * ULTIMATE_TIMING.hits);
+    });
+    expect(fig().getAttribute("data-beat")).toBe(String(ULTIMATE_TIMING.hits));
+    expect(onDone).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(ULTIMATE_TIMING.hitstopMs + 1);
+    });
+    expect(fig().getAttribute("data-phase")).toBe("done");
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+});
