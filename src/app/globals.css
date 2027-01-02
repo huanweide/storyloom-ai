@@ -3505,6 +3505,60 @@ html.theme-paper {
   }
   .zm-side-act:hover { background: rgba(155, 58, 44, 0.08); }
   .zm-side-ops button:hover { border-color: var(--zm-zhu); color: var(--zm-zhu); }
+
+  /* 队伍 / 阵营（2027-01-02 用户令：组队就该有队伍显示，阵营就是跟随的人）
+     把「此地人物」与「人事」合成一视图：同行者(墨绿)／立场未明(灰)／对立(朱)。
+     四态齐全，纸本朱墨质感，不加表单边框、不堆百分比。 */
+  .zm-party { display: flex; flex-direction: column; gap: 12px; }
+  .zm-party-disabled {
+    margin: 0 0 6px; font-family: var(--zm-kai); font-size: 11px;
+    font-style: italic; color: var(--zm-gray); opacity: 0.85;
+  }
+  .zm-party-group {
+    padding-left: 9px; border-left: 2px solid var(--zm-rule);
+    transition: border-color 0.2s;
+  }
+  .zm-party-ally { border-left-color: var(--zm-green, #223B34); }
+  .zm-party-hostile { border-left-color: var(--zm-zhu, #9B3A2C); }
+  .zm-party-cat {
+    display: flex; align-items: baseline; gap: 6px; margin-bottom: 5px;
+    font-family: var(--zm-kai); font-size: 11px; letter-spacing: 0.1em;
+    color: var(--zm-gray); cursor: help;
+  }
+  .zm-party-ally .zm-party-cat { color: var(--zm-green, #223B34); }
+  .zm-party-hostile .zm-party-cat { color: var(--zm-zhu, #9B3A2C); }
+  .zm-party-cat em {
+    font-family: var(--zm-mono); font-size: 9.5px; font-style: normal; opacity: 0.7;
+  }
+  .zm-party-list { gap: 7px; }
+  .zm-party-list li { flex-direction: column; align-items: stretch; gap: 2px; }
+  .zm-party-row { display: flex; align-items: center; gap: 6px; }
+  .zm-party-name {
+    display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1;
+    padding: 2px 3px; cursor: pointer; text-align: left;
+    font-family: var(--zm-kai); font-size: 13.5px; color: var(--zm-ink);
+    background: transparent; border: 1px solid transparent;
+    transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.12s;
+  }
+  .zm-party-name:hover { background: rgba(155, 58, 44, 0.06); border-color: var(--zm-rule); }
+  .zm-party-name:active { transform: translateY(1px); background: rgba(155, 58, 44, 0.11); }
+  .zm-party-name:focus-visible { outline: 2px solid var(--zm-zhu); outline-offset: 1px; }
+  .zm-party-name:disabled { opacity: 0.5; cursor: not-allowed; }
+  .zm-party-readout {
+    flex: 0 0 auto; margin-left: auto; padding: 0 4px;
+    font-family: var(--zm-kai); font-size: 9.5px; font-style: normal; letter-spacing: 0.04em;
+    color: var(--zm-gray); border: 1px solid var(--zm-rule); opacity: 0.85;
+  }
+  .zm-party-ally .zm-party-readout { color: var(--zm-green, #223B34); border-color: rgba(31, 56, 51, 0.35); }
+  .zm-party-hostile .zm-party-readout { color: var(--zm-zhu, #9B3A2C); border-color: rgba(155, 58, 44, 0.35); }
+  .zm-party-why {
+    margin: 0 0 0 31px; font-family: var(--zm-kai); font-size: 10.5px;
+    line-height: 1.5; color: var(--zm-gray); opacity: 0.8;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .zm-side-act:disabled { opacity: 0.5; cursor: not-allowed; }
+  .zm-side-act:focus-visible { outline: 2px solid var(--zm-zhu); outline-offset: 1px; }
+  .zm-side-act:active { transform: translateY(1px); }
 }
 
 /* 目录抽屉上大屏就"落座"（不再压在正文上）：66 书脊 + 340 目录 + 720 版心 + 案头 + 56 书口。

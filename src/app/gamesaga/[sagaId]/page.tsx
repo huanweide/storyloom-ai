@@ -81,7 +81,7 @@ import {
   HOTSPOT_LABEL,
   type HotspotKind,
 } from "@/core/game/hotspot-index";
-import { deriveHerePeople } from "@/core/cards/here-people";
+import { PartyPanel } from "@/components/game/saga/PartyPanel";
 
 interface SagaChapter {
   id: string;
@@ -4032,62 +4032,23 @@ function SagaDetailInner() {
             </div>
           </div>
 
-          {/* 在场（2026-12-16 用户令）：只列最近正文里确实出现过的人——
-              绝不再拿全部角色卡名冒充「此地人物」（否则「终前」「从那封信」这种碎片也混进来）。
-              点名字看卡、点「交谈」直接定向开聊；此处在场者在 ChatCenter 里天然 coLocated，不用先结识。 */}
-          {(() => {
-            const here = deriveHerePeople({
-              presentNames: saga.presentNames || [],
-              hotspotNames: saga.hotspotNames || [],
-              playAsName: saga.playAsName || undefined,
-            });
-            return (
-              <>
-                <p className="zm-side-h">
-                  此地人物 <span>{here.length}</span>
-                </p>
-                {here.length === 0 ? (
-                  <p className="zm-side-empty" title="最近正文还没写到身边的人。开局写几句，这里就会亮起来。">
-                    此刻身边没人 · 写一段正文就有了
-                  </p>
-                ) : (
-                  <ul className="zm-side-list zm-side-cast">
-                    {here.slice(0, 6).map((n: string) => (
-                      <li key={n}>
-                        <button
-                          onClick={() => { setSheetName(n); setSheetOpen(true); }}
-                          title={`打开 ${n} 的角色卡`}
-                        >
-                          <span className="zm-side-cast-ava">
-                            <Figure
-                              src={`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}`}
-                              name={n}
-                              shape="circle"
-                              size={10}
-                              imgClassName="h-full w-full object-cover object-top"
-                            />
-                          </span>
-                          <span className="truncate">{n}</span>
-                        </button>
-                        <button
-                          className="zm-side-act"
-                          onClick={() => {
-                            setShowRightDrawer(false);
-                            setShowPushDrawer(false);
-                            setChatWith(n);
-                            setShowChat(true);
-                          }}
-                          title={`找 ${n} 说话（此刻就在场，可直接说）`}
-                        >
-                          交谈
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            );
-          })()}
+          {/* 队伍 / 阵营（2027-01-02 用户令：「组队就应该有一个显示——队伍——阵营就是跟随的人」）：
+              把原「此地人物」与「人事」合成一视图，按好感账把在场者分进同行者／立场未明／对立三阵营，
+              不新造组队存档、不烧模型调用；点名字看卡、点「交谈」直接定向开聊。 */}
+          <PartyPanel
+            sagaId={sagaId}
+            presentNames={saga.presentNames || []}
+            relations={saga.relations}
+            playAsName={saga.playAsName || undefined}
+            disabled={status !== "playing"}
+            onOpenSheet={(n) => { setSheetName(n); setSheetOpen(true); }}
+            onChat={(n) => {
+              setShowRightDrawer(false);
+              setShowPushDrawer(false);
+              setChatWith(n);
+              setShowChat(true);
+            }}
+          />
 
           <p className="zm-side-h">
             行囊 <span>{myItemsList.length}</span>
