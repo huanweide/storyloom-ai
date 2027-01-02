@@ -3561,6 +3561,134 @@ html.theme-paper {
   .zm-side-act:active { transform: translateY(1px); }
 }
 
+/* ── 坊市交互层 · 受控玻璃态悬浮（2027-01-02 用户令） ───────────────────────
+   用户：「底部这些按钮散落在空气中，点击态不好；reframe 一下，加玻璃态悬浮，
+   别出生面，让点击落下是有效果的。」
+   这是对 2026-11-27「纸本禁玻璃」纪律的定向覆盖：只作用于坊市交互按钮与由头卡，
+   暖纸玻璃（半透纸色 + blur + 细高光 + 按下内陷），朱墨配色与字体不变，不动全局纸本。
+   ------------------------------------------------------------------------ */
+[data-game-theme="paper"] .zm-edge-btn,
+[data-game-theme="paper"] .zm-side-act,
+[data-game-theme="paper"] .zm-side-ops button {
+  background: linear-gradient(145deg, rgba(248, 242, 229, 0.78), rgba(233, 221, 199, 0.56)) !important;
+  backdrop-filter: blur(10px) saturate(1.12) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.12) !important;
+  border: 1px solid rgba(126, 104, 72, 0.42) !important;
+  box-shadow: 0 2px 9px rgba(48, 34, 20, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.6) !important;
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.18s, background 0.18s, border-color 0.18s, opacity 0.18s;
+}
+[data-game-theme="paper"] .zm-edge-btn:hover,
+[data-game-theme="paper"] .zm-side-act:hover,
+[data-game-theme="paper"] .zm-side-ops button:hover {
+  transform: translateY(-2px);
+  border-color: rgba(155, 58, 44, 0.62) !important;
+  box-shadow: 0 8px 20px rgba(48, 34, 20, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+}
+[data-game-theme="paper"] .zm-edge-btn:active,
+[data-game-theme="paper"] .zm-side-act:active,
+[data-game-theme="paper"] .zm-side-ops button:active {
+  transform: translateY(1px) scale(0.985);
+  background: rgba(155, 58, 44, 0.13) !important;
+  box-shadow: inset 0 2px 6px rgba(48, 34, 20, 0.2) !important;
+}
+[data-game-theme="paper"] .zm-edge-btn:disabled,
+[data-game-theme="paper"] .zm-side-act:disabled,
+[data-game-theme="paper"] .zm-side-ops button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-game-theme="paper"] .zm-edge-btn:focus-visible,
+[data-game-theme="paper"] .zm-side-act:focus-visible,
+[data-game-theme="paper"] .zm-side-ops button:focus-visible {
+  outline: 2px solid var(--zm-zhu);
+  outline-offset: 2px;
+}
+/* 打开态落定：按下后留一记墨绿／朱色，不再弹回悬空 */
+[data-game-theme="paper"] .zm-edge-btn-family.on,
+[data-game-theme="paper"] .zm-edge-btn-spirit.on {
+  transform: none;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.22) !important;
+}
+
+/* 由头卡：从某人身上浮出的一张玻璃签，只给开头不替玩家表态 */
+@keyframes zm-market-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+[data-game-theme="paper"] .zm-market-encounter {
+  margin: 8px 0 2px;
+  padding: 10px 11px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(155, 58, 44, 0.28);
+  background: linear-gradient(155deg, rgba(250, 245, 234, 0.84), rgba(235, 223, 201, 0.64));
+  backdrop-filter: blur(14px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.18) !important;
+  box-shadow: 0 10px 28px rgba(48, 34, 20, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.7) !important;
+  animation: zm-market-in 0.18s ease-out;
+}
+.zm-market-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.zm-market-sigil {
+  flex: 0 0 auto; width: 21px; height: 21px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--zm-song); font-size: 13px; font-weight: 700; line-height: 1;
+}
+.zm-market-sigil-query { color: var(--zm-green, #223B34); background: rgba(31, 56, 51, 0.12); border: 1px solid rgba(31, 56, 51, 0.36); }
+.zm-market-sigil-bang { color: var(--zm-zhu, #9B3A2C); background: rgba(155, 58, 44, 0.12); border: 1px solid rgba(155, 58, 44, 0.42); }
+.zm-market-title { font-family: var(--zm-kai); font-size: 12.5px; font-weight: 600; color: var(--zm-ink); letter-spacing: 0.06em; }
+.zm-market-camp { margin-left: auto; font-family: var(--zm-kai); font-size: 10px; font-style: normal; color: var(--zm-gray); }
+.zm-market-camp-ally { color: var(--zm-green, #223B34); }
+.zm-market-camp-hostile { color: var(--zm-zhu, #9B3A2C); }
+.zm-market-line {
+  margin: 7px 0 0; font-family: var(--zm-song); font-size: 12.5px; line-height: 1.7; color: var(--zm-ink);
+}
+.zm-market-opener {
+  margin: 6px 0 0; padding: 5px 8px; border-left: 2px solid var(--zm-zhu, #9B3A2C);
+  font-family: var(--zm-kai); font-size: 12px; line-height: 1.6; color: var(--zm-zhu, #9B3A2C);
+  background: rgba(155, 58, 44, 0.05); cursor: help;
+}
+.zm-market-acts { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+[data-game-theme="paper"] .zm-market-btn {
+  flex: 1 1 auto; min-width: 68px; padding: 5px 8px; cursor: pointer;
+  font-family: var(--zm-kai); font-size: 11.5px; letter-spacing: 0.04em; color: var(--zm-ink);
+  border-radius: 6px;
+  background: linear-gradient(145deg, rgba(248, 242, 229, 0.82), rgba(233, 221, 199, 0.6)) !important;
+  backdrop-filter: blur(8px) !important; -webkit-backdrop-filter: blur(8px) !important;
+  border: 1px solid rgba(126, 104, 72, 0.42) !important;
+  box-shadow: 0 2px 7px rgba(48, 34, 20, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.6) !important;
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.18s, background 0.18s, border-color 0.18s;
+}
+[data-game-theme="paper"] .zm-market-btn:hover {
+  transform: translateY(-1px); border-color: rgba(155, 58, 44, 0.6) !important;
+  box-shadow: 0 5px 14px rgba(48, 34, 20, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.7) !important;
+}
+[data-game-theme="paper"] .zm-market-btn:active {
+  transform: translateY(1px) scale(0.98);
+  background: rgba(155, 58, 44, 0.14) !important;
+  box-shadow: inset 0 2px 5px rgba(48, 34, 20, 0.2) !important;
+}
+[data-game-theme="paper"] .zm-market-btn:focus-visible { outline: 2px solid var(--zm-zhu); outline-offset: 2px; }
+[data-game-theme="paper"] .zm-market-btn:disabled {
+  opacity: 0.45; cursor: not-allowed; transform: none;
+  box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+[data-game-theme="paper"] .zm-market-btn-go {
+  flex: 1 1 100%; color: #F6EFE1 !important;
+  background: linear-gradient(145deg, rgba(163, 62, 47, 0.92), rgba(138, 49, 37, 0.92)) !important;
+  border-color: var(--zm-zhu, #9B3A2C) !important;
+}
+[data-game-theme="paper"] .zm-market-btn-go:hover {
+  background: linear-gradient(145deg, #8A3125, #7A2A20) !important;
+  border-color: #7A2A20 !important;
+}
+[data-game-theme="paper"] .zm-market-btn-go:active {
+  background: #6E241C !important; box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.28) !important;
+}
+[data-game-theme="paper"] .zm-market-btn-quiet { color: var(--zm-gray); }
+
 /* 目录抽屉上大屏就"落座"（不再压在正文上）：66 书脊 + 340 目录 + 720 版心 + 案头 + 56 书口。
    阈值定在 1700：1536（1920 屏 125%）这个最常见的档位若也落座，
    正文只剩 700 出头，等于把书挤成一条；1700 以上才真的有余量。 */

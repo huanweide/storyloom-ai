@@ -81,6 +81,8 @@ interface Props {
    * 这里把详情里的在场名单带进来，与 thread 的 present 合并，当场就能说话。
    */
   presentNames?: string[];
+  /** 由头卡带进来的起手问句：打开往来时填进输入框，玩家可改可发，只给开头不替他表态 */
+  draft?: string;
   onClose: () => void;
 }
 
@@ -127,7 +129,7 @@ function GroupAvatar({ members, sagaId, size = 34 }: { members: string[]; sagaId
   );
 }
 
-export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, presentNames, onClose }: Props) {
+export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, presentNames, draft, onClose }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -162,6 +164,15 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     FLIGHT_SUBS.add(cb);
     return () => { FLIGHT_SUBS.delete(cb); };
   }, []);
+
+  // 由头卡带来的起手问句：打开往来时填进输入框（可改可发），关掉就清空
+  useEffect(() => {
+    if (open) {
+      if (draft) setText(draft);
+    } else {
+      setText("");
+    }
+  }, [open, draft]);
 
   const reload = async (withName?: string) => {
     if (!sessionId) return;

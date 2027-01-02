@@ -636,6 +636,8 @@ function SagaDetailInner() {
   // 往来（聊天中心）：微信式的一整块，独立于世界推演
   const [showChat, setShowChat] = useState(false);
   const [chatWith, setChatWith] = useState<string | undefined>(undefined);
+  /** 由头卡带进往来的起手问句（2027-01-02）：只给开头，发不发由玩家定 */
+  const [chatDraft, setChatDraft] = useState("");
   const [chatBadge, setChatBadge] = useState(0);
   // 交互（动作页）：战斗/切磋/递帖/销毁与 NPC 自主行动共用同一批函数
   const [showSocial, setShowSocial] = useState(false);
@@ -4042,11 +4044,13 @@ function SagaDetailInner() {
             playAsName={saga.playAsName || undefined}
             disabled={status !== "playing"}
             onOpenSheet={(n) => { setSheetName(n); setSheetOpen(true); }}
-            onChat={(n) => {
+            onChat={(n, opener) => {
               setShowRightDrawer(false);
               setShowPushDrawer(false);
               setChatWith(n);
+              setChatDraft(opener || "");
               setShowChat(true);
+              toastSuccess(opener ? `已与 ${n} 搭上话——起手一句已备好，发不发由你` : `已与 ${n} 搭上话`);
             }}
           />
 
@@ -4729,7 +4733,8 @@ function SagaDetailInner() {
         initialWith={chatWith}
         currentRound={round}
         presentNames={saga?.presentNames || []}
-        onClose={() => { setShowChat(false); setChatWith(undefined); }}
+        draft={chatDraft}
+        onClose={() => { setShowChat(false); setChatWith(undefined); setChatDraft(""); }}
       />
 
       {/* 交互：动作页。与往来分开——传音只是其中一个动词，战斗/切磋/递帖/销毁同在这一页 */}

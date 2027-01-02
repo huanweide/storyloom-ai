@@ -45,17 +45,37 @@ describe("PartyPanel · 队伍 / 阵营", () => {
     expect(screen.getByText(/疏 25/)).toBeTruthy();
   });
 
-  it("排除玩家自己；点名字开角色卡、点「交谈」定向开聊，回调带准确人名", () => {
+  it("排除玩家自己；点名字开角色卡，点「搭话」先出 ?/! 由头卡，就此搭话才带起手问句进往来", () => {
     const onOpenSheet = vi.fn();
     const onChat = vi.fn();
-    render(<PartyPanel {...base} onOpenSheet={onOpenSheet} onChat={onChat} />);
+    const { container } = render(<PartyPanel {...base} onOpenSheet={onOpenSheet} onChat={onChat} />);
     expect(screen.queryByText("陆公子")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "打开 丁 的角色卡" }));
     expect(onOpenSheet).toHaveBeenCalledWith("丁");
 
-    fireEvent.click(screen.getByRole("button", { name: "找 丁 说话" }));
-    expect(onChat).toHaveBeenCalledWith("丁");
+    fireEvent.click(screen.getByRole("button", { name: "找 丁 搭话" }));
+    // 不直接表态、不直接进往来：先揭一张由头卡
+    expect(onChat).not.toHaveBeenCalled();
+    expect(container.querySelector(".zm-market-sigil")?.textContent).toMatch(/^[?!]$/);
+    expect(container.textContent).not.toMatch(/确定组队|我要组队/);
+
+    fireEvent.click(screen.getByRole("button", { name: /就此搭话/ }));
+    expect(onChat).toHaveBeenCalledWith("丁", expect.stringMatching(/[？?]$/));
+  });
+
+  it("「换个由头」原地换开头，不进往来也不烧回合", () => {
+    const onChat = vi.fn();
+    const { container } = render(<PartyPanel {...base} onOpenSheet={vi.fn()} onChat={onChat} />);
+    fireEvent.click(screen.getByRole("button", { name: "找 丁 搭话" }));
+    const before = container.querySelector(".zm-market-line")?.textContent;
+    let after = before;
+    for (let i = 0; i < 5 && after === before; i++) {
+      fireEvent.click(screen.getByRole("button", { name: /换个由头/ }));
+      after = container.querySelector(".zm-market-line")?.textContent;
+    }
+    expect(after).not.toBe(before);
+    expect(onChat).not.toHaveBeenCalled();
   });
 
   it("禁用态：所有按钮不可点，并说明原因", () => {
