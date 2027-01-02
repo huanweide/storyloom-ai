@@ -189,3 +189,7 @@
   flex-wrap: wrap;
   font-size: 0.9em;
 }
+
+.power .calling{display:grid;grid-template-columns:clamp(66px,23%,146px) minmax(0,1fr);align-items:center;gap:12px}
+.power .plate{width:100%;height:auto;aspect-ratio:1.25;box-sizing:border-box;border:1px solid #ac915f;border-radius:3px}
+.power .calling small{display:block;margin:0}

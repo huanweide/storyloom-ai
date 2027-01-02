@@ -12,6 +12,7 @@ import { readSecrets, discover, addThread } from "./city-secrets";
 import { seedCityRelics, mentionedRelic, cityRelicById, transferCityRelic } from "./city-relic";
 import { directCity } from "./city-director";
 import { applyTownDeal } from "./closing-negotiation";
+import { bodyActionBlock } from "./body-state";
 import type { GameItem } from "./types";
 
 type Row = Record<string, any>;
@@ -59,6 +60,9 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
       items = (Array.isArray(st.items)
         ? st.items
         : []) as unknown as GameItem[];
+    const actionType=b.op==="cityTalk"?"speech":moving.has(b.op)?"hand":"custom";
+    const reason=bodyActionBlock(sheets[me],{actionType});
+    if(reason)throw Error(reason);
     const view = visitView(ext, me, sheets),
       { v, clock } = view,
       prior = v.night.scene;
@@ -236,6 +240,8 @@ export async function cityMeeting(b: Row, signal: AbortSignal) {
               ? clean(b.custom, 280) || "我走近，听听对方想说什么。"
               : "";
       if (!intent) throw conflict();
+      const blocked=bodyActionBlock(sheets[me],{actionType:"custom",actionText:intent});
+      if(blocked)throw Error(blocked);
       // 亲近的旧识可在事后传话。尚未见到当事人、敌对或身陷囹圄时不提前揭示。
       let testimony = "";
       const trust =

@@ -357,26 +357,30 @@ describe("buildActionPrompt —— 目标指定", () => {
 
   it("有 target 时在 prompt 头部注入【行动目标】", () => {
     const p = buildActionPrompt({ ...base, target: "林振山" });
-    expect(p).toContain("【行动目标】本次行动针对：林振山");
+    expect(p).toContain('【意向对象】"林振山"');
+    expect(p).toContain("不预设回应");
     expect(p).toContain("【对话】");
     // 目标注入必须在行动模板之前
-    expect(p.indexOf("【行动目标】")).toBeLessThan(p.indexOf("【对话】"));
+    expect(p.indexOf("【意向对象】")).toBeLessThan(p.indexOf("【对话】"));
   });
 
   it("无 target / 空白 target 时不注入", () => {
-    expect(buildActionPrompt({ ...base })).not.toContain("【行动目标】");
-    expect(buildActionPrompt({ ...base, target: "   " })).not.toContain("【行动目标】");
+    expect(buildActionPrompt({ ...base })).not.toContain("【意向对象】");
+    expect(buildActionPrompt({ ...base, target: "   " })).not.toContain("【意向对象】");
   });
 
   it("target 与自定义文本同时存在：两者都保留", () => {
     const p = buildActionPrompt({ ...base, actionType: "custom", actionText: "质问钥匙来历", target: "林振山" });
-    expect(p).toContain("【行动目标】本次行动针对：林振山");
+    expect(p).toContain('【意向对象】"林振山"');
+    expect(p).toContain("不预设回应");
     expect(p).toContain("质问钥匙来历");
   });
 
   it("target 与承接选项前缀共存：目标在最前", () => {
     const p = buildActionPrompt({ ...base, selectedOption: 2, selectedOptionText: "追问老头", target: "老头" });
-    expect(p.indexOf("【行动目标】")).toBeLessThan(p.indexOf("（承接上一轮"));
+    expect(p).toContain("拟尝试上轮选项 2");
+    expect(p.indexOf("【意向对象】")).toBe(0);
+    expect(p.indexOf("追问老头")).toBeGreaterThan(p.indexOf("【玩家提议"));
   });
 });
 
@@ -389,7 +393,8 @@ describe("buildPersonaContract —— 扮演视角契约", () => {
     expect(c).toContain("【视角契约");
     expect(c).toContain("玩家扮演：**林振山**");
     expect(c).toContain("除 林振山 外的一切角色");
-    expect(c).toContain("玩家的每一次输入都是给 林振山 的 **作者指令**");
+    expect(c).toContain("玩家提供本轮意图");
+    expect(c).toContain("未及实施的部分仍是意图");
     expect(c).toContain("不得替 林振山 自由行动");
   });
 
@@ -401,9 +406,9 @@ describe("buildPersonaContract —— 扮演视角契约", () => {
 
   it("轮锚每轮重申视角", () => {
     const a = buildPersonaRoundAnchor("林振山");
-    expect(a).toContain("玩家继续扮演 林振山");
-    expect(a).toContain("本轮作者指令");
-    expect(a).toContain("在本轮正文里兑现一次");
+    expect(a).toContain("本轮玩家扮演林振山");
+    expect(a).toContain("先看意图能否付诸行动");
+    expect(a).not.toContain("在本轮正文里兑现一次");
   });
 });
 

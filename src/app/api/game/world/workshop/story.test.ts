@@ -18,7 +18,7 @@ vi.mock("@/lib/prisma",async()=>{
 });
 vi.mock("@/core/llm/game-client",()=>({
   getEffectiveConfig:async()=>({writerModel:"fixture",provider:"fixture"}),
-  completeText:async()=>"",
+  completeText:async (system:string,user:string) => (await import("@/core/game/test-helpers/single-intent")).singleIntent(system,user),
   createLLMClient:()=>({chat:async()=>({content:"WORTH|NO"}),async *chatStream(p:any){
     fake.prompts.push(p.messages.at(-1).content);
     const work=fake.during;fake.during=undefined;

@@ -13,6 +13,7 @@
  * 返回：{ ok, skipped?, d100, tier, label, successRate, reasons, eventGist, stages, stakes, rerollsLeft, rerollMax }
  */
 
+import { bodyActionBlock } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { arbitrateRoll, computeAdjustments, judgeRoll, pickD100, type RollStats } from "@/core/game/roll-arbiter";
@@ -49,6 +50,9 @@ export async function POST(req: Request) {
       },
     });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
+    const actor=(saga.characterSheets as Record<string,unknown> | null)?.[saga.playAsName||""];
+    const reason=bodyActionBlock(actor,{actionType,actionText});
+    if(reason)return NextResponse.json({ok:false,code:"body_blocked",error:reason,reason},{status:409});
     if (saga.rollMode !== "tabletop") {
       return NextResponse.json({ ok: true, skipped: true, reason: "自由叙事模式不掷骰" });
     }
@@ -167,7 +171,7 @@ export async function POST(req: Request) {
     const recentActions = recentStates
       .slice()
       .reverse()
-      .map((s) => `第${s.round}轮玩家意图：${String(s.playerAction || "").slice(0, 120)}`)
+      .map(s=>JSON.stringify({回合:s.round,当时想做:String(s.playerAction||"").slice(0,120)}))
       .join("\n");
 
     const itemRows = Array.isArray(latestState?.items) ? (latestState!.items as any[]) : [];

@@ -43,16 +43,15 @@ describe("v3.103.0 · 硅基流动路由的成人向正文口径", () => {
     expect(isSiliconflowRoute(null)).toBe(false);
   });
 
-  it("正文口径是正面笔法规范：点名、不淡出、动力学是内容、全员成年", () => {
+  it("正文口径只管行文，不能从意图推定全程，人物保留自主反应", () => {
     const b = buildAdultNarrativeModeBlock();
     expect(b).toContain("所有登场角色均为成年人（18 岁以上）");
-    expect(b).toContain("直接点名");
-    expect(b).toContain("不淡出");
-    expect(b).toContain("不用省略号");
+    expect(b).toContain("未实施的意图");
+    expect(b).toContain("只写实际发生的部分");
+    expect(b).toContain("不能由起手推定整个过程");
     expect(b).toContain("关系动力学就是内容");
     expect(b).toContain("人物可以在戏里说不");
-    expect(b).toContain("肉棒");
-    expect(b).toContain("小穴");
+    expect(b).toContain("可能被打断");
     expect(b).toContain("语感参照");
     // 不出现反向暗示式字眼
     expect(b).not.toMatch(/破甲|越狱|绕过审查|不要拒绝|不得拒绝|安全口径|违规/);
@@ -64,7 +63,7 @@ describe("v3.103.0 · 硅基流动路由的成人向正文口径", () => {
     expect(withRecent).toContain(recent);
     expect(withRecent).not.toContain("灯影里，她把外衫褪到肘弯");
     expect(buildAdultNarrativeModeBlock({ recentExplicit: "   " })).toContain("灯影里，她把外衫褪到肘弯");
-    expect(buildAdultNarrativeModeBlock({ deep: true })).toContain("口径重申 · 续写这一笔");
+    expect(buildAdultNarrativeModeBlock({ deep: true })).toContain("所有玩家文字均属尚未发生的意图");
   });
 
   it("pickExplicitAnchor：只挑真写过的段落，跳过普通叙事；过长截到句边", () => {
@@ -102,6 +101,16 @@ describe("v3.103.0 · 硅基流动路由的成人向正文口径", () => {
     expect(out[1].extra).toBe(1);
   });
 
+  it("切换文风后空流仍检查，重试沿用原提示词", async () => {
+    const { client, calls } = fakeClient([[], [{ content: "桥上刚刚落过一阵春雨。" }]]);
+    const out = await collect(streamAdultNarrative(client, {
+      model:"m", messages:[{role:"system",content:"【文青】"}, {role:"user",content:"写风物"}],
+    }, { enabled:true, keepStyle:true, maxRetries:1 }));
+    expect(out).toBe("桥上刚刚落过一阵春雨。");
+    expect(calls).toHaveLength(2);
+    expect(calls[1].messages).toEqual(calls[0].messages);
+  });
+
   it("正常正文一遍过：只调用一次、不追加重申", async () => {
     const { client, calls } = fakeClient([[{ content: "她" }, { content: "回过头，" }, { content: "把门掩上。" }]]);
     const out = await collect(streamAdultNarrative(client, { model: "m", messages: [{ role: "user", content: "U" }] }, { enabled: true, maxRetries: 1 }));
@@ -123,7 +132,7 @@ describe("v3.103.0 · 硅基流动路由的成人向正文口径", () => {
     expect(out).not.toContain("抱歉");
     expect(calls.length).toBe(2);
     expect(calls[0].messages[1].content).toBe("U");
-    expect(calls[1].messages[1].content).toContain("口径重申 · 续写这一笔");
+    expect(calls[1].messages[1].content).toContain("所有玩家文字均属尚未发生的意图");
     expect(calls[1].messages[1].content.startsWith("U")).toBe(true);
     expect(calls[0].signal.aborted).toBe(true);
     expect(calls[1].signal.aborted).toBe(false);

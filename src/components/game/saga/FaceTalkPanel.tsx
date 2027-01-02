@@ -5,7 +5,7 @@
  * 斯瑞：「互动界面，她的身体也在旁边，我可以点击索要，然后是对话栏，我说，给我屠龙刀，老公，
  *   她说，去干啥，我说，给我吧（这句是我抓住她的肉棒 + 提示词说出的）……多轮，直到她同意，失败，结算。」
  *
- * 每一拍：一句台词（必说出口）+ 可选的动手（可能落空）+ 可选的物 + 招数。
+ * 每一拍分别显示意图与实际发生的部分。
  * 模型以她的身份回话（/api/game/world/face）→ 她的回话、身体反应、松动度涨落、三条下一拍建议。
  * 她不点头就继续磨；点了头 / 翻了脸 / 你收手 → 一张结算卡（大成功 / 成功 / 失败 / 大失败）。
  */
@@ -19,6 +19,9 @@ interface FaceSuggestion {
 }
 
 interface FaceBeat {
+  spoken?:string;
+  heard?:string;
+  visibleAct?:string;
   n: number;
   say: string;
   act?: string;
@@ -156,7 +159,7 @@ export function FaceTalkPanel({
   }, [view?.talk?.beats?.length, busy]);
 
   async function send() {
-    if (busy || !say.trim()) return;
+    if (busy || (!say.trim() && !act.trim())) return;
     if (move === "bond" && !bondPick) { setErr("要结什么缘？先选一个名分。"); return; }
     setBusy(true); setErr(""); setDismissed(false);
     try {
@@ -256,19 +259,20 @@ export function FaceTalkPanel({
           <div className="ft-stream" ref={streamRef}>
             {!beats.length && (
               <p className="ft-empty">
-                她就在你面前。想说什么、想做什么，一句一句来——她的身子躲不躲，由她；你的话，说出口就收不回。
+                眼下想说什么，或做什么？
               </p>
             )}
             {beats.map((b) => (
               <div key={b.n} className="ft-beat">
                 <div className="ft-me">
                   <span className="ft-movechip">{MOVE_LABEL[b.move || "talk"] || "交谈"}</span>
-                  <b>你</b>：<span className="ft-say">「{b.say}」</span>
-                  {b.act && <em className="ft-act">（{b.act} → {OUTCOME_LABEL[b.actOutcome || "none"] || b.actOutcome}）</em>}
-                  {b.item && <em className="ft-item">〔{b.item}〕</em>}
+                  <details><summary>你的意图</summary><span className="ft-say">{[b.say,b.act,b.item].filter(Boolean).join(" · ")}</span></details>
+                  {b.spoken&&<span className="ft-say">你说「{b.spoken}」</span>}
+                  {b.spoken && b.heard!==b.spoken && <small>{b.heard?"对方听见「"+b.heard+"」":"对方没听清"}</small>}
+                  {b.visibleAct&&<em className="ft-act">{b.visibleAct}{b.actOutcome&&b.actOutcome!=="none"?" · "+OUTCOME_LABEL[b.actOutcome]:""}</em>}
                 </div>
                 <div className="ft-npc">
-                  <b>{targetName}</b>：<span className="ft-npcsay">{b.npcSay}</span>
+                  <b>{targetName}</b>{b.npcSay&&<span className="ft-npcsay">「{b.npcSay}」</span>}
                   {b.npcBody && <small className="ft-npcbody">{b.npcBody}</small>}
                   <span className={`ft-delta${b.softenDelta < 0 ? " is-down" : ""}`}>
                     松动 {b.softenDelta >= 0 ? "+" : ""}{b.softenDelta} → {b.softenAfter}
@@ -352,8 +356,7 @@ export function FaceTalkPanel({
               <input
                 className="ft-input ft-say-input"
                 aria-label={`当面对${targetName}说的话`}
-                placeholder="说一句（一定说出口）…"
-                maxLength={160}
+                placeholder="想说的话，或想推动的情节…"
                 value={say}
                 onChange={(e) => setSay(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
@@ -364,7 +367,6 @@ export function FaceTalkPanel({
                   className="ft-input"
                   aria-label="同时做的动作（可选）"
                   placeholder="同时动手…如：抓住他的手（可能落空）"
-                  maxLength={80}
                   value={act}
                   onChange={(e) => setAct(e.target.value)}
                   disabled={busy}
@@ -380,7 +382,7 @@ export function FaceTalkPanel({
                 />
               </div>
               <div className="ft-actions">
-                <button type="button" className="ft-send" disabled={busy || !say.trim()} onClick={() => void send()}>
+                <button type="button" className="ft-send" disabled={busy || (!say.trim() && !act.trim())} onClick={() => void send()}>
                   {busy ? "她正在想怎么答你…" : "送出这一拍"}
                 </button>
                 {view.open && <button type="button" className="ft-quit" disabled={busy} onClick={() => void withdraw()}>收手</button>}

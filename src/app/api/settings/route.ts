@@ -39,7 +39,7 @@ export async function GET() {
       autoPlaceImage: settings.autoPlaceImage === true,
       autoItemImage: settings.autoItemImage !== false,
       autoItemImageMinTier: settings.autoItemImageMinTier || "legend",
-      autoOutfitImage: settings.autoOutfitImage !== false,
+      autoOutfitImage: settings.autoOutfitImage === true,
       hasKey: !!settings.llmApiKey,
       hasImageKey: !!settings.imageApiKey || !!settings.llmApiKey,
     });

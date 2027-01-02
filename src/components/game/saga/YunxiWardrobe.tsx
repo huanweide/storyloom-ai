@@ -4,7 +4,8 @@ import {hairTones,suites} from "@/core/game/yunxi-palette";
 import type {Sex3D} from "@/core/game/yunxi";
 import {useCast3D} from "./YunxiCast";
 
-export function YunxiWardrobe({name,gender,preview,tryOn}:{
+export function YunxiWardrobe({name,gender,preview,tryOn,active,activate,hint,disabled}:{
+ active:boolean;activate:()=>void;hint:string;disabled:boolean;
  name:string;gender:Sex3D;preview?:Fitting;tryOn:(preset?:Fitting)=>void;
 }){
  const cast=useCast3D(name,gender);
@@ -16,12 +17,16 @@ export function YunxiWardrobe({name,gender,preview,tryOn}:{
  }
  return <div className="at-fitting-tools" style={{display:"flex",position:"relative",zIndex:4,gap:8,
     flexWrap:"wrap",alignItems:"center",justifyContent:"center",paddingBlock:5,pointerEvents:"auto"}}>
-  <label>试衣 <select aria-label="工坊试衣" className="at-chip" value={preview?.name??""}
+  <label>{active?"时装":"试衣"} <select disabled={disabled} aria-label="工坊试衣" className="at-chip" value={preview?.name??""}
     onChange={e=>tryOn(fittings[gender].find(item=>item.name===e.target.value))}>
     <option value="">实穿</option>
     {fittings[gender].map(item=><option key={item.name}>{item.name}</option>)}
   </select></label>
-  {preview?<button className="at-chip" type="button" onClick={()=>tryOn()}>回实穿</button>:<>
+  {preview?<>
+    {!active&&<button className="at-chip at-apply-fashion" type="button" disabled={disabled} onClick={activate}>换为时装</button>}
+    <button className="at-chip" type="button" disabled={disabled} onClick={()=>tryOn()}>回实穿</button>
+    <span className="at-fitting-hint" role="status">{hint||(active?"本次外观 · 实穿不变":"脱穿请先换为时装")}</span>
+  </>:<>
   <label>衣色 <select aria-label="整套衣色" value={cast.suite} className="at-chip" onChange={e=>choose(cast.suiteKey,e.target.value)}>
     <option value="">原配</option>
     {suites.map(([label])=><option key={label} value={label}>{label}</option>)}

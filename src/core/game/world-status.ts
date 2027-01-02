@@ -9,6 +9,8 @@
  */
 import {
   ATTIRE_SLOT_IDS,
+  ATTIRE_POSES,
+  type AttirePose,
   ATTIRE_RESTRAINT_LABEL,
   ATTIRE_MARK_MAX,
   normalizeAttire,
@@ -18,6 +20,7 @@ import {
   type AttireSlot,
   type AttireState,
 } from "./attire";
+import { hasMouthGag, isMouthGag, readBodyConditions, type BodyConditions } from "./body-transition";
 
 // ─── 1. 堕落 / 性经历 / 露出账本 ───────────────────────────────
 export interface WorldStats {
@@ -488,6 +491,7 @@ export function buildNpcBiasBoard(
 }
 
 export interface AttirePatch {
+  pose?: AttirePose;
   wear?: Array<{ slot: string; name: string }>;
   remove?: string[];
   addRestraint?: string[];
@@ -497,6 +501,7 @@ export interface AttirePatch {
 }
 
 export interface WorldOutcomePatch {
+  conditions?: BodyConditions;
   cast?: unknown;
   voices?: unknown;
   profiles?: unknown;
@@ -588,13 +593,11 @@ export function inferTownNarrativePatch(
   const prev = normalizeAttire(rawAttire);
   const clauses = text.split(/[。！？!?\n；;]/).map((c) => c.trim()).filter(Boolean);
   const neg = /(没有|没把|未|不曾|并未|不愿|不肯|不要|不用|别|休想|拒绝|不给|不帮|并非)/;
-  let removeGag = false;
+  const removeGag = inferNarrativeAttirePatch(text, prev)?.removeRestraint?.includes("gag");
   let outerName = "";
   for (const c of clauses) {
     if (neg.test(c)) continue;
-    if (/(口球|口塞)/.test(c) && /(取下|摘下|解下|解开|拿掉|取出|拿了|取了下来|拔出来?|拽出来?|取下来|摘下来|松开了?|取了)/.test(c)) {
-      removeGag = true;
-    }
+
     if (!outerName) {
       const garment = FALLBACK_GARMENTS.find((g) => c.includes(g));
       if (garment) {
@@ -607,7 +610,7 @@ export function inferTownNarrativePatch(
   }
   const attire: AttirePatch = {};
   const items: WorldItemGrant[] = [];
-  if (removeGag && (prev.restraints || []).includes("gag")) {
+  if (removeGag) {
     attire.removeRestraint = ["gag"];
     items.push(...normalizeWorldItemGrants([{
       name: "口球",
@@ -638,13 +641,13 @@ const RESTRAINT_RELEASE_WORDS: Array<[AttireRestraint, RegExp]> = [
   ["leash", /(牵绳|牵引绳|狗链|颈链)/],
   ["spreader", /(分腿器|分腿架|分腿凳|开腿器)/],
   ["suspension", /(悬吊|吊绳|吊缚|吊架|被吊起|吊在半空)/],
-  ["rope", /(绳缚|绳索|麻绳|绑绳|五花大绑|绳结|捆绳|缚绳)/],
-  ["bound", /(绑缚|捆住|绑住|捆缚|被绑)/],
+  ["rope", /(龟甲缚|绳缚|绳索|麻绳|绑绳|绳结|捆绳|缚绳)/],
+  ["bound", /(五花大绑|绑缚|捆住|绑住|捆缚|被绑)/],
   ["wrist", /(手铐|手枷|缚手|腕缚|腕绳|手腕.{0,4}绳|绑着手腕|缚着双手|双手被缚)/],
   ["ankle", /(脚镣|脚铐|踝缚|脚腕.{0,4}绳|绑着脚踝|脚链|脚腕.{0,2}链)/],
 ];
 const RESTRAINT_RELEASE_VERB =
-  /(取下|摘下|解下|解开|拿掉|扯下|卸下|卸了|卸掉|除去|除掉|去掉|脱掉|脱了|拔出|取出|取走|收回|松开|松开了|放下来|解了|摘了|摘掉|拿下来|拆下|拆掉|褪下|褪去|脱去|取了下来|摘了下来|解了下来|落地|滑落|脱落|掉下来|掉落)/;
+  /(取了下来|摘了下来|解了下来|取下|摘下|解下|解开|拿掉|扯下|卸下|卸了|卸掉|除去|除掉|去掉|脱掉|脱了|拔出|取出|取走|收回|松开|放下来|解了|摘了|摘掉|拿下来|拆下|拆掉|褪下|褪去|脱去|落地|滑落|脱落|掉下来|掉落)/;
 const RESTRAINT_RELEASE_NEG =
   /(没有|没能|没把|没被|没将|没取|没摘|没解|没卸|没松|还没|仍没|并未|未曾|未把|未取|未摘|未解|未卸|不愿|不肯|不要|不用|别想|别再|别把|别给|别动|休想|拒绝|禁止|不准|不许|不能|莫想|无须|无需|免得|避免|不取下|不摘下|不解开|不卸下|不松开)/;
 /** 别人解开「自己的」东西，不是主角身上的束缚被解除 */
@@ -665,21 +668,53 @@ export function inferNarrativeAttirePatch(text: string, rawAttire: unknown, prot
   if (!src.trim()) return null;
   const prev = normalizeAttire(rawAttire);
   const cur = new Set<string>(prev.restraints || []);
+  if (hasMouthGag(prev)) cur.add("gag");
   if (!cur.size) return null;
   const drop = new Set<string>();
-  const clauses = src.split(/[。！？!?\n；;，,]/).map((c) => c.trim()).filter(Boolean);
+  const prose = src.replace(/“[^”]*(?:”|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"[^"]*(?:"|$)|‘[^’]*(?:’|$)/g, "。");
+  const named = protagonistName.trim();
+  const clauses = prose.split(/[。！!\n；;]/).filter(sentence =>
+    !/[？?]|要是|如果|假如|倘若|回想|想起|梦见|想象|念头|打算/.test(sentence)
+  ).flatMap(sentence => sentence.split(/[，,]|(?:却|但|然而)/)).map(c=>c.trim()).filter(Boolean);
+  const rebind = /戴上|戴回|重新戴|戴着|套上|套回|堵上|绑好|又绑|绑回|系好|系上|蒙上|重新蒙|扣上|铐上|吊起|塞回|塞上/;
+  let last:AttireRestraint | undefined;
+  const modifier = /^(?:终于|又|顺手|伸手|自己|慢慢|轻轻|早已|已经|亲手|将|把|的|口里|那枚|脸上|嘴里|身上|颈上|手上|脚上|被|也|刚刚|才|已)*$/;
   for (const c of clauses) {
-    if (RESTRAINT_RELEASE_NEG.test(c) || RESTRAINT_RELEASE_IRREALIS.test(c) || RESTRAINT_RELEASE_NOT_HERS.test(c)) continue;
-    if (!RESTRAINT_RELEASE_VERB.test(c)) continue;
-    const verbFirst = c.search(RESTRAINT_RELEASE_VERB);
-    const subjectOk = /(她|他|你|我|俺|咱)/.test(c) || (!!protagonistName && c.includes(protagonistName));
-    for (const [key, re] of RESTRAINT_RELEASE_WORDS) {
-      if (!cur.has(key) || drop.has(key)) continue;
-      const m = re.exec(c);
-      if (!m) continue;
-      // 动宾句（「取下项圈」）得是主角这一侧发的动作；物件在前的主题句（「口球早已取下」）放行
-      if (verbFirst < m.index && !subjectOk) continue;
+    if (last && /^(?:又|再|重新|随后|接着)+(?:戴|系|套|绑|塞|扣)(?:了)?回(?:去|来)$/.test(c)) drop.delete(last);
+    last = undefined;
+    if (RESTRAINT_RELEASE_NEG.test(c) || RESTRAINT_RELEASE_IRREALIS.test(c)) continue;
+    const ownAction = /^[你我]/.test(c) || (named && c.startsWith(named));
+    if (!ownAction && RESTRAINT_RELEASE_NOT_HERS.test(c)) continue;
+    if (/想要|试图|正要|准备|提议|试着|不曾|未能|还未|并没|没法|差点|险些|打算|刚要|不能|无法|别去|莫要|若能|也许|假设|快要/.test(c)) continue;
+    const verb = RESTRAINT_RELEASE_VERB.exec(c);
+    for (const [key,re] of RESTRAINT_RELEASE_WORDS) {
+      if (!cur.has(key)) continue;
+      const item = re.exec(c);
+      if (!item) continue;
+      if (rebind.test(c.slice(item.index + item[0].length)) || rebind.test(c.slice(0,item.index))) {
+        drop.delete(key);
+        continue;
+      }
+      if (!verb) continue;
+      const before = c.slice(0,Math.min(verb.index,item.index));
+      const firstPerson = /^[你我她他俺咱]/.test(before) && modifier.test(before.slice(1));
+      const direct = named && before.startsWith(named) && modifier.test(before.slice(named.length));
+      const helped = (named && ["替","帮","给","为"].some(v=>before.endsWith(v+named)))
+        || /[替帮给为]你$/.test(before) || (!named && /[替帮给为]她$/.test(before));
+      const subject = firstPerson || direct || helped;
+      if (verb.index < item.index) {
+        const object = c.slice(verb.index + verb[0].length,item.index).replace(/^了/,"");
+        const belongs = !!named && object.startsWith(named);
+        if (!subject && !belongs && !object.startsWith("你")) continue;
+        const description = belongs ? object.slice(named.length) : object;
+        if (!/^(?:了|自己|你|的|一枚|那枚|那条|那副|一条|一副|口里|嘴里|脸上|颈上|手上|脚上|身上|了下来)*$/.test(description)) continue;
+      } else {
+        if (before && !subject) continue;
+        const middle = c.slice(item.index + item[0].length,verb.index);
+        if (!/^(?:早已|早就|已经|也|被|给|刚|才|终于|已|便|就|让人|从口中|从脸上|从眼前|的结)*$/.test(middle)) continue;
+      }
       drop.add(key);
+      last = key;
     }
   }
   if (!drop.size) return null;
@@ -692,7 +727,11 @@ const VALID_RESTRAINTS = new Set<string>(Object.keys(ATTIRE_RESTRAINT_LABEL));
 export function applyAttirePatch(raw: unknown, patch?: AttirePatch | null): AttireState {
   let next = normalizeAttire(raw);
   if (!patch || typeof patch !== "object") return next;
-  if (patch.clearAllRestraints) {
+  if (patch.pose && ATTIRE_POSES.includes(patch.pose)) next.pose = patch.pose;
+  if ((patch.clearAllRestraints === true || Array.isArray(patch.removeRestraint) && patch.removeRestraint.includes("gag")) && hasMouthGag(next)) {
+    next.insertables = next.insertables.filter(i=>!isMouthGag(i));
+  }
+  if (patch.clearAllRestraints === true) {
     next = { ...next, restraints: [] };
   }
   if (Array.isArray(patch.removeRestraint)) {
@@ -742,6 +781,13 @@ export function extractWorldPatch(rawOutput: string): { cleanText: string; patch
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { cleanText, patch: null };
     }
+    const conditions = readBodyConditions(parsed.conditions);
+    if (conditions) parsed.conditions = conditions;
+    else delete parsed.conditions;
+    if (parsed.attire && typeof parsed.attire==="object" && !Array.isArray(parsed.attire)) {
+      if (!ATTIRE_POSES.includes(parsed.attire.pose)) delete parsed.attire.pose;
+      if (parsed.attire.clearAllRestraints !== true) delete parsed.attire.clearAllRestraints;
+    } else delete parsed.attire;
     return { cleanText, patch: parsed as WorldOutcomePatch };
   } catch {
     return { cleanText, patch: null };
@@ -751,8 +797,11 @@ export function extractWorldPatch(rawOutput: string): { cleanText: string; patch
 export function buildWorldPatchInstruction(): string {
   return [
     "【可选状态回写协议（只有剧情里**真的发生了**对应事实才输出，没发生就完全省略）】",
-    "若回应里确实发生了：①穿脱衣物/解开或戴上束缚/留下痕迹 ②店长真答应降价/下次免费 ③双方真立下交易/欠账/承诺 ④堕落/性经历/公开露出变化 ⑤主角实际得到/拿到物品 ⑥某人产生或化解了明确偏见/戒备 ⑦某人明确身死 ⑧铺面易主/换掌柜/掌柜空缺 ⑨当街斗殴/抢劫/行凶引发周边警戒，请在回应**最末尾**另起一行附：",
-    '<world_patch>{"attire":{"wear":[{"slot":"outer","name":"旧外袍"}],"removeRestraint":["gag"],"addRestraint":["blindfold"],"clearAllRestraints":false,"addMark":["红痕"]},"items":[{"name":"物件名","quantity":1,"category":"other","source":"获得来源","description":"简述"}],"buff":{"label":"全店7折","discountPct":30,"freeNext":false,"expiresInRounds":3},"contract":{"terms":"承诺内容","owedBy":"player"},"stats":{"corruptionDelta":0,"sexPartnersDelta":0,"exposureDelta":0,"note":"一句简述"},"bias":[{"who":"对方名","reason":"偏见缘由","tone":"negative","strength":2,"resolved":false}],"dead":["确认身死者姓名"],"shopTransfer":{"shopId":"shop","shopName":"铺名","newOwner":"新东家","newManager":"新掌柜","vacant":false,"reason":"缘由"},"alertDelta":0}</world_patch>',
+    "若回应里确实发生了：①穿脱衣物/解开或戴上束缚/姿势改变/留下痕迹/主角昏迷、中毒、定身或恢复 ②店长真答应降价/下次免费 ③双方真立下交易/欠账/承诺 ④堕落/性经历/公开露出变化 ⑤主角实际得到/拿到物品 ⑥某人产生或化解了明确偏见/戒备 ⑦某人明确身死 ⑧铺面易主/换掌柜/掌柜空缺 ⑨当街斗殴/抢劫/行凶引发周边警戒，请在回应**最末尾**另起一行附：",
+    '<world_patch>{"conditions":{"poisoned":true},"attire":{"pose":"sit","wear":[{"slot":"outer","name":"旧外袍"}],"removeRestraint":["gag"],"addRestraint":["blindfold"],"clearAllRestraints":false,"addMark":["红痕"]},"items":[{"name":"物件名","quantity":1,"category":"other","source":"获得来源","description":"简述"}],"buff":{"label":"全店7折","discountPct":30,"freeNext":false,"expiresInRounds":3},"contract":{"terms":"承诺内容","owedBy":"player"},"stats":{"corruptionDelta":0,"sexPartnersDelta":0,"exposureDelta":0,"note":"一句简述"},"bias":[{"who":"对方名","reason":"偏见缘由","tone":"negative","strength":2,"resolved":false}],"dead":["确认身死者姓名"],"shopTransfer":{"shopId":"shop","shopName":"铺名","newOwner":"新东家","newManager":"新掌柜","vacant":false,"reason":"缘由"},"alertDelta":0}</world_patch>',
+    "只回写主角本轮已发生的变化。conditions 只可写 unconscious（昏迷）、poisoned（中毒）、immobilized（定身），发生填 true，明确苏醒、解毒或解除定身填 false。未变省略，不能因意图、疑问、回忆或旁人的状态改动主角。",
+    "attire.pose 按最终姿势填 stand 站立、kneel 跪姿、prostrate 跪伏、bend 弯腰、sit 坐姿、lie 躺卧、spread 双腿分开、legsUp 抬腿、armsBack 双臂反剪。悬吊用 suspension，不推定为站立或落地。",
+    "attire.addRestraint 和 removeRestraint 按最终结果逐项写。rope 绳缚、bound 捆绑、wrist 缚腕、ankle 缚踝、blindfold 眼罩、collar 项圈、leash 牵绳、suspension 悬吊、spreader 分腿器、gag 口球。姿势变化不能自动解除束缚。",
     "严格照剧情写：①口球/口塞等束缚被取下 → `removeRestraint:[\"gag\"]`；若取下的物品交给主角 → 同个 patch 必带 `items`。②别人把外袍等衣物披到主角身上 → `wear`；只是递过去没穿上不算。③`buff.discountPct` 支持正数（打折降价，如 `30` = 7折）和**负数（溢价涨价，如 `-30` = 涨价30%）**，请务必写清 `shopkeeper`。④`contract` 记录双方明确立下的契约/欠账（写清 `withNpc` 与 `terms`）。⑤`dead` 仅填剧情中**明确死亡**者，重伤昏迷不填。⑥`bias` 记录可跨场景持续的印象/偏见，真正和解后才填 `resolved:true`。⑦`shopTransfer` 仅在确实易主/换人/空铺时填（`shopId` 可选 `shop`/`erotic`/`black`）。⑧没发生就省略整个 `world_patch`。⑨在青楼里若主角真的闹事（砸物、动手打人、强抢楼里的人、公然坏了楼里的规矩）：`bias` 给九娘或护院铁牛写 `tone:\"negative\"`、`strength` 至少 2，并视情节写 `alertDelta` 1–3——回执落地时主角会被逐出青楼、禁入八轮，地区关注度也随之上升；只是口角、没守小规矩则按普通 bias 写，未必被逐。",
     "只保留真正用到的键，字段值严格按 JSON。玩家界面会自动隐藏该标签。",
   ].join("\n");

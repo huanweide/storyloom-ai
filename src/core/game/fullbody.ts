@@ -15,6 +15,7 @@
  *   · 每个动作都真调 LLM 让对方（或主角自己的身体）给出第一人称反应；模型失败时有保底，绝不死寂。
  */
 
+import { isMouthGag } from "./body-transition";
 import { addAttireMark } from "./mark-heal";
 import {
   ATTIRE_MARK_MAX,
@@ -161,10 +162,14 @@ export function applyFullbody(attire: AttireState, actId: string, text?: string,
   const a = copy(attire);
   const def = fullbodyActionOf(actId);
   if (!def) return { ok: false, error: "没有这种全身动作。", attire: a, line: "" };
+  if(a.restraints?.includes("suspension") && (def.pose || def.poseAfter) && ["stand","sit","kneel","prostrate","lie"].includes(def.pose || def.poseAfter || "")){
+    return {ok:false,error:"仍在悬吊，须先落地。",attire:a,line:""};
+  }
   let line = def.label;
 
   if (def.release) {
     delete a.restraints;
+    a.insertables=a.insertables.filter(i=>!isMouthGag(i));
     a.pose = "stand";
     return { ok: true, attire: a, line: "松了绑，站起身来" };
   }
@@ -177,6 +182,7 @@ export function applyFullbody(attire: AttireState, actId: string, text?: string,
   if (def.group === "bind" && def.restraint) {
     const cur = a.restraints || [];
     if (cur.includes(def.restraint)) {
+      if(def.restraint==="gag")a.insertables=a.insertables.filter(i=>!isMouthGag(i));
       const nextList = cur.filter((r) => r !== def.restraint);
       if (nextList.length) a.restraints = nextList; else delete a.restraints;
       return { ok: true, attire: a, line: `取下了${ATTIRE_RESTRAINT_LABEL[def.restraint]}`, toggled: "off" };

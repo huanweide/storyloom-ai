@@ -1,92 +1,59 @@
-/* 阵前打击位移（2027-01-02 · 主线 二轮：抛物线物理）
-   命中击退 / 重击腾空 / 破防踉跄 / 闪身躲开——只动 translate / rotate / filter，不触发布局。
-   数值由 core/game/battle-motion.ts 按伤害与站位算好，走这四个变量：
-   --knock-x 推距(有符号) / --knock-lift 腾空高 / --knock-rot 倾角(有符号) / --knock-ms 全程时长。 */
-
-.bf-piece[data-motion="hit"] {
-  animation: bf-knock-hit var(--knock-ms, 380ms) cubic-bezier(0.2, 0.8, 0.3, 1) both;
-  z-index: 20;
+/* 位移统一由 ArtImpact 驱动。此处只画受力、残影和落尘。 */
+.bf-stage .bf-piece[data-engaged="true"] {
+  z-index: 3;
+  will-change: transform;
 }
-.bf-piece[data-motion="heavy"] {
-  animation: bf-knock-heavy var(--knock-ms, 460ms) cubic-bezier(0.16, 0.9, 0.24, 1) both;
-  z-index: 20;
-}
-.bf-piece[data-motion="break"] {
-  animation: bf-knock-break var(--knock-ms, 560ms) cubic-bezier(0.16, 0.9, 0.24, 1) both;
-  z-index: 21;
-}
-.bf-piece[data-motion="dodge"] {
-  animation: bf-dodge-step var(--knock-ms, 460ms) cubic-bezier(0.3, 0.8, 0.3, 1) both;
-  z-index: 19;
-}
-/* 闪身残影：一道往闪避方向拖开的虚像 */
-.bf-piece[data-motion="dodge"]::after {
+.bf-stage .bf-piece[data-motion] { z-index: 4; }
+.bf-stage .bf-piece[data-motion] .bf-face::before {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: 4px;
-  background: linear-gradient(90deg, transparent, #d9f6ff5c);
-  filter: blur(3px);
-  transform: translateX(calc(var(--knock-x, 38px) * -0.5));
-  animation: bf-dodge-ghost var(--knock-ms, 460ms) ease-out both;
+  z-index: 1;
   pointer-events: none;
-  z-index: -1;
+  background: radial-gradient(ellipse, #fff6ca80, #edb05016);
+  box-shadow: inset 0 0 14px #ffd576a1;
+  animation: bf-impact-light 430ms ease-out both;
 }
-/* 重击/破防落地：脚下荡开一圈尘（走 ::before，不占位） */
-.bf-piece[data-motion="heavy"]::before,
-.bf-piece[data-motion="break"]::before {
+.bf-stage .bf-piece:is([data-motion="dodge"],[data-motion="footwork"]) .bf-face::before {
+  background: linear-gradient(110deg, transparent, #b9ecff45, transparent);
+  box-shadow: inset 0 0 15px #95dae580;
+}
+.bf-stage .bf-piece[data-motion="graze"] .bf-face::before {
+  background: linear-gradient(135deg, transparent 46%, #ffd9b6 49%, #fa6e38a8 51%, transparent 54%);
+  box-shadow: none;
+}
+.bf-piece[data-motion="footwork"]::after {
   content: "";
   position: absolute;
-  left: 50%;
-  bottom: -6px;
-  width: 46px;
-  height: 12px;
-  margin-left: -23px;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, #e9d6b480, transparent 70%);
-  opacity: 0;
-  animation: bf-knock-dust var(--knock-ms, 460ms) ease-out both;
+  inset: 0;
+  border: 1px solid #a5f3ec;
+  box-shadow: 0 0 15px #74d1d9ac;
+  animation: bf-step-echo 520ms ease-out both;
   pointer-events: none;
 }
-
-@keyframes bf-knock-hit {
-  0% { translate: -50% -50%; filter: brightness(1); }
-  16% { translate: calc(-50% + var(--knock-x, 12px)) calc(-50% - 2px); filter: brightness(1.8); }
-  46% { translate: calc(-50% + var(--knock-x, 12px) * 0.62) -50%; filter: brightness(1.25); }
-  76% { translate: calc(-50% + var(--knock-x, 12px) * -0.08) -50%; filter: brightness(1.06); }
-  100% { translate: -50% -50%; filter: brightness(1); }
+.bf-piece:is([data-motion="heavy"],[data-motion="break"])::before {
+  content: "";
+  position: absolute;
+  left: 15%;
+  bottom: -5px;
+  width: 70%;
+  height: 12px;
+  background: radial-gradient(ellipse, #f6d49eb3, transparent 70%);
+  animation: bf-knock-dust 600ms ease-out both;
+  pointer-events: none;
 }
-@keyframes bf-knock-heavy {
-  0% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
-  14% { translate: calc(-50% + var(--knock-x, 20px)) calc(-50% - var(--knock-lift, 6px)); rotate: var(--knock-rot, 4deg); filter: brightness(2); }
-  40% { translate: calc(-50% + var(--knock-x, 20px) * 0.84) calc(-50% - var(--knock-lift, 6px) * 0.45); rotate: calc(var(--knock-rot, 4deg) * 0.6); filter: brightness(1.4); }
-  66% { translate: calc(-50% + var(--knock-x, 20px) * 0.5) -50%; rotate: calc(var(--knock-rot, 4deg) * 0.2); filter: brightness(1.12); }
-  86% { translate: calc(-50% + var(--knock-x, 20px) * -0.05) -50%; rotate: 0deg; }
-  100% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
+@keyframes bf-impact-light {
+  from { opacity: .92; }
+  to { opacity: 0; }
 }
-@keyframes bf-knock-break {
-  0% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
-  12% { translate: calc(-50% + var(--knock-x, 28px)) calc(-50% - var(--knock-lift, 12px)); rotate: var(--knock-rot, 9deg); filter: brightness(2.2) saturate(1.3); }
-  36% { translate: calc(-50% + var(--knock-x, 28px) * 0.92) calc(-50% - var(--knock-lift, 12px) * 0.32); rotate: calc(var(--knock-rot, 9deg) * 0.8); filter: brightness(1.6); }
-  52% { translate: calc(-50% + var(--knock-x, 28px) * 0.84) calc(-50% + 5px); rotate: calc(var(--knock-rot, 9deg) * -0.35); filter: brightness(1.3); }
-  72% { translate: calc(-50% + var(--knock-x, 28px) * 0.38) calc(-50% + 2px); rotate: calc(var(--knock-rot, 9deg) * 0.12); filter: brightness(1.15); }
-  100% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
-}
-@keyframes bf-dodge-step {
-  0% { translate: -50% -50%; opacity: 1; }
-  26% { translate: calc(-50% + var(--knock-x, 38px)) calc(-50% - var(--knock-lift, 8px)) scale(0.95); opacity: 0.42; }
-  56% { translate: calc(-50% + var(--knock-x, 38px)) calc(-50% - var(--knock-lift, 8px) * 0.3) scale(0.98); opacity: 0.85; }
-  100% { translate: -50% -50%; opacity: 1; }
-}
-@keyframes bf-dodge-ghost {
-  0% { opacity: 0; }
-  22% { opacity: 0.9; }
-  100% { opacity: 0; }
+@keyframes bf-step-echo {
+  from { opacity: .9; transform: scale(.94); }
+  to { opacity: 0; transform: scale(1.2); }
 }
 @keyframes bf-knock-dust {
-  0%, 30% { opacity: 0; transform: scale(0.5); }
-  58% { opacity: 0.75; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1.5); }
+  0%, 32% { opacity: 0; transform: scale(.55); }
+  58% { opacity: .8; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.55); }
 }
 
 /* 战录：每条回合前面一枚「重演」钮，正文照原样排版 */
@@ -146,19 +113,36 @@
   background: #2a1e13;
 }
 
-/* 被推到舞台边（夹住，出不了界）：外缘压一圈亮边，读作「顶到边了」 */
-.bf-piece[data-bound="true"] {
-  box-shadow:
-    inset 0 0 0 2px #ffd98ab8,
-    0 0 22px #ffd98a55,
-    0 10px 24px #070808b0;
+.bf-scrub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #efcf94;
 }
-
+.bf-scrub input[type="range"] {
+  min-width: 65px;
+  min-height: 26px;
+  flex: 1 1 85px;
+  accent-color: #efbb65;
+  padding: 0;
+  cursor: pointer;
+}
+.bf-scrub .bf-replay { margin: 0; }
+.bf-history-head:has(.bf-scrub) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #101716;
+  padding: 5px 4px;
+}
 @media (prefers-reduced-motion: reduce) {
-  .bf-piece[data-motion] { animation: none !important; }
-  .bf-piece[data-motion="dodge"]::after,
-  .bf-piece[data-motion="heavy"]::before,
-  .bf-piece[data-motion="break"]::before { display: none; }
+  .bf-piece[data-motion]::after,
+  .bf-piece[data-motion]::before,
+  .bf-stage .bf-piece[data-motion] .bf-face::before { display: none; }
 }
 
 /* 本事页签 · 我的必杀 */
@@ -203,12 +187,110 @@
   text-shadow: 0 1px 0 #000;
 }
 
-/* 对手的必杀块：冷铁色，和玩家那块金线区分开 */
-.bf-ultimate-foe {
-  border-color: #7d9bbf66;
-  border-left-color: #9cc4f0;
-  background: linear-gradient(180deg, #16202bcc, #0c1016cc);
+/* 进攻架势仅选择，左侧动作才执行。提示独立于滚动区。 */
+.bf-help {
+  position: fixed; z-index: 3100; pointer-events: none; transform: translateX(-50%);
+  width: min(258px,88vw); padding: 10px 13px; color: #ffecc0;
+  background: #101e1ff7; box-shadow: 0 6px 21px #02070980; border: 1px solid #bd9b62;
+  font-size: 14px; line-height: 1.6; border-radius: 5px;
 }
-.bf-ultimate-foe .bf-ultimate-h { color: #9cc4f0; }
-.bf-ultimate-foe em { color: #dbeaff; }
-.bf-ultimate-foe .bf-ultimate-h button { border-color: #7d9bbf73; color: #cfe2f8; }
+.bf-help[data-above="true"] { transform: translate(-50%,-100%); }
+.bf-category { font-weight: 500; font-size:13px; color:#d4ba83; margin:9px 0 5px; letter-spacing:.12em; }
+.bf-stage .bf-hand .bf-stance-bar { grid-template-columns:1fr 1fr 1.45fr; gap:4px; margin:0; }
+.bf-stage .bf-hand .bf-stance-bar button { padding:6px 2px; font-size:14px; letter-spacing:0; }
+.bf-steps > div { display:grid; grid-template-columns:1fr auto; gap:6px; margin-bottom:6px; }
+.bf-steps button:first-child { display:flex; align-items:center; justify-content:space-between; color:#c3f4ed; border-color:#469286; background:#123431; }
+.bf-steps small { color:#96cfc2; font-size:12px; }
+.bf-step-tag { position:absolute; left:5%; top:4%; padding:1px 5px; background:#13383a; color:#adfff6; font-size:12px; }
+.bf-prepared { color:#a8ece5; }
+.bf-stage .bf-hand .bf-arts { gap:5px; margin-bottom:2px; }
+.bf-sighting { font-size:14px; line-height:1.6; padding:4px 8px; color:#f1deb8; border-left:2px solid #bfa26a; background:#081715; margin:6px 0; }
+.bf-sighting summary { color:#f0c675; cursor:pointer; }
+.bf-sighting dl { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:9px; row-gap:6px; margin:7px 0; }
+.bf-sighting dt { color:#a6ccc0; }
+.bf-sighting dd { margin:0; overflow-wrap:anywhere; }
+.bf-history-row > div { min-width:0; }
+.bf-stage .bf-thinking { color:#edd18a; }
+.bf-stage header select { min-width:0; max-width:132px; padding:4px; font-size:14px; }
+@media(max-width:760px){
+  .bf-stage header:has([aria-label="试招陪练"]) :is(nav,strong,span) {display:none;}
+  .bf-stage header:has([aria-label="试招陪练"]) {overflow-x:auto;justify-content:flex-start;}
+  .bf-stage header select { flex:0 0 92px; font-size:13px; }
+  .bf-category { margin:5px 0 2px; }
+  .bf-stage .bf-hand .bf-stance-bar button {font-size:13px;padding:4px 1px;}
+  .bf-stage .bf-hand .bf-scroll {scrollbar-width:thin;}
+}
+
+.bf-stage { background-color:#10191b; }
+.bf-stage .bf-scene { pointer-events:none; }
+.bf-stage:before { background:radial-gradient(ellipse 43% 27% at 42% 50%, #060b10ab, transparent), linear-gradient(#10191a2b,#09131462); }
+.bf-stage main { overflow:clip; }
+.bf-stage main[data-moving="true"] .bf-bubbles {opacity:0;}
+.bf-stage .bf-center {padding:0; border:0; background:none;max-height:23%; width:52%; overflow:hidden; color:#fff6de; text-shadow:0 1px 2px #000,0 0 6px #000,0 0 16px #000; pointer-events:none;}
+.bf-stage .bf-center h2 {font-size:clamp(17px,3.2cqh,25px);font-weight:600;color:#ffe3a4;letter-spacing:.08em;}
+.bf-stage .bf-center p {font-size:clamp(13px,2.5cqh,17px);line-height:1.48;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance;}
+.bf-stage .bf-center[data-targeting="true"] h2{color:#ffd2c2;text-shadow:0 1px 2px #360000,0 0 8px #c4180a,0 0 18px #831b0d;}
+.bf-stage .bf-piece[data-aim="true"] {outline:2px solid #ff694c;box-shadow:0 0 0 4px #5d180f,0 0 23px #ce2c19ad;}
+.bf-stage .bf-piece[data-aim="true"]::after{content:"出手";position:absolute;bottom:2px;left:50%;translate:-50% 65%;background:#a32018;border:1px solid #ffb793;color:#fff2d4;white-space:nowrap;font:600 13px/1.3 "KaiTi",serif;padding:2px 10px;border-radius:2px;z-index:3}
+.bf-bubbles {position:absolute;inset:0;pointer-events:none;z-index:9;transition:opacity .12s ease}
+.bf-bubble {position:absolute;visibility:hidden;box-sizing:border-box;width:min(32cqw,258px);margin:0;padding:4px 10px 5px;max-height:24cqh;overflow:auto;scrollbar-width:thin;pointer-events:auto;border-inline-start:2px solid #eac385;background:linear-gradient(90deg,#0e191cde,#101a1cb0 73%,transparent);color:#fff6da;font-size:clamp(13px,2.45cqh,17px);line-height:1.48;overflow-wrap:anywhere;text-shadow:0 1px 2px #000,0 0 5px #000}
+.bf-bubble[data-dock=left]{background:linear-gradient(270deg,#0e191cde,#101a1cb0 73%,transparent);border-left:none;border-right:2px solid #eac385;}
+.bf-bubble b{display:block;color:#ffdb97;font-weight:600;letter-spacing:.08em;font-size:.85em}
+.bf-bubble[data-self=true]{border-color:#75dbc8}
+.bf-bubble[data-self=true] b{color:#9bf1db}
+.bf-stage .bf-notes label,.bf-stage .bf-notes .bf-input {display:flex; gap:7px;align-items:center;margin:0}
+.bf-notes span{color:#e8ca99;font-size:14px;white-space:nowrap}
+.bf-stage .bf-notes input{min-width:0;flex:1;width:0;font-size:14px;padding:7px}
+.bf-stage .bf-notes input::placeholder{color:#b2bcb3}
+.bf-stage .bf-notes button{font-size:14px;padding:6px 8px}
+.bf-stage .bf-wards{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 7px;font-size:13px;color:#afdae4}
+.bf-stage .bf-wards button{background:#102534;color:#c6e5fa;border:1px solid #528bac;font-size:14px;padding:6px 9px}
+.bf-stage .bf-charge{display:flex;width:100%;align-items:center;justify-content:space-between;gap:6px;margin:3px 0;padding:5px 7px;font-size:15px;background:#241e19;border:1px solid #6c5436;color:#e0c18d;}
+.bf-stage .bf-charge:disabled{opacity:1}
+.bf-stage .bf-charge[data-full=true]{background:#782b18;border-color:#ffca74;color:#fff2b8}
+.bf-charge i{display:inline-block;width:10px;height:10px;background:#1c1a18;border:1px solid #977644;rotate:45deg;margin:0 5px 0 3px}
+.bf-charge i[data-lit=true]{background:#ffca56;box-shadow:0 0 9px #f28932}
+.bf-stage .bf-ultimate em{font-size:13px;letter-spacing:0;line-height:1.38}
+.bf-stage .bf-hand{min-width:0}
+.bf-stage .bf-ultimate{padding:6px 8px}
+.bf-stage footer > span:not(.bf-thinking){max-height:3em;overflow:auto}
+@container (max-width:470px){.bf-bubble{width:35cqw;font-size:12px;line-height:1.32;max-height:27cqh;padding:3px 5px}.bf-stage .bf-center p{font-size:12px;-webkit-line-clamp:1}.bf-stage .bf-center h2{font-size:15px}}
+
+.bf-stage .bf-ultimate-h{font-size:13px;color:#efc27b}
+.bf-stage .bf-ultimate-h button{font-size:13px;letter-spacing:.08em;border-radius:3px;padding:3px 10px}
+.bf-stage .bf-forge{display:grid;gap:7px;margin-top:10px;grid-template-columns:1fr auto}
+.bf-stage .bf-forge :is(select,input,small){grid-column:1/-1;min-width:0;width:100%}
+.bf-stage .bf-forge button,.bf-stage .bf-forge input,.bf-stage .bf-forge select{font-size:14px;padding:6px 9px}
+.bf-stage .bf-forge button:first-of-type{background:#724625;border-color:#deaa6f}
+.bf-stage .bf-forge small{font-size:13px;color:#ddcaac;line-height:1.55}
+.bf-stage .bf-forge [role=alert],.bf-stage .bf-forge-error{color:#ffb49b}
+.bf-stage .bf-charge[data-full=true]:enabled{background:linear-gradient(106deg,#641e10,#963718,#692013);box-shadow:inset 0 0 12px #ffcb602b}
+.bf-stage .bf-charge[data-full=true]:enabled:hover{background:#883019;outline:1px solid #ffdd84}
+.bf-stage .bf-hand .bf-arts button[aria-pressed=true]{border-color:#f7d492;background:#714124;color:#fff4d8}
+.bf-stage main[data-moving=true] .bf-bubbles{pointer-events:none}
+.bf-stage main[data-moving=true] .bf-bubble{pointer-events:none}
+.bf-stage .bf-hit-pop{font-variant-numeric:tabular-nums;pointer-events:none}
+.bf-stage .bf-ultimate-h .bf-inscribe:disabled{cursor:progress}
+
+.bf-stage .bf-signature-desc{display:block;font-size:12px;line-height:1.4;color:#d7b981;margin-top:4px}
+.bf-stage .bf-ultimate .bf-forge :is(input,select){box-sizing:border-box}
+
+/* 本事条留出目标选择的空间。战录里的招印只从已落招的记录绘制。 */
+.bf-stage .bf-glyph {width:32px;height:32px;flex:none;border:1px solid #c1a35b61;border-radius:3px;pointer-events:none}
+.bf-stage .bf-hand .bf-arts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(115px,100%),1fr));align-items:stretch}
+.bf-stage .bf-hand .bf-arts button,.bf-stage .bf-wards button,.bf-stage .bf-steps button:first-child{
+  display:flex;gap:6px;align-items:center;text-align:left;justify-content:flex-start;min-width:0;padding:3px 5px;white-space:normal;
+}
+.bf-stage .bf-arts button span{min-width:0;line-height:1.18;overflow-wrap:anywhere;pointer-events:none}
+.bf-stage .bf-arts button small,.bf-stage .bf-technique small{display:block;color:#c7c5a8;font:12px/1.5 serif;letter-spacing:.04em}
+.bf-stage .bf-arts button[aria-pressed=true] small{color:#ffe2b4}
+.bf-stage .bf-steps button:first-child small,.bf-stage .bf-charge span:last-child{margin-left:auto;flex:none}
+.bf-stage .bf-charge span:first-of-type{text-align:left;overflow-wrap:anywhere}
+.bf-stage .bf-charge .bf-glyph{width:40px;border-color:#c49556}
+.bf-stage .bf-technique{display:flex;align-items:center;gap:8px;margin-top:6px;color:#f8dfac}
+.bf-stage .bf-technique[data-triggered=true] small{color:#9bf4cf}
+.bf-stage .bf-technique[data-triggered=false] small,.art-impact[data-triggered=false] .art-reading{color:#dbd4bf}
+.art-impact[data-triggered=true][data-form="回澜"] .art-reading{color:#97ffda}
+.art-impact[data-triggered=true][data-form="透劲"] .art-reading{color:#ffe19d}
+.art-impact[data-triggered=true][data-form="摧锋"] .art-reading{color:#ffb094}
+.art-impact[data-triggered=true][data-form="追影"] .art-reading{color:#e5c5ff}

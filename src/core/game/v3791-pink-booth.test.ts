@@ -62,7 +62,7 @@ describe("v3.79.1 · 粉偶分层脱衣与妆阁衣装系统联动", () => {
     const core = read("src/core/game/pink-layers.ts");
     expect(src).toContain('from "@/core/game/pink-layers"');
     expect(core).toContain("export function pinkLayersFromAttire");
-    expect(src).toContain("const layers = pinkLayersFromAttire(attire)");
+    expect(src).toContain("const layers = pinkLayersFromAttire(attire,!fitting)");
     expect(src).toContain("apiRef.current?.applyPinkLayers(layersRef.current)");
     expect(src).toContain("applyNudeSkin(!next.hosiery)");
     expect(src).toContain("if (jewelry) jewelry.visible = next.accessory");

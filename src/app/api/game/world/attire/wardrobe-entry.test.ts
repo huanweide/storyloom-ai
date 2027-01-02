@@ -88,3 +88,53 @@ it("衣柜收起后，保留物品编号的旧件可以重新装备",async()=>{
   expect(store.sheets.阿竹.attire.offIds.outer).toBe("wf:1");
   expect(setCraftWorn(store.sheets.阿竹,store.items[0],true).attire.worn.outer.itemId).toBe("wf:1");
 });
+
+it("妆阁空行囊不能凭空添加器具，手输名字也不行",async()=>{
+  const before=structuredClone(store.sheets);
+  for (const [action,payload] of [["insert",{name:"羊脂玉塞",where:"rear"}],["insert",{name:"口球",where:"mouth"}],["restraint",{restraint:"blindfold",on:true}],["restraint",{restraint:"collar",on:true}]] as const){
+    expect((await post(action,payload)).status).toBe(409);
+  }
+  expect(store.sheets).toEqual(before);
+});
+it("只可选本人有余量的实物，占用后取下可再用，旧档取下不送道具",async()=>{
+  store.items=["羊脂玉塞","丝绒眼罩","玄铁项圈","软皮口球","黑曜渐变拉珠","玉塞","按摩棒"].map((name,i)=>({
+    name,category:"other",owner:i===2?"旁人":"阿竹",quantity:i===3?0:1,hidden:i===4,damaged:i===6,source:"坊市",acquiredRound:1,
+  }));
+  store.sheets.旁人={attire:{insertables:[{name:"玉塞",where:"rear",at:1}]}};
+  const tools=async()=>((await (await GET(new Request(url))).json()).tools as {name:string}[]).map(t=>t.name).sort();
+  expect(await tools()).toEqual(["羊脂玉塞","丝绒眼罩"].sort());
+  expect((await post("restraint",{restraint:"collar",on:true})).status).toBe(409);
+  expect((await post("insert",{name:"玉塞",where:"rear"})).status).toBe(409);
+  expect((await post("insert",{name:"羊脂玉塞",where:"rear"})).status).toBe(200);
+  expect(await tools()).toEqual(["丝绒眼罩"]);
+  expect((await post("insert",{name:"羊脂玉塞",where:"front"})).status).toBe(409);
+  expect((await post("restraint",{restraint:"blindfold",on:true})).status).toBe(200);
+  expect(await tools()).toEqual([]);
+  expect((await post("pullout",{name:"羊脂玉塞",where:"rear"})).status).toBe(200);
+  expect(await tools()).toEqual(["羊脂玉塞"]);
+  store.items=[];
+  expect((await post("restraint",{restraint:"blindfold",on:false})).status).toBe(200);
+  expect(await tools()).toEqual([]);
+  expect(store.items).toHaveLength(0);
+});
+
+
+it("同一件器具并发使用只有一次通过，旧档取出不生成库存",async()=>{
+  store.items=[{name:"羊脂玉塞",quantity:1,owner:"阿竹",source:"黑市",acquiredRound:1,category:"other"}];
+  const replies=await Promise.all(["front","rear"].map(where=>post("insert",{where,name:"羊脂玉塞"})));
+  expect(replies.map(r=>r.status).sort()).toEqual([200,409]);
+  expect(store.sheets.阿竹.attire.insertables).toHaveLength(1);
+  store.items=[];
+  expect((await post("pullout",{name:"羊脂玉塞"})).status).toBe(200);
+  expect(store.items).toEqual([]);
+  expect((await post("insert",{name:"羊脂玉塞",where:"rear"})).status).toBe(409);
+});
+it("另一个佩戴入口也不能凭空使用眼罩",async()=>{
+  const {POST:fullbody}=await import("../fullbody/route");
+  const response=await fullbody(new Request(url,{method:"POST",body:JSON.stringify({
+    sessionId:"play",with:"阿竹",act:"bind-blindfold",
+  })}));
+  expect(response.status).toBe(409);
+  expect((await response.json()).error).toContain("行囊");
+  expect(store.sheets.阿竹.attire.restraints).toBeUndefined();
+});

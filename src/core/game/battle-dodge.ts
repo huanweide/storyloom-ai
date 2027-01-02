@@ -1,16 +1,11 @@
-/**
- * 闪身判定（2027-01-02 · 主线第四轮）
- *
- * 以前「闪避」只是演出层的位移：判定里没有「躲开」这一说，只有挡、对轰、挨打，
- * 所谓闪避只出现在「逃跑成功」的战报里。这里把闪身接回判定：
- *   看速度差 → 看有没有踏出轻功身法 → 看是不是被境界压制 → 看对面是不是大招。
- * 确定性、零随机、可回放：同样的场面永远得同样的结果（战录回头重看不会变）。
- * 纯函数、零依赖。
- */
-
+/** 身法改变脱离攻击轨迹的机会。先按速度、封路和预备动作算窗口，再确定擦伤。 */
 export type DodgeKind = "evade" | "graze";
 
 export interface DodgeInput {
+  /** 实战由服务器按本场、出手序号和双方生成。读档与重试复用同一判断。 */
+  roll?: number;
+  prepared?: boolean;
+  pursuit?: boolean;
   /** 攻方身法速度（stats.speed） */
   attackerSpeed: number;
   /** 守方身法速度（stats.speed） */
@@ -51,58 +46,33 @@ export const DODGE = {
 
 const num = (n: unknown) => (Number.isFinite(n) ? (n as number) : 0);
 
-/**
- * 一闪之判：
- * - 被境界压制（crush）：闪不开，只能硬偏半身（×0.75）
- * - 对面是势满大招：须「速度不吃亏 + 踏出身法」才闪得掉，否则擦中半边（×0.5）
- * - 普通一手：速度不吃亏 → 闪开；速度差 ≤ footworkGrace 且踏出身法 → 靠身法补上闪开；
- *   否则擦中：差得不多 ×0.45，差一大截 ×0.7
- */
+export function dodgeChance(input: DodgeInput):number {
+  const gap=num(input.defenderSpeed)-num(input.attackerSpeed);
+  const base=input.footwork ? 0.78 : 0.42;
+  const ready=input.footwork && input.prepared ? 0.14 : 0;
+  const chance=Math.max(0, Math.min(0.98, base+ready+gap*0.028));
+  return chance*(input.pursuit?0.72:1)*(input.crush ? 0.32 : 1)*(input.ultimate ? (input.footwork ? 0.68 : 0.24) : 1);
+}
+
 export function dodgeOutcome(input: DodgeInput): DodgeOutcome {
   const gap = num(input.defenderSpeed) - num(input.attackerSpeed);
   const foot = !!input.footwork;
-
+  // 不带抽样值时用于预览通常结果。所有交手在服务端交入本次抽样值。
+  if ((input.roll ?? 0.4) < dodgeChance(input)) {
+    return {kind:"evade",dmgScale:0,byFootwork:foot,
+      line:foot ? "身法一转，从来招外侧滑了过去。" : "肩头一沉，让过来势。"};
+  }
   if (input.crush) {
     return {
       kind: "graze",
       dmgScale: DODGE.crushGrazeScale,
       line: "被对方气势钉死在原地，只来得及偏开半边身子。",
-      byFootwork: false,
+      byFootwork: foot,
     };
   }
 
   if (input.ultimate) {
-    if (foot && gap >= 0) {
-      return {
-        kind: "evade",
-        dmgScale: 0,
-        line: "脚下踏着身法，抢在大招落下之前闪出了圈。",
-        byFootwork: true,
-      };
-    }
-    return {
-      kind: "graze",
-      dmgScale: DODGE.ultimateGrazeScale,
-      line: "大招压得太沉，只擦着半边身子躲开。",
-      byFootwork: foot,
-    };
-  }
-
-  if (gap >= 0) {
-    return {
-      kind: "evade",
-      dmgScale: 0,
-      line: foot ? "脚下一错，踏着身法闪开来势。" : "肩头一沉，让过来势。",
-      byFootwork: foot,
-    };
-  }
-  if (foot && gap >= -DODGE.footworkGrace) {
-    return {
-      kind: "evade",
-      dmgScale: 0,
-      line: "身法一展，硬生生从来招底下滑了过去。",
-      byFootwork: true,
-    };
+    return {kind:"graze",dmgScale:DODGE.ultimateGrazeScale,line:"大招压得太沉，只避开半边。",byFootwork:foot};
   }
   if (gap >= -DODGE.grazeGrace) {
     return {

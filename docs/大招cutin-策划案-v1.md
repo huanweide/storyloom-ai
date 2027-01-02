@@ -22,7 +22,7 @@
 
 ## 1 · 演出长什么样（三层，一屏 ~0.7 秒）
 
-```
+```text
 ┌────────────────────────────────────────────────┐
 │ ▬▬▬▬▬▬▬▬ 上墨条（letterbox）▬▬▬▬▬▬▬▬              │
 │                                                │
@@ -77,7 +77,7 @@
 
 全部走已有字段，不新增表、不加 LLM 调用：
 
-```
+```text
 BattleMove
   ├─ actor ──→ field.fighters.find(name) → { portrait, side, hp/max, qi, momentum, exposed, masked }
   │                                        → 小人头像（现成 URL）+ 血线/濒死态

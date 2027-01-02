@@ -145,9 +145,9 @@ export interface GameExtensions {
   goals: PlayerGoal[];
   /** v3.80.0 跑团桌面：每回合的戏外回执（按轮次字典，判定/关系 Δ/物品/时钟），零迁移、刷新可回装 */
   turnReceipts?: Record<string, TurnReceipt>;
-  /** 幕后暗线剧场：读者可见、主角默认不知情的完整幕后戏（5–8 轮对话 + 拍板结论） */
+  /** 幕后戏随幕保存个人记忆，主角不会自动知情 */
   offscreenScenes?: OffscreenScene[];
-  /** 幕后暗线配置：自动开关、触发频率、默认倾向与常驻引导词 */
+  /** 幕后配置：大事开关、默认倾向与常驻引导词 */
   offscreenConfig?: OffscreenConfig;
   /** P0 无上限模式：上次后台阶段总结时的字数水位（防重复触发） */
   lastRollingSummaryWords?: number;

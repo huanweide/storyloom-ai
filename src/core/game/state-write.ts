@@ -46,7 +46,7 @@ export type SessionMutateResult<T> = SessionChanges & {result?:T;
   // 钱物与穿戴同时变更时，在会话锁内重读角色卡，同一事务提交三份状态。
   withSheets?: {
     sagaId: string;
-    settle: (sheets: SheetsCtx["sheets"]) => SessionChanges & {saveSheets?: boolean};
+    settle: (sheets: SheetsCtx["sheets"], relations?: unknown) => SessionChanges & {saveSheets?: boolean};
     // 需要家事簿时同读同写，角色与家事共用同一份版本号。
     updateLedger?: LedgerChange;
     updateRelations?: LedgerChange;
@@ -177,7 +177,7 @@ export function createStateWriter(store: StateStore) {
       return exclusive("saga:"+joint.sagaId,async()=>{
         const snapshot = await store.readSheets(joint.sagaId, !!joint.updateLedger, !!joint.updateRelations);
         if (!snapshot) throw new StateWriteError("找不到这个游戏本", 404);
-        const extra = joint.settle(snapshot.sheets);
+        const extra = joint.settle(snapshot.sheets, snapshot.relations);
         if (!extra.saveSheets) return commit(extra);
         return commit(extra, {
           sagaId: joint.sagaId,

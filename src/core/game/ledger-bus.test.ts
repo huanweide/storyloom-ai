@@ -6,6 +6,32 @@ import { describe, it, expect, vi } from "vitest";
 import { LEDGER_EVENT, notifyLedgerChanged, onLedgerChanged, type LedgerChangeDetail } from "./ledger-bus";
 
 describe("ledger-bus · 右侧面板与跑团桌面之间的账本广播", () => {
+  it("另一个页签只通知重读，取消订阅就停，不广播人物名或内容",()=>{
+    const subscribers = new Set<Channel>();
+    class Channel {
+      onmessage: ((e:{data:unknown})=>void)|null=null;
+      constructor(){subscribers.add(this);}
+      postMessage(data:unknown){for(const c of subscribers) if(c!==this)c.onmessage?.({data});}
+      close(){subscribers.delete(this);}
+    }
+    vi.stubGlobal("BroadcastChannel",Channel);
+    try {
+      const fn=vi.fn();
+      const off=onLedgerChanged(fn);
+      const other=new Channel();
+      const messages:unknown[]=[];
+      other.onmessage=e=>messages.push(e.data);
+      notifyLedgerChanged("attire","小雨");
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(messages).toEqual(["refresh"]);
+      other.postMessage("refresh");
+      expect(fn).toHaveBeenCalledTimes(2);
+      off();other.postMessage("refresh");
+      expect(fn).toHaveBeenCalledTimes(2);
+      other.close();
+    } finally {vi.unstubAllGlobals();}
+  });
+
   it("广播一次带来源的信号，订阅者收得到", () => {
     const got: LedgerChangeDetail[] = [];
     const off = onLedgerChanged((d) => got.push(d));
@@ -57,18 +83,15 @@ describe("ledger-bus · 右侧面板与跑团桌面之间的账本广播", () =>
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it("桌面两个页签都用自己的拉取地址（同一本账，不另起一份）", async () => {
+  it("人物与衣装由同一个快照刷新，不另起两份轮询", async () => {
     const fs = await import("node:fs");
-    const path = await import("node:path");
-    const src = fs.readFileSync(path.join(process.cwd(), "src/components/game/saga/DeskPanels.tsx"), "utf8");
-    expect(src).toContain('from "@/core/game/ledger-bus"');
-    // 人物页与衣装页各订阅一次广播
-    expect((src.match(/onLedgerChanged\(/g) || []).length).toBeGreaterThanOrEqual(2);
-    // 订阅后只做一件事：tick +1 → 重新拉真实读数
-    expect(src).toContain("setTick((t) => t + 1)");
-    // 接口仍是唯一的读数来源
-    expect(src).toContain("/api/game/world/relation?sessionId=");
-    expect(src).toContain("/api/game/world/attire?sessionId=");
+    const page = fs.readFileSync("src/app/gamesaga/[sagaId]/page.tsx","utf8");
+    const panels = fs.readFileSync("src/components/game/saga/DeskPanels.tsx","utf8");
+    expect(page.match(/people=\{deskPeople\}/g)).toHaveLength(2);
+    expect(page).toContain('onLedgerChanged(() => setSelfAttireRev');
+    expect(page).toContain('setDeskSnapshot({key:deskKey,people:cr.sheets})');
+    expect(panels).not.toContain("/api/game/world/relation?");
+    expect(panels).not.toContain("/api/game/world/attire?");
   });
 
   it("页面写入口都广播：传音关窗、互动关窗/转传音、角色卡关窗与花用物品走检定", async () => {

@@ -10,7 +10,7 @@ const h = vi.hoisted(() => {
     file: "",
     chunks: [] as string[],
     onBeforeChunk: undefined as ((idx: number) => Promise<void> | void) | undefined,
-    completeText: vi.fn(async () => ({ content: "" })),
+    completeText: vi.fn(async (system:string,user:string) => (await import("./test-helpers/single-intent")).singleIntent(system,user)),
   };
 });
 

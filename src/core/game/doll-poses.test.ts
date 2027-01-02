@@ -175,11 +175,12 @@ describe("自由姿态库 + 穿脱动画 + 效果演示（v3.103.0 → v3.105.0�
     expect(sfx).toContain("export function playSlap(");
     expect(sfx).toContain("export function playVoice(");
     expect(sfx).toContain("export async function renderSfxOffline(");
-    for (const g of ["female", "male"]) expect(sfx).toContain(`${g}: {`);
-    for (const m of ["soft", "gasp", "moan", "sigh", "climax"]) expect(sfx).toContain(`${m}: {`);
+    const voices = read("src/core/game/doll-voice.ts");
+    for (const g of ["female", "male"]) expect(voices).toContain(`${g}: {`);
+    for (const m of ["soft", "gasp", "moan", "sigh", "climax"]) expect(voices).toContain(`${m}: {`);
     expect(sfx).toContain("playStrikeSfx");
-    // 音效全部程序化合成，不依赖外部音频文件
-    expect(sfx).not.toMatch(/\.(mp3|wav|ogg)/);
+    expect(sfx).toContain("/audio/sfx/wardrobe/");
+    expect(sfx).not.toContain("createOscillator(");
   });
 });
 

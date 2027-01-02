@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 阵前舞台 · 必杀宣言自动落笔 / 换招 / 对手必杀面板（2027-01-02 二轮）
+ * 阵前舞台 · 本人必杀与旧战录知情边界
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -16,7 +16,7 @@ function makeField(ultimates: NonNullable<FieldView["ultimates"]>): FieldView {
       name, id: "p" + i, hp: 100, max: 100, masked: false, side: i ? "right" : "left", portrait: "/portrait.webp",
     })),
     queue: ["p0"], me: "p0",
-    spent: {}, skills: ["穿云掌"], aliases: {}, bag: [], ground: [], rounds: [],
+    spent: {}, skills: ultimates.沈青?.swapTo ? ["穿云掌",ultimates.沈青.swapTo] : ["穿云掌"], aliases: {}, bag: [], ground: [], rounds: [],
     ultimates,
   };
 }
@@ -42,19 +42,18 @@ function mount(field: FieldView) {
   return { ults, cmds };
 }
 
-it("开局自动落笔：只为还没写过、或该换招的人开口（一次一人，已写过的不重复烧模型）", async () => {
+it("开局自动落笔：即使旧战录里有其他人的资料也只写自己的", async () => {
   const { ults } = mount(
     makeField({
-      沈青: { line: "我这一剑，问过天下。", art: "追风刺", drafted: true },
+      沈青: { line: "我这一剑，问过天下。", art: "追风刺", drafted: false },
       陆云: { line: "云在人在。", art: "断云掌", drafted: true },
       燕五: { line: "先手为强。", drafted: false },
     }),
   );
   await waitFor(() => expect(ults).toHaveLength(1));
-  expect(ults[0]).toMatchObject({ sagaId: "s", name: "燕五", occasion: "初始" });
+  expect(ults[0]).toMatchObject({ sagaId: "s", name: "沈青", occasion: "初始" });
   expect(ults[0].newArt).toBeUndefined();
-  // 已由本人写过的两位不重复请求
-  expect(ults.some((u) => u.name === "沈青" || u.name === "陆云")).toBe(false);
+  expect(ults.some((u) => u.name !== "沈青")).toBe(false);
 });
 
 it("学成更好的必杀（swapTo）→ 自动请角色换招重拟，并把新招名带上", async () => {
@@ -69,7 +68,7 @@ it("学成更好的必杀（swapTo）→ 自动请角色换招重拟，并把新
   await waitFor(() => expect(screen.getByLabelText("我的必杀技").textContent).toContain("断念拳"));
 });
 
-it("对手也有自己的必杀：选中对方 → 本事页签显示 TA 的宣言，可让 TA 自己重说一句", async () => {
+it("选中对方也看不到旧档未亮出的宣言，不能改写对方", async () => {
   const { ults } = mount(
     makeField({
       沈青: { line: "我这一剑，问过天下。", drafted: true },
@@ -77,10 +76,8 @@ it("对手也有自己的必杀：选中对方 → 本事页签显示 TA 的宣�
     }),
   );
   fireEvent.click(document.querySelector<HTMLButtonElement>('[data-seat="p1"]')!);
-  await waitFor(() => expect(screen.getByLabelText("陆云的必杀技")).toBeTruthy());
-  expect(screen.getByLabelText("陆云的必杀技").textContent).toContain("云在人在");
-  fireEvent.click(screen.getByRole("button", { name: "让TA重说一句" }));
-  await waitFor(() => expect(ults).toHaveLength(1));
-  expect(ults[0]).toMatchObject({ name: "陆云", regenerate: true, occasion: "重写" });
-  await waitFor(() => expect(screen.getByLabelText("陆云的必杀技").textContent).toContain("陆云"));
+  await waitFor(() => expect(screen.getByLabelText("我的必杀技")).toBeTruthy());
+  expect(document.body.textContent).not.toContain("云在人在");
+  expect(screen.queryByLabelText("陆云的必杀技")).toBeNull();
+  expect(ults).toHaveLength(0);
 });

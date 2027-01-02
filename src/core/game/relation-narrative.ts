@@ -155,7 +155,7 @@ export function buildRelationBoard(input: {
 export function applyRelationReceipts(
   sheets: Record<string, unknown>,
   receipts: RelationReceipt[],
-  opts?: { at?: string; kind?: string },
+  opts?: { at?: string; kind?: string; seed?: (name:string) => ReturnType<typeof seedRelationState> },
 ): { sheets: Record<string, unknown>; applied: RelationReceiptApplied[] } {
   const at = opts?.at || new Date().toISOString();
   const base = sheets && typeof sheets === "object" && !Array.isArray(sheets) ? sheets : {};
@@ -165,12 +165,12 @@ export function applyRelationReceipts(
   for (const r of receipts || []) {
     const existing = nextSheets[r.name] as Record<string, unknown> | undefined;
     // v3.82：人物卡存在但没种过关系轴的，懒初始化后 upsert；不认识的（模型虚构）名字不新建人物卡。
-    if (existing === undefined) continue;
+    if (!Object.hasOwn(nextSheets, r.name) || existing === undefined) continue;
     if (!existing || typeof existing !== "object" || Array.isArray(existing)) continue;
     const sheet: Record<string, unknown> = existing as Record<string, unknown>;
     const rawState = sheet.relationState;
     const hasState = !!rawState && typeof rawState === "object" && !Array.isArray(rawState);
-    const cur = hasState ? normalizeRelationState(rawState) : seedRelationState({ existing: undefined });
+    const cur = hasState ? normalizeRelationState(rawState) : opts?.seed?.(r.name) ?? seedRelationState({ existing: undefined });
     const step = applyRelationDelta(cur, r.delta, r.note, { at, kind: opts?.kind || "narrative" });
     if (!Object.keys(step.changed).length) continue;
     if (!cloned) {

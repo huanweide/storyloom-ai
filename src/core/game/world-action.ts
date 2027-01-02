@@ -8,6 +8,7 @@
  * 面板只用它决定「是否置灰、为什么」，路由只在真正执行前再校验一次；真正结算仍在各 Resolver / 路由，
  * 并由各自写入世界事实层（characterSheets.attire/relationState + npcEvents(turnId=null)）。
  */
+import { bodyActionBlock } from "./body-state";
 import { attireOfSheetGendered, genderOfSheet } from "./attire";
 import { attackGate, type AttackGateResult } from "./body-attack";
 import {
@@ -117,7 +118,7 @@ export function resolvePresentNames(input: {
   return out;
 }
 
-export type WorldActionCode = "OK" | "MISSING_TARGET" | "ABSENT" | "ATTACK_GATE" | "RELATION_GATE";
+export type WorldActionCode = "OK" | "MISSING_TARGET" | "ABSENT" | "ATTACK_GATE" | "RELATION_GATE" | "BODY_BLOCKED";
 
 export interface WorldActionDeclaration {
   verb: WorldActionVerb;
@@ -167,6 +168,13 @@ export function canExecuteWorldAction(decl: WorldActionDeclaration, ctx: WorldAc
   if (CLOSE_ACTION_VERBS.has(decl.verb) && !presence.isSelf && !presence.present) {
     return { ...base, allowed: false, code: "ABSENT", reason: presence.reason };
   }
+
+  const need = decl.verb==="talk" ? "speech" : decl.verb==="move" ? "move"
+    : decl.verb==="pose" || (decl.verb==="fullbody" && decl.group==="pose") ? "custom"
+    : decl.verb==="other" ? "custom" : "hand";
+  const reason = bodyActionBlock(sheets[ctx.me],{actionType:need}) ||
+    (decl.verb==="attack" ? bodyActionBlock(sheets[ctx.me],{actionType:"combat"}) : null);
+  if(reason)return {...base,allowed:false,code:"BODY_BLOCKED",reason};
 
   if (decl.verb === "attack") {
     const gate = attackGate({

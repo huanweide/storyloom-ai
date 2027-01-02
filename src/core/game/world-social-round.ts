@@ -25,12 +25,14 @@ import {
   normalizeDrives, type SocialDrive,
 } from "./world-drive";
 import { canChat, respondLink } from "./world-contacts";
+import { bodyState } from "./body-state";
 import { planAction } from "./world-actions";
 import type { NpcEvent } from "./world-memory";
 import type { UndercurrentIntent } from "./world-chat-recall";
 import type { RelaySeed } from "./world-relay";
 
 export interface SocialRoundInput {
+  sheets?: Record<string,unknown>;
   round: number;
   seed: number;
   /** 主角名：只当目标，不当发起人 */
@@ -113,6 +115,10 @@ const EMPTY: SocialRoundResult = {
  *   - 再应：悬着的帖要有人处置，否则界面永远显示「等他应」；
  *   - 再动：动机派生用的是处置之后的关系。
  */
+export function isMessageDrive(verb:string) {
+  return ["talk","ally","warn","mail","post","group"].includes(verb);
+}
+
 export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
   if (input.frozen) return { ...EMPTY, links: normalizeLinks(input.links) };
 
@@ -137,7 +143,7 @@ export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
   const severed: SocialRoundResult["severed"] = [];
   const intents: UndercurrentIntent[] = [];
   const relaySeeds: RelaySeed[] = [];
-  let pendingInbound = normalizePendingInbound(input.pendingInbound);
+  const pendingInbound: PendingInboundMsg[] = [];
   const highTension = !!(input.worldContext?.inBattle || input.worldContext?.tension === "high");
 
   const relOf = (npc: string): number => {
@@ -323,29 +329,8 @@ export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
       });
       continue;
     }
-    if (drive.target === player && (drive.verb === "talk" || drive.verb === "ally" || drive.verb === "warn")) {
-      // 彻底禁止把系统动机模板塞进玩家微信气泡：改为进 pendingInbound 亮红点，点开时由 LLM 按人设现写人话
-      if (!pendingInbound.some((x) => x.from === drive.actor && !x.delivered)) {
-        pendingInbound = [
-          ...pendingInbound,
-          {
-            id: `inb-${drive.actor}-${round + 1}`,
-            from: drive.actor,
-            reason: drive.reason,
-            verb: drive.verb,
-            round: round + 1,
-            delivered: false,
-          },
-        ].slice(-12);
-      }
-      towardPlayer.push({
-        actor: drive.actor,
-        verb: drive.verb,
-        note: "发来一条新消息",
-        reason: drive.reason,
-      });
-      continue;
-    }
+    // 主动传音统一从已发生的事件生成。社交动机不能变成气泡。
+    if (isMessageDrive(drive.verb)) continue;
     const coLocated = placeOf(drive.actor) === placeOf(drive.target) && !!placeOf(drive.actor);
     /**
      * NPC 自己的门路（2026-11-28 用户：「改成 npc 可以自由交往」）：
@@ -428,13 +413,18 @@ export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
   const npcOnly = threads.filter((t) => !(t.members || []).includes(player));
   const due = npcOnly.filter((t) => t.status === "awaiting" && (t.replyDueRound ?? Infinity) <= round + 1);
   if (due.length && !input.narrativeDriven && !input.freezeNpcThreads) {
-    const adv = advanceThreads(threads, {
+    const adv = advanceThreads(due, {
       round: round + 1,
       seed,
       maxThreadsPerRound: 2,
       playerName: player,
+      available: name => {
+        const state = bodyState(input.sheets?.[name]);
+        return !state.unconscious && state.speech === "clear";
+      },
     });
-    threads = adv.threads;
+    const updated = new Map(adv.threads.map(t=>[t.id,t]));
+    threads = threads.map(t=>updated.get(t.id) ?? t);
     for (const t of threads) {
       if (!t.resolved) continue;
       if (!(t.members || []).includes(player)) {
@@ -445,19 +435,6 @@ export function runSocialRound(input: SocialRoundInput): SocialRoundResult {
   }
 
   // 收集本拍值得做传话变形/信息裂变的种子（由调用方决定是否执行至多 1 次轻调用）
-  for (const g of input.grudges || []) {
-    const npc = String(g.npc || "").trim();
-    if (!npc || npc === player || isPlayerAlias(npc) || (g.heat || 0) < 6) continue;
-    const candidates = people.filter((p) => p !== npc && p !== player).slice(0, 6);
-    if (!candidates.length) continue;
-    relaySeeds.push({
-      npc,
-      kind: "grudge",
-      reason: `与${player}发生严重冲突（怒气 ${g.heat}/10），可能向熟人倾诉或求援`,
-      candidates,
-    });
-  }
-
   return {
     links,
     threads,

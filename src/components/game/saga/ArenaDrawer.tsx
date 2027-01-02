@@ -99,6 +99,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
   const [settlement, setSettlement] = useState<Settlement | null>(null);
   const [betAmt, setBetAmt] = useState("50");
   const [challengers,setChallengers]=useState<string[]>([]);
+  const [pairEdited, editPair] = useState(false);
   const [selLeft, setSelLeft] = useState("");
   const [selRight, setSelRight] = useState("");
   const [selRules, setSelRules] = useState<ArenaRules>("spar");
@@ -140,8 +141,10 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
       setView(j as ArenaView);
       setChoices([]);
       setSettlement(null);
-      setSelLeft(String(j.arena.leftName || ""));
-      setSelRight(String(j.arena.rightName || ""));
+      editPair(false);
+      setChallengers([]);
+      setSelLeft(j.fighters.find((p:ArenaFighterRow)=>p.name===j.arena.leftName)?.name || j.fighters[0]?.name || "");
+      setSelRight(j.opponents.find((p:OpponentRow)=>p.name===j.arena.rightName)?.name || j.opponents[0]?.name || "");
       setSelRules(j.arena.rules === "blood" ? "blood" : "spar");
     } catch {
       setErr("网络不稳");
@@ -171,8 +174,10 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
       if (body.op === "setup" || body.op === "reset") {
         setSettlement(null);
         if (j.arena) {
-          setSelLeft(String(j.arena.leftName || ""));
-          setSelRight(String(j.arena.rightName || ""));
+          editPair(false);
+          setChallengers([]);
+          setSelLeft(view?.fighters.find(p=>p.name===j.arena.leftName)?.name || view?.fighters[0]?.name || "");
+          setSelRight(view?.opponents.find(p=>p.name===j.arena.rightName)?.name || view?.opponents[0]?.name || "");
           setSelRules(j.arena.rules === "blood" ? "blood" : "spar");
         }
       }
@@ -186,9 +191,10 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
     } finally {
       setBusy("");
     }
-  }, [sessionId, busy, applyView]);
+  }, [sessionId, busy, applyView, view]);
 
   const arena = view?.arena || null;
+  const pendingPair = pairEdited && !!arena && (selLeft !== arena.leftName || selRight !== arena.rightName || selRules !== arena.rules);
   const leftProfile = view?.leftProfile || null;
   const rightProfile = view?.rightProfile || null;
 
@@ -203,11 +209,22 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [arena?.rounds.length]);
 
-  const latest = arena && arena.rounds.length ? arena.rounds[arena.rounds.length - 1] : null;
+  // 展示、说话、起手都有战录编号，只有完成拆招才算交手一合。
+  const bout = useMemo(()=>{
+    let count=0, latest:BattleRound | undefined;
+    const order=(arena?.rounds || []).map(rd=>{
+      if(!rd.moves.length)return 0;
+      latest=rd;
+      return ++count;
+    });
+    return {order,count,latest};
+  },[arena?.rounds]);
+  const latest=bout.latest;
   const fx = useMemo(() => {
     const mv = latest?.moves?.[0];
     const tier = (mv?.tier || "success") as keyof typeof TIER_STYLE;
-    const meta = TIER_STYLE[tier] || TIER_STYLE.success;
+    const base = TIER_STYLE[tier] || TIER_STYLE.success;
+    const meta = !mv?.tier && mv?.effect ? {...base,label:mv.effect} : base;
     const dmg = Number(mv?.damage) || 0;
     const attackSide: ArenaSide | null = mv?.side || null;
     const isWeapon = mv?.moveType === "weapon";
@@ -239,7 +256,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
   };
 
   const startFight = async () => {
-    if (!arena || busy) return;
+    if (!arena || busy || pendingPair) return;
     const message = arena.leftName===view?.me ? "你将与"+[arena.rightName,...challengers.filter(n=>n!==arena.rightName)].join("、")+"登台交手。" : arena.leftName+"与"+arena.rightName+"即将登台。";
     if(!await confirmBattle(message,"开擂在即"))return;
     void post({ op: "exchange",kind:"start",confirmed:true,matchId:arena.id,challengers:arena.rules==="spar"&&!arena.bet&&arena.leftName===view?.me?challengers.filter(n=>n!==arena.rightName):[] }, "start");
@@ -327,7 +344,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                     </div>
                     <div className="ar-chips">
                       {leftProfile.weapon && <span className="ar-chip">兵刃 · {leftProfile.weapon}</span>}
-                      {leftProfile.abilities.slice(0, 2).map((a) => <span key={a} className="ar-chip is-ability">本事 · {a}</span>)}
+                      {leftProfile.name === view?.me && leftProfile.abilities.slice(0, 2).map((a) => <span key={a} className="ar-chip is-ability">本事 · {a}</span>)}
                       {leftProfile.equipment.slice(0, 2).map((e) => <span key={e} className="ar-chip is-gear">装备 · {e}</span>)}
                     </div>
                     {latest?.moves?.[0]?.side === "left" && <div className="ar-move-pill">{latest.moves[0].move}</div>}
@@ -338,7 +355,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                     <div className="ar-vs">VS</div>
                     {latest && (
                       <div className="ar-round-tag" style={{ color: fx.meta.color, borderColor: `${fx.meta.color}66` }}>
-                        第 {latest.index} 合 · {fx.meta.label}
+                        第 {bout.count} 合 · {fx.meta.label}
                       </div>
                     )}
                     {latest && (
@@ -384,7 +401,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                     </div>
                     <div className="ar-chips">
                       {rightProfile.weapon && <span className="ar-chip">兵刃 · {rightProfile.weapon}</span>}
-                      {rightProfile.abilities.slice(0, 2).map((a) => <span key={a} className="ar-chip is-ability">本事 · {a}</span>)}
+                      {rightProfile.name === view?.me && rightProfile.abilities.slice(0, 2).map((a) => <span key={a} className="ar-chip is-ability">本事 · {a}</span>)}
                       {rightProfile.equipment.slice(0, 2).map((e) => <span key={e} className="ar-chip is-gear">装备 · {e}</span>)}
                     </div>
                     {latest?.moves?.[0]?.side === "right" && <div className="ar-move-pill">{latest.moves[0].move}</div>}
@@ -397,11 +414,11 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                     <div className="ar-panel">
                       <div className="ar-row">
                         <span className="ar-label">我方上台</span>
-                        <select className="ar-select" aria-label="选择我方选手" value={selLeft} disabled={!canEditPair} onChange={(e) => setSelLeft(e.target.value)}>
+                        <select className="ar-select" aria-label="选择我方选手" value={selLeft} disabled={!canEditPair} onChange={(e) => {editPair(true); setSelLeft(e.target.value)}}>
                           {(view?.fighters || []).map((f) => <option key={f.name} value={f.name}>{f.name} · {f.tag}</option>)}
                         </select>
                         <span className="ar-label">对手</span>
-                        <select className="ar-select" aria-label="选择对手" value={selRight} disabled={!canEditPair} onChange={(e) => setSelRight(e.target.value)}>
+                        <select className="ar-select" aria-label="选择对手" value={selRight} disabled={!canEditPair} onChange={(e) => {editPair(true); setSelRight(e.target.value)}}>
                           {(view?.opponents || []).map((o) => (
                             <option key={o.name} value={o.name}>{o.name}{o.title ? ` · ${o.title}` : ""}</option>
                           ))}
@@ -410,19 +427,19 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                           type="button"
                           className={`ar-btn${selRules === "spar" ? " is-on" : ""}`}
                           disabled={!canEditPair}
-                          onClick={() => setSelRules("spar")}
+                          onClick={() => {editPair(true); setSelRules("spar")}}
                         >切磋</button>
                         <button
                           type="button"
                           className={`ar-btn is-danger${selRules === "blood" ? " is-on" : ""}`}
                           disabled={!canEditPair}
                           title="生死斗，台上生死自负"
-                          onClick={() => setSelRules("blood")}
+                          onClick={() => {editPair(true); setSelRules("blood")}}
                         >生死斗</button>
                         <button
                           type="button"
                           className="ar-btn"
-                          disabled={!!busy || !canEditPair || selLeft === selRight}
+                          disabled={!!busy || !canEditPair || !selLeft || !selRight || selLeft === selRight}
                           onClick={() => void post({ op: "setup", leftName: selLeft, rightName: selRight, rules: selRules }, "setup")}
                         >
                           {busy === "setup" ? "安排中…" : "安排上台"}
@@ -443,13 +460,13 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                         <button
                           type="button"
                           className={`ar-btn${arena.bet?.side === "left" ? " is-on" : ""}`}
-                          disabled={!!busy || !!arena.bet || (view?.wallet.amount || 0) < 10}
+                          disabled={!!busy || pendingPair || !!arena.bet || (view?.wallet.amount || 0) < 10}
                           onClick={() => placeBet("left")}
                         >押{arena.leftName}（{arena.leftOdds}倍）</button>
                         <button
                           type="button"
                           className={`ar-btn${arena.bet?.side === "right" ? " is-on" : ""}`}
-                          disabled={!!busy || !!arena.bet || (view?.wallet.amount || 0) < 10}
+                          disabled={!!busy || pendingPair || !!arena.bet || (view?.wallet.amount || 0) < 10}
                           onClick={() => placeBet("right")}
                         >押{arena.rightName}（{arena.rightOdds}倍）</button>
                         {arena.bet && (
@@ -458,8 +475,8 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                             （赔率 {arena.bet.side === "left" ? arena.leftOdds : arena.rightOdds} 倍）
                           </span>
                         )}
-                        <button type="button" className="ar-btn-primary" disabled={!!busy} onClick={startFight}>
-                          {busy === "start" ? "开锣…" : "开战"}
+                        <button type="button" className="ar-btn-primary" disabled={!!busy || pendingPair} title={pendingPair?"请先安排上台":undefined} onClick={startFight}>
+                          {busy === "start" ? "开锣…" : !pendingPair && arena.playerSide === "none" ? "观战" : "开战"}
                         </button>
                       </div>
                       {arena.rules==="spar"&&!arena.bet&&arena.leftName===view?.me&&<details>
@@ -482,7 +499,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                   {waitChoice && arena.status !== "finished" && (
                     <div className="ar-choice-bar">
                       <div className="ar-choice-title">
-                        {arena.status === "ready" ? "第一合" : `第 ${arena.rounds.length + 1} 合`} · {playerSide === "left" ? arena.leftName : arena.rightName} 出手，选一招：
+                        {arena.status === "ready" ? "第一合" : `第 ${bout.count + 1} 合`} · {playerSide === "left" ? arena.leftName : arena.rightName} 出手，选一招：
                       </div>
                       <div className="ar-choices">
                         {choices.map((c) => (
@@ -499,7 +516,7 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                     <div className="ar-panel">
                       <div className="ar-row">
                         <span className="ar-label">
-                          {playerSide === "none" ? "观战中，双方自行拆招…" : `第 ${arena.rounds.length + 1} 合，对方出手…`}
+                          {playerSide === "none" ? "观战中，双方自行拆招…" : `第 ${bout.count + 1} 合，对方出手…`}
                         </span>
                         <button type="button" className="ar-btn" disabled={!!busy} onClick={fastForward}>
                           {busy === "fast" ? "推演中…" : "速战到底"}
@@ -544,16 +561,16 @@ export function ArenaDrawer({ backdrop, sessionId, light = "night", townPlace,on
                         : "候场中。"}
                     </div>
                   ) : (
-                    arena.rounds.map((rd: BattleRound) => {
+                    arena.rounds.map((rd: BattleRound,i:number) => {
                       const mv = rd.moves[0];
                       const ts = TIER_STYLE[mv?.tier || "success"] || TIER_STYLE.success;
                       return (
                         <div key={rd.index} className="ar-log-item" style={{ borderLeftColor: ts.color }}>
                           <div className="ar-log-head">
-                            <span className="ar-tag" style={{ backgroundColor: ts.color }}>{ts.label}</span>
-                            <span className="ar-log-round">第 {rd.index} 合</span>
+                            <span className="ar-tag" style={{ backgroundColor: ts.color }}>{mv ? (mv.tier ? ts.label : mv.effect || "交手") : "见闻"}</span>
+                            {mv && <span className="ar-log-round">第 {bout.order[i]} 合</span>}
                             {mv && <span className="ar-log-move">{mv.actor} · {mv.move}{mv.damage ? ` · 伤 ${mv.damage}` : ""}</span>}
-                            {mv?.effect && <span className="ar-log-effect">{mv.effect}</span>}
+                            {mv?.tier && mv.effect && <span className="ar-log-effect">{mv.effect}</span>}
                           </div>
                           <div>{rd.narration}</div>
                           {!!rd.events?.length && (

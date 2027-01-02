@@ -14,6 +14,7 @@ import { saveWorldChange } from "@/core/game/world-write";
  * 探索进度、发现记录与实物一起提交。
  */
 
+import { bodyActionBlock } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parseExtensions } from "@/core/game/session-extensions";
@@ -39,7 +40,7 @@ async function load(sessionId: string) {
     where: { id: sessionId },
     select: {
       id: true, sagaId: true, currentRound: true, extensions: true,
-      saga: { select: { playAsName: true } },
+      saga: { select: { playAsName: true, characterSheets:true } },
     },
   });
   if (!session) return null;
@@ -104,6 +105,9 @@ export async function POST(req: Request) {
 
     const round = ctx.round;
     const action = body.action || "explore";
+    const cards=(ctx.session.saga?.characterSheets ?? {}) as Record<string,unknown>;
+    const reason=bodyActionBlock(cards[ctx.me],{actionType:action==="discover"?"custom":"explore"});
+    if(reason)return NextResponse.json({ok:false,error:reason},{status:409});
     let assets = ctx.assets;
     let places = ctx.places;
     const events: Array<Parameters<typeof appendEvent>[1]> = [];

@@ -54,6 +54,16 @@
 - **城镇坊市 + 多轮对手戏（告别死板按钮）**：进入坊市可逛回春堂买卖讲价、和行商立约定（active / fulfilled / broken 统一收账）、上擂台或挑战副本；切磋、赠礼、拜师、结道侣先和 NPC 按人设真实过招搭话，再由过程与条件共同落定。
 
 <details open>
+<summary><b>v3.131.0 · 回合意图、叙事文风与逐招交手</b></summary>
+
+- 回合意图分开显示拟做的事、拟说的话和心念。旁人只回应实际听见、看见的部分。
+- 四种预设文风可切换，也能保存自己的提示词。去 AI 味 v4 独立开关，幕后各自记住心声。
+- 城镇见闻可整页翻读，游历地点分组可搜。人物的衣装、动作和可用本事随现场变化。
+- 交手可以读招、闪身、积势与施展绝技。战录支持逐段回看，回放不会再次结算。
+
+</details>
+
+<details>
 <summary><b>v1.0.0 · 正式版：会自己长的「天下事」，说书卷轴里的活人江湖</b></summary>
 
 - **世界不等你点按钮**：「天下事」里每条大事都自带一个展开的口子、一句「你不去它也会」的走向，以及一场你可以旁观却插不了手的观摩。你按兵不动，各人按自己的诉求把局势往后果里推，故事顺着传闻与人物自然往下长。
@@ -141,7 +151,7 @@
 
 **全程你的文字归你**：本地跑一个字节不出本机；云端部署时数据在你自己的 Turso 库里。
 
-**当前版本：v1.0.0 · 正式版** · Windows 安装版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
+**当前版本：v3.131.0 · 正式版** · Windows 安装版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
 
 ![游戏实拍 · 城墙下：水墨沉浸现场，在场人物与行动交手](docs/site/screenshots/game-scene.png)
 
@@ -205,7 +215,7 @@
 
 ### 桌面版 · 双击就开
 
-同一套界面装进桌面壳：Windows 安装版装完自动更新，也有免安装的便携包。作品存在本机，换机器复制 SQLite 文件就能接着写：
+同一套界面装进桌面壳：Windows 安装版支持自动更新。作品存在本机，换机器复制 SQLite 文件就能接着写：
 
 ![说书人桌面版窗口](docs/assets/desktop-window.png)
 
@@ -291,7 +301,7 @@
 > Windows 用户下载安装程序，按提示完成安装。
 
 - **下载地址**：[GitHub Releases · 最新版](https://github.com/huanweide/storyloom-ai/releases/latest)
-- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v1.0.0/Storyloom-1.0.0-setup.exe)** · 支持自动更新。
+- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.131.0/Storyloom-3.131.0-setup.exe)** · 支持自动更新。
 - 3D 人物与换装素材由玩家在本机提供。[素材目录](docs/LOCAL_ASSETS.md)
 - **自动更新**：每次启动自动检查新版，后台下载，退出或重启时静默安装；设置页与托盘菜单都可手动触发。更新源是 GitHub Releases 上的 `latest.yml`。
 - **首次运行被 Windows SmartScreen 拦？** 这是正常的「未代码签名」提示，不是病毒，点「更多信息 → 仍要运行」即可。

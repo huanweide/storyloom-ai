@@ -96,7 +96,7 @@ describe("世界能自生长：种子入口（持续更新 agent 的 KNOWN-LIMIT
   it("种子真的有落点：服务端调用 seedIntent / seedConsequence 并写库", () => {
     expect(route).toContain("seedIntent(");
     expect(route).toContain("seedConsequence(");
-    expect(route).toContain("gameSession.update");
+    expect(route).toContain("await saveWorldChange(session, patch,");
   });
 
   it("种子 id 用 tick + 序号，不拿 Date.now 破坏可回放", () => {
@@ -168,8 +168,9 @@ describe("maxloop 批次一 UI 哨兵（2026-11-15，Chair 批次表 B1-1/2/4/9/
     expect(panel).not.toContain("if (alive) setPeopleByPlace({})");
   });
 
-  it("B1-10 发现 pill 可手动消散", () => {
-    expect(page).toContain("dismissDiscovery");
+  it("发现播报只留给读屏，四秒后清除", () => {
+    expect(page).toContain('className="sr-only" role="status" aria-live="polite"');
+    expect(page).toContain("setDiscoveries((prev) => prev.filter((d) => d.id !== id)), 4000");
   });
 
   it("B1-11 抽屉偏移走 CSS 变量，窄视口不把关闭按钮推出屏幕", () => {

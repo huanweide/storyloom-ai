@@ -55,7 +55,7 @@ describe("推演结果必须落库（不落库 = 世界没发生过）", () => {
     expect(route).toContain("stableSeed");
     expect(route).toContain("planWorldTick(");
     // 落库是硬的：没有 update 就等于白算
-    expect(route).toContain("gameSession.update");
+    expect(route).toContain("await saveWorldChange(session, patch,");
   });
 });
 

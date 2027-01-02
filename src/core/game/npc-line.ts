@@ -21,6 +21,7 @@
  *      玩家打开他的角色卡，能在「个人背包」里看到那件东西。
  */
 
+import { normalizeProseStyle, type GameProseStyle } from "./game-prose";
 import type { GameItem } from "./types";
 import type { SagaLineStyle } from "./narrative/types";
 import { DEFAULT_BIOGRAPHY_SETTINGS, normalizeBiographySettings, type BiographySettings } from "./biography";
@@ -300,6 +301,7 @@ export function hasOwnLife(name: string): boolean {
  * 它决定"这一拍镜头给几个人"，不决定"有几个人在过日子"。
  */
 export interface WorldSettings {
+  proseStyle?: GameProseStyle;
   allLive: boolean;
   chaptersPerRound: number;
   /**
@@ -380,9 +382,11 @@ export function normalizeWorldSettings(raw: unknown): WorldSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_WORLD_SETTINGS };
   const o = raw as Record<string, unknown>;
   const n = Math.floor(Number(o.chaptersPerRound));
+  const proseStyle = normalizeProseStyle(o.proseStyle);
   const style = typeof o.chapterTitleStyle === "string" ? o.chapterTitleStyle : "";
   const lineStyle = typeof o.lineStyle === "string" ? o.lineStyle : "";
   return {
+    ...(proseStyle ? { proseStyle } : {}),
     allLive: typeof o.allLive === "boolean" ? o.allLive : DEFAULT_WORLD_SETTINGS.allLive,
     chaptersPerRound: Number.isFinite(n) ? Math.min(8, Math.max(0, n)) : DEFAULT_WORLD_SETTINGS.chaptersPerRound,
     chapterTitleStyle: (CHAPTER_TITLE_STYLES as string[]).includes(style)

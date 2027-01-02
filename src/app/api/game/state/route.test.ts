@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 
 // 真实 classifyError（不 mock），验证泄露修复：原始 err.message 不得透传
 const prismaMock = vi.hoisted(() => ({
+  $transaction: (run:(tx:unknown)=>Promise<unknown>) => run(prismaMock),
   gameSession: { findUnique: vi.fn(), update: vi.fn() },
   gameState: { deleteMany: vi.fn(), findMany: vi.fn() },
 }));

@@ -1,9 +1,11 @@
 "use client";
-import { useLayoutEffect, useRef, type CSSProperties, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, type PointerEvent } from "react";
 import type { BattleMove } from "@/core/game/battle-types";
 import { canRelease, effectOf, impactOf, type ArtVisual } from "@/core/game/study-loadout";
 import type { FieldView } from "@/core/game/battle-formation";
 import { gameAudio } from "./game-audio";
+import { advancePose, deliveryOf, planContact, type FighterBox } from "@/core/game/battle-choreography";
+import { battlePainter } from "./battle-paint";
 import "./art-impact.css";
 
 export type Contact = {
@@ -19,26 +21,35 @@ export type Contact = {
   duration: number;
   /** 战录重演：只放演出，不改血量、不结算（2027-01-02 三轮） */
   replay?: boolean;
+  roundIndex?: number;
 };
 
 export function ArtImpact({
   contact,
   field,
   onHit,
+  onFinish,
 }: {
   contact: Contact;
   field: FieldView;
-  onHit?: () => void;
+  onHit?: (beat?:number,total?:number) => void;
+  onFinish?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const { move, sound, fx, art, visual, duration } = contact;
   const phase = move.phase || "strike";
   const kind = impactOf(move);
+  const delivery = deliveryOf(move, visual);
   const effect = effectOf(art);
+  const technique=move.effects?.technique;
+  const ward=typeof move.effects?.guardArt==="string" ? effectOf(move.effects.guardArt).tone : undefined;
+  const tone=move.signature?.tone || effect.tone;
   const hitCalledRef = useRef(false);
   // 父组件每渲染一次 onHit 都是新函数（2027-01-02 三轮修）：不挂依赖，否则重渲染就把演出重跑一遍、命中被重排
   const onHitRef = useRef(onHit);
   onHitRef.current = onHit;
+  const finishRef = useRef(onFinish);
+  finishRef.current = onFinish;
   useLayoutEffect(() => {
     hitCalledRef.current = false;
     const layer = root.current;
@@ -51,31 +62,43 @@ export function ArtImpact({
     };
     const from = locate(move.actor),
       to = locate(move.target);
-    if (!from || !to) return;
-    const sx = from.offsetLeft,
-      sy = from.offsetTop - from.offsetHeight * 0.09;
-    const tx = to.offsetLeft,
-      ty = to.offsetTop - to.offsetHeight * 0.09;
-    const dx = tx - sx,
-      dy = ty - sy;
+    const finish = () => finishRef.current?.();
+    if (!from || !to) {
+      finish();
+      return;
+    }
+    const bounds = stage.getBoundingClientRect();
+    const measure = (piece: HTMLElement): FighterBox => {
+      const card = piece.getBoundingClientRect();
+      const face = piece.querySelector(".bf-face")?.getBoundingClientRect() ?? card;
+      return {
+        x: face.left - bounds.left + face.width / 2,
+        y: face.top - bounds.top + face.height / 2,
+        width: face.width, height: face.height,
+        left: card.left - bounds.left, top: card.top - bounds.top,
+        right: card.right - bounds.left, bottom: card.bottom - bounds.top,
+      };
+    };
+    const actor = measure(from);
+    const defender = measure(to);
+    const ally = move.ally && locate(move.ally);
+    const plan = planContact({
+      from: actor, to: defender, ally: ally ? measure(ally) : undefined,
+      width: bounds.width, height: bounds.height, move, visual, duration,
+    });
+    const { x: sx, y: sy } = actor;
+    const { x: tx, y: ty } = plan.impact;
+    const dx = tx - sx, dy = ty - sy;
     const length = Math.max(1, Math.hypot(dx, dy));
     const solo = from === to;
-    const ux = solo ? 1 : dx / length,
-      uy = solo ? 0 : dy / length;
-    const isBreak = phase === "break" || /破防/.test(move.effect || "");
+    const uy = solo ? 0 : dy / length;
+    const isBreak = plan.response === "break";
     const isCounter = phase === "counter";
     const isCombo = phase === "combo";
-    const isProtect = phase === "protect" || (kind === "guard" && !!move.ally);
     const isRecoil = phase === "recoil";
-    const heavy =
-      isBreak || (kind === "hit" && ((move.damage || 0) >= 24 || effect.force >= 10 || move.stance === "heavy"));
+    const heavy = isBreak || plan.response === "heavy" || (kind === "hit" && effect.force >= 10);
     const strong = kind === "hit" || isBreak || isCounter || isCombo || isRecoil;
-    layer.style.setProperty("--path", length + "px");
-    layer.style.setProperty("--angle", Math.atan2(dy, dx) + "rad");
-    layer.style.setProperty("--tx", tx + "px");
-    layer.style.setProperty("--ty", ty + "px");
-    layer.style.setProperty("--sx", sx + "px");
-    layer.style.setProperty("--sy", sy + "px");
+    if (plan.collision) layer.dataset.contactForce = plan.collision.result;
     layer.style.setProperty("--dur", duration + "ms");
     layer.style.setProperty(
       "--caption-x",
@@ -88,11 +111,12 @@ export function ArtImpact({
       "--caption-y",
       Math.max(40, Math.min(stage.clientHeight - 40, solo ? stage.clientHeight / 2 : (sy + ty) / 2)) + "px",
     );
-    const hitAt = Math.round(duration * 0.44);
-    const fireHit = () => {
+    const { hitAt } = plan;
+    const multi=move.ultimate && plan.beatTimes.length>1 && (move.damage||0)>=plan.beatTimes.length;
+    const fireHit = (count=1) => {
       if (hitCalledRef.current) return;
       hitCalledRef.current = true;
-      onHitRef.current?.();
+      onHitRef.current?.(1,count);
       if (sound && kind !== "evade") {
         const sfxKind = isBreak
           ? "break"
@@ -114,111 +138,88 @@ export function ArtImpact({
     };
     if (!fx || !layer.animate) {
       fireHit();
-      return;
+      const end = window.setTimeout(finish, duration);
+      return () => window.clearTimeout(end);
     }
     const animations: Animation[] = [];
+    // CSS 的 translate 已经居中。这里的 transform 只放以原位为零的像素增量。
+    const ease = "cubic-bezier(.38,0,.55,1)";
+    // 三次贝塞尔精确表示匀减速位移 2t−t²。其余段保留柔和的起止速度。
+    const frame = (at: number, transform: string): Keyframe => ({
+      offset: at / duration, transform,
+      easing: at === plan.release && plan.collision && plan.collision.result !== "miss"
+        ? "cubic-bezier(.333333,.666667,.666667,1)" : ease,
+    });
     function animate(el: Element | null, frames: Keyframe[]) {
-      if (el) animations.push(el.animate(frames, { duration, easing: "linear", fill: "both" }));
+      if (el) animations.push(el.animate(frames, { duration, fill: "both" }));
     }
-    const shake = isBreak ? 20 : heavy ? 16 : isCounter ? 12 : strong ? 10 : kind === "guard" ? 5 : 0;
-    const camera = (z: number, d: number, rot = 0) =>
-      "translate(" +
-      ((stage!.clientWidth / 2 - tx) * (z - 1) + d) +
-      "px," +
-      ((stage!.clientHeight / 2 - ty) * (z - 1) - d * 0.5) +
-      "px) scale(" +
-      z +
-      ")" +
-      (rot ? " rotate(" + rot + "deg)" : "");
-    const zoom = isBreak ? 1.19 : heavy ? 1.16 : isCounter ? 1.14 : strong ? 1.11 : 1.05;
-    // 0→16% 蓄势预拉，16→44% 弹道飞行推进，44→56/59% 命中硬核顿挫定格，58→70% 猛烈震屏爆裂
+    for (const [piece, role] of [[from, "attacker"], [to, "defender"]] as const) {
+      if (solo && role === "attacker") continue;
+      animate(piece, plan.poses.map((pose) => {
+        const { x, y } = pose[role];
+        return frame(pose.at, "translate3d(" + x + "px," + y + "px,0)");
+      }));
+    }
+    const paint = battlePainter(layer.querySelector("canvas"), plan, actor, defender, bounds, delivery, to.querySelector("img"), heavy, solo, tone, ward, Boolean(move.ultimate), technique?.triggered ? move.signature?.form : undefined);
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const zoom = reduced ? 1 : heavy ? 1.065 : strong ? 1.04 : 1.02;
+    const camera = (z: number, d = 0) =>
+      "translate3d(" + ((bounds.width / 2 - tx) * (z - 1) + d) + "px," +
+      ((bounds.height / 2 - ty) * (z - 1) - d * 0.4) + "px,0) scale(" + z + ")";
+    const shake = reduced || kind === "evade" ? 0 : isBreak ? 4 : heavy ? 3 : 1.5;
+    const { release } = plan;
+    const kick = Math.min(145,(duration-release)*.85);
     animate(stage, [
-      { transform: camera(1, 0) },
-      { offset: 0.16, transform: camera(1.03, 0) },
-      { offset: 0.44, transform: camera(zoom, 0) },
-      { offset: isBreak ? 0.59 : 0.56, transform: camera(zoom, 0) },
-      { offset: 0.59, transform: camera(zoom, shake, isBreak ? -0.55 : 0) },
-      { offset: 0.64, transform: camera(zoom, -shake * 0.7, isBreak ? 0.42 : 0) },
-      { offset: 0.7, transform: camera(zoom - 0.015, shake * 0.28) },
-      { offset: 0.88, transform: camera(1.015, 0) },
-      { transform: camera(1, 0) },
+      frame(0, camera(1)), frame(hitAt, camera(zoom)), frame(release, camera(zoom)),
+      frame(release + kick*.45, camera(zoom, shake)), frame(release + kick, camera(zoom, -shake * 0.45)),
+      frame(duration, camera(1)),
     ]);
-    const scene = stage.closest(".bf-stage")?.querySelector(".bf-scene");
-    animate(scene || null, [
-      { transform: "scale(1)" },
-      { offset: 0.44, transform: "scale(1.08)" },
-      { offset: 0.58, transform: "scale(1.08)" },
-      { transform: "scale(1)" },
-    ]);
-    const slide = (x: number, y: number, rot = 0, sxScale = 1, syScale = 1) =>
-      "translate(calc(-50% + " +
-      x +
-      "px),calc(-50% + " +
-      y +
-      "px))" +
-      (rot ? " rotate(" + rot + "deg)" : "") +
-      (sxScale !== 1 || syScale !== 1 ? " scale(" + sxScale + "," + syScale + ")" : "");
-    const travel = visual === "hidden" || visual === "ranged" ? 16 : Math.min(90, length * 0.25);
-    if (!solo && !isRecoil) {
-      animate(from, [
-        { transform: slide(0, 0) },
-        { offset: 0.16, transform: slide(-ux * 14, -uy * 14, -ux * 2.5) },
-        { offset: 0.44, transform: slide(ux * travel, uy * travel, ux * 3.5) },
-        { offset: 0.56, transform: slide(ux * travel, uy * travel, ux * 3) },
-        {
-          offset: 0.68,
-          transform: kind === "guard" ? slide(ux * (travel - 22), uy * (travel - 22), -ux * 2.5) : slide(ux * travel * 0.4, uy * travel * 0.4),
-        },
-        { offset: 0.88, transform: slide(0, 0) },
-        { transform: slide(0, 0) },
-      ]);
+    // 以实际画出的帧计时。首次绘制、切回前台或长任务之后，不能一次追完漏掉的位移。
+    if (!layer.getAnimations || !window.requestAnimationFrame) {
+      const hit = window.setTimeout(()=>fireHit(), hitAt);
+      const end = window.setTimeout(finish, duration);
+      return () => {
+        window.clearTimeout(hit);
+        window.clearTimeout(end);
+        animations.forEach((a) => a.cancel());
+      };
     }
-    const dodge = kind === "evade";
-    const allyEl = isProtect ? locate(move.ally) : undefined;
-    if (isProtect && allyEl && !solo) {
-      const ax = allyEl.offsetLeft,
-        ay = allyEl.offsetTop - allyEl.offsetHeight * 0.09;
-      const midX = (sx + ax) / 2 - tx;
-      const midY = (sy + ay) / 2 - ty;
-      animate(to, [
-        { transform: slide(0, 0), filter: "brightness(1)" },
-        { offset: 0.18, transform: slide(midX * 0.4, midY * 0.4), filter: "brightness(1.15)" },
-        { offset: 0.42, transform: slide(midX + ux * 8, midY + uy * 8), filter: "brightness(1.45)" },
-        { offset: 0.57, transform: slide(midX + ux * 8, midY + uy * 8), filter: "brightness(1.55)" },
-        { offset: 0.88, transform: slide(0, 0), filter: "brightness(1)" },
-        { transform: slide(0, 0), filter: "brightness(1)" },
-      ]);
-    } else {
-      const shift = dodge
-        ? slide(solo ? 70 : uy * 68, solo ? -16 : -ux * 68, solo ? 7 : 9)
-        : kind === "guard"
-          ? slide(ux * 7, uy * 7, -ux * 1.5, 0.96, 1.03)
-          : slide(ux * shake * 2.3, uy * shake * 2.3, ux * 5.2, 0.92, 1.07);
-      animate(to, [
-        { transform: slide(0, 0), filter: "brightness(1)" },
-        { offset: dodge ? 0.24 : 0.42, transform: slide(0, 0), filter: "brightness(1)" },
-        {
-          offset: 0.44,
-          transform: shift,
-          filter: isBreak ? "brightness(2.3) contrast(1.25)" : strong ? "brightness(2.05) contrast(1.15)" : "brightness(1.25)",
-        },
-        {
-          offset: 0.56,
-          transform: shift,
-          filter: isBreak ? "brightness(2.1) contrast(1.2)" : strong ? "brightness(1.85)" : "brightness(1.18)",
-        },
-        { offset: 0.74, transform: dodge ? shift : slide(-ux * 7, -uy * 7), filter: "brightness(1)" },
-        { offset: 0.9, transform: slide(0, 0), filter: "brightness(1)" },
-        { transform: slide(0, 0), filter: "brightness(1)" },
-      ]);
-    }
-    const timer = window.setTimeout(fireHit, hitAt);
+    // 人物和镜头由合成器插值。转折处或掉帧时才对齐时钟，不逐帧暂停并改写每条动画。
+    const tracks = new Set([...animations, ...layer.getAnimations({ subtree:true })]);
+    const caption = stage.querySelector(".bf-center");
+    if(caption)for(const track of caption.getAnimations())tracks.add(track);
+    let start: number | undefined;
+    let elapsed = 0;
+    let last: number | undefined;
+    let beat = 0;
+    let raf: number;
+    const tick = (now: number) => {
+      elapsed = advancePose(plan.poses, elapsed, now - (last ?? now));
+      last = now;
+      paint?.(elapsed);
+      if (start === undefined || Math.abs(now - elapsed - start) > 0.001) {
+        start = now - elapsed;
+        for(const track of tracks) track.startTime=start;
+      }
+      while (beat < plan.beatTimes.length && elapsed >= plan.beatTimes[beat]) {
+        if (beat === 0) fireHit(multi ? plan.beatTimes.length : 1);
+        else {
+          if (multi) onHitRef.current?.(beat+1,plan.beatTimes.length);
+          if(sound)gameAudio.battleSfx(multi && beat===plan.beatTimes.length-1?"heavy":"combo");
+        }
+        beat++;
+      }
+      if (elapsed < duration) raf = window.requestAnimationFrame(tick);
+      else finish();
+    };
+    raf = window.requestAnimationFrame(tick);
     return () => {
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(raf);
       animations.forEach((a) => a.cancel());
     };
-  }, [contact, duration, effect.force, field.fighters, fx, kind, move, phase, sound, visual]);
+  }, [contact, duration, tone, effect.force, field.fighters, fx, kind, move, phase, sound, visual]);
   const label =
+    /擦中/.test(move.effect || "") ? "擦中" :
     phase === "break" || /破防/.test(move.effect || "")
       ? "破防"
       : phase === "counter"
@@ -234,113 +235,30 @@ export function ArtImpact({
                   ? "护体"
                   : "招架"
                 : kind === "evade"
-                  ? "闪身"
+                  ? move.effects?.step ? "移步" : "闪身"
                   : "命中";
-  const isBreakVisual = phase === "break" || /破防/.test(move.effect || "");
   return (
     <div
       className="art-impact"
       ref={root}
       data-visual={visual}
-      data-tone={effect.tone}
+      data-delivery={delivery}
+      data-tone={tone}
+      data-form={move.signature?.form}
+      data-triggered={technique?.triggered}
+      data-ultimate={move.ultimate || undefined}
+      data-ward={move.effects?.guardArt?"true":undefined}
       data-contact={kind}
       data-phase={phase}
       aria-hidden="true"
     >
       <div className="art-focus" />
-      <div className="art-path">
-        <svg viewBox="0 0 500 180" preserveAspectRatio="none">
-          {visual === "hidden" ? (
-            [-1, 0, 1].map((i) => (
-              <g key={i} transform={"translate(" + -18 * Math.abs(i) + " " + i * 40 + ")"}>
-                <path d="M0 90 L437 87 L486 90 L436 93Z" fill="currentColor" opacity=".65" />
-                <path
-                  d="M415 80 L459 82 L500 90 L459 98 L415 100 L437 90Z"
-                  fill="#fffbe2"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                />
-                <path d="M439 90 L459 84 L498 90Z" fill="#403558" />
-              </g>
-            ))
-          ) : visual === "ranged" ? (
-            <>
-              <path d="M0 90 L430 80 L500 90 L430 100Z" fill="currentColor" />
-              <path d="M0 90 H500" stroke="#fffdf5" strokeWidth="5" />
-              {[70, 228, 380].map((x) => (
-                <ellipse key={x} cx={x} cy="90" rx="9" ry="42" stroke="currentColor" strokeWidth="2" fill="none" />
-              ))}
-            </>
-          ) : (
-            <>
-              <path d="M0 88 Q180 29 335 78 T500 90 Q367 120 250 82 T0 88" fill="currentColor" opacity=".54" />
-              <path d="M0 90 C180 10 344 152 500 90 Q398 105 248 68 T0 90" fill="#fff9db" />
-              <path
-                d="M20 101 Q263 17 454 110 M55 73 C260 138 357 47 500 90"
-                stroke="currentColor"
-                strokeWidth="2"
-                fill="none"
-              />
-            </>
-          )}
-        </svg>
-      </div>
-      <div className="art-burst">
-        {isBreakVisual && (
-          <svg className="art-shatter" viewBox="0 0 200 220">
-            <g className="shard-l">
-              <path d="M98 12 L18 42 Q12 158 96 208 L86 130 L102 92 L88 52Z" fill="#3a251be0" stroke="currentColor" strokeWidth="4" />
-              <path d="M88 52 L102 92 L86 130" stroke="#fff6d6" strokeWidth="3" fill="none" />
-            </g>
-            <g className="shard-r">
-              <path d="M104 12 L182 42 Q188 158 104 208 L94 130 L110 92 L96 52Z" fill="#3a251be0" stroke="currentColor" strokeWidth="4" />
-              <path d="M96 52 L110 92 L94 130" stroke="#fff6d6" strokeWidth="3" fill="none" />
-            </g>
-          </svg>
-        )}
-        {!isBreakVisual && phase === "counter" && (
-          <svg className="art-cross" viewBox="0 0 200 200">
-            <path d="M24 30 L176 170 M176 30 L24 170" stroke="currentColor" strokeWidth="14" strokeLinecap="round" opacity=".68" />
-            <path d="M28 34 L172 166 M172 34 L28 166" stroke="#fff7dd" strokeWidth="5" strokeLinecap="round" />
-          </svg>
-        )}
-        {!isBreakVisual && (visual === "guard" || phase === "protect") && (
-          <svg className="art-shield" viewBox="0 0 200 220">
-            <path d="M100 8 L184 40 Q190 160 100 211 Q10 160 16 40Z" fill="#38302499" stroke="currentColor" strokeWidth="5" />
-            <path
-              d="M100 24 L170 50 Q170 144 100 192 Q30 144 30 50Z M100 39 V176 M44 88 L100 64 L156 88 M46 106 L100 82 L154 106"
-              stroke="currentColor"
-              strokeWidth="2"
-              fill="none"
-            />
-          </svg>
-        )}
-        {visual === "light" && (
-          <div className="art-gust">
-            {[0, 1, 2].map((i) => (
-              <b key={i} />
-            ))}
-          </div>
-        )}
-        <div className="art-ring" />
-        <div className="art-ring inner" />
-        {Array.from({ length: 32 }, (_, i) => (
-          <i
-            key={i}
-            style={
-              {
-                "--a": i * 137.51 + "deg",
-                "--r": 56 + ((i * 41) % 115) + "px",
-                "--size": 4 + ((i * 3) % 9) + "px",
-                "--trail": 12 + ((i * 11) % 45) + "px",
-              } as CSSProperties
-            }
-          />
-        ))}
-      </div>
+      <canvas className="art-paint" />
       <span className="art-title">
         {move.move}
         <small>{label}</small>
+        {technique && move.signature ? <em className="art-reading">{move.signature.form} · {technique.result}</em> :
+          typeof move.effects?.feedback === "string" && <em className="art-reading">{move.effects.feedback}</em>}
       </span>
     </div>
   );

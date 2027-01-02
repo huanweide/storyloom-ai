@@ -17,11 +17,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
+import { bodyState, bodyPrompt, visibleBodyPrompt } from "@/core/game/body-state";
 import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { appendEvent } from "@/core/game/world-memory";
-import { findLink } from "@/core/game/world-contacts";
-import { playerRelationships } from "@/core/game/bond-stage";
-import { resolveTies } from "@/core/game/interaction-context";
+import { createRelationReader } from "@/core/game/character-relation";
 import { loadScene } from "@/lib/game-scene";
 import { occasionFromPresent } from "@/core/game/willingness";
 import { normalizeConsequenceState } from "@/core/game/consequence-state";
@@ -86,39 +85,19 @@ async function loadContext(sessionId: string, target: string) {
   const links = Array.isArray(extObj.links) ? extObj.links : [];
   const events = Array.isArray(extObj.npcEvents) ? extObj.npcEvents : [];
   const isSelf = target === me;
-  let affinity = 0;
-  let bondKind: string | null = null;
-  let stage: string | null = null;
-  let score = 0;
-  let tieLabel = "你自己";
-  if (!isSelf) {
-    const link = findLink(links, me, target);
-    const rows = playerRelationships({ playerName: me, links: links as never, events: events as never });
-    const row = rows.find((r) => r.name === target);
-    const ties = resolveTies({
-      me, target,
-      link: link as AnyRec | null | undefined,
-      row: row as AnyRec | undefined,
-      events: events as never,
-      targetSheet: sheets[target] as AnyRec,
-      targetSnapshot: null,
-      sagaRelations: (saga.relations || null) as AnyRec | null,
-    });
-    affinity = ties.affinity;
-    bondKind = ties.bondKind;
-    stage = ties.stage;
-    score = ties.score;
-    tieLabel = ties.label;
-  }
+  const { ties, state } = createRelationReader({ me, sheets, links, events, sagaRelations: saga.relations })(target);
+  const tieLabel = ties.label;
+  let sameRoom = false;
   let occasion: string | null = null;
   try {
     const { scene } = await loadScene(sessionId);
     occasion = occasionFromPresent((scene?.present || []) as string[], me, target);
+    sameRoom = (scene?.present || []).includes(target);
   } catch { /* 不辨场合 */ }
   return {
     session, saga, me, sagaId: String(saga.id), target, isSelf, tieLabel, occasion,
-    round: Number(session.currentRound || 0),
-    ties: { affinity, bondKind, stage, score },
+    sameRoom, round: Number(session.currentRound || 0),
+    ties, state,
   };
 }
 
@@ -133,8 +112,7 @@ export async function GET(req: Request) {
     const target = String(url.searchParams.get("with") || url.searchParams.get("target") || "").trim();
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
     const c = await loadContext(sessionId, target);
-    const sheet = asRecord(asRecord(c.saga.characterSheets)[c.target]);
-    const state = stateFromSheet(sheet, c.ties);
+    const state = c.state;
     const view = relationView(state, { isSelf: c.isSelf, occasion: c.occasion });
     const rawSheets = (c.session.saga?.characterSheets && typeof c.session.saga.characterSheets === "object"
       ? c.session.saga.characterSheets
@@ -159,6 +137,14 @@ export async function POST(req: Request) {
     if (curSheet?.relationState?.dead === true) {
       return NextResponse.json({ ok: false, error: `${target}已经不在人世——这份关系停在最后那一刻。` }, { status: 409 });
     }
+    // 判定在写入前再做一次，避免等待同一存档的其他操作期间状态已变。
+    const checkSpeech = (sheets:Record<string,unknown>) => {
+      const speaker = bodyState(sheets[c.me]);
+      if (speaker.unconscious || speaker.speech !== "clear") throw new StateWriteError("你此刻无法正常说话。",403);
+      const other = bodyState(sheets[target]);
+      if (other.unconscious || other.speech !== "clear") throw new StateWriteError("对方此刻无法答话。",409);
+    };
+    if (action === "chat" || action === "persuade") checkSpeech(asRecord(c.saga.characterSheets));
     const now = new Date().toISOString();
     let imprisonSnap: { sheets: Record<string, unknown>; affiliations: string[]; newly: boolean } | null = null;
     let releaseSnap: { sheets: Record<string, unknown>; wasImprisoned: boolean } | null = null;
@@ -168,8 +154,9 @@ export async function POST(req: Request) {
       const text = String(body.text || "").trim().slice(0, 160);
       if (!text) return NextResponse.json({ ok: false, error: "写点什么再递给她。" }, { status: 400 });
       const out = await stateWriter.updateSheets(c.sagaId, async ({ sheets }) => {
+        checkSpeech(sheets);
         const sheet = asRecord(sheets[target]);
-        const cur = stateFromSheet(sheet, c.ties);
+        const cur = stateFromSheet(sheet,c.ties);
         const gate = relationGate(cur, { isSelf: c.isSelf });
         const repeat = cur.chat.slice(-12).filter((m) => m.role === "you" && m.text.trim() === text.trim()).length;
         const shift = chatRelationDelta(cur, text, { repeat });
@@ -189,7 +176,9 @@ export async function POST(req: Request) {
               persona: [sheet?.role, sheet?.background].filter(Boolean).join("；").slice(0, 260),
               text,
             });
-            raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 160 }).catch(() => "");
+            const visible = c.sameRoom && !bodyState(sheet).blind ? visibleBodyPrompt(sheets[c.me],c.me) : "";
+            const system = [pr.system,bodyPrompt(sheet,target),visible].filter(Boolean).join("\n");
+            raw = await completeText(system, pr.user, { temperature: 0.9, maxTokens: 160 }).catch(() => "");
           } catch { /* 模型没回来走保底 */ }
           reply = cleanRelationReply(raw) || stockRelationReply(st, target, text);
         } else {
@@ -229,6 +218,7 @@ export async function POST(req: Request) {
       const note = String(body.note || "").trim().slice(0, 120);
       if (!note) return NextResponse.json({ ok: false, error: "把你想让她应下的话写出来，再说给她听。" }, { status: 400 });
       const out = await stateWriter.updateSheets<PersuadeResult>(c.sagaId, ({ sheets }) => {
+        checkSpeech(sheets);
         const sheet = asRecord(sheets[target]);
         const cur = stateFromSheet(sheet, c.ties);
         const res = persuadeRelation(cur, note, now);
@@ -236,7 +226,7 @@ export async function POST(req: Request) {
           const gate = relationGate(cur, { isSelf: c.isSelf });
           return { result: { accepted: false, state: cur, view: baseView(cur), reason: gate.reason || cur?.persuasionNote || "她还没点头。" } };
         }
-        const herLine = `（${target}看着你，把话在心里过了一遍，才轻轻点头）……好。${note ? `「${note.slice(0, 40)}」——我记着了。` : "说的这些，我记着了。"}`;
+        const herLine = `（${target}听完，静了片刻）……好。${note ? `「${note.slice(0, 40)}」——我记着了。` : "说的这些，我记着了。"}`;
         let st = pushChat(res.next, { at: now, role: "her", text: herLine });
         sheets[target] = { ...sheet, relationState: st, updatedAt: now };
         return { sheets, result: { accepted: true, state: st, view: baseView(st), reason: "", reply: herLine, note: res.next.persuasionNote || note } };
@@ -263,8 +253,9 @@ export async function POST(req: Request) {
         if (cur.dead) throw new StateWriteError(`${target}已经不在人世，不能再囚禁。`, 409);
         let st = imprisonRelation(cur, place, now);
         imprisonSnap = { sheets: sheets as Record<string, unknown>, affiliations: extractAffiliations(sheet), newly: !cur.imprisoned && st.imprisoned };
-        const herLine = `（${target}退到墙边，声音发紧）……你要把我关到什么时候？`;
-        st = pushChat(st, { at: now, role: "her", text: herLine });
+        const captive = bodyState(sheet);
+        const herLine = captive.unconscious || captive.speech !== "clear" ? "" : "……你要把我关到什么时候？";
+        if (herLine) st = pushChat(st, { at: now, role: "her", text: herLine });
         sheets[target] = { ...sheet, relationState: st, updatedAt: now };
         return { sheets, result: { state: st, view: baseView(st), reply: herLine, note: "她被留在了这里。" } };
       });
@@ -298,7 +289,9 @@ export async function POST(req: Request) {
         const st = releaseRelation(cur, now);
         sheets[target] = { ...sheet, relationState: st, updatedAt: now };
         releaseSnap = { sheets: sheets as Record<string, unknown>, wasImprisoned: cur.imprisoned };
-        return { sheets, result: { state: st, view: baseView(st), reply: "（她走到门口，又回头看了你一眼）……这次，我记下了。", note: "你放她走了。" } };
+        const freed = bodyState(sheet);
+        const reply = freed.unconscious || freed.speech !== "clear" ? "" : "……这次，我记下了。";
+        return { sheets, result: { state: st, view: baseView(st), reply, note: "你放她走了。" } };
       });
       const relSnap = releaseSnap as { sheets: Record<string, unknown>; wasImprisoned: boolean } | null;
       try {

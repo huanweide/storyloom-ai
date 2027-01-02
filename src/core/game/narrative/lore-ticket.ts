@@ -56,7 +56,7 @@ export function buildLoreTicketText(
 
   const recent = list
     .slice(-2)
-    .map((s) => `${s?.playerAction || ""}\n${s?.narrative || ""}`)
+    .map((s) => s?.narrative || "")
     .join("\n")
     .slice(-recentChars);
 

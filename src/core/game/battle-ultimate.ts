@@ -15,10 +15,10 @@ import type { ArtTone } from "./study-loadout";
 export const ULTIMATE_CHARGE_FULL = 3;
 
 /** 大招演出时序：起势停顿两秒 → 持续击打 → 收尾顿帧 */
-const ULT_PAUSE_MS = 2000;
+const ULT_PAUSE_MS = 620;
 const ULT_HITS = 5;
-const ULT_STEP_MS = 220;
-const ULT_HITSTOP_MS = 250;
+const ULT_STEP_MS = 155;
+const ULT_HITSTOP_MS = 170;
 export const ULTIMATE_TIMING = {
   pauseMs: ULT_PAUSE_MS,
   hits: ULT_HITS,
@@ -74,6 +74,8 @@ export interface UltimatePlan {
   /** 喊出来的那句（可以是招式名，也可以是「我有一剑可斩天下人」） */
   line: string;
   tone: ArtTone;
+  form?: import("./battle-signature").SignatureForm;
+  signature?: import("./battle-signature").Signature;
   pauseMs: number;
   hits: number;
   stepMs: number;
@@ -167,7 +169,7 @@ export function declarationFor(
  * 这里不猜、不重复算数值，保证实战与回看同一份。
  */
 export function planUltimate(input: {
-  move: { ultimate?: boolean; declaration?: string; move: string; actor: string; target?: string };
+  move: { ultimate?: boolean; signature?:import("./battle-signature").Signature; declaration?: string; move: string; actor: string; target?: string };
   actorSheet?: Record<string, unknown>;
   tone?: ArtTone;
 }): UltimatePlan | null {
@@ -180,7 +182,8 @@ export function planUltimate(input: {
     line:
       (typeof move.declaration === "string" && move.declaration.trim()) ||
       declarationFor(move.actor, input.actorSheet || {}),
-    tone: input.tone || "ink",
+    tone: move.signature?.tone || input.tone || "ink",
+    ...(move.signature?{form:move.signature.form,signature:move.signature}:{}),
     pauseMs: ULTIMATE_TIMING.pauseMs,
     hits: ULTIMATE_TIMING.hits,
     stepMs: ULTIMATE_TIMING.stepMs,

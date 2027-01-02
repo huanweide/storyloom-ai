@@ -218,3 +218,8 @@ it("护体功法不占出战栏，但仍计入战力；同一功法两处登记�
   expect(known.power).toBeGreaterThan(basic.power);
   expect(both.power).toBe(known.power);
 });
+
+it("擂台兼容角色卡的嵌套境界",()=>{
+  expect(buildFighterProfile("阮白",{cultivation:{realm:"筑基",points:42}}).realm).toBe("筑基");
+  expect(buildFighterProfile("阮白",{cultivation:{points:42}}).realm).toBe("");
+});

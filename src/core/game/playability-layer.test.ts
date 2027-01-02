@@ -289,7 +289,7 @@ describe("扩展键落库与接线（v3.39.0）", () => {
     expect(engine).toContain("plotsForWrite = advancePlots(rawExt.plots, 1)");
     expect(engine).toContain("plotsForWrite = upsertPlot(plotsForWrite, {");
     expect(engine).toContain("auraBuffs: auraForWrite");
-    expect(engine).toContain("recentPlayerChats: recentPlayerChats(social.threads, playerName, 4)");
+    expect(engine).toContain("if(!pairs.has(key))continue");
     expect(engine).toContain("acquaintances: extForWrite.acquaintances,");
     expect(engine).toContain("chatMemory: extForWrite.chatMemory,");
     expect(engine).toContain("plots: extForWrite.plots,");

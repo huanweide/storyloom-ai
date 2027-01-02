@@ -1,14 +1,19 @@
 /**
- * 幕后暗线小说 · 服务端统一生成入口
+ * 幕后景趣 · 服务端统一生成入口
  *
  * 供 game-engine.ts（自动触发）与 POST /api/game/world/feed（「再窥一幕」/「接着听」手动触发）共用。
  * 核心约束：
  *  - 严格只从 saga.characterSheets 里真实有角色卡、非路人、未死亡的角色中选人；
  *  - 若用户输入引导提示词（如「天下五绝」），优先把匹配的角色卡全量纳入候选池（上限 10 人）；
- *  - 联动真实世界传闻 + 活跃暗谋 + 近期战录 + 前序章纲 digest（让有卡角色真正记得你干过的大事）；
+ *  - 按需取世界消息，点名日常戏优先沿用正文和人物卡；
  *  - 支持 `continueFrom` 续写合并（绝不“寸止”）；
  *  - 绝不写进主角记忆。
  */
+import type { GameProseStyle } from "./game-prose";
+import { normalizeGender } from "./character-gender";
+import { personalRecall } from "./offscreen-memory";
+import { addressGuide, characterAddresses } from "./character-address";
+import { isMalformedAddress } from "./semantic-identity";
 import { prisma } from "@/lib/prisma";
 import { completeText, getEffectiveConfig } from "@/core/llm/game-client";
 import { readBattles } from "./battle-store";
@@ -136,6 +141,35 @@ function hintBoostOf(name: string, blob: string, hint: string): number {
   return boost;
 }
 
+/** 游戏本的私人记录按角色分开。普通经历不升级为性格，重名的称谓不抢走真名。 */
+function backstageProfiles(raw: unknown, sheets: Record<string, AnyRec>, addresses: Map<string, string>) {
+  const traits = new Map<string, string>();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return traits;
+
+  const claims = new Map<string, Set<string>>();
+  for (const [owner, entries] of Object.entries(raw)) {
+    if (!Object.hasOwn(sheets, owner) || addresses.has(owner) || !Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (typeof entry !== "string") continue;
+      const trait = "【幕后性情】";
+      const title = "【幕后称谓】";
+      if (entry.startsWith(trait)) {
+        const detail = clip(entry.slice(trait.length), 520);
+        if (detail) traits.set(owner, detail);
+      } else if (entry.startsWith(title)) {
+        const alias = entry.slice(title.length).trim();
+        if (alias.length < 2 || alias.length > 16 || Object.hasOwn(sheets, alias) || addresses.has(alias)) continue;
+        if (!claims.has(alias)) claims.set(alias, new Set());
+        claims.get(alias)!.add(owner);
+      }
+    }
+  }
+  for (const [alias, owners] of claims) {
+    if (owners.size === 1) addresses.set(alias, [...owners][0]);
+  }
+  return traits;
+}
+
 function buildCastMembers(input: {
   sheets: Record<string, AnyRec>;
   relations?: Record<string, { level?: number; reason?: string }>;
@@ -143,10 +177,13 @@ function buildCastMembers(input: {
   playerName: string;
   hint?: string;
   continueFrom?: OffscreenScene;
+  addresses: ReadonlyMap<string, string>;
+  narrative?: string;
 }): OffscreenCastMember[] {
   const me = clip(input.playerName, 24);
   const hint = clip(input.hint, 160);
-  const continueCast = new Set(input.continueFrom?.cast || []);
+  const canonical = (n: string) => input.addresses.get(n) || n;
+  const continueCast = new Set(input.continueFrom?.cast.map(canonical) || []);
   const npcEvents = Array.isArray(input.ext?.npcEvents) ? input.ext.npcEvents : [];
 
   const getPlayerMemory = (name: string): string[] => {
@@ -155,7 +192,7 @@ function buildCastMembers(input: {
       for (const e of npcEvents.slice(-50).reverse()) {
         if (!e || ["reaction", "autonomy", "panel"].includes(String(e.kind || ""))) continue;
         if (e.weight === "minor") continue;
-        const who = Array.isArray(e.who) ? e.who.map((w: unknown) => clip(w, 24)) : [];
+        const who = Array.isArray(e.who) ? e.who.map((w: unknown) => canonical(clip(w, 24))) : [];
         const line = clip(e.line, 80);
         if (line && who.includes(name) && who.includes(me)) {
           mem.push(line);
@@ -176,22 +213,27 @@ function buildCastMembers(input: {
   for (const [rawName, sh] of Object.entries(input.sheets || {})) {
     const name = clip(rawName, 24);
     if (!name || name === "主角" || (me && name === me)) continue;
+    if (input.addresses.has(name) || isMalformedAddress(name) || /^(是|替|给|把|那|这|问|叫|向|对)姑娘$/.test(name)) continue;
     if (GENERIC_ROLE_RE.test(name)) continue;
     if (!sh || typeof sh !== "object" || Array.isArray(sh)) continue;
-    if (sh.isTownNpc || ["town-resident", "town-night"].includes(String(sh.origin || ""))) continue;
-    if (sh.dead === true || sh.alive === false) continue;
+    if (sh.isPlayer || sh.isTownNpc || ["town-resident", "town-night"].includes(String(sh.origin || ""))) continue;
+    if (sh.dead === true || sh.alive === false || sh.relationState?.dead === true) continue;
 
-    const role = clip(sh.title || sh.role, 40);
+    const aliases = Array.from(input.addresses).filter(([, owner]) => owner === name).map(([a]) => a);
+    const gender = normalizeGender(sh.gender);
+    const role = clip([sh.title, sh.role].filter(x => x && x !== "无").join(" · "), 40);
     const faction = clip(sh.faction, 24);
     const personality = describePersonality(sh.personality);
-    const speech = clip(sh.speech, 80);
-    const background = clip(sh.background || sh.notes, 100);
+    const speech = clip(sh.speech || (typeof sh.voice === "string" ? sh.voice : ""), 80);
+    const background = clip([sh.background, sh.notes].filter(Boolean).join("；"), 140);
     const location = clip(sh.status?.location || sh.location || sh.place, 24);
     const playerMemory = getPlayerMemory(name);
 
     const blob = `${role} ${sh.role || ""} ${faction} ${background}`;
     let score = 0;
-    if (continueCast.has(name)) score += 30;
+    if (continueCast.has(name)) score += 100;
+    if ([name, ...aliases].some(n => hint.includes(n))) score += 200;
+    if ([name, ...aliases].some(n => input.narrative?.includes(n))) score += 12;
     score += hintBoostOf(name, blob, hint);
     if (faction) score += 2;
     if (role && role !== "人物") score += 2;
@@ -204,6 +246,9 @@ function buildCastMembers(input: {
       score,
       member: {
         name,
+        ...(aliases.length ? { aliases } : {}),
+        ...(gender ? { gender } : {}),
+        ...(sh.relationNote ? { relationNote: clip(sh.relationNote, 80) } : {}),
         ...(role ? { role } : {}),
         ...(faction ? { faction } : {}),
         ...(personality ? { personality } : {}),
@@ -224,7 +269,10 @@ function buildCastMembers(input: {
 export async function generateOffscreenSceneForSession(input: {
   sagaId: string;
   sessionId: string;
+  proseStyle?: GameProseStyle;
+  npcMemories?: unknown;
   round: number;
+  event?: string;
   narrative?: string;
   place?: string;
   timeLabel?: string;
@@ -238,21 +286,45 @@ export async function generateOffscreenSceneForSession(input: {
   continueFrom?: OffscreenScene;
   seq?: number;
 }): Promise<OffscreenScene | null> {
-  const hint = clip(input.hint, 160);
-  const focus: OffscreenFocus = input.focus || "auto";
-  const cast = buildCastMembers({
+  const hint = clip(input.hint || input.continueFrom?.hint, 160);
+  const focus: OffscreenFocus = input.continueFrom?.focus || input.focus || "auto";
+  const addresses = characterAddresses(input.sheets || {}, input.narrative);
+  const profiles = backstageProfiles(input.npcMemories, input.sheets || {}, addresses);
+  const canonical = (name: string) => addresses.get(name) || name;
+  const candidates = buildCastMembers({
     sheets: input.sheets || {},
     relations: input.relations,
     ext: input.ext || {},
     playerName: input.playerName,
     hint,
     continueFrom: input.continueFrom,
+    addresses,
+    narrative: input.narrative,
   });
-  if (cast.length < 2) return null;
+  if (!candidates.length) return null;
+  // 明确点名独角戏，心里提到别人或模仿对方的说话口吻，都不等于邀请对方到场。
+  const solo = candidates.filter(c => [c.name, ...(c.aliases || [])].some(name =>
+    ["独处", "的独白", "的独角戏"].some(suffix => hint.includes(name + suffix)) ||
+    ["只写", "只看", "跟着", "只跟"].some(prefix =>
+      hint.includes(prefix + name + "一个人") || hint.includes(prefix + name + "独自"))));
+  const cast = solo.length === 1 ? solo : candidates;
+  const mentioned = cast.filter(c => [c.name, ...(c.aliases || [])].some(n => hint.includes(n)));
+  const prior = new Set(input.continueFrom?.cast.map(canonical) || []);
+  const featured = (mentioned.length ? mentioned : cast.filter(c => prior.has(c.name))).map(c => c.name);
+  if (prior.size && !cast.some(c => prior.has(c.name))) return null;
 
-  const worldRumors = collectWorldRumors(input.ext || {});
-  const recentDeeds = await collectRecentDeeds(input.sagaId);
-  const activePlots = normalizePlots(input.ext?.plots)
+  // 原话要取到被点名的人。长正文不能只截第一轮的前半页。
+  const prose = input.narrative || "";
+  const anchors = mentioned.flatMap(c => [c.name, ...(c.aliases || [])]);
+  const at = Math.max(-1, ...anchors.map(n => prose.lastIndexOf(n)));
+  const excerpt = at >= 0 && at < prose.length - 1450
+    ? prose.slice(Math.max(0, at - 260), at + 480) + "\n…\n" + prose.slice(-720)
+    : prose.slice(-1500);
+
+  const political = /暗谋|密谋|暗杀|争权|夺位|追查|阴谋|战报|战绩|战局|战后|决斗|大战|战场|复仇|刺杀/.test(hint);
+  const worldRumors = political || (!hint && focus === "world") ? collectWorldRumors(input.ext || {}) : [];
+  const recentDeeds = political && focus !== "world" ? await collectRecentDeeds(input.sagaId) : [];
+  const activePlots = normalizePlots(political ? input.ext?.plots : [])
     .filter((p) => p.status !== "done" && p.status !== "abandoned")
     .slice(-5)
     .map((p) => `${p.owner}${p.allies.length ? `（同伙：${p.allies.join("、")}）` : ""} → ${p.target}：「${p.goal}」（进度 ${p.progress}%）`);
@@ -260,11 +332,29 @@ export async function generateOffscreenSceneForSession(input: {
   const existingScenes: OffscreenScene[] = normalizeOffscreenScenes(input.ext?.offscreenScenes);
   const recent = existingScenes.slice(-5);
 
+  // 点名独处时只带本人旧事，避免旁观人物的私念串入他的视角。
+  for (const member of cast) {
+    if (featured.length && !featured.includes(member.name)) continue;
+    const privateTrait = profiles.get(member.name);
+    if (privateTrait && (focus !== "world" || !input.playerName || !privateTrait.includes(input.playerName))) {
+      member.privateTemperament = privateTrait;
+    }
+    const memories = personalRecall(existingScenes, member.name, addresses);
+    if (memories.length && (focus !== "world" || !input.playerName || !memories.some(m => m.includes(input.playerName)))) {
+      member.privateRecall = memories;
+    }
+  }
+
   const pr = buildOffscreenScenePrompt({
+    proseStyle: input.proseStyle,
     round: Math.max(1, input.round),
     timeLabel: input.timeLabel,
     place: input.place,
-    narrative: input.narrative,
+    narrative: excerpt,
+    featured,
+    event: input.event,
+    identity: addressGuide(new Map([...addresses].filter(([, owner]) =>
+      cast.some(c => c.name === owner) || (focus !== "world" && owner === input.playerName)))),
     worldRumors,
     activePlots,
     recentDeeds,
@@ -279,13 +369,18 @@ export async function generateOffscreenSceneForSession(input: {
 
   const raw = await completeText(pr.system, pr.user, {
     config: input.llmConfig,
+    model: input.llmConfig?.writerModel,
     temperature: 0.88,
-    maxTokens: 2200,
+    maxTokens: 2800,
   });
 
   const parsed = parseOffscreenSceneAnswer(raw, {
     round: Math.max(1, input.round),
     allowedNames: cast.map((c) => c.name),
+    sessionId: input.sessionId,
+    addresses,
+    featured,
+    continuing: !!input.continueFrom,
     playerName: input.playerName,
     seed: `${input.sessionId}|${Date.now()}`,
     focus,
@@ -293,21 +388,26 @@ export async function generateOffscreenSceneForSession(input: {
     seq: input.continueFrom?.seq ?? input.seq,
   });
   if (!parsed) return null;
+  if (prior.size && !parsed.cast.some(name => prior.has(name))) return null;
+  if (!political && parsed.medium !== "暗线" && parsed.medium !== "暗会") delete parsed.plot;
 
   // 续写模式：无缝拼入原幕，保留原 id 与编号 seq
   if (input.continueFrom) {
     const baseBody = input.continueFrom.body || turnsToBody(input.continueFrom.turns);
     const addBody = parsed.body || turnsToBody(parsed.turns);
     const mergedBody = [baseBody.trim(), addBody.trim()].filter(Boolean).join("\n\n");
-    const mergedCast = Array.from(new Set([...input.continueFrom.cast, ...parsed.cast])).slice(0, 8);
+    if (mergedBody.length > 60000 || baseBody.trim().endsWith(addBody.trim())) return null;
+    const mergedCast = Array.from(new Set([...prior, ...parsed.cast])).slice(0, 8);
     return {
       ...input.continueFrom,
       cast: mergedCast,
+      memories: [...(input.continueFrom.memories || []), ...(parsed.memories || [])].slice(-24),
+      sound: parsed.sound,
       medium: parsed.medium || input.continueFrom.medium,
       body: mergedBody,
       turns: [],
       outcome: parsed.outcome || input.continueFrom.outcome,
-      ...(parsed.plot ? { plot: parsed.plot } : input.continueFrom.plot ? { plot: input.continueFrom.plot } : {}),
+      ...(parsed.plot ? { plot: parsed.plot } : {}),
     };
   }
 

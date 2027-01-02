@@ -17,29 +17,20 @@ import {visitView} from "@/core/game/town-visit";
 import {parseExtensions} from "@/core/game/session-extensions";
 import { verifyIntent, weighIntent } from "@/core/game/jev";
 import { toSnapshot } from "@/core/game/scene";
+import { blockedByState } from "@/core/game/body-state";
 import { loadScene } from "@/lib/game-scene";
-import { askFeasibility } from "@/core/game/decision-model";
-import { classifyActionFamily } from "@/core/game/action-family";
+import { normalizeTurnInput } from "@/core/game/turn-intent";
 import { sseError } from "@/lib/sse-error";
 import { askingDirections, knownDestinations, permitsTravel, spokenTravel } from "@/core/game/travel-knowledge";
 import { normalizeTownTravelRequest } from "@/core/game/town-travel";
 
-/**
- * 需要 LLM 轻判定的动作族（高风险才值得花一次停顿）。
- * 观察/求饶/亲近/送礼/交易/修习/移动/其它 → 直接放行，交给正文与世界演成败。
- */
-const FEASIBILITY_FAMILIES = new Set([
-  "violence",
-  "coercion",
-  "deceive",
-  "stealth",
-  "guard",
-  "dual",
-]);
-
 export async function POST(req: Request) {
   const body = await req.json();
-  const { sessionId, actionType, actionText, selectedOption, targetItem, target, preRolled, skipRoll, declareText, scene, inspectChannel } = body;
+  const { sessionId, selectedOption, targetItem, target, preRolled, skipRoll, scene, inspectChannel } = body;
+  if([body.actionText,body.declareText,target,targetItem].some(x=>x!=null && typeof x!=="string"))
+    return NextResponse.json({error:"行动文字格式不符"},{status:400});
+  const {actionType,actionText}=normalizeTurnInput({sessionId,actionType:body.actionType||"custom",
+    actionText:body.actionText||"",declareText:body.declareText});
   // 世界层：玩家对自己背包 / 脚步的确定性操作。服务端只认白名单，别让前端塞任意 op 进来。
   const rawOp = body.worldOp;
   const worldOp = rawOp && (rawOp.kind === "use" || rawOp.kind === "discard") &&
@@ -70,7 +61,12 @@ export async function POST(req: Request) {
   // 否则前端一句假数据就能绕过所有限制，而且两边口径必然漂。
   // 判据：人不在 / 物没有 / 路不通 → 界面直说；角色可能失败 → 放过，交给叙事演成败。
   // 拿不准一律放过（拦错比放过多更伤自由感）。
-  const loaded = await loadScene(sessionId);
+  const loaded = await loadScene(sessionId,{includePlayerBody:true});
+  const reason = loaded.playerBody && blockedByState(loaded.playerBody,{
+    actionType,actionText:actionType==="pass" ? "空过" : actionText,
+    travelTo,townTravel,worldOp,inspectChannel,interactionBias,
+  });
+  if(reason) return NextResponse.json({ok:false,code:"body_blocked",error:reason,reason,alternatives:["等待"]},{status:409});
   // reachable 与世界书地名都不能作为通行凭据。空过、声明和城镇返程同样要检查。
   const travelText = typeof actionText === "string" ? actionText : "";
   if (travelTo || townTravel || /去|往|到|回|赶|进|赴|返|动身|启程/.test(travelText)) {
@@ -106,7 +102,7 @@ export async function POST(req: Request) {
     loaded.scene.time=local.time;
   }
   const isPass = actionType === "pass";
-  const intentText = isPass ? "" : (declareText || actionText || "");
+  const intentText = isPass ? "" : actionText;
   /**
    * 诊断一行（2026-11-28）。
    *
@@ -123,7 +119,7 @@ export async function POST(req: Request) {
   // 空过：玩家没有输入任何行动，不需要走可行性校验/轻判定
   const studyRequest = (studyWords.test(intentText) || reverseWords.test(intentText)) &&
     !/刺杀|杀死|杀掉|强迫|劫持|抢劫|攻击|偷取|闯入/.test(intentText);
-  if (actionType !== "declare" && !isPass && !townTravel && !studyRequest) {
+  if (!isPass && !townTravel && !studyRequest) {
     const verdict = verifyIntent(
       { actionType: (actionType || "custom") as string, actionText: intentText, target, targetItem },
       sceneSnap,
@@ -134,44 +130,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ ...verdict, ok: false }, { status: 409 });
     }
 
-    // ── JEV · 轻判定（仿 JEV 的 Choice）：只在一句话说不清的自由输入上启用 ──
-    // 规则管不到的（抵押换消息、拿身份压人）交给一次单字母判定；
-    // 超时/低把握直接放过——判定层不能成为新的卡点。
-    //
-    // 速度优化（2026-12-19）：轻判定只对**高风险动作族**启用。
-    // 观察/寒暄/送礼/赶路/打坐/求饶这类低风险输入，无论处境如何都轮不到
-    // "做不到"——此前一律等一次最多 1.2s 的判定，纯属白等的停顿。
-    // 归族用零成本的 action-family 关键词表；重族清单与各族风险一致。
-    if ((actionType || "custom") === "custom" && intentText.trim().length >= 10) {
-      const family = classifyActionFamily(intentText, actionType || "custom");
-      if (FEASIBILITY_FAMILIES.has(family)) {
-        const quick = await askFeasibility(
-          {
-            place: loaded.scene.place || (typeof scene?.place === "string" ? scene.place : undefined),
-            time: loaded.scene.time || (typeof scene?.time === "string" ? scene.time : undefined),
-            present: sceneSnap.presentNames,
-            items: sceneSnap.items,
-          },
-          intentText
-        );
-        if (quick?.block) {
-          return NextResponse.json(
-            {
-              ok: false,
-              code: "implausible",
-              reason: quick.reason || "眼下的条件做不到",
-              alternatives: ["换个做法", "先探清处境"],
-            },
-            { status: 409 }
-          );
-        }
-      }
-    }
+    // 不再按字数、动作关键词和模型置信度把一部分提议提前裁掉。
+    // 现场、道具、身体与地图的硬约束仍生效，动作是否发生由回合推演。
   }
 
   // ── JEV · 分流：轻回合（看一眼/挪一步）只写一两句，别把节奏拖成写小说 ──
   const light =
-    actionType === "declare" || isPass || Boolean(townTravel)
+    isPass || Boolean(townTravel)
       ? false
       : weighIntent({ actionType: (actionType || "custom") as string, actionText: actionText || "" }) === "light";
 
@@ -190,9 +155,7 @@ export async function POST(req: Request) {
           {
             sessionId,
             actionType: (actionType || "custom") as GameActionType,
-            // 声明事实时正文以 declareText 为准；空过给一个明确标记，正文交给 AI 自行推进
-            actionText: isPass ? "（空过）" : (declareText || actionText || "自定义行动"),
-            declareText,
+            actionText: isPass ? "（空过）" : (actionText || "自定义行动"),
             selectedOption,
             targetItem,
             target,

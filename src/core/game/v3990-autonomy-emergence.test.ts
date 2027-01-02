@@ -140,7 +140,8 @@ describe("反应画像：只写她的状态，不给玩家奖励", () => {
     expect(board).toContain("强制（coercion）");
     expect(board).toContain("顾砚");
     expect(board).toContain("僵住");
-    expect(board).toContain("不许出现语义标签、模式名或数值");
+    expect(board).toContain("正文不写标签和数值");
+    expect(board).toContain("未感知的人不因此反应");
     expect(board).not.toContain("+2");
     expect(buildSemanticBoard({ tags: [], profiles: [] })).toBe("");
   });
@@ -343,13 +344,14 @@ describe("接线与即时回话", () => {
     const prompts = readFileSync(join(root, "src/core/game/game-prompts.ts"), "utf8");
     const types = readFileSync(join(root, "src/core/game/types.ts"), "utf8");
     const verbs = readFileSync(join(root, "src/app/api/game/world/verbs/route.ts"), "utf8");
-    expect(engine).toContain("await resolveActionSemantics(rawAction)");
+    expect(engine).toContain("intentTask=interpretTurn(");
+    expect(engine).toContain("const sem = await intentTask");
     expect(engine).toContain("await generateAutonomySignals(");
     expect(engine).toContain("ctx.semanticBoard = buildSemanticBoard");
     expect(engine).toContain("ctx.autonomyBoard = buildAutonomyBoard(autos)");
     expect(engine).toContain("emergenceEventInputs.push(reactionEventInput(p,");
     expect(engine).toContain("emergenceEventInputs.push(autonomyEventInput(sig.name,");
-    expect(engine).toContain("eventsForFinalWrite = appendEvent(eventsForFinalWrite, evInput)");
+    expect(engine).toMatch(/eventsForFinalWrite\s*=\s*appendEvent\(eventsForFinalWrite,\s*evInput\)/);
     expect(engine).toContain("const recent = recentReactionOf(extParsed.npcEvents, n)");
     expect(prompts).toContain("ctx.semanticBoard");
     expect(prompts).toContain("ctx.autonomyBoard");

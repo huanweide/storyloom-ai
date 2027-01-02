@@ -40,6 +40,8 @@ import { normalizeJourney, checkVenueCoherence } from "@/core/game/scene-coheren
 import { capsuleToNpcEvent, distillCapsuleLine, loadCapsules, saveCapsule, type CapsuleVenue, type CapsuleVisibility } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
 import { seedRelationState } from "@/core/game/relation-state";
+import { applyBodyTransition, protectBodyPatch } from "@/core/game/body-transition";
+import { bodyActionBlock, bodyPrompt, bodyState, visibleBodyPrompt } from "@/core/game/body-state";
 import { stateWriter } from "@/core/game/state-write";
 import { attireOfSheetGendered, ATTIRE_SLOTS, ATTIRE_RESTRAINT_LABEL } from "@/core/game/attire";
 import { looksLikePersonName } from "@/core/game/character-admission";
@@ -347,6 +349,9 @@ export async function POST(req: Request) {
     const meSheet = sheets[me] || {};
     const meAttire = attireOfSheetGendered(meSheet);
     const meStats = normalizeWorldStats(meSheet.worldStats);
+    const actionType=actionKind==="fight"?"combat":actionKind==="travel"?"explore":body.actionKind==="talk"?"speech":actionKind==="undress"?"hand":"custom";
+    const blocked=bodyActionBlock(meSheet,{actionType,actionText:text});
+    if(blocked)return NextResponse.json({ok:false,error:blocked},{status:409});
     const selfCtx = buildSelfAwarenessContext(me, meAttire, meStats);
     const speech = formatSpeechWithGag(text, meAttire);
     const meTraining = normalizeTrainingState(meSheet.trainingState, meSheet.relationState?.axes);
@@ -380,6 +385,7 @@ export async function POST(req: Request) {
           (relBuffs.length ? `已生效交易优惠：${relBuffs.map((b) => b.label).join("、")}。\n` : "") +
           (relContracts.length ? `双方记着的契约/承诺：${relContracts.map((c) => c.terms).join("；")}。\n` : "") +
           (selfCtx ? `\n${selfCtx}\n` : "") +
+        [bodyPrompt(meSheet,me),visibleBodyPrompt(meSheet,me),isSelf?"":bodyPrompt(targetSheet,target)].filter(Boolean).join("\n")+"\n" +
           (rulePrompt ? `\n${rulePrompt}\n` : "") +
           (coherence.requiresLeave ? `\n前提衔接：${coherence.transitionLine}\n` : "") +
           `\n【自由推演法则】留白至上！店长/旁人可以根据你的真实衣着、口球、分腿器、境界与谈话内容自由反应——接受讲价、被威压吓住、要求交换条件（如触碰/人情/承诺）、给你披衣服、解开束缚、或拒绝赶人；若你选择带状态外出，也会按处境自由遇人（路人/执法/故人/好色者或安然躲过），绝不套死模板。\n` +
@@ -394,6 +400,9 @@ export async function POST(req: Request) {
     }
     const { cleanText, patch: parsedPatch } = extractWorldPatch(rawReply);
     let reply = cleanText;
+    if (!reply && (bodyState(meSheet).tags.length || (!isSelf && bodyState(targetSheet).tags.length))) {
+      return NextResponse.json({ok:false,error:"未能确认现场结果，请重试。"},{status:503});
+    }
     if (!reply) {
       if (speech.gagged) {
         reply = isSelf
@@ -469,16 +478,18 @@ export async function POST(req: Request) {
     }, { tiers: memoryTiersOf(sheets, me) });
 
     let appliedNotes: string[] = [];
-    if (patch?.attire || patch?.stats || (!isSelf && sheets[target])) {
+    if (patch?.attire || patch?.stats || patch?.conditions || (!isSelf && sheets[target])) {
       await stateWriter.updateSheets(sagaId, ({ sheets: latestSheets }) => {
         const latestAll = { ...(latestSheets as Record<string, Rec>) };
         let changed = false;
-        if (patch?.attire || patch?.stats) {
+        if (patch?.attire || patch?.stats || patch?.conditions) {
           const latestMe = latestAll[me] || {};
-          const nextMe: Rec = { ...latestMe };
-          let meChanged = false;
-          if (patch.attire) {
-            nextMe.attire = applyAttirePatch(latestMe.attire, patch.attire);
+          const transition=applyBodyTransition(latestMe,patch.conditions,meSheet);
+          const nextMe: Rec = { ...transition };
+          let meChanged = transition!==latestMe;
+          const attirePatch=protectBodyPatch(attireOfSheetGendered(latestMe),meAttire,patch.attire);
+          if (attirePatch && patch.attire) {
+            nextMe.attire = applyAttirePatch(latestMe.attire, attirePatch);
             meChanged = true;
             if (patch.attire.clearAllRestraints) appliedNotes.push("束缚已全部解除");
             else if (patch.attire.removeRestraint?.length) appliedNotes.push(`解除${patch.attire.removeRestraint.length}项束缚`);

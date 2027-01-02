@@ -85,3 +85,6 @@
   .study input { width:0; font-size:16px; }
   .study form { padding-bottom:max(6px,env(safe-area-inset-bottom)); }
 }
+
+.study .glyph{width:50px;height:42px;flex:none;border:1px solid #9d8152;border-radius:3px}
+.study article > .glyph + span{flex:1 1 120px;min-width:0}

@@ -37,6 +37,7 @@ export interface NpcDramaCastMember {
 }
 
 export interface NpcDramaLine {
+  eventId?: string;
   from: string;
   to: string;
   /** 传音正文——他真正会发出来的那几句话 */
@@ -224,7 +225,7 @@ export function buildNpcDramaPrompt(input: NpcDramaPromptInput): { system: strin
  * 解析模型返回的传音数组。任何不合规的条目直接丢掉（不补、不猜）；
  * 整个回复不是 JSON 就返回 []——宁可这一拍没人说话，也不塞模板。
  */
-export function parseNpcDramaAnswer(raw: string, knownNames?: string[], edges?: AcquaintanceEdge[]): NpcDramaLine[] {
+export function parseNpcDramaAnswer(raw: string, knownNames?: string[], edges?: AcquaintanceEdge[], eventBound=false): NpcDramaLine[] {
   if (!raw || typeof raw !== "string") return [];
   let s = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   const start = s.indexOf("[");
@@ -252,7 +253,7 @@ export function parseNpcDramaAnswer(raw: string, knownNames?: string[], edges?: 
     if (knownSet && (!knownSet.has(from) || !knownSet.has(to))) continue;
     // v3.38.0 相识论：不是「名册上有名字」就能传音——两边必须有相识的证据
     if (edges && !isAcquainted(edges, from, to)) continue;
-    const key = `${from}|${to}|${text}`;
+    const key = JSON.stringify([eventBound ? o.eventId : null,from,to,text]);
     if (seen.has(key)) continue;
     seen.add(key);
     const why = clipStr(o.why, NPC_DRAMA_WHY_MAX);
@@ -280,6 +281,7 @@ export function parseNpcDramaAnswer(raw: string, knownNames?: string[], edges?: 
     const itemName = clipStr(o.item, 30);
     out.push({
       from, to, text,
+      ...(typeof o.eventId==="string" ? {eventId:o.eventId} : {}),
       ...(why ? { why } : {}),
       ...(distortion ? { distortion } : {}),
       ...(plot ? { plot } : {}),
@@ -287,7 +289,7 @@ export function parseNpcDramaAnswer(raw: string, knownNames?: string[], edges?: 
       ...(itemName ? { item: itemName } : {}),
       ...(aura ? { aura } : {}),
     });
-    if (out.length >= NPC_DRAMA_MAX) break;
+    if (!eventBound && out.length >= NPC_DRAMA_MAX) break;
   }
   return out;
 }
@@ -363,8 +365,10 @@ export function mergeNpcDramaIntoThreads(input: {
       seed: dramaHash(`${input.seed}|${line.from}|${i}|${round}`),
       by: "npc",
     });
+    if(line.eventId) pushed.messages[pushed.messages.length-1].eventId=line.eventId;
     const settled: RemoteThread = {
       ...pushed,
+      members: [line.from,line.to],
       status: "open",
       replyDueRound: undefined,
       turns: (pushed.turns || 0) + 1,

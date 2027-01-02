@@ -48,21 +48,25 @@ export function eventBondScore(events: NpcEvent[] | undefined, a: string, b: str
   let score = 0;
   for (const e of events || []) {
     if (!e || !Array.isArray(e.who) || !e.who.includes(a) || !e.who.includes(b)) continue;
-    switch (e.kind) {
-      case "betray": score -= 7; break;
-      case "fight": score -= 3; break;
-      case "severe_wound": score -= 6; break;
-      case "promise_broken": score -= 4; break;
-      case "help": score += 3; break;
-      case "promise_kept": score += 3; break;
-      case "gift": score += 2; break;
-      case "trade": score += 1; break;
-      case "talk": score += e.weight === "notable" ? 2 : 1; break;
-      case "meet": score += 1; break;
-      default: break;
-    }
+    score += bondDelta(e);
   }
   return score;
+}
+
+function bondDelta(e: NpcEvent): number {
+    switch (e.kind) {
+      case "betray": return -7;
+      case "fight": return -3;
+      case "severe_wound": return -6;
+      case "promise_broken": return -4;
+      case "help": return 3;
+      case "promise_kept": return 3;
+      case "gift": return 2;
+      case "trade": return 1;
+      case "talk": return e.weight === "notable" ? 2 : 1;
+      case "meet": return 1;
+      default: return 0;
+    }
 }
 
 export function stageOfScore(score: number): BondStage {
@@ -83,6 +87,7 @@ export interface RelationshipRow {
 
 /** 主角与每个人的关系阶。 */
 export function playerRelationships(input: {
+  includeUnlinked?: boolean;
   playerName: string;
   links?: ContactLink[];
   events?: NpcEvent[];
@@ -100,10 +105,22 @@ export function playerRelationships(input: {
     if (k.bond) cur.bond = k.bond;
     rows.set(other, cur);
   }
-  for (const r of rows.values()) {
-    r.score += eventBondScore(input.events, me, r.name);
-    r.stage = stageOfScore(r.score);
+  // 一次扫描所有相关事件。同一事件里重复的人名只计一次。
+  for (const e of input.events || []) {
+    if (!Array.isArray(e?.who) || !e.who.includes(me)) continue;
+    const delta = bondDelta(e);
+    if (!delta) continue;
+    for (const other of new Set(e.who)) {
+      if (!other || other === me) continue;
+      let row = rows.get(other);
+      if (!row && input.includeUnlinked) {
+        row = {name:other,score:0,stage:"acquaintance"};
+        rows.set(other,row);
+      }
+      if (row) row.score += delta;
+    }
   }
+  for (const r of rows.values()) r.stage = stageOfScore(r.score);
   return Array.from(rows.values()).sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 }
 

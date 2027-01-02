@@ -34,7 +34,7 @@ function installFetch(): Call[] {
     const url = String(input);
     calls.push({ url, init: init as Call["init"] });
     if (url.includes("/api/game/world/social")) {
-      return { ok: true, json: async () => SOCIAL } as unknown as Response;
+      return { ok: true, json: async () => ({...SOCIAL,quick:["墨渊","青鸾","厉无殇"], sheets:SHEETS.sheets}) } as unknown as Response;
     }
     if (url.includes("/api/game/saga/") && url.includes("/characters")) {
       if (init?.method === "PATCH") {
@@ -68,9 +68,12 @@ function renderHub(extra: Partial<React.ComponentProps<typeof InteractionHub>> =
   return { ...utils, onAct, onClose };
 }
 
-async function openCard(utils: ReturnType<typeof renderHub>, name: string) {
+async function openCard(utils: ReturnType<typeof renderHub>, name: string, body=true) {
   const btn = await waitFor(() => utils.getByRole("button", { name: `进入互动页 ${name}` }));
   fireEvent.click(btn);
+  if(name!=="阮白") await waitFor(()=>expect(utils.container.querySelector('[aria-label="互动分类"]')).toBeTruthy());
+  const tab=utils.queryByRole("button",{name:"身体"});
+  if(body && tab) fireEvent.click(tab);
 }
 
 beforeEach(() => {
@@ -88,29 +91,23 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     expect(container.innerHTML).toBe("");
   });
 
-  it("角色卡列表：主角排第一（标我自己），在场/相识/认识都在；性别不明标「未详」", async () => {
-    const u = renderHub();
-    await waitFor(() => expect(u.container.querySelectorAll(".ih-card").length).toBe(5));
-    const cards = Array.from(u.container.querySelectorAll(".ih-card"));
-    expect(cards[0].getAttribute("data-self")).toBe("1");
-    expect(Array.from(u.container.querySelectorAll(".ih-card-name")).map((n) => n.textContent)).toEqual([
-      "阮白",
-      "墨渊",
-      "青鸾",
-      "厉无殇",
-      "谢长歌",
-    ]);
-    // 主角卡自己说清能做什么
-    expect(cards[0].textContent).toContain("自慰");
-    // 性别：女 / 男 / 未知
-    const badges = Array.from(u.container.querySelectorAll(".ih-gender")).map((n) => n.textContent);
-    expect(badges[0]).toBe("女");
-    expect(badges[1]).toBe("男");
-    expect(badges[2]).toBe("未详");
-    // 每张卡都有进入互动页的入口
-    for (const n of ["阮白", "墨渊", "青鸾", "厉无殇", "谢长歌"]) {
-      expect(u.getByRole("button", { name: `进入互动页 ${n}` })).toBeTruthy();
-    }
+  it("快捷访问仅展示本人和熟人，能分在场和远方",async()=>{
+    const u=renderHub();
+    const names=()=>Array.from(u.container.querySelectorAll(".ih-card-name"),e=>e.textContent);
+    await waitFor(()=>expect(names()).toEqual(["阮白","墨渊","青鸾","厉无殇"]));
+    fireEvent.click(u.getByRole("button",{name:"远方"}));
+    expect(names()).toEqual(["阮白","厉无殇"]);
+    fireEvent.click(u.getByRole("button",{name:"在场"}));
+    expect(names()).toEqual(["阮白","墨渊","青鸾"]);
+    expect(u.queryByText("谢长歌")).toBeNull();
+  });
+
+  it("角色卡可点名非熟人，异地没有近身控制",async()=>{
+    const u=renderHub({embedded:"body",initialWith:"谢长歌"});
+    await waitFor(()=>expect(u.getByText("谢长歌")).toBeTruthy());
+    expect(u.queryByRole("button",{name:"直接攻击"})).toBeNull();
+    expect(u.container.querySelector(".ih-figrow")).toBeNull();
+    expect(u.container.querySelector(".ih-card")).toBeNull();
   });
 
   it("性别未详仍可自由输入，不调模型或要求玩家手选", async () => {
@@ -130,7 +127,7 @@ describe("InteractionHub 互动抽屉：角色卡 → 互动页（v3.31.0）", (
     expect(u.container.querySelector(".ih-who")?.textContent).toContain("我自己");
     expect(u.container.querySelector(".ih-sub")?.textContent).toBe("揽月殿 · 第3日·午");
     fireEvent.click(u.getByRole("button", { name: "‹ 返回" }));
-    await waitFor(() => expect(u.container.querySelectorAll(".ih-card").length).toBe(5));
+    await waitFor(() => expect(u.container.querySelectorAll(".ih-card").length).toBe(4));
   });
 
   it("主角对自己：部位 + 提示词 → 预览写明是自慰（对自己的身体做），带上此刻位置；点推演把这段交给引擎", async () => {
@@ -258,7 +255,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
     expect(page).not.toContain("dockTargets");
     expect(page).toContain("<InteractionHub");
     for (const s of [
-      "open={showSocial}",
+      "open={!!embedded || showSocial}",
       'meName={saga?.playAsName || ""}',
       "items={items}",
       'placeLabel={places.current || ""}',
@@ -266,7 +263,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
       'disabled={status !== "playing"}',
       'onAct={(t) => { void act("custom", t); }}',
       // v3.43.0：互动页点「传音」先收起互动抽屉再开传音（两块不再叠着）
-      "onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged(\"interact\"); setChatWith(who); setShowChat(true); }}",
+      "onOpenChat={(who) => { if (embedded) setInteractChar(null); setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged(\"interact\"); setChatWith(who); setShowChat(true); }}",
       // v3.43.0：传音页点「互动 ›」也能直接到他的互动页
       "onOpenInteract={(who) => { setShowChat(false); setChatWith(undefined); setSocialWith(who); setShowSocial(true); }}",
       "onOpenLegacy=",
@@ -281,7 +278,8 @@ describe("互动抽屉：接线（v3.31.0）", () => {
     const hubLine = lines.findIndex((l) => l.trim().startsWith("<InteractionHub"));
     expect(passLine).toBeGreaterThan(-1);
     expect(inputLine).toBeGreaterThan(passLine);
-    expect(hubLine).toBeGreaterThan(inputLine);
+    expect(hubLine).toBeGreaterThan(-1);
+    expect(page.indexOf("{renderInteraction()}")).toBeGreaterThan(page.indexOf("zm-input max-h-24"));
     // 旧的社交台作为「递帖切磋」保留
     expect(page).toContain("<SocialPanel");
     expect(page).toContain("open={showSocialLegacy}");
@@ -317,7 +315,8 @@ describe("互动抽屉：接线（v3.31.0）", () => {
 
   it("抽屉源码：名录取 social + 角色卡接口；性别只读；用 buildBodyIntent 合成", () => {
     expect(hub).toContain("/api/game/world/social?sessionId=");
-    expect(hub).toContain("/characters`");
+    expect(hub).toContain("view=interaction");
+    expect(hub).not.toContain("/characters`");
     expect(hub).not.toContain("confirmGender");
     expect(hub).toContain("buildBodyIntent(");
     expect(hub).toContain("onOpenLegacy");
@@ -328,18 +327,17 @@ describe("互动抽屉：接线（v3.31.0）", () => {
   });
 
   it("提示词是意图不是事实（全端）：grounding / 视角契约 / 轮锚都改成「尝试、可扩写、不得改意图、失败保留意图」", () => {
-    expect(prompts).toContain("只是意图与推演建议，还不是既成事实，也不是要逐字照搬的台词");
-    expect(prompts).toContain("不是把玩家原话当成发生过的事或角色台词抄进正文");
-    expect(prompts).toContain("不要轻易违背提示词");
-    expect(prompts).toContain("失败的只是「这一步」");
-    expect(prompts).toContain("**玩家的意图不变**");
-    expect(prompts).toContain("是作者希望这一轮去尝试的意图与推演建议，不是已经发生的事实");
-    expect(prompts).toContain("把作者指令的意图在本轮正文里演成一次尝试");
-    expect(prompts).toContain("当成一次尝试来推演，可扩写细节但不得违背意图");
+    const boundary=read("src/core/game/turn-intent.ts");
+    expect(prompts).toContain("renderTurnIntent(input,intent)");
+    expect(prompts).toContain("玩家提供本轮意图");
+    expect(prompts).toContain("不得改掉玩家的对象与意图");
+    expect(boundary).toContain("全都是尚未发生的意图");
+    expect(boundary).toContain("念头不会自动出口");
+    expect(boundary).toContain("后面的动作不能补成事实");
     expect(prompts).not.toContain("作者希望这一轮发生什么");
     expect(prompts).not.toContain("把作者指令的内容在本轮正文落地一次");
     // 导演编排（v3.66 左转后叫「上帝镜头」）也只是方向：要演过程，结果不由编排直接决定
-    expect(prompts).toContain("但编排只是方向，**不是已经发生的结果**");
+    expect(prompts).toContain("拟议的情境与镜头方向");
     expect(prompts).toContain("镜头不等于规则");
     expect(prompts).not.toContain("是你必须顺着演出的编排");
   });
@@ -348,7 +346,7 @@ describe("互动抽屉：接线（v3.31.0）", () => {
 it("在场才可约战、接战或直接攻击，约战保留原话",async()=>{
   const onEngage = vi.fn(async () => "今日不打。");
   const u=renderHub({onEngage});
-  await openCard(u,"墨渊");
+  await openCard(u,"墨渊",false);
   fireEvent.change(u.getByLabelText("约战原话"),{target:{value:"过三招？"}});
   fireEvent.click(u.getByRole("button",{name:"约战"}));
   await waitFor(()=>expect(u.getByText("今日不打。")).toBeInTheDocument());

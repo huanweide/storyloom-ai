@@ -20,6 +20,7 @@ export interface AttireStatusChip {
   key: string;
   kind: AttireStatusKind;
   tag: string;
+  pieces?: Array<{slot:string;label:string;name:string}>;
   label: string;
   /** v3.110.0：悬浮态看的详细（痕迹的等级 / 已过几节 / 还剩几节 / 本人感受 / 旁人能否看见） */
   detail?: string;
@@ -56,10 +57,14 @@ export function attireStatusChips(raw: unknown, opts?: { clothing?: boolean }): 
     const pieces = ATTIRE_SLOTS.flatMap(({ id, label }) => {
       const w = a.worn[id];
       if (!w) return [];
-      const st = w.state && w.state !== "worn" ? `（${(ATTIRE_STATE_LABEL as Record<string, string>)[w.state] || w.state}）` : "";
-      return [`${label}·${w.name}${st}`];
+      const layers=id==="hosiery" ? [w,...a.sockLayers??[]] : [w];
+      return layers.map((piece,index)=>{
+        const st=piece.state && piece.state!=="worn" ? `（${ATTIRE_STATE_LABEL[piece.state] || piece.state}）` : "";
+        return {slot:index ? id+"-"+index : id,label,name:piece.name+st};
+      });
     });
-    push("clothing", "outfit", pieces.length ? pieces.join("、") : "未着寸缕");
+    push("clothing", "outfit", pieces.length ? pieces.map(p=>p.label+"·"+p.name).join("、") : "未着寸缕");
+    chips[0].pieces = pieces;
   }
 
   if (a.pose && a.pose !== "stand") {

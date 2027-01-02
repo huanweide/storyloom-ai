@@ -66,6 +66,10 @@ export function styleRig(three:typeof import("three"),root:Group,cast?:Cast3D){
   const female=cast.gender==="female";
   if(female&&!root.getObjectByName("Body_(merged)"))return;
   const profile=identity(three,root,female);
-  profile.update({custom:{light:0,warmth:0,...cast.look},set:{},states:{}},0);
-  root.userData.recipe=cast.recipeId;
+  const apply=(next:Cast3D)=>{
+    profile.update({custom:{light:0,warmth:0,...next.look},set:{},states:{}},0);
+    root.userData.recipe=next.recipeId;
+  };
+  apply(cast);
+  return apply;
 }

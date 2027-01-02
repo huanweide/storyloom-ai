@@ -9,6 +9,7 @@
  * 同一个「按在墙上」，对不同状态的她是不同的接法：僵住、挣扎、半推半就、顺从或崩溃。
  * 本文件不判断成不成，不给任何数值加减，不写「玩家获得」。
  */
+import { intentFrame, outwardDraft } from "./intent-frame";
 import { normalizeRelationState, type RelationState } from "./relation-state";
 import { normalizeTendency, type TendencySet } from "./tendency";
 import type { NpcEvent } from "./world-memory";
@@ -114,10 +115,10 @@ export function buildSemanticParsePrompt(text: string): { system: string; user: 
   const system = [
     "你是动作语义解析器，不是编剧。把玩家这一句行动解析成最多三个语义标签。",
     "只能从这六个里选：coercion（强制：按、压、抵、逼、揪、制住）、intimacy（亲密：抱、吻、牵、贴、抚）、humiliation（羞辱：逼人下跪、舔、脱光、学狗、认主）、giving（给予：递、送、喂、赏）、threat（威胁：杀、不放、别想逃、放狠话）、neglect（忽视：不理、冷落、转身走）。",
-    "按动作实际做了什么来标；一句话可以多标签；看不出就空数组；不要编造第七个标签，不要判断成没成。",
+    "只按玩家希望尝试的方向来标，不认定已经动手；一句话可以多标签；看不出就空数组；不要编造第七个标签，不要判断成没成。",
     '只输出 JSON：{"tags":["coercion"]}，不要别的字。',
   ].join("\n");
-  const user = `玩家行动：${String(text ?? "").trim().slice(0, 240)}\n只输出 JSON。`;
+  const user = intentFrame(outwardDraft(String(text??"")))+"\n只输出 JSON。";
   return { system, user };
 }
 
@@ -324,13 +325,13 @@ export function buildSemanticBoard(input: {
   const tags = (input.tags || []).filter((t) => ACTION_SEMANTICS.includes(t));
   const lines: string[] = [
     "【她对这一步会怎么接（自由输入只解析语义，不查动词表；下面是她的反应模式，不是成败判定，也不是奖励表）】",
-    `玩家这一步读作：${tags.length ? tags.map((t) => `${SEMANTIC_LABEL[t]}（${t}）`).join("、") : "未归到重语义"}。`,
+    `玩家打算尝试的方向：${tags.length ? tags.map((t) => `${SEMANTIC_LABEL[t]}（${t}）`).join("、") : "未归到重语义"}。`,
   ];
   for (const p of profiles) {
-    lines.push(`- ${p.name}：此刻的接法是「${p.label}」。${personalizeStateNote(p.acting, p.name)}`);
+    lines.push(`- ${p.name}：若察觉相关举动，可能的反应为「${p.label}」。${personalizeStateNote(p.acting, p.name)}`);
     lines.push(`  她下一步的倾向：${p.nextHint}`);
   }
-  lines.push("正文必须按她们各自的方式接住这一步（同一个动作，对不同状态的她可以是完全不同的接法），可以写得更细、更有她自己的性子，但不要跳过这个反应直接写成欣然成功。正文里不许出现语义标签、模式名或数值。");
+  lines.push("以上只是假设。先推演意图能否实施、谁实际察觉，未感知的人不因此反应。具体反应以当场处境为准，正文不写标签和数值。");
   return lines.join("\n");
 }
 
@@ -381,13 +382,17 @@ export function reactionEventInput(
 export function recentReactionOf(
   events: NpcEvent[] | undefined,
   name: string,
-): { mode: ReactionMode; label: string; stateNote: string; nextHint: string; round: number; semantics: ActionSemantic[] } | null {
+): { mode: ReactionMode|null; label: string; stateNote: string; nextHint: string; round: number; semantics: ActionSemantic[] } | null {
   const n = String(name || "").trim();
   if (!n || !Array.isArray(events)) return null;
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const e = events[i];
     if (!e || e.kind !== "reaction") continue;
     if (!Array.isArray(e.who) || !e.who.includes(n)) continue;
+    // 已观察到的回应只带事实，不继承规划阶段猜测的情绪标签。
+    if(e.outcome==="observed" && e.effects?.stateNote){
+      return {mode:null,label:"现场回应",stateNote:String(e.effects.stateNote),nextHint:"",round:Number(e.round)||0,semantics:[]};
+    }
     const mode = String(e.effects?.reactionMode || e.outcome || "") as ReactionMode;
     if (!mode || !(mode in REACTION_LABEL)) continue;
     const sem = Array.isArray(e.effects?.semantics) ? (e.effects!.semantics as string[]).filter((x): x is ActionSemantic => ACTION_SEMANTICS.includes(x as ActionSemantic)) : [];

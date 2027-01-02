@@ -22,7 +22,8 @@ async function openPanel(name: string) {
 }
 it("本人本事页可练旧学、研读随身书，也可手写", async () => {
   const act = await openPanel("陆云");
-  fireEvent.click(await screen.findByRole("button", {name:"练习听风"}));
+  fireEvent.click(await screen.findByRole("button", {name:"听风"}));
+  fireEvent.click(await screen.findByRole("button", {name:"再练"}));
   expect(act).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox",{name:"修习行动"})).toHaveValue("练习「听风」");
   fireEvent.click(screen.getByRole("button", {name:"研读飞花剑谱"}));

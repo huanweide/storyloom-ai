@@ -182,7 +182,7 @@ describe("v3.66.0 · 左转：收回上帝之手，市道回到幕后", () => {
 
   it("提示词：上帝=拿镜头的人；没有「必须执行」「荒诞没有上限」「不掷骰」，编排只是方向", () => {
     const contract = buildDirectorContract(["顾砚", "周伯"]);
-    expect(contract).toContain("镜头调度与情境编排");
+    expect(contract).toContain("拟议的情境与镜头方向");
     expect(contract).toContain("镜头不等于规则");
     expect(contract).not.toContain("必须顺着演出");
     expect(contract).not.toContain("必须执行");

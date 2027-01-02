@@ -97,7 +97,8 @@ describe("v3.75.0 推演：前因、经过、结果，可重看也可进正文",
     expect(route).toContain("relationChanged: relationEcho.changed");
     const panel = read("src/components/game/saga/AttirePanel.tsx");
     expect(panel).toContain("res.relationNote || res.change || def.label");
-    expect(panel).toContain("void syncAttireRelation(payload)");
+    expect(panel).not.toContain("void syncAttireRelation(payload)");
+    expect(read("src/app/api/game/world/attire/route.ts")).toContain('tickPressure(st.next,"attire")');
     expect(panel).not.toContain("patchHistory");
     const css = read("src/app/globals.css");
     expect(css).toContain(".at-panel.at-wide .at-stage-tools .at-poseref{position:relative!important");

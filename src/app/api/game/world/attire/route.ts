@@ -3,7 +3,7 @@
  *
  *   GET  /api/game/world/attire?sessionId=…&with=某人
  *     → 衣装视图 + 对此人可做什么的权限 + 口塞状态 + 我的背包（可穿上身的）
- *   POST { sessionId, with, action, slot?, name?, state?, where?, restrained? }
+ *   POST { sessionId, with, action, slot?, name?, state?, where? }
  *     action: wear | state | remove | insert | pullout
  *
  * 斯瑞规则：
@@ -16,7 +16,11 @@
  * 衣装存在人物卡 sheet.attire（跨章持久）；对他人衣装的改动记成 notable 事件。
  */
 import { markPoint } from "@/core/game/attire";
+import { availableTools, toolConflict, type WardrobeTool } from "@/core/game/wardrobe-tools";
 import { insertionBlock } from "@/core/game/doll-equipment";
+import { restraintId,ATTIRE_RESTRAINT_LABEL } from "@/core/game/attire";
+import { isMouthGag } from "@/core/game/body-transition";
+import { bodyActionBlock } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import {personalAction,personalBlock,personalMoves,type PersonalMove} from "@/core/game/personal-action";
 import {sexOf} from "@/core/game/yunxi";
@@ -29,7 +33,7 @@ import { stateWriter, StateWriteError } from "@/core/game/state-write";
 import { canExecuteWorldAction } from "@/core/game/world-action";
 import { deriveArousalSnapshot } from "@/core/game/world-status";
 import { continueReactionSegments } from "@/core/game/reaction-continuity";
-import { applyRelationDelta, attireRelationDelta, normalizeRelationState, relationView, seedRelationState } from "@/core/game/relation-state";
+import { applyRelationDelta, attireRelationDelta, tickPressure, normalizeRelationState, relationView, seedRelationState } from "@/core/game/relation-state";
 import { findLink } from "@/core/game/world-contacts";
 import { playerRelationships } from "@/core/game/bond-stage";
 import { buildNpcKnowledge, resolveTies, type ResolvedTies } from "@/core/game/interaction-context";
@@ -433,7 +437,7 @@ export async function GET(req: Request) {
       }),
     };
   }
-  const autoOutfitImage = await autoOutfitImageEnabled().catch(() => true);
+  const autoOutfitImage = await autoOutfitImageEnabled().catch(() => false);
 
   // v3.82：面板与主正文同一前提——此刻她在不在眼前、攻击/调教/衣装能不能发起，和正文用同一句世界内理由。
   let sceneGet: { present?: unknown; place?: string } = {};
@@ -465,6 +469,7 @@ export async function GET(req: Request) {
     effectivePermission: effectivePermGet,
     willingness: willingnessSnapshot(willGet),
     gag: { level: gag, talk: GAG_TALK_NOTE_SAFE(gag), chatBlocked: gagBlocksChat(gag) },
+    tools: availableTools(items as GameItem[],me,sheets),
     wearable,
     wardrobe: mergedWardrobe,
     wardrobeKinds: WARDROBE_KIND_LABEL,
@@ -509,7 +514,7 @@ export async function POST(req: Request) {
   const sessionId = String(body?.sessionId || "").trim();
   const target = String(body?.with || body?.target || "").trim();
   const action = String(body?.action || "").trim();
-  const restrained = body?.restrained === true;
+
   if (!sessionId || !target || !action) return NextResponse.json({ ok: false, error: "缺少 sessionId / with / action" }, { status: 400 });
 
   if(action==="personal"){
@@ -534,8 +539,7 @@ export async function POST(req: Request) {
   const hyPost = hydrateNpcProfile(targetSheet);
   const attire = targetSheet.attire ? attireOfSheetGendered(targetSheet) : hyPost.sheet.attire;
   const roundNum = session.currentRound || 0;
-  // v3.59.0：被制住不再只看 body.restrained——身上真捆着（绳缚/枷等）也算
-  const isBound = restrained || boundByRestraints(attire as AnyRec);
+  const isBound = boundByRestraints(attire as AnyRec);
   const { perm, ext: extLatest, link: linkLatest, row: rowLatest } = await permissionFor(session, me, target, sheets, isBound);
   // v3.94.0 强弱边界：未受制、无亲密允准时，高境界强者绝不容旁人轻慢动其衣冠
   if (!isSelf && !isBound && perm === "look" && isHighRealmNpc(targetSheet)) {
@@ -548,6 +552,9 @@ export async function POST(req: Request) {
   let scenePost: { present?: unknown; place?: string } = {};
   try { scenePost = (await loadScene(sessionId)).scene || {}; } catch { /* 判不出场景 → 退回人物卡位置 */ }
   const prePost = canExecuteWorldAction({ verb: "attire", target }, { me, sheets, ext: extLatest as AnyRec, round: roundNum, scenePresent: scenePost.present, scenePlace: scenePost.place });
+  const changesClothing=!["save_look","forget_look"].includes(action);
+  if (changesClothing && prePost.code==="BODY_BLOCKED")
+    return NextResponse.json({ok:false,error:prePost.reason,code:prePost.code},{status:409});
   if (prePost.code === "ABSENT" || prePost.code === "MISSING_TARGET") {
     return NextResponse.json({ ok: false, code: prePost.code, error: prePost.reason, precondition: prePost }, { status: 409 });
   }
@@ -651,8 +658,8 @@ export async function POST(req: Request) {
         },
       };
     });
-    const autoOn = await autoOutfitImageEnabled().catch(() => true);
-    const shouldAutoDraw = body?.autoDraw !== false && autoOn;
+    const autoOn = await autoOutfitImageEnabled().catch(() => false);
+    const shouldAutoDraw = body?.autoDraw === true && autoOn;
     if (shouldAutoDraw && createdItem) {
       // 类型收窄：createdItem 在事务回调里赋值，TS 控制流看不到，真值分支里会被当成 never
       const itemRef = createdItem as ReturnType<typeof upsertCustomGarment>["item"];
@@ -885,6 +892,9 @@ export async function POST(req: Request) {
       if (g) return refuse(g.attempt, g.note);
       if (!next.worn[slot]) return NextResponse.json({ ok: false, error: `该槽位没有穿着的衣物。` }, { status: 400 });
       const removedName = next.worn[slot]?.name || "";
+      if (body?.expectedName && String(body.expectedName).trim() !== removedName) {
+        return NextResponse.json({ok:false,error:"装备已变化，请重新选择"}, {status:409});
+      }
       next = removeSlot(next, slot);
       changeLine = `脱下了${slotLabel(slot)}「${removedName}」`;
       break;
@@ -925,9 +935,14 @@ export async function POST(req: Request) {
       break;
     }
     case "restraint": {
-      const rName = String(body?.restraint || "").trim();
-      const VALID_RESTRAINTS = new Set(["rope", "collar", "gag", "blindfold", "cuffs", "ankles", "leash", "spreader", "suspend", "gagRing"]);
-      if (!VALID_RESTRAINTS.has(rName)) return NextResponse.json({ ok: false, error: "未知器具" }, { status: 400 });
+      if (!isSelf && (!Array.isArray(scenePost.present) || !scenePost.present.includes(target) || targetSheet.dead || targetSheet.alive===false)) {
+        return NextResponse.json({ok:false,error:"对方不在跟前"},{status:409});
+      }
+      if (!isSelf && body.on!==false && will.level==="resist") {
+        return refuse(me+"想拿起器具",target+"躲开了。");
+      }
+      const rName=restraintId(body?.restraint);
+      if(!rName)return NextResponse.json({ok:false,error:"未知器具"},{status:400});
       if (!isSelf && !canTouchInsertables(effPerm)) {
         return refuse(`${me}伸手想动${target}身上的器具`, `${target}还不肯让你靠近——${will.reason}。`);
       }
@@ -937,8 +952,8 @@ export async function POST(req: Request) {
       if (turnOn && !hasNow) curList.push(rName as any);
       else if (!turnOn && hasNow) curList.splice(curList.indexOf(rName as any), 1);
       next = { ...next, restraints: curList };
-      const R_LABEL: Record<string, string> = { blindfold: "眼罩", collar: "项圈", gag: "口球", rope: "缚绳", cuffs: "腕铐", ankles: "踝铐", leash: "牵绳", spreader: "分腿器", suspend: "悬吊绳", gagRing: "口衔" };
-      changeLine = `${turnOn ? "佩戴了" : "摘除了"}「${R_LABEL[rName] || rName}」`;
+      if(!turnOn && rName==="gag")next.insertables=next.insertables.filter((i:Parameters<typeof isMouthGag>[0])=>!isMouthGag(i));
+      changeLine = `${turnOn ? "佩戴了" : "摘除了"}「${ATTIRE_RESTRAINT_LABEL[rName]}」`;
       break;
     }
     default:
@@ -950,8 +965,11 @@ export async function POST(req: Request) {
   let relationChangedOut: Record<string, number> = {};
   let relationNoteOut = "";
   let gearConflict="";
+  let tools:WardrobeTool[]|undefined;
   await updateWornSheets(sessionId,session.saga!.id,me,(ctx) => {
     const curTarget = ctx.sheets[target] as AnyRec | undefined;
+    const blocked=changesClothing && bodyActionBlock(ctx.sheets[me],{actionType:"hand"});
+    if(blocked){gearConflict=blocked;return {};}
     if (!curTarget || JSON.stringify(curTarget.attire)!==JSON.stringify(targetSheet.attire)) {
       gearConflict="衣装已变化，请刷新后再试。";
       return {};
@@ -977,7 +995,16 @@ export async function POST(req: Request) {
       const where=String(body.where) as AttireInsertable["where"];
       gearConflict=insertionBlock(latest,where) || "";
       if(gearConflict) return {sheets:ctx.sheets};
+      if (latest.insertables.length>=ATTIRE_INSERTABLE_MAX || String(body.name).trim().length>24) {
+        gearConflict="器具数量或名称超限。";
+        return {};
+      }
       next=insertItem(latest,String(body.name),where);
+    }
+    const usesTools=action==="insert" || action==="pullout" || action==="restraint";
+    if (usesTools) {
+      gearConflict=toolConflict(latest,next,availableTools(ctx.items,me,ctx.sheets),String(body.name||"").trim());
+      if (gearConflict) return {};
     }
     const nextSheets: Record<string, any> = { ...ctx.sheets };
     if (!isSelf) {
@@ -985,7 +1012,7 @@ export async function POST(req: Request) {
       const shift = attireRelationDelta(curRel, { action, nextState: String(body?.state || ""), slot: String(body?.slot || ""), where: String(body?.where || "") });
       if (Object.keys(shift.delta).length) {
         const st = applyRelationDelta(curRel, shift.delta, shift.note, { kind: "attire" });
-        relationAfter = st.next;
+        relationAfter = shift.undressing ? tickPressure(st.next,"attire") : st.next;
         relationChangedOut = st.changed as Record<string, number>;
         relationNoteOut = shift.note;
       } else {
@@ -998,6 +1025,7 @@ export async function POST(req: Request) {
       updatedAt: new Date().toISOString(),
       ...(relationAfter ? { relationState: relationAfter } : {}),
     };
+    if (usesTools) tools=availableTools(ctx.items,me,nextSheets);
     // v3.48.0：衣橱收藏 —— 你穿过的、给别人换上的，都留在藏衣阁里（换下来不会变回「未得」）
     try {
       const add: string[] = [];
@@ -1114,7 +1142,7 @@ export async function POST(req: Request) {
     eventId = evOut.result;
   } catch (e: any) { console.error("[attire] event write failed:", e?.message || e); }
 
-  const autoOutfitOut = await autoOutfitImageEnabled().catch(() => true);
+  const autoOutfitOut = await autoOutfitImageEnabled().catch(() => false);
   return NextResponse.json({
     ok: true,
     change: changeLine,
@@ -1126,6 +1154,7 @@ export async function POST(req: Request) {
     ...(relationAfter && !isSelf ? { relation: relationView(relationAfter, { occasion }), relationNote: relationNoteOut, relationChanged: relationChangedOut } : {}),
     eventId,
     pending: true,
+    ...(tools ? {tools} : {}),
     autoOutfitImage: autoOutfitOut,
   });
 }

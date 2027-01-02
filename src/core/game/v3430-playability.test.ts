@@ -193,9 +193,9 @@ describe("v3.43.0 接线：传音↔互动互通 / 详细互动面板 / 关系�
     expect(route).toContain("settleDetailedAction");
     expect(route).toContain("setBond");
     expect(route).toContain("characterSheets");
-    expect(route).toContain("gameState.update");
+    expect(route).toContain("await saveWorldChange(session, patch, {items})");
     expect(route).toContain("appendEvent");
-    expect(route).toContain("mergeExtensions");
+    expect(route).toContain("patch.npcEvents");
     expect(route).toContain("export async function GET");
     expect(route).toContain("export async function POST");
   });

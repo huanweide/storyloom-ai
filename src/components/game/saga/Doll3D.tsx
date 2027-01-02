@@ -36,6 +36,7 @@ import { disciplineImpact, disciplineRecoil } from "./use-doll-marks";
 import { createMotion, impactDepth } from "@/core/game/doll-motion";
 import { FOOT_SHAPES, FREE_POSES, FREE_POSE_OPTIONS, DOLL_TWEAK_AXES, DOLL_TWEAK_DEFAULT, tweakRotations, type DollTweak, type FreePoseId } from "@/core/game/doll-poses";
 import type {FemaleDollVer} from "./doll-assets";
+import {fittingAttire,type FashionStates} from "@/core/game/yunxi-fittings";
 import {bindBoxers,loadRig,maleWardrobeLayers,styleRig} from "./yunxi-rig";
 import {useCast3D} from "./YunxiCast";
 import { applyAnimeLook } from "./doll-anime-look";
@@ -47,8 +48,9 @@ import {createAttention} from "./doll-attention";
 import {outerSock} from "@/core/game/pink-layers";
 export type PartnerState="loading"|"aligning"|"linked"|"failed";
 import {bindDollView} from "./doll-view";
-import { createExpressionDriver, createGesture, type DollGesture, type DollMood } from "./doll-expressions";
-import { isDollSfxEnabled, setDollSfxEnabled, playSlap, playVoice, playStrikeSfx, type VoiceMood } from "@/core/game/doll-sfx";
+import { buttons as voiceButtons } from "@/core/game/doll-voice";
+import { DOLL_GESTURES, createExpressionDriver, createGesture, type DollGesture, type DollMood } from "./doll-expressions";
+import { playActionVoice, stopDollVoice, warmDollSfx, isDollSfxEnabled, setDollSfxEnabled, playSlap, playVoice, playStrikeSfx, type VoiceMood } from "@/core/game/doll-sfx";
 export type { DollAttireLike, PinkShowcaseLayers } from "@/core/game/pink-layers";
 
 export type DollAnim = "Idle_Loop" | "Walk_Loop" | "Idle_Talking_Loop" | "Dance_Loop" | "Sitting_Idle_Loop";
@@ -163,7 +165,7 @@ export function Doll3D({
   fearLevel = 0,
   arousal = 0,
   hideControls = false,
-  actorName, actorSheet, actorHair, fitting, wardrobeBody=false, kissGlow=false, portrait=false,
+  actorName, actorSheet, actorHair, fitting, fashion, wardrobeBody=false, kissGlow=false, portrait=false,
   freeWhip = false,
   squat = false,
   reactionPulse = "none",
@@ -173,7 +175,7 @@ export function Doll3D({
   contactMove = "none",
   contactKey = 0, footStyle="classic",
   penetrateMove = "none",
-  allowTouch=true,compareMode=false,onWet,viewKey=0,freeLick=false,spreadPose="none",penetrateKey = 0, skirtLift=false, gesture="auto",
+  allowTouch=true,compareMode=false,onWet,viewKey=0,freeLick=false,spreadPose="none",penetrateKey = 0, skirtLift=false, gesture:externalGesture,
   pairPartner,pairPaused=false,pairHold=false,onPairState,cycle, onCycleStage, freeHand=false, hitRegion="auto",
   footPose,
   onImpact,
@@ -202,6 +204,7 @@ export function Doll3D({
   hideControls?: boolean;
   actorName?:string;
   wardrobeBody?:boolean;
+  fashion?:FashionStates;
   fitting?:import("@/core/game/yunxi-fittings").Fitting;
   actorSheet?:import("@/core/game/yunxi").Sheet3D;
   actorHair?: string;
@@ -249,9 +252,8 @@ export function Doll3D({
   tweak?: Partial<DollTweak>;
 }) {
   // 试衣搭配仅影响本次渲染，物品操作始终取宿主传入的实穿状态。
-  const attire:DollAttireLike|null|undefined=fitting ? {
-    worn:Object.fromEntries(Object.entries(fitting.pieces).map(([slot,name])=>[slot,{name,state:"worn"}]))
-  } : equippedAttire;
+  const attire:DollAttireLike|null|undefined=fitting
+    ? {...fittingAttire(fitting,fashion),marks:equippedAttire?.marks} : equippedAttire;
   const baseCast=useCast3D(actorName,gender,actorSheet);
   const cast=baseCast&&fitting?{
     ...baseCast,suite:fitting.name,
@@ -259,6 +261,17 @@ export function Doll3D({
     look:{...baseCast.look,...fitting.colors},
   }:baseCast;
   const mountRef = useRef<HTMLDivElement | null>(null);
+  // 换配色只更新原材质。保留相机、动作进度和已加载的骨架。
+  const castRef=useRef(cast);
+  castRef.current=cast;
+  const restyle=useRef<ReturnType<typeof styleRig>>(undefined);
+  const styleKey=JSON.stringify([cast?.suite,cast?.look]);
+  useEffect(()=>{
+    const current=castRef.current;
+    if (!current) return;
+    if (mountRef.current) mountRef.current.dataset.suite=current.suite;
+    restyle.current?.(current);
+  },[styleKey]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -305,15 +318,27 @@ export function Doll3D({
   const strikeSpotRef = useRef<StrikeSpotChoice>("auto");
   strikeSpotRef.current = freeWhip || freeHand ? hitRegion : strikeSpot;
   const [strikeCount, setStrikeCount] = useState(0);
-  // v3.107.0：音效开关（Web Audio 合成拍击 + 男女声短音效；偏好写 localStorage）
+  // v3.107.0：音效开关（实录拍击 + 男女声短音效；偏好写 localStorage）
   const [sfxOn, setSfxOn] = useState(true);
+  const [localGesture,setLocalGesture]=useState<DollGesture>("auto");
+  const gesture=externalGesture??localGesture;
+  useEffect(()=>{
+    setLocalGesture("auto");
+    if (portrait) return;
+    return ()=>stopDollVoice(gender);
+  },[gender,actorName,portrait]);
   useEffect(() => { setSfxOn(isDollSfxEnabled()); }, []);
+  useEffect(()=>{
+    if (!sfxOn || hideControls) return;
+    const id=setTimeout(()=>warmDollSfx(gender),100);
+    return ()=>clearTimeout(id);
+  },[sfxOn,hideControls,gender]);
   const toggleSfx = () => {
     const next = !sfxOn;
     setSfxOn(next);
     setDollSfxEnabled(next);
     // v3.109.2：声音跟人偶性别走 —— 女偶只有女声，男偶只有男声
-    if (next) playVoice(gender === "female" ? "female" : "male", "soft");
+    if (next) playVoice(gender,"hum");
   };
   const onImpactRef = useRef(onImpact);
   onImpactRef.current = onImpact;
@@ -342,7 +367,7 @@ export function Doll3D({
   const portraitRef=useRef(portrait);portraitRef.current=portrait;
   const kissRef=useRef(kissGlow);
   kissRef.current=kissGlow;
-  const layers = pinkLayersFromAttire(attire);
+  const layers = pinkLayersFromAttire(attire,!fitting);
   if(cast?.dyes){
     const {coat,lining,trousers}=cast.dyes;
     layers.tints={puffer:coat,cardigan:lining,skirt:trousers};
@@ -597,7 +622,7 @@ export function Doll3D({
         femVer=rig.ver;
         if(disposed)return;
         mount.dataset.rig=rig.url;
-        mount.dataset.suite=cast?.suite||"";
+        mount.dataset.suite=castRef.current?.suite||"";
         mount.dataset.recipe=cast?.recipeId??"";
         mount.dataset.hair=cast?.hair??"";
         if (isPink && femVer==="v3" && !gltf.scene.getObjectByName("JadeSilk")) {
@@ -621,7 +646,10 @@ export function Doll3D({
         if (isPink && femVer === "v3") {
           animeLook = applyAnimeLook(root, THREE, { bodyToon: true });
         }
-        if(rig.url.startsWith("/dolls/yunxi/"))styleRig(THREE,root,cast);
+        if(rig.url.startsWith("/dolls/yunxi/")) {
+          restyle.current=styleRig(THREE,root,castRef.current);
+          mount.dataset.suite=castRef.current?.suite||"";
+        }
         const exprDriver = isPink ? createExpressionDriver(root) : null;
         // v3.90：初始化时缓存皮肤/身体材质，避免在 tick() 里每帧 traverse
         const skinMaterials: Array<{ emissive?: { setRGB: (r: number, g: number, b: number) => void }; roughness?: number }> = [];
@@ -1285,26 +1313,26 @@ export function Doll3D({
             st.from = st.cur;
             st.target = nextOpacity;
             st.tCur = 0;
-            st.tDur = 0.45;
+            st.tDur = 0.22;
             if (nextOpacity > prevTarget) {
               // 穿衣：从肩上方（负位移）垂落归位；半褪补穿则从当前位滑回
               st.slideFrom = prevTarget < 0.01 ? -0.16 : st.slideCur;
               st.slideCur = st.slideFrom;
               st.slideTarget = goalSlide;
               st.slideT = 0;
-              st.slideDur = 0.55;
+              st.slideDur = 0.28;
             } else {
               // 脱衣：整件向下滑脱（off → 0.26）或褪到半褪位
               st.slideFrom = st.slideCur;
               st.slideTarget = goalSlide;
               st.slideT = 0;
-              st.slideDur = 0.5;
+              st.slideDur = 0.24;
             }
           } else if (Math.abs(goalSlide - st.slideTarget) > 0.0005) {
             st.slideFrom = st.slideCur;
             st.slideTarget = goalSlide;
             st.slideT = 0;
-            st.slideDur = 0.45;
+            st.slideDur = 0.23;
           }
         };
         const setLayerTarget = (name: string, on: boolean) => {
@@ -1328,7 +1356,7 @@ export function Doll3D({
           st.cutFrom.copy(st.cutCur);
           st.cutTarget.set(cut[0], cut[1], cut[2]);
           st.cutT = 0;
-          st.cutDur = 0.45;
+          st.cutDur = 0.23;
         };
         /** v3.105.0：衣层染色——按名字推来的色值给衣层材质乘色（保留原贴图明暗），无染色则还原底色 */
         const paintLayerTint = (name: string, hex: string | null | undefined) => {
@@ -4665,6 +4693,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           renderer.dispose();
           dom.remove();
           apiRef.current = null;
+          restyle.current=undefined;
         };
       } catch (e) {
         console.warn("[Doll3D] 布偶载入失败", e);
@@ -4679,7 +4708,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       disposed = true;
       cleanup();
     };
-  }, [gender, retry, showcase, stage,sceneActions,maleBody,cast?.suite,fitting?.name,cast?.recipeId,cast?.hair,actorName]);
+  }, [gender, retry, showcase, stage,sceneActions,maleBody,cast?.recipeId,cast?.hair,actorName]);
 
   useEffect(() => {
     apiRef.current?.play(anim);
@@ -4735,7 +4764,8 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
       data-foot-shape={isFemale ? activeFootShape : undefined}
       data-strike-tool={isFemale ? (strikeTool || "none") : undefined}
       data-strike-spot={isFemale ? strikeSpotRef.current : undefined}
-      data-sfx={isFemale ? (sfxOn ? "on" : "off") : undefined}
+      data-sfx={sfxOn ? "on" : "off"}
+      data-gesture={gesture}
       data-strike-count={isFemale ? strikeCount : undefined}
       data-tweak={isFemale || stage==="dungeon" ? JSON.stringify(activeTweak) : undefined}
       data-hair-tint={isFemale ? (cast?.hair || hairTintRef.current || "base") : (cast?.hair || actorHair || undefined)}
@@ -4805,7 +4835,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
           <div className="at-d3-bar">
             <div className="bm-seg at-side at-d3-seg" role="group" aria-label="布偶动作">
               {ANIM_OPTIONS.map((a) => (
-                <button key={a.id} type="button" data-doll-action={a.id} title={a.hint} aria-pressed={anim === a.id} className={anim === a.id ? "is-on" : ""} onClick={() => setAnim(a.id)}>
+                <button key={a.id} type="button" data-doll-action={a.id} title={a.hint} aria-pressed={anim === a.id} className={anim === a.id ? "is-on" : ""} onClick={() => {playActionVoice(gender,anim,a.id);setAnim(a.id);}}>
                   {a.label}
                 </button>
               ))}
@@ -4887,25 +4917,37 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
                 ))}
               </div>
             )}
-            {/* v3.109.2：音效块男女偶都显示；人声试听键只留与当前性别一致的那一个（女偶→女声，男偶→男声），拍击共用 */}
-            {(
-              <div className="bm-seg at-side at-d3-seg" role="group" aria-label="音效" style={{ marginLeft: 8 }}>
-                <button type="button" data-sfx-toggle="1" title="拍击声 + 人声短音效总开关（Web Audio 实时合成，不加载音频文件）" aria-pressed={sfxOn} className={sfxOn ? "is-on" : ""} onClick={toggleSfx}>音效{sfxOn ? "·开" : "·关"}</button>
-                {/* v3.109.2：只保留与当前人偶性别一致的那一个试听键（女偶→女声；男偶→男声） */}
-                {isFemale ? (
-                  <button type="button" data-sfx-demo="female" title="试听女声短音效：低吟（连击还会出轻哼 / 惊呼 / 长吟）" onClick={() => playVoice("female", "moan")}>女声</button>
-                ) : (
-                  <button type="button" data-sfx-demo="male" title="试听男声短音效：低沉闷哼" onClick={() => playVoice("male", "moan")}>男声</button>
-                )}
-                <button type="button" data-sfx-demo="slap" title="试听拍击声（巴掌）" onClick={() => playSlap("hand")}>拍击</button>
-              </div>
+            {externalGesture===undefined && (
+              <label className="bm-seg at-side at-d3-seg at-expression">
+                <span>表情</span>
+                <select aria-label="表情动作" value={gesture} onChange={event=>{
+                  const next=event.target.value as DollGesture;
+                  playActionVoice(gender,gesture,next);
+                  setLocalGesture(next);
+                }}>
+                  {(["auto","happy","wink","curious","pout","shy","glance"] as const).map(id=>
+                    <option key={id} value={id}>{!isFemale && id==="wink"?"偏头":DOLL_GESTURES[id]}</option>)}
+                </select>
+              </label>
             )}
+            <div className="bm-seg at-side at-d3-seg" role="group" aria-label="音效">
+              <button type="button" data-sfx-toggle="1" title="本地实录音效" aria-pressed={sfxOn} className={sfxOn ? "is-on" : ""} onClick={toggleSfx}>音效{sfxOn ? "·开" : "·关"}</button>
+              {isFemale ? (
+                <button type="button" data-sfx-demo="female" disabled={!sfxOn} title="试听女声" onClick={()=>playVoice("female","wink")}>女声</button>
+              ) : (
+                <button type="button" data-sfx-demo="male" disabled={!sfxOn} title="试听男声" onClick={()=>playVoice("male","greeting")}>男声</button>
+              )}
+              {voiceButtons.map(({label,mood})=>
+                <button type="button" key={mood} data-voice={mood} disabled={!sfxOn}
+                  title={`${isFemale?"女声":"男声"} · ${label}`} onClick={()=>playVoice(gender,mood)}>{label}</button>)}
+              <button type="button" data-sfx-demo="slap" disabled={!sfxOn} title="试听拍击声（巴掌）" onClick={() => playSlap("hand")}>拍击</button>
+            </div>
           </div>
           {isFemale && (
             <div className="bm-seg at-side at-d3-seg" role="group" aria-label="自由姿态" style={{ marginTop: 6, marginLeft: 0 }}>
               <button type="button" data-free-pose="none" aria-pressed={activeFreePose === "none"} className={activeFreePose === "none" ? "is-on" : ""} onClick={() => setLocalFreePose("none")}>默认姿</button>
               {FREE_POSE_OPTIONS.filter((o) => o.gender === "female").map((o) => (
-                <button key={o.id} type="button" data-free-pose={o.id} title={FREE_POSES[o.id].hint} aria-pressed={activeFreePose === o.id} className={activeFreePose === o.id ? "is-on" : ""} onClick={() => setLocalFreePose(o.id)}>
+                <button key={o.id} type="button" data-free-pose={o.id} title={FREE_POSES[o.id].hint} aria-pressed={activeFreePose === o.id} className={activeFreePose === o.id ? "is-on" : ""} onClick={() => {playActionVoice(gender,activeFreePose,o.id);setLocalFreePose(o.id);}}>
                   {o.label}
                 </button>
               ))}
@@ -4982,7 +5024,7 @@ const applyMalePose = (t: number, clip: string, seconds:number) => {
               ))}
             </div>
           )}
-          {isFemale && <p className="at-d3-linked-note">穿搭跟随人物卡，逐件松开、半褪或脱下后，互动和地牢也会沿用。选「掌责·手」或「自由鞭打」后，轻点模型自由落手，拖动可转身。也可锁定胸部、外阴、臀部、背或左右腿。衣料会遮住皮肤上的红印，脱下后可见。「净痕」清除本次落印，人物卡已有的记录保留。</p>}
+          {isFemale && !fitting && <p className="at-d3-linked-note">穿搭随人物卡保存。</p>}
         </>
       )}
     </div>

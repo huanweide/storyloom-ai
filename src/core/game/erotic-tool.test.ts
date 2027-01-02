@@ -95,7 +95,8 @@ describe("情趣器具收口 · 接入守卫", () => {
     expect(route).toContain("eroticDrop:");
     expect(drawer).toContain("eroticDrop:");
     expect(drawer).toContain("本轮偶得");
-    expect(panel).toContain("须前往黑市、小概率刷新偶得后方可使用");
+    expect(panel).toContain('aria-label="行囊器具"');
+    expect(panel).not.toContain('aria-label="塞入体内的物品名"');
     expect(panel.includes('name: "紫晶水滴肛塞"')).toBe(false);
     expect(panel.includes('name: "假阳具"')).toBe(false);
   });

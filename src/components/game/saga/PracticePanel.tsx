@@ -2,6 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { word, type PowerPanel } from "@/core/game/power-panel";
+import { ArtPlate } from "./ArtPlate";
+import { artIdentity } from "@/core/game/art-identity";
+import { readSignature,signatureForms } from "@/core/game/battle-signature";
+import { artRows } from "@/core/game/study-loadout";
 import { CardStudy } from "./StudyPanel";
 import styles from "./CardPractice.module.css";
 type Props = { sheet: any; sagaId?: string | null; sessionId?: string | null; compact?: boolean; passive?: boolean };
@@ -50,6 +54,10 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = fal
     };
   }, [read, sheet.powerPanel, passive]);
   const p = panel;
+  const own=!!sheet.isPlayer;
+  const technique=own?readSignature(sheet.ultimate?.signature,sheet.ultimate?.art):undefined;
+  const hasBench=!!(passive && !compact && own && !sheet.dead && sessionId && sagaId);
+  const known=!compact && !hasBench && !p?.arts?.length ? artRows(sheet) : [];
   const title = [p?.title || sheet.title || sheet.role, p?.realm || sheet.realm]
     .map((v) => word(v, 40))
     .filter(Boolean)
@@ -69,6 +77,13 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = fal
         )}
       </header>
       {duty && <p>同行 · {duty}</p>}
+      {!compact && !hasBench && technique && <article className={styles.calling}>
+        <ArtPlate className={styles.plate} name={technique.art} signature={technique}/>
+        <div><b>{technique.title}</b>　{technique.form}<p>{signatureForms[technique.form]}</p><small>{technique.art}</small></div>
+      </article>}
+      {known.map(t=><article key={t.name} className={styles.calling}>
+        <ArtPlate className={styles.plate} name={t.label}/><div><b>{t.label}</b><small>{artIdentity(t.name).use}</small></div>
+      </article>)}
       {p && (
         <>
           {p.styleTags.length > 0 && (
@@ -95,18 +110,20 @@ export function PracticePanel({ sheet, sagaId, sessionId, compact, passive = fal
               ))}
               {p.arts.length > 0 && <h4>拿手本事</h4>}
               {p.arts.map((t) => (
-                <article key={t.name}>
-                  <b>{t.name}</b>　{line(t.grade, t.mastery)}
+                <article key={t.name} className={styles.calling}>
+                  <ArtPlate className={styles.plate} name={t.name}/>
+                  <div><b>{t.name}</b>　{line(artIdentity(t.name).use,t.grade,t.mastery)}
                   <p>{t.desc}</p>
-                  {t.source && <small>来处 · {t.source}</small>}
+                  {t.source && <small>来处 · {t.source}</small>}</div>
                 </article>
               ))}
-              {p.ultimate && (
-                <article>
-                  <h4>底牌 · {p.ultimate.name}</h4>
+              {own && !technique && p.ultimate && (
+                <article className={styles.calling}>
+                  <ArtPlate className={styles.plate} name={p.ultimate.name}/>
+                  <div><h4>绝技 · {p.ultimate.name}</h4>
                   <p>{line(p.ultimate.desc, p.ultimate.effect)}</p>
                   {p.ultimate.trigger && <p>时机 · {p.ultimate.trigger}</p>}
-                  {p.ultimate.cost && <p>代价 · {p.ultimate.cost}</p>}
+                  {p.ultimate.cost && <p>代价 · {p.ultimate.cost}</p>}</div>
                 </article>
               )}
               {!!p.equipment.length && <p>{passive ? "上次推演所见" : "随身"} · {p.equipment.join("、")}</p>}

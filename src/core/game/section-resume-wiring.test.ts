@@ -12,7 +12,8 @@ describe("v3.107 无感续节接线守卫：自动分节后的新节不能退回
 
   it("开局判定以 sessionId 为准：r0 的续节会话也算已开局（目录 / 恢复 / 防抢 / 开场屏）", () => {
     expect(page).not.toContain("c.sessionId && c.sessionRound > 0 && c.status !== \"archived\"");
-    expect(page).toContain("!!c.sessionId && c.status !== \"archived\"");
+    expect(page).toContain("pickLatestResumableChapter(saga.chapters)");
+    expect(read("src/core/game/scroll-latch.ts")).toContain('!!c.sessionId && c.status !== "archived"');
     expect(page).not.toContain("if (live.some((c) => c.sessionId && c.sessionRound > 0)) return;");
     expect(page).toContain("if (live.some((c) => !!c.sessionId)) return;");
     expect(page).toContain("const started = !!c.sessionId;");

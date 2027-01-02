@@ -177,6 +177,8 @@ export function buildUnifiedInventory(input: {
 }): UnifiedInventoryItem[] {
   const { owner, attire, sagaId, garmentImages } = input;
   const wornMap = wornNamesFromAttire(attire);
+  const off = (attire as {off?:Record<string,string>} | null)?.off;
+  const removed = new Set(Object.values(off ?? {}));
   const bySlot = (attire as { worn?: Record<string, { itemId?: string; state?: string }> } | null)?.worn;
   const craftIds = new Set(input.items.flatMap(it => it?.craft?.id ? [it.craft.id] : []));
   // 已有实物按编号对照；旧名账不再为同名衣物重复标记穿戴。
@@ -205,7 +207,7 @@ export function buildUnifiedInventory(input: {
       : wornMap.get(name);
     const equipped = craft
       ? !raw.damaged && craft.durability > 0 && !!wornHit && bySlot?.[craft.slot]?.state === "worn"
-      : !!(wornHit || raw.equipped);
+      : !!wornHit || (!!raw.equipped && !removed.has(name));
     const category = isCurrencyItem(raw, input.currencyName)
       ? "currency"
       : classifyUnifiedCategory({

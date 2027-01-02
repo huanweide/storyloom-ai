@@ -234,12 +234,10 @@ describe("一轮结算：NPC 真的动起来，而且和玩家用同一批函数
     placeOf: (n: string) => (n === A || n === ME ? "清河渡" : ""),
   };
 
-  it("亲属 NPC 这一步是「给玩家传音」，并出现在冲玩家来的清单里", () => {
+  it("同场亲属不会只因关系发来空泛传音", () => {
     const r = runSocialRound({ ...base, bonds: [{ a: A, b: ME, bond: "kin" }], links: [] });
-    expect(r.towardPlayer.length).toBe(1);
-    expect(r.towardPlayer[0].actor).toBe(A);
-    expect(r.towardPlayer[0].verb).toBe("talk");
-    // 不再递名帖：账上不会多出一张等玩家点头的 pending 帖
+    expect(r.towardPlayer).toEqual([]);
+    expect(r.pendingInbound).toEqual([]);
     expect(r.links.some((l) => l.status === "pending" && (l.a === ME || l.b === ME))).toBe(false);
   });
 
@@ -309,11 +307,11 @@ describe("NPC 自由交往：有名分的人隔着城也递得上话", () => {
     placeOf: (n: string) => (n === A ? "清河渡" : n === B ? "临江城" : ""),
   };
 
-  it("同门隔着两座城：这一轮真的递上了话（不再 blocked）", () => {
+  it("异地同门没有实际事件也不自动发送", () => {
     const r = runSocialRound({ ...base2, bonds: [{ a: A, b: B, bond: "peer" }], links: [] });
     const mine = r.log.filter((l) => l.actor === A && l.target === B);
-    expect(mine.length).toBeGreaterThan(0);
-    expect(mine.some((l) => l.outcome === "ok")).toBe(true);
+    expect(mine).toHaveLength(0);
+    expect(r.threads).toEqual([]);
   });
 
   it("没有任何名分：照旧递不出去——不是所有 NPC 都能凭空联系", () => {

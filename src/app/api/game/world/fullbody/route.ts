@@ -10,6 +10,8 @@
  * 意愿（v3.59.0）：自己随便；别人按 情分 × 本性 × 场合 算意愿层次（抗拒/半推半就/主动），
  *   被制住（身上捆着）是「拦不住」不是「肯了」。没肯到 full 这一档 → 她当面回绝（200 + refused + reaction），状态不变。
  */
+import { availableTools, toolConflict, type WardrobeTool } from "@/core/game/wardrobe-tools";
+import { updateWornSheets } from "@/core/game/wardrobe-writer";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
@@ -20,7 +22,8 @@ import { classifyFullbodyTransgression, recordTransgression } from "@/core/game/
 import { seedBeliefs } from "@/core/game/belief-propagation";
 import { extractAffiliations } from "@/core/game/dungeon";
 import { appendEvent } from "@/core/game/world-memory";
-import { stateWriter } from "@/core/game/state-write";
+import { bodyActionBlock,bodyState } from "@/core/game/body-state";
+import { StateWriteError,stateWriter,type SheetsCtx } from "@/core/game/state-write";
 import { canExecuteWorldAction } from "@/core/game/world-action";
 import { continueReactionSegments } from "@/core/game/reaction-continuity";
 import { findLink } from "@/core/game/world-contacts";
@@ -129,10 +132,18 @@ export async function POST(req: Request) {
       { verb: "fullbody", target, group: def.group },
       { me, sheets, ext, round, scenePresent, scenePlace },
     );
+    const actionType = def.group==="pose" ? (isSelf ? "custom" : "hand") : actId==="gaze" ? "look" : "hand";
+    const blocked=(actor:unknown)=>bodyActionBlock(actor,{actionType,actionText:def.group==="pose" && isSelf ? def.label : ""})
+      || (isSelf && def.group==="pose" && bodyState(actor).mobility==="fixed" ? "身体受限，暂时无法变换姿势。" : null);
+    const physical=blocked(sheets[me]);
+    if(physical)return NextResponse.json({ok:false,code:"BODY_BLOCKED",error:physical},{status:409});
     if (pre.code === "ABSENT" || pre.code === "MISSING_TARGET") {
       return NextResponse.json({ ok: false, code: pre.code, error: pre.reason, precondition: pre }, { status: pre.code === "ABSENT" ? 409 : 404 });
     }
 
+    if (!isSelf && def.group==="bind" && (!scenePresent?.includes(target) || targetSheet.dead || targetSheet.alive===false)) {
+      return NextResponse.json({ok:false,code:"ABSENT",error:"对方不在跟前"},{status:409});
+    }
     const attire = attireOfSheetGendered(targetSheet);
     // v3.59.0 · 意愿层次：不再用 403 硬锁。自己的身子随便；别人的意愿由 情分 × 本性 × 场合 算出来，
     // 被制住（身上已捆着）是「拦不住」，不是「肯了」。没肯到 full 这一档 → 她当面回绝（refused），状态不变。
@@ -245,8 +256,12 @@ export async function POST(req: Request) {
       ...targetSheet, attire: applied.attire, updatedAt: new Date().toISOString(),
       ...(nextRelation ? { relationState: nextRelation } : {}),
     };
-    await stateWriter.updateSheets(session.saga!.id, (ctx) => {
-      const cur = (ctx.sheets[target] as AnyRec | undefined) || targetSheet;
+    let tools:WardrobeTool[]|undefined;
+    const mergeChange=(ctx:SheetsCtx)=>{
+      const cur=ctx.sheets[target] as AnyRec|undefined;
+      const conflict=blocked(ctx.sheets[me]);
+      if(conflict || !cur || JSON.stringify(cur.attire)!==JSON.stringify(targetSheet.attire))
+        throw new StateWriteError(conflict || "姿势或穿戴已变化，请重新选择。",409);
       const nextSheets = { ...ctx.sheets };
       nextSheets[target] = {
         ...cur,
@@ -255,7 +270,18 @@ export async function POST(req: Request) {
         updatedAt: new Date().toISOString(),
       };
       return { sheets: nextSheets };
-    });
+    };
+    if (def.group==="bind" || def.release || def.alsoRestraint) {
+      await updateWornSheets(sessionId,session.saga!.id,me,ctx=>{
+        const next=mergeChange(ctx);
+        const reason=toolConflict(attire,applied.attire,availableTools(ctx.items,me,ctx.sheets));
+        if (reason) throw new StateWriteError(reason,409);
+        tools=availableTools(ctx.items,me,next.sheets);
+        return next;
+      });
+    } else {
+      await stateWriter.updateSheets(session.saga!.id,mergeChange);
+    }
     const evLine = fullbodyEventLine(def, me, target, isSelf, text);
     // v3.82.0 P0：只有非自愿（被囚或挣不开仍被得逞）的加缚/调教才记越界；自愿的道侣/说服线不记。
     const gatePath = nextRelation ? relationGate(nextRelation).path : null;
@@ -372,10 +398,12 @@ export async function POST(req: Request) {
       eventId,
       pending: true,
       willingness: willingnessSnapshot(will),
+      ...(tools ? {tools} : {}),
       ...(nextRelation && !isSelf ? { relation: relationView(nextRelation, { occasion }) } : {}),
       ...(relationEcho ? { relationNote: relationEcho.note, relationChanged: relationEcho.changed } : {}),
     });
   } catch (e: any) {
+    if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
     console.error("[fullbody] error:", e?.message || e);
     return NextResponse.json({ ok: false, error: e?.message || "全身玩法失败" }, { status: 500 });
   }

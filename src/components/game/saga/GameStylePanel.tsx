@@ -1,20 +1,11 @@
 "use client";
 
 /**
- * 自定义文风（游戏模式）· 2026-12-11
- *
- * 用户定调：「我说的自定义是游戏模式的自定义……我说的是小说模式架构的自定义文风，
- * 工坊文风，嫁接过来，LLM 层级架构注入，楼层模式，酒馆记忆。」
- *
- * 所以主区**就是小说模式那一套**，不另造：
- *   模板（STYLE_TEMPLATES）→ 注入层级（system / depth2 / depth1 / depth0，酒馆楼层语义）
- *   → 工坊文风预设（/api/presets?type=style）→ 风格笔记 → 实际注入预览 → 保存 / 撤销。
- * 数据读写走 `/api/projects/[id]/style`，与小说模式的文风编辑器是同一份配置、同一个接口。
- *
- * 第二个页签是战斗笔法（攻 / 守 / 对话 / 正文四条通道），落点是战斗推演那条独立链路。
- * 两者互不覆盖：叙事文风管「整本书怎么写」，战斗笔法管「打起来怎么打」。
+ * 游戏本内置叙事模板按世界保存。关联小说的项目文风与战斗笔法保留各自的配置。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { selectedGameStyle } from "@/core/game/game-prose";
+import { GameProseEditor, type BookProseProps } from "./GameProseEditor";
 import { FloatingLayer } from "@/components/ui/floating-layer";
 import { STYLE_TEMPLATES, getTemplate } from "@/core/templates";
 import {
@@ -49,7 +40,7 @@ import {
 interface Props {
   open: boolean;
   sessionId: string;
-  /** 游戏本关联的小说项目；没有则只能用战斗笔法（叙事文风存在项目上） */
+  book?: BookProseProps;
   projectId?: string | null;
   onClose: () => void;
   onSaved?: (cfg: GameStyleConfig) => void;
@@ -69,8 +60,12 @@ const EMPTY_NARRATIVE: NarrativeForm = {
   styleInjectionLayer: "system",
 };
 
-export function GameStylePanel({ open, sessionId, projectId, onClose, onSaved }: Props) {
-  const [tab, setTab] = useState<"narrative" | "combat">("narrative");
+export function GameStylePanel({ open, sessionId, projectId, book, onClose, onSaved }: Props) {
+  const initialTab = book ? "prose" : projectId ? "narrative" : "combat";
+  const [tab, setTab] = useState<"prose" | "narrative" | "combat">(initialTab);
+  useEffect(() => {
+    if (!open) setTab(initialTab);
+  }, [open, initialTab]);
 
   // ── 叙事文风（小说模式移植）──
   const [narrative, setNarrative] = useState<NarrativeForm>(EMPTY_NARRATIVE);
@@ -187,16 +182,17 @@ export function GameStylePanel({ open, sessionId, projectId, onClose, onSaved }:
   }, [open, tab]);
 
   /** 叙事文风预览：与后端同一条注入函数，分两侧显示——哪条落在哪边一目了然 */
+  const gamePreset = selectedGameStyle(book?.saved);
   const narrativePreview = useMemo(() => {
     const r = injectNarrativeStyle(
       { system: "", action: "" },
-      { ...narrative, card, entries },
+      { ...narrative, layer: narrative.styleInjectionLayer, card, entries, ...(gamePreset ? { templateId: "" } : {}) },
     );
     const parts: string[] = [];
     if (r.system.trim()) parts.push(`【注入到系统提示词侧】\n${r.system.trim()}`);
     if (r.action.trim()) parts.push(`【注入到本轮指令侧】\n${r.action.trim()}`);
     return { text: parts.join("\n\n"), blocks: r.blocks, chars: r.chars };
-  }, [narrative, card, entries]);
+  }, [narrative, card, entries, gamePreset]);
 
   const narrativeWhere = NARRATIVE_STYLE_LAYERS.find((l) => l.key === narrative.styleInjectionLayer)?.hint || "";
 
@@ -378,19 +374,19 @@ export function GameStylePanel({ open, sessionId, projectId, onClose, onSaved }:
   return (
     <FloatingLayer>
       <div className="zm-mask" onClick={onClose} />
-      <div className="zm-drawer right" style={{ width: "min(580px, 94vw)" }}>
+      <div className="zm-drawer right" role="dialog" aria-label="风格" style={{ width: "min(580px, 94vw)" }}>
         <div className="zc-head">
-          <h3 style={{ margin: 0, fontSize: 14 }}>自定义文风</h3>
+          <h3 className="zc-title" style={{ margin: 0 }}>风格</h3>
           <button onClick={onClose} aria-label="关闭" style={{ background: "none", border: 0, cursor: "pointer", fontSize: 14 }}>
             ✕
           </button>
         </div>
 
-        {/* 页签：叙事文风 = 小说模式那一套；战斗笔法 = 攻防四通道 */}
         <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--nv-border-2)" }}>
           {([
-            { key: "narrative" as const, label: "叙事文风" },
-            { key: "combat" as const, label: "战斗笔法" },
+            ...(book ? [{ key: "prose" as const, label: "叙事文风" }] : []),
+            ...(projectId ? [{ key: "narrative" as const, label: book ? "项目文风" : "叙事文风" }] : []),
+            ...(sessionId ? [{ key: "combat" as const, label: "战斗笔法" }] : []),
           ]).map((t) => (
             <button
               key={t.key}
@@ -412,14 +408,11 @@ export function GameStylePanel({ open, sessionId, projectId, onClose, onSaved }:
           ))}
         </div>
 
-        <div className="zm-drawer-body" style={{ padding: 16, overflowY: "auto" }}>
-          {tab === "narrative" ? (
+        <div className="zm-drawer-body" style={{ padding: 16, minHeight: 0, overflowY: "auto" }}>
+          {book && <div hidden={tab !== "prose"}><GameProseEditor {...book} /></div>}
+          {tab === "prose" ? null : tab === "narrative" ? (
             <>
-              <p style={{ fontSize: 11, lineHeight: 1.7, color: "var(--nv-text-secondary)", margin: "0 0 12px" }}>
-                与小说模式的文风设置同源：模板、层级、工坊与笔记改的是同一份项目配置，游戏正文直接吃这套。
-                {!projectId && <b style={{ color: "var(--zm-zhu, #9B3A2C)" }}>　这个世界没有关联小说项目，叙事文风无处存放。</b>}
-              </p>
-
+              {gamePreset && <p style={{ color: "var(--zm-zhu)", marginBottom: 8 }}>游戏用「{gamePreset.name}」，项目模板暂歇</p>}
               {/* 文风模板 */}
               <label style={{ display: "block", fontSize: 11.5, color: "var(--nv-text-secondary)", marginBottom: 4 }}>文风模板</label>
               <select
@@ -731,13 +724,13 @@ export function GameStylePanel({ open, sessionId, projectId, onClose, onSaved }:
                   color: "var(--nv-text-secondary)",
                 }}
               >
-                <b style={{ color: "var(--nv-text-primary)" }}>当前生效</b>
+                <b style={{ color: "var(--nv-text-primary)" }}>{gamePreset ? "项目设置" : "当前生效"}</b>
                 {"　"}
                 {savedNarrative.customStyleNotes.trim() || getTemplate(savedNarrative.templateId)?.stylePrompt || savedEntries.length > 0
                   ? `${getTemplate(savedNarrative.templateId)?.name || savedNarrative.templateId} · ${
                       NARRATIVE_STYLE_LAYERS.find((l) => l.key === savedNarrative.styleInjectionLayer)?.label || "系统提示词"
                     }${card ? " · 文风卡" : ""}${savedEntries.length ? ` · 自定义 ${savedEntries.length} 条` : ""}`
-                  : "未设置文风（按原有笔法写）"}
+                  : "未叠加项目文风"}
                 {narrativeDirty && <span style={{ color: "var(--zm-zhu, #9B3A2C)" }}>　（有未保存改动）</span>}
               </div>
 

@@ -4,6 +4,7 @@ import { POST as arena } from "../world/arena/route";
 import { POST as events } from "../world/events/route";
 
 const db = vi.hoisted(() => ({
+  saved: [] as string[],
   nearby: ["陆云","燕五"],
   prompt: "",
   answer: "accept",
@@ -22,7 +23,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     gameState: {
       findMany: async () => [{round:db.round, narrative:db.recent}],
-      findFirst: async () => null,
+      findFirst: async () => {db.saved.push("narrative");return null},
     },
     gameSaga: { findUnique: async () => structuredClone(db.saga) },
     gameSession: {
@@ -48,6 +49,7 @@ vi.mock("@/core/game/state-write", async (importOriginal) => {
     }),
     commitSession: async (_, raw, writes, sheet) => {
       await new Promise((r) => setTimeout(r, 4));
+      db.saved.push("commit");
       db.raw = structuredClone(raw);
       if (writes.length) db.items = structuredClone(writes[0].items);
       if (sheet) db.saga.characterSheets = sheet.sheets;
@@ -59,6 +61,7 @@ vi.mock("@/core/game/state-write", async (importOriginal) => {
 });
 vi.mock("@/core/game/battle-store", () => ({
   saveBattle: async (_: string, b: any) => {
+    db.saved.push("record");
     db.rows = [structuredClone(b)];
   },
   readBattles: async () => structuredClone(db.rows),
@@ -68,6 +71,7 @@ vi.mock("@/core/game/battle-store", () => ({
 vi.mock("@/core/llm/game-client", () => ({
   completeText: async (_:string,p:string) => {
     const data=JSON.parse(p);
+    if (data.阶段 === "见物") return JSON.stringify({action:"reply",words:"我看到了。"});
     if (data.阶段 === "应对" && db.answer === "decline") return JSON.stringify({action:"decline",words:"我不打。"});
     if (data.阶段 === "应对" && db.answer === "run") {
       db.prompt = p;
@@ -227,8 +231,10 @@ it("队友代打阵亡只落队友卡，多人擂积分与名次归实际仍在�
   if(!blood)state.fighters[1].hp=0;
   state.queue=[blood?"p1":"p2","p0"];
   const next=async(kind:string,revision:number,extra:any={})=>(await call({kind,revision,battleId:state.id,...extra})).json();
+  db.saved=[];
   const result=blood?await next("advance",0):(await next("advance",0),await next("respond",1,{choice:"pass"}));
   expect(result.finished).toBe(true);
+  expect(db.saved.slice(-3)).toEqual(["commit","record","narrative"]);
   expect(result.settlement.playerDead).toBe(false);
   expect(db.saga.characterSheets.沈青.relationState?.dead).toBeFalsy();
   if(blood){
@@ -308,10 +314,14 @@ it.each(["attack","continue","spar"])("不在附近或回合过期不能%s",asyn
   expect(db.rows).toHaveLength(0);
 });
 
-it("已经出手后模型回绝不能取消行动，来招继续结算",async()=>{
+it("对手不能拒绝来招，连续无效的判断不代打，重试同一拍只落一次",async()=>{
   db.answer = "decline";
   const {field}=await (await engage("attack")).json();
-  const response=await post({action:"exchange",kind:"attack",target:"p1",battleId:field.id,revision:field.revision});
+  const cmd={action:"exchange",kind:"attack",target:"p1",battleId:field.id,revision:field.revision};
+  expect((await post(cmd)).status).toBe(409);
+  expect(db.raw.battleMemory.current.revision).toBe(field.revision);
+  db.answer="accept";
+  const response=await post(cmd);
   const result=await response.json();
   expect(result.ok).toBe(true);
   expect(result.field.revision).toBe(field.revision+1);

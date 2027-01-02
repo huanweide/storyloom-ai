@@ -18,6 +18,7 @@ import {ageMark} from "./role-age";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 // v3.43.0：详细互动（角色卡升级版）——双修 / 结缘 / 论道提升 / 索要 / 洞房大婚，结算式渲染
+import { SocialActions } from "./SocialPanel";
 import { DetailedInteraction } from "./DetailedInteraction";
 import { AttirePanel } from "./AttirePanel";
 import { AttireStatusBar } from "./AttireStatusBar";
@@ -81,6 +82,8 @@ interface Props {
   sessionId: string | null;
   sagaId: string;
   initialWith?: string;
+  embedded?: "talk" | "body";
+  inTown?: boolean;
   /** 城镇等叠加场景中明确就在眼前的人物名单 */
   extraPresent?: string[];
   /** 主角名（页面 saga.playAsName，先顶着；social 接口回来后用接口的 me） */
@@ -162,6 +165,7 @@ export function InteractionHub({
   sagaId,
   initialWith,
   extraPresent = [],
+  embedded, inTown,
   meName,
   items = [],
   places = [],
@@ -177,14 +181,15 @@ export function InteractionHub({
 }: Props) {
   const [me, setMe] = useState("");
   const [present, setPresent] = useState<string[]>([]);
-  const [known, setKnown] = useState<string[]>([]);
-  const [friends, setFriends] = useState<string[]>([]);
+  const [quick,setQuick]=useState<string[]>([]);
+  const [section,setSection]=useState<"talk"|"body"|"social">(embedded||"talk");
+  const [scope,setScope]=useState<"全部"|"在场"|"远方">("全部");
   const [sheets, setSheets] = useState<Record<string, SheetLite>>({});
   // v3.85.0：右侧「此刻状态」实时刷新——听世界账本广播，重读人物卡里的同一份 attire。
   const [statusRev, setStatusRev] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState("");
-  const [activeName, setActiveName] = useState<string | null>(null);
+  const [activeName, setActiveName] = useState<string | null>(initialWith||null);
   const [detailOpen, setDetailOpen] = useState(false);
   // v3.45.0 P3：衣装 · 纸娃娃面板（自己也可以换装）
   const [attireOpen, setAttireOpen] = useState(false);
@@ -234,49 +239,28 @@ export function InteractionHub({
   const useMannequin3d = body3d && !body3dFailed;
   const svgRef = useRef<SVGSVGElement | null>(null);
 
-  // ── 载入：社交名录（me / present / friends / known）+ 角色卡（性别等） ──
+  // 只取即时需要的摘要，点名时再取该角色的装备与动作。
   useEffect(() => {
-    if (!open || !sessionId) return;
-    let alive = true;
+    if(!open || !sessionId) return;
+    const ac=new AbortController();
     setLoading(true);
     setLoadErr("");
-    (async () => {
-      try {
-        const [sr, cr] = await Promise.all([
-          fetch(`/api/game/world/social?sessionId=${encodeURIComponent(sessionId)}`)
-            .then((r) => r.json())
-            .catch(() => null),
-          fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`)
-            .then((r) => r.json())
-            .catch(() => null),
-        ]);
-        if (!alive) return;
-        if (!sr?.ok) setPresent([]);
-        if (sr?.ok) {
-          setMe(String(sr.me || ""));
-          setKnown(Array.isArray(sr.known) ? sr.known.filter((x: unknown) => typeof x === "string") : []);
-          setPresent(Array.isArray(sr.present) ? sr.present.filter((x: unknown) => typeof x === "string") : []);
-          setFriends(
-            Array.isArray(sr.friends)
-              ? sr.friends
-                  .map((f: unknown) => (typeof f === "string" ? f : (f as { name?: string })?.name || ""))
-                  .filter(Boolean)
-              : [],
-          );
-        }
-        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
-          setSheets(cr.sheets as Record<string, SheetLite>);
-          if (!sr?.me && cr.playAsName) setMe(String(cr.playAsName));
-        }
-        if (!sr?.ok && !cr?.ok) setLoadErr("名录没取到——关掉再打开一次试试。");
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [open, sessionId, sagaId]);
+    const target=activeName ? "&target="+encodeURIComponent(activeName) : "";
+    fetch(`/api/game/world/social?sessionId=${encodeURIComponent(sessionId)}&view=interaction${target}${inTown?"&town=1":""}`, {signal:ac.signal})
+      .then(r=>r.json()).then(data=>{
+        if(ac.signal.aborted) return;
+        if(!data?.ok) throw Error();
+        setMe(data.me||"");
+        setPresent(data.present||[]);
+        setQuick(data.quick||[]);
+        setSheets(data.sheets||{});
+      }).catch(()=>{
+        if(ac.signal.aborted) return;
+        setQuick([]); setPresent([]); setSheets({});
+        setLoadErr("名录未能打开");
+      }).finally(()=>{if(!ac.signal.aborted)setLoading(false)});
+    return ()=>ac.abort();
+  }, [open, sessionId, activeName, statusRev, inTown]);
 
   // v3.85.0：抽屉里妆阁/全身动作改完账，或切回标签页时，只重读人物卡（不闪整页 loading）；
   // 右侧状态栏与后续动作读到的都是服务端最新 attire，不在本地猜。
@@ -289,28 +273,11 @@ export function InteractionHub({
     return onLedgerChanged(bump);
   }, [open]);
 
-  useEffect(() => {
-    if (!open || !sagaId) return;
-    let alive = true;
-    const ac = new AbortController();
-    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, { cache: "no-store", signal: ac.signal })
-      .then((r) => r.json())
-      .then((cr) => {
-        if (!alive) return;
-        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
-          setSheets((prev) => ({ ...prev, ...(cr.sheets as Record<string, SheetLite>) }));
-        }
-      })
-      .catch(() => { /* 刷新失败保留上一份，下一次动作再读 */ });
-    return () => {
-      alive = false;
-      ac.abort();
-    };
-  }, [open, sagaId, statusRev]);
+
 
   useEffect(() => {
-    if (open) setActiveName(initialWith || null);
-  }, [open, initialWith]);
+    if (open) {setActiveName(initialWith || null);setScope("全部");setSection(embedded||"talk");}
+  }, [open, initialWith, embedded]);
 
   useEffect(() => {
     setCustomZones(loadCustomZones(browserDraftStorage()));
@@ -329,22 +296,16 @@ export function InteractionHub({
 
   const selfName = (me || meName || "").trim() || "我自己";
 
+  const local = useMemo(()=>new Set(present),[present]);
   const cards = useMemo(() => {
-    const out: Array<{ name: string; isSelf: boolean; tag: string }> = [];
-    const seen = new Set<string>();
-    const push = (raw: string, tag: string, isSelf = false) => {
-      const n = (raw || "").trim();
-      if (!n || seen.has(n)) return;
-      if (!isSelf && n === selfName) return;
-      seen.add(n);
-      out.push({ name: n, isSelf, tag });
-    };
-    push(selfName, "我自己", true);
-    for (const n of [...present, ...extraPresent]) push(n, "在场");
-    for (const n of friends) push(n, "相识");
-    for (const n of known) push(n, "认识");
+    const out=[{name:selfName, isSelf:true, tag:"本人"}];
+    for(const n of quick){
+      if(n===selfName) continue;
+      const tag=local.has(n)?"在场":"远方";
+      if(scope==="全部"||scope===tag) out.push({name:n,isSelf:false,tag});
+    }
     return out;
-  }, [present, extraPresent, friends, known, selfName]);
+  }, [quick,local,scope,selfName]);
 
   const genderOf = useCallback(
     (name: string): IntentGender | null => normalizeBodyGender(cardGender(sheets[name] || {})),
@@ -355,7 +316,7 @@ export function InteractionHub({
   const targetName = active?.name || "";
   const isSelf = !!active?.isSelf;
   const gender = activeName ? genderOf(activeName) : null;
-  const nearby = !loading && !!activeName && (present.includes(activeName) || extraPresent.includes(activeName));
+  const nearby = !loading && !!activeName && local.has(activeName);
 
   const model = gender ? BODY_MODELS[gender][side] : null;
   const pins = gender ? BODY_PINS[gender][side] : [];
@@ -393,7 +354,8 @@ export function InteractionHub({
   }, [activeName, selfName, targetName, isSelf, selHint, customText, itemName, gender, placeLabel, timeLabel]);
 
   const openCard = (name: string) => {
-    setActiveName(name);
+    setLoading(true); setActiveName(name);
+    setSection(name===selfName?"body":"talk");
     setSide("front");
     setZone(null);
     setCustomId(null);
@@ -526,22 +488,22 @@ export function InteractionHub({
   };
 
   const submit = () => {
-    if (!intent || disabled) return;
-    onAct(intent);
+    if (!intent || disabled || (!isSelf && !nearby) || !activeName) return;
+    onAct(intent,{target:activeName});
     setSent("已送出推演——正文会接着演，你可以在右边继续点下一步。");
   };
 
   if (!open || !sessionId) return null;
 
   return (
-    <aside className="ih-drawer" role="dialog" aria-label="互动" aria-modal="false">
+    <aside className={embedded?"ih-drawer ih-embedded":"ih-drawer"} role={embedded?"region":"dialog"} aria-label="互动" aria-modal={embedded?undefined:false}>
       {/* 2026-12-19（v3.31.1 复盘）：这里原来是 <header>——被 html.theme-yunbi header 的全局规则
           （rgba(2,6,23,0.74) 深色底 + blur）命中，抽屉头部变成一条黑带、副标题看不清。改用 div。 */}
-      <div className="ih-head">
+      {!embedded && <div className="ih-head">
         <div className="min-w-0">
           <p className="ih-title">互 动</p>
           <p className="ih-sub">
-            {activeName ? `${placeLabel || "此处"}${timeLabel ? ` · ${timeLabel}` : ""}` : "在场与相识"}
+            {activeName ? `${placeLabel || "此处"}${timeLabel ? ` · ${timeLabel}` : ""}` : "快捷访问"}
           </p>
         </div>
         <div className="ih-head-tools">
@@ -561,12 +523,17 @@ export function InteractionHub({
         </div>
       </div>
 
+      }
       <div className="ih-body custom-scrollbar">
+        {activeName && loadErr && <p role="alert">{loadErr}</p>}
         {/* ─────────── ① 角色卡列表 ─────────── */}
         {!activeName && (
           <>
             {loading && <p className="ih-note">正在翻名录…</p>}
             {loadErr && <p className="ih-err" role="alert">{loadErr}</p>}
+            <nav className="ih-filter" aria-label="熟人分组">
+              {(["全部","在场","远方"] as const).map(group=><button type="button" key={group} aria-pressed={scope===group} onClick={()=>setScope(group)}>{group}</button>)}
+            </nav>
             <div className="ih-cards">
               {cards.map((c, idx) => {
                 const g = genderOf(c.name);
@@ -581,8 +548,8 @@ export function InteractionHub({
                       </div>
                       <div className="ih-card-sub">
                         {c.isSelf
-                          ? "你自己——可以对自己身体做任何事（自慰也在内）"
-                          : sheets[c.name]?.title || sheets[c.name]?.role || "点进去，看看 TA 的身体"}
+                          ? "衣装 · 自处"
+                          : sheets[c.name]?.title || sheets[c.name]?.role || "未详"}
                       </div>
                     </div>
                     <button
@@ -597,7 +564,7 @@ export function InteractionHub({
                 );
               })}
               {!loading && cards.length <= 1 && (
-                <p className="ih-note">名录里暂时只有你自己——再走一段、遇见新的人，他们就会出现在这里。</p>
+                <p className="ih-note">暂无熟人</p>
               )}
             </div>
           </>
@@ -607,9 +574,11 @@ export function InteractionHub({
         {activeName && active && (
           <>
             <div className="ih-topbar">
+              {!embedded && <>
               <button type="button" className="ih-back" onClick={() => { setActiveName(null); setSent(""); }}>
                 ‹ 返回
               </button>
+              </>}
               <div className="ih-who">
                 <b>{activeName}</b> <small>{ageMark(sheets[activeName]?.age)}</small>
                 <span className="ih-who-tag">{isSelf ? "我自己" : ""}</span>
@@ -633,6 +602,7 @@ export function InteractionHub({
                   </span>
                 )}
               </div>
+              {embedded && !isSelf && onOpenChat && <button type="button" className="ih-detail-btn" onClick={()=>onOpenChat(activeName)}>传音</button>}
               {(isSelf || nearby) && <div className="ih-topbar-actions">
                 {!isSelf && (
                   <button
@@ -657,7 +627,7 @@ export function InteractionHub({
                     data-testid="hub-attack-btn"
                     onClick={() => {
                       setAttackOpen(true);
-                      setAttackForceNonce((v) => v + 1);
+                      setSection("talk"); setAttackForceNonce((v) => v + 1);
                     }}
                   >
                     部位攻击
@@ -666,15 +636,22 @@ export function InteractionHub({
               </div>}
             </div>
 
-            {onEngage && sessionId && !isSelf && nearby && (
+            {!isSelf && !loading && <nav className="ih-filter" aria-label="互动分类">
+              <button type="button" aria-pressed={section==="talk"} onClick={()=>setSection("talk")}>交互</button>
+              {nearby && gender && model && <button type="button" aria-pressed={section==="body"} onClick={()=>setSection("body")}>身体</button>}
+              {nearby && <button type="button" aria-pressed={section==="social"} onClick={()=>setSection("social")}>往来</button>}
+            </nav>}
+            {section==="social" && !isSelf && nearby && <SocialActions sessionId={sessionId} name={activeName}
+              onOpenChat={onOpenChat} onAct={t=>onAct(t,{target:activeName})}/>}
+            {section==="talk" && onEngage && sessionId && !isSelf && nearby && (
               <DuelActions key={sessionId + activeName} name={activeName} engage={onEngage} disabled={!!disabled} />
             )}
 
             {/* 三栏主互动台：交流 / 来往（交易·赠送·抚摸） / 恶意（攻击·人偶联动） */}
-            {!isSelf && (
+            {!isSelf && !loading && (section==="talk" || !nearby || (section==="body" && !gender)) && (
               <MarketVerbPanel
-                key={JSON.stringify([sessionId,activeName,extraPresent.includes(activeName)])}
-                townPeer={extraPresent.includes(activeName)}
+                key={JSON.stringify([sessionId,activeName,inTown,nearby])}
+                townPeer={!!inTown && nearby}
                 shadowSlot={!disabled && sessionId ? mode => <ShadowActions mode={mode}
                   sessionId={sessionId} targetName={activeName} onIntent={text=>onAct(text,{target:activeName})}
                   onChanged={()=>{notifyLedgerChanged("interact",activeName);setStatusRev(v=>v+1);}}
@@ -772,7 +749,7 @@ export function InteractionHub({
               />
             )}
 
-            {(nearby || isSelf) && gender && model && (
+            {(isSelf || (section==="body" && nearby)) && gender && model && (
               <>
                 <div className="ih-figrow">
                   <div className="ih-figcol">
@@ -1000,6 +977,10 @@ export function InteractionHub({
 
                 {/* 提示词 + 物品 + 推演 */}
                 <div className="ih-composer">
+                  {Array.isArray(sheets[activeName]?.bodyInteractions) && <div className="bm-row ih-quicktexts">
+                    {(sheets[activeName].bodyInteractions as {kind:string;label:string}[]).filter(a=>a?.kind==="custom" && typeof a.label==="string").map((a,i)=>
+                      <button key={i} type="button" className="ih-qchip" onClick={()=>setCustomText(a.label)}>{a.label}</button>)}
+                  </div>}
                   <label className="ih-field">
                     <span className="bm-label">想做些什么（写一句短句也行）</span>
                     <textarea

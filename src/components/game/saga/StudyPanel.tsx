@@ -8,6 +8,7 @@ import { categoryOf, originOf, reverseRisk, reverseWords, schools, type School }
 import { numberedName, personalPieces } from "@/core/game/item-reference";
 import { word } from "@/core/game/power-panel";
 import styles from "./StudyPanel.module.css";
+import { ArtPlate } from "./ArtPlate";
 import { ArtBench } from "./ArtBench";
 
 type Props = {
@@ -32,6 +33,7 @@ export function StudyPanel({sheet,self,items,disabled,onAct,foundations=[],showI
   const arts=[...new Set([...known,...foundations,...lessons.map(l=>l.name)])];
   const books=self?studyBooks(items,sheet.name):[];
   const eligible=books.filter(b=>categoryOf(b.name)==="martial" && /经|功|诀|秘籍|残|掌|拳|剑谱|刀谱|法|卷/.test(b.name));
+  const equippedView=!!(self && sessionId && sagaId && showInput);
   const selected=(name:string)=>!school || categoryOf(name)===school;
   const actor=sheet.name;
   const status=sheet.status||{};
@@ -57,19 +59,20 @@ export function StudyPanel({sheet,self,items,disabled,onAct,foundations=[],showI
     </header>
     <nav className={styles.chips} aria-label="本事谱系">
       {Object.entries(schools).map(([key,label])=>
-        <button type="button" key={key} aria-pressed={school===key}
+        <button type="button" key={key} aria-pressed={(school||(equippedView?"martial":null))===key}
           onClick={()=>choose(key===school?null:key as School)}>{label}</button>)}
     </nav>
     {self && sessionId && sagaId && showInput &&
       <ArtBench key={school||"all"} sheet={sheet} items={items} foundations={foundations} books={books.map(b=>b.name)}
-        school={school||"martial"} weak={!!weak} sessionId={sessionId} sagaId={sagaId} onDraft={fill}/>}
-    {arts.filter(selected).map(name=>{
+        school={school||"martial"} weak={!!weak||!!disabled} sessionId={sessionId} sagaId={sagaId} onDraft={fill}/>}
+    {(equippedView?[]:arts.filter(selected)).map(name=>{
       const l=lessons.find(x=>x.name===name);
       const ready=known.includes(name) || foundations.includes(name) || l?.source==="self" || l?.source==="steal";
       const verb=self?ready?"练习":"续学":"请教";
       const resume=l?.teacher?"向"+l.teacher+"请教「"+name+"」并跟练":l?.book?"参悟《"+l.book+"》":"";
       const action=self?(ready?"练习「"+name+"」":resume):"向"+actor+"请教「"+name+"」并跟练";
       return <article key={name}>
+        <ArtPlate className={styles.glyph} name={name} small/>
         <span><b>{name}</b><small>{l?[l.stage,originOf(l)].join(" · "):foundations.includes(name)?"初窥":schools[categoryOf(name)]}</small>
           {l?.comment && <em>{word(l.comment)}</em>}
           {l?.defect && <em>偏锋 · {word(l.defect)}</em>}
@@ -78,7 +81,7 @@ export function StudyPanel({sheet,self,items,disabled,onAct,foundations=[],showI
           <button type="button" aria-label={verb+name} disabled={inactive} onClick={()=>fill(action)}>{verb}</button>}
       </article>;
     })}
-    {books.filter(b=>selected(b.name)).map(book=>
+    {books.filter(b=>equippedView ? categoryOf(b.name)===(school||"martial") : selected(b.name)).map(book=>
       <article key={"book"+book.name}>
         <span>《{word(book.name,40)}》</span>
         <span className={styles.chips}>
@@ -108,7 +111,7 @@ export function StudyPanel({sheet,self,items,disabled,onAct,foundations=[],showI
       </article>)}
     {self && last && <p>{word(last,130)}</p>}
     {self && sheet.study?.openLoops?.at(-1) && <em>余绪 · {word(sheet.study.openLoops.at(-1))}</em>}
-    {!skill && !books.some(b=>selected(b.name)) && <p>未详</p>}
+    {!equippedView && !skill && !books.some(b=>selected(b.name)) && <p>未详</p>}
     {!self && skill && <nav className={styles.chips}>
       <button type="button" disabled={inactive} onClick={()=>fill("请"+actor+"喂招「"+skill+"」")}>喂招</button>
       <button type="button" disabled={inactive} onClick={()=>fill("旁观"+actor+"偷学「"+skill+"」")}>旁观偷学</button>

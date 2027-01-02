@@ -74,6 +74,7 @@ export interface TownSheetFields extends PracticeCard {
   craftPost?: string;
   knownAgreements?: VisiblePromise[];
   attire?: unknown;
+  latestOutfitShot?: {url:string};
   avatarPrompt?:string;
   origin?: string;
   portrait?: string;
@@ -391,7 +392,7 @@ export function CharacterSheetView({
     sheet.avatarVersion && sagaId
       ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(sheet.name)}&v=${sheet.avatarVersion}`
       : "";
-  const centerPortraitUrl = avatarUrl || sheet.portrait || (cardGender(sheet) ? portraitOrSilhouette(sheet.name, sheet) : "");
+  const centerPortraitUrl = sheet.latestOutfitShot?.url || avatarUrl || sheet.portrait || (cardGender(sheet) ? portraitOrSilhouette(sheet.name, sheet) : "");
   const links = sheet.linked || [];
   const voice = sheet.companion;
   const effects = sheet.boonEffects || [];

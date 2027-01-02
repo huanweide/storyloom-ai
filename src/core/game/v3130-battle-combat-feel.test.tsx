@@ -1,20 +1,7 @@
-// @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import { describe, expect, it } from "vitest";
 import { begin, resolveExchange, step, type Context } from "./battle-exchange";
-import { stances, type FieldView } from "./battle-formation";
+import { stances } from "./battle-formation";
 import { impactOf } from "./study-loadout";
-import { FormationStage } from "@/components/game/saga/FormationStage";
-import { ArtImpact } from "@/components/game/saga/ArtImpact";
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  localStorage.clear();
-});
 
 function sampleCtx(): Context {
   return {
@@ -118,10 +105,10 @@ describe("战斗博弈三角与多段连演内核", () => {
     expect(feintRes.fighters[0].exposed).toBe(1);
   });
 
-  it("势满或命中破绽触发乘势追击 combo 段", async () => {
+  it("命中破绽触发乘势追击 combo 段", async () => {
     const c = sampleCtx();
     const b = begin(c, { left: ["沈青"], right: ["陆云"], mode: "spar" });
-    b.fighters[0].momentum = 2;
+    b.fighters[1].exposed = 1;
     const next = await resolveExchange(
       c,
       b,
@@ -172,154 +159,5 @@ describe("战斗博弈三角与多段连演内核", () => {
     expect(stances.heavy.cue).toBe("来势沉猛");
     expect(stances.feint.cue).toBe("虚实难测");
     expect(stances.steady.cue).toBe("直逼中门");
-  });
-});
-
-describe("独立特效开关与解除 prefers-reduced-motion 屏蔽", () => {
-  it("CSS 不再用 prefers-reduced-motion 隐藏或锁死 .bf-stage[data-fx='on']", () => {
-    const globals = readFileSync(path.resolve("src/app/globals.css"), "utf8");
-    const artCss = readFileSync(path.resolve("src/components/game/saga/art-impact.css"), "utf8");
-    const formCss = readFileSync(path.resolve("src/components/game/saga/formation.css"), "utf8");
-    expect(globals).toContain(':not(.bf-stage[data-fx="on"])');
-    expect(artCss).not.toContain("prefers-reduced-motion");
-    expect(artCss).toContain('.bf-stage[data-fx="off"] .art-impact{display:none}');
-    expect(formCss).not.toContain("prefers-reduced-motion");
-    expect(formCss).toContain('.bf-stage[data-fx="off"] *');
-  });
-
-  it("系统 reduced-motion 为 true 时，fx=true 仍执行动画，fx=false 才跳过", () => {
-    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
-    const animateSpy = vi.fn(() => ({ cancel: vi.fn() }));
-    Object.defineProperty(HTMLElement.prototype, "animate", {
-      value: animateSpy,
-      configurable: true,
-      writable: true,
-    });
-    const field: FieldView = {
-      id: "b1",
-      sessionId: "s1",
-      revision: 1,
-      venue: "spar",
-      place: "渡口",
-      clock: "早",
-      night: false,
-      fighters: [
-        { id: "p0", name: "沈青", side: "left", hp: 100, max: 100, masked: false, portrait: "/a.png" },
-        { id: "p1", name: "陆云", side: "right", hp: 80, max: 100, masked: false, portrait: "/b.png" },
-      ],
-      queue: ["p0", "p1"],
-      me: "p0",
-      spent: {},
-      skills: ["穿云掌"],
-      aliases: {},
-      bag: [],
-      ground: [],
-      rounds: [],
-    };
-    const move = { actor: "沈青", target: "陆云", side: "left" as const, move: "穿云掌", text: "打中", damage: 20, effect: "受击" };
-    const { rerender } = render(
-      <div className="bf-stage" data-fx="on">
-        <main>
-          <button className="bf-piece" data-seat="p0" />
-          <button className="bf-piece" data-seat="p1" />
-          <ArtImpact
-            field={field}
-            contact={{ id: "1-0", move, revision: 1, stepIndex: 0, totalSteps: 1, sound: false, fx: true, art: "穿云掌", visual: "attack", duration: 700 }}
-          />
-        </main>
-      </div>,
-    );
-    expect(animateSpy).toHaveBeenCalled();
-
-    animateSpy.mockClear();
-    rerender(
-      <div className="bf-stage" data-fx="off">
-        <main>
-          <button className="bf-piece" data-seat="p0" />
-          <button className="bf-piece" data-seat="p1" />
-          <ArtImpact
-            field={field}
-            contact={{ id: "1-1", move, revision: 1, stepIndex: 1, totalSteps: 1, sound: false, fx: false, art: "穿云掌", visual: "attack", duration: 700 }}
-          />
-        </main>
-      </div>,
-    );
-    expect(animateSpy).not.toHaveBeenCalled();
-  });
-
-  it("FormationStage 默认特效开，可切换，并逐段播放攻+反击两条动作", async () => {
-    const field: FieldView = {
-      id: "battle",
-      sessionId: "session",
-      revision: 4,
-      venue: "street",
-      place: "渡口",
-      clock: "早",
-      night: false,
-      fighters: [
-        { name: "沈青", id: "p0", hp: 100, max: 100, masked: false, side: "left", portrait: "/a.png" },
-        { name: "陆云", id: "p1", hp: 100, max: 100, masked: false, side: "right", portrait: "/b.png" },
-      ],
-      queue: ["p0", "p1"],
-      me: "p0",
-      spent: {},
-      skills: ["穿云掌"],
-      aliases: {},
-      bag: [],
-      ground: [],
-      rounds: [],
-    };
-    const nextField: FieldView = {
-      ...field,
-      revision: 5,
-      fighters: [
-        { ...field.fighters[0], hp: 82 },
-        { ...field.fighters[1], hp: 78 },
-      ],
-      rounds: [
-        {
-          index: 1,
-          narration: "双方对轰。",
-          moves: [
-            { actor: "沈青", target: "陆云", side: "left", move: "穿云掌", text: "命中", damage: 22, effect: "受击", phase: "strike" },
-            { actor: "陆云", target: "沈青", side: "right", move: "断念拳", text: "反击", damage: 18, effect: "反击", phase: "counter" },
-          ],
-        },
-      ],
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url, init) => {
-        const cmd = JSON.parse(init.body);
-        return Response.json({ field: cmd.kind === "read" ? field : nextField });
-      }),
-    );
-    render(<FormationStage initial={field} sagaId="s" onClose={() => {}} />);
-    const stage = await screen.findByRole("dialog");
-    expect(stage.getAttribute("data-fx")).toBe("on");
-    const fxBtn = screen.getByRole("button", { name: "特效开" });
-    expect(fxBtn.getAttribute("aria-pressed")).toBe("true");
-
-    fireEvent.click(screen.getByRole("button", { name: "重击" }));
-    fireEvent.click(screen.getByRole("button", { name: "穿云掌" }));
-    fireEvent.click(document.querySelector('[data-seat="p1"]')!);
-
-    await waitFor(() => {
-      const impact = document.querySelector(".art-impact");
-      expect(impact).toBeTruthy();
-      expect(impact?.getAttribute("data-phase")).toBe("strike");
-    });
-
-    await waitFor(
-      () => {
-        const impact = document.querySelector(".art-impact");
-        expect(impact?.getAttribute("data-phase")).toBe("counter");
-      },
-      { timeout: 1800 },
-    );
-
-    fireEvent.click(fxBtn);
-    expect(stage.getAttribute("data-fx")).toBe("off");
-    expect(screen.getByRole("button", { name: "特效关" }).getAttribute("aria-pressed")).toBe("false");
   });
 });

@@ -17,7 +17,7 @@ import { DISCIPLINE_BUTTONS, disciplineCue, isDisciplineAction, isDisciplineSpot
 import { addAttireMark } from "@/core/game/mark-heal";
 import type { ContactKind, CycleInput, CycleStage } from "@/core/game/doll-contact";
 import { DOLL_TWEAK_DEFAULT, DOLL_TWEAK_AXES } from "@/core/game/doll-poses";
-import { playVoice,isDollSfxEnabled, setDollSfxEnabled } from "@/core/game/doll-sfx";
+import { playActionVoice,playVoice,isDollSfxEnabled, setDollSfxEnabled } from "@/core/game/doll-sfx";
 import {pairMotion,pairBlock,nextSegment} from "@/core/game/pair-runtime";
 import type {PartnerState} from "./Doll3D";
 import {WearDock,FinishChoice,draftOf,previewLook,type ClosetDraft} from "./WearDock";
@@ -481,11 +481,10 @@ function DungeonDesk({townPlace,sessionId,meName,initialTarget,onClose}:DungeonP
       }
       if (j.notice) setNotice(String(j.notice));
       if(sfxOn&&(payload.act==="finish"||["handjob","footjob"].includes(String(payload.buttonId)))){
-        const female=curGender==="female"?cur:selfChar;
-        const happy=(female?.training?.mood??50)>=55;
-        const offset=(female?.name||"").split("").reduce((n,c)=>n+c.charCodeAt(0),0);
+        const happy=(cur.training?.mood??50)>=55;
+        const offset=cur.name.split("").reduce((n,c)=>n+c.charCodeAt(0),0);
         const moods=happy?["moan","soft","gasp","sigh"] as const:["soft","sigh","gasp","soft"] as const;
-        if(female?.gender==="female")playVoice("female",j.climax||j.actorClimax?"climax":moods[(offset+voiceStep.current++)%moods.length]);
+        playVoice(curGender,j.climax||j.actorClimax?"climax":moods[(offset+voiceStep.current++)%moods.length]);
       }
       playSfx(pickSfxFromResult(payload, j));
       const route:ContactKind=action==="anus"||action==="vagina"?action:"none";
@@ -1929,7 +1928,10 @@ function DungeonDesk({townPlace,sessionId,meName,initialTarget,onClose}:DungeonP
                   </select>}
                 </div>
               )}
-                {curGender==="female"&&<CloudActions canLift={dressLayers.xianxia?.bottom==="worn"} lift={skirtLift} onLift={setSkirtLift} gesture={gesture} onGesture={setGesture}/>}
+                {curGender==="female"&&<CloudActions canLift={dressLayers.xianxia?.bottom==="worn"} lift={skirtLift} onLift={setSkirtLift} gesture={gesture} onGesture={next=>{
+                  if (sfxOn) playActionVoice(curGender,gesture,next);
+                  setGesture(next);
+                }}/>}
                 </details>
                 {pieces.length>0&&<details>
                   <summary style={{cursor:"pointer"}}>云汐 · 逐件穿脱</summary>

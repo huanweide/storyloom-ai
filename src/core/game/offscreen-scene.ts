@@ -1,21 +1,24 @@
 /**
- * 幕后暗线小说（Off-Screen Novel Scenelet）
+ * 幕后景趣（Off-Screen Novel Scenelet）
  *
  * 与碎片化传音或纯聊天气泡不同：
  * · 正文像真正的群像小说补充章（`body` 多段自然叙事，含环境、神态、博弈、对话甚至动手交锋）；
  * · 不固定字数/轮数，把事情自然写透写明白，并支持 `continueFrom` 续写（拒绝“寸止”）；
  * · 严格只从真实有角色卡的人物中选角，绝不用路人凑数；
- * · 支持自动开关、频率可调、顺序编号（1、2、3…）、涉己/江湖倾向与可选引导提示词权重；
+ * · 支持自动开关、仅大事触发、顺序编号（1、2、3…）、涉己/江湖倾向与可选引导提示词权重；
  * · 读者（玩家）可见全过程，主角默认不知情（不写入主角记忆）。
  */
 
+import { composeGameProse, continuationProseCue, gameProse, type GameProseStyle } from "./game-prose";
+import { readSceneMemories, readSceneSound, type SceneMemory, type SceneSound } from "./offscreen-memory";
+
 export type OffscreenFocus = "auto" | "self" | "world";
-export type OffscreenMedium = "密谈" | "传音" | "密函" | "茶叙" | "暗会" | "交锋" | "暗线";
+export type OffscreenMedium = "景趣" | "密谈" | "传音" | "密函" | "茶叙" | "暗会" | "交锋" | "暗线";
 
 export interface OffscreenConfig {
   /** 默认开启 */
   enabled: boolean;
-  /** 每 N 轮自动触发 1 幕；0 表示仅遇大事触发；默认 2 */
+  /** 旧档兼容字段，统一读作 0（仅大事） */
   everyRounds: number;
   /** 自动触发时的倾向权重 */
   autoFocus: OffscreenFocus;
@@ -25,7 +28,7 @@ export interface OffscreenConfig {
 
 export const DEFAULT_OFFSCREEN_CONFIG: OffscreenConfig = {
   enabled: true,
-  everyRounds: 2,
+  everyRounds: 0,
   autoFocus: "auto",
 };
 
@@ -63,10 +66,14 @@ export interface OffscreenScene {
   /** 生成本幕时用户输入的引导提示词 */
   hint?: string;
   plot?: OffscreenScenePlotEffect;
+  memories?: SceneMemory[];
+  sound?: SceneSound;
 }
 
 export interface OffscreenCastMember {
   name: string;
+  aliases?: string[];
+  relationNote?: string;
   role?: string;
   faction?: string;
   personality?: string;
@@ -75,9 +82,13 @@ export interface OffscreenCastMember {
   location?: string;
   /** 仅包含与主角确有交集的真实记忆；无交集则留空，绝不塞假记忆 */
   playerMemory?: string[];
+  privateRecall?: string[];
+  privateTemperament?: string;
+  gender?: string;
 }
 
 export interface OffscreenPromptInput {
+  proseStyle?: GameProseStyle;
   round: number;
   timeLabel?: string;
   place?: string;
@@ -87,6 +98,9 @@ export interface OffscreenPromptInput {
   /** 近期真实战录、前章章纲大事（如「阿飞在街头交手中击败徐凤年」） */
   recentDeeds?: string[];
   cast: OffscreenCastMember[];
+  identity?: string;
+  featured?: string[];
+  event?: string;
   recentSceneTitles?: string[];
   recentSceneOutcomes?: string[];
   playerName?: string;
@@ -108,10 +122,8 @@ export interface ShouldTriggerInput {
 }
 
 export const OFFSCREEN_SCENE_MAX = 40;
-const VALID_MEDIUMS: OffscreenMedium[] = ["密谈", "传音", "密函", "茶叙", "暗会", "交锋", "暗线"];
+const VALID_MEDIUMS: OffscreenMedium[] = ["景趣", "密谈", "传音", "密函", "茶叙", "暗会", "交锋", "暗线"];
 const VALID_FOCUS: OffscreenFocus[] = ["auto", "self", "world"];
-const MAJOR_EVENT_RE = /杀|死|夺|密谋|叛|大战|悬赏|宗主|皇|王府|秘境|截杀|重宝|打了一顿|交手/;
-
 function clip(v: unknown, max: number): string {
   return String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
@@ -156,15 +168,11 @@ export function normalizeOffscreenConfig(raw: unknown): OffscreenConfig {
   }
   const o = raw as Record<string, unknown>;
   const enabled = typeof o.enabled === "boolean" ? o.enabled : DEFAULT_OFFSCREEN_CONFIG.enabled;
-  const erRaw = Number(o.everyRounds);
-  const everyRounds = Number.isFinite(erRaw)
-    ? Math.max(0, Math.min(12, Math.trunc(erRaw)))
-    : DEFAULT_OFFSCREEN_CONFIG.everyRounds;
   const autoFocus = normalizeFocus(o.autoFocus);
   const autoHint = clip(o.autoHint, 160);
   return {
     enabled,
-    everyRounds,
+    everyRounds: 0,
     autoFocus,
     ...(autoHint ? { autoHint } : {}),
   };
@@ -187,7 +195,7 @@ export function normalizeOffscreenScenes(raw: unknown): OffscreenScene[] {
     const o = item as Record<string, unknown>;
     const title = clip(o.title, 32);
     const outcome = clip(o.outcome, 200);
-    const body = cleanBody(o.body);
+    const body = cleanBody(o.body, 60000);
     const turnsRaw = Array.isArray(o.turns) ? o.turns : [];
     const turns: OffscreenSceneTurn[] = [];
     for (const t of turnsRaw) {
@@ -236,6 +244,10 @@ export function normalizeOffscreenScenes(raw: unknown): OffscreenScene[] {
         plot = { owner, target, goal, ...(allies?.length ? { allies } : {}) };
       }
     }
+    const cast = Array.from(castSet).slice(0, 8);
+    const memories = readSceneMemories(o.memories, cast);
+    const source = o.sound as Partial<SceneSound> | undefined;
+    const sound = source && readSceneSound(body, source.line, source.sessionId, source.round);
     out.push({
       id,
       ...(seq ? { seq } : {}),
@@ -244,7 +256,9 @@ export function normalizeOffscreenScenes(raw: unknown): OffscreenScene[] {
       title,
       medium: normalizeMedium(o.medium),
       ...(place ? { place } : {}),
-      cast: Array.from(castSet).slice(0, 8),
+      cast,
+      ...(memories.length ? { memories } : {}),
+      ...(sound ? { sound } : {}),
       ...(hook ? { hook } : {}),
       ...(hasValidBody ? { body } : {}),
       turns,
@@ -266,75 +280,69 @@ export function normalizeOffscreenScenes(raw: unknown): OffscreenScene[] {
   });
 }
 
-/**
- * 触发判据：
- * - 若 config.enabled === false → 关闭自动生成，返回 false；
- * - 遇新世界传闻 / 重大事件 / 战斗落幕 / 正文重大变故 → 必出；
- * - everyRounds > 0 时，按每 everyRounds 轮自动出 1 幕（0 表示仅大事触发）。
- */
+/** 生成期间手动窥听也可能写入。锁内按最新卷册分配编号，重试不重复追加。 */
+export function appendOffscreenScene(latest: OffscreenScene[] | undefined, scene: OffscreenScene): OffscreenScene[] {
+  const current = normalizeOffscreenScenes(latest);
+  if (current.some(s => s.id === scene.id)) return current;
+  const seq = current.reduce((max, s) => Math.max(max, s.seq || 0), 0) + 1;
+  return normalizeOffscreenScenes([...current, { ...scene, seq }]);
+}
+
+/** 只信本轮结算。普通收益、陈年传闻和正文中的称谓均不代表发生了大事。 */
 export function shouldTriggerOffscreenScene(input: ShouldTriggerInput): boolean {
-  const round = Math.max(0, Math.trunc(Number(input.round) || 0));
-  const last = Math.max(0, Math.trunc(Number(input.lastSceneRound) || 0));
-  if (round < 1) return false;
-  if (input.config && !input.config.enabled) return false;
-  if (input.hasNewWorldRumor || input.hasMajorEvent || input.hasActiveBattleEnded) return true;
-  if (last < round && (input.attemptOutcome === "fatal" || input.attemptOutcome === "gained" || input.attemptOutcome === "costly")) {
-    return true;
-  }
-  if (last < round && input.narrative && MAJOR_EVENT_RE.test(input.narrative)) {
-    return true;
-  }
-  const every = input.config?.everyRounds ?? DEFAULT_OFFSCREEN_CONFIG.everyRounds;
-  if (every <= 0) return false;
-  return round >= every && (last <= 0 || round - last >= every);
+  if (!Number.isFinite(input.round) || input.round < 1 || input.config?.enabled === false) return false;
+  if (input.lastSceneRound === input.round) return false;
+  return !!(input.hasMajorEvent || input.hasActiveBattleEnded || input.attemptOutcome === "fatal");
 }
 
 export function buildOffscreenScenePrompt(input: OffscreenPromptInput): { system: string; user: string } {
   const me = clip(input.playerName, 24);
   const focus = normalizeFocus(input.focus);
-  const hint = clip(input.hint, 160);
+  const hint = clip(input.hint || input.continueFrom?.hint, 160);
   const isContinue = !!input.continueFrom;
 
-  const focusRule =
-    focus === "self"
-      ? `3. **倾向：与主角有关（涉己）**：围绕主角${me ? `「${me}」` : ""}近期**真实做过的大事、战绩或引发的波澜**（见下方「近期真实大事」与交集），写这些有卡人物在幕后怎么议论、评价、忌惮或盘算利用主角。**严禁硬编**主角没做过的事；若某人跟主角八竿子打不着，就别硬拉他凑数。`
-      : focus === "world"
-        ? `3. **倾向：与主角无关（江湖）**：**严禁提主角${me ? `「${me}」` : ""}一个字！**完全聚焦江湖传闻、势力格局、旧账恩怨与他们自己的暗中图谋。`
-        : `3. **倾向：自动智能**：综合近期真实大事与世界传闻挑最有戏的一条线——若主角近期刚闹出惊动江湖的大动静且人物合理知情，可自然议论；否则专写他们自己的江湖恩怨与大局，绝不强凑主角。`;
+  const focusRule = focus === "self"
+    ? `与主角有关（涉己）。引子里的“我、我的”通常指主角「${me || "主角"}」。写别人背着主角过的那一截日子，主角可只在一句念头里出现。`
+    : focus === "world"
+      ? `江湖。严禁提主角${me ? `「${me}」` : ""}一个字。写这些人自己的生活、欲念、笑料和关系。`
+      : "找一件台面上看不出来的私事。即便起因是大事，落笔也可以很小。";
 
+  const prose = gameProse(input.proseStyle, "offscreen");
   const system = [
-    "你是一位顶级群像武侠/玄幻小说作家，正在写主线之外的**「幕后暗线」补充小说章节**。",
-    "",
-    "核心要求：",
-    "1. **这是真正的暗线小说，不是聊天记录**：请像正常小说正文一样自然叙事，把环境氛围、动作神态、内心试探、原话对白、甚至翻脸拍案、拔刀交锋或暗中调度自然融为一体。不局限于传音，也不局限于纯对话。",
-    "2. **自然篇幅，拒绝“寸止”**：不固定字数、不强卡轮数。不要啰嗦注水，也不要匆匆赶进度——这件事本身需要多少笔墨能写透、聊明白、演出锋芒与转折，就自然写足写完整，有起承转合，有真实落定。",
+    "你在为同一本小说写一场幕后景趣。幕后指主角不知道的事情，玩家读得到，主角此刻并不知情。人物自己活着，镜头可以贴着他的脑子走。不预设偷听者，别替主角折返，别默认有脚步声、隔墙接话、被撞破或被抓包。永远无人发现也完全成立。",
     focusRule,
-    "4. **严格只用候选名单里真实有角色卡的人物**：绝不凭空编造无名路人、店小二或无名护卫来演主角戏。主角本人不在场、默认不知道这场幕后（禁止把主角放进 cast）。",
-    "5. **贴脸人设，拒绝套话**：严格按人物卡的身份、性情、说话腔调落笔。每个人的反应、立场、算盘都截然不同；不要写「此事事关重大，切莫轻举妄动」这种空套话。",
-    hint
-      ? `6. **最高权重引导提示词**：读者特别想看——「${hint}」。请围绕这个方向选出最合适的人物，把这件事在幕后写深、写丰满、写出戏剧张力（仍须遵守不硬编与真角色卡原则）。`
-      : "6. 若没有额外引导，请从世界传闻、活跃暗谋或近期大事里挑最有张力的一件事自然展开。",
+    "body 采用贴近人物的第三人称限知视角。心声沿用本人语气，不写成用‘我’自述，也别句句加‘她想’。真正开口的对白保留正常人称。引子、旧幕和旧记忆里的自述不改变叙事视角。",
+    "选题的最高权重引导提示词在引子里。人物卡定这人的脾气，旧事定彼此的关系。看准本人平日最在乎的一件事，接着写到私心露出来之后，多走一步。不能用打断、转场或‘没再往下想’藏住答案。",
+    ...(prose.active ? [
+      "本人的欲望、偏见和顾虑照实写。没发生的事情只可在脑中排演，别凭空增添冲突。场景和人物按本书来。",
+    ] : [
+      "成年人的好色和性幻想可以直写。照人物卡里那点具体偏好写出想做的事。想骂就把脏话写全。惯用敬语的人有自己的歪理。千万别照搬别人的癖好。",
+      "笔法短例，案情、人名和动作都不进这本书。",
+      "巡夜人照规矩不能进门。茶端到门槛上，靴尖往外挪了半寸。好，能喝了。",
+      "掌柜拨完算盘，欠款两清。糟了，往后给那姑娘写信，连个讨债的由头都没了。提笔又记了两文，寄信的脚钱。",
+      "头一回输剑，向来好胜的剑客整夜没睡。倒巴不得明儿还输。姓章的王八蛋赢了就爱骑在人身上，拿剑鞘敲着脸逼人叫好哥哥。午后那阵光顾着嘴硬，没顾上尝一口近在跟前的嘴。再来一回，叫声爹都成。",
+    ]),
+    "气味只在合情境时写，用具体名词，凭本人经验辨出来源，别把气味引出的联想当证据。独白、悄悄话、心里的小剧场都能独立成戏。",
+    "最锋利的一句要出现在 body。遮住 memories，光看正文也能听见这人最不肯说出口的原话。别加诊断或总结。",
+    "回忆里的原话、动作和接触部位严格沿用原文，别随手给台词数字数。凭空添的事只能是幻想。认清谁对谁说话、谁在想谁。不能逐字回想自己根本没听到的台词；相邻两个他或她容易混，就用名字。实际出场的人只从名单里选，独角戏可以只有一个人。cast 填本名，小说里照常用昵称。上幕的旧误称服从认人表。绝不把被想起的人拉到现场给主角解惑。",
     isContinue
-      ? "7. **续写模式**：紧接下方【上一幕已写正文】的末尾继续往后写！**绝不重复前面已经写过的段落**，把冲突、博弈、可能的动手或善后推向更深处，给出新的阶段性落定。"
-      : "7. 避开近期已演过的场名和结论；不复述主正文里已经写过的台词。",
-    "8. 严格只输出单个 JSON 对象，不要 markdown 代码块、不要任何解释。格式如下：",
-    '{"title":"4-14字章节式场名","medium":"密谈|传音|密函|茶叙|暗会|交锋|暗线","place":"发生地点或双方所在","hook":"引子（30字内）","cast":["人名A","人名B"],"body":"暗线小说正文（多段，段落之间用 \\n\\n 分隔）","outcome":"一句话落定/结局","plot":{"owner":"主使人名","target":"针对对象或地名","goal":"具体要干什么","allies":["同伙人名"]}}',
-    "说明：body 内不要夹杂 JSON 键名；plot 仅在确实定下了具体阴谋或行动计划时填写，否则省略该字段。",
+      ? "续写模式。承接上一幕末尾的动作、语气和未尽的念头。只写新增部分，不重演旧事，不重复上次的记忆。"
+      : "这一幕从人物最有意思的一刻写起。别复述主线，别重复上一幕的包袱。",
+    '仅输出一个 JSON 对象，格式 {"title":"场名","medium":"景趣","place":"实际地点","hook":"引子","cast":["本名"],"body":"多段小说原文，至少60字，段落用\\n\\n分隔","outcome":"收住时的一件小事","memories":[{"who":"本名","fact":"自己确实做过或见到的事","thought":"逐字摘录本段正文中最关键的心声原句","cue":"日后被勾起时一个可见的细微反应"}],"audible":""}。',
+    "先写完整小说，再记忆。每个当事人只记自己的事：fact 只记亲历；thought 只从本次 body 逐字摘录本人最关键的连续一两句（100字内），不改写、不补写结论。想写进 thought 而正文还没有的那一层，必须先写到正文里，再摘原句。cue 只写以后可能露出的外在动作，无则留空。audible 默认空串；仅当本段真有人开口说出一句话，可摘录一句带引号的原话（去掉外层引号）。回忆、内心独白、想象都不能填。不得为填字段强添台词。",
+    "寻常事用景趣。其他场面可选密谈、传音、密函、茶叙、暗会、交锋、暗线。景趣、抱怨、气话都不填 plot。只在确实敲定了要做的暗谋时另填 plot，包含 owner、target、goal、allies。",
   ].join("\n");
 
-  const lines: string[] = [];
-  lines.push(`第 ${input.round} 轮${input.timeLabel ? ` · ${clip(input.timeLabel, 30)}` : ""}${input.place ? ` · 主角此刻所在：${clip(input.place, 30)}` : ""}`);
-
+  const lines = [`第 ${input.round} 轮${input.timeLabel ? ` · ${clip(input.timeLabel, 30)}` : ""}`];
+  if (input.place && focus !== "world") lines.push("主角所在（幕后可在别处）：" + clip(input.place, 30));
+  if (hint) lines.push("【引子】" + hint);
+  if (input.identity) lines.push("【认人表】", input.identity);
+  if (input.featured?.length) lines.push("【点名人物】" + input.featured.join("、") + "。镜头跟着点名的人走，正文至少写出一次本人的原称或本名，不可换人。");
+  if (input.event) lines.push("【刚发生的大事】" + clip(input.event, 220));
   if (input.continueFrom) {
-    const prevBody = input.continueFrom.body || turnsToBody(input.continueFrom.turns);
-    lines.push(
-      "",
-      `【上一幕已写正文：《${input.continueFrom.title}》】`,
-      prevBody.slice(-2600),
-      "",
-      `上一幕暂定落定：${input.continueFrom.outcome}`,
-      "请直接紧接末尾续写下一段暗线小说（body 只输出**新增部分**）。",
-    );
+    const prev = input.continueFrom;
+    const prevBody = prev.body || turnsToBody(prev.turns);
+    lines.push(`【上一幕已写正文：《${prev.title}》 · ${prev.place || ""}】`, prevBody.slice(-2600), "接此处写，只输出新增部分。");
   }
 
   if (input.recentDeeds && input.recentDeeds.length) {
@@ -346,13 +354,16 @@ export function buildOffscreenScenePrompt(input: OffscreenPromptInput): { system
   if (input.activePlots && input.activePlots.length) {
     lines.push("", "【暗处正在发酵的图谋】", ...input.activePlots.slice(0, 6).map((p) => `- ${clip(p, 160)}`));
   }
-  if (input.narrative) {
-    lines.push("", "【主正文最近片段（仅供背景参照，不要复述）】", clip(input.narrative, 900));
+  if (input.narrative && focus !== "world") {
+    lines.push("", "【正文原句，参考称呼、动作和口气，旧误称以认人表为准】", input.narrative.slice(-1500));
   }
 
   lines.push("", "【可用真角色卡人物（严禁使用名单外无卡路人）】");
   for (const c of input.cast.slice(0, 10)) {
     const bits = [
+      c.aliases?.length ? "又称：" + c.aliases.join("、") : "",
+      focus !== "world" && c.relationNote ? "和主角的关系：" + clip(c.relationNote, 80) : "",
+      c.gender ? `性别：${c.gender}` : "",
       c.role ? `身份：${clip(c.role, 36)}` : "",
       c.faction ? `势力：${clip(c.faction, 20)}` : "",
       c.location ? `所在：${clip(c.location, 20)}` : "",
@@ -361,6 +372,12 @@ export function buildOffscreenScenePrompt(input: OffscreenPromptInput): { system
       c.background ? `近况：${clip(c.background, 90)}` : "",
     ].filter(Boolean);
     lines.push(`- ${c.name}${bits.length ? `（${bits.join("；")}）` : ""}`);
+    if (c.privateTemperament) {
+      lines.push("  只有" + c.name + "本人才有的私下性情（外界不知）。这决定他独处时的取舍，不能照抄成标签或当作已发生的情节：" + c.privateTemperament);
+    }
+    if (c.privateRecall?.length) {
+      lines.push("  仅" + c.name + "本人记得，其他人不能读心：" + c.privateRecall.join(" / "));
+    }
     if (focus !== "world" && c.playerMemory && c.playerMemory.length) {
       lines.push(`  与主角的真实交集：${c.playerMemory.slice(0, 2).map((m) => clip(m, 70)).join("；")}`);
     } else if (focus === "world") {
@@ -372,12 +389,28 @@ export function buildOffscreenScenePrompt(input: OffscreenPromptInput): { system
     lines.push("", "【近期已演过的幕后戏（勿重复）】");
     const n = Math.max(input.recentSceneTitles?.length || 0, input.recentSceneOutcomes?.length || 0);
     for (let i = 0; i < Math.min(5, n); i++) {
-      lines.push(`- 《${clip(input.recentSceneTitles?.[i], 28)}》：${clip(input.recentSceneOutcomes?.[i], 90)}`);
+      lines.push(`- 《${clip(input.recentSceneTitles?.[i], 28)}》` + (hint ? "" : `：${clip(input.recentSceneOutcomes?.[i], 90)}`));
     }
   }
 
-  lines.push("", "请直接输出符合要求的单个 JSON 对象。");
-  return { system, user: lines.join("\n") };
+  if (hint) lines.push("", "照应引子的事，别复刻引子的人称和句法。");
+  if (prose.anti && input.continueFrom) {
+    const cue = continuationProseCue(input.continueFrom.body || turnsToBody(input.continueFrom.turns));
+    if (cue) lines.push(cue);
+  }
+  if (!prose.tail) lines.push("正文和心声都用第三人称。最要紧的一步在正文演完。");
+  const styled = composeGameProse(system, lines.join("\n"), prose);
+  return {system:styled.system, user:styled.user + "\n请直接输出符合要求的单个 JSON 对象。"};
+}
+
+function splitIdentity(text: string, from: string, to: string): boolean {
+  for (const part of text.split(from).slice(1)) {
+    const end = part.indexOf(to);
+    if (end < 0 || end > 22) continue;
+    const between = part.slice(0, end);
+    if (/^(?:和|与|跟|、)$/.test(between) || /^[^。！？”“\n]{0,18}(?:对|朝|冲|问|看着|瞪着|吩咐|交给|递给|塞给|推给|转交给|叫来|喊来)$/.test(between)) return true;
+  }
+  return false;
 }
 
 export function parseOffscreenSceneAnswer(
@@ -385,6 +418,10 @@ export function parseOffscreenSceneAnswer(
   opts: {
     round: number;
     allowedNames?: string[];
+    sessionId?: string;
+    addresses?: ReadonlyMap<string, string>;
+    featured?: string[];
+    continuing?: boolean;
     playerName?: string;
     seed?: string;
     focus?: OffscreenFocus;
@@ -410,6 +447,10 @@ export function parseOffscreenSceneAnswer(
   const allowed = opts.allowedNames && opts.allowedNames.length
     ? new Set(opts.allowedNames.map((n) => clip(n, 24)).filter(Boolean))
     : null;
+  const canonical = (v: unknown) => {
+    const name = clip(v, 24);
+    return opts.addresses?.get(name) || name;
+  };
   const isBlockedSpeaker = (name: string) =>
     !name || name === "主角" || (!!me && name === me) || (allowed !== null && !allowed.has(name));
 
@@ -422,7 +463,7 @@ export function parseOffscreenSceneAnswer(
   for (const t of turnsRaw) {
     if (!t || typeof t !== "object") continue;
     const to = t as Record<string, unknown>;
-    const speaker = clip(to.speaker, 24);
+    const speaker = canonical(to.speaker);
     const line = clip(to.line, 300);
     if (!line || isBlockedSpeaker(speaker)) continue;
     const action = clip(to.action, 48);
@@ -431,18 +472,31 @@ export function parseOffscreenSceneAnswer(
     if (turns.length >= 12) break;
   }
 
-  const rawCast = Array.isArray(o.cast)
-    ? o.cast.map((c) => clip(c, 24)).filter((c) => c && !isBlockedSpeaker(c))
-    : [];
+  const listed = Array.isArray(o.cast) ? o.cast.map(canonical).filter(Boolean) : [];
+  if (opts.addresses && listed.some(n => isBlockedSpeaker(n) && n !== me && n !== "主角")) return null;
+  const rawCast = listed.filter(n => !isBlockedSpeaker(n));
   const cast = Array.from(new Set([...rawCast, ...turnSpeakers])).slice(0, 8);
 
-  const hasValidBody = body.length >= 60 && cast.length >= 2;
+  if (opts.featured?.length && !opts.featured.some(name => {
+    if (!cast.includes(name)) return false;
+    if (opts.continuing || !body || body.includes(name)) return true;
+    return Array.from(opts.addresses || []).some(([alias, owner]) => owner === name && body.includes(alias));
+  })) return null;
+  if (opts.addresses) {
+    // 别名可以用在叙述和对白里，不能变成接东西或对话的另一个人。
+    const text = [body, ...turns.map(t => t.speaker + t.line), clip(o.outcome, 200)].join("\n");
+    for (const [alias, owner] of opts.addresses) {
+      if (!text.includes(alias) || !text.includes(owner)) continue;
+      if (splitIdentity(text, alias, owner) || splitIdentity(text, owner, alias)) return null;
+    }
+  }
+  const hasValidBody = body.length >= 60 && cast.length >= 1;
   const hasValidTurns = turns.length >= 3 && turnSpeakers.size >= 2;
   if (!hasValidBody && !hasValidTurns) return null;
 
   const round = Math.max(1, Math.trunc(Number(opts.round) || 1));
-  const title = clip(o.title, 32) || `${cast.slice(0, 2).join("与")}暗线`;
-  const outcome = clip(o.outcome, 200) || "此事暂告段落，暗流仍在涌动。";
+  const title = clip(o.title, 32) || `${cast.slice(0, 2).join("与")}轶事`;
+  const outcome = clip(o.outcome, 200) || "这一幕到此打住。";
   const place = clip(o.place, 48);
   const hook = clip(o.hook, 80);
   const hint = clip(opts.hint, 160);
@@ -450,18 +504,26 @@ export function parseOffscreenSceneAnswer(
   let plot: OffscreenScenePlotEffect | undefined;
   if (o.plot && typeof o.plot === "object") {
     const po = o.plot as Record<string, unknown>;
-    const owner = clip(po.owner, 24);
-    const target = clip(po.target, 32);
+    const owner = canonical(po.owner);
+    const target = opts.addresses?.get(clip(po.target, 32)) || clip(po.target, 32);
     const goal = clip(po.goal, 140);
-    if (owner && target && goal && !isBlockedSpeaker(owner)) {
+    if (normalizeMedium(o.medium) !== "景趣" && owner && target && owner !== target && goal && !isBlockedSpeaker(owner) && cast.includes(owner)) {
       const allies = Array.isArray(po.allies)
-        ? Array.from(new Set(po.allies.map((a) => clip(a, 24)).filter((a) => a && a !== owner && !isBlockedSpeaker(a)))).slice(0, 6)
+        ? Array.from(new Set(po.allies.map(canonical).filter((a) => a && a !== owner && !isBlockedSpeaker(a)))).slice(0, 6)
         : undefined;
       plot = { owner, target, goal, ...(allies?.length ? { allies } : {}) };
     }
   }
 
+  const memories = readSceneMemories(o.memories, cast, opts.addresses, hasValidBody ? body : undefined);
+  // 旧模型漏了记忆栏时，独角戏本人仍可记起原文。不把多人场面的全知视角分给每个人。
+  if (!memories.length && hasValidBody && cast.length === 1) {
+    memories.push({who: cast[0], thought: body.split(/\n+/).at(-1)!.trim().slice(-85)});
+  }
+  const sound = readSceneSound(body, o.audible, opts.sessionId, round);
   return {
+    ...(memories.length ? { memories } : {}),
+    ...(sound ? { sound } : {}),
     id: `scene_r${round}_${stableHash(`${opts.seed || ""}|${title}|${outcome}|${(body || turns[0]?.line || "").slice(0, 30)}`)}`,
     ...(opts.seq && opts.seq > 0 ? { seq: Math.trunc(opts.seq) } : {}),
     round,

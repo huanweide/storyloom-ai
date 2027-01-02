@@ -36,8 +36,8 @@ describe("大招 · 攒点规则", () => {
     expect(ultimateReady(undefined)).toBe(false);
   });
 
-  it("时机表：停顿两秒起势、持续五击、收尾顿帧", () => {
-    expect(ULTIMATE_TIMING.pauseMs).toBe(2000);
+  it("时机表：短起势、持续五击、收尾顿帧", () => {
+    expect(ULTIMATE_TIMING.pauseMs).toBe(620);
     expect(ULTIMATE_TIMING.hits).toBe(5);
     expect(ULTIMATE_TIMING.stepMs).toBeGreaterThan(0);
     expect(ULTIMATE_TIMING.hitstopMs).toBeLessThanOrEqual(250);
@@ -68,7 +68,7 @@ describe("大招 · 喊出来的那句", () => {
       target: "陆云",
       name: "穿云掌",
       line: "我有一剑可斩天下人",
-      pauseMs: 2000,
+      pauseMs: 620,
       hits: 5,
     });
   });

@@ -54,7 +54,7 @@ import { glimpseBag, publicItemName } from "@/core/game/card-loadout";
 import { wornNamesFromAttire } from "@/core/game/unified-inventory";
 import type { LinkRow } from "@/core/game/companions";
 import type { CharacterSheet } from "./CharacterSheetPanel";
-import { BodyTouchPanel } from "./BodyTouchPanel";
+
 import { ItemEditor, type EditableItem } from "./ItemEditor";
 import { SocialActions } from "./SocialPanel";
 
@@ -207,6 +207,7 @@ interface Props {
   sessionId?: string | null;
   /** 打开完整的往来界面（微信式：会话列表 + 头像 + 全部记录） */
   onOpenChat?: (name: string) => void;
+  renderInteraction?: (section:"body"|"talk")=>React.ReactNode;
   /** 和这个人切磋 / 战斗（独立战斗模块，2026-12-05） */
   companions?: string[];
   onSpar?: (name: string, others?:string[]) => void;
@@ -238,7 +239,7 @@ function Field({ label, value, masked }: { label: string; value?: string; masked
 
 
 export function PersonPanel({
-  open, name, sagaId, level, items, extSlots, disabled, fallbackBrief, isSelf, onAct, suggestions, onExtChange, sessionId, onOpenChat, onSpar, companions, onClose,
+  open, name, sagaId, level, items, extSlots, disabled, fallbackBrief, isSelf, onAct, suggestions, onExtChange, sessionId, onOpenChat, renderInteraction, onSpar, companions, onClose,
 }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const [party,setParty]=useState<string[]>([]);
@@ -1369,7 +1370,7 @@ export function PersonPanel({
 
               {/* ── 本事：功法神通（检定时按它给探查/判定加成） ── */}
               {tab === "skills" && sheet && sessionId && !sheet.dead && (
-                <StudyPanel key={"study:" + name} sheet={sheet} self={self} items={items} disabled={disabled} onAct={onAct} />
+                <StudyPanel key={"study:" + name} sheet={sheet} self={self} sessionId={sessionId} sagaId={sagaId} items={items} disabled={disabled} onAct={onAct} />
               )}
               {tab==="skills"&&sheet&&<PracticePanel key={name} sheet={sheet} sessionId={sessionId} sagaId={sagaId}/>}
               {/* ── 交往：他跟谁、做过什么（2026-11-28） ──
@@ -1613,14 +1614,10 @@ export function PersonPanel({
               {/* ── 交互：与独立交互面板同一批动作（战斗/切磋/递帖/传音/销毁…） ──
                   2026-11-17 夜定调：玩家与 NPC 共用一套交互函数，
                   角色卡里的这一页就是那套函数在这张卡上的入口，不是另一套 UI。 */}
-              {tab === "talk" && !voiceOnly && (
+              {(tab === "talk" || tab === "body") && !voiceOnly && (
                 <div className="zp-sect">
-                  <p className="zp-sect-h">动作<span>　玩家与 NPC 走的是同一批函数</span></p>
-                  <SocialActions sessionId={sessionId || null} name={name} onOpenChat={onOpenChat} onAct={onAct} />
-
-                  <p className="zp-sect-h" style={{ marginTop: 12 }}>
-                    最近几句<span>　完整记录在往来里，可一直往上翻</span>
-                  </p>
+                  {renderInteraction?.(tab) ?? <SocialActions sessionId={sessionId || null} name={name} onOpenChat={onOpenChat} onAct={onAct} />}
+                  {tab==="talk" && <details className="ih-recent"><summary>近信</summary>
                   {latestTalk ? (
                     <div className="zp-thread">
                       {latestTalk.messages.slice(-6).map((m) => (
@@ -1635,35 +1632,19 @@ export function PersonPanel({
                   )}
                   {onOpenChat && (
                     <button type="button" className="zp-talk" style={{ marginTop: 10 }} onClick={() => onOpenChat(name)}>
-                      去传音 / 设法结识
+                      传音
                     </button>
                   )}
+                  </details>}
                 </div>
               )}
-
-              {/* ── 身体（2026-12-19）：剪影点部位 → 触摸/击打/摧毁/自定义互动；
-                  摧毁要先禁锢；部位名与语义、自定义互动都落在角色卡上。 ── */}
               {tab==="talk" && voiceOnly && <button className="zp-talk" onClick={()=>voice?.direct===false?onAct("请"+voice.host+"替我向"+name+"转话。","talk"):onOpenChat?.(name)}>{voice?.direct===false?"请转话":"传音"}</button>}
-              {tab === "body" && !voiceOnly && (
-                <div className="zp-sect">
-                  <p className="zp-sect-h">
-                    身体<span>　点一下身上的部位，看{name}怎么反应</span>
-                  </p>
-                  <BodyTouchPanel
-                    name={name}
-                    sheet={sheet as unknown as React.ComponentProps<typeof BodyTouchPanel>["sheet"]}
-                    disabled={disabled}
-                    onPatch={patchSheet}
-                    onAct={onAct}
-                  />
-                </div>
-              )}
             </div>
           </div>
         </div>
 
         {/* 本事页已有可编辑的行动栏，避免两处同时收取声明。 */}
-        {!voiceOnly && !(tab === "skills" && sheet && sessionId && !sheet.dead) && <>
+        {!voiceOnly && tab!=="talk" && tab!=="body" && !(tab === "skills" && sheet && sessionId && !sheet.dead) && <>
         <div className="zp-write">
           <input
             className="zp-input"

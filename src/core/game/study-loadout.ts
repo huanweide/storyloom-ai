@@ -27,6 +27,11 @@ export const namedEffects: Record<string,ArtEffect> = {
   归元吐纳法: passive(16,36,1,"tide","吐故纳新，丹田充盈"),
   静水照心诀: passive(14,26,3,"frost","心如止水，柔劲卸力"),
   听息诀: passive(14,20,2,"ink","敛息藏锋，稳住心脉"),
+  凌波微步: active(0,"wind","错步避锋，提前移步更易避开来招"),
+  金钟罩: passive(0,0,4,"sun","常驻护体，格挡时再卸去部分来力"),
+  铁布衫: passive(0,0,3,"ink","稳住身形，格挡时削减来力"),
+  穿云掌: active(7,"tide","贴身进掌，掌劲贯中门"),
+  烈阳掌: active(11,"sun","掌劲灼热，蓄势后重击"),
   无相步: active(0,"wind","移形换位，借势脱战"),
   回浪剑: active(9,"tide","叠浪回锋，借剑催劲"),
   飞花剑谱: active(8,"petal","落瓣藏锋，花散剑至"),
@@ -45,6 +50,7 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
   let base:ArtEffect;
   if (Object.hasOwn(namedEffects,name)) base=namedEffects[name];
   else if (/^逆练/.test(name)) base=active(14,"ember","逆劲裂阵，心火难平");
+  else if (/金钟罩|铁布衫|护身罡气|护体罡气|护身功|护体神功|护盾术/.test(name)) base=passive(0,0,3,"sun","护体卸力，格挡时减伤");
   else if (/心法|内功|内经|真经|吐纳|养气|护体|炼体/.test(name)) base=passive(16,24,2,"sun","强筋固本，真气充盈");
   else if (/降龙|亢龙|见龙|飞龙|猛虎|烈阳|昊天|重锤|霸拳|焚/.test(name)) base=active(10,"sun","刚猛厚劲，势若奔雷");
   else if (/打狗|绊字|封字|缠字|戳字|竹杖|灵箫|青竹|旋风/.test(name)) base=active(8,"wind","劲风盘卷，招随势走");

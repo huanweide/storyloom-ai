@@ -101,8 +101,8 @@ describe("2026-12-24 · 自定义衣服 + 单件衣服绘图 + autoOutfitImage �
     const garmentRoute = read("src/app/api/game/world/attire/garment-image/route.ts");
     const panel = read("src/components/game/saga/AttirePanel.tsx");
 
-    expect(schema).toContain("autoOutfitImage Boolean  @default(true)");
-    expect(settingsApi).toContain("autoOutfitImage: settings.autoOutfitImage !== false");
+    expect(schema).toContain("autoOutfitImage Boolean  @default(false)");
+    expect(settingsApi).toContain("autoOutfitImage: settings.autoOutfitImage === true");
     expect(settingsPage).toContain("autoOutfitImage");
     expect(avatarSvc).toContain("export async function autoOutfitImageEnabled()");
     // 换装全身画像与单件衣裳试穿图均共用角色卡本人照片读取正本 loadCharacterAvatarRef

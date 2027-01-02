@@ -12378,6 +12378,27 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
 .at-ins-where{font-size:10px;color:var(--at-muted);flex:none}
 .at-ins-name{flex:1;min-width:0;overflow-wrap:anywhere}
 .at-ins-row button{appearance:none;border:1px solid var(--at-line);background:transparent;border-radius:999px;padding:3px 8px;font-size:10px;color:var(--at-accent);cursor:pointer;font-family:inherit}
+.at-panel.at-wide .at-fitting-tools { font-size:13px; line-height:1.35; }
+.at-panel.at-wide .at-fitting-tools label { display:inline-flex; align-items:center; gap:6px; }
+.at-panel.at-wide :is(.at-fitting-tools,.at-tool-list) .at-chip {
+  border:1px solid #b999705c; border-radius:16px; background:#fffcf5; color:#654331;
+  padding:5px 12px; min-height:30px; cursor:pointer; font:inherit;
+}
+.at-panel.at-wide .at-fitting-tools .at-apply-fashion { background:#873d2e; color:#fff9ee; border-color:#873d2e; }
+.at-panel.at-wide .at-fitting-hint { font-size:12px; color:#914635; }
+.at-panel.at-wide .at-tool-list { display:flex; flex-wrap:wrap; gap:6px; font-size:12px; }
+.at-panel.at-wide .at-tool-list .at-chip.is-on { background:#fce7da; color:#84362b; }
+.at-panel.at-wide :is(.at-fitting-tools,.at-tool-list,.at-slot-acts,.at-stage-tools) button:not(:disabled) {
+  transition:background-color 100ms,color 100ms,transform 90ms,box-shadow 100ms;
+}
+.at-panel.at-wide :is(.at-fitting-tools,.at-tool-list,.at-slot-acts,.at-stage-tools) button:not(:disabled):hover {
+  box-shadow:0 0 0 2px #ae62462b;
+}
+.at-panel.at-wide :is(.at-fitting-tools,.at-tool-list,.at-slot-acts,.at-stage-tools) button:not(:disabled):active { transform:scale(.96); }
+.at-panel.at-wide :is(.at-fitting-tools,.at-tool-list) :disabled { opacity:.55; cursor:default; }
+@media (prefers-reduced-motion:reduce) {
+  .at-panel.at-wide :is(.at-fitting-tools,.at-tool-list,.at-slot-acts,.at-stage-tools) button:not(:disabled) { transition:none; transform:none; }
+}
 .at-panel.at-wide .at-ins-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0}
 .at-panel.at-wide .at-ins-input{flex:1 1 100%;height:32px;font-size:12px;border-radius:9px;padding:0 10px}
 .at-ins-where-pick{display:flex;gap:4px}
@@ -12485,6 +12506,11 @@ body.mn-panel-open .nv-gbar-dock{display:none!important}
 .at-panel.at-wide .at-d3-retry{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:1px solid rgba(159,59,42,.25);background:#fffaf1;color:var(--at-accent);border-radius:999px;padding:7px 14px;font-size:12px;cursor:pointer;font-family:inherit}
 .at-panel.at-wide .at-d3-bar{width:100%;flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:4px 0 2px;z-index:3}
 .at-panel.at-wide .at-d3-bar .bm-seg.at-side{flex-wrap:wrap;justify-content:center}
+.at-d3-bar .at-expression { display:inline-flex; align-items:center; padding:1px 7px 1px 10px; gap:4px; font-size:12px; }
+.at-d3-bar .at-expression select { font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; min-height:25px; }
+.at-d3-bar .at-expression option { color:#56392b; background:#fff9ee; }
+.at-d3-bar button[data-voice]:enabled:active { color:#913827; background:#fff8ee; }
+.at-d3-bar button[data-voice]:disabled { opacity:.46; }
 .at-panel.at-wide .at-d3-bar .bm-seg.at-side button{padding:4px 9px;font-size:11px}
 .at-panel.at-wide .at-d3-bar .bm-seg.at-side button:hover{color:var(--at-ink)}
 .at-panel.at-wide .at-d3-bar .bm-seg.at-side button:active{transform:translateY(1px)}
@@ -13240,3 +13266,23 @@ body.dg-panel-open .nv-gbar-dock{display:none!important}
 .at-room-card.is-worn .at-room-orig{color:#9B3A2C}
 .at-room-card.is-worn .at-room-wear{background:#9B3A2C;border-color:#9B3A2C;color:#fff6e6;cursor:default}
 .at-room-card.is-worn .at-room-rar{background:#f6dcd0;color:#7a2f22}
+
+/* 嵌入人物卡时由卡片负责滚动，避免抽屉和卡片各滚一层。 */
+.game-root .ih-drawer.ih-embedded,.zp-tabbody .ih-drawer.ih-embedded{position:static;inset:auto;display:block;width:100%;height:auto;min-width:0;max-width:none;max-height:none;border:0;box-shadow:none;background:transparent;overflow:visible;transform:none}
+.ih-embedded>.ih-body{overflow:visible;padding:0}
+.ih-body>*{flex-shrink:0;min-width:0}
+.ih-filter{display:flex;flex-wrap:wrap;gap:5px;border-bottom:1px solid #d4c5a6;padding-block:4px 8px}
+.ih-filter button,.ih-recent summary{padding:6px 16px;line-height:1.35;font-size:14px;border:1px solid #ceb996;color:#443727;background:#fffaf0;cursor:pointer}
+.ih-filter button:hover{border-color:#8b4c36}
+.ih-filter button[aria-pressed=true]{background:#224a43;color:#fff2d9;border-color:#224a43}
+.ih-filter button:focus-visible{outline:2px solid #95452d;outline-offset:2px}
+.ih-recent{margin-top:12px}
+.ih-recent summary{list-style:revert}
+.ih-embedded .ih-figrow{max-width:980px;margin-inline:auto;width:100%}
+.ih-topbar,.ih-topbar-actions{flex-wrap:wrap}
+
+/* 游戏面板的关闭键和消息切换位于右上角，错误通知暂靠左显示。 */
+body:has(.game-root :is(.zc-mask,.zp-mask,.ih-drawer)) .fixed:has(>.toast-solid){
+  left:1rem;right:auto;width:min(340px,calc(100vw - 88px));
+}
+.zc-head button.zc-x{flex-shrink:0;width:36px;height:36px;display:grid;place-items:center}

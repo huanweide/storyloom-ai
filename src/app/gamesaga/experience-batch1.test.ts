@@ -13,9 +13,13 @@ const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 describe("① 恢复选章按「最近玩」而不是「轮次最多」", () => {
   const page = read("src/app/gamesaga/[sagaId]/page.tsx");
 
-  it("排序键是 sessionUpdatedAt", () => {
-    expect(page).toContain("const at = (c: SagaChapter) => Date.parse(c.sessionUpdatedAt || \"\") || 0;");
-    expect(page).toContain(".sort((a, b) => at(b) - at(a))[0]");
+  it("恢复先看章节，同章优先取最近活跃的一局", async () => {
+    const {pickLatestResumableChapter}=await import("@/core/game/scroll-latch");
+    const a={id:"A",index:2,sessionId:"a",sessionUpdatedAt:"2026-01-01"};
+    const b={...a,id:"B",sessionId:"b",sessionUpdatedAt:"2026-02-01"};
+    expect(pickLatestResumableChapter([a,b])?.id).toBe("B");
+    expect(pickLatestResumableChapter([{...a,index:3},b])?.id).toBe("A");
+    expect(page).toContain("pickLatestResumableChapter(saga.chapters)");
     expect(page).not.toContain(".sort((a, b) => b.sessionRound - a.sessionRound)[0]");
   });
 
@@ -64,10 +68,10 @@ describe("③ 「观察」要带探查通道", () => {
 describe("④ 聊天回话给长度口径", () => {
   const route = read("src/app/api/game/world/chat/route.ts");
 
-  it("system prompt 里有「回话口径」并要求落地细节", () => {
-    expect(route).toContain("回话口径");
-    expect(route).toContain("40–120 字");
-    expect(route).toContain("带一个具体的细节");
+  it("私聊根据上下文回复，不强迫寒暄凑字", () => {
+    expect(route).toContain("短问可以短答");
+    expect(route).not.toContain("40–120 字");
+    expect(route).toContain("之前允过的事");
   });
 });
 
@@ -88,10 +92,10 @@ describe("⑤ 列表页显示「玩到第几章」", () => {
 });
 
 describe("⑥ 书口入口看得懂", () => {
-  it("教程与九个工具按钮一致，并保留下划线配色说明", () => {
+  it("教程与现有工具按钮一致，并保留下划线配色说明", () => {
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     expect(page).toContain("右侧书口");
-    for (const label of ["任务", "坊市", "纪事", "织梦人", "传音", "语气", "互动", "世情", "行装"]) {
+    for (const label of ["任务", "坊市", "游历", "纪事", "织梦人", "幕后", "传音", "互动", "世情", "行装"]) {
       expect(page).toContain(`<small>${label}</small>`);
       expect(page).toContain(`<b>${label}</b>`);
     }

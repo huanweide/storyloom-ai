@@ -54,6 +54,11 @@ export const dynamic = "force-dynamic";
 
 type Rec = Record<string, any>;
 
+// 未登场的招式留在服务端。玩家只能从实际出招与战录认识对手。
+function publicProfile(p: ReturnType<typeof profileOf>,me:string) {
+  return p.name===me ? p : {...p,abilities:[]};
+}
+
 function tagOf(name: string, me: string, sheets: Record<string, Rec>, teamTags: Map<string, "队友" | "在押">): ArenaRankTag {
   if (name === me) return "本人";
   return teamTags.get(name) || "NPC";
@@ -196,8 +201,8 @@ export async function GET(req: Request) {
       round: Math.max(1, Number(session.currentRound) || 1),
       wallet: econ.wallet,
       arena,
-      leftProfile,
-      rightProfile,
+      leftProfile:publicProfile(leftProfile,me),
+      rightProfile:publicProfile(rightProfile,me),
       fighters: [
         { name: me, isSelf: true, tag: "本人" as const, title: String(sheets[me]?.title || ""), avatarUrl: avatarUrlOf(sagaId, me) },
         ...eligible.map((e) => ({
@@ -218,7 +223,7 @@ export async function GET(req: Request) {
       rulesLabel: ARENA_RULES_LABEL,
     },locked));
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || "读取竞技场失败" }, { status: 500 });
+    return NextResponse.json({ ok: false, error: e?.message || "读取竞技场失败" }, { status: e?.status===409 ? 409 : 500 });
   }
 }
 
@@ -240,6 +245,8 @@ export async function POST(req: Request) {
     const sessionRound = Math.max(1, Number(meta.currentRound) || 1);
 
     let locked=new Set<string>();
+    // 正文同步会更新会话总字数。必须先提交本拍，避免自己推进版本或写出幽灵战录。
+    const committed: Array<() => Promise<void>> = [];
     const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round, items, stateId }) => {
       const ext = rawExt as Rec;
       const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { playAsName: true, characterSheets: true } });
@@ -308,7 +315,7 @@ export async function POST(req: Request) {
         next.rightOdds = odds.rightOdds;
         return {
           patch: { arena: next, partyBuffs: remainingBuffs },
-          result: { ok: true, arena: next, wallet: econ.wallet, partyBuffs: remainingBuffs, leftProfile: leftP, rightProfile: rightP },
+          result: { ok: true, arena: next, wallet: econ.wallet, partyBuffs: remainingBuffs, leftProfile:publicProfile(leftP,me), rightProfile:publicProfile(rightP,me) },
         };
       }
 
@@ -467,8 +474,10 @@ export async function POST(req: Request) {
               winner: next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : "",
             },
           };
-          try { await saveBattle(sagaId, rec); } catch { /* 忽略战录落盘失败 */ }
-          await syncBattleNarrative(rec).catch(() => 0);
+          committed.push(async()=>{
+            await saveBattle(sagaId,rec).catch(()=>console.warn("[arena] 战录未写入",rec.id));
+            await syncBattleNarrative(rec).catch(()=>console.warn("[arena] 正文未同步",rec.id));
+          });
 
           const summary = distillCapsuleLine({
             venue: "arena",
@@ -479,21 +488,23 @@ export async function POST(req: Request) {
           });
           const kn = rec.knownBy?.length ? rec.knownBy : witnesses;
           const isPublic = rec.exposure === "public";
-          try {
-            saveCapsule({
-              sagaId,
-              sessionId,
-              venue: "arena",
-              round: sessionRound,
-              actor: next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : next.leftName,
-              target: next.winner === "left" ? next.rightName : next.leftName,
-              action: "擂台战",
-              detail: summary,
-              summary,
-              visibility: isPublic ? "public" : "witnessed",
-              knownBy: isPublic ? [BATTLE_PUBLIC, me].filter(Boolean) : kn,
-            }, { tiers: memoryTiersOf(sheets, me) });
-          } catch { /* 胶囊失败不影响战局 */ }
+          committed.push(async()=>{
+            try {
+              await saveCapsule({
+                sagaId,
+                sessionId,
+                venue: "arena",
+                round: sessionRound,
+                actor: next.winner === "left" ? next.leftName : next.winner === "right" ? next.rightName : next.leftName,
+                target: next.winner === "left" ? next.rightName : next.leftName,
+                action: "擂台战",
+                detail: summary,
+                summary,
+                visibility: isPublic ? "public" : "witnessed",
+                knownBy: isPublic ? [BATTLE_PUBLIC, me].filter(Boolean) : kn,
+              }, { tiers: memoryTiersOf(sheets, me) });
+            } catch { /* 胶囊失败不影响战局 */ }
+          });
           nextEvents = appendEvent(ext.npcEvents, {
             line: summary,
             kind: isPublic || rec.exposure === "rumor" ? "rumor" : "fight",
@@ -524,7 +535,7 @@ export async function POST(req: Request) {
             updatedAt: Date.now(),
           };
           if(field)Object.assign(rawRec,ledger(c,ext.battleMemory.current),{mode:rawRec.mode});
-          try { await saveBattle(sagaId, rawRec); } catch { /* ignore */ }
+          committed.push(async()=>{ await saveBattle(sagaId,rawRec).catch(()=>console.warn("[arena] 对局未归档",rawRec.id)) });
         }
 
         const nextAttacker: ArenaSide = (next.rounds.length + 1) % 2 === 1 ? "left" : "right";
@@ -571,6 +582,7 @@ export async function POST(req: Request) {
     });
 
     const result = out.result || { ok: false, error: "操作未成" };
+    if (result.ok) for (const save of committed) await save();
     return NextResponse.json(observedJson(result,locked), { status: result.ok ? 200 : 400 });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "竞技场操作失败" }, { status: 500 });

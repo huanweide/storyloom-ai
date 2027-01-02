@@ -298,7 +298,8 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
     const center = read("src/components/game/saga/ChatCenter.tsx");
     expect(center).not.toContain("设法结识");
     expect(center).not.toContain("needsAcquaint");
-    expect(center).toContain("在故事里真正见过、共处过、有过来往的，才算相识");
+    expect(center).toContain("knownSet.has(active)");
+    expect(center).toContain("暂无相识的人");
   });
 
   it("㉘ 背包改网格：类别筛选 + 一格一件 + 数量角标 + 悬停操作", () => {

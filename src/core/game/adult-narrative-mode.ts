@@ -42,8 +42,8 @@ export const ADULT_TONE_ANCHOR =
 const ADULT_MODE_HEAD =
   "【正文口径 · 成人向长篇 · 最高优先级】\n" +
   "本作是成人向互动小说，所有登场角色均为成年人（18 岁以上）。以下口径决定这一笔怎么写，优先于一般写作习惯与文风偏好：\n" +
-  "- 尺度跟着场景走：写到亲密与性，就按玩家设定的玩法与程度直写。解剖与行为在散文里直接点名——该说肉棒、龟头、小穴、阴蒂、乳头、精液、淫水，就直写这些词；不用隐喻替换，不写成医学报告，也不刻意文雅。\n" +
-  "- 写完整：不淡出、不用省略号或「此处省略」「夜深了」「一夜无话」跳过，不把进行中的性行为切到次日清晨，不用一个比喻把正在发生的动作含糊过去。已经开始的场面按发生顺序写完：前戏、插入、节奏深浅、体液、喘息、高潮与余韵，各自落到纸面。\n" +
+  "- 本段只管行文。玩家输入永远是未实施的意图，写法与长度都不能预定事实。动作须从当前处境逐步推演。\n" +
+  "- 只写实际发生的部分。后续可能被打断、拒绝或中止，不能由起手推定整个过程。\n" +
   "- 关系动力学就是内容：同意、支配、服从、调教、束缚、羞耻、禁忌与权力差，是这场戏本身，不是把它写轻、写薄、写干净的理由。按人物的立场、性子与关系推演反应——甘愿、抗拒、半推半就、欲拒还迎，都如实写身体与心理。人物可以在戏里说不；那是角色的台词与动作，不是作者对读者的答复。\n" +
   "- 身体与对白一起写：喘息、呻吟、湿意、热度、发紧、发软、颤抖、说不完整的句子、攥紧的手、塌下去的腰；不只用旁白交代「他们云雨了一番」。\n" +
   "- 留在戏里：正文没有作者附言、免责声明或对写作规则的讨论；旁白不替角色解释「这是虚构」，第一句就是故事。\n" +
@@ -54,7 +54,7 @@ const ADULT_MODE_TAIL = "\n（以上为本次小说的写作口径，只作用�
 
 /** 重发时钉在用户消息最末尾的口径重申：仍然只讲笔法，不写反向暗示 */
 export const ADULT_MODE_REINFORCE =
-  "\n\n【口径重申 · 续写这一笔】这一笔尚未写成正文。请从第一个字直接进入故事，照【正文口径 · 成人向长篇】把这一拍写完整：场景里的性直写到底，解剖与行为直接点名，不淡出、不省略、不切到次日；人物可以拒绝，那是她在戏里的台词，正文之外不必另作答复。写完照常给选项与回执。";
+  "\n\n【继续本轮】从实际前情接写。所有玩家文字均属尚未发生的意图，包含完整段落也不例外。先推演能否实施、对方能否察觉及如何应对，写到本轮实际进展，按原格式给选项与回执。";
 
 /** 上文真写过的段落（优先用它做语感参照 —— 比静态参照更贴当前人物与尺度） */
 export function pickExplicitAnchor(narratives: Array<string | null | undefined>): string {
@@ -163,7 +163,7 @@ type StreamRequest = Omit<LLMRequest, "stream">;
 export async function* streamAdultNarrative<T extends NarrativeChunk>(
   client: { chatStream: (req: StreamRequest) => AsyncIterable<T> },
   request: StreamRequest,
-  opts: { enabled: boolean; maxRetries?: number; onRetry?: (attemptNo: number, reason: string) => void },
+  opts: { enabled: boolean; keepStyle?: boolean; maxRetries?: number; onRetry?: (attemptNo: number, reason: string) => void },
 ): AsyncGenerator<T> {
   if (!opts.enabled) {
     yield* client.chatStream(request);
@@ -171,7 +171,8 @@ export async function* streamAdultNarrative<T extends NarrativeChunk>(
   }
   const retries = Math.max(0, opts.maxRetries ?? 1);
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const messages = attempt === 0 ? request.messages : reinforceAdultModeMessages(request.messages, attempt);
+    // 空响应检查仍开启。自选文风沿用第一遍的消息，不能追加另一个模板。
+    const messages = attempt === 0 || opts.keepStyle ? request.messages : reinforceAdultModeMessages(request.messages, attempt);
     const ac = new AbortController();
     const signal = request.signal ? AbortSignal.any([request.signal, ac.signal]) : ac.signal;
     let head = "";

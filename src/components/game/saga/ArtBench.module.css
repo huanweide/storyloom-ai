@@ -1,57 +1,63 @@
 .bench {
   margin: 5px 0 14px;
   padding: 12px;
-  background: #0f1d1d;
-  border: 1px solid #756344;
-  color: #f7e8c7;
+  container-type:inline-size;
+  background:linear-gradient(150deg,#172d2d,#0c191c 70%);
+  border:1px solid #756344;
+  color:#f7e8c7;
 }
-.bench .top,.list,.actions,.compare {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
+.bench .top,.actions,.compare {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .top b {margin-right:auto;letter-spacing:.1em}
-.bench .slots {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:10px 0}
+.bench .slots {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:10px 0 13px}
 .bench .slots button,.bench .list button,.bench .compare button {
-  font-size:14px;
-  padding:5px 9px;
-  background:#1e3331;
-  color:#f6e6c3;
-  border:1px solid #8d774e;
-  overflow-wrap:anywhere;
+  font-size:14px;padding:5px 9px;background:#1e3331;color:#f6e6c3;border:1px solid #766846;
+  overflow-wrap:anywhere;min-width:0;transition:background .16s,border-color .16s;
 }
-.bench .slots button {padding:7px 2px;min-height:42px;box-shadow:inset 0 0 0 3px #0d1d1c}
-.bench .slots button:disabled {background:#132222;color:#ac9b79!important;border-color:#465342}
-.bench button[aria-pressed=true] {background:#833522;color:#fff2cf;border-color:#edc17b}
-.bench .trial {
-  display:grid;
-  grid-template-columns:minmax(110px,31%) 1fr;
-  align-items:center;
-  padding:14px 0;
-  margin:10px 0 0;
-  border-block:1px solid #465544;
+.bench .slots button {position:relative;padding:0;min-height:64px;box-shadow:inset 0 0 0 3px #0d1d1c;overflow:hidden;display:grid;align-items:end}
+.bench .slotArt {position:absolute;inset:0;height:100%;object-fit:cover}
+.bench .slots button span{position:relative;color:#fff3d4;font-size:12px;padding:13px 1px 3px;background:linear-gradient(transparent,#0b1419e8 60%);text-shadow:0 1px 2px black;line-height:1.22}
+.bench .slots button:disabled{opacity:1;background:#132222;border-color:#465342}
+.bench .slots button:disabled span{color:#b1aa91;background:none;padding:0;align-self:center}
+.bench .list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:5px}
+.bench .list button{position:relative;display:flex;align-items:center;text-align:left;gap:8px;line-height:1.25;padding:4px 6px 4px 4px;border-color:#40514a;background:#112423}
+.bench .list button span{min-width:0;flex:1}
+.bench .list button i{font:13px serif;color:#ffe3a4;background:#992f1b;padding:3px 2px;border:1px solid #d78d58;align-self:start}
+.bench .list button small{display:block;margin:4px 0 0;color:#cabf9e;font-size:12px}
+.bench .thumb{width:43px;height:43px;border-radius:3px;flex:none}
+.bench .list button[aria-pressed=true],.bench .slots button[aria-pressed=true] {background:#653322;color:#fff2cf;border-color:#edc17b;box-shadow:0 0 0 1px #edc17b}
+.bench .list button[aria-pressed=true] small{color:#ffe0b0}
+.bench button:focus-visible{outline:2px solid #ffe4aa;outline-offset:2px}
+.bench .trial,.bench .secret {
+  display:grid;grid-template-columns:minmax(90px,36%) 1fr;align-items:center;
+  padding:12px 0;margin:12px 0 0;border-block:1px solid #465544;
   background:linear-gradient(120deg,#253936,#162526 60%,#1d2a27);
 }
-.seal {color:var(--light);background:radial-gradient(closest-side,color-mix(in srgb,var(--dark) 39%,transparent),transparent);padding:4%}
-.seal svg {display:block;width:100%;filter:drop-shadow(0 0 5px color-mix(in srgb,var(--dark) 60%,transparent))}
-.mist {transform-origin:80px 80px;animation:turn 42s linear infinite}
-@keyframes turn {to {transform:rotate(360deg)}}
-.detail {padding:0 8px;min-width:0}
-.detail strong {font-size:23px;letter-spacing:.1em;color:#ffdf96}
-.bench .detail small {color:#b7e7cb}
-.bench .detail p {margin:3px 0;color:#eadabe;line-height:1.45}
-.bench .gold,.bench .compare strong {color:#fac979;font-variant-numeric:tabular-nums}
+.bench .secret{margin:0;background:linear-gradient(125deg,#432219,#241619 72%);border-color:#8e5933}
+.bench .secret>div:last-child{padding:0 10px;min-width:0}
+.bench .secret small,.bench .secret strong{display:block;margin:0;color:#e3ad78}
+.bench .secret strong,.bench .detail strong{font-size:21px;letter-spacing:.08em;color:#ffdf96}
+.bench .secret q{color:#edc595;font-family:serif;quotes:"「" "」"}
+.seal {margin-left:8px;aspect-ratio:1.18;border:1px solid #a68a51;overflow:hidden;position:relative}
+.seal svg{position:absolute;inset:0}
+@media (prefers-reduced-motion:no-preference) {
+  .seal svg{animation:develop .28s ease-out}
+  @keyframes develop {from{transform:scale(1.07);opacity:.6}}
+}
+.detail {padding:0 10px;min-width:0}
+.bench .detail small {display:block;margin:0 0 6px;color:#b7e7cb}
+.bench .detail p,.bench .secret p {margin:3px 0;color:#eadabe;line-height:1.45}
+.bench .detail .gold,.bench .compare strong {color:#fac979;font-variant-numeric:tabular-nums}
 .actions {margin-top:9px}
+.compose{padding:10px;background:#271c19;color:#ffdf96}
+.compose input{box-sizing:border-box;display:block;width:100%;margin-top:7px}
 .compare {justify-content:space-between;padding-top:9px}
 .compare strong,.bench .compare small {display:block;margin:0;font-size:14px}
 .passive {margin-top:8px;color:#b8d6bd;font-size:14px}
-@media (max-width:600px) {
-  .bench {padding:7px}
+@container (max-width:440px) {
   .bench .slots {gap:3px}
-  .bench .trial {grid-template-columns:90px 1fr}
-  .detail strong {font-size:18px}
+  .bench .trial,.bench .secret {grid-template-columns:30% 1fr}
+  .bench .detail strong,.bench .secret strong {font-size:18px}
   .bench .list button {font-size:13px}
   .compare {display:grid;grid-template-columns:1fr 1fr}
+  .seal{aspect-ratio:.86;margin-left:3px}
 }
-@media (prefers-reduced-motion:reduce) {.mist{animation:none}}

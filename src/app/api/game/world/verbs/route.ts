@@ -9,6 +9,7 @@
  *   - 「赠送」覆盖原赠银：可以送物件、垫灵石，或两样一起，递过去时能带一句话；收下才扣钱扣物、记 notable 的 gift 事件；
  *   - 模型失败时退回确定性文案或保底，不吞玩家的钱物，也不空回执。
  */
+import { bodyState, bodyPrompt, visibleBodyPrompt, blockedByState, type BodyState } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
@@ -81,7 +82,26 @@ function snapshotPeople(raw: unknown): Record<string, any> {
   } catch { return {}; }
 }
 
+// 菜单和实际执行共用映射。退出交互不要求角色能起身。
+const requirements: Record<VerbId,string[]> = {
+  look:["look"], talk:["speech"], ask:["speech"], gift:["hand"], touch:["hand"],
+  invite:["speech","move"], take:["hand"], steal:["hand"], threaten:["speech","combat"],
+  detain:["hand","move"], crossline:["hand","move"], leave:[],
+};
+function verbBlock(actor:BodyState, verb:VerbId, words="") {
+  for (const actionType of requirements[verb]) {
+    const reason=blockedByState(actor,{actionType});
+    if(reason)return reason;
+  }
+  return words && verb!=="leave" ? blockedByState(actor,{actionType:"speech"}) : null;
+}
+function checkAtSettlement(sheets:Record<string,any>,me:string,verb:VerbId,words:string) {
+  const reason=verbBlock(bodyState(sheets[me]),verb,words);
+  if(reason) throw new StateWriteError(reason,409);
+}
+
 type Loaded = {
+  actor: BodyState;
   session: any;
   ext: Record<string, any>;
   verbState: VerbState;
@@ -120,6 +140,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   const me = String((session.saga as any)?.playAsName || "主角").trim() || "主角";
   const sheet = sheets[target] || {};
   const mySheet = sheets[me] || {};
+  const actor = bodyState(mySheet);
   const verbState = normalizeVerbState(ext.verbs);
   const latestItems = Array.isArray((session.states?.[0] as any)?.items) ? ((session.states?.[0] as any).items as any[]) : [];
   const econ = normalizeEconomy(ext.economy, "");
@@ -160,7 +181,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
     power: powerOf(sheet.realm),
     hasItems: true,
     money: Math.max(0, Math.trunc(num(sheet.spiritStones ?? sheet.money, 0))),
-    tell: !detail || sensitivity(detail) ? "对方没多说。" : detail.slice(0,64),
+    tell: actor.blind || actor.unconscious || !detail || sensitivity(detail) ? "对方没多说。" : detail.slice(0,64),
     adult: true,
   };
   const ctx: VerbContext = {
@@ -176,7 +197,7 @@ async function loadCtx(sessionId: string, targetNameRaw: string): Promise<{ ok: 
   return {
     ok: true,
     data: {
-      session, ext, verbState, me, target, ctx, giftItems, baseTrust,
+      session, ext, verbState, me, target, ctx, giftItems, baseTrust, actor,
       latestStateId: (session.states?.[0] as any)?.id || null,
       latestItems,
       link, targetSheet: sheet, targetSnapshot, sagaRelations, events,
@@ -211,6 +232,14 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
   };
   const econNow = normalizeEconomy(data.ext.economy, "");
   const wallet = { currency: econNow.wallet.currency || "灵石", amount: econNow.wallet.amount };
+  const menu=buildVerbMenu(nextCtx);
+  for(const group of menu.groups) for(const option of group.verbs){
+    const reason=verbBlock(data.actor,option.id);
+    if(!reason) continue;
+    if(option.enabled && group.name==="极端") menu.greyCount++;
+    option.enabled=false;
+    option.reason=reason;
+  }
   return {
     ok: true,
     me: data.me,
@@ -227,7 +256,7 @@ function packet(data: Loaded, verbState: VerbState, extra: Record<string, unknow
     giftItems: data.giftItems,
     giftRev: verbState.giftRev ?? 0,
     wallet,
-    menu: buildVerbMenu(nextCtx),
+    menu,
     recentFacts: verbState.facts.slice(-6).map((f) => f.summary),
     ...extra,
   };
@@ -291,7 +320,8 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
       });
       let reaction: GiftReaction | null = null;
       try {
-        const raw = await completeText(pr.system, pr.user, { temperature: 0.9, maxTokens: 280, json: true }).catch((e: any) => {
+        const context = [pr.system,bodyPrompt(data.targetSheet,target),visibleBodyPrompt(data.session.saga?.characterSheets?.[me],sender)].filter(Boolean).join("\n");
+        const raw = await completeText(context, pr.user, { temperature: 0.9, maxTokens: 280, json: true }).catch((e: any) => {
           console.error("[verbs/gift] llm failed:", e?.message || e);
           return "";
         });
@@ -357,6 +387,7 @@ async function presentGift(sessionId: string, data: Loaded, body: any, words: st
       const sagaId=String(data.session?.sagaId || ""), stateId=fresh.stateId;
       if(!sagaId || !stateId) throw new StateWriteError("这份礼暂时递不出去。",409);
       return {patch,result:r,withSheets:{sagaId,settle(sheets:Record<string,any>) {
+        checkAtSettlement(sheets,me,"gift",words);
         // 收礼人、钱袋、物件、关系与记忆共用一次提交，不在扣款后另补人物卡。
         if(extNow.townVisit && !visitView(extNow,me,sheets,itemsNow).people.includes(target))
           throw new StateWriteError("对方已经离开。",409);
@@ -415,6 +446,8 @@ export async function POST(req: Request) {
   if(verb==="ask" && data.ext.townVisit) return NextResponse.json({ok:false,error:"请当面打听。"}, {status:409});
   const wordsRaw = typeof body?.words === "string" ? body.words : typeof body?.note === "string" ? body.note : "";
   const words = wordsRaw.replace(/\s+/g, " ").trim().slice(0, 200);
+  const blocked=verbBlock(data.actor,verb,words);
+  if(blocked) return NextResponse.json({ok:false,error:blocked},{status:409});
 
   // 赠送走自己的整条：先由 LLM 决定收不收，收下才入账。
   if (verb === "gift") return presentGift(sessionId, data, body, words);
@@ -440,6 +473,7 @@ export async function POST(req: Request) {
         day: round,
       });
       // 递交给主叙事的 intent 是玩家在正文里看到的那句行动，只写人话；规则说明与推演口吻不进正文。
+      if (verb === "leave" && data.actor.mobility!=="free") outcome.line="这段来往暂告一段落。";
       if (verb === "talk") outcome.intent = words ? `对${data.target}说：「${words}」` : `与${data.target}搭话。`;
       if (verb === "ask" && words) outcome.intent = `向${data.target}打听：「${words}」`;
 
@@ -457,7 +491,8 @@ export async function POST(req: Request) {
             recentState: recentReaction?.stateNote || "",
             round,
           });
-          const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 260, json: true }).catch((e: any) => {
+          const context = [pr.system,bodyPrompt(data.targetSheet,data.target),visibleBodyPrompt(data.session.saga?.characterSheets?.[data.me],data.me)].filter(Boolean).join("\n");
+          const raw = await completeText(context, pr.user, { temperature: 0.85, maxTokens: 260, json: true }).catch((e: any) => {
             console.error("[verbs] llm failed:", e?.message || e);
             return "";
           });
@@ -500,7 +535,13 @@ export async function POST(req: Request) {
           patch.economy = { ...econNow, wallet: paid.next };
         }
       }
-      return { patch, result: { nextState, nextEvents, outcome, reaction } };
+      const sagaId=String(data.session.sagaId||"");
+      return { patch, result: { nextState, nextEvents, outcome, reaction },
+        ...(sagaId && verb!=="leave" ? {withSheets:{sagaId,settle(sheets:Record<string,any>){
+          checkAtSettlement(sheets,data.me,verb,words);
+          return {};
+        }}} : {}),
+      };
     });
 
     const r = wrote.result;

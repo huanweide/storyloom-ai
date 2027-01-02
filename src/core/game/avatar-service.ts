@@ -432,8 +432,8 @@ export async function autoItemImagePolicy(): Promise<{ enabled: boolean; minTier
   };
 }
 
-/** 自动生图 · 衣装与新增衣服（默认开：判据同 autoAvatar 的 !== false）。 */
+/** 自动生图 · 衣装与新增衣服（只在明确开启后生效）。 */
 export async function autoOutfitImageEnabled(): Promise<boolean> {
   const s = await prisma.appSettings.findUnique({ where: { id: "default" }, select: { autoOutfitImage: true } });
-  return s?.autoOutfitImage !== false;
+  return s?.autoOutfitImage === true;
 }

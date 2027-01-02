@@ -3,7 +3,7 @@
  *
  * 以前位移是个写死的数（hit 14 / heavy 26 / break 34 / dodge 46 px），不看伤害、不看站位。
  * 这里按伤害与站位算一条抛物线：打得多重推多远、推到舞台边就停住不再往外出界。
- * 纯函数、确定性、零 IO；舞台只拿结果设 CSS 变量，不触发布局。
+ * 纯函数、确定性、零 IO；battle-choreography 据此生成同一镜内双方的连续轨迹。
  */
 
 export type KnockKind = "hit" | "heavy" | "break" | "dodge";
@@ -86,7 +86,7 @@ export function knockVector(input: KnockInput): KnockVector {
 /**
  * 连击多拍：一手打中之后按拍追加的位移（第 1 拍最重，后面递减）。
  * 用在「势满重击 / 破防」这类大招时刻：命中后 3 拍，破防 2 拍，普通一击只 1 拍。
- * 每拍都是独立的一次 knockVector（各自受舞台边界夹住），调用方按拍间隔逐次触发动画。
+ * 给出各拍力度，演出统一计算跟进和回位，不重置人物。
  */
 export function comboBeats(input: Omit<KnockInput, "scale"> & { beats?: number }): KnockVector[] {
   const kind: KnockKind = input.kind in BASE ? input.kind : "hit";

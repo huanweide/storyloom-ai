@@ -58,14 +58,17 @@ export interface BattleMove {
   /** 挡刀时被护住的同伴名 */
   ally?: string;
   /** 结构化变化（调教：轴、潮值、痕迹；擂台/战斗可留空），键值自由，只作记录 */
-  effects?: Record<string, unknown>;
-  /** 大招（势满三点击出；2027-01-02）：正文里要停两秒、出大字与喊出的那句 */
+  effects?: Record<string, unknown> & { technique?: { triggered:boolean; result:string } };
+  /** 大招（势满三点击出；2027-01-02）：出手时按共用拍点亮相，保存当时喊出的原话 */
   ultimate?: boolean;
   /** 大招喊出来的那句（可自定义，不一定是招式名） */
   declaration?: string;
+  signature?: import("./battle-signature").Signature;
 }
 
 export interface BattleRound {
+  /** 只记双方可见的动作与结果，不存模型内部推理。 */
+  observation?: { context?:string; seen:string; prior?:string; response:string; effect:string; item?:string };
   /** 已存在正文中的开场，不重复归档。 */
   opening?:boolean;
   index: number;

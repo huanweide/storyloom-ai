@@ -41,6 +41,7 @@ import { useWorldCommand } from "@/components/game/saga/WorldCommand";
 import { TownSandbox } from "@/components/game/saga/TownSandbox";
 import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
 import "./play-surface.css";
+import { intentParts, intentLabel } from "@/core/game/intent-frame";
 import { ShowPossession } from "@/components/game/saga/WorldCommissions";
 import { PactBar, PactWorkspace, usePacts } from "@/components/game/saga/PactDesk";
 import { namesOriginal } from "@/core/game/pact-news";
@@ -61,6 +62,7 @@ import { stripProtocolBlocks } from "@/core/game/narrative-stream-filter";
 import { battleVenueLabel } from "@/core/game/battle-ledger";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { RollTracePanel } from "@/components/game/saga/RollTracePanel";
+import { BackstageDrawer } from "@/components/game/saga/WorldFeed";
 import { ChatCenter } from "@/components/game/saga/ChatCenter";
 import { AttemptReceipt } from "@/components/game/saga/AttemptReceipt";
 import { ChiduanFx, type ChiduanFxHandle } from "@/components/game/saga/ChiduanFx";
@@ -72,6 +74,7 @@ import { InteractionHub } from "@/components/game/saga/InteractionHub";
 import { appendActionDraft, browserDraftStorage, loadActionDraft, saveActionDraft } from "@/core/game/action-draft";
 import { SocialPanel } from "@/components/game/saga/SocialPanel";
 import { VoicePromptPanel } from "@/components/game/saga/VoicePromptPanel";
+import type { GameProseStyle } from "@/core/game/game-prose";
 import { GameStylePanel } from "@/components/game/saga/GameStylePanel";
 import { StoryWorkbench } from "@/components/game/saga/StoryWorkbench";
 import { WorldWorkbench } from "@/components/game/saga/WorldWorkbench";
@@ -83,6 +86,7 @@ import {
 import type { WorldCategory } from "@/lib/world-category-classifier";
 import { resolveClickTarget } from "@/core/game/card-target";
 import { parseDiscovery, type DiscoveryKind } from "@/core/game/discovery-view";
+import { deskAvatar, deskOrder, deskFocusFor, type DeskPerson } from "@/core/game/desk-projection";
 import { NameGlyph, Figure } from "@/components/game/NameGlyph";
 import { checkActionInput, shouldSendOnKey } from "@/core/game/action-input";
 import { SagaMapPanel } from "@/components/game/saga/SagaMapPanel";
@@ -182,6 +186,7 @@ interface SagaDetail {
   rollDifficulty: string;
   /** 世界开关（含章名风格）：目录抽屉那一行「章名 古典/白描/悬念」读它 */
   worldSettings?: {
+    proseStyle?: GameProseStyle;
     allLive?: boolean;
     chaptersPerRound?: number;
     chapterTitleStyle?: "classic" | "plain" | "suspense" | "off";
@@ -392,6 +397,21 @@ function hideStructBlocks(raw: string) {
   return idx >= 0 ? raw.slice(0, idx) : raw;
 }
 
+/** 只为阅读分段；撤回、重发与存档仍用未经润色的原稿。 */
+function PlayerDraft({text}:{text:string}) {
+  const parts = intentParts(text);
+  return (
+    <div className="turn-intent-lines">
+      {parts.map((part,index)=>part.text.trim() && (
+        <div className="turn-intent-part" data-kind={part.kind} key={index}>
+          <span className="turn-intent-label">{intentLabel[part.kind]}</span>
+          <span className="turn-intent-raw">{part.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SagaDetailInner() {
   const { sagaId } = useParams<{ sagaId: string }>();
   const router = useRouter();
@@ -446,7 +466,7 @@ function SagaDetailInner() {
   const [narrative, setNarrative] = useState("");
   const [streamed, setStreamed] = useState("");
   /**
-   * 待定轮（2026-11-26）：玩家一提交行动就立刻渲染「你的选择 + 流式正文」占位块，
+   * 待定轮（2026-11-26）：玩家一提交行动就立刻渲染「你的意图 + 流式正文」占位块，
    * 不等 done。此前选择只在 done 回调里写进 turns——正文先出现、选择后出现，
    * 两次 DOM 重排导致闪动 + 丢聚焦。占位块与正式 turn 同 id，填充时不跳。
    */
@@ -544,8 +564,14 @@ function SagaDetailInner() {
   const [deskTab, setDeskTab] = useState<DeskTab>("body");
   const [focusNpc, setFocusNpc] = useState<string | null>(null);
   // v3.86.0：外侧「此身」栏读主角同一份人物卡 attire（衣着/姿态/束缚/体内物/痕迹/伤势），动作后实时重读
-  const [selfAttire, setSelfAttire] = useState<unknown>(null);
-  const [selfArousal, setSelfArousal] = useState<{ value: number; label: string; noticeable: boolean; hint: string }>({ value: 0, label: "平复", noticeable: false, hint: "" });
+  const deskKey = JSON.stringify([sagaId, sessionId, saga?.playAsName]);
+  const [deskSnapshot,setDeskSnapshot] = useState<{key:string; people:Record<string,DeskPerson>} | null>(null);
+  const [deskError,setDeskError] = useState("");
+  const deskPeople = useMemo(()=>deskSnapshot?.key===deskKey ? deskSnapshot.people : {},[deskSnapshot,deskKey]);
+  const self = deskPeople[saga?.playAsName || ""];
+  const selfAttire = self?.attire;
+  const selfArousal = self?.arousal ?? {value:0,label:"",noticeable:false,hint:""};
+  useEffect(()=>{setFocusNpc(null);setDeskError("");},[deskKey]);
   const [selfAttireRev, setSelfAttireRev] = useState(0);
   const [selfTownLink, setSelfTownLink] = useState<{
     partyMembers: string[];
@@ -693,7 +719,7 @@ function SagaDetailInner() {
     try {
       const res = await fetch("/api/game/battle", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({ action:"engage", sagaId, sessionId, triggerRound:round, with:target, kind, words, others }),
+        body:JSON.stringify({ action:"engage", sagaId, sessionId, triggerRound:round, with:target, kind, words, others, inTown:marketOpen }),
       });
       const data = await res.json();
       if (engagementSession.current !== sessionId) return "";
@@ -869,9 +895,15 @@ function SagaDetailInner() {
   /** 世界推演：独立的一扇窗，默认收起——可看可不看，不打扰扮演中的人 */
   const [showPushDrawer, setShowPushDrawer] = useState(false);
   // 往来（聊天中心）：微信式的一整块，独立于世界推演
-  const [showChat, setShowChat] = useState(false);
+  const [chatPane, setChatPane] = useState<"chat" | "feed" | null>(null);
+  const showChat = chatPane !== null;
+  const setShowChat = useCallback((visible:boolean) => setChatPane(visible ? "chat" : null), []);
+  const openMessages = (pane:"chat"|"feed") => {
+    setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false);
+    setMarketOpen(false); setAssistantOpen(false); setFamilyOpen(false); setShowSocial(false);
+    setShowVoice(false); setChatWith(undefined); setChatPane(pane);
+  };
   const [chatWith, setChatWith] = useState<string | undefined>(undefined);
-  const [chatBadge, setChatBadge] = useState(0);
   // 交互（动作页）：战斗/切磋/递帖/销毁与 NPC 自主行动共用同一批函数
   const [showSocial, setShowSocial] = useState(false);
   const [showSocialLegacy, setShowSocialLegacy] = useState(false);
@@ -930,27 +962,6 @@ function SagaDetailInner() {
   const [socialWith, setSocialWith] = useState<string | undefined>(undefined);
   const [townPresent, setTownPresent] = useState<string[]>([]);
 
-  // 未读徽标：书口那个红点要真，不能靠"感觉有消息"。
-  // 20 秒拉一次概览（只读，不推进任何东西）；聊天中心开着时不打扰。
-  useEffect(() => {
-    if (status !== "playing" || !sessionId || showChat) return;
-    let alive = true;
-    const pull = async () => {
-      try {
-        const r = await fetch(`/api/game/world/thread?sessionId=${encodeURIComponent(sessionId)}`);
-        const d = await r.json().catch(() => null);
-        if (!alive || !d?.ok) return;
-        const unread = ((d.sessions || []) as Array<{ unread?: number }>)
-          .reduce((sum, x) => sum + (x.unread || 0), 0);
-        setChatBadge(unread + ((d.incoming || []) as unknown[]).length);
-      } catch {
-        /* 拉不到就保持旧值，不闪 */
-      }
-    };
-    void pull();
-    const timer = setInterval(pull, 20000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [status, sessionId, showChat]);
   const [showQuickBar, setShowQuickBar] = useState(false);
   // 扩展按键：6 格自定义即时行为，存浏览器本地（这是玩家的键盘，不是世界的设定）
   const [extSlots, setExtSlots] = useState<ExtendedAction[]>(DEFAULT_EXTENDED);
@@ -1075,14 +1086,7 @@ function SagaDetailInner() {
     }
   }, [autoScrollBottom, status, streamed]);
   // v3.86.0：外侧「此身」栏——任何世界账本广播（换装/束缚/攻击/互动/回合推进）后重读主角人物卡；切回页面也会由 round/turns 触发
-  useEffect(() => {
-    const off = onLedgerChanged((d) => {
-      const src = d?.source;
-      if (src && !["attire", "interact", "person", "focus", "visible", "chat", "world", "pack", "market", "arena", "dungeon"].includes(src)) return;
-      setSelfAttireRev((v) => v + 1);
-    });
-    return off;
-  }, []);
+  useEffect(() => onLedgerChanged(() => setSelfAttireRev(v=>v+1)), []);
   // v3.94：城镇/暗牢/市集里物品到手或转手（如被取下口球、赠予外衣）后，背包与「此身」一起实时刷新，不必重进章节。
   useEffect(() => {
     if (!sessionId) return;
@@ -1117,21 +1121,25 @@ function SagaDetailInner() {
     };
   }, [sessionId]);
   useEffect(() => {
-    const name = saga?.playAsName || "";
-    if (!name) { setSelfAttire(null); return; }
+    if (!saga?.playAsName) return;
+    const ac = new AbortController();
+    const query = new URLSearchParams({desk:"1"});
+    if (sessionId) query.set("sessionId",sessionId);
+    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters?${query}`, { cache:"no-store",signal:ac.signal })
+      .then(async r=>{
+        const cr=await r.json();
+        if (ac.signal.aborted) return;
+        if (!r.ok || !cr?.ok || typeof cr.sheets !== "object" || !cr.sheets || cr.playAsName!==saga.playAsName) throw new Error();
+        setDeskSnapshot({key:deskKey,people:cr.sheets});
+        setDeskError("");
+      })
+      .catch(()=>{if(!ac.signal.aborted) setDeskError("人物状态未更新");});
+    return ()=>ac.abort();
+  },[sagaId,sessionId,deskKey,saga?.playAsName,round,turns.length,selfAttireRev]);
+
+  useEffect(() => {
     let alive = true;
     const ac = new AbortController();
-    fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`, { cache: "no-store", signal: ac.signal })
-      .then((r) => r.json())
-      .then((cr) => {
-        if (!alive) return;
-        if (cr?.ok && cr.sheets && typeof cr.sheets === "object") {
-          const sheet = (cr.sheets as Record<string, { attire?: unknown; arousal?: { value: number; label: string; noticeable: boolean; hint: string } }>)[name];
-          setSelfAttire(sheet?.attire ?? null);
-          if (sheet?.arousal) setSelfArousal(sheet.arousal);
-        }
-      })
-      .catch(() => { /* 读不到就保留上一份，下一次动作再读 */ });
     if (sessionId) {
       fetch(`/api/game/world/karma?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store", signal: ac.signal })
         .then((r) => r.json())
@@ -1811,8 +1819,8 @@ useEffect(() => {
     // （历史注释，已作废）旧版上帝视角不掷骰；v3.66.0 左转后改为下面这行：拿镜头也要投骰。
     // 日常推进（选项/观察/休息/空过）不送裁决；其余行动交给裁决官判断「这件事该不该有骰子」，
     // 不再用关键词表决定——「让太监去传话」这种不含打斗词的事件同样可能值得投。
-    // declare=作者权声明事实，不可被骰子否定；其余日常推进也不送裁决
-    const routine = actionType === "option" || actionType === "observe" || actionType === "rest" || actionType === "pass" || actionType === "declare";
+    // 旧声明与自由输入走同一裁决过程。
+    const routine = actionType === "option" || actionType === "observe" || actionType === "rest" || actionType === "pass";
     // v3.66.0 左转：上帝镜头也要投骰——拿镜头的人不免检定。
     if (saga?.rollMode === "tabletop" && !routine) {
       pendingActionRef.current = { actionType, actionText, selectedOption, extra };
@@ -1838,9 +1846,11 @@ useEffect(() => {
    * 若原文一字未改地提交，仍按原选项走（保留选项编号）；改过一个字，就按自由声明走。
    */
   const pendingOptionRef = useRef<{ index: number; text: string } | null>(null);
+  const deskActionRef=useRef<{name:string;session:string|null;text:string}|null>(null);
   const huntActionRef=useRef<{name:string;session:string|null}|null>(null);
   const fillIntoAction = (text: string, opt?: { index: number; text: string }) => {
     huntActionRef.current=null;
+    deskActionRef.current=null;
     setCustomInput(text);
     pendingOptionRef.current = opt ?? null;
     focusCustomAction();
@@ -1854,8 +1864,11 @@ useEffect(() => {
     const sent = v.text;
     const po = pendingOptionRef.current;
     const asOption = !!po && po.text === sent;
+    const picked = deskActionRef.current;
+    const deskTarget = !asOption && picked && picked.session===sessionId && picked.text===sent && deskNames.includes(picked.name) ? picked.name : undefined;
+    deskActionRef.current=null;
     if(!asOption && status==="playing" && !pendingActionRef.current && !sessionBattles.some(b=>b.status==="active")){
-      const handled=worldCommand.run(sent,saga?.playAsName||"主角",deskPresent,focusNpc||undefined);
+      const handled=worldCommand.run(sent,saga?.playAsName||"主角",deskPresent,deskTarget || focusNpc || undefined);
       if(handled){
         void handled.then(ok=>{if(ok)setCustomInput(old=>old.trim()===sent?"":old)});
         return;
@@ -1865,7 +1878,8 @@ useEffect(() => {
     setCustomInput("");
     const hunt=huntActionRef.current;
     huntActionRef.current=null;
-    const bound=!asOption&&hunt&&hunt.session===sessionId&&namesOriginal(sent,hunt.name,pactDesk.view?.targets||[])?{target:hunt.name}:undefined;
+    const bound = !asOption && hunt && hunt.session === sessionId && namesOriginal(sent,hunt.name,pactDesk.view?.targets||[])
+      ? {target:hunt.name} : deskTarget ? {target:deskTarget} : undefined;
     void act(asOption ? "option" : "custom", asOption ? `选择：${sent}` : sent, asOption ? po!.index : undefined,bound).then((accepted) => {
       // 被战斗闸门/地点可达性拦下时恢复原话；若玩家已经写了新草稿，绝不覆盖。
       if (!accepted) setCustomInput((prev) => (prev.trim() ? prev : sent));
@@ -1992,6 +2006,14 @@ useEffect(() => {
         signal: controller.signal,
       });
       const data = await res.json();
+      if(res.status===409 && data?.code==="body_blocked"){
+        pendingActionRef.current=null;
+        pendingRollRef.current=null;
+        setDice(null);
+        setBlocked({reason:data.reason,alternatives:["等待"]});
+        notifyLedgerChanged("person");
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "掷骰失败");
       if (data.skipped) {
         // 必成/必败/纯流程：裁决官判定不需要骰子，正文直接推进。
@@ -2215,7 +2237,7 @@ useEffect(() => {
   setStreamed("");
   setWorldNote(null);
   chiduanSeenRef.current = new Set();
-    // 选择先行：玩家按下行动的这一刻就把"你的选择"钉在正文里，
+    // 选择先行：玩家按下行动的这一刻就把"你的意图"钉在正文里，
     // 后面的流式正文挂在它下面——视口结构从一开始就定好，不再二次重排。
     setPendingTurn({ round: round + 1, playerAction: actionText });
     setRollInfo(null); setShowRollTrace(false);
@@ -2233,6 +2255,7 @@ useEffect(() => {
         const err = await res.json().catch(() => ({ error: "未知错误" }));
         // 判定层拦下（409）：这类拒绝写在界面上，不写进正文
         if (res.status === 409 && (err as any)?.reason) {
+          if(err?.code==="body_blocked")notifyLedgerChanged("person");
           setPendingTurn(null); // 被拦下：没有这一轮，撤掉占位
           setBlocked({
             reason: (err as any).reason as string,
@@ -2358,6 +2381,7 @@ useEffect(() => {
           timeLine: done.timeLine,
           turnReceipt: (done as any).turnReceipt ?? null,
         };
+        notifyLedgerChanged("action");
         setTurns((prev) => {
           if ((done as any).sectionRolled) {
             // v3.107 无感续节：这一轮已经写进旧节；把它连同更早的上文改列为只读「上文」（负序号），
@@ -2764,11 +2788,16 @@ useEffect(() => {
     [items, saga?.playAsName],
   );
   /** v3.80.0 跑团桌面：在场他人（去掉自己，最多 8 位）与「人物」页当前焦点（上次选的，否则第一位在场者） */
-  const deskPresent = useMemo(
-    () => (saga?.hotspotNames || []).filter((n: string) => n && n !== saga?.playAsName).slice(0, 8),
-    [saga?.hotspotNames, saga?.playAsName],
+  const deskNames = useMemo(
+    () => deskOrder(saga?.hotspotNames || [], saga?.playAsName || "", deskPeople),
+    [saga?.hotspotNames, saga?.playAsName, deskPeople],
   );
-  const deskFocus = focusNpc || deskPresent[0] || "";
+  const deskPresent = useMemo(()=>{
+    const main = new Set(saga?.hotspotNames || []);
+    const known = deskNames.filter(n=>main.has(n) || deskPeople[n].established || n===focusNpc);
+    return known.length ? known : deskNames;
+  },[deskNames,deskPeople,saga?.hotspotNames,focusNpc]);
+  const deskFocus = deskFocusFor(deskPresent,focusNpc);
   /**
    * 案头「人事」（2026-11-28）：好感账里够分量的几条，按亲疏绝对值排。
    *
@@ -3709,6 +3738,74 @@ useEffect(() => {
     return <div className="flex justify-center py-20"><LoadingDots label="加载游戏本" /></div>;
   }
 
+  const renderInteraction = (embedded?:"talk"|"body") => (
+      <InteractionHub
+        onEngage={engageNearby}
+        open={!!embedded || showSocial}
+        embedded={embedded} inTown={marketOpen}
+        sessionId={sessionId}
+        sagaId={sagaId}
+                initialWith={embedded ? interactChar||undefined : socialWith}
+                extraPresent={marketOpen ? townPresent : []}
+                meName={saga?.playAsName || ""}
+                items={items}
+                places={[places.current || "", ...(places.known || [])].filter(Boolean)}
+                placeLabel={places.current || ""}
+        timeLabel={formatCalendarClock(clock, { compact: true })}
+        disabled={status !== "playing"}
+        onAct={(t, opts) => {
+          if (embedded) setInteractChar(null);
+          if(opts?.target && !opts.commitOutfit && status==="playing" && !pendingActionRef.current && !sessionBattles.some(b=>b.status==="active")){
+            const command=worldCommand.run(t,saga?.playAsName||"主角",
+              [...new Set(marketOpen?townPresent:deskPresent)],opts.target);
+            if(command)return command;
+          }
+          // 在城镇浮层内发起互动时，直接留在当前城镇背景的自由推演界面
+          if (marketOpen && sessionId) {
+            const target = opts?.target || socialWith;
+            setShowSocial(false);
+            setSocialWith(undefined);
+            notifyLedgerChanged("interact");
+            if (opts?.commitOutfit) notifyLedgerChanged("attire");
+            toastInfo("已留在当前城镇，正在打开自由推演…");
+            setTownSubmitted({
+              text: t,
+              target,
+              skipRoll: Boolean(opts?.commitOutfit),
+              consume: () => setTownSubmitted(null),
+            });
+            return true;
+          }
+          if (opts?.commitOutfit) {
+            if (!sessionId || status !== "playing" || pendingActionRef.current) {
+              toastInfo(status === "generating" ? "上一轮还在生成中，稍候再确认换装推演" : "当前暂时无法开始推演，请稍后再试");
+              return false;
+            }
+            const liveBattle = sessionBattles.find((b) => b.status === "active");
+            if (liveBattle) {
+              toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再进行换装推演`);
+              return false;
+            }
+            setShowSocial(false);
+            setSocialWith(undefined);
+            notifyLedgerChanged("attire");
+            toastInfo("已确认换装，正在返回正文开始推演…");
+            // 换装已落定，直接跳过掷骰裁定弹窗发起正文推演，并立即滚动到最底部
+            window.setTimeout(() => jumpToLatest(false), 120);
+            return runAction("custom", t, undefined, undefined, undefined, true);
+          }
+          setShowSocial(false);
+          setSocialWith(undefined);
+          window.setTimeout(() => jumpToLatest(false), 120);
+          return act("custom", t);
+        }}
+        onOpenChat={(who) => { if (embedded) setInteractChar(null); setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setChatWith(who); setShowChat(true); }}
+        onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setShowSocialLegacy(true); }}
+        onOpenDungeon={(who) => { if (embedded) setInteractChar(null); setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setDungeonTarget(who || saga?.playAsName || ""); setDungeonOpen(true); }}
+        onClose={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); }}
+      />
+  );
+
   const activeChapterOutline = activeChapter?.outline || null;
 
   return (
@@ -3864,7 +3961,6 @@ useEffect(() => {
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-          {/* 玩法教程（本页直达） */}
           <button
             onClick={() => jumpToLatest(false)}
             className="zm-topctl"
@@ -3873,6 +3969,10 @@ useEffect(() => {
             data-jump-bottom
           >
             <Icon name="arrowDown" size={12} /> 直达底部
+          </button>
+          <button type="button" onClick={() => setShowStyle(true)}
+            className="zm-topctl" aria-expanded={showStyle} aria-haspopup="dialog">
+            <Icon name="palette" size={14} /> 风格
           </button>
           <button
             type="button"
@@ -4509,17 +4609,6 @@ useEffect(() => {
                     )}
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                  {/* 自定义文风（2026-12-11）：攻 / 守 / 对话 / 正文四条笔法通道。
-                      攻防的落点是战斗推演那条独立链路——以前那里连 voicePrompt 都不读。 */}
-                  <Button
-                    onClick={() => setShowStyle(true)}
-                    className={`btn-ghost h-8 rounded-lg px-3.5 text-[13px] inline-flex items-center gap-1.5${showStyle ? " text-[var(--nv-creative)]" : ""}`}
-                    title="自定义文风：攻防、对话、正文的笔法"
-                    aria-expanded={showStyle}
-                  >
-                    <Icon name="palette" size={14} className="shrink-0" />
-                    自定义
-                  </Button>
                   {/* 阅读设置（第 23 项）：一颗「字」，开三档字号 / 三档行距。
                       只改正文排版，不动任何剧情逻辑；关掉即恢复默认。 */}
                   <div className="relative">
@@ -4825,13 +4914,13 @@ useEffect(() => {
                           </div>
                         ) : (
                           <>
-                            {/* 你的选择：不进正文，但排在正文前面——读者要看得见"这一句是我说的"。
+                            {/* 你的意图：不进正文，但排在正文前面——读者要看得见"这一句是我想表达的"。
                                 衬线 + 斜体 + 左侧细线，和叙事分属两种字体；不可就地改，只能整体撤回。 */}
                             {t.playerAction && !/^开始(游戏|本章)$/.test(t.playerAction) && (
-                              <div className="nv-choice-enter mb-2 border-l-2 border-[var(--nv-creative)]/35 pl-3">
+                              <div className="nv-choice-enter turn-intent-card mb-2">
                                 <div className="flex items-center gap-2">
                                   <span className="font-serif text-[9px] tracking-[0.2em] text-[var(--nv-creative)]/75">
-                                    你的选择
+                                    你的意图
                                   </span>
                                   {t.round === turns[turns.length - 1]?.round && round > 1 && (
                                     <button
@@ -4843,9 +4932,7 @@ useEffect(() => {
                                     </button>
                                   )}
                                 </div>
-                                <p className="mt-0.5 whitespace-pre-wrap font-serif text-[12.5px] italic leading-6 text-[var(--nv-text-secondary)]">
-                                  {t.playerAction}
-                                </p>
+                                <PlayerDraft text={t.playerAction} />
                               </div>
                             )}
                             <div
@@ -4984,18 +5071,16 @@ useEffect(() => {
                     ))}
                     {/* 流式输出接在列表末尾，而不是替换整个列表——
                         替换会让已经读过的内容整块消失、滚动位置乱跳。
-                        2026-11-26：挂上「你的选择」头。玩家一提交行动，选择就钉在这里，
+                        2026-11-26：挂上「你的意图」头。玩家一提交行动，选择就钉在这里，
                         正文在它下面长出来；done 时同 id 的正式 turn 顶替，结构不变不闪。 */}
                     {(streamed || pendingTurn) && (
                       <div id={`turn-${pendingTurn?.round ?? (round + 1)}`} className="group/turn relative scroll-mt-4">
                         {pendingTurn?.playerAction && !/^开始(游戏|本章)$/.test(pendingTurn.playerAction) && (
-                          <div className="nv-choice-enter mb-2 border-l-2 border-[var(--nv-creative)]/35 pl-3">
+                          <div className="nv-choice-enter turn-intent-card mb-2">
                             <div className="flex items-center gap-2">
-                              <span className="font-serif text-[9px] tracking-[0.2em] text-[var(--nv-creative)]/75">你的选择</span>
+                              <span className="font-serif text-[9px] tracking-[0.2em] text-[var(--nv-creative)]/75">你的意图</span>
                             </div>
-                            <p className="mt-0.5 whitespace-pre-wrap font-serif text-[12.5px] italic leading-6 text-[var(--nv-text-secondary)]">
-                              {pendingTurn.playerAction}
-                            </p>
+                            <PlayerDraft text={pendingTurn.playerAction} />
                           </div>
                         )}
                         <div className="zm-turn zm-prose">
@@ -5294,6 +5379,7 @@ useEffect(() => {
         <aside className="zm-side">
           {/* v3.80.0 跑团桌面：右栏四个页签。叙事是戏内，这里是戏外桌面，同屏但不同层、不互相冒充。
               此身=原来的案头；人物=关系时钟/条件清单/声明模板（只填不发）；衣装=衣装标签读到的检定修正；记录=掷骰与回执。 */}
+          {deskError && <button type="button" className="zd-linkbtn" onClick={()=>setSelfAttireRev(v=>v+1)}>{deskError} · 重试</button>}
           <DeskTabs
             tab={deskTab}
             onChange={setDeskTab}
@@ -5325,7 +5411,7 @@ useEffect(() => {
           >
             <span className="zm-side-me-ava">
               <Figure
-                src={saga.playAsName ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(saga.playAsName)}` : undefined}
+                src={deskAvatar(sagaId,saga.playAsName || "",self)}
                 name={saga.playAsName || "？"}
                 shape="circle"
                 size={16}
@@ -5380,6 +5466,7 @@ useEffect(() => {
           <div className="zm-self-status">
             <AttireStatusBar
               attire={selfAttire}
+              body={self?.body}
               showClothing
               emptyText="你身上没有束缚、体内物、痕迹与伤势。"
             />
@@ -5404,13 +5491,13 @@ useEffect(() => {
           </div>
 
           {/* 在场：不用翻目录就能看到「这会儿身边有谁」，点名字看卡、点说话直接开聊 */}
-          {(saga.hotspotNames || []).length > 0 && (
+          {deskPresent.length > 0 && (
             <>
               <p className="zm-side-h">
-                此地人物 <span>{(saga.hotspotNames || []).length}</span>
+                相识 <span>{deskPresent.length}</span>
               </p>
               <ul className="zm-side-list zm-side-cast">
-                {(saga.hotspotNames || []).filter((n: string) => n !== saga.playAsName).slice(0, 6).map((n: string) => (
+              {deskPresent.slice(0,6).map((n: string) => (
                   <li key={n}>
                     <button
                       onClick={() => { setSheetName(n); setSheetOpen(true); }}
@@ -5418,7 +5505,7 @@ useEffect(() => {
                     >
                       <span className="zm-side-cast-ava">
                         <Figure
-                          src={`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}`}
+                          src={deskAvatar(sagaId,n,deskPeople[n])}
                           name={n}
                           shape="circle"
                           size={10}
@@ -5526,16 +5613,19 @@ useEffect(() => {
           )}
           {deskTab === "npc" && (
             <DeskNpcCard
+              allNames={deskNames}
               sessionId={sessionId || ""}
               focusName={deskFocus}
               present={deskPresent}
-              round={round}
+              people={deskPeople} sagaId={sagaId}
               onFocus={setFocusNpc}
               onOpenCard={(n) => { setSheetName(n); setSheetOpen(true); }}
               onOpenChat={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setChatWith(n); setShowChat(true); }}
               onOpenInteract={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setSocialWith(n); setShowSocial(true); setShowSocialLegacy(false); }}
               items={myItemsList.map((i) => ({ name: i.name }))}
-              onFill={(text) => {
+              onFill={(text,name) => {
+                deskActionRef.current={text,name,session:sessionId};
+                huntActionRef.current=null;
                 setCustomInput(text);
                 pendingOptionRef.current = null;
                 focusCustomAction();
@@ -5545,12 +5635,13 @@ useEffect(() => {
           )}
           {deskTab === "attire" && (
             <DeskAttirePanel
+              allNames={deskNames}
               sessionId={sessionId || ""}
               focusName={deskFocus}
               present={deskPresent}
-              round={round}
+              people={deskPeople} sagaId={sagaId}
               onFocus={setFocusNpc}
-              onOpenAttire={(n) => { setShowRightDrawer(false); setShowPushDrawer(false); setSocialWith(n); setShowSocial(true); setShowSocialLegacy(false); }}
+              onOpenCard={(n)=>{setSheetName(n);setSheetOpen(true);}}
             />
           )}
         {deskTab === "log" && (
@@ -5646,25 +5737,17 @@ useEffect(() => {
             ><Icon name="sparkles" size={17} /><small>织梦人</small></button>
           </div>
           <div className="zm-edge-sep" aria-hidden="true" />
-          <button
+          <button type="button" className="zm-edge-btn zm-edge-btn-backstage"
+            aria-expanded={chatPane === "feed"} onClick={() => openMessages("feed")} title="幕后">
+            <Icon name="bookmarked" size={17} /><small>幕后</small>
+          </button>
+          <button type="button"
             className="zm-edge-btn zm-edge-btn-chat"
-            aria-expanded={showChat}
-            style={{ position: "relative" }}
-            onClick={() => { setTasksOpen(false); setShowRightDrawer(false); setShowPushDrawer(false); setMarketOpen(false); setChatWith(undefined); setShowChat(true); }}
-            title="传音：相识即可传音——回不回、理不理，由对方自己定。"
+            aria-expanded={chatPane === "chat"}
+            onClick={() => openMessages("chat")}
+            title="传音"
           >
-            <Icon name="messageCircle" size={17} /><small>传音</small>            {chatBadge > 0 && (
-              <i
-                style={{
-                  position: "absolute", top: -3, right: -4, minWidth: 13, height: 13,
-                  display: "inline-flex", alignItems: "center", justifyContent: "center",
-                  padding: "0 2px", fontSize: 8, fontStyle: "normal", lineHeight: 1,
-                  color: "var(--zm-paper, #EFE6D3)", background: "var(--zm-zhu, #9B3A2C)",
-                }}
-              >
-                {chatBadge > 9 ? "9+" : chatBadge}
-              </i>
-            )}
+            <Icon name="messageCircle" size={17} /><small>传音</small>
           </button>
           <button
             className="zm-edge-btn zm-edge-btn-social"
@@ -6180,14 +6263,22 @@ useEffect(() => {
       )}
 
       {/* ── 人物卡（纸本）：看他的同时就能对他动手，正文区不再放这套 UI ── */}
-      {/* 往来：独立的一整块。头像 + 气泡 + 完整记录，微信式排布 */}
+      {chatPane === "feed" && (
+        <BackstageDrawer
+          key={sessionId}
+          sessionId={sessionId}
+          sagaId={sagaId}
+          refreshKey={turns.length}
+          onClose={() => setChatPane(null)}
+          onOpenChat={(name) => { setChatWith(name); setChatPane("chat"); }}
+        />
+      )}
       <ChatCenter
-        open={showChat}
+        open={chatPane === "chat"}
         sessionId={sessionId}
         sagaId={sagaId}
         initialWith={chatWith}
         currentRound={round}
-        refreshKey={turns.length}
         onClose={() => { setShowChat(false); setChatWith(undefined); notifyLedgerChanged("chat"); }}
         onOpenInteract={(who) => { setShowChat(false); setChatWith(undefined); setSocialWith(who); setShowSocial(true); }}
       />
@@ -6206,69 +6297,7 @@ useEffect(() => {
 
       {/* 互动抽屉（v3.31.0）：角色卡 → 互动页（身体 · 提示词 · 物品 → 推演意图）；挂在右侧，可边聊边用 */}
       {worldCommand.panel}
-      <InteractionHub
-        onEngage={engageNearby}
-        open={showSocial}
-        sessionId={sessionId}
-        sagaId={sagaId}
-                initialWith={socialWith}
-                extraPresent={marketOpen ? townPresent : []}
-                meName={saga?.playAsName || ""}
-                items={items}
-                places={[places.current || "", ...(places.known || [])].filter(Boolean)}
-                placeLabel={places.current || ""}
-        timeLabel={formatCalendarClock(clock, { compact: true })}
-        disabled={status !== "playing"}
-        onAct={(t, opts) => {
-          if(opts?.target && !opts.commitOutfit && status==="playing" && !pendingActionRef.current && !sessionBattles.some(b=>b.status==="active")){
-            const command=worldCommand.run(t,saga?.playAsName||"主角",
-              [...new Set([opts.target,...(marketOpen?townPresent:deskPresent)])],opts.target);
-            if(command)return command;
-          }
-          // 在城镇浮层内发起互动时，直接留在当前城镇背景的自由推演界面
-          if (marketOpen && sessionId) {
-            const target = opts?.target || socialWith;
-            setShowSocial(false);
-            setSocialWith(undefined);
-            notifyLedgerChanged("interact");
-            if (opts?.commitOutfit) notifyLedgerChanged("attire");
-            toastInfo("已留在当前城镇，正在打开自由推演…");
-            setTownSubmitted({
-              text: t,
-              target,
-              skipRoll: Boolean(opts?.commitOutfit),
-              consume: () => setTownSubmitted(null),
-            });
-            return true;
-          }
-          if (opts?.commitOutfit) {
-            if (!sessionId || status !== "playing" || pendingActionRef.current) {
-              toastInfo(status === "generating" ? "上一轮还在生成中，稍候再确认换装推演" : "当前暂时无法开始推演，请稍后再试");
-              return false;
-            }
-            const liveBattle = sessionBattles.find((b) => b.status === "active");
-            if (liveBattle) {
-              toastInfo(`「${liveBattle.title}」还没收束——先打完或停手，再进行换装推演`);
-              return false;
-            }
-            setShowSocial(false);
-            setSocialWith(undefined);
-            notifyLedgerChanged("attire");
-            toastInfo("已确认换装，正在返回正文开始推演…");
-            // 换装已落定，直接跳过掷骰裁定弹窗发起正文推演，并立即滚动到最底部
-            window.setTimeout(() => jumpToLatest(false), 120);
-            return runAction("custom", t, undefined, undefined, undefined, true);
-          }
-          setShowSocial(false);
-          setSocialWith(undefined);
-          window.setTimeout(() => jumpToLatest(false), 120);
-          return act("custom", t);
-        }}
-        onOpenChat={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setChatWith(who); setShowChat(true); }}
-        onOpenLegacy={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setShowSocialLegacy(true); }}
-        onOpenDungeon={(who) => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); setDungeonTarget(who || saga?.playAsName || ""); setDungeonOpen(true); }}
-        onClose={() => { setShowSocial(false); setSocialWith(undefined); notifyLedgerChanged("interact"); }}
-      />
+      {renderInteraction()}
 
       {/* 说话方式：玩家自定义提示词，默认＝我们的规则+人设；聊天/群聊/正文都吃这一份 */}
       <VoicePromptPanel
@@ -6278,8 +6307,22 @@ useEffect(() => {
         onClose={() => setShowVoice(false)}
       />
 
-      {/* 自定义文风：叙事文风走小说模式同一份配置（模板/层级/工坊/笔记），战斗笔法管攻防 */}
       <GameStylePanel
+        key={`prose-${sagaId}`}
+        book={{
+          saved: saga.worldSettings?.proseStyle,
+          save: async (proseStyle) => {
+            const res = await fetch(`/api/game/saga/${encodeURIComponent(sagaId)}/characters`, {
+              method: "PATCH", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ world: { proseStyle } }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok || !data.world) throw new Error("风格保存失败");
+            setSaga(prev => prev?.id === sagaId ? { ...prev, worldSettings: {
+              ...prev.worldSettings, proseStyle: data.world.proseStyle,
+            } } : prev);
+          },
+        }}
         open={showStyle}
         sessionId={sessionId ?? ""}
         projectId={saga?.projectId ?? null}
@@ -6287,6 +6330,7 @@ useEffect(() => {
       />
 
       <PersonPanel
+        renderInteraction={renderInteraction}
         open={!!interactChar}
         name={interactChar || ""}
         sagaId={sagaId}
@@ -6315,6 +6359,7 @@ useEffect(() => {
 
       {/* ── 角色卡 / 个人界面（我的角色 + 同伴） ── */}
       <CharacterSheetPanel
+        onOpenInteraction={who=>{setShowSocialLegacy(false);setSocialWith(who);setShowSocial(true)}}
         onOpenChat={who => { setChatWith(who); setShowChat(true); }}
         sagaId={sagaId}
         sessionId={sessionId}
@@ -6659,7 +6704,7 @@ useEffect(() => {
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">
                 <p className="text-xs font-medium text-[var(--nv-text-primary)]">面板速览</p>
                 <p className="text-xs"><span className="text-[var(--nv-text-primary)]">左边书脊</span>：「目」管理与回看各节目录；「我」打开角色卡与人物名录；「线」打开故事线与伏笔工作台；「世」改世界设定。左下角「在此」打开处境、行动牌、自由目标与家室。</p>
-                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：上方 <b>任务</b> 打开悬赏榜，<b>坊市</b> 可前往城镇，<b>纪事</b> 查看家事与心事，<b>织梦人</b> 打开助手。<b>传音</b> 找相识的人说话，<b>互动</b> 打开人物互动，<b>世情</b> 查看世界推演，<b>行装</b> 收纳正文、背包、本局、地图与语气。</p>
+                <p className="text-xs"><span className="text-[var(--nv-text-primary)]">右侧书口</span>：<b>任务</b> 打开悬赏榜，先洽谈再接单。<b>坊市</b> 进城，<b>游历</b> 出行，<b>纪事</b> 记家事与心事，<b>织梦人</b> 打开助手。<b>幕后</b> 看各处动静，<b>传音</b> 找人说话，<b>互动</b> 找熟人，<b>世情</b> 查看世界推演，<b>行装</b> 收纳正文、背包、本局、地图与语气。</p>
                 <p className="text-xs">正文里带下划线的词都能点：<span className="text-[#9B3A2C]">朱红实线=人</span>、<span className="text-[#35506B]">黛蓝虚线=地点</span>、<span className="text-[#7F6126]">赭色点线=物品</span>、<span className="text-[#2F5D50]">墨绿波浪=势力</span>、灰=设定。</p>
               </div>
               <div className="rounded-xl border border-[var(--nv-border-2)] bg-[var(--nv-surface-1)] p-3 space-y-1.5">

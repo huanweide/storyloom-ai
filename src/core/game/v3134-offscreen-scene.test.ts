@@ -9,12 +9,12 @@ import {
 import { inheritCrossChapterMemory, parseExtensions, serializeExtensions } from "./session-extensions";
 
 describe("v3.135 幕后暗线小说", () => {
-  it("shouldTriggerOffscreenScene：开关关闭、频率可调与大事必出", () => {
+  it("shouldTriggerOffscreenScene：关闭优先，旧按轮配置也只认大事", () => {
     expect(shouldTriggerOffscreenScene({ round: 4, lastSceneRound: 0, hasMajorEvent: true, config: { enabled: false, everyRounds: 1, autoFocus: "auto" } })).toBe(false);
     expect(shouldTriggerOffscreenScene({ round: 2, lastSceneRound: 0, config: { enabled: true, everyRounds: 0, autoFocus: "auto" } })).toBe(false);
     expect(shouldTriggerOffscreenScene({ round: 2, lastSceneRound: 0, hasMajorEvent: true, config: { enabled: true, everyRounds: 0, autoFocus: "auto" } })).toBe(true);
     expect(shouldTriggerOffscreenScene({ round: 3, lastSceneRound: 1, config: { enabled: true, everyRounds: 3, autoFocus: "auto" } })).toBe(false);
-    expect(shouldTriggerOffscreenScene({ round: 4, lastSceneRound: 1, config: { enabled: true, everyRounds: 3, autoFocus: "auto" } })).toBe(true);
+    expect(shouldTriggerOffscreenScene({ round: 4, lastSceneRound: 1, config: { enabled: true, everyRounds: 3, autoFocus: "auto" } })).toBe(false);
   });
 
   it("buildOffscreenScenePrompt：区分 涉己 / 江湖 倾向、注入 hint 权重与续写模式", () => {

@@ -14,6 +14,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { readFile, writeFile, mkdir, rename } from "fs/promises";
 import path from "path";
+import { outfitBinding, recordOutfit, shotSalt, shotUrl } from "@/core/game/current-outfit";
 import { loadCharacterAvatarRef } from "@/core/game/avatar-ref";
 import { ATTIRE_POSE_LABEL, attireOfSheetGendered, genderOfSheet, normalizeAttire } from "@/core/game/attire";
 import { OUTFIT_EDIT_MODEL, OUTFIT_SHOT_SIZE, composeOutfitEditPrompt, composeOutfitPoseEditPrompt, composeOutwardLook, normalizeExplicitLevel, normalizeOutfitStyle, OUTFIT_REAL_STYLE_HINT, outfitShotKey, poseRefFileName, type ExplicitLevel, type OutfitStyle } from "@/core/game/outfit-shot";
@@ -29,7 +30,7 @@ export const maxDuration = 300;
 type AnyRec = Record<string, any>;
 
 /** 把最新穿搭立绘自动写回角色卡（保留原始 avatarVersion，供角色卡「头像/全身」实时联动） */
-async function persistLatestOutfitShot(sagaId: string, name: string, shot: { url: string; key: string; look: string }) {
+async function persistLatestOutfitShot(sagaId: string, name: string, shot: { url: string; key: string; look: string; binding:string }, overrideHash:string) {
   try {
     await stateWriter.updateSheets(sagaId, (ctx) => {
       const cur = ctx.sheets[name] as AnyRec | undefined;
@@ -37,10 +38,7 @@ async function persistLatestOutfitShot(sagaId: string, name: string, shot: { url
       return {
         sheets: {
           ...ctx.sheets,
-          [name]: {
-            ...cur,
-            latestOutfitShot: { url: shot.url, key: shot.key, look: shot.look.slice(0, 260), at: Date.now() },
-          },
+          [name]: recordOutfit(cur,name,shot,overrideHash),
         },
       };
     });
@@ -54,17 +52,7 @@ function outfitsDir(sagaId: string): string {
 const EXT_TYPE: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" };
 const KEY_RE = /^[a-f0-9]{8,32}$/;
 const SAGA_RE = /^[A-Za-z0-9_-]{6,64}$/;
-/** 提示词/模型版本盐：提示词改了就换一套 key，旧图不会被当成新图 */
-const SHOT_PROMPT_REV = "v6";
 
-/** 头像版本 + 模型 + 提示词版本——头像换了，同一身衣裳也要重画 */
-function shotSalt(sheet: AnyRec, overrideHash = "", style: OutfitStyle = "art"): string {
-  return `${Number(sheet?.avatarVersion) || 0}|${OUTFIT_EDIT_MODEL}|${SHOT_PROMPT_REV}|style:${style}${overrideHash ? `|ov:${overrideHash}` : ""}`;
-}
-
-function shotUrl(sagaId: string, key: string): string {
-  return `/api/game/world/attire/shot?sagaId=${encodeURIComponent(sagaId)}&key=${key}`;
-}
 
 /** 此刻这身衣裳对应的画像状态（不触发生图）：key、外化描述、缓存图在不在 */
 async function currentShotState(sessionId: string, name: string, level: ExplicitLevel = "soft", style: OutfitStyle = "art") {
@@ -149,14 +137,20 @@ export async function POST(req: Request) {
     const imageLook = composeOutwardLook({ name, gender, attire, forImage: true });
     const ovs = normalizePromptOverrides((parseExtensions(session.extensions) as any).promptOverrides);
     const key = outfitShotKey(name, attire, imageLook, shotSalt(sheet, promptOverrideHash(ovs, "outfit_edit"), style));
+    if (body?.expectedKey && body.expectedKey !== key) {
+      return NextResponse.json({ ok:false, error:"衣装已变，请重新查看" }, { status:409 });
+    }
     const url = shotUrl(sagaId, key);
     const dir = outfitsDir(sagaId);
+    const overrideHash=promptOverrideHash(ovs,"outfit_edit");
+    const binding=outfitBinding(name,sheet,overrideHash);
+    const remember=()=>persistLatestOutfitShot(sagaId,name,{url,key,look,binding},overrideHash);
 
     // ① 同一身衣裳已经画过 → 直接给缓存（外化描述照最新状态算）
     for (const ext of ["png", "webp", "jpeg"]) {
       try {
         await readFile(path.join(dir, `${key}.${ext}`));
-        await persistLatestOutfitShot(sagaId, name, { url, key, look });
+        await remember();
         return NextResponse.json({ ok: true, look, level, style, key, url, cached: true, model: OUTFIT_EDIT_MODEL });
       } catch { /* 没画过 */ }
     }
@@ -190,7 +184,7 @@ export async function POST(req: Request) {
           const ext = bytes[0] === 0x89 && bytes[1] === 0x50 ? "png" : bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpeg" : bytes.subarray(8, 12).toString("ascii") === "WEBP" ? "webp" : "png";
           const target = path.join(dir, `${key}.${ext}`);
           if (path.resolve(viaBailian.file) !== path.resolve(target)) await rename(viaBailian.file, target).catch(() => { /* 已是目标名 */ });
-          await persistLatestOutfitShot(sagaId, name, { url, key, look });
+          await remember();
           return NextResponse.json({ ok: true, look, level, style, key, url, cached: false, model: process.env.BAILIAN_IMAGE_MODEL || "wan2.7-image", provider: "bailian", pose: poseName, poseRef: true });
         }
         poseNote = viaBailian.error || "多图通路没出图";
@@ -218,7 +212,7 @@ export async function POST(req: Request) {
     const mime = result.mime || sniffMime(undefined, result.bytes);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, `${key}.${mime}`), result.bytes);
-    await persistLatestOutfitShot(sagaId, name, { url, key, look });
+    await remember();
     return NextResponse.json({ ok: true, look, level, style, key, url, cached: false, model: OUTFIT_EDIT_MODEL });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || "画像失败" }, { status: 500 });

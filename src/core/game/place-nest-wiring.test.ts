@@ -124,7 +124,7 @@ describe("远行不拦人，但要写路", () => {
   const prompts = read("src/core/game/game-prompts.ts");
 
   it("这一趟多远在组 prompt 之前算（模型才知道该写多长）", () => {
-    expect(engine).toContain("const travelNote = { note: travelPlan.note, spokenTo: travelPlan.spokenTo };");
+    expect(engine).toContain("const travelNote = { note: travelPlan.note };");
     expect(engine).toContain("travelNote: travelNote.note,");
     // 提示词里那句是"不许一句话就到"，不是"不许去"
     expect(prompts).toContain("input.travelNote?.trim()");
@@ -137,15 +137,16 @@ describe("远行不拦人，但要写路", () => {
    * 因为那时只看了 `input.travelTo`，而打字这条路它是空的。
    * 更糟的是引擎照样改了 places.current：存档里人已经在青州，正文里他还在收拾行装。
    */
-  it("自己打字说要去，也算远近、也要说「已经动身」", () => {
+  it("口述行程只从获准的第一步取目的地，不视为已经到达", () => {
     expect(engine).toContain('const spoken = explicit');
-    expect(engine).toContain("spokenTravel(input.actionText");
+    expect(engine).toContain("spokenTravel(firstStep");
     const known = new Map([["青州", true]]);
     expect(spokenTravel("我去青州", known, [], "北城")).toBe("青州");
     expect(spokenTravel("先不去青州", known, [], "北城")).toBe("");
     expect(spokenTravel("问问怎么去月宫", known, ["月宫"], "北城")).toBe("");
     expect(spokenTravel("打听去青州的路", known, [], "北城")).toBe("");
-    expect(engine).toContain(": (travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {})),");
+    expect(engine).toContain("travelTo:travelPlan.plan?.arrived ? input.travelTo : undefined");
+    expect(engine).not.toContain("spokenTravel(input.actionText");
   });
 
   it("地名词表只有一份算法（两处各写一份必漂）", () => {

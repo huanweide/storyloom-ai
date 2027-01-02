@@ -1,3 +1,4 @@
+import {visiblePower} from "@/core/game/battle-formation";
 import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import {prisma} from "@/lib/prisma"
 import {refreshPower} from "@/core/game/power-server"
@@ -10,5 +11,7 @@ export async function POST(req:Request,{params}:{params:Promise<{sagaId:string}>
  const locked=saga?lockedFor(sagaId,saga):new Set<string>()
  if(locked.has(b.name.trim()))return Response.json({error:"人物尚未入册或存档不匹配"},{status:404})
  const result=await refreshPower(sagaId,b.sessionId||"",[b.name],b.force===true)
- return result?Response.json(observedJson(result,locked)):Response.json({error:"人物尚未入册或存档不匹配"},{status:404})
+ const card=(saga?.characterSheets as Record<string,{ultimate?:unknown}>|null)?.[b.name.trim()]
+ const shown=result && saga?.playAsName!==b.name.trim()?{...result,panel:visiblePower(result.panel,card?.ultimate)}:result
+ return shown?Response.json(observedJson(shown,locked)):Response.json({error:"人物尚未入册或存档不匹配"},{status:404})
 }

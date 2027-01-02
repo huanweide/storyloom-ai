@@ -5,6 +5,9 @@ import { askAboutItem } from "@/core/game/card-loadout";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import type { DistrictView as PublicScene } from "@/core/game/field-district";
+import { DestinationList } from "./DestinationList";
+import { groupDestinations } from "@/core/game/destination-groups";
+import type { KnownDestination } from "@/core/game/travel-knowledge";
 import { divideSites } from "@/core/game/field-sites";
 import { EncounterScenery } from "./EncounterScenery";
 import { BarterDesk } from "./BarterDesk";
@@ -18,18 +21,6 @@ interface Road {
   remainingLegs: number;
   interruption?: string;
   waypoint?: string;
-}
-
-interface UnlockedDestination {
-  region?: string;
-  name: string;
-  source: string;
-  backdrop?: string;
-  eventId?: string;
-}
-
-function placeSource(d: UnlockedDestination) {
-  return d.region && d.region !== d.name ? d.region + " · " + d.source : d.source;
 }
 
 function portrait(a: PublicScene["actorList"][number]) {
@@ -68,9 +59,9 @@ export function LivingScene({
   const [ready, setReady] = useState(false);
   const [canWait, setCanWait] = useState(false);
   const [road, setRoad] = useState<Road | null>(null);
-  const [unlocked, setUnlocked] = useState<UnlockedDestination[]>([]);
+  const [unlocked, setUnlocked] = useState<KnownDestination[]>([]);
   const [autoEvents, setAutoEvents] = useState<WorldAutoEvent[]>([]);
-  const [tab, setTab] = useState<"main" | "near">("main");
+  const [tab, setTab] = useState<"main" | "near" | "elsewhere">("main");
   const context = useRef({ region: "", rev: 0 });
   // 2026-12-31 二轮：本地＝脚下这一处的层（s{当前场}p…）与花阁；同地区别处的层归「周边」，不和自己的三层混排
   const ownField = /^s(\d+)p/.exec(scene?.site ?? "")?.[1] ?? "";
@@ -81,7 +72,13 @@ export function LivingScene({
     ? { main: ownSites, near: (scene?.sites ?? []).filter((x) => !ownSites.includes(x)) }
     : divideSites(scene?.sites ?? []);
   const localNames = new Set(scene?.sites.map(site => site.name));
-  const otherDestinations = unlocked.filter(d => !localNames.has(d.name) && d.name !== scene?.title);
+  if (scene) {
+    localNames.add(scene.title);
+    localNames.add(scene.location.name);
+  }
+  const places = groupDestinations(unlocked, localNames);
+  const staleTab = (tab === "near" && !lists.near.length) || (tab === "elsewhere" && !places.count);
+  const activeTab = staleTab ? "main" : tab;
   const [chosen, choose] = useState<string>();
   const [draft, setDraft] = useState("");
   const busy = useRef<AbortController | null>(null);
@@ -461,145 +458,8 @@ export function LivingScene({
                 </div>
               </div>
             ) : ready && (
-              <div className={c.destinations}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h2>已闻去处</h2>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    style={{
-                      padding: "6px 14px",
-                      borderRadius: 6,
-                      border: "1px solid rgba(212,182,126,0.45)",
-                      background: "rgba(22,18,14,0.72)",
-                      color: "#f6ecda",
-                      cursor: "pointer",
-                    }}
-                  >
-                    返回
-                  </button>
-                </div>
-                {unlocked.length === 0 ? (
-                  <p style={{ color: "rgba(246,236,218,0.72)", fontSize: 14, margin: "8px 0" }}>尚无去路</p>
-                ) : (
-                  <div className={c.routes}>
-                    {unlocked.map((d) => {
-                      const ev = d.eventId ? autoEvents.find((x) => x.id === d.eventId) : undefined;
-                      return (
-                        <div
-                          key={d.name}
-                          style={{
-                            borderRadius: 6,
-                            overflow: "hidden",
-                            border: "1px solid rgba(212,182,126,0.34)",
-                            background: "#182827",
-                            color: "#f4e8d2",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", gap: 12 }}>
-                            <div>
-                              <strong style={{ fontSize: 15 }}>{d.name}</strong>
-                              <span style={{ marginLeft: 8, fontSize: 12, color: "#d4b67e" }}>{placeSource(d)}</span>
-                              {ev?.standoffNote && (
-                                <div style={{ fontSize: 12, color: "rgba(244,232,210,0.76)", marginTop: 4 }}>
-                                  {ev.standoffNote}
-                                </div>
-                              )}
-                              {ev?.aftermath?.summary && (
-                                <div style={{ fontSize: 12, color: "rgba(244,232,210,0.76)", marginTop: 4 }}>
-                                  {ev.aftermath.summary}
-                                </div>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              disabled={frozen}
-                              onClick={() => void run("create", d.name)}
-                              style={{
-                                padding: "6px 14px",
-                                borderRadius: 6,
-                                border: "1px solid #d4b67e",
-                                background: "rgba(212,182,126,0.18)",
-                                color: "#f6ecda",
-                                cursor: "pointer",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              前往
-                            </button>
-                          </div>
-                          {ev?.guardian && ev.status === "active" && (
-                            <div
-                              data-testid={`guardian-card-${ev.id}`}
-                              style={{
-                                borderTop: "1px solid rgba(212,182,126,0.18)",
-                                padding: "10px 14px",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 10,
-                                background: "rgba(12,10,8,0.45)",
-                              }}
-                            >
-                              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                <img
-                                  src={ev.guardian.portrait}
-                                  alt={ev.guardian.name}
-                                  style={{ width: 42, height: 42, borderRadius: 8, objectFit: "cover" }}
-                                />
-                                <div style={{ fontSize: 12 }}>
-                                  <b style={{ fontSize: 13 }}>{ev.guardian.name}</b> · {ev.guardian.role}
-                                  <div style={{ color: "rgba(244,232,210,0.7)" }}>
-                                    {ev.guardian.state === "guarding"
-                                      ? "拦路守关"
-                                      : ev.guardian.state === "persuaded"
-                                        ? "已放行"
-                                        : ev.guardian.state === "left"
-                                          ? "已离去"
-                                          : ev.guardian.state === "recruited"
-                                            ? "已入伙"
-                                            : "已退走"}
-                                  </div>
-                                </div>
-                              </div>
-                              {ev.guardian.state === "guarding" && (
-                                <div style={{ display: "flex", gap: 6 }}>
-                                  {(
-                                    [
-                                      ["persuade", "说服"],
-                                      ["dismiss", "劝离"],
-                                      ["recruit", "收编"],
-                                      ["fight", "迎战"],
-                                    ] as const
-                                  ).map(([ap, lbl]) => (
-                                    <button
-                                      key={ap}
-                                      type="button"
-                                      disabled={frozen}
-                                      onClick={() => void actGuardian(ev.id, ap)}
-                                      style={{
-                                        padding: "4px 10px",
-                                        borderRadius: 6,
-                                        border: "1px solid rgba(212,182,126,0.45)",
-                                        background: ap === "fight" ? "rgba(165,68,50,0.45)" : "rgba(255,255,255,0.08)",
-                                        color: "#f6ecda",
-                                        fontSize: 12,
-                                        cursor: "pointer",
-                                      }}
-                                    >
-                                      {lbl}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <DestinationList places={places} events={autoEvents} frozen={frozen}
+                onGo={name=>void run("create", name)} onGuard={actGuardian}/>
             )}
           </div>
         )}
@@ -703,7 +563,7 @@ export function LivingScene({
         <div className={c.veil} onClick={dismiss}>
           <div
             ref={child}
-            className={c.paper}
+            className={menu === "sites" ? c.paper + " " + c.sitesPaper : c.paper}
             role="dialog"
             aria-modal="true"
             aria-label={
@@ -720,7 +580,7 @@ export function LivingScene({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key !== "Tab") return;
-              const btn = child.current!.querySelectorAll<HTMLElement>("button:enabled,select:enabled,textarea:enabled");
+              const btn = child.current!.querySelectorAll<HTMLElement>("button:enabled,select:enabled,textarea:enabled,input:enabled");
               const first = btn[0],
                 end = btn[btn.length - 1];
               if (e.shiftKey && e.target === first) {
@@ -757,53 +617,47 @@ export function LivingScene({
             ) : menu === "sites" ? (
               <>
                 <div className={c.tabs}>
-                  <button aria-pressed={tab === "main"} onClick={() => setTab("main")}>
+                  <button aria-pressed={activeTab === "main"} onClick={() => setTab("main")}>
                     本地
                   </button>
                   {lists.near.length > 0 && (
-                    <button aria-pressed={tab === "near"} onClick={() => setTab("near")}>
-                      周边 · {lists.near.length}
+                    <button aria-pressed={activeTab === "near"} onClick={() => setTab("near")}>
+                      周边
+                    </button>
+                  )}
+                  {places.count > 0 && (
+                    <button aria-pressed={activeTab === "elsewhere"} onClick={() => setTab("elsewhere")}>
+                      他处
                     </button>
                   )}
                 </div>
-                {lists[tab].map((site) => (
-                  <button
-                    type="button"
-                    className={c.row}
-                    key={site.id}
-                    data-op={site.id}
-                    aria-current={site.id === scene.site ? "location" : undefined}
-                    disabled={site.id === scene.site}
-                    onClick={() => move(site.id)}
-                  >
-                    <i
-                      data-land={site.id}
-                      style={
-                        "art" in site ? { backgroundImage: "url(" + picture(site.art) + ")" } : undefined
-                      }
-                    />
-                    <span>{site.name}</span>
-                    {siteMeta(site) && <small data-site-meta="1">{siteMeta(site)}</small>}
-                    <b aria-hidden="true">{site.id === scene.site ? "◆" : "›"}</b>
-                  </button>
-                ))}
-                {otherDestinations.length > 0 && (
-                  <>
-                    <h3 className={c.heard}>已闻去处</h3>
-                    {otherDestinations.map(d => (
+                {activeTab === "elsewhere" ? (
+                  <DestinationList compact places={places} events={autoEvents} frozen={frozen}
+                    onGo={name=>move("add",name)} onGuard={actGuardian}/>
+                ) : (
+                  <div className={c.localSites} key={activeTab}>
+                    {lists[activeTab].map((site) => (
                       <button
-                        className={c.row}
                         type="button"
-                        key={d.name}
-                        disabled={frozen}
-                        onClick={() => move("add", d.name)}
+                        className={c.row}
+                        key={site.id}
+                        data-op={site.id}
+                        aria-current={site.id === scene.site ? "location" : undefined}
+                        disabled={site.id === scene.site}
+                        onClick={() => move(site.id)}
                       >
-                        <span>{d.name}</span>
-                        <small>{placeSource(d)}</small>
-                        <b aria-hidden="true">›</b>
+                        <i
+                          data-land={site.id}
+                          style={
+                            "art" in site ? { backgroundImage: "url(" + picture(site.art) + ")" } : undefined
+                          }
+                        />
+                        <span>{site.name}</span>
+                        {siteMeta(site) && <small data-site-meta="1">{siteMeta(site)}</small>}
+                        <b aria-hidden="true">{site.id === scene.site ? "◆" : "›"}</b>
                       </button>
                     ))}
-                  </>
+                  </div>
                 )}
               </>
             ) : menu === "actions" ? (

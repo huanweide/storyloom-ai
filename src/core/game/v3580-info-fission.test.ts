@@ -37,14 +37,14 @@ describe("信息裂变 · 默认关闭（v3.58.0）", () => {
   it("引擎三处自动传音都受 infoFission 闸门：npcDrama 不调模型、relay 不发种子、chat confide 被拦", () => {
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("if (!infoFissionEarly) return [];");
-    expect(engine).toContain("const relaySeeds = infoFissionEarly ? social.relaySeeds : [];");
+    expect(engine).not.toContain("parseRelayBatchAnswer(");
     expect(engine).toContain("freezeNpcThreads: !infoFissionEarly");
     const round = read("src/core/game/world-social-round.ts");
     expect(round).toContain("freezeNpcThreads?: boolean");
     expect(round).toContain("if (due.length && !input.narrativeDriven && !input.freezeNpcThreads)");
     const chat = read("src/app/api/game/world/chat/route.ts");
     expect(chat).toContain("const infoFissionOn = normalizeWorldSettings((session.saga as any)?.worldSettings).infoFission;");
-    expect(chat).toContain("if (infoFissionOn && r.confides?.length)");
+    expect(chat).not.toContain("applyNpcMessages({");
     expect(chat).toContain("worldSettings: true");
   });
 
@@ -118,7 +118,8 @@ describe("托人传音打听 · 数额与内容（v3.58.0）", () => {
     expect(route).toContain("maxTokens: 240");
     expect(route).toContain("kind: \"talk\"");
     expect(route).toContain("weight: \"notable\"");
-    expect(route).toContain("mergeExtensions(session.extensions, { npcEvents: nextEvents })");
+    expect(route).toContain("stateWriter.updateSession(sessionId");
+    expect(route).toContain("appendEvent(current.ext.npcEvents");
     expect(route).toContain("remaining: Math.max(0, RELAY_ASK_MAX_PER_ROUND - used - 1)");
     expect(route).not.toContain("infoFission) return NextResponse.json({ ok: false");
   });

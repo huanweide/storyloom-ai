@@ -66,7 +66,7 @@
   opacity: 0.0;
   filter: blur(1px);
 }
-.bf-ult[data-phase="pause"] .bf-ult-ray { animation: bf-ult-ray 2s ease-out both; }
+.bf-ult[data-phase="pause"] .bf-ult-ray { animation: bf-ult-ray var(--u-rise,620ms) ease-out both; }
 .bf-ult[data-phase="sustain"] .bf-ult-ray { opacity: 0.55; }
 .bf-ult[data-phase="done"]:not([data-keep="true"]) .bf-ult-ray { opacity: 0; transition: opacity 0.25s; }
 
@@ -93,7 +93,7 @@
   mix-blend-mode: luminosity;
   opacity: 0.9;
 }
-.bf-ult[data-phase="pause"] .bf-ult-figure { animation: bf-ult-figure 2s ease-out both; }
+.bf-ult[data-phase="pause"] .bf-ult-figure { animation: bf-ult-figure var(--u-rise,620ms) ease-out both; }
 .bf-ult[data-phase="sustain"] .bf-ult-figure { opacity: 0.92; }
 .bf-ult[data-phase="done"]:not([data-keep="true"]) .bf-ult-figure { opacity: 0; transition: opacity 0.25s; }
 
@@ -130,8 +130,8 @@
 }
 .bf-ult-glyphs b:nth-child(2n) { transform: translate3d(0, 26px, 0) scale(2.6) rotate(2deg); filter: blur(10px); }
 .bf-ult[data-phase="pause"] .bf-ult-glyphs b {
-  animation: bf-ult-glyph 0.62s cubic-bezier(0.16, 0.9, 0.24, 1) both;
-  animation-delay: calc(var(--i, 0) * 95ms);
+  animation: bf-ult-glyph 0.32s cubic-bezier(0.16, 0.9, 0.24, 1) both;
+  animation-delay: calc(var(--i, 0) * 52ms);
 }
 .bf-ult[data-phase="sustain"] .bf-ult-glyphs b,
 .bf-ult[data-phase="done"] .bf-ult-glyphs b {
@@ -140,7 +140,7 @@
   filter: blur(0);
 }
 .bf-ult[data-phase="sustain"] .bf-ult-glyphs b {
-  animation: bf-ult-quake var(--u-step, 220ms) steps(2, end) infinite;
+  animation: bf-ult-quake var(--u-step, 220ms) ease-in-out infinite;
 }
 .bf-ult[data-phase="done"]:not([data-keep="true"]) .bf-ult-glyphs { opacity: 0; transition: opacity 0.25s; }
 
@@ -175,7 +175,7 @@
   color: #fff8e8;
   text-shadow: 0 2px 6px #000;
 }
-.bf-ult[data-phase="pause"] .bf-ult-cap { animation: bf-ult-cap 0.5s ease-out 0.55s both; }
+.bf-ult[data-phase="pause"] .bf-ult-cap { animation: bf-ult-cap 0.26s ease-out 0.2s both; }
 .bf-ult[data-phase="sustain"] .bf-ult-cap { opacity: 1; }
 .bf-ult[data-phase="done"]:not([data-keep="true"]) .bf-ult-cap { opacity: 0; transition: opacity 0.25s; }
 
@@ -195,7 +195,7 @@
   mix-blend-mode: screen;
 }
 .bf-ult-hits i[data-on="true"] { animation: bf-ult-hit 0.24s ease-out both; }
-.bf-ult[data-phase="sustain"] { animation: bf-ult-shake var(--u-step, 220ms) steps(2, end) infinite; }
+.bf-ult[data-phase="sustain"] { animation: bf-ult-shake var(--u-step, 220ms) ease-in-out infinite; }
 .bf-ult[data-phase="done"] { filter: saturate(0.72) brightness(0.92); transition: filter 0.3s; }
 /* 演完（非战录留档）：整块淡出，把舞台让给后面的命中、击退与伤害数字 */
 .bf-ult[data-phase="done"]:not([data-keep="true"]) {
@@ -266,20 +266,54 @@
 
 /* —— 大招浮在阵前舞台之上：16:9 等比，够大能看清 —— */
 .bf-ult-stage {
-  /* 钉在视口上：舞台的 main 带 container-type，absolute 会被压在 siblings 之下 */
+  /* 以战场为边界 */
   position: fixed;
   inset: 0;
-  z-index: 2100;
+  z-index: 45;
   display: grid;
   place-items: center;
   padding: 3vh 3vw;
   pointer-events: none;
   background: radial-gradient(ellipse at 50% 50%, #000000b8, #00000070 62%, #0000004a);
 }
-/* Cut-in 演完（命中演出接手）→ 撤掉黑底，只留淡出的残影，别挡住后面的击退与伤害 */
-.bf-ult-stage[data-armed="true"] {
-  background: none;
+.bf-ult-reply {
+  position: absolute;
+  z-index: 6;
+  top: 7%;
+  right: 4%;
+  display: flex;
+  align-items: center;
+  gap: clamp(5px, 1vw, 14px);
+  max-width: 65%;
+  padding: 5px 10px 5px 5px;
+  border-right: 2px solid var(--u-glow);
+  background: linear-gradient(100deg, #08090b33, #08090be3);
+  color: #fff0cb;
+  font: 600 clamp(13px, 2vw, 29px) var(--zm-kai, "KaiTi", serif);
+  animation: bf-ult-answer 280ms ease-out .5s both;
 }
+.bf-ult-reply img {
+  width: clamp(30px, 6vw, 78px);
+  aspect-ratio: 1;
+  object-fit: cover;
+  object-position: 50% 20%;
+  border: 1px solid #f0daae70;
+}
+.bf-ult-reply small { display: block; color: #e4c696; font-size: .64em; }
+.bf-ult[data-still="true"] .bf-ult-reply { animation: none; }
+.bf-ult[data-phase="sustain"] .bf-ult-reply[data-response="break"] img {
+  animation: bf-ult-stagger 480ms ease-out both;
+}
+@keyframes bf-ult-answer {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bf-ult-stagger {
+  0% { transform: translateX(0); }
+  40% { transform: translateX(4px) rotate(3deg); }
+  100% { transform: translateX(0); }
+}
+
 .bf-ult-stage .bf-ult {
   width: min(88vw, 126vh);
   max-width: 1180px;
@@ -287,65 +321,53 @@
   box-shadow: 0 30px 90px #000000d8;
 }
 
-/* —— 阵前对话气泡：贴在说话人旁边，中间只留推演正文 —— */
-.bf-bubbles {
-  position: absolute;
-  inset: 0;
-  z-index: 12;
-  pointer-events: none;
+/* 战场亮招不占手牌和侧栏，沿原来的地形淡入。 */
+.bf-ult-stage{position:absolute;inset:0;z-index:45;isolation:isolate;padding:0;overflow:hidden;background:none}
+.bf-ult-stage .bf-ult{
+  width:100%;height:100%;aspect-ratio:auto;max-width:none;box-shadow:none;border:0;border-radius:0;
+  background:radial-gradient(ellipse 56% 42% at 75% 46%,color-mix(in srgb,var(--u-flare) 31%,transparent),transparent),
+    linear-gradient(165deg,#080e1300 0%,#080d14dc 21%,#080e13f2 56%,#071117ad 78%,transparent 99%);
+  mask-image:linear-gradient(to bottom, transparent,#000 14% 86%,transparent);
 }
-.bf-bubble {
-  position: absolute;
-  max-width: min(30%, 240px);
-  margin: 0;
-  padding: 6px 10px 7px;
-  border-radius: 10px;
-  border: 1px solid #c3975173;
-  background: linear-gradient(180deg, #1c1e22f5, #0c0e11f5);
-  box-shadow: 0 8px 22px #000000a8;
-  font-size: 12.5px;
-  line-height: 1.42;
-  color: #f4e8d0;
-  text-align: left;
-  transform: translate(-50%, calc(-100% - 104px));
-  animation: bf-bubble-in 0.22s ease-out both;
+.bf-ult-stage .bf-ult:not([data-still=true]){animation:bf-ult-arrive var(--u-duration) linear both}
+@keyframes bf-ult-arrive{
+  0%{opacity:0;transform:translate3d(-1.4%,0,0)}
+  9%,82%{opacity:1;transform:translate3d(0,0,0)}
+  100%{opacity:0;transform:translate3d(1.6%,0,0)}
 }
-.bf-bubble[data-pos="below"] {
-  transform: translate(-50%, 104px);
+.bf-ult-orbit{position:absolute;inset:50% auto auto 66%;width:52%;aspect-ratio:1;translate:-50% -50%;z-index:1;color:var(--u-glow);pointer-events:none;}
+.bf-ult-orbit i{position:absolute;inset:0;border-radius:50%;border:2px solid;border-color:currentColor transparent currentColor transparent;opacity:.66;transform:rotate(-23deg)}
+.bf-ult-orbit i:nth-child(2){inset:5%;border-style:dashed;opacity:.44;color:var(--u-flare)}
+.bf-ult-orbit i:last-child{inset:16%;border-width:6px 1px;opacity:.35;color:var(--u-flare)}
+.bf-ult:not([data-still=true]) .bf-ult-orbit{animation:bf-ult-ring var(--u-duration) cubic-bezier(.16,.72,.26,1) both}
+@keyframes bf-ult-ring{from{opacity:0;transform:scale(.42) rotate(-88deg)}35%{opacity:1}to{transform:scale(1.1) rotate(55deg);opacity:.48}}
+.bf-ult-seal{position:absolute;z-index:6;top:22%;left:7%;padding:.12em .32em;color:#ffebcc;border:1px solid #ffc7929c;background:#962d1d;letter-spacing:.14em;font:500 clamp(11px,2.2cqw,20px)/1.3 "Ma Shan Zheng",KaiTi,serif;rotate:-5deg}
+.bf-ult-stage .bf-ult-glyphs{left:6%;top:49%;filter:none}
+.bf-ult[data-long=true] .bf-ult-glyphs b{font-size:clamp(26px,8.7cqw,90px)}
+.bf-ult-stage .bf-ult-cap{bottom:19%;left:6%;right:17%;backdrop-filter:none;background:none;text-shadow:0 1px 4px #000}
+.bf-ult-stage .bf-ult-cap em{font-size:clamp(13px,2.65cqw,24px);line-height:1.36}
+.bf-ult-stage .bf-ult-reply{top:16%;font-size:clamp(14px,2.3cqw,22px)}
+.bf-ult-stage .bf-ult-hit{pointer-events:none}
+.bf-ult-stage .bf-ult-figure{top:0;height:100%;right:-5%;width:53%}
+.bf-ult-stage .bf-ult-figure img{filter:contrast(1.06) brightness(.86);opacity:.94;mix-blend-mode:normal}
+.bf-ult-stage .bf-ult-grain{mix-blend-mode:normal;filter:none;opacity:.16}
+.bf-ult-stage .bf-ult-hits i{
+  inset:43% -10% auto;height:7%;opacity:0;mix-blend-mode:normal;
+  background:linear-gradient(170deg, transparent 30%,var(--u-flare) 46%,#fffde2 50%,var(--u-glow) 52%,transparent 69%);
+  transform-origin:20% 50%;rotate:-11deg
 }
-.bf-bubble b {
-  display: block;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: #f3bf84;
-  margin-bottom: 2px;
+.bf-ult-stage .bf-ult-hits i:nth-child(even){rotate:9deg;top:49%}
+.bf-ult-stage .bf-ult-hits i:nth-child(3){rotate:-23deg;top:57%}
+.bf-ult-stage .bf-ult-hits i[data-on=true]{animation:bf-ult-edge var(--u-step) ease-out both}
+@keyframes bf-ult-edge{0%{opacity:0;transform:scaleX(.05)}34%{opacity:.82}100%{opacity:0;transform:scaleX(1.1)}}
+@media(max-width:740px){
+ .bf-ult-stage .bf-ult-reply img{width:28px;height:28px}
+ .bf-ult-stage .bf-ult-reply{font-size:12px;padding:2px 4px}
+ .bf-ult-stage .bf-ult-cap{right:4%;bottom:15%;padding:0 4px}
+ .bf-ult-stage .bf-ult-cap em{font-size:12px}
 }
-.bf-bubble[data-self="true"] {
-  border-color: #a5d5be80;
-}
-.bf-bubble[data-self="true"] b {
-  color: #a5d5be;
-}
-.bf-bubble[data-side="left"]::after,
-.bf-bubble[data-side="right"]::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  width: 1px;
-  height: 22px;
-  background: linear-gradient(180deg, #c3975180, transparent);
-}
-.bf-bubble[data-pos="above"]::after {
-  top: 100%;
-}
-.bf-bubble[data-pos="below"]::after {
-  bottom: 100%;
-  background: linear-gradient(0deg, #c3975180, transparent);
-}
-@keyframes bf-bubble-in {
-  from { opacity: 0; scale: 0.92; }
-  to { opacity: 1; scale: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .bf-bubble { animation: none; }
-}
+
+.bf-ult .bf-ult-art{position:absolute;inset:0 auto 0 0;width:68%;height:100%;pointer-events:none;opacity:.45;mask-image:radial-gradient(ellipse closest-side at 46% 47%,#000 16%,#0008 64%,transparent);mix-blend-mode:screen}
+.bf-ult[data-form="追影"] .bf-ult-seal{background:#452366}
+.bf-ult[data-form="回澜"] .bf-ult-seal{background:#075451}
+.bf-ult[data-form="透劲"] .bf-ult-seal{background:#834216}

@@ -1,3 +1,4 @@
+import { visibleFighterCard } from "@/core/game/battle-formation";
 /**
  * 游戏本 · 角色卡（个人界面）
  *
@@ -18,6 +19,7 @@ import { prisma } from "@/lib/prisma";
 import { getApprovedCharacters } from "@/lib/approved-cards";
 import { admissionReason, looksLikePersonName, shouldAdmitCard, sortRoster } from "@/core/game/character-admission";
 import { dedupeRoster } from "@/core/game/semantic-identity";
+import { proseStyleError } from "@/core/game/game-prose";
 import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { readNarrative, writeEnvelope, envelopeSeeds } from "@/core/game/narrative/ledger";
 import { buildCharacterSheetWrite } from "@/core/game/character-sheet-write";
@@ -135,6 +137,13 @@ export interface CharacterSheet {
   updatedAt?: string;
 }
 
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import { bodyState } from "@/core/game/body-state";
+import { createRelationReader } from "@/core/game/character-relation";
+import { moodOf } from "@/core/game/relation-state";
+import { currentOutfit, outfitIdentity } from "@/core/game/current-outfit";
+import { promptOverrideHash, normalizePromptOverrides } from "@/core/game/prompt-studio";
 import { dressCard } from "@/core/game/npc-profile-seed";
 import { cardGender } from "@/core/game/character-gender";
 import {assignCast,type Sheet3D} from "@/core/game/yunxi";
@@ -143,9 +152,10 @@ import {hiddenNames} from "@/core/game/battle-exchange";
 import { linkRows,spiritView } from "@/core/game/companions";
 export async function GET(_req: Request, { params }: Params) {
   const { sagaId } = await params;
+  const desk = new URL(_req.url).searchParams.get("desk") === "1";
   const saga = await prisma.gameSaga.findUnique({
     where: { id: sagaId },
-    select: { sourceSnapshot: true, characterSheets: true, projectId: true, playAsName: true, worldSettings: true,sessions:observerSessions },
+    select: { sourceSnapshot: true, characterSheets: true, projectId: true, playAsName: true, worldSettings: true, relations:true, sessions:observerSessions },
   });
   if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
@@ -293,7 +303,7 @@ export async function GET(_req: Request, { params }: Params) {
         } as unknown as CharacterSheet;
   }
 
-  if (Object.keys(hydratedPatch).length > 0) {
+  if (!desk && Object.keys(hydratedPatch).length > 0) {
     try {
       await stateWriter.updateSheets(sagaId, ({ sheets: latest }) => {
         const next = { ...latest };
@@ -325,11 +335,37 @@ export async function GET(_req: Request, { params }: Params) {
 
   const locked=hiddenNames(sagaId,viewer,saved,maskExt);
   for(const name of locked){delete ordered[name];delete intimacyLedger[name]}
+  // 同次读取决定名单、四轴和穿戴。先遮蔽再投影，不为每一张脸请求关系和衣装。
+  const readRelation = createRelationReader({ me:viewer, sheets:saved, links:maskExt.links, events:maskExt.npcEvents, sagaRelations:saga.relations });
+  const overrides = normalizePromptOverrides(maskExt.promptOverrides);
+  const hash = promptOverrideHash(overrides,"outfit_edit");
+  const files = /^[A-Za-z0-9_-]{6,64}$/.test(sagaId)
+    ? await readdir(path.join(process.cwd(),"data","outfits",sagaId)).catch(()=>[] as string[]) : [];
+  const keys = new Set(files.filter(f=>/^[a-f0-9]{8,32}\.(png|jpeg|webp)$/.test(f)).map(f=>f.split(".")[0]));
+  const roster = new Map<string,unknown>();
   for(const [name,card] of Object.entries(ordered)){
     const visible=spiritView(card,viewer);
     const linked=linkRows(saved,name,viewer).filter(r=>!locked.has(r.name));
-    ordered[name]={...visible,...(linked.length?{linked}:{} )} as CharacterSheet;
+    const masked = visibleFighterCard({ ...visible, ...(linked.length ? { linked } : {}) } as CharacterSheet, name, viewer);
+    const raw = saved[name] ?? masked;
+    const latestOutfitShot = currentOutfit(sagaId,name,raw,keys,hash);
+    ordered[name] = { ...masked, latestOutfitShot } as CharacterSheet;
+    if (desk) {
+      const { state } = readRelation(name);
+      const { axes, pressure, imprisoned, persuaded } = state;
+      const { role, realm, gender, avatarVersion, attire, arousal } = masked as Record<string,any>;
+      roster.set(name, {
+        name, role, realm, gender, avatarVersion, latestOutfitShot, saved:Object.hasOwn(saved,name),
+        established:Boolean((raw as Record<string,any>).relationState?.axes || (typeof saga.relations==="object" && saga.relations && Object.hasOwn(saga.relations,name))),
+        axes, pressure, imprisoned, persuaded, mood:moodOf(state).label,
+        ...(name===viewer ? {attire,arousal,body:bodyState({...raw,attire})} : {attire:attire ? {worn:attire.worn} : undefined}),
+        ...(!latestOutfitShot && saved[name] ? {drawKeys:{
+          art:outfitIdentity(name,raw,hash,"art").key,real:outfitIdentity(name,raw,hash,"real").key
+        }} : {}),
+      });
+    }
   }
+  if (desk) return NextResponse.json(observedJson({ ok:true, playAsName:viewer, sheets:Object.fromEntries(roster) },locked));
   return NextResponse.json(observedJson({
     ok: true,
     playAsName: saga.playAsName,
@@ -383,6 +419,10 @@ export async function PATCH(req: Request, { params }: Params) {
 
     // 世界开关单独走一条：它不属于任何一张卡，是整个世界的事（2026-11-27）
     if (body?.world && typeof body.world === "object") {
+      if (Object.hasOwn(body.world, "proseStyle")) {
+        const error = proseStyleError(body.world.proseStyle);
+        if (error) return NextResponse.json({ok:false,error}, {status:400});
+      }
       /**
        * 合并而不是替换（2026-11-29）。
        * 旧版直接 normalize(body.world)：前端只想改「章名风格」时，
@@ -407,7 +447,14 @@ export async function PATCH(req: Request, { params }: Params) {
     if (!name) return NextResponse.json({ error: "缺少角色名" }, { status: 400 });
     /** 改名（2026-12-05 用户令）：角色名是档案的 key，改名要连名录、关系引用、扮演视角一起搬。 */
     const renameTo = typeof body.renameTo === "string" ? body.renameTo.trim() : "";
-    const patch = body.patch && typeof body.patch === "object" ? body.patch : {};
+    const patch = body.patch && typeof body.patch === "object" ? {...body.patch} : {};
+    // 旧表单会回传整张卡。永久状态一律沿用服务端原值。
+    const protectedKeys=["restrained","body","attire"];
+    const attempted=protectedKeys.some(key=>Object.hasOwn(patch,key));
+    for (const key of protectedKeys) delete patch[key];
+    if (attempted && !Object.keys(patch).length && !renameTo) {
+      return NextResponse.json({ok:false,error:"请在互动中处理身体和衣装"}, {status:409});
+    }
 
     return await editSaga(sagaId, async tx => {
       const saga = await tx.gameSaga.findUnique({ where: { id: sagaId }, select: { characterSheets: true, playAsName: true, sourceSnapshot: true, causality: true,sessions:observerSessions } });
@@ -567,7 +614,7 @@ export async function PATCH(req: Request, { params }: Params) {
       const roster = (updated.characterSheets || {}) as Record<string, Record<string,any>>;
       const visible = Object.fromEntries(Object.entries(roster).map(([key,card]) => {
         const linked = linkRows(roster, key, viewer).filter(link => !locked.has(link.name));
-        return [key, { ...spiritView(card, viewer), ...(linked.length ? {linked} : {}) }];
+        return [key, visibleFighterCard({ ...spiritView(card, viewer), ...(linked.length ? {linked} : {}) }, key, viewer)];
       }));
       return NextResponse.json({
         ok: true,

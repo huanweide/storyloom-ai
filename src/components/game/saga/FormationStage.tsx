@@ -1,7 +1,10 @@
 "use client";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { formationSlots, reactions, stances, type BattleStance, type FieldView } from "@/core/game/battle-formation";
+import { ArtPlate } from "./ArtPlate";
+import { artIdentity } from "@/core/game/art-identity";
+import { signatureForms, readSignature } from "@/core/game/battle-signature";
+import { plainConsumable, ownUltimate, formationSlots, reactions, stances, type BattleStance, type FieldView } from "@/core/game/battle-formation";
 import type { BattleRecord } from "@/core/game/battle-types";
 import { requestCharacterCard } from "@/core/game/character-card-bus";
 import { silhouetteForCharacter } from "@/core/game/appearance-profile";
@@ -11,8 +14,8 @@ import { EquipmentSlots } from "./EquipmentSlots";
 import { SceneCastRail } from "./SceneCastRail";
 import { ArtImpact, useReleaseGrace, type Contact } from "./ArtImpact";
 import { UltimateCutin } from "./UltimateCutin";
-import { ULTIMATE_TIMING, planUltimate, ultimateBeatSheet } from "@/core/game/battle-ultimate";
-import { comboBeats, dodgeVector, type KnockKind } from "@/core/game/battle-motion";
+import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
+import { contactDuration, responseOf, ROUND_GAP_MS } from "@/core/game/battle-choreography";
 import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
 import "./battle-motion.css";
@@ -53,22 +56,71 @@ function scenery(f: FieldView) {
   );
 }
 type Cmd = { kind: string } & Record<string, string | undefined>;
-const stanceOrder: BattleStance[] = ["feint", "steady", "heavy"];
-/** 阵位坐标（与 formation.css 的 .bf-piece[data-slot] 对齐），用于把台词气泡贴到说话人旁边 */
-const SEAT_POS: Record<string, { x: number; y: number; below?: boolean }> = {
-  n: { x: 50, y: 16, below: true },
-  nw: { x: 39, y: 16, below: true },
-  ne: { x: 61, y: 16, below: true },
-  "n-left": { x: 39, y: 16, below: true },
-  "n-right": { x: 61, y: 16, below: true },
-  w1: { x: 13, y: 32 },
-  w2: { x: 13, y: 68 },
-  e1: { x: 87, y: 32 },
-  e2: { x: 87, y: 68 },
-  sw: { x: 39, y: 84 },
-  s: { x: 50, y: 84 },
-  se: { x: 61, y: 84 },
+const hints = {
+  attack:"按所选招式和架势攻击当前目标。未选招时用直拳。",
+  defend:"用这一拍稳住守势，消除破绽并回气。下一次格挡更稳。",
+  run:"尝试离开战斗。对手速度占优可能拦住去路。",
+  feint:"虚招 · 骗开格挡。遇到对轰，自己容易露出破绽。只选架势，不会立即出手。",
+  steady:"稳打 · 正面推进，命中可积战势。选择后点招式和对手。",
+  heavy:"重击 · 压制对轰，若被格挡可能遭到反击。战势满三点时可出大招。",
+  ultimate:"大招 · 满势重击。对手格挡或代挡可拦住，打空也会耗掉战势。",
+  dodge:"闪身 · 侧让来招，留在战场。身法能补速度差，也可能只避开一部分。",
+  block:"格挡 · 降低来招伤害。挡下重击可以反打，小心对手虚晃。",
+  counter:"对轰 · 迎着来招反击，双方都可能受伤。适合截住虚招。",
+  protect:"保护 · 替同伴接下这一招。",
+  pass:"放弃主动接招。若已移步，则顺势闪避。",
+  show:"展示物件，不消耗。对手可以接话、迟疑、转守或提议罢手。",
+  use:"按物件功效结算，消耗数量或使用次数。对手会看到现场变化。",
+  step:"移步 · 用这一拍侧移，消除破绽，下一次接招可顺势闪身。不会离场。",
+  escape:"脱身 · 使用这门身法尝试离场，成功就退出战斗。",
 };
+function Sighting({ round }: { round: FieldView["rounds"][number] }) {
+  const o = round.observation;
+  const m=round.moves.find(x=>x.signature);
+  const technique=m?.effects?.technique;
+  if (!o) return null;
+  return (
+    <details className="bf-sighting">
+      <summary>现场见闻{m?.signature?" · "+m.signature.title:""}</summary>
+      {m?.signature&&<div className="bf-technique" data-triggered={technique?.triggered}>
+        <ArtPlate name={m.signature.art} signature={m.signature} small className="bf-glyph"/>
+        <span>{m.actor} · {m.signature.art} → {m.signature.title}
+        <small>{m.signature.form} · {technique ? technique.triggered?"已触发":"未触发" : signatureForms[m.signature.form]}</small></span>
+      </div>}
+      <dl>
+        {o.context && <><dt>背景</dt><dd>{o.context}</dd></>}
+        {o.prior && <><dt>先前</dt><dd>{o.prior}</dd></>}
+        <dt>眼前</dt><dd>{o.seen}</dd>
+        <dt>应对</dt><dd>{o.response}</dd>
+        <dt>后果</dt><dd>{o.effect}</dd>
+      </dl>
+    </details>
+  );
+}
+
+const stanceOrder: BattleStance[] = ["feint", "steady", "heavy"];
+// 单挑的台词靠在本人右侧。多人场面按实际卡片和中间字幕的边界寻找留白。
+function arrangeSpeech(root:HTMLElement){
+  const width=root.clientWidth,height=root.clientHeight;
+  if(!width||!height)return;
+  const cards=Array.from(root.querySelectorAll<HTMLElement>(".bf-piece"));
+  type Area={x:number;y:number;w:number;h:number};
+  const boxes:Area[]=cards.map(el=>({x:el.offsetLeft-el.offsetWidth/2,y:el.offsetTop-el.offsetHeight/2,w:el.offsetWidth,h:el.offsetHeight}));
+  const occupied=boxes.slice();
+  const center=root.querySelector<HTMLElement>(".bf-center");
+  if(center)occupied.push({x:(width-center.offsetWidth)/2,y:(height-center.offsetHeight)/2,w:center.offsetWidth,h:center.offsetHeight});
+  for(const el of Array.from(root.querySelectorAll<HTMLElement>(".bf-bubble")).reverse()){
+    const card=boxes[cards.findIndex(x=>x.dataset.seat===el.dataset.speaker)];
+    if(!card)continue;
+    const w=el.offsetWidth,h=el.offsetHeight;
+    const x=card.x+card.w/2-w/2,y=card.y+card.h/2-h/2;
+    const options=[[card.x+card.w+16,y],[card.x-w-16,y],[x,card.y+card.h+12],[x,card.y-h-12]];
+    const at=options.map(([x,y])=>({x:Math.max(2,Math.min(width-w-2,x)),y:Math.max(3,Math.min(height-h-3,y)),w,h}))
+      .find(a=>occupied.every(o=>a.x+w+6<=o.x||o.x+o.w+6<=a.x||a.y+h+6<=o.y||o.y+o.h+6<=a.y));
+    el.style.visibility=at?"visible":"hidden";
+    if(at){el.style.left=at.x+"px";el.style.top=at.y+"px";el.dataset.dock=at.x<card.x?"left":"right";occupied.push(at)}
+  }
+}
 const USABLE_KIND_LABEL: Record<string, string> = {
   heal: "疗伤",
   qi: "回气",
@@ -77,7 +129,8 @@ const USABLE_KIND_LABEL: Record<string, string> = {
   damage: "伤敌",
   break: "破守",
 };
-function isUsableItem(item?: { usable?: any }) {
+function isUsableItem(item?: FieldView["bag"][number]) {
+  if (item && plainConsumable(item)) return true;
   return Boolean(item?.usable && typeof item.usable === "object" && item.usable.kind !== "manual");
 }
 function isMedicineItem(item?: { name?: string; category?: string; craft?: any }) {
@@ -98,38 +151,44 @@ function isWeaponItem(item?: { name?: string; category?: string; rawCategory?: s
       /武器|兵器|weapon|剑|刀|枪|棍|暗器|匕|刃|杖/.test(`${item.rawCategory || ""} ${item.category || ""} ${item.name || ""}`),
   );
 }
-function contactDuration(phase?: string) {
-  if (phase === "break") return 1380;
-  if (phase === "counter") return 1100;
-  if (phase === "combo") return 980;
-  if (phase === "recoil") return 820;
-  return 1280;
-}
 export function FormationStage({
   initial,
   sagaId,
   onClose,
   onChange,
   backdrop,
+  request = fetch,
+  training,
 }: {
   initial: FieldView;
   sagaId: string;
   onClose: () => void;
   onChange?: (b?: BattleRecord) => void;
   backdrop?: string;
+  request?: typeof fetch;
+  training?: {style:string; change:(s:string)=>void};
 }) {
+  const [tip,setTip] = useState<{x:number;y:number;above:boolean;text:string}|null>(null);
+  const showTip = (node:EventTarget | null)=>{
+    const button=node instanceof Element ? node.closest<HTMLElement>("[data-tip]") : null;
+    if(!button?.dataset.tip){ setTip(null);return; }
+    const r=button.getBoundingClientRect();
+    const above=r.top>140;
+    setTip({x:Math.max(135,Math.min(innerWidth-135,r.left+r.width/2)),y:above?r.top-9:r.bottom+9,above,text:button.dataset.tip});
+  };
   const [f, set] = useState(initial),
     [busy, lock] = useState(false),
     [error, fail] = useState(""),
     [sound, mute] = useState(true),
     [fx, setFx] = useState(() => {
       try {
-        return typeof window === "undefined" || localStorage.getItem("nf-battle-fx") !== "off";
+        return !!training || typeof window === "undefined" || localStorage.getItem("nf-battle-fx") !== "off";
       } catch {
         return true;
       }
     }),
     [stance, setStance] = useState<BattleStance>("steady");
+  const board=useRef<HTMLElement>(null);
   const [picked, pick] = useState(""),
     [tab, open] = useState(0),
     [selectedSkill, learn] = useState<string | null>(null),
@@ -152,82 +211,77 @@ export function FormationStage({
   } | null>(null);
   const trailTimersRef = useRef<number[]>([]);
   const contact = contactQueue[0] || null;
-  // 打击位移（2027-01-02）：命中/被击退/闪避 的贴身动作，纯 CSS 关键帧
-  const [knock, setKnock] = useState<
-    { seat: string; kind: KnockKind; key: number; dx: number; lift: number; rot: number; ms: number; bound?: boolean } | null
-  >(null);
-  const knockTimers = useRef<number[]>([]);
-  useEffect(() => () => knockTimers.current.forEach((t) => window.clearTimeout(t)), []);
-  // 大招：先停两秒出 Cut-in（喊出来），再让命中演出落下去（2027-01-02）
-  const [ultArmed, setUltArmed] = useState(true);
+  const settlement = useRef<{ battle?: BattleRecord } | null>(null);
+  // 父级刷新擂台或章节会卸载舞台，等最后一镜回位再交还控制。重播不创建新结算。
   useEffect(() => {
-    if (!contact || !contact.move.ultimate) {
-      setUltArmed(true);
-      return;
-    }
-    setUltArmed(false);
-    // 命中演出排在整段 Cut-in 之后落下（否则击退/闪白/伤害都被大字压住看不见）
-    const t = window.setTimeout(() => setUltArmed(true), ULTIMATE_TIMING.cutinMs);
+    if (contact || !settlement.current) return;
+    const pending = settlement.current;
+    settlement.current = null;
+    onChange?.(pending.battle);
+  }, [contact, f.revision, onChange]);
+  // 切屏先完整播完。用当前镜头的对象身份判定，跳镜及连续大招都不会偷跑一帧。
+  const [armed, arm] = useState<Contact | null>(null);
+  const ultArmed = !contact?.move.ultimate || armed === contact;
+  useEffect(() => {
+    if (!contact?.move.ultimate) return;
+    const t = window.setTimeout(() => arm(contact), ULTIMATE_TIMING.cutinMs);
     return () => window.clearTimeout(t);
-  }, [contact?.id]);
+  }, [contact]);
+  const [finished, finish] = useState<Contact | null>(null);
+  const replayTape = useRef<Contact[]>([]);
   const clearTrailTimers = () => {
     trailTimersRef.current.forEach((id) => window.clearTimeout(id));
     trailTimersRef.current = [];
   };
   useEffect(() => () => clearTrailTimers(), []);
+  const stopPlayback = () => {
+    clearTrailTimers();
+    replayTape.current = [];
+    setContactQueue([]);
+    setDisplayHp(null);
+    setTrailHp(null);
+    setHitPop(null);
+    setHpHitTarget("");
+    arm(null);
+    finish(null);
+  };
   const toggleFx = () => {
-    setFx((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("nf-battle-fx", next ? "on" : "off");
-      } catch {}
-      if (!next) {
-        clearTrailTimers();
-        setContactQueue([]);
-        setDisplayHp(null);
-        setTrailHp(null);
-        setHitPop(null);
-        setHpHitTarget("");
-      }
-      return next;
-    });
+    const next = !fx;
+    try {
+      if (!training) localStorage.setItem("nf-battle-fx", next ? "on" : "off");
+    } catch {}
+    if (!next) stopPlayback();
+    setFx(next);
   };
   const grace=useReleaseGrace(f.revision);
-  useEffect(()=>{
-    if (!contact) return;
+  const next = contactQueue[1];
+  const gap = contact?.replay && next && next.roundIndex !== contact.roundIndex ? ROUND_GAP_MS : 50;
+  useEffect(() => {
+    if (!contact || contact !== finished) return;
     const timer = window.setTimeout(() => {
-      setContactQueue((prev) => {
-        const rest = prev.slice(1);
-        if (!rest.length) {
-          setDisplayHp(null);
-          setTrailHp(null);
-          setHitPop(null);
-          setHpHitTarget("");
-        }
-        return rest;
-      });
-    }, contact.duration + 50 + (contact.move.ultimate ? ULTIMATE_TIMING.cutinMs : 0));
+      setHitPop(null);
+      if (next) setContactQueue((prev) => prev[0] === contact ? prev.slice(1) : prev);
+      else stopPlayback();
+    }, gap);
     return () => window.clearTimeout(timer);
-  },[contact]);
-  const handleHit = () => {
+  }, [contact, next, finished, gap]);
+  const handleHit = (beat=1,total=1) => {
     if (!contact?.move.target) return;
     const targetName = contact.move.target;
-    const dmg = contact.move.damage || 0;
+    // 服务端整招只结算一次，前端按接触点分配整数伤害。重演不触碰实战血量。
+    const damage=contact.move.damage||0;
+    const cumulative=(i:number)=>Math.round(damage*Math.pow(i/total,1.28));
+    const dmg=cumulative(beat)-cumulative(beat-1);
     const phase = contact.move.phase;
-    const effect = contact.move.effect || "";
-    const kind =
-      phase === "break" || /破防/.test(effect)
-        ? "break"
-        : phase === "counter"
-          ? "counter"
-          : /闪避|落空/.test(effect)
-            ? "evade"
-            : /招架|格挡|护住/.test(effect)
-              ? "guard"
-              : "hit";
+    const response = responseOf(contact.move);
+    const kind = response === "footwork" || response === "dodge" ? "evade"
+      : response === "break" || response === "guard" ? response
+      : phase === "counter" ? "counter" : "hit";
     const text =
+      total>1 ? beat===total?"合击 −"+damage : beat+"击 −"+cumulative(beat) :
+      response === "graze" ? `擦中 −${dmg}` :
       kind === "evade"
-        ? "闪身"
+        ? contact.move.effects?.step ? "移步" : response === "footwork" ? "身法" : "闪身"
         : kind === "break"
           ? `破防 −${dmg}`
           : kind === "counter"
@@ -236,47 +290,10 @@ export function FormationStage({
               ? dmg > 0 ? `招架 −${dmg}` : "招架"
               : dmg > 0 ? `−${dmg}` : "";
     if (text) {
-      setHitPop({ key: `${contact.revision}-${contact.stepIndex}`, target: targetName, text, kind });
-    }
-    {
-      // 打击位移（2027-01-02 · 物理层）：按伤害与站位算抛物线推距，推到舞台边夹住。
-      // 第三轮：① 大招 / 破防 / 重击 按拍连击（comboBeats：大招 3 拍、破防 2 拍、普通 1 拍）
-      //         ② 闪身方向解算（dodgeVector：外侧贴边就翻往里闪）
-      const seatIdx = f.fighters.findIndex((p) => p.name === targetName);
-      const seat = f.fighters[seatIdx]?.id;
-      if (seat && kind !== "guard") {
-        const k: KnockKind = kind === "evade" ? "dodge" : kind === "break" ? "break" : dmg >= 24 || kind === "counter" ? "heavy" : "hit";
-        const posX = SEAT_POS[slots[seatIdx]]?.x ?? 50;
-        const base = { damage: dmg, dir: (posX >= 50 ? 1 : -1) as 1 | -1, posPct: posX, stageWidth: 960 };
-        const beats =
-          k === "dodge"
-            ? [dodgeVector(base)]
-            : comboBeats({ ...base, kind: k, ...(contact.move.ultimate ? { beats: ULTIMATE_TIMING.comboBeats } : {}) });
-        // 拍点表（四轮）：三拍连击与 Cut-in 五拍共读同一张表（battle-ultimate.ultimateBeatSheet），
-        // 不再在这里写死 220ms——改拍速只改 ULTIMATE_TIMING.stepMs。
-        const bar = ultimateBeatSheet(ULTIMATE_TIMING);
-        const beatAt = (i: number) => bar.comboAt[i] ?? i * ULTIMATE_TIMING.stepMs;
-        const token = Date.now();
-        knockTimers.current.forEach((t) => window.clearTimeout(t));
-        knockTimers.current = [];
-        beats.forEach((v, i) => {
-          const key = token + i;
-          const fire = () =>
-            setKnock({ seat, kind: k, key, dx: v.dx, lift: v.lift, rot: v.rot, ms: v.ms, bound: v.clamped });
-          if (i === 0) fire();
-          else knockTimers.current.push(window.setTimeout(fire, beatAt(i)));
-        });
-        const last = beats[beats.length - 1];
-        const done = beatAt(beats.length - 1) + last.ms + 80;
-        knockTimers.current.push(
-          window.setTimeout(
-            () => setKnock((cur) => (cur && cur.key >= token && cur.key <= token + beats.length ? null : cur)),
-            done,
-          ),
-        );
-      }
+      setHitPop({ key: contact.id, target: targetName, text, kind });
     }
     if (dmg > 0 && !contact.replay) {
+      if(beat>1)clearTrailTimers();
       setHpHitTarget(targetName);
       const finalHp = f.fighters.find((p) => p.name === targetName)?.hp ?? 0;
       let nextVal = finalHp;
@@ -300,7 +317,7 @@ export function FormationStage({
     }
   };
   // 战录重演（2027-01-02 三轮）：把某一回合的招式按原样再演一遍——只放演出，不改血量、不结算
-  // 第四轮：同一套构造复用于「整场连播」——从第一回合一路演到最后一回合
+  // 跳镜复用开播时的完整队列，按原回合编号留停顿，跳过不能播放的空回合。
   const buildReplay = (rounds: FieldView["rounds"]): Contact[] => {
     const queue: Contact[] = [];
     for (const r of rounds) {
@@ -309,26 +326,34 @@ export function FormationStage({
         queue.push({
           id: `replay-${r.index}-${idx}-${queue.length}`,
           move: m,
-          art: m.move,
-          visual: visualFor(m.move, impactOf(m), m.effects?.fx),
+          art: m.signature?.art || m.move,
+          visual: visualFor(m.signature?.art || m.move, impactOf(m), m.effects?.fx, () => 0),
           revision: f.revision,
           stepIndex: queue.length,
           totalSteps: 0,
           sound,
           fx: true,
-          duration: contactDuration(m.phase),
+          duration: contactDuration(m),
           replay: true,
+          roundIndex: r.index,
         });
       });
     }
     return queue.map((c) => ({ ...c, totalSteps: queue.length }));
   };
+  const seekReplay = (index: number) => {
+    const queue = replayTape.current;
+    if (!queue[index] || (contact && !contact.replay)) return;
+    clearTrailTimers();
+    setHitPop(null);
+    arm(null);
+    finish(null);
+    setContactQueue(queue.slice(index));
+  };
   const playReplay = (rounds: FieldView["rounds"]) => {
     if (!fx || busy || contactQueue.length > 0) return;
-    const queue = buildReplay(rounds);
-    if (!queue.length) return;
-    clearTrailTimers();
-    setContactQueue(queue);
+    replayTape.current = buildReplay(rounds);
+    seekReplay(0);
   };
   const replayRound = (r: FieldView["rounds"][number]) => playReplay([r]);
   const replayAll = () => playReplay(f.rounds || []);
@@ -349,28 +374,33 @@ export function FormationStage({
   const foes = f.fighters.filter((p) => p.side !== me?.side && !p.out && p.hp > 0);
   const target = foes.find((p) => p.id === picked) || foes[0],
     turn = !!me && active && !!me.hp && !me.out && (actor === me || !!reply);
-  const disabled = !turn || busy,
+  const disabled = !turn || busy || !!contact,
     slots = formationSlots(f.fighters.length, f.fighters);
-  // 必杀宣言（2027-01-02）：角色自己写的那一句；够格的玩家与对手，开局就由本人落笔
-  // 二轮：不再只替玩家写；学成更好的必杀（swapTo）→ 自动换招重拟
-  type UltLine = { line: string; art?: string; drafted?: boolean; swapTo?: string };
-  const [ultLines, setUltLines] = useState<Record<string, UltLine>>(() => ({ ...(f.ultimates || {}) }));
+  // 旧档也只能显示和重拟本人的宣言。
+  const [ultLines, setUltLines] = useState(() => ownUltimate(f));
   const [ultBusyName, setUltBusyName] = useState<string | null>(null);
+  const [creating,setCreating]=useState(false);
+  const [inspiration,setInspiration]=useState("");
+  const [forgeError,setForgeError]=useState("");
+  const [baseArt,setBaseArt]=useState("");
   const ultTried = useRef<Set<string>>(new Set());
   useEffect(() => {
-    setUltLines({ ...(f.ultimates || {}) });
+    const current=ownUltimate(f);
+    setUltLines(prev=>me && prev[me.name]?.drafted && !current[me.name]?.drafted ? prev : current);
   }, [f.revision]);
-  const askUltimate = async (name: string, opts: { regen?: boolean; newArt?: string; occasion?: string } = {}) => {
-    if (!name || ultBusyName) return;
+  const askUltimate = async (name: string, opts: { regen?: boolean; newArt?: string; occasion?: string; technique?:boolean } = {}) => {
+    if (!name || name !== me?.name || ultBusyName) return;
     setUltBusyName(name);
+    setForgeError("");
     try {
-      const r = await fetch("/api/game/ultimate", {
+      const r = await request("/api/game/ultimate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sagaId,
           name,
           regenerate: !!opts.regen,
+          ...(opts.technique?{createTechnique:true,inspiration:inspiration.trim()}:{}),
           occasion: opts.occasion || (opts.regen ? "重写" : opts.newArt ? "换招" : "初始"),
           ...(opts.newArt ? { newArt: opts.newArt } : {}),
         }),
@@ -382,46 +412,50 @@ export function FormationStage({
           [name]: {
             line: j.line,
             ...(j.art ? { art: j.art } : prev[name]?.art ? { art: prev[name].art } : {}),
-            drafted: true,
+            drafted: j.drafted !== false,
+            signature:readSignature(j.signature,j.art) ||
+              (!opts.newArt && prev[name]?.signature ? {...prev[name].signature!,line:j.line} : undefined),
           },
         }));
-      }
+        if(opts.regen){setCreating(false);setInspiration("")}
+      }else if(opts.regen)setForgeError(j?.error || "招式未成，旧招仍在。");
     } catch {
-      /* 没配模型就不写，兜底句照用 */
+      if(opts.regen)setForgeError("暂时无法悟招，旧招仍在。");
     } finally {
       setUltBusyName(null);
     }
   };
   useEffect(() => {
-    // 开局就定好：玩家 + 够格对手，凡是还没由本人写过、或该换招的，逐个落笔（一次一人）
-    if (ultBusyName) return;
-    const map = f.ultimates || {};
-    for (const [name, u] of Object.entries(map)) {
-      const cur = ultLines[name];
-      if (cur?.drafted && !u.swapTo) continue;
-      const key = `${name}:${u.swapTo || "init"}`;
-      if (ultTried.current.has(key)) continue;
-      ultTried.current.add(key);
-      void askUltimate(name, u.swapTo ? { newArt: u.swapTo, occasion: u.drafted ? "换招" : "初始" } : {});
-      return;
-    }
+    if (training || ultBusyName || !me) return;
+    const name = me.name;
+    const u = ownUltimate(f)[name];
+    if (!u || (ultLines[name]?.drafted && !u.swapTo)) return;
+    const key = name + ":" + (u.swapTo || "init");
+    if (ultTried.current.has(key)) return;
+    ultTried.current.add(key);
+    const root=u.swapTo || u.art || f.skills.find(x=>!f.footwork?.includes(x)&&effectOf(x).force>0);
+    const technique=!!root && f.skills.includes(root) && !f.footwork?.includes(root) && effectOf(root).force>0;
+    void askUltimate(name,technique?{technique:true,newArt:root,occasion:u.drafted?"换招":"初始"}:{});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.name, f.revision, f.ultimates, ultBusyName, ultLines]);
   // 空串是明确选择的徒手。刚进场和只看目标时都不出招。
   const aiming = selectedSkill !== null && !disabled && !f.footwork?.includes(skill);
   const canHit = (id: string) => aiming && (!reply || reply.actor === id) && foes.some(p => p.id === id);
   const last = f.rounds.at(-1),
-    hit = contact?.move,
+    hit = contact && ultArmed && hitPop?.key === contact.id ? contact.move : undefined,
     chosen = f.bag.find((i) => i.name === item) || f.bag[0];
   const lines=(f.dialogue||[]).filter((line,i,all)=>!all.slice(i+1).some(x=>x.id===line.id)).slice(-3);
   const send = async (cmd: Cmd) => {
-    if (flight.current) return;
+    if (flight.current || (contact && cmd.kind !== "stop")) return;
+    if (cmd.kind!=="read") setCreating(false);
+    if (contact) stopPlayback();
     flight.current = true;
+    setTip(null);
     retry.current=cmd;
     lock(true);
     fail("");
     try {
-      const res = await fetch(arena ? "/api/game/world/arena" : "/api/game/battle", {
+      const res = await request(arena ? "/api/game/world/arena" : "/api/game/battle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -430,7 +464,7 @@ export function FormationStage({
           battleId: f.id,
           revision: f.revision,
           ...cmd,
-          ...(!f.spent.say && text.trim() && ["attack","respond","defend","run"].includes(cmd.kind) ? {speech:text.trim()} : {}),
+          ...(!f.spent.say && text.trim() && ["attack","respond","defend","run","footwork"].includes(cmd.kind) ? {speech:text.trim()} : {}),
         }),
       });
       const j = await res.json();
@@ -439,6 +473,7 @@ export function FormationStage({
       const lastRoundIdx = last?.index ?? 0;
       retry.current=null;
       set(j.field);
+      if(cmd.kind==="attack" && stance==="heavy" && (me?.momentum||0)>=3)setStance("steady");
       if (cmd.kind === "rename") rename("");
       if (cmd.kind === "say" || cmd.kind === "unmask") say("");
       if (!["read", "rename", "say", "bag"].includes(cmd.kind)) {
@@ -454,8 +489,8 @@ export function FormationStage({
         if (fx && moves.length) {
           clearTrailTimers();
           const queue: Contact[] = moves.map((m, idx) => {
-            const art = m.actor === me?.name && cmd.skill ? cmd.skill : m.move;
-            const visual = visualFor(art, impactOf(m), m.effects?.fx);
+            const art = m.signature?.art || (m.actor === me?.name && cmd.skill ? cmd.skill : m.move);
+            const visual = visualFor(art, impactOf(m), m.effects?.fx, () => 0);
             return {
               id: `${next.revision}-${idx}`,
               move: m,
@@ -466,7 +501,7 @@ export function FormationStage({
               totalSteps: moves.length,
               sound,
               fx: true,
-              duration: contactDuration(m.phase),
+              duration: contactDuration(m),
             };
           });
           // 单段与多段统一先锁住旧血量，待飞行到位命中顿挫瞬间再狠砍血条！
@@ -484,7 +519,7 @@ export function FormationStage({
           setHpHitTarget("");
         }
       }
-      if (j.field.result) onChange?.(j.battle);
+      if (j.field.result && cmd.kind !== "read") settlement.current = { battle:j.battle };
     } catch (e) {
       fail(e instanceof Error ? e.message : "未能出手");
     } finally {
@@ -494,11 +529,12 @@ export function FormationStage({
   };
   const forceStop = async () => {
     if (flight.current) return;
+    if (contact) stopPlayback();
     flight.current = true;
     lock(true);
     fail("");
     try {
-      const res = await fetch("/api/game/battle", {
+      const res = await request("/api/game/battle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "stop", sagaId, battleId: f.id }),
@@ -529,6 +565,16 @@ export function FormationStage({
     const id = setTimeout(() => ack(f.revision), 2300);
     return () => clearTimeout(id);
   }, [f.revision]);
+  useEffect(()=>{
+    const el=board.current;
+    if(!el)return;
+    arrangeSpeech(el);
+    if(typeof ResizeObserver==="undefined")return;
+    const observer=new ResizeObserver(()=>arrangeSpeech(el));
+    observer.observe(el);
+    el.querySelectorAll(".bf-piece,.bf-center,.bf-bubble").forEach(x=>observer.observe(x));
+    return ()=>observer.disconnect();
+  },[visible,f.revision,seen,aiming]);
   const chooseTarget = (id: string) => {
     if (!foes.some(p => p.id === id)) return;
     pick(id);
@@ -537,15 +583,17 @@ export function FormationStage({
     if (reply) void send({ kind: "respond", choice: "counter", ...move });
     else void send({ kind: "attack", target:id, ...move });
   };
-  const quick = (kind: string) =>
+  const quick = (kind: string) => {
+    if(kind==="attack" && foes.length>1 && !foes.some(p=>p.id===picked)){learn(skill);open(0);return}
     void send({ kind, target: target?.id, stance: kind === "attack" ? stance : undefined, note:note.trim() || undefined,
       skill:kind === "attack" || (kind === "run" && f.footwork?.includes(skill)) ? skill : "" });
+  };
   const bag = (op: string, name = chosen?.name) =>
     void send({
       kind: "bag",
       ...(arena ? { bagOp: op } : { op }),
       item: name,
-      ...(op === "use" && target ? { target: target.id } : {}),
+      ...(target ? { target: target.id } : {}),
     });
   const background = backdrop || f.backdrop || scenery(f);
   const landscape =
@@ -556,11 +604,23 @@ export function FormationStage({
         : f.backdrop === "/dungeon-scenes/sky-isle.webp"
           ? "shrine"
           : null;
+  const ultimateArt=me && ultLines[me.name]?.art;
+  const readyArt=ultimateArt && f.skills.includes(ultimateArt) && !f.footwork?.includes(ultimateArt) && !f.blockedSkills?.[ultimateArt] ? ultimateArt : "";
+  const signature=me && readyArt ? readSignature(ultLines[me.name]?.signature,readyArt) : undefined;
+  const canForge=f.skills.filter(x=>!f.footwork?.includes(x)&&effectOf(x).force>0);
+  const fullCharge=(me?.momentum || 0)>=3;
+  const lacksQi=!!signature && (me?.qi??40)<8;
   const pane = f.notice?.length && seen !== f.revision;
   if (!visible) return null;
   return createPortal(
     <section
       className="bf-stage"
+      onPointerOver={e=>showTip(e.target)}
+      onPointerLeave={()=>setTip(null)}
+      onFocus={e=>showTip(e.target)}
+      onBlur={()=>setTip(null)}
+      onKeyDown={e=>{ if(e.key==="Escape")setTip(null); }}
+      onScrollCapture={()=>setTip(null)}
       role="dialog"
       aria-modal="true"
       aria-label={f.gate || f.fighters.length === 9 ? "山门战阵" : "八方战阵"}
@@ -575,7 +635,12 @@ export function FormationStage({
       ) : (
         <img className="bf-scene" src={background} alt="" />
       )}
+      {tip && <div role="tooltip" className="bf-help" data-above={tip.above} style={{left:tip.x,top:tip.y}}>{tip.text}</div>}
       <header>
+        {training && <select aria-label="试招陪练" disabled={busy || !!contact} data-tip="切换陪练会重新开局。"
+          value={training.style} onChange={e=>training.change(e.target.value)}>
+          <option value="bold">好胜 · 陆云</option><option value="patient">谨慎 · 陆云</option><option value="formal">拘礼 · 陆云</option>
+        </select>}
         <strong>{f.place || (arena ? "地下擂台" : "野外")}</strong>
         <span>{f.clock}</span>
         {f.stock && <span role="status">保底演出中</span>}
@@ -605,15 +670,16 @@ export function FormationStage({
             {f.offer?"同意罢手":"求和"}
           </button>
         )}
-        <button disabled={busy} onClick={onClose}>
+        <button disabled={busy || (!!contact && !contact.replay && !!f.result)} onClick={onClose}>
           收起
         </button>
       </header>
       <div className="bf-body">
-        <aside className="bf-quick">
+        <aside className="bf-quick" aria-label="执行动作">
           {quickActions.map(([kind, label, icon]) => (
             <button
               key={kind}
+              data-tip={hints[kind]}
               disabled={disabled || !!reply || (kind === "attack" && !!f.footwork?.includes(skill))}
               onClick={() => quick(kind)}
             >
@@ -621,29 +687,15 @@ export function FormationStage({
               {label}
             </button>
           ))}
-          <div className="bf-stance-bar" role="group" aria-label="架势">
-            {stanceOrder.map((s) => (
-              <button
-                key={s}
-                data-stance={s}
-                aria-pressed={stance === s}
-                disabled={busy || !turn}
-                onClick={() => setStance(s)}
-              >
-                {stances[s].label}
-                {s === "heavy" && (me?.momentum || 0) >= 3 ? " · 大招" : ""}
-              </button>
-            ))}
-          </div>
         </aside>
-        <main>
+        <main ref={board} data-moving={!!contact} style={{ "--contact-duration": contact?.duration + "ms" } as CSSProperties}>
           {f.fighters.map((p, i) => {
             const impact = hit?.target === p.name;
             const shownHp = displayHp && displayHp[p.name] !== undefined ? displayHp[p.name] : p.hp;
             const shownTrail = trailHp && trailHp[p.name] !== undefined ? trailHp[p.name] : shownHp;
             const hpPct = p.max > 0 ? Math.max(0, Math.min(100, (100 * shownHp) / p.max)) : 0;
             const trailPct = p.max > 0 ? Math.max(hpPct, Math.min(100, (100 * shownTrail) / p.max)) : 0;
-            const mom = p.momentum || 0;
+            const mom = p === me ? p.momentum || 0 : 0;
             const stateTag = p.exposed
               ? { kind: "exposed", text: "破绽" }
               : mom >= 2
@@ -663,32 +715,21 @@ export function FormationStage({
                 data-exposed={!!p.exposed}
                 data-hp-hit={hpHitTarget === p.name ? "true" : undefined}
                 title={canHit(p.id) ? (f.aliases[skill] || skill || "徒手") + " · " + p.name : undefined}
-                data-out={p.out || !p.hp}
-                data-motion={knock && knock.seat === p.id ? knock.kind : undefined}
-                data-bound={knock && knock.seat === p.id && knock.bound ? "true" : undefined}
-                key={knock && knock.seat === p.id ? `${p.id}-${knock.key}` : p.id}
-                style={
-                  knock && knock.seat === p.id
-                    ? ({
-                        ["--knock-x" as string]: `${knock.dx}px`,
-                        ["--knock-lift" as string]: `${knock.lift}px`,
-                        ["--knock-rot" as string]: `${knock.rot}deg`,
-                        ["--knock-ms" as string]: `${knock.ms}ms`,
-                      } as CSSProperties)
-                    : undefined
-                }
+                data-out={p.out || !shownHp}
+                data-motion={impact ? responseOf(hit) : undefined}
+                data-engaged={contact && ultArmed && (contact.move.actor === p.name || contact.move.target === p.name) ? "true" : undefined}
+                key={p.id}
                 onClick={() => {
                   if (foes.includes(p)) chooseTarget(p.id);
                   else if (!p.masked) requestCharacterCard(p.name);
                 }}
               >
                 {popForMe && (
-                  <span key={`pop-${popForMe.key}`} className="bf-hit-pop" data-kind={popForMe.kind}>
+                  <span key={`pop-${popForMe.key}-${popForMe.text}`} className="bf-hit-pop" data-kind={popForMe.kind}>
                     {popForMe.text}
                   </span>
                 )}
                 <span
-                  key={impact ? `${contact?.revision}-${contact?.stepIndex}` : 0}
                   className="bf-face"
                   data-impact={impact ? hit.effect : ""}
                 >
@@ -699,7 +740,7 @@ export function FormationStage({
                       e.currentTarget.src = silhouetteForCharacter();
                     }}
                   />
-                  {stateTag && !p.out && p.hp > 0 && (
+                  {stateTag && !p.out && shownHp > 0 && (
                     <span className="bf-state-tag" data-kind={stateTag.kind}>
                       {stateTag.text}
                     </span>
@@ -707,7 +748,7 @@ export function FormationStage({
                   <small>
                     {p.out
                       ? "已退"
-                      : !p.hp
+                      : !shownHp
                         ? "倒地"
                         : p.guard
                           ? "守"
@@ -723,7 +764,8 @@ export function FormationStage({
                   </small>
                 </span>
                 <b>{p.name}</b>
-                {!!p.conditions?.length&&p.hp>0&&!p.out&&<span className="bf-conditions"
+                {p.readyFootwork && <span className="bf-step-tag">待闪</span>}
+                {!!p.conditions?.length&&shownHp>0&&!p.out&&<span className="bf-conditions"
                   aria-label={p.name+"的状态"} title={p.conditions.map(t=>t.kind+" · 余"+t.remaining+"次行动").join("，")}>
                   {p.conditions.map(t=><span key={t.kind}>{t.kind}{t.remaining}</span>)}
                 </span>}
@@ -738,21 +780,26 @@ export function FormationStage({
               </button>
             );
           })}
-          {contact?.move.ultimate && (
-            <div className="bf-ult-stage" data-armed={ultArmed ? "true" : undefined}>
+          {contact?.move.ultimate && !ultArmed && (
+            <div className="bf-ult-stage">
               <UltimateCutin
-                key={`ult-${contact.revision}-${contact.stepIndex}`}
-                plan={planUltimate({ move: contact.move, tone: effectOf(contact.art).tone })!}
+                key={contact.id}
+                fx={fx}
+                sound={sound}
+                reaction={responseOf(contact.move)}
+                opponent={f.fighters.find((p) => p.name === contact.move.target)?.portrait}
+                plan={planUltimate({ move: contact.move, tone: contact.move.signature?.tone || effectOf(contact.art).tone })!}
                 portrait={f.fighters.find((p) => p.name === contact.move.actor)?.portrait}
               />
             </div>
           )}
           {contact && fx && ultArmed && (
             <ArtImpact
-              key={`${contact.revision}-${contact.stepIndex}`}
+              key={contact.id}
               contact={contact}
               field={f}
               onHit={handleHit}
+              onFinish={() => finish(contact)}
             />
           )}
           {/* 阵前对话贴到说话人旁边，中间那块只留推演正文（2027-01-02） */}
@@ -760,17 +807,14 @@ export function FormationStage({
             <div className="bf-bubbles" aria-label="阵前对话" aria-live="polite">
               {lines.map((line) => {
                 const seat = f.fighters.find((p) => p.id === line.id);
-                const slot = seat ? slots[f.fighters.indexOf(seat)] : undefined;
-                const pos = slot ? SEAT_POS[slot] : undefined;
+                if(!seat)return null;
                 return (
                   <p
                     key={line.id}
                     className="bf-bubble"
                     data-self={line.id === me?.id}
                     data-side={seat?.side}
-                    data-seat={slot}
-                    data-pos={pos?.below ? "below" : "above"}
-                    style={pos ? { left: `${pos.x}%`, top: `${pos.y}%` } : undefined}
+                    data-speaker={line.id}
                   >
                     <b>{line.name}</b>
                     <span>「{line.words}」</span>
@@ -779,7 +823,7 @@ export function FormationStage({
               })}
             </div>
           )}
-          <article className="bf-center">
+          <article className="bf-center" data-targeting={aiming}>
             {pane ? (
               f.notice?.map((n) => (
                 <div className="bf-news" key={n.id} role="status">
@@ -789,12 +833,11 @@ export function FormationStage({
               ))
             ) : (
               <>
-                <h2>{aiming ? (f.aliases[skill] || skill || "徒手") + (reply ? " · 点来敌对轰" : " · 选对手")
-                  : f.result || (reply ? "应对拍" : actor?.name + " · 出招")}</h2>
-                {!last?.narration.includes("道：「")&&<p aria-live="polite">{last?.narration || "风过衣袂，四下无声。"}</p>}
-                {last?.events?.map((e) => (
-                  <p key={e}>{e}</p>
-                ))}
+                <h2>{aiming ? (reply ? "请选择来敌" : "请选择一个对手")
+                  : f.result || (reply ? "接招" : actor?.name + " · 出招")}</h2>
+                {aiming ? <p>{fullCharge && !lacksQi && stance==="heavy" && skill===readyArt && signature ? signature.title : f.aliases[skill] || skill || "徒手"} · {reply ? "对轰" : stances[stance].label}</p> :
+                  <p aria-live="polite">{last?.moves.length ? last.moves.map(m=>[m.move,m.effect,m.damage? "−"+m.damage:""].filter(Boolean).join(" ")).join("　") :
+                    last?.narration?.replace(/[^。！？]*?道：「[^」]*」/g,"").replace(/「[^」]+」/g,"")}</p>}
               </>
             )}
           </article>
@@ -839,50 +882,64 @@ export function FormationStage({
             {tab === 0 ? (
               <>
                 {me && ultLines[me.name] && (
-                  <div className="bf-ultimate" aria-label="我的必杀技">
+                  <section className="bf-ultimate" aria-label="我的必杀技">
                     <div className="bf-ultimate-h">
-                      <span>必杀 · 由你亲口喊出{ultLines[me.name].art ? ` · ${ultLines[me.name].art}` : ""}</span>
-                      <button
-                        type="button"
-                        disabled={!!ultBusyName}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          void askUltimate(me.name, { regen: true, occasion: "重写" });
-                        }}
-                        title="让角色自己重写一句（大模型以本人身份落笔）"
-                      >
-                        {ultBusyName === me.name ? "落笔…" : "换一句"}
-                      </button>
+                      <span>必杀{signature ? " · "+signature.form : ""}</span>
+                      {!training && <button type="button" className="bf-inscribe" aria-expanded={creating}
+                        disabled={!!ultBusyName||!!contact||!active||busy}
+                        onClick={()=>{setCreating(v=>!v);setForgeError("");setBaseArt(readyArt||canForge[0]||"")}}>
+                        {ultBusyName===me.name ? "领悟中…" : creating ? "收起招谱" : "悟招"}
+                      </button>}
                     </div>
-                    <em>{ultLines[me.name].line}</em>
-                  </div>
+                    {!creating && <button type="button" className="bf-charge" aria-label="施展必杀"
+                      data-full={fullCharge&&!lacksQi} disabled={!fullCharge||lacksQi||disabled||!!reply||!!ultBusyName}
+                      data-tip={signature ? signatureForms[signature.form]+" 源自"+signature.art+"。" : "攒足三势，再点对手出招。"}
+                      onClick={()=>{setStance("heavy");learn(readyArt||skill);fail("");}}>
+                      {readyArt && <ArtPlate name={readyArt} small signature={signature} className="bf-glyph"/>}
+                      <span>{signature?.title || readyArt || "重击"}{lacksQi?" · 气不足":fullCharge ? " · 出招" : ""}</span>
+                      <span aria-label={"战势"+(me.momentum||0)+"点"}>{[1,2,3].map(n=><i key={n} data-lit={(me.momentum||0)>=n}/>)}</span>
+                    </button>}
+                    {creating && <div className="bf-forge">
+                      {canForge.length>0 ? <>
+                        <select aria-label="绝技根基" value={baseArt} disabled={!!ultBusyName} onChange={e=>setBaseArt(e.target.value)}>
+                          {canForge.map(art=><option key={art} value={art}>{art}</option>)}
+                        </select>
+                        <input aria-label="招意" placeholder="招意选填 · 如潮退后再起" value={inspiration} disabled={!!ultBusyName}
+                          maxLength={100} onChange={e=>setInspiration(e.target.value)}/>
+                        {signature && <small>{signature.art} · {signatureForms[signature.form]}</small>}
+                        <button type="button" disabled={!!ultBusyName||!baseArt||busy||!active}
+                          onClick={()=>void askUltimate(me.name,{technique:true,newArt:baseArt,regen:true,occasion:"换招"})}>
+                          {ultBusyName ? "揣摩中…" : signature ? "改创绝技" : "领悟绝技"}
+                        </button>
+                      </> : <small>尚无可研习的攻击功法</small>}
+                      <button type="button" disabled={!!ultBusyName||busy||!active}
+                        onClick={()=>void askUltimate(me.name, { regen:true,occasion:"重写" })}>换一句</button>
+                      {forgeError && <small role="alert">{forgeError}</small>}
+                    </div>}
+                    {!creating && <em title={signature?.scene}>{ultLines[me.name].line}</em>}
+                    {!creating && signature && <small className="bf-signature-desc">{signatureForms[signature.form]}</small>}
+                    {!creating && forgeError && <small className="bf-forge-error">{forgeError}</small>}
+                  </section>
                 )}
-                {target && target.name !== me?.name && ultLines[target.name] && (
-                  <div className="bf-ultimate bf-ultimate-foe" aria-label={`${target.name}的必杀技`}>
-                    <div className="bf-ultimate-h">
-                      <span>
-                        {target.name}的必杀 · 由TA亲口喊出{ultLines[target.name].art ? ` · ${ultLines[target.name].art}` : ""}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={!!ultBusyName}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          void askUltimate(target.name, { regen: true, occasion: "重写" });
-                        }}
-                        title="让对方自己重写一句（大模型以他本人身份落笔）"
-                      >
-                        {ultBusyName === target.name ? "落笔…" : "让TA重说一句"}
-                      </button>
-                    </div>
-                    <em>{ultLines[target.name].line}</em>
-                  </div>
-                )}
-                <div className="bf-arts">
-                  {["", ...f.skills].map((s) => (
+                <h3 className="bf-category">进攻架势</h3>
+                <div className="bf-stance-bar" role="group" aria-label="进攻架势">
+                  {stanceOrder.map((s) => {
+                    const full = s === "heavy" && (me?.momentum || 0) >= 3;
+                    return <button key={s} data-stance={s} aria-pressed={stance===s}
+                      data-tip={full ? hints.ultimate : hints[s]} disabled={disabled || !!reply}
+                      onClick={()=>setStance(s)}>
+                      {stances[s].label}{full ? " · 大招" : ""}
+                    </button>;
+                  })}
+                </div>
+                <h3 className="bf-category">攻击招式</h3>
+                <div className="bf-arts" role="group" aria-label="攻击招式">
+                  {["", ...f.skills.filter(s=>!f.footwork?.includes(s))].map((s) => (
                     <button
                       key={s}
+                      aria-label={(f.aliases[s] || s || "徒手")+(f.blockedSkills?.[s]?" · "+f.blockedSkills[s]:"")}
                       aria-pressed={selectedSkill === s}
+                      data-tip={f.blockedSkills?.[s] || (s ? effectOf(s).description : "徒手直拳，不耗真气。")}
                       disabled={disabled || !!f.blockedSkills?.[s]}
                       onClick={() => {
                         learn(selectedSkill === s ? null : s);
@@ -890,10 +947,30 @@ export function FormationStage({
                         rename("");
                       }}
                     >
-                      {f.aliases[s] || s || "徒手"}{f.blockedSkills?.[s] && " · " + f.blockedSkills[s]}
+                      <ArtPlate name={s||"直拳"} small className="bf-glyph"/>
+                      <span>{f.aliases[s] || s || "徒手"}<small>{artIdentity(s||"直拳").use}{f.blockedSkills?.[s] && " · " + f.blockedSkills[s]}</small></span>
                     </button>
                   ))}
                 </div>
+                {!!f.guardArts?.length && <div className="bf-wards">
+                  <span>护体</span>{f.guardArts.map(art=><button key={art} aria-pressed={art===me?.readyWard} data-tip={effectOf(art).description+"。以这门功法格挡。"}
+                    disabled={disabled||!!reply && dest!==me} onClick={()=>void send(reply ? {kind:"respond",choice:"block",skill:art,note} : {kind:"defend",skill:art,note})}>
+                    <ArtPlate name={art} small className="bf-glyph"/>{art} · 防御</button>)}
+                </div>}
+                {!!f.footwork?.length && <>
+                  <h3 className="bf-category">身法 · 闪避与脱身</h3>
+                  <div role="group" aria-label="身法" className="bf-steps">
+                    {f.footwork.map(s => <div key={s}>
+                      <button data-tip={reply ? "踏步闪身。封路和重招会压缩闪避机会。" : "提前移步，下一次顺势闪避更容易。"}
+                        disabled={disabled || (!!reply && dest !== me)}
+                        onClick={()=>void send(reply ? {kind:"respond",choice:"dodge",skill:s,note} : {kind:"footwork",skill:s,note,target:target?.id})}>
+                        <ArtPlate name={s} small className="bf-glyph"/>{f.aliases[s] || s}<small aria-hidden="true">{reply ? "闪身" : "移步"}</small>
+                      </button>
+                      <button data-tip={hints.escape} disabled={disabled}
+                        aria-label={s+"脱身"} onClick={()=>void send(reply ? {kind:"respond",choice:"run",skill:s,note} : {kind:"run",skill:s})}>脱身</button>
+                    </div>)}
+                  </div>
+                </>}
                 {skill && <p className="bf-move-hint">
                   {effectOf(skill).description} · {effectOf(skill).force ? (me?.qi??40)>=8 ? "耗气 8" : "气力不足 · 平击" : "身法"}
                 </p>}
@@ -940,17 +1017,17 @@ export function FormationStage({
                     <span>×{chosen.quantity}</span>
                     {chosen.equipped && <span>已装备</span>}
                     {isUsableItem(chosen) && (
-                      <span>{USABLE_KIND_LABEL[(chosen as any).usable?.kind] || "可用"}</span>
+                      <span>{USABLE_KIND_LABEL[(chosen as any).usable?.kind] || "消耗品"}</span>
                     )}
                     {isMedicineItem(chosen) && <span>药</span>}
                     {isWeaponItem(chosen) && <span>兵</span>}
                   </div>
                 )}
                 <fieldset disabled={disabled || f.spent.bag}>
-                  <button disabled={!chosen} onClick={() => bag("show")}>
+                  <button data-tip={hints.show} disabled={!chosen} onClick={() => bag("show")}>
                     展示
                   </button>
-                  <button disabled={!chosen || !isUsableItem(chosen)} onClick={() => bag("use")}>
+                  <button data-tip={chosen && plainConsumable(chosen) ? "取用一份。对手能看见。" : hints.use} disabled={!chosen || !isUsableItem(chosen)} onClick={() => bag("use")}>
                     使用
                   </button>
                   <button disabled={!chosen || !isMedicineItem(chosen)} onClick={() => bag("eat")}>
@@ -969,14 +1046,32 @@ export function FormationStage({
                     </button>
                   ))}
                 </fieldset>
+                {last?.observation && <Sighting round={last} />}
               </>
             ) : (
               <div className="bf-history">
                 {(f.rounds?.length || 0) > 0 && (
                   <div className="bf-history-head">
+                    {contact?.replay && (
+                      <div className="bf-scrub">
+                        <span>第{contact.roundIndex}回合 · {contact.stepIndex + 1}/{contact.totalSteps}</span>
+                        <input
+                          type="range"
+                          aria-label="战录逐镜"
+                          min={1}
+                          max={contact.totalSteps}
+                          value={contact.stepIndex + 1}
+                          disabled={contact.totalSteps < 2}
+                          aria-valuetext={`第${contact.roundIndex}回合 · ${contact.move.actor} · ${contact.art}`}
+                          onChange={(e) => seekReplay(Number(e.currentTarget.value) - 1)}
+                        />
+                        <button type="button" className="bf-replay" onClick={stopPlayback}>结束回放</button>
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="bf-replay bf-replay-all"
+                      hidden={!!contact?.replay}
                       disabled={!canReplayAll()}
                       onClick={replayAll}
                       title="从第一回合一路连演到最后一回合（只放演出，不改血量、不结算）"
@@ -996,9 +1091,10 @@ export function FormationStage({
                     >
                       重演
                     </button>
-                    <p>
-                      {r.narration} {r.events?.join(" ")}
-                    </p>
+                    <div>
+                      <p>{r.narration} {r.events?.join(" ")}</p>
+                      <Sighting round={r} />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1019,18 +1115,19 @@ export function FormationStage({
             )}
           </div>
           <div className="bf-notes">
-            <input
-              aria-label="本事附言"
-              placeholder="附言（可选）"
+            <label><span>方式</span><input
+              aria-label="出招方式"
+              placeholder={reply ? "选填 · 沉腰卸力" : "选填 · 虚晃、封退路"}
               disabled={disabled}
               maxLength={100}
               value={note}
               onChange={(e) => write(e.target.value)}
-            />
+            /></label>
             <div className="bf-input">
+              <span>喊话</span>
               <input
-                aria-label="自由意图"
-                placeholder="喊话、试探、求和…"
+                aria-label="喊话"
+                placeholder="选填 · 随招喊出"
                 disabled={disabled || f.spent.say}
                 value={text}
                 maxLength={140}
@@ -1038,10 +1135,11 @@ export function FormationStage({
                 onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&text.trim())void send({kind:"say",text,target:target?.id})}}
               />
               <button
+                data-tip="只喊话。想边打边喊，写完直接点对手。"
                 disabled={disabled || f.spent.say || !text.trim()}
                 onClick={() => void send({ kind: "say", text, target: target?.id })}
               >
-                {f.spent.say ? "已言" : "开口"}
+                {f.spent.say ? "已言" : "单说"}
               </button>
             </div>
           </div>
@@ -1053,7 +1151,7 @@ export function FormationStage({
           key={picked}
           onTalk={(name) => {
             pick(f.fighters.find((p) => p.name === name)?.id || "");
-            document.querySelector<HTMLInputElement>(".bf-notes [aria-label=自由意图]")?.focus();
+            document.querySelector<HTMLInputElement>(".bf-notes [aria-label=喊话]")?.focus();
           }}
           onInteract={(name) => {
             const p = f.fighters.find((f) => f.name === name);
@@ -1065,6 +1163,7 @@ export function FormationStage({
         />
       </div>
       <footer>
+        {busy && <span role="status" className="bf-thinking">推演中…</span>}
         {error && <strong role="alert">{error}</strong>}
         {reply && turn ? (
           <>
@@ -1076,10 +1175,12 @@ export function FormationStage({
                 </em>
               )}
             </b>
+            {me?.readyFootwork && <span className="bf-prepared">{me.readyFootwork} · 待闪</span>}
             {(Object.keys(reactions) as (keyof typeof reactions)[]).map((choice) => (
               <button
                 key={choice}
-                disabled={busy || (dest === me && choice === "protect") || (choice === "counter" && !!f.footwork?.includes(skill))}
+                data-tip={hints[choice]}
+                disabled={busy || !!contact || (dest === me && choice === "protect") || (choice === "counter" && !!f.footwork?.includes(skill))}
                 {...grace(() =>
                   void send({
                     kind: "respond",
@@ -1091,16 +1192,16 @@ export function FormationStage({
                 )}
               >
                 <ActionIcon name={reactionIcons[choice]} />
-                {dest!==me&&choice==="block"?"防御自身":dest!==me&&choice==="run"?"独自逃跑":reactions[choice]}
+                {choice==="pass" && me?.readyFootwork && dest===me ? "顺势闪身" : dest!==me&&choice==="block"?"防御自身":dest!==me&&choice==="run"?"独自逃跑":reactions[choice]}
               </button>
             ))}
           </>
         ) : (
-          <span>
-            {f.result || last?.narration || [me?.name, target?.name].filter(Boolean).join("　对　")}
-          </span>
+          <span>{contact && !contact.replay ? contact.move.actor + " · " + contact.move.move + " → " + contact.move.target
+            : aiming ? "点红色目标出手" : f.result || (last?.moves.at(-1)?.effects?.feedback as string) ||
+              (last?.narration.includes("道：「") ? [me?.name,target?.name].filter(Boolean).join("　对　") : last?.narration) || f.place}</span>
         )}
-        {!active && !arena && (!!f.aftermath?.length || f.hasSettlement) && <BattleAfter key={f.id} sessionId={f.sessionId} battleId={f.id}/>}
+        {!active && !contact && !arena && (!!f.aftermath?.length || f.hasSettlement) && <BattleAfter key={f.id} sessionId={f.sessionId} battleId={f.id}/>}
       </footer>
     </section>,
     document.body,

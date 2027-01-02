@@ -458,6 +458,11 @@ export function threatSucceeds(actorPower: number, targetPower: number): boolean
   return a >= t * 1.1;
 }
 
+export const THREAT_OUTCOME = {
+  refused: { trustDelta: -8, fearDelta: -2, status: "refused" },
+  done: { trustDelta: -4, fearDelta: 10, status: "done" },
+} as const;
+
 const ZERO = { trustDelta: 0, fearDelta: 0, moneyDelta: 0, countsAttempt: false };
 
 /** 确定性结算一个动词。只有状态是真，演法交给 LLM；失败也有后果（信任、仇怨、被当场抓住）。 */
@@ -527,9 +532,9 @@ export function resolveVerb(input: ResolveInput): VerbOutcome {
     case "threaten": {
       if (!opt.enabled) return { ...base, status: "refused", line: opt.reason || "威胁不到她。", facts: [] };
       if (!threatSucceeds(ctx.actor.power ?? 0, t.power ?? 0)) {
-    return { ...base, ...ZERO, trustDelta: -8, fearDelta: -2, status: "refused", line: `${t.name}冷笑一声：“凭你？”——她不吃这一套。`, countsAttempt: true, intent: `出言威胁${t.name}，却没能压住对方。`, facts: [fact(ctx, verb, "威胁不成反结怨", input.day, input.witnesses)] };
+    return { ...base, ...ZERO, ...THREAT_OUTCOME.refused, line: `${t.name}冷笑一声：“凭你？”——她不吃这一套。`, countsAttempt: true, intent: `出言威胁${t.name}，却没能压住对方。`, facts: [fact(ctx, verb, "威胁不成反结怨", input.day, input.witnesses)] };
       }
-    return { ...base, ...ZERO, trustDelta: -4, fearDelta: 10, status: "done", line: `${t.name}退了半步，垂下眼：“……你想怎样。”`, countsAttempt: true, intent: `以武力压住${t.name}，令对方退让。`, facts: [fact(ctx, verb, "以武力压住对方", input.day, input.witnesses)] };
+    return { ...base, ...ZERO, ...THREAT_OUTCOME.done, line: `${t.name}退了半步，垂下眼：“……你想怎样。”`, countsAttempt: true, intent: `以武力压住${t.name}，令对方退让。`, facts: [fact(ctx, verb, "以武力压住对方", input.day, input.witnesses)] };
     }
     case "detain":
     case "crossline": {

@@ -190,7 +190,8 @@ describe("v3.77.0 接线", () => {
   it("主引擎用 stateWriter 落关系回执并回传 relationUpdates", () => {
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("parseRelationReceipt(parsed.relationRaw, knownNames)");
-    expect(engine).toContain("stateWriter.updateSheets<RelationReceiptApplied[]>");
+    expect(engine).toContain("await editSaga(sagaId, async (tx)");
+    expect(engine).toContain("fillTurnRelations(changes, action, explicit");
     expect(engine).toContain("applyRelationReceipts(sheets, receipts");
     expect(engine).toMatch(/relationUpdates,/);
   });

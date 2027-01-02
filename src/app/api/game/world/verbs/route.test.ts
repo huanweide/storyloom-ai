@@ -37,6 +37,47 @@ beforeEach(()=>{
   db.decide.mockReset().mockResolvedValue(JSON.stringify({npcSay:"收下了。",accepted:true,warmth:3}));
 });
 
+const perform=(verb:string,words="")=>POST(new Request(url,{method:"POST",body:JSON.stringify({
+  sessionId:"s",target:"周掌柜",verb,words,
+})}));
+describe("即时行动约束",()=>{
+  it.each([
+    ["talk", {attire:{restraints:["gag"]}}],
+    ["look", {attire:{restraints:["blindfold"]}}],
+    ["gift", {attire:{restraints:["wrist"]}}],
+    ["touch", {trainingState:{fainted:true}}],
+    ["invite", {attire:{restraints:["suspension"]}}],
+  ] as const)("菜单与实际提交都拦下 %s，不扣钱、不写关系、不请求模型",async(verb,condition)=>{
+    Object.assign(db.sheets.陆遥,condition);
+    const menu=(await (await GET(new Request(url))).json()).menu;
+    const option=menu.groups.flatMap((g:any)=>g.verbs).find((v:any)=>v.id===verb);
+    expect(option).toMatchObject({enabled:false,reason:expect.any(String)});
+    const response=await (verb==="gift"?give(0):perform(verb));
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe(option.reason);
+    expect(db.writes).toBe(0);
+    expect(db.decide).not.toHaveBeenCalled();
+  });
+  it("蒙眼不可观察但仍能答话，无法透过菜单偷看相貌",async()=>{
+    db.sheets.陆遥.attire={restraints:["blindfold"]};
+    db.sheets.周掌柜.appearance="鬓边一枝银钗";
+    const data=await (await GET(new Request(url))).json();
+    expect(JSON.stringify(data)).not.toContain("鬓边一枝银钗");
+    const verbs=data.menu.groups.flatMap((g:any)=>g.verbs);
+    expect(verbs.find((v:any)=>v.id==="talk").enabled).toBe(true);
+    expect(verbs.find((v:any)=>v.id==="leave").enabled).toBe(true);
+  });
+  it("递礼时身体状态在决策后改变，交割前重读，不扣钱物",async()=>{
+    db.decide.mockImplementationOnce(async()=>{
+      db.sheets.陆遥.trainingState={fainted:true};
+      return JSON.stringify({npcSay:"收下了。",accepted:true,warmth:3});
+    });
+    expect((await give(0)).status).toBe(409);
+    expect(db.writes).toBe(0);
+    expect(db.items[0].quantity).toBe(2);
+  });
+});
+
 describe("互动台递礼一次",()=>{
   it("连点两次仅扣一份，接收人和关系与钱物一起保存",async()=>{
     const offer=await (await GET(new Request(url))).json();

@@ -28,7 +28,7 @@ describe("互动抽屉 3D 假人（挂载 Doll3D · 无红点 · 纯悬浮 · �
     expect(src).not.toContain("NUDE_ATTIRE");
     expect(read("src/components/game/saga/InteractionHub.tsx")).toContain("attire={sheets[activeName]?.attire}");
     const pink = read("src/core/game/pink-layers.ts");
-    expect(pink).toContain('const accessory = attire.worn?.accessory ? active("accessory") : !attire.off?.accessory;');
+    expect(pink).toContain('const accessory = attire.worn?.accessory ? active("accessory") : defaultAccessory && !attire.off?.accessory;');
     expect(pink).toContain("nude: onCount === 0");
   });
 

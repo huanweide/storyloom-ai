@@ -66,6 +66,7 @@ export const INTENT_LABEL: Record<ThreadIntent, string> = {
 export type Resolution = "agreed" | "refused" | "clarified";
 
 export interface ThreadMessage {
+  eventId?: string;
   id: string;
   from: string;
   round: number;
@@ -490,14 +491,16 @@ export function advanceThreads(threads: RemoteThread[], input: AdvanceInput): Ad
     if ((t.replyDueRound ?? Infinity) > input.round) return t;
     advanced += 1;
 
+    const members = t.kind === "group" ? t.members.filter(n=>n && n!==input.playerName) : [];
+    const candidates = members.filter(name=>!input.available || input.available(name));
     const speaker = t.kind === "group"
-      ? pick(t.members.filter(Boolean), input.seed, `${t.id}-${t.turns}`) || t.with
+      ? (candidates.length ? pick(candidates, input.seed, `${t.id}-${t.turns}`) : members[0] || t.with)
       : t.with;
 
     // ③ 不回：有图谋在身 / 觉得危险 / 不方便留话。给得出理由才允许沉默。
-    if (input.available && !input.available(speaker)) {
+    if (speaker===input.playerName || (t.kind==="group" ? !candidates.length : input.available && !input.available(speaker))) {
       const reason = pick(
-        ["他没回。这会儿不方便留话。", "消息递出去了，一直没有回音。", "他看见了，但没答。"],
+        ["他没回。这会儿不方便留话。", "消息递出去了，一直没有回音。", "这边只等到一阵沉默。"],
         input.seed, `${t.id}-silent-${t.turns}`
       );
       silences.push({ threadId: t.id, npc: speaker, reason });
@@ -555,7 +558,7 @@ export function advanceThreads(threads: RemoteThread[], input: AdvanceInput): Ad
 
     // 群聊自生长：回完话，另一个人可能自己接一句（整段往来里最多一句）
     if (t.kind === "group" && (t.members || []).length > 1) {
-      const others = t.members.filter((m) => m && m !== speaker);
+      const others = candidates.filter(m=>m!==speaker);
       if (others.length) {
         const talker = pick(others, seed, `${t.id}-amb-${t.turns}`);
         const ambient = pick(
@@ -686,7 +689,8 @@ export function normalizeThreads(raw: unknown): RemoteThread[] {
             round: Number.isFinite(Number(m.round)) ? Number(m.round) : 0,
             text: String(m.text).slice(0, 240),
             by: m.by === "player" || m.by === "npc" ? m.by : "world",
-            ...(m.closing ? { closing: true } : {}),
+            ...(typeof m.eventId==="string" ? {eventId:m.eventId} : {}),
+          ...(m.closing ? { closing: true } : {}),
           }))
       : [];
     const resolution =

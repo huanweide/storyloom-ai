@@ -50,10 +50,10 @@ describe("v3.81.0 · 功能状态联动正文", () => {
     expect(board).toContain("听见了实话");
   });
 
-  it("引擎两处在场过滤：只带伤/束缚/痕迹/姿态的卡也会进正文", () => {
+  it("在场伤势进入正文，传音不会读取整场衣装", () => {
     const engine = read("src/core/game/game-engine.ts");
     expect(engine).toContain("(a.wounds || []).length > 0 || (a.restraints || []).length > 0 || (a.marks || []).length > 0");
-    expect(engine).toContain("(r.attire.wounds || []).length > 0 || (r.attire.restraints || []).length > 0 || (r.attire.marks || []).length > 0");
+    expect(engine).toContain("dispatchPrompt(jobs,rawSheets,memory)");
     expect(engine).toContain("ctx.attireBoard = buildAttireContext({ present: attireRows });");
   });
 });

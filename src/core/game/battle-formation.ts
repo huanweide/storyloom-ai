@@ -1,5 +1,11 @@
 import type { BattleRound, BattleSide } from "./battle-types";
 import type { UnifiedInventoryItem } from "./unified-inventory";
+// 旧档只标作消耗品的普通物件可以取用，不猜测药效，不碰装备与任务物品。
+export function plainConsumable(i:{name?:string;rawCategory?:string;category?:string;craft?:unknown;usable?:unknown;equipped?:boolean;effect?:unknown}) {
+  return (i.rawCategory ?? i.category)==="consumable" && !i.craft && !i.usable && !i.equipped && !i.effect &&
+    !/药|丹|毒|暗器|秘籍|medicine|potion/.test(i.name||"");
+}
+
 export type BattleStance = "feint" | "steady" | "heavy";
 export const stances: Record<BattleStance, { label: string; cue: string }> = {
   feint: { label: "虚招", cue: "虚实难测" },
@@ -37,6 +43,8 @@ export type Seat = {
   masked: boolean;
   out?: boolean;
   guard?: boolean;
+  readyFootwork?: string;
+  readyWard?: string;
   probes?: number;
   /** 战势/连势层数（0-3） */
   momentum?: number;
@@ -70,16 +78,18 @@ export type FieldView = {
   };
   offer?:string;
   dialogue?:{id:string;name:string;words:string}[];
-  /** 各人的必杀宣言（玩家 + 够格对手才带；2027-01-02） */
+  /** 仅本人可编辑的必杀。战录只可从当招得知对手已经亮出的内容。 */
   ultimates?: Record<string, {
     line: string;
     art?: string;
     drafted?: boolean;
+    signature?: import("./battle-signature").Signature;
     /** 该换招了：新学成的必杀（登堂且劲道不低于旧必杀），阵前自动请角色重拟一句 */
     swapTo?: string;
   }>;
   spent: { say?: boolean; bag?: boolean };
   skills: string[];
+  guardArts?:string[];
   footwork?: string[];
   blockedSkills?: Record<string, string>;
   aliases: Record<string, string>;
@@ -89,3 +99,51 @@ export type FieldView = {
   rounds: BattleRound[];
   result?: string;
 };
+
+// 旧版快照可能携带全场宣言。没有可靠的本人席位就不返回任何预设。
+export function ownUltimate(field: Pick<FieldView, "fighters" | "me" | "ultimates">): NonNullable<FieldView["ultimates"]> {
+  const name = field.me && field.fighters?.find(p => p.id === field.me)?.name;
+  const entries = field.ultimates;
+  return name && entries && Object.hasOwn(entries, name) ? { [name]: entries[name] } : {};
+}
+
+// 把旧本事面板与新定招一并投影，防止能力刷新绕过人物卡。原卡仍供本人出招。
+function privateTitles(panel:unknown,profile:unknown):string[]{
+  const old=panel as {ultimate?:{name?:string}} | undefined;
+  const own=profile as {art?:string;title?:string;signature?:{title?:string}} | undefined;
+  return [old?.ultimate?.name,own?.title,own?.signature?.title].filter((t):t is string=>typeof t==="string" && !!t.trim() && t!==own?.art);
+}
+export function visiblePower<T>(panel:T, profile?:unknown):T {
+  if(!panel || typeof panel!=="object")return panel;
+  const titles=privateTitles(panel,profile);
+  const out={...panel,ultimate:null} as Record<string,unknown>;
+  if(!titles.length)return out as T;
+  if(Array.isArray(out.arts))out.arts=out.arts.filter(row=>!titles.includes(row?.name));
+  // 概述和成长记要有时复述招名。在可见副本里处理，不回写角色。
+  function mask(value:unknown):unknown {
+    if(typeof value==="string")return titles.reduce((s,t)=>s.replaceAll(t,"一式武学"),value);
+    if(!value || typeof value!=="object")return value;
+    if(Array.isArray(value))return value.map(mask);
+    return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,mask(item)]));
+  }
+  return mask(out) as T;
+}
+// 查询和保存角色时都只投影副本，不能从非本人卡片上预读必杀。
+export function visibleFighterCard<T extends object>(card: T, name: string, viewer: string): T {
+  if (name === viewer && !!viewer) return card;
+  const out: T & { ultimate?: unknown; ultimateLine?: unknown } = { ...card };
+  const projected=out as Record<string,unknown>;
+  const titles=privateTitles(projected.powerPanel,out.ultimate);
+  if(titles.length){
+    for(const key of ["abilities","moves"]){
+      const names=projected[key];
+      if(Array.isArray(names))projected[key]=names.filter(n=>!titles.includes(n));
+    }
+    const study=projected.study as {lessons?:{name:string}[]}|undefined;
+    if(Array.isArray(study?.lessons))projected.study={...study,lessons:study.lessons.filter(row=>!titles.includes(row?.name))};
+  }
+  if(projected.powerPanel)projected.powerPanel=visiblePower(projected.powerPanel,out.ultimate);
+  delete out.ultimate;
+  delete out.ultimateLine;
+  return out;
+}

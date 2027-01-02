@@ -320,8 +320,8 @@ describe("v3.74.0 接线：后端一道门，前端两种走法，右下角实�
     expect(panel).toContain("<RelationDesk");
     expect(panel).toContain("liveLine={liveLine}");
     expect(panel).toContain("onView={(v) => setRelView(v)}");
-    expect(panel).toContain("syncAttireRelation(payload)");
-    expect(panel).toContain('action: "attire", cmd:');
+    expect(panel).toContain("if (res.relation) setRelView(res.relation)");
+    expect(panel).not.toContain('action: "attire", cmd:');
     expect(panel).toContain("deedLocked");
     // 2026-12-26：v3.104 互动页重构后妆阁不再挂暗牢入口（职责纯净），改作封条
     expect(panel).not.toContain("at-dungeon-link");

@@ -1,3 +1,4 @@
+import { ownUltimate } from "./battle-formation";
 /**
  * battle-ledger.ts —— 战录（战斗记录）纯函数层（v3.92 · 战录升级）
  *
@@ -138,7 +139,10 @@ export function normalizeBattleRecord(raw: BattleRecord): BattleRecord {
   const knownBy = Array.isArray(raw.knownBy)
     ? Array.from(new Set(raw.knownBy.map((s) => String(s || "").trim()).filter(Boolean)))
     : raw.knownBy;
-  return { ...raw, venue, ...(knownBy ? { knownBy } : {}) };
+  const formation = raw.formation;
+  return { ...raw, venue, ...(knownBy ? { knownBy } : {}),
+    ...(formation?.ultimates ? { formation: { ...formation, ultimates: ownUltimate(formation) } } : {}),
+  };
 }
 
 /** 一行摘要（右栏 / 战录台 / 胶囊共用）：双方 + 结局。 */

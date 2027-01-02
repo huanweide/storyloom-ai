@@ -247,7 +247,8 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     .map((i: any) => String(i.name || "").trim())
     .filter(Boolean);
   const mergedEquip = [...new Set([...equip.names, ...bagEquipNames])].slice(0, 8);
-  const realm = String(s.realm || s.cultivation || s.level || "").trim();
+  const cultivation = typeof s.cultivation === "object" ? s.cultivation?.realm : s.cultivation;
+  const realm = String(s.realm || cultivation || s.level || "").trim();
   const arenaRank = String(s.arenaRank || "").trim();
   const supreme = reversedMaster(s);
   const injured = s.study?.reverseState?.phase === "伤脉";

@@ -9,15 +9,12 @@ import { join } from "node:path";
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
 describe("v3.33.0 页面接线", () => {
-  it("v3.86.0 传音内部挂上 WorldFeed：页面不再外显，每轮仍传入刷新键", () => {
+  it("独立幕后按回合刷新，传音只加载会话", () => {
     const page = read("src/app/gamesaga/[sagaId]/page.tsx");
     const chat = read("src/components/game/saga/ChatCenter.tsx");
-    expect(page).not.toMatch(/<WorldFeed\b/);
-    expect(page).toContain("refreshKey={turns.length}");
-    expect(chat).toContain('import { WorldFeed } from "./WorldFeed"');
-    expect(chat).toContain("<WorldFeed");
-    expect(chat).toContain("refreshKey={refreshKey}");
-    expect(chat).toContain('setView("chat")');
+    expect(page).toMatch(/<BackstageDrawer[^]*?refreshKey=\{turns.length\}/);
+    expect(page).toContain('open={chatPane === "chat"}');
+    expect(chat).not.toMatch(/WorldFeed|backstage-tab-count|world\/feed/);
   });
 
   it("页面给骰子传成功率：落定结果按成功/失败显青玉/灰暗", () => {

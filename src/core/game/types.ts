@@ -20,7 +20,7 @@ export type GameActionType =
   | "rest"      // 休息/恢复
   | "option"    // 选择了编号选项
   | "custom"    // 自定义文本输入
-  | "declare"   // 玩家声明一个世界事实（R9：共享叙事权威）
+  | "declare"   // 兼容旧客户端，进入回合时统一转为意图
   | "pass";     // 空过：不指定行动，让 AI 按局势自行合理推进
 
 export const ACTION_LABELS: Record<GameActionType, string> = {
@@ -32,7 +32,7 @@ export const ACTION_LABELS: Record<GameActionType, string> = {
   rest: "休息",
   option: "选项",
   custom: "自定义",
-  declare: "声明事实",
+  declare: "提出意向",
   pass: "空过",
 };
 
@@ -170,7 +170,7 @@ export interface GameActionInput {
   actionText: string;       // 自定义文本 或 按钮标签
   selectedOption?: number;  // 如果选了编号选项
   selectedOptionText?: string; // 上一轮选项对应的文本（承接分支用，由引擎从 states 补全）
-  /** 玩家声明事实（actionType=declare 时使用）：一句话既定事实，引擎校验后并入世界状态 */
+  /** 兼容旧版行动文字，等同普通意图，禁止直接写入世界事实 */
   declareText?: string;
   /** JEV 分流：轻回合（看一眼/挪一步）只写过场，不展开——节奏不该被小事拖慢 */
   light?: boolean;

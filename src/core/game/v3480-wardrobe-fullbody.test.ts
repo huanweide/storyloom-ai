@@ -398,10 +398,11 @@ describe("v3.48.0 · 接线（路由 / 面板 / 引擎/提示词 已看得到姿
     expect(engine).toContain("import { attireOfSheetGendered, buildAttireContext } from \"./attire\";");
     expect(engine).toContain("ctx.attireBoard = buildAttireContext({ present: attireRows });");
     const face = readSrc("app/api/game/world/face/route.ts");
-    expect(face).toContain("attireMe: attireContextLine(");
+    expect(face).toContain("!recipient.blind && {");
+    expect(face).toContain("attireMe: attireContextLine(me,visibleOutfit(allSheets[me]))");
     expect(face).toContain("attireTarget: attireContextLine(");
     const chat = readSrc("app/api/game/world/chat/route.ts");
-    expect(chat).toContain("buildAttireContext({ present: rows })");
+    expect(chat).toContain("attire:attireOfSheetGendered(speakerSheet)");
     const ctx = readSrc("core/game/attire.ts");
     expect(ctx).toContain("【姿态 · 束缚 · 痕迹 · 必须当真】");
     expect(ctx).toContain("姿态：${ATTIRE_POSE_LABEL[ta.pose]}");

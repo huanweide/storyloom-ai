@@ -1,18 +1,8 @@
 "use client";
 
 /**
- * WorldFeed —— 右侧常驻的「传音 · 世界动静」动态流
- *
- * 用户定调（2026-12-19）：
- *   「正文左右侧是空的——渲染最后变化的界面，可以选『A-B 传音了』『B-C 传音了』」
- *   「传音界面可以点开对方 NPC，查看对方传音记录、对方的传音角色/联系人、聊天记录（有卡即可）」
- *   「传音与互动全程显示默认开启」「一切皆正文，一切皆渲染 UI」
- *
- * 它只做一件事：把 /api/game/world/feed 聚合出来的「最近变化」与「联系人卡」渲染出来。
- *   · 最近变化：每条一行「{from} → {to} 传音了」＋预览；点开看完整对话气泡（.wf-transcript）
- *   · 联系人卡：首字头像 / 姓名 / 关系或说明 / 性别徽标 / 「新」角标；点开看此人的传音记录，
- *     再点「查看完整传音」交给页面打开 ChatCenter（onOpenChat）
- *   · 默认展开；关闭后收成一枚小胶囊，状态记在 localStorage `novel-smith:world-feed-open`
+ * BackstageDrawer 承载独立的幕后场景。只在玩家打开后读取，收起即停止轮询。
+ * 旧浮栏模式保留联系人和传音记录浏览，嵌入模式仅呈现场景与已知联系人入口。
  *
  * 约束：
  *   · 固定吸附在页面右侧（宽 248px；<1180px 收窄；<900px 变成底部小条/底部面板）
@@ -61,10 +51,9 @@ interface Props {
   className?: string;
   /** v3.34.0：别的大抽屉（此身/世情/互动/传音/群像…）开着时，给它们让位——不压、不叠、不混排 */
   hidden?: boolean;
-  /** v3.86.0：嵌入传音抽屉内部（不再外显成右侧浮栏/胶囊）；此时占满父容器、常开、不读写折叠偏好 */
+  /** 独立幕后抽屉内占满空间，不改旧浮栏的折叠偏好。 */
   embedded?: boolean;
-  /** 幕后折子数量变动时通知外层 Tab 显示数字徽标 */
-  onSceneCountChange?: (count: number) => void;
+  onClose?: () => void;
 }
 
 const OPEN_KEY = "novel-smith:world-feed-open";
@@ -180,7 +169,28 @@ function Transcript({ item }: { item: FeedItem }) {
   );
 }
 
-export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded, onSceneCountChange }: Props) {
+export function BackstageDrawer({ onClose, ...props }: Pick<Props, "sagaId" | "sessionId" | "refreshKey" | "onOpenChat"> & { onClose: () => void }) {
+  useEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[role="alertdialog"]')) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [onClose]);
+
+  return (
+    <div className="zc-mask" onClick={onClose}>
+      <div className="zc-panel" role="dialog" aria-modal="true" aria-label="幕后" onClick={(e) => e.stopPropagation()}>
+        <WorldFeed {...props} embedded onClose={onClose} />
+      </div>
+    </div>
+  );
+}
+
+export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className, hidden, embedded, onClose }: Props) {
   const [open, setOpen] = useState(true);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [contacts, setContacts] = useState<ContactCard[]>([]);
@@ -238,7 +248,6 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
           setContacts(toContacts(json.contacts));
           const sc = Array.isArray(json.scenes) ? (json.scenes as OffscreenScene[]) : [];
           setScenes(sc);
-          onSceneCountChange?.(sc.length);
           if (json.config) setConfig(normalizeOffscreenConfig(json.config));
           setExpandedSceneId((cur) => cur && sc.some((s) => s.id === cur) ? cur : (sc[0]?.id ?? null));
           setState("ok");
@@ -246,7 +255,6 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
           setItems([]);
           setContacts([]);
           setScenes([]);
-          onSceneCountChange?.(0);
           setState("failed");
         }
       } catch {
@@ -339,7 +347,6 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
       }
       const nextList = Array.isArray(json.scenes) ? json.scenes : [json.scene, ...scenes];
       setScenes(nextList);
-      onSceneCountChange?.(nextList.length);
       setExpandedSceneId(json.scene.id);
       if (!isContinue) setManualHint("");
       setState("ok");
@@ -357,11 +364,7 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
   if (hidden && !embedded) return null;
 
   if (embedded) {
-    const freqLabel = !config.enabled
-      ? "自动关"
-      : config.everyRounds <= 0
-        ? "仅大事"
-        : `每${config.everyRounds}轮`;
+    const freqLabel = config.enabled ? "仅大事" : "自动关";
     const focusLabel = (f?: OffscreenFocus) =>
       f === "self" ? "涉己" : f === "world" ? "江湖" : "智能";
 
@@ -385,11 +388,14 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
               onClick={() => setShowSettings((v) => !v)}
               data-testid="backstage-settings-btn"
               aria-expanded={showSettings}
-              title="频率与开关"
+              title="自动开关与倾向"
             >
               <Icon name="sliders" size={13} />
               <span>{freqLabel}</span>
             </button>
+            {onClose && (
+              <button type="button" className="zc-x wf-dismiss" aria-label="收起幕后" autoFocus onClick={onClose}>✕</button>
+            )}
           </div>
 
           {showSettings && (
@@ -402,19 +408,6 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
               >
                 {config.enabled ? "自动开" : "自动关"}
               </button>
-              <span className="wf-cfg-sep" aria-hidden />
-              {[1, 2, 3, 0].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  disabled={!config.enabled}
-                  className={`wf-chip-toggle${config.everyRounds === n ? " is-on" : ""}`}
-                  onClick={() => void saveConfig({ everyRounds: n })}
-                  data-testid={`backstage-freq-${n}`}
-                >
-                  {n === 0 ? "仅大事" : `每${n}轮`}
-                </button>
-              ))}
               <span className="wf-cfg-sep" aria-hidden />
               {(["auto", "self", "world"] as OffscreenFocus[]).map((f) => (
                 <button
@@ -458,7 +451,7 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !peeking && !continuingId) void peekNextScene();
               }}
-              placeholder={manualFocus === "self" ? "引子提示词（可留空，如：五绝议论我揍了徐凤年）" : "引子提示词（可留空，如：西毒与东邪争古窑暗仓）"}
+              placeholder={manualFocus === "self" ? "引子（选填） · 她关了门，怎么说我？" : "引子（选填） · 酒楼打烊后，谁在偷吃？"}
               data-testid="backstage-hint-input"
             />
             <button
@@ -498,6 +491,9 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
                   const isExp = expandedSceneId === sc.id;
                   const seqNo = sc.seq || (scenes.length - idx);
                   const isCont = continuingId === sc.id;
+                  const reachable = isExp && onOpenChat
+                    ? [...new Set(sc.cast)].filter((name) => contacts.some((c) => c.name === name))
+                    : [];
                   return (
                     <article
                       key={sc.id}
@@ -553,6 +549,15 @@ export function WorldFeed({ sagaId, sessionId, refreshKey, onOpenChat, className
                                     <p className="wf-scene-line">{t.line}</p>
                                   </div>
                                 </div>
+                              ))}
+                            </div>
+                          )}
+                          {onOpenChat && reachable.length > 0 && (
+                            <div className="wf-scene-contact">
+                              {reachable.map((name) => (
+                                <button key={name} type="button" className="wf-cfg-btn" aria-label={`传音给${name}`} onClick={() => onOpenChat(name)}>
+                                  <Icon name="messageCircle" size={13} />{name}
+                                </button>
                               ))}
                             </div>
                           )}
@@ -926,7 +931,13 @@ const WF_CSS = `
 /* v3.86.0：嵌进传音抽屉内部——不再是右侧外显浮栏/胶囊，填满传音内容区即可 */
 .wf-rail.wf-embedded{position:relative;top:auto;bottom:auto;right:auto;width:100%;height:100%;max-width:none;z-index:auto;min-height:0;display:flex;flex-direction:column}
 .wf-rail.wf-embedded .wf-panel{height:100%;min-height:0;flex:1 1 auto;border-left:0;border-radius:0;box-shadow:none;animation:none;background-color:#FBF6EA;background-image:linear-gradient(180deg,rgba(155,58,44,.06),rgba(155,58,44,0) 120px)}
-.wf-rail.wf-embedded .wf-head{padding:12px 18px 10px 20px}
+.wf-rail.wf-embedded .wf-head{padding:10px 14px;gap:8px}
+.wf-embedded .wf-head-main{flex:1}
+.wf-embedded .wf-head>.wf-cfg-btn{flex:none}
+.wf-embedded .wf-dismiss{width:36px;height:36px;flex:none}
+.wf-scene-contact{display:flex;gap:6px;flex-wrap:wrap}
+.wf-scene-contact .wf-cfg-btn{max-width:100%;overflow-wrap:anywhere}
+@media(max-width:420px){.wf-embedded .wf-head-main{gap:6px}.wf-embedded .wf-seal{display:none}}
 .wf-rail.wf-embedded .wf-head-text{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .wf-rail.wf-embedded .wf-title{font-size:17px}
 .wf-rail.wf-embedded .wf-body{padding:12px 20px 24px}

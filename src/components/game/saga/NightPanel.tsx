@@ -465,9 +465,5 @@ function VisitActions(props:Props) {
         {crime.chatter?.slice(-2).map((line, idx) => <p key={idx} className="nv-chatter-line">{line}</p>)}
       </details>
     )}
-    {n.clues.length > 0 && <details className="nv-archive">
-      <summary>见闻簿 · {n.clues.length} 条</summary>
-      {[...n.clues].reverse().map((line,i) => <p key={i}>{line}</p>)}
-    </details>}
   </section>;
 }

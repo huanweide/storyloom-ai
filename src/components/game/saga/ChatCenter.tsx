@@ -24,9 +24,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { shouldSendOnKey } from "@/core/game/action-input";
 import { NameGlyph } from "@/components/game/NameGlyph";
-import { Icon } from "@/components/ui/icons";
 import { gameAudio } from "./game-audio";
-import { WorldFeed } from "./WorldFeed";
 
 interface Msg {
   id: string;
@@ -76,8 +74,6 @@ interface Props {
   initialWith?: string;
   /** 当前正文回合：用来判"信到没到"（寄出的信要过两回合才送到） */
   currentRound?: number;
-  /** v3.86.0：正文累计回合数，给内嵌的「世界动静」刷新用（传音与世界动静同一抽屉） */
-  refreshKey?: number;
   onClose: () => void;
   /** v3.43.0：从传音直接跳去他的互动页（详细互动在互动页里）——传音与互动互通 */
   onOpenInteract?: (who: string) => void;
@@ -126,27 +122,23 @@ function GroupAvatar({ members, sagaId, size = 34 }: { members: string[]; sagaId
   );
 }
 
-export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, refreshKey, onClose, onOpenInteract }: Props) {
+export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound, onClose, onOpenInteract }: Props) {
   /** 输入法组合态（2026-11-28）：打「（」时上屏的 Enter 不是发送键 */
   const composingRef = useRef(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [doc, setDoc] = useState<Doc | null>(null);
   const [active, setActive] = useState<string>(initialWith || "");
-  // v3.86.0：「世界动静」不再外显在页面右侧，而是传音抽屉内部的一个页签（默认仍打开会话列表）
-  const [view, setView] = useState<"chat" | "feed">("chat");
-  const [backstageCount, setBackstageCount] = useState<number>(0);
-  useEffect(() => { if (open) setView("chat"); }, [open]);
-  useEffect(() => {
-    if (!open || !sagaId || !sessionId) return;
-    let alive = true;
-    fetch(`/api/game/world/feed?sagaId=${encodeURIComponent(sagaId)}&sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (alive && d?.ok && Array.isArray(d.scenes)) setBackstageCount(d.scenes.length);
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [open, sagaId, sessionId, refreshKey]);
+  useEffect(()=>{
+    if(!open)return;
+    const closeByKey=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape"||event.defaultPrevented||event.isComposing)return;
+      if(document.querySelector('[role="alertdialog"]'))return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown",closeByKey);
+    return ()=>window.removeEventListener("keydown",closeByKey);
+  },[open,onClose]);
   const [known, setKnown] = useState<string[]>([]);
   const [incoming, setIncoming] = useState<Array<{ id: string; from: string; round: number; ticket: string }>>([]);
   const [contacts, setContacts] = useState<string[]>([]);
@@ -169,8 +161,8 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   const [showGroup, setShowGroup] = useState(false);
   const [groupPick, setGroupPick] = useState<string[]>([]);
   const [groupText, setGroupText] = useState("");
-  const [pendingFrom, setPendingFrom] = useState<string[]>([]);
-  const [openingInbound, setOpeningInbound] = useState<string | null>(null);
+  const requestRev = useRef(0);
+
   const [unreadCleared, setUnreadCleared] = useState<Record<string, boolean>>({});
   const [, setFlightTick] = useState(0);
   const activeRef = useRef(active);
@@ -207,10 +199,12 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
 
   const reload = async (withName?: string) => {
     if (!sessionId) return;
+    const rev=++requestRev.current;
     const q = withName ? `&with=${encodeURIComponent(withName)}` : "";
     const res = await fetch(`/api/game/world/thread?sessionId=${encodeURIComponent(sessionId)}${q}`);
     const d = await res.json().catch(() => null);
-    if (!d?.ok) return;
+    if (!openRef.current || rev!==requestRev.current) return;
+    if (!d?.ok) {setMsg(d?.error||"暂时收不到传音");return;}
     setSessions((d.sessions || []) as Session[]);
     setKnown((d.known || []) as string[]);
     setIncoming((d.incoming || []) as any[]);
@@ -219,11 +213,11 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     setCooldowns((d.cooldowns || {}) as Record<string, number>);
     setMe(d.me || "");
     setTicketLabel(d.labels?.ticket || "传音符");
-    setPendingFrom((d.pendingFrom || []) as string[]);
+
     if (withName) {
       // v3.37.0：从别处（传音栏/人物卡）点「查看完整传音」进来时，选中的会话也要跟着换，
       // 否则 active 还停在上一处，下面第二个 effect 又会把 doc 拉回旧的那个人。
-      setActive(withName);
+
       const list = (d.detail || []) as Doc[];
       setDoc(list[0] || null);
       const t = (d.sessions || []).find((s: Session) => s.title === withName || s.partner === withName);
@@ -247,67 +241,33 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     }).catch(() => null);
   };
 
-  useEffect(() => {
-    if (!open || !sessionId) return;
-    let alive = true;
-    setMsg(null);
-    if (initialWith) setActive(initialWith);
-    setBusy("load");
-    (async () => {
-      try {
-        await reload(initialWith || undefined);
-      } finally {
-        if (alive) setBusy(null);
-      }
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionId, initialWith]);
+  // 抽屉重新打开时，等选中目标同步后再拉取，避免先请求上一位联系人。
+  const openingContact = useRef<string | null>(null);
+  useEffect(()=>{
+    if(!open)return;
+    openingContact.current = initialWith || "";
+    setActive(openingContact.current);
+    setDoc(null); setMsg(null); setUnreadCleared({});
+  },[open,sessionId,initialWith]);
 
-  // 切会话：拉这个人的完整记录
-  useEffect(() => {
-    if (!open || !sessionId || !active) return;
-    if (doc?.with === active) return;
-    let alive = true;
-    (async () => {
-      try {
-        await reload(active);
-      } finally {
-        if (alive) setBusy((b) => (b === "load" ? null : b));
-      }
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionId, active]);
+  useEffect(()=>{
+    if(!open||!sessionId)return;
+    if (openingContact.current !== null && active !== openingContact.current) return;
+    openingContact.current = null;
+    let alive=true;
+    setBusy(b=>b??"load");
+    setDoc(prev=>prev?.with===active?prev:null);
+    void reload(active||undefined).catch(()=>{if(alive)setMsg("暂时收不到传音")})
+      .finally(()=>{if(alive)setBusy(b=>b==="load"?null:b)});
+    return ()=>{alive=false;requestRev.current++};
+  },[open,sessionId,initialWith,active]);
 
-  // 新消息滚到底：聊天窗停在最新一句，不让人自己找
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [doc?.messages?.length, doc?.id]);
 
   // 懒生成主动消息：点开亮红点的人时才由 LLM 按人设现写人话
-  useEffect(() => {
-    if (!open || !sessionId || !active) return;
-    if (!pendingFrom.includes(active) || openingInbound === active) return;
-    let alive = true;
-    setOpeningInbound(active);
-    (async () => {
-      try {
-        await fetch("/api/game/world/thread", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId, action: "open_inbound", with: active }),
-        });
-        if (alive) await reload(active);
-      } finally {
-        if (alive) setOpeningInbound((cur) => (cur === active ? null : cur));
-      }
-    })();
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, sessionId, active, pendingFrom]);
-
   const post = async (payload: Record<string, unknown>) => {
     if (!sessionId) return null;
     const res = await fetch("/api/game/world/thread", {
@@ -480,7 +440,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
         setGroupPick([]);
         setGroupText("");
         setActive(name);
-        await reload(name);
+
         setMsg("群聊开张了。下一轮他们会各自接话。");
       }
     } finally {
@@ -504,69 +464,21 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
   const freshContacts = known
     .filter((n) => !!n && n !== me && !sessionNames.has(norm(n)))
     .slice(0, 40);
-  const groupCandidates = known.filter((n) => !!n && n !== me).slice(0, 40);
+  const groupCandidates = known.filter((n) => !!n && n !== me);
 
   return (
     <div className="zc-mask" onClick={onClose}>
-      <div className="zc-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="zc-panel" role="dialog" aria-modal="true" aria-label="传音" onClick={(e) => e.stopPropagation()}>
         <header className="zc-head">
           <div className="min-w-0">
             <p className="zc-title">传 音</p>
-            <p className="zc-sub">
-              私聊 · 群聊；相识即可传音——回不回、理不理，由对方自己定
-            </p>
+            <p className="zc-sub">私聊 · 群聊</p>
           </div>
           <div className="flex items-center gap-2">
-            <div className="zc-modes" role="tablist" aria-label="传音视图">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === "chat"}
-                className={`zc-mode${view === "chat" ? " on" : ""}`}
-                onClick={() => setView("chat")}
-              >
-                传音
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={view === "feed"}
-                aria-label="幕后"
-                className={`zc-mode${view === "feed" ? " on" : ""}`}
-                onClick={() => setView("feed")}
-                style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-              >
-                <Icon name="ear" size={13} />
-                <span>幕后</span>
-                {backstageCount > 0 && (
-                  <span
-                    data-testid="backstage-tab-count"
-                    style={{
-                      display: "inline-flex",
-                      minWidth: 16,
-                      height: 16,
-                      padding: "0 4px",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: 999,
-                      fontSize: 10,
-                      fontWeight: 700,
-                      lineHeight: 1,
-                      background: view === "feed" ? "rgba(255,255,255,0.22)" : "rgba(155,58,44,0.14)",
-                      color: view === "feed" ? "#fff" : "#9B3A2C",
-                    }}
-                  >
-                    {backstageCount}
-                  </span>
-                )}
-              </button>
-            </div>
-            {view === "chat" && (
-              <button className="zc-btn" onClick={() => { setShowGroup(true); setGroupPick([]); }} disabled={!!busy} title="选人开群">
-                <span className="zc-btn-plus">+</span> 开群
-              </button>
-            )}
-            <button className="zc-x" onClick={onClose} title="收起（消息不会丢）">✕</button>
+            <button className="zc-btn" onClick={() => { setShowGroup(true); setGroupPick([]); }} disabled={!!busy} title="选人开群">
+              <span className="zc-btn-plus">+</span> 开群
+            </button>
+            <button type="button" className="zc-x" aria-label="收起" onClick={onClose} title="收起（消息不会丢）">✕</button>
           </div>
         </header>
 
@@ -621,19 +533,6 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
         )}
 
         <div className="zc-body">
-          {view === "feed" ? (
-            <div className="zc-feedwrap" role="tabpanel" aria-label="幕后">
-              <WorldFeed
-                embedded
-                sagaId={sagaId}
-                sessionId={sessionId}
-                refreshKey={refreshKey}
-                onSceneCountChange={setBackstageCount}
-                onOpenChat={(name) => { setView("chat"); setActive(name); setMsg(null); }}
-              />
-            </div>
-          ) : (
-          <>
           {/* 左：会话 + 通讯录（微信式：永远有人可点，不做空盒子） */}
           <aside className="zc-list">
             {sessions.length > 0 && (
@@ -656,13 +555,11 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                       <span className="zc-row-last truncate">
                         {IN_FLIGHT.has(flightKey(sessionId, s.title))
                           ? "对方正在回复…"
-                          : pendingFrom.includes(s.title)
-                            ? "发来一条新消息"
-                            : `${s.kind === "group" ? `群 · ${Math.max(1, s.members.length)} 人 · ` : ""}${s.waiting ? "正在说…" : s.lastText}`}
+                          : `${s.kind === "group" ? `群 · ${Math.max(1, s.members.length)} 人 · ` : ""}${s.waiting ? "正在说…" : s.lastText}`}
                       </span>
                     </span>
-                    {((!unreadCleared[s.id] && s.unread > 0) || pendingFrom.includes(s.title)) && (
-                      <b className="zc-dot">{(unreadCleared[s.id] ? 0 : s.unread) + (pendingFrom.includes(s.title) ? 1 : 0)}</b>
+                    {(!unreadCleared[s.id] && s.unread > 0) && (
+                      <b className="zc-dot">{s.unread}</b>
                     )}
                   </button>
                 ))}
@@ -682,13 +579,13 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                   <Avatar name={n} sagaId={sagaId} />
                   <span className="zc-row-main">
                     <span className="zc-row-top"><b className="truncate">{n}</b></span>
-                    <span className="zc-row-last">{pendingFrom.includes(n) ? "发来一条新消息" : "点开说话"}</span>
+                    <span className="zc-row-last">传音</span>
                   </span>
-                  {pendingFrom.includes(n) ? <b className="zc-dot">1</b> : <span className="zc-on">识</span>}
+
                 </button>
               ))}
               {freshContacts.length === 0 && sessions.length === 0 && (
-                <p className="zc-empty">还没有相识的人。<br />在故事里真正见过、共处过、有过来往的，才算相识。</p>
+                <p className="zc-empty">暂无相识的人。</p>
               )}
             </div>
             )}
@@ -826,14 +723,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
                       </div>
                     </div>
                   )}
-                  {openingInbound === active && (
-                    <div className="zc-m">
-                      <Avatar name={active} sagaId={sagaId} size={26} />
-                      <div className="zc-bub zc-stream">
-                        <p className="zc-bub-t">对方正在输入…</p>
-                      </div>
-                    </div>
-                  )}
+
                 </div>
 
                 <div className="zc-input">
@@ -869,8 +759,6 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
               </>
             )}
           </section>
-          </>
-          )}
         </div>
       </div>
     </div>

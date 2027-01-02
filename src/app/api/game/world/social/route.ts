@@ -47,7 +47,7 @@ import {
   socialEvent, type SocialCallResult, type SocialLogEntry, type SocialVerbId,
 } from "@/core/game/world-social";
 import { normalizeDrives, resolveVerb, type SocialDrive } from "@/core/game/world-drive";
-import { runSocialRound, summarizeRound, explainTowardPlayer } from "@/core/game/world-social-round";
+import { isMessageDrive, runSocialRound, summarizeRound, explainTowardPlayer } from "@/core/game/world-social-round";
 import { applyNpcMessages, buildRelayBatchPrompt, parseRelayBatchAnswer } from "@/core/game/world-relay";
 import { activeHeat } from "@/core/game/chat-delta";
 import type { ChatMemo } from "@/core/game/world-chat";
@@ -83,7 +83,9 @@ import {
   type InteractScene,
   type InteractVerdict,
 } from "@/core/game/world-interact";
-import { loadScene } from "@/lib/game-scene";
+import { visitView } from "@/core/game/town-visit";
+import { interactionRoster } from "@/core/game/interaction-roster";
+import { loadScene,loadInteractionScene } from "@/lib/game-scene";
 
 function stableSeed(s: string): number {
   let h = 0x811c9dc5;
@@ -236,10 +238,22 @@ export async function GET(req: NextRequest) {
     const sessionId = (req.nextUrl.searchParams.get("sessionId") || "").trim();
     const withName = (req.nextUrl.searchParams.get("with") || "").trim();
     if (!sessionId) return NextResponse.json({ ok: false, error: "缺少 sessionId" }, { status: 400 });
+    if (req.nextUrl.searchParams.get("view") === "interaction") {
+      const ctx=await loadInteractionScene(sessionId);
+      if(!ctx) return NextResponse.json({ok:false,error:"场景未能读取"},{status:404});
+      const target=(req.nextUrl.searchParams.get("target")||"").trim();
+      const town=req.nextUrl.searchParams.get("town")==="1";
+      const visit=town && ctx.ext.townVisit ? visitView(ctx.ext,ctx.player,ctx.sheets,ctx.items) : null;
+      const present=town ? (visit?.people||[]).filter(n=>!visit?.sleeping.includes(n)) : ctx.present;
+      const bonds=bondsFromSheets({sheets:ctx.sheets,playerName:ctx.player});
+      const {links}=seedBondLinks({links:ctx.ext.links||[],bonds,round:ctx.round});
+      return NextResponse.json(interactionRoster({
+        player:ctx.player, sheets:ctx.sheets, links, events:ctx.ext.npcEvents, relMap:ctx.relMap,
+        present, target, visible:n=>knowsVoice(ctx.sheets[n] as Record<string,any>,ctx.player) && !isPlayerAlias(n),
+      }));
+    }
     const ctx = await loadSocialContext(sessionId);
-    if (!ctx) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
-
-    // 亲缘第一次落库：GET 只读，不该写库——所以这里只在确实新建了才写
+    if (!ctx) return NextResponse.json({ok:false,error:"找不到这个会话"},{status:404});
     if (ctx.seededCreated.length) {
       await saveWorldChange(ctx.session, {links:ctx.links});
     }
@@ -713,6 +727,7 @@ export async function POST(req: NextRequest) {
         .map((l) => ({ a: l.a, b: l.b, bond: l.bond as BondKind }))
         .concat(C.bonds);
       const result = runSocialRound({
+        sheets: C.sheets,
         round,
         seed: C.seed,
         playerName: me,
@@ -731,6 +746,7 @@ export async function POST(req: NextRequest) {
         budget: normalizeBudget(C.ext.agentBudget),
         hasItem: C.hasItem,
         npcEvents: C.ext.npcEvents,
+        freezeNpcThreads:true,
         grudges: (C.ext.moods || [])
           .map((m) => ({ npc: m.name, heat: activeHeat(C.ext.moods, m.name, round + 1), round: m.round }))
           .filter((g) => g.heat >= 6),
@@ -835,6 +851,7 @@ export async function POST(req: NextRequest) {
               liveNotes.push(`${p.npc}本来要${verbLabel(p.verb)}，${resolved.reason}`);
             }
             // 落地走同一批函数：玩家用哪 13 个动词，他自己也用哪 13 个（不另写一套 NPC 行为）
+            if (isMessageDrive(act.verb)) continue;
             const res = runSocialCall({
               verb: act.verb,
               actor: act.npc,

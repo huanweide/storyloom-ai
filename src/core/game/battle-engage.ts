@@ -8,17 +8,16 @@ import { visitView } from "./town-visit";
 import { eventsOf, normalizeNpcEvents } from "./world-memory";
 import { recentChatMemory, normalizeChatMemory } from "./world-chat-memory";
 
-type Request = { kind?: unknown; with?: unknown; words?: unknown; triggerRound?: unknown; others?: unknown };
+type Request = { kind?: unknown; with?: unknown; words?: unknown; triggerRound?: unknown; others?: unknown; inTown?: unknown };
 
-async function nearby(c: Context) {
-  if (c.ext.townVisit) {
-    const town = visitView(c.ext, c.me, c.sheets, c.items);
-    const blocked = town.sleepScene.active || town.watch.held;
-    const people = blocked ? [] : town.people.filter(n => !town.sleeping.includes(n) && !town.v.night.sedated?.includes(n));
-    return { people, place: town.place };
-  }
+// 返回正文后仍会保留城镇房间。按互动页的现场重读名单，沿用禁足与昏睡约束。
+async function nearby(c: Context, inTown: boolean) {
+  const town = c.ext.townVisit ? visitView(c.ext, c.me, c.sheets, c.items) : null;
+  if (town?.sleepScene.active || town?.watch.held) throw Error("此人不在附近");
+  const awake = (n: string) => !town?.sleeping.includes(n) && !town?.v.night.sedated?.includes(n);
+  if (inTown && town) return { people:town.people.filter(awake), place:town.place };
   const { scene } = await loadScene(c.sessionId);
-  return { people: scene.present, place: scene.place || c.ext.places?.current || "" };
+  return { people: scene.present.filter(awake), place: scene.place || c.ext.places?.current || "" };
 }
 
 async function answer(prompt: string) {
@@ -45,13 +44,14 @@ export async function engage(c: Context, request: Request): Promise<{ battle: Ex
   const words = typeof request.words === "string" ? request.words.trim().slice(0, 160) : "";
   const others = Array.isArray(request.others) ? request.others : [];
   if (others.length > 7 || others.some(n => typeof n !== "string")) throw Error("列阵有误");
-  const { people, place } = await nearby(c);
-  const locked = hiddenNames(c.sagaId, c.me, c.sheets, c.ext);
-  const checkHere = (names: string[]) => {
-    if ([target, ...others].some(n => !names.includes(n) || locked.has(n) || !c.sheets[n] || c.sheets[n].status?.dead))
+  const inTown = request.inTown === undefined ? !!c.ext.townVisit : request.inTown === true;
+  const { people, place } = await nearby(c, inTown);
+  const checkHere = (at: Context, names: string[]) => {
+    const locked = hiddenNames(at.sagaId, at.me, at.sheets, at.ext);
+    if ([target, ...others].some(n => !names.includes(n) || locked.has(n) || !at.sheets[n] || at.sheets[n].status?.dead))
       throw Error("此人不在附近");
   };
-  checkHere(people);
+  checkHere(c, people);
   const party = new Set(c.ext.partyMembers || []);
   // 在副本校验资格。拒绝、过期和模型失败均不可落下半场战斗。
   const draft: Context = { ...c, ext: { ...c.ext, places: { ...c.ext.places, current:place } } };
@@ -85,16 +85,17 @@ export async function engage(c: Context, request: Request): Promise<{ battle: Ex
     if (!current || current.sagaId !== c.sagaId || current.status !== "active" || current.currentRound !== c.round ||
         (current.saga?.playAsName || "主角") !== c.me) throw Error("时局已变，请重新选择");
     const latest = { ...c, ext:parseExtensions(current.extensions), sheets:(current.saga?.characterSheets || {}) as Context["sheets"] };
-    const fresh = await nearby(latest);
+    const fresh = await nearby(latest, inTown);
     if (fresh.place !== place || battleSceneKey(latest) !== battleSceneKey(c)) throw Error("地点已变，请重新选择");
-    checkHere(fresh.people);
+    checkHere(latest, fresh.people);
     if ([c.me, target, ...others].some(name => {
       const card = latest.sheets[name];
-      return !card || card.dead || card.status?.dead || card.battleCaptive || !canStandHere(card, place);
+      return !card || card.dead || card.status?.dead || card.battleCaptive || !canStandHere(card, name===c.me && inTown && latest.ext.townVisit ? "" : place);
     })) throw Error("有人已离场");
     line += target + "道：「" + response.words + "」";
     if (!response.accepted) return { declined:true, line };
   }
+  if (inTown && c.ext.townVisit) battle.townRoom=place;
   battle.encounter = { actor:battle.fighters.find(f => f.side === "right")!.id, text:JSON.stringify(context) };
   battle.rounds.push({index:1, opening:false, moves:[], narration:line});
   c.ext.battleMemory = draft.ext.battleMemory;

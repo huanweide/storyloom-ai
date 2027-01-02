@@ -484,9 +484,8 @@ describe("世界动静 · 接线（改引擎/路由/界面的人别把线拆了�
 
   it("引擎：每轮起一次 NPC 传音（并行发出、写库前等它回）并写入 threadsForWrite", () => {
     expect(engine).toContain("const npcDramaPromise: Promise<NpcDramaLine[]>");
-    expect(engine).toContain("buildNpcDramaPrompt({");
-    expect(engine).toMatch(/const rawAns\s*=\s*await completeText\(pr\.system,\s*pr\.user,\s*\{\s*config:\s*llmConfig,\s*temperature:\s*0\.9,\s*maxTokens:\s*520\s*\}\)/);
-    expect(engine).toContain("parseNpcDramaAnswer(rawAns, [...cast.map((c) => c.name), playerName], npcDramaEdges)");
+    expect(engine).toContain("dispatchPrompt(jobs,rawSheets,memory)");
+    expect(engine).toContain("acceptDispatches(parseNpcDramaAnswer(rawAns,undefined,undefined,true),jobs)");
     expect(engine).toContain("const npcDramaLines = await npcDramaPromise;");
     expect(engine).toContain("mergeNpcDramaIntoThreads({");
     expect(engine).toContain("threads: threadsForWrite,");
@@ -536,8 +535,7 @@ describe("世界动静 · 接线（改引擎/路由/界面的人别把线拆了�
 
   it("引擎（v3.38.0）：相识账喂进提示词、解析与合并三道，传音短期记忆落库", () => {
     expect(engine).toContain("const npcDramaEdges = mergeAcquaintanceEdges(");
-    expect(engine).toContain("acquaintancesOf(npcDramaEdges, c.name).filter((n) => allowedNames.has(n))");
-    expect(engine).toContain("recentChatMemory(memAll, c.name, { limit: 2 })");
+    expect(engine).toContain("if(!pairs.has(key))continue");
     expect(engine).toContain("const chatMemoryStep = advanceChatMemory({");
     expect(engine).toContain("acquaintances: acquaintancesForWrite,");
     expect(engine).toContain("chatMemory: chatMemoryStep.memory,");

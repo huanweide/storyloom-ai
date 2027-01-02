@@ -30,7 +30,7 @@ describe("v3.55.0 · 画像画风（古风立绘 / 写实真人）", () => {
   });
 
   it("路由：读 body.style / 状态查询 style、进缓存盐与 key、写实档在两条通路前都拼上画风提示词", () => {
-    const route = read("src/app/api/game/world/attire/shot/route.ts");
+    const route = read("src/app/api/game/world/attire/shot/route.ts") + read("src/core/game/current-outfit.ts");
     for (const k of ["normalizeOutfitStyle", "OUTFIT_REAL_STYLE_HINT", "type OutfitStyle", "const style = normalizeOutfitStyle(body?.style);", "normalizeOutfitStyle(url.searchParams.get(\"style\"))", "|style:${style}", "shotSalt(sheet, promptOverrideHash(ovs, \"outfit_edit\"), style)", "async function currentShotState(sessionId: string, name: string, level: ExplicitLevel = \"soft\", style: OutfitStyle = \"art\")", "style, key, url", "(style === \"real\" ? OUTFIT_REAL_STYLE_HINT + \"\\n\" : \"\") + composeOutfitEditPrompt", "(style === \"real\" ? OUTFIT_REAL_STYLE_HINT + \"\\n\" : \"\") + composeOutfitPoseEditPrompt"]) expect(route).toContain(k);
     expect(route).toContain('const SHOT_PROMPT_REV = "v6"');
   });

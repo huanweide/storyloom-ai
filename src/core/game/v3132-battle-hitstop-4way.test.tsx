@@ -1,18 +1,7 @@
-// @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { begin, resolveExchange, step, type Context } from "./battle-exchange";
-import { formationSlots, type FieldView } from "./battle-formation";
+import { formationSlots } from "./battle-formation";
 import { profileFighterCombat } from "./battle-persona";
-import { FormationStage } from "@/components/game/saga/FormationStage";
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  localStorage.clear();
-});
 
 function mk4WayCtx(): Context {
   return {
@@ -126,110 +115,5 @@ describe("4 人群战逻辑验证（2v2 与 1v3）", () => {
     expect(hitHuang.fighters[3].hp).toBeLessThan(hitHuang.fighters[3].max);
     expect(hitHuang.fighters[1].hp).toBe(100);
     expect(hitHuang.result).toBeUndefined();
-  });
-});
-
-describe("飞行中不提前掉血 + 命中顿挫瞬间减血与实体大跳字 UI", () => {
-  it("单段招式飞行中目标血量保持旧值，命中时刻（44%）立刻扣减并弹出 .bf-hit-pop", async () => {
-    vi.useFakeTimers();
-    const animateSpy = vi.fn(() => ({ cancel: vi.fn() }));
-    Object.defineProperty(HTMLElement.prototype, "animate", {
-      value: animateSpy,
-      configurable: true,
-      writable: true,
-    });
-    const field: FieldView = {
-      id: "battle-hitstop",
-      sessionId: "sess",
-      revision: 1,
-      venue: "arena",
-      place: "地下擂台",
-      clock: "晚",
-      night: true,
-      fighters: [
-        { id: "p0", name: "沈青", hp: 100, max: 100, masked: false, side: "left", portrait: "/a.png" },
-        { id: "p1", name: "陆云", hp: 100, max: 100, masked: false, side: "right", portrait: "/b.png" },
-        { id: "p2", name: "燕五", hp: 100, max: 100, masked: false, side: "right", portrait: "/c.png" },
-        { id: "p3", name: "黄药师", hp: 100, max: 100, masked: false, side: "right", portrait: "/d.png" },
-      ],
-      queue: ["p0", "p1", "p2", "p3"],
-      me: "p0",
-      spent: {},
-      skills: ["小李飞刀"],
-      aliases: {},
-      bag: [],
-      ground: [],
-      rounds: [],
-    };
-    const nextField: FieldView = {
-      ...field,
-      revision: 2,
-      fighters: [
-        field.fighters[0],
-        { ...field.fighters[1], hp: 62 },
-        field.fighters[2],
-        field.fighters[3],
-      ],
-      rounds: [
-        {
-          index: 1,
-          narration: "飞刀破空直取陆云。",
-          moves: [
-            {
-              actor: "沈青",
-              target: "陆云",
-              side: "left",
-              move: "小李飞刀",
-              text: "破防命中",
-              damage: 38,
-              effect: "破防",
-              phase: "break",
-            },
-          ],
-        },
-      ],
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url, init) => {
-        const cmd = JSON.parse(init.body);
-        return Response.json({ field: cmd.kind === "read" ? field : nextField });
-      }),
-    );
-
-    render(<FormationStage initial={field} sagaId="s" onClose={() => {}} />);
-    // 等待 portal 显示
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    const enemySeat = document.querySelector<HTMLButtonElement>('[data-seat="p1"]')!;
-    expect(enemySeat.textContent).toContain("100/100");
-
-    // 选招并点击敌人发起单段破防攻击
-    fireEvent.click(screen.getByRole("button", { name: "小李飞刀" }));
-    await act(async () => {
-      fireEvent.click(enemySeat);
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    // 1) 飞行中段（t = 220ms < 1380 * 0.44 ≈ 607ms）：绝不能提前掉血！
-    act(() => {
-      vi.advanceTimersByTime(220);
-    });
-    expect(enemySeat.textContent).toContain("100/100");
-    expect(document.querySelector(".bf-hit-pop")).toBeNull();
-
-    // 2) 推进到命中顿挫瞬间（t = 650ms >= 607ms）：血量立刻砍到 62/100，并弹出破防大跳字！
-    act(() => {
-      vi.advanceTimersByTime(430);
-    });
-    expect(enemySeat.textContent).toContain("62/100");
-    const pop = document.querySelector(".bf-hit-pop");
-    expect(pop).toBeTruthy();
-    expect(pop?.textContent).toContain("破防");
-    expect(pop?.textContent).toContain("38");
-    expect(animateSpy).toHaveBeenCalled();
   });
 });

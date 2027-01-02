@@ -15,12 +15,29 @@ export interface LedgerChangeDetail {
   name?: string;
 }
 
+// 跨页只传一个失效信号，各页按自己的会话重读。接收端不转发。
+let channel: BroadcastChannel | undefined;
+let subscribers = 0;
+function sharedChannel() {
+  if (!channel && typeof window.BroadcastChannel === "function") {
+    try {
+      channel = new window.BroadcastChannel(LEDGER_EVENT);
+      channel.onmessage = e => {
+        if (e.data === "refresh") window.dispatchEvent(new CustomEvent(LEDGER_EVENT,{detail:{source:"external"}}));
+      };
+    } catch { /* 浏览器禁止跨页通信时仍有页面内广播 */ }
+  }
+  return channel;
+}
+
 /** 广播一次「账变了」。SSR / 测试无 window 时安静跳过。 */
 export function notifyLedgerChanged(source: string, name?: string): void {
   if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
   try {
     const detail: LedgerChangeDetail = name ? { source, name } : { source };
     window.dispatchEvent(new CustomEvent<LedgerChangeDetail>(LEDGER_EVENT, { detail }));
+    sharedChannel()?.postMessage("refresh");
+    if (!subscribers) { channel?.close(); channel=undefined; }
   } catch {
     /* 广播失败不该影响已经完成的写操作 */
   }
@@ -32,6 +49,9 @@ export function notifyLedgerChanged(source: string, name?: string): void {
  */
 export function onLedgerChanged(fn: (detail: LedgerChangeDetail) => void): () => void {
   if (typeof window === "undefined") return () => {};
+  subscribers++;
+  sharedChannel();
+  let subscribed=true;
   const onEvent = (e: Event) => {
     const d = (e as CustomEvent<LedgerChangeDetail>).detail;
     fn(d && typeof d === "object" ? d : {});
@@ -44,6 +64,9 @@ export function onLedgerChanged(fn: (detail: LedgerChangeDetail) => void): () =>
   window.addEventListener("focus", onFocus);
   document.addEventListener("visibilitychange", onVisible);
   return () => {
+    if (!subscribed) return;
+    subscribed=false;
+    if (--subscribers===0) {channel?.close();channel=undefined;}
     window.removeEventListener(LEDGER_EVENT, onEvent);
     window.removeEventListener("focus", onFocus);
     document.removeEventListener("visibilitychange", onVisible);

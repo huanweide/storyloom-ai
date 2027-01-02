@@ -123,7 +123,7 @@ describe("Phase 1: memoFromDelta & buildChatRecallBlock", () => {
     expect(r2.promises[0].dueRound).toBe(6);
   });
 
-  it("彻底禁模板进气泡：talk 进 pendingInbound、不听自己事件、旧模板过滤、resolve_promise 自然反悔", () => {
+  it("彻底禁模板进气泡：同场动机不发传音、不听自己事件、旧模板过滤、resolve_promise 自然反悔", () => {
     const drives = deriveDrives({
       people: ["周捕头", "主角"],
       playerName: "主角",
@@ -144,7 +144,7 @@ describe("Phase 1: memoFromDelta & buildChatRecallBlock", () => {
       events: [{ text: "城西渡口今夜戒严", place: "城西", round: 3 }],
     });
     expect(sr.threads).toHaveLength(0);
-    expect(sr.pendingInbound?.some((x) => x.from === "周捕头" && !x.delivered)).toBe(true);
+    expect(sr.pendingInbound).toEqual([]);
 
     const cleaned = normalizeThreads([
       {

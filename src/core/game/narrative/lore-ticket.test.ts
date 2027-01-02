@@ -48,7 +48,10 @@ describe("选卡关键词 · 处境必须进票据", () => {
 
   it("没地点没实体也不炸，只给正文", () => {
     expect(buildLoreTicketText([], {})).toBe("");
-    expect(buildLoreTicketText([{ playerAction: "推门", narrative: "" }], {})).toBe("推门\n");
+    expect(buildLoreTicketText([{ playerAction: "推门", narrative: "" }], {})).toBe("");
+    const text=buildLoreTicketText([{playerAction:"推门",narrative:"脚下一滑，跌坐在地。"}],{});
+    expect(text).toContain("跌坐在地");
+    expect(text).not.toContain("推门");
   });
 
   it("实体/物品数组里的脏值（空名、重复、非对象）被滤掉", () => {

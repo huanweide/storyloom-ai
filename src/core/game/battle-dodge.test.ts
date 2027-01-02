@@ -48,13 +48,13 @@ describe("闪身 · 纯判定", () => {
     expect(o.line).toContain("钉死");
   });
 
-  it("面对势满大招：须身法且速度不吃亏才闪得掉，否则擦中半边（×0.5）", () => {
-    const ok = dodgeOutcome({ ...speeds(20, 22), footwork: true, ultimate: true });
+  it("同一次抽样下，速度和身法均能改变避开大招的结果", () => {
+    const ok = dodgeOutcome({ ...speeds(20, 22), footwork: true, ultimate: true,roll:0.53 });
     expect(ok.kind).toBe("evade");
-    const slow = dodgeOutcome({ ...speeds(20, 18), footwork: true, ultimate: true });
+    const slow = dodgeOutcome({ ...speeds(20, 18), footwork: true, ultimate: true,roll:0.53 });
     expect(slow.kind).toBe("graze");
     expect(slow.dmgScale).toBe(DODGE.ultimateGrazeScale);
-    const bare = dodgeOutcome({ ...speeds(20, 22), footwork: false, ultimate: true });
+    const bare = dodgeOutcome({ ...speeds(20, 22), footwork: false, ultimate: true,roll:0.53 });
     expect(bare.kind).toBe("graze");
   });
 
@@ -85,7 +85,8 @@ const play = (c: Context, b: ReturnType<typeof open>, cmd: Record<string, unknow
 
 /** 玩家守势 → 对手追打（推进一拍）→ 玩家应对 */
 function faceBlow(c: Context) {
-  let b = play(c, open(c), { kind: "defend" });
+  const initial=open(c);initial.id="seed";
+  let b = play(c, initial, { kind: "defend" });
   b = play(c, b, { kind: "advance" });
   expect(b.pending?.target).toBe("p0");
   return b;
@@ -111,6 +112,7 @@ describe("闪身 · 接进实战判定（battle-exchange）", () => {
     const after = play(c, b, { kind: "respond", choice: "dodge" });
     const move = after.rounds.at(-1)!.moves.find((m) => m.actor === "陆云" && m.target === "沈青");
     expect(move?.effect).toBe("擦中");
+    expect(move?.effects?.byFootwork).toBe(false);
     expect(move?.damage || 0).toBeGreaterThan(0);
   });
 
@@ -122,6 +124,7 @@ describe("闪身 · 接进实战判定（battle-exchange）", () => {
     const move = round.moves.find((m) => m.effect === "闪避");
     expect(move).toBeTruthy();
     expect(move!.damage || 0).toBe(0);
+    expect(move?.effects?.byFootwork).toBe(true);
     expect(round.narration).toContain("身法");
   });
 

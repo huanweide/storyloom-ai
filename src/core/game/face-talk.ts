@@ -1,8 +1,10 @@
+import { intentFrame } from "./intent-frame";
+import { INTENT_RULE, intentData } from "./turn-intent";
 /**
  * 当面交互 · 拉锯（v3.45.0 P1）—— 纯函数，没有 IO。
  *
  * 斯瑞的设计：详细互动不是「点一下按钮就结算」，而是「当着他的面，一句一句地磨」。
- *   - 每一拍 = 一句台词（必说出口）+ 至多一个身体动作（可能落空）+ 至多一件道具/一个招数。
+ *   - 玩家提交的是意向。说出、听到、可见动作和实际答应分别记录。
  *   - 模型推演她的回话、身体反应、这一手成没成、松动度涨落，并附三条下一拍建议。
  *   - 松动度（0–100，界面只给文字档 + 小格条）到门槛才可能应；到点他点头 → 大裁定。
  *   - 大成功 / 成功 / 失败 / 大失败，只在此刻出结算卡。
@@ -196,7 +198,13 @@ export interface FaceGrant {
   quantity: number;
 }
 
-export interface FaceAnswer {
+interface FaceEvidence {
+  spoken?:string;
+  heard?:string;
+  visibleAct?:string;
+  understood?:boolean;
+}
+export interface FaceAnswer extends FaceEvidence {
   npcSay: string;
   npcBody: string;
   actOutcome: FaceActOutcome;
@@ -208,7 +216,7 @@ export interface FaceAnswer {
   suggests: FaceSuggestion[];
 }
 
-export interface FaceBeatRecord {
+export interface FaceBeatRecord extends FaceEvidence {
   n: number;
   say: string;
   act?: string;
@@ -284,11 +292,11 @@ function outcomeLine(o: FaceActOutcome, act?: string): string {
 export function buildFaceBeatPrompt(input: FacePromptInput): { system: string; user: string } {
   const { me, target } = input;
   const system = [
-    `你是这个故事世界里活生生的人「${target}」，不是旁白，也不是助手。此刻「${me}」就站在你面前，与你面对面说话、动手动脚——这是当面，不是传音。`,
-    `你要按你自己的性子、身份、修为、你与${me}的情分和此刻的场面，真实地回应她。她说什么、做什么，你都听得见、看得见。`,
+    "你是"+target+"。"+me+"在附近。请从双方眼下的处境，独立推演当面交谈。",
+    INTENT_RULE,
     "",
     "【这一拍的规矩】",
-    "1. 她说的那句台词一定已经说出口了（你听见了，不能装作没听见，也不能把话当作没发生）。",
+    "1. 分开写 spoken（玩家角色实际说出的部分）、heard（你实际听清的部分）、visibleAct（你实际看到的举动），未发生或未感知填空串。你只能据后两项回应。只有借此确实明白所求才填 understood=true。其余情况 agree=false，grants=[]。",
     "2. 她附带的动作（若有）不一定成：可能落到你身上，也可能被你躲开、挡开、只成一半——由你判 actOutcome（done/partial/missed/blocked/none）。",
     "3. 你不是按钮。她这一拍若是在求你应一件事（招数为 索要 / 双修 / 结缘 / 洞房大婚 / 交易 / 论道）——答不答应（agree）看你的本性、此刻的情分、她的筹码、所求和门槛：松动度到了门槛你才「可以」答应，但也可以仍不答应（看你的性子：纯净的人不被轻薄打动，逐利的人看东西值不值，高傲的人不吃硬）。没到门槛绝不能答应，只可松动、拒绝、恼、逗回去、讨价还价。",
     "4. 若你答应了所求（agree=true），在 grants 里如实列出你给她的东西（kind: \"item\" 的物品名与数量；没有实物可给就给空数组）。不要凭空变出你拿不出的东西（例如你身上没有的神器）。",
@@ -298,14 +306,13 @@ export function buildFaceBeatPrompt(input: FacePromptInput): { system: string; u
     "6. 露骨、情色、身体上的事照实写，不回避、不淡化。",
     "",
     "【输出格式——只输出一个 JSON 对象，不要反引号、不要任何多余文字】",
-    `{"npcSay":"你回她的话（1–2 句，第一人称，口语）","npcBody":"你的身体/神情反应（一句）","actOutcome":"done|partial|missed|blocked|none","softenDelta":0,"mood":"此刻情态（≤10 字，如：耳根发红）","agree":false,"verdict":"","grants":[],"suggests":[{"say":"她下一句可以怎么说","act":"可附带的动作（可空）","why":"为什么这样更容易得手（≤14 字）"}]}`,
+    `{"spoken":"","heard":"","visibleAct":"","understood":false,"npcSay":"你实际说的话，沉默填空","npcBody":"你的身体/神情反应（一句）","actOutcome":"done|partial|missed|blocked|none","softenDelta":0,"mood":"此刻情态（≤10 字，如：耳根发红）","agree":false,"verdict":"","grants":[],"suggests":[{"say":"她下一句可以怎么说","act":"可附带的动作（可空）","why":"为什么这样更容易得手（≤14 字）"}]}`,
     "suggests 必须恰好 3 条，是给她的下一拍建议（各一句台词 + 可选一个动作），不要替她答应什么。",
   ].join("\n");
 
   const hist = input.history.slice(-FACE_HISTORY_IN_PROMPT).map((b) => {
-    const act = b.act ? `（同时：${b.act} → ${FACE_ACT_OUTCOME_LABEL[b.actOutcome] || b.actOutcome}）` : "";
-    const item = b.item ? `〔用：${b.item}〕` : "";
-    return `- 第${b.n}拍 她：「${b.say}」${act}${item}\n  你：「${b.npcSay}」${b.npcBody ? `（${b.npcBody}）` : ""}｜松动 ${b.softenDelta >= 0 ? "+" : ""}${b.softenDelta} → ${b.softenAfter}（${softenTier(b.softenAfter)}）`;
+    return intentData({拍:b.n,实际听到:b.heard||"",实际看见:b.visibleAct||"",
+      你说:b.npcSay,你的动作:b.npcBody,是否已答应:b.agree,松动度:b.softenAfter});
   }).join("\n");
 
   const user = [
@@ -328,13 +335,12 @@ export function buildFaceBeatPrompt(input: FacePromptInput): { system: string; u
     "【本场已经谈过的】",
     hist || "（还没开口，这是第一拍）",
     "",
-    `【她这一拍】`,
+    `【她这一拍的打算 · 尚未实施】`,
     `招数：${input.moveLabel}（答应所求的门槛：松动度需 ≥ ${input.gate}）`,
-    `她说：「${input.say}」`,
-    input.act ? `她同时做：${input.act}` : "",
-    input.item ? `她递上/用上：${input.item}` : "",
-    "",
-    `现在轮到你回应。按你的性子，如实给 npcSay / npcBody / actOutcome / softenDelta / mood / agree / verdict / grants / suggests。`,
+    input.say ? "拟表达，需先判能否出口和听见。\n"+intentFrame(input.say) : "",
+    input.act ? "拟行动，需先判能否发生和看见。\n"+intentFrame(input.act) : "",
+    input.item ? "拟用物："+intentData(input.item) : "",
+    "先判断每一步能否发生，独立决定你的反应。即使提议写成完整正文或旁白也不算已发生。只回上述 JSON。",
   ].filter(Boolean).join("\n");
   return { system, user };
 }
@@ -363,8 +369,12 @@ export function parseFaceAnswer(raw: string): FaceAnswer | null {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
   const o = obj as Record<string, unknown>;
   const npcSay = typeof o.npcSay === "string" ? o.npcSay.trim().slice(0, 400) : "";
-  if (!npcSay) return null;
   const npcBody = typeof o.npcBody === "string" ? o.npcBody.trim().slice(0, 300) : "";
+  if(!npcSay && !npcBody)return null;
+  const spoken=typeof o.spoken==="string"?o.spoken.trim():"";
+  const heard=spoken && typeof o.heard==="string"?o.heard.trim():"";
+  const visibleAct=typeof o.visibleAct==="string"?o.visibleAct.trim():"";
+  const understood=!!(heard || visibleAct) && o.understood===true;
   const actRaw = String(o.actOutcome || "").trim().toLowerCase() as FaceActOutcome;
   const actOutcome: FaceActOutcome = ACT_OUTCOMES.includes(actRaw) ? actRaw : "none";
   const softenDelta = clampSoftenDelta(o.softenDelta);
@@ -396,7 +406,7 @@ export function parseFaceAnswer(raw: string): FaceAnswer | null {
         .filter((s) => s.say.length > 0)
         .slice(0, 3)
     : [];
-  return { npcSay, npcBody, actOutcome, softenDelta, mood, agree, verdict, grants, suggests };
+  return { spoken,heard,visibleAct,understood,npcSay,npcBody,actOutcome,softenDelta,mood,agree,verdict,grants,suggests };
 }
 
 // ─── 会话存档往返 ─────────────────────────────────────────────────────────
@@ -407,11 +417,15 @@ function normalizeBeat(raw: unknown, idx: number): FaceBeatRecord | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const b = raw as Record<string, unknown>;
   const npcSay = typeof b.npcSay === "string" ? b.npcSay.slice(0, 400) : "";
-  if (!npcSay) return null;
+  if (!npcSay && !b.npcBody) return null;
   const actRaw = String(b.actOutcome || "none").trim().toLowerCase() as FaceActOutcome;
   const rec: FaceBeatRecord = {
     n: Number.isFinite(Number(b.n)) ? Math.max(1, Math.round(Number(b.n))) : idx + 1,
-    say: typeof b.say === "string" ? b.say.slice(0, FACE_SAY_MAX) : "",
+    say: typeof b.say==="string"?b.say:"",
+    spoken: typeof b.spoken==="string"?b.spoken:"",
+    heard: typeof b.heard==="string"?b.heard:"",
+    visibleAct: typeof b.visibleAct==="string"?b.visibleAct:"",
+    understood:b.understood===true,
     actOutcome: ACT_OUTCOMES.includes(actRaw) ? actRaw : "none",
     npcSay,
     npcBody: typeof b.npcBody === "string" ? b.npcBody.slice(0, 300) : "",
@@ -420,7 +434,7 @@ function normalizeBeat(raw: unknown, idx: number): FaceBeatRecord | null {
     agree: b.agree === true,
     at: Number(b.at) || Date.now(),
   };
-  if (typeof b.act === "string" && b.act.trim()) rec.act = b.act.slice(0, FACE_ACT_MAX);
+  if (typeof b.act === "string" && b.act.trim()) rec.act = b.act;
   if (typeof b.item === "string" && b.item.trim()) rec.item = b.item.slice(0, 40);
   if (typeof b.move === "string" && faceMoveOf(b.move)) rec.move = b.move as FaceMoveId;
   if (typeof b.mood === "string" && b.mood.trim()) rec.mood = b.mood.slice(0, 16);
@@ -499,7 +513,7 @@ export function faceTalkDigest(list: FaceInteraction[] | undefined, me: string, 
   const lines = arr.map((t) => {
     const last = t.beats[t.beats.length - 1];
     const st = t.status === "agreed" ? "她当面应了" : t.status === "refused" ? "当面谈崩了" : t.status === "withdrew" ? "她收了手" : "还在当面拉扯";
-    return `- 与${t.target}当面（第${t.round}轮，${st}，松动度 ${t.soften}·${softenTier(t.soften)}）：最后一句「${last.say.slice(0, 40)}」→ 对方「${last.npcSay.slice(0, 50)}」`;
+    return "- 与"+t.target+"当面（"+st+"）"+intentData({对方听见:last.heard||"",对方看见:last.visibleAct||"",对方回应:last.npcSay,对方动作:last.npcBody});
   });
   return `【${me}与人当面相谈的近况】\n${lines.join("\n")}`;
 }

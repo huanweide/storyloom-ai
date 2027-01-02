@@ -24,7 +24,10 @@ import type { NarrativeMode } from "@/core/game/jev";
  */
 import { BOOKISH_PLACE_NAME as BOOKISH_NAME } from "@/core/game/place-ledger";
 
+import { bodyState, type BodyState } from "@/core/game/body-state";
+
 export interface LoadedScene {
+  playerBody?: BodyState;
   /**
    * 这一局认得的全部地名（世界书地理 + 走过的 + 玩家说过的）。
    *
@@ -62,7 +65,21 @@ const EMPTY: LoadedScene = {
   playerName: null,
 };
 
-export async function loadScene(sessionId: string, opts: { focus?: string } = {}): Promise<LoadedScene> {
+export async function loadScene(sessionId: string, opts: { focus?: string; includePlayerBody?: boolean } = {}): Promise<LoadedScene> {
+  return readScene(sessionId,opts,false);
+}
+
+interface RosterInput {
+  player:string; sheets:Record<string,unknown>; relMap:Record<string,{level?:number}>;
+  present:string[]; items:readonly unknown[]; ext:ReturnType<typeof parseExtensions>; round:number;
+}
+
+// 名单和地图读取同一份场景，名单无需组装地图。完整存档只留在服务端。
+export async function loadInteractionScene(sessionId:string) {
+  return (await readScene(sessionId,{},true)).roster;
+}
+
+async function readScene(sessionId:string,opts:{focus?:string;includePlayerBody?:boolean},rosterOnly:boolean):Promise<LoadedScene & {roster?:RosterInput}> {
   /**
    * 浏览焦点（2026-11-28）：`undefined` = 没指定（地图自己落在当前所在那一层）；
    * `""` = 玩家明确要看最外面那一层。两者不能合成一个值——合了就没法"点世界名回外层"。
@@ -257,6 +274,10 @@ export async function loadScene(sessionId: string, opts: { focus?: string } = {}
     const extra=pickVisitor({sheets,hero:viewer,seed:sessionId,place:location,repute:ext.repute,
       recent:[prev?.narrative,latest?.narrative].join(" ")},session.currentRound,scene.present);
     if(extra) scene.present.push(extra);
+    if(rosterOnly) return {...EMPTY,roster:{
+      player:viewer,sheets,relMap:relations,present:scene.present,ext,round:session.currentRound,
+      items:Array.isArray(latest?.items)?latest.items:[],
+    }};
     scene.knownElsewhere=scene.knownElsewhere.filter(n=>visible(n) && !scene.present.includes(n));
     const presentSet = new Set(scene.present);
     const here = scene.place || "";
@@ -302,6 +323,7 @@ export async function loadScene(sessionId: string, opts: { focus?: string } = {}
       map,
       mode: ((saga?.narrativeMode || "first") as NarrativeMode) || "first",
       playerName: saga?.playAsName || null,
+    ...(opts.includePlayerBody && viewer && {playerBody:bodyState(sheets[viewer])}),
     };
   } catch {
     return EMPTY;

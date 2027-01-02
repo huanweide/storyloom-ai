@@ -187,7 +187,8 @@ describe("v3.45.0 P1 · 接线（FACE 路由 / 面板）", () => {
   it("只有「求一件事」的招数才结账（小动作接住了不算成）；回执口径要前后一致", () => {
     const route = read("src/app/api/game/world/face/route.ts");
     expect(route).toContain("const settleMove = moveId ===");
-    expect(route).toContain("ans.grants.length > 0");
+    expect(route).toContain('moveId === "ask" && ans.grants.length');
+    expect(route).toMatch(/settleMove && ans\.understood===true && ans\.agree/);
     const pr = buildFaceBeatPrompt({
       me: "阮白", target: "顾砚", bondLabel: "夫妻", score: 10, soften: 30, say: "过来。", move: "flirt", moveLabel: "挑逗", gate: 20, round: 1, history: [],
     });

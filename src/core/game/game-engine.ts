@@ -59,9 +59,11 @@ import {
 } from "./town-travel";
 // R9 自由度扩展：因果链 / 声明事实 / 目标 / 扩展态容器
 import { extractCausalitySeeds, markSeedTriggered, mergeSeeds } from "./causality-ledger";
-import { addDeclaredFact } from "./declare-fact";
+import { outwardDraft } from "./intent-frame";
+import { confirmedActorSpeech, intentClosing, intentData, interpretTurn, normalizeTurnInput } from "./turn-intent";
 import { causalityOnly, EXT_CAPS, parseExtensions, serializeExtensions, mergeExtensions, inheritCrossChapterMemory } from "./session-extensions";
 import { buildStyleBlocks, channelsForAction, normalizeGameStyle } from "./style-channels";
+import { bookProse, composeGameProse } from "./game-prose";
 import { injectNarrativeStyle, narrativeStyleFromConfig } from "./narrative-style";
 // 自由模式三件套：动词表 / 好感账 / 拾取门槛
 import { withoutTheftReports } from "./shadow-intent";
@@ -98,22 +100,18 @@ import { EMPTY_SIM, setRelation } from "./world-sim";
 import { bondsFromSheets, detectBond, seedBondLinks } from "./world-social";
 import type { BondKind } from "./world-contacts";
 import { runSocialRound } from "./world-social-round";
-import { applyNpcMessages, buildRelayBatchPrompt, parseRelayBatchAnswer } from "./world-relay";
+import {dispatches,dispatchPrompt,acceptDispatches} from "./major-dispatch";
 // v3.36.0 世界动静：NPC 按人设自己写的传音（LLM 现写，不用散列/模板）
 import {
-  buildNpcDramaPrompt,
   mergeNpcDramaIntoThreads,
   parseNpcDramaAnswer,
-  personToDramaCast,
-  recentDramaLines,
-  type NpcDramaCastMember,
   type NpcDramaLine,
 } from "./world-npc-drama";
 import {
   normalizeOffscreenConfig,
   normalizeOffscreenScenes,
   shouldTriggerOffscreenScene,
-  type OffscreenScene,
+  appendOffscreenScene,
 } from "./offscreen-scene";
 import { generateOffscreenSceneForSession } from "./offscreen-scene-server";
 // v3.36.0：玩家的交易报价要落进世界动静的「交易」一栏（只是报价，未成交）
@@ -132,7 +130,6 @@ import {
   normalizeAcquaintances,
 } from "./world-acquaintance";
 import { advanceChatMemory, normalizeChatMemory, recentChatMemory } from "./world-chat-memory";
-import { recentPlayerChats } from "./world-gossip";
 import { applyIntimacyToRepute, buildReputeContext, femaleResolverFromSheets, normalizeReputeBook, reputeOf } from "./reputation";
 import { applyTendencyReceipt, seedTendencyBook } from "./tendency";
 import { tendencyOfEntry } from "./tendency";
@@ -172,17 +169,21 @@ import { promisesForKarma, recordTradeBreach } from "./promise-sync";
 import { checkPromises, normalizePromises } from "./world-promise";
 import { buildRelationBoard, parseRelationReceipt, applyRelationReceipts, type RelationReceiptApplied } from "./relation-narrative";
 // v3.99.0 涌现：语义 → 反应模式 → 她自己的下一步（只记状态，不发奖励）
-import { buildSemanticBoard, reactionProfileFor, reactionEventInput, recentReactionOf, type ActionSemantic } from "./semantic-react";
+import { buildSemanticBoard, reactionProfileFor, reactionEventInput, recentReactionOf } from "./semantic-react";
 import { autonomyEventInput, buildAutonomyBoard } from "./autonomy";
-import { generateAutonomySignals, resolveActionSemantics } from "./autonomy-runtime";
+import { generateAutonomySignals } from "./autonomy-runtime";
 import { deltaWords } from "./relation-state";
-import { stateWriter } from "./state-write";
+import { editSaga, stateWriter } from "./state-write";
+import { createRelationReader, fillTurnRelations } from "./character-relation";
 import { normalizeTrainingState } from "./training-buttons";
 import { applyCustomRulePenalty, detectCustomRuleViolation } from "./training-rules";
 import { buildPersonalRulesBlock } from "./personal-rules";
 import { faceTalkDigest } from "./face-talk";
 import {washFromText} from "./wear-memory";
 import { attireOfSheetGendered, buildAttireContext } from "./attire";
+import { bodyActionBlock, bodyMessages, bodyPrompt, bodyState, possibleOptions } from "./body-state";
+import { applyBodyTransition, protectBodyPatch } from "./body-transition";
+import { hasWardrobeCue, resolveWardrobePatch } from "./narrative-wardrobe";
 import {
   applyAttirePatch,
   applyNpcBiasPatches,
@@ -231,6 +232,8 @@ import { applyNpcGear, applyProfiles, cardBrief, issueKits, outfitContext, resta
 import { beforeBoon, type BoonUndo } from "./boon-history";
 import { wishPrompt, fulfilWish } from "./world-wish";
 import { linkContext } from "./companions";
+import { listeningContext, visibleReactions } from "./offscreen-memory";
+import { addressGuide, canonicalEntities, characterAddresses, rememberAddresses } from "./character-address";
 import { castInstruction, verifiedCast, applyCastFacts } from "./cast-semantic";
 import { influencePrompt } from "./cast-trend";
 import { castRepute } from "./cast-world";
@@ -349,15 +352,19 @@ import type { DiscoveryKind } from "./discovery-view";
  */
 export function applyWorldPatchToSheet(
   meSheet: Record<string, any> | undefined | null,
-  worldPatch: { attire?: any; stats?: any } | null | undefined,
+  worldPatch: Pick<WorldOutcomePatch,"attire"|"stats"|"conditions"> & {initialAttire?:unknown; initialSheet?:Record<string,any>} | null | undefined,
   narrative: string,
   actorName: string,
 ): { sheet: Record<string, any>; changed: boolean } {
   const base = meSheet && typeof meSheet === "object" ? { ...meSheet } : {};
-  const nextMe: Record<string, any> = { ...base };
-  let changed = false;
-  if (worldPatch?.attire) {
-    nextMe.attire = applyAttirePatch(base.attire, worldPatch.attire);
+  const transitioned=applyBodyTransition(base,worldPatch?.conditions,worldPatch?.initialSheet);
+  const nextMe:Record<string,any>={...transitioned};
+  let changed=transitioned!==base;
+  const current = attireOfSheetGendered(base);
+  const initial = worldPatch?.initialAttire == null ? current : attireOfSheetGendered({ attire: worldPatch.initialAttire });
+  const wardrobe = protectBodyPatch(current,initial,resolveWardrobePatch(current, initial, worldPatch?.attire, narrative, actorName));
+  if (wardrobe) {
+    nextMe.attire = applyAttirePatch(current, wardrobe);
     changed = true;
   }
   if(base.attire?.memory){
@@ -366,9 +373,14 @@ export function applyWorldPatchToSheet(
     if(washed!==before){nextMe.attire=washed;changed=true}
   }
   const inferredAttire = inferNarrativeAttirePatch(narrative, nextMe.attire ?? base.attire, actorName);
-  if (inferredAttire) {
-    nextMe.attire = applyAttirePatch(nextMe.attire ?? base.attire, inferredAttire);
-    changed = true;
+  // 已明确重新戴上的物件不能因同段早先的解除描述被重复清掉。
+  if (inferredAttire?.removeRestraint) {
+    const removed=inferredAttire.removeRestraint.filter(r=>!worldPatch?.attire?.addRestraint?.includes(r));
+    const release=protectBodyPatch(current,initial,{removeRestraint:removed});
+    if (release) {
+      nextMe.attire = applyAttirePatch(nextMe.attire ?? base.attire,release);
+      changed = true;
+    }
   }
   if (worldPatch?.stats) {
     nextMe.worldStats = applyWorldStatsPatch(base.worldStats, worldPatch.stats);
@@ -388,6 +400,8 @@ async function commitWorldOutcomePatch(input: {
   playerName: string;
   round: number;
   patch: WorldOutcomePatch | null | undefined;
+  initialAttire: unknown;
+  initialSheet?: Record<string,any>;
   narrative: string;
   blockedDead?: string[];
 }): Promise<void> {
@@ -396,9 +410,10 @@ async function commitWorldOutcomePatch(input: {
   const deadNames = Array.isArray(patch?.dead)
     ? Array.from(new Set(patch!.dead!.map((n) => String(n || "").trim()).filter((n) => Boolean(n) && !blockedSet.has(n))))
     : [];
+  const updateSelf = playerName && (patch?.attire || patch?.stats || patch?.conditions || /洗|沐浴/.test(narrative) || hasRestraintReleaseCue(narrative) || hasWardrobeCue(narrative));
   const needSheetUpdate = Boolean(
     sagaId && (
-      (playerName && (patch?.attire || patch?.stats || hasRestraintReleaseCue(narrative))) ||
+      updateSelf ||
       /洗|沐浴/.test(narrative)||deadNames.length > 0
     ),
   );
@@ -408,7 +423,8 @@ async function commitWorldOutcomePatch(input: {
     const res = await stateWriter.updateSheets(sagaId, ({ sheets: latestSheets }) => {
       const nextSheets = { ...(latestSheets as Record<string, any>) };
       let anyChanged = false;
-      if (playerName && (patch?.attire || patch?.stats || hasRestraintReleaseCue(narrative))) {
+      if (updateSelf) {
+        const patch = { ...input.patch, initialAttire: input.initialAttire,initialSheet:input.initialSheet };
         const selfRes = applyWorldPatchToSheet(nextSheets[playerName], patch, narrative, playerName);
         if (selfRes.changed) {
           nextSheets[playerName] = selfRes.sheet;
@@ -1379,6 +1395,7 @@ async function loadGameContext(session: any): Promise<GameSessionContext> {
         : {};
     // v3.96.0：人物卡并进角色列表（同名卡的身份/称号/简介以卡为准；玩家卡即使在项目角色列表里没有也补进来）
     // role 可能只写着「玩家扮演/主角」——那不是身份，称号才是。身份必须能被叙事模型看见。
+    const addresses = characterAddresses(sagaSheets);
     const charsWithSheets = mergeCharactersWithSheets(characters, sagaSheets, saga.playAsName);
 
     /**
@@ -1453,7 +1470,7 @@ async function loadGameContext(session: any): Promise<GameSessionContext> {
       outline: chapter.outline ?? null,
       existingContent: (chapter.content || "").trim() || null,
       characters: attachRelations(
-        charsWithSheets.map((c: any) => ({
+        charsWithSheets.filter(c => !addresses.has(c.name)).map((c: any) => ({
           name: c.name,
           role: c.role,
           currentStatus: c.currentStatus,
@@ -1474,7 +1491,7 @@ async function loadGameContext(session: any): Promise<GameSessionContext> {
       /** 全量四类名字，给语义抽取认名用（不是本轮注入的那几条） */
       cardNames,
       previousTurns: bridgedPreviousTurns,
-      entities: Array.from(entityMap.values()),
+      entities: canonicalEntities(Array.from(entityMap.values()), addresses),
       items: latestItems,
       currentRound: session.currentRound,
       totalWords: session.totalWords,
@@ -1746,6 +1763,7 @@ worldStateInjected?: boolean;
   activeSessionId?: string;
   error?: string;
 }> {
+  input=normalizeTurnInput(input);
   // 1. 加载会话和上下文
   let session = await prisma.gameSession.findUnique({
     where: { id: input.sessionId },
@@ -1879,27 +1897,26 @@ worldStateInjected?: boolean;
   let promptTokens = 0;
   let completionTokens = 0;
 
-  // R9 声明事实：玩家行使「作者权」直接确立一条世界事实。
-  // 时机必须在组装提示词**之前**入账——否则本轮 AI 写的仍是「没有这条事实」的世界，
-  // 玩家会看到自己刚声明的设定被无视，这比没有这个功能更伤。
-  if (input.actionType === "declare") {
-    const text = (input.declareText || input.actionText || "").trim();
-    const prev = parseExtensions(session.extensions);
-    const res = addDeclaredFact(prev.declaredFacts, text, session.currentRound);
-    if (res.error) {
-      yield { type: "error", error: res.error };
-      return;
-    }
-    const next = { ...prev, declaredFacts: res.facts };
-    await prisma.gameSession.update({
-      where: { id: session.id },
-      data: { extensions: serializeExtensions(next) as any },
-    });
-    // 会话对象是本地副本：同步过去，本轮上下文立即生效
-    session.extensions = next;
-  }
-
+  // 回合锁内按当前人物卡复核，也覆盖不经过网页入口的行动。
   const ctx = await loadGameContext(session);
+  const actorName=String(ctx.playAsName || "").trim();
+  const actorSheet=(ctx._sagaSnap?.characterSheets as Record<string,Record<string,any>> | undefined)?.[actorName];
+  const actorBody=bodyState(actorSheet);
+  const block=bodyActionBlock(actorSheet,input);
+  if (block) { yield {type:"error",error:block}; return; }
+  // 阿游 P1-1：从上一轮 states 取出所选选项文本，让 prompt 显式承接分支
+  let selectedOptionText: string | undefined;
+  if (input.selectedOption != null && session.states.length > 0) {
+    const lastState = session.states[session.states.length - 1] as any;
+    const opts = (lastState?.options || []) as any[];
+    const hit = opts.find((o: any) => o?.index === input.selectedOption);
+    if (hit) selectedOptionText = hit.text;
+  }
+  // 始终从存档读取选项。把原稿与候选前情隔开，语义解析与其他场景材料的读取并行。
+  const intentTask=interpretTurn({...input,selectedOptionText},ctx.narrativeMode==="god"?"":actorName,
+    ctx.previousTurns.at(-1)?.narrative?.slice(-480)||"",
+    async(system,user,opts)=>completeText(system,user,{...opts,...(session.sagaId?{}:{config:await projectConfig()})}));
+
   let studyPresent: string[] = [];
   const packAction = resolvePackOperation(ctx.items, ctx.playAsName, input.worldOp);
   // v3.82：本回合开始时已经在世界事件流里等待消费的面板行动（turnId=null）。
@@ -2110,7 +2127,9 @@ worldStateInjected?: boolean;
                 || (!!a.pose && a.pose !== "stand");
             });
           if (attireRows.length) {
+            const others=attireRows.filter(row=>row.name!==who).map(row=>bodyPrompt(attireSheets[row.name],row.name));
             ctx.attireBoard = buildAttireContext({ present: attireRows });
+            for (const constraint of others) if (constraint) ctx.attireBoard+="\n"+constraint;
           }
           // v3.102.0：把在场核心 NPC 的长期传记与近期个人经历注入主推演（写了就要读）
           ctx.npcMemoryBoard = buildNpcMemoryBoard({
@@ -2123,6 +2142,8 @@ worldStateInjected?: boolean;
               ...(ctx.items || []).map((i) => String(i?.name || "")),
             ],
           });
+          const reaction = visibleReactions(extParsed.offscreenScenes, presentNames, who);
+          if (reaction) ctx.npcMemoryBoard = [ctx.npcMemoryBoard, reaction].filter(Boolean).join("\n");
           // v3.90：主线正文同样注入主角自我认知/身体限制（全裸/口球/分腿器/堕落/性爱人数/性欲）+ 留白状态回写协议
           const selfSheet = attireSheets[who] as Record<string, any> | undefined;
           const selfAwareBlock = buildSelfAwarenessContext(
@@ -2244,11 +2265,7 @@ worldStateInjected?: boolean;
               studyPresent = presentNpcs;
               if (presentNpcs.length) {
                 try {
-                  const rawAction = String(input.actionText || "").trim();
-                  const isPass = input.actionType === "pass" || input.actionType === "declare" || !rawAction || /^[（(]?\s*空过\s*[）)]?$/.test(rawAction);
-                  const sem = isPass
-                    ? { tags: [] as ActionSemantic[], source: "rule" as const }
-                    : await resolveActionSemantics(rawAction);
+                  const sem = await intentTask;
                   const profiles = sem.tags.length
                     ? presentNpcs.map((n) => {
                         const sheet = (attireSheets[n] || {}) as Record<string, any>;
@@ -2261,9 +2278,9 @@ worldStateInjected?: boolean;
                         });
                       })
                     : [];
-                  ctx.semanticBoard = buildSemanticBoard({ actionText: rawAction, tags: sem.tags, profiles });
+                  ctx.semanticBoard = buildSemanticBoard({ tags: sem.tags, profiles });
                   for (const p of profiles) {
-                    // 只记她的状态描述；turnId=本轮（已由本轮主叙事读掉），下一轮由自主行为读这条状态
+                    // 暂存候选，正文完成后仅按已发生的见闻落档。
                     emergenceEventInputs.push(reactionEventInput(p, { round: session.currentRound + 1, playerName: who, semantics: sem.tags }));
                   }
                   // tick：她自己此刻在做什么（先读她上一步的反应模式，再按轴与本性推）
@@ -2349,19 +2366,21 @@ worldStateInjected?: boolean;
    * 混成一段之后，玩家改「打斗要写实一点」会把说话方式也一起顶掉。
    * 战斗一定攻防两段同时带——一轮里双方各出手一次，攻与防是同时发生的两类描写。
    */
+  const turnIntent=await intentTask;
+  const plan=turnIntent.plan;
+  // 执行类规则只取第一步；愿望、旁白、引语和后续步骤都不能触发位移或自动操作。
+  const firstStep=plan && !plan.conditions ? plan.firstSpan : "";
+  const proposed=outwardDraft(input.actionText||selectedOptionText||"");
   const styleCfg = normalizeGameStyle(extNow.gameStyle);
-  const styleChannels = channelsForAction(input.actionType || "custom", input.actionText || "");
+  const styleChannels = channelsForAction(input.actionType || "custom", proposed);
   const styleBlock = buildStyleBlocks(styleCfg, styleChannels);
-  const basePrompt = personaBlock ? `${personaBlock}\n\n${buildGameSystemPrompt(ctx)}` : buildGameSystemPrompt(ctx);
+  const identity = session.sagaId ? addressGuide(characterAddresses(ctx._sagaSnap?.characterSheets || {})) : "";
+  const listening = session.sagaId ? listeningContext(normalizeOffscreenScenes(extNow.offscreenScenes), {
+    action: proposed, round: session.currentRound, sessionId: session.id,
+    player: ctx.playAsName || "", place: placesForNow.current,
+  }) : "";
+  const basePrompt = [personaBlock, buildGameSystemPrompt(ctx), identity, listening].filter(Boolean).join("\n\n");
   let systemPrompt = voiceBlock ? `${basePrompt}\n\n${voiceBlock}` : basePrompt;
-  // 阿游 P1-1：从上一轮 states 取出所选选项文本，让 prompt 显式承接分支
-  let selectedOptionText: string | undefined;
-  if (input.selectedOption != null && session.states.length > 0) {
-    const lastState = session.states[session.states.length - 1] as any;
-    const opts = (lastState?.options || []) as any[];
-    const hit = opts.find((o: any) => o?.index === input.selectedOption);
-    if (hit) selectedOptionText = hit.text;
-  }
   /**
    * 这一趟有多远（2026-11-28）。
    *
@@ -2386,9 +2405,9 @@ worldStateInjected?: boolean;
     const now = pactStart.places;
     const poolNames = [...destinations.keys()];
     const explicit = input.travelTo?.trim() || "";
-    const spoken = explicit ? "" : spokenTravel(input.actionText || "", destinations, geoWordsOf(ctx.worldLore), now?.current);
+    const spoken = explicit ? "" : spokenTravel(firstStep, destinations, geoWordsOf(ctx.worldLore), now?.current);
     // 若玩家正在多段赶路途中、且本轮未指定新目标而输入含「继续赶路/往前走」，自动续行
-    const resuming = !explicit && !spoken && journeyAtTurnStart && /(继续赶路|往前走|接着赶路|赶路|上路|继续前行)/.test(input.actionText || "")
+    const resuming = !explicit && !spoken && journeyAtTurnStart && /(继续赶路|往前走|接着赶路|赶路|上路|继续前行)/.test(firstStep)
       ? journeyAtTurnStart.to
       : "";
     const to = explicit || spoken || resuming;
@@ -2401,7 +2420,7 @@ worldStateInjected?: boolean;
       .slice(0, 4)
       .map((e) => e.name);
     const plan = advanceJourney({
-      seed: session.id, action: input.actionText || "",
+      seed: session.id, action: firstStep,
       estimate: est,
       existing: journeyAtTurnStart,
       round: (Number(session.currentRound) || 0) + 1,
@@ -2410,17 +2429,15 @@ worldStateInjected?: boolean;
     const note = plan.directive || travelDirective(est);
     return { note, spokenTo: spoken || resuming, to, plan };
   })();
-  const travelNote = { note: travelPlan.note, spokenTo: travelPlan.spokenTo };
+  const travelNote = { note: travelPlan.note };
   const pactGuard = pactTurn(pactStart.pacts, ctx.playAsName || "主角", travelPlan.to, session.currentRound);
   let userPromptBase = buildActionPrompt({
     ...input,
     selectedOptionText,
     travelNote: travelNote.note,
-    // 远行未抵达时，不要在提示词里谎称「玩家已抵达 X」，否则模型仍会写瞬移
-    ...(travelPlan.plan && !travelPlan.plan.arrived
-      ? { travelTo: undefined }
-      : (travelNote.spokenTo ? { travelTo: travelNote.spokenTo } : {})),
-  }, packAction);
+    // 自由输入推得的地名不能冒充玩家已点过地图。实际进度由旅程判定单独提供。
+    travelTo:travelPlan.plan?.arrived ? input.travelTo : undefined,
+  }, packAction,turnIntent);
   /**
    * 最近战事（2026-12-05 用户令）：
    * 「战斗的过程本质是上下文的封装——不能让上下文忘记战斗的过程。」
@@ -2490,16 +2507,8 @@ worldStateInjected?: boolean;
       worldLoopMemory = `\n\n【当前已知的游历与世界动向】\n${lines.join("\n").slice(0, 560)}`;
     }
   } catch { /* 读不到不影响主正文 */ }
-  // 上帝/GM：玩家输入是导演编排（而非某角色言行），显式标注，避免 AI 当成角色台词
-  if (narrativeMode === "god") {
-    userPromptBase = `【导演编排｜上帝视角】\n${userPromptBase}${battleMemory}${worldLoopMemory}`;
-  } else if (input.actionType !== "pass") {
-    // 玩家这一轮的言行必须先被演出来（2026-12-05 真机：台词被当成已发生、接话人错位）。
-    // 上帝模式不适用（输入是编排），空过轮也没有作者指令——都只按小说续写推进。
-    userPromptBase = `${buildPlayerActionGrounding()}\n\n${userPromptBase}${battleMemory}${worldLoopMemory}`;
-  } else {
-    userPromptBase = `${userPromptBase}${battleMemory}${worldLoopMemory}`;
-  }
+  // 所有视角共用边界。系统层在文风、世界书之后再重申，原稿不进入事实区。
+  userPromptBase += battleMemory + worldLoopMemory;
 
   // 骰子检定（P0-4 + 检定官进阶 + 两段式）：saga 跑团模式下，对抗类行动先由检定官裁定
   // 动态成功率（能力对比/情境修正/连胜连败/重复惩罚），再掷 d100 定结果，AI 只演不判。
@@ -2548,19 +2557,11 @@ worldStateInjected?: boolean;
       let d100: number;
       let finalRate: number;
       let reasons: string[];
-      // 事件级信息：这件事是什么、分几步、成败含义（正文本轮只推进第一段）
-      let eventGist = String(input.actionText || "").slice(0, 120);
-      let eventStages: string[] = [];
-      let eventStakes = "";
-
       if (hasPreRoll) {
         // 两段式第二段：采用前端掷定的结果
         d100 = input.preRolled!.d100;
         finalRate = Math.max(1, Math.min(99, Math.round(input.preRolled!.successRate)));
         reasons = input.preRolled!.reasons || [];
-        if (input.preRolled!.eventGist) eventGist = input.preRolled!.eventGist;
-        if (Array.isArray(input.preRolled!.stages)) eventStages = input.preRolled!.stages;
-        if (input.preRolled!.stakes) eventStakes = input.preRolled!.stakes;
       } else {
         // 旧路径（无预掷）：检定官在本请求内裁定+掷骰
         const adjustments = computeAdjustments(prevStats, actionKey);
@@ -2608,7 +2609,7 @@ worldStateInjected?: boolean;
             ctx.chapterTitle ? `本章：${ctx.chapterTitle}` : "",
             ctx.outline ? `章纲：${String(ctx.outline).slice(0, 400)}` : "",
           ].filter(Boolean).join("\n"),
-          recentActions: ctx.previousTurns.slice(-3).map((t) => `第${t.round}轮玩家意图：${String(t.playerAction || "").slice(0, 120)}`).join("\n"),
+          recentActions: intentData(ctx.previousTurns.slice(-3).map(t=>({回合:t.round,当时想做:String(t.playerAction||"").slice(0,120)}))),
           recentNarrative,
           itemsBrief,
           adjustments,
@@ -2617,9 +2618,6 @@ worldStateInjected?: boolean;
         // 成功率与事件性上下限都在检定官内部完成（按整件事判断，不按身份分类表）
         finalRate = verdict.finalRate;
         reasons = verdict.reasons;
-        eventGist = verdict.eventGist || eventGist;
-        eventStages = verdict.stages || [];
-        eventStakes = verdict.stakes || "";
       }
 
       const judged = judgeRoll(d100, finalRate);
@@ -2640,12 +2638,10 @@ worldStateInjected?: boolean;
               : "这件事弄巧成拙，当场出现难堪或反噬";
       rollBlock = [
         `\n\n【事件走向检定——判的是这件事的大方向，不是某句台词】`,
-        eventGist ? `这件事是：${eventGist}` : ``,
-        eventStages.length > 0 ? `现实阶段：${eventStages.join(" → ")}。本轮只推进到第一段，不许一步到位。` : `现实阶段：本轮只推进到第一个真实反应，不许一步到位。`,
+        "只推演提议中当前可行的第一段，允许受阻。检定不能证明任何一步已经发生。",
         `检定：d100=${d100}，整体成功率=${finalRate}%（${rateLabel(finalRate)}）→ ${judged.label}。`,
-        eventStakes ? `成败含义：${eventStakes}` : ``,
-        reasons.length > 0 ? `判定依据：${reasons.join("；")}。` : ``,
-        `要求：${tierLine}。正文先写主角以什么身份、什么语气把意图说出来或做出来，再写对方按自己的立场、人设与利益如何回应（答应、犹豫、讨价还价、拒绝并给出理由），以及在场其他人的反应。**本轮不得宣布整件事办完**：上奏只写到父皇知悉并表态，求人只写到对方回应，提亲只写到对方家里接不接。后续阶段留给下一轮。`,
+        // 裁决官的剧情复述留给掷骰界面，正文只收走向，防止把假设重述成前情。
+        `要求：${tierLine}。先判断当下是否有机会行动或开口。只写实际能推进的部分，旁人按各自能察觉的情况作出独立反应。**本轮不得宣布整件事办完**：上奏只写到父皇知悉并表态，求人只写到对方回应，提亲只写到对方家里接不接。后续阶段留给下一轮。`,
       ].filter(Boolean).join("\n");
 
       yield {
@@ -2717,7 +2713,9 @@ worldStateInjected?: boolean;
     sheets:studyContext.sheets,hero:studyContext.me,seed:session.sagaId,place:studyContext.place,
     repute:extNow.repute,recent:ctx.previousTurns.at(-1)?.narrative?.slice(-360),
   },session.id+"/"+studyContext.round,extNow.worldAutoEvents?.events);
-  const studyWords = input.actionText || selectedOptionText || "";
+  // 已有面板的本地修习判定独立于模型。解析失败时沿用修习规则，不能把原稿发给执行类通道。
+  const studyWords = firstStep;
+  const studyRequest = plan ? firstStep : proposed;
   if(studyPresent.length)narrativeAction+="\n此处在场："+studyPresent.slice(0,10).join("、")+"。依各自来意行事。";
   narrativeAction+=linkContext(studyContext.sheets,studyContext.me,studyPresent,studyWords);
   if (session.sagaId) {
@@ -2728,7 +2726,7 @@ worldStateInjected?: boolean;
     input.worldOp?.kind==="use" ? "使用"+input.worldOp.item : studyWords,
     input.target || "",studyPresent,studyContext.sheets,studyContext.place) : undefined;
   if (relic) narrativeAction+=relic.prompt;
-  let studyPlan = session.sagaId ? planStudy(studyContext, studyWords, input.target) : null;
+  let studyPlan = session.sagaId ? planStudy(studyContext, studyRequest, input.target) : null;
   const studyMemory = pendingAtTurnStart.filter(e => ["study","reverse","sensual","craft"].includes(e.source || ""));
   const flare = studyContext.sheets[studyContext.me]?.study?.reverseState;
   const episode = flare && !studyPlan && (studyContext.round-flare.since)%3===0
@@ -2736,7 +2734,7 @@ worldStateInjected?: boolean;
   // 主回合只带相关当事人的短摘要，不把全镇角色卡塞给正文。
   {
     const cards=(ctx._sagaSnap as any)?.characterSheets||{}
-    const action=input.actionText||""
+    const action=proposed
     const focus=Object.keys(cards).filter(n=>action.includes(n)).slice(0,2)
     const leader=parseExtensions(session.extensions).townVisit?.street.job?.lead
     const names=[...new Set([input.target,...focus,ctx.playAsName,leader].filter((n):n is string=>!!n))].slice(0,3)
@@ -2762,7 +2760,7 @@ worldStateInjected?: boolean;
   let counter:ReturnType<typeof craftScene>;
   let tidingsTurn:ReturnType<typeof previewTidings>;
   let barterTurn:Awaited<ReturnType<typeof prepareBarter>>;
-  const orderWords=input.actionText||selectedOptionText||"";
+  const orderWords=firstStep;
   const orderSheets=((ctx._sagaSnap as any)?.characterSheets||{}) as Record<string,any>;
   const orderContext={
     sheets:orderSheets,
@@ -2816,7 +2814,7 @@ worldStateInjected?: boolean;
   if(input.townScene&&session.sagaId){
     const current=await prisma.gameSaga.findUnique({where:{id:session.sagaId},select:{playAsName:true,characterSheets:true}});
     const original = parseExtensions(session.extensions);
-    destination=townDestination(input.actionText||"",original.townVisit);
+    destination=townDestination(firstStep,original.townVisit);
     if(destination?.venue==="courtyard"&&destination.room&&!visitView(original,current?.playAsName||"主角",(current?.characterSheets||{}) as Record<string,any>).own) destination.room="";
     const who = current?.playAsName || "主角";
     const cast = await ensureResidents((current?.characterSheets || {}) as Record<string,any>,who);
@@ -2827,7 +2825,7 @@ worldStateInjected?: boolean;
     studyContext.place = here.place;
     studyContext.present = here.people.filter(n=>!here.sleeping.includes(n));
     studyContext.sheets = cast;
-    studyPlan = planStudy(studyContext,studyWords,input.target);
+    studyPlan = planStudy(studyContext,studyRequest,input.target);
     if(!studyPlan)tidingsTurn=previewTidings({session:session.id,ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
     if(!studyPlan&&!tidingsTurn)barterTurn=await prepareBarter(session.id,session.states.at(-1),{ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
     if(!studyPlan&&!tidingsTurn&&!barterTurn)counter=craftScene({ext:extHere,sheets:cast,items:ctx.items,me:who,round:session.currentRound},orderWords,input.target);
@@ -2842,7 +2840,7 @@ worldStateInjected?: boolean;
     if(!innListener&&!here.entry.infiltrated)innListener=here.city.rows.find(r=>!r.sleeping&&(input.target===r.name||input.actionText?.includes(r.name)))?.name||"";
     const incident = innListener||here.street.locals.some(r=>r.offer)?"":townEncounter(here, input.actionText || "");
     townLocation=here.place;
-    if(/逛|漫步|散步|转转|走走|往前走|沿街走/.test(input.actionText||"")&&!destination){
+    if(/逛|漫步|散步|转转|走走|往前走|沿街走/.test(firstStep)&&!destination){
       narrativeAction+="\n若本轮沿街走到了店铺，请明确写“你停在某某门前”，可用回春堂、青砚剑斋、霓裳阁、行商百货、栖云酒馆、裴宅。不要进入或代替玩家作下一步决定。";
     }
     const standing = here.entry.infiltrated?"已经潜入内部，要避免惊动旁人":here.entry.outside?
@@ -2863,10 +2861,12 @@ worldStateInjected?: boolean;
   if (input.interactionBias === "talk" && input.target && input.target.trim() && !/抢劫|抢走|抢夺|打劫|劫财|偷走|偷取/.test(withoutTheftReports(input.actionText || ""))) {
     narrativeAction += `\n（交互侧重：本轮更偏向与「${input.target.trim()}」直接交谈互动；依然承接上文已发生的一切事实，若周围有人听见或有动静，也可自然插话或介入，不要割裂。）`;
   }
+  let turnProse: ReturnType<typeof bookProse> | undefined;
   if (session.sagaId) {
     const styleRow = await prisma.gameSaga
-      .findUnique({ where: { id: session.sagaId }, select: { projectId: true } })
+      .findUnique({ where: { id: session.sagaId }, select: { projectId: true, worldSettings: true } })
       .catch(() => null);
+    turnProse = bookProse(styleRow?.worldSettings, "story");
     if (styleRow?.projectId) {
       /**
        * 两处一起读（2026-12-12）：`llmConfig` 给模板与笔记，`StyleCard` 给量化规格。
@@ -2886,6 +2886,8 @@ worldStateInjected?: boolean;
         {
           ...narrativeStyleFromConfig((proj?.llmConfig || {}) as Record<string, unknown>),
           card: (card || null) as never,
+          // 选定游戏主调后暂时替换项目模板，保留项目笔记、文风卡和分层条目。
+          ...(turnProse.active ? { templateId: "" } : {}),
         },
       );
       if (injected.blocks > 0) {
@@ -2894,6 +2896,10 @@ worldStateInjected?: boolean;
         narrativeInfo = injected;
       }
     }
+    // 独立游戏本也要拿到文风，不能挂在 projectId 的分支里。
+    const styled = composeGameProse(finalSystemPrompt, narrativeAction, turnProse);
+    finalSystemPrompt = styled.system;
+    narrativeAction = styled.user;
   }
 
   /**
@@ -2934,8 +2940,10 @@ worldStateInjected?: boolean;
   const client = llmConfig && !offlineStudy ? createLLMClient(llmConfig) : null;
   // v3.103.0：硅基流动路由追加「成人向长篇 · 正文口径」（钉在用户消息最末尾，压过一切通用写作习惯）；
   // 上文真写过的段落优先做语感参照，没写过才用静态参照。
+  // 显式文风自带本轮提醒，旧路由的最高权重示例仅沿用在默认笔法里。
   const adultModeOn = isSiliconflowRoute(llmConfig);
-  if (adultModeOn) {
+  const keepTurnStyle = turnProse?.legacyTone === false;
+  if (adultModeOn && !keepTurnStyle) {
     let recentExplicit = "";
     try {
       const prior = await prisma.gameState.findMany({
@@ -2951,8 +2959,8 @@ worldStateInjected?: boolean;
   // 4. 流式生成
   if (townAnchor) {
     finalSystemPrompt = "【本轮站位】" + townAnchor + "。当前现场覆盖旧回合地点。玩家没有要求移动时，不切换位置，其他人物只知道亲历的事。\n" + finalSystemPrompt;
-    if(innListener) userPrompt+="\n正在同"+innListener+"直接交谈，开篇由本人回应此刻的问题，写出上次谈话之后发生的新变化。不要再次复述过路人的杂音或引入无关的打断。";
-    userPrompt += "\n【开笔前核对】" + townAnchor + "。地点与时段直接作为事实使用，正文不必报地名。第一句直接回应玩家或写人物正办的事，避免反复描写晨光、窗棂、大堂和茶气。提及不在场的人只能追述，不能写成当场看见。按人物性格回应，保留原有正文和选项格式。";
+    if(innListener) userPrompt+="\n正在同"+innListener+"有交谈的可能。先判断话是否说出和传到，有所察觉才回应，写出上次谈话之后发生的新变化。不要再次复述过路人的杂音或引入无关的打断。";
+    userPrompt += "\n【开笔前核对】" + townAnchor + "。地点与时段直接作为事实使用，正文不必报地名。从实际停处写人物正办的事，避免反复描写晨光、窗棂、大堂和茶气。提及不在场的人只能追述，不能写成当场看见。按人物性格回应，保留原有正文和选项格式。";
   }
   if(counter)userPrompt+="\n"+counter.prompt;
   if(barterTurn)userPrompt+="\n"+barterTurn.prompt;
@@ -2960,12 +2968,14 @@ worldStateInjected?: boolean;
   {
     const world=parseExtensions(session.extensions);
     const guard=watchAt({ext:world,me:ctx.playAsName||"主角",items:ctx.items||[],round:session.currentRound,sheets:(ctx._sagaSnap as {characterSheets?:Record<string,any>}|undefined)?.characterSheets||{}},world.places?.current||"");
-    if(guard)userPrompt+="\n【眼前可见】"+guard;
+    if(guard && !actorBody.blind && !actorBody.unconscious)userPrompt+="\n【眼前可见】"+guard;
   }
-  const messages = [
-    { role: "system" as const, content: finalSystemPrompt },
-    { role: "user" as const, content: userPrompt },
-  ];
+  if(actorName && !finalSystemPrompt.includes("【可选状态回写协议"))finalSystemPrompt+="\n\n"+buildWorldPatchInstruction();
+  if(input.actionType!=="pass"){
+    finalSystemPrompt+="\n\n"+buildPlayerActionGrounding();
+    userPrompt+="\n\n"+intentClosing(ctx.previousTurns.at(-1)?.narrative||"");
+  }
+  const messages = bodyMessages(finalSystemPrompt,userPrompt,actorName,actorSheet);
 
   let fullResponse = "";
   let tailStartAt: number | null = null;
@@ -2983,6 +2993,7 @@ worldStateInjected?: boolean;
       signal, // 阿游 P1-1：把前端透传的 abort 信号转发到底层 fetch，停止后 LLM 真正中断、灭 token 浪费
     }, {
       enabled: adultModeOn,
+      keepStyle: keepTurnStyle,
       maxRetries: 1,
       // 助手客套 / 被内容策略截断 / 空流：这一遍丢弃，口径重申续写一次；两次都没写成才报错不落库
       onRetry: (n, why) => console.warn("[adult-mode] 正文未写成，口径重申续写", { attempt: n, why, sessionId: session.id }),
@@ -3067,6 +3078,7 @@ worldStateInjected?: boolean;
   }
   // v3.95.0 + P2 + 06 原子性修复：世界后果补丁不在主事务之前提前落盘，延后到 saveTurn 提交成功后统一落库（防止 abort/并发冲突/事务失败留下半截脏数据）
   const shouldCommitMainWorldPatch = Boolean(
+    mainWorldPatch?.conditions ||
     mainWorldPatch?.attire ||
     mainWorldPatch?.stats ||
     mainWorldPatch?.buff ||
@@ -3075,16 +3087,16 @@ worldStateInjected?: boolean;
     (Array.isArray(mainWorldPatch?.bias) && mainWorldPatch.bias.length > 0) ||
     mainWorldPatch?.shopTransfer ||
     (Number(mainWorldPatch?.alertDelta) > 0) ||
-    (hasRestraintReleaseCue(parsed.narrative)||/洗|沐浴/.test(parsed.narrative))
+    (hasRestraintReleaseCue(parsed.narrative) || hasWardrobeCue(parsed.narrative) || /洗|沐浴/.test(parsed.narrative))
   );
   const blockedDeadForPatch = [...guard.blocked].filter((n) => !guard.judicialAllowed.has(n));
 
-  // v3.94：正文推演里玩家因害羞/抗拒明确违反自己亲口立下的自定规矩（如「好害羞，不想自称母狗」）时，
+  // 自定规矩只查正文中明确归属于本人的发言。玩家拟写的台词不能直接受罚。
   // 不靠 AI 随口改数值：按固定代价确定性结算进人物卡。只在行动文本出现显式拒绝时触发，不查漏称谓，避免错罚旁白。
   {
     const sagaIdForRule = (session as any).sagaId || "";
     const meForRule = String(ctx.playAsName || "").trim();
-    const actionText = String(input.actionText || "").trim();
+    const actionText = confirmedActorSpeech(parsed.narrative,meForRule);
     if (sagaIdForRule && meForRule && actionText) {
       await stateWriter.updateSheets(sagaIdForRule, ({ sheets: latestSheets }) => {
         const allS = { ...(latestSheets as Record<string, any>) };
@@ -3102,11 +3114,11 @@ worldStateInjected?: boolean;
     }
   }
 
-  // v3.26.0：亲密回执——优先用模型交的回执；没有回执时从行动文本 + 正文保守推断（真机实测模型常漏交回执）。
+  // 缺少专用回执时只从本轮正文找证据，不把提议当成经历。
   const intimacyDraft = parsed.intimacyRaw
     ? parseIntimacyDraft(parsed.intimacyRaw)
     : inferIntimacyDraftFromText({
-        actionText: input.actionText || "",
+        actionText: "",
         narrative: parsed.narrative,
         partnerNames: (ctx.characters || []).map((c) => c.name),
       });
@@ -3134,7 +3146,8 @@ worldStateInjected?: boolean;
     console.warn("[game/state-proposal] 已拒绝异常状态提案:", proposal.rejected);
   }
   const acceptedItemChanges = proposal.accepted.itemChanges as ItemChangeRequest[];
-  const acceptedNewEntities = proposal.accepted.newEntities;
+  const turnAddresses = characterAddresses(ctx._sagaSnap?.characterSheets || {}, parsed.narrative);
+  const acceptedNewEntities = canonicalEntities(proposal.accepted.newEntities, turnAddresses);
 
   // 拾取门槛：无价值杂物不进背包（捡树枝生火只该发生在正文里），称号进 titles 不进 items。
   // 只拦 gain——消耗/丢弃/损毁必须照常过闸，否则背包里的东西删不掉。
@@ -3286,6 +3299,8 @@ worldStateInjected?: boolean;
       })
     );
   }
+
+  if(actorSheet)finalOptions=possibleOptions(applyWorldPatchToSheet(actorSheet,mainWorldPatch,parsed.narrative,actorName).sheet,finalOptions);
 
   // 物品栏发起的操作只结算一次。同名的 NPC 物品仍由这轮剧情负责。
   const usedItemNames: string[] = [];
@@ -3457,9 +3472,16 @@ worldStateInjected?: boolean;
    * 不猜坐标、不假设同城，所以在场的人才能切磋/送礼/动手，远处的人只能递帖传音。
    */
   const playerName = ctx.playAsName || "你";
-  const presentNames = ctx.characters
-    .map((c) => c.name)
-    .filter((n) => !!n && n !== playerName && String(parsed.narrative || "").includes(n));
+  const sagaRowEarly = session.sagaId
+    ? await prisma.gameSaga.findUnique({
+        where: { id: session.sagaId },
+        select: { causality: true, characterSheets: true, sourceSnapshot: true, worldSettings: true, npcMemories: true },
+      })
+    : undefined;
+  const presentNames = resolvePresentNames({
+    me:playerName, sheets:(sagaRowEarly?.characterSheets||{}) as Record<string,any>,
+    ext:extBefore, scenePresent:studyPresent, scenePlace:nextPlaces.current||"",
+  }).filter(n=>n!==playerName);
   const bondEdges = [
     ...ctx.characters
       .map((c) => ({
@@ -3478,14 +3500,9 @@ worldStateInjected?: boolean;
     round: newRound,
   });
   // v3.58.0：世界开关与账本提前到社交轮之前取回（原在 relay 块之前才读），供信息裂变闸门用
-  const sagaRowEarly = session.sagaId
-    ? await prisma.gameSaga.findUnique({
-        where: { id: session.sagaId },
-        select: { causality: true, characterSheets: true, sourceSnapshot: true, worldSettings: true },
-      })
-    : undefined;
   const infoFissionEarly = normalizeWorldSettings(sagaRowEarly?.worldSettings).infoFission;
   const social = runSocialRound({
+    sheets:ctx._sagaSnap?.characterSheets as Record<string,unknown> | undefined,
     round: newRound,
     seed: stableSeed(`${session.id}-social`),
     playerName,
@@ -3529,7 +3546,7 @@ worldStateInjected?: boolean;
   // 玩家自己起的「要花时间的事」（P0-c）：正文里说「我去杀苏绾」→ 落 PendingAction，
   // 第一轮只摸时机，绝不写「他死了」。判据在 detectPlayerIntent 里（只认明确动词+已知人名）。
   const playerIntent = detectPlayerIntent({
-    text: input.actionText || "",
+    text: firstStep,
     known: ctx.characters.map((c) => c.name).filter(Boolean),
     actor: playerName,
     round: newRound,
@@ -3560,38 +3577,10 @@ worldStateInjected?: boolean;
    * 幂等：只归账一次；中途任何读取者都在块收口之后才读 heardForWrite / npcEventsForWrite。
    */
   // v3.58.0：怨气传话（信息裂变）同受开关管：关着时一个种子都不外发，不花那次轻调用
-  const relaySeeds = infoFissionEarly ? social.relaySeeds : [];
-  const relayPromise: Promise<string> = !offlineStudy && relaySeeds?.length
-    ? (() => {
-        try {
-          const pr = buildRelayBatchPrompt(relaySeeds);
-          return completeText(pr.system, pr.user, { config:llmConfig, temperature: 0.7, maxTokens: 320 }).catch(() => "");
-        } catch {
-          return Promise.resolve("");
-        }
-      })()
-    : Promise.resolve("");
   let relayApplied = false;
   const applyRelayOnce = async () => {
     if (relayApplied) return;
     relayApplied = true;
-    if (relaySeeds?.length) {
-      try {
-        const rawRelay = await relayPromise;
-        const relayedMsgs = parseRelayBatchAnswer(rawRelay, newRound);
-        if (relayedMsgs.length) {
-          const applied = applyNpcMessages({
-            messages: relayedMsgs,
-            heard: heardForWrite,
-            events: npcEventsForWrite,
-            round: newRound,
-            seed: stableSeed(`${session.id}-relay`),
-          });
-          heardForWrite = applied.heard;
-          npcEventsForWrite = applied.events;
-        }
-      } catch { /* 传话变形失败静默降级，不阻塞主回合 */ }
-    }
     for (const e of settledAll) {
       if (e.ok && e.kind === "travel") {
         const act = (mergedActions || []).find((a) => a.id === e.id)
@@ -3746,14 +3735,7 @@ worldStateInjected?: boolean;
     })
   );
 
-  /**
-   * 世界动静 · NPC 自己的日子（v3.36.0）：与语义抽取并行发出的一次轻调用。
-   *
-   * 只把「人物卡 + 这一拍正文 + 最近写过的传音」交给模型，让它按各人的性格、说话方式、
-   * 此刻的处境，写 0–3 条真的会发出去的传音（可以是 []：没人想开口就没人开口）。
-   * 解析失败 / 调用失败都只是「这一拍没人开口」，**不回落任何模板**——
-   * 用户要的是小说里那样的人，不是「听说了……想弄明白」。
-   */
+  // 主动来信只为可核对的异地要事生成。没有候选人就不发起模型请求。
   const npcDramaPromise: Promise<NpcDramaLine[]> = (async () => {
     try {
       // v3.58.0：信息裂变默认关——NPC 不主动四处传音，也不为此多打一次模型（省 token、世情不再被传音长谈刷屏）
@@ -3763,122 +3745,30 @@ worldStateInjected?: boolean;
         sagaRowEarly?.characterSheets && typeof sagaRowEarly.characterSheets === "object"
           ? (sagaRowEarly.characterSheets as Record<string, any>)
           : {};
-      const seenCast = new Set<string>();
-      const cast: NpcDramaCastMember[] = [];
-      for (const c of ctx.characters || []) {
-        const name = String(c?.name || "").trim();
-        if (!name || name === playerName || name === "主角" || seenCast.has(name)) continue;
-        const sheet = rawSheets[name];
-        if (sheet?.isTownNpc || ["town-resident","town-night"].includes(sheet?.origin)) continue;
-        if (sheet && (sheet.dead === true || sheet.alive === false)) continue;
-        const base = personToDramaCast(name, sheet);
-        const extra = [String(c.currentStatus || "").trim(), String(c.role || base.role || "").trim()]
-          .filter(Boolean)
-          .join("；");
-        seenCast.add(name);
-        cast.push({
-          ...base,
-          role: base.role || String(c.role || "").trim() || undefined,
-          background: base.background || extra.slice(0, 200) || undefined,
-        });
-      }
-      if (!cast.length) return [];
-      // v3.38.0：每位 NPC 只带「他认得的人」（只许给这些人传音，且对方也认得他）
-      // 与他最近两条传音短期记忆（个人短期记忆）；不认识主角的人，写不出给主角的传音。
-      const allowedNames = new Set<string>([playerName, ...cast.map((c) => c.name)]);
-      const memAll = normalizeChatMemory(rawExt.chatMemory);
-      const castWithMemory: NpcDramaCastMember[] = cast.map((c) => ({
-        ...c,
-        knows: acquaintancesOf(npcDramaEdges, c.name).filter((n) => allowedNames.has(n)),
-        recent: recentChatMemory(memAll, c.name, { limit: 2 }).map(
-          (it) => `${it.from === c.name ? "自己说" : `${it.from}说`}：「${it.text.slice(0, 40)}」`
-        ),
-      }));
-      const pr = buildNpcDramaPrompt({
-        round: newRound,
-        place: nextPlaces.current || "",
-        timeLabel: describeClock(normalizeClock(nextClock)),
-        narrative: String(parsed.narrative || ""),
-        actionText: String(input.actionText || ""),
-        present: presentNames,
-        cast: castWithMemory,
-        history: recentDramaLines(social.threads, 8),
-        max: 3,
-        playerName,
-        // v3.39.0：传音降噪（只带主角说出去的重话）+ 已经在暗处推进的图谋，供转述失真与阴谋成形
-        recentPlayerChats: recentPlayerChats(social.threads, playerName, 4),
-        activePlots: plotsTargeting(rawExt.plots, playerName).map(
-          (p) => `${p.owner}${p.allies.length ? `（同伙：${p.allies.join("、")}）` : ""} → 图谋「${p.goal}」（进度 ${p.progress}%，${p.status === "closing_in" ? "快收网" : p.status === "watching" ? "已盯上" : "暗中酝酿"}）`
-        ),
-        // v3.47.0：传音房也得知道主角/在场者此刻穿没穿衣服（衣不蔽体的人不能被当作衣冠整齐）
-        attire: (() => {
-          try {
-            const sh = (sagaRowEarly?.characterSheets || {}) as Record<string, unknown>;
-            const names = Array.from(new Set<string>([playerName, ...castWithMemory.map((c) => c.name), ...presentNames].filter((n): n is string => !!n))).slice(0, 8);
-            const rows = names
-              .map((n) => ({ name: n, attire: attireOfSheetGendered(sh[n]) }))
-              .filter((r) => !!r.attire.memory?.events.length || Object.keys(r.attire.worn).length > 0 || Object.keys(r.attire.off || {}).length > 0 || (r.attire.insertables || []).length > 0
-                || (r.attire.wounds || []).length > 0 || (r.attire.restraints || []).length > 0 || (r.attire.marks || []).length > 0
-                || (!!r.attire.pose && r.attire.pose !== "stand"));
-            return rows.length ? buildAttireContext({ present: rows }) : "";
-          } catch { return ""; }
-        })(),
+      const jobs=dispatches({
+        player:playerName,here:nextPlaces.current||"",present:presentNames,sheets:rawSheets,round:newRound,
+        events:npcEventsForWrite,threads:social.threads,links:social.links,
+        location:name=>lastKnownPlaceOf(extBefore.npcEvents,name),
       });
-      const rawAns = await completeText(pr.system, pr.user, { config:llmConfig, temperature: 0.9, maxTokens: 520 });
-      // 只认人物卡上有的名字（不许模型凭空造人）；主角名也在内——
-      // 且两边必须有相识的证据（npcDramaEdges），没来往的人写出来也不收
-      return parseNpcDramaAnswer(rawAns, [...cast.map((c) => c.name), playerName], npcDramaEdges);
+      if(!jobs.length) return [];
+      // 仅带发件人与本次收件人的往来，第三人的私聊不进入本次生成。
+      const memory=new Map<string,string[]>();
+      const pairs=new Set(jobs.map(j=>JSON.stringify([j.from,j.to])));
+      for(const m of extBefore.chatMemory||[]){
+        const key=JSON.stringify([m.owner,m.with]);
+        if(!pairs.has(key))continue;
+        const list=memory.get(key)||[];
+        list.push(m.from+"："+m.text);
+        memory.set(key,list);
+      }
+      const pr=dispatchPrompt(jobs,rawSheets,memory);
+      const rawAns=await completeText(pr.system,pr.user,{config:llmConfig,temperature:0.55,maxTokens:520});
+      return acceptDispatches(parseNpcDramaAnswer(rawAns,undefined,undefined,true),jobs);
     } catch {
       return [];
     }
   })();
 
-  // 幕后暗线小说：按用户配置的开关、频率、倾向与大事双触发，独立并行生成完整暗线小说（不阻塞正文）
-  const offscreenConfig = normalizeOffscreenConfig(rawExt.offscreenConfig);
-  const existingOffscreenScenes = normalizeOffscreenScenes(rawExt.offscreenScenes);
-  const lastOffscreenRound = existingOffscreenScenes.reduce((m, s) => Math.max(m, s.round || 0), 0);
-  const nextOffscreenSeq = existingOffscreenScenes.reduce((m, s) => Math.max(m, s.seq || 0), 0) + 1;
-  const hasNewRumor =
-    Array.isArray(rawExt.itemRumors) && rawExt.itemRumors.length > 0 ||
-    Array.isArray(rawExt.worldAutoEvents?.events) && rawExt.worldAutoEvents.events.some((e: any) => e?.status === "active" && e?.createdRound === newRound);
-  const shouldRunOffscreen = !offlineStudy && shouldTriggerOffscreenScene({
-    round: newRound,
-    lastSceneRound: lastOffscreenRound,
-    narrative: String(parsed.narrative || ""),
-    attemptOutcome: attempt.outcome,
-    hasNewWorldRumor: hasNewRumor,
-    hasMajorEvent: Array.isArray(tick.events) && tick.events.some((e) => e.importance === "major" && e.round === newRound),
-    config: offscreenConfig,
-  });
-  const offscreenScenePromise: Promise<OffscreenScene | null> = shouldRunOffscreen
-    ? (async () => {
-        try {
-          if (!session.sagaId) return null;
-          const rawSheets: Record<string, any> =
-            sagaRowEarly?.characterSheets && typeof sagaRowEarly.characterSheets === "object"
-              ? (sagaRowEarly.characterSheets as Record<string, any>)
-              : {};
-          return await generateOffscreenSceneForSession({
-            sagaId: session.sagaId,
-            sessionId: session.id,
-            round: newRound,
-            narrative: String(parsed.narrative || ""),
-            place: nextPlaces.current || "",
-            timeLabel: describeClock(normalizeClock(nextClock)),
-            ext: rawExt,
-            sheets: rawSheets,
-            relations: (ctx as any)?.relations || undefined,
-            playerName,
-            llmConfig,
-            focus: offscreenConfig.autoFocus,
-            hint: offscreenConfig.autoHint,
-            seq: nextOffscreenSeq,
-          });
-        } catch {
-          return null;
-        }
-      })()
-    : Promise.resolve(null);
   if (session.sagaId) {
     const sagaRow = sagaRowEarly;
     /* 世界开关（2026-11-27）：全开 = 角色卡上的每个人都过日子；关掉 = 只有自己开了 live 的人动 */
@@ -3897,9 +3787,11 @@ worldStateInjected?: boolean;
       snapChars = Array.isArray(snap?.characters) ? snap.characters : [];
     } catch { /* 坏快照就当没有 */ }
     const roster: Record<string, Record<string, any>> = { ...sheetsMap };
+    // 只从本轮行动名单排除重复称呼，存档原卡不动。
+    for (const alias of turnAddresses.keys()) delete roster[alias];
     for (const c of snapChars) {
       const n = typeof c?.name === "string" ? c.name.trim() : "";
-      if (!n || roster[n]) continue;
+      if (!n || roster[n] || turnAddresses.has(n)) continue;
       roster[n] = {
         name: n,
         ...(typeof c.role === "string" && c.role ? { role: c.role } : {}),
@@ -4387,6 +4279,43 @@ worldStateInjected?: boolean;
     source: `action:${k.by}`,
   }));
 
+  // 传闻、普通得失不发通知。只消费本轮新增事件，等传话与人物结算后再判定。
+  const offscreenConfig = normalizeOffscreenConfig(rawExt.offscreenConfig);
+  const existingOffscreenScenes = normalizeOffscreenScenes(rawExt.offscreenScenes);
+  const freshMajor = [...tick.fresh, ...npcKillEvents, ...npcDeedEvents]
+    .find(e => e.round === newRound && e.importance === "major");
+  const confirmedDeath = mainWorldPatch?.dead?.find(n => guard.focus.has(n) && !guard.blocked.has(n));
+  const majorEvent = freshMajor?.text || (confirmedDeath ? confirmedDeath + "身亡。" : "");
+  const shouldRunOffscreen = !offlineStudy && shouldTriggerOffscreenScene({
+    round: newRound,
+    // 跨章继承的旧幕也有第 1 轮，不能拦住新章的大事。
+    lastSceneRound: existingOffscreenScenes.some(s => s.round === newRound && s.createdAt >= +new Date(session.createdAt)) ? newRound : 0,
+    attemptOutcome: attempt.outcome,
+    hasMajorEvent: !!majorEvent,
+    config: offscreenConfig,
+  });
+  const offscreenScenePromise = session.sagaId && shouldRunOffscreen
+    ? generateOffscreenSceneForSession({
+        sagaId: session.sagaId,
+        sessionId: session.id,
+        round: newRound,
+        event: majorEvent,
+        npcMemories: sagaRowEarly?.npcMemories,
+        proseStyle: normalizeWorldSettings(sagaRowEarly?.worldSettings).proseStyle,
+        narrative: [...ctx.previousTurns.slice(-5).map(t => t.narrative), parsed.narrative].join("\n\n"),
+        place: nextPlaces.current || "",
+        timeLabel: describeClock(normalizeClock(nextClock)),
+        ext: rawExt,
+        sheets: (sagaRowEarly?.characterSheets || {}) as Record<string, any>,
+        relations: ctx._sagaSnap?.relations,
+        playerName,
+        llmConfig,
+        focus: offscreenConfig.autoFocus,
+        hint: offscreenConfig.autoHint,
+        seq: existingOffscreenScenes.reduce((m, s) => Math.max(m, s.seq || 0), 0) + 1,
+      }).catch(() => { console.warn("[game/offscreen] 幕后生成失败，保留主线进度"); return null; })
+    : Promise.resolve(null);
+
   const socialLines = [...social.fresh, ...settledLines, ...social.severed.map((s) => `${s.by}断了与${s.other}的传音`)].slice(-6);
   const worldLogWithSocial = [...worldLog, ...socialLines].slice(-20);
 
@@ -4394,9 +4323,6 @@ worldStateInjected?: boolean;
   // 写进去的线程是 open 状态，不会再触发 advanceThreads 的模板回话。
   const npcDramaLines = await npcDramaPromise;
   const offscreenScene = await offscreenScenePromise;
-  const offscreenScenesForWrite = offscreenScene
-    ? normalizeOffscreenScenes([...existingOffscreenScenes, offscreenScene])
-    : existingOffscreenScenes;
   const threadsForWrite = npcDramaLines.length
     ? mergeNpcDramaIntoThreads({
         threads: social.threads,
@@ -4404,10 +4330,19 @@ worldStateInjected?: boolean;
         round: newRound,
         seed: stableSeed(`${session.id}-drama`),
         playerName,
-        edges: npcDramaEdges,
+
       })
     : social.threads;
   // v3.36.0：玩家提交的交易报价也记进世界动静（「交易」栏）；只是报价，成没成仍看正文推演。
+  if(npcDramaLines.length){
+    const informed=new Map<string,Set<string>>();
+    for(const line of npcDramaLines) if(line.eventId){
+      const people=informed.get(line.eventId)||new Set<string>();
+      people.add(line.to);informed.set(line.eventId,people);
+    }
+    npcEventsForWrite=npcEventsForWrite.map(e=>informed.has(e.id)
+      ? {...e,knownBy:[...new Set([...e.knownBy,...informed.get(e.id)!])]}:e);
+  }
   const tradeLogs = buildTradeLogEntries(String(input.actionText || ""), playerName || ctx.playAsName || "", newRound);
   const socialLogForWrite = tradeLogs.length ? [...social.log, ...tradeLogs] : social.log;
 
@@ -4583,7 +4518,6 @@ worldStateInjected?: boolean;
     acquaintances: acquaintancesForWrite,
     chatMemory: chatMemoryStep.memory,
     plots: plotsForWrite,
-    ...(offscreenScenesForWrite.length ? { offscreenScenes: offscreenScenesForWrite } : {}),
     auraBuffs: auraForWrite,
     repute: reputeFinal.book,
     economy: economyStep.economy,
@@ -4629,7 +4563,7 @@ worldStateInjected?: boolean;
   let updatedItems = applyItemChanges(poisonSpend.items, storedItemChanges, newRound);
 
   // 合并实体
-  const existingEntities = ctx.entities;
+  const existingEntities = canonicalEntities(ctx.entities, turnAddresses);
   const acceptedEntities = acceptedNewEntities.filter(
     (ne) => !existingEntities.find((e) => e.name === ne.name)
   );
@@ -4774,9 +4708,17 @@ worldStateInjected?: boolean;
     } catch (e: any) {
       console.error("[game] npcEvents merge failed:", e?.message || e);
     }
-    // v3.99.0：本轮涌现层的事件（她的反应模式 + 自主行为）并入最终事件流；只记状态，不加分。
+    // 模型推演前的接法只是候选。只持久化已在正文出现、且有实际关系回执的反馈。
+    const witnessed=parseRelationReceipt(parsed.relationRaw,studyPresent);
     for (const evInput of emergenceEventInputs) {
-      eventsForFinalWrite = appendEvent(eventsForFinalWrite, evInput);
+      if(evInput.kind!=="reaction"){
+        eventsForFinalWrite=appendEvent(eventsForFinalWrite,evInput);
+        continue;
+      }
+      const evidence=witnessed.find(row=>evInput.who?.includes(row.name) && parsed.narrative.includes(row.name));
+      if(!evidence)continue;
+      eventsForFinalWrite=appendEvent(eventsForFinalWrite,{...evInput,line:evidence.note,
+        outcome:"observed",effects:{stateNote:evidence.note}});
     }
     // v3.102.0（P0-2）：主推演流不直接修改 consequences（地牢/越界/信念），绝不用回合初快照覆盖并发期间写入的新 consequences
     const posted = parseExtensions(freshExt?.extensions ?? rawExt).commissions;
@@ -4813,7 +4755,7 @@ worldStateInjected?: boolean;
     if(streetScene && timePatch.townVisit && timePatch.clock){
       const {me,cast}=streetScene;
       const start=visitView(walked,me,cast,updatedItems);
-      const intentText=input.actionText||selectedOptionText||""
+      const intentText=firstStep
       const expected=visitView(townTick?walkFrom(extBefore):extBefore,me,cast,ctx.items)
       const action=streetIntent(expected.street,intentText,input.target||undefined)
       if(action){
@@ -4883,6 +4825,9 @@ worldStateInjected?: boolean;
       // 不带键就是保留最新；带上 extForWrite.townLife（回合开始那份快照）会把回合运行期间面板刚写的打工/线索/闹事悄悄盖回旧值。
       links: extForWrite.links,
       threads: extForWrite.threads,
+      ...(offscreenScene && freshTown.offscreenConfig?.enabled !== false
+        ? { offscreenScenes: appendOffscreenScene(freshTown.offscreenScenes, offscreenScene) }
+        : {}),
       actions: extForWrite.actions,
       drives: extForWrite.drives,
       socialLog: extForWrite.socialLog,
@@ -4926,6 +4871,7 @@ worldStateInjected?: boolean;
       if(!roster)throw Error("找不到游戏本");
       const sheets=(roster.characterSheets||{}) as Record<string,any>;
       const before=JSON.stringify(sheets);
+      rememberAddresses(sheets, turnAddresses);
       const c:CraftContext={ext:{...walked,economy:extMerged.economy},me:ctx.playAsName||"主角",sheets,round:newRound,items:updatedItems};
       if(reply){craftSettlement(c,reply);if(c.ext.justice!==walked.justice)extMerged.justice=c.ext.justice;}
       if(barterTurn){
@@ -5105,6 +5051,8 @@ worldStateInjected?: boolean;
       playerName: String(ctx.playAsName || "").trim(),
       round: newRound,
       patch: mainWorldPatch,
+      initialAttire: attireOfSheetGendered(actorSheet),
+      initialSheet:actorSheet,
       narrative: parsed.narrative,
       blockedDead: blockedDeadForPatch,
     });
@@ -5673,6 +5621,7 @@ worldStateInjected?: boolean;
   // 此前该字段只有 saga-map 在读、全仓无人写，所以地图上的关系线永远是空的。
   // 规则全确定性（见 relation-ledger.ts）：四动词 × 三结果查表，目击者按 0.3 折算，上下限 ±100。
   let relationChanges: RelationChange[] = [];
+  let relationUpdates: RelationReceiptApplied[] = [];
   if (session.sagaId) {
     // 目标：优先用显式 target；否则从行动文本里认一个在场人名（认不出就不记，不瞎猜）。
     // 实体层认不出时兜底到人物卡名录（ctx.characters）——实测踩坑：模型没吐 CI 实体标记时
@@ -5696,32 +5645,45 @@ worldStateInjected?: boolean;
     const practiceSkills=resolvedSkills(intimacyRecord,input.actionText||"",parsed.narrative,attempt.outcome,verb==="dual")
     const partners=(intimacyRecord?.partners||[]).filter(n=>n!==playerName)
     if(!target&&practiceSkills.length&&partners.length===1)target=partners[0]
-    if (target && outcome) {
-      const sagaRel = await prisma.gameSaga.findUnique({
-        where: { id: session.sagaId },
-        select: { relations: true, characterSheets: true },
+    const action = target && target !== playerName && outcome
+      ? { verb, outcome, target, actionText: input.actionText || "", actionType: input.actionType || "custom" }
+      : undefined;
+    if (action || parsed.relationRaw) {
+      const sagaId = session.sagaId;
+      const knownNames = Object.keys(((sagaRowEarly?.characterSheets as Record<string, unknown> | null) || {}));
+      const explicit = parseRelationReceipt(parsed.relationRaw, knownNames);
+      // 在同一事务中读最新地图和角色卡，合并同一行动的两种回执，一次写完。
+      const settled = await editSaga(sagaId, async (tx) => {
+        const sagaRel = await tx.gameSaga.findUniqueOrThrow({
+          where: { id: sagaId }, select: { relations: true, characterSheets: true },
+        });
+        const previous = sagaRel.relations as RelationMap | null;
+        const sheets = (sagaRel.characterSheets || {}) as Record<string, any>;
+        const { changes } = applyRelations(previous, action ? [action] : []);
+        const read = createRelationReader({
+          me: playerName, sheets, links: extBefore.links, events: extBefore.npcEvents, sagaRelations: previous,
+        });
+        const receipts = fillTurnRelations(changes, action, explicit, read, playerName);
+        const result = applyRelationReceipts(sheets, receipts, { kind: "narrative", seed: name => read(name).state });
+        let saveCards = !!result.applied.length;
+        for (const x of changes) {
+          if (x.delta >= 0 || !Object.hasOwn(result.sheets, x.name) || !result.sheets[x.name]) continue;
+          result.sheets[x.name] = resent(result.sheets[x.name] as Record<string, any>, Math.max(1, Math.round(-x.delta * .7)), x.reason, newRound);
+          saveCards = true;
+        }
+        if (changes.length || saveCards) await tx.gameSaga.update({
+          where: { id: sagaId },
+          data: {
+            ...(changes.length && { relations: applyRelationChangesByReceipts(previous, changes, newRound).next as any }),
+            ...(saveCards && { characterSheets: result.sheets as any }),
+          },
+        });
+        return { changes, updates: result.applied };
       });
-    const applied = applyRelations((sagaRel?.relations || null) as RelationMap | null, [
-      // actionText/actionType 一起传：八动词认领不了的动作（推下悬崖 / 跪下求他 / 骗他签契）
-      // 由 action-family 归族给出后果，而不是落进 describe 之后一律零变化。
-      { verb, outcome, target, actionText: input.actionText || "", actionType: input.actionType || "custom" },
-    ]);
-      if (applied.changes.length > 0) {
-    // W4（2026-12-19）：关系账的变化先登记成回执，再按编号整单结算；写库用回执结算结果（应与 applied.next 等价）。
-    const settledRelations = applyRelationChangesByReceipts(sagaRel?.relations as RelationMap | null, applied.changes, newRound);
-    await prisma.gameSaga.update({
-          where: { id: session.sagaId },
-          data: { relations: settledRelations.next as any },
-        });
-        relationChanges = applied.changes;
-        const hurts=relationChanges.filter(x=>x.delta<0&&x.name!==playerName);
-        if(hurts.length) await stateWriter.updateSheets(session.sagaId,({sheets})=>{
-          for(const x of hurts) if(Object.hasOwn(sheets,x.name)&&sheets[x.name])
-            sheets[x.name]=resent(sheets[x.name],Math.max(1,Math.round(-x.delta*.7)),x.reason,newRound);
-          return {sheets,result:true};
-        });
-      }
-
+      relationChanges = settled.changes;
+      relationUpdates = settled.updates;
+    }
+    if (target && outcome) {
       // 身体流 · 双修结算（2026-12-19）：双修的后果落在双方身上。
       // 成了灵力互惠但气血有耗、欲念得泄；败了徒耗气血、欲念反涨。
       // 沿用尝试律的 outcome（正文写明了才算），对目标卡与玩家卡各结算一次；
@@ -5877,26 +5839,6 @@ console.warn("[game] 世界图快照同步失败（不影响本轮）", e instan
     }
   }
 
-// v3.77.0：关系回执落账——主线正文里真发生的相处，记回妆阁同一条关系轴。
-// 走 stateWriter 独占队列重读最新角色卡，只改已有 relationState 的四轴/history/lastScene；门槛字段不动。
-let relationUpdates: RelationReceiptApplied[] = [];
-if (session.sagaId && parsed.relationRaw) {
-  try {
-    const knownNames = Object.keys(((sagaRowEarly?.characterSheets as Record<string, unknown> | null) || {}));
-    const receipts = parseRelationReceipt(parsed.relationRaw, knownNames);
-    if (receipts.length) {
-      const wrote = await stateWriter.updateSheets<RelationReceiptApplied[]>(session.sagaId, ({ sheets }) => {
-        const r = applyRelationReceipts(sheets, receipts, { kind: "narrative" });
-        return r.applied.length ? { sheets: r.sheets, result: r.applied } : {};
-      });
-      relationUpdates = wrote.result || [];
-    }
-  } catch (e: unknown) {
-    console.warn("[game] 关系回执落账失败（不影响本轮）", e instanceof Error ? e.message : e);
-  }
-}
-
-// v3.80.0 跑团桌面：开放伤口随时间走——被留下的人，每过一轮「风声」钟 +8（与妆阁 tickPressure("time") 同一套阈值）。
 // 走 stateWriter 独占队列，只动被囚者的 relationState.pressure，不碰别的字段。
 let pressureTicks: Array<{ name: string; label: string; from: number; to: number; alarm?: boolean; note?: string }> = [];
 if (session.sagaId) {
@@ -6745,7 +6687,9 @@ export async function* processGameStart(
     ? buildSelfAwarenessContext(openingMeName, attireOfSheetGendered(openingMeSheet), openingMeSheet.worldStats, deriveArousalSnapshot(openingMeSheet), String(openingMeSheet.gender || ""))
     : "";
   const openingPersonalBlock = openingMeSheet ? buildPersonalRulesBlock(openingMeName, openingMeSheet) : "";
-  const openingChars = mergeCharactersWithSheets(characters, openingSheets, sagaPlayAs?.playAsName ?? null);
+  const openingNames = characterAddresses(openingSheets);
+  const openingChars = mergeCharactersWithSheets(characters, openingSheets, sagaPlayAs?.playAsName ?? null)
+    .filter(c => !openingNames.has(c.name));
   const openingWorldBoards = isSaga && openingCarriedExt
     ? buildWorldBoards({
         ext: openingCarriedExt,
@@ -6802,7 +6746,10 @@ export async function* processGameStart(
       taskBoard: openingWorldBoards.taskBoard,
       consequenceBoard: openingWorldBoards.consequenceBoard,
       pendingEventsBoard: openingWorldBoards.pendingEventsBoard,
-      npcMemoryBoard: openingWorldBoards.npcMemoryBoard,
+      npcMemoryBoard: [
+        openingWorldBoards.npcMemoryBoard,
+        visibleReactions(openingCarriedExt?.offscreenScenes, openingWorldBoards.presentNames, openingMeName),
+      ].filter(Boolean).join("\n"),
     } : {}),
     // 因果种子走 GameSaga 总账；目标与玩家声明事实随上一章继承。
     causalitySeeds: openingCausalitySeeds,
@@ -6831,7 +6778,7 @@ export async function* processGameStart(
     }),
   };
 
-  const systemPromptBase = buildGameSystemPrompt(ctx);
+  const systemPromptBase = [buildGameSystemPrompt(ctx), isSaga ? addressGuide(openingNames) : ""].filter(Boolean).join("\n\n");
   const userPromptBase = existingContent
     ? `【开始游戏】本章已有正文 ${existingContent.length} 字。请从现有正文的结尾自然续接，为游戏开场：简短承接上一段情节，然后给出 3-4 个编号选项让玩家选择接下来的行动。`
     : chapterOutline
@@ -6908,6 +6855,7 @@ export async function* processGameStart(
    */
   let openingSystem = systemPrompt;
   let openingUserFinal = finalUserPrompt;
+  const openingProse = isSaga ? bookProse(sagaFullRow?.worldSettings, "story") : undefined;
   if (sagaProjectId) {
     // 与正文链路同源：模板/笔记来自 llmConfig，量化规格来自 StyleCard
     const [proj, card] = await Promise.all([
@@ -6923,6 +6871,7 @@ export async function* processGameStart(
       {
         ...narrativeStyleFromConfig((proj?.llmConfig || {}) as Record<string, unknown>),
         card: (card || null) as never,
+        ...(openingProse?.active ? { templateId: "" } : {}),
       },
     );
     if (inj.blocks > 0) {
@@ -6930,16 +6879,22 @@ export async function* processGameStart(
       openingUserFinal = inj.action;
     }
   }
+  const styledOpening = composeGameProse(openingSystem, openingUserFinal, openingProse);
+  openingSystem = styledOpening.system;
+  openingUserFinal = styledOpening.user;
   const llmConfig = isSaga ? await getEffectiveConfig() : await projectConfig();
   const client = createLLMClient(llmConfig);
   const openingAdultMode = isSiliconflowRoute(llmConfig);
-  const messages = [
+  const keepOpeningStyle = openingProse?.legacyTone === false;
+  if(openingMeName && !openingSystem.includes("【可选状态回写协议"))openingSystem+="\n\n"+buildWorldPatchInstruction();
+  const openingMessages = [
     { role: "system" as const, content: openingSystem },
     // v3.96.0：开篇同样把主角个人规矩与此刻状态钉在用户消息最末尾（在文风注入之后，最高优先级）
     { role: "user" as const, content: `${openingUserFinal}${openingPersonalBlock ? `\n\n${openingPersonalBlock}` : ""}` },
   ];
   // v3.103.0：硅基流动路由再追加成人向正文口径，从第一句起就按本作的尺度写（仍钉在 user 末尾）
-  if (openingAdultMode) messages[messages.length - 1].content += `\n\n${buildAdultNarrativeModeBlock()}`;
+  if (openingAdultMode && !keepOpeningStyle) openingMessages[1].content += `\n\n${buildAdultNarrativeModeBlock()}`;
+  const messages=bodyMessages(openingMessages[0].content,openingMessages[1].content,openingMeName,openingMeSheet);
 
   let fullResponse = "";
   const firstSafeGuard=assess({
@@ -6962,6 +6917,7 @@ export async function* processGameStart(
       signal,
     }, {
       enabled: openingAdultMode,
+      keepStyle: keepOpeningStyle,
       maxRetries: 1,
       onRetry: (n, why) => console.warn("[adult-mode] 开篇未写成，口径重申续写", { attempt: n, why }),
     });
@@ -7001,18 +6957,20 @@ export async function* processGameStart(
     (session as any).sagaId &&
     String(ctx.playAsName || "").trim() &&
     (
+      openingWorldPatch?.conditions ||
       openingWorldPatch?.attire ||
       openingWorldPatch?.stats ||
       (Array.isArray(openingWorldPatch?.dead) && openingWorldPatch.dead.length > 0) ||
       (Array.isArray(openingWorldPatch?.bias) && openingWorldPatch.bias.length > 0) ||
       openingWorldPatch?.shopTransfer ||
       (Number(openingWorldPatch?.alertDelta) > 0) ||
-      (hasRestraintReleaseCue(parsed.narrative)||/洗|沐浴/.test(parsed.narrative))
+      (hasRestraintReleaseCue(parsed.narrative) || hasWardrobeCue(parsed.narrative) || /洗|沐浴/.test(parsed.narrative))
     )
   );
   const wordCount = parsed.narrative.length;
 
-  let finalOptions = parsed.options;
+  const firstBody=openingMeSheet ? applyWorldPatchToSheet(openingMeSheet,openingWorldPatch,parsed.narrative,openingMeName).sheet : undefined;
+  let finalOptions = possibleOptions(firstBody,parsed.options);
 
   // R7：开场同样走状态提案校验，模型不得直接改世界
   const openingProposal = validateStateProposal({
@@ -7027,11 +6985,12 @@ export async function* processGameStart(
    * 「身后苏问渠的目光正隔着柜台落过来」，模型却没打 ===新实体===，
    * 于是第一轮的人物面板与牌全是空的。只补人物，地名不从正文猜。
    */
-  const acceptedOpening = openingProposal.accepted.newEntities;
+  const openingAddresses = characterAddresses(openingSheets, parsed.narrative);
+  const acceptedOpening = canonicalEntities(openingProposal.accepted.newEntities, openingAddresses);
   const rescuedOpening = rescueEntitiesFromNarrative({
     narrative: parsed.narrative,
     existing: acceptedOpening,
-    knownCharacters: characters.map((c) => ({
+    knownCharacters: characters.filter(c => !openingAddresses.has(c.name)).map((c) => ({
       name: c.name,
       role: c.role,
       briefDescription: c.background?.slice(0, 120) || "",
@@ -7111,6 +7070,7 @@ export async function* processGameStart(
       const sheets=(current.characterSheets || {}) as Record<string,any>;
       if (restarted.length && sheets[openingMeName] && !sheets[openingMeName].boonStart) sheets[openingMeName].boonStart = restarted;
       applyCastFacts(sheets,openingMeName,castFacts,characters);
+      rememberAddresses(sheets, openingAddresses);
       applyProfiles(sheets, openingWorldPatch?.profiles);
       startedCast=sheets;
       const undo=beforeBoon(sheets,openingMeName,openingReceipt.joined);
@@ -7229,7 +7189,8 @@ export async function* processGameStart(
         place: openingPlaces.current,
       })
     );
-    // GameState 已在地点账计算前创建；兜底选项生成后同步回同一轮。
+    finalOptions=possibleOptions(firstBody,finalOptions);
+    // 开场兜底也要在插入后按身体状态复核。
     await prisma.gameState.updateMany({
       where: { sessionId: session.id, round: 1 },
       data: { options: finalOptions as any },
@@ -7290,6 +7251,8 @@ export async function* processGameStart(
       playerName: String(ctx.playAsName || "").trim(),
       round: 1,
       patch: openingWorldPatch,
+      initialAttire: attireOfSheetGendered(openingMeSheet),
+      initialSheet: openingMeSheet,
       narrative: parsed.narrative,
       blockedDead: [...firstSafeGuard.blocked].filter((n) => !firstSafeGuard.judicialAllowed.has(n)),
     });
@@ -7404,6 +7367,7 @@ export async function endGameAndExport(sessionId: string): Promise<{
 
   // 收尾口径必须跟当前叙事视点一致，否则上帝/第三人称收尾突然变回「你」会跳戏
   let endingPersonaRule = "";
+  let endingProse: ReturnType<typeof bookProse> | undefined;
   /**
    * 章名（2026-11-29 用户：「每章自动给章名（可自定义选择风格）」）。
    *
@@ -7416,6 +7380,7 @@ export async function endGameAndExport(sessionId: string): Promise<{
       where: { id: session.sagaChapter!.sagaId },
       select: { narrativeMode: true, playAsName: true, worldSettings: true },
     });
+    endingProse = bookProse(book?.worldSettings, "story");
     const emode = book?.narrativeMode || "first";
     const elens = (book?.playAsName || "主角").trim();
     endingPersonaRule = emode === "god"
@@ -7465,12 +7430,17 @@ export async function endGameAndExport(sessionId: string): Promise<{
 要求：自然、有画面感、像正常小说章节一样收尾。不要出现任何游戏标记。`;
   }
   // 章名要求挂在两种收尾口径之后：有钩子也好、没钩子也好，都要交三个候选
+  const ending = composeGameProse(
+    `你是专业小说写手。前面正文已完成，现在需要写章尾收束段落。\n\n前面正文：\n${existingNarrative.slice(-800)}`,
+    endingPrompt, endingProse,
+  );
+  endingPrompt = ending.user;
   if (titleRule) endingPrompt += titleRule;
 
   const messages = [
     {
       role: "system" as const,
-      content: `你是专业小说写手。前面正文已完成，现在需要写章尾收束段落。\n\n前面正文：\n${existingNarrative.slice(-800)}`,
+      content: ending.system,
     },
     { role: "user" as const, content: endingPrompt },
   ];
@@ -7865,7 +7835,7 @@ export async function writeNpcChapter(input: {
   try {
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { characterSheets: true },
+      select: { characterSheets: true, worldSettings: true },
     });
     const sheets: Record<string, any> =
       saga?.characterSheets && typeof saga.characterSheets === "object"
@@ -7946,6 +7916,7 @@ export async function writeNpcChapter(input: {
     const config = await getEffectiveConfig();
     const client = createLLMClient(config);
 
+    const prose = bookProse(saga?.worldSettings, "story");
     const system = buildNpcSystemPrompt({
       name,
       role: typeof sheet.role === "string" ? sheet.role : "",
@@ -7966,12 +7937,13 @@ export async function writeNpcChapter(input: {
       round,
     });
 
+    const styledChapter = composeGameProse(system, "写他这一章。", prose);
     const answer = await (client as any)
       .chat({
         model: config.writerModel,
         messages: [
-          { role: "system", content: system },
-          { role: "user", content: "写他这一章。" },
+          { role: "system", content: styledChapter.system },
+          { role: "user", content: styledChapter.user },
         ],
         temperature: 0.85,
         maxTokens: 1400,
@@ -8948,7 +8920,9 @@ export async function ensureSagaCards(
   const out: Array<{ name: string; created: boolean }> = [];
   const needFill: Array<{ name: string; hint: string }> = [];
 
+  const knownAddresses = characterAddresses(sheets);
   for (const p of people) {
+    if (knownAddresses.has(p.name)) continue;
     if (sheets[p.name]) {
       // 已经有卡：只补空白
       if(sheets[p.name].companion||sheets[p.name].isTownNpc||["town-resident","town-night"].includes(sheets[p.name].origin))continue;

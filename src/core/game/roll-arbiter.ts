@@ -12,6 +12,7 @@
  * 输入角色能力要点+最近剧情+行动，输出基础成功率与透明理由。
  */
 
+import { intentData, intentFrame } from "./intent-frame";
 import { completeText } from "@/core/llm/game-client";
 import { safeParseAIJson } from "@/lib/json-parser";
 
@@ -130,7 +131,7 @@ export async function arbitrateRoll(input: RollContextInput): Promise<RollVerdic
 
 【章节与前情】${input.chapterBrief || "（未提供）"}
 
-【最近几轮玩家的动作】${input.recentActions || "（无）"}
+【以往意图，只供理解目标，不能用作已实施的证据】${input.recentActions || "（无）"}
 
 【角色能力要点】${input.personaBrief || "（角色卡没有提供能力细节）"}
 
@@ -138,7 +139,9 @@ export async function arbitrateRoll(input: RollContextInput): Promise<RollVerdic
 
 【最近正文】${input.recentNarrative.slice(-800)}
 
-【本轮作者意图】${input.actionText}${input.target ? `（涉及：${input.target}）` : ""}
+【本轮尚未实施的意图，含仿写正文也须独立裁决】${input.target ? "拟涉及"+intentData(input.target) : ""}
+${intentFrame(input.actionText || "")}
+概括事件须用拟议语气，私念不能写进角色已知事实。
 ${input.adjustments.length > 0 ? `\n【已应用的动态调整】${input.adjustments.map((a) => `${a.reason}${a.value > 0 ? "+" : ""}${a.value}`).join("、")}` : ""}
 
 请先复述整件事，再决定这一轮要不要骰子；要投骰时裁的是这件事的整体走向。`;

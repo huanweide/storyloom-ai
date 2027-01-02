@@ -1,3 +1,18 @@
+import type {AttireState,AttireSlot,AttireStateV} from "./attire";
+
+export type FashionStates=Partial<Record<AttireSlot,AttireStateV>>;
+// 从预设重建外观，保留已脱槽位。空 worn 且没有 off 在旧档代表默认着装。
+export function fittingAttire(fitting:Fitting,states:FashionStates={}):AttireState {
+  const result:AttireState={worn:{},off:{},insertables:[]};
+  for (const [key,name] of Object.entries(fitting.pieces)) {
+    const slot=key as AttireSlot;
+    const state=states[slot]??"worn";
+    if (state==="off") result.off[slot]=name;
+    else result.worn[slot]={name,slot,state};
+  }
+  return result;
+}
+
 // 从 V4.7 角色工坊 collection.ts 生成。按槽位试穿，关闭预览恢复实装。
 export type Fitting = {name:string; pieces:Record<string,string>; colors:Record<string,string>};
 export const fittings:Record<"male"|"female",Fitting[]> = {

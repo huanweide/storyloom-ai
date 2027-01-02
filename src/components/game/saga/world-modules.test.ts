@@ -82,22 +82,21 @@ describe("抽屉里不再有骗子页签", () => {
     expect(page).not.toContain("涉及势力");
   });
 
-  it("伏笔抽屉能直接记录、追查、生成线和销账，不再只是说明页", () => {
-    const causal = read("src/components/game/saga/CausalityDrawerPanel.tsx");
-    expect(page).toContain("<CausalityDrawerPanel");
-    expect(page).toContain("onPursue={(item)");
-    expect(causal).toContain("记录伏笔");
-    expect(causal).toContain("接着查");
-    expect(causal).toContain("生成故事线");
-    expect(causal).toContain("标记已了");
+  it("伏笔统一归入工作台，可记录、追查与销账", () => {
+    const causal = read("src/components/game/saga/StoryWorkbench.tsx");
+    expect(page).toContain("<StoryWorkbench");
+    expect(page).toContain("onPursueLine=");
+    expect(causal).toContain("collectCausalItems(");
+    expect(causal).toContain("onPursueLine(selected)");
     expect(causal).toContain('action: "addSeed"');
     expect(causal).toContain('action: "closeSeed"');
     expect(page).not.toContain("已了 · 回响的果");
     expect(page).not.toContain("zm-cause-active");
   });
 
-  it("点入口落在工作台的因果页签（不是先落到总纲让人自己找）", () => {
-    expect(page).toContain('setStoryTab("causal")');
+  it("线入口使用当前工作台，因果与伏笔保留独立页签", () => {
+    expect(page).toContain('setStoryTab("elements")');
+    expect(read("src/components/game/saga/StoryWorkbench.tsx")).toContain('["causal", "因果与伏笔"]');
     expect(page).toContain("initialTab={storyTab}");
   });
 });

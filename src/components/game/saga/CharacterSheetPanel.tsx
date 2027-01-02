@@ -37,7 +37,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/ui/icons";
 import { toastError, toastSubtle, confirmDialog } from "@/components/ui/toast";
 import { word } from "@/core/game/power-panel";
-import { CharacterSheetView, type TownSheetFields } from "./CharacterSheetView";
+import { CharacterSheetView, type TownSheetFields, type SheetLike } from "./CharacterSheetView";
 import { Figure, NameGlyph } from "@/components/game/NameGlyph";
 import { looksLikePersonName } from "@/core/game/character-admission";
 import { readCardLoadout, type CardLoadout } from "@/core/game/card-loadout";
@@ -46,11 +46,12 @@ import { ageMark } from "./role-age";
 import styles from "./CharacterDossier.module.css";
 import { normalizeGender } from "@/core/game/character-gender";
 import {PortraitStudio} from "./PortraitStudio";
-import { onLedgerChanged } from "@/core/game/ledger-bus";
+import { onLedgerChanged, notifyLedgerChanged } from "@/core/game/ledger-bus";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
 import { fixedPortraitOf, residentPortraitUrl } from "@/core/game/portrait-library";
 
 export interface CharacterSheet extends TownSheetFields {
+  companion?: SheetLike["companion"];
   isTownNpc?: boolean;
   streetId?: string;
   /**
@@ -146,6 +147,7 @@ type SheetItem = CardItem;
 
 interface Props {
   onOpenChat?: (who: string) => void;
+  onOpenInteraction?: (name:string)=>void;
   sagaId: string;
   sessionId?: string | null;
   open: boolean;
@@ -199,7 +201,7 @@ export function CharacterSheetPanel(props: Props) {
 
 function SheetBody({
   sagaId, sessionId, open, initialName, isPlayerView, items, onClose, onUseItem,
-  onOpenChat, protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard, fieldPack, askItem,
+  onOpenChat, onOpenInteraction, protagonistDead, onDeathChoice, onRosterChanged, fallbackSheet, focusTab, focusNonce, fieldCard, fieldPack, askItem,
 }: Props & {fieldCard?: CharacterSheet; fieldPack?: CardLoadout; askItem?: (name: string) => void}) {
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
@@ -222,6 +224,7 @@ function SheetBody({
   const [portraitFit, setPortraitFit] = useState<"contain" | "cover">("contain");
   const [portraitLightbox, setPortraitLightbox] = useState<LightboxPayload | null>(null);
   const [sheetRev, setSheetRev] = useState(0);
+  const appliedRevision = useRef(0);
   useEffect(() => {
     try {
       const saved = localStorage.getItem("storyloom_sheet_portrait_mode");
@@ -241,11 +244,7 @@ function SheetBody({
   // 监听账本广播：衣柜换装立绘/穿脱变更后实时刷新角色卡
   useEffect(() => {
     if (!open || fieldCard) return;
-    return onLedgerChanged((d) => {
-      if (!d?.source || ["attire", "interact", "person", "market", "focus", "visible","card","world","action","game"].includes(d.source)) {
-        setSheetRev((v) => v + 1);
-      }
-    });
+    return onLedgerChanged(()=>setSheetRev(v=>v+1));
   }, [open, fieldCard]);
   useEffect(() => {
     if (!open || fieldCard || !sagaId || sheetRev === 0) return;
@@ -254,7 +253,8 @@ function SheetBody({
       .then((r) => r.json())
       .then((cr) => {
         if (active && cr?.ok && cr.sheets && typeof cr.sheets === "object") {
-          setSheets((prev) => ({ ...prev, ...(cr.sheets as Record<string, CharacterSheet>) }));
+          appliedRevision.current++;
+          setSheets(cr.sheets as Record<string, CharacterSheet>);
         }
       })
       .catch(() => { /* 读取失败，保留已显示的档案。 */ });
@@ -290,6 +290,7 @@ function SheetBody({
   useEffect(() => {
     if (!open || fieldCard) return;
     setName(initialName);
+    const initialRevision=appliedRevision.current;
     let active = true;
     void (async () => {
       setLoading(true);
@@ -305,7 +306,7 @@ function SheetBody({
           fbName && initialName === fbName && !fetched[fbName]
             ? { ...fetched, [fbName]: { ...(fb as Partial<CharacterSheet>), name: fbName } }
             : fetched;
-        setSheets(merged);
+        if (initialRevision===appliedRevision.current) setSheets(merged);
         setPlayAsName(data.playAsName || null);
         /**
          * 默认选中谁（2026-11-27 走查）：点「角色卡」进来是**空白**的——
@@ -960,6 +961,7 @@ function SheetBody({
               current={sheetPortrait(sheet,"avatar",sheet.avatarVersion?`/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(name)}&v=${sheet.avatarVersion}`:"").url}
               close={()=>setRedraw("")} onSaved={data=>{
                 setSheets(prev=>({...prev,[name]:{...prev[name],name,avatarVersion:data.avatarVersion,avatarPrompt:data.avatarPrompt,...(data.gender ? { gender: String(data.gender) } : {})}}))
+                notifyLedgerChanged("card",name)
                 switchPortraitMode("avatar")
                 toastSubtle(data.genderInferred?"立绘已保存，已核对档案性别":"立绘与提示词已保存")
               }}/>}
@@ -1092,7 +1094,7 @@ function SheetBody({
                   const sub = [sh?.role || inlineTitle?.trim(), sh?.realm].filter(Boolean).join(" · ");
                   const place = sh?.status?.location || sh?.location;
                   const district = place ? (sh?.dead ? "最后在" : "") + place : sh?.faction;
-                  const thumbnail = sheetPortrait(sh, "avatar", sh?.avatarVersion
+                  const thumbnail = sheetPortrait(sh, "fullbody", sh?.avatarVersion
                     ? `/api/game/saga/${encodeURIComponent(sagaId)}/characters/avatar?name=${encodeURIComponent(n)}&v=${sh.avatarVersion}`
                     : "");
                   return (
@@ -1168,8 +1170,8 @@ function SheetBody({
               </label>
               <p className="text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
                 {world.infoFission
-                  ? "开着：NPC 每拍会自发四处传话传音，消耗较多推演额度。"
-                  : "默认关：NPC 不主动四处传音。想打听事，去传音里「托打听」（每轮至多 1 次）。"}
+                  ? "有要事又无法当面说，才会主动传音。"
+                  : "仅回应来信。"}
               </p>
               {/* 个人传记：兼容无界分节（按节/章、按万字、按故事月），改用紧凑胶囊避免原生 select 盖字 */}
               <div className="space-y-1.5 rounded border border-[var(--nv-border-2)] p-2 text-[11px] leading-relaxed text-[var(--nv-text-muted)]">
@@ -1248,6 +1250,11 @@ function SheetBody({
               </div>
             )}
 
+            {!fieldCard && !loading && !editing && name && sessionId && onOpenInteraction && !sheet?.dead && !sheet?.companion &&
+              <div className="ih-filter" aria-label="人物往来">
+                <button type="button" onClick={()=>{onClose();onOpenInteraction(name)}}>交互</button>
+                {!isSelf && onOpenChat && <button type="button" onClick={()=>{onClose();onOpenChat(name)}}>传音</button>}
+              </div>}
             {!fieldCard&&!loading&&!editing&&!isSelf&&name&&<RainDesk sessionId={sessionId} focus={name}/>}
             {fieldCard ? (
               <CharacterSheetView sheet={fieldCard} grouped={{}} fieldOnly loadout={fieldPack} askItem={askItem} />

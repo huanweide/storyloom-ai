@@ -19,7 +19,6 @@ export interface FighterCombatProfile {
 const SILICONFLOW_ARENA_MODELS = [
   "deepseek-ai/DeepSeek-V4.1-Flash",
   "Qwen/Qwen2.5-72B-Instruct",
-  "THUDM/GLM-4-9B-0414",
   "deepseek-ai/DeepSeek-V3.2",
 ];
 
@@ -168,21 +167,8 @@ export function chooseOppositeModel(
   const mineIdx = stableHash(`${actorName}:${archetype}`) % pool.length;
   if (!opponentNames.length) return pool[mineIdx];
   const opp = opponentNames[0];
-  const oppIdx = stableHash(`${opp}:${archetype}`) % pool.length;
-  const nameOrder = actorName.localeCompare(opp, "zh-Hans-CN");
-  if (mineIdx === oppIdx && nameOrder > 0) {
-    return pool[(mineIdx + 1) % pool.length];
-  }
-  // 即使不同 archetype 也尽量错开相邻对手
-  const oppAltHashes = new Set(
-    (["assassin", "grandmaster", "tactician", "venom", "guardian", "brawler"] as const)
-      .filter((a) => opp.includes(actorName) ? false : stableHash(`${opp}:${a}`) % pool.length === mineIdx)
-      .length > 0
-      ? [stableHash(opp) % pool.length]
-      : [],
-  );
-  if (nameOrder > 0 && oppAltHashes.has(mineIdx)) {
-    return pool[(mineIdx + 1) % pool.length];
-  }
-  return pool[mineIdx];
+  // 双方共享同一组姓名次序。两人各自只知道自己的流派，无法靠猜测对方流派消除冲突。
+  const [first,second]=[actorName,opp].sort();
+  const offset=stableHash(JSON.stringify([first,second])) % pool.length;
+  return pool[(offset + Number(actorName !== first)) % pool.length];
 }

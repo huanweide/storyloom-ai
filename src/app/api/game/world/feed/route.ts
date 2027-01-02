@@ -31,13 +31,17 @@ import { isPlayerAlias, BOND_LABEL } from "@/core/game/world-social";
 import { isGenericName } from "@/core/game/character-admission";
 // v3.36.0：滤掉旧「函数推演」留下的打听/递帖模板句与散列世界事件（新动静由 world-npc-drama 现写）
 import { isLegacyNoise, isLegacyThreadTopic, isLegacyWorldTickEvent } from "@/core/game/world-feed-filter";
+import { sceneForDisplay } from "@/core/game/offscreen-memory";
+import { characterAddresses } from "@/core/game/character-address";
 import {
+  appendOffscreenScene,
   normalizeOffscreenConfig,
   normalizeOffscreenScenes,
   type OffscreenConfig,
   type OffscreenFocus,
   type OffscreenScene,
 } from "@/core/game/offscreen-scene";
+import { normalizeWorldSettings } from "@/core/game/npc-line";
 import { generateOffscreenSceneForSession } from "@/core/game/offscreen-scene-server";
 import { getEffectiveConfig } from "@/core/llm/game-client";
 import { stateWriter } from "@/core/game/state-write";
@@ -113,16 +117,11 @@ export async function GET(req: NextRequest) {
       },
     });
     if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
-    if (session.sagaId && session.sagaId !== sagaId) {
+    if (session.sagaId !== sagaId) {
       return NextResponse.json({ ok: false, error: "这个会话不属于该游戏本" }, { status: 400 });
     }
 
-    const saga = session.saga
-      ?? (await prisma.gameSaga.findUnique({
-        where: { id: sagaId },
-        select: { id: true, playAsName: true, characterSheets: true, relations: true },
-      }));
-
+    const saga = session.saga;
     const ext = parseExtensions(session.extensions);
     const updatedMs = session.updatedAt instanceof Date
       ? session.updatedAt.getTime()
@@ -359,25 +358,7 @@ export async function GET(req: NextRequest) {
     }
 
     // ── ⑦ pendingInbound：待读的主动传音 ─────────────────────────────────
-    for (const p of ext.pendingInbound ?? []) {
-      const from = clip(p.from, 40);
-      const reason = clip(p.reason, 160);
-      if (!from || !reason) continue;
-      const round = roundOf(p.round);
-      push({
-        id: `inbound:${clip(p.id, 60) || `${from}-${round}`}`,
-        round,
-        kind: isMe(from) ? "event" : "transmission",
-        from,
-        to: playerName || "你",
-        preview: clip(reason, 300),
-        transcript: [{ from, text: reason }],
-        ...(p.delivered ? {} : { unread: true }),
-      });
-      note(from, round);
-    }
-
-    // ── 去重、盖时间戳、排序、截断 ───────────────────────────────────────
+    // 未兑现的传话动机不出现在事件流。
     const byId = new Map<string, RawItem>();
     for (const it of raw) if (!byId.has(it.id)) byId.set(it.id, it);
     const listed = Array.from(byId.values()).map((it, seq) => ({ it, seq, round: roundOf(it.round) }));
@@ -396,6 +377,7 @@ export async function GET(req: NextRequest) {
     const sheets: Record<string, AnyRec> = sheetsRaw && typeof sheetsRaw === "object" && !Array.isArray(sheetsRaw)
       ? (sheetsRaw as Record<string, AnyRec>)
       : {};
+    const addresses = characterAddresses(sheets);
     const sheetSet = new Set<string>();
     const sheetOrder = new Map<string, number>();
     for (const k of Object.keys(sheets)) {
@@ -511,7 +493,7 @@ export async function GET(req: NextRequest) {
       return card;
     };
 
-    const contacts: ContactCard[] = Array.from(names)
+    const contacts: ContactCard[] = Array.from(new Set(Array.from(names, n => addresses.get(n) || n)))
       .filter((n) => isPerson(n) && !isMe(n))
       .map(buildCard)
       .sort((a, b) => {
@@ -527,11 +509,11 @@ export async function GET(req: NextRequest) {
       });
 
     const scenes: OffscreenScene[] = normalizeOffscreenScenes(ext.offscreenScenes)
-      .slice()
+      .map(s => ({ ...s, cast: Array.from(new Set(s.cast.map(n => addresses.get(n) || n))) }))
       .sort((a, b) => ((b.seq || 0) - (a.seq || 0)) || (b.round - a.round) || (b.createdAt - a.createdAt));
     const config: OffscreenConfig = normalizeOffscreenConfig(ext.offscreenConfig);
 
-    return NextResponse.json({ ok: true, items, contacts, scenes, config });
+    return NextResponse.json({ ok: true, items, contacts, scenes: scenes.map(sceneForDisplay), config });
   } catch (e) {
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status: status || 500 });
@@ -563,24 +545,21 @@ export async function POST(req: NextRequest) {
         sagaId: true,
         currentRound: true,
         extensions: true,
-        saga: { select: { id: true, playAsName: true, characterSheets: true, relations: true } },
+        saga: { select: { id: true, playAsName: true, characterSheets: true, relations: true, npcMemories: true, worldSettings: true } },
       },
     });
     if (!session) return NextResponse.json({ ok: false, error: "找不到这个会话" }, { status: 404 });
-    if (session.sagaId && session.sagaId !== sagaId) {
+    if (session.sagaId !== sagaId) {
       return NextResponse.json({ ok: false, error: "这个会话不属于该游戏本" }, { status: 400 });
     }
 
-    const saga = session.saga ?? await prisma.gameSaga.findUnique({
-      where: { id: sagaId },
-      select: { id: true, playAsName: true, characterSheets: true, relations: true },
-    });
+    const saga = session.saga;
     if (!saga) return NextResponse.json({ ok: false, error: "找不到该游戏本" }, { status: 404 });
 
     const latestStates = await prisma.gameState.findMany({
       where: { sessionId },
       orderBy: { round: "desc" },
-      take: 2,
+      take: 6,
       select: { round: true, narrative: true },
     });
     const recentNarrative = latestStates.slice().reverse().map((s) => s.narrative).filter(Boolean).join("\n\n");
@@ -608,6 +587,8 @@ export async function POST(req: NextRequest) {
       sessionId,
       round,
       narrative: recentNarrative,
+      npcMemories: saga.npcMemories,
+      proseStyle: normalizeWorldSettings(saga.worldSettings).proseStyle,
       place: normalizePlaces(ext.places).current || "",
       timeLabel: describeClock(normalizeClock(ext.clock)),
       ext,
@@ -628,22 +609,21 @@ export async function POST(req: NextRequest) {
     const updatedScenes = await stateWriter.exclusive("session:" + sessionId, async () => {
       const latest = await prisma.gameSession.findUnique({
         where: { id: sessionId },
-        select: { extensions: true },
+        select: { extensions: true, sagaId: true },
       });
-      const latestExt = parseExtensions(latest?.extensions);
+      if (latest?.sagaId !== sagaId) throw Object.assign(new Error("游戏本已切换"), { status: 409 });
+      const latestExt = parseExtensions(latest.extensions);
       const baseScenes = normalizeOffscreenScenes(latestExt.offscreenScenes);
       let nextScenes: OffscreenScene[];
       if (continueFrom) {
         const idx = baseScenes.findIndex((s) => s.id === continueFrom.id);
-        nextScenes = idx >= 0
-          ? baseScenes.map((s, i) => (i === idx ? scene : s))
-          : normalizeOffscreenScenes([...baseScenes, scene]);
+        if (idx < 0 || baseScenes[idx].body !== continueFrom.body) return null;
+        nextScenes = baseScenes.map((s, i) => (i === idx ? scene : s));
       } else {
-        const seqNow = baseScenes.reduce((m, s) => Math.max(m, s.seq || 0), 0) + 1;
-        nextScenes = normalizeOffscreenScenes([...baseScenes, { ...scene, seq: scene.seq || seqNow }]);
+        nextScenes = appendOffscreenScene(baseScenes, scene);
       }
       const patch: Record<string, unknown> = { offscreenScenes: nextScenes };
-      if (scene.plot) {
+      if (scene.plot && scene.plot !== continueFrom?.plot) {
         patch.plots = upsertPlot(latestExt.plots, {
           owner: scene.plot.owner,
           target: scene.plot.target,
@@ -663,8 +643,14 @@ export async function POST(req: NextRequest) {
         .sort((a, b) => ((b.seq || 0) - (a.seq || 0)) || (b.round - a.round) || (b.createdAt - a.createdAt));
     });
 
+    if (!updatedScenes) return NextResponse.json({ ok: false, error: "这一幕已变动，请重新打开。" }, { status: 409 });
     const config = normalizeOffscreenConfig(ext.offscreenConfig);
-    return NextResponse.json({ ok: true, scene, scenes: updatedScenes, config });
+    return NextResponse.json({
+      ok: true,
+      scene: sceneForDisplay(updatedScenes.find(s => s.id === scene.id) || scene),
+      scenes: updatedScenes.map(sceneForDisplay),
+      config,
+    });
   } catch (e) {
     const { error, status } = classifyError(e);
     return NextResponse.json({ ok: false, error }, { status: status || 500 });
@@ -672,7 +658,7 @@ export async function POST(req: NextRequest) {
 }
 
 /**
- * PATCH /api/game/world/feed —— 保存幕后自动开关、频率、倾向与常驻引导词
+ * PATCH /api/game/world/feed —— 保存幕后自动开关、倾向与常驻引导词
  */
 export async function PATCH(req: NextRequest) {
   try {
@@ -690,7 +676,7 @@ export async function PATCH(req: NextRequest) {
         select: { extensions: true, sagaId: true },
       });
       if (!latest) throw Object.assign(new Error("找不到这个会话"), { status: 404 });
-      if (latest.sagaId && latest.sagaId !== sagaId) {
+      if (latest.sagaId !== sagaId) {
         throw Object.assign(new Error("这个会话不属于该游戏本"), { status: 400 });
       }
       const latestExt = parseExtensions(latest.extensions);

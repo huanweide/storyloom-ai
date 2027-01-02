@@ -391,6 +391,7 @@ export function EquipmentSlots({
     action: "wear" | "remove";
     slot: AttireSlot;
     name?: string;
+    expectedName?: string;
   }) => {
     if (!canEdit || !sessionId || !ownerName || attireBusy) return false;
     setAttireBusy(true);
@@ -407,6 +408,7 @@ export function EquipmentSlots({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data?.ok === false || data?.error) {
+        if (res.status === 409) notifyLedgerChanged("attire", ownerName);
         throw new Error(String(data?.error || "换装失败"));
       }
       notifyLedgerChanged("attire", ownerName);
@@ -447,6 +449,7 @@ export function EquipmentSlots({
     }
     await runAttire({
       action: "remove",
+      expectedName: item.name,
       slot: ATTIRE_SLOT_MAP[slot],
     });
   };

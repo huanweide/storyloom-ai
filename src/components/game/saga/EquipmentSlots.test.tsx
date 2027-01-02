@@ -325,6 +325,7 @@ describe("EquipmentSlots · 游戏式固定槽位装备栏", () => {
         sessionId: "sess-2",
         with: "江绣",
         action: "remove",
+        expectedName: normalTopWorn.name,
         slot: "top",
       });
     });

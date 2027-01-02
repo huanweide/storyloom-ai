@@ -1137,3 +1137,20 @@
   .stage-actors[data-rail="open"] { right: 0; }
   .stage-cast-rail { width: min(248px, 78vw); }
 }
+
+/* 现场动作和长篇见闻各占一个页签，不共享行高。 */
+.stage-desk{grid-template-columns:minmax(0,1fr)}
+.stage-desk>nav{min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:thin}
+.stage-actions{align-items:stretch;align-content:flex-start;justify-content:center}
+.stage-actions>button{flex:1 1 200px;max-width:26rem;min-width:0;overflow-wrap:anywhere}
+.stage-actions>.nv-porch:not(.nv-home){flex:1 1 100%;min-width:0}
+.stage-actions>.nv-porch:not(.nv-home):empty{display:none}
+.stage-desk .stage-count{margin-left:.4em;font:normal .82em/1.2 system-ui;opacity:.8}
+.stage-tray[data-tab="见闻簿"]{padding:0;scrollbar-gutter:stable;touch-action:pan-y}
+.stage-journal{list-style:none;max-width:64em;padding:0 1.15em;margin:auto;cursor:grab;user-select:none;line-height:1.7}
+.stage-journal:active{cursor:grabbing}
+.stage-journal li{display:grid;grid-template-columns:2.6em minmax(0,1fr);padding:.75em 0;overflow-wrap:anywhere;white-space:pre-line}
+.stage-journal li+li{border-top:1px solid #d4b88842}
+.stage-journal li>span{color:#e2c18c;font-variant-numeric:tabular-nums}
+.stage-tray p.stage-journal-empty{text-align:center;padding:1.4em;border:0}
+@media(max-width:700px){.stage-actions>button{flex-basis:136px}.stage-journal{padding-inline:.65em}}

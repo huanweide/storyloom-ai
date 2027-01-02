@@ -140,12 +140,12 @@ describe("v3.47.0 · 每次推演都要知道穿没穿衣服（当面 / 传音 /
     expect(face).toContain("attireTarget: attireContextLine(");
   });
 
-  it("传音/聊天（chat route）：systemFor 里拼入各人衣着段（含自己的衣装）", () => {
+  it("传音只给发言者本人完整衣装；旁人只获同场可见提示", () => {
     const chat = read("src/app/api/game/world/chat/route.ts");
-    expect(chat).toContain("buildAttireContext({ present: rows })");
-    expect(chat).toContain("此刻各人身上的衣着 · 必须当真");
     expect(chat).toContain("attireOfSheetGendered(speakerSheet)");
-    expect(chat).toContain("attireOfSheetGendered(sheets[me] || meSheet0)");
+    expect(chat).toContain("!isGroup && coLocated && !own.blind && !own.unconscious");
+    expect(chat).toContain("visibleBodyPrompt(meSheet0,me)");
+    expect(chat).not.toContain("attireOfSheetGendered(sheets[me] || meSheet0)");
   });
 
   it("传音房（NPC 自主动向）：提示词带上衣着段", () => {
@@ -156,8 +156,8 @@ describe("v3.47.0 · 每次推演都要知道穿没穿衣服（当面 / 传音 /
     expect(pr.user).toContain("此刻各人身上的衣着 · 传音里提到某人时要当真");
     expect(pr.user).toContain("- 阮白：外袍：已脱（月白罗裙）");
     const engine = read("src/core/game/game-engine.ts");
-    expect(engine).toContain("attire: (() => {");
-    expect(engine).toContain("return rows.length ? buildAttireContext({ present: rows }) : \"\";");
+    expect(engine).toContain("dispatchPrompt(jobs,rawSheets,memory)");
+    expect(engine).not.toContain("...castWithMemory.map");
   });
 });
 

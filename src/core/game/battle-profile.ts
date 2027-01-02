@@ -16,6 +16,7 @@
  * 纪律（沿 combat.ts）：境界名是作者起的名，**判不出体系就不约束**（mul=1 原样放行），
  * 宁可自由演，也不拿一张错误的表锁死叙事。
  */
+import { bodyState } from "./body-state";
 import { battleStats, gearBonuses, effectOf } from "./study-loadout";
 import { combatConstraint, parseRealm } from "./combat";
 import { artTierOf, restRecovery } from "./artifact-tier";
@@ -113,7 +114,7 @@ export function ailmentsOf(sheet: Sheet | undefined | null, maxHp: number): Batt
     String(s.status?.note || ""),
   ].join("；"));
   const out: BattleAilment[] = [];
-  if (/中毒|毒发|身中|蛊|瘴|毒入/.test(raw)) {
+  if (bodyState(s).poisoned || /蛊|瘴/.test(raw)) {
     out.push({
       kind: "poison",
       label: "毒缠身",

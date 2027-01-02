@@ -44,6 +44,7 @@ export interface MergedChat {
 export function mergeChats(threads: RemoteThread[], me: string): MergedChat[] {
   const buckets = new Map<string, RemoteThread[]>();
   for (const t of threads || []) {
+    if (me && t.members?.length && !t.members.includes(me)) continue;
     const key = `${t.kind}:${t.with}`;
     const list = buckets.get(key) || [];
     list.push(t);

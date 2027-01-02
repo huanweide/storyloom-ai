@@ -55,23 +55,15 @@ describe("v3.86.0 世界动静收进传音 · 外侧此身状态", () => {
     expect(prompt).toContain("被衣物挡着的部位与体内物，只有当事人知道");
   });
 
-  it("传音内部页签：外显 WorldFeed 已从页面移除，传音默认会话、可切世界动静且内嵌占满", () => {
+  it("传音和幕后分离，书口不再拉取或显示未读数字", () => {
     const root = process.cwd();
     const page = readFileSync(join(root, "src/app/gamesaga/[sagaId]/page.tsx"), "utf8");
     const chat = readFileSync(join(root, "src/components/game/saga/ChatCenter.tsx"), "utf8");
-    const wf = readFileSync(join(root, "src/components/game/saga/WorldFeed.tsx"), "utf8");
-    const css = readFileSync(join(root, "src/app/globals.css"), "utf8");
-    expect(page).not.toMatch(/<WorldFeed\b/);
-    expect(chat).toContain('useState<"chat" | "feed">("chat")');
-    expect(chat).toContain('role="tablist" aria-label="传音视图"');
-    expect(chat).toContain("世界动静");
-    expect(chat).toContain('setView("feed")');
-    expect(chat).toContain("<WorldFeed");
-    expect(chat).toContain("embedded");
-    expect(wf).toContain("data-embedded");
-    expect(wf).toContain(".wf-rail.wf-embedded{position:relative");
-    expect(css).toContain(".zc-mode.on");
-    expect(css).toContain(".zc-feedwrap");
+    expect(page).toContain("zm-edge-btn-backstage");
+    expect(page).toContain("zm-edge-btn-chat");
+    expect(page).not.toMatch(/chatBadge|setChatBadge/);
+    expect(chat).not.toMatch(/幕后|setView\("feed"\)|zc-feedwrap/);
+    expect(chat).toContain('className="zc-dot"');
   });
 
   it("外侧此身：挂 AttireStatusBar(showClothing)，听账本广播并重读人物卡（非本地假状态）", () => {

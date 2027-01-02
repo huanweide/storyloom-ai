@@ -13,7 +13,7 @@ describe("早揭示（v3.24.0 流式优先第一步）：判定与选项先到�
     const doneAt = engine.indexOf('type: "game_done"');
     expect(at).toBeLessThan(doneAt);
     // 第一个尾账 await（relay 改写）之前就已发出——这段等待正是要遮住的
-    const relayAt = engine.indexOf("const rawRelay = await relayPromise;");
+    const relayAt = engine.indexOf("const npcDramaLines = await npcDramaPromise;");
     expect(relayAt).toBeGreaterThan(at);
     const block = engine.slice(at, relayAt);
     expect(block).toContain("options: finalOptions,");

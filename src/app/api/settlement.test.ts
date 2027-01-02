@@ -279,7 +279,7 @@ it("探到的物品有数量和归属，收到同名礼物不覆盖已有物品"
   const found=await explore(req({action:"explore",name:place}));
   expect((await found.json()).loot?.carried).toBe(true);
   fixture.reply.mockResolvedValueOnce(JSON.stringify({
-    npcSay:"这两枚也给你。",agree:true,grants:[{name:"碧玉",quantity:2}],
+    spoken:"能再赠两枚玉吗？",heard:"能再赠两枚玉吗？",understood:true,npcSay:"这两枚也给你。",agree:true,grants:[{name:"碧玉",quantity:2}],
   }));
   const receive=await face(req({with:"梁掌柜",move:"ask",say:"能再赠两枚玉吗？"}));
   expect((await receive.json()).settle?.items).toEqual([{name:"碧玉",quantity:2}]);

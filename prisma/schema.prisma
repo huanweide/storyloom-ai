@@ -729,8 +729,8 @@ model AppSettings {
   autoItemImage   Boolean  @default(true)  // 物品卡达到品质阈值自动生图（2027-01-01 用户令，默认开）
   // 物品卡自动生图品质阈值（2027-01-01）：取 ARTIFACT_TIERS 的 key，默认 legend（红色/传说以上）。
   autoItemImageMinTier String @default("legend")
-  // 衣装与新增衣服自动生图（2026-12-24，默认开）：新增自定义衣物或换装时默认自动绘图，可在设置页或妆阁随时关。
-  autoOutfitImage Boolean  @default(true)
+  // 衣装与新增衣服自动生图默认关闭，可在设置页或妆阁主动开启。
+  autoOutfitImage Boolean  @default(false)
   updatedAt       DateTime @updatedAt
 }
 

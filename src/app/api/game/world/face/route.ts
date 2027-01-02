@@ -11,6 +11,7 @@ import { saveWorldChange, worldFailure } from "@/core/game/world-write";
  *      → 真落账：物品进背包、修为进人物卡、名分进关系账、声望/双修人物进 repute、npcEvents。
  * 纯函数在 core/game/face-talk.ts。整场对话存 ext.faceTalk（不进传音、不占正文轮次）。
  */
+import { bodyState,bodyActionBlock,bodyPrompt,visibleBodyPrompt,visibleOutfit } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
@@ -212,10 +213,16 @@ async function perform(req: Request) {
   if (op !== "beat") return NextResponse.json({ ok: false, error: "没有这种操作" }, { status: 400 });
 
   // ── 一拍 ───────────────────────────────────────────────────────────────
-  const say = String(body?.say || "").trim().slice(0, 160);
-  if (!say) return NextResponse.json({ ok: false, error: "总得先说一句什么。" }, { status: 400 });
-  const act = String(body?.act || "").trim().slice(0, 80);
+  const say = typeof body.say==="string"?body.say.trim():"";
+  const act = typeof body.act==="string"?body.act.trim():"";
+  if(!say && !act)return NextResponse.json({ok:false,error:"请写下意图。"},{status:400});
   const item = String(body?.item || "").trim().slice(0, 40);
+  const cards=asRec(session.saga?.characterSheets);
+  const reason=bodyActionBlock(cards[me],{actionType:say?"dialogue":"custom",actionText:act}) ||
+    (item && bodyActionBlock(cards[me],{actionType:"hand"}));
+  if(reason)return NextResponse.json({ok:false,code:"BODY_BLOCKED",error:reason},{status:409});
+  const recipient=bodyState(cards[target]);
+  if(recipient.unconscious || recipient.speech!=="clear")return NextResponse.json({ok:false,error:"对方暂时无法当面交谈。"},{status:409});
   const moveId = (faceMoveOf(String(body?.move || "talk"))?.id || "talk") as FaceMoveId;
   const moveMeta = faceMoveOf(moveId)!;
   const itemTier: FaceItemTier | undefined = ITEM_TIERS.includes(String(body?.itemTier) as FaceItemTier) ? (body.itemTier as FaceItemTier) : undefined;
@@ -271,24 +278,27 @@ async function perform(req: Request) {
       try {
         const allSheets = asRec(session.saga?.characterSheets);
         return {
-          attireMe: attireContextLine(me, attireOfSheetGendered(allSheets[me])),
+          ...(!recipient.blind && {
+            attireMe: attireContextLine(me,visibleOutfit(allSheets[me]))+"\n"+visibleBodyPrompt(allSheets[me],me),
+          }),
           attireTarget: attireContextLine(target, attireOfSheetGendered(allSheets[target])),
         };
       } catch { return {}; }
     })(),
   });
 
-  const raw = await completeText(pr.system, pr.user, { temperature: 0.85, maxTokens: 560, json: true }).catch(() => "");
+  const raw = await completeText([pr.system,bodyPrompt(cards[me],me),bodyPrompt(cards[target],target)].filter(Boolean).join("\n"), pr.user, { temperature: 0.85, json: true }).catch(() => "");
   const ans = parseFaceAnswer(raw);
   if (!ans) return NextResponse.json({ ok: false, error: "对方没有给出能听懂的回应（模型回复无法解析）——再试一次。" }, { status: 502 });
 
-  const delta = clampSoftenDelta(ans.softenDelta);
+  const perceived=!!(ans.heard || ans.visibleAct);
+  const delta=perceived?clampSoftenDelta(ans.softenDelta):0;
   const softenAfter = clampSoften(talk.soften + delta);
-  const crit = ans.verdict === "critfail";
+  const crit = perceived && ans.verdict === "critfail";
   // 只有「求一件事」的招数才结账；交谈/挑逗/赠送这类小动作，接住了也只是这一拍接住了
   const settleMove = moveId === "ask" || moveId === "dual" || moveId === "bond" || moveId === "wedding" || moveId === "trade" || moveId === "discuss";
-  // 模型若已在回执里实打实列出给出之物（grants 非空），也认作应了——避免「嘴上给了、手上给了，却忘了置 agree」口径不一
-  const agree = settleMove && (ans.agree || ans.grants.length > 0) && !crit && softenAfter >= gate;
+  // 意向、门槛和拟赠清单都不能替双方达成约定。
+  const agree = settleMove && ans.understood===true && ans.agree && !crit && softenAfter >= gate;
   const verdict = verdictFor({ agree, softenAfter, gate, crit });
   const beat: FaceBeatRecord = {
     n: talk.beats.length + 1,
@@ -296,7 +306,8 @@ async function perform(req: Request) {
     ...(act ? { act } : {}),
     ...(item ? { item } : {}),
     move: moveId,
-    actOutcome: ans.actOutcome,
+    spoken:ans.spoken,heard:ans.heard,visibleAct:ans.visibleAct,understood:ans.understood,
+    actOutcome: ans.visibleAct?ans.actOutcome:"none",
     npcSay: ans.npcSay,
     npcBody: ans.npcBody,
     softenDelta: delta,

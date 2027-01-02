@@ -91,7 +91,7 @@ describe("v3.52.0 · 姿态参考接进画像（Xbot 假人 + 头像拼图）", 
 
   it("路由接线：非站姿经百炼多图通路（头像 + 假人两张各自独立），失败才落回硅基流动单图；不拼图", () => {
     const src = fs.readFileSync(path.join(ROOT, "src/app/api/game/world/attire/shot/route.ts"), "utf8");
-    expect(src).toContain('const SHOT_PROMPT_REV = "v6"');
+    expect(fs.readFileSync(path.join(ROOT, "src/core/game/current-outfit.ts"), "utf8")).toContain('const SHOT_PROMPT_REV = "v6"');
     expect(src).toContain("bailianImageEdit");
     expect(src).toContain("composeOutfitPoseEditPrompt");
     expect(src).toContain("poseName !== \"stand\"");

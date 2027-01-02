@@ -30,6 +30,7 @@ export interface UltimateProfile {
   occasion?: string;
   /** llm = 角色自己写的；pool = 兜底池 */
   source?: "llm" | "pool";
+  signature?: import("./battle-signature").Signature;
 }
 
 /**
@@ -198,6 +199,7 @@ export function nextUltimateSwap(
   const best = bestUltimateArt(s);
   if (!best) return null;
   const prof = (s.ultimate && typeof s.ultimate === "object" ? s.ultimate : {}) as UltimateProfile;
+  if (prof.signature && prof.art && prof.art===prof.signature.art) return null;
   const prevArt = typeof prof.art === "string" && prof.art.trim() ? prof.art.trim() : undefined;
   if (!prevArt) return { art: best.name, force: best.force };
   if (prevArt === best.name) return null;

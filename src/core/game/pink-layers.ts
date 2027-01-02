@@ -121,7 +121,7 @@ export const PINK_LAYER_OPTIONS: Array<{ id: "puffer" | "cardigan" | "skirt" | "
   { id: "hosiery", label: "腿袜", cover: true },
 ];
 
-export function pinkLayersFromAttire(attire?: DollAttireLike | null): PinkShowcaseLayers {
+export function pinkLayersFromAttire(attire?: DollAttireLike | null, defaultAccessory=true): PinkShowcaseLayers {
   const base: PinkShowcaseLayers = {
     puffer: true, cardigan: true, skirt: true, shoes: true, hosiery: false, hosieryStyle: "none", choker: true, accessory: true, heldWeapon: "",
     layerStates: { puffer: "worn", cardigan: "worn", skirt: "worn", shoes: "worn", hosiery: "off", accessory: "worn" },
@@ -167,10 +167,10 @@ export function pinkLayersFromAttire(attire?: DollAttireLike | null): PinkShowca
   const sock=outerSock(attire);
   if(hosiery&&attire.sockLayers?.some(w=>w.name===CLOUD_SET.hosiery&&w.state!=="off"))base.xianxia={...pieces,hosiery:"worn"};
   const hosieryStyle = inferHosieryStyle(sock?.name, !!sock);
-  const accessory = attire.worn?.accessory ? active("accessory") : !attire.off?.accessory;
+  const accessory = attire.worn?.accessory ? active("accessory") : defaultAccessory && !attire.off?.accessory;
   const accessoryState: PinkLayerState = attire.worn?.accessory
     ? (active("accessory") ? normLayerState(attire.worn.accessory.state) : "off")
-    : (!attire.off?.accessory ? "worn" : "off");
+    : (accessory ? "worn" : "off");
   const heldWeapon = active("held") ? String(attire.worn?.held?.name || "") : "";
   const cover = [puffer, cardigan, skirt, shoes, hosiery];
   const onCount = cover.filter(Boolean).length;

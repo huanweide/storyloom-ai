@@ -128,6 +128,13 @@ export const ATTIRE_POSE_LABEL: Record<AttirePose, string> = {
 /** 束缚：绳缚、绑缚、缚手脚、蒙眼、项圈、牵绳、悬吊、分腿器、口球 */
 export const ATTIRE_RESTRAINTS = ["rope", "bound", "wrist", "ankle", "blindfold", "collar", "leash", "suspension", "spreader", "gag"] as const;
 export type AttireRestraint = (typeof ATTIRE_RESTRAINTS)[number];
+/** 旧佩戴面板与人物卡曾经使用两套名字。读档、写档、解除统一按同一编号。 */
+export function restraintId(raw:unknown):AttireRestraint | undefined {
+  const id=typeof raw==="string" ? raw.trim() : "";
+  const legacy:Record<string,AttireRestraint>={cuffs:"wrist",ankles:"ankle",suspend:"suspension",gagRing:"gag"};
+  if(Object.hasOwn(legacy,id))return legacy[id];
+  return ATTIRE_RESTRAINTS.find(r=>r===id);
+}
 export const ATTIRE_RESTRAINT_LABEL: Record<AttireRestraint, string> = {
   rope: "龟甲缚",
   bound: "五花大绑",
@@ -228,6 +235,8 @@ export interface AttireState {
   pose?: AttirePose;
   /** v3.48.0：身上的束缚 */
   restraints?: AttireRestraint[];
+  /** 佩戴中的行囊实物原名，兼容只记录状态的旧档。 */
+  toolNames?: Partial<Record<AttireRestraint,string>>;
   /** v3.48.0：身上的痕迹（v3.110.0 起带等级 / 部位 / 已过节数） */
   marks?: AttireMark[];
   /** v3.110.0：已按正文语义结算过痕迹治疗的轮次（防止同一段正文重复结算） */
@@ -312,12 +321,17 @@ export function normalizeAttire(raw: unknown): AttireState {
   const rsSrc = Array.isArray(o.restraints) ? o.restraints : [];
   const rsOut: AttireRestraint[] = [];
   for (const r of rsSrc) {
-    const id = String(r || "");
-    if ((ATTIRE_RESTRAINTS as readonly string[]).includes(id) && !rsOut.includes(id as AttireRestraint)) {
-      rsOut.push(id as AttireRestraint);
-    }
+    const id=restraintId(r);
+    if(id && !rsOut.includes(id))rsOut.push(id);
   }
   if (rsOut.length) out.restraints = rsOut;
+  if (o.toolNames && typeof o.toolNames==="object") {
+    for (const slot of rsOut) {
+      const name=normName((o.toolNames as Record<string,unknown>)[slot]);
+      if (name) (out.toolNames??={})[slot]=name;
+    }
+  }
+  if (rsOut.includes("suspension") && out.pose && ["stand","sit","kneel","prostrate","lie"].includes(out.pose)) delete out.pose;
   const mkSrc = Array.isArray(o.marks) ? o.marks : [];
   const mkOut: AttireMark[] = [];
   for (const m of mkSrc) {
@@ -613,11 +627,10 @@ export type GagLevel = "none" | "soft" | "hard" | "sealed";
 
 /** 由口中塞入物的名字判级：封喉符/哑穴 > 口球/铃铛 > 布团/手 */
 export function gagOf(attire: AttireState): GagLevel {
-  const mouth = attire.insertables.find((i) => i.where === "mouth");
-  if (!mouth) return "none";
-  if (/封喉|哑穴|禁言|噤声|摄魂/.test(mouth.name)) return "sealed";
-  if (/球|铃|环|珠|丸/.test(mouth.name)) return "hard";
-  return "soft";
+  const mouths = attire.insertables.filter(i => i.where === "mouth");
+  if (mouths.some(i => /封喉|哑穴|禁言|噤声|摄魂/.test(i.name))) return "sealed";
+  if (attire.restraints?.includes("gag") || mouths.some(i => /球|铃|环|珠|丸/.test(i.name))) return "hard";
+  return mouths.length ? "soft" : "none";
 }
 
 /** 给叙事/传音系统的口径 */

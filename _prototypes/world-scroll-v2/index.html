@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>世界推演 · 升维三期原型 | 织梦人</title>
+<style>
+/* ═══════════ 令牌：夜色外壳（兼容织梦人首页）+ 宣纸卷心 ═══════════ */
+:root{
+  --night-bg:#0e1322; --night-panel:rgba(255,255,255,.055); --night-line:rgba(255,255,255,.11);
+  --night-text:#e8e4d8; --night-dim:#9a958a; --gold:#d4b96a;
+  --paper:#f2ecde; --paper-dark:#e6dcc6; --ink:#1f1b15; --ink-soft:#5a5142;
+  --zhu:#9b3a2c; --qing:#223b34; --gold-ink:#8a6d1f;
+  --radius:12px;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{
+  background:var(--night-bg); color:var(--night-text);
+  font-family:"KaiTi","STKaiti","Noto Serif SC",serif;
+  min-height:100vh; padding:28px 20px 60px;
+}
+.wrap{max-width:1080px;margin:0 auto}
+
+/* ── 外壳头 ── */
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+h1{font-size:21px;font-weight:500;letter-spacing:.14em;color:var(--night-text)}
+h1 b{color:var(--gold);font-weight:500}
+.sub{font-size:12.5px;color:var(--night-dim);letter-spacing:.06em}
+.tabs{display:flex;gap:8px;margin:18px 0 6px;flex-wrap:wrap}
+.tab{
+  border:1px solid var(--night-line);background:var(--night-panel);color:var(--night-dim);
+  padding:7px 18px;border-radius:999px;font-size:13.5px;cursor:pointer;letter-spacing:.12em;
+  font-family:inherit;transition:color .18s,border-color .18s;
+}
+.tab:hover{color:var(--night-text)}
+.tab.on{color:var(--gold);border-color:var(--gold);background:rgba(212,185,106,.08)}
+.timebar{
+  display:flex;align-items:center;gap:14px;background:var(--night-panel);
+  border:1px solid var(--night-line);border-radius:var(--radius);padding:10px 16px;margin:10px 0 22px;
+}
+.timebar label{font-size:12.5px;color:var(--night-dim);letter-spacing:.1em;white-space:nowrap}
+.timebar input[type=range]{flex:1;accent-color:var(--gold);height:4px;cursor:pointer}
+.timeword{
+  font-size:14px;color:var(--gold);letter-spacing:.08em;white-space:nowrap;min-width:150px;text-align:right;
+}
+.stage{display:none}
+.stage.on{display:block;animation:fadein .4s ease}
+@keyframes fadein{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ── 宣纸卷 ── */
+.scrollbox{
+  position:relative;border-radius:var(--radius);overflow:hidden;
+  border:1px solid var(--night-line);
+  box-shadow:0 18px 50px -24px rgba(0,0,0,.6);
+}
+.scrollpaper{position:relative;background:var(--paper);color:var(--ink)}
+/* 纸的质感：纤维噪点 + 暗角（外查：living-ink-landscape 四层纸；SwarmAI 纸规格） */
+.scrollpaper::before{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(ellipse 120% 90% at 50% 42%, transparent 58%, rgba(93,72,40,.16)),
+    repeating-linear-gradient(97deg, transparent 0 5px, rgba(120,95,55,.028) 5px 6px),
+    repeating-linear-gradient(3deg, transparent 0 8px, rgba(120,95,55,.02) 8px 9px);
+}
+.scrollpaper::after{
+  content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/><feColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.36 0 0 0 0 0.2 0 0 0 .05 0'/></filter><rect width='140' height='140' filter='url(%23n)'/></svg>");
+}
+.scroll-head{
+  position:relative;z-index:2;display:flex;align-items:baseline;gap:12px;
+  padding:14px 22px 0;
+}
+.scroll-head .t{font-size:16px;letter-spacing:.3em;color:var(--ink)}
+.scroll-head .m{font-size:12px;color:var(--ink-soft)}
+.scroll-head .r{margin-left:auto;font-size:12px;color:var(--ink-soft)}
+.scroll-body{position:relative;z-index:1}
+svg.canvas{display:block;width:100%;height:auto}
+
+/* 印章（外查：kalpa-shan seal） */
+.seal{
+  position:absolute;right:18px;bottom:14px;z-index:3;
+  width:44px;height:44px;border:2px solid var(--zhu);border-radius:4px;
+  display:grid;place-items:center;color:var(--zhu);
+  font-size:15px;letter-spacing:2px;line-height:1.15;text-align:center;
+  background:rgba(155,58,44,.07);transform:rotate(-2deg);
+  writing-mode:vertical-rl;
+}
+/* 卷尾说明卡 */
+.note{
+  margin-top:14px;background:var(--night-panel);border:1px solid var(--night-line);
+  border-radius:var(--radius);padding:14px 18px;font-size:13px;line-height:1.8;color:var(--night-dim);
+}
+.note b{color:var(--night-text);font-weight:500}
+.note .tag{color:var(--gold)}
+
+/* ── SVG 内通用 ── */
+.vtxt{font-family:inherit}
+.ev{cursor:pointer}
+.ev:hover .halo{opacity:.55}
+.dim{transition:opacity .45s ease}
+.lit .dim{opacity:.14}
+.litline{transition:stroke-opacity .45s ease,stroke-width .45s ease}
+
+/* 动效（外查：kalpa-shan/reduced-motion 尊重） */
+.flow{stroke-dasharray:7 6;animation:flowrun 2.6s linear infinite}
+@keyframes flowrun{to{stroke-dashoffset:-26}}
+.drift{animation:driftx 9s ease-in-out infinite alternate}
+@keyframes driftx{from{transform:translateX(-12px)}to{transform:translateX(14px)}}
+.drift2{animation:driftx2 12s ease-in-out infinite alternate}
+@keyframes driftx2{from{transform:translateX(10px)}to{transform:translateX(-16px)}}
+.shim{animation:shimop 5.5s ease-in-out infinite}
+@keyframes shimop{0%,100%{opacity:.35}50%{opacity:.7}}
+.fogb{animation:fogbreathe 4.2s ease-in-out infinite}
+@keyframes fogbreathe{0%,100%{opacity:.5}50%{opacity:.82}}
+.ping{animation:ping 1.8s ease-out infinite;transform-origin:center;transform-box:fill-box}
+@keyframes ping{0%{transform:scale(.4);opacity:.9}100%{transform:scale(2.1);opacity:0}}
+.landed{opacity:0;animation:landin .7s ease forwards}
+@keyframes landin{from{opacity:0;transform:scale(.5)}to{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){
+  .flow,.drift,.drift2,.shim,.fogb,.ping,.landed{animation:none}
+  .landed{opacity:1}
+}
+/* 详情卡（卷内浮层） */
+.detail{
+  position:absolute;z-index:4;top:12px;left:50%;transform:translateX(-50%);
+  width:min(430px,86%);
+  background:var(--paper);border:1.5px solid var(--ink);border-radius:6px;
+  padding:12px 16px;box-shadow:0 10px 30px -12px rgba(31,27,21,.45);
+  display:none;
+}
+.detail.show{display:block}
+.detail .dh{display:flex;gap:10px;align-items:baseline;font-size:11.5px;color:var(--ink-soft);flex-wrap:wrap}
+.detail .dh .lv{font-size:13px;letter-spacing:.15em}
+.detail .dh .lv.major{color:var(--zhu)}
+.detail .dh .lv.minor{color:var(--ink-soft)}
+.detail .dx{margin-top:7px;font-size:14.5px;line-height:1.85;color:var(--ink)}
+.detail .dc{position:absolute;right:10px;top:8px;background:none;border:0;color:var(--ink-soft);cursor:pointer;font-size:13px;font-family:inherit}
+/* 「与此同时」演示卡 */
+.beatcard{
+  display:flex;align-items:center;gap:10px;margin-top:12px;cursor:pointer;
+  background:var(--night-panel);border:1px solid var(--night-line);border-radius:10px;
+  padding:10px 14px;transition:border-color .2s;
+  font-size:13px;color:var(--night-dim);line-height:1.7;
+}
+.beatcard:hover{border-color:var(--gold)}
+.beatcard .bb{color:var(--gold);white-space:nowrap;letter-spacing:.1em;font-size:12.5px}
+.beatcard .bt{color:var(--night-text)}
+footer{margin-top:26px;font-size:12px;color:var(--night-dim);line-height:1.9;border-top:1px solid var(--night-line);padding-top:14px}
+footer b{color:var(--night-text);font-weight:500}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--ink-soft);padding:0 22px 14px;position:relative;z-index:2}
+.legend i{display:inline-block;width:14px;height:8px;border-radius:2px;margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>世界推演 · 升维三期 <b>原型</b></h1>
+    <span class="sub">织梦人 · 作者窗的台账，升维成一幅自己会走的画 —— 拖动下方时刻滑杆，看世界在每一轮的样子</span>
+  </header>
+
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-t="1">一期 · 墨晕（时间河）</button>
+    <button class="tab" data-t="2">二期 · 山河（舆图）</button>
+    <button class="tab" data-t="3">三期 · 星轨（势力与人物）</button>
+  </div>
+
+  <div class="timebar">
+    <label>时刻</label>
+    <input type="range" id="tick" min="1" max="19" value="14">
+    <span class="timeword" id="timeword">第十五日 · 晨</span>
+  </div>
+
+  <!-- ═══════════ 一期 · 墨晕 ═══════════ -->
+  <section class="stage on" id="s1">
+    <div class="scrollbox"><div class="scrollpaper">
+      <div class="scroll-head">
+        <span class="t">江 山 卷 · 墨 晕</span>
+        <span class="m">时间 → 河 · 空间 → 漩涡 · 因果 → 朱线</span>
+        <span class="r" id="s1meta">大事 3 件 · 要闻 6 条</span>
+      </div>
+      <div class="scroll-body">
+      <svg class="canvas" viewBox="0 0 1000 430" role="img" aria-label="时间河画卷：事件如墨晕落在河上，雾罩着尚不知情的事，朱线连着种下的因与将熟的果">
+        <defs>
+          <radialGradient id="inkBlot" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#1f1b15" stop-opacity=".78"/>
+            <stop offset="55%" stop-color="#1f1b15" stop-opacity=".34"/>
+            <stop offset="100%" stop-color="#1f1b15" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="inkBlotZhu" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#9b3a2c" stop-opacity=".85"/>
+            <stop offset="45%" stop-color="#9b3a2c" stop-opacity=".4"/>
+            <stop offset="100%" stop-color="#9b3a2c" stop-opacity="0"/>
+          </radialGradient>
+          <filter id="fogf" x="-60%" y="-60%" width="220%" height="220%">
+            <feGaussianBlur stdDeviation="7"/>
+          </filter>
+        </defs>
+
+        <!-- 河床：S 形两条岸线（构图借鉴 kalpa-shan 三远之「平远」） -->
+        <path id="riverPath" d="M30,240 C170,190 300,300 460,258 C620,216 760,308 970,232"
+              fill="none" stroke="none"/>
+        <path d="M30,196 C170,146 300,256 460,214 C620,172 760,264 970,188"
+              fill="none" stroke="#223b34" stroke-width="1.4" opacity=".8"/>
+        <path d="M30,286 C170,236 300,346 460,304 C620,262 760,354 970,278"
+              fill="none" stroke="#223b34" stroke-width="1.4" opacity=".8"/>
+        <path d="M30,196 C170,146 300,256 460,214 C620,172 760,264 970,188 L970,278 C760,354 620,262 460,304 C300,346 170,236 30,286 Z"
+              fill="#223b34" opacity=".07"/>
+        <!-- 水纹（shim 呼吸） -->
+        <g class="shim" stroke="#223b34" stroke-width=".8" fill="none" opacity=".5">
+          <path d="M120,244 q22,-7 44,0"/><path d="M236,222 q22,-7 44,0"/><path d="M348,270 q22,-7 44,0"/>
+          <path d="M520,240 q22,-7 44,0"/><path d="M640,262 q22,-7 44,0"/><path d="M748,238 q22,-7 44,0"/>
+          <path d="M860,258 q22,-7 44,0"/><path d="M420,236 q22,-7 44,0"/><path d="M690,286 q22,-7 44,0"/>
+        </g>
+
+        <!-- 事件：墨晕落河（竖排标签 · 点击看详情） -->
+        <!-- r2 白水渡 大变·present -->
+        <g class="ev landed" style="animation-delay:.15s" data-ev="0">
+          <circle class="halo" cx="178" cy="228" r="30" fill="url(#inkBlot)" opacity=".3"/>
+          <circle cx="178" cy="228" r="13" fill="url(#inkBlotZhu)"/>
+          <circle cx="178" cy="228" r="5" fill="#9b3a2c"/>
+          <text class="vtxt" font-size="12.5" fill="#1f1b15" text-anchor="middle">
+            <tspan x="178" dy="-26">白</tspan><tspan x="178" dy="15">水</tspan><tspan x="178" dy="15">渡</tspan>
+          </text>
+          <text x="178" y="268" font-size="10.5" fill="#5a5142" text-anchor="middle">漕帮换主 · 你在场</text>
+        </g>
+        <!-- r3 临江渡 要闻·present -->
+        <g class="ev landed" style="animation-delay:.3s" data-ev="1">
+          <circle class="halo" cx="300" cy="262" r="24" fill="url(#inkBlot)" opacity=".3"/>
+          <circle cx="300" cy="262" r="8" fill="#1f1b15" opacity=".75"/>
+          <text class="vtxt" font-size="12.5" fill="#1f1b15" text-anchor="middle">
+            <tspan x="300" dy="-24">临</tspan><tspan x="300" dy="15">江</tspan><tspan x="300" dy="15">渡</tspan>
+          </text>
+          <text x="300" y="296" font-size="10.5" fill="#5a5142" text-anchor="middle">城门加岗 · 你在场</text>
+        </g>
+        <!-- r5 北岭 大变·unknown（雾罩） -->
+        <g class="ev landed" style="animation-delay:.45s" data-ev="2">
+          <g class="fogb">
+            <ellipse cx="420" cy="196" rx="40" ry="18" fill="#e8e2d2" filter="url(#fogf)"/>
+            <ellipse cx="400" cy="206" rx="34" ry="15" fill="#ece6d6" filter="url(#fogf)"/>
+            <ellipse cx="444" cy="207" rx="30" ry="14" fill="#e4ddc9" filter="url(#fogf)"/>
+          </g>
+          <circle cx="421" cy="201" r="11" fill="none" stroke="#8d8574" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="421" y="205.5" font-size="10.5" fill="#8d8574" text-anchor="middle" data-badge="有变">有变</text>
+          <text x="421" y="240" font-size="10.5" fill="#8d8574" text-anchor="middle">雾 · 尚不知情</text>
+        </g>
+        <!-- r7 清河镇 要闻·heard -->
+        <g class="ev landed" style="animation-delay:.6s" data-ev="3">
+          <circle class="halo" cx="540" cy="238" r="24" fill="url(#inkBlot)" opacity=".3"/>
+          <circle cx="540" cy="238" r="8" fill="#1f1b15" opacity=".75"/>
+          <text class="vtxt" font-size="12.5" fill="#1f1b15" text-anchor="middle">
+            <tspan x="540" dy="-24">清</tspan><tspan x="540" dy="15">河</tspan><tspan x="540" dy="15">镇</tspan>
+          </text>
+          <text x="540" y="272" font-size="10.5" fill="#5a5142" text-anchor="middle">米价飞涨 · 听说</text>
+        </g>
+        <!-- r9 关山城 大变·unknown（雾罩） -->
+        <g class="ev landed" style="animation-delay:.75s" data-ev="4">
+          <g class="fogb">
+            <ellipse cx="636" cy="212" rx="42" ry="18" fill="#e8e2d2" filter="url(#fogf)"/>
+            <ellipse cx="616" cy="222" rx="32" ry="15" fill="#ece6d6" filter="url(#fogf)"/>
+            <ellipse cx="660" cy="224" rx="30" ry="14" fill="#e4ddc9" filter="url(#fogf)"/>
+          </g>
+          <circle cx="637" cy="217" r="11" fill="none" stroke="#8d8574" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="637" y="221.5" font-size="10.5" fill="#8d8574" text-anchor="middle" data-badge="有变">有变</text>
+          <text x="637" y="256" font-size="10.5" fill="#8d8574" text-anchor="middle">雾 · 尚不知情</text>
+        </g>
+        <!-- r12 白水渡 要闻·witness -->
+        <g class="ev landed" style="animation-delay:.9s" data-ev="5">
+          <circle class="halo" cx="724" cy="270" r="24" fill="url(#inkBlot)" opacity=".3"/>
+          <circle cx="724" cy="270" r="8" fill="#1f1b15" opacity=".75"/>
+          <text class="vtxt" font-size="12.5" fill="#1f1b15" text-anchor="middle">
+            <tspan x="724" dy="-24">白</tspan><tspan x="724" dy="15">水</tspan><tspan x="724" dy="15">渡</tspan>
+          </text>
+          <text x="724" y="304" font-size="10.5" fill="#5a5142" text-anchor="middle">夜船空了 · 此处所见</text>
+        </g>
+        <!-- r14 临江渡 大变·present -->
+        <g class="ev landed" style="animation-delay:1.05s" data-ev="6">
+          <circle class="halo" cx="800" cy="234" r="30" fill="url(#inkBlot)" opacity=".3"/>
+          <circle cx="800" cy="234" r="13" fill="url(#inkBlotZhu)"/>
+          <circle cx="800" cy="234" r="5" fill="#9b3a2c"/>
+          <text class="vtxt" font-size="12.5" fill="#1f1b15" text-anchor="middle">
+            <tspan x="800" dy="-26">临</tspan><tspan x="800" dy="15">江</tspan><tspan x="800" dy="15">渡</tspan>
+          </text>
+          <text x="800" y="274" font-size="10.5" fill="#5a5142" text-anchor="middle">你的规矩被张贴 · 你在场</text>
+        </g>
+        <!-- r19 关山城 大变·unknown 果熟（雾罩，朱） -->
+        <g class="ev landed" style="animation-delay:1.2s" data-ev="8">
+          <g class="fogb">
+            <ellipse cx="920" cy="196" rx="44" ry="19" fill="#e8e2d2" filter="url(#fogf)"/>
+            <ellipse cx="900" cy="206" rx="34" ry="15" fill="#ece6d6" filter="url(#fogf)"/>
+            <ellipse cx="944" cy="208" rx="30" ry="14" fill="#e4ddc9" filter="url(#fogf)"/>
+          </g>
+          <circle cx="921" cy="201" r="12" fill="none" stroke="#9b3a2c" stroke-width="1.3" stroke-dasharray="3 3"/>
+          <text x="921" y="205.5" font-size="10.5" fill="#9b3a2c" text-anchor="middle" data-badge="因熟">因熟</text>
+          <text x="921" y="240" font-size="10.5" fill="#8d8574" text-anchor="middle">雾 · 尚不知情</text>
+        </g>
+
+        <!-- 朱线：r7 种的因 → r19 果熟（外查无此形态，原创设计保留） -->
+        <path d="M540,238 C640,180 760,160 916,196" fill="none" stroke="#9b3a2c" stroke-width="1.3" class="flow" opacity=".8"/>
+        <circle cx="540" cy="238" r="3.4" fill="#9b3a2c"/>
+        <text x="522" y="210" font-size="11" fill="#9b3a2c" text-anchor="end">第七日你种下</text>
+        <text x="522" y="225" font-size="11" fill="#9b3a2c" text-anchor="end">「漕帮新主寻你」</text>
+        <text x="880" y="168" font-size="11" fill="#9b3a2c">朱线未断 · 果在雾后熟着</text>
+
+        <!-- 你的船（滑杆联动） -->
+        <g id="ship" transform="translate(800,234)">
+          <path d="M-15,4 L15,4 L8,13 L-8,13 Z" fill="#1f1b15" opacity=".9"/>
+          <line x1="0" y1="4" x2="0" y2="-11" stroke="#1f1b15" stroke-width="1.3"/>
+          <path d="M0,-11 L11,-3 L0,-1 Z" fill="#9b3a2c"/>
+          <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle" font-weight="bold">
+            <tspan x="0" dy="34">你</tspan>
+          </text>
+          <text id="shipround" x="0" y="48" font-size="10.5" fill="#5a5142" text-anchor="middle">第十四轮</text>
+        </g>
+
+        <!-- 河首尾刻度 -->
+        <text x="34" y="316" font-size="11" fill="#8d8574">第一日</text>
+        <text x="936" y="316" font-size="11" fill="#8d8574">第十九日</text>
+      </svg>
+
+      <!-- 详情卡 -->
+      <div class="detail" id="detail">
+        <button class="dc" onclick="hideDetail()">收起</button>
+        <div class="dh">
+          <span class="lv" id="dlv">大变</span><span id="dplace">白水渡</span>
+          <span id="dround">第 2 轮起</span><span id="daware">在场亲历</span>
+        </div>
+        <p class="dx" id="dtext">漕帮换了当家人，码头规矩连夜改写。</p>
+      </div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#9b3a2c"></i>大变（你亲历）</span>
+        <span><i style="background:#1f1b15"></i>要闻</span>
+        <span><i style="background:#8d8574;border:1px dashed #8d8574;background:transparent"></i>雾 = 尚不知情（正文零注入）</span>
+        <span><i style="background:repeating-linear-gradient(90deg,#9b3a2c 0 4px,transparent 4px 8px)"></i>朱线 = 种下的因漂向果</span>
+      </div>
+      <div class="seal">三垣<br>江湖</div>
+    </div></div>
+    <div class="note">
+      <b>一期解决什么：</b><span class="tag">时间/空间/因果三维从文字流还给画面</span>。拖动时刻滑杆：船沿河走、你走过的轮次里「在场亲历」的事已显影，没走到的事件仍是雾——<b>拖到第十九日，最右那颗「因熟」的雾会散开</b>（信息差机制的直接演示：雾散的判据就是 awareness，正文一个字不多注入）。点显影的墨晕看全文。
+    </div>
+  </section>
+
+  <!-- ═══════════ 二期 · 山河 ═══════════ -->
+  <section class="stage" id="s2">
+    <div class="scrollbox"><div class="scrollpaper">
+      <div class="scroll-head">
+        <span class="t">山 河 卷 · 舆 图</span>
+        <span class="m">已知之地落图 · 未至之地是雾</span>
+        <span class="r">行迹 4 城 · 雾中 2 城</span>
+      </div>
+      <div class="scroll-body">
+      <svg class="canvas" viewBox="0 0 1000 430" role="img" aria-label="山河舆图：远淡近浓三层山脊，走过的城连成墨线，未到之处是雾，有变之城冒朱烟">
+        <defs>
+          <filter id="softf" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="5"/></filter>
+          <radialGradient id="smoke" cx="50%" cy="100%" r="120%">
+            <stop offset="0%" stop-color="#9b3a2c" stop-opacity=".5"/>
+            <stop offset="100%" stop-color="#9b3a2c" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+
+        <!-- 远山三层（远淡近浓 + 苔点；外查 living-ink-landscape 山脊算法的静态版） -->
+        <path d="M0,178 L70,128 L128,168 L196,108 L262,164 L330,118 L398,170 L470,126 L540,172 L614,120 L682,166 L756,130 L828,172 L902,138 L1000,176 L1000,430 L0,430 Z"
+              fill="#223b34" opacity=".10"/>
+        <path d="M0,236 L84,180 L150,224 L238,158 L318,220 L404,168 L488,226 L572,176 L654,228 L742,182 L830,230 L916,192 L1000,234 L1000,430 L0,430 Z"
+              fill="#223b34" opacity=".20"/>
+        <path d="M0,308 L96,248 L186,300 L286,232 L384,296 L486,242 L586,302 L688,250 L788,304 L888,258 L1000,306 L1000,430 L0,430 Z"
+              fill="#223b34" opacity=".34"/>
+        <g fill="#223b34" opacity=".5">
+          <circle cx="196" cy="118" r="1.6"/><circle cx="204" cy="126" r="1.2"/><circle cx="318" cy="208" r="1.6"/>
+          <circle cx="326" cy="214" r="1.2"/><circle cx="572" cy="184" r="1.6"/><circle cx="742" cy="190" r="1.5"/>
+          <circle cx="286" cy="242" r="1.6"/><circle cx="486" cy="252" r="1.5"/><circle cx="788" cy="312" r="1.6"/>
+          <circle cx="688" cy="260" r="1.4"/><circle cx="888" cy="266" r="1.5"/><circle cx="96" cy="256" r="1.4"/>
+        </g>
+        <!-- 远雾横漂 -->
+        <g class="drift" filter="url(#softf)">
+          <ellipse cx="300" cy="150" rx="150" ry="22" fill="#efe9d9" opacity=".75"/>
+          <ellipse cx="740" cy="142" rx="170" ry="24" fill="#efe9d9" opacity=".7"/>
+        </g>
+        <g class="drift2" filter="url(#softf)">
+          <ellipse cx="540" cy="236" rx="190" ry="24" fill="#efe9d9" opacity=".65"/>
+          <ellipse cx="130" cy="228" rx="130" ry="20" fill="#efe9d9" opacity=".6"/>
+        </g>
+
+        <!-- 行迹墨线（虚线 = 你走过的路） -->
+        <path d="M148,352 C230,330 300,336 372,310 C448,282 540,296 636,268"
+              fill="none" stroke="#1f1b15" stroke-width="1.6" stroke-dasharray="6 6" opacity=".8"/>
+
+        <!-- 城池：走过（实心墨圈） -->
+        <g class="dim" onclick="pulse('guanshan')" style="cursor:pointer">
+          <circle cx="148" cy="352" r="7" fill="#f2ecde" stroke="#1f1b15" stroke-width="1.6"/>
+          <circle cx="148" cy="352" r="2.6" fill="#1f1b15"/>
+          <text x="148" y="382" font-size="13" fill="#1f1b15" text-anchor="middle">清河镇</text>
+          <text x="148" y="398" font-size="10.5" fill="#5a5142" text-anchor="middle">第三日过境</text>
+        </g>
+        <g onclick="pulse('guanshan')" style="cursor:pointer">
+          <circle cx="372" cy="310" r="7" fill="#f2ecde" stroke="#1f1b15" stroke-width="1.6"/>
+          <circle cx="372" cy="310" r="2.6" fill="#1f1b15"/>
+          <text x="372" y="340" font-size="13" fill="#1f1b15" text-anchor="middle">白水渡</text>
+          <text x="372" y="356" font-size="10.5" fill="#5a5142" text-anchor="middle">漕帮新主立于此</text>
+        </g>
+        <g id="guanshan" onclick="pulse('guanshan')" style="cursor:pointer">
+          <circle cx="636" cy="268" r="8" fill="#f2ecde" stroke="#9b3a2c" stroke-width="1.8"/>
+          <circle cx="636" cy="268" r="3" fill="#9b3a2c"/>
+          <circle class="ping" cx="636" cy="268" r="10" fill="none" stroke="#9b3a2c" stroke-width="1.2" style="display:none" id="guanshanping"/>
+          <text x="636" y="298" font-size="13.5" fill="#9b3a2c" text-anchor="middle" font-weight="bold">关山城</text>
+          <text x="636" y="314" font-size="10.5" fill="#5a5142" text-anchor="middle">云门封山之地</text>
+        </g>
+        <g onclick="pulse('guanshan')" style="cursor:pointer">
+          <circle cx="818" cy="238" r="7" fill="#f2ecde" stroke="#1f1b15" stroke-width="1.6"/>
+          <circle cx="818" cy="238" r="2.6" fill="#1f1b15"/>
+          <text x="818" y="268" font-size="13" fill="#1f1b15" text-anchor="middle">临江渡</text>
+          <text x="818" y="284" font-size="10.5" fill="#5a5142" text-anchor="middle">你落脚处 · 第十四轮</text>
+        </g>
+        <!-- 城池：未到（雾圈） -->
+        <g>
+          <g class="fogb">
+            <ellipse cx="492" cy="336" rx="40" ry="16" fill="#e8e2d2" filter="url(#softf)"/>
+            <ellipse cx="512" cy="344" rx="30" ry="12" fill="#ece6d6" filter="url(#softf)"/>
+          </g>
+          <circle cx="500" cy="338" r="6" fill="none" stroke="#8d8574" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="500" y="366" font-size="13" fill="#8d8574" text-anchor="middle">北岭</text>
+          <text x="500" y="382" font-size="10.5" fill="#8d8574" text-anchor="middle">未至 · 雾</text>
+        </g>
+        <g>
+          <g class="fogb">
+            <ellipse cx="906" cy="336" rx="44" ry="17" fill="#e8e2d2" filter="url(#softf)"/>
+            <ellipse cx="884" cy="344" rx="30" ry="12" fill="#ece6d6" filter="url(#softf)"/>
+          </g>
+          <circle cx="904" cy="338" r="6" fill="none" stroke="#8d8574" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="904" y="366" font-size="13" fill="#8d8574" text-anchor="middle">幽州</text>
+          <text x="904" y="382" font-size="10.5" fill="#8d8574" text-anchor="middle">未至 · 雾</text>
+        </g>
+
+        <!-- 朱烟：关山城有变 -->
+        <g>
+          <ellipse cx="636" cy="238" rx="14" ry="20" fill="url(#smoke)"/>
+          <line x1="636" y1="240" x2="636" y2="222" stroke="#9b3a2c" stroke-width="1.6"/>
+          <line x1="629" y1="238" x2="627" y2="224" stroke="#9b3a2c" stroke-width="1"/>
+          <line x1="643" y1="238" x2="645" y2="224" stroke="#9b3a2c" stroke-width="1"/>
+          <text x="668" y="222" font-size="11.5" fill="#9b3a2c">此地有变 · 冒烟为记</text>
+        </g>
+
+        <!-- 罗盘小记 -->
+        <g opacity=".8">
+          <circle cx="62" cy="72" r="20" fill="none" stroke="#1f1b15" stroke-width=".9"/>
+          <path d="M62,58 L66,72 L62,86 L58,72 Z" fill="#9b3a2c"/>
+          <text x="62" y="46" font-size="11" fill="#1f1b15" text-anchor="middle">北</text>
+        </g>
+      </svg>
+      </div>
+      <div class="legend">
+        <span><i style="background:#1f1b15"></i>走过之城</span>
+        <span><i style="border:1px dashed #8d8574;background:transparent"></i>未至 = 雾</span>
+        <span><i style="background:#9b3a2c"></i>朱烟 = 此地有变</span>
+        <span><i style="background:repeating-linear-gradient(90deg,#1f1b15 0 4px,transparent 4px 8px)"></i>墨线 = 行迹</span>
+      </div>
+      <div class="seal">舆<br>图</div>
+    </div></div>
+
+    <div class="beatcard" onclick="pulse('guanshan')">
+      <span class="bb">与此同时</span>
+      <span class="bt">漕帮的新当家人在关山城设下了接风宴，帖子上写着你船头的名号。—— 点这条，看它在舆图上亮起来</span>
+    </div>
+    <div class="note">
+      <b>二期解决什么：</b><span class="tag">空间感</span>。山脊远淡近浓、雾遮未至之地、行迹是虚墨线、有变之城冒朱烟——「与此同时」不再是一行字，点它，关山城在图上脉冲提示，世界的事有了<mark style="background:rgba(212,185,106,.25);color:inherit;padding:0 3px">地理的坐标</mark>。
+    </div>
+  </section>
+
+  <!-- ═══════════ 三期 · 星轨 ═══════════ -->
+  <section class="stage" id="s3">
+    <div class="scrollbox"><div class="scrollpaper">
+      <div class="scroll-head">
+        <span class="t">星 轨 卷 · 势 与 人</span>
+        <span class="m">势力 → 潮汐带 · 人物 → 星轨（点人看线）</span>
+        <span class="r" id="s3meta">三势七人 · 随时刻消长</span>
+      </div>
+      <div class="scroll-body">
+      <svg class="canvas" viewBox="0 0 1000 470" role="img" aria-label="势力潮汐带与人物星轨：三条势力带随时间起伏，人物关系线粗细虚实随时刻变化，点人物高亮他的线">
+        <!-- ── 势力光谱（起伏带，扫描线联动） ── -->
+        <text x="30" y="40" font-size="12.5" fill="#5a5142" letter-spacing="3">势 力 潮 汐</text>
+        <!-- 漕帮（青）：起→峰→落 -->
+        <path d="M60,84 C240,64 420,58 600,80 C760,98 880,110 960,116 L960,128 C880,122 760,110 600,92 C420,70 240,76 60,96 Z" fill="#223b34" opacity=".72"/>
+        <!-- 北教（朱）：缓起→陡涨 -->
+        <path d="M60,138 C260,132 460,124 640,108 C780,96 880,84 960,74 L960,86 C880,96 780,108 640,120 C460,136 260,144 60,150 Z" fill="#9b3a2c" opacity=".72"/>
+        <!-- 云门（金）：高开→阴跌 -->
+        <path d="M60,176 C240,170 420,180 600,196 C760,210 880,222 960,230 L960,242 C880,234 760,222 600,208 C420,192 240,182 60,188 Z" fill="#8a6d1f" opacity=".6"/>
+        <!-- 扫描线（滑杆联动） -->
+        <line id="scan" x1="800" y1="56" x2="800" y2="248" stroke="#1f1b15" stroke-width="1" opacity=".55"/>
+        <text id="scantxt" x="806" y="66" font-size="11" fill="#1f1b15">第十四轮</text>
+        <!-- 势力名 + 当前值 -->
+        <g font-size="12">
+          <text x="66" y="96" fill="#223b34">漕帮</text><text id="vcao" x="112" y="96" fill="#5a5142" font-size="11">38</text>
+          <text x="66" y="150" fill="#9b3a2c">北教</text><text id="vbei" x="112" y="150" fill="#5a5142" font-size="11">55</text>
+          <text x="66" y="236" fill="#8a6d1f">云门</text><text id="vyun" x="112" y="236" fill="#5a5142" font-size="11">33</text>
+        </g>
+        <line x1="60" y1="256" x2="960" y2="256" stroke="#1f1b15" stroke-width=".6" opacity=".4"/>
+        <text x="60" y="272" font-size="10.5" fill="#8d8574">第一日</text>
+        <text x="912" y="272" font-size="10.5" fill="#8d8574">第十九日</text>
+        <text x="500" y="272" font-size="10.5" fill="#8d8574" text-anchor="middle">拖上方时刻滑杆，扫描线随行 · 三势消长一目</text>
+
+        <!-- ── 人物星轨（点人看线；线语言借鉴 Foundry Graph：朱实=盟 金细=恩 灰虚=敌 点=断） ── -->
+        <text x="30" y="308" font-size="12.5" fill="#5a5142" letter-spacing="3">人 物 星 轨</text>
+        <g id="stars" font-family="inherit">
+          <!-- 你 -->
+          <g class="person" data-p="lie" style="cursor:pointer">
+            <circle cx="500" cy="392" r="13" fill="#f2ecde" stroke="#9b3a2c" stroke-width="2"/>
+            <circle cx="500" cy="392" r="4.6" fill="#9b3a2c"/>
+            <text class="vtxt" font-size="12.5" fill="#1f1b15" text-anchor="middle" font-weight="bold">
+              <tspan x="500" dy="30">列</tspan><tspan x="500" dy="14">扬</tspan><tspan x="500" dy="14">台</tspan>
+            </text>
+            <text x="500" y="462" font-size="10.5" fill="#5a5142" text-anchor="middle">（你）</text>
+          </g>
+          <!-- 沈铁口（漕帮新主）：盟→断（第12轮后断） -->
+          <g class="person" data-p="shen" style="cursor:pointer">
+            <circle cx="296" cy="352" r="9" fill="#f2ecde" stroke="#223b34" stroke-width="1.6"/>
+            <circle cx="296" cy="352" r="3.2" fill="#223b34"/>
+            <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle">
+              <tspan x="296" dy="28">沈</tspan><tspan x="296" dy="14">铁</tspan><tspan x="296" dy="14">口</tspan>
+            </text>
+            <text x="296" y="424" font-size="10.5" fill="#5a5142" text-anchor="middle">漕帮新主</text>
+          </g>
+          <!-- 周半城（老掌柜）：恩 -->
+          <g class="person" data-p="zhou" style="cursor:pointer">
+            <circle cx="410" cy="330" r="9" fill="#f2ecde" stroke="#8a6d1f" stroke-width="1.5"/>
+            <circle cx="410" cy="330" r="3.2" fill="#8a6d1f"/>
+            <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle">
+              <tspan x="410" dy="28">周</tspan><tspan x="410" dy="14">半</tspan><tspan x="410" dy="14">城</tspan>
+            </text>
+            <text x="410" y="424" font-size="10.5" fill="#5a5142" text-anchor="middle">老掌柜</text>
+          </g>
+          <!-- 阿棠（船娘）：盟（粗朱） -->
+          <g class="person" data-p="atang" style="cursor:pointer">
+            <circle cx="608" cy="330" r="9" fill="#f2ecde" stroke="#9b3a2c" stroke-width="1.8"/>
+            <circle cx="608" cy="330" r="3.4" fill="#9b3a2c"/>
+            <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle">
+              <tspan x="608" dy="28">阿</tspan><tspan x="608" dy="14">棠</tspan>
+            </text>
+            <text x="608" y="410" font-size="10.5" fill="#5a5142" text-anchor="middle">渡口船娘</text>
+          </g>
+          <!-- 赤霞（北教坛主）：敌（灰虚） -->
+          <g class="person" data-p="chi" style="cursor:pointer">
+            <circle cx="700" cy="356" r="9" fill="#f2ecde" stroke="#8d8574" stroke-width="1.5"/>
+            <circle cx="700" cy="356" r="3.2" fill="#8d8574"/>
+            <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle">
+              <tspan x="700" dy="28">赤</tspan><tspan x="700" dy="14">霞</tspan>
+            </text>
+            <text x="700" y="424" font-size="10.5" fill="#5a5142" text-anchor="middle">北教坛主</text>
+          </g>
+          <!-- 白松道人（云门）：盟→敌（第9轮云门封山后转敌） -->
+          <g class="person" data-p="bai" style="cursor:pointer">
+            <circle cx="768" cy="316" r="9" fill="#f2ecde" stroke="#223b34" stroke-width="1.5"/>
+            <circle cx="768" cy="316" r="3.2" fill="#223b34"/>
+            <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle">
+              <tspan x="768" dy="28">白</tspan><tspan x="768" dy="14">松</tspan><tspan x="768" dy="14">道</tspan>
+            </text>
+            <text x="768" y="410" font-size="10.5" fill="#5a5142" text-anchor="middle">云门执事</text>
+          </g>
+          <!-- 无名老卒 -->
+          <g class="person" data-p="wu" style="cursor:pointer">
+            <circle cx="880" cy="356" r="9" fill="#f2ecde" stroke="#8d8574" stroke-width="1.3"/>
+            <circle cx="880" cy="356" r="3" fill="#8d8574"/>
+            <text class="vtxt" font-size="12" fill="#1f1b15" text-anchor="middle">
+              <tspan x="880" dy="28">老</tspan><tspan x="880" dy="14">卒</tspan>
+            </text>
+            <text x="880" y="424" font-size="10.5" fill="#5a5142" text-anchor="middle">守北门 · 无名</text>
+          </g>
+
+          <!-- 关系线（id 供滑杆改样式） -->
+          <line class="rel litline" data-until="12" id="r-shen" x1="488" y1="388" x2="306" y2="356" stroke="#9b3a2c" stroke-width="2.6" opacity=".75"/>
+          <line class="rel" id="r-zhou" x1="489" y1="384" x2="419" y2="338" stroke="#8a6d1f" stroke-width="1.4" opacity=".7"/>
+          <line class="rel" id="r-atang" x1="511" y1="386" x2="599" y2="336" stroke="#9b3a2c" stroke-width="3.2" opacity=".85"/>
+          <line class="rel" id="r-chi" x1="512" y1="392" x2="690" y2="358" stroke="#8d8574" stroke-width="1.6" stroke-dasharray="5 5" opacity=".6"/>
+          <line class="rel litline" data-until="9" id="r-bai" x1="512" y1="385" x2="759" y2="320" stroke="#223b34" stroke-width="2" opacity=".75"/>
+          <line class="rel" id="r-wu" x1="514" y1="394" x2="870" y2="358" stroke="#8d8574" stroke-width="1" opacity=".4"/>
+          <line class="rel" id="r-shen-atang" x1="305" y1="356" x2="599" y2="334" stroke="#223b34" stroke-width="1.2" opacity=".45"/>
+          <line class="rel" id="r-chi-bai" x1="709" y1="354" x2="760" y2="322" stroke="#9b3a2c" stroke-width="1.3" stroke-dasharray="4 4" opacity=".5"/>
+        </g>
+      </svg>
+      </div>
+      <div class="legend">
+        <span><i style="background:#9b3a2c;height:5px"></i>盟（粗朱实线）</span>
+        <span><i style="background:#8a6d1f;height:3px"></i>恩（金细线）</span>
+        <span><i style="background:repeating-linear-gradient(90deg,#8d8574 0 4px,transparent 4px 8px)"></i>敌（灰虚线）</span>
+        <span><i style="background:repeating-linear-gradient(90deg,#8d8574 0 1.5px,transparent 1.5px 5px)"></i>已断（点线，随时刻变）</span>
+        <span style="color:#5a5142">点人物 → 他的线亮、旁人淡出</span>
+      </div>
+      <div class="seal">星<br>轨</div>
+    </div></div>
+    <div class="note">
+      <b>三期解决什么：</b><span class="tag">势力潮汐 + 关系是活的</span>。拖时刻滑杆：<b>漕帮涨北教跌云门衰</b>在扫描线下读数；<b>沈铁口的盟约在第 12 轮断成点线、白松道人在第 9 轮云门封山后由盟转敌</b>——关系不是档案里的静态字段，是随时刻变化的状态（线语言：朱粗=盟、金细=恩、灰虚=敌、点线=断）。
+    </div>
+  </section>
+
+  <footer>
+    <b>判据红线（三期共用）：</b>画卷是纯投影层，数据零编造——示例取自「三垣江湖」真实局（19 轮 · 临江渡/白水渡/关山城/清河镇 · 漕帮/北教/云门），事件文案按该局风格补写标注为原型示例；雾 = awareness 字段的视觉化，正文零注入；朱线 = 种因→果；不调模型、不写状态、不新增表。<br>
+    <b>KNOWN-LIMITATION：</b>本文件是原型演示，数据为手写示例数组，未接 /api/game/world/tick；做成组件时以同一数据形状对接即可。三期之外（背包/地图/正文）不在此卷。
+  </footer>
+</div>
+
+<script>
+/* ── 数据（全部来自三垣江湖真实局的示例）── */
+var TIMEWORDS = {
+  1:"第一日 · 辰初三刻",2:"第一日 · 掌灯",3:"第二日 · 晨",4:"第三日 · 午时",5:"第三日 · 黄昏",
+  6:"第五日 · 晨",7:"第七日 · 晨",8:"第九日 · 暮",9:"第十日 · 子夜",10:"第十一日 · 晨",
+  11:"第十二日 · 午",12:"第十三日 · 暮",13:"第十四日 · 晨",14:"第十五日 · 晨",15:"第十六日 · 午后",
+  16:"第十七日 · 晨",17:"第十七日 · 掌灯",18:"第十八日 · 暮",19:"第十九日 · 善"
+};
+/* 事件：index 对应 SVG data-ev；fog=unknown 雾罩；revealAt=滑杆拖过此轮雾散显文 */
+var EVENTS = [
+  {lv:"大变",major:1,place:"白水渡",round:2,aware:"在场亲历",fog:0,text:"漕帮换了当家人，码头规矩连夜改写——旧主的灯笼被摘下来，换了沈字旗。你就站在栈桥上。"},
+  {lv:"要闻",major:0,place:"临江渡",round:3,aware:"在场亲历",fog:0,text:"北门城楼加派双岗，盘查骤紧。守门老卒盯着你背上的行囊看了很久。"},
+  {lv:"大变",major:1,place:"北岭",round:5,aware:"尚不知情",fog:1,revealAt:5,text:"北教坛口立起，香客一夜翻倍。山道上新的灯，从山脚一直点到坛前。"},
+  {lv:"要闻",major:0,place:"清河镇",round:7,aware:"听说",fog:0,text:"米价三日涨四成，粮船却一艘未见。镇上人开始囤干粮。"},
+  {lv:"大变",major:1,place:"关山城",round:9,aware:"尚不知情",fog:1,revealAt:9,text:"云门封山，谢客理由只有四个字：闭关。连三十年不缺的山货商都被拦在门外。"},
+  {lv:"要闻",major:0,place:"白水渡",round:12,aware:"此处所见",fog:0,text:"渡口夜泊的三艘货船，天亮前全空了。缆绳还在，船舱里只剩水渍。"},
+  {lv:"大变",major:1,place:"临江渡",round:14,aware:"在场亲历",fog:0,text:"你在渡口立的规矩，有人连夜抄录张贴，纸角盖了一枚不知来处的朱印。"},
+  {lv:"要闻",major:0,place:"北门城楼",round:17,aware:"听说",fog:0,text:"守门老卒换了口音，问不出来历。旧卒的铺盖还在墙上，人不见了。"},
+  {lv:"大变",major:1,place:"关山城",round:19,aware:"尚不知情",fog:1,revealAt:19,text:"山道积雪。有人看见白衣人踏雪无痕，朝封山的云门去了——你第七日种的那颗因，熟了。"}
+];
+/* 势力值（4 个关键轮，线性插值） */
+var FACTIONS = {
+  cao:{name:"漕帮",keys:[[1,35],[8,52],[14,38],[19,30]]},
+  bei:{name:"北教",keys:[[1,20],[8,41],[14,55],[19,66]]},
+  yun:{name:"云门",keys:[[1,60],[8,48],[14,33],[19,24]]}
+};
+function lerpFaction(f, t){
+  var k = f.keys;
+  if (t <= k[0][0]) return k[0][1];
+  for (var i = 0; i < k.length - 1; i++){
+    if (t >= k[i][0] && t <= k[i+1][0]){
+      var a = k[i], b = k[i+1];
+      return Math.round(a[1] + (b[1]-a[1]) * (t-a[0]) / (b[0]-a[0]));
+    }
+  }
+  return k[k.length-1][1];
+}
+
+/* ── tab 切换 ── */
+var tabs = document.getElementById("tabs");
+tabs.addEventListener("click", function(e){
+  var b = e.target.closest(".tab"); if (!b) return;
+  document.querySelectorAll(".tab").forEach(function(t){ t.classList.toggle("on", t === b); });
+  var n = b.dataset.t;
+  document.querySelectorAll(".stage").forEach(function(s){ s.classList.toggle("on", s.id === "s" + n); });
+  if (n === "2") document.getElementById("guanshanping").style.display = "block";
+  else document.getElementById("guanshanping").style.display = "none";
+});
+
+/* ── 时刻滑杆（联动：船位 / 雾散 / 势力读数 / 关系断续）── */
+var tick = document.getElementById("tick");
+var EV_POS = {0:[178,228],1:[300,262],2:[421,201],3:[540,238],4:[637,217],5:[724,270],6:[800,234],7:[874,236],8:[921,201]};
+function applyTick(){
+  var t = +tick.value;
+  document.getElementById("timeword").textContent = TIMEWORDS[t] || ("第" + t + "轮");
+  document.getElementById("shipround").textContent = "第" + t + "轮";
+  /* 船沿河走：按 19 轮线性插在河 path 上 */
+  var rp = document.getElementById("riverPath");
+  var pt = rp.getPointAtLength(rp.getTotalLength() * (t - 1) / 18);
+  var ship = document.getElementById("ship");
+  ship.setAttribute("transform", "translate(" + pt.x + "," + (pt.y + 12) + ")");
+  /* 雾散显影：unknown 事件在其 revealAt 轮前保持雾，拖过即散（Saga Atlas 时刻联动 + 雾=awareness） */
+  document.querySelectorAll("[data-ev]").forEach(function(g){
+    var ev = EVENTS[+g.dataset.ev]; if (!ev || !ev.fog) return;
+    var fog = g.querySelector(".fogb");
+    var revealed = t >= ev.revealAt;
+    if (fog) fog.style.display = revealed ? "none" : "";
+    g.querySelectorAll("text[data-badge]").forEach(function(x){
+      x.textContent = revealed ? (x.dataset.badge === "因熟" ? "因熟" : "已显") : x.dataset.badge;
+    });
+  });
+  /* 势力读数 + 扫描线 */
+  var scan = document.getElementById("scan");
+  if (scan){
+    var x = 60 + (960 - 60) * (t - 1) / 18;
+    scan.setAttribute("x1", x); scan.setAttribute("x2", x);
+    document.getElementById("scantxt").textContent = "第" + t + "轮";
+    document.getElementById("scantxt").setAttribute("x", Math.min(x + 6, 900));
+    document.getElementById("vcao").textContent = lerpFaction(FACTIONS.cao, t);
+    document.getElementById("vbei").textContent = lerpFaction(FACTIONS.bei, t);
+    document.getElementById("vyun").textContent = lerpFaction(FACTIONS.yun, t);
+  }
+  /* 关系线随时刻断续：data-until = 该线在此轮后断/变敌 */
+  document.querySelectorAll(".litline").forEach(function(l){
+    var until = +l.dataset.until;
+    if (t >= until){ l.setAttribute("stroke-dasharray", "2 6"); l.setAttribute("stroke-width", "1"); l.setAttribute("opacity", ".3"); }
+    else { l.setAttribute("stroke-dasharray", "none"); l.setAttribute("stroke-width", l.id === "r-shen" ? "2.6" : "2"); l.setAttribute("opacity", ".75"); }
+  });
+}
+tick.addEventListener("input", applyTick);
+applyTick();
+
+/* ── 事件详情 ── */
+function hideDetail(){ document.getElementById("detail").classList.remove("show"); }
+document.querySelectorAll("[data-ev]").forEach(function(g){
+  g.addEventListener("click", function(e){
+    e.stopPropagation();
+    var ev = EVENTS[+g.dataset.ev]; if (!ev) return;
+    if (ev.fog && +tick.value < ev.revealAt){ hideDetail(); return; }  /* 雾中事不给读 */
+    var d = document.getElementById("detail");
+    var lv = document.getElementById("dlv");
+    lv.textContent = ev.lv; lv.className = "lv " + (ev.major ? "major" : "minor");
+    document.getElementById("dplace").textContent = ev.place;
+    document.getElementById("dround").textContent = "第 " + ev.round + " 轮起";
+    document.getElementById("daware").textContent = ev.aware;
+    document.getElementById("dtext").textContent = ev.text;
+    d.classList.add("show");
+  });
+});
+document.querySelector("#s1 svg").addEventListener("click", hideDetail);
+
+/* ── 星轨：点人物高亮他的线 ── */
+document.querySelectorAll(".person").forEach(function(p){
+  p.addEventListener("click", function(e){
+    e.stopPropagation();
+    var who = p.dataset.p, g = document.getElementById("stars");
+    var me = ["lie","shen","zhou","atang","chi","bai","wu"];
+    var myLine = {lie:null, shen:"r-shen", zhou:"r-zhou", atang:"r-atang", chi:"r-chi", bai:"r-bai", wu:"r-wu"};
+    g.classList.add("lit");
+    document.querySelectorAll(".rel").forEach(function(l){
+      var mine = l.id === myLine[who] || (who === "lie" && true);
+      l.style.strokeOpacity = (who === "lie" || mine) ? "" : ".12";
+    });
+    if (who === "lie") g.classList.remove("lit");   /* 点自己=全部点亮 */
+    p.style.opacity = 1;
+  });
+});
+document.getElementById("stars").addEventListener("click", function(){ this.classList.remove("lit"); });
+
+/* ── 与此同时 → 舆图脉冲 ── */
+function pulse(){ var p = document.getElementById("guanshanping"); if (!p) return; p.style.display = "block"; }
+/* 二期打开时默认给一次脉冲 */
+new MutationObserver(function(){
+  var on = document.getElementById("s2").classList.contains("on");
+  document.getElementById("guanshanping").style.display = on ? "block" : "none";
+}).observe(document.getElementById("s2"), {attributes:true, attributeFilter:["class"]});
+</script>
+</body>
+</html>

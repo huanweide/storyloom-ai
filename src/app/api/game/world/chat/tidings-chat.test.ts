@@ -172,6 +172,19 @@ async function chat(withName = "张三", text = "打听一下北渡口的药材�
 }
 
 describe("现场聊天接口", () => {
+  it("传音只带发言人自己的幕后私事，不把别人的心事当作谈资", async () => {
+    prepareChat();
+    local.session.extensions.offscreenScenes = [{
+      id:"private", round:7, cast:["张三","王二"], title:"旧伞", outcome:"雨停",
+      body:"两个老友在渡口等了半天，雨总算停了。各自带着一把旧伞回了家，谁也没再开口说一句话。",
+      memories:[{who:"张三", fact:"我认得旧伞柄", thought:"其实想留下来"}, {who:"王二", thought:"我怕他认出那道划痕"}],
+    }];
+    local.output = "记得。<<DELTA>>{}";
+    expect((await chat("张三","还记得那把伞吗？")).status).toBe(200);
+    expect(local.calls[0]).toContain("我认得旧伞柄");
+    expect(local.calls[0]).toContain("其实想留下来");
+    expect(local.calls[0]).not.toContain("那道划痕");
+  });
   it("只注入本人知情版本，当前回复只落一条带来路的线索，并保留等待期间的并发写入", async () => {
     const r = prepareChat();
     local.interrupt = () => {

@@ -1,3 +1,4 @@
+import { bodyActionBlock } from "@/core/game/body-state";
 import {inspectDue} from "@/core/game/palace-inspection";
 import {
   applyTownDeal,
@@ -64,6 +65,17 @@ export async function POST(req: Request) {
         const sheets = (row.saga.characterSheets || {}) as Record<string, any>,
           me = row.saga.playAsName || "主角";
         const view = visitView(ext, me, sheets,items);
+      // 原地等待、结束交谈和被送交卫所不依赖自由移动。
+      const escorted=view.watch.held && body.op==="enter" && body.venue==="justice";
+      const op=body.op==="roomAction"?body.kind:body.op;
+      const actionType=["enter","cross","withdraw","sneak","sneakKit","runWatch"].includes(op)?"move":
+        ["chat","talk","watchAsk","recruit"].includes(op)?"speech":
+        ["nightSteal","nightRummage","nightSedate","showPapers","steal","return","wake","hug"].includes(op)?"hand":
+        op==="inspect"?"look":"custom";
+      if(!escorted && !["endScene","wait","dawn","night","sleepInn","giveUp"].includes(op)){
+        const reason=bodyActionBlock(sheets[me],{actionType,actionText:body.text});
+        if(reason)throw Error(reason);
+      }
         const checkedAttire=view.palace||body.venue==="palace"?JSON.stringify(sheets[me]?.attire??null):null;
         if (body.revision !== view.v.revision)
           throw Error("进度已更新，请重试");

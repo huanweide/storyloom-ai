@@ -1,3 +1,4 @@
+import { bodyActionBlock } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { loadScene } from "@/lib/game-scene";
@@ -66,6 +67,12 @@ async function serve(sessionId: string, target: string, command?: Command) {
           offer = shadowView(c, target);
           if (blocked) offer.free = false;
           if (!command || preview) return {};
+          const required = command.op==="scout"?["look"]:command.op==="challenge"?["speech","combat"]:command.op==="strike"?["hand","combat"]:["hand"];
+          if(command.maskFirst) required.push("hand");
+          for(const actionType of required){
+            const reason=bodyActionBlock(sheets[me],{actionType});
+            if(reason)throw new StateWriteError(reason,409);
+          }
           if (blocked) throw new StateWriteError("此地不便行动。", 409);
           if (!stateId) throw new StateWriteError("尚未开局。", 409);
           try {

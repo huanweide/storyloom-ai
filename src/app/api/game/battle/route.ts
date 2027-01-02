@@ -12,6 +12,7 @@
 import { NextResponse } from "next/server";
 import { recordJointBattle } from "@/core/game/field-stories";
 import { prisma } from "@/lib/prisma";
+import { bookProse, composeGameProse } from "@/core/game/game-prose";
 import { completeText } from "@/core/llm/game-client";
 import { looksLikePersonName } from "@/core/game/character-admission";
 import { readBattles, readBattleArchive, getBattle, saveBattle } from "@/core/game/battle-store";
@@ -143,7 +144,7 @@ async function runStopNarration(
 ): Promise<{ narration: string; result: string } | null> {
   const saga = await prisma.gameSaga.findUnique({
     where: { id: sagaId },
-    select: { title: true, characterSheets: true, projectId: true },
+    select: { title: true, characterSheets: true, projectId: true, worldSettings: true },
   });
   if (!saga) return null;
   const sheets = (saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets))
@@ -192,7 +193,10 @@ ${sheetText}
 【只输出这个 JSON】
 { "narration": "停手这一轮的正文（2-4段）", "result": "一句话停手结果（例如：双方停手，未分胜负，各自退开）", "moves": [] }`;
 
-  const raw = await completeText(system, withBattleStyle(prompt, await battleStyleBlock(battle.sessionId)), { maxTokens: 1200, temperature: 0.8, json: true });
+  const prose = bookProse(saga.worldSettings, "battle");
+  const styled = withBattleStyle(prompt, await battleStyleBlock(battle.sessionId));
+  const styledBattle = composeGameProse(system, styled, prose);
+  const raw = await completeText(styledBattle.system, styledBattle.user, { maxTokens: 1200, temperature: 0.8, json: true });
   const parsed = JSON.parse(stripJson(raw));
   const narration = String(parsed?.narration || "").trim().slice(0, 2200);
   if (!narration) return null;
@@ -376,7 +380,8 @@ export async function POST(req: Request) {
             if(site){
               const {project}=await import("@/core/game/field-district");
               const [saved]=await prisma.$queryRaw<{content:string}[]>`SELECT content FROM FieldStory WHERE sessionId=${sessionId}`;
-              const scene=saved&&project(JSON.parse(saved.content),c as unknown as import("@/core/game/field-story").Context);
+              const book:import("@/core/game/field-district").Book|undefined=saved&&JSON.parse(saved.content);
+              const scene=book&&project(book,c as unknown as import("@/core/game/field-story").Context);
               const team=scene?.cooperation;
               const joining=team && team.id===site.id;
               const actor=scene?.actorList.find(a=>a.actorId===site.id);
@@ -391,12 +396,18 @@ export async function POST(req: Request) {
                 c.ext.partyMembers=[...new Set([...(ext.partyMembers||[]),...team.allies])];
                 entry={...body,left:[c.me,...team.allies],right:team.enemies};
               } else if(actor && !actor.actorId.startsWith("life:")) {
-                c.sheets={...c.sheets,[actor.name]:{name:actor.name,portrait:actor.portrait,role:actor.role,age:actor.age,gender:actor.gender,place:scene.location.name}};
+                const {fieldBattleWitness}=await import("@/core/game/battle-field");
+                const witness=book && fieldBattleWitness(book,actor.actorId);
+                c.sheets={...c.sheets,[actor.name]:{name:actor.name,portrait:actor.portrait,role:actor.role,age:actor.age,
+                  gender:actor.gender,place:scene.location.name,personality:witness?.口吻}};
+                if(witness)c.witness={name:actor.name,context:witness};
               }
               sceneArt=scene.art==="hall"?"/game/ward/brothel-pavilion-night.jpg":scene.art==="loft"?"/weaver/ward/night/guest.webp":"/dungeon-scenes/"+scene.art+".webp";
             }
             if(action==="exchange"&&(!prev||prev.venue==="arena"||prev.id!==body.battleId))throw Error("此处没有这场交锋");
             const reading=action==="exchange"&&body.kind==="read";
+            // 同一场交手使用开战的城镇房间，地面物品、援手不能串到正文地点。
+            if(action==="exchange" && prev?.townRoom) c.ext={...ext,places:{...ext.places,current:prev.townRoom}};
             const b=entering?begin(c,entry):reading?prev:await resolveExchange(c,prev,body);
             if(site&&entering){b.site={id:site.id,rev:site.rev};b.backdrop=sceneArt}
             if(entering){
@@ -597,7 +608,7 @@ export async function POST(req: Request) {
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { title: true, characterSheets: true, projectId: true },
+      select: { title: true, characterSheets: true, projectId: true, worldSettings: true },
     });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
     const sheets = (saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets))
@@ -672,7 +683,10 @@ ${battle.mode === "spar"
   "newParticipants": [ { "name": "有名字的新突袭者", "side": "left|right", "reason": "为什么出手" } ]
 }`;
 
-    const raw = await completeText(system, withBattleStyle(prompt, await battleStyleBlock(battle.sessionId)), { maxTokens: 1800, temperature: 0.85, json: true });
+    const prose = bookProse(saga.worldSettings, "battle");
+    const styled = withBattleStyle(prompt, await battleStyleBlock(battle.sessionId));
+    const styledBattle = composeGameProse(system, styled, prose);
+    const raw = await completeText(styledBattle.system, styledBattle.user, { maxTokens: 1800, temperature: 0.85, json: true });
     let parsed: any;
     try {
       parsed = JSON.parse(stripJson(raw));

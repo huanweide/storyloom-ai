@@ -21,7 +21,7 @@ describe("v3.95 出行推演接线契约", () => {
     expect(src).toContain("if (input.townTravel) {\n      return { note: \"\", spokenTo: \"\", to: \"\", plan: null");
     // 只有实际听闻或已知去处能开启行程；普通正文不能绕回旧的地名猜测。
     expect(src).toContain("permitsTravel(destinations, input.travelTo, input.townTravel)");
-    expect(src).toContain("spokenTravel(input.actionText");
+    expect(src).toContain("spokenTravel(firstStep");
     expect(src).not.toContain("extractDestination(input.actionText");
     expect(src).not.toContain("const saidTo = detectTravelIntent(");
     expect(src).toContain("const placeRescue = input.townTravel");

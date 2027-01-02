@@ -15,7 +15,7 @@ import type {SceneMarker} from "@/core/game/scene-markers";
 
 type View = ReturnType<typeof publicVisit>;
 type Card = {name:string; age?:number|null; role:string; title:string; bio:string; avatarUrl:string; gender:string; isSelf:boolean};
-type Slot = "现场" | "往来" | "行囊" | "行程" | "顺路" | "去处";
+type Slot = "见闻簿" | "现场" | "往来" | "行囊" | "行程" | "顺路" | "去处";
 type Props = {
   x:View; cards:Card[]; me?:Card|null; party:string[]; place:string;
   busy:boolean; error:string; notice:string; still:boolean;
@@ -71,6 +71,23 @@ export function stageSeats(people:Person[],type:string,still:boolean){
     return left;
   });
 }
+function TownJournal({clues}:{clues:string[]}) {
+  if(!clues.length) return <p className="stage-journal-empty">尚无见闻</p>;
+  return <ol className="stage-journal" aria-label="见闻簿" reversed
+    onPointerDown={event=>{
+      if(event.pointerType!=="mouse" || event.button!==0) return;
+      const list=event.currentTarget;
+      const tray=list.parentElement;
+      if (!tray || tray.scrollHeight<=tray.clientHeight) return;
+      list.setPointerCapture(event.pointerId);
+      const start=event.clientY+tray.scrollTop;
+      list.onpointermove=move=>{tray.scrollTop=start-move.clientY};
+      list.onlostpointercapture=()=>{list.onpointermove=null;list.onlostpointercapture=null};
+    }}>
+    {[...clues].reverse().map((line,i)=><li key={clues.length-i}><span>{clues.length-i}</span>{line}</li>)}
+  </ol>;
+}
+
 export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,talk,onInteract,onOpenChat,roomAct,onService,markers,onTriggerMarker,onDismissMarker,selected,select,draft,saveDraft,submit,actions,company,kit,journey,links}:Props){
   const {v,site,entry}=x;
   const {venue,room,zone}=v;
@@ -236,8 +253,8 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
     </div>
     <section className="stage-desk" aria-label="现场交互">
       <nav aria-label="场内切换">
-        {(["现场",...(doors.length?["去处"]:[]),...(site?.links.length?["顺路"]:[]),"往来","行囊","行程"] as Slot[]).map(s=>
-          <button key={s} aria-pressed={s===tab} onClick={()=>switchTo(s===tab?"现场":s)}>{s}{s==="顺路"?" "+site?.links.length:""}</button>)}
+        {(["现场",...(doors.length?["去处"]:[]),"见闻簿",...(site?.links.length?["顺路"]:[]),"往来","行囊","行程"] as Slot[]).map(s=>
+          <button key={s} aria-pressed={s===tab} onClick={()=>switchTo(s===tab?"现场":s)}>{s}{s==="见闻簿" && <span className="stage-count">{v.night.clues.length}</span>}{s==="顺路"?" "+site?.links.length:""}</button>)}
         {onOpenChat&&<button type="button" data-testid="town-chat-btn" disabled={busy} onClick={()=>onOpenChat(person?.name)}>传音</button>}
         <button disabled={busy} data-testid="town-play" onClick={()=>talk("")}>自由推演</button>
       </nav>
@@ -254,8 +271,8 @@ export function TownStage({x,cards,me,party,busy,place,still,error,notice,enter,
           <button disabled={busy} onClick={()=>onInteract ? onInteract(person.name) : talk(person.name)}>交互</button>
           <button onClick={()=>choose("")}>返回</button></div>}
       </div>
-      <div key={tab+String(object)} className="stage-tray" data-tab={tab}>
-        {tab==="去处"?routes:tab==="往来"?company:tab==="顺路"?links:tab==="行囊"?kit:tab==="行程"?journey:
+      <div key={tab+String(object)} className="stage-tray" data-tab={tab} tabIndex={tab==="见闻簿"?0:undefined}>
+        {tab==="见闻簿"?<TownJournal clues={v.night.clues}/>:tab==="去处"?routes:tab==="往来"?company:tab==="顺路"?links:tab==="行囊"?kit:tab==="行程"?journey:
           <>{object&&site&&<form className="stage-clue" onSubmit={e=>{e.preventDefault();if(!busy&&text.trim())submit(text.trim())}}>
               <input autoFocus aria-label="现场自由推演" value={text} disabled={busy} onChange={e=>{edit(e.target.value);saveDraft(e.target.value)}}/>
               <button type="submit" disabled={busy||!text.trim()}>发送推演</button>

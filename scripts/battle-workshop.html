@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>阮白 · 试功台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% 16%,#243c3a,transparent 60%),#0b1519;color:#f2e6cb;font:16px/1.5 "Microsoft YaHei",sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(920px,94vw);margin:4vh auto;padding:32px clamp(18px,4vw,50px);background:#101e20d9;border:1px solid #9d825455;box-shadow:0 22px 80px #04090960}header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}h1,h2{font-family:KaiTi,serif;letter-spacing:.1em;font-weight:500;margin:0}h1{font-size:40px;color:#ffdda7}h2{font-size:21px;color:#deba80;margin:20px 0 10px}header{border-bottom:1px solid #736548;padding-bottom:18px}small{color:#b1cac4;font-size:14px}label,button,select{display:inline-flex;gap:7px;align-items:center;color:inherit;background:#132b2c;border:1px solid #416059;border-radius:4px;font:inherit;cursor:pointer;padding:9px 14px}input{accent-color:#e5be78;margin:0}label:has(input:checked){background:#57472466;color:#ffe1ac;border-color:#b99a5b}label:hover,button:hover,select:hover{border-color:#ffe5aa}form{display:grid;grid-template-columns:1.15fr 1fr;gap:14px 44px}footer{grid-column:1/-1;border-top:1px solid #534e39;margin-top:15px;padding-top:22px}button{background:#dcb374;color:#172124;font-size:19px;font-weight:600;padding:11px 28px}button:disabled{opacity:.6}#error{color:#ffab8d}p{margin:9px 0;color:#b1cac4;font-size:14px}.mark{border:1px solid #c98365;color:#f1ad87;padding:3px 9px;letter-spacing:.18em}
+@media(max-width:650px){form{grid-template-columns:1fr;gap:0}h1{font-size:30px}main{padding-top:18px}}
+</style>
+<main><header><h1>阮白 · 试功台</h1><span class="mark">试玩副本</span></header>
+<form id="form"><section><h2>出战功法</h2><div id="arts" class="row"></div><p>携带一至四门。掌法近身，指劲和飞镖可远攻。</p>
+<h2>身法与护体</h2><div class="row"><label><input type="checkbox" name="foot" checked>凌波微步</label><label><input type="checkbox" name="ward" checked>金钟罩</label></div>
+<h2>必杀</h2><div class="row"><select name="finisher" aria-label="必杀功法"></select><small>满三势后可施展</small></div></section>
+<section><h2>起手战势</h2><div class="row"><label><input type="radio" name="charge" value="0" checked>从零蓄势</label><label><input type="radio" name="charge" value="3">满势试招</label></div>
+<h2>境界</h2><div class="row"><select name="rank" aria-label="境界"><option>金丹</option><option>元婴</option><option>化神</option></select><label><input type="checkbox" name="tough">强敌 · 元婴</label></div>
+<h2>对练去处</h2><p>坊市 → 竞技场 → 进入擂台与观战。选叶锦书、厉行云、青鸾或顾砚，安排上台后开战。</p><p>每次另开副本，沿用游戏的模型设置。交手会调用模型。</p></section>
+<footer><small id="error" role="status">原始试玩本保持不变</small><button type="submit">开新副本</button></footer></form></main>
+<script>
+const f=document.getElementById('form'),list=f.elements.finisher,msg=document.getElementById('error');
+for(const [i,n] of ['穿云掌','一阳指','烈阳掌','飞花掌','雨隙指','飞镖','冰魄掌'].entries()){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.name='arts';c.checked=i<4;c.value=n;l.append(c,document.createTextNode(n));document.querySelector('#arts').append(l)}
+function update(){let prev=list.value||'烈阳掌',arts=new FormData(f).getAll('arts');list.replaceChildren(...arts.map(n=>new Option(n,n,false,n===prev)));f.querySelector('button').disabled=arts.length>4||!arts.length;msg.textContent=arts.length>4?'请先卸下一门功法':!arts.length?'至少选一门功法':'原始试玩本保持不变'}
+update();f.onchange=update;f.onsubmit=async e=>{e.preventDefault();const d=new FormData(f);const b=f.querySelector('button');b.disabled=true;msg.textContent='正在建立新副本…';try{const r=await fetch('/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({arts:d.getAll('arts'),finisher:list.value,charge:Number(d.get('charge')),rank:d.get('rank'),tough:d.has('tough'),foot:d.has('foot'),ward:d.has('ward')})});if(!r.ok)throw Error(await r.text());location.href=(await r.json()).url}catch(e){msg.textContent=e.message;b.disabled=false}}
+</script></html>

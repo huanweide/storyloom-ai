@@ -44,6 +44,7 @@ import {
 import { appendEvent, normalizeNpcEvents, type NpcEvent } from "@/core/game/world-memory";
 import { normalizeOffers, offersWith } from "@/core/game/world-offer";
 import { completeText } from "@/core/llm/game-client";
+import { advanceChatMemory } from "@/core/game/world-chat-memory";
 import { buildChatList, mergeMemos, threadToMemos, type ChatMemo } from "@/core/game/world-chat";
 import {
   deriveAgendas, isInboundToPlayer, normalizeBudget, planAgentRound,
@@ -53,6 +54,7 @@ import { normalizeActions, pendingOnly, planAction, type PendingAction } from "@
 import { appendEvents, normalizeWorldEvents, type WorldEvent } from "@/core/game/world-events";
 import { markFromScheme, normalizeMarks, type WorldMark } from "@/core/game/npc-marks";
 import { decideLink } from "@/core/game/world-drive";
+import { bodyState } from "@/core/game/body-state";
 import { attireOfSheetGendered, gagBlocksChat, gagOf } from "@/core/game/attire";
 import { activeMood, normalizeMoods } from "@/core/game/chat-delta";
 import {
@@ -250,9 +252,7 @@ export async function GET(req: NextRequest) {
         id: a.id, actor: a.actor, note: a.note, dueRound: a.dueRound,
       })),
       held: plan.hold.length,
-      pendingFrom: Array.from(
-        new Set(normalizePendingInbound(ext.pendingInbound).filter((x) => !x.delivered).map((x) => x.from))
-      ),
+      pendingFrom: [],
     });
   } catch (e) {
     if (e instanceof StateWriteError) return NextResponse.json({ok:false,error:e.message},{status:e.status});
@@ -277,11 +277,17 @@ export async function POST(req: NextRequest) {
     const action = body.action || "send";
 
     // v3.45.0 v2：口塞封锁传音（hard/sealed 级直接拦截；soft 级由对话生成端降级）
-    if (action === "send") {
-      const selfSheet = loaded.sheets?.[me] as Record<string, unknown> | undefined;
-      const selfGag = gagOf(attireOfSheetGendered(selfSheet));
-      const blockReason = gagBlocksChat(selfGag);
-      if (blockReason) return NextResponse.json({ ok: false, error: blockReason }, { status: 403 });
+    const selfSheet = loaded.sheets[me];
+    const selfBody = bodyState(selfSheet);
+    if (["send","request","acquaint","respond"].includes(action) && selfBody.unconscious) {
+      return NextResponse.json({ok:false,error:"你尚未醒来。"},{status:403});
+    }
+    if (action === "send" || action === "acquaint") {
+      const reason = gagBlocksChat(gagOf(attireOfSheetGendered(selfSheet)));
+      const sound = action === "send" && /^[唔呜嗯啊哼…？！。，!?\s]+$/.test(String(body.text || ""));
+      if (reason || selfBody.speech === "blocked" || (selfBody.speech === "muffled" && !sound)) {
+        return NextResponse.json({ok:false,error:reason || "此刻说不出完整的话。"},{status:403});
+      }
     }
 
     let threads = repairDmPeers(normalizeThreads(ext.threads), me);
@@ -302,6 +308,9 @@ export async function POST(req: NextRequest) {
       /** NPC 起的跨轮动作（要命/送礼…）：和玩家共用同一张 PendingAction 表 */
       actions?: PendingAction[];
     }) => {
+      const memory = next.threads ? advanceChatMemory({
+          memory:ext.chatMemory, events:next.npcEvents||ext.npcEvents,threads:next.threads,round,seed
+        }) : undefined;
       await saveWorldChange(loaded.session, {
         ...(next.threads ? { threads: next.threads } : {}),
         ...(next.links ? { links: next.links } : {}),
@@ -310,7 +319,7 @@ export async function POST(req: NextRequest) {
         ...(next.budget ? { agentBudget: next.budget } : {}),
         ...(next.read ? { chatRead: next.read } : {}),
         ...(next.worldEvents ? { worldEvents: next.worldEvents } : {}),
-        ...(next.npcEvents ? { npcEvents: next.npcEvents } : {}),
+        ...(memory ? {chatMemory:memory.memory,npcEvents:memory.events} : next.npcEvents ? { npcEvents: next.npcEvents } : {}),
         ...(next.pendingInbound ? { pendingInbound: next.pendingInbound } : {}),
         ...(next.worldMarks ? { worldMarks: next.worldMarks } : {}),
         ...(next.actions ? { actions: next.actions } : {}),
@@ -355,6 +364,8 @@ export async function POST(req: NextRequest) {
       if (!loaded.known.includes(to)) {
         return NextResponse.json({ ok: false, error: `你还不知道${to}这号人物` }, { status: 409 });
       }
+      const recipient = bodyState(loaded.sheets[to]);
+      if (recipient.unconscious || recipient.speech !== "clear") return NextResponse.json({ok:false,error:"对方此刻无法答话。"},{status:409});
       const guard = requestGuard(links, { from: me, to, round });
       if (!guard.allowed) {
         return NextResponse.json({ ok: false, error: guard.reason }, { status: 409 });
@@ -456,76 +467,9 @@ export async function POST(req: NextRequest) {
     }
 
     // ── 懒生成主动消息（点开红点窗口时由 LLM 按人设现写人话） ─────────────────
-    if (action === "open_inbound") {
-      const target = String(body.with || "").trim();
-      if (!target) return NextResponse.json({ ok: false, error: "缺少对象" }, { status: 400 });
-      const inboundList = normalizePendingInbound(ext.pendingInbound);
-      const pending = inboundList.find((x) => x.from === target && !x.delivered);
-      if (!pending) return NextResponse.json({ ok: true, generated: false });
+    // 兼容旧页面。所有新消息均在事件结算时写入，不在点开会话时临时编造。
+    if (action === "open_inbound") return NextResponse.json({ok:true,generated:false});
 
-      const recentRows = await prisma.gameState.findMany({
-        where: { sessionId },
-        orderBy: { round: "desc" },
-        take: 3,
-        select: { round: true, narrative: true },
-      }).catch(() => []);
-      const recentText = recentRows.slice().reverse().map((r) => `第${r.round}轮：${String(r.narrative || "").slice(-260)}`).join("\n");
-      const sheet = (loaded.sheets?.[target] && typeof loaded.sheets[target] === "object")
-        ? (loaded.sheets[target] as Record<string, any>)
-        : {};
-      const relLevel = loaded.relations[target] ?? 0;
-      const moodNow = activeMood(normalizeMoods(ext.moods), target, round);
-      const sys = [
-        `你在扮演「${target}」，主动给「${me}」发一条传音消息。`,
-        `人设：${[sheet.role, sheet.personality, sheet.speech].filter(Boolean).join("；") || "按他在故事里的身份与脾气说话"}`,
-        sheet.memory ? `你记得的事：${String(sheet.memory).slice(0, 140)}` : "",
-        `当前关系好感：${relLevel}${moodNow ? `；此刻心情：${moodNow}` : ""}`,
-        "要求：完全用他自己的口吻和语感直接开口说 1–2 句自然的话（共 20–70 字）。绝不要出现「听说了」「想弄明白」这类系统汇报腔。",
-      ].filter(Boolean).join("\n");
-      const usr = [
-        `你想找他说话的由头（仅供参考，用你自己的话讲）：${pending.reason}`,
-        recentText ? `最近发生的事：\n${recentText}` : "",
-        "请直接输出他发出去的消息正文，不要引号、不要名字前缀。",
-      ].filter(Boolean).join("\n\n");
-
-      let textOut = "";
-      try {
-        const raw = await completeText(sys, usr, { temperature: 0.85, maxTokens: 160 });
-        textOut = String(raw || "")
-          .replace(/^[「『"']+|[」』"']+$/g, "")
-          .replace(new RegExp(`^${target}[：:]\\s*`), "")
-          .trim()
-          .slice(0, 140);
-      } catch {
-        textOut = "";
-      }
-
-      const nextInbound = inboundList.map((x) => (x.id === pending.id ? { ...x, delivered: true } : x));
-      if (!textOut) {
-        await persist({ pendingInbound: nextInbound });
-        return NextResponse.json({ ok: true, generated: false });
-      }
-
-      const existing = threads.find((t) => t.kind === "dm" && t.with === target && t.status !== "closed")
-        || threads.find((t) => t.kind === "dm" && t.with === target);
-      const base = existing || openThread({
-        kind: "dm", with: target, from: target, members: [me, target],
-        topic: textOut.slice(0, 14), intent: "chat", round, seed,
-      });
-      const updatedThread = appendNpcReply(base, {
-        texts: [textOut],
-        round,
-        seed: seed + target.length,
-        from: target,
-      });
-      threads = existing
-        ? threads.map((t) => (t.id === existing.id ? updatedThread : t))
-        : [...threads, updatedThread].slice(-40);
-      await persist({ threads, pendingInbound: nextInbound });
-      return NextResponse.json({ ok: true, generated: true, thread: wrap(updatedThread) });
-    }
-
-    // ── 已读 ─────────────────────────────────────────────────────────────
     if (action === "read") {
       const id = String(body.threadId || "").trim();
       const t = threads.find((x) => x.id === id);
@@ -609,7 +553,11 @@ export async function POST(req: NextRequest) {
     // ── 推进一步：一次谈完 ────────────────────────────────────────────────
     const selfRound = Math.max(round, ...threads.map((t) => t.replyDueRound || 0), 0);
     const agendaOf = (npc: string) => agendas.find((a) => a.npc === npc && a.status !== "dropped");
-    const available = speakingAvailability({ agendaOf });
+    const ready = speakingAvailability({ agendaOf });
+    const available = (name:string) => {
+      const state = bodyState(loaded.sheets[name]);
+      return !state.unconscious && state.speech === "clear" && ready(name);
+    };
 
     // NPC 主动：先看要不要递名帖（没通就不能直接发消息，这是用户点名的规矩）
     const derived = deriveAgendas({
@@ -629,6 +577,7 @@ export async function POST(req: NextRequest) {
     const responded: Array<{ npc: string; accept: boolean; reason: string }> = [];
     for (const l of links.filter((x) => x.status === "pending" && x.requestedBy === me)) {
       const other = otherSide(l, me);
+      if (bodyState(loaded.sheets[other]).unconscious) continue;
       const verdict = decideLink({
         npc: other,
         from: me,
@@ -690,22 +639,11 @@ export async function POST(req: NextRequest) {
         }
         continue;
       }
-      if (!isInboundToPlayer(a, me)) continue;
-      const gate = canChat(links, me, a.npc);
-      if (!gate.allowed && !gate.link) {
-        // 还没递过：他先递名帖（NPC 主动提出交互）
-        const r = requestLink(links, { from: a.npc, to: me, round: selfRound + 1 });
-        links = r.links;
-        requested.push(a.npc);
-        continue;
-      }
-      if (!gate.allowed) continue; // 递过了在等 / 被拒了：不再骚扰
-      const dup = threads.some((t) => t.status !== "closed" && t.with === a.npc);
-      if (dup) continue;
-      threads = [...threads, inboundThread(a, { round: selfRound + 1, seed, playerName: me })].slice(-40);
+      // 日程只推进人物行动，主动传音由事件结算处理。
     }
 
-    const advanced = advanceThreads(threads, {
+    const replies=threads.filter(t=>t.members.includes(me) && t.messages.at(-1)?.by==="player");
+    const advanced = advanceThreads(replies, {
       round: selfRound,
       seed,
       playerName: me,
@@ -713,12 +651,13 @@ export async function POST(req: NextRequest) {
       available,
       maxThreadsPerRound: 2,
     });
-    threads = advanced.threads;
+    const answered=new Map(advanced.threads.map(t=>[t.id,t]));
+    threads=threads.map(t=>answered.get(t.id)??t);
 
     // 谈完的会话 → 落一条记忆（双方各一条），notable 进世界事实
     const freshMemos: ChatMemo[] = [];
     for (const t of threads) {
-      if (!t.resolved) continue;
+      if (!t.members.includes(me) || !t.resolved) continue;
       if (t.lastRound !== selfRound) continue; // 只记这一轮刚谈完的
       freshMemos.push(...threadToMemos(t, me));
     }
