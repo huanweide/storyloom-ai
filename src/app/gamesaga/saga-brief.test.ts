@@ -95,9 +95,12 @@ describe("游戏本 · 正文排版", () => {
     expect(page).toContain("{t.narrative.split(/\\n+/).filter(Boolean).map((para, pi) => (");
   });
 
-  it("流式正文也拆段，末段才挂光标", () => {
-    expect(page).toContain("const paras = streamed.split(/\\n+/).filter(Boolean);");
-    expect(page).toContain("pi === list.length - 1 && <span className=\"nv-typing-caret\" aria-hidden />");
+  it("流式正文也拆段，末段才挂光标（2027-01-02 起移进 StreamingProse 块，页面不再跟每个 token 重渲染）", () => {
+    const streaming = read("src/components/game/saga/StreamingProse.tsx");
+    expect(streaming).toContain("const paras = text.split(/\\n+/).filter(Boolean);");
+    expect(streaming).toContain("pi === list.length - 1 && <span className=\"nv-typing-caret\" aria-hidden />");
+    // 页面本体不再持有 streamed 高频 state
+    expect(page).not.toContain("setStreamed(");
   });
 
   it("继续本章时的旧正文同样按段落排（不是一整块 pre-wrap）", () => {

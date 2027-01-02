@@ -19,6 +19,8 @@ import { GameAssistantPanel } from "@/components/game/saga/GameAssistantPanel";
 import { FreedomSection } from "@/components/game/saga/FreedomSection";
 import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { DeclaredFactsPanel } from "@/components/game/saga/DeclaredFactsPanel";
+import { StreamingProse, StreamingTurn } from "@/components/game/saga/StreamingProse";
+import { sagaStreamBuffer } from "@/core/game/stream-buffer";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
@@ -372,7 +374,10 @@ function SagaDetailInner() {
    */
   const relationDeltasRef = useRef<Map<string, number>>(new Map());
   const [narrative, setNarrative] = useState("");
-  const [streamed, setStreamed] = useState("");
+  // 流式正文不再挂在本组件 state 上（2027-01-02）：每 token setState 会重跑整个页面组件、
+  // 全量 diff 5000 行 JSX。文本挪到 sagaStreamBuffer 单例，只有 StreamingProse 订阅更新。
+  // 进页先清空：上一局/上一章残留的尾巴不能挂到新页面上。
+  useEffect(() => { sagaStreamBuffer.clear(); }, []);
   /**
    * 待定轮（2026-11-26）：玩家一提交行动就立刻渲染「你的选择 + 流式正文」占位块，
    * 不等 done。此前选择只在 done 回调里写进 turns——正文先出现、选择后出现，
@@ -1152,7 +1157,7 @@ function SagaDetailInner() {
           const event = JSON.parse(line.slice(6));
           if (event.type === "token") {
             streamedText += event.content || "";
-            setStreamed(hideStructBlocks(streamedText)); // 及时演算扫描用完整文本，显示用截断文本
+            sagaStreamBuffer.set(hideStructBlocks(streamedText)); // 及时演算扫描用完整文本，显示用截断文本
             scanGameMarks(event.content || "");
           } else if (event.type === "roll") {
             setRollInfo({ d100: event.d100, label: event.label, successRate: event.successRate, reasons: event.reasons });
@@ -1192,7 +1197,7 @@ function SagaDetailInner() {
     setStatus("generating");
     setPendingTurn(null);
     setNarrative("");
-    setStreamed("");
+    sagaStreamBuffer.clear();
     setOptions([]);
     setRollInfo(null); setShowRollTrace(false);
     setEntities([]);
@@ -1239,7 +1244,7 @@ function SagaDetailInner() {
           : prev));
         setNarrative(done.narrative || "");
         setOptions(done.options || []);
-        setStreamed("");
+        sagaStreamBuffer.clear();
         setRound(done.currentRound || 1);
         setTotalWords(done.totalWords || 0);
         setPlotProgress(done.plotProgress || 0);
@@ -1528,7 +1533,7 @@ function SagaDetailInner() {
     let requestAccepted = false;
     setBlocked(null);
     setStatus("generating");
-    setStreamed("");
+    sagaStreamBuffer.clear();
     // 选择先行：玩家按下行动的这一刻就把"你的选择"钉在正文里，
     // 后面的流式正文挂在它下面——视口结构从一开始就定好，不再二次重排。
     setPendingTurn({ round: round + 1, playerAction: actionText });
@@ -1564,7 +1569,7 @@ function SagaDetailInner() {
         setPendingTurn(null); // 占位块交给正式 turn，结构不变只换内容
         setNarrative((prev) => (prev ? `${prev}\n\n${done.narrative}` : done.narrative));
         setOptions(done.options || []);
-        setStreamed("");
+        sagaStreamBuffer.clear();
         setRound(newRound);
         // 后端权威状态：时钟与地点不靠前端推算，刷新/撤回都以后端为准
         if (done.clock) setClock(normalizeClock(done.clock));
@@ -1707,7 +1712,7 @@ function SagaDetailInner() {
       setNarrative(sm.narrative || "");
       setOptions((sm.options || []) as GameOption[]);
       setTurns((prev) => prev.filter((t) => t.round <= (sm.currentRound || 0)));
-      setStreamed("");
+      sagaStreamBuffer.clear();
       toastSuccess(`已回退到第 ${sm.currentRound} 轮，换一个行动重来`);
       setStatus("playing");
     } catch (e: any) {
@@ -1757,7 +1762,7 @@ function SagaDetailInner() {
       setItems((sm.items || []) as GItem[]);
       setEntities((sm.entities || []) as GEntity[]);
       setTurns((prev) => prev.filter((t) => t.round <= (sm.currentRound || 0)));
-      setStreamed("");
+      sagaStreamBuffer.clear();
       setStatus("playing");
       void act("custom", redoText);
     } catch (e: any) {
@@ -1837,7 +1842,7 @@ function SagaDetailInner() {
     setActiveChapter(chapter);
     setSessionEnded(false);
     setStatus("generating");
-    setStreamed("");
+    sagaStreamBuffer.clear();
     // 换到另一章：内存里的好感增量属于上一局，留着会算到这一章头上
     relationDeltasRef.current = new Map();
     try {
@@ -3795,53 +3800,23 @@ function SagaDetailInner() {
                         替换会让已经读过的内容整块消失、滚动位置乱跳。
                         2026-11-26：挂上「你的选择」头。玩家一提交行动，选择就钉在这里，
                         正文在它下面长出来；done 时同 id 的正式 turn 顶替，结构不变不闪。 */}
-                    {(streamed || pendingTurn) && (
-                      <div id={`turn-${pendingTurn?.round ?? (round + 1)}`} className="group/turn relative scroll-mt-4">
-                        {pendingTurn?.playerAction && !/^开始(游戏|本章)$/.test(pendingTurn.playerAction) && (
-                          <div className="nv-choice-enter mb-2 border-l-2 border-[var(--nv-creative)]/35 pl-3">
-                            <div className="flex items-center gap-2">
-                              <span className="font-serif text-[9px] tracking-[0.2em] text-[var(--nv-creative)]/75">你的选择</span>
-                            </div>
-                            <p className="mt-0.5 whitespace-pre-wrap font-serif text-[12.5px] italic leading-6 text-[var(--nv-text-secondary)]">
-                              {pendingTurn.playerAction}
-                            </p>
-                          </div>
-                        )}
+                    <StreamingTurn pendingTurn={pendingTurn} nextRound={round + 1} />
+                  </div>
+                ) : (
+                  <StreamingProse
+                    fallback={
+                      narrative ? (
                         <div className="zm-turn zm-prose">
-                          {/* 流式也按行拆段（2026-11-27）：整块 <p> 时 text-indent 只缩第一行，
-                              长出来的正文每段都顶格，与 done 之后的排版对不上，读起来跳。 */}
-                          {(() => {
-                            const paras = streamed.split(/\n+/).filter(Boolean);
-                            const list = paras.length > 0 ? paras : [""];
-                            return list.map((para, pi) => (
-                              <p key={pi}>
-                                {para}
-                                {pi === list.length - 1 && <span className="nv-typing-caret" aria-hidden />}
-                              </p>
-                            ));
-                          })()}
+                          {narrative.split(/\n+/).filter(Boolean).map((para, pi) => (
+                            <p key={pi}>{para}</p>
+                          ))}
                         </div>
-                      </div>
-                    )}
-                  </div>
-                ) : streamed ? (
-                  <div className="zm-turn zm-prose">
-                    {streamed.split(/\n+/).filter(Boolean).map((para, pi, arr) => (
-                      <p key={pi}>
-                        {para}
-                        {pi === arr.length - 1 && <span className="nv-typing-caret" aria-hidden />}
-                      </p>
-                    ))}
-                  </div>
-                ) : narrative ? (
-                  <div className="zm-turn zm-prose">
-                    {narrative.split(/\n+/).filter(Boolean).map((para, pi) => (
-                      <p key={pi}>{para}</p>
-                    ))}
-                  </div>
-                ) : status === "generating" ? (
-                  <LoadingDots label="剧情引擎启动中" />
-                ) : null}
+                      ) : status === "generating" ? (
+                        <LoadingDots label="剧情引擎启动中" />
+                      ) : null
+                    }
+                  />
+                )}
               </div>
 
               {/* 旧记录/跨章战录：触发轮次不属于当前章时，也在末尾提供可回看舞台。
