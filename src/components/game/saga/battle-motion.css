@@ -1,0 +1,114 @@
+/* 阵前打击位移（2027-01-02 · 主线）
+   命中击退 / 重击顿挫 / 破防踉跄 / 闪身躲开——全部只动 translate 与 filter，不触发布局。
+   方向由 --knock-x 给（离中心越远，被推得越远）。 */
+
+.bf-piece[data-motion="hit"] {
+  animation: bf-knock-hit 0.38s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  z-index: 20;
+}
+.bf-piece[data-motion="heavy"] {
+  animation: bf-knock-heavy 0.42s cubic-bezier(0.16, 0.9, 0.24, 1) both;
+  z-index: 20;
+}
+.bf-piece[data-motion="break"] {
+  animation: bf-knock-break 0.5s cubic-bezier(0.16, 0.9, 0.24, 1) both;
+  z-index: 21;
+}
+.bf-piece[data-motion="dodge"] {
+  animation: bf-dodge-step 0.46s cubic-bezier(0.3, 0.8, 0.3, 1) both;
+  z-index: 19;
+}
+/* 闪身残影：一道往闪避方向拖开的虚像 */
+.bf-piece[data-motion="dodge"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, transparent, #d9f6ff5c);
+  filter: blur(3px);
+  transform: translateX(calc(var(--knock-x, 46px) * -0.5));
+  animation: bf-dodge-ghost 0.46s ease-out both;
+  pointer-events: none;
+  z-index: -1;
+}
+
+@keyframes bf-knock-hit {
+  0% { translate: -50% -50%; filter: brightness(1); }
+  16% { translate: calc(-50% + var(--knock-x, 14px)) calc(-50% - 3px); filter: brightness(1.75); }
+  46% { translate: calc(-50% + var(--knock-x, 14px) * 0.55) -50%; filter: brightness(1.2); }
+  78% { translate: calc(-50% + var(--knock-x, 14px) * -0.08) -50%; filter: brightness(1.05); }
+  100% { translate: -50% -50%; filter: brightness(1); }
+}
+@keyframes bf-knock-heavy {
+  0% { translate: -50% -50%; filter: brightness(1); }
+  12% { translate: calc(-50% + var(--knock-x, 26px)) calc(-50% - 6px) scale(0.97, 1.03); filter: brightness(2); }
+  34% { translate: calc(-50% + var(--knock-x, 26px) * 0.8) -50%; filter: brightness(1.35); }
+  60% { translate: calc(-50% + var(--knock-x, 26px) * 0.22) -50%; filter: brightness(1.1); }
+  82% { translate: calc(-50% - var(--knock-x, 26px) * 0.06) -50%; }
+  100% { translate: -50% -50%; filter: brightness(1); }
+}
+@keyframes bf-knock-break {
+  0% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
+  14% { translate: calc(-50% + var(--knock-x, 34px)) calc(-50% - 10px); rotate: 7deg; filter: brightness(2.2) saturate(1.3); }
+  40% { translate: calc(-50% + var(--knock-x, 34px) * 0.9) calc(-50% + 4px); rotate: -4deg; filter: brightness(1.4); }
+  68% { translate: calc(-50% + var(--knock-x, 34px) * 0.3) -50%; rotate: 2deg; filter: brightness(1.15); }
+  100% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
+}
+@keyframes bf-dodge-step {
+  0% { translate: -50% -50%; opacity: 1; }
+  26% { translate: calc(-50% + var(--knock-x, 46px)) calc(-50% - 9px) scale(0.95); opacity: 0.42; }
+  54% { translate: calc(-50% + var(--knock-x, 46px)) calc(-50% - 3px) scale(0.98); opacity: 0.85; }
+  100% { translate: -50% -50%; opacity: 1; }
+}
+@keyframes bf-dodge-ghost {
+  0% { opacity: 0; }
+  22% { opacity: 0.9; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-piece[data-motion] { animation: none !important; }
+  .bf-piece[data-motion="dodge"]::after { display: none; }
+}
+
+/* 本事页签 · 我的必杀 */
+.bf-ultimate {
+  margin: 0 0 8px;
+  padding: 7px 9px 8px;
+  border: 1px solid #c3975159;
+  border-left: 2px solid #f0ae4b;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #2a1d12cc, #14100bcc);
+}
+.bf-ultimate-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: #c9a86a;
+  margin-bottom: 4px;
+}
+.bf-ultimate-h button {
+  padding: 1px 8px;
+  font-size: 10.5px;
+  border-radius: 999px;
+  border: 1px solid #c3975173;
+  background: #1a1510;
+  color: #f0d7a8;
+  cursor: pointer;
+}
+.bf-ultimate-h button:hover:enabled {
+  border-color: #f0ae4b;
+  color: #ffe9b8;
+}
+.bf-ultimate em {
+  display: block;
+  font-style: normal;
+  font-family: "Ma Shan Zheng", var(--zm-kai, "STKaiti", "KaiTi", serif);
+  font-size: 17px;
+  line-height: 1.35;
+  color: #ffe7bd;
+  text-shadow: 0 1px 0 #000;
+}

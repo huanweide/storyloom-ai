@@ -32,6 +32,7 @@ import {
 } from "./battle-formation";
 import type { BattleMove, BattleRecord, BattleSide } from "./battle-types";
 import { ULTIMATE_TIMING, declarationFor, ultimateReady } from "./battle-ultimate";
+import { ultimateEligibility } from "./ultimate-persona";
 
 type Dict = Record<string, any>;
 export type Context = {
@@ -458,6 +459,24 @@ export function view(c: Context, b: Exchange): FieldView {
     rounds: b.rounds,
     result: b.result,
     aliases: b.aliases,
+    // 各人的必杀宣言：玩家 + 够格的对手（红标/分水岭/登堂）才带，供阵前展示与编辑
+    ultimates: Object.fromEntries(
+      fighters
+        .filter((p) => p.name === c.me || ultimateEligibility(sheet(c, p as never)).eligible)
+        .map((p) => {
+          const sh = sheet(c, p as never);
+          const prof = (sh?.ultimate && typeof sh.ultimate === "object" ? sh.ultimate : {}) as Record<string, unknown>;
+          return [
+            p.name,
+            {
+              line: declarationFor(p.name, (sh || {}) as Record<string, unknown>),
+              ...(typeof prof.art === "string" && prof.art ? { art: prof.art } : {}),
+              // 已经由角色本人（大模型）写过的才算是「定好了」
+              drafted: prof.source === "llm" && typeof prof.line === "string" && !!prof.line,
+            },
+          ];
+        }),
+    ),
     me,
     skills, blockedSkills, footwork: skills.filter(skill => footwork.test(skill)),
     fighters,
@@ -1057,7 +1076,9 @@ export function step(c: Context, previous: Exchange, cmd: Dict, tactic?: Tactic)
       ultimateReady(momentumBefore) &&
       atkStance === "heavy" &&
       choice !== "block" &&
-      choice !== "protect";
+      choice !== "protect" &&
+      // 不是每个 NPC 都配有大招（2027-01-02）：玩家不限，对手须 红标/分水岭/登堂
+      (a === me || ultimateEligibility(sheet(c, a)).eligible);
     let line = "", force="",
       effect = "受击";
     let mainPhase: BattleMove["phase"] = choice === "protect" ? "protect" : "strike";

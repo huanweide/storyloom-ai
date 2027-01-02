@@ -68,6 +68,8 @@ export type FieldView = {
   };
   offer?:string;
   dialogue?:{id:string;name:string;words:string}[];
+  /** 各人的必杀宣言（玩家 + 够格对手才带；2027-01-02） */
+  ultimates?: Record<string, { line: string; art?: string; drafted?: boolean }>;
   spent: { say?: boolean; bag?: boolean };
   skills: string[];
   footwork?: string[];

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { formationSlots, reactions, stances, type BattleStance, type FieldView } from "@/core/game/battle-formation";
 import type { BattleRecord } from "@/core/game/battle-types";
@@ -14,6 +14,7 @@ import { UltimateCutin } from "./UltimateCutin";
 import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
 import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
+import "./battle-motion.css";
 import { BattleAfter } from "./BattleAfter";
 import { ActionIcon, type ActionIconName } from "./ActionIcon";
 
@@ -150,6 +151,9 @@ export function FormationStage({
   } | null>(null);
   const trailTimersRef = useRef<number[]>([]);
   const contact = contactQueue[0] || null;
+  // 打击位移（2027-01-02）：命中/被击退/闪避 的贴身动作，纯 CSS 关键帧
+  const [knock, setKnock] = useState<{ seat: string; kind: "dodge" | "hit" | "heavy" | "break"; key: number } | null>(null);
+  const knockTimer = useRef<number | null>(null);
   // 大招：先停两秒出 Cut-in（喊出来），再让命中演出落下去（2027-01-02）
   const [ultArmed, setUltArmed] = useState(true);
   useEffect(() => {
@@ -229,6 +233,16 @@ export function FormationStage({
     if (text) {
       setHitPop({ key: `${contact.revision}-${contact.stepIndex}`, target: targetName, text, kind });
     }
+    {
+      const seat = f.fighters.find((p) => p.name === targetName)?.id;
+      if (seat && kind !== "guard") {
+        const k = kind === "evade" ? "dodge" : kind === "break" ? "break" : dmg >= 24 || kind === "counter" ? "heavy" : "hit";
+        const token = Date.now();
+        setKnock({ seat, kind: k, key: token });
+        if (knockTimer.current) window.clearTimeout(knockTimer.current);
+        knockTimer.current = window.setTimeout(() => setKnock((cur) => (cur && cur.key === token ? null : cur)), 520);
+      }
+    }
     if (dmg > 0) {
       setHpHitTarget(targetName);
       const finalHp = f.fighters.find((p) => p.name === targetName)?.hp ?? 0;
@@ -266,6 +280,41 @@ export function FormationStage({
     turn = !!me && active && !!me.hp && !me.out && (actor === me || !!reply);
   const disabled = !turn || busy,
     slots = formationSlots(f.fighters.length, f.fighters);
+  // 必杀宣言（2027-01-02）：角色自己写的那一句；够格的人开局一次定好
+  const [ultLines, setUltLines] = useState<Record<string, { line: string; art?: string; drafted?: boolean }>>(
+    () => ({ ...(f.ultimates || {}) }),
+  );
+  const [ultBusy, setUltBusy] = useState(false);
+  const ultAsked = useRef(false);
+  useEffect(() => {
+    setUltLines({ ...(f.ultimates || {}) });
+  }, [f.revision]);
+  const askUltimate = async (regen: boolean, newArt?: string) => {
+    if (!me || ultBusy) return;
+    setUltBusy(true);
+    try {
+      const r = await fetch("/api/game/ultimate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sagaId, name: me.name, regenerate: regen, occasion: regen ? "重写" : "初始", ...(newArt ? { newArt } : {}) }),
+      });
+      const j = await r.json().catch(() => null);
+      if (j?.ok && j.line) {
+        setUltLines((prev) => ({ ...prev, [me.name]: { line: j.line, ...(j.art ? { art: j.art } : {}), drafted: true } }));
+      }
+    } catch {
+      /* 没配模型就不写，兜底句照用 */
+    } finally {
+      setUltBusy(false);
+    }
+  };
+  useEffect(() => {
+    const mine = me ? (f.ultimates || {})[me.name] : undefined;
+    if (!mine || mine.drafted || ultAsked.current) return;
+    ultAsked.current = true;
+    void askUltimate(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.name, f.revision]);
   // 空串是明确选择的徒手。刚进场和只看目标时都不出招。
   const aiming = selectedSkill !== null && !disabled && !f.footwork?.includes(skill);
   const canHit = (id: string) => aiming && (!reply || reply.actor === id) && foes.some(p => p.id === id);
@@ -523,7 +572,18 @@ export function FormationStage({
                 data-hp-hit={hpHitTarget === p.name ? "true" : undefined}
                 title={canHit(p.id) ? (f.aliases[skill] || skill || "徒手") + " · " + p.name : undefined}
                 data-out={p.out || !p.hp}
-                key={p.id}
+                data-motion={knock && knock.seat === p.id ? knock.kind : undefined}
+                key={knock && knock.seat === p.id ? `${p.id}-${knock.key}` : p.id}
+                style={
+                  knock && knock.seat === p.id
+                    ? ({
+                        ["--knock-x" as string]: `${
+                          ((SEAT_POS[slots[i]]?.x ?? 50) >= 50 ? 1 : -1) *
+                          (knock.kind === "break" ? 34 : knock.kind === "heavy" ? 26 : knock.kind === "dodge" ? 46 : 14)
+                        }px`,
+                      } as CSSProperties)
+                    : undefined
+                }
                 onClick={() => {
                   if (foes.includes(p)) chooseTarget(p.id);
                   else if (!p.masked) requestCharacterCard(p.name);
@@ -685,6 +745,25 @@ export function FormationStage({
           <div className="bf-scroll">
             {tab === 0 ? (
               <>
+                {me && ultLines[me.name] && (
+                  <div className="bf-ultimate" aria-label="我的必杀技">
+                    <div className="bf-ultimate-h">
+                      <span>必杀 · 由你亲口喊出</span>
+                      <button
+                        type="button"
+                        disabled={ultBusy}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void askUltimate(true);
+                        }}
+                        title="让角色自己重写一句（大模型以本人身份落笔）"
+                      >
+                        {ultBusy ? "落笔…" : "换一句"}
+                      </button>
+                    </div>
+                    <em>{ultLines[me.name].line}</em>
+                  </div>
+                )}
                 <div className="bf-arts">
                   {["", ...f.skills].map((s) => (
                     <button

@@ -261,9 +261,10 @@
 
 /* —— 大招浮在阵前舞台之上：16:9 等比，够大能看清 —— */
 .bf-ult-stage {
-  position: absolute;
+  /* 钉在视口上：舞台的 main 带 container-type，absolute 会被压在 siblings 之下 */
+  position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 2100;
   display: grid;
   place-items: center;
   padding: 3vh 3vw;
