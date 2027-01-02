@@ -32,35 +32,19 @@ All audio files in this directory are CC0 1.0 Universal (Public Domain):
    - 未换：world / time / event / fly（同 v1 来源）
    - Source: GitHub `OmniTender-Systems/game-audio-assets`（vendor/kenney 各包）
 
-5. 全站交互音效（2027-01-02）：Kenney Interface Sounds（CC0 1.0 Universal），
-   统一转 44.1kHz 单声道 wav，来源 `OmniTender-Systems/game-audio-assets`：
-   - `ui-hover.wav`    ← `tick_002.ogg`           (CC0)
-   - `ui-press.wav`    ← `click_002.ogg`          (CC0)
-   - `ui-confirm.wav`  ← `confirmation_001.ogg`   (CC0)
-   - `ui-cancel.wav`   ← `back_001.ogg`           (CC0)
-   - `ui-close.wav`    ← `close_001.ogg`          (CC0)
-   - `ui-toggle.wav`   ← `toggle_001.ogg`         (CC0)
-   - `ui-tab.wav`      ← `select_003.ogg`         (CC0)
-   - `ui-error.wav`    ← `error_002.ogg`          (CC0)
-   - `ui-success.wav`  ← `confirmation_003.ogg`   (CC0)
-   - `ui-question.wav` ← `question_001.ogg`       (CC0)
-   - `ui-alert.wav`    ← `bong_001.ogg`           (CC0)
-   - `ui-scroll.wav`   ← `scroll_001.ogg`         (CC0)
-   - `ui-paper.wav`    ← `scratch_001.ogg`        (CC0)
-   - `ui-drop.wav`     ← `drop_001.ogg`           (CC0)
+5. 关键动作音效（2027-01-02 收敛）：仅保留既有 5 种 Kenney CC0 / 落盘 wav，
+   全站扫描式悬停/按下/页签/开关等音效已下架：
+   - `ui-modal.wav`（弹窗）、`ui-click.wav`（选择）—— Calinou/kenney-ui-audio (CC0 1.0)
+   - `story-turn.wav`（推演）、`chat-recv.wav`（传音）、`verdict-seal.wav`（落定）—— 同上
 
-6. 开源曲库扩充（2027-01-02，24 首 / 每类 4 首，统一转 96kbps 44.1kHz 立体声 mp3）：
+6. 开源曲库（2027-01-02 收敛，19 首，统一转 96kbps 44.1kHz 立体声 mp3）：
+   宁缺毋滥：仅留东方古风器乐与既有氛围曲；此前补入但挂古风名的 4 首西方曲
+   （FreePD/Kevin MacLeod）与过短循环「东方长风」已下架。
 
    6a. CC0 1.0 Universal（无需署名）：
-   - `wuxia-oriental.mp3`  ← OpenGameArt "Oriental"                by Shadowfire452  (CC0)
    - `xiuxian-zen.mp3`     ← OpenGameArt "Zen Theme"               by beardalaxy     (CC0)
    - `xiuxian-darkzen.mp3` ← OpenGameArt "Dark Zen"                by Tsorthan Grove (CC0)
    - `battle-swords.mp3`   ← OpenGameArt "Prepare your swords"     by bojidar-bg     (CC0)
-   - `pop-travel.mp3`      ← FreePD "Travelers Notebook"           by Kevin MacLeod  (Public Domain / CC0)
-   - `pop-piano.mp3`       ← FreePD "Lovely Piano Song"            by Kevin MacLeod  (Public Domain / CC0)
-   - `battle-boss.mp3`     ← FreePD "Epic Boss Battle"             by Kevin MacLeod  (Public Domain / CC0)
-   - `battle-night.mp3`    ← FreePD "Night Attack"                 by Kevin MacLeod  (Public Domain / CC0)
-   - FreePD 曲目镜像：`SoundSafari/CC0-1.0-Music` (freepd.com/)
 
    6b. CC-BY 4.0（须署名，以下为原作者署名信息）：
    - `wuxia-liyan.mp3`     ← OpenGameArt "Liyan"                   by elerya         (CC-BY 4.0)

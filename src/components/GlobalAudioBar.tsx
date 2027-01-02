@@ -26,7 +26,7 @@ export function GlobalAudioBar() {
   const [bgmOn, setBgmOn] = useState(true);
   const [sfxOn, setSfxOn] = useState(true);
   const [bgmVol, setBgmVol] = useState(0.32);
-  const [sfxVol, setSfxVol] = useState(0.38);
+  const [sfxVol, setSfxVol] = useState(0.24);
   const [song,setSong]=useState(MUSIC_SONGS[0]);
   const bgmTrack=song.id;
   const [bgmLoop, setBgmLoop] = useState<BgmLoopMode>("category");
@@ -75,17 +75,10 @@ export function GlobalAudioBar() {
   const catSongs = MUSIC_SONGS.filter((s) => s.category === song.category);
   const trackIndex = Math.max(1, catSongs.findIndex((s) => s.id === song.id) + 1);
   const SFX_PREVIEW: Array<{ kind: SfxKind; label: string }> = [
-    { kind: "hover", label: "悬停" },
-    { kind: "press", label: "按下" },
-    { kind: "confirm", label: "确认" },
-    { kind: "cancel", label: "取消" },
-    { kind: "toggle", label: "开关" },
-    { kind: "tab", label: "页签" },
-    { kind: "error", label: "报错" },
-    { kind: "success", label: "成功" },
-    { kind: "question", label: "问号" },
-    { kind: "alert", label: "叹号" },
-    { kind: "paper", label: "翻页" },
+    { kind: "modal", label: "弹窗" },
+    { kind: "click", label: "选择" },
+    { kind: "story", label: "推演" },
+    { kind: "chat", label: "传音" },
     { kind: "seal", label: "落定" },
   ];
 
@@ -190,7 +183,7 @@ export function GlobalAudioBar() {
 
           <div className="zm-audio-songs">
             <div className="zm-audio-cat">
-              <span className="zm-audio-cat-label">交互音效 · 点击试听（全站生效）</span>
+              <span className="zm-audio-cat-label">关键音效 · 点击试听（低音量）</span>
               <div className="zm-audio-chips">
                 {SFX_PREVIEW.map((p) => (
                   <button

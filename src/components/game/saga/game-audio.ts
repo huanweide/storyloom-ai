@@ -23,14 +23,10 @@ export type MusicCategory = "wuxia" | "xianxia" | "xiuxian" | "noise" | "pop" | 
 export type NoiseKind = "rain" | "fire" | "wind" | "stream";
 export type BgmLoopMode = "single" | "category";
 /**
- * 全站语义音效（2027-01-02 扩充）：基础 5 类 + 悬停/按下/确认/取消/关闭/
- * 切换/页签/报错/成功/问号/叹号/滚动/翻页/落点 14 类，均由 Kenney CC0 落盘 wav 驱动。
+ * 关键语义音效（2027-01-02 收敛）：只保留 5 种真正对应游戏关键动作的音效。
+ * 悬停/按下/页签/开关/滚动等「扫一下满屏响」的全站扫描式音效已全部移除。
  */
-export type SfxKind =
-  | "modal" | "click" | "story" | "chat" | "seal"
-  | "hover" | "press" | "confirm" | "cancel" | "close"
-  | "toggle" | "tab" | "error" | "success" | "question"
-  | "alert" | "scroll" | "paper" | "drop";
+export type SfxKind = "modal" | "click" | "story" | "chat" | "seal";
 
 export interface MusicSong {
   id: string;
@@ -56,10 +52,11 @@ export const MUSIC_CATEGORIES: Array<{ id: MusicCategory; label: string }> = [
 ];
 
 /**
- * 开源曲库（2027-01-02 全分类扩充）：24 首，每类 4 首，全部离线落盘 public/audio/bgm/*.mp3。
+ * 开源曲库（2027-01-02 收敛版）：19 首，全部离线落盘 public/audio/bgm/*.mp3。
  *
- * 古风三分库以 OpenGameArt 的 CC0 / CC-BY 东方器乐为主（作者与许可见 public/audio/LICENSE-CC0.txt），
- * 轻流行与战意补 FreePD 公共领域曲；白噪仍是 WebAudio 实时合成，零素材、可无限循环。
+ * 只留真正的古风东方器乐与既有氛围曲；此前从 FreePD 拉来、硬套古风名的 4 首西方曲
+ * （行旅手记/午后琴笺/决战鼓角/夜袭营盘）与过短的循环片段「东方长风」已下架，宁缺毋滥。
+ * 作者与许可见 public/audio/LICENSE-CC0.txt；白噪仍是 WebAudio 实时合成，零素材、可无限循环。
  */
 export const MUSIC_SONGS: MusicSong[] = [
   // ── 武侠古风（4）──
@@ -86,14 +83,6 @@ export const MUSIC_SONGS: MusicSong[] = [
     category: "wuxia",
     categoryLabel: "武侠古风",
     file: "/audio/bgm/wuxia-dynasty.mp3",
-  },
-  {
-    id: "wuxia-oriental",
-    title: "东方长风",
-    desc: "东方调式短循环 · 街巷行走（Shadowfire452 · CC0）",
-    category: "wuxia",
-    categoryLabel: "武侠古风",
-    file: "/audio/bgm/wuxia-oriental.mp3",
   },
   // ── 仙侠·仙剑风（4）──
   {
@@ -217,23 +206,7 @@ export const MUSIC_SONGS: MusicSong[] = [
     categoryLabel: "轻流行",
     file: "/audio/bgm/pop-ink.mp3",
   },
-  {
-    id: "pop-travel",
-    title: "行旅手记",
-    desc: "轻松漫游 · 闲步市井（Kevin MacLeod · Public Domain）",
-    category: "pop",
-    categoryLabel: "轻流行",
-    file: "/audio/bgm/pop-travel.mp3",
-  },
-  {
-    id: "pop-piano",
-    title: "午后琴笺",
-    desc: "温润钢琴 · 案前小憩（Kevin MacLeod · Public Domain）",
-    category: "pop",
-    categoryLabel: "轻流行",
-    file: "/audio/bgm/pop-piano.mp3",
-  },
-  // ── 战意（4）──
+  // ── 战意（2）──
   {
     id: "battle-strike",
     title: "剑拔弩张",
@@ -249,22 +222,6 @@ export const MUSIC_SONGS: MusicSong[] = [
     category: "battle",
     categoryLabel: "战意",
     file: "/audio/bgm/battle-swords.mp3",
-  },
-  {
-    id: "battle-boss",
-    title: "决战鼓角",
-    desc: "史诗强拍 · 强敌压境（Kevin MacLeod · Public Domain）",
-    category: "battle",
-    categoryLabel: "战意",
-    file: "/audio/bgm/battle-boss.mp3",
-  },
-  {
-    id: "battle-night",
-    title: "夜袭营盘",
-    desc: "急促推进 · 伏兵突至（Kevin MacLeod · Public Domain）",
-    category: "battle",
-    categoryLabel: "战意",
-    file: "/audio/bgm/battle-night.mp3",
   },
 ];
 
@@ -288,30 +245,16 @@ const LOOP_KEY = "nf-bgm-loop";
 const DICE_SFX = ["/audio/sfx/dice-throw-1.wav", "/audio/sfx/dice-throw-2.wav"];
 
 /**
- * 全站语义音效表（2027-01-02 实质升级）：19 种，全部 Kenney CC0 / 既有落盘 wav。
- * gain 是克制后的峰值系数（乘 sfxVolume），gate 是该语义的最小间隔 ms——
- * 悬停/页签这类高频动作用短闸门但低音量，落定/报错用长闸门避免连响成噪音。
+ * 关键动作音效表（2027-01-02 收敛）：只留 5 种真正有分量的语义，全部既有落盘 wav。
+ * 隐蔽原则：gain 压到 0.22~0.34（乘 sfxVolume），gate 拉到 260~360ms，
+ * 只在弹窗/光标选择/推演/传音/判定落定这类关键动作轻响一声，绝不连响成噪音。
  */
 export const SFX_FILES: Record<SfxKind, { file: string; gain: number; gate: number }> = {
-  modal:    { file: "/audio/sfx/ui-modal.wav",    gain: 0.30, gate: 160 },
-  click:    { file: "/audio/sfx/ui-click.wav",    gain: 0.25, gate: 180 },
-  story:    { file: "/audio/sfx/story-turn.wav",  gain: 0.35, gate: 180 },
-  chat:     { file: "/audio/sfx/chat-recv.wav",   gain: 0.42, gate: 180 },
-  seal:     { file: "/audio/sfx/verdict-seal.wav",gain: 0.55, gate: 180 },
-  hover:    { file: "/audio/sfx/ui-hover.wav",    gain: 0.10, gate: 70 },
-  press:    { file: "/audio/sfx/ui-press.wav",    gain: 0.24, gate: 90 },
-  confirm:  { file: "/audio/sfx/ui-confirm.wav",  gain: 0.34, gate: 160 },
-  cancel:   { file: "/audio/sfx/ui-cancel.wav",   gain: 0.28, gate: 160 },
-  close:    { file: "/audio/sfx/ui-close.wav",    gain: 0.26, gate: 160 },
-  toggle:   { file: "/audio/sfx/ui-toggle.wav",   gain: 0.24, gate: 100 },
-  tab:      { file: "/audio/sfx/ui-tab.wav",      gain: 0.24, gate: 100 },
-  error:    { file: "/audio/sfx/ui-error.wav",    gain: 0.30, gate: 180 },
-  success:  { file: "/audio/sfx/ui-success.wav",  gain: 0.36, gate: 180 },
-  question: { file: "/audio/sfx/ui-question.wav", gain: 0.30, gate: 180 },
-  alert:    { file: "/audio/sfx/ui-alert.wav",    gain: 0.34, gate: 180 },
-  scroll:   { file: "/audio/sfx/ui-scroll.wav",   gain: 0.12, gate: 120 },
-  paper:    { file: "/audio/sfx/ui-paper.wav",    gain: 0.22, gate: 160 },
-  drop:     { file: "/audio/sfx/ui-drop.wav",     gain: 0.28, gate: 160 },
+  modal: { file: "/audio/sfx/ui-modal.wav",     gain: 0.22, gate: 280 },
+  click: { file: "/audio/sfx/ui-click.wav",     gain: 0.20, gate: 260 },
+  story: { file: "/audio/sfx/story-turn.wav",   gain: 0.26, gate: 300 },
+  chat:  { file: "/audio/sfx/chat-recv.wav",    gain: 0.30, gate: 300 },
+  seal:  { file: "/audio/sfx/verdict-seal.wav", gain: 0.34, gate: 360 },
 };
 
 /**
@@ -388,7 +331,7 @@ class GameAudio {
   private bgmMuted = false;
   private sfxMuted = false;
   private bgmVolume = 0.32;
-  private sfxVolume = 0.38;
+  private sfxVolume = 0.24;
   private trackChoice = DEFAULT_TRACK;
   private loopMode: BgmLoopMode = "category";
 
@@ -403,8 +346,6 @@ class GameAudio {
   private rollStartedAt = 0;
   private lastChimeAt = 0;
   private lastSfxAt: Record<string, number> = {};
-  /** 最近一次非 hover 音效时刻：给全站桥接去重，避免显式 playSfx 与全局监听双响 */
-  private lastAnySfxAt = 0;
   private duckTimer: number | null = null;
 
   private sfxEls = new Map<string, HTMLAudioElement>();
@@ -855,11 +796,7 @@ class GameAudio {
     this.playOneShot(spec);
   }
 
-  getLastSfxAt(): number {
-    return this.lastAnySfxAt;
-  }
-
-  /** 播一个语义音效；rate 用来给连击/重复点击做细微音高变化，避免机械感 */
+  /** 播一个关键语义音效；rate 用来给连击/重复动作做细微音高变化，避免机械感 */
   playSfx(kind: SfxKind, rate = 1) {
     if (typeof window === "undefined" || this.sfxMuted || this.sfxVolume <= 0) return;
     const spec = SFX_FILES[kind];
@@ -867,7 +804,6 @@ class GameAudio {
     const now = Date.now();
     if (now - (this.lastSfxAt[kind] || 0) < spec.gate) return;
     this.lastSfxAt[kind] = now;
-    if (kind !== "hover") this.lastAnySfxAt = now;
     this.playOneShot(spec, rate);
   }
 
