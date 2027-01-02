@@ -140,7 +140,7 @@
   filter: blur(0);
 }
 .bf-ult[data-phase="sustain"] .bf-ult-glyphs b {
-  animation: bf-ult-quake 0.22s steps(2, end) infinite;
+  animation: bf-ult-quake var(--u-step, 220ms) steps(2, end) infinite;
 }
 .bf-ult[data-phase="done"]:not([data-keep="true"]) .bf-ult-glyphs { opacity: 0; transition: opacity 0.25s; }
 
@@ -195,7 +195,7 @@
   mix-blend-mode: screen;
 }
 .bf-ult-hits i[data-on="true"] { animation: bf-ult-hit 0.24s ease-out both; }
-.bf-ult[data-phase="sustain"] { animation: bf-ult-shake 0.22s steps(2, end) infinite; }
+.bf-ult[data-phase="sustain"] { animation: bf-ult-shake var(--u-step, 220ms) steps(2, end) infinite; }
 .bf-ult[data-phase="done"] { filter: saturate(0.72) brightness(0.92); transition: filter 0.3s; }
 /* 演完（非战录留档）：整块淡出，把舞台让给后面的命中、击退与伤害数字 */
 .bf-ult[data-phase="done"]:not([data-keep="true"]) {

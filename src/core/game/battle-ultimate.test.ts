@@ -4,6 +4,7 @@ import {
   ULTIMATE_TIMING,
   declarationFor,
   planUltimate,
+  ultimateBeatSheet,
   ultimateReady,
 } from "./battle-ultimate";
 import { begin, step, type Context } from "./battle-exchange";
@@ -70,6 +71,35 @@ describe("大招 · 喊出来的那句", () => {
       pauseMs: 2000,
       hits: 5,
     });
+  });
+});
+
+describe("大招 · 拍点表（五拍与舞台三拍同一把尺子）", () => {
+  it("五拍都落在起势停顿之后、拍距 stepMs，收尾与 cutinMs 对齐", () => {
+    const s = ultimateBeatSheet(ULTIMATE_TIMING);
+    expect(s.kickAt).toBe(ULTIMATE_TIMING.pauseMs);
+    expect(s.beatAt).toHaveLength(ULTIMATE_TIMING.hits);
+    expect(s.beatAt[0]).toBe(ULTIMATE_TIMING.pauseMs + ULTIMATE_TIMING.stepMs);
+    expect(s.beatAt[4] - s.beatAt[3]).toBe(ULTIMATE_TIMING.stepMs);
+    expect(s.finishAt).toBe(ULTIMATE_TIMING.cutinMs);
+  });
+
+  it("舞台三拍连击与 Cut-in 五拍读同一张表：comboAt 拍距 = stepMs = 220", () => {
+    const s = ultimateBeatSheet(ULTIMATE_TIMING);
+    expect(s.comboAt).toHaveLength(ULTIMATE_TIMING.comboBeats);
+    expect(s.comboAt).toEqual([0, ULTIMATE_TIMING.stepMs, 2 * ULTIMATE_TIMING.stepMs]);
+    expect(s.comboAt[1] - s.comboAt[0]).toBe(s.beatAt[1] - s.beatAt[0]);
+    expect(ULTIMATE_TIMING.cutinMs).toBe(
+      ULTIMATE_TIMING.pauseMs + ULTIMATE_TIMING.hits * ULTIMATE_TIMING.stepMs + ULTIMATE_TIMING.hitstopMs,
+    );
+  });
+
+  it("改拍速只改 stepMs：整张表跟着走", () => {
+    const slow = ultimateBeatSheet({ pauseMs: 1000, hits: 3, stepMs: 300, hitstopMs: 200 });
+    expect(slow.beatAt).toEqual([1300, 1600, 1900]);
+    expect(slow.comboAt[0]).toBe(0);
+    expect(slow.comboAt.slice(1)).toEqual([1, 2].map((i) => i * 300));
+    expect(slow.finishAt).toBe(2100);
   });
 });
 

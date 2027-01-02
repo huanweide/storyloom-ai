@@ -26,8 +26,45 @@ export const ULTIMATE_TIMING = {
   hitstopMs: ULT_HITSTOP_MS,
   /** 整段 Cut-in 的时长（起势+五拍+顿帧）：命中演出排在它之后落地，别被大字挡掉 */
   cutinMs: ULT_PAUSE_MS + ULT_HITS * ULT_STEP_MS + ULT_HITSTOP_MS,
+  /** 命中落地后舞台连击的拍数（与 Cut-in 共用 stepMs，不另设拍速） */
+  comboBeats: 3,
   damageScale: 1.6,
 } as const;
+
+export interface UltimateBeatSheet {
+  /** 起势停顿结束（Cut-in 第一拍）的时刻，自开演计 */
+  kickAt: number;
+  /** 持续击打每一拍的时刻，共 hits 个 */
+  beatAt: number[];
+  /** 舞台连击每一拍的偏移（自命中落地计），共 comboBeats 个，拍距与 Cut-in 同一把尺子 */
+  comboAt: number[];
+  /** 收尾顿帧结束（整段 Cut-in 演完） */
+  finishAt: number;
+}
+
+/**
+ * 拍点表（2027-01-02 四轮）：Cut-in 的五拍与舞台的三拍连击以前各排各的——
+ * 组件里一处写死 220ms、一处按 hits*stepMs 算。现在都从这张表读，改拍速只改 stepMs 一处。
+ */
+export function ultimateBeatSheet(t: {
+  pauseMs: number;
+  hits: number;
+  stepMs: number;
+  hitstopMs: number;
+  comboBeats?: number;
+}): UltimateBeatSheet {
+  const hits = Math.max(1, Math.trunc(t.hits) || 1);
+  const combo = Math.max(1, Math.trunc(t.comboBeats ?? ULTIMATE_TIMING.comboBeats) || 1);
+  const step = Math.max(0, t.stepMs);
+  const beatAt = Array.from({ length: hits }, (_, i) => t.pauseMs + (i + 1) * step);
+  const comboAt = Array.from({ length: combo }, (_, i) => i * step);
+  return {
+    kickAt: t.pauseMs,
+    beatAt,
+    comboAt,
+    finishAt: t.pauseMs + hits * step + Math.max(0, t.hitstopMs),
+  };
+}
 
 export interface UltimatePlan {
   actor: string;

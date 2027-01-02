@@ -11,7 +11,7 @@ import { EquipmentSlots } from "./EquipmentSlots";
 import { SceneCastRail } from "./SceneCastRail";
 import { ArtImpact, useReleaseGrace, type Contact } from "./ArtImpact";
 import { UltimateCutin } from "./UltimateCutin";
-import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
+import { ULTIMATE_TIMING, planUltimate, ultimateBeatSheet } from "@/core/game/battle-ultimate";
 import { comboBeats, dodgeVector, type KnockKind } from "@/core/game/battle-motion";
 import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
@@ -23,7 +23,7 @@ const quickActions = [
   ["attack", "攻击", "attack"], ["defend", "防御", "defense"], ["run", "逃跑", "flee"],
 ] as const;
 const reactionIcons = {
-  pass: "watch", run: "flee", counter: "clash", block: "defense", protect: "protect",
+  pass: "watch", run: "flee", counter: "clash", block: "defense", protect: "protect", dodge: "flee",
 } satisfies Record<keyof typeof reactions, ActionIconName>;
 
 function scenery(f: FieldView) {
@@ -251,7 +251,11 @@ export function FormationStage({
         const beats =
           k === "dodge"
             ? [dodgeVector(base)]
-            : comboBeats({ ...base, kind: k, ...(contact.move.ultimate ? { beats: 3 } : {}) });
+            : comboBeats({ ...base, kind: k, ...(contact.move.ultimate ? { beats: ULTIMATE_TIMING.comboBeats } : {}) });
+        // 拍点表（四轮）：三拍连击与 Cut-in 五拍共读同一张表（battle-ultimate.ultimateBeatSheet），
+        // 不再在这里写死 220ms——改拍速只改 ULTIMATE_TIMING.stepMs。
+        const bar = ultimateBeatSheet(ULTIMATE_TIMING);
+        const beatAt = (i: number) => bar.comboAt[i] ?? i * ULTIMATE_TIMING.stepMs;
         const token = Date.now();
         knockTimers.current.forEach((t) => window.clearTimeout(t));
         knockTimers.current = [];
@@ -260,10 +264,10 @@ export function FormationStage({
           const fire = () =>
             setKnock({ seat, kind: k, key, dx: v.dx, lift: v.lift, rot: v.rot, ms: v.ms, bound: v.clamped });
           if (i === 0) fire();
-          else knockTimers.current.push(window.setTimeout(fire, i * 220));
+          else knockTimers.current.push(window.setTimeout(fire, beatAt(i)));
         });
         const last = beats[beats.length - 1];
-        const done = (beats.length - 1) * 220 + last.ms + 80;
+        const done = beatAt(beats.length - 1) + last.ms + 80;
         knockTimers.current.push(
           window.setTimeout(
             () => setKnock((cur) => (cur && cur.key >= token && cur.key <= token + beats.length ? null : cur)),
@@ -296,28 +300,43 @@ export function FormationStage({
     }
   };
   // 战录重演（2027-01-02 三轮）：把某一回合的招式按原样再演一遍——只放演出，不改血量、不结算
-  const replayRound = (r: FieldView["rounds"][number]) => {
+  // 第四轮：同一套构造复用于「整场连播」——从第一回合一路演到最后一回合
+  const buildReplay = (rounds: FieldView["rounds"]): Contact[] => {
+    const queue: Contact[] = [];
+    for (const r of rounds) {
+      const moves = (r.moves || []).filter((m) => m.target && impactOf(m) !== "quiet");
+      moves.forEach((m, idx) => {
+        queue.push({
+          id: `replay-${r.index}-${idx}-${queue.length}`,
+          move: m,
+          art: m.move,
+          visual: visualFor(m.move, impactOf(m), m.effects?.fx),
+          revision: f.revision,
+          stepIndex: queue.length,
+          totalSteps: 0,
+          sound,
+          fx: true,
+          duration: contactDuration(m.phase),
+          replay: true,
+        });
+      });
+    }
+    return queue.map((c) => ({ ...c, totalSteps: queue.length }));
+  };
+  const playReplay = (rounds: FieldView["rounds"]) => {
     if (!fx || busy || contactQueue.length > 0) return;
-    const moves = (r.moves || []).filter((m) => m.target && impactOf(m) !== "quiet");
-    if (!moves.length) return;
+    const queue = buildReplay(rounds);
+    if (!queue.length) return;
     clearTrailTimers();
-    const queue: Contact[] = moves.map((m, idx) => ({
-      id: `replay-${r.index}-${idx}`,
-      move: m,
-      art: m.move,
-      visual: visualFor(m.move, impactOf(m), m.effects?.fx),
-      revision: f.revision,
-      stepIndex: idx,
-      totalSteps: moves.length,
-      sound,
-      fx: true,
-      duration: contactDuration(m.phase),
-      replay: true,
-    }));
     setContactQueue(queue);
   };
+  const replayRound = (r: FieldView["rounds"][number]) => playReplay([r]);
+  const replayAll = () => playReplay(f.rounds || []);
   const canReplay = (r: FieldView["rounds"][number]) =>
     fx && !busy && contactQueue.length === 0 && (r.moves || []).some((m) => m.target && impactOf(m) !== "quiet");
+  const replayableCount = (rounds: FieldView["rounds"]) =>
+    rounds.reduce((n, r) => n + (r.moves || []).filter((m) => m.target && impactOf(m) !== "quiet").length, 0);
+  const canReplayAll = () => fx && !busy && contactQueue.length === 0 && replayableCount(f.rounds || []) > 0;
   const retry=useRef<Cmd|null>(null);
   const flight = useRef(false);
   const arena = f.venue === "arena",
@@ -953,6 +972,19 @@ export function FormationStage({
               </>
             ) : (
               <div className="bf-history">
+                {(f.rounds?.length || 0) > 0 && (
+                  <div className="bf-history-head">
+                    <button
+                      type="button"
+                      className="bf-replay bf-replay-all"
+                      disabled={!canReplayAll()}
+                      onClick={replayAll}
+                      title="从第一回合一路连演到最后一回合（只放演出，不改血量、不结算）"
+                    >
+                      整场连播
+                    </button>
+                  </div>
+                )}
                 {[...f.rounds].reverse().map((r) => (
                   <div key={r.index} className="bf-history-row">
                     <button
@@ -1053,7 +1085,7 @@ export function FormationStage({
                     kind: "respond",
                     choice,
                     stance: choice === "counter" ? stance : undefined,
-                    skill: choice === "counter" || (choice === "run" && f.footwork?.includes(skill)) ? skill : "",
+                    skill: choice === "counter" || ((choice === "run" || choice === "dodge") && f.footwork?.includes(skill)) ? skill : "",
                     note,
                   })
                 )}

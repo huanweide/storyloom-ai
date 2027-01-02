@@ -11,6 +11,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UltimatePlan } from "@/core/game/battle-ultimate";
+import { ultimateBeatSheet } from "@/core/game/battle-ultimate";
 import { gameAudio } from "./game-audio";
 import "./ultimate-cutin.css";
 
@@ -62,27 +63,29 @@ export function UltimateCutin({
     setBeat(0);
     doneRef.current = false;
     const { pauseMs, hits, stepMs, hitstopMs } = plan;
+    // 拍点表（四轮）：五拍与舞台三拍读同一张表，不在这里另算一遍
+    const sheet = ultimateBeatSheet({ pauseMs, hits, stepMs, hitstopMs });
     timers.push(
       window.setTimeout(() => {
         setPhase("sustain");
         gameAudio.battleSfx("heavy");
-      }, pauseMs),
+      }, sheet.kickAt),
     );
-    for (let i = 1; i <= hits; i += 1) {
+    sheet.beatAt.forEach((at, i) => {
       timers.push(
         window.setTimeout(() => {
-          setBeat(i);
-          if (i === hits) gameAudio.battleSfx("break");
-        }, pauseMs + i * stepMs),
+          setBeat(i + 1);
+          if (i + 1 === sheet.beatAt.length) gameAudio.battleSfx("break");
+        }, at),
       );
-    }
+    });
     timers.push(
       window.setTimeout(() => {
         setPhase("done");
         if (doneRef.current) return;
         doneRef.current = true;
         fb.current?.();
-      }, pauseMs + hits * stepMs + hitstopMs),
+      }, sheet.finishAt),
     );
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [plan.actor, plan.name, plan.pauseMs, plan.hits, plan.stepMs, plan.hitstopMs, still]);
@@ -98,6 +101,7 @@ export function UltimateCutin({
       data-still={still ? "true" : undefined}
       data-beat={beat}
       data-keep={keep ? "true" : undefined}
+      style={{ ["--u-step" as string]: `${plan.stepMs}ms` }}
       aria-label={`${plan.actor} 大招 · ${plan.name}${showLine ? ` · ${plan.line}` : ""}`}
     >
       <div className="bf-ult-grain" aria-hidden="true" />

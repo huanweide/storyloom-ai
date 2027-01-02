@@ -97,8 +97,9 @@ describe("八方阵", () => {
     b = play(c, b, { ...cmd, op: "eatAll" });
     expect(c.items.filter((i) => i.quantity)).toHaveLength(0);
   });
-  it("五应对与绝技压制", () => {
-    expect(Object.keys(reactions)).toHaveLength(5);
+  it("六应对与绝技压制", () => {
+    expect(Object.keys(reactions)).toHaveLength(6);
+    expect(Object.keys(reactions)).toContain("dodge");
     for (const choice of ["run", "block"]) {
       const c = sample();
       c.sheets.陆云.traits = ["绝世掌法"];

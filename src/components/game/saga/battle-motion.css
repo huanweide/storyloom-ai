@@ -131,6 +131,20 @@
   opacity: 0.4;
   cursor: default;
 }
+/* 整场连播（第四轮）：战录最上面一条，横跨整列，比单回合重演更显眼一档 */
+.bf-history-head {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 0 6px;
+}
+.bf-replay-all {
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  border-color: #d9a8579c;
+  background: #2a1e13;
+}
 
 /* 被推到舞台边（夹住，出不了界）：外缘压一圈亮边，读作「顶到边了」 */
 .bf-piece[data-bound="true"] {

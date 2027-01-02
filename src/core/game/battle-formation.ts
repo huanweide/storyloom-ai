@@ -12,6 +12,8 @@ export const reactions = {
   counter: "对轰",
   block: "防御",
   protect: "保护身旁",
+  /** 闪身（2027-01-02 四轮）：侧身让开来招，判定见 battle-dodge */
+  dodge: "闪身",
 };
 export function formationSlots(n: number, fighters?: readonly Pick<Seat, "side">[]) {
   if(n===9 && fighters?.length===9 && fighters[0].side==="left" && fighters.slice(1).every(f=>f.side==="right"))
