@@ -197,6 +197,11 @@
 .bf-ult-hits i[data-on="true"] { animation: bf-ult-hit 0.24s ease-out both; }
 .bf-ult[data-phase="sustain"] { animation: bf-ult-shake 0.22s steps(2, end) infinite; }
 .bf-ult[data-phase="done"] { filter: saturate(0.72) brightness(0.92); transition: filter 0.3s; }
+/* 演完（非战录留档）：整块淡出，把舞台让给后面的命中、击退与伤害数字 */
+.bf-ult[data-phase="done"]:not([data-keep="true"]) {
+  opacity: 0;
+  transition: opacity 0.26s ease;
+}
 
 .bf-ult[data-phase="done"][data-keep="true"] .bf-ult-glyphs b {
   opacity: 1;
@@ -270,6 +275,10 @@
   padding: 3vh 3vw;
   pointer-events: none;
   background: radial-gradient(ellipse at 50% 50%, #000000b8, #00000070 62%, #0000004a);
+}
+/* Cut-in 演完（命中演出接手）→ 撤掉黑底，只留淡出的残影，别挡住后面的击退与伤害 */
+.bf-ult-stage[data-armed="true"] {
+  background: none;
 }
 .bf-ult-stage .bf-ult {
   width: min(88vw, 126vh);

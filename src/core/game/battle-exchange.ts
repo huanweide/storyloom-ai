@@ -32,7 +32,7 @@ import {
 } from "./battle-formation";
 import type { BattleMove, BattleRecord, BattleSide } from "./battle-types";
 import { ULTIMATE_TIMING, declarationFor, ultimateReady } from "./battle-ultimate";
-import { ultimateEligibility } from "./ultimate-persona";
+import { ultimateEligibility, nextUltimateSwap } from "./ultimate-persona";
 
 type Dict = Record<string, any>;
 export type Context = {
@@ -466,13 +466,18 @@ export function view(c: Context, b: Exchange): FieldView {
         .map((p) => {
           const sh = sheet(c, p as never);
           const prof = (sh?.ultimate && typeof sh.ultimate === "object" ? sh.ultimate : {}) as Record<string, unknown>;
+          const art = typeof prof.art === "string" && prof.art ? prof.art : undefined;
+          // 自动换招（2027-01-02）：学成了更好的必杀（登堂且劲道不低于旧的）→ 交给阵前重拟
+          const swap = nextUltimateSwap(sh || {});
           return [
             p.name,
             {
               line: declarationFor(p.name, (sh || {}) as Record<string, unknown>),
-              ...(typeof prof.art === "string" && prof.art ? { art: prof.art } : {}),
+              ...(art ? { art } : {}),
               // 已经由角色本人（大模型）写过的才算是「定好了」
               drafted: prof.source === "llm" && typeof prof.line === "string" && !!prof.line,
+              // 新招顶掉旧必杀，或压根还没挂过必杀却有登堂的招 → 请它重拟
+              ...(swap && swap.art !== art ? { swapTo: swap.art } : {}),
             },
           ];
         }),

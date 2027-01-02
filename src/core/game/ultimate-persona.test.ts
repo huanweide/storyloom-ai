@@ -4,6 +4,8 @@ import {
   buildUltimateDraftPrompt,
   parseUltimateDraft,
   shouldSwapUltimate,
+  bestUltimateArt,
+  nextUltimateSwap,
 } from "./ultimate-persona";
 
 describe("必杀资格：红标 / 分水岭 / 登堂 占一才行", () => {
@@ -80,5 +82,73 @@ describe("换招：找到更好的必杀才换", () => {
     expect(shouldSwapUltimate(old, { name: "一阳指", force: 8, mastery: "登堂" })).toBe(true);
     expect(shouldSwapUltimate(old, { name: "一阳指", force: 8, mastery: "渐熟" })).toBe(false);
     expect(shouldSwapUltimate(old, { name: "一阳指", force: 3, mastery: "登堂" })).toBe(false);
+  });
+});
+
+describe("自动换招：读完角色卡就能定「该不该换、换成哪门」", () => {
+  const sheetWith = (arts: Array<{ name: string; mastery: string }>, ultimate?: Record<string, unknown>) => ({
+    realm: "后天",
+    powerPanel: { arts },
+    ...(ultimate ? { ultimate } : {}),
+  });
+
+  it("没有登堂的招就不是必杀人选（被动心法也不算）", () => {
+    expect(bestUltimateArt(sheetWith([{ name: "一阳指", mastery: "熟习" }]))).toBeNull();
+    expect(bestUltimateArt(sheetWith([{ name: "九阳真经", mastery: "登堂" }]))).toBeNull();
+    expect(nextUltimateSwap(sheetWith([{ name: "追风刺", mastery: "渐熟" }]))).toBeNull();
+  });
+
+  it("登堂的几门里挑劲道最高的", () => {
+    const s = sheetWith([
+      { name: "追风刺", mastery: "登堂" },
+      { name: "断念拳", mastery: "登堂" },
+      { name: "一阳指", mastery: "熟习" },
+    ]);
+    const best = bestUltimateArt(s);
+    expect(best?.name).toBe("断念拳");
+    expect(best!.force).toBeGreaterThan(0);
+  });
+
+  it("还没定过必杀但有登堂的招 → 给出该选的招（prevArt 为空）", () => {
+    const s = sheetWith([{ name: "断念拳", mastery: "登堂" }]);
+    const swap = nextUltimateSwap(s);
+    expect(swap).toMatchObject({ art: "断念拳" });
+    expect(swap?.prevArt).toBeUndefined();
+  });
+
+  it("手上那门已是最强的 → 不换", () => {
+    const s = sheetWith([{ name: "断念拳", mastery: "登堂" }], { art: "断念拳", force: 20, line: "一拳断念。" });
+    expect(nextUltimateSwap(s)).toBeNull();
+  });
+
+  it("学成了更厉害的新招（登堂且劲道更高）→ 自动换到新招，带着旧必杀名", () => {
+    const s = sheetWith(
+      [
+        { name: "追风刺", mastery: "登堂" },
+        { name: "断念拳", mastery: "登堂" },
+      ],
+      { art: "追风刺", force: 13, line: "追风一刺。" },
+    );
+    const swap = nextUltimateSwap(s);
+    expect(swap).toMatchObject({ art: "断念拳", prevArt: "追风刺" });
+  });
+
+  it("新招还没登堂或劲道不如旧的 → 不换", () => {
+    const notMastered = sheetWith(
+      [
+        { name: "追风刺", mastery: "登堂" },
+        { name: "断念拳", mastery: "初学" },
+      ],
+      { art: "追风刺", force: 13 },
+    );
+    expect(nextUltimateSwap(notMastered)).toBeNull();
+    const weaker = sheetWith(
+      [
+        { name: "断念拳", mastery: "登堂" },
+        { name: "一阳指", mastery: "登堂" },
+      ],
+      { art: "断念拳", force: 20 },
+    );
+    expect(nextUltimateSwap(weaker)).toBeNull();
   });
 });

@@ -1,21 +1,22 @@
-/* 阵前打击位移（2027-01-02 · 主线）
-   命中击退 / 重击顿挫 / 破防踉跄 / 闪身躲开——全部只动 translate 与 filter，不触发布局。
-   方向由 --knock-x 给（离中心越远，被推得越远）。 */
+/* 阵前打击位移（2027-01-02 · 主线 二轮：抛物线物理）
+   命中击退 / 重击腾空 / 破防踉跄 / 闪身躲开——只动 translate / rotate / filter，不触发布局。
+   数值由 core/game/battle-motion.ts 按伤害与站位算好，走这四个变量：
+   --knock-x 推距(有符号) / --knock-lift 腾空高 / --knock-rot 倾角(有符号) / --knock-ms 全程时长。 */
 
 .bf-piece[data-motion="hit"] {
-  animation: bf-knock-hit 0.38s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  animation: bf-knock-hit var(--knock-ms, 380ms) cubic-bezier(0.2, 0.8, 0.3, 1) both;
   z-index: 20;
 }
 .bf-piece[data-motion="heavy"] {
-  animation: bf-knock-heavy 0.42s cubic-bezier(0.16, 0.9, 0.24, 1) both;
+  animation: bf-knock-heavy var(--knock-ms, 460ms) cubic-bezier(0.16, 0.9, 0.24, 1) both;
   z-index: 20;
 }
 .bf-piece[data-motion="break"] {
-  animation: bf-knock-break 0.5s cubic-bezier(0.16, 0.9, 0.24, 1) both;
+  animation: bf-knock-break var(--knock-ms, 560ms) cubic-bezier(0.16, 0.9, 0.24, 1) both;
   z-index: 21;
 }
 .bf-piece[data-motion="dodge"] {
-  animation: bf-dodge-step 0.46s cubic-bezier(0.3, 0.8, 0.3, 1) both;
+  animation: bf-dodge-step var(--knock-ms, 460ms) cubic-bezier(0.3, 0.8, 0.3, 1) both;
   z-index: 19;
 }
 /* 闪身残影：一道往闪避方向拖开的虚像 */
@@ -26,38 +27,55 @@
   border-radius: 4px;
   background: linear-gradient(90deg, transparent, #d9f6ff5c);
   filter: blur(3px);
-  transform: translateX(calc(var(--knock-x, 46px) * -0.5));
-  animation: bf-dodge-ghost 0.46s ease-out both;
+  transform: translateX(calc(var(--knock-x, 38px) * -0.5));
+  animation: bf-dodge-ghost var(--knock-ms, 460ms) ease-out both;
   pointer-events: none;
   z-index: -1;
+}
+/* 重击/破防落地：脚下荡开一圈尘（走 ::before，不占位） */
+.bf-piece[data-motion="heavy"]::before,
+.bf-piece[data-motion="break"]::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 46px;
+  height: 12px;
+  margin-left: -23px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, #e9d6b480, transparent 70%);
+  opacity: 0;
+  animation: bf-knock-dust var(--knock-ms, 460ms) ease-out both;
+  pointer-events: none;
 }
 
 @keyframes bf-knock-hit {
   0% { translate: -50% -50%; filter: brightness(1); }
-  16% { translate: calc(-50% + var(--knock-x, 14px)) calc(-50% - 3px); filter: brightness(1.75); }
-  46% { translate: calc(-50% + var(--knock-x, 14px) * 0.55) -50%; filter: brightness(1.2); }
-  78% { translate: calc(-50% + var(--knock-x, 14px) * -0.08) -50%; filter: brightness(1.05); }
+  16% { translate: calc(-50% + var(--knock-x, 12px)) calc(-50% - 2px); filter: brightness(1.8); }
+  46% { translate: calc(-50% + var(--knock-x, 12px) * 0.62) -50%; filter: brightness(1.25); }
+  76% { translate: calc(-50% + var(--knock-x, 12px) * -0.08) -50%; filter: brightness(1.06); }
   100% { translate: -50% -50%; filter: brightness(1); }
 }
 @keyframes bf-knock-heavy {
-  0% { translate: -50% -50%; filter: brightness(1); }
-  12% { translate: calc(-50% + var(--knock-x, 26px)) calc(-50% - 6px) scale(0.97, 1.03); filter: brightness(2); }
-  34% { translate: calc(-50% + var(--knock-x, 26px) * 0.8) -50%; filter: brightness(1.35); }
-  60% { translate: calc(-50% + var(--knock-x, 26px) * 0.22) -50%; filter: brightness(1.1); }
-  82% { translate: calc(-50% - var(--knock-x, 26px) * 0.06) -50%; }
-  100% { translate: -50% -50%; filter: brightness(1); }
+  0% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
+  14% { translate: calc(-50% + var(--knock-x, 20px)) calc(-50% - var(--knock-lift, 6px)); rotate: var(--knock-rot, 4deg); filter: brightness(2); }
+  40% { translate: calc(-50% + var(--knock-x, 20px) * 0.84) calc(-50% - var(--knock-lift, 6px) * 0.45); rotate: calc(var(--knock-rot, 4deg) * 0.6); filter: brightness(1.4); }
+  66% { translate: calc(-50% + var(--knock-x, 20px) * 0.5) -50%; rotate: calc(var(--knock-rot, 4deg) * 0.2); filter: brightness(1.12); }
+  86% { translate: calc(-50% + var(--knock-x, 20px) * -0.05) -50%; rotate: 0deg; }
+  100% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
 }
 @keyframes bf-knock-break {
   0% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
-  14% { translate: calc(-50% + var(--knock-x, 34px)) calc(-50% - 10px); rotate: 7deg; filter: brightness(2.2) saturate(1.3); }
-  40% { translate: calc(-50% + var(--knock-x, 34px) * 0.9) calc(-50% + 4px); rotate: -4deg; filter: brightness(1.4); }
-  68% { translate: calc(-50% + var(--knock-x, 34px) * 0.3) -50%; rotate: 2deg; filter: brightness(1.15); }
+  12% { translate: calc(-50% + var(--knock-x, 28px)) calc(-50% - var(--knock-lift, 12px)); rotate: var(--knock-rot, 9deg); filter: brightness(2.2) saturate(1.3); }
+  36% { translate: calc(-50% + var(--knock-x, 28px) * 0.92) calc(-50% - var(--knock-lift, 12px) * 0.32); rotate: calc(var(--knock-rot, 9deg) * 0.8); filter: brightness(1.6); }
+  52% { translate: calc(-50% + var(--knock-x, 28px) * 0.84) calc(-50% + 5px); rotate: calc(var(--knock-rot, 9deg) * -0.35); filter: brightness(1.3); }
+  72% { translate: calc(-50% + var(--knock-x, 28px) * 0.38) calc(-50% + 2px); rotate: calc(var(--knock-rot, 9deg) * 0.12); filter: brightness(1.15); }
   100% { translate: -50% -50%; rotate: 0deg; filter: brightness(1); }
 }
 @keyframes bf-dodge-step {
   0% { translate: -50% -50%; opacity: 1; }
-  26% { translate: calc(-50% + var(--knock-x, 46px)) calc(-50% - 9px) scale(0.95); opacity: 0.42; }
-  54% { translate: calc(-50% + var(--knock-x, 46px)) calc(-50% - 3px) scale(0.98); opacity: 0.85; }
+  26% { translate: calc(-50% + var(--knock-x, 38px)) calc(-50% - var(--knock-lift, 8px)) scale(0.95); opacity: 0.42; }
+  56% { translate: calc(-50% + var(--knock-x, 38px)) calc(-50% - var(--knock-lift, 8px) * 0.3) scale(0.98); opacity: 0.85; }
   100% { translate: -50% -50%; opacity: 1; }
 }
 @keyframes bf-dodge-ghost {
@@ -65,10 +83,17 @@
   22% { opacity: 0.9; }
   100% { opacity: 0; }
 }
+@keyframes bf-knock-dust {
+  0%, 30% { opacity: 0; transform: scale(0.5); }
+  58% { opacity: 0.75; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.5); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .bf-piece[data-motion] { animation: none !important; }
-  .bf-piece[data-motion="dodge"]::after { display: none; }
+  .bf-piece[data-motion="dodge"]::after,
+  .bf-piece[data-motion="heavy"]::before,
+  .bf-piece[data-motion="break"]::before { display: none; }
 }
 
 /* 本事页签 · 我的必杀 */
@@ -112,3 +137,13 @@
   color: #ffe7bd;
   text-shadow: 0 1px 0 #000;
 }
+
+/* 对手的必杀块：冷铁色，和玩家那块金线区分开 */
+.bf-ultimate-foe {
+  border-color: #7d9bbf66;
+  border-left-color: #9cc4f0;
+  background: linear-gradient(180deg, #16202bcc, #0c1016cc);
+}
+.bf-ultimate-foe .bf-ultimate-h { color: #9cc4f0; }
+.bf-ultimate-foe em { color: #dbeaff; }
+.bf-ultimate-foe .bf-ultimate-h button { border-color: #7d9bbf73; color: #cfe2f8; }

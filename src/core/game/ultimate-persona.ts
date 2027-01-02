@@ -11,6 +11,7 @@
  */
 import { lessonsOf } from "./study-catalog";
 import { isHighRealmNpc } from "./npc-profile-seed";
+import { effectOf } from "./study-loadout";
 
 export interface UltimateEligibility {
   eligible: boolean;
@@ -134,4 +135,80 @@ export function shouldSwapUltimate(
   const mastered = /登堂|炉火纯青|大成|化境/.test(String(next.mastery || ""));
   const stronger = (next.force ?? 0) >= (prev.force ?? 0);
   return mastered && stronger;
+}
+
+export interface UltimateArtCandidate {
+  name: string;
+  /** 这一招的实际劲道（走 effectOf 的品级/熟练度/境界折扣） */
+  force: number;
+  mastery: string;
+}
+
+const MASTERED_RE = /登堂|炉火纯青|大成|化境/;
+
+/**
+ * 角色本事里「最值得拿来当必杀」的那一门：
+ * 只认已到登堂及以上的招（未登堂的不算），劲道最高者胜；平手按先来。
+ * 来源两处：powerPanel.arts 的 mastery 文案、study.lessons 的 xp≥need。
+ */
+export function bestUltimateArt(sheet: Record<string, any> | null | undefined): UltimateArtCandidate | null {
+  const s = sheet || {};
+  const rows = new Map<string, UltimateArtCandidate>();
+  const consider = (rawName: unknown, mastery: string) => {
+    const name = String(rawName || "").trim();
+    if (!name) return;
+    let force = 0;
+    try {
+      const fx = effectOf(name, s as never);
+      // 心法/内功是被动，不拿来当必杀
+      if (!fx || fx.passive) return;
+      force = Number(fx.force ?? 0) || 0;
+    } catch {
+      return;
+    }
+    const prev = rows.get(name);
+    if (!prev || force > prev.force) rows.set(name, { name, force, mastery });
+  };
+  const arts: any[] = Array.isArray(s.powerPanel?.arts) ? s.powerPanel.arts : [];
+  for (const a of arts) {
+    const mastery = String(a?.mastery || a?.stage || "");
+    if (!MASTERED_RE.test(mastery)) continue;
+    consider(a?.name, mastery);
+  }
+  for (const l of lessonsOf(s)) {
+    if (!l?.name || l.xp < l.need) continue;
+    consider(l.name, String(l.stage || "登堂"));
+  }
+  let best: UltimateArtCandidate | null = null;
+  for (const c of rows.values()) if (!best || c.force > best.force) best = c;
+  return best;
+}
+
+/**
+ * 自动换招：读完角色卡就能判断「现在的必杀该不该换、换成哪一门」。
+ *   - 没定过必杀但有登堂的招 → 给出该选的那门（prevArt 为空）
+ *   - 已定的那门不比最好的差 / 不是同一门 → null（不动）
+ *   - 新招登堂且劲道不低于旧必杀 → { art: 新招, prevArt: 旧必杀 }
+ * 纯函数：只读角色卡，不写回；写回与重拟由 /api/game/ultimate 负责。
+ */
+export function nextUltimateSwap(
+  sheet: Record<string, any> | null | undefined,
+): { art: string; force: number; prevArt?: string } | null {
+  const s = sheet || {};
+  const best = bestUltimateArt(s);
+  if (!best) return null;
+  const prof = (s.ultimate && typeof s.ultimate === "object" ? s.ultimate : {}) as UltimateProfile;
+  const prevArt = typeof prof.art === "string" && prof.art.trim() ? prof.art.trim() : undefined;
+  if (!prevArt) return { art: best.name, force: best.force };
+  if (prevArt === best.name) return null;
+  let prevForce = typeof prof.force === "number" && Number.isFinite(prof.force) ? prof.force : undefined;
+  if (prevForce === undefined) {
+    try {
+      prevForce = Number(effectOf(prevArt, s as never)?.force ?? 0) || 0;
+    } catch {
+      prevForce = 0;
+    }
+  }
+  const should = shouldSwapUltimate({ art: prevArt, force: prevForce }, { name: best.name, force: best.force, mastery: best.mastery });
+  return should ? { art: best.name, force: best.force, prevArt } : null;
 }

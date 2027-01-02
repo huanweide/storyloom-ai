@@ -69,7 +69,13 @@ export type FieldView = {
   offer?:string;
   dialogue?:{id:string;name:string;words:string}[];
   /** 各人的必杀宣言（玩家 + 够格对手才带；2027-01-02） */
-  ultimates?: Record<string, { line: string; art?: string; drafted?: boolean }>;
+  ultimates?: Record<string, {
+    line: string;
+    art?: string;
+    drafted?: boolean;
+    /** 该换招了：新学成的必杀（登堂且劲道不低于旧必杀），阵前自动请角色重拟一句 */
+    swapTo?: string;
+  }>;
   spent: { say?: boolean; bag?: boolean };
   skills: string[];
   footwork?: string[];

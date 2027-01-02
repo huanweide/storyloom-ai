@@ -30,8 +30,11 @@ export async function POST(req: NextRequest) {
     const name = String(body?.name || "");
     const regenerate = !!body?.regenerate;
     const newArt = typeof body?.newArt === "string" && body.newArt.trim() ? body.newArt.trim() : undefined;
-    const occasion: UltimateOccasion =
-      body?.occasion === "换招" || body?.occasion === "重写" || body?.occasion === "初遇" ? body.occasion : newArt ? "换招" : "初始";
+    const occasion: UltimateOccasion = ["初始", "初遇", "换招", "重写"].includes(body?.occasion)
+      ? (body.occasion as UltimateOccasion)
+      : newArt
+        ? "换招"
+        : "初始";
     if (!sagaId || !name) return NextResponse.json({ ok: false, error: "缺少 sagaId / name" }, { status: 400 });
 
     const saga = await prisma.gameSaga.findUnique({

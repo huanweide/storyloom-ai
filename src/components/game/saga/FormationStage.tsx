@@ -12,6 +12,7 @@ import { SceneCastRail } from "./SceneCastRail";
 import { ArtImpact, useReleaseGrace, type Contact } from "./ArtImpact";
 import { UltimateCutin } from "./UltimateCutin";
 import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
+import { knockVector, type KnockKind } from "@/core/game/battle-motion";
 import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
 import "./battle-motion.css";
@@ -152,7 +153,9 @@ export function FormationStage({
   const trailTimersRef = useRef<number[]>([]);
   const contact = contactQueue[0] || null;
   // 打击位移（2027-01-02）：命中/被击退/闪避 的贴身动作，纯 CSS 关键帧
-  const [knock, setKnock] = useState<{ seat: string; kind: "dodge" | "hit" | "heavy" | "break"; key: number } | null>(null);
+  const [knock, setKnock] = useState<
+    { seat: string; kind: KnockKind; key: number; dx: number; lift: number; rot: number; ms: number } | null
+  >(null);
   const knockTimer = useRef<number | null>(null);
   // 大招：先停两秒出 Cut-in（喊出来），再让命中演出落下去（2027-01-02）
   const [ultArmed, setUltArmed] = useState(true);
@@ -162,7 +165,8 @@ export function FormationStage({
       return;
     }
     setUltArmed(false);
-    const t = window.setTimeout(() => setUltArmed(true), ULTIMATE_TIMING.pauseMs);
+    // 命中演出排在整段 Cut-in 之后落下（否则击退/闪白/伤害都被大字压住看不见）
+    const t = window.setTimeout(() => setUltArmed(true), ULTIMATE_TIMING.cutinMs);
     return () => window.clearTimeout(t);
   }, [contact?.id]);
   const clearTrailTimers = () => {
@@ -201,7 +205,7 @@ export function FormationStage({
         }
         return rest;
       });
-    }, contact.duration + 50 + (contact.move.ultimate ? ULTIMATE_TIMING.pauseMs : 0));
+    }, contact.duration + 50 + (contact.move.ultimate ? ULTIMATE_TIMING.cutinMs : 0));
     return () => window.clearTimeout(timer);
   },[contact]);
   const handleHit = () => {
@@ -234,13 +238,17 @@ export function FormationStage({
       setHitPop({ key: `${contact.revision}-${contact.stepIndex}`, target: targetName, text, kind });
     }
     {
-      const seat = f.fighters.find((p) => p.name === targetName)?.id;
+      // 打击位移（2027-01-02 二轮）：按伤害与站位算抛物线推距，推到舞台边就夹住（battle-motion.ts）
+      const seatIdx = f.fighters.findIndex((p) => p.name === targetName);
+      const seat = f.fighters[seatIdx]?.id;
       if (seat && kind !== "guard") {
-        const k = kind === "evade" ? "dodge" : kind === "break" ? "break" : dmg >= 24 || kind === "counter" ? "heavy" : "hit";
+        const k: KnockKind = kind === "evade" ? "dodge" : kind === "break" ? "break" : dmg >= 24 || kind === "counter" ? "heavy" : "hit";
+        const posX = SEAT_POS[slots[seatIdx]]?.x ?? 50;
+        const v = knockVector({ kind: k, damage: dmg, dir: posX >= 50 ? 1 : -1, posPct: posX, stageWidth: 960 });
         const token = Date.now();
-        setKnock({ seat, kind: k, key: token });
+        setKnock({ seat, kind: k, key: token, dx: v.dx, lift: v.lift, rot: v.rot, ms: v.ms });
         if (knockTimer.current) window.clearTimeout(knockTimer.current);
-        knockTimer.current = window.setTimeout(() => setKnock((cur) => (cur && cur.key === token ? null : cur)), 520);
+        knockTimer.current = window.setTimeout(() => setKnock((cur) => (cur && cur.key === token ? null : cur)), v.ms + 80);
       }
     }
     if (dmg > 0) {
@@ -280,41 +288,62 @@ export function FormationStage({
     turn = !!me && active && !!me.hp && !me.out && (actor === me || !!reply);
   const disabled = !turn || busy,
     slots = formationSlots(f.fighters.length, f.fighters);
-  // 必杀宣言（2027-01-02）：角色自己写的那一句；够格的人开局一次定好
-  const [ultLines, setUltLines] = useState<Record<string, { line: string; art?: string; drafted?: boolean }>>(
-    () => ({ ...(f.ultimates || {}) }),
-  );
-  const [ultBusy, setUltBusy] = useState(false);
-  const ultAsked = useRef(false);
+  // 必杀宣言（2027-01-02）：角色自己写的那一句；够格的玩家与对手，开局就由本人落笔
+  // 二轮：不再只替玩家写；学成更好的必杀（swapTo）→ 自动换招重拟
+  type UltLine = { line: string; art?: string; drafted?: boolean; swapTo?: string };
+  const [ultLines, setUltLines] = useState<Record<string, UltLine>>(() => ({ ...(f.ultimates || {}) }));
+  const [ultBusyName, setUltBusyName] = useState<string | null>(null);
+  const ultTried = useRef<Set<string>>(new Set());
   useEffect(() => {
     setUltLines({ ...(f.ultimates || {}) });
   }, [f.revision]);
-  const askUltimate = async (regen: boolean, newArt?: string) => {
-    if (!me || ultBusy) return;
-    setUltBusy(true);
+  const askUltimate = async (name: string, opts: { regen?: boolean; newArt?: string; occasion?: string } = {}) => {
+    if (!name || ultBusyName) return;
+    setUltBusyName(name);
     try {
       const r = await fetch("/api/game/ultimate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sagaId, name: me.name, regenerate: regen, occasion: regen ? "重写" : "初始", ...(newArt ? { newArt } : {}) }),
+        body: JSON.stringify({
+          sagaId,
+          name,
+          regenerate: !!opts.regen,
+          occasion: opts.occasion || (opts.regen ? "重写" : opts.newArt ? "换招" : "初始"),
+          ...(opts.newArt ? { newArt: opts.newArt } : {}),
+        }),
       });
       const j = await r.json().catch(() => null);
       if (j?.ok && j.line) {
-        setUltLines((prev) => ({ ...prev, [me.name]: { line: j.line, ...(j.art ? { art: j.art } : {}), drafted: true } }));
+        setUltLines((prev) => ({
+          ...prev,
+          [name]: {
+            line: j.line,
+            ...(j.art ? { art: j.art } : prev[name]?.art ? { art: prev[name].art } : {}),
+            drafted: true,
+          },
+        }));
       }
     } catch {
       /* 没配模型就不写，兜底句照用 */
     } finally {
-      setUltBusy(false);
+      setUltBusyName(null);
     }
   };
   useEffect(() => {
-    const mine = me ? (f.ultimates || {})[me.name] : undefined;
-    if (!mine || mine.drafted || ultAsked.current) return;
-    ultAsked.current = true;
-    void askUltimate(false);
+    // 开局就定好：玩家 + 够格对手，凡是还没由本人写过、或该换招的，逐个落笔（一次一人）
+    if (ultBusyName) return;
+    const map = f.ultimates || {};
+    for (const [name, u] of Object.entries(map)) {
+      const cur = ultLines[name];
+      if (cur?.drafted && !u.swapTo) continue;
+      const key = `${name}:${u.swapTo || "init"}`;
+      if (ultTried.current.has(key)) continue;
+      ultTried.current.add(key);
+      void askUltimate(name, u.swapTo ? { newArt: u.swapTo, occasion: u.drafted ? "换招" : "初始" } : {});
+      return;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me?.name, f.revision]);
+  }, [me?.name, f.revision, f.ultimates, ultBusyName, ultLines]);
   // 空串是明确选择的徒手。刚进场和只看目标时都不出招。
   const aiming = selectedSkill !== null && !disabled && !f.footwork?.includes(skill);
   const canHit = (id: string) => aiming && (!reply || reply.actor === id) && foes.some(p => p.id === id);
@@ -577,10 +606,10 @@ export function FormationStage({
                 style={
                   knock && knock.seat === p.id
                     ? ({
-                        ["--knock-x" as string]: `${
-                          ((SEAT_POS[slots[i]]?.x ?? 50) >= 50 ? 1 : -1) *
-                          (knock.kind === "break" ? 34 : knock.kind === "heavy" ? 26 : knock.kind === "dodge" ? 46 : 14)
-                        }px`,
+                        ["--knock-x" as string]: `${knock.dx}px`,
+                        ["--knock-lift" as string]: `${knock.lift}px`,
+                        ["--knock-rot" as string]: `${knock.rot}deg`,
+                        ["--knock-ms" as string]: `${knock.ms}ms`,
                       } as CSSProperties)
                     : undefined
                 }
@@ -646,7 +675,7 @@ export function FormationStage({
             );
           })}
           {contact?.move.ultimate && (
-            <div className="bf-ult-stage">
+            <div className="bf-ult-stage" data-armed={ultArmed ? "true" : undefined}>
               <UltimateCutin
                 key={`ult-${contact.revision}-${contact.stepIndex}`}
                 plan={planUltimate({ move: contact.move, tone: effectOf(contact.art).tone })!}
@@ -748,20 +777,41 @@ export function FormationStage({
                 {me && ultLines[me.name] && (
                   <div className="bf-ultimate" aria-label="我的必杀技">
                     <div className="bf-ultimate-h">
-                      <span>必杀 · 由你亲口喊出</span>
+                      <span>必杀 · 由你亲口喊出{ultLines[me.name].art ? ` · ${ultLines[me.name].art}` : ""}</span>
                       <button
                         type="button"
-                        disabled={ultBusy}
+                        disabled={!!ultBusyName}
                         onClick={(ev) => {
                           ev.stopPropagation();
-                          void askUltimate(true);
+                          void askUltimate(me.name, { regen: true, occasion: "重写" });
                         }}
                         title="让角色自己重写一句（大模型以本人身份落笔）"
                       >
-                        {ultBusy ? "落笔…" : "换一句"}
+                        {ultBusyName === me.name ? "落笔…" : "换一句"}
                       </button>
                     </div>
                     <em>{ultLines[me.name].line}</em>
+                  </div>
+                )}
+                {target && target.name !== me?.name && ultLines[target.name] && (
+                  <div className="bf-ultimate bf-ultimate-foe" aria-label={`${target.name}的必杀技`}>
+                    <div className="bf-ultimate-h">
+                      <span>
+                        {target.name}的必杀 · 由TA亲口喊出{ultLines[target.name].art ? ` · ${ultLines[target.name].art}` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!!ultBusyName}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          void askUltimate(target.name, { regen: true, occasion: "重写" });
+                        }}
+                        title="让对方自己重写一句（大模型以他本人身份落笔）"
+                      >
+                        {ultBusyName === target.name ? "落笔…" : "让TA重说一句"}
+                      </button>
+                    </div>
+                    <em>{ultLines[target.name].line}</em>
                   </div>
                 )}
                 <div className="bf-arts">

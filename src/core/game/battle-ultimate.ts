@@ -15,11 +15,17 @@ import type { ArtTone } from "./study-loadout";
 export const ULTIMATE_CHARGE_FULL = 3;
 
 /** 大招演出时序：起势停顿两秒 → 持续击打 → 收尾顿帧 */
+const ULT_PAUSE_MS = 2000;
+const ULT_HITS = 5;
+const ULT_STEP_MS = 220;
+const ULT_HITSTOP_MS = 250;
 export const ULTIMATE_TIMING = {
-  pauseMs: 2000,
-  hits: 5,
-  stepMs: 220,
-  hitstopMs: 250,
+  pauseMs: ULT_PAUSE_MS,
+  hits: ULT_HITS,
+  stepMs: ULT_STEP_MS,
+  hitstopMs: ULT_HITSTOP_MS,
+  /** 整段 Cut-in 的时长（起势+五拍+顿帧）：命中演出排在它之后落地，别被大字挡掉 */
+  cutinMs: ULT_PAUSE_MS + ULT_HITS * ULT_STEP_MS + ULT_HITSTOP_MS,
   damageScale: 1.6,
 } as const;
 
