@@ -783,6 +783,9 @@ async function loadGameContext(session: any): Promise<GameSessionContext> {
       prisma.gameState.findMany({
         where: { sessionId: session.id },
         orderBy: { round: "asc" },
+        // 2027-01-02：只取真正用到的五列。options / plotProgress / wordCount 在这里一次不读，
+        // 之前「全列拉回再丢掉」等于每轮白搬一份用不到的 JSON。
+        select: { round: true, playerAction: true, narrative: true, entities: true, items: true },
       }),
       prisma.gameSagaChapter.count({ where: { sagaId: session.sagaId! } }),
       /**
@@ -1072,6 +1075,8 @@ async function loadGameContext(session: any): Promise<GameSessionContext> {
     prisma.gameState.findMany({
       where: { sessionId: session.id },
       orderBy: { round: "asc" },
+      // 同 saga 路径：只取用到的五列（options 等不读）
+      select: { round: true, playerAction: true, narrative: true, entities: true, items: true },
     }),
   ]);
 

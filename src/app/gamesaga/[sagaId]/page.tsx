@@ -21,6 +21,7 @@ import { FreedomGoals } from "@/components/game/saga/FreedomGoals";
 import { DeclaredFactsPanel } from "@/components/game/saga/DeclaredFactsPanel";
 import { StreamingProse, StreamingTurn } from "@/components/game/saga/StreamingProse";
 import { sagaStreamBuffer } from "@/core/game/stream-buffer";
+import { createStructMask } from "@/core/game/stream-mask";
 import { FamilyPanel } from "@/components/game/saga/FamilyPanel";
 import type { FamilyChild } from "@/core/game/narrative/types";
 import { DEFAULT_EXTENDED, EXTENDED_SLOT_COUNT, type ExtendedAction } from "@/core/game/verbs";
@@ -76,7 +77,7 @@ import { resolveSemanticTarget } from "@/core/game/semantic-alias";
 import { groupAddresses } from "@/core/game/semantic-identity";
 import {
   buildHotspotIndex,
-  hotspotNamesByLength,
+  hotspotPatternFor,
   HOTSPOT_LABEL,
   type HotspotKind,
 } from "@/core/game/hotspot-index";
@@ -273,10 +274,10 @@ function renderHotspots(
   onPick: (name: string) => void
 ) {
   if (!text) return null;
-  const uniq = hotspotNamesByLength(index);
-  if (uniq.length === 0) return text;
-  const escaped = uniq.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  const parts = text.split(new RegExp(`(${escaped})`, "g"));
+  // 排好序的名字与编好的正则按索引对象缓存（2027-01-02）：每段不再重排 300 个名字
+  const pattern = hotspotPatternFor(index);
+  if (pattern.names.length === 0 || !pattern.regex) return text;
+  const parts = text.split(pattern.regex);
   // 同一段里同名只强调第一次（2026-11-27）：真机一个本里「老黄」被标了 57 次，
   // 满屏下划线反而看不出重点。重复出现仍然可点，只是不再画线。
   const seen = new Set<string>();
@@ -1142,6 +1143,8 @@ function SagaDetailInner() {
     const decoder = new TextDecoder();
     let buffer = "";
     let streamedText = "";
+    // 结构块裁剪改增量（2027-01-02）：只扫新长出的尾巴，命中后不再扫；语义同 hideStructBlocks
+    const structMask = createStructMask();
     let done: any = null;
     // 新一轮开始先清掉上一轮的文风回报：留着旧值，等于屏幕上说「本轮用了攻防」而其实没有
     setStyleApplied([]);
@@ -1157,7 +1160,7 @@ function SagaDetailInner() {
           const event = JSON.parse(line.slice(6));
           if (event.type === "token") {
             streamedText += event.content || "";
-            sagaStreamBuffer.set(hideStructBlocks(streamedText)); // 及时演算扫描用完整文本，显示用截断文本
+            sagaStreamBuffer.set(structMask.feed(streamedText)); // 及时演算扫描用完整文本，显示用截断文本
             scanGameMarks(event.content || "");
           } else if (event.type === "roll") {
             setRollInfo({ d100: event.d100, label: event.label, successRate: event.successRate, reasons: event.reasons });

@@ -123,7 +123,10 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
   it("⑫ 选择先行：玩家一提交就渲染占位轮，流式正文挂其下，done 同 id 顶替", () => {
     expect(page).toContain("const [pendingTurn, setPendingTurn]");
     expect(page).toContain("setPendingTurn({ round: round + 1, playerAction: actionText })");
-    expect(page).toContain("id={`turn-${pendingTurn?.round ?? (round + 1)}`}");
+    // 2027-01-02：占位块 JSX 移进 StreamingTurn（逐 token 只重渲染流式块），同 id 语义不变
+    expect(page).toContain("<StreamingTurn pendingTurn={pendingTurn} nextRound={round + 1} />");
+    const streamingComp = read("src/components/game/saga/StreamingProse.tsx");
+    expect(streamingComp).toContain("id={`turn-${pendingTurn?.round ?? nextRound}`}");
     expect(page).toContain("setPendingTurn(null); // 占位块交给正式 turn");
     // 被拦下/异常/开新章都要清占位，不能留鬼影
     expect(page).toContain("setPendingTurn(null); // 被拦下");
