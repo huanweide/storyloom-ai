@@ -249,6 +249,8 @@ class GameAudio {
   private fadeTimer: number | null = null;
 
   private lastTickAt = 0;
+  /** 本次掷骰开始时刻（ms）：rollTick 用它算「骰子渐停」的衰减（2027-01-02） */
+  private rollStartedAt = 0;
   private lastChimeAt = 0;
   private lastSfxAt: Record<string, number> = {};
   private duckTimer: number | null = null;
@@ -746,15 +748,18 @@ class GameAudio {
 
   rollStart() {
     if (this.sfxMuted) return;
-    this.duckBgm(2000);
+    this.duckBgm(2200);
     const ctx = this.ensureCtx();
     this.warmSfx();
+    this.rollStartedAt = Date.now();
     if (DICE_SFX.length > 0) {
       this.stopRollLoop();
       const el = this.sfxEls.get(DICE_SFX[Math.floor(Math.random() * DICE_SFX.length)]);
       if (el) {
         try {
-          el.loop = true;
+          // 起手一声「掷出」：只播一遍，不循环——滚动中的连响交给 rollTick 的实时碰撞声。
+          // 循环一段投掷录音会听成卡带的滴答声（2027-01-02 用户令：要实时音效）
+          el.loop = false;
           el.volume = Math.min(0.75, this.sfxVolume * 1.0);
           el.currentTime = 0;
           void el
@@ -775,13 +780,20 @@ class GameAudio {
   }
 
   rollTick() {
-    if (this.rollLoopEl || this.sfxMuted) return;
+    if (this.sfxMuted) return;
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    if (now - this.lastTickAt < 0.11) return;
+    if (now - this.lastTickAt < 0.05) return;
     this.lastTickAt = now;
-    this.wood(now, 520 + Math.random() * 260, 0.055, 0.12);
+    // 实时滚动声（2027-01-02）：骰子在空中互碰、落盘、弹起——
+    // 起初又密又响，越往后越稀越轻（骰子要停了）。每一次是随机高低木声 + 一点砂砾噪声。
+    const elapsed = Date.now() - this.rollStartedAt;
+    const decay = Math.exp(-elapsed / 2400);
+    const freq = 320 + Math.random() * 560;
+    const vol = 0.05 + 0.15 * decay * (0.45 + Math.random() * 0.55);
+    this.wood(now, freq, 0.03 + Math.random() * 0.04, vol);
+    if (Math.random() < 0.4) this.noise(now + 0.004, 0.028, 2200 + Math.random() * 1800, vol * 0.34);
   }
 
   rollReveal(label: string) {
@@ -804,9 +816,12 @@ class GameAudio {
     if (!ctx) return;
     const t = ctx.currentTime + 0.06;
     this.duckBgm(1300);
+    this.wood(t, 210, 0.12, 0.3); // 骰子落盘的那一下
+    this.playSfx("seal"); // 朱印盖下：判定落定
     if (label === "大成功") {
       this.gong(t, 2.1, 0.42);
       this.pluck(587.33, t + 0.02, 1.1, 0.22);
+      this.pluck(880.0, t + 0.1, 0.9, 0.12);
     } else if (label === "成功") {
       this.wood(t, 330, 0.2, 0.26);
       this.pluck(440.0, t + 0.02, 0.9, 0.2);

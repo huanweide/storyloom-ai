@@ -2136,6 +2136,7 @@ useEffect(() => {
     }
     if (earlyD100Ref.current === null) return;
     stoppedRef.current = true;
+    gameAudio.playSfx("seal"); // 按停＝骰子落定：先闻印声，成败等裁决
     setDice({ rolling: false, earlyD100: earlyD100Ref.current, error: undefined, result: null });
   };
 
@@ -4026,9 +4027,7 @@ useEffect(() => {
               ))}
             </select>
           )}
-          <button onClick={() => setShowNewChapter((v) => !v)} aria-expanded={showNewChapter} className="zm-topctl saga-new">
-            <Icon name="plus" size={12} /> 新章
-          </button>
+          {/* 顶栏「+ 新章」已删（2027-01-02 斯瑞：目前没用）——需要新章时走「结束本章 → 继续下一章」或空态「开启新章」 */}
         </div>
       </div>
 
@@ -6120,7 +6119,7 @@ useEffect(() => {
                   </div>
                   <DiceGauge d100={dice.result.d100} successRate={rate} />
                   <p className="dice-rule-sentence">{explainRoll(dice.result.d100, rate, label)}</p>
-                  <p className={`dice-verdict ${tone}`}>{label}</p>
+                  <p className={`dice-verdict ${tone}${lucky ? " lucky" : ""}${disaster ? " disaster" : ""}`}>{label}</p>
                   {dice.result.d100 === 100 ? <p className="dice-subhint">两骰 00 记作 100</p> : null}
                   {/* 判定细节默认收起：想看再展开，不挡正文 */}
                   <details className="dice-more">
