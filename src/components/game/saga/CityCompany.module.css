@@ -1,22 +1,31 @@
 .box {
   margin: 0.65rem 0;
   min-width: 0;
-  padding: 12px;
-  border: 1px solid #bf965877;
+  padding: 14px 14px 12px;
+  border: 1px solid rgba(226, 192, 126, 0.34);
   border-radius: 10px;
   color: #faecd7;
-  background: linear-gradient(140deg, #2b211afa, #171716ee);
+  background: linear-gradient(180deg, rgba(30, 52, 50, 0.92), rgba(14, 28, 30, 0.96));
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.1), 0 4px 16px rgba(0, 0, 0, 0.32);
   font-size: 15px;
   line-height: 1.6;
 }
 .box legend {
-  padding: 0 8px;
-  color: #f6ce8a;
-  font-weight: 650;
-  letter-spacing: 0.12em;
+  padding: 4px 14px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #e8c891 0%, #c39a5f 100%);
+  border: 1px solid #f5d9a3;
+  color: #2b1c0d;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 .box p {
   margin: 6px 0;
+  padding: 7px 12px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(24, 44, 43, 0.9), rgba(12, 26, 28, 0.94));
+  border: 1px solid rgba(226, 192, 126, 0.24);
   font-size: 15px;
   color: #f3e6cf;
   overflow-wrap: anywhere;
@@ -26,19 +35,27 @@
   line-height: 1.4;
   font: inherit;
   padding: 6px 11px;
-  color: #ffe8bf;
+  color: #ffebc2;
   border-radius: 6px;
-  border: 1px solid #ac8755a6;
-  background: #4434269c;
+  border: 1px solid rgba(226, 192, 126, 0.4);
+  background: linear-gradient(180deg, rgba(38, 60, 58, 0.94), rgba(21, 37, 36, 0.98));
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.12);
   cursor: pointer;
   text-align: left;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .box button:focus-visible,
 .box button:hover,
 .tabs button[aria-pressed="true"] {
   outline: 1px solid #ecc386;
   color: #fff;
-  background: #614930;
+  background: linear-gradient(180deg, #b86640, #7d3c28);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(239, 194, 118, 0.24);
+}
+.box button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 .box:disabled button {
   opacity: 0.65;
@@ -49,10 +66,11 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 6px 0;
+  padding: 8px 12px;
   font-size: 17px;
-  background: none;
-  border: none;
+  background: linear-gradient(180deg, rgba(24, 44, 43, 0.9), rgba(12, 26, 28, 0.94));
+  border: 1px solid rgba(226, 192, 126, 0.28);
+  border-radius: 8px;
 }
 .head img {
   width: 46px;
@@ -67,8 +85,13 @@
   font-size: 23px;
 }
 .box small {
-  font-size: 14px;
-  color: #e1cdac;
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: rgba(226, 192, 126, 0.12);
+  border: 1px solid rgba(226, 192, 126, 0.24);
+  font-size: 13px;
+  color: #f0dcb6;
 }
 .actions,
 .tabs,
@@ -80,28 +103,44 @@
   margin: 7px 0;
 }
 .links button {
-  background: #213b35;
+  background: linear-gradient(180deg, #213b35, #162a28);
   color: #cbebe0;
   border-color: #60938288;
 }
 .actions button[data-company="recruit"],
 .actions button[data-company="settle"] {
-  background: #e4bd7a;
+  background: linear-gradient(180deg, #e8c891, #c39a5f);
   color: #2f210e;
   font-weight: 650;
 }
 .box summary {
-  padding: 8px 0;
+  padding: 8px 12px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(247, 224, 170, 0.1), rgba(18, 38, 38, 0.55));
+  border: 1px solid rgba(226, 192, 126, 0.26);
   cursor: pointer;
-  color: #ecce94;
+  color: #f2d79e;
+  font-weight: 600;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+.box summary:hover {
+  transform: translateY(-1px);
+  border-color: #f4d28e;
+  background: rgba(247, 224, 170, 0.16);
+}
+.box summary:active {
+  transform: translateY(1px);
 }
 .box details {
   margin-top: 10px;
-  border-top: 1px solid #82694a75;
 }
 .box details p {
-  padding-left: 9px;
-  border-left: 2px solid #7c6740;
+  margin: 6px 0;
+  padding: 7px 12px;
+  border-radius: 6px;
+  background: rgba(12, 26, 28, 0.62);
+  border: 1px solid rgba(226, 192, 126, 0.2);
+  border-left: 2px solid rgba(226, 192, 126, 0.5);
 }
 
 .box .head b {

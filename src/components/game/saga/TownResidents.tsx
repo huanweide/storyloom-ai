@@ -6,7 +6,7 @@ import styles from "./TownResidents.module.css";
 type Props = {
   street: Street;
   ageOf?: (name:string)=>number|null|undefined;
-  people?: { name: string; portrait: string }[];
+  people?: { name: string; portrait: string; trust?: number; met?: boolean }[];
   busy: boolean;
   act: (op: string, data?: Record<string, unknown>) => void;
   open: (name: string, sheet?: Record<string, unknown>) => void;
@@ -63,7 +63,7 @@ export function TownResidents({ street: s, ageOf, people, busy, act, open, talk,
   return (
     <fieldset disabled={busy} className={styles.list} data-testid="town-residents">
       <legend>街坊与同行</legend>
-      <small>
+      <small className={styles.mood}>
         {s.charm >= 75 ? "引人注目" : "气质平和"}　{goal ? "同行中" : "可自由走动"}
       </small>
       {goal && (
@@ -113,43 +113,52 @@ export function TownResidents({ street: s, ageOf, people, busy, act, open, talk,
           <button onClick={() => act("streetQuit", { target: goal.lead })}>道别</button>
         </article>
       )}
-      {s.locals.map((r) => (
-        <article key={r.name}>
-          {person(r.name, r.role)} {r.role}
-          <p>
-            {r.realm} · {r.activity}
-            {s.state.partners.includes(r.name) ? " · 正与同伴办事" : ""}
-          </p>
-          {r.offer && <strong>{r.offer}</strong>}
-          <div>
-            <button onClick={() => talk(r.name)}>交谈</button>
-            {r.kind === "invite" && (
-              <button onClick={() => act("streetJoin", { target: r.name })}>一起去</button>
-            )}
-            {r.kind === "date" && (
-              <button onClick={() => act("streetDate", { target: r.name })}>应约</button>
-            )}
-            {r.kind === "rob" && (
-              <button onClick={() => act("streetPay", { target: r.name })}>交钱脱身 · −2</button>
-            )}
-            {r.kind === "rob" && (
-              <button onClick={() => talk(r.name, "我护住行囊，向" + r.name + "喝问来意。")}>
-                应对
-              </button>
-            )}
-            {!!r.kind && <button onClick={() => act("streetPass", { target: r.name })}>不参与</button>}
-            {r.weak ? (
-              <button onClick={() => act("streetSnatch", { target: r.name })}>抢钱袋 · 有风险</button>
-            ) : (
-              <button
-                onClick={() => talk(r.name, "我试着抢走" + r.name + "身上的财物，看对方如何反应。")}
-              >
-                尝试抢夺
-              </button>
-            )}
-          </div>
-        </article>
-      ))}
+      {s.locals.map((r) => {
+        // 不认识的人不会凭空下达邀约/抢夺：一律先「交谈」，由本人开口后再解锁后续动作。
+        const row = people?.find((p) => p.name === r.name);
+        const known = !!(row?.met || (row?.trust ?? 0) >= 1 || s.state.done.includes(r.name));
+        return (
+          <article key={r.name}>
+            <div className={styles.cardHead}>
+              {person(r.name, r.role)} <span className={styles.role}>{r.role}</span>
+            </div>
+            <p className={styles.meta}>
+              {r.realm} · {r.activity}
+              {s.state.partners.includes(r.name) ? " · 正与同伴办事" : ""}
+            </p>
+            {r.cue && <strong className={styles.cue}>{r.cue}</strong>}
+            <div className={styles.acts}>
+              <button onClick={() => talk(r.name)}>交谈</button>
+              {known && r.kind === "invite" && (
+                <button onClick={() => act("streetJoin", { target: r.name })}>一起去</button>
+              )}
+              {known && r.kind === "date" && (
+                <button onClick={() => act("streetDate", { target: r.name })}>应约</button>
+              )}
+              {known && r.kind === "rob" && (
+                <button onClick={() => act("streetPay", { target: r.name })}>交钱脱身 · −2</button>
+              )}
+              {known && r.kind === "rob" && (
+                <button onClick={() => talk(r.name, "我护住行囊，向" + r.name + "喝问来意。")}>
+                  应对
+                </button>
+              )}
+              {known && !!r.kind && (
+                <button onClick={() => act("streetPass", { target: r.name })}>不参与</button>
+              )}
+              {known && r.weak ? (
+                <button onClick={() => act("streetSnatch", { target: r.name })}>抢钱袋 · 有风险</button>
+              ) : known ? (
+                <button
+                  onClick={() => talk(r.name, "我试着抢走" + r.name + "身上的财物，看对方如何反应。")}
+                >
+                  尝试抢夺
+                </button>
+              ) : null}
+            </div>
+          </article>
+        );
+      })}
       {s.guest && (
         <article>
           {person(s.guest.name, s.guest.role, s.guest)}　过客 · {s.guest.role}

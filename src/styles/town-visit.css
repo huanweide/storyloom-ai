@@ -693,7 +693,9 @@
 .stage-person button:nth-child(2) {background:#783420;color:#fff0ce}
 .stage-tray {max-height:clamp(98px,21vh,206px);background:#0f2325f5;color:#ffebc2;padding:9px 12px;overflow:auto;scrollbar-width:thin;border:1px solid #ad8f5c;border-top:none;overscroll-behavior:contain}
 .town-stage[data-wide=true] .stage-tray,.town-stage[data-private=true] .stage-tray {max-height:31vh}
-.stage-tray>fieldset,.stage-actions,.stage-tray .fv-local-links,.stage-journey,.stage-tray .fv-time {border:0;display:flex;flex-wrap:wrap;gap:7px;min-width:0;padding:0;margin:0;align-items:stretch}
+/* 根因：通用 fieldset 重置曾以 (0,1,1) 优先级覆盖 CityCompany/TownResidents 的 CSS Module 容器托底
+   （border:0/padding:0/display:flex），令整个往来面板退化成裸文字流。限定只命中匿名 fieldset。 */
+.stage-tray>fieldset:not([class]),.stage-actions,.stage-tray .fv-local-links,.stage-journey,.stage-tray .fv-time {border:0;display:flex;flex-wrap:wrap;gap:7px;min-width:0;padding:0;margin:0;align-items:stretch}
 .stage-actions>button,.stage-journey>button,.stage-journey .fv-time button,.stage-tray .fv-local-links button,.stage-journey summary,.stage-journey details button {
   background:linear-gradient(180deg, rgba(38, 60, 58, 0.94), rgba(21, 37, 36, 0.98));
   color:#ffedc9;
@@ -736,7 +738,9 @@
   letter-spacing:0.04em;
 }
 .stage-tray .fv-local-links {width:100%}
-.stage-index,.stage-clue {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0}
+.stage-index {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;border-radius:7px;background:linear-gradient(180deg,rgba(247,224,170,0.10),rgba(18,38,38,0.55));border:1px solid rgba(226,192,126,0.24)}
+.stage-index b {font-size:14px;color:#f7dfae;letter-spacing:.04em}
+.stage-clue {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0}
 .stage-tray p {margin:2px 0;padding:4px 10px;border-radius:5px;background:rgba(18,38,38,0.5);border-left:2px solid rgba(226,192,126,0.5)}
 @keyframes ward-enter {from{opacity:.45;filter:brightness(.76)}}
 @keyframes ward-seat {from{opacity:0;translate:0 8px}}
@@ -1032,6 +1036,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 13px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, rgba(247, 224, 170, 0.1), rgba(18, 38, 38, 0.55));
+  border: 1px solid rgba(226, 192, 126, 0.26);
   color: #f4d69c;
   font: 600 15px/1.3 "STSong","SimSun",serif;
   letter-spacing: 0.06em;

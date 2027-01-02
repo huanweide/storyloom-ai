@@ -381,6 +381,8 @@ export function streetView(
               Number(s.ageYears ?? s.age) >= 18
             ? "date"
             : "invite";
+    // offer 仅作内部叙事提示词（由 NPC 本人在对话里开口），不直接展示给玩家；
+    // cue 是玩家可见的中性由头——不认识的人不会凭空下达邀约或抢夺。
     const offer =
       kind === "invite"
         ? "邀你去" + dest[2] + dest[4] + "，按期交货你分十二"
@@ -389,12 +391,21 @@ export function streetView(
           : kind === "rob"
             ? "盯住你的行囊，拦路索财"
             : "";
+    const cue =
+      kind === "invite"
+        ? "似有话要说，来意未明"
+        : kind === "date"
+          ? "神色间似有所求"
+          : kind === "rob"
+            ? "目光落在你的行囊上"
+            : "";
     return {
       name: String(s.name),
       role: String(s.role || "居民"),
       realm: word(s.powerPanel?.realm || s.realm || s.experienceHint, 32),
       kind,
       offer,
+      cue,
       index,
       joined,
       weak:
