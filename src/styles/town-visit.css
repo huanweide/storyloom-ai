@@ -716,15 +716,28 @@
   color:#fffaf0;
   box-shadow:inset 0 1px 0 rgba(255,240,204,0.45), 0 6px 20px rgba(239,194,118,0.28);
 }
+.stage-actions>button:active:not(:disabled),.stage-journey>button:active:not(:disabled),.stage-journey .fv-time button:active:not(:disabled),.stage-tray .fv-local-links button:active:not(:disabled),.stage-desk>nav button:active:not(:disabled) {
+  transform:translateY(1px) scale(0.985);
+  box-shadow:inset 0 2px 6px rgba(0,0,0,0.45);
+}
+.stage-actions>button:disabled,.stage-tray button:disabled {opacity:0.48;cursor:not-allowed;filter:saturate(0.6)}
 .stage-actions>button:first-child {background:linear-gradient(180deg,#984b36 0%,#6d2f22 100%);border-color:rgba(239,194,118,0.58)}
 .stage-tray button small {display:block;color:#e6d6b9;font-size:13px;line-height:1.5}
 .stage-tray .stage-doors button small {color:inherit;white-space:normal}
 .stage-tray .stage-doors {flex-wrap:wrap}
 .stage-tray .stage-doors button {flex:1 1 210px;text-align:left}
 .stage-tray .fv-sub,.stage-tray .fv-local-links>b,.stage-actions>div,.stage-actions>p,.stage-actions>details {flex-basis:100%;margin:0;color:#f2d79e}
+/* 落座： tray 内的裸标题/说明不再悬浮在深色底上，给半透明纸色托底与细边 */
+.stage-tray .fv-sub,.stage-actions>p,.stage-tray .fv-local-links>b {
+  padding:6px 12px;
+  border-radius:6px;
+  background:linear-gradient(180deg,rgba(247,224,170,0.10),rgba(18,38,38,0.55));
+  border:1px solid rgba(226,192,126,0.24);
+  letter-spacing:0.04em;
+}
 .stage-tray .fv-local-links {width:100%}
 .stage-index,.stage-clue {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0}
-.stage-tray p {margin:2px 0}
+.stage-tray p {margin:2px 0;padding:4px 10px;border-radius:5px;background:rgba(18,38,38,0.5);border-left:2px solid rgba(226,192,126,0.5)}
 @keyframes ward-enter {from{opacity:.45;filter:brightness(.76)}}
 @keyframes ward-seat {from{opacity:0;translate:0 8px}}
 @media(max-width:1050px){

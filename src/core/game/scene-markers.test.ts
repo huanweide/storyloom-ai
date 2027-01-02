@@ -61,4 +61,29 @@ describe("scene-markers · ! / ? 频率、冷却与角色绑定", () => {
     expect(bang).toBeGreaterThan(0);
     expect(ask).toBeGreaterThan(0);
   });
+
+  it("问号与叹号可同屏出现，各自独立掷点且都绑定真实在场人物", () => {
+    let both = 0;
+    let bound = 0;
+    for (let day = 1; day <= 40; day++) {
+      const list = resolveSceneMarkers({
+        venue: "market",
+        room: "tea",
+        day,
+        period: 1,
+        outside: false,
+        closed: false,
+        infiltrated: false,
+        people: ["周景深", "叶锦书"],
+        residentNames: [],
+        clueCount: 0,
+        hasActiveScene: false,
+        restricted: false,
+      });
+      if (list.some((m) => m.kind === "!") && list.some((m) => m.kind === "?")) both++;
+      if (list.length && list.every((m) => m.actors.some((a) => ["周景深", "叶锦书"].includes(a)))) bound++;
+    }
+    expect(both).toBeGreaterThan(0);
+    expect(bound).toBeGreaterThan(0);
+  });
 });

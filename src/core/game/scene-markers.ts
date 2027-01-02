@@ -105,15 +105,16 @@ export function resolveSceneMarkers(input: MarkerInput): SceneMarker[] {
     return markers;
   }
 
-  // ── 其他地点：严格受频率与冷却控制（! 约 25-45%，? 约 40-55%，平静时段为空） ──
+  // ── 其他地点：! 与 ? 各自独立掷点（可同屏），仍受频率与冷却控制、保留平静时段 ──
   const idBang = markerCooldownKey(input.venue, input.room, input.day, input.period, "!");
   const idAsk = markerCooldownKey(input.venue, input.room, input.day, input.period, "?");
-  const roll = hashSeed(`ev:${input.venue}:${input.room}:${input.day}:${input.period}`);
   const privateSpot = ["homes", "inn", "brothel", "dungeon", "palace"].includes(input.venue);
-  const bangChance = privateSpot ? (night ? 0.45 : 0.25) : (night ? 0.30 : 0.18);
-  const askChance = bangChance + 0.38;
+  const bangChance = privateSpot ? (night ? 0.52 : 0.34) : (night ? 0.42 : 0.28);
+  const askChance = privateSpot ? (night ? 0.80 : 0.66) : (night ? 0.72 : 0.58);
+  const rollBang = hashSeed(`bang:${idBang}`);
+  const rollAsk = hashSeed(`ask:${idAsk}`);
 
-  if (!dismissed.has(idBang) && roll < bangChance && known.length > 0) {
+  if (!dismissed.has(idBang) && rollBang < bangChance && known.length > 0) {
     const actors = known.slice(0, 2);
     const title = privateSpot
       ? (night ? "门内隐秘动静" : "突发私下争执")
@@ -128,8 +129,10 @@ export function resolveSceneMarkers(input: MarkerInput): SceneMarker[] {
       op: "observe",
       draft: `我留意到${actors.join("和")}的神色与举动异常，决定暗中贴近看个究竟：`,
     });
-  } else if (!dismissed.has(idAsk) && !input.closed && roll < askChance && known.length > 0) {
-    const actors = known.slice(0, 2);
+  }
+  if (!dismissed.has(idAsk) && !input.closed && rollAsk < askChance && known.length > 0) {
+    // 尽量与 ! 用不同在场人，避免两个标记都指向同一张脸
+    const actors = known.length > 1 && markers.length ? known.slice(1, 3) : known.slice(0, 2);
     markers.push({
       id: idAsk,
       kind: "?",
