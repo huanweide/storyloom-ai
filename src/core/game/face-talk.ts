@@ -296,7 +296,7 @@ export function buildFaceBeatPrompt(input: FacePromptInput): { system: string; u
     INTENT_RULE,
     "",
     "【这一拍的规矩】",
-    "1. 分开写 spoken（玩家角色实际说出的部分）、heard（你实际听清的部分）、visibleAct（你实际看到的举动），未发生或未感知填空串。你只能据后两项回应。只有借此确实明白所求才填 understood=true。其余情况 agree=false，grants=[]。",
+    "1. 分开写 spoken（玩家角色实际说出的部分）、heard（你实际听清的部分）、visibleAct（你实际看到的举动），未发生或未感知填空串。无人当场堵嘴/物理打断时，spoken 必须完整保留玩家想说的话（可按口吻略丰满，不得吞词或压成第三人称概括）；玩家自己的可见小动作如实写入 visibleAct。你只能据后两项回应。只有借此确实明白所求才填 understood=true。其余情况 agree=false，grants=[]。",
     "2. 她附带的动作（若有）不一定成：可能落到你身上，也可能被你躲开、挡开、只成一半——由你判 actOutcome（done/partial/missed/blocked/none）。",
     "3. 你不是按钮。她这一拍若是在求你应一件事（招数为 索要 / 双修 / 结缘 / 洞房大婚 / 交易 / 论道）——答不答应（agree）看你的本性、此刻的情分、她的筹码、所求和门槛：松动度到了门槛你才「可以」答应，但也可以仍不答应（看你的性子：纯净的人不被轻薄打动，逐利的人看东西值不值，高傲的人不吃硬）。没到门槛绝不能答应，只可松动、拒绝、恼、逗回去、讨价还价。",
     "4. 若你答应了所求（agree=true），在 grants 里如实列出你给她的东西（kind: \"item\" 的物品名与数量；没有实物可给就给空数组）。不要凭空变出你拿不出的东西（例如你身上没有的神器）。",

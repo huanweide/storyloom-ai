@@ -4113,9 +4113,8 @@ useEffect(() => {
               <option value="real">难度：真实</option>
             </select>
           )}
-          {/* 扮演选择（2026-11-26 重做）：活着锁死，只有主角死亡判定成立才准换视角。
-              此前这里随时可下拉换人＝瞬间换人 bug，与"换人就是换视角、要切下一章"冲突。 */}
-          {saga.narrativeMode !== "god" && saga.playAsCandidates.length > 0 && !saga.ensemble && (
+          {/* 扮演选择（2027-01-02）：在世时不再占着灰框显示「在世·锁定」，只有主角死亡判定成立才出现接替选择器。 */}
+          {protagonistDead && saga.narrativeMode !== "god" && saga.playAsCandidates.length > 0 && !saga.ensemble && (
             <select
               value={saga.playAsName || ""}
               onChange={(e) => {
@@ -4123,15 +4122,11 @@ useEffect(() => {
                 void doSwitchView("take-over", e.target.value);
               }}
               disabled={!protagonistDead}
-              title={protagonistDead
-                ? "主角已死——选一个角色，从 TA 的视角开始下一章"
-                : "换人锁定：主角死亡判定成立后才可换视角（在角色卡走死亡抉择）"}
+              title="主角已死——选一个角色，从 TA 的视角开始下一章"
               className="zm-topctl"
             >
-              <option value={saga.playAsName || ""}>
-                {protagonistDead ? "选择接替者…" : `扮演：${saga.playAsName || "主角"}（在世·锁定）`}
-              </option>
-              {protagonistDead && saga.playAsCandidates.filter((c) => c.name !== saga.playAsName).map((c) => (
+              <option value={saga.playAsName || ""}>选择接替者…</option>
+              {saga.playAsCandidates.filter((c) => c.name !== saga.playAsName).map((c) => (
                 <option key={c.name} value={c.name}>接替：{c.name}{c.role ? `（${c.role}）` : ""}</option>
               ))}
             </select>
@@ -4153,6 +4148,16 @@ useEffect(() => {
               ))}
             </select>
           )}
+          {/* 右上角直达完整设置页（API / 模型 / 画图 / 外观主题等） */}
+          <a
+            href="/settings"
+            className="zm-topctl inline-flex items-center gap-1.5 no-underline"
+            title="更多设置：模型与 API、画图接口、外观主题等"
+            data-topbar-settings="1"
+          >
+            <Icon name="settings" size={13} className="shrink-0" />
+            <span>设置</span>
+          </a>
           {/* 顶栏「+ 新章」已删（2027-01-02 斯瑞：目前没用）——需要新章时走「结束本章 → 继续下一章」或空态「开启新章」 */}
         </div>
       </div>

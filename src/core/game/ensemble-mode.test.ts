@@ -79,11 +79,13 @@ describe("群像制接线（源码级防回流）", () => {
     expect(schema).toContain("ensemble          Boolean  @default(false)");
   });
 
-  it("UI：群像制收起「沉浸」、换「跟随」选择器；主角制的死亡闸门与「锁定」标法原样保留", () => {
+  it("UI：群像制收起「沉浸」、换「跟随」选择器；主角在世时不再占着锁定灰框，仅死亡出现接替，右上角直达 /settings", () => {
     expect(page).toContain("saga.ensemble ? [] : [{ v: \"first\"");
     expect(page).toContain("镜头：群像（不固定跟随）");
     expect(page).toContain("setCameraPerson");
-    // 主角制的锁定闸门不许被顺手删掉——两条体制并存，不是替换
-    expect(page).toContain("扮演：${saga.playAsName || \"主角\"}（在世·锁定）");
+    expect(page).not.toContain("（在世·锁定）");
+    expect(page).toContain("{protagonistDead && saga.narrativeMode !== \"god\" && saga.playAsCandidates.length > 0 && !saga.ensemble && (");
+    expect(page).toContain('data-topbar-settings="1"');
+    expect(page).toContain('href="/settings"');
   });
 });

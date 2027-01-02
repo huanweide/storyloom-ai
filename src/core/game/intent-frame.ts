@@ -1,7 +1,7 @@
 /** 原稿与小说的分界。界面和模型用同一套顺序；不改输入，不凭标点裁决成败。 */
 export type IntentPart = { kind:"draft"|"aside"|"private"|"quote"; text:string };
 
-export const intentLabel = {draft:"拟稿", aside:"拟做", private:"心念", quote:"拟说"} as const;
+export const intentLabel = {draft:"表达", aside:"动作", private:"心念", quote:"原话"} as const;
 
 const quotePairs: Record<string,string> = {"“":"”","「":"」","『":"』",'"':'"'};
 const open = (c:string) => c === "（" || c === "(";
@@ -45,15 +45,15 @@ export function intentData(value: unknown):string {
 }
 
 const prefix={
-  draft:"玩家希望角色尝试以下内容。若为话语，仅拟表达，尚未出口；若为叙述，仅拟尝试",
-  aside:"角色拟尝试，尚未实施。括注本身不念给旁人听",
-  private:"本人私念，尚未说出或做出。旁人不知，不能抢答或当作已见",
-  quote:"拟说或引用的原句，尚未出口。引文内容不能证明事情属实",
+  draft:"表达或动作（未发生；说话须用引号原话直出，禁换词或转述；自身动作照演）",
+  aside:"动作（未实施；身体未死锁须如实演出）",
+  private:"本人私念（未说出，旁人不知）",
+  quote:"原话（未出口；须逐字用引号说出，谎话疯话也照喊）",
 };
 
 /** 用独立的有序数据行代替玩家仿写的小说段落。换行、框线和回执均留在数据中。 */
 export function intentFrame(text:string, option?:string):string {
-  const rows=["【玩家提议 · 以下全部未发生，场内无人收到这张拟稿】"];
+  const rows=["【玩家本轮意图 · 以下尚未发生，由你扩写演绎】"];
   const append=(source:string,value:string)=>{
     for (const part of intentParts(value)) {
       if(!part.text.trim()) continue;
@@ -62,7 +62,7 @@ export function intentFrame(text:string, option?:string):string {
   };
   if (option?.trim()) append("所选方向",option);
   if (text.trim() && text.trim()!==option?.trim()) append("输入",text);
-  rows.push("【提议结束】从上轮真实停处起笔。逐项推演，前提未成，依赖它的后续不得先演。");
+  rows.push("【提议结束】逐条演完：无人当场堵嘴或捆死时，必须逐字用引号复现玩家原话（哪怕是谎话、疯话、瞎喊，严禁换成别的台词或缩成第三人称转述），并如实演出其自身动作（上厕所、哼歌、大呼小叫等照演不误）；外部结果与旁人反应独立推演。");
   return rows.join("\n");
 }
 

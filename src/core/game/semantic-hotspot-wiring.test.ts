@@ -80,9 +80,11 @@ describe("语义热点 · 接线（正文人名可点 → 弹角色卡 → 新�
 
   // ── 2026-11-26 第二轮：换人闸门 / 接着玩 / 语义降级 ──
 
-  it("⑧ 瞬间换人后门已封：顶栏下拉禁用、无限时 PATCH playAsName", () => {
+  it("⑧ 瞬间换人后门已封：在世不显示换人下拉（仅死亡出现）、无限时 PATCH playAsName，右上角直达设置", () => {
     expect(page).toContain("disabled={!protagonistDead}");
-    expect(page).toContain("换人锁定：主角死亡判定成立后才可换视角");
+    expect(page).toContain("protagonistDead && saga.narrativeMode !== \"god\"");
+    expect(page).toContain("选择接替者…");
+    expect(page).toContain('data-topbar-settings="1"');
     // 旧的 setPlayAs（随时 PATCH）已删除，只留注释说明
     expect(page).not.toContain("const setPlayAs = async");
     const panel = read("src/components/game/saga/CharacterSheetPanel.tsx");

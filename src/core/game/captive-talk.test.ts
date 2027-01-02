@@ -164,4 +164,14 @@ it("脱身后仍记住经历，不把旧档第三人称评语当成角色原话"
 it("旧对话误拼判断时不依赖中间空格",async()=>{
  const {cleanCaptiveSpeech}=await import("./captive-speech");
  expect(cleanCaptiveSpeech("我不同意。对方来意不明。")).toBe("我不同意。");
+ expect(cleanCaptiveSpeech("别拿她当筹码。 不拜师，也不许对方拿姜泥说事。")).toBe("别拿她当筹码。");
+});
+it("一刀捅身触发真实伤痛与畏惧暴涨，不再按平日口气接话",async()=>{
+ const c=game();
+ writer.mockResolvedValueOnce(JSON.stringify({reply:"嘶——你疯了！别捅了！"}));
+ const plan=await planCaptiveTalk(c,"talk","（一刀捅他身上）再他妈废话","direct");
+ expect(plan.addFear).toBe(24);
+ const sentPayload=String(writer.mock.calls[0]?.[1]||"");
+ expect(sentPayload).toContain("刚真的动手伤了你");
+ expect(sentPayload).not.toContain("按平日口气");
 });

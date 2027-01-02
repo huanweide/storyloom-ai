@@ -116,13 +116,15 @@ Export to TXT, Markdown, HTML, EPUB, or DOCX — all packaged locally.
 - You don't want to run anything locally or touch `npm` — open the **[static UI preview](https://huanweide.github.io/storyloom-ai/)** to click through the home screen, novel workspace, first-person gamebook and WeChat-style chat (built-in sample data; no AI calls, no input saved), or browse the **[product site](https://huanweide.github.io/storyloom-ai/site/)** for real screenshots. For the full writing workflow and AI generation, download the desktop app or run it locally;
 - You only write one-off short copy, social posts, or similar throwaway text.
 
-**Current version: v3.131.0 (Stable Release)** · local SQLite · 17 starter presets · 6 themes · MIT licensed
+**Current version: v3.132.0 (Stable Release)** · local SQLite · 17 starter presets · 6 themes · MIT licensed
 
-[Windows installer](https://github.com/huanweide/storyloom-ai/releases/download/v3.131.0/Storyloom-3.131.0-setup.exe)
+[Windows installer](https://github.com/huanweide/storyloom-ai/releases/download/v3.132.0/Storyloom-3.132.0-setup.exe)
 
 The Windows installer supports automatic updates and optional [local 3D assets](docs/LOCAL_ASSETS.md).
 
 Choose an action from a character’s wardrobe and continue the story from that moment. Witnesses remember what happened, and characters carry their equipment and relationships from one scene to the next.
+
+![3D Battle Stage & Martial Ultimates](docs/site/screenshots/battle-3d-combat.png)
 
 ![Town exploration](docs/site/screenshots/town.png)
 

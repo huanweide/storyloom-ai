@@ -54,6 +54,16 @@
 - **城镇坊市 + 多轮对手戏（告别死板按钮）**：进入坊市可逛回春堂买卖讲价、和行商立约定（active / fulfilled / broken 统一收账）、上擂台或挑战副本；切磋、赠礼、拜师、结道侣先和 NPC 按人设真实过招搭话，再由过程与条件共同落定。
 
 <details open>
+<summary><b>v3.132.0 · 立体战阵特效、玩家原话复现与在押人物拟人化</b></summary>
+
+- 八方战阵升级为立体沙盘视角与仙侠气劲特效，个人绝技加入一闪起势与多波天降落击，跨级交手回归功法与招式博弈。
+- 回合意图忠实复现玩家原话并顺势扩写，上厕所、哼歌、大呼小叫照演不误，抢夺与拆袋所得真实入账。
+- 在押人物对话与立约全面拟人化，强区分普通约书与天道誓言，去掉法务抠字眼与复读，动刀与高畏惧有真实反应。
+- 顶栏右上角去掉在世锁定占格，新增直达完整设置页的入口，方便随时调整模型与生图配置。
+
+</details>
+
+<details>
 <summary><b>v3.131.0 · 回合意图、叙事文风与逐招交手</b></summary>
 
 - 回合意图分开显示拟做的事、拟说的话和心念。旁人只回应实际听见、看见的部分。
@@ -151,13 +161,15 @@
 
 **全程你的文字归你**：本地跑一个字节不出本机；云端部署时数据在你自己的 Turso 库里。
 
-**当前版本：v3.131.0 · 正式版** · Windows 安装版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
+**当前版本：v3.132.0 · 正式版** · Windows 安装版 · 本地 SQLite · 17 个内置示范预设 · 6 档界面主题 · MIT 开源
 
 ![游戏实拍 · 城墙下：水墨沉浸现场，在场人物与行动交手](docs/site/screenshots/game-scene.png)
 
-![游戏实拍 · 天下事说书卷轴：会自己长的江湖大事](docs/site/screenshots/world-arcs.png)
+![游戏实拍 · 立体战阵交锋：烈阳掌破防、仙气光轮与实时战录回放](docs/site/screenshots/battle-3d-combat.png)
 
-![游戏实拍 · 自己去打听：规矩榜、碑文与 NPC「你不配问」拒答](docs/site/screenshots/game-lore.png)
+![游戏实拍 · 个人绝技奥义：飞花剑谱漫天剑雨与逐招回看](docs/site/screenshots/battle-3d-ultimate.png)
+
+![游戏实拍 · 天下事说书卷轴：会自己长的江湖大事](docs/site/screenshots/world-arcs.png)
 
 ![游戏实拍 · 物在其中：装裱画框与品质朱印，自动出图](docs/site/screenshots/world-items.png)
 
@@ -187,7 +199,9 @@
 
 ![水墨分区地图 · 在场与探索](docs/site/screenshots/game-map.png)
 
-![战录一本账 · 交手、胜负与谁知情](docs/site/screenshots/game-battle.png)
+![立体战阵交锋 · 烈阳掌破防、仙气光轮与实时战录回放](docs/site/screenshots/battle-3d-combat.png)
+
+![个人绝技奥义 · 飞花剑谱漫天剑雨与逐招回看](docs/site/screenshots/battle-3d-ultimate.png)
 
 ![人物卡 · 此身、头像与家系](docs/site/screenshots/game-person.png)
 
@@ -301,7 +315,7 @@
 > Windows 用户下载安装程序，按提示完成安装。
 
 - **下载地址**：[GitHub Releases · 最新版](https://github.com/huanweide/storyloom-ai/releases/latest)
-- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.131.0/Storyloom-3.131.0-setup.exe)** · 支持自动更新。
+- **[Windows 安装版](https://github.com/huanweide/storyloom-ai/releases/download/v3.132.0/Storyloom-3.132.0-setup.exe)** · 支持自动更新。
 - 3D 人物与换装素材由玩家在本机提供。[素材目录](docs/LOCAL_ASSETS.md)
 - **自动更新**：每次启动自动检查新版，后台下载，退出或重启时静默安装；设置页与托盘菜单都可手动触发。更新源是 GitHub Releases 上的 `latest.yml`。
 - **首次运行被 Windows SmartScreen 拦？** 这是正常的「未代码签名」提示，不是病毒，点「更多信息 → 仍要运行」即可。

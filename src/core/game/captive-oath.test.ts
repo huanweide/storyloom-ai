@@ -53,3 +53,27 @@ it.each(["可以，但你得先放我走。","我不认。","等我想想。","�
  expect(d.decision).toBe("refuse");
  expect(()=>signOath(c,d.id)).toThrow();
 });
+it.each(["别动刀了，我签！我拜你为师，但你说话得算数！","行，我认栽，放我一条生路行不行？"])("活人咬牙服软带转折或反问时不再误杀：%s",async reply=>{
+ const c=game();
+ vi.mocked(completeText).mockResolvedValueOnce(JSON.stringify({decision:"accept",reply}));
+ const d=applyProposal(c,await planProposal(c,terms));
+ expect(d.decision).toBe("accept");
+});
+it("放宽每方条款至一百六十字，一百二十字条款可正常拟定",async()=>{
+ const c=game();
+ vi.mocked(completeText).mockResolvedValueOnce(JSON.stringify({decision:"accept",reply:"行，我认栽签了。"}));
+ const longTerms="我答应拜你为师，出去以后不找你麻烦也不派北凉的人寻你晦气，往后见了面也给你几分薄面，绝不因为今天的事跟你翻旧账。".repeat(2);
+ expect(longTerms.length).toBeGreaterThan(72);
+ expect(longTerms.length).toBeLessThanOrEqual(160);
+ const d=applyProposal(c,await planProposal(c,{kind:"disciple",terms:longTerms,mine:"放我走，不伤我性命。",heaven:true}));
+ expect(d.decision).toBe("accept");
+});
+it("普通约书显式与天道誓言强区分，严禁复读天道誓言",async()=>{
+ const c=game();
+ vi.mocked(completeText).mockResolvedValueOnce(JSON.stringify({decision:"accept",reply:"好，既然只是普通约书，本世子认了！"}));
+ const d=await planProposal(c,{kind:"disciple",terms:"拜我为师",mine:"不伤害你，放你走",heaven:false});
+ expect(d.decision).toBe("accept");
+ const [sys,usr]=vi.mocked(completeText).mock.lastCall||[];
+ expect(String(sys)).toContain("严禁再提『天道誓言不是儿戏』");
+ expect(String(usr)).toContain("普通约书（不是天道誓言");
+});

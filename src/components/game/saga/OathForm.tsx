@@ -32,8 +32,8 @@ export function OathForm({me,name,busy,draft,oaths,send}:Props){
  </div>:<form className={style.draft} onSubmit={e=>{e.preventDefault();send("propose",{kind,mine,terms,heaven})}}>
    <div className={style.row}>{(Object.keys(kinds) as (keyof typeof kinds)[]).map(k=><button key={k} disabled={busy} type="button" aria-pressed={kind===k} onClick={()=>setKind(k)}>{kinds[k]}</button>)}</div>
    {kind!=="custom"&&<p>{kind==="disciple"?name+"拜"+me+"为师，"+me+"收"+name+"为徒。":name+"不再追究"+me+"此次擒拿之事。"}</p>}
-   <label>{name}应允<textarea maxLength={72} rows={2} disabled={busy} value={terms} onChange={e=>setTerms(e.target.value)} placeholder="写明他答应的事"/></label>
-   <label>{me}应允<textarea maxLength={72} rows={2} disabled={busy} value={mine} onChange={e=>setMine(e.target.value)} placeholder="写明你答应的事"/></label>
+   <label>{name}应允<textarea maxLength={160} rows={3} disabled={busy} value={terms} onChange={e=>setTerms(e.target.value)} placeholder="写明他答应的事"/></label>
+   <label>{me}应允<textarea maxLength={160} rows={3} disabled={busy} value={mine} onChange={e=>setMine(e.target.value)} placeholder="写明你答应的事"/></label>
    <div className={style.row}><label><input type="checkbox" checked={heaven} disabled={busy} onChange={e=>setHeaven(e.target.checked)}/> 天道誓言</label>
    <button className={style.submit} disabled={busy||kind==="custom"&&!(mine.trim()||terms.trim())}>{busy?"等回话…":"递约"}</button></div>
  </form>}

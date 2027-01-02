@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
-import { buildActionPrompt, buildPlayerActionGrounding } from "./game-prompts";
+import { buildActionPrompt, buildGameSystemPrompt, buildPersonaContract, buildPersonaRoundAnchor, buildPlayerActionGrounding } from "./game-prompts";
 import { intentParts, intentFrame } from "./intent-frame";
 import { interpretTurn, renderTurnIntent, intentClosing } from "./turn-intent";
-import type { GameActionInput } from "./types";
+import type { GameActionInput, GameSessionContext } from "./types";
 
 const raw="（回房间扫叫）哈啊，青青我痛，被打了、（想脱光自己）";
 const input:GameActionInput={sessionId:"replay",actionType:"custom",actionText:raw};
@@ -60,5 +60,50 @@ describe("玩家原话进场前",()=>{
     expect(a.plan?.firstSpan||"").toBe("");expect(a.tags).toEqual([]);
     const b=await interpretTurn({...input,actionText:"（去码头）（想讨回旧物）"},"阮白",before,read);
     expect(b.plan?.firstSpan).toBe("去码头");
+  });
+  it("玩家台词须用引号完整复现原话，严禁缩成第三人称转述概括",()=>{
+    const shout="徐骁，果然是你！兄弟们，快，青楼的兄弟们护我！北凉王要刺杀我";
+    const action=buildActionPrompt({...input,actionText:shout});
+    const grounding=buildPlayerActionGrounding();
+    const closing=intentClosing(before);
+    const persona=buildPersonaContract({name:"阿飞",role:"主角",briefDescription:"",otherNames:["徐骁","陆九爷"],person:"third"});
+    const anchor=buildPersonaRoundAnchor("阿飞");
+    expect(action).toContain(shout);
+    expect(action).toContain("逐字用引号复现玩家原话");
+    expect(grounding).toContain("扩写与现场演绎者");
+    expect(grounding).toContain("严禁缩水成第三人称转述概括");
+    expect(closing).toContain("引号完整复现原话");
+    expect(closing).toContain("严禁缩成第三人称旁白转述");
+    expect(persona).toContain("扩写与现场演绎者");
+    expect(persona).toContain("引号完整复现原话");
+    expect(anchor).toContain("引号完整复现玩家原话");
+  });
+  it("小说档与沉浸档均明确照演人类日常与奇葩行为（上厕所/哼歌/大呼小叫）",()=>{
+    const baseCtx={
+      bookName:"测试书",chapterTitle:"第一章",chapterOutline:"",existingContent:"",worldSetting:"",characters:[],
+      currentRound:1,totalWords:300,maxWords:3000,plotProgress:10,items:[],entities:[],worldFacts:[],worldLore:[],previousTurns:[],playAsName:"阿飞",
+    } as unknown as GameSessionContext;
+    const third=buildGameSystemPrompt({...baseCtx,narrativeMode:"third"});
+    const first=buildGameSystemPrompt({...baseCtx,narrativeMode:"first"});
+    const grounding=buildPlayerActionGrounding();
+    for(const text of [third,first,grounding]){
+      expect(text).toContain("上厕所");
+      expect(text).toContain("哼歌");
+      expect(text).toContain("大呼小叫");
+    }
+  });
+  it("抢夺得手与拆包清点要求写入 CI|获得 与 MONEY| 正数回执以真实入账",()=>{
+    const baseCtx={
+      bookName:"测试书",chapterTitle:"第一章",chapterOutline:"",existingContent:"",worldSetting:"",characters:[],
+      currentRound:1,totalWords:300,maxWords:3000,plotProgress:10,items:[],entities:[],worldFacts:[],worldLore:[],previousTurns:[],playAsName:"阿飞",narrativeMode:"third",
+    } as unknown as GameSessionContext;
+    const sys=buildGameSystemPrompt(baseCtx);
+    const act=buildActionPrompt({...input,actionText:"拆开抢来的钱袋看看有什么"});
+    expect(sys).toContain("拆开已到手的钱袋");
+    expect(sys).toContain("CI|获得|具体物品名|数量|主角");
+    expect(sys).toContain("偷抢得手或拆开钱袋/包裹点出的碎银灵石");
+    expect(act).toContain("===角色物品变动===");
+    expect(act).toContain("CI|获得/消耗|物品名|数量|主角");
+    expect(act).toContain("拆钱袋点出银钱收进怀里");
   });
 });
