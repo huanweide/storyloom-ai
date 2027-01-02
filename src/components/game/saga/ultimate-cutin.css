@@ -179,18 +179,18 @@
 .bf-ult[data-phase="sustain"] .bf-ult-cap { opacity: 1; }
 .bf-ult[data-phase="done"]:not([data-keep="true"]) .bf-ult-cap { opacity: 0; transition: opacity 0.25s; }
 
-/* 持续击打：五拍闪白，一拍一拍叠上去 */
+/* 持续击打：五拍闪白，一拍一拍叠上去（整幅铺满，不切格子） */
 .bf-ult-hits {
   position: absolute;
   inset: 0;
   z-index: 7;
   pointer-events: none;
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
 }
 .bf-ult-hits i {
+  position: absolute;
+  inset: 0;
   display: block;
-  background: radial-gradient(ellipse at 50% 52%, #fffdf2d8, color-mix(in oklch, var(--u-glow) 60%, transparent) 38%, transparent 74%);
+  background: radial-gradient(ellipse at 42% 50%, #fffdf2c8, color-mix(in oklch, var(--u-glow) 45%, transparent) 44%, transparent 82%);
   opacity: 0;
   mix-blend-mode: screen;
 }
