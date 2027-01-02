@@ -24,3 +24,20 @@ it("未出手的对手不准代查、重写、换招，不能根据错误区分�
   expect(mocks.completeText).not.toHaveBeenCalled();
   expect(mocks.updateSheets).not.toHaveBeenCalled();
 });
+
+it("徒手即可选择四种招意，换招只保留一式，伪造招式不落卡也不调用模型",async()=>{
+  const characterSheets={沈青:{} as Record<string,any>};
+  mocks.findUnique.mockResolvedValue({playAsName:"沈青",characterSheets});
+  mocks.updateSheets.mockImplementation(async (_id,fn)=>fn({sheets:characterSheets}));
+  const ask=(form:string,newArt="直拳")=>POST(new NextRequest("http://localhost/api/game/ultimate",{
+    method:"POST",body:JSON.stringify({name:"沈青",sagaId:"s",createTechnique:true,newArt,form}),
+  }));
+  for(const form of ["透劲","追影","回澜","摧锋"]){
+    expect((await ask(form)).status).toBe(200);
+    expect(characterSheets.沈青.ultimate.signature).toMatchObject({art:"直拳",form});
+  }
+  expect((await ask("虚构")).status).toBe(400);
+  expect((await ask("透劲","未学神掌")).status).toBe(400);
+  expect(characterSheets.沈青.ultimate.signature.form).toBe("摧锋");
+  expect(mocks.completeText).not.toHaveBeenCalled();
+});

@@ -114,7 +114,7 @@ describe("花厅和风雨楼", () => {
     talk.tableTalk.mockImplementation(actual.tableTalk);
     talk.recordTableTalk.mockImplementation(actual.recordTableTalk);
     const s=quiet();
-    s.sheets.九娘.masked=true;
+    s.sheets.九娘.marketMask={source:"黑市",paid:16,worn:true,round:1};
     originate(s,{actor:"九娘",claim:"远处有艘小船，天明前离了港。",place:"渡口",city:"落石镇",open:true});
     play(s,"join");
     play(s,"reply",undefined,"后来呢？");
@@ -197,7 +197,7 @@ describe("花厅和风雨楼", () => {
   });
   it("蒙面客开口不露真名，失言和敷衍只回传玩家的话", () => {
     const s = quiet();
-    s.sheets.九娘.masked = true;
+    s.sheets.九娘.marketMask = {source:"黑市",paid:16,worn:true,round:1};
     talk.tableTalk.mockReturnValue(sample);
     play(s,"join");
     expect(read(s).group?.quotedBy).toBe("蒙面客");
@@ -228,7 +228,7 @@ describe("花厅和风雨楼", () => {
   });
   it("加入不自动获得凭证，接话才记关系；蒙面者不因加入而露名", () => {
     const s = quiet();
-    s.sheets.九娘.masked = true;
+    s.sheets.九娘.marketMask = {source:"黑市",paid:16,worn:true,round:1};
     play(s, "join");
     expect(JSON.stringify(read(s).group)).not.toContain("九娘");
     expect(read(s).access).toBe(false);

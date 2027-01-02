@@ -1,3 +1,5 @@
+import {privateOathVoice} from "@/core/game/oath-opinion";
+import {MASK_CHANNEL} from "@/core/game/market-mask";
 import { canWhisper, voicePrompt,knowsVoice } from "@/core/game/companions";
 import { canStandHere, companionVoice, linkedVoice } from "@/core/game/boon-presence";
 /**
@@ -29,7 +31,10 @@ import { canStandHere, companionVoice, linkedVoice } from "@/core/game/boon-pres
 
 import { disclose, readIntel } from "@/core/game/world-intelligence";
 import { beginTidingsChat, finishTidingsChat } from "@/core/game/tidings-chat";
-import { stateWriter } from "@/core/game/state-write";
+import { stateWriter, StateWriteError } from "@/core/game/state-write";
+import { cleanCaptiveHistory,cleanCaptiveSpeech,displayCaptiveThread } from "@/core/game/captive-speech";
+import { captiveRecall } from "@/core/game/captive";
+import { sendCaptiveMessage } from "@/core/game/captive-talk-service";
 import { bumpSagaRelations } from "@/core/game/character-relation";
 import { hatredPrompt } from "@/core/game/world-hatred";
 import { NextRequest } from "next/server";
@@ -108,6 +113,7 @@ interface Body {
 }
 
 interface Sheet {
+  battleCaptive?: {holder:string;id:string};
   role?: string;
   title?: string;
   age?: string;
@@ -179,6 +185,23 @@ export async function POST(req: NextRequest) {
     ? (session.saga.characterSheets as Record<string, Sheet>)
     : {};
   const round = session.currentRound || 0;
+  if (meSheet0?.battleCaptive) return json({ok:false,error:"此刻无法向外传音。"},403);
+  if (sheets[peer]?.battleCaptive && !threads.some(t=>t.kind==="group"&&t.with===peer)) {
+    try {
+      const {reply,notes,thread,fallback,promises}=await sendCaptiveMessage(sessionId,me,peer,text);
+      const frames=[
+        {type:"token",from:peer,content:reply},
+        {type:"done",persisted:true,fallback,thread:{...thread,messages:thread.messages.slice(-12)},
+          delta:{notes,rejected:[],newCards:[],got:[],offers:[],promises:promises.map(p=>({...p,line:describePromise(p)}))}}
+      ];
+      return new Response(frames.map(f=>"data: "+JSON.stringify(f)+"\n\n").join(""),{
+        headers:{"Content-Type":"text/event-stream","Cache-Control":"no-cache"}
+      });
+    } catch(error) {
+      if(error instanceof StateWriteError)return json({ok:false,error:error.message},error.status);
+      return json({ok:false,error:"传音未能送达。"},409);
+    }
+  }
   const seed = stableSeed(session.id);
   const place = ext.places?.current || "";
   // P1 三层状态：心情（会过期）/ 约定（会到期）/ 听闻录（谁提过谁）
@@ -456,7 +479,7 @@ export async function POST(req: NextRequest) {
       })
     : [peer]).filter(name => {
       const state = bodyState(sheets[name]);
-      return !state.unconscious && state.speech === "clear";
+      return !sheets[name]?.battleCaptive && !state.unconscious && state.speech === "clear";
     });
 
   // 对每个回话者的系统提示（信息差按人算——群里各知道各的）
@@ -514,7 +537,7 @@ export async function POST(req: NextRequest) {
     // 三层记忆（2026-11-23）：长期记忆全带 + 经历流三档筛（≤400 字）。
     // 这是"是他本人"和"token 可控"的统一解——不是全塞，是按这段对话筛。
     const memBlock = buildMemoryBlock({
-      events: ext.npcEvents,
+      events: ext.npcEvents?.map(e=>e.kind==="talk"?{...e,line:cleanCaptiveHistory(e.line)}:e),
       longTerm: biographyToPromptText((sheets[speaker] as { biography?: unknown } | undefined)?.biography, 3) || sheets[speaker]?.memory,
       name: speaker,
       viewer: me,
@@ -586,6 +609,8 @@ export async function POST(req: NextRequest) {
     const prompt = [
       `你在扮演「${speaker}」，正在跟${me}用${setting}的方式聊天。${others}`,
       voicePrompt(sheets,speaker),
+      MASK_CHANNEL,privateOathVoice(sheets,speaker,me),
+      captiveRecall(sheets[speaker]),
       ...(spirit && !linkedVoice(sheets[speaker],me)?["对方只知道你与宿主的公开联系。不可泄露宿主私语，投影只可说话，不能触物。"]:[]),
       ...(linkedVoice(sheets[speaker],me) ? [companionVoice(sheets[speaker],me),
         "传音可以提醒、商议和回顾。奖励只在主线实际交付，勿在聊天中宣告到账。"] : []),
@@ -651,7 +676,7 @@ export async function POST(req: NextRequest) {
       }
       if (isGroup) return { role: "assistant" as const, content: `${m.from}：${m.text}` };
       // 私聊：对方的话不带前缀（真机踩过：带了模型就在回复里也加「林舟：」）
-      return { role: "assistant" as const, content: m.text };
+      return { role: "assistant" as const, content: m.by==="npc"?cleanCaptiveSpeech(m.text):m.text };
     });
   }
 
@@ -686,7 +711,7 @@ export async function POST(req: NextRequest) {
       if (!responders.length) {
         send({ type:"silent", from:peer, reason:"暂时没有回应。" });
         send({ type:"done", fallback:false, persisted:true, thread:{
-          id:withMine.id,with:withMine.with,kind:withMine.kind,messages:withMine.messages.slice(-12),status:withMine.status,
+          id:withMine.id,with:withMine.with,kind:withMine.kind,messages:displayCaptiveThread(withMine).messages.slice(-12),status:withMine.status,
         }});
         if (!clientClosed) controller.close();
         return;
@@ -995,7 +1020,7 @@ export async function POST(req: NextRequest) {
           id: repliedThread.id,
           with: repliedThread.with,
           kind: repliedThread.kind,
-          messages: repliedThread.messages.slice(-12),
+          messages: displayCaptiveThread(repliedThread).messages.slice(-12),
           status: repliedThread.status,
           resolved: repliedThread.resolved,
         },

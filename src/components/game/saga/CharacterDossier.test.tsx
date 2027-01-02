@@ -29,8 +29,8 @@ it("概览不触发推演，点击穿戴打开对应工坊物并按编号卸下"
     onUseItem={() => { throw Error("不得按名称切换装备"); }}/>);
   expect(screen.getByText("29岁")).toBeInTheDocument();
   expect(screen.getByText("西市")).toBeInTheDocument();
-  expect(screen.getByText("0")).toBeInTheDocument();
-  expect(screen.getByText("41")).toBeInTheDocument();
+  expect(screen.getByText("0%")).toBeInTheDocument();
+  expect(screen.queryByText("体力")).toBeNull();
   expect(screen.getByText("南城 · 制衣坊")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"本事"}));
   expect(screen.getByRole("button",{name:"推演成长"})).toBeEnabled();

@@ -9,6 +9,7 @@ import { numberedName, personalPieces } from "@/core/game/item-reference";
 import { word } from "@/core/game/power-panel";
 import styles from "./StudyPanel.module.css";
 import { ArtPlate } from "./ArtPlate";
+import { vitality } from "@/core/game/combat-vitals";
 import { ArtBench } from "./ArtBench";
 
 type Props = {
@@ -37,7 +38,7 @@ export function StudyPanel({sheet,self,items,disabled,onAct,foundations=[],showI
   const selected=(name:string)=>!school || categoryOf(name)===school;
   const actor=sheet.name;
   const status=sheet.status||{};
-  const stamina=sheet.trainingState?.stamina??status.stamina;
+  const stamina=vitality(sheet)??100;
   const weak=stamina<8 || status.spirit<5 || sheet.trainingState?.fainted || status.hp===0 || sheet.imprisoned;
   const inactive=disabled||!showInput;
   const fill=(action:string)=>{
@@ -54,7 +55,7 @@ export function StudyPanel({sheet,self,items,disabled,onAct,foundations=[],showI
   return <section className={styles.study} aria-label={self?"修习本领":"当面请教"}>
     <header>
       <h4>{self?"修习":"教习 · "+about}</h4>
-      {self && <small>{[status.location,stamina==null?"":stamina<16?"气力将尽":"气力尚足",
+      {self && <small>{[status.location,stamina<16?"气血将尽":"气血尚足",
         status.spirit==null?"":status.spirit<10?"神疲":"心神清明",sheet.powerPanel?.madness].filter(Boolean).join(" · ")}</small>}
     </header>
     <nav className={styles.chips} aria-label="本事谱系">

@@ -55,4 +55,36 @@ describe("大招 Cut-in（正文内嵌）", () => {
     expect(fig().getAttribute("data-phase")).toBe("done");
     expect(onDone).toHaveBeenCalledTimes(1);
   });
+
+  it("有 signature.title 时大字展示独创招名，并按根基功法挂 data-family 与默认仙气风格", () => {
+    const sigPlan = planUltimate({
+      move: {
+        actor: "沈青",
+        target: "陆云",
+        move: "穿云掌",
+        ultimate: true,
+        declaration: "破开守势。",
+        signature: {
+          title: "透岳穿云",
+          line: "破开守势。",
+          scene: "凝劲成一线。",
+          form: "透劲",
+          tone: "sun",
+          art: "穿云掌",
+        },
+      },
+      tone: "sun",
+    })!;
+    const { container } = render(<UltimateCutin plan={sigPlan} portrait="/hero.webp" fx={false} />);
+    const fig = container.querySelector(".bf-ult")!;
+    expect(fig.getAttribute("data-family")).toBe("palm");
+    expect(fig.getAttribute("data-style")).toBe("qi");
+    expect(fig.getAttribute("data-layout")).toBeTruthy();
+    expect(fig.getAttribute("data-emblem")).toBeTruthy();
+    expect(fig.getAttribute("data-choreo")).toBe("palm-press");
+    expect(container.querySelector(".bf-ult-eyestrip img")?.getAttribute("src")).toBe("/hero.webp");
+    expect(container.querySelector("canvas.bf-ult-fx")).toBeTruthy();
+    expect(container.querySelector(".bf-ult-glyphs")?.textContent).toBe("透岳穿云");
+    expect(container.querySelector(".bf-ult-seal")?.textContent).toContain("穿云掌");
+  });
 });

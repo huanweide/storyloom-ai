@@ -1,4 +1,6 @@
 "use client";
+import {trainingLevel,startingHp} from "@/core/game/combat-vitals";
+import {fittedLook} from "@/core/game/yunxi-fittings";
 import {useEffect,useState} from "react";
 import { artRows, battleStats, currentSlots, effectOf, previewArt, shortArt, SLOT_COUNT } from "@/core/game/study-loadout";
 import { lessonsOf, originOf, schools, categoryOf, type Card, type School } from "@/core/game/study-catalog";
@@ -76,12 +78,12 @@ export function ArtBench({sheet,items,books,foundations,school,sessionId,sagaId,
     edit(selected?list.filter(n=>n!==row.name):[...list,row.name]);
     tell("");
   }
-  async function create() {
+  async function create(form?:string) {
     if(!row||busy||!canCreate)return;
     lock(true);tell("");
     try{
       const res=await fetch("/api/game/ultimate",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({sagaId,name:sheet.name,newArt:row.name,createTechnique:true,regenerate:true,occasion:"换招",inspiration:idea})});
+        body:JSON.stringify({sagaId,name:sheet.name,newArt:row.name,createTechnique:true,form,regenerate:true,occasion:"换招",inspiration:idea})});
       const data=await res.json();
       const made=readSignature(data.signature,row.name);
       if(!res.ok||!data.ok||!made)throw Error(data.error||"未能悟招");
@@ -162,7 +164,8 @@ export function ArtBench({sheet,items,books,foundations,school,sessionId,sagaId,
         <label>以「{label}」为根基{signature?" · 成招后替换「"+signature.title+"」":""}
           <input value={idea} onChange={e=>setIdea(e.target.value)} maxLength={100} disabled={busy} placeholder="招意（可留空）"/>
         </label>
-        <div className={styles.actions}><button type="button" disabled={busy} onClick={()=>void create()}>{busy?"揣摩中…":"领悟"}</button>
+        <div className={styles.actions}>{Object.entries(signatureForms).map(([form,desc])=><button type="button" disabled={busy} key={form} title={desc} onClick={()=>void create(form)}>{form}</button>)}
+        <button type="button" disabled={busy} onClick={()=>void create()}>{busy?"揣摩中…":"领悟"}</button>
         <button type="button" disabled={busy} onClick={()=>setDrafting(false)}>作罢</button></div>
       </div>}
     </>}
@@ -174,6 +177,9 @@ export function ArtBench({sheet,items,books,foundations,school,sessionId,sagaId,
       <div>内功<strong>{baseline.qi} → {trial.qi}</strong></div>
       <button type="button" aria-pressed={testArmor} onClick={()=>tryArmor(!testArmor)}>{testArmor?"复原":live.armor?"试卸甲":"试穿甲"}</button>
     </div>
+    <div className={styles.passive}>气血 {startingHp(sheet,live.hp)}/{live.hp}　炼体 {trainingLevel(sheet)} 重 · 上限 +{trainingLevel(sheet)*6}
+      {trainingLevel(sheet)<10 && <>　进境 {(sheet.study?.conditioning||0)%2}/2</>}
+      {fittedLook(sheet.battleFashion)&&<>　时装 · {fittedLook(sheet.battleFashion)?.preset.name}</>}</div>
     {live.passives.length>0&&<div className={styles.passive}>常驻　{live.passives.map(n=>word(shortArt(n))).join(" · ")}</div>}
   </section>;
 }

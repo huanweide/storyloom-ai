@@ -9,7 +9,8 @@
  *   - 全程去多余括号、去工程词
  */
 import { useCallback, useEffect, useState } from "react";
-import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { CaptiveCounter } from "./CaptiveCounter";
+import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { BlackMarketStoreView } from "./BlackMarketStoreView";
 import { ScenePlayBar } from "./ScenePlayBar";
 
@@ -129,6 +130,10 @@ export function TownMarketDrawer({townPlace,
   }, [sessionId]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (tab !== "black" && tab !== "slave") return;
+    return onLedgerChanged(d => { if (d.source === "interact") void load(); });
+  }, [load, tab]);
 
   const act = async (payload: Record<string, unknown>, key: string) => {
     if (busy) return;
@@ -257,6 +262,9 @@ export function TownMarketDrawer({townPlace,
           <div style={{ flex: 1, minWidth: 0, maxWidth: 880, maxHeight: "100%", overflowY: "auto", backgroundColor: "#16110e", border: "1.5px solid #7d6140", padding: 15 }}>
             {msg && <div style={{ marginBottom: 10, padding: "9px 12px", backgroundColor: msg.err ? "#4b1f1a" : "#162d24", borderLeft: `3px solid ${msg.err ? "#e07a66" : "#69b092"}`, fontSize: 13.5 }}>{msg.text}</div>}
 
+            {(tab === "black" || tab === "slave") && mode === "goods" && (
+              <CaptiveCounter key={sessionId} sessionId={sessionId} disabled={!!busy}/>
+            )}
             {tab === "cloth" && mode === "goods" ? (
               <BlackMarketStoreView sessionId={sessionId} sagaId={sagaId} mode="cloth-shop" onBalanceChange={() => { void load(); onChanged?.(); }} />
             ) : tab === "black" && mode === "openstore" ? (

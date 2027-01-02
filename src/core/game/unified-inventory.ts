@@ -196,6 +196,11 @@ export function buildUnifiedInventory(input: {
     if (itemOwner !== owner) continue;
     const name = String(raw.name || "").trim();
     if (!name) continue;
+    // 抓获凭据不参与物品分类，也不能由旧穿戴账补为衣甲。
+    if (raw.captiveId) {
+      wornMap.delete(name);
+      continue;
+    }
     // 早期秘境只写 desc 和名称，已耗尽的物品仍按零份处理。
     const legacyLoot = raw.category === "quest" && raw.quantity == null && "desc" in raw;
     const qty = legacyLoot ? 1 : Math.max(0, Math.round(Number(raw.quantity) || 0));

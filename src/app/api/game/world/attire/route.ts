@@ -1,3 +1,4 @@
+import {fittedLook} from "@/core/game/yunxi-fittings";
 /**
  * 衣装与可见性（v3.45.0 P3 v2 · 玩法规则升级）
  *
@@ -117,6 +118,7 @@ function loadSession(sessionId: string) {
     select: {
       id: true,
       currentRound: true,
+      status:true,
       extensions: true,
       // v3.110.0：痕迹按「节」自然恢复，需要知道此刻在第几节
       sagaChapterId: true,
@@ -454,6 +456,7 @@ export async function GET(req: Request) {
     target: {
       name: target,
       gender,
+      battleFashion:fittedLook(targetSheet.battleFashion)?.saved,
       attire,
       arousal: deriveArousalSnapshot(targetSheet).value,
       context: attireContextLine(target, attire),
@@ -536,6 +539,28 @@ export async function POST(req: Request) {
   if (!targetSheet) return NextResponse.json({ ok: false, error: `人物卡里没有「${target}」` }, { status: 404 });
 
   const isSelf = target === me;
+  if(action==="battle_fashion"){
+    const sagaId=session.saga?.id;
+    if(!isSelf || !sagaId || sagaId!==body.sagaId || session.status!=="active")return NextResponse.json({error:"只能更换本人时装。"},{status:403});
+    try{
+      await stateWriter.updateSession(sessionId,({ext})=>{
+        const fight=ext.battleMemory?.current;
+        if((fight&&!fight.result)||ext.arena?.status==="fighting")throw new StateWriteError("收势后再换时装。",409);
+        return {result:true,withSheets:{sagaId,settle(latest){
+          const card=latest[target];
+          if(!Object.hasOwn(latest,target)||!card||card.dead)throw new StateWriteError("人物已离场。",409);
+          const look=fittedLook(body.look);
+          if(body.look===null)delete card.battleFashion;
+          else if(!look || look.saved.gender!==genderOfSheet(card))throw new StateWriteError("请重新选一套时装。",400);
+          else card.battleFashion=look.saved;
+          return {saveSheets:true};
+        }}};
+      });
+      return NextResponse.json({ok:true});
+    }catch(e){
+      return NextResponse.json({error:e instanceof StateWriteError?e.message:"时装未保存。"},{status:e instanceof StateWriteError?e.status:409});
+    }
+  }
   const hyPost = hydrateNpcProfile(targetSheet);
   const attire = targetSheet.attire ? attireOfSheetGendered(targetSheet) : hyPost.sheet.attire;
   const roundNum = session.currentRound || 0;

@@ -56,6 +56,10 @@ export interface RealmScore {
  *     「练气十二层」→ { rank: 4, level: 12 }
  *     「域界巅峰」→ { rank: null, level: 1, peak: true } —— 不认识，交给调用方放弃约束
  */
+export function cardRealm(s:Record<string,any> | null | undefined):string {
+  return String(s?.realm || s?.powerPanel?.realm || (typeof s?.cultivation==="object"?s.cultivation?.realm:s?.cultivation) || s?.level || "").trim();
+}
+
 export function parseRealm(realm?: string | null): RealmScore {
   const original = String(realm || "");
   const s = Object.entries(REALM_ALIASES)
@@ -64,7 +68,7 @@ export function parseRealm(realm?: string | null): RealmScore {
   const hit = RANKS.findIndex((r) => r && s.includes(r));
   return {
     rank: hit >= 0 ? hit + 1 : null,
-    level: numIn(s) ?? 1,
+    level: numIn(s) ?? (/圆满|巅峰|极致/.test(s)?10:/后期|后段/.test(s)?7:/中期|中段/.test(s)?4:1),
     peak: /巅峰|圆满|大圆满|极致/.test(s),
   };
 }
@@ -81,11 +85,7 @@ export interface CombatConstraint {
  * 两边差多少。
  *
  * 判据（只在**两边都认得**时给结果）：
- *   · 大境界差 ≥2       → crush（被压制，只许这一档结果）
- *   · 大境界差 1        → edge （撑得住几招，但下风）
- *   · 同境界差 ≥5 层    → crush
- *   · 同境界差 3-4 层   → edge
- *   · 其余              → even
+ *   跨大境界压制，同境只分高低。
  * 任一边 rank 为 null（作者自造境界）→ null，不约束。
  */
 export function combatConstraint(input: {
@@ -99,16 +99,13 @@ export function combatConstraint(input: {
   const rankGap = a.rank - b.rank;
   const levelGap = a.level - b.level;
 
-  let band: CombatBand = "even";
-  if (rankGap <= -2 || (rankGap === 0 && levelGap <= -5)) band = "crush";
-  else if (rankGap >= 2 || (rankGap === 0 && levelGap >= 5)) band = "crush";
-  else if (rankGap !== 0 || Math.abs(levelGap) >= 3) band = "edge";
+  const band:CombatBand=rankGap!==0?"crush":Math.abs(levelGap)>=3?"edge":"even";
 
   const mine = String(input.mine || "").slice(0, 20);
   const theirs = String(input.theirs || "").slice(0, 20);
 
   if (band === "crush") {
-    // 谁被压制要看符号：rankGap 为负 = 我不如他
+    if(Math.abs(rankGap)===1)return {band,line:`【大境界压制】${rankGap>0?mine:theirs}远强于${rankGap>0?theirs:mine}。正面交锋几乎稳胜，弱方只有借重伤、地利或多人围攻才有一线机会。以实际战果为准。`};
     const iLose = rankGap < 0 || (rankGap === 0 && levelGap < 0);
     return {
       band,
@@ -120,7 +117,7 @@ export function combatConstraint(input: {
   if (band === "edge") {
     return {
       band,
-      line: `【实力有差】你（${mine}）对他（${theirs}）：差着一档。你可以撑，但下风是常态——赢要靠旁的东西（地利、兵器、他分心），不能靠硬拼。`,
+      line: `【实力有差】你（${mine}）对他（${theirs}）：同境之内，${levelGap>0?"你":"对方"}略占上风，招式、装备与应对可以补足差距。`,
     };
   }
   return {

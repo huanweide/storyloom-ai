@@ -344,7 +344,6 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
               <div className="cy-vitals">
                 <VitalBar label="气血" value={meStatus?.hp} tone="red" delta={view.canRest ? preview.hp : undefined} />
                 <VitalBar label="心境" value={meStatus?.spirit} tone="jade" delta={view.canRest ? preview.spirit : undefined} />
-                <VitalBar label="体力" value={meStatus?.stamina} tone="gold" delta={view.canRest ? preview.stamina : undefined} />
                 <div className="cy-vitals-meta">
                   <span className="cy-chip">心绪 · {meStatus?.mood || "如常"}</span>
                   <span className="cy-chip">已歇 {state!.restCount} 轮</span>
@@ -366,13 +365,12 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
                 <b>这一觉的收成</b>
                 <span className={`cy-pill${lastRest.hpGain > 0 ? "" : " is-zero"}`}>{gainPill("气血", lastRest.hpGain)}</span>
                 <span className={`cy-pill${lastRest.spiritGain > 0 ? "" : " is-zero"}`}>{gainPill("心境", lastRest.spiritGain)}</span>
-                <span className={`cy-pill${lastRest.staminaGain > 0 ? "" : " is-zero"}`}>{gainPill("体力", lastRest.staminaGain)}</span>
                 {lastRest.faintedCleared && <span className="cy-pill is-wake">自然醒转</span>}
                 {lastRest.residents.filter((r) => !r.skipped).length > 0 && (
                   <span className="cy-res-line">
                     同住的人也缓过来了：
                     {lastRest.residents.filter((r) => !r.skipped).map((r) => (
-                      `${r.name}（${(r.roomName || "").split(" ")[0] || "同住"}）${gainPill("气血", r.hpGain)} · ${gainPill("心境", r.spiritGain)} · ${gainPill("体力", r.staminaGain)}${r.faintedCleared ? " · 醒转" : ""}`
+                      `${r.name}（${(r.roomName || "").split(" ")[0] || "同住"}）${gainPill("气血", r.hpGain)} · ${gainPill("心境", r.spiritGain)}${r.faintedCleared ? " · 醒转" : ""}`
                     )).join("；")}
                   </span>
                 )}
@@ -410,7 +408,7 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
                                 <b>{n}</b>
                                 <small>
                                   {d
-                                    ? `气血 ${d.hp ?? "—"} · 心境 ${d.spirit ?? "—"} · 体力 ${d.stamina ?? "—"}${d.fainted ? " · 昏睡" : ""}`
+                                    ? `气血 ${d.hp ?? "—"} · 心境 ${d.spirit ?? "—"}${d.fainted ? " · 昏睡" : ""}`
                                     : "同住"}
                                 </small>
                               </span>
@@ -607,7 +605,7 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
                 type="button"
                 className="cy-btn cy-btn-primary cy-rest-btn"
                 disabled={!!busy || !view.canRest}
-                title={view.canRest ? "在院里歇一轮：回气血、稳心境、恢复体力" : "这一轮已经歇过了"}
+                title={view.canRest ? "在院里歇一轮：回气血、稳心境" : "这一轮已经歇过了"}
                 onClick={() => void act({ op: "rest" }, "rest", "")}
               >
                 <span className="cy-moon-ico" aria-hidden="true" />
@@ -616,7 +614,7 @@ export function CourtyardPanel({ sessionId, onClose,initialRoom="",onAccepted,on
               <div className="cy-rest-preview">
                 {view.canRest ? (
                   <>
-                    <b>这一觉能缓过来：气血 {preview.hp > 0 ? `+${preview.hp}` : "已满"} · 心境 {preview.spirit > 0 ? `+${preview.spirit}` : "已满"} · 体力 {preview.stamina > 0 ? `+${preview.stamina}` : "已满"}</b>
+                    <b>这一觉能缓过来：气血 {preview.hp > 0 ? `+${preview.hp}` : "已满"} · 心境 {preview.spirit > 0 ? `+${preview.spirit}` : "已满"}</b>
                     <small>{housedNames.length > 0 ? `同住的 ${housedNames.join("、")} 也会一起缓过来（正屋回气更多，西厢心境更稳）` : "院里还空着；邀请同伴来住，歇息时回得更多、也有人一起缓过来。"}</small>
                   </>
                 ) : (

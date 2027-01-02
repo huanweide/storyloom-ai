@@ -28,10 +28,11 @@ const play = (c: Context, b: ReturnType<typeof open>, cmd: Record<string, unknow
   step(c, b, { battleId: b.id, revision: b.revision, ...cmd });
 
 describe("大招 · 攒点规则", () => {
-  it("战势满三点才算攒够，二点未满", () => {
-    expect(ULTIMATE_CHARGE_FULL).toBe(3);
+  it("战势满两点才算攒够，一点未满", () => {
+    expect(ULTIMATE_CHARGE_FULL).toBe(2);
     expect(ultimateReady(0)).toBe(false);
-    expect(ultimateReady(2)).toBe(false);
+    expect(ultimateReady(1)).toBe(false);
+    expect(ultimateReady(2)).toBe(true);
     expect(ultimateReady(3)).toBe(true);
     expect(ultimateReady(undefined)).toBe(false);
   });
@@ -117,10 +118,10 @@ describe("大招 · 实战判定（battle-exchange）", () => {
     expect(round.narration).toContain(String(move.declaration));
   });
 
-  it("势未满（二点）的重击不是大招", () => {
+  it("势未满（一点）的重击不是大招", () => {
     const c = arena();
     const b = open(c);
-    b.fighters[0].momentum = 2;
+    b.fighters[0].momentum = 1;
     const after = play(c, b, { kind: "attack", target: "p1", stance: "heavy" });
     const move = after.rounds.at(-1)!.moves[0];
     expect(move.ultimate).toBeFalsy();
@@ -139,7 +140,7 @@ describe("大招 · 实战判定（battle-exchange）", () => {
   it("大招伤害高于同一手非大招（×1.6 口径）", () => {
     const base = arena();
     const b1 = open(base);
-    b1.fighters[0].momentum = 2;
+    b1.fighters[0].momentum = 1;
     const normal = play(base, b1, { kind: "attack", target: "p1", stance: "heavy" });
     const normalDmg = normal.rounds.at(-1)!.moves[0].damage || 0;
 

@@ -1,7 +1,7 @@
 /**
  * 大招系统 · 核心规则（2027-01-02 · 主线 v2）
  *
- * 像格斗游戏的能量槽：交手攒「战势」，满 3 点才算攒够（ULTIMATE_CHARGE_FULL）。
+ * 像格斗游戏的能量槽：交手攒「战势」，满 2 点才算攒够（ULTIMATE_CHARGE_FULL）。
  * 势满时打出的重击 = 大招：伤害 ×1.6、清空战势、不再接追击。
  * 大招的「名」可以不是招式名，而是角色自己的一句话（宣言）。
  *
@@ -11,8 +11,8 @@
  */
 import type { ArtTone } from "./study-loadout";
 
-/** 战势满格 = 可放大招（与 battle-exchange 的 momentum 上限 3 对齐） */
-export const ULTIMATE_CHARGE_FULL = 3;
+/** 战势满格 = 可放大招（与 battle-exchange 的 momentum 上限 2 对齐） */
+export const ULTIMATE_CHARGE_FULL = 2;
 
 /** 大招演出时序：起势停顿两秒 → 持续击打 → 收尾顿帧 */
 const ULT_PAUSE_MS = 620;
@@ -28,7 +28,8 @@ export const ULTIMATE_TIMING = {
   cutinMs: ULT_PAUSE_MS + ULT_HITS * ULT_STEP_MS + ULT_HITSTOP_MS,
   /** 命中落地后舞台连击的拍数（与 Cut-in 共用 stepMs，不另设拍速） */
   comboBeats: 3,
-  damageScale: 1.6,
+  /** 绝招是效果最强、唯一稳定跨级破局的核心手段 */
+  damageScale: 2.15,
 } as const;
 
 export interface UltimateBeatSheet {
@@ -82,7 +83,7 @@ export interface UltimatePlan {
   hitstopMs: number;
 }
 
-/** 战势够不够放大招。0-2 = 攒势中，3 = 势满 */
+/** 战势够不够放大招。0-1 = 攒势中，2 = 势满 */
 export function ultimateReady(momentum: number | undefined | null): boolean {
   return (momentum || 0) >= ULTIMATE_CHARGE_FULL;
 }

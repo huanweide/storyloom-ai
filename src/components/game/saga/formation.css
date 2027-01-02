@@ -407,7 +407,9 @@
     inset 0 0 0 5px #79613e,
     0 6px 28px #03070970;
 }
+.bf-mark { flex-wrap: wrap; gap: 5px; }
 .bf-mark b {
+  min-width: 4em;
   flex: 1;
   font-size: 18px;
   white-space: nowrap;
@@ -695,10 +697,10 @@
   box-shadow: 0 0 22px #d93b29aa;
 }
 .bf-stage .bf-piece[data-momentum="2"],
-.bf-stage .bf-piece[data-momentum="3"] {
+.bf-stage .bf-piece[data-momentum="2"] {
   box-shadow: 0 0 22px #f2b441b0;
 }
-.bf-stage .bf-piece[data-momentum="3"] {
+.bf-stage .bf-piece[data-momentum="2"] {
   outline: 2px solid #ffd570;
 }
 @keyframes bf-acting-pulse {

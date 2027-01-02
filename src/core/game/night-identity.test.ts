@@ -58,7 +58,7 @@ describe("目击与指认分开", () => {
 });
 
 it("蒙面场景的历史、提示与模型回显都不透露真名，保留未涉身份的线索", async () => {
-  const ext = {clock:{day:5,period:1}, justice:{masked:true}, townVisit:{venue:"market",room:"tea"}};
+  const ext = {clock:{day:5,period:1}, justice:{masked:true}, townBag:{面具:1}, townVisit:{venue:"market",room:"tea"}};
   const sheets = {许问舟:{age:30}, 周伯:{age:55}};
   const view = visitView(ext, "许问舟", sheets);
   view.v.night.clues.push("许问舟的印记","桌上有半盏茶");
@@ -76,7 +76,7 @@ it("蒙面场景的历史、提示与模型回显都不透露真名，保留未�
 });
 
 it("酒楼住客会记住自己见过的蒙面人，不套用实名旧交", async () => {
-  const ext = {clock:{day:5,period:1}, justice:{masked:true}, townVisit:{venue:"inn"}};
+  const ext = {clock:{day:5,period:1}, justice:{masked:true}, townBag:{面具:1}, townVisit:{venue:"inn"}};
   const sheets = {许问舟:{age:30}};
   const view = visitView(ext, "许问舟", sheets);
   const actor = view.people.find(name => !view.sleeping.includes(name))!;
@@ -92,4 +92,10 @@ it("酒楼住客会记住自己见过的蒙面人，不套用实名旧交", asyn
   const prompt=JSON.stringify(chat.mock.calls.at(-1)![0].messages);
   expect(prompt).toContain("茶盏落地");
   expect(prompt).not.toContain("许问舟");
+});
+
+it("没买黑市面具时，单独伪造蒙面开关不能匿名进夜场",()=>{
+ const view=visitView({clock:{day:5,period:1},justice:{masked:true},townVisit:{venue:"market",room:"tea"}},"许问舟",{许问舟:{age:30},周伯:{age:55}});
+ expect(view.crime.masked).toBe(false);
+ expect(view.watch.masked).toBe(false);
 });

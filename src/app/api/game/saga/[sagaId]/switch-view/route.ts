@@ -12,6 +12,7 @@
  *   - 换人后必须切下一章才继续叙事（前端负责建章/进入）
  */
 import { NextResponse } from "next/server";
+import {maskTransfer,maskSessions} from "@/core/game/mask-owner";
 import { prisma } from "@/lib/prisma";
 import {
   resolveViewerSwitch, type RelationMap, type SheetWithViewerRelations,
@@ -29,7 +30,7 @@ export async function POST(req: Request, { params }: Params) {
     }
     const target = typeof body?.target === "string" ? body.target.trim() : "";
 
-    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId } });
+    const saga = await prisma.gameSaga.findUnique({ where: { id: sagaId },include:{sessions:maskSessions} });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
 
     const sheets = (saga.characterSheets && typeof saga.characterSheets === "object"
@@ -61,15 +62,14 @@ export async function POST(req: Request, { params }: Params) {
       };
     }
 
-    await prisma.gameSaga.update({
-      where: { id: sagaId },
-      data: {
-        narrativeMode: result.narrativeMode,
-        playAsName: result.playAsName,
-        relations: result.relations as any,
-        characterSheets: nextSheets as any,
-      },
-    });
+    const data={
+      narrativeMode: result.narrativeMode,
+      playAsName: result.playAsName,
+      relations: result.relations as any,
+      characterSheets: nextSheets as any,
+    };
+    maskTransfer(saga,data);
+    await prisma.gameSaga.update({where:{id:sagaId,updatedAt:saga.updatedAt},data});
 
     return NextResponse.json({
       ok: true,

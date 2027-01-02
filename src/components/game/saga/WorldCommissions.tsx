@@ -143,7 +143,7 @@ export function WorldCommissions({ sessionId, locked, hidden, onAct, onClose, on
   </section>;
 }
 
-export function ShowPossession({ sessionId, item, startOpen = false }: { sessionId: string; item: string; startOpen?: boolean }) {
+export function ShowPossession({ sessionId, item, startOpen = false, captive=false, onShown }: { sessionId: string; item: string; startOpen?: boolean; captive?:boolean; onShown?:()=>void }) {
   const [names, setNames] = useState<string[]>();
   const [to, setTo] = useState("");
   const [msg, setMsg] = useState("");
@@ -167,16 +167,16 @@ export function ShowPossession({ sessionId, item, startOpen = false }: { session
     setBusy(true); setMsg("");
     try {
       const r = await call(sessionId, { action: "show", item, to });
-      setMsg(r.message); notifyLedgerChanged("world");
+      setMsg(r.message); notifyLedgerChanged("world"); onShown?.();
     } catch (e) { setMsg(failure(e)); }
     finally { setBusy(false); }
   }
-  return <section className="wc-show" aria-label="出示物品">
+  return <section className="wc-show" aria-label={captive?"出示本人":"出示物品"}>
     {!!names?.length && <select autoFocus={startOpen} aria-label="出示给谁" value={to} disabled={busy} onChange={e => { setTo(e.target.value); setMsg(""); }}>
       {names.map(n => <option key={n}>{n}</option>)}
     </select>}
-    <button type="button" disabled={busy} onClick={() => void show()}>{names?.length ? "向此人出示" : "展示物品"}</button>
-    <small>不消耗物品</small>{msg && <p role="status">{msg}</p>}
+    <button type="button" disabled={busy} onClick={() => void show()}>{names?.length ? "向此人出示" : captive?"出示本人":"展示物品"}</button>
+    {!captive && <small>不消耗物品</small>}{msg && <p role="status">{msg}</p>}
   </section>;
 }
 

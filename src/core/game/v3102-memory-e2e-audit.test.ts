@@ -59,9 +59,11 @@ describe("P0 · 全端记忆数据一致性与并发安全", () => {
 
   it("P0-3：battle/route.ts settleBattleFacts 走 stateWriter.updateSession（对象写库 + 传 tiers），不写 JSON.stringify 字符串", () => {
     const battleSrc = read("src/app/api/game/battle/route.ts");
-    const fnStart = battleSrc.indexOf("async function settleBattleFacts");
-    const fnEnd = battleSrc.indexOf("async function syncBattleNarrative");
-    const fnBody = battleSrc.slice(fnStart, fnEnd);
+    // 后续函数已移到独立文件，按顶层函数的闭合行定位，缺失边界时必须失败。
+    const match = /^async function settleBattleFacts\b[\s\S]*?^\}\s*$/m.exec(battleSrc);
+    expect(match).not.toBeNull();
+    const fnBody = match![0];
+    expect(fnBody).not.toContain("export async function POST");
     expect(fnBody).toContain("stateWriter.updateSession");
     expect(fnBody).not.toContain("JSON.stringify");
     expect(fnBody).toContain("memoryTiersOf");

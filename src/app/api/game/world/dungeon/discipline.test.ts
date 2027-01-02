@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
-import { worldAction } from "./world-round";
+import { worldAction, worldView } from "./world-round";
 import { parseExtensions } from "@/core/game/session-extensions";
 import { TRAINING_BUTTONS } from "@/core/game/training-buttons";
 
@@ -32,7 +32,7 @@ function reset(){
   actor="顾川";
   const base={age:27,consent:true,trainingState:{stamina:80,climaxGauge:93,health:90}};
   sheets={[actor]:{...base},[target]:{...base,relationState:{imprisoned:true,axes:{fear:5,trust:40,affection:1}}}};
-  extensions={justice:{masked:true}};
+  extensions={townBag:{面具:1},justice:{masked:true}};
   const session=()=>({id:"scene",sagaId:"saga",currentRound:2,extensions,
     saga:{id:"saga",playAsName:actor,characterSheets:sheets}});
   fake.load.mockImplementation(async()=>session());
@@ -53,6 +53,24 @@ function reset(){
   }));
 }
 beforeEach(reset);
+
+it("黑市面具无需配饰槽，摘下或失去实物后地牢显露真名",()=>{
+  const seen=()=>worldView(sheets,extensions,actor,"scene",()=>({})).masked;
+  expect(seen()).toBe(true);
+  extensions.justice.masked=false;
+  expect(seen()).toBe(false);
+  extensions.justice.masked=true;
+  delete extensions.townBag.面具;
+  expect(seen()).toBe(false);
+});
+it.each(["自制青铜面具","素纱面纱","黑色蒙面巾"])("配饰%s不提供地牢匿名身份",async(name)=>{
+  extensions={};
+  sheets[actor].attire={worn:{accessory:{name,state:"worn"}}};
+  expect(worldView(sheets,extensions,actor,"scene",()=>({})).masked).toBe(false);
+  expect((await submit(button)).status).toBe(200);
+  expect(extensions.npcEvents[0].who).toContain(actor);
+  expect(extensions.npcEvents[0].who).not.toContain("蒙面人");
+});
 
 it.each([
   ["slap","我扇了他一巴掌","耳光"],["spank","掌责","掌责"],

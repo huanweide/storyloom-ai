@@ -1,0 +1,49 @@
+.panel {
+ position:fixed;inset:0;margin:auto;padding:0;width:min(480px,94vw);max-height:90dvh;
+ color:#352a21;background:#f8f1e2;border:1px solid #956957;border-radius:6px;
+ box-shadow:0 20px 74px #241a1455;font:14px/1.6 var(--zm-kai,serif);
+ overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;
+}
+.panel::backdrop{background:#21191280}
+.paper{padding:16px 20px}
+.panel header,.row,.facts {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.panel header {font-size:15px;letter-spacing:.08em}
+.panel header span {border:1px solid;padding:0 6px;font-size:12px;color:#943a2a}
+.panel header button,.panel .submit,.store button{margin-left:auto}
+.profile {display:grid;grid-template-columns:80px 1fr;align-items:center;gap:16px;margin:14px 0 8px}
+.profile h2{font:600 23px/1.2 var(--zm-kai,serif);letter-spacing:.06em}
+.photo{width:80px;height:96px;background:#e4d7be;color:#6f4530;display:grid;place-items:center;font-size:32px;border-radius:4px;overflow:hidden}
+.photo img{width:100%;height:96px;object-fit:cover;object-position:50% 24%}
+.sub {color:#68503f;font-size:13px;margin-bottom:12px}
+.facts {gap:16px;font-size:13px}
+.panel strong,.panel .error,.panel .alert{color:#942f23}
+.panel summary {cursor:pointer;padding:5px 0;font-weight:600}
+.panel p {margin:6px 0}
+.panel .log {height:clamp(150px,29dvh,310px);flex:none;min-height:100px;overflow:auto;padding:6px 12px;background:#eee4d1;margin:8px 0;white-space:pre-wrap}
+.mini {width:28px;height:28px;border-radius:50%;object-fit:cover;flex:none}
+.panel .log p {margin:0;line-height:1.65}
+.panel .log :global(.zc-bub) {max-width:83%;overflow-wrap:anywhere}
+.document,.options,.draft {margin:10px 0;padding:12px;background:#efe5d3}
+.document p {white-space:pre-wrap}
+.document small{color:#684a37}
+.options .row {padding-bottom:10px}
+.draft label {display:block;margin-top:8px}
+.draft input {accent-color:#813527}
+.journal {background:#faf3e3;color:#352a21;padding:12px 16px;overflow-wrap:anywhere;line-height:1.7;margin:10px 0}
+.journal summary {cursor:pointer;color:#833529}
+.journal input {color:#352a21;background:#fffaf2;border:1px solid #bcab96;padding:4px 8px}
+.journal .document strong {margin-left:auto;color:#873829}
+.journal button {border:1px solid #aa957d;padding:4px 10px;color:#4c301c;background:#fffbf0}
+.draft textarea {margin-top:3px}
+.options button {min-height:36px}
+.panel button {background:transparent;border:1px solid #b9a78f;padding:5px 11px;color:#46321f;cursor:pointer;border-radius:3px;font:inherit}
+.panel nav{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.panel nav button{padding:6px 2px}
+.panel button[aria-pressed="true"],.panel .submit {background:#813527;color:#fff9ed;border-color:#813527}
+.panel button:disabled {opacity:.6;cursor:default}
+.panel button:focus-visible,.panel textarea:focus-visible,.panel summary:focus-visible {outline:2px solid #835221;outline-offset:2px}
+.panel textarea {display:block;width:100%;resize:vertical;padding:8px;background:#fffcf5;color:#352a21;border:1px solid #bcab96;margin:9px 0;font:inherit}
+.panel form,.trade {padding-bottom:10px;border-bottom:1px solid #c9bca5;margin-bottom:4px}
+.store {margin:9px 0;padding:9px 12px;background:#efe5d3;border-left:2px solid #ac8563}
+.store p{font-size:13px;color:#564237;margin-bottom:0}
+@media(max-width:410px){.paper{padding:12px}.panel button{padding:5px 7px}.row,.facts{gap:5px}.profile{gap:10px}}

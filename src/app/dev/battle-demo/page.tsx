@@ -7,7 +7,10 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { FormationStage } from "@/components/game/saga/FormationStage";
+import { UltimateCutin } from "@/components/game/saga/UltimateCutin";
 import type { FieldView } from "@/core/game/battle-formation";
+import { planUltimate } from "@/core/game/battle-ultimate";
+import { FOUR_ULTIMATES, makeFxField, type FxScene } from "./fx-fixture";
 
 const HERO = "/portraits/ancient/spare-cold-swordsman.webp";
 const RIVAL = "/portraits/ancient/spare-red-heroine.webp";
@@ -89,16 +92,27 @@ async function demoRequest(_url: RequestInfo | URL, init?: RequestInit) {
 }
 
 export default function BattleDemoPage() {
-  const field = useMemo(() => makeField(4), []);
+  const [mounted, setMounted] = useState(false);
+  const [fxMode, setFxMode] = useState<FxScene | null>(null);
+  const [previewGrid, setPreviewGrid] = useState(false);
+  const [style, setStyle] = useState("bold");
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    if (q.get("fixture") === "fx") setFxMode((q.get("scene") || "main") as FxScene);
+    setPreviewGrid(q.get("preview") === "grid");
+    const kind = q.get("style");
+    if (kind === "patient" || kind === "formal") setStyle(kind);
+    setMounted(true);
+  }, []);
+  const field = useMemo(() => (fxMode ? makeFxField(fxMode, 10) : makeField(4)), [fxMode]);
   const [key, setKey] = useState(0);
-  const [style,setStyle] = useState(()=>{
-    const kind = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("style");
-    return kind === "patient" || kind === "formal" ? kind : "bold";
-  });
   const trial = useMemo(() => {
     let id: string | undefined;
     const request = async (url: RequestInfo | URL, init?: RequestInit) => {
       const q = new URLSearchParams(location.search);
+      if (q.get("fixture") === "fx") {
+        return Response.json({ ok: true, field: makeFxField((q.get("scene") || "main") as FxScene, 10) });
+      }
       if (process.env.NODE_ENV !== "development" || q.get("mode") === "showcase") return demoRequest(url, init);
       if (String(url).includes("/ultimate")) return Response.json({ok:false,error:"练习场不修改人物卡"});
       const cmd = JSON.parse(String(init?.body || "{}"));
@@ -121,6 +135,99 @@ export default function BattleDemoPage() {
     window.addEventListener("pagehide",leave);
     return ()=>window.removeEventListener("pagehide",leave);
   },[trial]);
+  const [gridKey, setGridKey] = useState(0);
+  const [gridStill, setGridStill] = useState(false);
+
+  if (!mounted) return null;
+
+  if (previewGrid) {
+    return (
+      <div
+        className="bf-ult-gallery"
+        style={{
+          minHeight: "100vh",
+          background: "#070b0f",
+          color: "#f5ead4",
+          padding: "16px 20px 24px",
+          boxSizing: "border-box",
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <div>
+            <strong style={{ fontSize: 18, letterSpacing: "0.08em" }}>四人必杀奥义 · 同屏对比（火影式构图 × 仙气底座）</strong>
+            <span style={{ marginLeft: 12, fontSize: 13, color: "#9eb8b6" }}>
+              左到右 / 上到下：沈青（掌）· 陆云（剑）· 顾舟（刀）· 墨影（指）
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => { setGridStill(false); setGridKey((k) => k + 1); }}
+              style={{ padding: "5px 12px", background: "#233638", border: "1px solid #69b8b0", color: "#e8fffb", cursor: "pointer", borderRadius: 4 }}
+            >
+              全部重播
+            </button>
+            <button
+              type="button"
+              onClick={() => setGridStill((v) => !v)}
+              style={{ padding: "5px 12px", background: "#261f16", border: "1px solid #c99e5b", color: "#ffecc8", cursor: "pointer", borderRadius: 4 }}
+            >
+              {gridStill ? "切为动态" : "定格精华帧"}
+            </button>
+            <a
+              href="/dev/battle-demo?mode=showcase&fixture=fx&scene=ultimates"
+              style={{ padding: "5px 12px", background: "#3a2117", border: "1px solid #e09a5c", color: "#fff0d6", textDecoration: "none", borderRadius: 4, fontSize: 13 }}
+            >
+              进战场连播
+            </a>
+          </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+          {FOUR_ULTIMATES.map((u) => {
+            const plan = planUltimate({
+              move: {
+                actor: u.actor,
+                target: u.target,
+                move: u.art,
+                ultimate: true,
+                declaration: u.declaration,
+                signature: {
+                  title: u.title,
+                  line: u.declaration,
+                  scene: u.scene,
+                  form: u.form,
+                  tone: u.tone,
+                  art: u.art,
+                },
+              },
+              tone: u.tone,
+            })!;
+            return (
+              <div key={u.actor} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <UltimateCutin
+                  key={`${u.actor}-${gridKey}-${gridStill}`}
+                  plan={plan}
+                  portrait={u.portrait}
+                  opponent={u.opponent}
+                  reaction={u.reaction}
+                  fx={!gridStill}
+                  keep
+                  sound={false}
+                />
+                <span style={{ fontSize: 12, color: "#b6c7c4" }}>
+                  {u.actor} · {u.art} → 「{u.title}」 · {u.tone} · {u.form}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <FormationStage
       key={style+key}

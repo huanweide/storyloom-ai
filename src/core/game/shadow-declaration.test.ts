@@ -80,7 +80,9 @@ it("失手掉面具和行刺喝阵分别留下可消费的证词",()=>{
   for(const op of ["strike","challenge"]){
     const a=market();
     move(a,op);
-    expect(eventsOf(a.ext.npcEvents,"宋七")[0]).toMatchObject({turnId:null,action:op==="strike"?"行刺":"喝阵"});
+    const testimony=eventsOf(a.ext.npcEvents,"宋七").filter(e=>e.source==="shadow"&&e.target==="宋七");
+    expect(testimony).toHaveLength(1);
+    expect(testimony[0]).toMatchObject({turnId:null,action:op==="strike"?"行刺":"喝阵"});
   }
 });
 it("花厅可进，暗巷更警惕，私室和顶层需摘面",()=>{

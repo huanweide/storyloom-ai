@@ -1,5 +1,5 @@
 import { effectOf,shortArt,visualFor } from "./study-loadout";
-import { bestUltimateArt,ultimateEligibility } from "./ultimate-persona";
+import { bestUltimateArt } from "./ultimate-persona";
 import { isMovementArt,readSignature,signatureForms,utilityArt,type Signature,type SignatureForm } from "./battle-signature";
 import { declarationFor } from "./battle-ultimate";
 
@@ -19,6 +19,7 @@ function resolveBase(name:unknown,available:string[]) {
 export function personalTechnique(card:Card, pool:string[], remembered?:Signature):PersonalTechnique|undefined{
   const profile=card.ultimate;
   const available=pool.filter(n=>n!=="直拳"&&!isMovementArt(n)&&!utilityArt.test(n)&&effectOf(n,card).force>0);
+  if(!available.length && pool.includes("直拳"))available.push("直拳");
   if(!available.length)return;
   const bound=profile?.art || profile?.signature?.art;
   const original=resolveBase(bound,available);
@@ -28,7 +29,6 @@ export function personalTechnique(card:Card, pool:string[], remembered?:Signatur
   const known=original && readSignature(normalized,original);
   if(known&&original)return {art:original,signature:known};
   const old=card.powerPanel?.ultimate;
-  if(!original && !old?.name && !ultimateEligibility(card).eligible)return;
   const previous=remembered && readSignature(remembered,remembered.art);
   if(previous && available.includes(previous.art) && (!original||original===previous.art))
     return {art:previous.art,signature:previous};

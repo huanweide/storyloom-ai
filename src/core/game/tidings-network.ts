@@ -1,3 +1,4 @@
+import {wearingMarketMask} from "./market-mask";
 import { clockIndex, normalizeClock } from "./world-clock";
 import { readIntel, noteIntel, matchWords } from "./world-intelligence";
 import { workshopCity } from "./workshop-site";
@@ -19,9 +20,10 @@ export const cleanWord = (text:string)=>String(text||"").replace(/[\u0000-\u001f
 export {matchWords};
 const validVoice=(x:string)=> !/(?:\bwf:|\brd:|field:|\border:|<<|>>|\|)/iu.test(x);
 export const faceName=(c:Conversation,who:string)=>{
-  if(who===c.me&&c.ext.justice?.masked)return "蒙面人";
+  if(wearingMarketMask(c.ext,c.sheets,c.me,who))return who===c.me?"蒙面人":"蒙面客";
   const card=c.sheets[who];
-  if(card?.masked||card?.disguised||/蒙面|覆面/.test(card?.role||""))return "蒙面客";
+  // 独立的易容仍有效，角色称谓和旧蒙面开关不能代替黑市实物。
+  if(card?.disguised)return "蒙面客";
   return spokenName(who);
 };
 export const spokenName=(name:string)=>validVoice(name)?cleanWord(name).slice(0,32):"一名过客";

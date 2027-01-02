@@ -3,6 +3,7 @@ import type { BattleMove } from "./battle-types";
 import { comboBeats, dodgeVector } from "./battle-motion";
 import { ultimateBeatSheet, ULTIMATE_TIMING } from "./battle-ultimate";
 import { impactOf, visualFor, type ArtVisual } from "./study-loadout";
+import { quietBeat, type MotionProfile } from "./battle-fx";
 
 // 与 art-impact.css 的刀光、弹道和爆点共用 44% 命中帧。
 export const HIT_FRAME = 0.44;
@@ -14,6 +15,8 @@ export function responseOf(move: BattleMove) {
   if (/擦中/.test(move.effect || "")) return "graze";
   if (kind === "guard" || move.phase === "protect") return "guard";
   if (move.phase === "break" || /破防/.test(move.effect || "")) return "break";
+  // 零伤害的非格挡/非闪避招式绝不演成重创。
+  if ((move.damage || 0) <= 0) return "hit";
   if (move.ultimate || move.stance === "heavy" || move.phase === "counter" || (move.damage || 0) >= 24) return "heavy";
   return "hit";
 }
@@ -27,10 +30,12 @@ export function deliveryOf(move: BattleMove, visual: ArtVisual): ArtVisual {
 }
 
 export function contactDuration(move: BattleMove) {
+  const quiet = quietBeat(move);
+  if (quiet !== null) return quiet;
   const response = responseOf(move);
   const delivery=move.effects?.delivery || visualFor(move.move,"hit",move.effects?.fx,()=>0);
   const remote=delivery==="ranged" || delivery==="hidden";
-  if (move.ultimate) return remote ? 1480 : 1620;
+  if (move.ultimate) return remote ? 2100 : 2250;
   if (response === "break") return remote ? 1030 : 1160;
   if (move.phase === "recoil") return 620;
   if (move.phase === "combo") return remote ? 690 : 810;
@@ -60,10 +65,10 @@ function radius(ray: Point, width: number, height: number) {
 }
 
 export function planContact({
-  from, to, ally, width, height, move, visual, duration = contactDuration(move),
+  from, to, ally, width, height, move, visual, duration = contactDuration(move), profile,
 }: {
   from: FighterBox; to: FighterBox; ally?: FighterBox; width: number; height: number;
-  move: BattleMove; visual: ArtVisual; duration?: number;
+  move: BattleMove; visual: ArtVisual; duration?: number; profile?: MotionProfile;
 }) {
   const response = responseOf(move);
   const dodge = response === "dodge" || response === "footwork";
@@ -109,7 +114,18 @@ export function planContact({
   const poses: Pose[] = [];
   const pose = (at: number, attacker: Point, defender: Point) => poses.push({ at, attacker, defender });
   pose(0, origin, origin);
-  pose(Math.round(hitAt * 0.21), travel ? limit(from, scale(ray, -8)) : origin, origin);
+  const windupAt = profile ? Math.round(hitAt * profile.windupAt) : Math.round(hitAt * 0.21);
+  const windupPx = profile ? profile.windupPx : 8;
+  pose(windupAt, travel ? limit(from, scale(ray, -windupPx)) : origin, origin);
+  // 虚招（feint）：先探出约 60% 再收回，随后压入接触点。
+  if (profile?.retract && travel > 12) {
+    const feintOut = Math.round(hitAt * 0.56);
+    const feintBack = Math.round(hitAt * 0.74);
+    if (feintOut > windupAt && feintBack > feintOut && hitAt > feintBack) {
+      pose(feintOut, limit(from, scale(ray, travel * 0.58)), origin);
+      pose(feintBack, limit(from, scale(ray, travel * 0.16)), origin);
+    }
+  }
   pose(hitAt, reach, brace);
 
   // 连段只追加相对位移，双方沿同一条轨迹跟进。末拍停稳后才卸力、分开。
@@ -119,7 +135,8 @@ export function planContact({
     dir: 1, damage: move.damage, beats: dodge || guard || graze ? 1 : move.ultimate ? sheet.comboAt.length : undefined,
   });
   const beatTimes = blows.map((_, i) => hitAt + sheet.comboAt[i]);
-  const holdMs = dodge ? 120 : move.ultimate ? 270 : response === "break" ? 195 : response === "heavy" ? 175 : 140;
+  const holdBase = dodge ? 120 : move.ultimate ? 270 : response === "break" ? 195 : response === "heavy" ? 175 : 140;
+  const holdMs = holdBase + (profile ? profile.holdBonusMs : 0);
   const release = beatTimes[beatTimes.length - 1] + holdMs;
   const collision = readCollision(move.effects?.collision);
   const legacy = guard ? 7 : graze ? 10 : Math.min(38, Math.abs(blows[0].dx) * 0.76);
@@ -139,7 +156,9 @@ export function planContact({
     // 压缩到当前镜头的剩余时间，预留完整收势。回弹沿接触法线反向作用。
     const slideMs = Math.min(stopMs, (duration - release) * 0.32);
     const bounce = collision ? scale(ray, -collision.rebound * from.width * 0.14) : origin;
-    const taken = add(scale(recoil, guard ? 0.3 : 0.85), bounce);
+    // 长兵前刺后有明显回抽（overshootPx < 0）；刀/拳按正值略微压入。
+    const weaponPull = profile && melee ? scale(ray, profile.overshootPx) : origin;
+    const taken = add(add(scale(recoil, guard ? 0.3 : 0.85), bounce), weaponPull);
     pose(release + slideMs, follow(taken), push);
   }
   pose(duration, origin, origin);

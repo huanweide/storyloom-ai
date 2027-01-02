@@ -65,3 +65,21 @@ export const fittings:Record<"male"|"female",Fitting[]> = {
     {"name":"月白","pieces":{"underwear":"棉质平角裤","top":"猎装","outer":"披风","bottom":"长裤","shoes":"墨蓝翘头靴"},"colors":{"coat":"#f9f4e9","lining":"#8cabc2","trousers":"#516477","boots":"#c0a484"}},
   ],
 };
+
+// 只记预设名和部件开关。数值从本地衣柜推导，客户端不能指定加成。
+export function fittedLook(raw:unknown){
+  const row=raw as {gender?:string;name?:string;states?:Record<string,unknown>}|null;
+  if(!row||(row.gender!=="male"&&row.gender!=="female"))return;
+  const preset=fittings[row.gender].find(p=>p.name===row.name);
+  if(!preset)return;
+  const states:FashionStates={};
+  for(const slot of Object.keys(preset.pieces) as AttireSlot[]){
+    const value=row.states?.[slot]??"worn";
+    if(value!=="worn"&&value!=="loose"&&value!=="half"&&value!=="off")return;
+    states[slot]=value;
+  }
+  const worn=Object.entries(states).filter(([,state])=>state!=="off").map(([slot])=>slot);
+  if(!worn.length)return;
+  return {preset,saved:{name:preset.name,gender:row.gender,states},hp:Math.min(12,2*worn.length),
+    guard:worn.includes("outer")?1:0,speed:worn.includes("shoes")?1:0};
+}

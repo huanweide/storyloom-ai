@@ -10,6 +10,42 @@ import { UNIFIED_CATEGORY_LABEL, type UnifiedInventoryItem } from "@/core/game/u
 import { gearTierOf } from "@/core/game/artifact-tier";
 import type { LightboxPayload } from "./ImageLightbox";
 
+import styles from "./CharacterDossier.module.css";
+
+export interface CaptiveEntry {
+  id: string;
+  name: string;
+  role: string;
+  realm: string;
+  avatarUrl: string;
+  price: number;
+  currency: string;
+}
+
+/** 人物单独成格。头像和文字共用同一按钮，不经过物品绘图、预览或穿戴。 */
+export function CaptiveTile({person,onOpen}:{person:CaptiveEntry; onOpen:()=>void}) {
+  const [failedUrl,setFailedUrl]=useState("");
+  const {id,name,avatarUrl,role,realm}=person;
+  const identity=[role,realm].filter(Boolean).join(" · ");
+  return (
+    <button type="button" className={styles.captiveTile} data-captive-id={id} data-category="captive"
+      aria-label={`抓获 · ${name} · 交互`} title={[name,identity].filter(Boolean).join(" · ")} onClick={onOpen}>
+      <span className={styles.captivePortrait}>
+        {avatarUrl && avatarUrl!==failedUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={avatarUrl} alt={name} onError={()=>setFailedUrl(avatarUrl)}/>
+        ) : <span aria-hidden="true">{name.slice(0,1)}</span>}
+        <b>抓获</b>
+      </span>
+      <span className={styles.captiveCaption}>
+        <strong>{name}</strong>
+        <em>交互</em>
+      </span>
+      <small>{identity || "在押"}</small>
+    </button>
+  );
+}
+
 const RARITY_BORDER: Record<string, string> = {
   common: "#b8a68c",
   fine: "#4f7a5b",

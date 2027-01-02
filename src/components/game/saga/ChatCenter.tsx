@@ -22,6 +22,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { notifyLedgerChanged, onLedgerChanged } from "@/core/game/ledger-bus";
 import { shouldSendOnKey } from "@/core/game/action-input";
 import { NameGlyph } from "@/components/game/NameGlyph";
 import { gameAudio } from "./game-audio";
@@ -232,6 +233,17 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
     }
   };
 
+  // 抓获卡私聊与传音共用一条对话。只重读窗口，保留尚未发出的草稿。
+  useEffect(()=>{
+    if(!open || !sessionId)return;
+    return onLedgerChanged(change=>{
+      if(change?.source!=="interact" && change?.source!=="external")return;
+      const peer=activeRef.current;
+      if(peer && IN_FLIGHT.has(flightKey(sessionId,peer)))return;
+      void reload(peer||undefined).catch(()=>{if(openRef.current)setMsg("暂时收不到传音")});
+    });
+  },[open,sessionId,active]);
+
   const markRead = async (threadId: string) => {
     if (!sessionId) return;
     await fetch("/api/game/world/thread", {
@@ -396,6 +408,7 @@ export function ChatCenter({ open, sessionId, sagaId, initialWith, currentRound,
           terminal = true;
           IN_FLIGHT.delete(key);
           notifyFlight();
+          if(evt.persisted && !isGroup)notifyLedgerChanged("chat",targetPeer);
           gameAudio.playSfx("chat");
           if (openRef.current && activeRef.current === targetPeer) await reload(targetPeer);
         }

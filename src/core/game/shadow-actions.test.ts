@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ledger, step } from "./battle-exchange";
+import { begin, ledger, step } from "./battle-exchange";
 import { buildWantedMarks } from "./justice-marks";
 import { eventsOf } from "./world-memory";
 import { mergeExtensions, parseExtensions } from "./session-extensions";
@@ -91,13 +91,29 @@ describe("人物卡暗行", () => {
     expect(b.id).toBe(result.battleId);
     expect(ledger(c,b).left).toEqual(["蒙面刺客"]);
     expect(c.ext.justice.cases[0]).toMatchObject({ crime: "assault", identityConfirmed: true });
-    const [known] = eventsOf(c.ext.npcEvents,"宋七");
-    const [stranger] = eventsOf(c.ext.npcEvents,"方九");
+    const known = eventsOf(c.ext.npcEvents,"宋七").find(e=>e.line.includes("沈青"))!;
+    const stranger = eventsOf(c.ext.npcEvents,"方九").find(e=>!e.line.includes("惊呼"))!;
+    expect(eventsOf(c.ext.npcEvents,"方九").some(e=>e.line.includes("惊呼"))).toBe(true);
     expect(known.line).toContain("沈青");
     expect(stranger.line).not.toContain("沈青");
     expect(known.knownBy).not.toContain("方九");
     expect(() => act(c, "strike")).toThrow();
     expect(step(c, b, {kind:"defend", battleId:b.id, revision:0}).revision).toBe(1);
+  });
+
+  it("战斗摘面只留给当时在场的宋七，复戴行刺不抹掉目击也不泄露给方九",()=>{
+    const c=street();
+    act(c,"mask");
+    const previous=begin(c,{left:[c.me],right:["宋七"]});
+    const d=step(c,previous,{kind:"mask",op:"remove",battleId:previous.id,revision:previous.revision});
+    step(c,d,{kind:"stop",battleId:d.id,revision:d.revision});
+    reload(c);
+    act(c,"mask");
+    act(c,"strike",20,20);
+    expect(c.ext.battleMemory.current.fighters[0]).toMatchObject({covered:true,masked:false,name:c.me});
+    expect(c.ext.justice.cases.at(-1)).toMatchObject({identityConfirmed:true});
+    expect(eventsOf(c.ext.npcEvents,"宋七")[0].line).toContain(c.me);
+    expect(eventsOf(c.ext.npcEvents,"方九")[0].line).not.toContain(c.me);
   });
 
   it("沉默行刺不靠旧交认人，战报不含真名", () => {

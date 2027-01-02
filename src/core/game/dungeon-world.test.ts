@@ -1,5 +1,6 @@
 import {it,expect} from "vitest";
-import {harmFor,injury,wearingMask,streetConsequences,answerText,recordFor} from "./dungeon-world";
+import {wearingMarketMask} from "./market-mask";
+import {harmFor,injury,streetConsequences,answerText,recordFor} from "./dungeon-world";
 import {normalizeTrainingState} from "./training-buttons";
 import {normalizeReputeBook} from "./reputation";
 
@@ -11,10 +12,11 @@ it("36 到30昏迷，昏迷每步3，归零不溢出",()=>{
   for(let i=0;i<10;i++)st=injury(st,"continue_punishment").state;
   expect(st.health).toBe(0);expect(harmFor("flog",1)).toBe(1);expect(harmFor("flog",0)).toBe(0);
 });
-it("只认佩戴的面具",()=>{
-  expect(wearingMask({worn:{accessory:{name:"青铜面具",state:"worn"}}})).toBe(true);
-  expect(wearingMask({worn:{held:{name:"面具"}}})).toBe(false);
-  expect(wearingMask({worn:{accessory:{name:"面具",state:"off"}}})).toBe(false);
+it("地牢只认当前戴着的黑市实物，不认手持或脱下的配饰",()=>{
+  const sheets={甲:{attire:{worn:{accessory:{name:"青铜面具",state:"off"},held:{name:"面具"}}}}};
+  expect(wearingMarketMask({justice:{masked:true}},sheets,"甲","甲")).toBe(false);
+  expect(wearingMarketMask({townBag:{面具:1},justice:{masked:false}},sheets,"甲","甲")).toBe(false);
+  expect(wearingMarketMask({townBag:{面具:1},justice:{masked:true}},sheets,"甲","甲")).toBe(true);
 });
 it("一次示众仅对暴露身份扣一次，摘面具后补记，名气不变",()=>{
   const args={actor:"甲",target:"乙",round:1,charged:[],masked:true};

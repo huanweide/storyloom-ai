@@ -107,6 +107,7 @@ describe("互动台递礼一次",()=>{
     expect((await give(0)).status).toBe(409);
   });
   it("蒙面送礼只知席上称呼，不记实名交情",async()=>{
+    db.ext.townBag={面具:1};
     db.ext.justice={masked:true};
     expect((await give(0)).status).toBe(200);
     expect(db.ext.npcEvents.at(-1).line).toContain("蒙面人");

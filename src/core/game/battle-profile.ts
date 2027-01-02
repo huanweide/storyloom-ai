@@ -1,3 +1,4 @@
+import {cardRealm} from "./combat";
 /**
  * battle-profile.ts —— 主链路战斗的入场战力与数值硬闸（2026-12-31 用户令）
  *
@@ -25,7 +26,7 @@ import { artTierOf, restRecovery } from "./artifact-tier";
 export interface BattleAilment {
   kind: "poison" | "bleed" | "curse";
   label: string;
-  /** 每轮扣的体力（入场时按 maxHp 比例折算成固定值） */
+  /** 每轮扣的气血（入场时按 maxHp 比例折算成固定值） */
   perRound: number;
   source?: string;
 }
@@ -64,12 +65,8 @@ export function battleMaxHp(sheet: Sheet | undefined | null, bag: unknown[] = []
   return Math.max(12, hp);
 }
 
-/* ── 境界档差 → 伤害乘区与单次上限（②：反杀锁死）──
-   判据与 combatConstraint 同源（parseRealm），不另立表。
-   crush = 差两大境界（或同境界差五层）：弱打强 mul 0.22 / 上限 6——打不动；
-   强打弱 mul 2.2 / 上限 80——两三手带走。 */
+/** 跨境压制在最终伤害生效，同境优势最多两成。 */
 export interface BattleDamageRule {
-  /** 1 even / 1.45 edge 上风 / 0.55 edge 下风 / 2.2 crush 上风 / 0.22 crush 下风 */
   mul: number;
   /** 这一招的伤害上限（档差越大上限差越远） */
   cap: number;
@@ -95,12 +92,25 @@ export function battleDamageRule(
       ? { mul: 0.22, cap: 6, band: "crush", suppressed: true, bounded: true }
       : { mul: 2.2, cap: 80, band: "crush", suppressed: false, bounded: true };
   }
-  if (c.band === "edge") {
-    return iLose
-      ? { mul: 0.55, cap: 14, band: "edge", suppressed: true, bounded: true }
-      : { mul: 1.45, cap: 55, band: "edge", suppressed: false, bounded: true };
+  const delta=Math.min(0.2,Math.abs(a.level-b.level)*0.04);
+  return {mul:1+(iLose?-delta:delta),cap:35,band:c.band,suppressed:iLose,bounded:true};
+}
+
+/**
+ * 逐招交手的境界威压修正（取消写死的 6/58/80 硬封顶，回归真实攻防、装备、免伤道具、反伤技能的自然博弈）：
+ * - 平时跨大境界只做温和威压（弱打强 0.65 / 强打弱 1.35），不锁死上限；
+ * - 绝招（ultimate=true）无视境界威压折损，全额释放真实威力。
+ */
+export function realmHit(raw:number, mine:string, theirs:string, opts?: { ultimate?: boolean }) {
+  if(raw<=0)return 0;
+  const rule=battleDamageRule(mine,theirs);
+  if (!rule.bounded) return Math.max(1, Math.round(raw));
+  if (opts?.ultimate) {
+    const mul = rule.suppressed ? 1 : Math.min(1.5, rule.mul);
+    return Math.max(1, Math.round(raw * mul));
   }
-  return { mul: 1, cap: 35, band: "even", suppressed: false, bounded: true };
+  const mul = rule.band === "crush" ? (rule.suppressed ? 0.65 : 1.35) : rule.mul;
+  return Math.max(1, Math.round(raw * mul));
 }
 
 /* ── 入场持续状态（③a：毒/蛊/瘴 = 每轮 dot）──
@@ -163,7 +173,7 @@ export function applyAilmentTick(
     battle.hp[name] = next;
     const labels = list.map((a) => a.label).join("、");
     const verb = list.some((a) => a.kind === "poison") ? "毒发" : list.some((a) => a.kind === "bleed") ? "血流不止" : "旧伤发作";
-    events.push(`${name}${verb}（${labels}），体力 -${total}`);
+    events.push(`${name}${verb}（${labels}），气血 -${total}`);
   }
   return events;
 }
@@ -190,7 +200,7 @@ export function applyPostBattleRecovery(
     const heal = Math.round((max - cur) * rate);
     if (heal <= 0) continue;
     battle.hp[n] = Math.min(max, cur + heal);
-    events.push(`${n}战后调息（${label}），体力 +${heal}`);
+    events.push(`${n}战后调息（${label}），气血 +${heal}`);
   }
   if (battle.rounds && battle.rounds.length && events.length) {
     const last = battle.rounds[battle.rounds.length - 1];
@@ -225,7 +235,7 @@ export function battleEntryBrief(
   const gear = gearBonuses(s, bag as any);
   const factor = injuryFactorOf(s);
   const maxHp = battleMaxHp(s, bag);
-  const realm = String(s.realm || s.cultivation || s.level || "").trim() || "（未记境界）";
+  const realm = cardRealm(s) || "（未记境界）";
   const tier = parseRealm(realm);
   const wornNames = Array.isArray(s.items)
     ? s.items
@@ -236,7 +246,7 @@ export function battleEntryBrief(
   const ailments = ailmentsOf(s, maxHp);
   const bits: string[] = [
     `境界：${realm}${tier.rank ? `（战力档位 ${tier.rank}${tier.level > 1 ? `·${tier.level}层` : ""}${tier.peak ? "·巅峰" : ""}）` : ""}`,
-    `体力上限：${maxHp}${factor < 1 ? `（带伤入场，折损后只剩 ${Math.round(factor * 100)}%）` : ""}`,
+    `气血上限：${maxHp}${factor < 1 ? `（带伤入场，折损后只剩 ${Math.round(factor * 100)}%）` : ""}`,
     vitals.atkBonus ? `兵刃加成：+${vitals.atkBonus}` : "",
     vitals.guard ? `护体：+${vitals.guard}` : "",
     wornNames.length ? `身上穿着/拿着：${wornNames.slice(0, 8).join("、")}` : "",

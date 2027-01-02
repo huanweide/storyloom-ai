@@ -763,6 +763,10 @@ export function parseExtensions(raw: unknown): GameExtensions {
   if(obj.bedrooms&&typeof obj.bedrooms==='object'&&!Array.isArray(obj.bedrooms))out.bedrooms=obj.bedrooms as GameExtensions['bedrooms'];
   if(obj.bankVault) out.bankVault=normalizeBankVault(obj.bankVault);
   if(obj.justice) out.justice=normalizeJustice(obj.justice);
+  if(!out.townBag?.面具){
+    if(out.justice?.masked)out.justice.masked=false;
+    if(out.rainAuction?.masked)out.rainAuction.masked=false;
+  }
   if(obj.rumorMill) out.rumorMill=normalizeRumorMill(obj.rumorMill);
   if(Array.isArray(obj.townProps))out.townProps=obj.townProps.filter((x:unknown)=>typeof x==="string").slice(0,1000);
   if (Object.prototype.hasOwnProperty.call(obj, "townLife")) {
@@ -1112,6 +1116,10 @@ export function serializeExtensions(ext: GameExtensions): GameExtensions {
   if(ext.bedrooms)out.bedrooms=ext.bedrooms;
   if(ext.bankVault) out.bankVault=normalizeBankVault(ext.bankVault);
   if(ext.justice) out.justice=normalizeJustice(ext.justice);
+  if(!out.townBag?.面具){
+    if(out.justice?.masked)out.justice.masked=false;
+    if(out.rainAuction?.masked)out.rainAuction.masked=false;
+  }
   if(ext.rumorMill) out.rumorMill=normalizeRumorMill(ext.rumorMill);
   if(ext.townProps) out.townProps=ext.townProps;
   if (ext.townLife) {

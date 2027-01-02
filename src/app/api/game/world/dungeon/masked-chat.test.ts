@@ -14,7 +14,7 @@ vi.mock("@/core/game/state-write", () => ({
 
 it.each([[true,"青禾","蒙面人"],[false,"青禾","许问舟"],[true,"许问舟","许问舟"]] as const)(
   "面具 %s 对 %s 交谈，记住 %s，玩家仍有查看权", async (masked, name, actor) => {
-    const me="许问舟", ext={justice:{masked}};
+    const me="许问舟", ext={townBag:{面具:1},justice:{masked}};
     const sheets={许问舟:{age:30},青禾:{age:27,relationState:{imprisoned:true}, trainingState:{chatLog:[{role:"user",text:"许问舟在门外",round:1}]}}};
     fake.get.mockResolvedValueOnce({id:"unit",currentRound:2,extensions:ext,saga:{id:"stub",playAsName:me,characterSheets:sheets}});
     fake.complete.mockResolvedValueOnce("许问舟，我记得你。");
@@ -41,7 +41,7 @@ it.each([[true,"青禾","蒙面人"],[false,"青禾","许问舟"],[true,"许问�
 
 it("模型返回前换了面具，不写入过期的身份记录", async () => {
   vi.clearAllMocks();
-  fake.get.mockResolvedValueOnce({id:"unit",currentRound:2,extensions:{justice:{masked:true}},saga:{
+  fake.get.mockResolvedValueOnce({id:"unit",currentRound:2,extensions:{townBag:{面具:1},justice:{masked:true}},saga:{
     id:"stub",playAsName:"许问舟",characterSheets:{许问舟:{age:30},青禾:{age:27,relationState:{imprisoned:true}}},
   }});
   fake.complete.mockResolvedValueOnce("茶还热着。");
@@ -56,7 +56,7 @@ it("模型返回前换了面具，不写入过期的身份记录", async () => {
 
 it("含真名的旧规矩不能经自动补写的对白泄名，原规矩仍保留",async () => {
   vi.clearAllMocks();
-  const ext={justice:{masked:true}};
+  const ext={townBag:{面具:1},justice:{masked:true}};
   const customRules=["每次都自称许问舟"];
   const sheets={许问舟:{age:30},青禾:{age:27,relationState:{imprisoned:true},trainingState:{customRules}}};
   fake.get.mockResolvedValueOnce({id:"unit",currentRound:2,extensions:ext,saga:{id:"stub",playAsName:"许问舟",characterSheets:sheets}});

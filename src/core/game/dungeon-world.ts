@@ -30,11 +30,6 @@ export function injury(state:TrainingState,id:string) {
   const health=Math.max(0,state.health-loss);
   return {loss,dead:health===0,state:{...state,health,fainted:state.fainted || health<=COMA_HP}};
 }
-export function wearingMask(attire:unknown) {
-  const slot=(attire as {worn?:{accessory?:{name?:string;state?:string}}})?.worn?.accessory;
-  return !!(slot && (slot.state==="worn" || slot.state===undefined) && /面具|蒙面巾|遮面巾|面纱|面罩|覆面/.test(slot.name || ""));
-}
-
 export function streetConsequences(input:{
   actor:string; target:string; masked:boolean; round:number; charged:string[]; repute?:ReputeBook;
 }) {

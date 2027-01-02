@@ -5,7 +5,7 @@
  *   1) 宣言由大模型**以角色本人身份**写——第一人称、口语、带火气，不必是招式名；
  *   2) 开局就为够格的角色定好（初始设定），不必等打起来；
  *   3) 换到更好的必杀技 → 必杀跟着换，宣言重拟一句；
- *   4) **不是每个 NPC 都有必杀**：只有 红标 / 分水岭 / 登堂 三者占一，才配拥有大招。
+ *   4) 人人可定招，资历只作为角色发挥的参考。
  *
  * 本文件只做：资格判定、提示词、输出清洗、换招判定。纯函数，零 IO。
  */
@@ -29,12 +29,12 @@ export interface UltimateProfile {
   /** 定下这句的场合 */
   occasion?: string;
   /** llm = 角色自己写的；pool = 兜底池 */
-  source?: "llm" | "pool";
+  source?: "llm" | "pool" | "chosen";
   signature?: import("./battle-signature").Signature;
 }
 
 /**
- * 资格三条，占一即可：
+ * 可选的角色背景：
  *  - 红标：角色卡打了 red 标 / 对玩家敌意（好感 ≤ -20 或档位「敌意」）
  *  - 分水岭：剧情转折位（watershed）/ 高境界强者
  *  - 登堂：任一门武学练到「登堂」及以上（lessonsOf xp≥need，或 powerPanel.arts 的 mastery 到档）
@@ -60,7 +60,7 @@ export function ultimateEligibility(
     lessonsOf(s).some((l) => l.xp >= l.need) ||
     arts.some((a) => /登堂|炉火纯青|大成|化境/.test(String(a?.mastery || a?.stage || "")));
   if (dengtang) reasons.push("登堂");
-  return { eligible: reasons.length > 0, reasons };
+  return { eligible: !!sheet, reasons };
 }
 
 export type UltimateOccasion = "初始" | "初遇" | "换招" | "重写";

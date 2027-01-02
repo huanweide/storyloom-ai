@@ -1,3 +1,4 @@
+import {marketMaskOf} from "./mask-catalog";
 import { advanceClock, formatCalendarClock, normalizeClock } from "./world-clock";
 import { floorCast, canAttend } from "./rain-presence";
 import { rainStep, rainView, money, remember, relationFor, type RainState } from "./rain-house";
@@ -119,7 +120,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
       n !== me &&
       n !== stage &&
       canAttend(sheets[n]) &&
-      !sheets[n].masked &&
+      !marketMaskOf(sheets[n])?.worn &&
       !sheets[n].disguised &&
       !ext.partyMembers?.includes(n) &&
       hatredOf(sheets[n]) < 55;
@@ -311,7 +312,7 @@ export function hallStep(s: RainState, b: Row, allowed?: string[], ai: Row = {})
       "曲台赠花",
     ).next;
     const witness = allowed?.find(
-      (n) => n !== name && !["九娘", "小满", me].includes(n) && !sheets[n]?.masked && !sheets[n]?.disguised,
+      (n) => n !== name && !["九娘", "小满", me].includes(n) && !marketMaskOf(sheets[n])?.worn && !sheets[n]?.disguised,
     );
     return save(
       name +

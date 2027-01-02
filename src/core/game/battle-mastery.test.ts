@@ -32,13 +32,14 @@ it("金钟罩占护体栏，正常格挡有独立减伤，不许拿它当攻击"
  const q=step(c,b,{kind:"advance",battleId:b.id,revision:0});return step(c,q,{kind:"respond",choice:"block",battleId:b.id,revision:1}).rounds.at(-1)!.moves[0]};
  const defended=block(true);expect(defended.damage!).toBeLessThan(block(false).damage!);expect(defended.effects?.feedback).toContain("金钟罩");
 });
-it("三次稳打自然攒足三势，重招打中或被挡都真实消耗",()=>{
+it("两次稳打自然攒足两势，重招打中或被挡都真实消耗",()=>{
  const {c,b}=pair();let p=b;
- for(let i=1;i<=3;i++){
+ c.sheets.青.ultimate={art:"一阳指"};
+ for(let i=1;i<=2;i++){
  const beforeAttack=p.fighters[0].momentum||0;
  p=step(c,p,{battleId:p.id,revision:p.revision,kind:"attack",skill:"穿云掌",target:"p1",stance:"steady"});
- // 两次进攻之间成功格挡也会积势。每次稳打增加一势，上限三势。
- expect(p.fighters[0].momentum).toBe(Math.min(3,beforeAttack+1));
+ // 两次进攻之间成功格挡也会积势。每次稳打增加一势，上限两势。
+ expect(p.fighters[0].momentum).toBe(Math.min(2,beforeAttack+1));
  p=step(c,p,{kind:"advance",battleId:p.id,revision:p.revision});p=step(c,p,{kind:"respond",choice:"block",battleId:p.id,revision:p.revision});
  }
  for(const guard of [false,true]){const q=structuredClone(p);q.fighters[1].guard=guard;

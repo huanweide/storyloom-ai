@@ -29,10 +29,10 @@ describe("② 气血分级：境界档差伤害乘区（反杀锁死）", () => 
     expect(r.mul).toBe(2.2);
     expect(r.cap).toBe(80);
   });
-  it("同境界差四层：edge 下风 ×0.55", () => {
+  it("同境界差四层：edge 下风 ×0.84", () => {
     const r = battleDamageRule("金丹三层", "金丹七层");
     expect(r.band).toBe("edge");
-    expect(r.mul).toBe(0.55);
+    expect(r.mul).toBe(0.84);
   });
   it("自造境界判不出：不约束（宁自由演，不用错表锁死）", () => {
     const r = battleDamageRule("域界巅峰", "渡劫");
@@ -110,7 +110,7 @@ describe("④ 装备兼容：穿着才生效，损坏/未装备不进档案", ()
     expect(brief).toContain("青霜剑");
     expect(brief).not.toContain("破甲残片");
     expect(brief).not.toContain("断裂的铁枪");
-    expect(brief).toContain("体力上限");       // 战力卡带硬数值
+    expect(brief).toContain("气血上限");       // 战力卡带硬数值
   });
   it("battleEntryBrief：境界与档位写进战力卡（推演器看得见数值边界）", () => {
     const brief = battleEntryBrief("王五", { realm: "渡劫" });

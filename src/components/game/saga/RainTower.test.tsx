@@ -78,7 +78,9 @@ it("守卫盘问前不得接触掮客，准入后仍要获印才可私会",async
   fireEvent.click(screen.getByRole("button",{name:"楼主内室"}));
   expect(screen.queryByRole("button",{name:"听闻与打听"})).not.toBeInTheDocument();
   expect(screen.getByText(/先拿一份办结/)).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"抓获 · 问价"})).toBeNull();
   rerender(<UpperFloor {...props} t={{...floor,seal:true,upper:{...floor.upper!,audience:true}}}/>);
+  expect(screen.getByRole("button",{name:"抓获 · 问价"})).toBeEnabled();
   fireEvent.click(screen.getByRole("button",{name:"听闻与打听"}));
   const words=await screen.findByRole("textbox",{name:"要说的话"});
   expect(request.mock.calls.at(-1)?.[0]).toBe("/api/game/world/tidings?sessionId=save&mode=host");

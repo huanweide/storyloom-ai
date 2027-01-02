@@ -371,3 +371,287 @@
 .bf-ult[data-form="追影"] .bf-ult-seal{background:#452366}
 .bf-ult[data-form="回澜"] .bf-ult-seal{background:#075451}
 .bf-ult[data-form="透劲"] .bf-ult-seal{background:#834216}
+
+/* 仙气底座（默认 qi）：3D 透视仙环 + 隐藏与 Canvas 打架的 5 条死板斜线 */
+.bf-ult[data-style="qi"] .bf-ult-orbit {
+  transform: translate(-50%, -50%) perspective(700px) rotateX(66deg);
+}
+.bf-ult[data-style="qi"] .bf-ult-orbit i {
+  border-color: color-mix(in srgb, var(--u-glow) 78%, #d8fff8) transparent color-mix(in srgb, var(--u-flare) 65%, #7de8e0) transparent;
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--u-glow) 36%, transparent));
+}
+.bf-ult[data-style="qi"] .bf-ult-hits i {
+  opacity: 0 !important;
+  animation: none !important;
+}
+
+/* 五拍击打纹理按兵器族区分（仅 transform/opacity） */
+.bf-ult-stage .bf-ult:is([data-family="fist"],[data-family="palm"]) .bf-ult-hits i {
+  inset: 50% auto auto 46%;
+  width: 34%;
+  height: auto;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  rotate: 0deg;
+  background: radial-gradient(circle, transparent 42%, var(--u-glow) 56%, transparent 72%);
+  transform-origin: center;
+}
+.bf-ult-stage .bf-ult:is([data-family="fist"],[data-family="palm"]) .bf-ult-hits i[data-on="true"] {
+  animation: bf-ult-wave var(--u-step) ease-out both;
+}
+@keyframes bf-ult-wave {
+  0% { opacity: 0; transform: scale(0.35); }
+  28% { opacity: 0.85; }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+
+.bf-ult-stage .bf-ult:is([data-family="finger"],[data-family="hidden"],[data-family="pole"]) .bf-ult-hits i {
+  height: 2.2%;
+  background: linear-gradient(90deg, transparent 8%, var(--u-flare) 38%, #ffffff 55%, var(--u-glow) 78%, transparent 96%);
+}
+.bf-ult-stage .bf-ult[data-family="blade"] .bf-ult-hits i {
+  height: 11%;
+  rotate: -18deg;
+}
+.bf-ult-stage .bf-ult[data-family="sword"] .bf-ult-hits i {
+  height: 4%;
+  rotate: -12deg;
+}
+
+/* ══════ 火影式个人奥义升级（2027-01-02） ══════ */
+.bf-ult-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* 眼神特写条：疾速一闪划过即散，不再常驻遮挡对视 */
+.bf-ult-eyestrip {
+  position: absolute;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+  border-top: 2px solid color-mix(in srgb, var(--u-accent, var(--u-glow)) 85%, #fff);
+  border-bottom: 2px solid color-mix(in srgb, var(--u-flare) 90%, #000);
+  box-shadow: 0 8px 34px #000000c8, 0 0 22px color-mix(in srgb, var(--u-accent, var(--u-glow)) 42%, transparent);
+  background: #06080c;
+  opacity: 0;
+}
+.bf-ult-eyestrip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 21%;
+  transform: scale(1.42);
+  filter: contrast(1.18) saturate(1.12);
+}
+.bf-ult-eyeflash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(108deg, transparent 25%, #ffffffcc 48%, transparent 70%);
+  transform: translateX(-110%);
+}
+/* 疾速一闪：0% 左外滑入 -> 34% 高亮闪过中轴 -> 100% 右出消散，演完 opacity:0 */
+.bf-ult:not([data-still="true"]) .bf-ult-eyestrip {
+  animation: bf-ult-strip-flash 460ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+.bf-ult:not([data-still="true"]) .bf-ult-eyeflash {
+  animation: bf-ult-eyeflash 420ms ease-out 80ms both;
+}
+/* 静止精华帧：收成极窄轻透细光带，绝不压成对视大框 */
+.bf-ult[data-still="true"] .bf-ult-eyestrip {
+  height: 14% !important;
+  opacity: 0.48;
+  filter: saturate(0.85);
+}
+@keyframes bf-ult-strip-flash {
+  0% { opacity: 0; transform: translate3d(-45%, 0, 0) scaleY(0.55); }
+  26% { opacity: 0.96; transform: translate3d(0, 0, 0) scaleY(1); }
+  62% { opacity: 0.9; transform: translate3d(4%, 0, 0) scaleY(0.95); }
+  100% { opacity: 0; transform: translate3d(42%, 0, 0) scaleY(0.3); }
+}
+@keyframes bf-ult-eyeflash {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(130%); }
+}
+
+/* 构图 1：eye-slash —— 经典火影斜切眼神条 + 右侧虚影 + 左下巨字 */
+.bf-ult[data-layout="eye-slash"] .bf-ult-eyestrip {
+  left: -4%;
+  right: -4%;
+  top: 12%;
+  height: 30%;
+  clip-path: polygon(0 14%, 100% 0, 100% 84%, 0 100%);
+}
+.bf-ult[data-layout="eye-slash"] .bf-ult-glyphs {
+  left: 5%;
+  top: 64%;
+}
+.bf-ult[data-layout="eye-slash"] .bf-ult-seal {
+  top: 46%;
+  left: 5%;
+}
+.bf-ult[data-layout="eye-slash"] .bf-ult-cap {
+  bottom: 18%;
+  left: 5%;
+}
+
+/* 构图 2：sky-seal —— 宗师仙帝竖排大字 + 顶部法阵 + 人物居中偏右 */
+.bf-ult[data-layout="sky-seal"] .bf-ult-eyestrip {
+  right: 4%;
+  top: 8%;
+  width: 34%;
+  height: 22%;
+  border: 2px solid color-mix(in srgb, var(--u-accent, var(--u-glow)) 80%, #fff);
+  border-radius: 3px;
+}
+.bf-ult[data-layout="sky-seal"] .bf-ult-figure {
+  right: 12%;
+  width: 48%;
+}
+.bf-ult[data-layout="sky-seal"] .bf-ult-glyphs {
+  left: 6%;
+  top: 50%;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.04em;
+  translate: 0 -52%;
+}
+.bf-ult[data-layout="sky-seal"] .bf-ult-glyphs b {
+  font-size: clamp(34px, 7.2cqw, 82px);
+  line-height: 0.88;
+}
+.bf-ult[data-layout="sky-seal"] .bf-ult-seal {
+  top: 8%;
+  left: 14%;
+  rotate: 0deg;
+}
+.bf-ult[data-layout="sky-seal"] .bf-ult-cap {
+  left: 15%;
+  right: 5%;
+  bottom: 6%;
+}
+
+/* 构图 3：twin-split —— 轻量背景斜切淡影，绝不占满左侧视野 */
+.bf-ult[data-layout="twin-split"] .bf-ult-eyestrip {
+  display: none;
+}
+.bf-ult[data-layout="twin-split"] .bf-ult-figure {
+  left: -2%;
+  right: auto;
+  top: 0;
+  width: 44%;
+  height: 100%;
+  clip-path: polygon(0 0, 100% 0, 68% 100%, 0 100%);
+  -webkit-mask-image: linear-gradient(90deg, #0004, #000b 45%, transparent 92%);
+  mask-image: linear-gradient(90deg, #0004, #000b 45%, transparent 92%);
+  border-right: none;
+  opacity: 0.52;
+}
+.bf-ult[data-layout="twin-split"] .bf-ult-figure img {
+  filter: contrast(1.08) saturate(0.95) brightness(0.78);
+  mix-blend-mode: luminosity;
+  transform: scale(1.08);
+}
+.bf-ult[data-layout="twin-split"] .bf-ult-glyphs {
+  left: auto;
+  right: 5%;
+  top: 52%;
+  translate: 0 -50%;
+}
+.bf-ult[data-layout="twin-split"] .bf-ult-seal {
+  top: 8%;
+  left: 4%;
+  right: auto;
+  rotate: -4deg;
+}
+.bf-ult[data-layout="twin-split"] .bf-ult-cap {
+  left: 42%;
+  right: 5%;
+  bottom: 18%;
+}
+
+/* 构图 4：vortex-burst —— 破框前冲爆发 + 中轴压场大字 */
+.bf-ult[data-layout="vortex-burst"] .bf-ult-eyestrip {
+  left: 50%;
+  top: 10%;
+  width: 46%;
+  height: 24%;
+  translate: -50% 0;
+  clip-path: polygon(8% 0, 100% 0, 92% 100%, 0 100%);
+}
+.bf-ult[data-layout="vortex-burst"] .bf-ult-figure {
+  left: 50%;
+  right: auto;
+  width: 52%;
+  translate: -50% 0;
+  -webkit-mask-image: radial-gradient(ellipse 68% 82% at 50% 42%, #000 35%, transparent 94%);
+  mask-image: radial-gradient(ellipse 68% 82% at 50% 42%, #000 35%, transparent 94%);
+}
+.bf-ult[data-layout="vortex-burst"] .bf-ult-glyphs {
+  left: 50%;
+  top: 66%;
+  translate: -50% -50%;
+}
+.bf-ult[data-layout="vortex-burst"] .bf-ult-seal {
+  top: 12%;
+  left: 5%;
+}
+.bf-ult[data-layout="vortex-burst"] .bf-ult-cap {
+  left: 16%;
+  right: 16%;
+  bottom: 16%;
+  justify-content: center;
+}
+
+/* 构图 5：shadow-lock —— 电影宽银幕黑幕窄带 + 水平眼神锁条 */
+.bf-ult[data-layout="shadow-lock"] {
+  background:
+    linear-gradient(180deg, #030407 0% 16%, transparent 16% 84%, #030407 84% 100%),
+    radial-gradient(100% 80% at 50% 50%, color-mix(in srgb, var(--u-flare) 28%, transparent), transparent 65%),
+    #07090f;
+}
+.bf-ult[data-layout="shadow-lock"] .bf-ult-eyestrip {
+  left: 0;
+  right: 0;
+  top: 22%;
+  height: 22%;
+  border-top: 1px solid var(--u-accent, var(--u-glow));
+  border-bottom: 1px solid var(--u-accent, var(--u-glow));
+}
+.bf-ult[data-layout="shadow-lock"] .bf-ult-figure {
+  opacity: 0.35;
+}
+.bf-ult[data-layout="shadow-lock"] .bf-ult-glyphs {
+  left: 6%;
+  top: 60%;
+}
+.bf-ult[data-layout="shadow-lock"] .bf-ult-seal {
+  top: 48%;
+  left: auto;
+  right: 6%;
+  rotate: 0deg;
+}
+.bf-ult[data-layout="shadow-lock"] .bf-ult-cap {
+  bottom: 18%;
+  left: 6%;
+  right: 6%;
+}
+
+.bf-ult-stage .bf-ult-cap {
+  background: linear-gradient(90deg, #06090de6, #06090d88 72%, transparent);
+  border-radius: 3px;
+}
+
+/* 画廊卡片里不显示战场mask边缘淡出 */
+.bf-ult-gallery .bf-ult {
+  aspect-ratio: 16 / 9;
+  margin: 0;
+  width: 100%;
+  height: auto;
+}

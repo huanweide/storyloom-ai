@@ -8,13 +8,14 @@ import type { CraftContext } from "./workshop";
 import type { Context } from "./battle-exchange";
 
 type Row = Record<string,any>;
-const wallet = (c:Context) => normalizeEconomy(c.ext.economy).wallet;
-function moneyContext(c:Context):CraftContext {
+type Holdings = Pick<Context,"me"|"ext"|"items"|"sheets"|"round">;
+const wallet = (c:Holdings) => normalizeEconomy(c.ext.economy).wallet;
+function moneyContext(c:Holdings):CraftContext {
   if(!c.items.every(i=>i && typeof i.name==="string"))throw Error("行囊记录不完整。");
   return c as Context & CraftContext;
 }
 
-export function knownGoods(c:Context, name:string) {
+export function knownGoods(c:Holdings, name:string) {
   const currency=wallet(c).currency;
   return c.items.filter(i=>i.owner===name && i.name && !i.hidden && !i.bound && !i.locked &&
     !i.residentId && !i.manorTitle && !i.cityRelic && !i.sceneKey && !i.captiveId &&
@@ -22,7 +23,7 @@ export function knownGoods(c:Context, name:string) {
     Number.isSafeInteger(i.quantity) && i.quantity>0 && validTradeLot(c.items as CraftContext["items"],i as CraftContext["items"][number]));
 }
 
-export function surrender(c:Context, loser:string, winner:string, item:string, amount:number) {
+export function surrender(c:Holdings, loser:string, winner:string, item:string, amount:number, wholeStack=false) {
   if(amount>0) {
     if (!Number.isSafeInteger(amount) || item) throw Error("请说清要哪一件。");
     pay(moneyContext(c),loser,winner,amount,"战后索要");
@@ -31,7 +32,9 @@ export function surrender(c:Context, loser:string, winner:string, item:string, a
   const from=knownGoods(c,loser).find(i=>i.name===item);
   if(!from)throw Error("对方没有拿出这件东西。");
   const ctx=moneyContext(c);
-  const row=splitTradeUnit(ctx.items,from as CraftContext["items"][number],"lot",Math.max(1,c.round));
+  const row=wholeStack && from.quantity>1 && !from.craft
+    ? from as CraftContext["items"][number]
+    : splitTradeUnit(ctx.items,from as CraftContext["items"][number],"lot",Math.max(1,c.round));
   if(from===row) {
     const s=c.sheets[loser];
     for(const key of ["equipment","gear","weapons","items","inventory"]) {

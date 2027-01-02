@@ -449,7 +449,7 @@ export async function PATCH(req: Request, { params }: Params) {
     const renameTo = typeof body.renameTo === "string" ? body.renameTo.trim() : "";
     const patch = body.patch && typeof body.patch === "object" ? {...body.patch} : {};
     // 旧表单会回传整张卡。永久状态一律沿用服务端原值。
-    const protectedKeys=["restrained","body","attire"];
+    const protectedKeys=["restrained","body","attire","marketMask","maskPurchase","oathOpinions","captiveOaths"];
     const attempted=protectedKeys.some(key=>Object.hasOwn(patch,key));
     for (const key of protectedKeys) delete patch[key];
     if (attempted && !Object.keys(patch).length && !renameTo) {

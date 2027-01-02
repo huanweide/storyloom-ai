@@ -15,6 +15,7 @@
  */
 
 import { NextResponse } from "next/server";
+import { sendCaptiveMessage } from "@/core/game/captive-talk-service";
 import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
 import { bodyState, bodyPrompt, visibleBodyPrompt } from "@/core/game/body-state";
@@ -134,6 +135,9 @@ export async function POST(req: Request) {
     if (!sessionId || !target) return NextResponse.json({ ok: false, error: "缺少 sessionId / with" }, { status: 400 });
     const c = await loadContext(sessionId, target);
     const curSheet = asRecord(asRecord(c.saga.characterSheets)[target]);
+    if (asRecord(c.saga.characterSheets)[c.me]?.battleCaptive || (curSheet.battleCaptive && action!=="chat")) {
+      return NextResponse.json({ok:false,error:"此刻无法这样交谈或处置。"},{status:403});
+    }
     if (curSheet?.relationState?.dead === true) {
       return NextResponse.json({ ok: false, error: `${target}已经不在人世——这份关系停在最后那一刻。` }, { status: 409 });
     }
@@ -153,6 +157,11 @@ export async function POST(req: Request) {
     if (action === "chat") {
       const text = String(body.text || "").trim().slice(0, 160);
       if (!text) return NextResponse.json({ ok: false, error: "写点什么再递给她。" }, { status: 400 });
+      if (curSheet.battleCaptive) {
+        const result=await sendCaptiveMessage(sessionId,c.me,target,text);
+        return NextResponse.json({ok:true,action:"chat",state:result.relation,view:baseView(result.relation),
+          reply:result.reply,note:result.notes.join("。"),gate:"captivity"});
+      }
       const out = await stateWriter.updateSheets(c.sagaId, async ({ sheets }) => {
         checkSpeech(sheets);
         const sheet = asRecord(sheets[target]);

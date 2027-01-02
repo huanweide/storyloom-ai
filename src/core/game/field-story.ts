@@ -283,7 +283,7 @@ function transfer(s: Field, c: Context, j: number, owner: string, at: number) {
   const i = s.actors.findIndex((actor, k) => identity(s, k) === owner && actor.at === at);
   if (i >= 0 && owner !== c.me && at >= 0 && (at < 2 || s.discovered) &&
     item.quantity === 1 && item.name === t.name && c.items.filter(x => x.sceneKey === key(s, j)).length === 1) {
-    const { name, role } = tradeFace(s.w.people[i]);
+    const { name, role } = tradeFace(s.w.people[i],s.actors[i]?.life?.sheet);
     const city = s.region || workshopCity(c.ext), place = loc(s, at);
     const fact = "我在" + place + "拿到过「" + item.name + "」。";
     if (!undisclosed(c, s).some(n => fact.includes(n)))
@@ -319,7 +319,7 @@ function inspect(s: Field, j: number, who: string) {
 }
 function moveActor(s: Field, i: number, to: number) {
   const a = s.actors[i],
-    p = tradeFace(s.w.people[i]),
+    p = tradeFace(s.w.people[i],s.actors[i]?.life?.sheet),
     before = a.at;
   if (before === to) return;
   if (s.site === "p" + before) say(s, p.name + "离开了" + loc(s, before) + "。");
@@ -333,11 +333,11 @@ function step(s: Field, c: Context) {
   const due = s.actors.map((a, i) => ({ a, i })).filter(({ a }) => !a.done && a.next <= s.tick);
   due.sort((a, b) => a.a.next - b.a.next || ((a.i + s.tick) % 3) - ((b.i + s.tick) % 3));
   for (const { a, i } of due) {
-    const p = tradeFace(s.w.people[i]),
+    const p = tradeFace(s.w.people[i],s.actors[i]?.life?.sheet),
       j = p.goal,
       o = s.objects[j],
       t = s.w.things[j],
-      peer = tradeFace(s.w.people[a.peer]);
+      peer = tradeFace(s.w.people[a.peer],s.actors[a.peer]?.life?.sheet);
     a.next = s.tick + p.pace;
     if (o.lost || o.at < 0) {
       a.done = true;
@@ -469,7 +469,7 @@ function actors(s: Field, c: Context) {
         };
       });
   }
-  return s.w.people.map(tradeFace).flatMap(({ name, role, gender, age }, i) =>
+  return s.w.people.map((p,i)=>tradeFace(p,s.actors[i]?.life?.sheet)).flatMap(({ name, role, gender, age }, i) =>
     s.actors[i].at === pin(s)
       ? [
           {

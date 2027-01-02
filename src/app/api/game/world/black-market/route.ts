@@ -76,7 +76,7 @@ export async function GET(req: Request) {
   if (!ctx) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
 
   const balance = readCurrencyAmount(ctx.items, ctx.me, ctx.curName);
-  const myItems = ctx.items.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
+  const myItems = ctx.items.filter((i) => (i.owner || "主角") === ctx.me && !i.captiveId && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
   const clothGoods = rollClothShopStock(ctx.session.currentRound || 1);
 
   return NextResponse.json({
@@ -93,7 +93,7 @@ export async function GET(req: Request) {
     })),
     myItems,
     clothGoods,
-    npcs: Object.keys(ctx.sheets).filter((n) => n !== ctx.me).slice(0, 30),
+    npcs: Object.keys(ctx.sheets).filter((n) => n !== ctx.me && !ctx.sheets[n]?.battleCaptive).slice(0, 30),
   });
 }
 
@@ -135,6 +135,8 @@ export async function POST(req: Request) {
       });
     };
 
+    if (["sellCloth","listShelf","pitchNpc"].includes(action) && nextItems.some(i=>i.captiveId && i.name===String(body?.name||"").trim() && i.owner===ctx.me))
+      return NextResponse.json({ok:false,error:"请带本人到黑门暗铺或牙行交割。"}, {status:409});
     if(["sellCloth","listShelf","pitchNpc"].includes(action) && nextItems.some(i=>i.craft && i.name===String(body?.name||"").trim() && i.owner===ctx.me))
       return NextResponse.json({ok:false,error:"工坊物请在锻造坊或制衣坊按编号转手，以免错拿同名物。"}, {status:409});
     if (action === "generateBatch") {
@@ -176,7 +178,7 @@ export async function POST(req: Request) {
       const askPrice = Math.max(1, Math.round(Number(body?.askPrice) || 0));
       const qty = Math.max(1, Math.round(Number(body?.qty) || 1));
       const idx = nextItems.findIndex(
-        (i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity >= qty,
+        (i) => (i.owner || "主角") === ctx.me && i.name === itemName && !i.captiveId && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity >= qty,
       );
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包中该物品数量不足" }, { status: 400 });
       const src = nextItems[idx];
@@ -262,11 +264,12 @@ export async function POST(req: Request) {
       const itemName = String(body?.name || "").trim();
       const askPrice = Math.max(1, Math.round(Number(body?.askPrice) || 0));
       const pitchText = String(body?.pitchText || "");
-      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
+      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && !i.captiveId && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包中没有这件货" }, { status: 400 });
       const it = nextItems[idx];
       const courtItem = Boolean(it.craft?.id?.startsWith("wf:court:") || forbiddenOrder(it.name));
       const sh = ctx.sheets[npc] || {};
+      if (sh.battleCaptive) return NextResponse.json({ok:false,error:"被俘之人不能应市。"}, {status:409});
       if (isCityRelic(it) && (!Object.hasOwn(ctx.sheets, npc) || npc === ctx.me || sh.dead || sh.alive === false || sh.relationState?.dead))
         return NextResponse.json({ ok: false, error: "找不到可接手的买家" }, { status: 400 });
       const persona = `${sh.title || ""} ${sh.role || ""} ${sh.personality || ""}`;
@@ -348,7 +351,7 @@ export async function POST(req: Request) {
       msg = `已根据偏好「${pref || "全品类"}」精选 ${recommendClothGoods(pref).length} 件推荐货品`;
     } else if (action === "sellCloth") {
       const itemName = String(body?.name || "").trim();
-      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
+      const idx = nextItems.findIndex((i) => (i.owner || "主角") === ctx.me && i.name === itemName && !i.captiveId && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0);
       if (idx < 0) return NextResponse.json({ ok: false, error: "背包里没有这件衣物" }, { status: 400 });
       const it = nextItems[idx];
       const courtSale = Boolean(it.craft?.id?.startsWith("wf:court:") || forbiddenOrder(it.name));
@@ -377,7 +380,7 @@ export async function POST(req: Request) {
       currency: ctx.curName,
       balance: readCurrencyAmount(nextItems, ctx.me, ctx.curName),
       shop: nextShop,
-      myItems: nextItems.filter((i) => (i.owner || "主角") === ctx.me && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0),
+      myItems: nextItems.filter((i) => (i.owner || "主角") === ctx.me && !i.captiveId && i.category !== "currency" && !("manuscript" in i) && !i.manorTitle && i.name !== "裴宅地契" && !String(i.source||"").startsWith("托运/") && i.quantity > 0),
       ...extra,
     });
   } catch (e: any) {

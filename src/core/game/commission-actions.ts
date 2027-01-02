@@ -8,6 +8,8 @@ import { appendEvent, type NpcEventKind } from "./world-memory";
 import { levelOf, type RelationMap } from "./relation-ledger";
 import type { GameItem } from "./types";
 import { registerPactPlaces } from "./pact-map";
+import { findCaptive } from "./captive";
+import { captiveKnownBy, rememberSource, seesCapture } from "./captive-news";
 
 export type Scene = World & { relations: RelationMap; narrative: string; entities: string[];
   cityAt?: {name:string;place:string;people:string[]} };
@@ -130,10 +132,39 @@ export function observers(w: Scene) {
   });
 }
 
+export function atShowing(w:Scene,to:string){
+  if(w.cityAt)return w.cityAt.people.includes(to);
+  const observer=w.sheets[to],hero=w.sheets[w.me];
+  const here=w.ext.places?.current || hero?.location || hero?.place || hero?.currentPlace;
+  const location=observer?.status?.location || observer?.location || observer?.place || observer?.currentPlace;
+  if(location)return !!here && location===here && !/^(未知|未详|行踪不明)$/.test(location);
+  const battle=w.ext.battleMemory?.current;
+  if(battle && battle.sessionId===w.sessionId && battle.triggerRound===w.round && battle.place===here &&
+    (battle.bystanders?.includes(to) || battle.fighters.some(f=>f.name===to && !f.out && f.hp>0 && !f.masked)))return true;
+  // 旧档人物可能未定位。名册、传闻与远方回忆不能充当眼前的见证。
+  return w.narrative.split(/[。！？\n]/).some(sentence=>{
+    if(!sentence.includes(to)||/远在|听说|回忆|想起|曾经|传音|来信|据说|不在|离开|未到|如果|假如|梦见|[「“]/.test(sentence))return false;
+    return ["站在你面前","站在眼前","就在眼前","走到你面前","就在你身边","在场","当面看向你"].some(action=>sentence.includes(to+action)) ||
+      ["就在眼前的","站在你面前的","身旁的","在场的"].some(action=>sentence.includes(action+to));
+  });
+}
+
 export function present(w: Scene, item: string, to: string) {
   const held = w.items.find(i => mine(i, w.me) && i.name === item && i.quantity > 0);
   const worn = wornNamesFromAttire(w.sheets[w.me]?.attire).has(item);
   if (!held && !worn) throw new BoardError("你的行囊里没有这件物品。");
+  if (held?.captiveId || /^(龟甲缚|俘虏)\s*·/.test(item)) {
+    if(to===w.me || !atShowing(w,to))throw new BoardError("此人不在场。");
+    const hit=held?.captiveId && findCaptive(w.sheets,w.items,w.me,held.captiveId);
+    if(!hit)throw new BoardError("凭据与在押人不符。");
+    if(!seesCapture(w.sheets[to]))throw new BoardError("对方此刻看不见。");
+    const known=captiveKnownBy(hit.card,w.ext.npcEvents);
+    hit.card.battleCaptive.witnesses=[...new Set([...known,to])];
+    const line=w.me+"向"+to+"出示了受缚的"+hit.name+"本人，"+to+"认明此人正由"+w.me+"押着。";
+    remember(w,to,line,"witness");
+    rememberSource(hit.card,w.ext.npcEvents!.at(-1)!);
+    return line;
+  }
   if (!observers(w).includes(to)) throw new BoardError("此人不在场。");
   const seal = w.book.seals.find(s => s.item === item && s.owner === w.me && held?.source === s.issuer + "所赠 · " + s.id);
   let reply = "看过后把它还给了你。";

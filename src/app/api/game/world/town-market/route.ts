@@ -49,6 +49,8 @@ import {
   normalizePartyMembers,
 } from "@/core/game/town-gameplay";
 import { blackMarketEroticDrop, isEroticTool } from "@/core/game/erotic-tool";
+import { captiveOffers, settleCaptiveSale } from "@/core/game/captive-market";
+import type { GameItem } from "@/core/game/types";
 
 export const dynamic = "force-dynamic";
 
@@ -115,6 +117,7 @@ export async function GET(req: Request) {
         id: true,
         sagaId: true,
         currentRound: true,
+        states: { orderBy: { round:"desc" }, take:1, select:{ items:true } },
         extensions: true,
         saga: { select: { id: true, playAsName: true, characterSheets: true, sourceSnapshot: true } },
       },
@@ -142,7 +145,7 @@ export async function GET(req: Request) {
     const att = deriveWorldAttitude(cons.transgression);
 
     const forSaleSlaves = Object.entries(sheets)
-      .filter(([name, s]) => name !== me && s?.forSale === true && !s?.dead && !s?.relationState?.imprisoned && !s?.relationState?.dead)
+      .filter(([name, s]) => name !== me && s?.forSale === true && !s.battleCaptive && !s?.dead && !s?.relationState?.imprisoned && !s?.relationState?.dead)
       .map(([name, s]) => {
         const st = normalizeTrainingState(s.trainingState, s.relationState?.axes);
         return {
@@ -159,7 +162,7 @@ export async function GET(req: Request) {
       });
 
     const prisoners = listPrisoners(cons.dungeon, sheets);
-    const sellablePrisoners = prisoners.map((p) => {
+    const sellablePrisoners = prisoners.filter(p=>!sheets[p.name]?.battleCaptive).map((p) => {
       const s = sheets[p.name] || {};
       const st = normalizeTrainingState(s.trainingState, p.axes);
       return {
@@ -201,7 +204,7 @@ export async function GET(req: Request) {
       };
     });
     const managerCandidates = Object.entries(sheets)
-      .filter(([n, s]) => n && !s?.dead && !s?.relationState?.dead && !s?.relationState?.imprisoned)
+      .filter(([n, s]) => n && !s?.dead && !s?.relationState?.dead && !s?.relationState?.imprisoned && !s?.battleCaptive)
       .map(([n, s]) => ({ name: n, isSelf: n === me, title: String(s?.title || "") }));
     const mgrOf = (sid: ManagedShopId) => shopRegistry[sid].managerName;
 
@@ -251,6 +254,8 @@ export async function GET(req: Request) {
         return d ? { ...d, id: d.id, owned: props.includes(d.name), ...priceFor(d.price, mgrOf("black")), rareDrop: true } : null;
       })(),
       forSaleSlaves,
+      captiveOffers: captiveOffers({ me, ext, sheets, session:sessionId,round:session.currentRound,
+        items: Array.isArray(session.states?.[0]?.items) ? session.states[0].items as unknown as GameItem[] : [] }),
       sellablePrisoners,
       ownedProps: props,
       shopBuffs: shopBuffs.filter((b) => !b.expiresRound || roundNow <= b.expiresRound),
@@ -280,10 +285,24 @@ export async function POST(req: Request) {
     if (!meta?.sagaId) return NextResponse.json({ ok: false, error: "找不到会话" }, { status: 404 });
     const sagaId = String(meta.sagaId);
 
-    const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round }) => {
+    const out = await stateWriter.updateSession<Rec>(sessionId, async ({ ext: rawExt, round, items, stateId, player, status }) => {
       const ext = rawExt as Rec;
       const sagaRow = await prisma.gameSaga.findUnique({ where: { id: sagaId }, select: { playAsName: true, characterSheets: true, sourceSnapshot: true } });
       const me = String(sagaRow?.playAsName || "主角").trim();
+      if (op === "captive_sell") {
+        if (!stateId || !player || player !== me || status !== "active")
+          throw new StateWriteError("当前无法交割。", 409);
+        const result: Rec = {};
+        return { result, withSheets:{ sagaId, settle(sheets) {
+          // 老版货架只允许按本次在黑市问过的原价交人，不能借此绕开掌柜意愿。
+          const verified=captiveOffers({ext,sheets,items,me,session:sessionId,round}).some(
+            o=>o.id===body.id && o.buyer===body.buyer && o.price===body.price);
+          if(!verified || (body.venue && body.venue!=="blackmarket"))throw new StateWriteError("请在黑市重新问价。",409);
+          const sale = settleCaptiveSale({ext, sheets, items, me}, body, round, String(sagaRow?.sourceSnapshot || ""));
+          Object.assign(result, {ok:true, msg:sale.msg});
+          return {saveSheets:true, patch:sale.patch, stateWrites:[{id:stateId,items:sale.items}]};
+        } } };
+      }
       // v3.92.0（P4）：胶囊按角色分级留存——core 16 条 / regular 3 条，溢出按角色归档不删。
       const tiersForCapsules = memoryTiersOf(
         (sagaRow?.characterSheets && typeof sagaRow.characterSheets === "object" ? sagaRow.characterSheets : null) as Record<string, any> | null,
@@ -385,7 +404,7 @@ export async function POST(req: Request) {
         if (!targetName) return { result: { ok: false, error: "缺少人选" } };
         const sheetsNow = (sagaRow?.characterSheets && typeof sagaRow.characterSheets === "object" ? sagaRow.characterSheets : {}) as Record<string, Rec>;
         const target = sheetsNow[targetName];
-        if (!target || target.forSale !== true) return { result: { ok: false, error: `${targetName}不在待售名册里` } };
+        if (!target || target.battleCaptive || target.forSale !== true) return { result: { ok: false, error: `${targetName}不在待售名册里` } };
         const price = Number(target.slavePrice) || 700;
         if (econ.wallet.amount < price) return { result: { ok: false, error: `${econ.wallet.currency}不足（需要 ${price}）` } };
 
@@ -419,7 +438,7 @@ export async function POST(req: Request) {
         if (!targetName || targetName === me) return { result: { ok: false, error: "不能出售此人" } };
         const sheetsNow = (sagaRow?.characterSheets && typeof sagaRow.characterSheets === "object" ? sagaRow.characterSheets : {}) as Record<string, Rec>;
         const target = sheetsNow[targetName];
-        if (!target || !target.relationState?.imprisoned) return { result: { ok: false, error: `${targetName}不在暗牢在押名册里` } };
+        if (!target || target.battleCaptive || !target.relationState?.imprisoned) return { result: { ok: false, error: `${targetName}不在暗牢在押名册里` } };
         const st = normalizeTrainingState(target.trainingState, target.relationState?.axes);
         if (!st.branded) {
           return { result: { ok: false, error: `出售前置未满足：必须先在地牢对「${targetName}」执行「热铁烙印」，才能合法挂牌出售。` } };
@@ -557,6 +576,7 @@ export async function POST(req: Request) {
           return { patch: { shopRegistry: { ...reg, [sid]: { ...curShop, stockTheme: theme } } }, result: { ok: true, msg: `进货方向已改为「${STOCK_THEME_LABEL[theme]}」` } };
         }
         const mgr = String(body.managerName || "").trim();
+        if ((sagaRow?.characterSheets as Rec)?.[mgr]?.battleCaptive) return {result:{ok:false,error:"被俘之人不能坐堂。"}};
         if (!mgr) return { result: { ok: false, error: "请指定掌柜" } };
         return { patch: { shopRegistry: { ...reg, [sid]: { ...curShop, managerName: mgr } } }, result: { ok: true, msg: `已委任「${mgr}」坐堂` } };
       }

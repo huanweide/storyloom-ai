@@ -42,7 +42,7 @@ function mount(field: FieldView) {
   return { ults, cmds };
 }
 
-it("开局自动落笔：即使旧战录里有其他人的资料也只写自己的", async () => {
+it("开局保留原招，旧战录里的其他人也不改写", async () => {
   const { ults } = mount(
     makeField({
       沈青: { line: "我这一剑，问过天下。", art: "追风刺", drafted: false },
@@ -50,22 +50,18 @@ it("开局自动落笔：即使旧战录里有其他人的资料也只写自己�
       燕五: { line: "先手为强。", drafted: false },
     }),
   );
-  await waitFor(() => expect(ults).toHaveLength(1));
-  expect(ults[0]).toMatchObject({ sagaId: "s", name: "沈青", occasion: "初始" });
-  expect(ults[0].newArt).toBeUndefined();
+  expect(ults).toHaveLength(0);
   expect(ults.some((u) => u.name !== "沈青")).toBe(false);
 });
 
-it("学成更好的必杀（swapTo）→ 自动请角色换招重拟，并把新招名带上", async () => {
+it("旧档换招建议不能覆盖本人所选绝技", async () => {
   const { ults } = mount(
     makeField({
       沈青: { line: "追风一刺。", art: "追风刺", drafted: true, swapTo: "断念拳" },
     }),
   );
-  await waitFor(() => expect(ults).toHaveLength(1));
-  expect(ults[0]).toMatchObject({ name: "沈青", newArt: "断念拳", occasion: "换招" });
-  // 落定后界面显示换过的新宣言
-  await waitFor(() => expect(screen.getByLabelText("我的必杀技").textContent).toContain("断念拳"));
+  expect(ults).toHaveLength(0);
+  expect(screen.getByLabelText("我的必杀技").textContent).not.toContain("断念拳");
 });
 
 it("选中对方也看不到旧档未亮出的宣言，不能改写对方", async () => {

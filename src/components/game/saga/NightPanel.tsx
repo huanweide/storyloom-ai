@@ -380,7 +380,7 @@ function VisitActions(props:Props) {
             趁打盹摸钥匙
           </button>
         )}
-        {(scoped || crime?.hasMask || crime?.masked) && (
+        {(v.venue!=="blackmarket" || x.closed || e.infiltrated) && (scoped || crime?.hasMask || crime?.masked) && (
           <button
             type="button"
             data-night="nightMask"

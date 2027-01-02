@@ -24,7 +24,7 @@ export type Life = {
   stop?: Stop;
   returnTo: number;
   visits: number;
-  sheet: { attire?: AttireState };
+  sheet: { attire?: AttireState; marketMask?: import("./mask-catalog").MarketMask };
   memory: { you: string; said: string }[];
   claims?: { key: string; quote: string }[];
   waited?: boolean;
@@ -33,7 +33,7 @@ export type Life = {
 };
 export const identity = (s: Field, i: number): string => s.actors[i].life?.id ?? "field:" + s.id + ":n" + i;
 export const display = (s: Field, key: string) =>
-  s.w.people.map(tradeFace).find((_, i) => identity(s, i) === key)?.name ?? (key.startsWith("field:") ? "一位旅人" : key);
+  s.w.people.map((p,i)=>tradeFace(p,s.actors[i]?.life?.sheet)).find((_, i) => identity(s, i) === key)?.name ?? (key.startsWith("field:") ? "一位旅人" : key);
 
 const wearable = ["held", "armor", "outer", "top", "bottom", "shoes", "accessory"] as const;
 
@@ -310,7 +310,7 @@ export function advanceLives(b: Book, c: Context) {
       for (const [i, actor] of f.actors.entries()) {
         const l = actor.life!;
         if (!actor.done || (!l.stop && l.plan === "stay") || l.next > f.tick) continue;
-        const p = tradeFace(f.w.people[i]);
+        const p = tradeFace(f.w.people[i],f.actors[i]?.life?.sheet);
         const person = { id: l.id, name: p.name, role: p.role };
         const goals = b.areas.flatMap((area) =>
           area.fields
@@ -408,7 +408,7 @@ export function visitActors(b: Book, c: Context, stop: Stop) {
             : !("field" in stop && loc.field === stop.field && loc.at === stop.at)
         )
           return [];
-        const { name, role, age, gender } = tradeFace(f.w.people[i]);
+        const { name, role, age, gender } = tradeFace(f.w.people[i],f.actors[i]?.life?.sheet);
         return [
           {
             name,
@@ -427,7 +427,7 @@ export function visitActors(b: Book, c: Context, stop: Stop) {
 }
 export function visitConversation(b: Book, c: Context, id: string, text: string, shop?: Kind) {
   const { f, i, l, here } = present(b, c, id, shop);
-  const { name, voice, role } = tradeFace(f.w.people[i]);
+  const { name, voice, role } = tradeFace(f.w.people[i],f.actors[i]?.life?.sheet);
   const hidden = withheld(c, here, l);
   const facts = {
     姓名: name,
@@ -456,7 +456,7 @@ export function visitReply(b: Book, c: Context, id: string, text: string, raw: s
     /[<>]|倒计时|第[一二三四五六七八九十零两0-9]+[日天]/.test(reply)
   )
     throw Error("话音被风吹散了。");
-  const { name, role } = tradeFace(f.w.people[i]);
+  const { name, role } = tradeFace(f.w.people[i],f.actors[i]?.life?.sheet);
   if (withheld(c, here, l).some(n => reply.includes(n))) {
     throw Error("这句话说到一半就打住了。");
   }

@@ -41,10 +41,12 @@ import {PalaceScenery} from "./PalaceScenery";
 import {PalaceActions} from "./PalaceActions";
 import {ManuscriptDesk} from "./ManuscriptDesk";
 import {TownStage,watchAge,castAt} from "./TownStage";
+import {MASK_OFFER_LABEL,MASK_PRICE} from "@/core/game/mask-catalog";
 import {roomScene} from "./room-actions";
 import {WardBadge} from "./TownScenery";
 import roomPaintings from "./room-paintings.json";
 import { wardImage, type WardLight } from "./ward-art";
+import { CaptiveCounter } from "./CaptiveCounter";
 import { TownMarketDrawer } from "./TownMarketDrawer";
 import { TaskPanel } from "./TaskPanel";
 import { ArenaDrawer } from "./ArenaDrawer";
@@ -757,6 +759,16 @@ export function TownSandbox({
             </span>
           )}
         </div>
+        {!reading && !marketTab && venue==="blackmarket" && visit && !visit.closed && !visit.entry.infiltrated &&
+          !visit.watch.guard && !visit.watch.held && !v?.night.scene && (visit.watch.hasMask
+            ? <button type="button" className="ts-close" disabled={blocked} onClick={()=>void perform("wearMask")}>{visit.watch.masked?"摘下":"戴上"}面具</button>
+            : room!=="lane"
+              ? <button type="button" className="ts-close" disabled={blocked} onClick={()=>enter("blackmarket","lane")}>买面具</button>
+              : visit.choices.filter(a=>a.label===MASK_OFFER_LABEL).map(a=><button key={a.id} type="button" className="ts-close"
+                disabled={blocked} title={a.hint} onClick={()=>void perform(a.id,{target:a.target})}>买面具 · {MASK_PRICE} {data?.wallet.currency}</button>))}
+        {!reading && !marketTab && !brothelOpen && visit && !visit.entry.outside && !visit.closed && !visit.entry.infiltrated &&
+          ((venue==="blackmarket" && (room==="black" || room==="slave")) || (hasRain && room==="hall" && upstairs?.place==="floor")) &&
+          <CaptiveCounter key={sessionId+key} compact sessionId={sessionId} disabled={blocked || !!v?.night.scene}/>}
         {bedroom && !reading && serviceKey===roomId && <button type="button" className="ts-close" disabled={blocked} onClick={()=>showService("")}>回寝房</button>}
         {onEncounter && <button type="button" className="ts-close" disabled={blocked || !!v?.night.scene} onClick={()=>onEncounter(!!rain && room==="loft" && rain.people.some(x=>x.name==="白蘅") && !visit?.sleeping.includes("白蘅"))}>游历</button>}
         <button type="button" className="ts-close" onClick={onClose}>
@@ -789,7 +801,7 @@ export function TownSandbox({
           <button disabled={blocked} onClick={()=>void perform("giveUp")}>随差役投案</button></>:<>
           {visit.watch.patrol.map(name=><button key={name} disabled={blocked} onClick={()=>void perform("watchAsk",{target:name})}>巡夜 · {name} · {watchYears(name)}</button>)}
           {visit.watch.wanderer&&<button disabled={blocked} onClick={()=>void perform("watchAsk",{target:visit.watch.wanderer})}>夜游 · {visit.watch.wanderer} · {watchYears(visit.watch.wanderer)} · 探听</button>}
-          {visit.watch.hasMask&&isDeepNight(visit.clock.period)&&<button disabled={blocked} onClick={()=>void perform("wearMask")}>{visit.watch.masked?"摘下":"戴上"}面具</button>}
+          {venue!=="blackmarket"&&visit.watch.hasMask&&isDeepNight(visit.clock.period)&&<button disabled={blocked} onClick={()=>void perform("wearMask")}>{visit.watch.masked?"摘下":"戴上"}面具</button>}
           {isDeepNight(visit.clock.period)&&<span>动静 <meter min={0} max={5} low={2} high={3} optimum={0} value={visit.watch.noise}/> {visit.watch.noise>=3?"惊街":visit.watch.noise?"有响动":"无声"}</span>}
           {!!visit.watch.flower.length&&<><input value={bloom} maxLength={60} placeholder="窗前留花笺…" onChange={e=>setBloom(e.target.value)}/>{visit.watch.flower.map(target=><button key={target} disabled={blocked||!bloom.trim()} onClick={()=>void perform("leaveBloom",{target,text:bloom})}>留笺邀约 · {target} · {watchYears(target)}</button>)}</>}
         </>}</div>}

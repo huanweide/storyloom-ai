@@ -24,7 +24,7 @@ export interface KitItem {
 
 export const TOWN_KIT: ReadonlyArray<KitItem> = Object.freeze([
   { name: "夜行囊", category: "潜入", use: "潜入时 +4 点，酒馆大堂有售", where: "栖云酒楼 · 大堂", sneak: 4, contraband: true },
-  { name: "撬锁工具", category: "潜入", use: "潜入时 +2 点，黑巷暗铺有售", where: "黑市 · 巷尾暗铺", sneak: 2, contraband: true },
+  { name: "撬锁工具", category: "潜入", use: "潜入时 +2 点，黑巷暗铺有售", where: "黑市 · 巷口", sneak: 2, contraband: true },
   { name: "夜路图", category: "潜入", use: "记下巡夜换岗路线，潜入时 +1 点", where: "黑市 / 酒楼", sneak: 1, contraband: true },
   { name: "面具", category: "遮掩", use: "覆面后巡夜凭脸认不出你，被熟人认出另算", where: "黑市 · 巷尾暗铺", sneak: 0, contraband: true },
   { name: "存票", category: "凭证", use: "柜房活期存款凭证，凭票支取", where: "栖云酒楼 · 柜房", sneak: 0 },

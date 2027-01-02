@@ -11,7 +11,7 @@ describe("parseRealm：只认顺序没争议的境界词", () => {
   it("炼气/練氣是练气的常见异写，不能因用字不同放弃约束", () => {
     expect(parseRealm("炼气三层")).toMatchObject({ rank: 4, level: 3 });
     expect(parseRealm("練氣七層")).toMatchObject({ rank: 4 });
-    expect(combatConstraint({ mine: "炼气三层", theirs: "筑基初期" })?.band).toBe("edge");
+    expect(combatConstraint({ mine: "炼气三层", theirs: "筑基初期" })?.band).toBe("crush");
     expect(combatConstraint({ mine: "炼气三层", theirs: "金丹一层" })?.band).toBe("crush");
   });
 
@@ -41,14 +41,14 @@ describe("combatConstraint：悬殊要写成悬殊", () => {
     expect(c?.line).toContain("别写成屠杀");
   });
 
-  it("同境界差五层也是 crush（别让模型写成五五开）", () => {
+  it("同境界差六层仍能靠招式补足", () => {
     const c = combatConstraint({ mine: "筑基二层", theirs: "筑基八层" });
-    expect(c?.band).toBe("crush");
+    expect(c?.band).toBe("edge");
   });
 
-  it("差一档 → edge：能撑，但赢要靠旁的东西", () => {
+  it("差一档 → crush：能撑，但赢要靠旁的东西", () => {
     const c = combatConstraint({ mine: "筑基九层", theirs: "金丹一层" });
-    expect(c?.band).toBe("edge");
+    expect(c?.band).toBe("crush");
     expect(c?.line).toContain("地利");
   });
 

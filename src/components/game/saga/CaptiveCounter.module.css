@@ -1,0 +1,42 @@
+.action {
+  margin: 4px 0 12px;
+  padding: 7px 12px;
+  background: #295143;
+  color: #fff2de;
+  border: 1px solid #bd915c;
+  cursor: pointer;
+}
+.action:disabled { opacity: .55; cursor: default }
+.roster {
+  margin: auto;
+  padding: 0;
+  width: min(380px, 92vw);
+  max-height: 78dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #ae8550;
+  background: #251c16;
+  color: #ffedd3;
+  box-shadow: 0 15px 56px #0008;
+  font: 15px/1.5 var(--zm-kai,serif);
+}
+.roster::backdrop { background: #17110bcc }
+.roster section { padding: 14px 18px 18px }
+.roster header { display:flex; align-items:center; justify-content:space-between; margin-bottom: 8px }
+.roster strong { color:#f2ce94; font-size:19px }
+.roster button { color:inherit; cursor:pointer; padding:6px 8px }
+.roster button:hover,.roster button:focus-visible { background:#583e2c }
+.roster p { padding:16px 0; color:#efdcbe }
+.person {
+  display:flex;
+  align-items:center;
+  width:100%;
+  gap:12px;
+  text-align:left;
+  border-top:1px solid #705238;
+}
+.person span { position:relative; flex:none; width:44px; height:52px; overflow:hidden; display:grid; place-items:center; background:#47392a }
+.person img { position:absolute; inset:0; height:100%; width:100%; object-fit:cover; object-position:50% 20% }
+.person b { min-width:0; overflow-wrap:anywhere }
+.person small { display:block; font-weight:400; color:#d8bd99 }
+.person em { margin-left:auto; flex:none; font-style:normal; color:#ffdb9e }

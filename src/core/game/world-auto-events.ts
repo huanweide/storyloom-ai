@@ -146,6 +146,7 @@ export interface WorldAutoEvent {
   /** 真实目击者列表（空数组 = 无人目击，绝不泄密招祸） */
   witnesses: string[];
   /** 信息传播队列 */
+  interception?:{threadId:string;session:string;round:number;target:string;from:string;to:string;accepted:boolean};
   propagationQueue: WitnessPropagationEntry[];
   /** 已通过真实传播链知情的势力（唯一招祸来源） */
   alertedFactions: string[];
@@ -945,7 +946,7 @@ export function deriveTreasureTroubleHooks(
         kind: "ambush",
         faction,
         title: "蒙面客截道",
-        summary: `${faction}暗中派出蒙面客，意在半路截夺「${ev.treasure.name}」。`,
+        summary: `${faction}已听到风声，有人觊觎「${ev.treasure.name}」。`,
         pack4Hook: makePack4("ambush", 3),
       });
     }

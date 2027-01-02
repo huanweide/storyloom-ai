@@ -9,6 +9,7 @@ import type { PactView, PactRequest } from "@/core/game/pact-service";
 import { currentStep, goals, modes, other, payText, stages, targetText } from "@/core/game/pact-news";
 import "./pact-desk.css";
 
+import {OathJournal} from "./OathJournal";
 type Menu="board"|"journal"|"draft"|"public";
 type Action=PactRequest["action"];
 const aims={find:"寻人",fight:"击败",kill:"追杀"};
@@ -84,7 +85,7 @@ export function usePacts(session:string|null,round:number,playing:boolean,city?:
   const start=(next:Menu,text="",job?:Pact)=>{
     setSeed(text);setEditing(job);setMenu(next);setError("");setNotice("");
   };
-  return {view,post,busy,notice,error,menu,start,editing,seed,picked,setPicked,refresh,contact};
+  return {session,view,post,busy,notice,error,menu,start,editing,seed,picked,setPicked,refresh,contact};
 }
 type Desk=ReturnType<typeof usePacts>;
 
@@ -379,13 +380,14 @@ export function PactWorkspace({desk,onMap,onScene,onChat,children}:{desk:Desk;on
         {desk.busy&&<div role="status" className="pc-status">{["respond","tick","interpret"].includes(desk.busy)?"正在等回信，条款和钱物尚未变动…":"正在入册…"}</div>}
         {!v&&!desk.error&&<p>正在展开约定簿…</p>}
         {v&&(menu==="draft"||menu==="public")&&(v.city?<CityForm key={desk.editing?.id||"new"} desk={desk} v={v}/>:<Form key={menu+(desk.editing?.id||"")} desk={desk} v={v}/>)}
+        {menu==="journal"&&desk.session&&!desk.contact&&<OathJournal session={desk.session} key={desk.session}/>}
         {menu==="journal"&&v&&<>
           {v.needsTick&&<button disabled={!!desk.busy} onClick={()=>void desk.post({action:"tick"})}>听听新动静 · 推演</button>}
           {selected?<div className="pc-spread">
             <div className="pc-index">{v.jobs.map(j=><button key={j.id} aria-pressed={selected.id===j.id} onClick={()=>desk.setPicked(j.id)}>
               <span>{j.terms.title}</span><small>{stages[j.stage]} · {j.terms.freeform?"自由":j.terms.name}</small><ChevronDown/></button>)}</div>
             <Detail key={selected.id+selected.version+selected.stage} desk={desk} v={v} j={selected} onMap={onMap} onScene={onScene}/>
-          </div>:<div className="pc-empty"><Feather/><h3>尚无约定</h3><p>把刚才说好的事写下来，问问对方愿不愿意。</p><button className="pc-ink" onClick={()=>desk.start("draft")}>提出约定</button></div>}
+          </div>:<div className="pc-empty"><Feather/><h3>暂无委托约定</h3><p>把刚才说好的事写下来，问问对方愿不愿意。</p><button className="pc-ink" onClick={()=>desk.start("draft")}>提出约定</button></div>}
         </>}
       </>}
     </div>

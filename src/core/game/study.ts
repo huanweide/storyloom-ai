@@ -1,3 +1,4 @@
+import {conditionBody,setVitality,vitality} from "./combat-vitals";
 import { extractManualItems, defaultArtNameFromManual } from "./seclusion-cultivation";
 import { patchPower, word } from "./power-panel";
 import { categoryOf, lessonsOf, originOf, practiceAdvice, publicWitnesses, sceneWitnesses, stageOf, studySeed, type Lesson, type Card } from "./study-catalog";
@@ -83,7 +84,7 @@ function unable(card?: Card, contemplation=false) {
     card.status?.hp === 0 || card.trainingState?.health === 0;
 }
 function resources(card: Card) {
-  const stamina = Number(card.trainingState?.stamina ?? card.status?.stamina ?? 80);
+  const stamina = vitality(card) ?? 100;
   const spirit = Number(card.status?.spirit ?? 50);
   return { stamina, spirit };
 }
@@ -278,7 +279,8 @@ export function settleStudy(c:StudyContext,p:Plan,prose:string,outcome:string) {
     const {stamina,spirit}=resources(card);
     card.trainingState={...card.trainingState,stamina:stamina-staminaCost};
     card.status={...card.status,spirit:spirit-spiritCost};
-    if (typeof card.status.stamina==="number") card.status.stamina=stamina-staminaCost;
+    setVitality(card,stamina-staminaCost);
+    if(result.lesson && pupil===card && ["martial","shadow"].includes(result.lesson.category))conditionBody(card);
   }
   if (result.outcome==="interest" && p.target) {
     const other=c.sheets[p.target];

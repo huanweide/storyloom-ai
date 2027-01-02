@@ -8,15 +8,15 @@ import { appendIntimacyRecord, buildIntimacyRecord } from "./intimacy-memory";
 import { normalizeConsequenceState } from "./consequence-state";
 import { createCustody } from "./custody";
 import { registerImprisonment } from "./dungeon";
-import { normalizeEconomy } from "./economy";
-import { normalizeJustice, openCase, removeDeadWitnesses } from "./justice";
-import { buildWantedMarks } from "./justice-marks";
+import { applyCastration, canCastrate, recordBattleCrime } from "./battle-consequences";
 import { adultCard } from "./practice";
 import { applyRelationDelta, cleanRelationReply, imprisonRelation, normalizeRelationState, stockRelationReply } from "./relation-state";
 import { applyDualRepute } from "./reputation";
 import { walkTo } from "./town-visit";
 import { normalizePartyMembers } from "./town-gameplay";
 import { appendEvent } from "./world-memory";
+import { seesCapture } from "./captive-news";
+import { rememberCaptive } from "./captive";
 
 type Card = Context["sheets"][string];
 type Dialogue = {text:string; reply:string};
@@ -56,7 +56,7 @@ function options(p:Pair,d:Disposition,street:boolean) {
   if(d.phase==="loot")return ["take","bury","report","leave",...(street?["flee"]:[])];
   const adult=adultCard(p.card);
   const allowed=["kill","demand","humiliate","talk","release"];
-  if(adult && genderOfSheet(p.card)==="male" && !p.card.eunuch)allowed.push("castrate");
+  if(canCastrate(p.card))allowed.push("castrate");
   if(!p.card.battleCaptive && !p.card.relationState?.imprisoned)allowed.push("capture");
   if(adult && !p.card.serviceBond)allowed.push("contract");
   if([p.card,p.actor].every(s=>canPractice(s) && genderOfSheet(s)!=="unknown"))allowed.push("dual");
@@ -247,25 +247,13 @@ function companion(c:Context,cmd:AfterCommand) {
 }
 
 function prosecute(c:Context,b:Exchange,p:Pair,homicide:boolean) {
-  const law=normalizeJustice(c.ext.justice);
-  const base=homicide?removeDeadWitnesses(law,[p.loser],c.round).state:law;
-  if(p.winner!==c.me) {
-    c.ext.justice=base;
-  } else {
-    const witnesses=b.fighters.filter(f=>f!==p.attacker && !f.out && (!homicide || f!==p.fallen) &&
-      available(c.sheets[who(c,f)])).map(f=>f.name);
-    for(const name of b.bystanders||[]){
-      if(name!==p.loser && name!==p.winner && !witnesses.includes(name) && available(c.sheets[name]))witnesses.push(name);
-    }
-    const masked=p.attacker.masked;
-    const seen=witnesses.length>0 || publicStreet(c,b);
-    const evidence=witnesses.map(name=>({kind:"witness" as const,witnessName:name,weight:2,
-      text:name+"亲眼看见"+p.attacker.name+"在"+b.place+(homicide?"杀死":"重伤")+p.fallen.name+"。"}));
-    c.ext.justice=openCase(base,{crime:homicide?"homicide":"assault",round:c.round,location:b.place,
-      masked,identityConfirmed:seen && !masked,suspectAlias:masked?"蒙面刺客":seen?undefined:"无名凶手",
-      evidence:[...evidence,{kind:"physical",weight:2,text:b.place+"留下了"+p.fallen.name+"的血迹。"}]}).state;
+  const witnesses=b.fighters.filter(f=>f!==p.attacker && !f.out && (!homicide || f!==p.fallen) &&
+    available(c.sheets[who(c,f)])).map(f=>f.name);
+  for(const name of b.bystanders||[]){
+    if(name!==p.loser && name!==p.winner && !witnesses.includes(name) && available(c.sheets[name]))witnesses.push(name);
   }
-  c.ext.worldMarks=buildWantedMarks(c.ext.worldMarks,c.ext.justice,c.me,c.round,normalizeEconomy(c.ext.economy).wallet.currency);
+  recordBattleCrime(c,{winner:p.winner,loser:p.loser,actor:p.attacker.name,victim:p.fallen.name,
+    place:b.place,witnesses,homicide,masked:!!p.attacker.masked,publicPlace:publicStreet(c,b)});
 }
 
 function familyPair(p: Pair): {mother:string; parents:[string,string]} | undefined {
@@ -380,18 +368,21 @@ export function actAfter(c:Context,cmd:AfterCommand,reply:Reply):AfterResult {
     line=speaker+"当面奚落"+name+(words?"：「"+words+"」":"。")+name+"：「"+(answer||"此辱我记下了。")+"」";
     state.done.push(op);
   } else if(op==="castrate"){
-    p.card.eunuch=true;
-    p.card.relationState=applyRelationDelta(relation,{fear:20,trust:-30,affection:-30},"战败后遭阉割").next;
+    applyCastration(p.card,"战败后遭阉割");
     prosecute(c,b,p,false);
     line=name+"遭到阉割，身受重伤。";
     state.done.push(op);
   } else if(op==="capture"){
     const id=randomUUID();
     const attire=attireOfSheetGendered(p.card);
-    if(!attire.restraints?.includes("rope"))attire.restraints=[...(attire.restraints||[]),"rope"];
+    const addedRope=!attire.restraints?.includes("rope");
+    if(addedRope)attire.restraints=[...(attire.restraints||[]),"rope"];
     p.card.attire=attire;
-    p.card.battleCaptive={id,holder:p.winner,alias:name};
-    c.items.push({name:"龟甲缚 · "+name,captiveId:id,owner:p.winner,bound:p.winner,quantity:1,
+    p.card.battleCaptive={id,holder:p.winner,alias:name,addedRope,identified:!p.attacker.masked && !p.fallen.masked};
+    const memory=speaker+"战后擒住了我，受缚之辱难忘。";
+    rememberCaptive(p.card,c.round,memory);
+    p.card.relationState=applyRelationDelta(relation,{fear:16,trust:-8},memory).next;
+    c.items.push({name:"龟甲缚 · "+name,captiveId:id,owner:p.winner,bound:p.winner,quantity:1,hidden:true,
       category:"quest",source:"战后擒获",acquiredRound:c.round});
     state.phase="closed";
     line=speaker+"以龟甲缚擒住"+name+"，带在身边。";
@@ -433,7 +424,16 @@ export function actAfter(c:Context,cmd:AfterCommand,reply:Reply):AfterResult {
   (b.dispositions??={})[row.id]=state;
   const participantsHere=b.fighters.filter(f=>!f.out).map(f=>who(c,f)).filter(Boolean);
   if(op==="kill" || op==="castrate")participantsHere.push(...(b.bystanders||[]).filter(n=>available(c.sheets[n])));
-  const people=op==="talk"||op==="dual"?[p.winner,p.loser]:participantsHere;
+  const people=op==="talk"||op==="dual"||op==="capture"?[p.winner,p.loser]:participantsHere;
+  if(op==="capture"){
+    const able=b.fighters.filter(f=>!f.out && f.hp>0).map(f=>who(c,f));
+    for(const n of [...able,...(b.bystanders||[])]){
+      if(!people.includes(n) && !c.ext.deaths?.includes(n) && seesCapture(c.sheets[n]))people.push(n);
+    }
+    const cap=p.card.battleCaptive;
+    cap.witnesses=cap.identified?[...people]:[p.winner,p.loser];
+  }
   event(c,labels[op],name,line,people,outcome);
+  if(op==="capture")p.card.battleCaptive.captureEvent=c.ext.npcEvents.at(-1)?.id;
   return {line,stock:!!reply.stock,op,...(family?{family}:{}),...(state.practice?{settlement:state.practice}:{})};
 }

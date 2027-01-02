@@ -14,7 +14,7 @@ function table(): AuctionContext {
     sheets: {
       ...brothelSheetsSeed(), 阿青: { age: 27, status: { stamina: 80 } },
       薛掌柜: { role: "掌柜", city: "落石镇", money: 30 },
-      柳二: { role: "药商", city: "落石镇", money: 40, masked: true },
+      柳二: { role: "药商", city: "落石镇", money: 40, marketMask:{source:"黑市",paid:16,worn:true,round:1} },
     },
     ext: {
       clock: { day: 3, period: 2 }, brothel: { ...emptyBrothelState(), entered: true },
@@ -78,8 +78,19 @@ describe("情报阁拍卖", () => {
     expect(c.items.find(i=>i.owner===c.me && i.name==="银两")?.quantity).toBe(300-receipt.price);
     expect(() => auctionStep(c, { op:"bid", steps:1 })).toThrow();
   });
+  it("暗拍没有赠品面具，口述或按钮都要当场查实物",()=>{
+    const c=table();
+    expect(()=>auctionStep(c,{op:"mask"})).toThrow("黑市");
+    expect(()=>auctionStep(c,{op:"declare",text:"蒙面"})).toThrow("黑市");
+    c.ext.townBag={面具:1};
+    auctionStep(c,{op:"mask"});
+    expect(auctionView(c).masked).toBe(true);
+    c.ext.townBag={};
+    expect(auctionView(c).masked).toBe(false);
+  });
   it("蒙面发言、应价、记忆与公示均不带姓名，隐去小像和预算", () => {
     const c = table();
+    c.ext.townBag={面具:1};
     auctionStep(c, {op:"mask"});
     start(c);
     c.ext.npcEvents = [];
@@ -223,7 +234,7 @@ describe("拍卖会的自由声明与市道", () => {
   it("NPC 承诺密标只交一次，蒙面不泄露身份",()=>{
     const c=table();
     c.sheets.铁牛.role="杀手";
-    say(c,"蒙面");
+    c.ext.townBag={面具:1};say(c,"蒙面");
     const offer=auctionView(c).lots.find(x=>x.name.includes("出手一次"))!;
     auctionStep(c,{op:"open",key:offer.key});
     expect(auctionView(c).active?.price).toBe(0);
@@ -268,7 +279,7 @@ describe("席间交割边界",()=>{
   it("领价者被压退后可继续竞价",()=>{
     const c=table();
     start(c);
-    c.sheets.柳二.masked=false;
+    c.sheets.柳二.marketMask.worn=false;
     say(c,"出价16");
     const leader=auctionView(c).seats.find(x=>x.leading)!;
     c.ext.worldIntel=[{about:leader.name,verdict:"confirmed",claim:"有旧账"}];
@@ -308,7 +319,7 @@ describe("席间交割边界",()=>{
 describe("暗约与身份",()=>{
   it("蒙面立长契，摘面仍能履约，不能重复卖出同一长契",()=>{
     const c=table();
-    say(c,"蒙面");
+    c.ext.townBag={面具:1};say(c,"蒙面");
     say(c,"下次暗拍承诺：永久客卿，底价10");
     tomorrow(c,2);
     say(c,"摘面");

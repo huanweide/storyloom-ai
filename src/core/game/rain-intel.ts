@@ -1,3 +1,4 @@
+import {marketMaskOf} from "./mask-catalog";
 import { relationFor, type RainState } from "./rain-house";
 import { floorCast } from "./rain-presence";
 import { spend } from "./rain-service";
@@ -127,7 +128,7 @@ function offers(s: RainState, state: Cabinet, item: Intel, sales: Sale[]) {
       if(n===s.me || n===item.source || item.shared?.includes(n)) return false;
       const card=s.sheets[n];
       if(!role) return present(s,n) && card.role?.endsWith?.(h.label);
-      if(!live(s,n) || !role.test(card.role||"") || card.refuseTrade || card.masked ||
+      if(!live(s,n) || !role.test(card.role||"") || card.refuseTrade || marketMaskOf(card)?.worn ||
           !(card.metAt || card.rainIdentity || card.rain?.visits)) return false;
       return workshopLocal(context,{city,kind:"sword",keeper:""},n,normalizeClock(s.ext.clock).day);
     });

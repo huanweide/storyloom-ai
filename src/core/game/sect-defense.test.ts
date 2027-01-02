@@ -111,6 +111,7 @@ it("守卫换班后，原先被击倒的人留在战录，九席只显示现阵�
 it("蒙面守卫退下后，战录继续用当时的称呼",()=>{
   const {c,b}=open("窃银",10);
   const name=b.fighters[1].name;
+  c.sheets[name].marketMask={source:'黑市',paid:16,worn:true,round:1};
   b.fighters[1].masked=true;
   b.fighters[1].name="蒙面客·乙";
   b.fighters[1].hp=1;

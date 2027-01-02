@@ -55,8 +55,9 @@ export function bodyState(sheet:unknown):BodyState {
   const unconscious=flag("unconscious","fainted") || training.fainted===true || symptom(/昏迷|昏厥|不省人事|昏倒|失去意识|晕厥/);
   const poisoned=flag("poisoned","poison") || symptom(/中毒|毒发|毒入|身中.{0,6}毒|毒伤|毒素发作|中蛊|瘴毒/) ||
     [status.poison,s.poison].some(v=>typeof v==="string" && !!v.trim() && currentSymptoms({poison:v},{}).length>0 && !/^(?:无|无毒|解毒|抗毒|已清|无异常|正常|0|false|none|已消退|毒性已消)$/i.test(v.trim()));
-  const fixed=flag("immobilized","incapacitated","paralyzed") || symptom(/定身|禁锢|无法动弹|动弹不得|全身麻痹|不能动弹|重伤不起/);
-  const captive=flag("imprisoned","battleCaptive","captive") || relation.imprisoned===true;
+  const held=!!record(s.battleCaptive).id && !!record(s.battleCaptive).holder;
+  const fixed=held || flag("immobilized","incapacitated","paralyzed") || symptom(/定身|禁锢|无法动弹|动弹不得|全身麻痹|不能动弹|重伤不起/);
+  const captive=held || flag("imprisoned","battleCaptive","captive") || relation.imprisoned===true;
   const restrained=flag("restrained") || relation.restrained===true;
   const blind=has("blindfold") || flag("blind","blinded") || symptom(/失明|双目失明|致盲/);
   const mute=flag("muted","silenced") || symptom(/失声|禁言|哑穴|无法说话/);
@@ -74,8 +75,9 @@ export function bodyState(sheet:unknown):BodyState {
   const add=(id:string,label:string,effect:string)=>tags.push({id,label,effect});
   if(unconscious)add("unconscious","昏迷","没有主动意识，不能说话、行动、观察或操控物品");
   if(poisoned)add("poisoned","中毒","气力不支，言语和动作需有停顿，不能剧烈发力");
-  if(fixed)add("fixed","禁锢","无法主动移动或伸手");
-  if(captive)add("captive","受困","未经脱困不能离开关押处");
+  if(fixed && !held)add("fixed","禁锢","无法主动移动或伸手");
+  if(held)add("held","在押","随身受缚，不能反抗、出战、自行解缚、逃走或联络外人。可向看守传音、拒绝条件或作出承诺");
+  else if(captive)add("captive","受困","未经脱困不能离开关押处");
   if(exhausted)add("weak","乏力","反应迟缓，不能剧烈发力");
   if(symptom(/流血不止|血流不止|创口不敛/))add("bleeding","流血","伤处仍在出血");
   if(restrained && !has("bound") && !has("wrist"))add("restrained","受缚","双手与行动受限");
@@ -143,6 +145,7 @@ export function blockedByState(state:BodyState,input:BodyAction):string|null {
     .filter(s=>s && !/^(?:我|你)?(?:没有|并未|不再|不打算|不想|不要|并不|不|没|未|想象|如果|假如|等人|等他|等她|等待他|等待她|希望他|希望她|被)/.test(s));
   const asks=(re:RegExp)=>parts.some(x=>re.test(x));
   const does=(re:RegExp)=>parts.some(x=>!/^(?:我|你)?(?:请|要求|央求|拜托|恳求|求)(?:人|他|她|对方|别人|旁人|同伴|朋友|守卫)/.test(x)&&re.test(x));
+  if(state.tags.some(t=>t.id==="held") && (manual || travel || type==="combat" || does(/抵抗|反抗|挣脱|挣扎|脱身|解缚|松绑|解开.{0,4}(?:绳|束缚)|逃离|逃走|脱逃|逃跑|逃遁|反击|出招|攻击|运功|出战|还手|偷袭|伤人/)))return "在押受缚，无法反抗或自行脱身。";
   if(state.speech!=="clear" && (type==="dialogue"||type==="speech"||input.inspectChannel==="inquire"||input.interactionBias==="talk"||
     asks(/^(?:我|你)?(?:请|要求|拜托|大声说|小声说|说|求|喊)|对.{1,10}说|说(?:话|出|道|明|服|起|[：:“「])|告诉|询问|打听|开口|聊天|呼救|道谢|呼唤|出声|讲述|报上|道[：:“「]|[喊叫]道|喊出|大喊|呼喊|高声|朗读|回答|答道|交谈|对话|念咒|吟诵|报出|(?:^|我|你|向他|向她)问|^["“「]/))){
     return state.speech==="muffled"?"口中受阻，无法清楚说话。可以点头或发出含混声音。":"此刻无法发声。";

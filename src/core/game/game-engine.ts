@@ -48,6 +48,11 @@ import { combatConstraint } from "./combat";
 import { arbitrateRoll, computeAdjustments, nextRollStats, judgeRoll, rateLabel, type RollStats } from "./roll-arbiter";
 import { sheetBrief } from "./background-leverage";
 import { readBattles } from "./battle-store";
+import {relayTreasure} from "./battle-presence";
+import { advanceCaptives, captivePrompt, custodyStamp, mergeTurnEvents, protectedCaptiveChange } from "./captive-news";
+import {MASK_CHANNEL,wearingMarketMask} from "./market-mask";
+import {buyNpcMasks} from "./npc-mask-purchase";
+import { oathPrompt } from "./oath-consequences";
 import { buildFallbackOptions, fillFallbackOptions } from "./fallback-options";
 import type { GameActionInput, GameTurnOutput, GameSessionContext, GameEntity, GameItem, GameOption, GameSessionSummary, CausalitySeed } from "./types";
 import { validateStateProposal } from "./state-proposal";
@@ -120,7 +125,7 @@ import { expireOffers, matchFulfilledOffers } from "./world-offer";
 import { establishRumor, promotableRumors } from "./world-rumor";
 import { buildChatRecallBlock, buildUndercurrentsBlock } from "./world-chat-recall";
 import { activeHeat } from "./chat-delta";
-import { appendEvent, lastKnownPlaceOf, normalizeNpcEvents, pendingEventsOf, renderPendingEventsBoard, markEventsConsumed } from "./world-memory";
+import { appendEvent, lastKnownPlaceOf, pendingEventsOf, renderPendingEventsBoard, markEventsConsumed } from "./world-memory";
 import { resolvePresentNames } from "./world-action";
 // v3.38.0 相识账（认识只认来往与证据，不是名册）+ 传音 · 个人短期记忆（谈长了才落成事件）
 import {
@@ -772,7 +777,7 @@ export function applyItemChanges(
 
   for (const change of changes) {
     // 文本补丁只有物名，不能替同名实物选编号或重复发货。
-    if (updatedItems.some(i=>i.craft && i.name===change.name)) continue;
+    if (protectedCaptiveChange(updatedItems,change.name) || updatedItems.some(i=>i.craft && i.name===change.name)) continue;
     if (applyCityRelicChange(updatedItems, change, round)) continue;
     if (applyTradeLotChange(updatedItems, change, round)) continue;
     const owner = change.owner || DEFAULT_OWNER;
@@ -2259,7 +2264,7 @@ worldStateInjected?: boolean;
                 presentNpcs = Array.from(new Set(
                   (loadedScene.scene.present || [])
                     .map((x) => String(x || "").trim())
-                    .filter((n) => n && n !== who),
+                    .filter((n) => n && n !== who && !(attireSheets[n] as any)?.battleCaptive),
                 ));
               } catch { presentNpcs = []; }
               studyPresent = presentNpcs;
@@ -2974,6 +2979,11 @@ worldStateInjected?: boolean;
   if(input.actionType!=="pass"){
     finalSystemPrompt+="\n\n"+buildPlayerActionGrounding();
     userPrompt+="\n\n"+intentClosing(ctx.previousTurns.at(-1)?.narrative||"");
+  }
+  if(session.sagaId){
+    userPrompt+=captivePrompt({...studyContext,ext:extNow,items:ctx.items,present:studyPresent});
+    userPrompt+="\n"+MASK_CHANNEL+"仅按实物判定。"+(wearingMarketMask(extNow,studyContext.sheets,studyContext.me,studyContext.me)?"主角已戴面具，认识与否依目击证据。":"主角当前没有戴面具。");
+    userPrompt+=oathPrompt({me:studyContext.me,sheets:studyContext.sheets,present:studyPresent});
   }
   const messages = bodyMessages(finalSystemPrompt,userPrompt,actorName,actorSheet);
 
@@ -4559,6 +4569,7 @@ worldStateInjected?: boolean;
     storedItemChanges = storedItemChanges.filter(c=>c.name!==relic.name || !isPlayerOwnedItem({owner:c.owner} as GameItem,studyContext.me) || c.operation==="gain");
   }
   const boonGains: typeof storedItemChanges = [];
+  storedItemChanges=storedItemChanges.filter(change=>!protectedCaptiveChange(ctx.items,change.name));
   const poisonSpend = consumePoisonItem(ctx.items, guard, effectivePoisonOutcome, storedItemChanges);
   let updatedItems = applyItemChanges(poisonSpend.items, storedItemChanges, newRound);
 
@@ -4701,9 +4712,7 @@ worldStateInjected?: boolean;
     // 只把「回合开始前就待消费」的那批标 turnId=本轮，运行期间新来的留待下一回合。
     let eventsForFinalWrite = npcEventsFinal;
     try {
-      const freshEvents = normalizeNpcEvents(freshExt?.extensions);
-      const freshIds = new Set(freshEvents.map((e) => e.id));
-      const mergedEvents = [...freshEvents, ...normalizeNpcEvents(npcEventsFinal).filter((e) => !freshIds.has(e.id))];
+      const mergedEvents = mergeTurnEvents(freshExt?.extensions,npcEventsFinal);
       eventsForFinalWrite = markEventsConsumed(mergedEvents, pendingAtTurnStart.map((e) => e.id), newRound).events;
     } catch (e: any) {
       console.error("[game] npcEvents merge failed:", e?.message || e);
@@ -4870,6 +4879,7 @@ worldStateInjected?: boolean;
       const roster=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{characterSheets:true}});
       if(!roster)throw Error("找不到游戏本");
       const sheets=(roster.characterSheets||{}) as Record<string,any>;
+      if(custodyStamp(sheets)!==custodyStamp(studyContext.sheets))throw Error("在押情况或约书已有变化，请按最新消息重新行动。");
       const before=JSON.stringify(sheets);
       rememberAddresses(sheets, turnAddresses);
       const c:CraftContext={ext:{...walked,economy:extMerged.economy},me:ctx.playAsName||"主角",sheets,round:newRound,items:updatedItems};
@@ -4967,6 +4977,9 @@ worldStateInjected?: boolean;
       for (const item of awarded || []) {
         boonGains.push({operation:"gain",name:item.name,owner:item.owner,quantity:item.quantity,category:item.category});
       }
+      relayTreasure({...studyContext,ext:extMerged,sheets,items:updatedItems,present:studyPresent});
+      buyNpcMasks({...studyContext,ext:extMerged,sheets,items:updatedItems,present:studyPresent});
+      advanceCaptives({...studyContext,ext:extMerged,sheets,items:updatedItems,present:studyPresent});
       advanceFieldStories({ext:extMerged,sheets,items:updatedItems,me:ctx.playAsName||"主角",round:newRound});
       try {
         const toneInfo = deriveWorldTone({

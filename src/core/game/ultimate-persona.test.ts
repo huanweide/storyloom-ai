@@ -8,10 +8,10 @@ import {
   nextUltimateSwap,
 } from "./ultimate-persona";
 
-describe("必杀资格：红标 / 分水岭 / 登堂 占一才行", () => {
-  it("普通路人没有任何资格", () => {
+describe("人人可定招，特殊来历仍保留", () => {
+  it("普通路人可用基础拳法", () => {
     expect(ultimateEligibility({ name: "路人甲", role: "路人", personality: "怯懦" })).toEqual({
-      eligible: false,
+      eligible: true,
       reasons: [],
     });
   });
@@ -28,7 +28,7 @@ describe("必杀资格：红标 / 分水岭 / 登堂 占一才行", () => {
     const sheet = { study: { lessons: [{ name: "追风剑", source: "teach", xp: 3, need: 3 }] } };
     expect(ultimateEligibility(sheet).reasons).toContain("登堂");
     const half = { study: { lessons: [{ name: "追风剑", source: "teach", xp: 2, need: 4 }] } };
-    expect(ultimateEligibility(half).eligible).toBe(false);
+    expect(ultimateEligibility(half).eligible).toBe(true);
   });
   it("powerPanel.arts 到了登堂档也算", () => {
     expect(ultimateEligibility({ powerPanel: { arts: [{ name: "一阳指", mastery: "登堂" }] } }).eligible).toBe(true);

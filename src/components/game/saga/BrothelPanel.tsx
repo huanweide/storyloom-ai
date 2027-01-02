@@ -1,4 +1,7 @@
 "use client";
+import {onLedgerChanged} from "@/core/game/ledger-bus";
+import { CaptiveCounter } from "./CaptiveCounter";
+
 import { formatCalendarClock, PERIOD_NAMES } from "@/core/game/world-clock";
 import {RainDesk, type RainSection} from "./RainDesk";
 import { ActionStage3D } from "./ActionStage3D";
@@ -148,6 +151,21 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
   const [alleyTarget, setAlleyTarget] = useState("");
   const [restChoice, setRestChoice] = useState<Record<string, string>>({});
   const [restPartner, setRestPartner] = useState("");
+
+  useEffect(()=>{
+    let request:AbortController | undefined;
+    const off=onLedgerChanged(change=>{
+      if(change?.name!=="captive-sale")return;
+      request?.abort();
+      const ctl=request=new AbortController();
+      fetch("/api/game/world/brothel?"+new URLSearchParams({sessionId}),{cache:"no-store",signal:ctl.signal})
+        .then(r=>r.ok?r.json():null)
+        .then((g:BrothelView|null)=>{
+          if(g?.ok && !ctl.signal.aborted)setView(old=>old?{...old,wallet:g.wallet,clock:g.clock,periodName:g.periodName}:old);
+        }).catch(()=>{if(!ctl.signal.aborted)setErr("请重新查看钱囊。")});
+    });
+    return ()=>{request?.abort();off()};
+  },[sessionId]);
 
   const syncRain = useCallback(async () => {
     try {
@@ -545,6 +563,7 @@ export function BrothelPanel({ sessionId, initialRoom, intent, onClose }: { inte
                       体力 {rainData?.actor?.stamina ?? "--"}/100
                     </small>
                   </div>
+                  {currentRoom === "hall" && <CaptiveCounter key={sessionId} sessionId={sessionId} disabled={busy || zoneBusy}/>}
                   {zoneNotice && (
                     <div className={styles.zoneNotice} role="status">
                       {zoneNotice}

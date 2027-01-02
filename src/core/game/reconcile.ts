@@ -125,6 +125,7 @@ export function applyFrontendItemChanges(
   const DEFAULT_OWNER = "主角";
   let items: GameItem[] = prevItems.map((i) => ({ ...i }));
   for (const change of changes) {
+    if (/^(龟甲缚|俘虏)\s*·/.test(change.name) || items.some(i=>i.captiveId && i.name===change.name)) continue;
     if (applyCityRelicChange(items, change, newRound)) continue;
     if (applyTradeLotChange(items,change,newRound)) continue;
     const owner = change.owner || DEFAULT_OWNER;

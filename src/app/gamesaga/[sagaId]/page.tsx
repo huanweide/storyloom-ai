@@ -42,6 +42,7 @@ import { TownSandbox } from "@/components/game/saga/TownSandbox";
 import { DungeonPanel } from "@/components/game/saga/DungeonPanel";
 import "./play-surface.css";
 import { intentParts, intentLabel } from "@/core/game/intent-frame";
+import { CaptiveCard } from "@/components/game/saga/CaptiveCard";
 import { ShowPossession } from "@/components/game/saga/WorldCommissions";
 import { PactBar, PactWorkspace, usePacts } from "@/components/game/saga/PactDesk";
 import { namesOriginal } from "@/core/game/pact-news";
@@ -205,6 +206,7 @@ interface SagaDetail {
 interface GameOption { index: number; text: string; }
 /** 背包物品（与引擎 applyItemChanges 产物同形） */
 interface GItem {
+  captiveId?: string;
   name: string;
   quantity: number;
   category?: string; // consumable | equipment | quest | currency | other
@@ -637,7 +639,7 @@ function SagaDetailInner() {
     requestingBattle.current=true;
     try {
       const details = {
-          sagaId,site:opts?.site,incomingOnly:opts?.incomingOnly, left: [left,...(opts?.others||[]).filter(n=>selfTownLink.partyMembers.includes(n))],
+          sagaId,inTown:marketOpen,site:opts?.site,incomingOnly:opts?.incomingOnly, left: [left,...(opts?.others||[]).filter(n=>selfTownLink.partyMembers.includes(n))],
           right: [right,...(opts?.others||[]).filter(n=>!selfTownLink.partyMembers.includes(n))], mode: opts?.mode || "spar", hpPercent: 60,
           ...(opts?.openingNarrative ? { openingNarrative: opts.openingNarrative.slice(0, 3000) } : {}),
           ...(opts?.triggerRound != null ? { triggerRound: opts.triggerRound } : {}),
@@ -655,7 +657,7 @@ function SagaDetailInner() {
         const {preview,error}=await response.json();
         if(opts?.signal?.aborted||opts?.incomingOnly&&response.ok&&!preview)return;
         if(!response.ok||!preview)throw Error(error||"此人不在场");
-        const msg=preview.incoming ? preview.name+"向你发动攻击，你即将进入战斗。"
+        const msg=preview.incoming ? preview.name+"拦住去路。要上前应对吗？"
           : "你将向"+preview.name+(details.mode==="spar"?"发起切磋。":"发动攻击。");
         if(!await confirmBattle(msg,preview.incoming?"来袭":"交手在即"))return;
         if(opts?.signal?.aborted)return;
@@ -1049,7 +1051,7 @@ function SagaDetailInner() {
   const warnedRound=useRef("");
   useEffect(()=>{
     if(!sessionId||!saga?.playAsName||status!=="playing"||sessionEnded||activeBattleRef.current)return;
-    const key=sessionId+"#"+round;
+    const key=sessionId+"#"+round+"#"+marketOpen;
     const controller=new AbortController();
     const timer=setTimeout(()=>{
       if(warnedRound.current===key||requestingBattle.current||activeBattleRef.current)return;
@@ -1057,7 +1059,7 @@ function SagaDetailInner() {
       void startBattle("",{incomingOnly:true,signal:controller.signal,mode:"battle",triggerRound:round,sessionId});
     },500);
     return ()=>{clearTimeout(timer);controller.abort()};
-  },[sessionId,saga?.playAsName,status,sessionEnded,round]);
+  },[sessionId,saga?.playAsName,status,sessionEnded,round,marketOpen]);
   const pactDesk = usePacts(sessionId, round, status === "playing");
   const openPacts = (menu:"journal"|"draft"|"public"|"board", text="") => {
     openTaskDesk();
@@ -1190,6 +1192,7 @@ function SagaDetailInner() {
     setItemDetail(i);
   }
   function usePackItem(i: GItem) {
+    if (i.captiveId) { inspectPack(i); return; }
     void act("use_item", packVerb(i) + "「" + i.name + "」", undefined, {
       targetItem: i.name, worldOp: { kind: "use", item: i.name, owner: i.owner },
     });
@@ -1205,7 +1208,7 @@ function SagaDetailInner() {
   /** 详情永远读**当前**背包里的那一件——用掉/丢掉之后自动关，不显示已经不存在的物 */
   const detailItem = useMemo(() => {
     if (!itemDetail) return null;
-    return items.find((i) => i.name === itemDetail.name && (i.owner || "主角") === (itemDetail.owner || "主角")) || null;
+    return items.find((i) => i.captiveId === itemDetail.captiveId && i.name === itemDetail.name && (i.owner || "主角") === (itemDetail.owner || "主角")) || null;
   }, [itemDetail, items]);
   const [showTutorial, setShowTutorial] = useState(false);
   /** 织梦人管家（2026-12-05）：入口在左下角工具坞，面板状态由页面统一管理 */
@@ -2382,6 +2385,8 @@ useEffect(() => {
           turnReceipt: (done as any).turnReceipt ?? null,
         };
         notifyLedgerChanged("action");
+        // 看守失效会收回抓获凭据，不属于模型提交的物品增减。
+        if (prevItems.some(i => i.captiveId)) notifyLedgerChanged("pack");
         setTurns((prev) => {
           if ((done as any).sectionRolled) {
             // v3.107 无感续节：这一轮已经写进旧节；把它连同更早的上文改列为只读「上文」（负序号），
@@ -2518,6 +2523,17 @@ useEffect(() => {
       reason: prev.stage === "blocked" ? prev.reason : undefined,
     }));
   };
+
+  useEffect(() => {
+    function enterFromCaptive(e: Event) {
+      if (!sessionId || (e as CustomEvent).detail?.sessionId !== sessionId) return;
+      setSheetOpen(false);
+      setItemDetail(null);
+      openTownPanel();
+    }
+    window.addEventListener("storyloom:captive-town",enterFromCaptive);
+    return () => window.removeEventListener("storyloom:captive-town",enterFromCaptive);
+  },[sessionId,openTownPanel]);
 
   const confirmTownDeparture = (mode: "normal" | "force" = "normal") => {
     if (townBusyRef.current) return;
@@ -2711,8 +2727,18 @@ useEffect(() => {
   /** 角色卡总线的兜底档案（v3.68.0）：互动界面点开一个尚未入库的人时先展示此卡，绝不回退到别人。 */
   const [sheetFallback, setSheetFallback] = useState<Record<string, unknown> | null>(null);
   // v3.92.0（P3）：右栏「记录」里一键跳到某个人的角色卡「记忆」页签
-  const [sheetFocusTab, setSheetFocusTab] = useState<"exp" | null>(null);
+  const [sheetFocusTab, setSheetFocusTab] = useState<"exp" | "captive" | null>(null);
   const [sheetFocusNonce, setSheetFocusNonce] = useState(0);
+  const openedCaptives = useRef(false);
+  useEffect(()=>{
+    if(openedCaptives.current || status!=="playing" || !sessionId || !saga?.playAsName ||
+       new URLSearchParams(window.location.search).get("panel")!=="captives")return;
+    openedCaptives.current=true;
+    setSheetName(saga.playAsName);
+    setSheetFocusTab("captive");
+    setSheetFocusNonce(n=>n+1);
+    setSheetOpen(true);
+  },[sessionId,status,saga?.playAsName]);
   /**
    * 角色卡总线（v3.68.0）：任务区、内嵌动词面板、当面互动里的头像/名字/「角色卡」索引都只发这个事件。
    * 真正的角色卡只有一张——下面已挂载的既有 CharacterSheetPanel。这里统一收起会挡路的弹层（任务、坊市、传音…），
@@ -5920,14 +5946,15 @@ useEffect(() => {
                               ) : (
                                 <NameGlyph name={i.name} kind="item" size={21} />
                               )}
-                              {i.damaged && <em className="bp-bad" title="已损坏——可能影响使用，也可能藏着内情">损</em>}
+                              {i.captiveId && <em className="bp-eq">在押</em>}
+                              {i.damaged && !i.captiveId && <em className="bp-bad" title="已损坏——可能影响使用，也可能藏着内情">损</em>}
                               {i.equipped && <em className="bp-eq" title="已装备">着</em>}
                               {(i.aura || itemCard?.aura) && <em className="bp-aura" title={`气运：${i.aura || itemCard?.aura}`}>气</em>}
                               {i.quantity > 1 && <i className="bp-qty">{i.quantity}</i>}
                               <button className="wc-inspect" type="button" aria-label={"查看" + i.name + "详情"} />
                               <div className="bp-ops">
                                 <button type="button" disabled={status !== "playing"} aria-label={action + i.name}
-                                  title={i.category === "consumable" ? "消耗一件" : "保留原物"}
+                                  title={i.captiveId ? "传音" : i.category === "consumable" ? "消耗一件" : "保留原物"}
                                   onClick={e => { e.stopPropagation(); usePackItem(i); }}>{action}</button>
                                 <button type="button" disabled={status !== "playing"} aria-label={"展示" + i.name}
                                   onClick={e => { e.stopPropagation(); inspectPack(i, true); }}>展示</button>
@@ -6040,7 +6067,11 @@ useEffect(() => {
 
       {/* ── 物品详情（2026-11-26）：格子只放得下名字与数量，来历/状态/操作在这里看。
           永远读当前背包里那一件——用掉/丢掉之后自动关。 ── */}
-      {detailItem && (
+      {detailItem?.captiveId && sessionId && (
+        <CaptiveCard key={sessionId+detailItem.captiveId} sessionId={sessionId} id={detailItem.captiveId}
+          startOpen={openShow} close={()=>setItemDetail(null)} />
+      )}
+      {detailItem && !detailItem.captiveId && (
         <div className="bp-detail-mask" onClick={() => setItemDetail(null)}>
           <div className="bp-detail" role="dialog" aria-label={detailItem.name} onClick={(e) => e.stopPropagation()}>
             <header className="bp-detail-h">

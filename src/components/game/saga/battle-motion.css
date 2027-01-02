@@ -1,19 +1,114 @@
+/* ══════ 伪 3D 立体沙盘战阵与人物立牌卡片（2027-01-02 · 2–9 人阵全兼容） ══════ */
+.bf-stage main {
+  perspective: 1150px;
+  perspective-origin: 50% 42%;
+  transform-style: preserve-3d;
+}
+.bf-stage .bf-piece {
+  --p-rx: 7deg;
+  --p-ry: 0deg;
+  --p-sc: 1;
+  --p-z: 0px;
+  transform-style: preserve-3d;
+  transform: translate3d(0, 0, var(--p-z)) rotateX(var(--p-rx)) rotateY(var(--p-ry)) scale(var(--p-sc));
+  border-bottom: 6px solid #241b12;
+  box-shadow:
+    0 20px 28px -8px #000000d4,
+    0 6px 0 #241b12,
+    inset 0 1px 0 #ffebb866;
+  transition:
+    top 0.42s,
+    left 0.42s,
+    transform 0.22s ease,
+    box-shadow 0.22s ease,
+    opacity 0.5s ease;
+}
+/* 近景底排 / 远景顶排 / 翼侧自然向心朝向战阵中央 */
+.bf-stage .bf-piece:is([data-slot="s"], [data-slot="sw"], [data-slot="se"]) {
+  --p-rx: 5deg;
+  --p-sc: 1.03;
+  --p-z: 10px;
+}
+.bf-stage .bf-piece:is([data-slot="n"], [data-slot="nw"], [data-slot="ne"], [data-slot="n-left"], [data-slot="n-right"]) {
+  --p-rx: 10deg;
+  --p-sc: 0.94;
+  --p-z: -12px;
+}
+.bf-stage .bf-piece:is([data-slot="w1"], [data-slot="w2"]) {
+  --p-rx: 8deg;
+  --p-ry: 10deg;
+  --p-sc: 0.97;
+}
+.bf-stage .bf-piece:is([data-slot="e1"], [data-slot="e2"]) {
+  --p-rx: 8deg;
+  --p-ry: -10deg;
+  --p-sc: 0.97;
+}
+.bf-stage .bf-piece:is([data-aim="true"]:hover, [data-focus="true"]) {
+  transform: translate3d(0, -7px, 18px) rotateX(2deg) rotateY(0deg) scale(1.05);
+  box-shadow:
+    0 28px 36px -8px #000000e0,
+    0 8px 0 #2b1f14,
+    inset 0 1px 0 #fff2cc88;
+}
+.bf-stage .bf-piece[data-striking="true"] {
+  transform: translate3d(0, -2px, 20px) rotateX(12deg) rotateY(var(--p-ry)) scale(calc(var(--p-sc) * 1.02));
+}
+/* 非切磋场倒地：真实 3D 后仰放平在沙盘上；切磋场挺立收手 */
+.bf-stage:not([data-venue="spar"]) .bf-piece[data-out="true"] {
+  transform: translate3d(0, 14px, -18px) rotateX(56deg) scale(0.92);
+}
+.bf-stage[data-venue="spar"] .bf-piece[data-out="true"] {
+  transform: translate3d(0, 0, var(--p-z)) rotateX(var(--p-rx)) rotateY(var(--p-ry)) scale(var(--p-sc));
+}
+@media (prefers-reduced-motion: reduce) {
+  .bf-stage .bf-piece,
+  .bf-stage .bf-piece:is([data-aim="true"]:hover, [data-focus="true"]),
+  .bf-stage .bf-piece[data-striking="true"],
+  .bf-stage:not([data-venue="spar"]) .bf-piece[data-out="true"] {
+    transform: none;
+    transition: none;
+  }
+}
+
 /* 位移统一由 ArtImpact 驱动。此处只画受力、残影和落尘。 */
 .bf-stage .bf-piece[data-engaged="true"] {
   z-index: 3;
   will-change: transform;
 }
+/* 攻击者起手聚气边：遮数字一眼认出谁先出招 */
+.bf-stage .bf-piece[data-striking="true"] .bf-face {
+  box-shadow: 0 0 0 1px #dff8f2cc, 0 0 16px #78e8d873;
+}
 .bf-stage .bf-piece[data-motion] { z-index: 4; }
+/* 受击侧定向边光：照亮挨打那一侧，不糊满整张脸 */
 .bf-stage .bf-piece[data-motion] .bf-face::before {
+  --hit-rim: #ffe8a6cc;
   content: "";
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: radial-gradient(ellipse, #fff6ca80, #edb05016);
-  box-shadow: inset 0 0 14px #ffd576a1;
+  background: linear-gradient(90deg, var(--hit-rim), transparent 46%);
+  box-shadow: none;
   animation: bf-impact-light 430ms ease-out both;
 }
+.bf-stage .bf-piece[data-hit-from="right"] .bf-face::before {
+  background: linear-gradient(270deg, var(--hit-rim), transparent 46%);
+}
+.bf-stage .bf-piece[data-hit-from="top"] .bf-face::before {
+  background: linear-gradient(180deg, var(--hit-rim), transparent 46%);
+}
+.bf-stage .bf-piece[data-hit-from="bottom"] .bf-face::before {
+  background: linear-gradient(0deg, var(--hit-rim), transparent 46%);
+}
+.bf-stage .bf-piece[data-hit-tone="frost"] .bf-face::before { --hit-rim: #b8f6ffcc; }
+.bf-stage .bf-piece[data-hit-tone="petal"] .bf-face::before { --hit-rim: #ffb5d4cc; }
+.bf-stage .bf-piece[data-hit-tone="ember"] .bf-face::before { --hit-rim: #ff9c6bcc; }
+.bf-stage .bf-piece[data-hit-tone="tide"] .bf-face::before { --hit-rim: #7ad8ffcc; }
+.bf-stage .bf-piece[data-hit-tone="wind"] .bf-face::before { --hit-rim: #9cf5dbcc; }
+.bf-stage .bf-piece[data-hit-tone="shadow"] .bf-face::before { --hit-rim: #cfaaffcc; }
+.bf-stage .bf-piece[data-hit-tone="ink"] .bf-face::before { --hit-rim: #f0e6d2cc; }
 .bf-stage .bf-piece:is([data-motion="dodge"],[data-motion="footwork"]) .bf-face::before {
   background: linear-gradient(110deg, transparent, #b9ecff45, transparent);
   box-shadow: inset 0 0 15px #95dae580;
@@ -31,17 +126,7 @@
   animation: bf-step-echo 520ms ease-out both;
   pointer-events: none;
 }
-.bf-piece:is([data-motion="heavy"],[data-motion="break"])::before {
-  content: "";
-  position: absolute;
-  left: 15%;
-  bottom: -5px;
-  width: 70%;
-  height: 12px;
-  background: radial-gradient(ellipse, #f6d49eb3, transparent 70%);
-  animation: bf-knock-dust 600ms ease-out both;
-  pointer-events: none;
-}
+/* 旧 2D 扁平小黄条落尘已由全屏透视地面冲击波与裂纹替代。 */
 @keyframes bf-impact-light {
   from { opacity: .92; }
   to { opacity: 0; }

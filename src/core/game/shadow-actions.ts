@@ -1,9 +1,10 @@
 import { createHash, randomInt } from "node:crypto";
-import { ambush, battleSceneKey, begin, hiddenNames } from "./battle-exchange";
+import { openEncounter,ambush, battleSceneKey, begin, hiddenNames, witnessedFace } from "./battle-exchange";
 import { canGive } from "./commission-sources";
 import { nightTargetProfile, rollMaskExposure, rollNightSteal } from "./crime-engine";
 import { normalizeEconomy } from "./economy";
 import { normalizeJustice, openCase, setMask, type Evidence } from "./justice";
+import {hasMarketMask,wearingMarketMask} from "./market-mask";
 import { faceName } from "./tidings-network";
 import { observedIdentity } from "./night-identity";
 import { maskAt, stolenRisk, type StolenOrigin } from "./shadow-policy";
@@ -62,7 +63,8 @@ export function shadowView(c: ShadowContext, target: string) {
   const current = c.ext.battleMemory?.current;
   const busy = !!current && !current.result;
   const names = watchers(c, target);
-  const hasMask = c.ext.townBag?.["面具"] > 0;
+  const hasMask = hasMarketMask(c.ext,c.sheets,c.me,c.me);
+  law.masked=wearingMarketMask(c.ext,c.sheets,c.me,c.me);
   const policy = maskAt(c.place,law.masked);
   const cover = /暗巷|后巷|林间|屏风|偏巷/.test(c.place);
   const held = law.cases.some(k => k.status === "custody" || k.status === "trial");
@@ -117,14 +119,15 @@ function recordWitnesses(c: ShadowContext, target: string, action: string, rippe
   const theft = action === "cash" || action === "item";
   const shouted = action === "challenge";
   for (const name of watchers(c, target)) {
-    const recognized = ripped || rollMaskExposure({
+    const seen = witnessedFace(c,c.me,name);
+    const recognized = ripped || seen || rollMaskExposure({
       masked: !!c.ext.justice?.masked, isAcquaintance: acquainted(c, name), heardVoice: shouted,
       criticalFail: false, die: identify(),
     }).exposed;
     const actor = observedIdentity(c.me, !!c.ext.justice?.masked, recognized);
     const victim = name === target ? "自己" : target;
     const fact = theft ? "偷取" + victim + "的财物未遂" : (shouted ? "喝了一声，" : "") + "向" + victim + "行刺";
-    const clue = ripped ? "，对方面具落地" : recognized && c.ext.justice?.masked ? "，听出了对方的嗓音" : "";
+    const clue = ripped ? "，对方面具落地" : seen && c.ext.justice?.masked ? "，先前见过对方的真容" : recognized && c.ext.justice?.masked ? "，听出了对方的嗓音" : "";
     const line = name + "在" + c.place + "看见" + actor + fact + clue + "。";
     confirmed ||= recognized;
     evidence.push({kind: "witness", witnessName: name, weight: recognized ? 3 : 1, text: line});
@@ -155,12 +158,13 @@ export function performShadow(c: ShadowContext, target: string, op: string, toke
 function settle(c:ShadowContext,target:string,op:string,offer:ReturnType<typeof shadowView>,
   die:()=>number,identify:()=>number,requested="") {
   const law = normalizeJustice(c.ext.justice);
+  law.masked=wearingMarketMask(c.ext,c.sheets,c.me,c.me);
   const attempted = law.shadow?.day === c.day ? [...law.shadow.attempted] : [];
   const shadow = { revision: (law.shadow?.revision || 0) + 1, day: c.day, attempted };
   if(!Number.isSafeInteger(shadow.revision)) throw Error("行动簿已满。");
   if (op === "mask" || op === "unmask") {
     if (law.masked === (op === "mask")) throw Error("装束已变。");
-    if (op === "mask" && !(c.ext.townBag?.["面具"] > 0)) throw Error("先到黑市购置面具。");
+    if (op === "mask" && !offer.hasMask) throw Error("先到黑市购置面具。");
     c.ext.justice = setMask({...law, shadow:offer.prepared ? {...shadow,scout:law.shadow?.scout} : shadow}, op === "mask", c.round);
     const action = op === "mask" ? "蒙面" : "摘面";
     const line = op === "mask" ? "你蒙上脸，只露出一双眼睛。" : "你摘下面具，收入怀中。";
@@ -170,7 +174,7 @@ function settle(c:ShadowContext,target:string,op:string,offer:ReturnType<typeof 
   }
   if (!offer.near) throw Error("此人不在场。");
   if (offer.blocked) throw Error(offer.warning);
-  if (law.masked && !(c.ext.townBag?.["面具"] > 0)) throw Error("面具已遗失，请先摘面。");
+  if (c.ext.justice?.masked && !offer.hasMask) throw Error("面具已遗失，请到黑市巷口补购。");
 
   if (op === "scout") {
     if (offer.prepared) throw Error("已看过此处。");
@@ -200,6 +204,7 @@ function settle(c:ShadowContext,target:string,op:string,offer:ReturnType<typeof 
 
   let line: string;
   let battleId: string | undefined;
+  let onAssault:(()=>void)|undefined;
   let ripped = false;
   let loot = "";
   const theft = op === "cash" || op === "item";
@@ -248,22 +253,21 @@ function settle(c:ShadowContext,target:string,op:string,offer:ReturnType<typeof 
     }
   } else if (op === "strike" || op === "challenge") {
     if (ambush(c)) throw Error("有人拦路，先回战阵。");
-    const actor = law.masked ? "蒙面刺客" : c.me;
+    const actor = law.masked && !witnessedFace(c,c.me,target) ? "蒙面刺客" : c.me;
     line = actor + (op === "challenge" ? "喝道「看招！」" : "一言不发，") + "向" + target + "行刺。";
     const guarded = offer.prepared && op==="strike";
     if(guarded) line += actor+"认得对方的起手，已摆好守势。";
     const fighters = {...c.sheets, [target]: {...c.sheets[target], location: c.place}};
-    const battle = begin({...c, sheets: fighters, ext: {...c.ext, places: {...c.ext.places, current:c.place}}},
+    const scene={place:c.place,people:c.present,source:"story" as const,key:"story:"+c.place};
+    const context={...c,scene,sheets:fighters,ext:{...c.ext,places:{...c.ext.places,current:c.place}}};
+    const battle = begin(context,
       {left:[c.me], right:[target], openingNarrative:line});
     battle.shadow=true;
     battle.sceneKey=battleSceneKey(c);
     battle.bystanders=watchers(c,target).filter(name=>name!==target);
     if(guarded) battle.fighters[0].guard=true;
-    if (law.masked) {
-      battle.fighters[0].name = actor;
-      battle.fighters[0].masked = true;
-    }
     c.ext.battleMemory = {...c.ext.battleMemory, current: battle};
+    onAssault=()=>openEncounter({...context,ext:c.ext},battle);
     battleId = battle.id;
   } else {
     throw Error("此举不可行。");
@@ -287,5 +291,7 @@ function settle(c:ShadowContext,target:string,op:string,offer:ReturnType<typeof 
     note: c.place + " · " + target + (theft ? "失窃案" : "遇刺案"),
   });
   c.ext.justice = ripped ? setMask(opened.state, false, c.round) : opened.state;
+  // 先记目击行刺的证词，再记被这件事惊动的人。
+  onAssault?.();
   return {line, battleId, changedItems: !!loot};
 }

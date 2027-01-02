@@ -21,7 +21,7 @@ import { EXPLICIT_LEVELS, EXPLICIT_LEVEL_LABEL, OUTFIT_STYLES, OUTFIT_STYLE_LABE
 import { ATTACK_METHODS, BODY_PARTS, normalizeCustomMethods, type AttackMethod } from "@/core/game/body-attack";
 import { garmentPaths } from "@/core/game/attire-visual";
 import {actualItems} from "@/core/game/wear-memory";
-import {fittingAttire,type FashionStates,type Fitting} from "@/core/game/yunxi-fittings";
+import {fittedLook,fittingAttire,type FashionStates,type Fitting} from "@/core/game/yunxi-fittings";
 import {useRoster3D} from "./YunxiCast";
 import {canRehearse} from "@/core/game/yunxi";
 import {YunxiWardrobe} from "./YunxiWardrobe";
@@ -201,6 +201,7 @@ export function AttirePanel({
   const roster=useRoster3D();
   const [data, setData] = useState<{
     attire: Attire;
+    battleFashion?:unknown;
     personal?:PersonalView;
     permission?: "look" | "adjust" | "full";
     permissionLabel?: string;
@@ -453,6 +454,7 @@ export function AttirePanel({
       }
       setData({
         attire: res.target?.attire || { worn: {}, off: {}, insertables: [] },
+        battleFashion:res.target?.battleFashion,
         personal:res.personal,
         permission: res.permission,
         permissionLabel: res.permissionLabel,
@@ -579,6 +581,7 @@ export function AttirePanel({
         return false;
       }
       setMsg(res.change || "");
+      if(payload.action==="battle_fashion"){tryOn();await load();setMsg(payload.look?"时装已穿戴。":"已卸下时装。");return true;}
       if (res.change && payload.action!=="save_look" && payload.action!=="forget_look") { setPending((p) => [...p, String(res.change)].slice(-20)); setIsSettled(false); setReactTag(""); }
       if (res.reaction) pushHistory("act", String(res.change || actWord), res.reaction, { prompt: `你伸手动她的衣装：${String(payload.action || "")} ${String(payload.slot || "")}`.trim(), outcome: String(res.change || actWord) });
       if (res.target?.attire) latestAttire.current=res.target.attire;
@@ -1071,6 +1074,8 @@ export function AttirePanel({
 
   const zoneClass = (slug: string) => `at-z-${zoneVisual(slug, worn)}`;
   const slotOfSlug = (slug: string): SlotId | null => SLUG_PRIMARY[slug] ?? null;
+  const wornLook=fittedLook(data?.battleFashion);
+  const tryLook=preview&&fashion?fittedLook({gender,name:preview.name,states:fashion}):undefined;
   const displayed=preview?fittingAttire(preview,fashion):attire;
   function changeSlot(id:SlotId,state:StateV) {
     if (preview) {changeFashion([id],state);return;}
@@ -1251,6 +1256,14 @@ export function AttirePanel({
                 {dollMode&&<YunxiWardrobe name={targetName} gender={gender} preview={preview} tryOn={tryOn}
                   active={!!fashion} hint={hint} disabled={working}
                   activate={()=>{setFashion({});setHint("");}}/>}
+                {dollMode && (wornLook||tryLook) && <div className="at-posebar">
+                  {wornLook&&<span>出战 · {wornLook.preset.name}</span>}
+                  {isSelf && tryLook&&<button type="button" className="at-chip" disabled={working}
+                    onClick={()=>void act({action:"battle_fashion",sagaId,look:tryLook.saved})}>穿戴时装</button>}
+                  {isSelf && wornLook&&<button type="button" className="at-chip" disabled={working}
+                    onClick={()=>void act({action:"battle_fashion",sagaId,look:null})}>卸下时装</button>}
+                  {isSelf&&<small>{(tryLook||wornLook)!.preset.name} · 气血 +{(tryLook||wornLook)!.hp}　护体 +{(tryLook||wornLook)!.guard}　身法 +{(tryLook||wornLook)!.speed}</small>}
+                </div>}
                 <p className="at-posebar" data-pose={attire.pose || "stand"}>
                   {preview?<span className="at-pose-tag">{fashion?"时装":"试衣"} · {Object.values(displayed.worn).map(w=>w.name).join(" · ")||"已全部脱下"}</span>:
                     <span className="at-pose-tag">姿态 · {poseLabel || "站好"}</span>}
@@ -1261,7 +1274,7 @@ export function AttirePanel({
 
                 <div className={`at-figure${!dollMode ? " at-limb-figure" : ""}`}>
                   {dollMode ? (
-              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} actorName={targetName} fitting={preview} fashion={fashion} wardrobeBody={canRehearse(roster.sheets[targetName])} viewKey={viewKey} allowTouch={!preview} onWet={(point,itemId)=>void act({action:"wet",point,itemId})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
+              <Doll3D gender={gender} pose={attire.pose} side={side} attire={attire} actorName={targetName} fitting={preview??wornLook?.preset} fashion={preview?fashion:wornLook?.saved.states} wardrobeBody={canRehearse(roster.sheets[targetName])} viewKey={viewKey} allowTouch={!preview} onWet={(point,itemId)=>void act({action:"wet",point,itemId})} key={targetName} restraints={attire.restraints || []} insertables={attire.insertables || []} arousal={targetArousal} onImpact={handleDollImpact} />
                   ) : (
                     <LimbFigure actorName={targetName}
                       gender={gender}

@@ -9,6 +9,7 @@ import { normalizeEconomy } from "./economy";
 import { workshopCity } from "./workshop-site";
 import { isSelfOwner } from "./trade-bag";
 import { purse, setPurse } from "./trade-wallet";
+import {marketMaskOf} from "./mask-catalog";
 import { faceName, instant, originate, tell } from "./tidings-network";
 import { splitTradeUnit, validTradeLot } from "./trade-unit";
 import { ledgerOf } from "./caravan-ledger";
@@ -24,13 +25,14 @@ const privateText=/里衣|亵衣|亵裤|内衣|内裤|贴身|肚兜|胸衣|\b(?:
 export const vendor=(p:Dealer)=>/商人|行商|商贾|客商|商旅|商贩|商队|货郎|掌柜|牙人|商会|铺主|掮客/.test(p.role);
 export const citizen=(c:CraftContext,id:string):Dealer=>({id,name:faceName(c,id),role:String(c.sheets[id]?.role||"")});
 /** 蒙面影响旁人听到的称呼，不改本人的身份、职业和账本。 */
-export function tradeFace<P extends {name:string;role:string}>(person:P){
-  return /蒙面|覆面/.test(person.role)?{...person,name:"蒙面客",role:"过客"}:person;
+export function tradeFace<P extends {name:string;role:string}>(person:P,sheet?:Life["sheet"]){
+  if(marketMaskOf(sheet)?.worn)return {...person,name:"蒙面客",role:"过客"};
+  return /蒙面|覆面/.test(person.role)?{...person,role:person.role.replace(/(?:蒙面|覆面)的?/g,"")||"旅人"}:person;
 }
 export function traveler(f:Field,i:number):Dealer{
   const life=f.actors[i].life!;
   const p=f.w.people[i];
-  return {id:life.id,name:tradeFace(p).name,role:p.role,life,home:f,index:i};
+  return {id:life.id,name:tradeFace(p,life.sheet).name,role:p.role.replace(/(?:蒙面|覆面)的?/g,""),life,home:f,index:i};
 }
 function sheet(c:CraftContext,d:Dealer):Record<string,any>{
   return d.life?.sheet||c.sheets[d.id]||{};

@@ -29,7 +29,7 @@ it("没听过的话题不能把另一件事当答案",()=>{
 it("获得充分信任可以私下问出原话，蒙面不继承熟人信任",()=>{
  const {c,ask}=situation();
  c.sheets.洪师傅.relations={阿青:{level:5}};
- c.ext.justice={masked:true} as NonNullable<typeof c.ext.justice>;
+ c.ext.townBag={面具:1};c.ext.justice={masked:true} as NonNullable<typeof c.ext.justice>;
  expect(ask("青石渡的密信呢？")).not.toContain("桥墩");
  delete c.ext.justice;
  expect(ask("青石渡的密信呢？")).toContain("第三个桥墩");

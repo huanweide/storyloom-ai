@@ -1,3 +1,4 @@
+import {marketMaskOf} from "./mask-catalog";
 import { createCustody } from "./custody";
 import { appraise, investigateLater, visibleGuests, type Office } from "./rain-office";
 import { relationFor, remember, type RainState } from "./rain-house";
@@ -43,7 +44,7 @@ export function targets(s: RainState) {
       !p.imprisoned &&
       !p.missing &&
       !p.unavailable &&
-      !p.masked &&
+      !marketMaskOf(p)?.worn &&
       !p.disguised &&
       faceName(s, n) === n &&
       !p.away &&

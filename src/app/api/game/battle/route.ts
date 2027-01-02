@@ -1,8 +1,12 @@
+import {fieldScene,sceneOf,recordCandidates} from "@/core/game/battle-presence";
+import {openEncounter} from "@/core/game/battle-exchange";
+import {settleFighterVitals} from "@/core/game/battle-exchange";
+import {startingHp} from "@/core/game/combat-vitals";
 /**
  * 战斗 / 切磋模块 API（2026-12-05）
  *
  * 不是数值游戏：每一轮都交给 LLM 按角色卡与当前正文推演，
- * 招式/物品/技能都是「意图」，打完之后把体力、意外、旁观反应落成正文。
+ * 招式/物品/技能都是「意图」，打完之后把气血、意外、旁观反应落成正文。
  * 记录存 data/battles/<sagaId>.json，跨章保留；正文流里只放一张可点开的战斗卡。
  *
  * GET  /api/game/battle?sagaId=…[&battleId=…]   列表 / 单场
@@ -19,7 +23,8 @@ import { readBattles, readBattleArchive, getBattle, saveBattle } from "@/core/ga
 import type { BattleMove, BattleNewcomer, BattleRecord, BattleRound, BattleSide } from "@/core/game/battle-types";
 import {lockedFor,observerSessions,observedJson} from "@/core/game/battle-observer";
 import { battleTranscript,mergeBattleNarrative } from "@/core/game/battle-narrative";
-import { quickResolveBattle } from "@/core/game/battle-quick";
+import { cardRealm } from "@/core/game/combat";
+import { quickResolveBattle,quickStrength } from "@/core/game/battle-quick";
 import { battleVenueLabel, battleFactsOf, inferBattleVenue, stampBattleExposure } from "@/core/game/battle-ledger";
 import { saveCapsule } from "@/core/game/capsule-memory";
 import { memoryTiersOf } from "@/core/game/npc-profile-seed";
@@ -37,6 +42,8 @@ import { engage } from "@/core/game/battle-engage";
 import {begin,invitation,ambush,resolveExchange,view,ledger,type Context} from "@/core/game/battle-exchange";
 export const maxDuration = 120;
 
+import { wearingMarketMask } from "@/core/game/market-mask";
+import { isDeepStrictEqual } from "node:util";
 type Sheet = Record<string, any>;
 
 /**
@@ -89,7 +96,7 @@ function stripJson(raw: string): string {
 
 function realmOf(name: string, sheets: Sheet): string {
   const s = sheets?.[name] || {};
-  return String(s.realm || s.cultivation || s.level || "").trim();
+  return cardRealm(s);
 }
 
 /** 把双方境界差翻译成战斗裁决；判不出体系时返回空串，不瞎约束。 */
@@ -177,14 +184,14 @@ ${recent ? `【最近正文（只作处境参考）】\n${recent}\n` : ""}
 【现在是收手停战——不是新一轮交锋】
 左方：${battle.left.join("、")}
 右方：${battle.right.join("、")}
-当前体力：${hpText}
+当前气血：${hpText}
 上一轮：${lastText}
 
 【角色档案】
 ${sheetText}
 
 【推演规则】
-1. 双方在厮杀中停手：收招、格挡开、退开半步，或被人劝住。不产生新的伤害，体力不再变化。
+1. 双方在厮杀中停手：收招、格挡开、退开半步，或被人劝住。不产生新的伤害，气血不再变化。
 2. 写出收势的动作、喘息、对恃、各自带着什么离开（伤势、情绪、判断、结下的仇或敬意），以及旁观者的反应。
 3. moves 必须是空数组。
 4. 不要替任何一方写死结局；停手不等于分胜负。
@@ -365,6 +372,18 @@ export async function POST(req: Request) {
                 patch:{battleMemory:c.ext.battleMemory,npcEvents} };
             }
             const prev=ext.battleMemory?.current;
+            // 每次读档、确认和出手均向现场取证。城镇房间不能借正文里的旧地点补人。
+            const site=entering?body.site:prev?.site;
+            if(!site&&(entering || !prev?.defense)){
+              if(ext.townVisit && (entering?body.inTown!==false:prev?.townRoom||!prev?.sourceKey&&(prev?.rescueId||prev?.raidActor||prev?.shadow))){
+                c.scene=sceneOf(c);
+              }else{
+                const loaded=await import("@/lib/game-scene").then(m=>m.loadScene(sessionId)).catch(()=>undefined);
+                const place=ext.places?.current||loaded?.scene.place||"";
+                const people=loaded?.scene.place&&loaded.scene.place!==place?[]:loaded?.scene.present||[];
+                c.scene={source:"story",place,people,key:"story:"+place};
+              }
+            }
             let entry=body;
             if(entering&&body.incomingOnly===true){
               const raid=ambush(c);
@@ -375,13 +394,24 @@ export async function POST(req: Request) {
               entry={...body,left:[c.me],right:raid.names};
             }
             // 游历只认本会话现址的真实人物。场景居民以此刻公开的外观出战，不覆盖同名角色档案。
-            const site=entering?body.site:prev?.site;
             let sceneArt:string|undefined;
             if(site){
               const {project}=await import("@/core/game/field-district");
               const [saved]=await prisma.$queryRaw<{content:string}[]>`SELECT content FROM FieldStory WHERE sessionId=${sessionId}`;
               const book:import("@/core/game/field-district").Book|undefined=saved&&JSON.parse(saved.content);
               const scene=book&&project(book,c as unknown as import("@/core/game/field-story").Context);
+              if(scene){
+                c.scene=fieldScene(scene.region,scene.site,scene.location.name,scene.actorList.map(a=>a.name));
+                // 游历现场临时人物只认原地的演员编号，不借同名角色的关系或装备。
+                c.fieldLocals=[];
+                const local={...c.sheets};
+                for(const face of scene.actorList){
+                  if(!face.name||face.name===c.me||face.actorId.startsWith("life:")||Object.hasOwn(local,face.name))continue;
+                  local[face.name]={name:face.name,role:face.role,gender:face.gender,portrait:face.portrait,place:scene.location.name};
+                  c.fieldLocals.push(face.name);
+                }
+                c.sheets=local;
+              }
               const team=scene?.cooperation;
               const joining=team && team.id===site.id;
               const actor=scene?.actorList.find(a=>a.actorId===site.id);
@@ -398,6 +428,7 @@ export async function POST(req: Request) {
               } else if(actor && !actor.actorId.startsWith("life:")) {
                 const {fieldBattleWitness}=await import("@/core/game/battle-field");
                 const witness=book && fieldBattleWitness(book,actor.actorId);
+                (c.fieldLocals??=[]).push(actor.name);
                 c.sheets={...c.sheets,[actor.name]:{name:actor.name,portrait:actor.portrait,role:actor.role,age:actor.age,
                   gender:actor.gender,place:scene.location.name,personality:witness?.口吻}};
                 if(witness)c.witness={name:actor.name,context:witness};
@@ -415,6 +446,7 @@ export async function POST(req: Request) {
               const offer=invitation(c,b,prev?.id);
               if(!preview&&body.confirmation!==offer.confirmation)throw Error("请重新确认交手");
               if(preview)return {result:{battle:ledger(c,b),field:view(c,b),preview:offer}};
+              openEncounter(c,b);
             }
             const result={battle:ledger(c,b),field:view(c,b)};
             if(reading)return {result};
@@ -423,13 +455,25 @@ export async function POST(req: Request) {
             if(site?.id?.startsWith("join:") && result.battle.status==="finished"){
               recordJointBattle({ext,me:c.me},site.id,result.battle);
             }
-            return {result,patch:{battleMemory:c.ext.battleMemory,fieldStories:c.ext.fieldStories,npcEvents:c.ext.npcEvents,...(c.siegeWrites?{orders:c.ext.orders,economy:c.ext.economy}:{})},
+            return {result,patch:{battleMemory:c.ext.battleMemory,
+              ...(c.playerMaskChanged?{townBag:c.ext.townBag,justice:c.ext.justice,rainAuction:c.ext.rainAuction}:{}),fieldStories:c.ext.fieldStories,npcEvents:c.ext.npcEvents,...(c.siegeWrites?{orders:c.ext.orders,economy:c.ext.economy}:{})},
               stateWrites:c.inventoryChanged&&stateId?[{id:stateId,items}]:[],
-              ...(c.stripped||c.siegeWrites?{withSheets:{sagaId,settle:(sheets:Sheet)=>{
+              ...(b.result||c.stripped||c.siegeWrites||c.rescue||c.maskChanges?.size?{withSheets:{sagaId,settle:(sheets:Sheet)=>{
+                for(const [name,was] of c.maskChanges||[]){
+                  if(!sheets[name]||!isDeepStrictEqual(sheets[name].marketMask,was))throw Error("面具已变，请重试。");
+                  if(c.sheets[name].marketMask)sheets[name].marketMask=c.sheets[name].marketMask;
+                  else delete sheets[name].marketMask;
+                }
+                if(c.rescue){
+                  const {name,before,id}=c.rescue;
+                  if(sheets[name]?.battleCaptive?.id!==id || !isDeepStrictEqual(sheets[name],before))throw Error("在押情况已变，请重新确认");
+                  sheets[name]=c.sheets[name];
+                }
                 for(const [n,patch] of Object.entries(c.siegeWrites||{})){
                   if(!sheets[n]||sheets[n].orderId!==c.sheets[n].orderId)throw Error("守山者已离场");
                   Object.assign(sheets[n],patch);
                 }
+                settleFighterVitals(c,b,sheets);
                 if(!c.stripped)return {saveSheets:true};
                 const name=c.stripped;
                 if(!sheets[name])throw Error("此人已离场");
@@ -450,21 +494,27 @@ export async function POST(req: Request) {
         });
       }catch(e){return NextResponse.json({error:e instanceof Error?e.message:"交锋未成"},{status:409})}
     }
+    const unavailable=()=>NextResponse.json({error:"在押者不能参战。"},{status:409});
     if(action!=="start"&&body.battleId){
       const item=await getBattle(sagaId,String(body.battleId));
       if(item?.formation||item?.venue==="arena")return NextResponse.json({error:"请回战阵出手"},{status:409});
+      if(item?.status==="active" && action!=="stop"){
+        const live=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{characterSheets:true}});
+        if([...item.left,...item.right].some(n=>(live?.characterSheets as Sheet)?.[n]?.battleCaptive))return unavailable();
+      }
     }
     if (action === "start") {
       const saga=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{playAsName:true,characterSheets:true}});
       const cast=[...cleanNames(body.left),...cleanNames(body.right)];
-      if(!saga||cast.length>8||cast.includes(saga.playAsName||"主角")||cast.some(n=>(saga.characterSheets as Sheet)?.[n]?.masked))
+      if(cast.some(n=>(saga?.characterSheets as Sheet)?.[n]?.battleCaptive))return unavailable();
+      if(!saga||cast.length>8||cast.includes(saga.playAsName||"主角")||cast.some(n=>wearingMarketMask({},(saga.characterSheets as Sheet)||{},saga.playAsName||"主角",n)))
         return NextResponse.json({error:"不可代打"},{status:403});
       const left = cleanNames(body.left);
       const right = cleanNames(body.right);
       if (!left.length || !right.length) {
         return NextResponse.json({ error: "双方都要有至少一个有名字的参与者" }, { status: 400 });
       }
-      const startHpPct = Math.max(10, Math.min(100, Math.round(Number(body.hpPercent) || 60)));
+      const startHpPct = Math.max(10, Math.min(100, Math.round(Number(body.hpPercent) || 100)));
       const hp: Record<string, number> = {};
       const maxHp: Record<string, number> = {};
       const ailments: Record<string, BattleAilment[]> = {};
@@ -476,7 +526,7 @@ export async function POST(req: Request) {
         // 不再人人 100（旧版 route 在这里硬编码 100，反杀随便发生）。
         const entry = battleEntryFor(n, sheetsNow?.[n]);
         maxHp[n] = entry.maxHp;
-        hp[n] = Math.max(1, Math.round(entry.maxHp * startHpPct / 100));
+        hp[n] = Math.min(startingHp(sheetsNow[n],entry.maxHp), Math.max(1,Math.round(entry.maxHp*startHpPct/100)));
         if (entry.ailments.length) ailments[n] = entry.ailments;
         entryBriefs.push(battleEntryBrief(n, sheetsNow?.[n]));
       }
@@ -511,7 +561,7 @@ export async function POST(req: Request) {
       await saveBattle(sagaId, battle);
       // v3.111.0：玩家不在场的战斗不进交互舞台 —— 开局即由纯后端瞬时判定胜负并收束战录，正文照常推进
       if (body.resolveNow === true) {
-        const r = quickResolveBattle(battle);
+        const r = quickResolveBattle(battle,{strength:quickStrength(battle,sheetsNow)});
         await saveBattle(sagaId, r.battle);
         await syncBattleNarrative(r.battle).catch(() => 0);
         await settleBattleFacts(r.battle).catch(() => {});
@@ -525,7 +575,8 @@ export async function POST(req: Request) {
       const battle = await getBattle(sagaId, String(body.battleId || ""));
       if (!battle) return NextResponse.json({ error: "战斗不存在" }, { status: 404 });
       if (battle.status !== "active") return NextResponse.json({ ok: true, battle, alreadySettled: true });
-      const r = quickResolveBattle(battle);
+      const cast=await prisma.gameSaga.findUnique({where:{id:sagaId},select:{characterSheets:true}});
+      const r = quickResolveBattle(battle,{strength:quickStrength(battle,(cast?.characterSheets||{}) as Sheet)});
       await saveBattle(sagaId, r.battle);
       await syncBattleNarrative(r.battle).catch(() => 0);
       await settleBattleFacts(r.battle).catch(() => {});
@@ -608,7 +659,7 @@ export async function POST(req: Request) {
 
     const saga = await prisma.gameSaga.findUnique({
       where: { id: sagaId },
-      select: { title: true, characterSheets: true, projectId: true, worldSettings: true },
+      select: { title: true, playAsName:true, characterSheets: true, projectId: true, worldSettings: true },
     });
     if (!saga) return NextResponse.json({ error: "游戏本不存在" }, { status: 404 });
     const sheets = (saga.characterSheets && typeof saga.characterSheets === "object" && !Array.isArray(saga.characterSheets))
@@ -631,6 +682,19 @@ export async function POST(req: Request) {
       ...battle.right.map((n) => sheetBrief(n, sheets)),
     ].join("\n");
     const hpText = [...battle.left, ...battle.right].map((n) => `${n}：${battle.hp[n] ?? 0}/${battle.maxHp[n] ?? 100}`).join("；");
+    const crowdNames:string[]=[];
+    if(battle.sessionId&&battle.mode!=="spar"){
+      const session=await prisma.gameSession.findUnique({where:{id:battle.sessionId},select:{sagaId:true,extensions:true}});
+      if(session?.sagaId===sagaId){
+        const ext=parseExtensions(session.extensions);
+        const loaded=await import("@/lib/game-scene").then(m=>m.loadScene(battle.sessionId!)).catch(()=>undefined);
+        const place=ext.places?.current||loaded?.scene.place||"";
+        const present=loaded?.scene.place===place?loaded.scene.present:[];
+        const cast=[...battle.left,...battle.right];
+        const scene={place,people:present,key:"story:"+place,source:"story" as const};
+        crowdNames.push(...recordCandidates({ext,scene,me:saga.playAsName||"主角",sheets,items:[]},cast));
+      }
+    }
     const lastRound = battle.rounds.length ? battle.rounds[battle.rounds.length - 1] : null;
     const lastText = lastRound
       ? `第${lastRound.index}轮：${lastRound.narration.slice(0, 500)}`
@@ -644,7 +708,7 @@ ${recent ? `【最近正文（只作处境参考）】\n${recent}\n` : ""}
 【本轮是第 ${battle.rounds.length + 1} 轮交锋】
 左方：${battle.left.join("、")}
 右方：${battle.right.join("、")}
-当前体力：${hpText}
+当前气血：${hpText}
 上一轮：${lastText}
 
 【角色档案】
@@ -652,22 +716,22 @@ ${sheetText}
 
 【境界裁决（必须遵守；不得写成以弱胜强的五五开）】
 ${battleRealmRules(battle, sheets) || "双方境界无法纳入同一体系，按角色档案与当前伤势合理推演，不凭空判定悬殊。"}
-${(battle.entryBriefs && battle.entryBriefs.length) ? `\n【战力卡（系统按角色卡算出的硬数值，体力上限以此为准）】\n${battle.entryBriefs.join("\n")}` : ""}
+${(battle.entryBriefs && battle.entryBriefs.length) ? `\n【战力卡（系统按角色卡算出的硬数值，气血上限以此为准）】\n${battle.entryBriefs.join("\n")}` : ""}
 ${ailmentEvents.length ? `【轮首状态结算】${ailmentEvents.join("；")}` : ""}
 
 【本场性质】
 ${battle.mode === "spar"
-  ? "切磋/试招：点到为止。禁止写刺咽喉、废丹田、断肢、击杀等致命或永久伤残；招式命中写成衣角、手腕、肩头、小腿等非致命部位的受制、踉跄、认输或裁判叫停。体力代表“继续比试的能力”，归零只表示力竭/认输，不表示重伤濒死。"
+  ? "切磋/试招：点到为止。禁止写刺咽喉、废丹田、断肢、击杀等致命或永久伤残；招式命中写成衣角、手腕、肩头、小腿等非致命部位的受制、踉跄、认输或裁判叫停。气血代表“继续比试的能力”，归零只表示力竭/认输，不表示重伤濒死。"
   : "生死交锋：可以写杀伤，但仍须遵守境界差距与当前伤势，禁止无视实力差反复让弱者压着强者打。"}
 
 【推演规则】
 1. 一轮里双方各自出手一次（可以是一个招式、一件物品或一次连击），招式必须优先从角色卡的「本事 / 兵刃 / 装备 / 招式」里取材，并写出所用兵刃或法宝的名字；档案没有的就写临场发挥/临时招式，不要凭空给绝世神功。
-2. 招式要有名字和来源感（功法/武器/物品/身法），写出动作过程与命中/格挡/闪避，再给体力变化。伤害 0-35；允许吸血、越战越勇、召唤领域、护体、毒、暗器等机制。
+2. 招式要有名字和来源感（功法/武器/物品/身法），写出动作过程与命中/格挡/闪避，再给气血变化。伤害 0-35；允许吸血、越战越勇、召唤领域、护体、毒、暗器等机制。
    每一招必须给 tier：critical_success（大成功/暴击，20-35 伤害）、success（成功，8-19）、partial（勉强命中/被卸力，1-7）、fail（未命中/被挡，0）、critical_fail（弄巧成拙/露出破绽，0，且对方可能因此得势）。
-3. 体力变化要讲因果；没打中就是 0。受伤、消耗、被压制都要在正文里看得见。
-4. 允许意外：环境变化、旁观者惊呼/劝和/被误伤、第三方突袭。突袭的新人放进 newParticipants（必须是有名字的人），不要写进 moves。
-5. 不要擅自写死结局：通常保持 active，由系统在数轮后按场面收束；只有一方全部体力归零、或玩家明确收手，才返回 status=finished。切磋中即使一方明显吃力，也不要写死亡、残废或失去意识。
-6. narration 是这一轮的小说正文，2-5 段，有画面感；不要把数值直接写进正文，不要让角色说出「体力」「HP」这种词。
+3. 气血变化要讲因果；没打中就是 0。受伤、消耗、被压制都要在正文里看得见。
+4. 现场可加入者仅有「${crowdNames.join("、")||"无人"}」。只有其中本人有明确动机才可闯入，先说一句宣言，放进 newParticipants，不得在同一拍出手，不许另造援兵。
+5. 不要擅自写死结局：通常保持 active，由系统在数轮后按场面收束；只有一方全部气血归零、或玩家明确收手，才返回 status=finished。切磋中即使一方明显吃力，也不要写死亡、残废或失去意识。
+6. narration 是这一轮的小说正文，2-5 段，有画面感；不要把数值直接写进正文，不要让角色说出「气血」「HP」这种词。
 7. 不要让角色做玩家没有授权的大决定；这是推演，不是替玩家写结局。
 
 【只输出这个 JSON】
@@ -680,7 +744,7 @@ ${battle.mode === "spar"
   "hp": { "角色名": 55 },
   "status": "active|finished",
   "result": "finished 时的一句结果，否则空字符串",
-  "newParticipants": [ { "name": "有名字的新突袭者", "side": "left|right", "reason": "为什么出手" } ]
+  "newParticipants": [ { "name": "有名字的新突袭者", "side": "left|right", "reason": "为什么出手", "declaration":"本人一句原话" } ]
 }`;
 
     const prose = bookProse(saga.worldSettings, "battle");
@@ -698,7 +762,7 @@ ${battle.mode === "spar"
     const moves: BattleMove[] = (Array.isArray(parsed.moves) ? parsed.moves : [])
       .map((m: any): BattleMove | null => {
         const actor = String(m?.actor || "").trim();
-        const side: BattleSide = m?.side === "right" ? "right" : "left";
+        const side: BattleSide = battle.right.includes(actor) ? "right" : "left";
         if (!actor || ![...battle.left, ...battle.right].includes(actor)) return null;
         const foes = side === "left" ? battle.right : battle.left;
         const namedTarget = String(m?.target || "").trim();
@@ -723,7 +787,7 @@ ${battle.mode === "spar"
         if (ail) {
           battle.ailments = battle.ailments || {};
           (battle.ailments[targetName] = battle.ailments[targetName] || []).push(ail);
-          ailmentEventsOnHit.push(`${targetName}中了「${ail.label}」，此后每轮体力 -${ail.perRound}`);
+          ailmentEventsOnHit.push(`${targetName}中了「${ail.label}」，此后每轮气血 -${ail.perRound}`);
         }
         const validTiers = ["critical_success", "success", "partial", "fail", "critical_fail"];
         const tier = validTiers.includes(String(m?.tier))
@@ -743,21 +807,25 @@ ${battle.mode === "spar"
       })
       .filter(Boolean) as BattleMove[];
 
+    const declarations=new Map<string,string>();
     const newcomers: BattleNewcomer[] = (Array.isArray(parsed.newParticipants) ? parsed.newParticipants : [])
       .map((n: any): BattleNewcomer | null => {
         const name = String(n?.name || "").trim();
-        if (!name || !looksLikePersonName(name)) return null;
+        if (!name || !looksLikePersonName(name)||!crowdNames.includes(name)||declarations.has(name)) return null;
+        const line=typeof n?.declaration==="string"?n.declaration.trim().slice(0,80):"";
+        if(!line||/[<>]/.test(line))return null;
+        declarations.set(name,line);
         return { name, side: n?.side === "right" ? "right" : "left", reason: String(n?.reason || "").slice(0, 120) };
       })
-      .filter(Boolean) as BattleNewcomer[];
+      .filter((n: BattleNewcomer | null)=>n && !sheets?.[n.name]?.battleCaptive) as BattleNewcomer[];
 
     for (const n of newcomers) {
       if ([...battle.left, ...battle.right].includes(n.name)) continue;
       const side = n.side === "right" ? battle.right : battle.left;
       side.push(n.name);
-      // 突袭者也按角色卡入场（2026-12-31 状态兼容同样适用；无卡者回落基线 100）
+      // 只取真实到场人的当前气血。
       const entry = battleEntryFor(n.name, sheets?.[n.name]);
-      battle.hp[n.name] = Math.max(1, Math.round(entry.maxHp * 0.6));
+      battle.hp[n.name] = startingHp(sheets[n.name],entry.maxHp);
       battle.maxHp[n.name] = entry.maxHp;
       if (entry.ailments.length) {
         battle.ailments = battle.ailments || {};
@@ -768,21 +836,12 @@ ${battle.mode === "spar"
     const hpPatch = parsed?.hp && typeof parsed.hp === "object" ? parsed.hp : {};
     for (const name of [...battle.left, ...battle.right]) {
       const max = battle.maxHp[name] ?? 100;
-      if (typeof hpPatch[name] === "number") {
-        // 切磋的体力是“还能不能继续比试”，不是血肉生命值；最低保留 1，
-        // 由下面的回合数/明确认输收束，避免模型把归零写成重伤死亡。
-        const next = clampHp(hpPatch[name], max);
-        battle.hp[name] = battle.mode === "spar" && next <= 0 ? 1 : next;
-      } else {
-        // 模型没给这一位的新体力：按对方命中的伤害反推，保证体力会动
-        const incoming = moves
-          .filter((m) => (m.side === "left" ? battle.right : battle.left).includes(name))
-          .reduce((sum, m) => sum + (m.damage || 0), 0);
-        if (incoming > 0) {
-          const next = clampHp((battle.hp[name] ?? 0) - incoming, max);
-          battle.hp[name] = battle.mode === "spar" && next <= 0 ? 1 : next;
-        }
-      }
+      // 只按实际落点扣血，模型整条血量不能越过境界压制。
+      const incoming=moves.filter(m=>m.target===name).reduce((sum,m)=>sum+(m.damage||0),0);
+      const before=battle.hp[name]??max;
+      const healing=!incoming && typeof hpPatch[name]==="number"?Math.max(0,hpPatch[name]-before):0;
+      const next=clampHp(before-incoming+healing,max);
+      battle.hp[name]=battle.mode==="spar" && next<=0 ? 1 : next;
     }
 
     const round: BattleRound = {
@@ -790,6 +849,7 @@ ${battle.mode === "spar"
       moves,
       narration: String(parsed.narration || "").slice(0, 2200),
       events: [
+        ...newcomers.map(n=>n.name+"闯入场中：「"+declarations.get(n.name)+"」"),
         ...ailmentEvents,                 // 轮首：毒发/血流 tick
         ...(Array.isArray(parsed.events) ? parsed.events : []).map((e: any) => String(e).slice(0, 200)).filter(Boolean),
         ...ailmentEventsOnHit,            // 本招：境界压制/上毒

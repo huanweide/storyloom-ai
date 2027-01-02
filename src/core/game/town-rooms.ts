@@ -1,3 +1,4 @@
+import {MASK_OFFER_LABEL,MASK_PRICE} from "./mask-catalog";
 import { readSheetVitals, restoreSheetByCourtyard } from "./courtyard";
 
 // 门牌和行动同源。客户端只传行动代号，费用、物品、风险在服务端重新计算。
@@ -208,7 +209,7 @@ export const roomBook: Record<string, Room> = {
     make("藏在货垛后偷听", "接头暗号"),
     sell("把巡夜消息卖给掮客", "夜路图", 14, 1),
     make("买一套撬锁工具", "撬锁工具", -10),
-    make("买一张覆面面具", "面具", -16),
+    make(MASK_OFFER_LABEL, "面具", -MASK_PRICE),
     make("讨一份巡夜夜路图", "夜路图", -8),
   ),
   "black/counter": room(

@@ -1,3 +1,4 @@
+import {vitality} from "./combat-vitals";
 /**
  * courtyard.ts —— 庭院（地牢之上的掩身之所）核心状态与随机支线（v3.104.0）
  *
@@ -595,10 +596,10 @@ export function readSheetVitals(sheet: unknown): SheetVitals {
   const st = vitalsRec(s?.status);
   const ts = vitalsRec(s?.trainingState);
   const health = vitalsNum(ts?.health);
-  const stamina = vitalsNum(ts?.stamina);
+  const stamina = vitality(s??undefined)??null;
   const moodNum = vitalsNum(ts?.mood);
   return {
-    hp: vitalsNum(st?.hp) ?? health,
+    hp: stamina,
     spirit: vitalsNum(st?.spirit) ?? moodNum,
     health,
     stamina,
@@ -622,15 +623,15 @@ export function courtyardRestPlan(state: CourtyardState, overrides?: { hp?: numb
     hasCompany,
     hp: overrides?.hp ?? (hasCompany ? 30 : 22),
     spirit: overrides?.spirit ?? (hasCompany ? 24 : 16),
-    stamina: hasCompany ? 36 : 28,
+    stamina: overrides?.hp ?? (hasCompany ? 30 : 22),
   };
 }
 
 /** 同住者按房间得不同的照拂：正屋回气更多、西厢心境更稳、东厢居中。 */
 export function courtyardResidentRestPlan(roomId: string): { hp: number; spirit: number; stamina: number } {
-  if (roomId === "main") return { hp: 26, spirit: 14, stamina: 30 };
-  if (roomId === "west") return { hp: 16, spirit: 22, stamina: 22 };
-  return { hp: 18, spirit: 14, stamina: 24 };
+  if (roomId === "main") return { hp: 26, spirit: 14, stamina: 26 };
+  if (roomId === "west") return { hp: 16, spirit: 22, stamina: 16 };
+  return { hp: 18, spirit: 14, stamina: 18 };
 }
 
 export interface CourtyardRestReport {
@@ -675,24 +676,23 @@ export function restoreSheetByCourtyard(
   const hpBefore = before.hp ?? 100;
   const spiritBefore = before.spirit ?? before.moodNum ?? 50;
   const healthBefore = before.health ?? 100;
-  const staminaBefore = before.stamina ?? 80;
+  const staminaBefore = hpBefore;
   const moodBefore = before.moodNum ?? 50;
   const wasFainted = Boolean(prevTs.fainted);
 
-  const hpAfter = Math.min(100, hpBefore + plan.hp);
+  const hpAfter = Math.max(wasFainted?26:0, Math.min(100, hpBefore + plan.hp));
   const spiritAfter = Math.min(100, spiritBefore + plan.spirit);
-  const healthAfter = Math.min(100, healthBefore + plan.hp);
-  const staminaRaw = Math.min(100, staminaBefore + plan.stamina);
+  const healthAfter = hpAfter;
   const moodAfter = Math.min(100, moodBefore + plan.spirit);
   // 昏倒的人睡了一整夜：体力至少回到能起身的 26，并自然醒转（与地牢「休息」同一口径）。
-  const staminaAfter = wasFainted ? Math.max(staminaRaw, 26) : staminaRaw;
+  const staminaAfter = hpAfter;
   const faintedAfter = wasFainted && staminaAfter >= 26 ? false : Boolean(prevTs.fainted);
 
   const nextSheet: Record<string, any> = {
     ...src,
     status: {
       ...prevSt,
-      hp: hpAfter,
+      hp: hpAfter,stamina:hpAfter,
       spirit: spiritAfter,
       mood: "松快",
       restedAtRound: round,
@@ -795,7 +795,6 @@ export function buildCourtyardBoard(state: CourtyardState, sheets: Record<string
     const bits: string[] = [];
     if (v.hp != null) bits.push(`气血 ${v.hp}/100`);
     if (v.spirit != null) bits.push(`心境/灵力 ${v.spirit}/100`);
-    if (v.stamina != null) bits.push(`体力 ${v.stamina}/100`);
     if (v.fainted) bits.push("此刻昏睡着");
     if (bits.length) lines.push(`- 主角${me}此刻：${bits.join("，")}（与角色卡、地牢同一份数值）。`);
   }

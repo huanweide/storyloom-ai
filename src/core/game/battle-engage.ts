@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { completeText } from "@/core/llm/game-client";
 import { canStandHere } from "./boon-presence";
 import { parseExtensions } from "./session-extensions";
-import { ambush, battleSceneKey, begin, hiddenNames, type Context, type Exchange } from "./battle-exchange";
+import {sceneOf} from "./battle-presence";
+import { openEncounter,ambush, battleSceneKey, begin, hiddenNames, type Context, type Exchange } from "./battle-exchange";
 import { visitView } from "./town-visit";
 import { eventsOf, normalizeNpcEvents } from "./world-memory";
 import { recentChatMemory, normalizeChatMemory } from "./world-chat-memory";
@@ -40,7 +41,6 @@ export async function engage(c: Context, request: Request): Promise<{ battle: Ex
   if (triggerRound !== c.round) throw Error("时局已变，请重新选择");
   if (typeof target !== "string" || !target || target === c.me) throw Error("请选择对手");
   if (c.ext.battleMemory?.current && !c.ext.battleMemory.current.result) throw Error("已有交锋，先回战阵");
-  if (ambush(c)) throw Error("已有来袭，先应对眼前的交锋");
   const words = typeof request.words === "string" ? request.words.trim().slice(0, 160) : "";
   const others = Array.isArray(request.others) ? request.others : [];
   if (others.length > 7 || others.some(n => typeof n !== "string")) throw Error("列阵有误");
@@ -54,6 +54,8 @@ export async function engage(c: Context, request: Request): Promise<{ battle: Ex
   checkHere(c, people);
   const party = new Set(c.ext.partyMembers || []);
   // 在副本校验资格。拒绝、过期和模型失败均不可落下半场战斗。
+  c.scene=inTown&&c.ext.townVisit?sceneOf(c):{source:"story",people,place,key:"story:"+place};
+  if (ambush(c)) throw Error("已有来袭，先应对眼前的交锋");
   const draft: Context = { ...c, ext: { ...c.ext, places: { ...c.ext.places, current:place } } };
   const battle = begin(draft, {
     left:[c.me, ...others.filter(n => party.has(n))], right:[target, ...others.filter(n => !party.has(n))],
@@ -96,8 +98,13 @@ export async function engage(c: Context, request: Request): Promise<{ battle: Ex
     if (!response.accepted) return { declined:true, line };
   }
   if (inTown && c.ext.townVisit) battle.townRoom=place;
+  if(kind!=="spar"){
+    const hidden=hiddenNames(c.sagaId,c.me,c.sheets,c.ext);
+    battle.bystanders=people.filter(n=>n!==c.me && n!==target && !others.includes(n) && !hidden.has(n));
+  }
   battle.encounter = { actor:battle.fighters.find(f => f.side === "right")!.id, text:JSON.stringify(context) };
   battle.rounds.push({index:1, opening:false, moves:[], narration:line});
   c.ext.battleMemory = draft.ext.battleMemory;
+  openEncounter(c,battle);
   return { battle, line };
 }

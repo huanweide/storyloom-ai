@@ -1,3 +1,18 @@
+import { cardRealm,parseRealm } from "./combat";
+import { battleStats } from "./study-loadout";
+
+export function quickStrength(b:BattleRecord,sheets:Record<string,any>) {
+  const names=[...b.left,...b.right];
+  const scores=names.map(n=>parseRealm(cardRealm(sheets[n])));
+  const known=scores.every(r=>r.rank!=null);
+  const floor=Math.min(...scores.map(r=>r.rank??0));
+  return Object.fromEntries(names.map((n,i)=>{
+    const r=scores[i], v=battleStats(sheets[n]||{});
+    const base=Math.min(1.6,1+(v.hp-100)/600+(v.atkBonus+v.guard)/120);
+    const factor=known?Math.pow(5,(r.rank??0)-floor)*(1+Math.min(10,r.level-1)*.02):1;
+    return [n,base*factor];
+  }));
+}
 /**
  * 战录 · 纯后端瞬时判定（v3.111.0）
  *
@@ -8,15 +23,15 @@
  *
  * 这里提供一个零 LLM、零网络、毫秒返回的判定器：
  *   · 只处理 status === "active" 的战录；已结束的原样返回。
- *   · 按双方人数 / 当前体力折算战力，各乘一次随机扰动，差距一成以内算平手。
- *   · 追加一条回合（narration 写清怎么打完的），败方体力归零，写 outcome / result / finished。
+ *   · 按双方人数 / 当前气血折算战力，各乘一次随机扰动，差距一成以内算平手。
+ *   · 追加一条回合（narration 写清怎么打完的），败方气血归零，写 outcome / result / finished。
  * 纯函数：不改入参，返回新战录与这一回合；rng 可注入便于单测。
  */
 
 import type { BattleRecord, BattleRound, BattleSide } from "./battle-types";
 
 export interface QuickResolveOpts {
-  /** 每个参战者的战力系数（缺省 1）；人数、当前体力都会再折算 */
+  /** 每个参战者的战力系数（缺省 1）；人数、当前气血都会再折算 */
   strength?: Record<string, number>;
   /** 可注入随机源（返回 0..1），测试用 */
   rng?: () => number;
@@ -36,7 +51,7 @@ function sidePower(battle: BattleRecord, side: BattleSide, strength?: Record<str
     const max = Math.max(1, Number(battle.maxHp?.[n]) || 100);
     const curRaw = Number(battle.hp?.[n]);
     const cur = Math.max(0, Number.isFinite(curRaw) ? curRaw : max);
-    // 体力越足越能打：五成底 + 五成体力占比
+    // 气血越足越能打：五成底 + 五成气血占比
     sum += Math.max(0.05, Number(strength?.[n]) || 1) * (0.5 + 0.5 * Math.min(1, cur / max));
   }
   return Math.max(0.05, sum);

@@ -92,9 +92,9 @@ it("集市只写镇名仍能逃跑，实名不进入蒙面案卷和战后台词"
   const {c}=fight(false,"battle","落石镇");
   delete c.ext.battleMemory;
   c.ext.townVisit={venue:"market",room:""};
+  c.ext.townBag={面具:1};c.ext.justice={masked:true};
   const b=begin(c,{left:["沈青"],right:["江白"]});
-  b.fighters[0].masked=true;
-  b.fighters[0].name="蒙面刺客";
+  expect(b.fighters[0].name).toBe("蒙面刺客");
   b.fighters[1].hp=1;
   step(c,b,{battleId:b.id,revision:0,kind:"attack",target:"p1"});
   act(c,"kill");
@@ -429,6 +429,7 @@ it("旧记忆版本失效，角色的对白不替玩家改变双修结算",async
 });
 it("蒙面对话不用真名的私信和关系，角色自己的说话方式仍保留",async()=>{
   const {c,b,foe}=fight();
+  c.ext.townBag={面具:1};c.ext.justice={masked:true};
   b.fighters[0].masked=true;
   b.fighters[0].name="蒙面刺客";
   step(c,b,{battleId:b.id,revision:0,kind:"attack",target:foe.id});

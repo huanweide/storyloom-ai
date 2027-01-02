@@ -211,9 +211,9 @@ it("堂中当值客人可入新单，蒙面或离场不再新发", () => {
   const offer = () => view(s).office!.orders.find((o) => o.target === "贺七");
   expect(offer()?.guard).toBeUndefined();
   expect(offer()).toBeTruthy();
-  s.sheets.贺七.masked = true;
+  s.sheets.贺七.marketMask={source:"黑市",paid:16,worn:true,round:1};
   expect(offer()).toBeUndefined();
-  s.sheets.贺七.masked = false;
+  s.sheets.贺七.marketMask.worn=false;
   s.sheets.贺七.away = true;
   expect(offer()).toBeUndefined();
 });

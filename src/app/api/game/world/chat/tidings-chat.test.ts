@@ -69,6 +69,7 @@ describe("当面问话与传闻", () => {
   });
   it("问话会泄露玩家透露的线索，不能伪造在场身份或署名，蒙面不留真名", () => {
     const s = scene();
+    s.ext.townBag = {面具:1};
     s.ext.justice = { masked: true };
     const t = ask(s, "张三", ["张三"], "你知道陆掌柜昨晚失踪的事吗？")!;
     expect(t.prompt).not.toContain("失踪");
@@ -250,6 +251,7 @@ describe("现场聊天接口", () => {
   });
   it("蒙面问话时，对方和模型只见代称", async () => {
     prepareChat();
+    local.session.extensions.townBag = {面具:1};
     local.session.extensions.justice = { masked: true };
     local.output = "我不清楚这件事。";
     await chat("张三", "你知道陆掌柜昨晚失踪的事吗？");

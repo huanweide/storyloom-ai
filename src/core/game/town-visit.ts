@@ -40,6 +40,7 @@ import {
 } from "./inn-life";
 import { SHOPS, ARENA_ZONES } from "./town-life";
 import { maskAt } from "./shadow-policy";
+import {hasMarketMask,wearingMarketMask,changeMarketMask} from "./market-mask";
 import { BROTHEL_ZONES, peopleInRoom } from "./brothel";
 import { applyMoneyChanges, normalizeEconomy } from "./economy";
 import {
@@ -104,7 +105,7 @@ const interiors: Record<string, Door[]> = {
   blackmarket: make([
     "black|黑门暗铺|辨认货记",
     "slave|牙行|查契寻人",
-    "lane|巷口|听暗号",
+    "lane|巷口|买面具、听暗号",
   ]),
   "erotic-shop": SHOPS.find((x) => x.id === "erotic")!.zones.map((z) => ({
     id: z.id,
@@ -532,7 +533,8 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
     if(!Object.hasOwn(sheets,post.name)&&!ext.workshops?.shops?.some((s:Rec)=>s.keeper===post.name))
       sheets={...sheets,[post.name]:post};
   }
-  const j=ext.justice;
+  const hasMask=hasMarketMask(ext,sheets,me,me);
+  const j=ext.justice?.masked && !hasMask ? {...ext.justice,masked:false} : ext.justice;
   const held=!!j?.cases?.some((c:Rec)=>["custody","trial"].includes(c.status));
 
   const home = normalizeCourtyardState(ext.courtyard, sheets);
@@ -1014,7 +1016,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
   return {
     v,
     palace,
-    watch:{ages:Object.fromEntries([...new Set([me,...people,...patrol,v.night.patrol,...(entry.type==="manor"?entry.occupants:[])])].filter(Boolean).map(n=>[n,parseAge(sheets[n]?.age)])),doorReason,patrol,wanderer,held,masked:!!j?.masked,hasMask:!!ext.townBag?.["面具"],guard:v.night.patrol,noise:v.night.noise,
+    watch:{ages:Object.fromEntries([...new Set([me,...people,...patrol,v.night.patrol,...(entry.type==="manor"?entry.occupants:[])])].filter(Boolean).map(n=>[n,parseAge(sheets[n]?.age)])),doorReason,patrol,wanderer,held,masked:!!j?.masked,hasMask,guard:v.night.patrol,noise:v.night.noise,
       flower:night&&entry.infiltrated&&entry.skill>=5&&!v.night.slip?people.filter(name=>aliveHere(sheets[name])&&Number(sheets[name]?.age)>=18&&Number(sheets[me]?.age)>=18):[]},
     clock,
     place,
@@ -1043,7 +1045,7 @@ export function visitView(ext: Rec, me: string, sheets: Rec,items:readonly unkno
     sleepScene,
     crime: {
       masked: Boolean(j?.masked),
-      hasMask: (ext.townBag?.["面具"] || 0) > 0,
+      hasMask,
       hasSedative: (ext.townBag?.["迷香"] || 0) > 0 || (ext.townBag?.["配好的药"] || 0) > 0,
       rumorAlert,
       hotRumors: rumorMill.topics.filter((t) => t.active && t.heat >= 10).sort((a, b) => b.heat - a.heat).slice(0, 5),
@@ -1172,6 +1174,7 @@ export function visitAction(
   }
   const die=1+Math.floor(Math.max(0,Math.min(.9999,roll))*20);
   const law=normalizeJustice(ext.justice);
+  if(law.masked && !view.watch.hasMask){law.masked=false;patch.justice=law;}
   const guards=patrolFor(law.career?.seats,sheets,clock).filter(name=>!confined(law,name,clock.day));
   const criminal=(crime:"theft"|"burglary",watcher:string,detail:string,caught=false)=>{
     const masked=law.masked&&!!bag["面具"]&&!caught;
@@ -1219,8 +1222,13 @@ export function visitAction(
     if(op==="palaceVisit"&&body.food===true)pay(-3,"诏狱送饭");
     if(patch.justice)patch.worldMarks=buildWantedMarks(ext.worldMarks,patch.justice,me,round,econ.wallet.currency);
   }else if(op==="wearMask"){
-    if(!view.watch.hasMask||!view.entry.outside&&!isDeepNight(clock.period))throw Error("身上没有面具或不在夜路上。");
-    law.masked=!law.masked;patch.justice=law;msg=law.masked?"戴上面具，旧案目击记录不变。":"收起面具。";
+    if(!view.watch.hasMask)throw Error("请先到黑市巷口买面具。");
+    if(!law.masked && v.venue!=="blackmarket" && !view.entry.outside && !isDeepNight(clock.period))throw Error("请在黑市或夜路上戴面具。");
+    const next:Rec={...ext,justice:law};
+    changeMarketMask(next,sheets,me,me,law.masked?"remove":"wear",round);
+    patch.justice=next.justice;
+    if(next.rainAuction!==ext.rainAuction)patch.rainAuction=next.rainAuction;
+    msg=next.justice.masked?"戴上面具，旧案目击记录不变。":"收起面具。";
   }else if(["giveUp","showPapers","runWatch"].includes(op)){
     const n=v.night,guard=n.patrol;
     if(!guard)throw Error("此刻无人盘问。");
@@ -1390,7 +1398,7 @@ export function visitAction(
     )
       throw Error("这里没有这道门");
     if(next.venue==="brothel"){
-      const look=maskAt(next.room||"hall",!!ext.justice?.masked);
+      const look=maskAt(next.room||"hall",view.watch.masked);
       if(look.blocked)throw Error(look.warning);
     }
     if(v.venue==="palace"&&(next.venue!=="palace"||!next.room))departPalace(v);
@@ -1770,7 +1778,7 @@ export function visitAction(
       case "nightMask": {
         const curJ = normalizeJustice(patch.justice || ext.justice);
         const wantMask = body.masked !== undefined ? Boolean(body.masked) : !curJ.masked;
-        if (wantMask && !(bag["面具"] > 0)) throw Error("行囊里没有面具，先去黑市巷口购置。");
+        if (wantMask && !view.watch.hasMask) throw Error("行囊里没有面具，先去黑市巷口购置。");
         patch.justice = setMask(curJ, wantMask, round);
         patch.worldMarks = buildWantedMarks(ext.worldMarks, patch.justice, me, round, econ.wallet.currency);
         msg = wantMask ? "覆上面具，夜行中陌生人难辨真容。" : "摘下面具，恢复本来面目。";
@@ -1996,7 +2004,7 @@ export function visitAction(
       case "nightMark": {
         if (!view.entry.infiltrated && !view.entry.privateDoor) throw Error("须先潜入室内方可留字。");
         const mk = createNightMark({
-          alias: str(body.alias) || (ext.justice?.masked ? "采花大盗" : me),
+          alias: str(body.alias) || (view.watch.masked ? "采花大盗" : me),
           message: str(body.message),
           place: view.place,
           day: clock.day,
@@ -2008,7 +2016,7 @@ export function visitAction(
           crimeLabel: "现身留字挑衅",
           place: view.place,
           detail: mk.note,
-          linkedToPlayer: mk.alias === me && !ext.justice?.masked,
+          linkedToPlayer: mk.alias === me && !view.watch.masked,
           day: clock.day,
           heatGain: 28,
         });
@@ -2102,7 +2110,7 @@ export function visitAction(
   if (op === "enter"&&!patch.justice) {
     msg = "已到" + visitView({ ...ext, ...next }, me, sheets,items).place;
     if(v.venue==="brothel"){
-      const warning=maskAt(v.room||"hall",!!ext.justice?.masked).warning;
+      const warning=maskAt(v.room||"hall",wearingMarketMask(ext,sheets,me,me)).warning;
       if(warning)msg+=" · "+warning;
     }
   }
@@ -2179,7 +2187,7 @@ export function visitPrompt(ext: Rec, me: string, sheets: Rec,target?:string,ite
     streetPrompt(x.street,target),
     buildRumorBoard(ext.rumorMill, x.people),
     ...(x.sleepScene?.active ? [x.sleepScene.atmosphere] : []),
-    "面具状态：" + (ext.justice?.masked ? "已蒙面（陌生人看不清真容，禁止无据直接认定主角真名）" : "未蒙面"),
+    "面具状态：" + (x.watch.masked ? "已蒙面（陌生人看不清真容，禁止无据直接认定主角真名）" : "未蒙面"),
     "已知见闻：" + x.v.night.clues.slice(-4).join("；"),
     x.v.night.scene ? "刚才亲历：" + x.v.night.scene.text : "",
     "此地人物：" +

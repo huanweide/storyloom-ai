@@ -1,3 +1,4 @@
+import {trackVitals} from "./combat-vitals";
 /**
  * state-write.ts — 状态写入深模块（v3.70.0 · 候选 1）。
  *
@@ -177,8 +178,10 @@ export function createStateWriter(store: StateStore) {
       return exclusive("saga:"+joint.sagaId,async()=>{
         const snapshot = await store.readSheets(joint.sagaId, !!joint.updateLedger, !!joint.updateRelations);
         if (!snapshot) throw new StateWriteError("找不到这个游戏本", 404);
+        const syncVitals=trackVitals(snapshot.sheets);
         const extra = joint.settle(snapshot.sheets, snapshot.relations);
         if (!extra.saveSheets) return commit(extra);
+        syncVitals(snapshot.sheets);
         return commit(extra, {
           sagaId: joint.sagaId,
           sheets: snapshot.sheets,
@@ -202,6 +205,7 @@ export function createStateWriter(store: StateStore) {
       const sheets = structuredClone(latest);
       const out = (await mutate({ sheets })) || {};
       if (out.sheets && typeof out.sheets === "object") {
+        trackVitals(latest)(out.sheets);
         await store.commitSheets(sagaId, out.sheets, current.updatedAt);
         return { sheets: out.sheets, result: out.result as T };
       }

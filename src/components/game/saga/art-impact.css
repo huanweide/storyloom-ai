@@ -64,4 +64,70 @@
 .art-impact .art-title{max-width:60%;padding-inline:5px;text-wrap:balance;line-height:1.15;white-space:normal}
 .art-impact .art-title small{white-space:nowrap}
 .art-impact .art-reading{background:none;color:#fff2cd;text-shadow:0 2px 3px #000,0 0 9px #000}
-.art-impact .art-focus{inset:0;opacity:.66}
+.art-impact .art-focus{inset:0;opacity:var(--fx-dim,.36);background:radial-gradient(circle at var(--impact-x,50%) var(--impact-y,50%),transparent 16%,#050b0d8c 78%)}
+.art-impact[data-style=blade] .art-focus{opacity:.24}
+.art-impact[data-style=qi] .art-focus{opacity:.44}
+.art-impact[data-reduced=true] .art-focus{opacity:.28}
+.art-impact[data-reduced=true] {animation:none}
+.art-impact[data-reduced=true] .art-reading {opacity:1;animation:none}
+.art-impact[data-reduced=true] .art-title {opacity:1}
+
+/* 数字开关：关闭时保留结果词，隐藏数值 */
+.bf-stage[data-numbers=off] .bf-hp-num {display:none}
+.bf-skip-btn {border-color:#e0b566;color:#ffe6b5;background:#2f2114}
+.bf-num-btn[aria-pressed=false] {color:#d8b8a8;border-color:#8a5d4a}
+
+/* 本人独立内功细条（敌方不显示） */
+.bf-stage .bf-vitals {flex-direction:column;gap:2px;align-items:stretch;padding:2px 4px}
+.bf-qi-bar {display:block;height:3px;border-radius:999px;background:#0a1416;overflow:hidden}
+.bf-qi-bar b {display:block;height:100%;background:linear-gradient(90deg,#3f96b8,#8ce8ff);transition:width 320ms ease-out}
+
+/* 回血从缺口回填 */
+.bf-hp-heal {
+  position:absolute;
+  top:0;bottom:0;
+  background:linear-gradient(90deg,#3fc48f,#9ff5cb);
+  opacity:.88;
+  animation:bf-heal-fill 480ms ease-out both;
+  pointer-events:none;
+}
+@keyframes bf-heal-fill {
+  from {transform:scaleX(0);transform-origin:left center;opacity:.95}
+  to {transform:scaleX(1);transform-origin:left center;opacity:.45}
+}
+
+/* 护体被动闪 / 换装淡入 / 成长短反馈 */
+.bf-stage .bf-piece[data-ward-flash=true] .bf-face::after {
+  content:"";position:absolute;inset:0;pointer-events:none;
+  border:2px solid #ffdf8a;box-shadow:inset 0 0 18px #ffcf6e99;
+  animation:bf-ward-pulse 520ms ease-out both;
+}
+@keyframes bf-ward-pulse {
+  from {opacity:1;transform:scale(.96)}
+  to {opacity:0;transform:scale(1.08)}
+}
+.bf-stage .bf-piece[data-outfit-fade=true] .bf-face img {
+  animation:bf-outfit-in 420ms ease-out both;
+}
+@keyframes bf-outfit-in {
+  from {opacity:.45}
+  to {opacity:1}
+}
+.bf-growth-pop {
+  position:absolute;left:50%;top:-26px;transform:translateX(-50%);
+  padding:1px 7px;border-radius:3px;white-space:nowrap;pointer-events:none;z-index:8;
+  font:600 12px/1.4 KaiTi,serif;color:#e6fff2;background:#10382ad9;border:1px solid #63d9a8;
+  animation:bf-growth-rise 1050ms ease-out both;
+}
+@keyframes bf-growth-rise {
+  0% {opacity:0;transform:translate(-50%,8px)}
+  18%,75% {opacity:1;transform:translate(-50%,-4px)}
+  100% {opacity:0;transform:translate(-50%,-16px)}
+}
+
+/* 切磋场不演倒地 */
+.bf-stage[data-venue=spar] .bf-piece[data-out=true] .bf-face img {filter:saturate(.65) brightness(.88)}
+
+.art-impact[data-reduced=true] .art-reading,
+.art-impact[data-reduced=true] .art-title {opacity:1}
+.art-impact[data-reduced=true] * {animation:none !important;transition:none !important}

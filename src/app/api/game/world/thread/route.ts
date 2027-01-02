@@ -55,6 +55,8 @@ import { appendEvents, normalizeWorldEvents, type WorldEvent } from "@/core/game
 import { markFromScheme, normalizeMarks, type WorldMark } from "@/core/game/npc-marks";
 import { decideLink } from "@/core/game/world-drive";
 import { bodyState } from "@/core/game/body-state";
+import { displayCaptiveThread } from "@/core/game/captive-speech";
+import { sendCaptiveMessage } from "@/core/game/captive-talk-service";
 import { attireOfSheetGendered, gagBlocksChat, gagOf } from "@/core/game/attire";
 import { activeMood, normalizeMoods } from "@/core/game/chat-delta";
 import {
@@ -186,7 +188,7 @@ export async function GET(req: NextRequest) {
     const skin = resolveSkin(undefined);
     const round = loaded.session.currentRound || 0;
     const me = loaded.player || "你";
-    const threads = repairDmPeers(normalizeThreads(ext.threads), loaded.player || "你");
+    const threads = repairDmPeers(normalizeThreads(ext.threads), loaded.player || "你").map(displayCaptiveThread);
     const links = (ext.links || []) as ContactLink[];
     const memos = (ext.chatMemos || []) as ChatMemo[];
     const read = (ext.chatRead || {}) as Record<string, number>;
@@ -279,6 +281,11 @@ export async function POST(req: NextRequest) {
     // v3.45.0 v2：口塞封锁传音（hard/sealed 级直接拦截；soft 级由对话生成端降级）
     const selfSheet = loaded.sheets[me];
     const selfBody = bodyState(selfSheet);
+    const held = (name:string) => !!(loaded.sheets[name] as {battleCaptive?:unknown})?.battleCaptive;
+    if (["send","request","acquaint","respond"].includes(action) &&
+      (held(me) || action!=="send" && held(String(body.with||"").trim()))) {
+      return NextResponse.json({ok:false,error:"此刻无法向外传音。"},{status:403});
+    }
     if (["send","request","acquaint","respond"].includes(action) && selfBody.unconscious) {
       return NextResponse.json({ok:false,error:"你尚未醒来。"},{status:403});
     }
@@ -326,7 +333,7 @@ export async function POST(req: NextRequest) {
       });
     };
 
-    const wrap = (t: RemoteThread) => ({ ...t, summary: describeThread(t, skin.privateLabel, skin.groupLabel) });
+    const wrap = (t: RemoteThread) => ({ ...displayCaptiveThread(t), summary: describeThread(t, skin.privateLabel, skin.groupLabel) });
 
     // ── 递名帖 ────────────────────────────────────────────────────────────
     if (action === "request") {
@@ -496,11 +503,15 @@ export async function POST(req: NextRequest) {
       if (kind === "dm") {
         if (!who) return NextResponse.json({ ok: false, error: "要指定发给谁" }, { status: 400 });
         // v3.37.0：删掉「先递帖 / 互加」这道门——相识即可传音。
+        if (held(who)) {
+          const result=await sendCaptiveMessage(sessionId,me,who,text);
+          return NextResponse.json({ok:true,thread:wrap(result.thread),note:result.notes.join("。")});
+        }
         if (!loaded.known.includes(who)) {
           return NextResponse.json({ ok: false, error: `你与${who}尚不相识——先在故事里遇见，或听人提起。` }, { status: 409 });
         }
       } else {
-        groupMembers = [me, ...(body.members || []).filter((m) => loaded.known.includes(m))];
+        groupMembers = [me, ...(body.members || []).filter((m) => loaded.known.includes(m) && !held(m))];
         if (groupMembers.length < 3) {
           return NextResponse.json({ ok: false, error: "群聊至少要有三个人，且都得是相识的人" }, { status: 409 });
         }
@@ -556,7 +567,7 @@ export async function POST(req: NextRequest) {
     const ready = speakingAvailability({ agendaOf });
     const available = (name:string) => {
       const state = bodyState(loaded.sheets[name]);
-      return !state.unconscious && state.speech === "clear" && ready(name);
+      return !held(name) && !state.unconscious && state.speech === "clear" && ready(name);
     };
 
     // NPC 主动：先看要不要递名帖（没通就不能直接发消息，这是用户点名的规矩）
@@ -577,7 +588,7 @@ export async function POST(req: NextRequest) {
     const responded: Array<{ npc: string; accept: boolean; reason: string }> = [];
     for (const l of links.filter((x) => x.status === "pending" && x.requestedBy === me)) {
       const other = otherSide(l, me);
-      if (bodyState(loaded.sheets[other]).unconscious) continue;
+      if (held(other) || bodyState(loaded.sheets[other]).unconscious) continue;
       const verdict = decideLink({
         npc: other,
         from: me,
@@ -611,6 +622,7 @@ export async function POST(req: NextRequest) {
      */
     let npcActions = normalizeActions(ext.actions);
     for (const a of plan.act) {
+      if (held(a.npc)) continue;
       if (a.kind === "kill" && a.target && a.target !== me) {
         const planned = planAction({
           actor: a.npc,

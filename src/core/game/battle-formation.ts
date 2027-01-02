@@ -41,17 +41,24 @@ export type Seat = {
   qi?: number;
   maxQi?: number;
   masked: boolean;
+  /** 覆面实物仍在脸上。认出身份后也可能仍戴着。 */
+  covered?: boolean;
   out?: boolean;
   guard?: boolean;
   readyFootwork?: string;
   readyWard?: string;
   probes?: number;
-  /** 战势/连势层数（0-3） */
+  /** 战势/连势层数（0-2） */
   momentum?: number;
   /** 破绽状态（0 或 1），下一击吃重手 */
   exposed?: number;
 };
 export type FieldView = {
+  entrances?:{id:string;name:string;line:string;from:"sky"|"left"|"right";portrait?:string}[];
+  displaced?:boolean;
+  crowd?:{id:string;name:string}[];
+  parley?:{line:string;agreed:string[]};
+  hasMask?:boolean;
   gate?: boolean;
   hasSettlement?: boolean;
   aftermath?: { id:string; name:string; winner:string; mine:boolean }[];
@@ -130,7 +137,12 @@ export function visiblePower<T>(panel:T, profile?:unknown):T {
 }
 // 查询和保存角色时都只投影副本，不能从非本人卡片上预读必杀。
 export function visibleFighterCard<T extends object>(card: T, name: string, viewer: string): T {
-  if (name === viewer && !!viewer) return card;
+  // 约书的知情范围由约定簿校验，包括切换视角后的本人。
+  if (name === viewer && !!viewer) {
+    if(!Object.hasOwn(card,"captiveOaths"))return card;
+    const self={...card};delete (self as Record<string,unknown>).captiveOaths;
+    return self;
+  }
   const out: T & { ultimate?: unknown; ultimateLine?: unknown } = { ...card };
   const projected=out as Record<string,unknown>;
   const titles=privateTitles(projected.powerPanel,out.ultimate);
@@ -145,5 +157,9 @@ export function visibleFighterCard<T extends object>(card: T, name: string, view
   if(projected.powerPanel)projected.powerPanel=visiblePower(projected.powerPanel,out.ultimate);
   delete out.ultimate;
   delete out.ultimateLine;
+  delete projected.marketMask;
+  delete projected.maskPurchase;
+  delete projected.oathOpinions;
+  delete projected.captiveOaths;
   return out;
 }

@@ -272,7 +272,7 @@ export async function POST(req: Request) {
         const meRecovered = meReport.hpGain > 0 || meReport.spiritGain > 0 || meReport.staminaGain > 0;
         const woke = meReport.faintedCleared ? "（原本昏沉着，这一觉自然醒转了）" : "";
         const nextEvents = appendEvent(ext.npcEvents, {
-          line: `${me}在庭院歇了一轮，${meRecovered ? `气血 +${meReport.hpGain}、心境 +${meReport.spiritGain}、体力 +${meReport.staminaGain}` : "气力本已饱满，只松了松筋骨"}${woke}。${recoveredNames.length ? `同住的${recoveredNames.join("、")}也一起缓过来些。` : ""}`,
+          line: `${me}在庭院歇了一轮，${meRecovered ? `气血 +${meReport.hpGain}、心境 +${meReport.spiritGain}` : "气力本已饱满，只松了松筋骨"}${woke}。${recoveredNames.length ? `同住的${recoveredNames.join("、")}也一起缓过来些。` : ""}`,
           kind: "panel",
           who: [me, ...recoveredNames],
           knownBy: [me, ...recoveredNames],

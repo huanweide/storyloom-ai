@@ -1,3 +1,4 @@
+import {dispatch} from "@/core/game/battle-presence";
 import { beforeEach, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
 import { POST as arena } from "../world/arena/route";
@@ -116,6 +117,17 @@ const start = async () => {
 };
 const snap = async () => (await start()).json();
 const list = () => GET(new Request("http://127.0.0.1:3294/api/game/battle?sagaId=s&includeArchive=1"));
+it("入场真面具与战中戴面同步夜行账，拒绝重放",async()=>{
+ db.raw.townBag={面具:1};
+ const {field}=await snap();
+ expect(field.hasMask).toBe(true);
+ const data={action:"exchange",kind:"mask",op:"wear",battleId:field.id,revision:0};
+ expect((await post(data)).status).toBe(200);
+ expect(db.raw.justice.masked).toBe(true);
+ expect(db.raw.townBag.面具).toBe(1);
+ expect((await post(data)).status).toBe(409);
+ expect((await (await post({...data,kind:"read"})).json()).field.fighters[0]).toMatchObject({covered:true,masked:false});
+});
 it("双击、重放、旧回合、错档、越权与缺药不能多扣", async () => {
   const { field } = await snap();
   const b = { action: "exchange", kind: "bag", op: "eat", item: "金疮药", battleId: field.id, revision: 0 };
@@ -129,6 +141,33 @@ it("双击、重放、旧回合、错档、越权与缺药不能多扣", async (
   db.round++;
   expect((await post({ ...b, revision: 1, kind: "defend" })).ok).toBe(false);
   expect(db.items[0].quantity).toBe(1);
+});
+it("重击破面同时落库，重放不复生，读档继续实名",async()=>{
+ db.saga.characterSheets.陆云.marketMask={source:'黑市',paid:16,worn:true,round:1};
+ const {field}=await snap();
+ const current=db.raw.battleMemory.current;
+ const {battleKey}=await import("@/core/game/captive-news-key");
+ const [a,d]=current.fighters;
+ const ids=Array.from({length:80},(_,i)=>"r"+i);
+ const battleId=ids.find(id=>parseInt(battleKey("mask-break",id,"1",a.ref,d.ref).slice(0,8),16)/4294967296<1/3)!;
+ current.id=battleId;
+ const data={action:"exchange",kind:"attack",stance:"heavy",target:d.id,battleId,revision:field.revision};
+ const response=await post(data);
+ expect(response.ok).toBe(true);
+ const {field:after}=await response.json();
+ expect(after.rounds.at(-1).narration).toContain("面具碎裂");
+ expect(db.saga.characterSheets.陆云.marketMask).toBeUndefined();
+ expect((await post(data)).status).toBe(409);
+ const restored=await(await post({...data,kind:"read"})).json();
+ expect(restored.field.fighters[1]).toMatchObject({name:"陆云",masked:false,covered:false});
+});
+it("擂台戴面不得报名，摘下后可报名，持有未戴不影响实名",async()=>{
+ db.raw.townBag={面具:1};db.raw.justice={masked:true};
+ const sign=()=>arena(req({op:"setup",leftName:"沈青",rightName:"陆云"}));
+ expect((await (await sign()).json()).error).toContain("摘下");
+ expect(db.raw.arena).toBeUndefined();
+ db.raw.justice.masked=false;
+ expect((await sign()).ok).toBe(true);
 });
 it("竞技场共享窗口，不能绕到旧速战、重置或野战代打", async () => {
   const call = (body: any) => arena(req(body));
@@ -156,9 +195,15 @@ it("伪造链拒绝，真实链只挑存活角色，匿名战报先锁后开", a
     alertedFactions: ["灯会"],
     propagationQueue: [{ seenDay: 1, dueDay: 3, delivered: true, witness: "陆云", faction: "灯会" }],
   };
+  db.raw.links=[{id:["陆云","燕五"].sort().join("|"),a:"陆云",b:"燕五",status:"accepted",ticket:"传音符",round:1,requestedBy:"陆云"}];
+  const order=dispatch({ext:db.raw,me:"沈青",sheets:db.saga.characterSheets,items:[],session:"a",round:1},"陆云","燕五","请拦住沈青，取回玉。",true);
+  Object.assign(ev,{interception:{...order,target:"沈青"}});
   db.raw.worldAutoEvents = { events: [ev] };
   expect((await events(req({ action: "claim_treasure", eventId: "e", witnesses: ["假人"] }))).ok).toBe(false);
   expect((await post({ action: "start", left: ["沈青"], right: ["陆云"], pack4Hook: {} })).ok).toBe(false);
+  const plain=await (await post({action:"preview",incomingOnly:true})).json();
+  expect(plain.preview).toMatchObject({incoming:true,name:"燕五"});
+  db.saga.characterSheets.燕五.marketMask={source:'黑市',paid:16,worn:true,round:1};
   const warning=await (await post({action:"preview",incomingOnly:true})).json();
   expect(warning.preview).toMatchObject({incoming:true,name:"蒙面客·乙"});
   expect(JSON.stringify(warning)).not.toMatch(/燕五|灯会/);
@@ -172,6 +217,7 @@ it("伪造链拒绝，真实链只挑存活角色，匿名战报先锁后开", a
   expect(await (await post({ ...b, kind: "read" })).text()).not.toMatch(/燕五|鹤岭暗信|灯会/);
   const shown = await post({ ...b, kind: "unmask", revision: 2, method: "pull", target: "p1" });
   expect(await shown.text()).toContain("燕五摘下面具");
+  expect(db.saga.characterSheets.燕五.marketMask.worn).toBe(false);
   expect(await (await post({ ...b, kind: "read" })).text()).toContain("燕五");
   db.saga.playAsName = "陆云";
   expect((await post({ ...b, kind: "read" })).ok).toBe(false);
@@ -250,7 +296,7 @@ it("队友代打阵亡只落队友卡，多人擂积分与名次归实际仍在�
 });
 it("批量角色按观察者过滤，不能从他人卡反查蒙面者",async()=>{
  const {GET:bulk}=await import("../saga/[sagaId]/characters/bulk/route");
- Object.assign(db.saga.characterSheets.燕五,{name:"燕五",masked:true});
+ Object.assign(db.saga.characterSheets.燕五,{name:"燕五",marketMask:{source:'黑市',paid:16,worn:true,round:1}});
  Object.assign(db.saga.characterSheets.陆云,{name:"陆云",background:"与燕五同行"});
  const response=await bulk(req({}),{params:Promise.resolve({sagaId:"s"})});
  const text=await response.text();
@@ -259,7 +305,7 @@ it("批量角色按观察者过滤，不能从他人卡反查蒙面者",async()=
 });
 
 it("旧战录正文和关系键不能旁路身份锁",async()=>{
- Object.assign(db.saga.characterSheets.燕五,{masked:true});
+ Object.assign(db.saga.characterSheets.燕五,{marketMask:{source:'黑市',paid:16,worn:true,round:1}});
  db.rows=[{id:"r",title:"燕五与沈青",knownBy:["沈青"],left:["沈青"],right:["燕五"],hp:{燕五:20},rounds:[{index:1,narration:"燕五掌风凌厉。"}]}];
  const text=await (await list()).text();
  expect(text).not.toContain("燕五");
@@ -341,4 +387,11 @@ it("约战等答复期间场景推进，过期答复不启动旧战斗",async()=
   expect((await engage("spar")).ok).toBe(false);
   expect(db.rows).toHaveLength(0);
   expect(db.raw.battleMemory?.current).toBeUndefined();
+});
+
+it("非玩家自动代打也不得指派在押者",async()=>{
+  db.saga.characterSheets["陆云"].battleCaptive={id:"c",holder:"沈青",alias:"陆云"};
+  const response=await post({action:"start",resolveNow:true,left:["陆云"],right:["燕五"]});
+  expect(response.status).toBe(409);
+  expect((await response.json()).error).toContain("在押");
 });

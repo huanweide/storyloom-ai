@@ -1,3 +1,4 @@
+import {marketMaskOf} from "./mask-catalog";
 import { advanceClock, normalizeClock } from "./world-clock";
 import { canAttend } from "./rain-presence";
 import { hatredOf } from "./world-hatred";
@@ -57,7 +58,7 @@ export function noteWitnesses(
   const seen: string[] = [];
   for (const n of allowed || []) {
     if (!n || n === me || n === name || n === "九娘" || n === "小满") continue;
-    if (sheets[n]?.masked || sheets[n]?.disguised) continue;
+    if (marketMaskOf(sheets[n])?.worn || sheets[n]?.disguised) continue;
     if (!seen.includes(n)) seen.push(n);
   }
   return seen;

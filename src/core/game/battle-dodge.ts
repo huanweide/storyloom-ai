@@ -38,8 +38,8 @@ export const DODGE = {
   grazeScale: 0.45,
   /** 被甩开一大截时的伤害比例 */
   heavyGrazeScale: 0.7,
-  /** 面对势满大招被擦中的伤害比例 */
-  ultimateGrazeScale: 0.5,
+  /** 面对势满大招被擦中的伤害比例（绝招擦边依然极沉） */
+  ultimateGrazeScale: 0.72,
   /** 被境界压制（crush）闪不开，硬擦的伤害比例 */
   crushGrazeScale: 0.75,
 } as const;
@@ -51,7 +51,7 @@ export function dodgeChance(input: DodgeInput):number {
   const base=input.footwork ? 0.78 : 0.42;
   const ready=input.footwork && input.prepared ? 0.14 : 0;
   const chance=Math.max(0, Math.min(0.98, base+ready+gap*0.028));
-  return chance*(input.pursuit?0.72:1)*(input.crush ? 0.32 : 1)*(input.ultimate ? (input.footwork ? 0.68 : 0.24) : 1);
+  return chance*(input.pursuit?0.42:1)*(input.crush ? 0.32 : 1)*(input.ultimate ? (input.footwork ? 0.68 : 0.24) : 1);
 }
 
 export function dodgeOutcome(input: DodgeInput): DodgeOutcome {

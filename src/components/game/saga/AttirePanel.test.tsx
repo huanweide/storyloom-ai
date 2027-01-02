@@ -64,3 +64,13 @@ it("男女全部试衣预设脱下后不回退为默认全套",()=>{
     expect(fittingAttire(preset)).toEqual(original);
   }
 });
+
+it("仅显式穿戴时装才请求保存",async()=>{
+  const {calls,dropdown}=await openPanel();
+  fireEvent.change(dropdown,{target:{value:fittings.female[0].name}});
+  fireEvent.click(screen.getByText("换为时装"));
+  expect(calls).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:"穿戴时装"}));
+  expect(await screen.findByText("时装已穿戴。")).toBeVisible();
+  expect(calls).toEqual(["/api/game/world/attire"]);
+});

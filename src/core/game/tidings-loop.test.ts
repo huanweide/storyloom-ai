@@ -106,7 +106,7 @@ describe("同档回放，渡口有人捎信才有花厅里的话",()=>{
   });
   it("换标点或空格的同一句仍记原来路，蒙面售话不会署上真名",()=>{
     const {c}=street();
-    c.ext.justice={masked:true};
+    c.ext.townBag={面具:1};c.ext.justice={masked:true};
     const w=recordWords(c,c.me,"洪师傅","渡口，今夜有药商收购野参。","锻造坊",true)!;
     expect(w.edges[0].voice).not.toBe(c.me);
     expect(recordWords(c,c.me,"郭掌柜","渡口今夜，有药商收购 野参","锻造坊",true)).toBe(w);

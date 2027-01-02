@@ -11,7 +11,7 @@ vi.mock("@/lib/prisma",()=>({prisma:{gameState:{findMany:async()=>[]},gameSessio
   sagaId:"s", status:"active", currentRound:9,extensions:{townVisit:{}},saga:{playAsName:"阮白",characterSheets:sheets},
 })}}}));
 vi.mock("@/core/llm/game-client",()=>({completeText:async()=>{scene.present=[];return '{"decision":"accept"}'}}));
-vi.mock("./battle-exchange",()=>({ambush:()=>false,battleSceneKey:()=>"site",hiddenNames:()=>new Set(),begin:()=>({fighters:[{id:"r",side:"right"}],rounds:[]})}));
+vi.mock("./battle-exchange",()=>({openEncounter:()=>{},ambush:()=>false,battleSceneKey:()=>"site",hiddenNames:()=>new Set(),begin:()=>({fighters:[{id:"r",side:"right"}],rounds:[]})}));
 const ctx=()=>({sagaId:"s",me:"阮白",sessionId:"test",round:9,ext:{townVisit:{}},sheets,items:[]}) as unknown as Context;
 const attack={triggerRound:9,kind:"attack",with:"周伯",inTown:false};
 beforeEach(()=>{scene.present=["周伯"];town.watch.held=false;town.sleeping=[]});

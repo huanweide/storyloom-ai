@@ -55,8 +55,8 @@ describe("① 功法品级：同一套本事，品级不同数值不同", () => 
     const eff = effectOf("九阳真经", card);
     // 平滑曲线：mult 由评分在区间内的位置插值（不再是档值 1.55）——按同一公式自洽校验
     const expectMult = tierMultSmooth(t, artScoreOf(0, 36, 48, 3));
-    expect(eff.hp).toBe(Math.round(36 * expectMult));
-    expect(eff.qi).toBe(Math.round(48 * expectMult));
+    expect(eff.hp).toBe(Math.round(Math.round(36 * expectMult)*1.5));
+    expect(eff.qi).toBe(Math.round(Math.round(48 * expectMult)*1.5));
     expect(eff.hp).toBeGreaterThan(36);                   // 珍品放大方向不变
   });
   it("小功法（force 5）→ 良品：数值温和放大", () => {

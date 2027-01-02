@@ -172,7 +172,7 @@ interface Props {
    */
   fallbackSheet?: Record<string, unknown> | null;
   /** v3.92.0：从右栏「记录」跳进来时直接切到指定页签（如 exp=记忆） */
-  focusTab?: "attr" | "skill" | "bag" | "social" | "life" | "exp" | null;
+  focusTab?: "attr" | "skill" | "bag" | "captive" | "social" | "life" | "exp" | null;
   /** 每次跳转递增的序号：同一个人再点一次也能重新触发 */
   focusNonce?: number;
 }
@@ -206,7 +206,9 @@ function SheetBody({
   // 弹窗统一行为（2026-12-05）：ESC 与点击遮罩都能退出，不只靠右上角关闭按钮
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("dialog[open]"))) onClose();
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
@@ -255,6 +257,7 @@ function SheetBody({
         if (active && cr?.ok && cr.sheets && typeof cr.sheets === "object") {
           appliedRevision.current++;
           setSheets(cr.sheets as Record<string, CharacterSheet>);
+          if (typeof cr.playAsName === "string") setPlayAsName(cr.playAsName || null);
         }
       })
       .catch(() => { /* 读取失败，保留已显示的档案。 */ });

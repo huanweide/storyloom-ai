@@ -1,3 +1,5 @@
+import {startingHp} from "./combat-vitals";
+import { cardRealm } from "./combat";
 /**
  * arena.ts —— 地下竞技场核心引擎（v3.104.0）
  *
@@ -37,6 +39,7 @@ export interface ArenaFighterProfile {
   defense: number;
   speed: number;
   maxHp: number;
+  entryHp?:number;
   /** 综合战力（0-100），赔率与排行榜用 */
   power: number;
   /** 竞技场等级（A/B/C/D，可空） */
@@ -247,8 +250,7 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     .map((i: any) => String(i.name || "").trim())
     .filter(Boolean);
   const mergedEquip = [...new Set([...equip.names, ...bagEquipNames])].slice(0, 8);
-  const cultivation = typeof s.cultivation === "object" ? s.cultivation?.realm : s.cultivation;
-  const realm = String(s.realm || cultivation || s.level || "").trim();
+  const realm = cardRealm(s);
   const arenaRank = String(s.arenaRank || "").trim();
   const supreme = reversedMaster(s);
   const injured = s.study?.reverseState?.phase === "伤脉";
@@ -267,6 +269,7 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     8,
     100,
   );
+  const maxHp=Math.max(12, Math.round(vitals.hp * injuryFactorOf(s)));
   return {
     name,
     tag: opts.tag || "NPC",
@@ -281,7 +284,7 @@ export function buildFighterProfile(name: string, sheet: any, opts: BuildProfile
     defense: Math.round(2 + power * 0.13) + vitals.guard,
     speed: Math.round(8 + power * 0.18) + Math.min(8, vitals.speedBonus),
     // 带伤入场：伤势折损与主链路同一判据（2026-12-31 状态兼容）
-    maxHp: Math.max(12, Math.round(vitals.hp * injuryFactorOf(s))),
+    maxHp,entryHp:startingHp(s,maxHp),
     power,
     arenaRank,
     avatarUrl: opts.avatarUrl || "",
@@ -340,8 +343,9 @@ export function aiChoose(
 }
 
 export function computeOdds(left: ArenaFighterProfile, right: ArenaFighterProfile): { leftOdds: number; rightOdds: number } {
-  const l = Math.max(8, left.power);
-  const r = Math.max(8, right.power);
+  const rule=battleDamageRule(left.realm,right.realm);
+  const l = Math.max(8, left.power)*rule.mul;
+  const r = Math.max(8, right.power)*battleDamageRule(right.realm,left.realm).mul;
   const sum = l + r;
   const lo = clamp(Number((sum / l * 0.92).toFixed(1)), 1.2, 4.5);
   const ro = clamp(Number((sum / r * 0.92).toFixed(1)), 1.2, 4.5);
@@ -368,8 +372,8 @@ export function createArenaMatch(opts: CreateMatchOpts): ArenaState {
     id: opts.id || `ar_${Date.now().toString(36)}`,
     leftName: left.name,
     rightName: right.name,
-    leftHp: left.maxHp,
-    rightHp: right.maxHp,
+    leftHp: left.entryHp??left.maxHp,
+    rightHp: right.entryHp??right.maxHp,
     leftMaxHp: left.maxHp,
     rightMaxHp: right.maxHp,
     leftOdds: odds.leftOdds,

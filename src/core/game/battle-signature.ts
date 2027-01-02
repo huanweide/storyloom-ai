@@ -13,7 +13,7 @@ const tones:readonly ArtTone[]=["sun","ember","frost","wind","tide","ink","petal
 export const isMovementArt=(name:string)=>/轻功|凌波|步法|微步|无相步|身法|遁|纵云|踏雪|水上漂|飞檐|步$/.test(shortArt(name));
 export const utilityArt=/耳目|鉴宝|开锁|口才|人脉|情报|经商|医术|炼丹|锻造|算计|察言|易容|厨艺|琴棋|打听|掌管|识药|辨毒|针线|刺绣|掌灯|人事调度|消息\s*\+|规矩手腕|隐匿气息|内务管理|人情世故|估价|牙人|算账|识宝|经纪|讨价|鉴定/;
 export function signatureArts(sheet:Record<string,any>){
-  return activeMoves(sheet).filter(art=>!utilityArt.test(art)&&!isMovementArt(art)&&effectOf(art,sheet).force>0);
+  return ["直拳",...activeMoves(sheet).filter(art=>!utilityArt.test(art)&&!isMovementArt(art)&&effectOf(art,sheet).force>0 && art!=="直拳")];
 }
 function phrase(raw:unknown, length:number){
   if(typeof raw!=="string")return "";

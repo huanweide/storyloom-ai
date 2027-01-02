@@ -25,7 +25,8 @@ function play(c: Context, b: ReturnType<typeof open>, cmd: Record<string, unknow
   return step(c, b, { battleId: b.id, revision: b.revision, ...cmd });
 }
 it("暗中行刺离线自动回到规则战斗，保留蒙面和队列，过期手令照常拒收",async()=>{
- const c=sample(),b=open(c);
+ const c=sample(); c.ext.townBag={面具:1};c.ext.justice={masked:true};
+ const b=open(c);
  Object.assign(b,{shadow:true});
  b.fighters[0].name="蒙面刺客";
  b.fighters[0].masked=true;
@@ -111,7 +112,7 @@ describe("八方阵", () => {
   });
   it("改名仍须有原招，蒙面试探不可揭开", () => {
     const c = sample();
-    c.sheets.陆云.masked = true;
+    c.sheets.陆云.marketMask = {source:'黑市',paid:16,worn:true,round:1};
     c.sheets.陆云.background = "密信";
     let b = open(c);
     expect(() => play(c, b, { kind: "rename", skill: "假招", alias: "拳" })).toThrow();
@@ -177,9 +178,12 @@ it("先生效的真实传播链不可由空目击、死亡、伪造阵营替代"
   };
   c.ext.worldAutoEvents = { events: [ev] };
   c.ext.clock = { day: 6, period: 2 };
-  expect(ambush(c)?.names).toEqual(["陆云", "周二", "燕五"]);
+  expect(ambush(c)?.names).toEqual(["王六"]);
   c.sheets.陆云.dead = true;
-  expect(ambush(c)?.names).not.toContain("陆云");
+  expect(ambush(c)?.names).toEqual(["王六"]);
+  c.sheets.王六.place="";
+  expect(ambush(c)).toBeUndefined();
+  c.sheets.王六.place="市集";
   c.sheets.王六.faction = "蓝";
   expect(ambush(c)).toBeUndefined();
   c.sheets.王六.faction = "赤";
@@ -261,7 +265,7 @@ it("只能拾取真实在场兵器，全卸持久且不可连用", () => {
 });
 it("不因试探、口令猜错或读档揭面，离开后再次开战也保留亲手揭面", () => {
   const c = sample();
-  c.sheets.陆云.masked = true;
+  c.sheets.陆云.marketMask = {source:'黑市',paid:16,worn:true,round:1};
   c.sheets.陆云.passphrase = "问雪";
   const b = open(c);
   expect(() => play(c, b, { kind: "unmask", method: "code", code: "错", target: "p1" })).toThrow();

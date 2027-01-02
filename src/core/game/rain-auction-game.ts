@@ -30,6 +30,7 @@ import { workshopCity } from "./workshop-site";
 import { normalizeClock } from "./world-clock";
 
 
+import {hasMarketMask} from "./market-mask";
 export type AuctionContext = RainState & { items: GameItem[]; street?: boolean };
 export type AuctionAction = {
   op: "mask" | "open" | "consign" | "bid" | "call" | "pass" | "declare";
@@ -103,6 +104,7 @@ function room(c: AuctionContext, background = false) {
   if (!background && !auctionAccess(c)) throw Error("请先登楼。");
   const state: RainAuctionState = normalizeRainAuction(c.ext.rainAuction) ??
     { serial: 0, masked: false, ledger: [], lines: [], tickets:[], contracts:[], reactions:[], claimed:[] };
+  if(!hasMarketMask(c.ext,c.sheets,c.me,c.me)) state.masked=false;
   const wallet = normalizeEconomy(c.ext.economy).wallet;
   const city = workshopCity(c.ext);
   const day = normalizeClock(c.ext.clock).day;
@@ -251,7 +253,7 @@ export function auctionView(c: AuctionContext) {
   const tickets=state.tickets.filter(t=>t.city===r.city && (t.borrower===c.me||t.seller===c.me));
   return {
     balance:wallet.amount,currency:wallet.currency,masked:label(c.me)!==c.me,
-    fixedMask:faceName(c,c.me)!==c.me,self:label(c.me),place:r.place,trade:r.trade&&!r.limited,dark:r.dark,
+    hasMask:hasMarketMask(c.ext,c.sheets,c.me,c.me),fixedMask:faceName(c,c.me)!==c.me,self:label(c.me),place:r.place,trade:r.trade&&!r.limited,dark:r.dark,
     keeper:label(r.keeper),
     assets:assets.map(x=>({name:publicText(x.item.name),worn:x.worn,canUse:usable(x.item.name)&&!x.worn})),
     skills:arts(c).map(publicText),
@@ -572,6 +574,7 @@ function declare(r:Room,b:AuctionAction,text:string) {
   if(!text)return "主人侧耳等你开口。";
   if(verb==="mask") {
     if(a || state.tickets.some(t=>t.seller===c.me) || faceName(c,c.me)!==c.me) return "先按原来的身份结清这一场。";
+    if(!state.masked && !hasMarketMask(c.ext,c.sheets,c.me,c.me))throw Error("请先到黑市巷口买面具。");
     state.masked=!state.masked;
     state.lines=[];
     return "";

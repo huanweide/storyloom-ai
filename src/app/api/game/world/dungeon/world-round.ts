@@ -25,7 +25,8 @@ import { normalizeTrainingGender } from "@/core/game/training-gender";
 import { applyTrainingButton, normalizeTrainingState, TRAINING_BUTTONS } from "@/core/game/training-buttons";
 import { buildInterrogationPrompt, applyInterrogation, parseInterrogationReply, INTERROGATION_METHODS,
   type IntelClue, type InterrogationProfile, type InterrogationMethod } from "@/core/game/dungeon-interrogation";
-import { COMA_HP, injury, recordFor, wearingMask, streetConsequences, answerText, type WorldRecord } from "@/core/game/dungeon-world";
+import {wearingMarketMask} from "@/core/game/market-mask";
+import { COMA_HP, injury, recordFor, streetConsequences, answerText, type WorldRecord } from "@/core/game/dungeon-world";
 
 type Row=Record<string,any>;
 type Input={
@@ -52,7 +53,7 @@ export function worldView(sheets:Row,ext:Row,actor:string,session:string, locate
     }));
     return {name,...visibleRecord(record),standing:book.chars[name]?.standing??0,clues};
   });
-  return {time:timeLabel(ext),masked:wearingMask(attireOfSheetGendered(sheets[actor]||{})),standing:book.chars[actor]?.standing??0,people};
+  return {time:timeLabel(ext),masked:wearingMarketMask(ext,sheets,actor,actor),standing:book.chars[actor]?.standing??0,people};
 }
 export function worldAction(action:string,body:Row) {
   return action==="discipline" || !!disciplineId(action,body) ||
@@ -134,7 +135,7 @@ export async function runWorldRound(input:Input):Promise<Row>{
       return bad("重伤昏迷，不能回答。");
     if(!coma && ["continue_punishment","treat_injury"].includes(action))return bad("当前没有重伤昏迷。");
     if(!deceased && prior.fainted && !coma && !["kill","street_end"].includes(action))return bad("已昏迷，请先休息。");
-    const masked=wearingMask(attireOfSheetGendered(me));
+    const masked=wearingMarketMask(ext,snapshot,actor,actor);
     let cons=normalizeConsequenceState(ext.consequences);
     let sheets:Row={...snapshot};
     let state={...prior}, reply="", label=def?.label||"问话", pulse="none";
@@ -149,7 +150,7 @@ export async function runWorldRound(input:Input):Promise<Row>{
     let place=rec.place;
     try {
       if(steps){
-        const identity=witnessView(actor,masked || Boolean(ext.justice?.masked));
+        const identity=witnessView(actor,masked);
         visibleActor=identity.actor;
         text=identity.line(text);
         let acting=normalizeTrainingState(me.trainingState,me.relationState?.axes);

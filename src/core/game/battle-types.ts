@@ -45,7 +45,7 @@ export interface BattleMove {
   moveType?: "skill" | "item" | "weapon" | "other";
   /** 这一招在正文里的动作描写 */
   text: string;
-  /** 对对方造成的体力伤害（0 = 没打中/非伤害） */
+  /** 对对方造成的气血伤害（0 = 没打中/非伤害） */
   damage?: number;
   /** 这一招的档位：驱动舞台特效的强度与方向（2026-12-05） */
   tier?: "critical_success" | "success" | "partial" | "fail" | "critical_fail";
@@ -59,7 +59,7 @@ export interface BattleMove {
   ally?: string;
   /** 结构化变化（调教：轴、潮值、痕迹；擂台/战斗可留空），键值自由，只作记录 */
   effects?: Record<string, unknown> & { technique?: { triggered:boolean; result:string } };
-  /** 大招（势满三点击出；2027-01-02）：出手时按共用拍点亮相，保存当时喊出的原话 */
+  /** 大招（势满两点击出；2027-01-02）：出手时按共用拍点亮相，保存当时喊出的原话 */
   ultimate?: boolean;
   /** 大招喊出来的那句（可自定义，不一定是招式名） */
   declaration?: string;
@@ -114,7 +114,7 @@ export interface BattleRecord {
   /** 参与者的角色名（头像按名字取角色卡） */
   left: string[];
   right: string[];
-  /** 当前体力（0-100），key = 角色名 */
+  /** 当前气血（0 至该角色上限），key = 角色名 */
   hp: Record<string, number>;
   maxHp: Record<string, number>;
   /**

@@ -1,3 +1,6 @@
+import {wearingMarketMask} from "@/core/game/market-mask";
+import {settleFighterVitals} from "@/core/game/battle-exchange";
+import {finishBout} from "@/core/game/combat-vitals";
 /**
  * /api/game/world/arena —— 地下竞技场（v3.104.0 重构）
  *
@@ -272,6 +275,8 @@ export async function POST(req: Request) {
         wallet: applyMoneyChanges(econ.wallet, [{ who: "主角", delta, reason }]).next,
       });
 
+      const maskedEntrant=(l:string,r:string)=>[l,r].some(n=>wearingMarketMask(ext,sheets,me,n));
+      const realNames={result:{ok:false,error:"擂台须实名，请先摘下面具。"}};
       const previous=ext.battleMemory?.current;
       if(previous&&!previous.result&&op!=="exchange")return {result:{ok:false,error:"交锋已起"}};
       if((op==="setup"||op==="reset")&&ext.arena?.bet&&!ext.arena.bet.settled)return {result:{ok:false,error:"本场已落注"}};
@@ -282,6 +287,7 @@ export async function POST(req: Request) {
         if (op === "reset") { l = ""; r = ""; }
         if (!l) l = op === "setup" ? cur.leftName : defaultPair(sheets, me)[0];
         if (!r) r = op === "setup" ? cur.rightName : defaultPair(sheets, me)[1];
+        if(maskedEntrant(l,r))return realNames;
         if (l === r) return { result: { ok: false, error: "需两名不同选手登台" } };
         if(op==="setup"&&body.leftName&&!ownSet.has(l))return {result:{ok:false,error:"不能代人登台"}};
         if (!byName.has(l)) return { result: { ok: false, error: "台上没有这位选手" } };
@@ -302,7 +308,7 @@ export async function POST(req: Request) {
         }
         const odds = computeOdds(leftP, rightP);
         const next = createArenaMatch({
-          left: { ...leftP, maxHp: leftP.maxHp + hpBonus },
+          left: { ...leftP, maxHp: leftP.maxHp + hpBonus,entryHp:(leftP.entryHp??leftP.maxHp)+hpBonus },
           right: rightP,
           rules,
           playerSide,
@@ -321,6 +327,7 @@ export async function POST(req: Request) {
 
       if (op === "bet") {
         const cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        if(maskedEntrant(cur.leftName,cur.rightName))return realNames;
         if (cur.status !== "ready") return { result: { ok: false, error: "交锋已起，本场封盘" } };
         if (cur.bet && !cur.bet.settled) return { result: { ok: false, error: "本场已落注" } };
         const side: ArenaSide = body.side === "right" ? "right" : "left";
@@ -337,6 +344,7 @@ export async function POST(req: Request) {
 
       if (op === "round" || op === "auto" || op==="exchange") {
         let cur = currentArena(ext, sheets, sagaId, me, teamTags);
+        if(cur.status==="ready" && maskedEntrant(cur.leftName,cur.rightName))return realNames;
         const c:Context={sessionId,sagaId,me,sheets,round,items,ext};
         if(op!=="exchange"&&cur.status==="ready")return {result:{ok:false,error:"请先开战"}};
         if(op==="exchange"&&body.kind==="start"&&(body.confirmed!==true||ext.arena&&body.matchId!==cur.id))
@@ -547,7 +555,15 @@ export async function POST(req: Request) {
           stateWrites: stateId && next.status==="finished" && items.some(i=>i.craft && i.equipped)
             ? [{id:stateId,items:wearAfterBout(items,sheets,field?.fighters.map(f=>f.name)??[cur.leftName,cur.rightName])}]:field&&c.inventoryChanged&&stateId?[{id:stateId,items}]:[],
           // 死讯、衣装、行囊与场次一次写回，失败不能结算半场。
-          ...(c.stripped||deadNames.length?{withSheets:{sagaId,settle:(latest:Rec)=>{
+          ...(next.status==="finished"||c.stripped||deadNames.length?{withSheets:{sagaId,settle:(latest:Rec)=>{
+            if(next.status==="finished"){
+              const fight=c.ext.battleMemory?.current;
+              if(fight?.id==="arena_"+cur.id)settleFighterVitals(c,fight,latest);
+              else if(next.rounds.some(r=>r.moves.some(m=>(m.damage||0)>0))){
+                finishBout(latest[next.leftName],next.leftHp,next.leftMaxHp,"arena_"+cur.id);
+                finishBout(latest[next.rightName],next.rightHp,next.rightMaxHp,"arena_"+cur.id);
+              }
+            }
             if(c.stripped){
               if(!latest[c.stripped])throw Error("此人已离场");
               latest[c.stripped].attire=c.sheets[c.stripped].attire;

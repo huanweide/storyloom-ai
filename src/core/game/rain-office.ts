@@ -1,3 +1,4 @@
+import {marketMaskOf} from "./mask-catalog";
 import { type RainState, relationFor, remember } from "./rain-house";
 import { emptyBook, rankOf, requireRank, officer, source, link } from "./rain-command";
 import { floorCast } from "./rain-presence";
@@ -47,7 +48,7 @@ function empty(): Office {
 export function visibleGuests(s: RainState) {
   return floorCast(s.ext,s.me,s.sheets).guests.filter(name=>{
     const p=s.sheets[name];
-    return !p.masked && !p.disguised && !p.status?.dead && !p.status?.away &&
+    return !marketMaskOf(p)?.worn && !p.disguised && !p.status?.dead && !p.status?.away &&
       !p.missing && !p.absent && !p.travelling && faceName(s,name)===name;
   });
 }

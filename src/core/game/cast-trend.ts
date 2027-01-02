@@ -1,3 +1,4 @@
+import {marketMaskOf} from "./mask-catalog";
 import type { WorldAutoEvent } from "./world-auto-events";
 import type { ReputeBook } from "./reputation";
 
@@ -40,7 +41,7 @@ export function pickVisitor(ctx:CastContext,round:number,present:string[]) {
   let total=0;
   for(const [name,card] of Object.entries(ctx.sheets)){
     if(!card || name===ctx.hero || present.includes(name) || card.companion || card.office || card.isTownNpc ||
-       card.isPlayer || card.hidden || card.isHidden || card.masked || card.dead || card.status?.dead || card.missing ||
+       card.isPlayer || card.hidden || card.isHidden || marketMaskOf(card)?.worn || card.dead || card.status?.dead || card.missing ||
        card.imprisoned || card.status?.imprisoned || card.away || card.status?.away || card.travelling || card.battleCaptive ||
        card.relationState?.dead || card.relationState?.imprisoned || card.alive===false || card.status?.unconscious)continue;
     if(!card.castOrigin && !card.authored && !card.fromWish && !card.castMember) continue;

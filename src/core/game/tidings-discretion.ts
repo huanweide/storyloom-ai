@@ -1,3 +1,4 @@
+import {wearingMarketMask} from "./market-mask";
 import { canRetell, instant, speech, type Conversation, type Word } from "./tidings-network";
 
 const restricted = /密信|密报|密道|密令|秘藏|秘闻|秘密|暗号|暗线|内应|内鬼|线人|底细|软肋|军饷|军机|兵防|布防|真身|真名|藏身|账本|账簿|暗账|把柄|行踪|刺客|追杀|谋反|禁地|绝学|藏宝图|传家|不传之秘|幕后|灭口|行刺|暗杀|贿赂|不可外传|守口如瓶/;
@@ -19,7 +20,7 @@ export function canDisclose(s:Conversation & {relations?:Record<string,unknown>}
   if (level<0 || trust<0) return false;
   // 专业柜台也只卖知情者同意出售的消息，机密还要有私人把握。
   if (rank===1 && (channel==="broker" || channel==="host")) return true;
-  if (s.ext.justice?.masked) return false;
+  if (wearingMarketMask(s.ext,s.sheets,s.me,s.me)) return false;
   return rank===2 ? level>=4 || trust>=70 : level>=2 || trust>=35;
 }
 

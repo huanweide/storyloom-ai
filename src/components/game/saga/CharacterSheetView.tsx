@@ -57,8 +57,51 @@ import {
   UNIFIED_CATEGORY_ORDER,
   type UnifiedCategory,
 } from "@/core/game/unified-inventory";
-import { UnifiedItemCard } from "./UnifiedItemCard";
+import { CaptiveTile, UnifiedItemCard, type CaptiveEntry } from "./UnifiedItemCard";
+import { CaptiveCard } from "./CaptiveCard";
+import { onLedgerChanged } from "@/core/game/ledger-bus";
 import { ImageLightbox, type LightboxPayload } from "./ImageLightbox";
+
+type BagCategory = UnifiedCategory | "captive";
+const bagCategories: BagCategory[] = ["all","captive",...UNIFIED_CATEGORY_ORDER.filter(cat=>cat!=="all")];
+const bagLabels = {...UNIFIED_CATEGORY_LABEL,captive:"抓获"};
+
+// 会话是权限边界。同一张角色卡也能从不带物品的宗门名册打开。
+function useCaptiveList(sessionId:string | undefined,owner:string | undefined) {
+  const [data,setData] = useState<{session:string;owner:string|undefined;rows:CaptiveEntry[];error?:boolean}>();
+  const [opened,setOpened] = useState("");
+  const [retry,setRetry] = useState(0);
+  useEffect(()=>{
+    setOpened("");
+    if(!sessionId){ setData(undefined); return; }
+    let request:AbortController;
+    async function read(session:string){
+      request?.abort();
+      const controller=request=new AbortController();
+      try{
+        const r=await fetch("/api/game/world/captive?sessionId="+encodeURIComponent(session),{
+          cache:"no-store",signal:controller.signal,
+        });
+        const result=await r.json();
+        if(!r.ok || !result?.ok || result.me!==owner || !Array.isArray(result.captives))throw Error("未能读取抓获名单");
+        if(!controller.signal.aborted){
+          const rows:CaptiveEntry[]=result.captives;
+          setData({session,owner,rows});
+          setOpened(previous=>rows.some(row=>row.id===previous)?previous:"");
+        }
+      }catch{
+        if(!controller.signal.aborted)setData({session,owner,rows:[],error:true});
+      }
+    }
+    void read(sessionId);
+    const unsubscribe=onLedgerChanged(()=>{void read(sessionId)});
+    return ()=>{request.abort();unsubscribe()};
+  },[sessionId,owner,retry]);
+  const current=sessionId && data?.session===sessionId && data.owner===owner?data:undefined;
+  const rows=current?.rows??[];
+  return {rows,opened:rows.some(row=>row.id===opened)?opened:"",setOpened,
+    loading:!!sessionId && !current,error:current?.error,reload:()=>setRetry(n=>n+1)};
+}
 
 type GroupKey = KinGroup;
 
@@ -302,17 +345,18 @@ export function CharacterSheetView({
   onToggleLive?: (next: boolean) => void;
   liveSaving?: boolean;
   /** v3.92.0：外部（右栏「记录」的时间线）一键跳进来时指定要切的页签 */
-  focusTab?: TabKey | null;
+  focusTab?: TabKey | "captive" | null;
   focusNonce?: number;
   /** 统一物品栏共用同一个生图与哈希缓存接口 */
   sagaId?: string;
 }) {
   const [tab, setTab] = useState<TabKey>("attr");
   useEffect(() => {
-    if (focusTab) setTab(focusTab);
+    if (focusTab==="captive") { setTab("bag"); setBagCat("captive"); }
+    else if (focusTab) setTab(focusTab);
   }, [focusTab, focusNonce]);
   const [pickItem, setPickItem] = useState<string | null>(null);
-  const [bagCat, setBagCat] = useState<UnifiedCategory>("all");
+  const [bagCat, setBagCat] = useState<BagCategory>("all");
   const [lightbox, setLightbox] = useState<LightboxPayload | null>(null);
   const [drawBusyName, setDrawBusyName] = useState<string | null>(null);
   const [drawTick, setDrawTick] = useState(0);
@@ -332,6 +376,8 @@ export function CharacterSheetView({
     sheet ? cardBag(allItems, sheet.name, sheet.attire, concealed, sagaId) : [],
     [allItems, sheet, concealed, sagaId]);
 
+  const ownSession=!fieldOnly && sheet && sessionId && (!playerName || playerName===sheet.name) ? sessionId : undefined;
+  const held=useCaptiveList(tab==="bag" ? ownSession : undefined,sheet?.name);
   if (!sheet) {
     return <p className="py-16 text-center text-xs text-[var(--nv-text-muted)]">从左边名录里选一个人</p>;
   }
@@ -349,6 +395,8 @@ export function CharacterSheetView({
   const age = sheet.family?.age ?? sheet.ageYears ?? sheet.age;
   const st = sheet.status;
   const vitals = readSheetVitals(sheet);
+  const heldVisible=bagCat==="all" || bagCat==="captive";
+  const total=unifiedItemsAll.length+held.rows.length;
   const unifiedItems = bagCat === "all" ? unifiedItemsAll : unifiedItemsAll.filter((x) => x.category === bagCat);
   const fam = familyLine(groups.kin);
   const kinByGen = GEN_ORDER.map((gen) => ({
@@ -399,7 +447,7 @@ export function CharacterSheetView({
   const TABS: Array<{ k: TabKey; label: string; n?: number }> = [
     { k: "attr", label: "概览" },
     { k: "skill", label: "本事" },
-    { k: "bag", label: "物品栏", n: visible ? visible.bag.length : unifiedItemsAll.length },
+    { k: "bag", label: "物品栏", n: visible ? visible.bag.length : total },
     { k: "social", label: "人际", n: relCount },
     { k: "life", label: "生涯" },
     { k: "exp", label: "记忆", n: (sheet.experiences || []).length + (sheet.townMemories || []).length + memories.length },
@@ -595,9 +643,8 @@ export function CharacterSheetView({
             </Frame>
             <Frame title={sheet.dead ? "离世前" : "此刻"} sub={sheet.lastAct?.round ? "第 " + sheet.lastAct.round + " 轮" : undefined}>
               <Row k="所在" v={st?.location || sheet.location || "行踪未明"} />
-              <Row k="气血" v={vitals.hp} />
+              <Row k="气血" v={vitals.hp==null?undefined:vitals.hp+"%"} />
               <Row k="心境" v={vitals.spirit} />
-              <Row k="体力" v={vitals.stamina} />
               {vitals.fainted && !sheet.dead && <Row k="神志" v="昏迷" />}
               <Row k="伤势" v={st?.injury} />
               <Row k="情绪" v={vitals.mood} />
@@ -713,10 +760,10 @@ export function CharacterSheetView({
         ? <SeenLoadout hideSlots pack={visible} askItem={askItem} ownerName={sheet.name} portraitUrl={centerPortraitUrl} />
         : <p className="py-8 text-center text-sm">未见随身物</p>)}
       {tab === "bag" && !visible && (
-        <Frame title="统一物品栏" sub={unifiedItemsAll.length ? `共 ${unifiedItemsAll.length} 项 · 衣物、器具与货币同账` : "空"}>
+        <Frame title="统一物品栏" sub={total ? `共 ${total} 项` : ""}>
           <div className="mb-2.5 flex flex-wrap gap-1.5" role="tablist" aria-label="物品分类筛选">
-            {UNIFIED_CATEGORY_ORDER.map((cat) => {
-              const cnt = cat === "all" ? unifiedItemsAll.length : unifiedItemsAll.filter((x) => x.category === cat).length;
+            {bagCategories.map((cat) => {
+              const cnt = cat === "all" ? total : cat === "captive" ? held.rows.length : unifiedItemsAll.filter((x) => x.category === cat).length;
               const active = bagCat === cat;
               return (
                 <button
@@ -731,19 +778,24 @@ export function CharacterSheetView({
                       : "border-[rgba(120,98,66,0.3)] bg-white/60 text-[#5d4a3a] hover:border-[#9b3a2c]/60"
                   }`}
                 >
-                  {UNIFIED_CATEGORY_LABEL[cat]} {cnt > 0 ? <span className="opacity-80">{cnt}</span> : null}
+                  {bagLabels[cat]} {cnt > 0 || (cat==="captive" && ownSession && !held.loading && !held.error) ? <span className="opacity-80">{cnt}</span> : null}
                 </button>
               );
             })}
           </div>
           {drawErr && <p className="mb-2 text-[11px] text-[#9b3a2c]" role="alert">{drawErr}</p>}
-          {unifiedItems.length === 0 ? (
+          {heldVisible && held.error && <button type="button" className="mb-2 text-sm text-[#852c20] underline" onClick={held.reload}>重读抓获名单</button>}
+          {unifiedItems.length === 0 && !(heldVisible && held.rows.length) ? (
             <p className="py-8 text-center font-[var(--zm-kai,serif)] text-[12px] text-[var(--zm-gray,#8a8578)]">
-              {bagCat === "all" ? "身上没记着什么" : `「${UNIFIED_CATEGORY_LABEL[bagCat]}」分类下暂时为空`}
+              {bagCat==="captive" ? !ownSession ? "本章未在进行" : held.loading ? "查阅中…" : held.error ? "" : "暂无抓获"
+                : bagCat === "all" ? held.loading ? "查阅中…" : "身上没记着什么" : `「${bagLabels[bagCat]}」分类下暂时为空`}
             </p>
           ) : (
             <>
               <div className={`${styles.bag} mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5`}>
+                {heldVisible && held.rows.map(person=>(
+                  <CaptiveTile key={"captured:"+person.id} person={person} onOpen={()=>held.setOpened(person.id)} />
+                ))}
                 {unifiedItems.map((it) => (
                   <UnifiedItemCard
                     key={`${it.id}-${drawTick}`}
@@ -815,6 +867,8 @@ export function CharacterSheetView({
               )}
             </>
           )}
+          {ownSession && held.opened && <CaptiveCard key={ownSession+held.opened} sessionId={ownSession}
+            id={held.opened} startOpen={false} close={()=>held.setOpened("")} />}
           <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
         </Frame>
       )}

@@ -51,6 +51,7 @@ import {
   type IntelClue, type InterrogationProfile,
 } from "@/core/game/dungeon-interrogation";
 import { applyFreeChat, buildDungeonChatPrompt, normalizeCustomRules } from "@/core/game/dungeon-chat";
+import {wearingMarketMask} from "@/core/game/market-mask";
 import { witnessView } from "@/core/game/night-identity";
 import { normalizeTrainingGender, trainingPronoun } from "@/core/game/training-gender";
 import { saveCapsule } from "@/core/game/capsule-memory";
@@ -814,7 +815,7 @@ knownBy: [c.me, name],
     if (action === "chat" || action === "free_chat") {
       const message = String(body.text || "").trim().slice(0, 160);
       if (!message) return NextResponse.json({ ok: false, error: "先对她说点什么。" }, { status: 400 });
-      const hidden = !isSelf && Boolean(c.ext.justice?.masked);
+      const hidden = !isSelf && wearingMarketMask(c.ext,c.sheets,c.me,c.me);
       const witness = witnessView(c.me, hidden);
       const text = witness.line(message, "（蒙面人低声说了几句。）");
       const curSheet0 = asRecord(c.sheets[name]);
@@ -861,7 +862,7 @@ knownBy: [c.me, name],
         ? last.grade==="heavy" ? "我的"+last.part+"还疼，先停一下。" : "刚才是"+last.part+"，"+(last.count>1?"这几下都在同一处。":"现在还有一点感觉。")
         : recall;
       const out = await stateWriter.updateSession<AnyRec>(sessionId, async ({ ext, round }) => {
-        if (hidden !== (!isSelf && Boolean(ext.justice?.masked))) {
+        if (hidden !== (!isSelf && wearingMarketMask(ext,c.sheets,c.me,c.me))) {
           return { result: { ok: false, error: "面具状态已变化，请重试。" } };
         }
         const now = new Date().toISOString();

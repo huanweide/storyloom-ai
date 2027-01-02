@@ -1,3 +1,5 @@
+import {resolvePersonalForm} from "@/core/game/battle-personal-technique";
+import {signatureForms,type SignatureForm} from "@/core/game/battle-signature";
 /**
  * /api/game/ultimate —— 必杀宣言：「由角色本人开口写」（2027-01-02）
  *
@@ -56,7 +58,13 @@ export async function POST(req: NextRequest) {
       const inspiration=typeof body.inspiration==="string"?body.inspiration.trim().slice(0,100):"";
       const {system,prompt}=signaturePrompt(name,sheet,art,inspiration);
       let signature:ReturnType<typeof readSignature>;
-      try {
+      if(body.form!==undefined){
+        if(typeof body.form!=="string"||!Object.hasOwn(signatureForms,body.form))return NextResponse.json({ok:false,error:"招意无效。"},{status:400});
+        const form=body.form as SignatureForm;
+        const prefix={透劲:"贯日",追影:"逐影",回澜:"回潮",摧锋:"崩岳"}[form];
+        const base=resolvePersonalForm({art},sheet,name,undefined,"");
+        signature=readSignature({...base,form,title:prefix+(art.replace(/[^\u3400-\u9fff]/g,"").slice(-4)||"破阵")},art);
+      }else try {
         const game=await import("@/core/llm/game-client");
         const raw=await game.completeText(system,prompt,{temperature:0.85,json:true,maxTokens:420});
         signature=readSignature(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g,"")),art);
@@ -68,14 +76,15 @@ export async function POST(req: NextRequest) {
         if(!self || JSON.stringify(self.ultimate||{})!==old || !signatureArts(self).includes(art))return {result:false};
         const now=new Date().toISOString();
         book[name]={...self,ultimateLine:made.line,updatedAt:now,ultimate:{art,line:made.line,force:effectOf(art,self).force,
-          source:"llm",signature:made,occasion,draftedAt:now}};
+          source:body.form?"chosen":"llm",signature:made,occasion,draftedAt:now}};
         return {sheets:book,result:true};
       });
       if(!saved.result)return NextResponse.json({ok:false,error:"本事已有变化，请重新选招。"},{status:409});
-      return NextResponse.json({ok:true,art,signature:made,line:made.line,drafted:true,source:"llm"});
+      return NextResponse.json({ok:true,art,signature:made,line:made.line,drafted:true,source:body.form?"chosen":"llm"});
     }
+    if(newArt && newArt!==prevArt)return NextResponse.json({ok:false,error:"请从悟招中选择根基。"}, {status:400});
     // 已经由角色自己写过、又不是要换招/重写 → 不再烧模型，直接用
-    if (prevLine && !regenerate && !newArt && prof.source === "llm") {
+    if (prevLine && !regenerate && !newArt && (prof.source === "llm" || prof.source==="chosen")) {
       return NextResponse.json({ ok: true, line: prevLine, ...(prevArt ? { art: prevArt } : {}), drafted: true, cached: true });
     }
 

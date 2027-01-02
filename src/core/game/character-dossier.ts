@@ -38,6 +38,11 @@ export function visiblePack(all: CardItem[], name: string, player: string | null
   const revealed = new Set(known);
   const concealed = new Set<string>();
   const items = all.filter(item => {
+    // 抓获身份仅由持有人专用名单提供，出示或旧档缺少 hidden 也不沿用物品权限。
+    if (item.captiveId) {
+      concealed.add(item.name);
+      return false;
+    }
     const owns = self ? isLocalPlayerItem(item, player) : item.owner === name;
     if (owns && (self || !item.hidden || revealed.has(item.name))) return true;
     if (item.craft?.id) concealed.add(item.craft.id);

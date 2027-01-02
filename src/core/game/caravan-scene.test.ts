@@ -136,6 +136,7 @@ it("同一名蒙面货郎，交易对象、柜台来客和当面对话均不报�
   const {b,c,a,east,trader}=road();
   east.w.people[0].role="蒙面行商";
   east.w.people[0].name="岳川";
+  trader.sheet.marketMask={source:"黑市",paid:16,worn:true,round:1};
   trader.stop={city:a.key,shop:"sword"};
   Object.assign(c.ext,{townVisit:{venue:"merchant-street",room:"sword",bond:[]}});
   const actor=visitActors(b,c,trader.stop).find(p=>p.actorId===trader.id);
@@ -143,4 +144,7 @@ it("同一名蒙面货郎，交易对象、柜台来客和当面对话均不报�
   expect(listing).toMatchObject({name:"蒙面客",role:"过客"});
   expect.soft(actor).toMatchObject({name:"蒙面客",role:"过客"});
   expect(visitConversation(b,c,trader.id,"这件卖吗？","sword")).not.toMatch(/岳川|蒙面行商/);
+  delete trader.sheet.marketMask;
+  expect(visitActors(b,c,trader.stop).find(p=>p.actorId===trader.id)).toMatchObject({name:"岳川",role:"行商"});
+  expect(barterView(b,c,"town").people.some(p=>p.name==="岳川")).toBe(true);
 });

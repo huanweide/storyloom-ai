@@ -282,7 +282,7 @@ function AuctionRoom({sessionId,onClose,onChanged,street=false,initialText="",in
                 onClick={()=>act({op:"bid",steps:1})}>跟价 {active.next}</button>}
               <button onClick={()=>act({op:"pass"})}>{active.barred?"等揭标":"放弃"}</button>
             </> : view.trade && <>
-              {!view.fixedMask && <button onClick={()=>act({op:"mask"})}>{view.masked?"摘面":"蒙面"}</button>}
+              {!view.fixedMask && <button disabled={!view.hasMask} title={view.hasMask?"":"黑市 · 巷口"} onClick={()=>act({op:"mask"})}>{view.masked?"摘面":view.hasMask?"蒙面":"缺面具"}</button>}
               {goods.length>1 && <button onClick={()=>reset(selling,(index+goods.length-1)%goods.length)}>上件</button>}
               {selected && <button className={styles.primary} disabled={selling && (amount<1 || amount>1000000)}
                 onClick={()=>selling ? fill("下次寄拍"+selected.name+"，底价"+amount) : act({op:"open",key:selected.key})}>

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TowerView } from "@/core/game/rain-tower";
 import { TownLeads, type KnownLead } from "./town-story/TownLeads";
 import { notifyLedgerChanged } from "@/core/game/ledger-bus";
+import { CaptiveCounter } from "./CaptiveCounter";
 import { RainAuction } from "./RainAuction";
 import { RainHeadquarters, CourtRail } from "./RainHeadquarters";
 import { InnerCourt, NightBook, Slips } from "./RainOffice";
@@ -469,6 +470,7 @@ export function UpperFloor({
                     <>
                       {u.audience ? (
                         <>
+                          {session && <CaptiveCounter key={session} sessionId={session} disabled={locked}/>}
                           {u.office && <InnerCourt office={u.office} run={run} selected={selectedPerson} select={selectPerson} />}
                           {u.hq && <RainHeadquarters h={u.hq} run={commit} page={page} selected={selectedPerson}/>}
                           {session && (!u.office || u.office.court.some(c=>c.art==="shenzhaowei")) &&

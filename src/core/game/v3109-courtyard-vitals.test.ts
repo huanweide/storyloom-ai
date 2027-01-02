@@ -26,9 +26,9 @@ const ruanbai = () => ({
 });
 
 describe("v3.109.0 庭院气血联动 · 读同一份数值", () => {
-  it("没有 status 时对外气血/心境回退到训练状态（试玩本阮白显示 100 / 50 / 体力 23，不再是 —）", () => {
+  it("没有 status 时对外气血/心境回退到训练状态（试玩本阮白显示 23 / 50，不再是 —）", () => {
     const v = readSheetVitals(ruanbai());
-    expect(v.hp).toBe(100);
+    expect(v.hp).toBe(23);
     expect(v.health).toBe(100);
     expect(v.stamina).toBe(23);
     expect(v.spirit).toBe(50);
@@ -45,7 +45,7 @@ describe("v3.109.0 庭院气血联动 · 读同一份数值", () => {
     expect(v.hp).toBe(40);
     expect(v.spirit).toBe(35);
     expect(v.health).toBe(70);
-    expect(v.stamina).toBe(60);
+    expect(v.stamina).toBe(40);
     expect(v.mood).toBe("微倦");
     expect(v.fainted).toBe(true);
   });
@@ -57,19 +57,19 @@ describe("v3.109.0 庭院歇一轮 · 主角角色卡两边一起恢复", () => 
     const sheets = { 阮白: ruanbai() };
     const done = applyCourtyardRestToSheets(sheets, state, { me: "阮白", round: 7 });
     // 主角气血已经 100：真实增量是 0；心境 50→66；体力 23→51
-    expect(done.me.hpGain).toBe(0);
+    expect(done.me.hpGain).toBe(22);
     expect(done.me.spiritGain).toBe(16);
-    expect(done.me.staminaGain).toBe(28);
-    expect(done.me.hpBefore).toBe(100);
-    expect(done.me.hpAfter).toBe(100);
+    expect(done.me.staminaGain).toBe(22);
+    expect(done.me.hpBefore).toBe(23);
+    expect(done.me.hpAfter).toBe(45);
     expect(done.me.spiritBefore).toBe(50);
     expect(done.me.spiritAfter).toBe(66);
     expect(done.me.staminaBefore).toBe(23);
-    expect(done.me.staminaAfter).toBe(51);
+    expect(done.me.staminaAfter).toBe(45);
 
     const next = done.sheets["阮白"];
-    expect(next.status).toMatchObject({ hp: 100, spirit: 66, mood: "松快", restedAtRound: 7 });
-    expect(next.trainingState).toMatchObject({ health: 100, stamina: 51, mood: 66, fainted: false });
+    expect(next.status).toMatchObject({ hp: 45, spirit: 66, mood: "松快", restedAtRound: 7 });
+    expect(next.trainingState).toMatchObject({ health: 45, stamina: 45, mood: 66, fainted: false });
     // 纯函数：原卡不被改
     expect((sheets["阮白"] as any).status).toBeUndefined();
     expect((sheets["阮白"] as any).trainingState.stamina).toBe(23);
@@ -87,10 +87,10 @@ describe("v3.109.0 庭院歇一轮 · 主角角色卡两边一起恢复", () => 
     const done = applyCourtyardRestToSheets(sheets, state, { me: "阮白", round: 3 });
     expect(done.me.hpGain).toBe(22);
     expect(done.me.spiritGain).toBe(16);
-    expect(done.me.staminaGain).toBe(28);
+    expect(done.me.staminaGain).toBe(22);
     const next = done.sheets["阮白"];
     expect(next.status).toMatchObject({ hp: 62, spirit: 51, desire: 30, injury: "手臂擦伤", mood: "松快" });
-    expect(next.trainingState).toMatchObject({ health: 92, stamina: 88, mood: 71 });
+    expect(next.trainingState).toMatchObject({ health: 62, stamina: 62, mood: 71 });
   });
 
   it("全都满时真实增量为 0（界面不会假装回血）", () => {
@@ -121,16 +121,16 @@ describe("v3.109.0 庭院歇一轮 · 主角角色卡两边一起恢复", () => 
     expect(done.me.faintedCleared).toBe(true);
     expect(done.me.staminaAfter).toBeGreaterThanOrEqual(26);
     expect(done.sheets["阮白"].trainingState.fainted).toBe(false);
-    expect(done.sheets["阮白"].trainingState.stamina).toBe(32);
+    expect(done.sheets["阮白"].trainingState.stamina).toBe(54);
     expect(done.me.hpGain).toBe(22);
     expect(done.sheets["阮白"].status.hp).toBe(54);
   });
 
-  it("有人同住时主角回得更多（气血 30 / 心境 24 / 体力 36），预览与实际一致", () => {
+  it("有人同住时主角回得更多（气血 30 / 心境 24），预览与实际一致", () => {
     const alone = settledWith();
     const company = settledWith([{ name: "柳姨", roomId: "main" }]);
-    expect(courtyardRestPlan(alone)).toMatchObject({ hasCompany: false, hp: 22, spirit: 16, stamina: 28 });
-    expect(courtyardRestPlan(company)).toMatchObject({ hasCompany: true, hp: 30, spirit: 24, stamina: 36 });
+    expect(courtyardRestPlan(alone)).toMatchObject({ hasCompany: false, hp: 22, spirit: 16, stamina: 22 });
+    expect(courtyardRestPlan(company)).toMatchObject({ hasCompany: true, hp: 30, spirit: 24, stamina: 30 });
 
     const ruan = {
       name: "阮白",
@@ -138,13 +138,13 @@ describe("v3.109.0 庭院歇一轮 · 主角角色卡两边一起恢复", () => 
       trainingState: { health: 70, stamina: 40, mood: 55, fainted: false },
     };
     const preview = previewCourtyardRest(ruan, company);
-    expect(preview).toEqual({ hp: 30, spirit: 24, stamina: 36 });
+    expect(preview).toEqual({ hp: 30, spirit: 24, stamina: 30 });
     const done = applyCourtyardRestToSheets({ 阮白: ruan }, company, { me: "阮白", round: 5 });
     expect({ hp: done.me.hpGain, spirit: done.me.spiritGain, stamina: done.me.staminaGain }).toEqual(preview);
     const restPlan = restInCourtyard(company, { round: 5 });
     expect(restPlan.hpGain).toBe(30);
     expect(restPlan.spiritGain).toBe(24);
-    expect(restPlan.staminaGain).toBe(36);
+    expect(restPlan.staminaGain).toBe(30);
   });
 });
 
@@ -175,7 +175,7 @@ describe("v3.109.0 同住的外界角色也一起恢复（按房间得不同照�
     const shen = done.residents.find((r) => r.name === "沈老三")!;
     expect(liu.roomId).toBe("main");
     expect(liu.hpGain).toBe(26);
-    expect(liu.staminaGain).toBe(30);
+    expect(liu.staminaGain).toBe(26);
     expect(liu.spiritGain).toBe(14);
     expect(shen.roomId).toBe("west");
     expect(shen.hpGain).toBe(16);
@@ -185,7 +185,7 @@ describe("v3.109.0 同住的外界角色也一起恢复（按房间得不同照�
 
     // 柳姨：status 与 trainingState 都写回，地牢/主推演/角色卡都能看到
     expect(done.sheets["柳姨"].status).toMatchObject({ hp: 66, spirit: 34, mood: "松快", restedAtRound: 11 });
-    expect(done.sheets["柳姨"].trainingState).toMatchObject({ health: 76, stamina: 70, mood: 44 });
+    expect(done.sheets["柳姨"].trainingState).toMatchObject({ health: 66, stamina: 66, mood: 44 });
     expect(done.sheets["沈老三"].status).toMatchObject({ hp: 56, spirit: 42 });
     // 主角自己也在结果里
     expect(done.me.spiritGain).toBe(24);
@@ -199,7 +199,7 @@ describe("v3.109.0 同住的外界角色也一起恢复（按房间得不同照�
     const done = applyCourtyardRestToSheets(sheets, state, { me: "阮白", round: 6 });
     const liu = done.residents[0];
     expect(liu.skipped).toBeFalsy();
-    expect(liu.staminaGain).toBe(20); // 80 → 100 封顶，真实增量 20
+    expect(liu.staminaGain).toBe(0); // 无旧值默认满气血
     expect(done.sheets["柳姨"].trainingState).toMatchObject({ health: 100, stamina: 100, mood: 64, fainted: false });
     expect(done.sheets["柳姨"].status).toMatchObject({ hp: 100, spirit: 64, mood: "松快", restedAtRound: 6 });
   });
@@ -250,7 +250,7 @@ describe("v3.109.0 主推演庭院近况板", () => {
     expect(board).toContain("竹影小院");
     expect(board).toContain("周伯");
     expect(board).toContain("柳姨住正屋");
-    expect(board).toContain("主角阮白此刻：气血 84/100，心境/灵力 70/100，体力 51/100");
+    expect(board).toContain("主角阮白此刻：气血 84/100，心境/灵力 70/100");
     expect(board).toContain("已在院里歇过 1 轮");
     expect(board).toContain("待办支线");
     expect(board).not.toContain("undefined");
@@ -287,13 +287,13 @@ describe("v3.109.0 接线守卫（路由 / 主推演 / 面板）", () => {
     expect(read("src/core/game/game-prompts.ts")).toContain("+ (ctx.courtyardBoard ? `\\n\\n${ctx.courtyardBoard}` : \"\")");
   });
 
-  it("庭院面板与样式：月夜竹影新皮、三条气力条与收成条都在，旧羊皮纸顶栏覆盖不残留", () => {
+  it("庭院面板与样式：月夜竹影新皮、两条气力条与收成条都在，旧羊皮纸顶栏覆盖不残留", () => {
     const panel = read("src/components/game/saga/CourtyardPanel.tsx");
     expect(panel).toContain('className="cy-scene" aria-hidden="true"');
     expect(panel).toContain("<BambooGrove />");
     expect(panel).toContain("<VitalBar label=\"气血\"");
     expect(panel).toContain("<VitalBar label=\"心境\"");
-    expect(panel).toContain("<VitalBar label=\"体力\"");
+    expect(panel).not.toContain("<VitalBar label=\"体力\"");
     expect(panel).toContain("className=\"cy-rest-report\"");
     expect(panel).toContain("restPreview?: { hp: number; spirit: number; stamina: number }");
     expect(panel).toContain("residentDetails?: CyResidentDetail[]");

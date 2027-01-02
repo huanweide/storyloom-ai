@@ -1,3 +1,6 @@
+import {fittedLook} from "./yunxi-fittings";
+import {trainingLevel} from "./combat-vitals";
+import {cardRealm} from "./combat";
 import { categoryOf, lessonsOf, reversedMaster, schools, type Card, type School } from "./study-catalog";
 import { artTierOf, gearTierOf, tierForceCap, tierMultSmooth, artScoreOf, realmBalanceMul } from "./artifact-tier";
 
@@ -68,8 +71,8 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
     else if (/剑诀|斩|无锋|青锋/.test(name)) base=active(7,"tide","锋芒连斩");
     else base=active(6,"tide","催动内力出招");
   }
-  if (!card || !Array.isArray(card.powerPanel?.arts)) return base;
-  const hit=card.powerPanel.arts.find((a:any)=>a&&shortArt(String(a.name||""))===name);
+  if (!card) return base;
+  const hit=(Array.isArray(card.powerPanel?.arts)?card.powerPanel.arts:[]).find((a:any)=>a&&shortArt(String(a.name||""))===name);
   const m=hit?String(hit.mastery||""):"";
   // 平滑曲线（2026-12-31 第三批用户令）：
   // ① 品级倍率在区间内连续插值（评分位置决定档内深浅），显式标注取档中值；
@@ -80,7 +83,7 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
   const mult=tierMultSmooth(tier, score);
   // 数值动态平衡（2026-12-31 第四批用户令）：境界撑不起功法品级 → 发挥打折——
   // 炼气拿传说功法只有一半威力，防「白嫖高品功法一路平推」；认不出的境界不干预。
-  const balance=realmBalanceMul(card.realm||card.cultivation||card.level, tier);
+  const balance=realmBalanceMul(cardRealm(card), tier);
   const cap=Math.round(18+(mult*balance-1)*15);
   const scaled={
     ...base,
@@ -89,13 +92,16 @@ export function effectOf(raw:string, card?:Card):ArtEffect {
     qi:Math.round((base.qi||0)*mult*balance),
     guard:Math.round((base.guard||0)*mult*balance),
   };
-  if (base.passive) return scaled;
   const lesson=Array.isArray(card?.study?.lessons)
     ? (card.study.lessons as Array<{name?:string;xp?:number;need?:number}>).find(l=>l&&String(l.name||"").trim()===shortArt(name))
     : undefined;
   const masteryRatio = lesson && Number.isSafeInteger(lesson.need) && Number.isSafeInteger(lesson.xp) && (lesson.need as number)>0
     ? Math.min(1,(lesson.xp as number)/((lesson.need as number)+5))
-    : (m==="化境"?1:m==="大成"||m==="炉火纯青"?0.7:m==="小成"||m==="登堂"?0.4:0);
+    : (m==="化境"||m==="圆满"?1:m==="大成"||m==="炉火纯青"?0.7:m==="小成"||m==="登堂"?0.4:0);
+  if(base.passive){
+    const grow=(n:number)=>n>0?n+Math.round(n*masteryRatio*.5):0;
+    return {...scaled,hp:grow(scaled.hp),qi:grow(scaled.qi),guard:scaled.guard?scaled.guard+Math.round(masteryRatio*3):0};
+  }
   const bonus=Math.round(6*masteryRatio);
   if (!bonus) return scaled;
   return {...scaled,force:Math.min(cap,scaled.force+bonus)};
@@ -226,20 +232,21 @@ export function gearBonuses(card:Card, bag:Card[] = []) {
   };
 }
 export function battleStats(card:Card, bag:Card[] = []) {
+  const fashion=fittedLook(card.battleFashion);
   const armor=armorSources(card,bag);
   const gear=gearBonuses(card,bag);
-  const realm=realmVitalsBonus(card.realm||card.powerPanel?.realm);
+  const realm=realmVitalsBonus(cardRealm(card));
   const equipped=Object.values(currentSlots(card)).flat();
   const passives=artRows(card).filter(r=>r.passive).map(r=>r.name);
   const supreme=reversedMaster(card);
-  let hp=100+armor+gear.hp+realm.hp+(supreme?108:0), qi=40+gear.qi+realm.qi+(supreme?36:0), guard=Math.min(12,Math.floor(gear.def/3));
+  let hp=100+trainingLevel(card)*6+armor+gear.hp+realm.hp+(supreme?108:0), qi=40+gear.qi+realm.qi+(supreme?36:0), guard=Math.min(12,Math.floor(gear.def/3));
   for (const name of [...passives,...equipped]) {
     const e=effectOf(name,card);
     hp+=e.hp;
     qi+=e.qi;
     guard+=e.guard;
   }
-  const bonus = {hp:0,qi:0,guard:0,atk:0,speed:0};
+  const bonus = {hp:fashion?.hp??0,qi:0,guard:fashion?.guard??0,atk:0,speed:fashion?.speed??0};
   for (const effect of Array.isArray(card.boonEffects) ? card.boonEffects : []) {
     const stat = effect?.stat as keyof typeof bonus;
     if (Object.hasOwn(bonus,stat) && Number.isFinite(effect.amount)) bonus[stat]+=effect.amount;

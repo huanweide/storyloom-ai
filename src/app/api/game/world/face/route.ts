@@ -11,6 +11,8 @@ import { saveWorldChange, worldFailure } from "@/core/game/world-write";
  *      → 真落账：物品进背包、修为进人物卡、名分进关系账、声望/双修人物进 repute、npcEvents。
  * 纯函数在 core/game/face-talk.ts。整场对话存 ext.faceTalk（不进传音、不占正文轮次）。
  */
+import {privateOathVoice} from "@/core/game/oath-opinion";
+import {MASK_CHANNEL} from "@/core/game/market-mask";
 import { bodyState,bodyActionBlock,bodyPrompt,visibleBodyPrompt,visibleOutfit } from "@/core/game/body-state";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -287,7 +289,7 @@ async function perform(req: Request) {
     })(),
   });
 
-  const raw = await completeText([pr.system,bodyPrompt(cards[me],me),bodyPrompt(cards[target],target)].filter(Boolean).join("\n"), pr.user, { temperature: 0.85, json: true }).catch(() => "");
+  const raw = await completeText([pr.system,MASK_CHANNEL,privateOathVoice(cards,target,me),bodyPrompt(cards[me],me),bodyPrompt(cards[target],target)].filter(Boolean).join("\n"), pr.user, { temperature: 0.85, json: true }).catch(() => "");
   const ans = parseFaceAnswer(raw);
   if (!ans) return NextResponse.json({ ok: false, error: "对方没有给出能听懂的回应（模型回复无法解析）——再试一次。" }, { status: 502 });
 
