@@ -22,7 +22,15 @@ export type MusicCategory = "wuxia" | "xianxia" | "xiuxian" | "noise" | "pop" | 
 /** 白噪类型：合成参数不同，听感不同 */
 export type NoiseKind = "rain" | "fire" | "wind" | "stream";
 export type BgmLoopMode = "single" | "category";
-export type SfxKind = "modal" | "click" | "story" | "chat" | "seal";
+/**
+ * 全站语义音效（2027-01-02 扩充）：基础 5 类 + 悬停/按下/确认/取消/关闭/
+ * 切换/页签/报错/成功/问号/叹号/滚动/翻页/落点 14 类，均由 Kenney CC0 落盘 wav 驱动。
+ */
+export type SfxKind =
+  | "modal" | "click" | "story" | "chat" | "seal"
+  | "hover" | "press" | "confirm" | "cancel" | "close"
+  | "toggle" | "tab" | "error" | "success" | "question"
+  | "alert" | "scroll" | "paper" | "drop";
 
 export interface MusicSong {
   id: string;
@@ -47,8 +55,14 @@ export const MUSIC_CATEGORIES: Array<{ id: MusicCategory; label: string }> = [
   { id: "battle", label: "战意" },
 ];
 
-/** 开源 CC0 1.0 曲库（已落盘 public/audio/bgm/*.mp3，离线可用）+ 白噪合成 */
+/**
+ * 开源曲库（2027-01-02 全分类扩充）：24 首，每类 4 首，全部离线落盘 public/audio/bgm/*.mp3。
+ *
+ * 古风三分库以 OpenGameArt 的 CC0 / CC-BY 东方器乐为主（作者与许可见 public/audio/LICENSE-CC0.txt），
+ * 轻流行与战意补 FreePD 公共领域曲；白噪仍是 WebAudio 实时合成，零素材、可无限循环。
+ */
 export const MUSIC_SONGS: MusicSong[] = [
+  // ── 武侠古风（4）──
   {
     id: "wuxia-moon",
     title: "竹林月影",
@@ -57,6 +71,31 @@ export const MUSIC_SONGS: MusicSong[] = [
     categoryLabel: "武侠古风",
     file: "/audio/bgm/wuxia-moon.mp3",
   },
+  {
+    id: "wuxia-liyan",
+    title: "离燕归檐",
+    desc: "东方弦管 · 江湖远行（elerya · CC-BY）",
+    category: "wuxia",
+    categoryLabel: "武侠古风",
+    file: "/audio/bgm/wuxia-liyan.mp3",
+  },
+  {
+    id: "wuxia-dynasty",
+    title: "王朝破晓",
+    desc: "古风铺陈 · 城楼晨光（Yottabyte1024 · CC-BY）",
+    category: "wuxia",
+    categoryLabel: "武侠古风",
+    file: "/audio/bgm/wuxia-dynasty.mp3",
+  },
+  {
+    id: "wuxia-oriental",
+    title: "东方长风",
+    desc: "东方调式短循环 · 街巷行走（Shadowfire452 · CC0）",
+    category: "wuxia",
+    categoryLabel: "武侠古风",
+    file: "/audio/bgm/wuxia-oriental.mp3",
+  },
+  // ── 仙侠·仙剑风（4）──
   {
     // 仙剑那一挂的味道：江湖在雨里，灯在檐下（原「纸灯烟雨」归到这一类）
     id: "wuxia-rain",
@@ -67,6 +106,31 @@ export const MUSIC_SONGS: MusicSong[] = [
     file: "/audio/bgm/wuxia-rain.mp3",
   },
   {
+    id: "xianxia-jade",
+    title: "玉京遥望",
+    desc: "仙山云阙 · 宫阙远眺（Hitctrl · CC-BY）",
+    category: "xianxia",
+    categoryLabel: "仙侠·仙剑风",
+    file: "/audio/bgm/xianxia-jade.mp3",
+  },
+  {
+    id: "xianxia-misty",
+    title: "雾山仙径",
+    desc: "缥缈山色 · 剑宗问道（Hitctrl · CC-BY）",
+    category: "xianxia",
+    categoryLabel: "仙侠·仙剑风",
+    file: "/audio/bgm/xianxia-misty.mp3",
+  },
+  {
+    id: "xianxia-duet",
+    title: "云间对答",
+    desc: "东方二重奏 · 轻灵流转（elerya · CC-BY）",
+    category: "xianxia",
+    categoryLabel: "仙侠·仙剑风",
+    file: "/audio/bgm/xianxia-duet.mp3",
+  },
+  // ── 修仙（4）──
+  {
     // 修仙：山门晨课、古刹钟声（原「古刹晨钟」）
     id: "wuxia-dawn",
     title: "古刹晨钟",
@@ -75,6 +139,31 @@ export const MUSIC_SONGS: MusicSong[] = [
     categoryLabel: "修仙",
     file: "/audio/bgm/wuxia-dawn.mp3",
   },
+  {
+    id: "xiuxian-zen",
+    title: "禅坐听松",
+    desc: "禅意清韵 · 入定吐纳（beardalaxy · CC0）",
+    category: "xiuxian",
+    categoryLabel: "修仙",
+    file: "/audio/bgm/xiuxian-zen.mp3",
+  },
+  {
+    id: "xiuxian-strings",
+    title: "松下弦歌",
+    desc: "东方弦乐 · 静室打坐（BossLevelVGM · CC-BY）",
+    category: "xiuxian",
+    categoryLabel: "修仙",
+    file: "/audio/bgm/xiuxian-strings.mp3",
+  },
+  {
+    id: "xiuxian-darkzen",
+    title: "静夜玄息",
+    desc: "幽深远境 · 夜修观星（Tsorthan Grove · CC0）",
+    category: "xiuxian",
+    categoryLabel: "修仙",
+    file: "/audio/bgm/xiuxian-darkzen.mp3",
+  },
+  // ── 白噪·纯音乐（4 种实时合成）──
   {
     id: "noise-rain",
     title: "雨落瓦檐",
@@ -111,6 +200,7 @@ export const MUSIC_SONGS: MusicSong[] = [
     kind: "noise",
     noise: "stream",
   },
+  // ── 轻流行（4）──
   {
     id: "pop-golden",
     title: "流光晴午",
@@ -128,12 +218,53 @@ export const MUSIC_SONGS: MusicSong[] = [
     file: "/audio/bgm/pop-ink.mp3",
   },
   {
+    id: "pop-travel",
+    title: "行旅手记",
+    desc: "轻松漫游 · 闲步市井（Kevin MacLeod · Public Domain）",
+    category: "pop",
+    categoryLabel: "轻流行",
+    file: "/audio/bgm/pop-travel.mp3",
+  },
+  {
+    id: "pop-piano",
+    title: "午后琴笺",
+    desc: "温润钢琴 · 案前小憩（Kevin MacLeod · Public Domain）",
+    category: "pop",
+    categoryLabel: "轻流行",
+    file: "/audio/bgm/pop-piano.mp3",
+  },
+  // ── 战意（4）──
+  {
     id: "battle-strike",
     title: "剑拔弩张",
     desc: "急促鼓点 · 交锋战意",
     category: "battle",
     categoryLabel: "战意",
     file: "/audio/bgm/battle-strike.mp3",
+  },
+  {
+    id: "battle-swords",
+    title: "备剑待发",
+    desc: "阵列战鼓 · 阵前对峙（bojidar-bg · CC0）",
+    category: "battle",
+    categoryLabel: "战意",
+    file: "/audio/bgm/battle-swords.mp3",
+  },
+  {
+    id: "battle-boss",
+    title: "决战鼓角",
+    desc: "史诗强拍 · 强敌压境（Kevin MacLeod · Public Domain）",
+    category: "battle",
+    categoryLabel: "战意",
+    file: "/audio/bgm/battle-boss.mp3",
+  },
+  {
+    id: "battle-night",
+    title: "夜袭营盘",
+    desc: "急促推进 · 伏兵突至（Kevin MacLeod · Public Domain）",
+    category: "battle",
+    categoryLabel: "战意",
+    file: "/audio/bgm/battle-night.mp3",
   },
 ];
 
@@ -156,12 +287,31 @@ const LOOP_KEY = "nf-bgm-loop";
 
 const DICE_SFX = ["/audio/sfx/dice-throw-1.wav", "/audio/sfx/dice-throw-2.wav"];
 
-const SFX_FILES: Record<SfxKind, { file: string; gain: number }> = {
-  modal: { file: "/audio/sfx/ui-modal.wav", gain: 0.32 },
-  click: { file: "/audio/sfx/ui-click.wav", gain: 0.25 },
-  story: { file: "/audio/sfx/story-turn.wav", gain: 0.35 },
-  chat: { file: "/audio/sfx/chat-recv.wav", gain: 0.42 },
-  seal: { file: "/audio/sfx/verdict-seal.wav", gain: 0.55 },
+/**
+ * 全站语义音效表（2027-01-02 实质升级）：19 种，全部 Kenney CC0 / 既有落盘 wav。
+ * gain 是克制后的峰值系数（乘 sfxVolume），gate 是该语义的最小间隔 ms——
+ * 悬停/页签这类高频动作用短闸门但低音量，落定/报错用长闸门避免连响成噪音。
+ */
+export const SFX_FILES: Record<SfxKind, { file: string; gain: number; gate: number }> = {
+  modal:    { file: "/audio/sfx/ui-modal.wav",    gain: 0.30, gate: 160 },
+  click:    { file: "/audio/sfx/ui-click.wav",    gain: 0.25, gate: 180 },
+  story:    { file: "/audio/sfx/story-turn.wav",  gain: 0.35, gate: 180 },
+  chat:     { file: "/audio/sfx/chat-recv.wav",   gain: 0.42, gate: 180 },
+  seal:     { file: "/audio/sfx/verdict-seal.wav",gain: 0.55, gate: 180 },
+  hover:    { file: "/audio/sfx/ui-hover.wav",    gain: 0.10, gate: 70 },
+  press:    { file: "/audio/sfx/ui-press.wav",    gain: 0.24, gate: 90 },
+  confirm:  { file: "/audio/sfx/ui-confirm.wav",  gain: 0.34, gate: 160 },
+  cancel:   { file: "/audio/sfx/ui-cancel.wav",   gain: 0.28, gate: 160 },
+  close:    { file: "/audio/sfx/ui-close.wav",    gain: 0.26, gate: 160 },
+  toggle:   { file: "/audio/sfx/ui-toggle.wav",   gain: 0.24, gate: 100 },
+  tab:      { file: "/audio/sfx/ui-tab.wav",      gain: 0.24, gate: 100 },
+  error:    { file: "/audio/sfx/ui-error.wav",    gain: 0.30, gate: 180 },
+  success:  { file: "/audio/sfx/ui-success.wav",  gain: 0.36, gate: 180 },
+  question: { file: "/audio/sfx/ui-question.wav", gain: 0.30, gate: 180 },
+  alert:    { file: "/audio/sfx/ui-alert.wav",    gain: 0.34, gate: 180 },
+  scroll:   { file: "/audio/sfx/ui-scroll.wav",   gain: 0.12, gate: 120 },
+  paper:    { file: "/audio/sfx/ui-paper.wav",    gain: 0.22, gate: 160 },
+  drop:     { file: "/audio/sfx/ui-drop.wav",     gain: 0.28, gate: 160 },
 };
 
 /**
@@ -253,6 +403,8 @@ class GameAudio {
   private rollStartedAt = 0;
   private lastChimeAt = 0;
   private lastSfxAt: Record<string, number> = {};
+  /** 最近一次非 hover 音效时刻：给全站桥接去重，避免显式 playSfx 与全局监听双响 */
+  private lastAnySfxAt = 0;
   private duckTimer: number | null = null;
 
   private sfxEls = new Map<string, HTMLAudioElement>();
@@ -424,7 +576,7 @@ class GameAudio {
       /* ignore */
     }
     if (this.bgmEl) {
-      this.bgmEl.loop = !!this.rain || this.loopMode === "single" || this.mode === "battle";
+      this.bgmEl.loop = !!this.rain || this.loopMode === "single";
     }
     this.emit();
   }
@@ -532,6 +684,9 @@ class GameAudio {
 
   private resolveCurrentSong(): MusicSong {
     if (this.mode === "battle") {
+      // 战意也是 4 首曲库：尊重玩家在面板里挑过的战意曲，并允许同类轮换
+      const chosen = MUSIC_SONGS.find((s) => s.id === this.trackChoice);
+      if (chosen?.category === "battle") return chosen;
       return MUSIC_SONGS.find((s) => s.category === "battle") || MUSIC_SONGS[0];
     }
     return this.rain?.song ?? MUSIC_SONGS.find((s) => s.id === this.trackChoice) ?? MUSIC_SONGS[0];
@@ -601,7 +756,7 @@ class GameAudio {
         this.bgmEl.preload = "auto";
         this.bgmEl.addEventListener("ended", () => {
           if (this.bgmMuted || !this.mode) return;
-          if (!this.rain && this.mode === "game" && this.loopMode === "category") {
+          if (!this.rain && this.loopMode === "category") {
             this.advanceTrackInCategory();
           }
           this.startBgmFile(false);
@@ -613,7 +768,7 @@ class GameAudio {
       if (file && !current.endsWith(file)) {
         this.bgmEl.src = file;
       }
-      this.bgmEl.loop = !!this.rain || this.loopMode === "single" || this.mode === "battle";
+      this.bgmEl.loop = !!this.rain || this.loopMode === "single";
       if(!this.rain&&this.mode==="game"&&this.resumeSong){
         const resume=this.resumeSong;this.resumeSong=undefined;
         if(file===resume.file)this.bgmEl.currentTime=resume.position;
@@ -700,24 +855,20 @@ class GameAudio {
     this.playOneShot(spec);
   }
 
-  playSfx(kind: SfxKind) {
-    if (typeof window === "undefined" || this.sfxMuted || this.sfxVolume <= 0) return;
-    const now = Date.now();
-    if (now - (this.lastSfxAt[kind] || 0) < 180) return;
-    this.lastSfxAt[kind] = now;
+  getLastSfxAt(): number {
+    return this.lastAnySfxAt;
+  }
 
+  /** 播一个语义音效；rate 用来给连击/重复点击做细微音高变化，避免机械感 */
+  playSfx(kind: SfxKind, rate = 1) {
+    if (typeof window === "undefined" || this.sfxMuted || this.sfxVolume <= 0) return;
     const spec = SFX_FILES[kind];
     if (!spec) return;
-    this.warmSfx();
-    try {
-      const base = this.sfxEls.get(spec.file);
-      const el = base ? (base.cloneNode(true) as HTMLAudioElement) : new Audio(spec.file);
-      el.loop = false;
-      el.volume = Math.max(0.02, Math.min(0.65, this.sfxVolume * spec.gain));
-      void el.play().catch(() => {});
-    } catch {
-      /* ignore */
-    }
+    const now = Date.now();
+    if (now - (this.lastSfxAt[kind] || 0) < spec.gate) return;
+    this.lastSfxAt[kind] = now;
+    if (kind !== "hover") this.lastAnySfxAt = now;
+    this.playOneShot(spec, rate);
   }
 
   // ── 投骰：压低 BGM，骰声独占 ──────────────────────────────

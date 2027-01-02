@@ -8505,6 +8505,14 @@ html [data-game-theme="paper"] textarea::placeholder {
   color: var(--zm-ink-2, #3A352D);
   cursor: pointer;
 }
+.zm-audio-chip:hover {
+  border-color: var(--zm-zhu, #9B3A2C);
+  background: color-mix(in srgb, var(--zm-zhu, #9B3A2C) 7%, transparent);
+}
+.zm-audio-chip:active {
+  transform: translateY(1px);
+  background: color-mix(in srgb, var(--zm-zhu, #9B3A2C) 16%, transparent);
+}
 .zm-audio-chip.on {
   border-color: var(--zm-zhu, #9B3A2C);
   color: var(--zm-zhu, #9B3A2C);

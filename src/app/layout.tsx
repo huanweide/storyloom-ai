@@ -10,6 +10,7 @@ import { ToastProvider } from "@/components/ui/toast";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ShortcutProvider } from "@/components/ShortcutProvider";
 import { GlobalAudioBar } from "@/components/GlobalAudioBar";
+import { SiteSfxBridge } from "@/components/SiteSfxBridge";
 
 export const metadata: Metadata = {
   title: "织梦人 Storyloom — AI 长篇写作工坊",
@@ -93,6 +94,7 @@ if('serviceWorker' in navigator){
         <NewBuildBanner />
         <ToastProvider>
           <GlobalAudioBar />
+          <SiteSfxBridge />
           <ShortcutProvider>{children}</ShortcutProvider>
         </ToastProvider>
         <CommandPalette />

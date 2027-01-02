@@ -14,6 +14,7 @@ import {
   MUSIC_CATEGORIES,
   MUSIC_SONGS,
   type BgmLoopMode,
+  type SfxKind,
 } from "@/components/game/saga/game-audio";
 import { toastError, toastSuccess } from "@/components/ui/toast";
 
@@ -71,7 +72,22 @@ export function GlobalAudioBar() {
 
   if (!mounted) return null;
 
-
+  const catSongs = MUSIC_SONGS.filter((s) => s.category === song.category);
+  const trackIndex = Math.max(1, catSongs.findIndex((s) => s.id === song.id) + 1);
+  const SFX_PREVIEW: Array<{ kind: SfxKind; label: string }> = [
+    { kind: "hover", label: "悬停" },
+    { kind: "press", label: "按下" },
+    { kind: "confirm", label: "确认" },
+    { kind: "cancel", label: "取消" },
+    { kind: "toggle", label: "开关" },
+    { kind: "tab", label: "页签" },
+    { kind: "error", label: "报错" },
+    { kind: "success", label: "成功" },
+    { kind: "question", label: "问号" },
+    { kind: "alert", label: "叹号" },
+    { kind: "paper", label: "翻页" },
+    { kind: "seal", label: "落定" },
+  ];
 
   return (
     <div className={`nv-gbar-dock${inSaga ? " in-saga" : ""}`} ref={wrapRef} role="region" aria-label="全局音乐控制">
@@ -146,33 +162,60 @@ export function GlobalAudioBar() {
           </div>
 
           <div className="zm-audio-songs">
-            {MUSIC_CATEGORIES.map((cat) => (
-              <div key={cat.id} className="zm-audio-cat">
-                <span className="zm-audio-cat-label">{cat.label}</span>
-                <div className="zm-audio-chips">
-                  {MUSIC_SONGS.filter((s) => s.category === cat.id).map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className={`zm-audio-chip${bgmTrack === s.id ? " on" : ""}`}
-                      title={s.desc}
-                      onClick={() => {
-                        if (!bgmOn) gameAudio.setBgmMuted(false);
-                        gameAudio.setTrackChoice(s.id);
-                      }}
-                    >
-                      {s.title}
-                    </button>
-                  ))}
+            {MUSIC_CATEGORIES.map((cat) => {
+              const list = MUSIC_SONGS.filter((s) => s.category === cat.id);
+              return (
+                <div key={cat.id} className="zm-audio-cat">
+                  <span className="zm-audio-cat-label">{cat.label} · {list.length} 首</span>
+                  <div className="zm-audio-chips">
+                    {list.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`zm-audio-chip${bgmTrack === s.id ? " on" : ""}`}
+                        title={s.desc}
+                        onClick={() => {
+                          if (!bgmOn) gameAudio.setBgmMuted(false);
+                          gameAudio.setTrackChoice(s.id);
+                        }}
+                      >
+                        {s.title}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+              );
+            })}
+          </div>
+
+          <div className="zm-audio-songs">
+            <div className="zm-audio-cat">
+              <span className="zm-audio-cat-label">交互音效 · 点击试听（全站生效）</span>
+              <div className="zm-audio-chips">
+                {SFX_PREVIEW.map((p) => (
+                  <button
+                    key={p.kind}
+                    type="button"
+                    className="zm-audio-chip"
+                    data-sfx={p.kind}
+                    title={`试听「${p.label}」`}
+                    onClick={() => {
+                      if (sfxOn) gameAudio.playSfx(p.kind);
+                      else toastError("交互音效已静音，请先开启");
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
-            ))}
+            </div>
           </div>
 
           <div className="zm-audio-foot">
             <button
               type="button"
               className="zm-audio-test"
+              data-sfx="seal"
               onClick={async () => {
                 const r = await gameAudio.testSound();
                 if (r.ok) toastSuccess("已播放测试音");
@@ -181,7 +224,11 @@ export function GlobalAudioBar() {
             >
               试听音效
             </button>
-            <span>{bgmOn ? `${song.title} · ${song.categoryLabel}` : "音乐已静音"}</span>
+            <span>
+              {bgmOn
+                ? `${song.title}（${trackIndex}/${catSongs.length}）· ${song.categoryLabel}`
+                : "音乐已静音"}
+            </span>
           </div>
         </div>
       )}
