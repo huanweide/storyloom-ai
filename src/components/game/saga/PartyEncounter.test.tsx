@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { PartyEncounter } from "./PartyEncounter";
-import { rollPartyOpening } from "@/core/game/party-encounter";
+import { rollPartyOpening, rollPartyOpeningBurst } from "@/core/game/party-encounter";
 
 /**
  * 「由头卡」守卫（2027-01-02）：
@@ -53,5 +53,35 @@ describe("PartyEncounter · 组队由头卡", () => {
     for (const b of screen.getAllByRole("button")) {
       expect((b as HTMLButtonElement).disabled).toBe(true);
     }
+  });
+});
+
+describe("PartyEncounter · 井喷式由头簇（2027-01-02 二轮）", () => {
+  const burst = rollPartyOpeningBurst({ name: "沈砚", camp: "ally", salt: 1 });
+
+  it("一簇由头按序错峰淡入（每张 110ms），默认选第一张", () => {
+    const { container } = render(
+      <PartyEncounter openings={burst} onBeginChat={vi.fn()} onReroll={vi.fn()} onDismiss={vi.fn()} />
+    );
+    const sparks = container.querySelectorAll(".zm-market-spark");
+    expect(sparks).toHaveLength(burst.length);
+    expect((sparks[0] as HTMLElement).style.animationDelay).toBe("0ms");
+    expect((sparks[1] as HTMLElement).style.animationDelay).toBe("110ms");
+    expect((sparks[2] as HTMLElement).style.animationDelay).toBe("220ms");
+    expect(container.querySelector(".zm-market-line")?.textContent).toBe(burst[0].line);
+    expect(sparks[0].getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("点第二张由头签：正文换成它，「就此搭话」带的也是它的 opener", () => {
+    const onBeginChat = vi.fn();
+    const { container } = render(
+      <PartyEncounter openings={burst} onBeginChat={onBeginChat} onReroll={vi.fn()} onDismiss={vi.fn()} />
+    );
+    const sparks = container.querySelectorAll(".zm-market-spark");
+    fireEvent.click(sparks[1]);
+    expect(container.querySelector(".zm-market-line")?.textContent).toBe(burst[1].line);
+    expect(container.querySelector(".zm-market-sigil")?.textContent).toBe(burst[1].sigil);
+    fireEvent.click(screen.getByRole("button", { name: /就此搭话/ }));
+    expect(onBeginChat).toHaveBeenCalledWith("沈砚", burst[1].opener);
   });
 });

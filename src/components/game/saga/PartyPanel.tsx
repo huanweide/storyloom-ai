@@ -18,7 +18,7 @@ import { useMemo, useState } from "react";
 import { Figure } from "@/components/game/NameGlyph";
 import { deriveHerePeople } from "@/core/cards/here-people";
 import { deriveParty, type Camp, type PartyMember } from "@/core/game/party";
-import { rollPartyOpening } from "@/core/game/party-encounter";
+import { rollPartyOpeningBurst } from "@/core/game/party-encounter";
 import { PartyEncounter } from "./PartyEncounter";
 
 interface Props {
@@ -71,11 +71,12 @@ export function PartyPanel({
 
   // 当前揭开由头卡的人；salt 换由头，零 IO 零 LLM
   const [encounter, setEncounter] = useState<EncounterState | null>(null);
-  const opening = useMemo(
+  // 井喷式一簇由头（2027-01-02 二轮）：每次涌 3 张、按序错峰淡入，点选哪张就聊哪张
+  const openings = useMemo(
     () =>
       encounter
-        ? rollPartyOpening({ name: encounter.name, camp: encounter.camp, salt: encounter.salt })
-        : null,
+        ? rollPartyOpeningBurst({ name: encounter.name, camp: encounter.camp, salt: encounter.salt })
+        : [],
     [encounter]
   );
 
@@ -103,7 +104,7 @@ export function PartyPanel({
                 </div>
                 <ul className="zm-side-list zm-side-cast zm-party-list">
                   {list.slice(0, 6).map((m) => (
-                    <li key={m.name}>
+                    <li key={m.name} className={encounter?.name === m.name ? "is-talking" : undefined}>
                       <div className="zm-party-row">
                         <button
                           type="button"
@@ -145,9 +146,10 @@ export function PartyPanel({
                         </button>
                       </div>
                       {m.reason && <p className="zm-party-why" title={m.reason}>{m.reason}</p>}
-                      {encounter?.name === m.name && opening && (
+                      {encounter?.name === m.name && openings.length > 0 && (
                         <PartyEncounter
-                          opening={opening}
+                          key={`${encounter.name}-${encounter.salt}`}
+                          openings={openings}
                           disabled={disabled}
                           onBeginChat={(name, opener) => {
                             setEncounter(null);

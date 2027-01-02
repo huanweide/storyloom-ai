@@ -168,3 +168,31 @@ export function nextPartyOpening(prev: PartyOpening): PartyOpening {
 }
 
 export const PARTY_OPENING_POOL_SIZE = 4;
+
+/** 一阵由头最多涌几张（井喷簇大小） */
+export const PARTY_BURST_SIZE = 3;
+
+/**
+ * 井喷式一簇由头（2027-01-02 二轮 · 用户令：「问号和叹号必须是井喷式慢慢涌入的，
+ * 现在纯随机太没意思」）。
+ *
+ * 从「抽一张」改为「涌一阵」：以 salt 定起点，顺着池子取连续 count 张、互不重复——
+ * 像街面上几件事同时凑到眼前，界面按序错峰（每张隔 110ms）淡入。
+ * 玩家从里面挑一张就着聊，也可以「换个由头」整簇重掷。
+ * 仍然确定性（同 name+camp+salt 同结果）、零 IO、零 LLM。
+ */
+export function rollPartyOpeningBurst(input: PartyOpeningInput & { count?: number }): PartyOpening[] {
+  const name = typeof input.name === "string" ? input.name.trim() || "此人" : "此人";
+  const camp: Camp = input.camp === "ally" || input.camp === "hostile" ? input.camp : "neutral";
+  const salt = input.salt ?? 0;
+  const pool = POOLS[camp];
+  const want = Math.max(1, Math.min(Math.floor(input.count ?? PARTY_BURST_SIZE), pool.length));
+  const start = hash(`${name}|${camp}|${salt}`) % pool.length;
+  const out: PartyOpening[] = [];
+  for (let k = 0; k < want; k++) {
+    const variant = (start + k) % pool.length;
+    const tpl = pool[variant];
+    out.push({ ...tpl, line: tpl.line.replace(/\{name\}/g, name), name, camp, variant });
+  }
+  return out;
+}

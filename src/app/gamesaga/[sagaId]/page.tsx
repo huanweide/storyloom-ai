@@ -4160,6 +4160,8 @@ function SagaDetailInner() {
             ><small>墨灵</small></button>
           </div>
           <div className="zm-edge-sep" aria-hidden="true" />
+          {/* 2027-01-02 二轮：底部功能键收进一块真托底（.zm-edge-dock），不再各自飘在纸上 */}
+          <div className="zm-edge-dock" role="group" aria-label="坊市功能键">
           <button
             className="zm-edge-btn zm-edge-btn-chat"
             style={{ position: "relative" }}
@@ -4203,6 +4205,7 @@ function SagaDetailInner() {
             onClick={() => { setShowPushDrawer(false); setShowRightDrawer(true); }}
             title="背包 · 世界设定 · 地图 · 正文：这一局攒下的东西都在这里。"
           ><small>行装</small></button>
+          </div>
         </aside>
 
         {/* 世界推演：单独的一扇窗。关掉时，页面上一点世界态都不剩。 */}

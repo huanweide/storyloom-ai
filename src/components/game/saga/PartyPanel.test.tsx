@@ -91,3 +91,14 @@ describe("PartyPanel · 队伍 / 阵营", () => {
     expect(container.textContent).not.toContain("用户");
   });
 });
+
+describe("PartyPanel · 井喷式由头与搭话态（2027-01-02 二轮）", () => {
+  it("点「搭话」涌出一簇 ?/! 由头签（≥2 张），该行标为搭话中", () => {
+    const { container } = render(<PartyPanel {...base} onOpenSheet={vi.fn()} onChat={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "找 丁 搭话" }));
+    const sparks = container.querySelectorAll(".zm-market-burst .zm-market-spark");
+    expect(sparks.length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector("li.is-talking")?.textContent).toContain("丁");
+    expect(container.querySelectorAll(".zm-market-sigil").length).toBe(1);
+  });
+});
