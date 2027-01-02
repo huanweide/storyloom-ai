@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { knockVector } from "./battle-motion";
+import { knockVector, comboBeats, dodgeVector } from "./battle-motion";
 
 describe("打击位移物理：按伤害与站位算推距", () => {
   it("方向跟 dir 走，dx 与倾角都带符号", () => {
@@ -64,5 +64,62 @@ describe("打击位移物理：按伤害与站位算推距", () => {
     const edge = knockVector({ kind: "hit", damage: 10, dir: 1, posPct: 100, stageWidth: 960 });
     expect(edge.dx).toBe(0);
     expect(edge.clamped).toBe(true);
+  });
+});
+
+describe("连击多拍：一手打中之后按拍追加位移", () => {
+  it("破防默认两拍、第一拍满、第二拍递减", () => {
+    const beats = comboBeats({ kind: "break", damage: 38, dir: 1, posPct: 40 });
+    expect(beats).toHaveLength(2);
+    expect(beats[0].dx).toBeGreaterThan(beats[1].dx);
+    expect(beats[1].dx).toBeCloseTo(beats[0].dx * 0.62, 4);
+    expect(beats[0].kind).toBe("break");
+  });
+
+  it("大招（势满重击）传 beats=3 出三拍，递减且都被边界夹住", () => {
+    const beats = comboBeats({ kind: "heavy", damage: 30, dir: 1, posPct: 40, beats: 3 });
+    expect(beats).toHaveLength(3);
+    expect(beats[0].dx).toBeGreaterThan(beats[1].dx);
+    expect(beats[1].dx).toBeGreaterThan(beats[2].dx);
+    // 贴着右边界：每一拍都不出界
+    const nearEdge = comboBeats({ kind: "heavy", damage: 30, dir: 1, posPct: 96, beats: 3 });
+    for (const b of nearEdge) expect(Math.abs(b.dx)).toBeLessThanOrEqual(9.6 + 1e-6);
+  });
+
+  it("普通一击默认只 1 拍；拍数被夹在 1–5", () => {
+    expect(comboBeats({ kind: "hit", damage: 8, dir: -1 })).toHaveLength(1);
+    expect(comboBeats({ kind: "hit", damage: 8, dir: -1, beats: 0 })).toHaveLength(1);
+    expect(comboBeats({ kind: "hit", damage: 8, dir: -1, beats: 99 })).toHaveLength(5);
+    expect(comboBeats({ kind: "hit", damage: 8, dir: -1, beats: 2.9 })).toHaveLength(2);
+  });
+});
+
+describe("闪身方向解算：外侧不够往内闪", () => {
+  it("场地中央：照原方向闪，不翻转", () => {
+    const v = dodgeVector({ dir: 1, posPct: 50, stageWidth: 960 });
+    expect(v.flipped).toBe(false);
+    expect(v.dx).toBeGreaterThan(0);
+    expect(Math.abs(v.dx)).toBeCloseTo(38, 4);
+  });
+
+  it("贴着右边界（dir=+1）：外侧只剩 9.6px 不够闪 → 翻向往里闪 38px", () => {
+    const v = dodgeVector({ dir: 1, posPct: 96, stageWidth: 960 });
+    expect(v.flipped).toBe(true);
+    expect(v.dx).toBeLessThan(0);
+    expect(Math.abs(v.dx)).toBeCloseTo(38, 4);
+  });
+
+  it("贴着左边界（dir=-1）：同样翻往右闪", () => {
+    const v = dodgeVector({ dir: -1, posPct: 4, stageWidth: 960 });
+    expect(v.flipped).toBe(true);
+    expect(v.dx).toBeGreaterThan(0);
+  });
+
+  it("离边界够远（90% 但还有 50px 余地）不翻转", () => {
+    const out = knockVector({ kind: "dodge", dir: 1, posPct: 90, stageWidth: 960 });
+    expect(Math.abs(out.dx)).toBeGreaterThanOrEqual(24);
+    const v = dodgeVector({ dir: 1, posPct: 90, stageWidth: 960 });
+    expect(v.flipped).toBe(false);
+    expect(v.dx).toBeGreaterThan(0);
   });
 });

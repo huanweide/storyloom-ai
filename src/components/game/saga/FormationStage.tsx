@@ -12,7 +12,7 @@ import { SceneCastRail } from "./SceneCastRail";
 import { ArtImpact, useReleaseGrace, type Contact } from "./ArtImpact";
 import { UltimateCutin } from "./UltimateCutin";
 import { ULTIMATE_TIMING, planUltimate } from "@/core/game/battle-ultimate";
-import { knockVector, type KnockKind } from "@/core/game/battle-motion";
+import { comboBeats, dodgeVector, type KnockKind } from "@/core/game/battle-motion";
 import { effectOf, impactOf, visualFor } from "@/core/game/study-loadout";
 import "./formation.css";
 import "./battle-motion.css";
@@ -154,9 +154,10 @@ export function FormationStage({
   const contact = contactQueue[0] || null;
   // 打击位移（2027-01-02）：命中/被击退/闪避 的贴身动作，纯 CSS 关键帧
   const [knock, setKnock] = useState<
-    { seat: string; kind: KnockKind; key: number; dx: number; lift: number; rot: number; ms: number } | null
+    { seat: string; kind: KnockKind; key: number; dx: number; lift: number; rot: number; ms: number; bound?: boolean } | null
   >(null);
-  const knockTimer = useRef<number | null>(null);
+  const knockTimers = useRef<number[]>([]);
+  useEffect(() => () => knockTimers.current.forEach((t) => window.clearTimeout(t)), []);
   // 大招：先停两秒出 Cut-in（喊出来），再让命中演出落下去（2027-01-02）
   const [ultArmed, setUltArmed] = useState(true);
   useEffect(() => {
@@ -238,20 +239,40 @@ export function FormationStage({
       setHitPop({ key: `${contact.revision}-${contact.stepIndex}`, target: targetName, text, kind });
     }
     {
-      // 打击位移（2027-01-02 二轮）：按伤害与站位算抛物线推距，推到舞台边就夹住（battle-motion.ts）
+      // 打击位移（2027-01-02 · 物理层）：按伤害与站位算抛物线推距，推到舞台边夹住。
+      // 第三轮：① 大招 / 破防 / 重击 按拍连击（comboBeats：大招 3 拍、破防 2 拍、普通 1 拍）
+      //         ② 闪身方向解算（dodgeVector：外侧贴边就翻往里闪）
       const seatIdx = f.fighters.findIndex((p) => p.name === targetName);
       const seat = f.fighters[seatIdx]?.id;
       if (seat && kind !== "guard") {
         const k: KnockKind = kind === "evade" ? "dodge" : kind === "break" ? "break" : dmg >= 24 || kind === "counter" ? "heavy" : "hit";
         const posX = SEAT_POS[slots[seatIdx]]?.x ?? 50;
-        const v = knockVector({ kind: k, damage: dmg, dir: posX >= 50 ? 1 : -1, posPct: posX, stageWidth: 960 });
+        const base = { damage: dmg, dir: (posX >= 50 ? 1 : -1) as 1 | -1, posPct: posX, stageWidth: 960 };
+        const beats =
+          k === "dodge"
+            ? [dodgeVector(base)]
+            : comboBeats({ ...base, kind: k, ...(contact.move.ultimate ? { beats: 3 } : {}) });
         const token = Date.now();
-        setKnock({ seat, kind: k, key: token, dx: v.dx, lift: v.lift, rot: v.rot, ms: v.ms });
-        if (knockTimer.current) window.clearTimeout(knockTimer.current);
-        knockTimer.current = window.setTimeout(() => setKnock((cur) => (cur && cur.key === token ? null : cur)), v.ms + 80);
+        knockTimers.current.forEach((t) => window.clearTimeout(t));
+        knockTimers.current = [];
+        beats.forEach((v, i) => {
+          const key = token + i;
+          const fire = () =>
+            setKnock({ seat, kind: k, key, dx: v.dx, lift: v.lift, rot: v.rot, ms: v.ms, bound: v.clamped });
+          if (i === 0) fire();
+          else knockTimers.current.push(window.setTimeout(fire, i * 220));
+        });
+        const last = beats[beats.length - 1];
+        const done = (beats.length - 1) * 220 + last.ms + 80;
+        knockTimers.current.push(
+          window.setTimeout(
+            () => setKnock((cur) => (cur && cur.key >= token && cur.key <= token + beats.length ? null : cur)),
+            done,
+          ),
+        );
       }
     }
-    if (dmg > 0) {
+    if (dmg > 0 && !contact.replay) {
       setHpHitTarget(targetName);
       const finalHp = f.fighters.find((p) => p.name === targetName)?.hp ?? 0;
       let nextVal = finalHp;
@@ -274,6 +295,29 @@ export function FormationStage({
       trailTimersRef.current.push(tId, clearHitId);
     }
   };
+  // 战录重演（2027-01-02 三轮）：把某一回合的招式按原样再演一遍——只放演出，不改血量、不结算
+  const replayRound = (r: FieldView["rounds"][number]) => {
+    if (!fx || busy || contactQueue.length > 0) return;
+    const moves = (r.moves || []).filter((m) => m.target && impactOf(m) !== "quiet");
+    if (!moves.length) return;
+    clearTrailTimers();
+    const queue: Contact[] = moves.map((m, idx) => ({
+      id: `replay-${r.index}-${idx}`,
+      move: m,
+      art: m.move,
+      visual: visualFor(m.move, impactOf(m), m.effects?.fx),
+      revision: f.revision,
+      stepIndex: idx,
+      totalSteps: moves.length,
+      sound,
+      fx: true,
+      duration: contactDuration(m.phase),
+      replay: true,
+    }));
+    setContactQueue(queue);
+  };
+  const canReplay = (r: FieldView["rounds"][number]) =>
+    fx && !busy && contactQueue.length === 0 && (r.moves || []).some((m) => m.target && impactOf(m) !== "quiet");
   const retry=useRef<Cmd|null>(null);
   const flight = useRef(false);
   const arena = f.venue === "arena",
@@ -602,6 +646,7 @@ export function FormationStage({
                 title={canHit(p.id) ? (f.aliases[skill] || skill || "徒手") + " · " + p.name : undefined}
                 data-out={p.out || !p.hp}
                 data-motion={knock && knock.seat === p.id ? knock.kind : undefined}
+                data-bound={knock && knock.seat === p.id && knock.bound ? "true" : undefined}
                 key={knock && knock.seat === p.id ? `${p.id}-${knock.key}` : p.id}
                 style={
                   knock && knock.seat === p.id
@@ -909,9 +954,20 @@ export function FormationStage({
             ) : (
               <div className="bf-history">
                 {[...f.rounds].reverse().map((r) => (
-                  <p key={r.index}>
-                    {r.narration} {r.events?.join(" ")}
-                  </p>
+                  <div key={r.index} className="bf-history-row">
+                    <button
+                      type="button"
+                      className="bf-replay"
+                      disabled={!canReplay(r)}
+                      onClick={() => replayRound(r)}
+                      title="把这一回合的演出重放一遍（只放演出，不改血量、不结算）"
+                    >
+                      重演
+                    </button>
+                    <p>
+                      {r.narration} {r.events?.join(" ")}
+                    </p>
+                  </div>
                 ))}
               </div>
             )}

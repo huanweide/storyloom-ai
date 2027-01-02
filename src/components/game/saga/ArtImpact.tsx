@@ -17,6 +17,8 @@ export type Contact = {
   art: string;
   visual: ArtVisual;
   duration: number;
+  /** 战录重演：只放演出，不改血量、不结算（2027-01-02 三轮） */
+  replay?: boolean;
 };
 
 export function ArtImpact({
@@ -34,6 +36,9 @@ export function ArtImpact({
   const kind = impactOf(move);
   const effect = effectOf(art);
   const hitCalledRef = useRef(false);
+  // 父组件每渲染一次 onHit 都是新函数（2027-01-02 三轮修）：不挂依赖，否则重渲染就把演出重跑一遍、命中被重排
+  const onHitRef = useRef(onHit);
+  onHitRef.current = onHit;
   useLayoutEffect(() => {
     hitCalledRef.current = false;
     const layer = root.current;
@@ -87,7 +92,7 @@ export function ArtImpact({
     const fireHit = () => {
       if (hitCalledRef.current) return;
       hitCalledRef.current = true;
-      onHit?.();
+      onHitRef.current?.();
       if (sound && kind !== "evade") {
         const sfxKind = isBreak
           ? "break"
@@ -212,7 +217,7 @@ export function ArtImpact({
       window.clearTimeout(timer);
       animations.forEach((a) => a.cancel());
     };
-  }, [contact, duration, effect.force, field.fighters, fx, kind, move, onHit, phase, sound, visual]);
+  }, [contact, duration, effect.force, field.fighters, fx, kind, move, phase, sound, visual]);
   const label =
     phase === "break" || /破防/.test(move.effect || "")
       ? "破防"

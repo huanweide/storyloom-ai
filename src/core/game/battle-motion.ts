@@ -22,6 +22,8 @@ export interface KnockInput {
   margin?: number;
   /** 棋子半宽（px） */
   pieceHalf?: number;
+  /** 整段推距的缩放（连击后续几拍衰减用，默认 1） */
+  scale?: number;
 }
 
 export interface KnockVector {
@@ -55,8 +57,10 @@ export function knockVector(input: KnockInput): KnockVector {
   const posPct = Number.isFinite(input.posPct) ? clamp(input.posPct as number, 0, 100) : 50;
   const dmg = Number.isFinite(input.damage) ? Math.max(0, Math.min(120, input.damage as number)) : 0;
 
+  const scale = Number.isFinite(input.scale) ? Math.max(0, input.scale as number) : 1;
+
   // 基础推距 + 伤害加成（封顶，免得一笔巨伤把人推出天际）
-  const raw = BASE[kind] + Math.min(26, dmg * 0.6) * DMG_WEIGHT[kind];
+  const raw = (BASE[kind] + Math.min(26, dmg * 0.6) * DMG_WEIGHT[kind]) * scale;
 
   // 到舞台边的可用余量：推到边就停（clamped）
   const toEdge = dir > 0 ? ((100 - posPct) / 100) * stageWidth : (posPct / 100) * stageWidth;
@@ -77,4 +81,40 @@ export function knockVector(input: KnockInput): KnockVector {
     arc: kind === "heavy" || kind === "break",
     clamped,
   };
+}
+
+/**
+ * 连击多拍：一手打中之后按拍追加的位移（第 1 拍最重，后面递减）。
+ * 用在「势满重击 / 破防」这类大招时刻：命中后 3 拍，破防 2 拍，普通一击只 1 拍。
+ * 每拍都是独立的一次 knockVector（各自受舞台边界夹住），调用方按拍间隔逐次触发动画。
+ */
+export function comboBeats(input: Omit<KnockInput, "scale"> & { beats?: number }): KnockVector[] {
+  const kind: KnockKind = input.kind in BASE ? input.kind : "hit";
+  const beats =
+    input.beats !== undefined
+      ? Math.max(1, Math.min(5, Math.trunc(input.beats) || 1))
+      : kind === "break"
+        ? 2
+        : 1;
+  const shrink = [1, 0.62, 0.4, 0.3, 0.22];
+  const out: KnockVector[] = [];
+  for (let i = 0; i < beats; i += 1) {
+    out.push(knockVector({ ...input, kind, scale: shrink[i] ?? 0.22 }));
+  }
+  return out;
+}
+
+/**
+ * 闪身方向解算：优先朝外闪（离舞台中心远的一侧）；
+ * 外侧余地不够（贴边了）就改往里闪——不会再出现「闪出画外」或「贴着墙闪不动」。
+ * 返回的 KnockVector 带 flipped 标记（true = 方向被翻转了）。
+ */
+export function dodgeVector(input: Omit<KnockInput, "kind">): KnockVector & { flipped: boolean } {
+  const dir: 1 | -1 = input.dir === -1 ? -1 : 1;
+  const outward = knockVector({ ...input, kind: "dodge", dir });
+  const MIN = 24;
+  if (!outward.clamped && Math.abs(outward.dx) >= MIN) return { ...outward, flipped: false };
+  const inward = knockVector({ ...input, kind: "dodge", dir: (dir === 1 ? -1 : 1) as 1 | -1 });
+  if (Math.abs(inward.dx) > Math.abs(outward.dx)) return { ...inward, flipped: true };
+  return { ...outward, flipped: false };
 }

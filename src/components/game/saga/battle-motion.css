@@ -89,6 +89,57 @@
   100% { opacity: 0; transform: scale(1.5); }
 }
 
+/* 战录：每条回合前面一枚「重演」钮，正文照原样排版 */
+.bf-history-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 8px;
+}
+.bf-history-row p {
+  margin: 0;
+  border-bottom: var(--edge);
+  padding: 8px 10px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.bf-history-row:first-child p {
+  border-left: 2px solid #d9a857;
+  background: #142221;
+}
+.bf-replay {
+  margin: 8px 0 0 2px;
+  padding: 3px 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  border-radius: 4px;
+  border: 1px solid #c3975173;
+  background: #241a12;
+  color: #f0d7a8;
+  cursor: pointer;
+}
+.bf-replay:hover:enabled {
+  border-color: #f0ae4b;
+  color: #ffe9b8;
+  background: #32241a;
+}
+.bf-replay:active:enabled {
+  transform: translateY(1px);
+  background: #1a130d;
+}
+.bf-replay:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 被推到舞台边（夹住，出不了界）：外缘压一圈亮边，读作「顶到边了」 */
+.bf-piece[data-bound="true"] {
+  box-shadow:
+    inset 0 0 0 2px #ffd98ab8,
+    0 0 22px #ffd98a55,
+    0 10px 24px #070808b0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bf-piece[data-motion] { animation: none !important; }
   .bf-piece[data-motion="dodge"]::after,
